@@ -1,0 +1,296 @@
+#include "poseidon/core/engine/engine.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+using namespace poseidon;
+
+// A fake platform on a line: it moves at the commanded speed and reports where it is.
+struct Platform {
+  double pos = 0;
+  std::optional<double> speed;  // what the last tick sent
+  bool silent = false;          // stops reporting, like a dead sensor
+};
+
+class FakeIo : public Io {
+ public:
+  FakeIo(Ingest& ingest, Platform& platform) : ingest_{&ingest}, platform_{&platform} {
+    ingest_->push("nav.pos", platform_->pos);
+  }
+  void send(const Commands& commands) override {
+    const Value* speed = commands.get("cmd.speed");
+    platform_->speed = speed == nullptr ? std::nullopt : std::optional{std::get<double>(*speed)};
+    platform_->pos += platform_->speed.value_or(0) * kPeriod;
+    if (!platform_->silent) {
+      ingest_->push("nav.pos", platform_->pos);
+    }
+  }
+  static constexpr double kPeriod = 0.1;
+
+ private:
+  Ingest* ingest_;
+  Platform* platform_;
+};
+
+bool near(TickContext& ctx) {
+  return std::abs(ctx.get<double>("target") - ctx.get<double>("pos")) < 0.05;
+}
+
+// Drives toward `target` at 1 m/s. Reports why it was stopped as a fault, so tests can see it.
+struct GoTo : Action {
+  Status on_start(TickContext& ctx) override { return on_tick(ctx); }
+  Status on_tick(TickContext& ctx) override {
+    if (near(ctx)) {
+      ctx.output("arrived", true);
+      return Status::Success;
+    }
+    ctx.output("speed", ctx.get<double>("target") > ctx.get<double>("pos") ? 1.0 : -1.0);
+    return Status::Running;
+  }
+  void on_stop(TickContext& ctx, StopReason why) override {
+    ctx.fault("stop " + std::to_string(std::to_underlying(why)));
+  }
+};
+struct IsTrue : Condition {
+  bool evaluate(TickContext& ctx) override { return ctx.get<bool>("flag"); }
+};
+// Returns what its `says` port says: success, failure, running or throw.
+struct Fixed : Node {
+  Status tick(TickContext& ctx) override {
+    const auto says = ctx.get<std::string>("says");
+    if (says == "throw") {
+      throw std::runtime_error("boom");
+    }
+    if (says == "running") {
+      return Status::Running;
+    }
+    return says == "success" ? Status::Success : Status::Failure;
+  }
+  void stop(TickContext& ctx, StopReason /*why*/) override { ctx.fault("fixed stopped"); }
+};
+
+Registry make_registry(Platform& platform) {
+  Registry registry;
+  add_composites(registry);
+  registry.add(
+      IoManifest{.name = "fake",
+                 .description = "",
+                 .telemetry = {telemetry("nav.pos", Type::Float, "metres", 0.25)},
+                 .commands = {command("cmd.speed", Type::Float, "m/s", 0.25, std::int64_t{0})},
+                 .make = [&platform](Ingest& ingest, const Settings& /*settings*/) {
+                   return std::make_unique<FakeIo>(ingest, platform);
+                 }});
+  const std::vector<Port> go_to{
+      in("target", Type::Float, "metres"), in("pos", Type::Float, "metres", Ref{"nav.pos"}),
+      out("speed", Type::Float, "m/s", Ref{"cmd.speed"}), out("arrived", Type::Bool, "")};
+  const auto add = [&registry](std::string name, Kind kind, std::vector<Port> ports,
+                               std::function<std::unique_ptr<Node>()> factory) {
+    registry.add(NodeManifest{.name = std::move(name),
+                              .kind = kind,
+                              .description = "",
+                              .ports = std::move(ports),
+                              .make = std::move(factory)});
+  };
+  add("GoTo", Kind::Action, go_to, make<GoTo>);
+  add("IsTrue", Kind::Condition, {in("flag", Type::Bool, "")}, make<IsTrue>);
+  add("Fixed", Kind::Action, {in("says", Type::String, "")}, make<Fixed>);
+  return registry;
+}
+
+NodeDef node(std::string type, std::map<std::string, Binding, std::less<>> ports = {},
+             std::vector<NodeDef> children = {}) {
+  return {.type = std::move(type), .ports = std::move(ports), .children = std::move(children)};
+}
+NodeDef go_to(double target) { return node("GoTo", {{"target", target}}); }
+NodeDef fixed(std::string says) { return node("Fixed", {{"says", std::move(says)}}); }
+
+struct EngineTest : testing::Test {
+  // Compiles and starts a mission.
+  void start(NodeDef root, std::map<std::string, Type, std::less<>> keys = {}) {
+    auto tree =
+        compile({.name = "test", .keys = std::move(keys), .root = std::move(root)}, registry);
+    ASSERT_TRUE(tree.has_value()) << tree.error().front();
+    engine.start(*std::move(tree));
+  }
+  // Ticks until the root stops running, at most `limit` times. Returns the last result.
+  std::optional<Status> run(int limit = 100) {
+    std::optional<Status> result = Status::Running;
+    for (; limit > 0 && result == Status::Running; --limit) {
+      result = tick();
+    }
+    return result;
+  }
+  std::optional<Status> tick() { return engine.tick(now += FakeIo::kPeriod); }
+
+  template <class E>
+  [[nodiscard]] std::vector<E> seen() const {
+    std::vector<E> found;
+    for (const Event& event : events) {
+      if (const auto* match = std::get_if<E>(&event)) {
+        found.push_back(*match);
+      }
+    }
+    return found;
+  }
+  [[nodiscard]] bool faulted(std::string_view what) const {
+    return std::ranges::any_of(seen<Fault>(),
+                               [what](const Fault& fault) { return fault.what.contains(what); });
+  }
+
+  Platform platform;
+  Registry registry = make_registry(platform);
+  std::vector<Event> events;
+  double now = 0;
+  Engine engine{registry, [this](double /*now*/, const std::vector<Event>& batch) {
+                  events.insert(events.end(), batch.begin(), batch.end());
+                }};
+};
+
+TEST_F(EngineTest, CompilerReportsEveryMistake) {
+  const auto tree = compile(
+      {.name = "bad",
+       .keys = {{"flag", Type::Bool}, {"count", Type::Int}},
+       .root = node("Sequence", {{"memory", std::int64_t{1}}, {"nope", true}},
+                    {node("Sequence"),                                      // no children
+                     node("Missing", {}, {node("Missing")}),                // unknown type, twice
+                     node("GoTo"),                                          // target is required
+                     node("GoTo", {{"target", 1.0}, {"pos", Ref{"gps"}}}),  // undeclared key
+                     node("GoTo", {{"target", 1.0}, {"speed", Ref{"nav.pos"}}}),  // telemetry
+                     node("GoTo", {{"target", 1.0}, {"speed", 2.0}}),  // literal on an output
+                     node("GoTo", {{"target", Ref{"count"}}}),         // int key, float port
+                     node("IsTrue", {{"flag", Ref{"flag"}}}),          // nobody writes flag
+                     node("Fixed", {{"says", "running"}}, {fixed("success")})})},  // a child
+      registry);
+  ASSERT_FALSE(tree.has_value());
+  const std::string errors = testing::PrintToString(tree.error());
+  EXPECT_EQ(tree.error().size(), 12) << errors;
+  for (const char* expected : {"node 3 (Missing): unknown node type", "port 'target' is required",
+                               "needs key 'gps'", "cannot write telemetry key 'nav.pos'",
+                               "key 'flag' is read but never written", "no port 'nope'"}) {
+    EXPECT_TRUE(errors.contains(expected)) << expected;
+  }
+  EXPECT_FALSE(
+      compile({.name = "shadow", .keys = {{"nav.pos", Type::Float}}, .root = go_to(1)}, registry));
+}
+
+TEST_F(EngineTest, CompilerFlattensDepthFirstAndResolvesPorts) {
+  const auto tree =
+      compile({.name = "ok",
+               .keys = {},
+               .root = node("Sequence", {}, {node("Fallback", {}, {go_to(1)}), fixed("success")})},
+              registry);
+  ASSERT_TRUE(tree.has_value());
+  ASSERT_EQ(tree->nodes.size(), 4);
+  EXPECT_EQ(tree->nodes[0].children, (std::vector<std::size_t>{1, 3}));
+  EXPECT_EQ(tree->nodes[2].manifest->name, "GoTo");
+  EXPECT_EQ(std::get<Value>(tree->nodes[2].ports[0]), Value{1.0});  // the int became a float
+  EXPECT_TRUE(std::holds_alternative<std::size_t>(tree->nodes[2].ports[1]));  // nav.pos default
+}
+
+TEST_F(EngineTest, MissionDrivesThePlatformThenCommandsDecayToTheFailsafe) {
+  start(node("Sequence", {}, {go_to(1), go_to(0.5)}));
+  EXPECT_EQ(run(), Status::Success);
+  EXPECT_NEAR(platform.pos, 0.5, 0.11);
+  EXPECT_EQ(tick(), std::nullopt);  // idle
+  EXPECT_EQ(platform.speed, -1.0);  // within max_age_s the last command holds
+  tick();
+  tick();
+  EXPECT_EQ(platform.speed, 0.0);  // then the failsafe
+  EXPECT_FALSE(seen<KeyWritten>().empty());
+  EXPECT_EQ(seen<Fault>().size(), 2);  // each GoTo reported its stop, nothing else
+}
+
+TEST_F(EngineTest, SequenceWithoutMemoryRechecksFromTheFirstChild) {
+  // Without memory the first leg restarts as soon as the second moves away, preempting it forever.
+  start(node("Sequence", {{"memory", false}}, {go_to(0.3), go_to(0)}));
+  EXPECT_EQ(run(), Status::Running);
+  EXPECT_TRUE(faulted("stop 1"));  // StopReason::Preempted
+}
+
+TEST_F(EngineTest, FallbackTriesTheNextChildAndPrivateKeysCarryValues) {
+  const NodeDef arrive =
+      node("Fallback", {},
+           {fixed("failure"), node("GoTo", {{"target", 0.3}, {"arrived", Ref{"arrived"}}})});
+  const NodeDef check = node("IsTrue", {{"flag", Ref{"arrived"}}});
+  start(node("Sequence", {}, {arrive, check}), {{"arrived", Type::Bool}});
+  EXPECT_EQ(run(), Status::Success);
+  // A new mission starts with its keys unset, and reading an unset key fails the node.
+  start(node("Sequence", {}, {check, arrive}), {{"arrived", Type::Bool}});
+  EXPECT_EQ(run(), Status::Failure);
+  EXPECT_TRUE(faulted("'flag' has no value"));
+}
+
+TEST_F(EngineTest, FallbackWithoutMemoryPreemptsWhenAnEarlierChildSucceeds) {
+  const std::vector<NodeDef> children{
+      node("IsTrue", {{"flag", Ref{"arrived"}}}),
+      node("Parallel", {},
+           {node("GoTo", {{"target", 0.3}, {"arrived", Ref{"arrived"}}}), fixed("running")})};
+  start(node("Fallback", {}, children), {{"arrived", Type::Bool}});
+  EXPECT_EQ(run(20), Status::Running);  // with memory the condition is never looked at again
+  start(node("Fallback", {{"memory", false}}, children), {{"arrived", Type::Bool}});
+  events.clear();
+  EXPECT_EQ(run(20), Status::Success);
+  EXPECT_TRUE(faulted("fixed stopped"));
+}
+
+TEST_F(EngineTest, ParallelFailsFastAndTheEngineStopsItsRunningChildren) {
+  start(node("Parallel", {}, {fixed("success"), fixed("running")}));
+  EXPECT_EQ(run(5), Status::Running);
+  start(node("Parallel", {}, {go_to(5), fixed("failure")}));
+  events.clear();
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_TRUE(faulted("stop 1"));
+  EXPECT_EQ(seen<StatusChanged>().back().status, Status::Failure);  // the root, last
+}
+
+TEST_F(EngineTest, FaultsFailTheNodeNotTheEngine) {
+  start(node("Fallback", {}, {fixed("throw"), fixed("success")}));
+  EXPECT_EQ(tick(), Status::Success);
+  EXPECT_TRUE(faulted("boom"));
+  EXPECT_TRUE(faulted("fixed stopped"));  // a node that throws is still stopped
+  // Two writers of one command key in a tick: the second fails.
+  start(node("Parallel", {}, {go_to(5), go_to(-5)}));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_TRUE(faulted("written twice"));
+}
+
+TEST_F(EngineTest, StaleTelemetryReadsAsUnsetAndBadSamplesAreFaults) {
+  start(go_to(5));
+  EXPECT_EQ(tick(), Status::Running);
+  platform.silent = true;
+  EXPECT_EQ(run(), Status::Failure);
+  EXPECT_TRUE(faulted("'pos' has no value"));
+  // Bad samples are faults too.
+  events.clear();
+  engine.push("cmd.speed", 1.0);                // not telemetry
+  engine.push("nav.depth", 1.0);                // unknown
+  engine.push("nav.pos", std::string{"here"});  // wrong type
+  tick();
+  EXPECT_EQ(seen<Fault>().size(), 3);
+}
+
+TEST_F(EngineTest, StopAndReplaceStopRunningActions) {
+  start(go_to(5));
+  tick();
+  engine.stop();
+  EXPECT_EQ(tick(), std::nullopt);
+  EXPECT_TRUE(faulted("stop 2"));  // StopReason::MissionStopped, reported with the next tick
+  start(go_to(5));
+  tick();
+  events.clear();
+  start(go_to(-5));
+  tick();
+  EXPECT_TRUE(faulted("stop 2"));
+  EXPECT_EQ(platform.speed, -1.0);
+}
+
+}  // namespace

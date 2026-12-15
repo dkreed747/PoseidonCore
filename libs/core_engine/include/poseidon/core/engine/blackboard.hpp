@@ -1,0 +1,62 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "poseidon/io.hpp"
+#include "poseidon/registry.hpp"
+#include "poseidon/value.hpp"
+
+namespace poseidon {
+
+// One typed, declared key. Nothing is created at runtime.
+struct Slot {
+  enum class Role : std::uint8_t { Private, Telemetry, Command };
+  Key key;
+  Role role = Role::Private;
+  std::optional<Value> value;
+  double written = 0;      // the time of the last write
+  std::uint64_t tick = 0;  // the tick number of the last write
+};
+
+// The world scope, fixed by the registered platform I/O, followed by one mission's private scope.
+// Only the tick thread touches it. Outputs see it read-only, as the Commands of this tick.
+class Blackboard final : public Commands {
+ public:
+  // Throws std::invalid_argument when two I/O manifests declare the same key.
+  explicit Blackboard(const Registry& registry);
+  // Replaces the private scope with these keys, all unset. False if a name is already a world key.
+  bool open(const std::map<std::string, Type, std::less<>>& keys);
+
+  [[nodiscard]] std::optional<std::size_t> find(std::string_view name) const;
+  [[nodiscard]] const Slot& slot(std::size_t index) const { return slots_.at(index); }
+
+  // The one read rule: the value while it is younger than the key's max age, then the failsafe,
+  // then null. So stale telemetry reads as unset and an unwritten command decays to its failsafe.
+  [[nodiscard]] const Value* read(std::size_t index) const;
+  [[nodiscard]] const Value* get(std::string_view key) const override;
+  // Throws std::runtime_error on a value of the wrong type, and on a second write to a command
+  // key in one tick.
+  const Value& write(std::size_t index, const Value& value);
+
+  // The clock every read and write uses. A tick starts by advancing it.
+  void advance(double now) {
+    now_ = now;
+    ++tick_;
+  }
+  [[nodiscard]] double now() const override { return now_; }
+  [[nodiscard]] std::uint64_t tick() const { return tick_; }
+
+ private:
+  std::vector<Slot> slots_;
+  std::map<std::string, std::size_t, std::less<>> index_;
+  double now_ = 0;
+  std::uint64_t tick_ = 0;
+};
+
+}  // namespace poseidon
