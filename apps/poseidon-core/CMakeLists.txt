@@ -78,6 +78,11 @@ file(WRITE ${api}/fallback.yaml
   "poseidon: 1\ntree: away\nroot: { type: MoveToWaypoint, ports: { target: [500, 0, 0] } }\n")
 file(WRITE ${api}/platform.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml }\n")
+# The same Core with a folder for its restart record, and one whose restart policy is to wait.
+set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
+file(MAKE_DIRECTORY ${api}/state)
+file(WRITE ${api}/restart.yaml "core: { ${named}, state: state }\n")
+file(WRITE ${api}/idle.yaml "core: { ${named}, state: state, restart: idle }\n")
 set(zenoh "scouting: { multicast: { enabled: false } }")
 file(WRITE ${api}/core.json5
   "{ mode: 'peer', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")

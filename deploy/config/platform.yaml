@@ -1,3 +1,14 @@
-# Who this Core is on the network (uuidgen makes an id), and its simulated ocean's current.
-core: { id: 7c3e1a52-4b8d-4f0e-9a61-d2f5c8b7e394, name: auv1 }
+# Its simulated ocean's current, and the Core's own settings:
+#   id, name      who this Core is on the network (uuidgen makes an id)
+#   fallback      the tree, beside this file, that takes over when a mission fails
+#   max_seconds   the longest a mission may run before it is stopped and has failed
+#   state         the folder for the record of the mission in flight. A Core that restarts
+#                 mid-mission finds it, reports it and flies the fallback tree
+#   restart       `idle` makes such a Core wait for a command instead
+core:
+  id: 7c3e1a52-4b8d-4f0e-9a61-d2f5c8b7e394
+  name: auv1
+  fallback: fallback.yaml
+  max_seconds: 3600
+  state: /var/lib/poseidon/state
 sim: { current: [-0.1, 0.25] }

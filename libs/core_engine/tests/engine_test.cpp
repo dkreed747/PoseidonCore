@@ -357,6 +357,20 @@ TEST_F(EngineTest, AFailedMissionHandsOverToTheFallbackTree) {
   EXPECT_EQ(run(), Status::Success);
 }
 
+// What a restarted Core does: the fallback tree with no mission before it.
+TEST_F(EngineTest, FliesTheFallbackTreeOnItsOwnWhenNothingRuns) {
+  EXPECT_FALSE(engine.fall_back());  // there is none
+  engine.set_fallback(compiled(go_to(0.3)));
+  start(go_to(5));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_FALSE(engine.fall_back());  // a mission is flying
+  engine.stop();
+  EXPECT_TRUE(engine.fall_back());
+  EXPECT_EQ(run(), Status::Success);
+  EXPECT_TRUE(seen<Started>().back().fallback);
+  EXPECT_FALSE(engine.active());  // and nothing follows it
+}
+
 TEST_F(EngineTest, NoFallbackFollowsASuccessAStopOrAFailedFallback) {
   engine.set_fallback(compiled(fixed("failure")));
   start(fixed("success"));

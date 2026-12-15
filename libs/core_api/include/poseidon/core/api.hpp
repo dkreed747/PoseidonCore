@@ -42,6 +42,8 @@ class Api {
   // engine is still active. Call after each tick.
   void publish(double now, std::optional<Status> result, const std::vector<Event>& events,
                bool active);
+  // The name of the mission last started, empty if none was since the Core started.
+  [[nodiscard]] std::string mission() const;
 
  private:
   struct State;

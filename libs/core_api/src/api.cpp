@@ -700,6 +700,11 @@ Api::Api(const Registry& registry, const Library& library, const Identity& ident
 
 Api::~Api() = default;
 
+std::string Api::mission() const {
+  const std::uint32_t started = state_->summary.library_id();
+  return started == 0 ? "" : state_->saved.at(started - 1)->first;
+}
+
 void Api::serve(Engine& engine) {
   for (auto& [waiting, answer] : state_->operations) {
     while (!state_->commanded) {

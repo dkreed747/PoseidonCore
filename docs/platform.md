@@ -81,6 +81,10 @@ period: 10 Hz and 20 Hz runs differ slightly.
 - `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends
   itself: 2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A node or an output that blocks would otherwise leave a Core that answers
   nobody, a stop included.
+- `state` under `core:` is a folder, beside the file unless absolute, where the Core records the
+  mission in flight. A Core that starts and finds the record was interrupted: it reports a fault
+  and flies the fallback tree, or waits with `restart: idle`. Without `state` it starts idle and
+  remembers nothing.
 - `comms.connected` is true within 1 m of the surface.
 - An unknown setting, a value of the wrong shape, a negative rate, power or capacity, or a
   `battery` outside 0 to 1 fails at startup.

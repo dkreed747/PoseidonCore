@@ -2,6 +2,42 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 Restart: the Core knows a mission was interrupted
+
+Fourth fix from the prototype review. A Core killed mid-mission came back idle, with nothing
+remembered and nothing said.
+
+```mermaid
+flowchart LR
+  fly["mission flies<br/>record: 0 route"] -->|"crash, kill,<br/>watchdog"| boot["Core starts,<br/>finds the record"]
+  boot -->|"restart 1 to 3"| back["fault + fallback tree<br/>record: n route"]
+  boot -->|"restart 4, or<br/>restart: idle"| idle["fault + idle<br/>no record"]
+  back -->|"ends, or a stop"| none["no record"]
+  back -->|"up for 100 ticks"| steady["record: 0 route"]
+```
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| The record is one file, `interrupted` in the `state` folder: a count and the mission's name | The Core needs to know only that something flew, and what to call it | The interrupted mission is recorded on the volume |
+| It is there while the mission or the fallback tree after it flies, and written before the tick is published | A mission a client saw running is on record. A crash in the fallback tree is an interruption too | Not specified |
+| A start that finds it raises a fault, `a restart of the Core interrupted mission 'X': ...` | It reaches every client as an event and in the summary's fault count, with no new message | Reported to clients, cause `restart` |
+| `restart: fallback` (the default) flies the fallback tree, `restart: idle` waits | Architecture default: the fallback tree if one is configured, otherwise idle | The same |
+| The fourth start in a row that finds the record stays idle. A Core up for 100 ticks starts the count again | R6: a tree that ends the Core every time must not fly forever | Count boots that did not reach N healthy ticks |
+| SIGINT and SIGTERM remove the record | The Core was told to end and stops the mission itself. Nothing was interrupted | Not specified |
+| Without `state` nothing is kept | The headless flight and the tests need no folder | Not specified |
+| `deploy/` now has a fallback tree, a time limit of an hour and a `state` volume | The review found the shipped example had none of the three | Not specified |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| `restart: resume`, the interrupted mission again from its root | It needs the mission as it was flown, live edits included, which nothing saves yet |
+| The cause `restart` on mission events (number 5 is reserved in Triton) and the mission's ID in the summary | A wire change. The fault names the mission |
+| Settings changed over the API that survive a restart (R12) | Settings come from the file only |
+| A record that survives power loss mid-write | The file is renamed into place, not synced |
+
 ## 2026-12-15 Real time: a late tick is skipped, not caught up
 
 Third fix from the prototype review. The served Core counted time in ticks and, after a stall,

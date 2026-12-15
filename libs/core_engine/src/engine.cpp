@@ -113,6 +113,14 @@ bool Engine::start(Tree tree, bool replace) {
   return true;
 }
 
+bool Engine::fall_back() {
+  if (active_ || fallback_.nodes.empty()) {
+    return false;
+  }
+  load(fallback_, true);
+  return true;
+}
+
 void Engine::load(Tree tree, bool fallback) {
   tree_ = std::move(tree);
   board_.open(tree_.keys);

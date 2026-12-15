@@ -77,6 +77,9 @@ class Engine final : public Ingest {
   // The tree kept ready to take over, one tick later, when a mission fails. It does not follow a
   // success or a stop, and nothing follows it. An empty tree: none.
   void set_fallback(Tree tree) { fallback_ = std::move(tree); }
+  // Starts the fallback tree with no mission before it, as after a restart of the Core. False,
+  // and nothing changes, if there is none or something is running.
+  bool fall_back();
   // The longest a mission may run, in seconds, before it is stopped and has failed. The fallback
   // tree has no limit.
   void set_time_limit(double seconds) { time_limit_ = seconds; }
