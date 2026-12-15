@@ -63,7 +63,7 @@ std::string uuid_bytes(const std::string& text) {
     bytes.push_back(static_cast<char>(byte));
   }
   if (bytes.size() != 16 || uuid_text(bytes) != text) {
-    throw std::runtime_error("not a UUID: '" + text + "'");
+    throw std::runtime_error("not a lowercase UUID: '" + text + "'");
   }
   return bytes;
 }

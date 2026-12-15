@@ -4,6 +4,7 @@
 #include <cctype>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -73,13 +74,17 @@ Client station() {
       named != nullptr
           ? std::filesystem::path{named}
           : std::filesystem::path{home != nullptr ? home : "."} / ".config/poseidon/station";
-  if (std::string text; std::ifstream{file} >> text) {
-    return Client{uuid_bytes(text)};
+  std::string text;
+  std::string kept;
+  try {
+    kept = std::ifstream{file} >> text ? uuid_bytes(text) : "";
+  } catch (const std::runtime_error&) {  // never a reason not to stop a mission
+    std::cerr << "poseidon: " << file << " holds no station ID, so this station is a new one\n";
   }
-  Client client;
+  Client client{kept};
   std::error_code failed;  // the write below says so
   std::filesystem::create_directories(file.parent_path(), failed);
-  if (!(std::ofstream{file} << uuid_text(client.id()) << '\n')) {
+  if (kept.empty() && !(std::ofstream{file} << uuid_text(client.id()) << '\n')) {
     std::cerr << "poseidon: cannot write " << file << ", so this station is new at every run\n";
   }
   return client;
@@ -121,7 +126,7 @@ struct Cli {
   Reply call(const std::string& operation, const Request& request = {},
              std::chrono::milliseconds timeout = kEdit) {
     auto reply = client.call<Reply>(core() + operation, request, timeout);
-    if (reply.header().code() != msg::RESULT_CODE_OK) {
+    if (reply.header().code() != msg::RESULT_CODE_OK && reply.header().code() != allowed) {
       throw std::runtime_error(
           std::format("refused, {}: {}", word(reply.header().code()), reply.header().message()));
     }
@@ -155,7 +160,8 @@ struct Cli {
   }
 
   Client client = station();
-  std::string wanted;  // --core
+  msg::ResultCode allowed = msg::RESULT_CODE_OK;  // a refusal `call` hands back to its caller
+  std::string wanted;                             // --core
   std::string prefix;
 };
 
@@ -360,7 +366,7 @@ msg::Value literal(std::string_view text) {
     value.set_bool_value(text == "true");
   } else if (const auto whole = number<std::int64_t>(text)) {
     value.set_int_value(*whole);
-  } else if (const auto real = number<double>(text)) {
+  } else if (const auto real = number<double>(text); real && std::isfinite(*real)) {
     value.set_float_value(*real);
   } else {
     value.set_string_value(std::string{text});
@@ -412,19 +418,26 @@ int tree(Cli& cli, Args args) {
   return 0;
 }
 
-// Sends the ops as one edit of a saved mission, made against the revision the Core has now.
+// Sends the ops as one edit of a saved mission, made against the revision the Core has now. If
+// another client's edit came in between, it reads the revision again, three times at most.
 int edit(Cli& cli, const std::string& name, msg::EditTreeRequest request) {
-  const msg::TreeDefinition tree = get(cli, name);
-  request.set_library_id(tree.library_id());
-  request.set_base_revision(tree.revision());
-  const auto reply = cli.call<msg::EditTreeReply, msg::EditTreeRequest>("tree/edit", request);
-  std::cout << std::format("{} is at revision {}{}", tree.name(), reply.revision(),
-                           reply.live() ? ", live" : "");
-  for (const std::uint32_t node : reply.assigned()) {
-    std::cout << ", new node " << node;
+  for (int tries = 3;; --tries) {
+    const msg::TreeDefinition tree = get(cli, name);
+    request.set_library_id(tree.library_id());
+    request.set_base_revision(tree.revision());
+    cli.allowed = tries > 0 ? msg::RESULT_CODE_STALE_REVISION : msg::RESULT_CODE_OK;
+    const auto reply = cli.call<msg::EditTreeReply, msg::EditTreeRequest>("tree/edit", request);
+    if (reply.header().code() != msg::RESULT_CODE_OK) {
+      continue;
+    }
+    std::cout << std::format("{} is at revision {}{}", tree.name(), reply.revision(),
+                             reply.live() ? ", live" : "");
+    for (const std::uint32_t node : reply.assigned()) {
+      std::cout << ", new node " << node;
+    }
+    std::cout << '\n';
+    return 0;
   }
-  std::cout << '\n';
-  return 0;
 }
 
 int set(Cli& cli, Args args) {
@@ -441,7 +454,11 @@ int insert(Cli& cli, Args args) {
   msg::EditTreeRequest request;
   msg::InsertNode& insert = *request.add_ops()->mutable_insert();
   insert.set_parent(node_id(args[1]));
-  insert.set_position(number<std::uint32_t>(args[2]).value_or(UINT32_MAX));  // `end` is last
+  const auto position = number<std::uint32_t>(args[2]);
+  if (!position && args[2] != "end") {
+    throw std::runtime_error("'" + args[2] + "' is not a position: a number from 0, or `end`");
+  }
+  insert.set_position(position.value_or(UINT32_MAX));
   insert.mutable_node()->set_type(args[3]);
   for (const std::string& written : args.subspan(4)) {
     *insert.mutable_node()->add_ports() = binding(written);
@@ -532,7 +549,10 @@ int main(int argc, char** argv) {
     std::ostream& out = help ? std::cout : std::cerr;
     out << "usage: poseidon [--core <name|id>] <command>\n";
     for (const Command& known : kCommands) {
-      out << std::format("  {:<24}{}\n", known.usage, known.does);
+      // A long usage has a line of its own.
+      out << std::format(
+          "  {:<24}{}{}\n", known.usage, known.usage.size() > 22 ? "\n" : "",
+          known.usage.size() > 22 ? std::format("{:26}{}", "", known.does) : known.does);
     }
     return help ? 0 : 2;
   }

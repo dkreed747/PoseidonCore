@@ -7,6 +7,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <future>
 #include <memory>
 #include <string>
@@ -159,6 +160,16 @@ TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
   EXPECT_EQ(done("take"), mine + here + "\n");
   EXPECT_EQ(done("release"), "control is with nobody\n");
   EXPECT_EQ(other("start hop").second, "hop started\n");
+
+  // A station file that holds no ID is no reason not to stop: the station gets a new one.
+  for (const char* bad : {"garbage", "5B0C7A2E-91D3-4F6A-8E24-3C1D9F7B6A50"}) {
+    std::ofstream{CLI_DIR "/station-b"} << bad;
+    const auto [code, printed] = other("stop");
+    EXPECT_EQ(code, 0);
+    EXPECT_TRUE(printed.starts_with("poseidon: \"" CLI_DIR "/station-b\" holds no station ID"))
+        << printed;
+    EXPECT_NE(other("take").second.substr(mine.size(), 36), there);
+  }
 }
 
 TEST_F(CliTest, SaysWhatItCannotDo) {
@@ -170,11 +181,17 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
     EXPECT_EQ(printed.find("usage: poseidon"), 0);
     EXPECT_NE(printed.find("\n  start <tree> [--watch]  starts a saved mission"),
               std::string::npos);
+    EXPECT_NE(printed.find("\n  set <mission> <node> <port=value>...\n" + std::string(26, ' ') +
+                           "binds ports"),
+              std::string::npos);
   }
-  const std::array<std::pair<const char*, const char*>, 6> refused{{
+  const std::array<std::pair<const char*, const char*>, 9> refused{{
+      {"set hop 1 speed=nan", "poseidon: refused, validation failed: "},
+      {"set hop 1 speed=inf", "poseidon: refused, validation failed: "},
+      {"insert hop 1 edn Loiter", "poseidon: 'edn' is not a position"},
       {"tree nowhere", "poseidon: no saved tree is 'nowhere'"},
       {"remove hop one", "poseidon: 'one' is not a node ID"},
-      {"pass me", "poseidon: not a UUID: 'me'"},
+      {"pass me", "poseidon: not a lowercase UUID: 'me'"},
       {"start nowhere", "poseidon: no saved tree is 'nowhere'"},
       {"start LoiterFor", "poseidon: refused, wrong kind: 'LoiterFor' is a subtree"},
       {"--core auv2 trees", "poseidon: no Core is 'auv2'. There is auv1 (5b0c7a2e-"},

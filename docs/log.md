@@ -27,9 +27,9 @@ sequenceDiagram
 | --- | --- | --- |
 | A station is a file with one UUID, written at the first run: `$POSEIDON_STATION`, else `~/.config/poseidon/station` | Control outlives a run. A second station on one machine is a second file | One client ID per installation |
 | `Client` takes the ID. The CLI owns the file | The library still touches no disk | Not specified |
-| An edit command reads the mission, then edits against that revision | Node IDs survive edits, so `remove demo 7` means the same node whoever edited in between | The client holds the revision it read |
+| An edit command reads the mission, then edits against that revision. Stale: it reads again, three times at most | Node IDs survive edits, so `remove demo 7` means the same node whoever edited in between | The client holds the revision it read |
 | One command is one atomic edit: `set` with several ports, or one `insert`, or one `remove` | No edit script format to own | Batched ops |
-| `insert` adds one node with its ports. A subtree is built insert by insert | A saved subtree is already one node | A node with children |
+| `insert` adds one node with its ports. A branch is built insert by insert | No tree syntax to own on a command line | A node with children |
 | Values are written as `tree` prints them: `true`, `3`, `1.5`, `[60,40,5]`, `$key`, else a string | Copy from `tree`, paste into `set` | Not specified |
 | In compose the station files live in a named volume, and `STATION=b` picks another | `run --rm` throws the container away | Not specified |
 
@@ -41,11 +41,13 @@ sequenceDiagram
 | A way to write a string that reads as a number, a list or a key | `3` is sent as the integer 3 |
 | Node type names in `watch` | Node IDs, which `tree` explains |
 | A name for a station | Its UUID, which `take` prints |
+| Inserting a saved subtree | The Core refuses it as an unknown node type, though `nodes` lists it |
 
 **Pain points**
 
-- A file that cannot be written leaves the CLI with a new ID at every run. It warns and goes on,
-  so `take` then holds control for one command.
+- A station file that cannot be written, or holds no ID, leaves the CLI with a new ID. It warns
+  and goes on, because a stop must never wait on a file. A `take` can then hold control for one
+  command.
 - Two first runs at once write two IDs to one file. The later one wins.
 - Station B's first `take` in the demo is also what creates B. `pass` needs B's ID first.
 
