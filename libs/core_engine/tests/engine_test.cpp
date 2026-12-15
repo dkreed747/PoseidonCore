@@ -112,6 +112,20 @@ NodeDef node(std::string type, std::map<std::string, Binding, std::less<>> ports
 }
 NodeDef go_to(double target) { return node("GoTo", {{"target", target}}); }
 NodeDef fixed(std::string says) { return node("Fixed", {{"says", std::move(says)}}); }
+// The node with an id, which is what lets a live edit know it again.
+NodeDef named(std::uint32_t name, NodeDef def) {
+  def.id = name;
+  return def;
+}
+// A Sequence, id 1, of legs to these targets, with ids from 2.
+NodeDef legs(const std::vector<double>& targets, std::string type = "Sequence") {
+  NodeDef route = named(1, node(std::move(type)));
+  for (const double target : targets) {
+    route.children.push_back(
+        named(static_cast<std::uint32_t>(route.children.size() + 2), go_to(target)));
+  }
+  return route;
+}
 
 struct EngineTest : testing::Test {
   [[nodiscard]] Tree compiled(NodeDef root,
@@ -351,6 +365,93 @@ TEST_F(EngineTest, AMissionPastItsTimeLimitIsStoppedAndHasFailed) {
   EXPECT_TRUE(faulted("stop 2"));
   EXPECT_EQ(run(30), Status::Running);  // the fallback tree has no limit
   EXPECT_LT(platform.pos, -1);
+}
+
+TEST_F(EngineTest, ALiveEditKeepsTheStateOfEveryNodeItDoesNotTouch) {
+  EXPECT_FALSE(engine.edit(compiled(legs({1, 3}))));  // nothing is running
+  start(legs({1, 3}));
+  tick();
+  tick();
+  events.clear();
+  EXPECT_TRUE(engine.edit(compiled(legs({1, 2}))));  // the leg ahead gets another target
+  tick();
+  EXPECT_EQ(seen<Edited>().size(), 1);
+  EXPECT_TRUE(seen<StatusChanged>().empty());  // the running leg and the Sequence never noticed
+  EXPECT_FALSE(faulted("stop"));
+  EXPECT_EQ(run(), Status::Success);
+  EXPECT_NEAR(platform.pos, 2, 0.15);
+  EXPECT_FALSE(faulted("stop 3"));  // StopReason::Edited
+
+  start(legs({5, 7}));
+  tick();
+  events.clear();
+  EXPECT_TRUE(engine.edit(compiled(legs({1, 7}))));  // the running leg itself
+  tick();
+  EXPECT_TRUE(faulted("stop 3"));
+  ASSERT_EQ(seen<StatusChanged>().size(), 2);  // stopped, then started again with its new target
+  EXPECT_EQ(seen<StatusChanged>().front().node, 1);
+  EXPECT_EQ(seen<StatusChanged>().front().status, std::nullopt);
+  EXPECT_TRUE(std::holds_alternative<Edited>(events.at(2)));  // after the stop and its fault
+  EXPECT_EQ(platform.speed, -1.0);
+  // What an edit cannot be: a tree with other keys. The mission flies on as it was.
+  EXPECT_FALSE(engine.edit(compiled(legs({9}), {{"flag", Type::Bool}})));
+  EXPECT_EQ(run(), Status::Success);
+  EXPECT_NEAR(platform.pos, 7, 0.15);
+}
+
+TEST_F(EngineTest, AChildAddedBehindTheRunningOneLeavesItsParentWhereItIs) {
+  start(legs({1, 2}));
+  while (platform.pos < 1.5) {
+    tick();
+  }
+  events.clear();
+  EXPECT_TRUE(engine.edit(compiled(legs({1, 2, 3}))));  // a third leg, id 4
+  EXPECT_EQ(run(), Status::Success);
+  EXPECT_FALSE(faulted("stop 3"));
+  EXPECT_NEAR(platform.pos, 3, 0.15);
+
+  // A child added before the running one makes its parent new, so it starts from its first child.
+  start(legs({4, 5}));
+  while (platform.pos < 4.5) {
+    tick();
+  }
+  NodeDef detour = legs({4, 5});
+  detour.children.insert(detour.children.begin(), named(9, go_to(3.5)));
+  EXPECT_TRUE(engine.edit(compiled(detour)));
+  tick();
+  EXPECT_TRUE(faulted("stop 3"));
+  EXPECT_EQ(platform.speed, -1.0);
+
+  // A removed node is stopped, with everything below it. It had a status, so its parent is new
+  // too, and starts the leg again.
+  NodeDef both = legs({9}, "Parallel");
+  both.children.push_back(named(7, node("Sequence", {}, {named(8, fixed("running"))})));
+  start(both);
+  tick();
+  events.clear();
+  EXPECT_TRUE(engine.edit(compiled(legs({9}, "Parallel"))));
+  tick();
+  EXPECT_TRUE(faulted("fixed stopped"));
+  EXPECT_TRUE(faulted("stop 3"));
+  EXPECT_EQ(platform.speed, 1.0);
+}
+
+TEST_F(EngineTest, CompilerRefusesAnIdUsedTwiceAndATreeTooDeep) {
+  const auto twice = compile({.name = "twice", .keys = {}, .root = legs({1, 2, 3}, "Missing")},
+                             registry);  // an error names a node by its id
+  EXPECT_TRUE(testing::PrintToString(twice.error()).contains("node 1 (Missing)"));
+  NodeDef same = legs({1, 2});
+  same.children.back().id = 2;
+  const auto tree = compile({.name = "same", .keys = {}, .root = same}, registry);
+  ASSERT_FALSE(tree.has_value());
+  EXPECT_TRUE(tree.error().front().contains("node 2 (GoTo): its id is used twice"));
+  NodeDef deep = go_to(1);
+  for (std::size_t level = 0; level < kMaxDepth; ++level) {
+    deep = node("Sequence", {}, {deep});
+  }
+  const auto tall = compile({.name = "deep", .keys = {}, .root = deep}, registry);
+  ASSERT_FALSE(tall.has_value());
+  EXPECT_EQ(tall.error().size(), 1);
 }
 
 TEST(EngineSettings, EachIoIsMadeWithTheSettingsFiledUnderItsName) {

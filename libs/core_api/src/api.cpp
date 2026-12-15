@@ -1,11 +1,14 @@
 #include "poseidon/core/api.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <limits>
+#include <map>
+#include <optional>
 #include <regex>
 #include <stdexcept>
 #include <utility>
@@ -20,9 +23,8 @@ namespace {
 namespace msg = triton::v1;
 using Queryable = zenoh::Queryable<zenoh::channels::FifoHandler<zenoh::Query>>;
 
-constexpr std::uint32_t kSchemaRevision = 1;
-constexpr std::uint32_t kRevision = 1;  // a saved tree has one revision until trees are edited
-constexpr double kSummaryPeriod = 1.0;  // seconds
+constexpr std::uint32_t kSchemaRevision = 2;  // 2: tree/get and tree/edit
+constexpr double kSummaryPeriod = 1.0;        // seconds
 constexpr std::size_t kWaitingRequests = 16;  // per operation. Zenoh holds the rest back
 
 // The 16 bytes of a UUID written as text.
@@ -62,17 +64,139 @@ void describe(msg::NodeManifest& node, const std::string& type, msg::NodeKind ki
   }
 }
 
-// A node's ID on the wire: its index in the engine's tree plus one, so that 0 can mean "no node".
-std::uint32_t wire_id(std::size_t index) { return static_cast<std::uint32_t>(index + 1); }
-
-// Which nodes are behaviors: the ones without children.
-std::vector<bool> leaves_of(const Tree& tree) {
-  std::vector<bool> leaves;
-  leaves.reserve(tree.nodes.size());
+// How the events show each node of a tree, by its index in the engine.
+struct Shown {
+  std::uint32_t id;  // on the wire. Never 0, which means "no node"
+  bool leaf;         // a behavior: a node without children
+};
+// A tree whose nodes have no IDs, the fallback tree, shows them as their index plus one.
+std::vector<Shown> shape_of(const Tree& tree) {
+  std::vector<Shown> shape;
+  shape.reserve(tree.nodes.size());
   for (const Tree::Node& node : tree.nodes) {
-    leaves.push_back(node.children.empty());
+    const auto place = static_cast<std::uint32_t>(shape.size() + 1);
+    shape.push_back({.id = node.id != 0 ? node.id : place, .leaf = node.children.empty()});
   }
-  return leaves;
+  return shape;
+}
+
+// A mission as the Core starts and edits it: its subtrees expanded and every node numbered.
+struct Draft {
+  TreeDef def;
+  std::uint32_t revision = 1;  // counts its edits
+  std::uint32_t next_id = 1;
+};
+// Gives an ID to every node at or below `node` that has none, depth first.
+void number(NodeDef& node, Draft& draft, google::protobuf::RepeatedField<std::uint32_t>* given) {
+  if (node.id == 0) {
+    node.id = draft.next_id++;
+    if (given != nullptr) {
+      given->Add(node.id);
+    }
+  }
+  for (NodeDef& child : node.children) {
+    number(child, draft, given);
+  }
+}
+// The node with that ID at or below `node`, or null.
+NodeDef* find(NodeDef& node, std::uint32_t wanted) {
+  NodeDef* found = node.id == wanted ? &node : nullptr;
+  for (std::size_t child = 0; found == nullptr && child < node.children.size(); ++child) {
+    found = find(node.children[child], wanted);
+  }
+  return found;
+}
+// Takes the node with that ID, and all below it, out from under `node`.
+bool remove(NodeDef& node, std::uint32_t wanted) {
+  if (std::erase_if(node.children, [wanted](const NodeDef& child) { return child.id == wanted; }) >
+      0) {
+    return true;
+  }
+  return std::ranges::any_of(node.children,
+                             [wanted](NodeDef& child) { return remove(child, wanted); });
+}
+
+// A binding between the wire and a tree definition. Nothing comes back for a value no port takes.
+std::optional<Binding> read(const msg::PortBinding& sent) {
+  if (!sent.has_literal()) {
+    return sent.has_key() ? Binding{Ref{.key = sent.key()}} : Binding{};
+  }
+  const msg::Value& literal = sent.literal();
+  switch (literal.kind_case()) {
+    case msg::Value::kBoolValue:
+      return Value{literal.bool_value()};
+    case msg::Value::kIntValue:
+      return Value{std::int64_t{literal.int_value()}};
+    case msg::Value::kFloatValue:
+      return Value{literal.float_value()};
+    case msg::Value::kStringValue:
+      return Value{literal.string_value()};
+    case msg::Value::kListValue:
+      break;
+    default:
+      return std::nullopt;
+  }
+  Vec items;
+  for (const msg::Value& item : literal.list_value().items()) {
+    if (!item.has_float_value() && !item.has_int_value()) {
+      return std::nullopt;
+    }
+    items.push_back(item.has_int_value() ? static_cast<double>(item.int_value())
+                                         : item.float_value());
+  }
+  return Value{std::move(items)};
+}
+void show(msg::PortBinding& sent, const Binding& binding) {
+  if (const auto* ref = std::get_if<Ref>(&binding)) {
+    sent.set_key(ref->key);
+  } else if (const auto* value = std::get_if<Value>(&binding)) {
+    msg::Value& literal = *sent.mutable_literal();
+    if (const auto* flag = std::get_if<bool>(value)) {
+      literal.set_bool_value(*flag);
+    } else if (const auto* whole = std::get_if<std::int64_t>(value)) {
+      literal.set_int_value(*whole);
+    } else if (const auto* real = std::get_if<double>(value)) {
+      literal.set_float_value(*real);
+    } else if (const auto* text = std::get_if<std::string>(value)) {
+      literal.set_string_value(*text);
+    } else {
+      msg::ValueList& list = *literal.mutable_list_value();
+      for (const double item : std::get<Vec>(*value)) {
+        list.add_items()->set_float_value(item);
+      }
+    }
+  }
+}
+// A node and all below it. A request's node has no ID yet, whatever it says.
+std::optional<NodeDef> read(const msg::NodeDefinition& sent) {
+  NodeDef node{.type = sent.type(), .ports = {}, .children = {}};
+  for (const msg::PortBinding& port : sent.ports()) {
+    const std::optional<Binding> binding = read(port);
+    if (!binding) {
+      return std::nullopt;
+    }
+    node.ports.insert_or_assign(port.port(), *binding);
+  }
+  for (const msg::NodeDefinition& below : sent.children()) {
+    std::optional<NodeDef> child = read(below);
+    if (!child) {
+      return std::nullopt;
+    }
+    node.children.push_back(*std::move(child));
+  }
+  return node;
+}
+void show(msg::NodeDefinition& sent, const NodeDef& node) {
+  sent.set_id(node.id);
+  sent.set_type(node.type);
+  for (const auto& [name, binding] : node.ports) {
+    msg::PortBinding& port = *sent.add_ports();
+    port.set_port(name);
+    show(port, binding);
+  }
+  for (const NodeDef& child : node.children) {
+    show(*sent.add_children(), child);
+  }
 }
 
 // The Zenoh session, configured by the file $ZENOH_CONFIG names if it is set. Zenoh logs its
@@ -101,7 +225,7 @@ struct Api::State {
   State(const Registry& nodes, const Library& trees, const Identity& identity, const Tree& fallback)
       : registry{&nodes},
         library{&trees},
-        leaves{std::vector<bool>{}, leaves_of(fallback)},
+        shapes{std::vector<Shown>{}, shape_of(fallback)},
         prefix{"poseidon/" + identity.id + "/v1/"},
         session{open()},
         summaries{publisher("status/summary", summary, zenoh::Priority::Z_PRIORITY_DATA_HIGH)},
@@ -126,6 +250,8 @@ struct Api::State {
     add("catalog/identity", &State::identify);
     add("catalog/nodes", &State::list_nodes);
     add("library/list", &State::list_trees);
+    add("tree/get", &State::get);
+    add("tree/edit", &State::edit);
     add("execution/start", &State::start);
     add("execution/stop", &State::stop);
     add("execution/state", &State::state);
@@ -200,22 +326,128 @@ struct Api::State {
       listed.set_library_id(static_cast<std::uint32_t>(reply.trees_size()));
       listed.set_name(tree->first);
       listed.set_kind(tree->second.interface ? msg::TREE_KIND_SUBTREE : msg::TREE_KIND_MISSION);
-      listed.set_revision(kRevision);
+      const auto draft = drafts.find(listed.library_id());
+      listed.set_revision(draft == drafts.end() ? 1 : draft->second.revision);
     }
+  }
+
+  // The draft of the mission with that library ID, made at its first use. Null, and the reply
+  // says why, if no mission has that ID or its subtrees do not expand.
+  template <class Reply>
+  Draft* draft(std::uint32_t wanted, Reply& reply) {
+    const TreeDef* mission = wanted - 1 < saved.size() ? &saved[wanted - 1]->second : nullptr;
+    if (mission == nullptr) {
+      refuse(reply, msg::RESULT_CODE_NOT_FOUND, "no saved tree has that library ID");
+    } else if (mission->interface) {
+      refuse(reply, msg::RESULT_CODE_WRONG_KIND, "'" + mission->name + "' is a subtree");
+    } else if (const auto found = drafts.find(wanted); found != drafts.end()) {
+      return &found->second;
+    } else if (auto whole = expand(*mission, *library, *registry); !whole) {
+      invalid(reply, whole.error());
+    } else {
+      Draft& made = drafts[wanted];
+      made.def = *std::move(whole);
+      number(made.def.root, made, nullptr);
+      return &made;
+    }
+    return nullptr;
+  }
+  template <class Reply>
+  static void invalid(Reply& reply, const std::vector<std::string>& why) {
+    std::string errors;
+    for (const std::string& error : why) {
+      errors += error + '\n';
+    }
+    refuse(reply, msg::RESULT_CODE_VALIDATION_FAILED, errors);
+  }
+
+  void get(Engine& /*engine*/, const msg::GetTreeRequest& request, msg::GetTreeReply& reply) {
+    if (const Draft* mission = draft(request.library_id(), reply)) {
+      reply.mutable_tree()->set_name(mission->def.name);
+      reply.mutable_tree()->set_library_id(request.library_id());
+      reply.mutable_tree()->set_revision(mission->revision);
+      show(*reply.mutable_tree()->mutable_root(), mission->def.root);
+    }
+  }
+  // Every op on a copy, then the compiler. Only a result that compiles becomes the draft, and
+  // the running mission if this is it.
+  void edit(Engine& engine, const msg::EditTreeRequest& request, msg::EditTreeReply& reply) {
+    Draft* mission = draft(request.library_id(), reply);
+    if (mission == nullptr) {
+      return;
+    }
+    Draft next = *mission;
+    for (const msg::EditOp& change : request.ops()) {
+      if (const std::string wrong = apply(next, change, reply); !wrong.empty()) {
+        refuse(reply, msg::RESULT_CODE_INVALID_ARGUMENT, wrong);
+        reply.clear_assigned();
+        return;
+      }
+    }
+    auto tree = compile(next.def, *registry);
+    if (!tree) {
+      invalid(reply, tree.error());
+      reply.clear_assigned();
+      return;
+    }
+    ++next.revision;
+    if (summary.state() == msg::MISSION_STATE_RUNNING &&
+        summary.library_id() == request.library_id()) {
+      edited = shape_of(*tree);
+      if (!engine.edit(std::move(*tree))) {  // no op changes a key, so this is a bug in the Core
+        refuse(reply, msg::RESULT_CODE_INTERNAL, "the running mission did not take the edit");
+        reply.clear_assigned();
+        return;
+      }
+      summary.set_revision(next.revision);
+      commander = request.header().client_id();
+      commanded = true;
+      reply.set_live(true);
+    }
+    *mission = std::move(next);
+    reply.set_revision(mission->revision);
+  }
+  // One op on the draft. Returns what is wrong with it, or nothing.
+  static std::string apply(Draft& next, const msg::EditOp& change, msg::EditTreeReply& reply) {
+    NodeDef& root = next.def.root;
+    if (change.has_set()) {
+      NodeDef* node = find(root, change.set().node());
+      const std::optional<Binding> binding = read(change.set().binding());
+      if (node == nullptr || !binding) {
+        return node == nullptr ? "set: no such node" : "set: not a value a port can take";
+      }
+      node->ports.erase(change.set().binding().port());
+      if (!std::holds_alternative<Unbound>(*binding)) {
+        node->ports.emplace(change.set().binding().port(), *binding);
+      }
+    } else if (change.has_insert()) {
+      NodeDef* parent = find(root, change.insert().parent());
+      std::optional<NodeDef> node = read(change.insert().node());
+      if (parent == nullptr || !node) {
+        return parent == nullptr ? "insert: no such parent" : "insert: not a value a port can take";
+      }
+      number(*node, next, reply.mutable_assigned());
+      const std::size_t position =
+          std::min<std::size_t>(change.insert().position(), parent->children.size());
+      parent->children.insert(parent->children.begin() + static_cast<std::ptrdiff_t>(position),
+                              *std::move(node));
+    } else if (!change.has_remove() || !remove(root, change.remove().node())) {
+      return change.has_remove() ? "remove: no such node below the root" : "an op is empty";
+    }
+    return {};
   }
 
   // The start policy is to refuse while another mission runs. The fallback tree is no mission.
   void start(Engine& engine, const msg::StartMissionRequest& request,
              msg::StartMissionReply& reply) {
     const std::uint32_t wanted = request.library_id();
-    const TreeDef* mission = wanted - 1 < saved.size() ? &saved[wanted - 1]->second : nullptr;
+    const Draft* mission = draft(wanted, reply);
     const bool busy = summary.state() == msg::MISSION_STATE_RUNNING;
-    reply.set_revision(kRevision);
     if (mission == nullptr) {
-      refuse(reply, msg::RESULT_CODE_NOT_FOUND, "no saved tree has that library ID");
-    } else if (mission->interface) {
-      refuse(reply, msg::RESULT_CODE_WRONG_KIND, "'" + mission->name + "' is a subtree");
-    } else if (busy && summary.library_id() == wanted) {
+      return;
+    }
+    reply.set_revision(mission->revision);
+    if (busy && summary.library_id() == wanted) {
       reply.set_outcome(msg::OUTCOME_NO_EFFECT);
     } else if (busy) {
       reply.set_active_library_id(summary.library_id());
@@ -227,24 +459,18 @@ struct Api::State {
       commander = request.header().client_id();
     }
   }
-  void launch(Engine& engine, const TreeDef& mission, std::uint32_t wanted,
+  void launch(Engine& engine, const Draft& mission, std::uint32_t wanted,
               msg::StartMissionReply& reply) {
-    auto tree = expand(mission, *library, *registry).and_then([this](const TreeDef& whole) {
-      return compile(whole, *registry);
-    });
+    auto tree = compile(mission.def, *registry);
     if (!tree) {
-      std::string errors;
-      for (const std::string& error : tree.error()) {
-        errors += error + '\n';
-      }
-      refuse(reply, msg::RESULT_CODE_VALIDATION_FAILED, errors);
+      invalid(reply, tree.error());
       return;
     }
-    leaves[0] = leaves_of(*tree);
+    shapes[0] = shape_of(*tree);
     engine.start(std::move(*tree));
     summary.set_state(msg::MISSION_STATE_RUNNING);
     summary.set_library_id(wanted);
-    summary.set_revision(kRevision);
+    summary.set_revision(mission.revision);
     commanded = true;
     reply.set_outcome(msg::OUTCOME_APPLIED);
   }
@@ -271,32 +497,39 @@ struct Api::State {
     changed.set_library_id(summary.library_id());
     changed.set_revision(summary.revision());
     changed.set_cause(cause);
-    if (cause == msg::MISSION_CAUSE_COMMAND) {
+    if (cause == msg::MISSION_CAUSE_COMMAND || cause == msg::MISSION_CAUSE_EDITED) {
       changed.set_client_id(commander);
     }
   }
 
+  // How the events show the node at that index of the tree being ticked.
+  [[nodiscard]] const Shown& shown(std::size_t index) const {
+    return shapes.at(summary.fallback_active() ? 1 : 0).at(index);
+  }
   // Turns what the engine did in one tick into change events, in order.
   void record(const std::vector<Event>& happened) {
     static constexpr std::array kStatuses{msg::NODE_STATUS_SUCCESS, msg::NODE_STATUS_FAILURE,
                                           msg::NODE_STATUS_RUNNING};  // in the order of Status
     for (const Event& event : happened) {
       if (const auto* changed = std::get_if<StatusChanged>(&event)) {
+        const Shown& node = shown(changed->node);
         msg::NodeStatusChanged& status = *batch.add_events()->mutable_node_status();
-        status.set_node(wire_id(changed->node));
+        status.set_node(node.id);
         status.set_status(changed->status ? kStatuses.at(std::to_underlying(*changed->status))
                                           : msg::NODE_STATUS_IDLE);
-        if (changed->status == Status::Running &&
-            leaves.at(summary.fallback_active() ? 1 : 0).at(changed->node)) {
+        if (changed->status == Status::Running && node.leaf) {
           summary.set_active_node(status.node());
         } else if (changed->status != Status::Running && summary.active_node() == status.node()) {
           summary.set_active_node(0);
         }
       } else if (const auto* fault = std::get_if<Fault>(&event)) {
         msg::FaultRaised& raised = *batch.add_events()->mutable_fault();
-        raised.set_node(fault->node ? wire_id(*fault->node) : 0);
+        raised.set_node(fault->node ? shown(*fault->node).id : 0);
         raised.set_description(fault->what);
         summary.set_fault_count(summary.fault_count() + 1);
+      } else if (std::holds_alternative<Edited>(event)) {
+        shapes[0] = std::move(edited);  // the events before it named the nodes as they were
+        mission(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_EDITED);
       } else if (const auto* started = std::get_if<Started>(&event)) {
         if (started->fallback) {
           mission(msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FAILED);
@@ -330,14 +563,16 @@ struct Api::State {
   const Registry* registry;
   const Library* library;
   std::vector<const Library::value_type*> saved;  // by library ID - 1
-  std::array<std::vector<bool>, 2> leaves;        // of the mission, of the fallback tree
+  std::map<std::uint32_t, Draft> drafts;          // by library ID: the missions used since boot
+  std::array<std::vector<Shown>, 2> shapes;       // of the mission, of the fallback tree
+  std::vector<Shown> edited;  // of the mission once the engine reports the edit it has taken
   msg::GetIdentityReply whoami;
   msg::Summary summary;         // also the Api's own record of the mission
   msg::Summary published;       // the last one sent
   msg::ChangeEventBatch batch;  // the events since the last one sent
   std::string commander;        // the client whose command last changed the mission
-  // A start or a stop was applied since the last tick. The requests behind it wait for the tick,
-  // so the engine's events never mix two commands.
+  // A start, a stop or a live edit was applied since the last tick. The requests behind it wait for
+  // the tick, so the engine's events never mix two commands.
   bool commanded = false;
   double summarized = -std::numeric_limits<double>::infinity();
   std::string prefix;

@@ -2,6 +2,73 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 Live mission editing
+
+A client reads a mission with `tree/get`, changes it with `tree/edit`, and if the mission is
+running the vehicle flies the change from the next tick. Three ops, each a few bytes:
+
+```mermaid
+flowchart LR
+  a["Sequence 1<br/>leg 2 ▶ · leg 3"] -->|"set 3 target [14,0,0]"| b["Sequence 1<br/>leg 2 ▶ · leg 3′"]
+  b -->|"insert under 1, last: leg"| c["Sequence 1<br/>leg 2 ▶ · leg 3′ · leg 4"]
+  c -->|"remove 3"| d["Sequence 1<br/>leg 2 ▶ · leg 4"]
+```
+
+Leg 2 is running the whole time and is never stopped. The two-process test does the first arrow.
+
+```mermaid
+sequenceDiagram
+  participant CL as Client process
+  participant A as Api, between ticks
+  participant E as Engine
+  CL->>A: tree/edit, library ID, ops
+  A->>A: ops on a copy of the draft, new IDs, compile
+  A->>E: engine.edit(tree), if this mission is running
+  A-->>CL: OK, revision, assigned IDs, live
+  E->>A: next tick: IDLE of what the edit stopped, Edited, then statuses as usual
+  A->>CL: status/events: MissionChanged RUNNING, cause EDITED
+```
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| Three ops: `set` a port, `insert` a node with all below it, `remove` a node with all below it. A request is a list of them, applied all or none | Replace is remove plus insert in one request. A parameter change is one `set` | Six ops: add, remove, move, update, bind, declare |
+| The compiler is the only validator. Ops run on a copy, and only a result that compiles is kept | No second rule book. A request that goes through a state that does not compile is fine if it ends in one that does | Edit freely, compile on request |
+| The Api keeps a draft per mission, made at its first get, edit or start: subtrees expanded, every node numbered. One `tree/edit` serves a mission that is running and one that is not | A live edit is an edit that happens to find its mission running. A start flies the draft | A tree store, with create and delete |
+| A node ID lives in the draft (`NodeDef::id`), counts up from 1 and is never reused. An inserted node gets the next one | IDs hold across edits and across starts, until the Core restarts. The first numbering is depth first, so nothing on the wire moved | Same, and written back to YAML |
+| `engine.edit(tree)` keeps a node, object and status, when its ID, type and resolved ports are unchanged, and its children are unchanged up to the last one that has a status | A composite counts its place in children it has ticked. Behind those, a child can come or go without the composite knowing | Kept if ID, type, bindings and chain of parents are unchanged. Composites track position by child ID |
+| Every other node is new. If it was running, it and all below it are stopped with `StopReason::Edited`, by the engine's own `halt` | One stop path. The parent of a stopped child ticks it again as a fresh node | Same, plus "restart from the root when unsure" |
+| The engine reports an `Edited` event after the stops. Events before it use the old tree's indexes, after it the new tree's | The same rule `Started` already follows. The Api swaps its index-to-ID table on it | Not specified |
+| On the wire a live edit is `MissionChanged` RUNNING with cause `EDITED`, the new revision and the client. It voids nothing | A watcher knows to call `tree/get`. Kept IDs still mean what they meant | Not specified |
+| A live edit holds the requests behind it for one tick, like a start or a stop | One edit per `Edited` event, so the table swap cannot pair with the wrong one | Not specified |
+| The compiler refuses an ID used twice and a tree over `kMaxNodes` or `kMaxDepth`, and names a node by its ID when it has one | Edits reach it without passing the YAML reader's limits | Not specified |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| Declaring a key, and inserting a saved subtree, in an edit | `engine.edit` refuses a tree with other keys. An insert uses node types only |
+| Move, and wrapping a node in a decorator | Remove and insert, which makes the moved node new |
+| Replacing the root | `INVALID_ARGUMENT` |
+| `base_revision` and `STALE_REVISION` | The last edit wins. IDs are stable, so two clients' ops rarely collide. The station handoff should decide |
+| Saving a draft to the library, and editing a subtree's definition | Drafts and revisions are gone when the Core restarts |
+| The reply cache | A retried `insert` inserts twice. `set` and `remove` are safe to repeat |
+| A Parallel that keeps running when a ticked child is removed | The Parallel is new and starts its children again |
+| "An edit can ask for a restart from the root" | Stop and start |
+
+**Pain points**
+
+- A node whose port changes is new even if it is not running, so its last `SUCCESS` is replaced by
+  `IDLE`. A watcher sees a finished leg go blank when its target is edited.
+- Changing a decorator's setting, say a Timeout's seconds, stops the behavior under it. The
+  behavior starts again on the next tick, with the new timer.
+- `engine.edit` builds a fresh object for every node and then moves the kept ones over them.
+- The rule "unchanged up to the last child with a status" trusts every composite to count only
+  the children it has ticked. A plugin composite that precomputes over all its children breaks it.
+- A status from an earlier run of a repeated subtree still counts as "has a status", so the rule
+  is stricter than it needs to be inside a Repeat.
+
 ## 2026-12-15 The API server: start, stop and watch over Zenoh
 
 Second part of the Zenoh API. `poseidon-core <platform.yaml>` now stays up and serves the Triton

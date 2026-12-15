@@ -18,8 +18,9 @@ struct Identity {
   std::string name;
 };
 
-// The Core's API on Zenoh, under poseidon/<id>/v1: the catalog, the saved trees, start, stop and
-// state as queries, and the summary and the change events as publications. triton.proto has
+// The Core's API on Zenoh, under poseidon/<id>/v1: the catalog, the saved trees, reading and
+// editing a mission, start, stop and state as queries, and the summary and the change events as
+// publications. An edit of the running mission is live. triton.proto has
 // the keys. It has no thread: requests wait until serve, so everything here runs on the tick
 // thread.
 class Api {

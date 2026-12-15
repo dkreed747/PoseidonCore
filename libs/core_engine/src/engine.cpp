@@ -1,7 +1,9 @@
 #include "poseidon/core/engine/engine.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <exception>
+#include <map>
 #include <stdexcept>
 #include <utility>
 
@@ -113,6 +115,60 @@ void Engine::load(Tree tree, bool fallback) {
   recovering_ = fallback;
   started_.reset();
   events_.emplace_back(Started{.fallback = fallback});
+}
+
+bool Engine::edit(Tree tree) {
+  if (!active_ || recovering_ || tree.nodes.empty() || tree.keys != tree_.keys) {
+    return false;
+  }
+  std::map<std::uint32_t, std::size_t> places;  // of each id in the edited tree
+  for (std::size_t place = 0; place < tree.nodes.size(); ++place) {
+    places.emplace(tree.nodes.at(place).id, place);
+  }
+  places.erase(0);
+  std::vector<Live> live;
+  live.reserve(tree.nodes.size());
+  for (const Tree::Node& node : tree.nodes) {
+    live.push_back({.node = node.manifest->make(), .status = {}, .ticked = 0});
+  }
+  // A parent comes before its children, so it is judged while their statuses are still the ones
+  // it last saw. All the stopping happens in the old tree, before anything moves.
+  std::vector<std::pair<std::size_t, std::size_t>> kept;
+  for (std::size_t index = 0; index < tree_.nodes.size(); ++index) {
+    const auto place = places.find(tree_.nodes.at(index).id);
+    if (place != places.end() && survives(index, tree, place->second)) {
+      kept.emplace_back(index, place->second);
+    } else {
+      halt(index, StopReason::Edited);
+      set_status(index, std::nullopt);
+    }
+  }
+  for (const auto& [index, place] : kept) {
+    live.at(place) = std::move(live_.at(index));
+  }
+  tree_ = std::move(tree);
+  live_ = std::move(live);
+  events_.emplace_back(Edited{});
+  return true;
+}
+
+bool Engine::survives(std::size_t index, const Tree& tree, std::size_t place) const {
+  const Tree::Node& was = tree_.nodes.at(index);
+  const Tree::Node& next = tree.nodes.at(place);
+  std::size_t seen = 0;  // the children up to the last one with a status
+  for (std::size_t child = 0; child < was.children.size(); ++child) {
+    seen = live_.at(was.children.at(child)).status ? child + 1 : seen;
+  }
+  if (was.manifest != next.manifest || was.ports != next.ports || next.children.size() < seen) {
+    return false;
+  }
+  for (std::size_t child = 0; child < seen; ++child) {
+    const std::uint32_t same = tree_.nodes.at(was.children.at(child)).id;
+    if (same == 0 || same != tree.nodes.at(next.children.at(child)).id) {
+      return false;
+    }
+  }
+  return true;
 }
 
 void Engine::stop() {

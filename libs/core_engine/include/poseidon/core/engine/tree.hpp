@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <map>
 #include <optional>
@@ -18,6 +19,8 @@ struct NodeDef {
   std::string type;
   std::map<std::string, Binding, std::less<>> ports;
   std::vector<NodeDef> children;
+  // Who the node is across edits of its tree, given by whoever keeps the tree. 0: nobody yet.
+  std::uint32_t id = 0;
   bool operator==(const NodeDef&) const = default;
 };
 struct TreeDef {
@@ -45,8 +48,9 @@ std::expected<TreeDef, std::vector<std::string>> expand(const TreeDef& mission,
                                                         const Library& library,
                                                         const Registry& registry);
 
-// A validated tree, flat and immutable. A node's id is its index, in depth-first order from the
-// root at 0. Manifests point into the registry, which must outlive the tree.
+// A validated tree, flat and immutable. A node is named by its index, in depth-first order from
+// the root at 0. Its `id` is its definition's, and is what a live edit knows it by. Manifests
+// point into the registry, which must outlive the tree.
 struct Tree {
   // What a port resolved to: nothing, a literal, or a blackboard slot index.
   using Bound = std::variant<Unbound, Value, std::size_t>;
@@ -54,13 +58,16 @@ struct Tree {
     const NodeManifest* manifest = nullptr;
     std::vector<Bound> ports;  // parallel to manifest->ports
     std::vector<std::size_t> children;
+    std::uint32_t id = 0;
   };
   std::map<std::string, Type, std::less<>> keys;
   std::vector<Node> nodes;
 };
 
 // The tree, or every reason it cannot run: an unknown node type or port, a wrong child count, a
-// type mismatch, a required input left unbound, a key nobody declares, provides or writes.
+// type mismatch, a required input left unbound, a key nobody declares, provides or writes, an id
+// used twice, more than kMaxNodes or kMaxDepth. An error names a node by its id, or by its index
+// when it has none.
 std::expected<Tree, std::vector<std::string>> compile(const TreeDef& def, const Registry& registry);
 
 // Registers Sequence, Fallback and Parallel.
