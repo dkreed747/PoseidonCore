@@ -51,8 +51,7 @@ jobs:
       - name: Core loads the prebuilt and the mounted plugin
         run: |
           set -o pipefail
-          docker compose -f deploy/compose.yaml run --rm --entrypoint poseidon-core poseidon-core |
-            tee catalog.txt
+          docker compose -f deploy/compose.yaml run --rm --entrypoint poseidon-core poseidon-core | tee catalog.txt
           grep -x 'node Inverter' catalog.txt && grep -x 'node AtLeast' catalog.txt
       - name: Fly the demo mission and draw its track
         timeout-minutes: 5

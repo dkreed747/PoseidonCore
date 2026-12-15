@@ -44,11 +44,6 @@ std::string word(Enum value) {
   return text;
 }
 
-std::string type_text(const msg::TypeRef& type) {
-  return type.kind() == msg::TYPE_KIND_LIST ? std::format("list<{}>", word(type.element().kind()))
-                                            : word(type.kind());
-}
-
 // What a command works with: the session, and the Core that --core chose.
 struct Cli {
   // The key prefix of the Core the commands go to: the one --core names, by name or by ID, or
@@ -91,14 +86,11 @@ struct Cli {
     }
     return reply;
   }
-  std::vector<msg::SavedTree> trees() {
-    const auto reply = call<msg::ListSavedTreesReply, msg::ListSavedTreesRequest>("library/list");
-    return {reply.trees().begin(), reply.trees().end()};
-  }
   // The saved trees' names, by library ID.
   std::map<std::uint32_t, std::string> names() {
     std::map<std::uint32_t, std::string> names;
-    for (const msg::SavedTree& tree : trees()) {
+    const auto reply = call<msg::ListSavedTreesReply, msg::ListSavedTreesRequest>("library/list");
+    for (const msg::SavedTree& tree : reply.trees()) {
       names[tree.library_id()] = tree.name();
     }
     return names;
@@ -111,22 +103,15 @@ struct Cli {
 
 // The state of the mission in one line.
 std::string line(const msg::Summary& summary, const std::map<std::uint32_t, std::string>& names) {
-  std::string text = "idle";
-  if (summary.state() != msg::MISSION_STATE_IDLE) {
-    const auto name = names.find(summary.library_id());
-    text = std::format("{} {}", name != names.end() ? name->second : "?", word(summary.state()));
-  }
-  if (summary.fallback_active()) {
-    text += ", the fallback tree is flying";
-  }
-  if (summary.active_node() != 0) {
-    text += std::format(", behavior is node {}", summary.active_node());
-  }
-  return std::format("{}, {} faults", text, summary.fault_count());
+  const auto name = names.find(summary.library_id());
+  return std::format(
+      "{}{}{}{}, {} faults", name == names.end() ? "" : name->second + " ", word(summary.state()),
+      summary.fallback_active() ? ", the fallback tree is flying" : "",
+      summary.active_node() != 0 ? std::format(", behavior is node {}", summary.active_node()) : "",
+      summary.fault_count());
 }
 
-// How long `follow` goes on: for ever, or to the end of the mission that has yet to start, or
-// of the one that runs.
+// How long `follow` goes on: for ever, or to the end of a mission yet to start, or of one flying.
 enum class Until : std::uint8_t { Killed, Started, Ended };
 
 // Prints a batch of change events. Returns the state the awaited mission ended in, if it did.
@@ -156,8 +141,7 @@ std::optional<msg::MissionState> print(const msg::ChangeEventBatch& batch,
   return ended;
 }
 
-// The next sample of the feed. To the end of a mission it waits five seconds at most: a Core
-// that lives publishes its summary every second.
+// The next sample. `to_the_end` waits five seconds at most: a Core alive sends a summary a second.
 zenoh::Sample next(const Client::Feed& feed, bool to_the_end) {
   const auto silent = std::chrono::steady_clock::now() + std::chrono::seconds{5};
   for (;;) {
@@ -230,15 +214,18 @@ int nodes(Cli& cli, Args /*args*/) {
   for (const msg::NodeManifest& node : reply.nodes()) {
     std::cout << std::format("{} {}  {}\n", word(node.kind()), node.type(), node.description());
     for (const msg::PortSpec& port : node.ports()) {
-      std::cout << std::format("  {} {} {}  {}\n", word(port.direction()), port.name(),
-                               type_text(port.type()), port.description());
+      const bool list = port.type().kind() == msg::TYPE_KIND_LIST;
+      std::cout << std::format(
+          "  {} {} {}{}  {}\n", word(port.direction()), port.name(), list ? "list of " : "",
+          word(list ? port.type().element().kind() : port.type().kind()), port.description());
     }
   }
   return 0;
 }
 
 int trees(Cli& cli, Args /*args*/) {
-  for (const msg::SavedTree& tree : cli.trees()) {
+  const auto reply = cli.call<msg::ListSavedTreesReply, msg::ListSavedTreesRequest>("library/list");
+  for (const msg::SavedTree& tree : reply.trees()) {
     std::cout << std::format("{}  {}  {}\n", tree.library_id(), word(tree.kind()), tree.name());
   }
   return 0;
@@ -246,9 +233,9 @@ int trees(Cli& cli, Args /*args*/) {
 
 int start(Cli& cli, Args args) {
   msg::StartMissionRequest request;
-  for (const msg::SavedTree& tree : cli.trees()) {
-    if (tree.name() == args[0] || std::to_string(tree.library_id()) == args[0]) {
-      request.set_library_id(tree.library_id());
+  for (const auto& [library_id, name] : cli.names()) {
+    if (name == args[0] || std::to_string(library_id) == args[0]) {
+      request.set_library_id(library_id);
     }
   }
   if (request.library_id() == 0) {
@@ -284,8 +271,7 @@ int watch(Cli& cli, Args args) {
   return follow(cli, feed, Until::Killed);
 }
 
-// A command. Its usage line holds its name and what it takes: every <argument>, and perhaps
-// each [option].
+// A command. Its usage holds its name and what it takes: every <argument>, perhaps each [option].
 struct Command {
   constexpr Command(std::string_view usage, int (*run)(Cli&, Args), std::string_view does)
       : usage{usage},

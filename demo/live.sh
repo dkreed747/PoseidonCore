@@ -1,6 +1,5 @@
 #!/bin/sh
-# The demo, live: serves the Core of deploy/compose.yaml with the demo's trees, and flies it from
-# the `poseidon` CLI the way an operator does. Run it from anywhere: demo/live.sh
+# The demo, live: serves the Core of deploy/compose.yaml and flies it from the `poseidon` CLI.
 set -eu
 cd "$(dirname "$0")"
 mkdir -p out/trees

@@ -11,7 +11,6 @@ namespace {
 using namespace std::chrono_literals;
 
 constexpr int kRetries = 3;
-constexpr std::size_t kWaitingAnswers = 16;  // Zenoh holds the rest back
 
 zenoh::Session open() {
   zenoh::init_log_from_env_or("off");  // a failed try is not worth a line. $RUST_LOG shows them
@@ -76,24 +75,19 @@ std::vector<Answer> Client::get(const std::string& key, const std::string& paylo
   if (everyone) {
     options.target = zenoh::QueryTarget::Z_QUERY_TARGET_ALL;
   }
-  const auto replies = session_.get(
-      zenoh::KeyExpr{key}, "", zenoh::channels::FifoChannel{kWaitingAnswers}, std::move(options));
+  const auto replies =
+      session_.get(zenoh::KeyExpr{key}, "", zenoh::channels::FifoChannel{16}, std::move(options));
   std::vector<Answer> answers;
   for (auto got = replies.recv(); std::holds_alternative<zenoh::Reply>(got); got = replies.recv()) {
     const auto& reply = std::get<zenoh::Reply>(got);
-    if (reply.is_ok()) {
-      const zenoh::Sample& sample = reply.get_ok();
-      answers.push_back({.ok = true,
-                         .payload = sample.get_payload().as_string(),
-                         .key = std::string{sample.get_keyexpr().as_string_view()},
-                         .encoding = sample.get_encoding().as_string()});
-    } else {
-      const zenoh::ReplyError& error = reply.get_err();
-      answers.push_back({.ok = false,
-                         .payload = error.get_payload().as_string(),
-                         .key = key,
-                         .encoding = error.get_encoding().as_string()});
-    }
+    const bool sent = reply.is_ok();
+    answers.push_back(
+        {.ok = sent,
+         .payload =
+             (sent ? reply.get_ok().get_payload() : reply.get_err().get_payload()).as_string(),
+         .key = sent ? std::string{reply.get_ok().get_keyexpr().as_string_view()} : key,
+         .encoding =
+             (sent ? reply.get_ok().get_encoding() : reply.get_err().get_encoding()).as_string()});
   }
   return answers;
 }

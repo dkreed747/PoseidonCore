@@ -28,17 +28,15 @@ std::string uuid_text(const std::string& bytes);
 // The key every operation of that Core starts with: poseidon/<id>/v1/
 std::string key_prefix(const v1::GetIdentityReply& core);
 
-// A client of the Triton API on Zenoh. Operation keys are written out whole: a key with a
-// wildcard reaches every operation it matches, start and stop among them.
+// A client of the Triton API on Zenoh. Write operation keys out whole: a wildcard reaches every
+// operation it matches, start and stop among them.
 class Client {
  public:
   using Feed = zenoh::Subscriber<zenoh::channels::FifoHandler<zenoh::Sample>>;
 
-  // Opens the Zenoh session, with the configuration file $ZENOH_CONFIG names if it is set. Keeps
-  // trying for ten seconds, since the Core it connects to may still be starting, then throws
-  // std::runtime_error.
+  // Opens the Zenoh session, configured by the file $ZENOH_CONFIG names if it is set. Tries for
+  // ten seconds, since the Core may still be starting, then throws std::runtime_error.
   Client();
-
   // The header of a new request from this client.
   [[nodiscard]] v1::RequestHeader header() const;
   // Every answer to one query, sent once. `everyone` asks every Core the key matches, not one.
@@ -47,8 +45,7 @@ class Client {
                                         std::chrono::milliseconds timeout,
                                         bool everyone = false) const;
   // One request to one Core, on the operation's key. Sets the header. Without an answer it tries
-  // three more times with the same request ID, the timeout doubled each time. Throws
-  // std::runtime_error when no Core answers, or the answer is not a Reply.
+  // three more times, same request ID, double the timeout. Throws std::runtime_error at the end.
   template <class Reply, class Request>
   [[nodiscard]] Reply call(const std::string& key, Request request,
                            std::chrono::milliseconds timeout) const {

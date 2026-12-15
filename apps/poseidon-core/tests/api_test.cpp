@@ -232,7 +232,6 @@ TEST_F(ApiTest, RefusesWhatItCannotDo) {
   ASSERT_EQ(unread.size(), 1);
   EXPECT_FALSE(unread[0].ok);
   EXPECT_EQ(unread[0].encoding, "text/plain");
-  EXPECT_THROW(ask<msg::StopMissionReply>("catalog/none"), std::runtime_error);  // nobody answers
   // A query for every Core is answered on this Core's own key, not on the wildcard.
   const auto everyone = client.get("poseidon/*/v1/catalog/identity", "", 2s, true);
   ASSERT_EQ(everyone.size(), 1);

@@ -19,12 +19,8 @@ brings the vehicle home.
 
 ![The demo track: a waypoint, a drift area and a loiter circle](docs/demo-track.png)
 
-```sh
-demo/live.sh
-```
-
-The same mission live: serves the Core, then lists, starts, watches and stops from the `poseidon`
-CLI, as an operator does.
+`demo/live.sh` is the same mission live: it serves the Core, then flies it from the `poseidon`
+CLI as an operator does.
 
 ## Develop
 
@@ -47,9 +43,6 @@ docker compose -f deploy/compose.yaml up --build                 # serves the AP
 docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a second terminal
 ```
 
-`deploy/config/` holds the platform file, which names the Core, and the Zenoh configuration of
-both ends.
-
 | `poseidon` | Does |
 | --- | --- |
 | `cores` | Lists every Core that answers. `--core <name or id>` in front of a command picks one. With one Core it is not needed |
@@ -65,8 +58,7 @@ every `.so` in the plugin directory and below it, and refuses to start if any pl
 
 To add a saved tree, put its `.yaml` in `deploy/trees/`, mounted at `/var/lib/poseidon/trees`. A
 mission uses a saved subtree as a node, by its name. `POSEIDON_TREES` points Core at another
-directory, and `TREES=<directory>` in front of `docker compose` mounts another one. The file format
-is in `libs/core_yaml/include/poseidon/core/yaml.hpp`.
+directory. The file format is in `libs/core_yaml/include/poseidon/core/yaml.hpp`.
 
 | Command | Does |
 | --- | --- |

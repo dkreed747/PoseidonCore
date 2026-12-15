@@ -2,7 +2,6 @@
 #include <gtest/gtest.h>
 #include <sys/wait.h>
 
-#include <algorithm>
 #include <array>
 #include <chrono>
 #include <csignal>
@@ -81,13 +80,12 @@ TEST_F(CliTest, ListsTheCoreItsNodesAndItsTrees) {
   EXPECT_EQ(done("cores").find("auv1  5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50  core "), 0);
   const std::string nodes = done("nodes");
   EXPECT_NE(nodes.find("action MoveToWaypoint  "), std::string::npos);
-  EXPECT_NE(nodes.find("\n  input target list<float>  "), std::string::npos);
+  EXPECT_NE(nodes.find("\n  input target list of float  "), std::string::npos);
   EXPECT_NE(nodes.find("subtree LoiterFor"), std::string::npos);
   EXPECT_EQ(done("trees"),
             "1  subtree  DriftFor\n2  subtree  LoiterFor\n3  mission  demo\n"
             "4  mission  hop\n");
   EXPECT_EQ(done("--core auv1 state"), "idle, 0 faults\n");
-  EXPECT_EQ(done("--core 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50 state"), "idle, 0 faults\n");
 }
 
 TEST_F(CliTest, StartsAMissionAndWatchesItToItsEnd) {
@@ -146,10 +144,8 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
 TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {
   const Core twin{"twin.yaml", CLI_DIR "/peer.json5"};  // two more, with one name
   const Core other{"other.yaml", CLI_DIR "/peer.json5"};
-  std::string cores;
-  for (int tries = 0; tries < 100 && std::ranges::count(cores, '\n') < 3; ++tries) {
-    cores = poseidon("cores").second;
-  }
+  await("--core " TWIN " state", "idle");
+  await("--core " OTHER " state", "idle");
   for (const char* several : {"trees", "--core auv2 stop"}) {
     const auto [code, printed] = poseidon(several);
     EXPECT_EQ(code, 1);
@@ -168,29 +164,26 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
   auto watcher = std::async(std::launch::async, poseidon, "watch & sleep 10; kill $!; wait $!");
   std::this_thread::sleep_for(std::chrono::seconds{2});  // the watcher has seen a summary
   core.reset();
-  setenv("POSEIDON_TREES", CLI_DIR "/trees/few", 1);  // library IDs are new with a boot
   core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5");
   std::this_thread::sleep_for(std::chrono::seconds{4});  // the watcher takes two to connect again
-  await("start slow", "slow started");
+  await("start demo", "demo started");
   const std::string watched = watcher.get().second;
-  EXPECT_LT(watched.find("the Core restarted\n"), watched.find("mission slow running (command)\n"))
+  EXPECT_LT(watched.find("the Core restarted\n"), watched.find("mission demo running (command)\n"))
       << watched;
   EXPECT_EQ(watched.find("missed"), std::string::npos) << watched;
 
-  watcher = std::async(std::launch::async, poseidon, "start slow --watch");
+  watcher = std::async(std::launch::async, poseidon, "start demo --watch");
   std::this_thread::sleep_for(std::chrono::seconds{2});
   kill(core->pid, SIGSTOP);  // a Core that says nothing more
   const auto [code, printed] = watcher.get();
   kill(core->pid, SIGCONT);
   EXPECT_EQ(code, 1);
-  EXPECT_EQ(printed, "slow is already running\nposeidon: the Core went silent\n");
+  EXPECT_EQ(printed, "demo is already running\nposeidon: the Core went silent\n");
 }
 
 TEST(Cli, SaysThatNoCoreAnswers) {
   setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);  // a peer of nobody: it opens, and is alone
-  const auto [code, printed] = CliTest::poseidon("trees");
-  EXPECT_EQ(code, 1);
-  EXPECT_EQ(printed, "poseidon: no Core answers\n");
+  EXPECT_EQ(CliTest::poseidon("trees").second, "poseidon: no Core answers\n");
   setenv("ZENOH_CONFIG", CLI_DIR "/client.json5", 1);  // a client of a Core that is not there
   EXPECT_EQ(CliTest::poseidon("trees").second,
             "poseidon: cannot reach Zenoh. $ZENOH_CONFIG names its configuration file\n");

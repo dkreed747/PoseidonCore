@@ -20,10 +20,7 @@ poseidon [--core <name|id>]  cores | nodes | trees | start <tree> [--watch] | st
 | Every command first asks `poseidon/*/v1/catalog/identity`, then uses literal keys under the prefix of the Core it found | The only wildcard is on a read. `--core` is needed only when several Cores answer | Discovery, then the participant ID |
 | Discovery returns at the first answer, and gives up after 5 s | A lone Core answers in a tick. Waiting 5 s on every command is not a tool anyone uses | Wait the whole Edit timeout |
 | `start --watch` subscribes, then starts, and follows the events to the mission's end. Exit 0 only for a success | No event is missed, and a script can wait on a mission. `watch` alone never ends | Not specified |
-| An enum prints as its value's name without the enum's own, in lower case | No table of words to keep beside the `.proto` | Not specified |
 | A new client ID with every run | Nothing reads it yet but the `MissionChanged` of a command | One per installation |
-| The CLI ships in the runtime image, and compose runs it as a second service | One image. The Zenoh files of both ends sit in `deploy/config/` | A CLI image |
-| `cli_tests` starts the real Core and runs the real `poseidon`, as `api_tests` does | The printed text and the exit codes are the interface | A system test folder |
 
 **Not built yet**
 
@@ -33,9 +30,6 @@ poseidon [--core <name|id>]  cores | nodes | trees | start <tree> [--watch] | st
 | The server's reply cache | A start retried after a lost reply prints "is already running" |
 | Commands for `tree/get` and `tree/edit`, and node names in `watch` | Node IDs. Live edits have no CLI yet |
 | The link multiplier, the Bulk timeout class | 2 s for commands, 5 s for lists, doubled on each of three retries |
-| The liveliness subscriber | `cores` asks again |
-| A fallback tree in `deploy/` | The served Core has none. The headless demo shows it |
-| A way to reach the Core without a Zenoh file | `ZENOH_CONFIG`, as for the Core |
 
 **Pain points**
 
@@ -43,10 +37,6 @@ poseidon [--core <name|id>]  cores | nodes | trees | start <tree> [--watch] | st
   rule alone does not wait for a starting Core. Discovery polls instead.
 - The summary can arrive before the events it sums up: they are two publishers with two
   priorities. `start --watch` prints events only.
-- The demo mission takes twelve minutes of wall clock when served, so the scripted demo stops it
-  after ten seconds and flies a short one to its end.
-- `docker compose run poseidon-core` now serves. The catalog printout needs
-  `--entrypoint poseidon-core`.
 
 ## 2026-12-15 Live mission editing
 

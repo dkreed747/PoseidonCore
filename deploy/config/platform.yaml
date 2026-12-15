@@ -1,4 +1,3 @@
-# Who this Core is on the network. Give every Core its own id: uuidgen makes one.
+# Who this Core is on the network (uuidgen makes an id), and its simulated ocean's current.
 core: { id: 7c3e1a52-4b8d-4f0e-9a61-d2f5c8b7e394, name: auv1 }
-# The simulated vehicle's ocean: a current, [north, east] in m/s.
 sim: { current: [-0.1, 0.25] }
