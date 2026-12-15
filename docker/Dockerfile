@@ -8,8 +8,8 @@ ARG ZENOH=1.10.2
 FROM ubuntu:${UBUNTU} AS toolchain
 ARG ZENOH
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates clang clang-format clang-tidy cmake curl gdb git libgtest-dev \
-        libprotobuf-dev libyaml-cpp-dev ninja-build protobuf-compiler unzip \
+        ca-certificates clang clang-format clang-tidy cmake curl gdb git libclang-rt-dev \
+        libgtest-dev libprotobuf-dev libyaml-cpp-dev llvm ninja-build protobuf-compiler unzip \
     && rm -rf /var/lib/apt/lists/*
 # Zenoh has no Ubuntu package: its released C library, and the header-only C++ API over it.
 RUN curl -fsSL -o /tmp/zenohc.zip "https://github.com/eclipse-zenoh/zenoh-c/releases/download/${ZENOH}/zenoh-c-${ZENOH}-$(uname -m)-unknown-linux-gnu-standalone.zip" \
