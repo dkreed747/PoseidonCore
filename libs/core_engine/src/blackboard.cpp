@@ -14,7 +14,7 @@ Blackboard::Blackboard(const Registry& registry) {
       if (key.failsafe) {
         key.failsafe = coerce(*key.failsafe, key.type);  // the registry checked that it fits
       }
-      slots_.push_back({.key = std::move(key), .role = role, .value = {}, .written = 0, .tick = 0});
+      slots_.emplace_back(std::move(key), role);
     }
   };
   for (const IoManifest& manifest : registry.ios()) {
@@ -34,11 +34,7 @@ bool Blackboard::open(const std::map<std::string, Type, std::less<>>& keys) {
       fresh = false;
       continue;
     }
-    slots_.push_back({.key = telemetry(name, type, "a mission's private key"),  // never ages
-                      .role = Slot::Role::Private,
-                      .value = {},
-                      .written = 0,
-                      .tick = 0});
+    slots_.emplace_back(telemetry(name, type, "a mission's private key"), Slot::Role::Private);
   }
   return fresh;
 }

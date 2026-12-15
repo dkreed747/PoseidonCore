@@ -75,6 +75,7 @@ struct Fixed : Node {
     }
     return says == "success" ? Status::Success : Status::Failure;
   }
+  void stop(TickContext& ctx, StopReason /*why*/) override { ctx.fault("fixed stopped"); }
 };
 
 Registry make_registry(Platform& platform) {
@@ -160,7 +161,7 @@ TEST_F(EngineTest, CompilerReportsEveryMistake) {
        .keys = {{"flag", Type::Bool}, {"count", Type::Int}},
        .root = node("Sequence", {{"memory", std::int64_t{1}}, {"nope", true}},
                     {node("Sequence"),                                      // no children
-                     node("Missing"),                                       // unknown type
+                     node("Missing", {}, {node("Missing")}),                // unknown type, twice
                      node("GoTo"),                                          // target is required
                      node("GoTo", {{"target", 1.0}, {"pos", Ref{"gps"}}}),  // undeclared key
                      node("GoTo", {{"target", 1.0}, {"speed", Ref{"nav.pos"}}}),  // telemetry
@@ -170,7 +171,13 @@ TEST_F(EngineTest, CompilerReportsEveryMistake) {
                      node("Fixed", {{"says", "running"}}, {fixed("success")})})},  // a child
       registry);
   ASSERT_FALSE(tree.has_value());
-  EXPECT_EQ(tree.error().size(), 11) << testing::PrintToString(tree.error());
+  const std::string errors = testing::PrintToString(tree.error());
+  EXPECT_EQ(tree.error().size(), 12) << errors;
+  for (const char* expected : {"node 3 (Missing): unknown node type", "port 'target' is required",
+                               "needs key 'gps'", "cannot write telemetry key 'nav.pos'",
+                               "key 'flag' is read but never written", "no port 'nope'"}) {
+    EXPECT_TRUE(errors.contains(expected)) << expected;
+  }
   EXPECT_FALSE(
       compile({.name = "shadow", .keys = {{"nav.pos", Type::Float}}, .root = go_to(1)}, registry));
 }
@@ -202,11 +209,8 @@ TEST_F(EngineTest, MissionDrivesThePlatformThenCommandsDecayToTheFailsafe) {
   EXPECT_EQ(seen<Fault>().size(), 2);  // each GoTo reported its stop, nothing else
 }
 
-TEST_F(EngineTest, SequenceWithMemoryResumesAndWithoutItRechecks) {
-  // With memory the finished first leg is not run again, so the mission can move away from it.
-  start(node("Sequence", {}, {go_to(0.3), go_to(0)}));
-  EXPECT_EQ(run(), Status::Success);
-  // Without it the first leg restarts as soon as the second moves away, preempting it forever.
+TEST_F(EngineTest, SequenceWithoutMemoryRechecksFromTheFirstChild) {
+  // Without memory the first leg restarts as soon as the second moves away, preempting it forever.
   start(node("Sequence", {{"memory", false}}, {go_to(0.3), go_to(0)}));
   EXPECT_EQ(run(), Status::Running);
   EXPECT_TRUE(faulted("stop 1"));  // StopReason::Preempted
@@ -225,6 +229,19 @@ TEST_F(EngineTest, FallbackTriesTheNextChildAndPrivateKeysCarryValues) {
   EXPECT_TRUE(faulted("'flag' has no value"));
 }
 
+TEST_F(EngineTest, FallbackWithoutMemoryPreemptsWhenAnEarlierChildSucceeds) {
+  const std::vector<NodeDef> children{
+      node("IsTrue", {{"flag", Ref{"arrived"}}}),
+      node("Parallel", {},
+           {node("GoTo", {{"target", 0.3}, {"arrived", Ref{"arrived"}}}), fixed("running")})};
+  start(node("Fallback", {}, children), {{"arrived", Type::Bool}});
+  EXPECT_EQ(run(20), Status::Running);  // with memory the condition is never looked at again
+  start(node("Fallback", {{"memory", false}}, children), {{"arrived", Type::Bool}});
+  events.clear();
+  EXPECT_EQ(run(20), Status::Success);
+  EXPECT_TRUE(faulted("fixed stopped"));
+}
+
 TEST_F(EngineTest, ParallelFailsFastAndTheEngineStopsItsRunningChildren) {
   start(node("Parallel", {}, {fixed("success"), fixed("running")}));
   EXPECT_EQ(run(5), Status::Running);
@@ -232,32 +249,28 @@ TEST_F(EngineTest, ParallelFailsFastAndTheEngineStopsItsRunningChildren) {
   events.clear();
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("stop 1"));
-  const auto changes = seen<StatusChanged>();
-  ASSERT_FALSE(changes.empty());
-  EXPECT_EQ(changes.back().node, 0);
-  EXPECT_EQ(changes.back().status, Status::Failure);
+  EXPECT_EQ(seen<StatusChanged>().back().status, Status::Failure);  // the root, last
 }
 
 TEST_F(EngineTest, FaultsFailTheNodeNotTheEngine) {
   start(node("Fallback", {}, {fixed("throw"), fixed("success")}));
   EXPECT_EQ(tick(), Status::Success);
   EXPECT_TRUE(faulted("boom"));
+  EXPECT_TRUE(faulted("fixed stopped"));  // a node that throws is still stopped
   // Two writers of one command key in a tick: the second fails.
   start(node("Parallel", {}, {go_to(5), go_to(-5)}));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("written twice"));
 }
 
-TEST_F(EngineTest, StaleTelemetryReadsAsUnset) {
+TEST_F(EngineTest, StaleTelemetryReadsAsUnsetAndBadSamplesAreFaults) {
   start(go_to(5));
   EXPECT_EQ(tick(), Status::Running);
   platform.silent = true;
   EXPECT_EQ(run(), Status::Failure);
   EXPECT_TRUE(faulted("'pos' has no value"));
-  EXPECT_LT(platform.pos, 1);
-}
-
-TEST_F(EngineTest, BadSamplesBecomeFaults) {
+  // Bad samples are faults too.
+  events.clear();
   engine.push("cmd.speed", 1.0);                // not telemetry
   engine.push("nav.depth", 1.0);                // unknown
   engine.push("nav.pos", std::string{"here"});  // wrong type

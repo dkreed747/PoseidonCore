@@ -6,6 +6,18 @@
 #include <utility>
 
 namespace poseidon {
+namespace {
+// What the exception being handled says. Call only inside a catch block.
+std::string what() {
+  try {
+    throw;
+  } catch (const std::exception& error) {
+    return error.what();
+  } catch (...) {
+    return "unknown exception";
+  }
+}
+}  // namespace
 // A node's view of the engine: its own ports and children, nothing else.
 class Engine::Context final : public TickContext {
  public:
@@ -36,6 +48,14 @@ class Engine::Context final : public TickContext {
   Status tick_child(std::size_t index) override {
     return engine_->tick_node(node_->children.at(index));
   }
+  // Stops this node. A throw from stop is a fault, like any other.
+  void stop(StopReason why) {
+    try {
+      engine_->live_.at(index_).node->stop(*this, why);
+    } catch (...) {
+      fault(what());
+    }
+  }
 
  private:
   [[nodiscard]] std::size_t find(std::string_view port) const {
@@ -52,12 +72,10 @@ class Engine::Context final : public TickContext {
   const Tree::Node* node_;
 };
 
-Engine::Engine(const Registry& registry, EventSink sink,
-               const std::map<std::string, Settings, std::less<>>& settings)
+Engine::Engine(const Registry& registry, EventSink sink)
     : board_{registry}, sink_{std::move(sink)} {
   for (const IoManifest& manifest : registry.ios()) {
-    const auto found = settings.find(manifest.name);
-    ios_.push_back(manifest.make(*this, found == settings.end() ? Settings{} : found->second));
+    ios_.push_back(manifest.make(*this, Settings{}));
   }
 }
 
@@ -70,16 +88,13 @@ void Engine::push(std::string_view key, Value value) {
 
 void Engine::start(Tree tree) {
   stop();
-  for (std::size_t index = 0; index < live_.size(); ++index) {
-    set_status(index, std::nullopt);
-  }
   tree_ = std::move(tree);
   board_.open(tree_.keys);
   live_.clear();
   for (const Tree::Node& node : tree_.nodes) {
     live_.push_back({.node = node.manifest->make(), .status = {}, .ticked = 0});
   }
-  active_ = true;
+  active_ = !tree_.nodes.empty();
 }
 
 void Engine::stop() {
@@ -116,8 +131,8 @@ std::optional<Status> Engine::tick(double now) {
   for (const std::unique_ptr<Io>& output : ios_) {
     try {
       output->send(board_);
-    } catch (const std::exception& error) {
-      events_.emplace_back(Fault{.node = {}, .what = error.what()});
+    } catch (...) {
+      events_.emplace_back(Fault{.node = {}, .what = what()});
     }
   }
 
@@ -133,8 +148,9 @@ Status Engine::tick_node(std::size_t index) {
   Status status = Status::Failure;
   try {
     status = live_.at(index).node->tick(ctx);
-  } catch (const std::exception& error) {
-    ctx.fault(error.what());
+  } catch (...) {
+    ctx.fault(what());
+    ctx.stop(StopReason::Completed);  // a throw ends the node like a failure does
   }
   // A child left running that will not be ticked again is stopped here, so no parent can forget.
   for (const std::size_t child : tree_.nodes.at(index).children) {
@@ -155,11 +171,7 @@ void Engine::halt(std::size_t index, StopReason why) {
     halt(child, why);
   }
   Context ctx{*this, index};
-  try {
-    live_.at(index).node->stop(ctx, why);
-  } catch (const std::exception& error) {
-    ctx.fault(error.what());
-  }
+  ctx.stop(why);
   set_status(index, std::nullopt);
 }
 

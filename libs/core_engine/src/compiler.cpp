@@ -12,7 +12,6 @@ namespace {
 class Compiler {
  public:
   Compiler(const TreeDef& def, const Registry& registry) : registry_{&registry}, board_{registry} {
-    tree_.name = def.name;
     tree_.keys = def.keys;
     if (!board_.open(def.keys)) {
       errors_.emplace_back("a private key has the name of a world key");
@@ -40,22 +39,22 @@ class Compiler {
     tree_.nodes.emplace_back();
     if (node.manifest == nullptr) {
       errors_.push_back(where + "unknown node type");
-      return index;
-    }
-    const std::size_t count = def.children.size();
-    const Kind kind = node.manifest->kind;
-    if (kind == Kind::Composite ? count == 0 : count != (kind == Kind::Decorator ? 1U : 0U)) {
-      errors_.push_back(where + "wrong number of children: " + std::to_string(count));
-    }
-    for (const auto& [name, binding] : def.ports) {
-      if (!std::ranges::contains(node.manifest->ports, name, &Port::name)) {
-        errors_.push_back(std::format("{}no port '{}'", where, name));
+    } else {
+      const std::size_t count = def.children.size();
+      const Kind kind = node.manifest->kind;
+      if (kind == Kind::Composite ? count == 0 : count != (kind == Kind::Decorator ? 1U : 0U)) {
+        errors_.push_back(where + "wrong number of children: " + std::to_string(count));
       }
-    }
-    for (const Port& port : node.manifest->ports) {
-      const auto bound = def.ports.find(port.name);
-      node.ports.push_back(bind(port, bound == def.ports.end() ? port.fallback : bound->second,
-                                where + "port '" + port.name + "' "));
+      for (const auto& [name, binding] : def.ports) {
+        if (!std::ranges::contains(node.manifest->ports, name, &Port::name)) {
+          errors_.push_back(std::format("{}no port '{}'", where, name));
+        }
+      }
+      for (const Port& port : node.manifest->ports) {
+        const auto bound = def.ports.find(port.name);
+        node.ports.push_back(bind(port, bound == def.ports.end() ? port.fallback : bound->second,
+                                  where + "port '" + port.name + "' "));
+      }
     }
     for (const NodeDef& child : def.children) {
       node.children.push_back(add(child));

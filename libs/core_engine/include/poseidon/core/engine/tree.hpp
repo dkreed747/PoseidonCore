@@ -34,7 +34,6 @@ struct Tree {
     std::vector<Bound> ports;  // parallel to manifest->ports
     std::vector<std::size_t> children;
   };
-  std::string name;
   std::map<std::string, Type, std::less<>> keys;
   std::vector<Node> nodes;
 };

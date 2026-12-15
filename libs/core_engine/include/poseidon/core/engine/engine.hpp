@@ -22,7 +22,7 @@ namespace poseidon {
 // What happened in one tick, in order.
 struct StatusChanged {
   std::size_t node;
-  std::optional<Status> status;  // empty: stopped, or reset by a new mission
+  std::optional<Status> status;  // empty: stopped
 };
 struct KeyWritten {
   std::string key;
@@ -40,9 +40,8 @@ using EventSink = std::function<void(double now, const std::vector<Event>& event
 // thread, the tick thread.
 class Engine final : public Ingest {
  public:
-  // Makes every registered Io, each with the settings under its name.
-  explicit Engine(const Registry& registry, EventSink sink = {},
-                  const std::map<std::string, Settings, std::less<>>& settings = {});
+  // Makes every registered Io.
+  explicit Engine(const Registry& registry, EventSink sink = {});
   Engine(const Engine&) = delete;
   Engine& operator=(const Engine&) = delete;
   Engine(Engine&&) = delete;

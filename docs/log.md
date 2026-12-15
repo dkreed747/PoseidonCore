@@ -4,15 +4,6 @@ Decisions and pain points from the rapid prototype, newest first. Each is open f
 
 ## 2026-12-15 Engine: blackboard, compiler, tick cycle
 
-```mermaid
-flowchart LR
-  io["Io plugins"] -->|"push, any thread"| inbox["Inbox: latest per key"]
-  inbox -->|"1 latch"| board["Blackboard"]
-  board <-->|"2 tick the tree"| tree["Tree"]
-  board -->|"3 send"| io
-  tree -->|"4 events"| sink["EventSink"]
-```
-
 **Decisions**
 
 | Decision | Why | Design doc said |
@@ -23,11 +14,10 @@ flowchart LR
 | Telemetry age counts from the tick that latched it | Inputs have no clock to stamp with | Not specified |
 | A bad sample (unknown key, command key, wrong type) is a fault at the next tick | `push` never throws into a plugin's thread | Not specified |
 | A world key declared by two Ios is an error at startup | No rule to pick a winner yet (R17) | Open |
-| Every registered Io is made and run | Installing a plugin is choosing it. No config file yet | Configuration picks |
+| Every registered Io is made and run, with empty settings | Installing a plugin is choosing it. No config file yet | Configuration picks |
 | A node's id is its depth-first index in the compiled tree | Enough for events until subtrees exist (R8) | Stable ids per definition |
 | Sequence and Fallback are one class. `memory` defaults to true | They differ by one status. Without memory a list of waypoints restarts its first leg forever (there is a test) | Two nodes |
 | `start` and `stop` are plain calls on the tick thread | The API feature adds the queue when a second thread exists | Queued commands |
-| Outputs get the blackboard itself, read-only, as their `Commands` | No adapter class | Not specified |
 | Events are a batch per tick to one `std::function` sink | The smallest thing a recorder or the API can consume | An event sink interface in `core_model` |
 | `TreeDef`, the compiler and the composites live in `core_engine`, flat, with no `core_model` | The registry already lives in Forge. A folder per file is a part with no job | Two libraries, a folder per component |
 
@@ -35,20 +25,19 @@ flowchart LR
 
 | Missing | Until then |
 | --- | --- |
-| Relaxed write mode | A second write to a command key in one tick always fails the node |
-| Parallel completion policies (any, subset) | All children must succeed |
+| Relaxed write mode, Parallel completion policies | A second command write always fails the node. All children must succeed |
 | Per-node tick timing and overrun warnings, fault severity | A fault is a node id and a string |
 | Fallback mission when the root fails (feature 8) | The engine goes idle and commands decay to failsafes |
-| Mission start and stop events that name the tree | Root status changes, with ids that restart per mission |
+| Mission start and stop events that name the tree | Root status changes. Ids restart per mission and old statuses are not reset |
 | Slot origin, mailbox keyed on source and instance (ADR 0002 seams) | One writer per world key |
-| Batches latched atomically, a tick-synchronous input (R10) | An Io that pushes from `send` is already synchronous |
 
 **Pain points**
 
-- Port lookup is by name on every `ctx.get`, a linear scan of the manifest. Slots are indexed,
-  ports are not. Typed port handles (X1) would fix both this and the typo-at-first-tick problem.
+- Port lookup is by name on every `ctx.get`, a linear scan. Typed port handles (X1) would fix
+  this and the typo-at-first-tick problem.
 - Events raised by `stop()` between ticks wait for the next tick to reach the sink.
-- A node's `stop` cannot tell "my parent finished" from "my parent was preempted".
+- `on_stop` must not write a command key: it runs in the tick that already wrote it, or between
+  ticks, and the write is refused as a second writer. Stopping is the failsafe's job.
 
 ## 2026-12-15 Plugin contracts and types (Forge)
 
