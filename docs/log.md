@@ -14,6 +14,7 @@ UndefinedBehaviorSanitizer, in a CI job of its own: `cmake --workflow --preset a
 | One preset, `asan`, carries both sanitizers | They run together, and one more build is the cost of a CI job | An `asan` preset from the first commit |
 | An undefined-behavior finding ends the test | By default it prints and carries on, and the test passes | Not specified |
 | The whole suite runs, the two-process tests too | The Core that `api_tests` and `cli_tests` spawn is the instrumented one | Not specified |
+| The toolchain image gains `libclang-rt-dev` and `llvm` | The sanitizer runtimes are only a recommendation of `clang`, which the image installs without. `llvm` brings the symbolizer, so a finding names a line | Not specified |
 | A job of its own, beside lint and tests | It builds everything a second time. In line it would double the wait | Not specified |
 
 **Not built yet**
