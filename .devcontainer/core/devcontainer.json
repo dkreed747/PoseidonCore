@@ -1,0 +1,10 @@
+{
+  "name": "Poseidon Core",
+  "build": { "dockerfile": "../../docker/Dockerfile", "context": "../..", "target": "toolchain" },
+  "remoteUser": "ubuntu",
+  "customizations": {
+    "vscode": {
+      "extensions": ["llvm-vs-code-extensions.vscode-clangd", "ms-vscode.cmake-tools"]
+    }
+  }
+}

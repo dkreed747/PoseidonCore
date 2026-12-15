@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.28)
+file(STRINGS VERSION POSEIDON_VERSION LIMIT_COUNT 1)
+project(Poseidon VERSION ${POSEIDON_VERSION} LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_INSTALL_RPATH "$ORIGIN/../lib")
+add_compile_options(-Wall -Wextra -Wpedantic)
+
+find_package(GTest REQUIRED)
+enable_testing()
+
+add_subdirectory(libs/forge)
+add_subdirectory(plugins/standard)
+add_subdirectory(apps/poseidon-core)

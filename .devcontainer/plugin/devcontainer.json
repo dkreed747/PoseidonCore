@@ -1,0 +1,10 @@
+{
+  "name": "Poseidon Plugins",
+  "build": { "dockerfile": "../../docker/Dockerfile", "context": "../..", "target": "workbench" },
+  "remoteUser": "ubuntu",
+  "customizations": {
+    "vscode": {
+      "extensions": ["llvm-vs-code-extensions.vscode-clangd", "ms-vscode.cmake-tools"]
+    }
+  }
+}

@@ -1,0 +1,11 @@
+# Run from the repository root: docker compose -f deploy/compose.yaml up --build
+services:
+  poseidon-core:
+    image: poseidon-core
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: runtime
+    volumes:
+      # Adding a plugin: drop its .so in deploy/plugins/, or mount your own directory here.
+      - ./plugins:/opt/poseidon/lib/poseidon/plugins/extra:ro
