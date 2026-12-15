@@ -13,7 +13,7 @@ package poseidon.triton.v1;
 message RequestHeader {
   bytes client_id = 1;   // a UUID, 16 bytes, chosen once per installation
   bytes request_id = 2;  // a UUID, 16 bytes, the same on every retry of one request
-  reserved 3;            // base_revision
+  reserved 3;            // base_revision: it is a field of EditTreeRequest
   reserved 4 to 7;       // the signed principal
 }
 enum ResultCode {
@@ -21,14 +21,14 @@ enum ResultCode {
   RESULT_CODE_INVALID_ARGUMENT = 1;
   RESULT_CODE_NOT_FOUND = 2;
   RESULT_CODE_ALREADY_EXISTS = 3;
-  RESULT_CODE_STALE_REVISION = 4;
+  RESULT_CODE_STALE_REVISION = 4;  // the edit was made against another revision than the latest
   RESULT_CODE_VALIDATION_FAILED = 5;  // the mission does not compile. `message` lists why
   RESULT_CODE_BUSY = 6;               // another mission is running
   RESULT_CODE_NOT_WRITABLE = 7;
   RESULT_CODE_WRONG_KIND = 8;  // a subtree was started
   RESULT_CODE_UNSUPPORTED = 9;
   RESULT_CODE_INTERNAL = 10;
-  RESULT_CODE_PERMISSION_DENIED = 11;
+  RESULT_CODE_PERMISSION_DENIED = 11;  // another client holds control of this Core
   RESULT_CODE_PROPOSAL_PENDING = 12;
 }
 message ReplyHeader {
@@ -168,6 +168,11 @@ message GetTreeReply {
 // bindings and the children it has ticked alone, so a child can be added or removed behind the
 // running one. Any other node the edit touches starts fresh, and if it was running it is stopped
 // with everything below it.
+//
+// An edit names the revision it was made against. If the mission has moved on, STALE_REVISION
+// comes back with the latest `revision` and nothing changes: read the mission again. So two
+// clients never overwrite each other, and an edit sent twice is applied once. A client whose
+// reply was lost gets STALE_REVISION for its retry, and finds its edit in tree/get.
 message SetPort {
   uint32 node = 1;
   PortBinding binding = 2;
@@ -189,13 +194,30 @@ message EditTreeRequest {
   RequestHeader header = 1;
   uint32 library_id = 2;
   repeated EditOp ops = 3;
+  uint32 base_revision = 4;  // the mission's revision when the client read it
 }
 message EditTreeReply {
   ReplyHeader header = 1;
-  uint32 revision = 2;  // counts the edits of this mission since boot, from 1
+  // Counts the edits of this mission since boot, from 1. An edit without ops is none. With an
+  // error: the revision the mission is at.
+  uint32 revision = 2;
   // The IDs given to the inserted nodes: each insert's nodes depth first, the inserts in order.
   repeated uint32 assigned = 3;
   bool live = 4;  // the mission is running and has taken the edit
+}
+
+// authority/control: one client at a time holds control of a Core, and no other may start or
+// edit: it gets PERMISSION_DENIED. A stop is taken from every client, always, and before any
+// request that waits. It needs no header, so an empty payload on execution/stop stops. After
+// boot nobody holds control, and then any client may command. Any client may take control for itself, also
+// from a holder that is out of reach. Only the holder passes it to another or gives it up.
+message SetControlRequest {
+  RequestHeader header = 1;
+  bytes holder = 2;  // the client to hold control from now on: a client ID. Empty: nobody
+}
+message SetControlReply {
+  ReplyHeader header = 1;
+  bytes holder = 2;  // who holds control now, whatever the code. Empty: nobody
 }
 
 // execution/start, execution/stop, execution/state
@@ -225,6 +247,7 @@ message GetMissionStateRequest { RequestHeader header = 1; }
 message GetMissionStateReply {
   ReplyHeader header = 1;
   Summary summary = 2;
+  bytes controller = 3;  // the client that holds control. Empty: nobody
 }
 
 // status/summary: published every second, and at once when `state` or `fallback_active` changes.
@@ -262,6 +285,7 @@ message ChangeEvent {
     NodeStatusChanged node_status = 1;
     FaultRaised fault = 3;
     MissionChanged mission = 4;
+    ControlChanged control = 5;
   }
   reserved 2;  // write
 }
@@ -300,4 +324,8 @@ message MissionChanged {
   uint32 revision = 3;
   MissionCause cause = 4;
   bytes client_id = 5;  // with COMMAND and EDITED: who sent it
+}
+message ControlChanged {
+  bytes holder = 1;     // who holds control now. Empty: nobody
+  bytes client_id = 2;  // who sent the request
 }

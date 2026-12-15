@@ -37,6 +37,7 @@ class Client {
   // Opens the Zenoh session, configured by the file $ZENOH_CONFIG names if it is set. Tries for
   // ten seconds, since the Core may still be starting, then throws std::runtime_error.
   Client();
+  [[nodiscard]] const zenoh::Session& session() const { return session_; }
   // The header of a new request from this client.
   [[nodiscard]] v1::RequestHeader header() const;
   // Every answer to one query, sent once. `everyone` asks every Core the key matches, not one.

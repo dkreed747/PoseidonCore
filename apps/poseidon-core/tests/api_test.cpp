@@ -22,11 +22,12 @@
 
 namespace {
 namespace msg = poseidon::triton::v1;
-using poseidon::triton::Answer;
 using poseidon::triton::Client;
 using namespace std::chrono_literals;
 
 const std::string kPrefix = "poseidon/0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41/v1/";
+const std::string kClient(16, 'c');
+const std::string kOther(16, 'd');  // a second station
 
 // The Core as a child process, for as long as this lives.
 struct Core {
@@ -57,22 +58,42 @@ struct Core {
 };
 
 struct ApiTest : testing::Test {
-  // The Core answers once it has declared its last operation.
   ApiTest() {
-    for (int tries = 0; tries < 50 && query("execution/state", "").empty(); ++tries) {
+    const zenoh::KeyExpr last{kPrefix + "execution/state"};  // the last operation it declares
+    for (int tries = 0; tries < 50 && !query<msg::GetMissionStateReply>(last, ""); ++tries) {
       std::this_thread::sleep_for(100ms);
     }
   }
-
-  // The Core's reply to one request.
-  template <class Reply, class Request = msg::GetIdentityRequest>
-  Reply ask(const std::string& operation, const Request& request = {}) {
-    return client.call<Reply>(kPrefix + operation, request, 2s);
+  using Feed = Client::Feed;
+  [[nodiscard]] Feed subscribe(const std::string& suffix) const {
+    return api.subscribe(kPrefix + suffix);
   }
-  // Every answer to a payload, which need not be a request.
-  [[nodiscard]] std::vector<Answer> query(const std::string& operation,
-                                          const std::string& payload) const {
-    return client.get(kPrefix + operation, payload, 2s);
+
+  // The Core's reply to one request. `bare` leaves the header empty.
+  template <class Reply, class Request = msg::GetIdentityRequest>
+  Reply ask(const std::string& operation, Request request = {}, bool bare = false) {
+    if (!bare) {
+      request.mutable_header()->set_client_id(client);
+      request.mutable_header()->set_request_id(std::string(16, 'r'));
+    }
+    const auto reply =
+        query<Reply>(zenoh::KeyExpr{kPrefix + operation}, request.SerializeAsString());
+    EXPECT_TRUE(reply) << "no reply to " << operation;
+    return reply.value_or(Reply{});
+  }
+  // The reply to a payload, or nothing if the Core sent none or an error.
+  template <class Reply>
+  std::optional<Reply> query(const zenoh::KeyExpr& operation, const std::string& payload) {
+    const auto answers = api.get(std::string{operation.as_string_view()}, payload, 2s);
+    Reply reply;
+    if (!answers.empty() && !answers[0].ok) {
+      refused_as = answers[0].encoding;
+    }
+    if (answers.empty() || !answers[0].ok || !reply.ParseFromString(answers[0].payload)) {
+      return std::nullopt;
+    }
+    replied_on = answers[0].key;
+    return reply;
   }
   msg::StartMissionReply start(std::uint32_t library_id) {
     msg::StartMissionRequest request;
@@ -104,11 +125,20 @@ struct ApiTest : testing::Test {
     }
     return binding;
   }
-  msg::EditTreeReply edit(std::uint32_t library_id, const std::vector<msg::EditOp>& ops) {
+  // An edit made against the revision `base`.
+  msg::EditTreeReply edit(std::uint32_t library_id, const std::vector<msg::EditOp>& ops,
+                          std::uint32_t base) {
     msg::EditTreeRequest request;
     request.set_library_id(library_id);
+    request.set_base_revision(base);
     request.mutable_ops()->Assign(ops.begin(), ops.end());
     return ask<msg::EditTreeReply>("tree/edit", request);
+  }
+  // Asks that `holder` holds control from now on.
+  msg::SetControlReply control(const std::string& holder) {
+    msg::SetControlRequest request;
+    request.set_holder(holder);
+    return ask<msg::SetControlReply>("authority/control", request);
   }
   // The mission as the Core has it: its revision, and the IDs of the root's children in order.
   std::pair<std::uint32_t, std::vector<std::uint32_t>> tree(std::uint32_t library_id) {
@@ -139,7 +169,8 @@ struct ApiTest : testing::Test {
     return message;
   }
   // Follows the change events up to the next change of the mission, and returns that. No
-  // sequence number may be missing. `statuses` holds the node statuses seen on the way.
+  // sequence number may be missing. `statuses` holds the node statuses seen on the way, and
+  // `handoffs` every change of control so far.
   msg::MissionChanged watch() {
     statuses.clear();
     for (;;) {
@@ -158,6 +189,8 @@ struct ApiTest : testing::Test {
       }
       if (event.has_node_status()) {
         statuses.push_back(event.node_status());
+      } else if (event.has_control()) {
+        handoffs.push_back(event.control());
       }
     }
   }
@@ -175,13 +208,17 @@ struct ApiTest : testing::Test {
   }
 
   Core core;
-  Client client;
-  Client::Feed events = client.subscribe(kPrefix + "status/events");
-  Client::Feed summaries = client.subscribe(kPrefix + "status/summary");
+  Client api;  // the library every client is built on
+  Feed events = subscribe("status/events");
+  Feed summaries = subscribe("status/summary");
+  std::string client = kClient;  // the station that asks
+  std::string replied_on;        // the key of the last reply
+  std::string refused_as;        // the encoding of the last error reply
   msg::ChangeEventBatch batch;
   int at = 0;                  // the next event of `batch` to read
   std::uint64_t sequence = 0;  // of the last event received
   std::vector<msg::NodeStatusChanged> statuses;
+  std::vector<msg::ControlChanged> handoffs;
 };
 
 TEST_F(ApiTest, ListsWhoItIsAndWhatItCanDo) {
@@ -224,20 +261,17 @@ TEST_F(ApiTest, ListsWhoItIsAndWhatItCanDo) {
 
 TEST_F(ApiTest, RefusesWhatItCannotDo) {
   // A request needs its header, and its payload must be the request.
-  msg::GetIdentityReply bare;
-  ASSERT_TRUE(bare.ParseFromString(query("catalog/identity", "").at(0).payload));
+  const auto bare = ask<msg::GetIdentityReply>("catalog/identity", {}, true);
   EXPECT_EQ(bare.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   EXPECT_TRUE(bare.participant_name().empty());
-  const std::vector<Answer> unread = query("execution/stop", "\xff\xff\xff");
-  ASSERT_EQ(unread.size(), 1);
-  EXPECT_FALSE(unread[0].ok);
-  EXPECT_EQ(unread[0].encoding, "text/plain");
+  EXPECT_FALSE(
+      query<msg::StopMissionReply>(zenoh::KeyExpr{kPrefix + "execution/stop"}, "\xff\xff\xff"));
+  EXPECT_EQ(refused_as, "text/plain");
   // A query for every Core is answered on this Core's own key, not on the wildcard.
-  const auto everyone = client.get("poseidon/*/v1/catalog/identity", "", 2s, true);
-  ASSERT_EQ(everyone.size(), 1);
-  EXPECT_EQ(everyone[0].key, kPrefix + "catalog/identity");
-  ASSERT_EQ(client.cores().size(), 1);  // discovery finds it, and the prefix of its keys
-  EXPECT_EQ(poseidon::triton::key_prefix(client.cores().at(0)), kPrefix);
+  EXPECT_TRUE(query<msg::GetIdentityReply>(zenoh::KeyExpr{"poseidon/*/v1/catalog/identity"}, ""));
+  EXPECT_EQ(replied_on, kPrefix + "catalog/identity");
+  ASSERT_EQ(api.cores().size(), 1);  // discovery finds it, and the prefix of its keys
+  EXPECT_EQ(poseidon::triton::key_prefix(api.cores().at(0)), kPrefix);
 
   EXPECT_EQ(start(99).header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(start(0).header().code(), msg::RESULT_CODE_NOT_FOUND);
@@ -260,7 +294,7 @@ TEST_F(ApiTest, StartsAMissionAndWatchesItToItsEnd) {
     EXPECT_EQ(running.state(), msg::MISSION_STATE_RUNNING);
     EXPECT_EQ(running.library_id(), hop);
     EXPECT_EQ(running.cause(), msg::MISSION_CAUSE_COMMAND);
-    EXPECT_EQ(running.client_id(), client.header().client_id());
+    EXPECT_EQ(running.client_id(), kClient);
     EXPECT_TRUE(statuses.empty());  // nothing of the mission before comes after its end
 
     const msg::MissionChanged ended = watch();
@@ -296,7 +330,7 @@ TEST_F(ApiTest, StopsAMissionAndRefusesASecondOne) {
   const msg::MissionChanged ended = watch();
   EXPECT_EQ(ended.state(), msg::MISSION_STATE_STOPPED);
   EXPECT_EQ(ended.cause(), msg::MISSION_CAUSE_COMMAND);
-  EXPECT_EQ(ended.client_id(), client.header().client_id());
+  EXPECT_EQ(ended.client_id(), kClient);
   const auto again = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(again.outcome(), msg::OUTCOME_NO_EFFECT);
   const auto state = ask<msg::GetMissionStateReply>("execution/state");
@@ -332,7 +366,7 @@ TEST_F(ApiTest, ChangesAWaypointOfARunningMissionAndTheRestFliesOn) {
   msg::EditOp nearer;  // the leg ahead, while the first one is flown
   nearer.mutable_set()->set_node(3);
   *nearer.mutable_set()->mutable_binding() = target(14);
-  const auto edited = edit(route, {nearer});
+  const auto edited = edit(route, {nearer}, 1);
   EXPECT_EQ(edited.header().code(), msg::RESULT_CODE_OK) << edited.header().message();
   EXPECT_TRUE(edited.live());
   EXPECT_EQ(edited.revision(), 2);
@@ -340,7 +374,7 @@ TEST_F(ApiTest, ChangesAWaypointOfARunningMissionAndTheRestFliesOn) {
   EXPECT_EQ(changed.state(), msg::MISSION_STATE_RUNNING);
   EXPECT_EQ(changed.cause(), msg::MISSION_CAUSE_EDITED);
   EXPECT_EQ(changed.revision(), 2);
-  EXPECT_EQ(changed.client_id(), client.header().client_id());
+  EXPECT_EQ(changed.client_id(), kClient);
   for (const msg::NodeStatusChanged& status : statuses) {  // nothing was stopped for the edit
     EXPECT_EQ(status.status(), msg::NODE_STATUS_RUNNING) << status.node();
   }
@@ -371,31 +405,37 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   detour.set_type("Sequence");
   *detour.add_children() = leg(5);
   // To replace a node is to remove it and insert another, in one request.
-  const auto replaced = edit(route, {remove, insert});
+  const auto replaced = edit(route, {remove, insert}, 1);
   EXPECT_EQ(replaced.header().code(), msg::RESULT_CODE_OK) << replaced.header().message();
   EXPECT_FALSE(replaced.live());
   EXPECT_EQ(std::vector(replaced.assigned().begin(), replaced.assigned().end()),
             (std::vector<std::uint32_t>{4, 5}));  // new IDs. The old ones are as they were
   EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::uint32_t>{4, 2}}));
+  // The same edit again, as a retry after a lost reply or from a client that read revision 1:
+  // it is not applied twice, and the reply names the revision to read.
+  const auto stale = edit(route, {insert}, 1);
+  EXPECT_EQ(stale.header().code(), msg::RESULT_CODE_STALE_REVISION);
+  EXPECT_EQ(stale.revision(), 2);
+  EXPECT_EQ(stale.assigned_size(), 0);
 
   // All or nothing: a good op beside one that does not compile changes nothing.
   insert.mutable_insert()->mutable_node()->set_type("Nowhere");
   remove.mutable_remove()->set_node(2);
-  const auto broken = edit(route, {remove, insert});
+  const auto broken = edit(route, {remove, insert}, 2);
   EXPECT_EQ(broken.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_NE(broken.header().message().find("Nowhere"), std::string::npos);
   EXPECT_EQ(broken.assigned_size(), 0);
   remove.mutable_remove()->set_node(1);  // the root stays
-  EXPECT_EQ(edit(route, {remove}).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_EQ(edit(route, {remove}, 2).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   msg::EditOp lost;
   lost.mutable_set()->set_node(3);  // removed above
   *lost.mutable_set()->mutable_binding() = target(1);
-  EXPECT_EQ(edit(route, {lost}).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_EQ(edit(route, {lost}, 2).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   lost.mutable_set()->set_node(2);
   lost.mutable_set()->mutable_binding()->mutable_literal()->set_string_value("north");
-  EXPECT_EQ(edit(route, {lost}).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_EQ(edit(route, {lost}, 2).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   // Too many ops, and a tree too deep, are refused before they can hold up the tick.
-  EXPECT_EQ(edit(route, std::vector<msg::EditOp>(257)).header().code(),
+  EXPECT_EQ(edit(route, std::vector<msg::EditOp>(257), 2).header().code(),
             msg::RESULT_CODE_INVALID_ARGUMENT);
   std::vector<msg::EditOp> deeper(2);  // the first chain's nodes would be 6 to 66
   for (msg::EditOp& chain : deeper) {
@@ -407,11 +447,12 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
     }
   }
   deeper[1].mutable_insert()->set_parent(65);  // its deepest Sequence
-  const auto deep = edit(route, deeper);
+  const auto deep = edit(route, deeper, 2);
   EXPECT_EQ(deep.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   EXPECT_NE(deep.header().message().find("too deep"), std::string::npos);
-  EXPECT_EQ(edit(99, {}).header().code(), msg::RESULT_CODE_NOT_FOUND);
-  EXPECT_EQ(edit(library_id("LoiterFor"), {}).header().code(), msg::RESULT_CODE_WRONG_KIND);
+  EXPECT_EQ(edit(route, {}, 2).revision(), 2);  // nothing to do is no new revision
+  EXPECT_EQ(edit(99, {}, 1).header().code(), msg::RESULT_CODE_NOT_FOUND);
+  EXPECT_EQ(edit(library_id("LoiterFor"), {}, 1).header().code(), msg::RESULT_CODE_WRONG_KIND);
   EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::uint32_t>{4, 2}}));
 
   // The edited mission is what a start flies: 5 m north, then the first leg.
@@ -420,5 +461,106 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   EXPECT_EQ(
       summary_where([](const msg::Summary& last) { return last.active_node() != 0; }).active_node(),
       5);
+}
+
+// Two stations, each with a client ID of its own, and one Core.
+TEST_F(ApiTest, HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops) {
+  const std::uint32_t route = library_id("route");
+  const std::uint32_t hop = library_id("hop");
+  msg::EditOp nearer;
+  nearer.mutable_set()->set_node(3);
+  *nearer.mutable_set()->mutable_binding() = target(14);
+  const auto denied = [this, route, hop, &nearer] {  // what the Core says to this station
+    EXPECT_EQ(start(hop).header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+    EXPECT_EQ(start(route).outcome(), msg::OUTCOME_UNSPECIFIED);
+    return edit(route, {nearer}, 1).header().code() == msg::RESULT_CODE_PERMISSION_DENIED;
+  };
+
+  // Station A takes control and starts a mission. Station B can watch, and no more.
+  EXPECT_EQ(control(kClient).holder(), kClient);
+  EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  client = kOther;
+  EXPECT_TRUE(denied());
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").controller(), kClient);
+  const auto grabbed = control("");  // nor can it give away what it does not hold
+  EXPECT_EQ(grabbed.header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+  EXPECT_EQ(grabbed.holder(), kClient);
+  EXPECT_EQ(control("station").header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+
+  // B takes control, without A's leave: A may be out of reach. Now A is the one refused.
+  const auto taken = control(kOther);
+  EXPECT_EQ(taken.header().code(), msg::RESULT_CODE_OK);
+  EXPECT_EQ(taken.holder(), kOther);
+  client = kClient;
+  EXPECT_TRUE(denied());
+  client = kOther;
+  EXPECT_TRUE(edit(route, {nearer}, 1).live());  // the running mission is B's to edit
+  const msg::MissionChanged edited = watch();
+  EXPECT_EQ(edited.cause(), msg::MISSION_CAUSE_EDITED);
+  EXPECT_EQ(edited.client_id(), kOther);
+  ASSERT_EQ(handoffs.size(), 2);  // every watcher saw control change hands
+  EXPECT_EQ(handoffs[0].holder(), kClient);
+  EXPECT_EQ(handoffs[1].holder(), kOther);
+  EXPECT_EQ(handoffs[1].client_id(), kOther);
+
+  // A stop is never refused: A, without control, stops the vehicle.
+  client = kClient;
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.header().code(), msg::RESULT_CODE_OK);
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+  const msg::MissionChanged ended = watch();
+  EXPECT_EQ(ended.state(), msg::MISSION_STATE_STOPPED);
+  EXPECT_EQ(ended.client_id(), kClient);
+  EXPECT_TRUE(denied());  // and that gave it nothing back
+
+  // B passes control to A, and A gives it up: then any station commands, as after boot.
+  client = kOther;
+  EXPECT_EQ(control(kClient).holder(), kClient);
+  EXPECT_TRUE(denied());
+  client = kClient;
+  EXPECT_EQ(control("").holder(), "");
+  client = kOther;
+  EXPECT_EQ(start(hop).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  ASSERT_EQ(handoffs.size(), 4);
+  EXPECT_EQ(handoffs[2].holder(), kClient);  // passed
+  EXPECT_EQ(handoffs[2].client_id(), kOther);
+  EXPECT_EQ(handoffs[3].holder(), "");  // given up
+  EXPECT_EQ(handoffs[3].client_id(), kClient);
+}
+
+// A live edit holds the requests behind it for a tick, a tenth of a second. A stop is not behind.
+TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
+  const std::uint32_t route = library_id("route");
+  EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  msg::EditTreeRequest request;
+  request.mutable_header()->set_client_id(kClient);
+  request.mutable_header()->set_request_id(std::string(16, 'r'));
+  request.set_library_id(route);
+  request.add_ops()->mutable_set()->set_node(3);
+  std::vector<zenoh::channels::FifoHandler<zenoh::Reply>> edits;  // sent, their replies not awaited
+  edits.reserve(15);
+  for (std::uint32_t revision = 1; revision <= 15; ++revision) {
+    request.set_base_revision(revision);
+    *request.mutable_ops(0)->mutable_set()->mutable_binding() = target(14 + revision);
+    zenoh::Session::GetOptions options;
+    options.payload = request.SerializeAsString();
+    edits.push_back(api.session().get(zenoh::KeyExpr{kPrefix + "tree/edit"}, "",
+                                      zenoh::channels::FifoChannel{1}, std::move(options)));
+  }
+  const auto sent = std::chrono::steady_clock::now();
+  const auto stopped =
+      ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop", {}, true);
+  EXPECT_LT(std::chrono::steady_clock::now() - sent, 1s);   // in line it would wait 1.5 s
+  EXPECT_EQ(stopped.header().code(), msg::RESULT_CODE_OK);  // and it had no header
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+  msg::MissionChanged change = watch();
+  while (change.cause() == msg::MISSION_CAUSE_EDITED) {  // the few edits that came first
+    change = watch();
+  }
+  EXPECT_EQ(change.state(), msg::MISSION_STATE_STOPPED);
+  EXPECT_LT(change.revision(), 16);
 }
 }  // namespace
