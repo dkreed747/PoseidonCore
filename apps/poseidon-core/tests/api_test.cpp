@@ -33,13 +33,14 @@ const std::string kOther(16, 'd');  // a second station
 
 // The Core as a child process, for as long as this lives.
 struct Core {
-  Core() {
+  // `dir` holds its platform.yaml, core.json5 and trees. `plugins` is its plugin directory.
+  explicit Core(const std::string& dir = API_DIR, const std::string& plugins = PLUGINS) {
     std::string core = CORE;
-    std::string platform = API_DIR "/platform.yaml";
+    std::string platform = dir + "/platform.yaml";
     std::array<char*, 3> args{core.data(), platform.data(), nullptr};
-    setenv("POSEIDON_PLUGINS", PLUGINS, 1);
-    setenv("POSEIDON_TREES", API_DIR "/trees", 1);
-    setenv("ZENOH_CONFIG", API_DIR "/core.json5", 1);
+    setenv("POSEIDON_PLUGINS", plugins.c_str(), 1);
+    setenv("POSEIDON_TREES", (dir + "/trees").c_str(), 1);
+    setenv("ZENOH_CONFIG", (dir + "/core.json5").c_str(), 1);
     EXPECT_EQ(posix_spawn(&pid, CORE, nullptr, nullptr, args.data(), environ), 0);
     setenv("ZENOH_CONFIG", API_DIR "/client.json5", 1);  // from here on, for the client
   }
@@ -49,18 +50,23 @@ struct Core {
   Core& operator=(Core&&) = delete;
   // The Core ends cleanly on SIGTERM, which is how a container is stopped.
   ~Core() {
-    int status = -1;
     if (pid > 0) {  // 0 would signal this process and its whole group
       kill(pid, SIGTERM);
-      waitpid(pid, &status, 0);
+      EXPECT_EQ(ended(), 0);
     }
-    EXPECT_EQ(status, 0);
+  }
+  // Waits for the Core to end, and returns how it did, as waitpid reports it.
+  int ended() {
+    int status = -1;
+    waitpid(std::exchange(pid, 0), &status, 0);
+    return status;
   }
   pid_t pid = 0;
 };
 
 struct ApiTest : testing::Test {
-  ApiTest() {
+  explicit ApiTest(const std::string& dir = API_DIR, const std::string& plugins = PLUGINS)
+      : core{dir, plugins} {
     const zenoh::KeyExpr last{kPrefix + "execution/state"};  // the last operation it declares
     for (int tries = 0; tries < 50 && !query<msg::GetMissionStateReply>(last, ""); ++tries) {
       std::this_thread::sleep_for(100ms);
@@ -644,5 +650,18 @@ TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
   }
   EXPECT_EQ(change.state(), msg::MISSION_STATE_STOPPED);
   EXPECT_LT(change.revision(), 16);
+}
+
+// A Core whose only plugin has an action that never returns from its tick.
+struct HungTest : ApiTest {
+  HungTest() : ApiTest{HUNG_DIR, HUNG_DIR "/plugins"} {}
+};
+
+// A hung tick answers nobody, a stop included. The watchdog ends the process, so that the
+// platform's command timeout and the container's restart policy can act.
+TEST_F(HungTest, EndsTheCoreWhoseTickHangs) {
+  EXPECT_EQ(start(library_id("hang")).outcome(), msg::OUTCOME_APPLIED);
+  const int status = core.ended();
+  EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << status;
 }
 }  // namespace
