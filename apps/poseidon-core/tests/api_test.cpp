@@ -15,6 +15,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <variant>
@@ -694,7 +695,10 @@ TEST_F(HungTest, ReportsATickThatOverrunsAndFliesOn) {
       fault = event.has_fault() ? event.fault().description() : fault;
     }
   }
-  EXPECT_TRUE(fault.starts_with("the tick overran its period: ")) << fault;
+  // A tick of 350 ms runs over three periods. Catching up would skip none.
+  const std::string_view said = "the tick overran its period: ";
+  ASSERT_TRUE(fault.starts_with(said)) << fault;
+  EXPECT_GE(std::stoi(fault.substr(said.size())), 3) << fault;
   const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
 }

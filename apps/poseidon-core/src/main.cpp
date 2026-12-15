@@ -272,9 +272,11 @@ bool fly(const Registry& registry, const Library& library, const std::span<char*
   return succeeded;
 }
 
-// Set by SIGINT and SIGTERM.
+// Set by SIGINT and SIGTERM. Atomic, as the signal may arrive on any thread: the watchdog's or
+// one of Zenoh's, while the tick thread reads it.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-volatile std::sig_atomic_t g_ended = 0;
+std::atomic<bool> g_ended{false};
+static_assert(std::atomic<bool>::is_always_lock_free, "a signal handler may only set a lock-free");
 
 // Serves the API until a signal ends the process: missions start and stop when a client says so.
 // Time is a steady clock, ten ticks a second. The file's `core` map names the Core: `id`, a UUID,
@@ -298,8 +300,8 @@ void serve(const Registry& registry, const Library& library, const std::string& 
       [&happened](double /*now*/, const std::vector<Event>& events) { happened = events; },
       config.ios};
   Api api{registry, library, identity, configure(engine, config, registry, library, path)};
-  std::signal(SIGINT, [](int /*signal*/) { g_ended = 1; });
-  std::signal(SIGTERM, [](int /*signal*/) { g_ended = 1; });
+  std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
+  std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
   // Tick `due` is due that many periods after the start. A node sees the time its tick really
   // began, so an age or a Timeout counts seconds, not ticks. A tick that runs past its period
@@ -308,7 +310,7 @@ void serve(const Registry& registry, const Library& library, const std::string& 
   using Clock = std::chrono::steady_clock;
   const std::chrono::duration<double> period{kTickSeconds};
   const auto begin = Clock::now();
-  for (std::int64_t due = 1; g_ended == 0; ++due) {
+  for (std::int64_t due = 1; !g_ended; ++due) {
     std::this_thread::sleep_until(begin + due * period);
     watchdog.beat();
     api.serve(engine);

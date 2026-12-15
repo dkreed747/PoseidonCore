@@ -29,7 +29,7 @@ flowchart LR
 | `engine.fault(what)` lets the caller of `tick` report it | The engine does not know the period. Its caller does | Not specified |
 | The headless flight still counts ticks | It has no clock, which is what makes it repeatable | A manual tick source |
 | A `tsan` preset and CI job, beside `asan` | `Engine::push` is the one place two threads meet, and now a test crosses it: an Io with its own thread | `tsan` from the night the tick thread exists |
-| `tsan.supp` silences reports from inside `libzenohc.so` | Zenoh ships prebuilt, so the sanitizer sees half of its locking: 137 false races in 22 tests. A race between Poseidon threads is still caught (proven by removing the lock in `push`) | Not specified |
+| `tsan.supp` silences what Zenoh does inside `libzenohc.so` and the threads it leaves, with `called_from_lib` and `thread`, not `race` | Zenoh ships prebuilt, so the sanitizer sees half of its locking: 137 false races in 22 tests. `race:libzenohc.so` would also hide a race in Poseidon code that runs on a Zenoh thread, as a real Io's callback will | Not specified |
 
 **Not built yet**
 
@@ -38,6 +38,10 @@ flowchart LR
 | Naming the node that was slow, per-node tick timing | The fault says only that the tick overran |
 | A batch of samples latched as one (R10) | Each key is latched alone, so a position and a heading can be a push apart |
 | A real input with a thread: HoloOcean | The test's `Beacon` |
+
+**Found by the `tsan` job:** the flag that SIGTERM sets was a `volatile sig_atomic_t`, written by the handler on whichever thread took the signal and read by the tick thread. It is now a lock-free atomic.
+
+**Pain point:** with `called_from_lib` alone, a callback closure made on one thread and called by Zenoh on another reports a false race in zenoh-cpp's `closures.hxx`. The Core has no such callback yet: its queries wait in a channel for the tick thread.
 
 **Pain points**
 
