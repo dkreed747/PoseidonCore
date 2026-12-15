@@ -44,6 +44,10 @@ poseidon::Settings merged(const poseidon::Settings& given) {
     if (!fitted || (list != nullptr && list->size() != std::get<Vec>(known->second).size())) {
       throw std::invalid_argument("sim: setting '" + name + "' has the wrong type or length");
     }
+    if (list != nullptr &&
+        !std::ranges::all_of(*list, [](double each) { return std::isfinite(each); })) {
+      throw std::invalid_argument("sim: setting '" + name + "' is out of range");
+    }
     // Rates, powers and capacity are never negative, and only the heading may be any angle.
     const auto* number = std::get_if<double>(&*fitted);
     if (number != nullptr &&

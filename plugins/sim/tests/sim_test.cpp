@@ -190,8 +190,10 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
   }
   EXPECT_THROW(make({{"battery", 5.0}}), std::invalid_argument);
   EXPECT_THROW(make({{"battery_wh", 0.0}}), std::invalid_argument);
-  EXPECT_THROW(make({{"heading", std::numeric_limits<double>::quiet_NaN()}}),
-               std::invalid_argument);
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW(make({{"heading", nan}}), std::invalid_argument);
+  EXPECT_THROW(make({{"start", Vec{0, nan, 0}}}), std::invalid_argument);
+  EXPECT_THROW(make({{"current", Vec{nan, 0}}}), std::invalid_argument);
 }
 
 // Writes its two setpoints every tick, for as long as the mission runs.
