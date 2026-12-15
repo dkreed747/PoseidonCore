@@ -13,6 +13,9 @@ file(WRITE ${cli}/trees/hop.yaml
   "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: [4, 0, 0] } }\n")
 file(WRITE ${cli}/platform.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1 }\n")
+# A second library, whose only mission flies for minutes: library ID 1, which was DriftFor's.
+file(WRITE ${cli}/trees/few/slow.yaml
+  "poseidon: 1\ntree: slow\nroot: { type: MoveToWaypoint, ports: { target: [500, 0, 0] } }\n")
 # Two more Cores with one name, peers that connect to the first.
 set(twin 6b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
 set(other 7b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)

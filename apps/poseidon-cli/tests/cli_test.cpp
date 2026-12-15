@@ -164,21 +164,22 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
   auto watcher = std::async(std::launch::async, poseidon, "watch & sleep 10; kill $!; wait $!");
   std::this_thread::sleep_for(std::chrono::seconds{2});  // the watcher has seen a summary
   core.reset();
+  setenv("POSEIDON_TREES", CLI_DIR "/trees/few", 1);  // library IDs are new with a boot
   core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5");
   std::this_thread::sleep_for(std::chrono::seconds{4});  // the watcher takes two to connect again
-  await("start demo", "demo started");
+  await("start slow", "slow started");
   const std::string watched = watcher.get().second;
-  EXPECT_LT(watched.find("the Core restarted\n"), watched.find("mission demo running (command)\n"))
+  EXPECT_LT(watched.find("the Core restarted\n"), watched.find("mission slow running (command)\n"))
       << watched;
   EXPECT_EQ(watched.find("missed"), std::string::npos) << watched;
 
-  watcher = std::async(std::launch::async, poseidon, "start demo --watch");
+  watcher = std::async(std::launch::async, poseidon, "start slow --watch");
   std::this_thread::sleep_for(std::chrono::seconds{2});
   kill(core->pid, SIGSTOP);  // a Core that says nothing more
   const auto [code, printed] = watcher.get();
   kill(core->pid, SIGCONT);
   EXPECT_EQ(code, 1);
-  EXPECT_EQ(printed, "demo is already running\nposeidon: the Core went silent\n");
+  EXPECT_EQ(printed, "slow is already running\nposeidon: the Core went silent\n");
 }
 
 TEST(Cli, SaysThatNoCoreAnswers) {
