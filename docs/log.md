@@ -2,6 +2,39 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 Platform profile and simulated vehicle
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| The profile is two functions in a Forge header, `platform_telemetry()` and `platform_commands()` | Every platform Io and every behavior needs the same list, and a plugin links only Forge | Example keys in the architecture doc |
+| Eleven keys. Engineering is the battery. Payloads and comms are one bool each | Enough for the three demo behaviors. RPM, fuel and link capacity wait for a behavior that reads them | Not specified |
+| The frontseat's last word is one telemetry bool, `autopilot.engaged` | The tree can react to an override. Nothing lets it refuse one | Not in the docs yet |
+| The simulator steps inside `send`, to the tick's time. No thread, no clock | Deterministic at any speed, and the engine needed no change | An input thread and an output |
+| The simulator's override is a flat battery: stop, surface, disengage | A real reason for the platform to take over, with no test-only side channel | Not specified |
+| `Engine` takes settings per Io name | The sim needs its current, and two Ios must not read each other's settings | Configuration file |
+| A second vehicle is a second Core. Key names carry no vehicle id | ADR 0002: peers arrive as replicas through ports | Same |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| Keep-in areas and constraints standardized beside authority | A behavior's own ports |
+| The platform's command timeout when the Core dies | The sim only runs when the Core ticks it |
+| An operator-triggered override in the simulator | The flat battery |
+| Settings from a config file | The caller of `Engine` passes them |
+| Sensor noise | It would need a seed setting to stay deterministic |
+
+**Pain points**
+
+- `nav.speed` is over ground and `autopilot.speed` is through the water. In a current they
+  differ, and nothing in a float says which is which.
+- The simulator's first `send` only sets its clock, so the vehicle starts moving on the second
+  tick.
+- A plugin test cannot link the plugin, so `sim_tests` compiles `sim.cpp` in and calls
+  `poseidon_register` directly.
+
 ## 2026-12-15 Engine: blackboard, compiler, tick cycle
 
 **Decisions**

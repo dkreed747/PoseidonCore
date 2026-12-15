@@ -43,6 +43,6 @@ cmake -S . -B build -G Ninja && cmake --build build
 | --- | --- |
 | `libs/forge/` | `libposeidon_forge.so`, the only thing a plugin links |
 | `apps/poseidon-core/` | The runtime executable |
-| `plugins/` | Plugins prebuilt into the image |
+| `plugins/` | Plugins prebuilt into the image. `sim` is the simulated vehicle, see `docs/platform.md` |
 | `docker/Dockerfile` | Stages `toolchain`, `build`, `runtime`, `workbench` |
 | `deploy/compose.yaml` | Runs the `runtime` image with the plugin mount |

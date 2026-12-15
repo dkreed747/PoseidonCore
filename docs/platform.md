@@ -1,0 +1,93 @@
+# Platform layer
+
+One set of world keys, the **platform profile**, stands between the tree and every vehicle.
+Behaviors bind to the profile, so they run unchanged on the simulator, HoloOcean and hardware.
+
+```mermaid
+flowchart LR
+  subgraph core["Poseidon Core (backseat)"]
+    tree["Tree"]
+  end
+  subgraph platform["Platform (frontseat): one Io plugin"]
+    nav["Nav"]
+    ap["Autopilot"]
+    eng["Engineering"]
+    pay["Payloads"]
+    comms["Comms"]
+  end
+  platform -->|"telemetry, pushed"| tree
+  tree -->|"setpoints, after every tick"| ap
+  tree -->|"payload.enable"| pay
+  ap -.->|"autopilot.engaged = false: the platform took over"| tree
+```
+
+## The profile
+
+Declared once, in `libs/forge/include/poseidon/platform.hpp`. Positions are
+`[north, east, depth]` in metres in a local frame, headings are degrees true, speeds are m/s.
+
+| Key | Type | Direction | Meaning |
+| --- | --- | --- | --- |
+| `nav.position` | vec | up | `[north, east, depth]` |
+| `nav.heading` | float | up | Degrees true, 0 to 360 |
+| `nav.speed` | float | up | Speed over ground |
+| `autopilot.engaged` | bool | up | The platform is following the setpoints |
+| `engineering.battery` | float | up | Charge left, 0 to 1 |
+| `payload.active` | bool | up | The payload is on |
+| `comms.connected` | bool | up | A link to an operator is up |
+| `autopilot.heading` | float | down | Failsafe: none, the platform holds its heading |
+| `autopilot.speed` | float | down | Through the water. Failsafe: 0 |
+| `autopilot.depth` | float | down | Failsafe: 0, the surface |
+| `payload.enable` | bool | down | Failsafe: off |
+
+- Every key ages out after 1 s. Silent telemetry reads as unset. A setpoint nobody rewrites
+  becomes its failsafe.
+- The platform keeps the last word. It may ignore setpoints at any time and says so with
+  `autopilot.engaged`. The Core cannot refuse.
+- A platform must also make itself safe when the Core goes silent. The Core's failsafes do not run
+  if the Core is dead.
+
+## The simulator
+
+`plugins/sim` is the Io named `sim`: a kinematic vehicle with rate limits, an ocean current and a
+battery. It has no clock and no thread. Each `send` advances it to the tick's time, so the same
+ticks always give the same track, at any speed.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `start` | `[0, 0, 0]` | `[north, east, depth]`, metres |
+| `heading` | 0 | Degrees true |
+| `current` | `[0, 0]` | Ocean current `[north, east]`, m/s |
+| `max_speed`, `acceleration` | 2, 0.5 | m/s, m/s² |
+| `turn_rate`, `dive_rate` | 10, 0.5 | degrees/s, m/s |
+| `battery`, `battery_wh` | 1, 500 | Starting charge, capacity |
+| `hotel_w`, `payload_w`, `propulsion_w` | 20, 30, 100 | Watts. Propulsion is at 1 m/s and grows with speed cubed |
+
+- A flat battery is the simulator's frontseat override: it stops, surfaces and reports
+  `autopilot.engaged = false`, whatever the tree commands.
+- `comms.connected` is true within 1 m of the surface.
+- An unknown setting or a value of the wrong shape fails at startup.
+
+## Plugging in another platform
+
+A platform is one `Io` that declares `platform_telemetry()` and `platform_commands()`.
+
+| | Simulator | HoloOcean adapter | Hardware |
+| --- | --- | --- | --- |
+| Time | The tick's time | HoloOcean's clock, read in its own thread | Wall clock |
+| Telemetry | Pushed in `send` | Pushed from a thread as sensor data arrives | Same |
+| Setpoints | Integrated in `send` | Forwarded in `send` to the agent's controller | Forwarded to the autopilot |
+| Settings | Table above | Which agent this Core drives, where the world is | Device addresses |
+
+- **One platform Io per Core.** Two Ios that declare the same key stop the Core at startup, so
+  install `sim` or the adapter, not both.
+- **A second vehicle is a second Core**, with its own platform Io and settings (ADR 0002, item
+  8). In the simulator each Core has its own ocean. In HoloOcean every Core's adapter names a
+  different agent in one shared world.
+- **Peers are not platform keys.** A teammate's position will arrive as a read-only replica
+  through a port (ADR 0002), never as a second `nav.position`. Keep vehicle ids out of key names.
+- A vehicle with more to offer (a sonar, a second payload) adds its own keys in the same Io,
+  beside the profile.
+
+Open for the adapter: HoloOcean is driven from Python, so the C++ Io needs a bridge to it, and
+HoloOcean has to step in real time or the Core has to wait for it.
