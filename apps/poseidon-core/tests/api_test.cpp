@@ -32,13 +32,19 @@ const std::string kClient(16, 'c');
 const std::string kOther(16, 'd');  // a second station
 
 // The Core as a child process, for as long as this lives.
+// Where a Core finds its files: `dir` holds its platform.yaml, core.json5 and trees.
+struct Site {
+  std::string dir = API_DIR;
+  std::string plugins = PLUGINS;
+};
+
 struct Core {
-  // `dir` holds its platform.yaml, core.json5 and trees. `plugins` is its plugin directory.
-  explicit Core(const std::string& dir = API_DIR, const std::string& plugins = PLUGINS) {
+  explicit Core(const Site& site) {
+    const std::string& dir = site.dir;
     std::string core = CORE;
     std::string platform = dir + "/platform.yaml";
     std::array<char*, 3> args{core.data(), platform.data(), nullptr};
-    setenv("POSEIDON_PLUGINS", plugins.c_str(), 1);
+    setenv("POSEIDON_PLUGINS", site.plugins.c_str(), 1);
     setenv("POSEIDON_TREES", (dir + "/trees").c_str(), 1);
     setenv("ZENOH_CONFIG", (dir + "/core.json5").c_str(), 1);
     EXPECT_EQ(posix_spawn(&pid, CORE, nullptr, nullptr, args.data(), environ), 0);
@@ -65,8 +71,7 @@ struct Core {
 };
 
 struct ApiTest : testing::Test {
-  explicit ApiTest(const std::string& dir = API_DIR, const std::string& plugins = PLUGINS)
-      : core{dir, plugins} {
+  explicit ApiTest(const Site& site = {}) : core{site} {
     const zenoh::KeyExpr last{kPrefix + "execution/state"};  // the last operation it declares
     for (int tries = 0; tries < 50 && !query<msg::GetMissionStateReply>(last, ""); ++tries) {
       std::this_thread::sleep_for(100ms);
@@ -655,7 +660,7 @@ TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
 // A Core whose only plugin has an action that never returns from its tick, and one that never
 // returns from its stop.
 struct HungTest : ApiTest {
-  HungTest() : ApiTest{HUNG_DIR, HUNG_DIR "/plugins"} {}
+  HungTest() : ApiTest{{.dir = HUNG_DIR, .plugins = HUNG_DIR "/plugins"}} {}
 };
 
 // A hung tick answers nobody, a stop included. The watchdog ends the process, so that the

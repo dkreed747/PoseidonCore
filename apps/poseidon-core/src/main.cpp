@@ -145,7 +145,8 @@ class Watchdog {
   explicit Watchdog(const Config& config) {
     const auto found = config.core.find("watchdog_seconds");
     const double limit = found == config.core.end() ? 2.0 : setting<double>(*found, Type::Float);
-    if (!(limit >= kLeast && limit <= kMost)) {  // false for NaN too
+    const bool fits = limit >= kLeast && limit <= kMost;  // false for NaN
+    if (!fits) {
       throw std::runtime_error("core setting 'watchdog_seconds' must be from 0.5 to 3600");
     }
     thread_ = std::jthread{[this, limit](const std::stop_token& stop) { watch(stop, limit); }};
