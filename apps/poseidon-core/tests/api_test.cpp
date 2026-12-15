@@ -27,6 +27,7 @@ using namespace std::chrono_literals;
 
 const std::string kPrefix = "poseidon/0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41/v1/";
 const std::string kClient(16, 'c');
+const std::string kOther(16, 'd');  // a second station
 
 // The Core as a child process, for as long as this lives.
 struct Core {
@@ -85,7 +86,7 @@ struct ApiTest : testing::Test {
   template <class Reply, class Request = msg::GetIdentityRequest>
   Reply ask(const std::string& operation, Request request = {}, bool bare = false) {
     if (!bare) {
-      request.mutable_header()->set_client_id(kClient);
+      request.mutable_header()->set_client_id(client);
       request.mutable_header()->set_request_id(std::string(16, 'r'));
     }
     const auto reply =
@@ -144,11 +145,20 @@ struct ApiTest : testing::Test {
     }
     return binding;
   }
-  msg::EditTreeReply edit(std::uint32_t library_id, const std::vector<msg::EditOp>& ops) {
+  // An edit made against the revision `base`.
+  msg::EditTreeReply edit(std::uint32_t library_id, const std::vector<msg::EditOp>& ops,
+                          std::uint32_t base) {
     msg::EditTreeRequest request;
     request.set_library_id(library_id);
+    request.set_base_revision(base);
     request.mutable_ops()->Assign(ops.begin(), ops.end());
     return ask<msg::EditTreeReply>("tree/edit", request);
+  }
+  // Asks that `holder` holds control from now on.
+  msg::SetControlReply control(const std::string& holder) {
+    msg::SetControlRequest request;
+    request.set_holder(holder);
+    return ask<msg::SetControlReply>("authority/control", request);
   }
   // The mission as the Core has it: its revision, and the IDs of the root's children in order.
   std::pair<std::uint32_t, std::vector<std::uint32_t>> tree(std::uint32_t library_id) {
@@ -179,7 +189,8 @@ struct ApiTest : testing::Test {
     return message;
   }
   // Follows the change events up to the next change of the mission, and returns that. No
-  // sequence number may be missing. `statuses` holds the node statuses seen on the way.
+  // sequence number may be missing. `statuses` holds the node statuses seen on the way, and
+  // `handoffs` every change of control so far.
   msg::MissionChanged watch() {
     statuses.clear();
     for (;;) {
@@ -198,6 +209,8 @@ struct ApiTest : testing::Test {
       }
       if (event.has_node_status()) {
         statuses.push_back(event.node_status());
+      } else if (event.has_control()) {
+        handoffs.push_back(event.control());
       }
     }
   }
@@ -218,12 +231,14 @@ struct ApiTest : testing::Test {
   zenoh::Session session = connect();
   Feed events = subscribe("status/events");
   Feed summaries = subscribe("status/summary");
-  std::string replied_on;  // the key of the last reply
-  std::string refused_as;  // the encoding of the last error reply
+  std::string client = kClient;  // the station that asks
+  std::string replied_on;        // the key of the last reply
+  std::string refused_as;        // the encoding of the last error reply
   msg::ChangeEventBatch batch;
   int at = 0;                  // the next event of `batch` to read
   std::uint64_t sequence = 0;  // of the last event received
   std::vector<msg::NodeStatusChanged> statuses;
+  std::vector<msg::ControlChanged> handoffs;
 };
 
 TEST_F(ApiTest, ListsWhoItIsAndWhatItCanDo) {
@@ -369,7 +384,7 @@ TEST_F(ApiTest, ChangesAWaypointOfARunningMissionAndTheRestFliesOn) {
   msg::EditOp nearer;  // the leg ahead, while the first one is flown
   nearer.mutable_set()->set_node(3);
   *nearer.mutable_set()->mutable_binding() = target(14);
-  const auto edited = edit(route, {nearer});
+  const auto edited = edit(route, {nearer}, 1);
   EXPECT_EQ(edited.header().code(), msg::RESULT_CODE_OK) << edited.header().message();
   EXPECT_TRUE(edited.live());
   EXPECT_EQ(edited.revision(), 2);
@@ -408,31 +423,37 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   detour.set_type("Sequence");
   *detour.add_children() = leg(5);
   // To replace a node is to remove it and insert another, in one request.
-  const auto replaced = edit(route, {remove, insert});
+  const auto replaced = edit(route, {remove, insert}, 1);
   EXPECT_EQ(replaced.header().code(), msg::RESULT_CODE_OK) << replaced.header().message();
   EXPECT_FALSE(replaced.live());
   EXPECT_EQ(std::vector(replaced.assigned().begin(), replaced.assigned().end()),
             (std::vector<std::uint32_t>{4, 5}));  // new IDs. The old ones are as they were
   EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::uint32_t>{4, 2}}));
+  // The same edit again, as a retry after a lost reply or from a client that read revision 1:
+  // it is not applied twice, and the reply names the revision to read.
+  const auto stale = edit(route, {insert}, 1);
+  EXPECT_EQ(stale.header().code(), msg::RESULT_CODE_STALE_REVISION);
+  EXPECT_EQ(stale.revision(), 2);
+  EXPECT_EQ(stale.assigned_size(), 0);
 
   // All or nothing: a good op beside one that does not compile changes nothing.
   insert.mutable_insert()->mutable_node()->set_type("Nowhere");
   remove.mutable_remove()->set_node(2);
-  const auto broken = edit(route, {remove, insert});
+  const auto broken = edit(route, {remove, insert}, 2);
   EXPECT_EQ(broken.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_NE(broken.header().message().find("Nowhere"), std::string::npos);
   EXPECT_EQ(broken.assigned_size(), 0);
   remove.mutable_remove()->set_node(1);  // the root stays
-  EXPECT_EQ(edit(route, {remove}).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_EQ(edit(route, {remove}, 2).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   msg::EditOp lost;
   lost.mutable_set()->set_node(3);  // removed above
   *lost.mutable_set()->mutable_binding() = target(1);
-  EXPECT_EQ(edit(route, {lost}).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_EQ(edit(route, {lost}, 2).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   lost.mutable_set()->set_node(2);
   lost.mutable_set()->mutable_binding()->mutable_literal()->set_string_value("north");
-  EXPECT_EQ(edit(route, {lost}).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_EQ(edit(route, {lost}, 2).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   // Too many ops, and a tree too deep, are refused before they can hold up the tick.
-  EXPECT_EQ(edit(route, std::vector<msg::EditOp>(257)).header().code(),
+  EXPECT_EQ(edit(route, std::vector<msg::EditOp>(257), 2).header().code(),
             msg::RESULT_CODE_INVALID_ARGUMENT);
   std::vector<msg::EditOp> deeper(2);  // the first chain's nodes would be 6 to 66
   for (msg::EditOp& chain : deeper) {
@@ -444,11 +465,11 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
     }
   }
   deeper[1].mutable_insert()->set_parent(65);  // its deepest Sequence
-  const auto deep = edit(route, deeper);
+  const auto deep = edit(route, deeper, 2);
   EXPECT_EQ(deep.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   EXPECT_NE(deep.header().message().find("too deep"), std::string::npos);
-  EXPECT_EQ(edit(99, {}).header().code(), msg::RESULT_CODE_NOT_FOUND);
-  EXPECT_EQ(edit(library_id("LoiterFor"), {}).header().code(), msg::RESULT_CODE_WRONG_KIND);
+  EXPECT_EQ(edit(99, {}, 1).header().code(), msg::RESULT_CODE_NOT_FOUND);
+  EXPECT_EQ(edit(library_id("LoiterFor"), {}, 1).header().code(), msg::RESULT_CODE_WRONG_KIND);
   EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::uint32_t>{4, 2}}));
 
   // The edited mission is what a start flies: 5 m north, then the first leg.
@@ -457,5 +478,66 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   EXPECT_EQ(
       summary_where([](const msg::Summary& last) { return last.active_node() != 0; }).active_node(),
       5);
+}
+
+// Two stations, each with a client ID of its own, and one Core.
+TEST_F(ApiTest, HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops) {
+  const std::uint32_t route = library_id("route");
+  const std::uint32_t hop = library_id("hop");
+  msg::EditOp nearer;
+  nearer.mutable_set()->set_node(3);
+  *nearer.mutable_set()->mutable_binding() = target(14);
+  const auto denied = [this, route, hop, &nearer] {  // what the Core says to this station
+    EXPECT_EQ(start(hop).header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+    EXPECT_EQ(start(route).outcome(), msg::OUTCOME_UNSPECIFIED);
+    return edit(route, {nearer}, 1).header().code() == msg::RESULT_CODE_PERMISSION_DENIED;
+  };
+
+  // Station A takes control and starts a mission. Station B can watch, and no more.
+  EXPECT_EQ(control(kClient).holder(), kClient);
+  EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  client = kOther;
+  EXPECT_TRUE(denied());
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").controller(), kClient);
+  const auto grabbed = control("");  // nor can it give away what it does not hold
+  EXPECT_EQ(grabbed.header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+  EXPECT_EQ(grabbed.holder(), kClient);
+  EXPECT_EQ(control("station").header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+
+  // B takes control, without A's leave: A may be out of reach. Now A is the one refused.
+  const auto taken = control(kOther);
+  EXPECT_EQ(taken.header().code(), msg::RESULT_CODE_OK);
+  EXPECT_EQ(taken.holder(), kOther);
+  client = kClient;
+  EXPECT_TRUE(denied());
+  client = kOther;
+  EXPECT_TRUE(edit(route, {nearer}, 1).live());  // the running mission is B's to edit
+  const msg::MissionChanged edited = watch();
+  EXPECT_EQ(edited.cause(), msg::MISSION_CAUSE_EDITED);
+  EXPECT_EQ(edited.client_id(), kOther);
+  ASSERT_EQ(handoffs.size(), 2);  // every watcher saw control change hands
+  EXPECT_EQ(handoffs[0].holder(), kClient);
+  EXPECT_EQ(handoffs[1].holder(), kOther);
+  EXPECT_EQ(handoffs[1].client_id(), kOther);
+
+  // A stop is never refused: A, without control, stops the vehicle.
+  client = kClient;
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.header().code(), msg::RESULT_CODE_OK);
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+  const msg::MissionChanged ended = watch();
+  EXPECT_EQ(ended.state(), msg::MISSION_STATE_STOPPED);
+  EXPECT_EQ(ended.client_id(), kClient);
+  EXPECT_TRUE(denied());  // and that gave it nothing back
+
+  // B passes control to A, and A gives it up: then any station commands, as after boot.
+  client = kOther;
+  EXPECT_EQ(control(kClient).holder(), kClient);
+  EXPECT_TRUE(denied());
+  client = kClient;
+  EXPECT_EQ(control("").holder(), "");
+  client = kOther;
+  EXPECT_EQ(start(hop).outcome(), msg::OUTCOME_APPLIED);
 }
 }  // namespace

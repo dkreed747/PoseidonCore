@@ -2,6 +2,68 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 Station handoff: who holds control
+
+One client at a time holds control of a Core. While it does, no other client starts or edits.
+Every client stops, always.
+
+```mermaid
+sequenceDiagram
+  participant A as Station A
+  participant C as Poseidon Core
+  participant B as Station B
+  A->>C: authority/control, holder A
+  A->>C: execution/start
+  B->>C: tree/edit
+  C-->>B: PERMISSION_DENIED
+  B->>C: authority/control, holder B
+  C-->>B: OK, holder B
+  C->>A: status/events: ControlChanged, holder B
+  A->>C: execution/start
+  C-->>A: PERMISSION_DENIED
+  A->>C: execution/stop
+  C-->>A: OK, APPLIED
+```
+
+The two-process test flies exactly this, then B passes control back and A gives it up.
+
+| Request `holder` | From | Result |
+| --- | --- | --- |
+| The sender's own ID | Anyone | The sender holds control, whoever held it |
+| Another client's ID, or empty | The holder | That client holds control, or nobody does |
+| Another client's ID, or empty | Anyone else | `PERMISSION_DENIED` |
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| One operation, `authority/control`, with one field: who should hold control. Take, pass and give up are the same request | One handler and one event cover all three | Not specified beyond "another asks, the holder can relinquish" |
+| A station is a client ID. Nothing is signed | The header's principal range stays reserved. Control here stops accidents between honest stations, not an attacker, who can claim any ID | Signed principals, checked offline against a trust root |
+| Anyone can take control at any time | A holder that is out of reach must not strand the vehicle. This is the "open" adoption policy, without the check that the holder is really gone | Open, succession or rank override, chosen in the authority configuration |
+| Nobody holds control after boot, and then every client commands | The CLI makes a new client ID per run, so it could not hold control from one command to the next. One station needs no ceremony | Not specified |
+| `execution/stop` is never refused | Devon: there is always a way to stop the robot | Act permission for every command |
+| The check is one line in the request pipeline, on the operations marked `guarded`: `tree/edit` and `execution/start` | An operation added later is guarded by a flag, not by remembering to check | A fixed pipeline with an authority stage |
+| A change of control is a `ControlChanged` event, and `execution/state` names the holder. The summary does not | The summary goes out every second on the weakest link, and a client ID is 16 bytes | An authority summary in the beacon |
+| `tree/edit` must name the revision it was made against, `base_revision`. Any other gets `STALE_REVISION` with the latest revision, and changes nothing | Two clients cannot overwrite each other, and an insert sent twice is applied once. One check does both jobs | Same, plus a reply cache |
+| `base_revision` is a field of `EditTreeRequest`, not of the header | Only one request uses it | In `RequestHeader`, "set on `EditTree` only" |
+| No reply cache | With the revision check every operation is safe to send twice: start, stop and control are idempotent. The cost: a client whose reply was lost gets `STALE_REVISION` for an edit that worked, and finds it in `tree/get` | 256 replies for 10 minutes, by client and request ID |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| `poseidon` commands to take and pass control, and a client ID the CLI keeps between runs | Only the API has it. Needs the CLI (PR 14) on main |
+| Asking the holder for control, and the holder saying yes or no | Take it |
+| Permission levels (observe, propose, act), proposals, delegation | A client holds control or does not |
+| Control that survives a Core restart | Nobody holds it after boot |
+| A stop that only the holder can undo | After anyone's stop, the holder starts again |
+| Keep-in areas and constraints under authority | Not started |
+
+**Pain points**
+
+- A stop from a station without control is the right default, but it is also the easiest way for two stations to fight: A stops, B starts, A stops. The events name who did it, nothing prevents it.
+- "Taken at any time" means control is a courtesy until identities are signed. Worth a conversation before a second real station exists.
+
 ## 2026-12-15 Live mission editing
 
 A client reads a mission with `tree/get`, changes it with `tree/edit`, and if the mission is
@@ -52,9 +114,7 @@ sequenceDiagram
 | Declaring a key, and inserting a saved subtree, in an edit | `engine.edit` refuses a tree with other keys. An insert uses node types only |
 | Move, and wrapping a node in a decorator | Remove and insert, which makes the moved node new |
 | Replacing the root | `INVALID_ARGUMENT` |
-| `base_revision` and `STALE_REVISION` | The last edit wins. IDs are stable, so two clients' ops rarely collide. The station handoff should decide |
 | Saving a draft to the library, and editing a subtree's definition | Drafts and revisions are gone when the Core restarts |
-| The reply cache | A retried `insert` inserts twice. `set` and `remove` are safe to repeat |
 | A Parallel that keeps running when a ticked child is removed | The Parallel is new and starts its children again |
 | "An edit can ask for a restart from the root" | Stop and start |
 
