@@ -112,6 +112,25 @@ struct Config {
   Settings core;
 };
 
+// The registry the Core flies with: every node, and the Ios the configuration file names. A file
+// that names none, or no file, runs every Io. So a second platform adapter can be mounted beside
+// the simulator, and the file says which of the two runs.
+Registry chosen(const Registry& loaded, const Config& config) {
+  if (config.ios.empty()) {
+    return loaded;
+  }
+  Registry named;
+  for (const NodeManifest& node : loaded.nodes()) {
+    named.add(node);
+  }
+  for (const IoManifest& platform : loaded.ios()) {
+    if (config.ios.contains(platform.name)) {
+      named.add(platform);
+    }
+  }
+  return named;
+}
+
 // Gives the engine the Core's settings that are its own, and returns the fallback tree, empty if
 // there is none. `path` is the configuration file: the fallback is a mission file beside it.
 Tree configure(Engine& engine, const Config& config, const Registry& registry,
@@ -326,7 +345,7 @@ struct Recorder {
 // Flies one mission to its end, and the fallback tree after it if it fails. Time is the tick
 // count, not the wall clock, so a simulated mission runs as fast as the machine allows. Beside
 // the track goes the mission as flown, its subtrees expanded: the tree the track's ids count in.
-bool fly(const Registry& registry, const Library& library, const std::span<char*> paths) {
+bool fly(const Registry& loaded, const Library& library, const std::span<char*> paths) {
   const std::string flown = std::string{paths[1]} + ".yaml";
   for (std::size_t read = 0; read < paths.size(); read += 2) {  // the mission, the platform file
     for (const std::string& written : {std::string{paths[1]}, flown}) {
@@ -336,11 +355,12 @@ bool fly(const Registry& registry, const Library& library, const std::span<char*
       }
     }
   }
+  const std::string platform = paths.size() > 2 ? paths[2] : "";
+  const Config config{platform};
+  const Registry registry = chosen(loaded, config);
   const TreeDef mission = whole(registry, library, paths[0]);
   Tree tree = checked(compile(mission, registry), paths[0]);
   std::ofstream{flown} << to_yaml(mission);
-  const std::string platform = paths.size() > 2 ? paths[2] : "";
-  const Config config{platform};
 
   Recorder recorder;
   recorder.track.open(paths[1]);
@@ -383,8 +403,9 @@ static_assert(std::atomic<bool>::is_always_lock_free, "a signal handler may only
 // Time is a steady clock, ten ticks a second. The file's `core` map names the Core: `id`, a UUID,
 // and `name`. A tick that hangs ends the process: see Watchdog. What the next start then does:
 // see Record.
-void serve(const Registry& registry, const Library& library, const std::string& path) {
+void serve(const Registry& loaded, const Library& library, const std::string& path) {
   const Config config{path};
+  const Registry registry = chosen(loaded, config);
   Identity identity;
   for (const auto& [setting_name, field] :
        {std::pair{"id", &identity.id}, {"name", &identity.name}}) {
