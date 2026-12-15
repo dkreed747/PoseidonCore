@@ -47,7 +47,12 @@
   "testPresets": [
     { "name": "dev", "configurePreset": "dev", "output": { "outputOnFailure": true } },
     { "name": "ci", "inherits": "dev", "configurePreset": "ci" },
-    { "name": "asan", "inherits": "dev", "configurePreset": "asan" }
+    {
+      "name": "asan",
+      "inherits": "dev",
+      "configurePreset": "asan",
+      "environment": { "ASAN_OPTIONS": "abort_on_error=1", "UBSAN_OPTIONS": "abort_on_error=1" }
+    }
   ],
   "workflowPresets": [
     {

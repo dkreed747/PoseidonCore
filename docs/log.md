@@ -12,10 +12,18 @@ UndefinedBehaviorSanitizer, in a CI job of its own: `cmake --workflow --preset a
 | Decision | Why | Design doc said |
 | --- | --- | --- |
 | One preset, `asan`, carries both sanitizers | They run together, and one more build is the cost of a CI job | An `asan` preset from the first commit |
-| An undefined-behavior finding ends the test | By default it prints and carries on, and the test passes | Not specified |
+| An undefined-behavior finding ends the process | By default it prints and carries on, and the test passes | Not specified |
+| A finding aborts: the test preset sets `abort_on_error=1` for both sanitizers | A sanitizer exits 1 by default. CTest ignores the exit status of a test judged by what it printed, and a test of a refusal expects 1. A process that dies of a signal fails either way | Not specified |
 | The whole suite runs, the two-process tests too | The Core that `api_tests` and `cli_tests` spawn is the instrumented one | Not specified |
 | The toolchain image gains `libclang-rt-dev` and `llvm` | The sanitizer runtimes are only a recommendation of `clang`, which the image installs without. `llvm` brings the symbolizer, so a finding names a line | Not specified |
 | A job of its own, beside lint and tests | It builds everything a second time. In line it would double the wait | Not specified |
+
+**Pain points**
+
+- The hung-flight tests expect the watchdog's SIGABRT, and a sanitizer finding in them now ends
+  the same way. The report in the test's output tells them apart, the result does not.
+- g++ carries its sanitizer runtimes and the image's clang did not, so a clean local run said
+  nothing about CI.
 
 **Not built yet**
 
