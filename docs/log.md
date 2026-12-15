@@ -2,6 +2,42 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 Plugin loader and standard decorators
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| The loader takes every `.so` in the plugin directory and below it, in path order | The `extra` mount needs no special name, and a mount can have its own folders | One flat directory |
+| Core refuses to start when any plugin is refused (bad ABI, duplicate node name, not a plugin) | A robot missing a behavior should fail on the bench, not mid-mission | Not specified |
+| The plugin directory is `$POSEIDON_PLUGINS`, else `lib/poseidon/plugins` beside `bin/` | No config file yet, and tests point Core at the build tree | Configuration |
+| `poseidon-core` loads the plugins, prints the catalog and exits | It is the real loader and registry, so it is also the start of `check-plugins` | A long-running Core |
+| Retry and Repeat are one class, as are Inverter and the two Force nodes | Each pair differs by one status | Separate nodes |
+| Retry and Repeat run the child again on the next tick, not in the same one | A child that fails instantly cannot spin inside a tick | Not specified |
+| `times` counts runs: `Retry times: 3` is three runs in all | One meaning for both nodes | "up to a set number of times" |
+| Guard fails while its condition is false | A Fallback can then pick the alternative | Not specified |
+| OneShot remembers for the rest of the mission. Stopped midway, it runs again | The node lives as long as the mission | Not specified |
+| `plugins/example` is the template to copy, the mounted plugin in CI and the second plugin in the loader tests | A copy of the standard plugin is now refused for its duplicate names | Templates per plugin kind |
+| The standard plugin's tests link the engine and load the plugin from its build directory | Timeout and Guard only mean something with the engine stopping the child | A harness over a fake context |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| Repeat forever | A large `times` |
+| A node marked unavailable when its keys are missing | The compiler rejects the tree that uses it |
+| Manifest versions, `check-plugins` as a named mode | `kForgeAbi` and the catalog printout |
+| Tests for `plugins/example`, and the SDK test harness they would show off | The loader tests load it |
+
+**Pain points**
+
+- A plugin whose registration throws halfway leaves its first nodes registered. Harmless
+  while Core refuses to start, wrong the day it carries on.
+- Guard needs a bool key, and a Condition returns a status. Gating a child on a Condition takes
+  a Sequence without memory, so Guard may be the part to delete.
+- This session could not start Docker for the toolchain image, so clang-tidy 21 and clang-format 21
+  ran only in CI for this change.
+
 ## 2026-12-15 Engine: blackboard, compiler, tick cycle
 
 **Decisions**

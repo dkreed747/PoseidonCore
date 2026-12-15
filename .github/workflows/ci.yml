@@ -45,11 +45,10 @@ jobs:
       - name: Build a plugin out of tree against the installed SDK
         run: |
           docker run --rm -v "$PWD:/src" -w /src poseidon-workbench sh -c '
-            cmake -S plugins/standard -B build/plugin -G Ninja && cmake --build build/plugin &&
-            cp build/plugin/libposeidon_standard.so deploy/plugins/libposeidon_example.so'
-      - name: Core starts and sees the prebuilt and the mounted plugin
+            cmake -S plugins/example -B build/plugin -G Ninja && cmake --build build/plugin &&
+            cp build/plugin/libposeidon_example.so deploy/plugins/'
+      - name: Core loads the prebuilt and the mounted plugin
         run: |
-          docker compose -f deploy/compose.yaml run --rm poseidon-core
-          docker compose -f deploy/compose.yaml run --rm --entrypoint ls poseidon-core \
-            /opt/poseidon/lib/poseidon/plugins/libposeidon_standard.so \
-            /opt/poseidon/lib/poseidon/plugins/extra/libposeidon_example.so
+          set -o pipefail
+          docker compose -f deploy/compose.yaml run --rm poseidon-core | tee catalog.txt
+          grep -x 'node Inverter' catalog.txt && grep -x 'node AtLeast' catalog.txt
