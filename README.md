@@ -75,6 +75,7 @@ cmake -S . -B build -G Ninja && cmake --build build
 | `plugins/sim/` | The simulated vehicle, prebuilt into the image. See `docs/platform.md` |
 | `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter and the PlatformReady guard, prebuilt into the image |
 | `libs/core_yaml/` | Mission and platform files |
+| `libs/triton/` | The API's messages, one `.proto` file. The server that speaks them is next |
 | `demo/` | The demo mission, its subtrees, its fallback tree, its ocean, the plot script and the compose file that runs them |
 | `docker/Dockerfile` | Stages `toolchain`, `build`, `runtime`, `demo`, `workbench` |
 | `deploy/compose.yaml` | Runs the `runtime` image with the plugin and tree library mounts |

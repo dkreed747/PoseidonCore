@@ -1,0 +1,220 @@
+// Triton v1: the messages of the Poseidon API. They name no transport: the key each one travels
+// on is given beside it. Within v1 changes only add. Field 1 of every request and reply is its
+// header. Every enum value starts with its enum's name, and every enum but ResultCode keeps 0 for
+// "unspecified". Reserved numbers are fields of the interface document that no Core serves yet.
+//
+// A node ID is a number the Core gives a node of the running tree. It is never 0: 0 means "no
+// node". An ID holds until the next MissionChanged that voids node statuses, and means nothing
+// after it. This Core numbers the nodes of the tree it starts, subtrees expanded, depth first
+// from the root at 1. A reader must not rely on that order.
+syntax = "proto3";
+package poseidon.triton.v1;
+
+message RequestHeader {
+  bytes client_id = 1;   // a UUID, 16 bytes, chosen once per installation
+  bytes request_id = 2;  // a UUID, 16 bytes, the same on every retry of one request
+  reserved 3;            // base_revision
+  reserved 4 to 7;       // the signed principal
+}
+enum ResultCode {
+  RESULT_CODE_OK = 0;  // done, or already in that state
+  RESULT_CODE_INVALID_ARGUMENT = 1;
+  RESULT_CODE_NOT_FOUND = 2;
+  RESULT_CODE_ALREADY_EXISTS = 3;
+  RESULT_CODE_STALE_REVISION = 4;
+  RESULT_CODE_VALIDATION_FAILED = 5;  // the mission does not compile. `message` lists why
+  RESULT_CODE_BUSY = 6;               // another mission is running
+  RESULT_CODE_NOT_WRITABLE = 7;
+  RESULT_CODE_WRONG_KIND = 8;  // a subtree was started
+  RESULT_CODE_UNSUPPORTED = 9;
+  RESULT_CODE_INTERNAL = 10;
+  RESULT_CODE_PERMISSION_DENIED = 11;
+  RESULT_CODE_PROPOSAL_PENDING = 12;
+}
+message ReplyHeader {
+  ResultCode code = 1;
+  string message = 2;
+}
+
+// catalog/identity
+message GetIdentityRequest { RequestHeader header = 1; }
+message GetIdentityReply {
+  ReplyHeader header = 1;
+  bytes participant_id = 2;  // a UUID, 16 bytes
+  string participant_name = 3;
+  reserved 4;  // kind
+  string core_version = 5;
+  uint32 schema_revision = 6;  // counts the additions to v1
+  uint32 forge_abi_version = 7;
+  uint32 boot = 8;  // differs after every Core start
+  reserved 9;       // type_table_hash
+}
+
+// catalog/nodes: every node type a tree can use, saved subtrees included.
+message ListNodesRequest { RequestHeader header = 1; }
+message ListNodesReply {
+  ReplyHeader header = 1;
+  repeated NodeManifest nodes = 2;
+}
+enum NodeKind {
+  NODE_KIND_UNSPECIFIED = 0;
+  NODE_KIND_COMPOSITE = 1;
+  NODE_KIND_DECORATOR = 2;
+  NODE_KIND_CONDITION = 3;
+  NODE_KIND_ACTION = 4;
+  NODE_KIND_SUBTREE = 5;
+}
+message NodeManifest {
+  string type = 1;
+  NodeKind kind = 2;
+  reserved 3;  // version
+  string description = 4;
+  repeated PortSpec ports = 5;
+  reserved 6 to 8;  // required_keys, available, missing_keys
+}
+enum PortDirection {
+  PORT_DIRECTION_UNSPECIFIED = 0;
+  PORT_DIRECTION_INPUT = 1;
+  PORT_DIRECTION_OUTPUT = 2;
+}
+enum TypeKind {
+  TYPE_KIND_UNSPECIFIED = 0;
+  TYPE_KIND_BOOL = 1;
+  TYPE_KIND_INTEGER = 2;
+  TYPE_KIND_FLOAT = 3;
+  TYPE_KIND_STRING = 4;
+  TYPE_KIND_LIST = 9;
+  reserved 5 to 8, 10 to 14;  // enum, duration, id, time, optional, set, map, expected, struct
+}
+message TypeRef {
+  TypeKind kind = 1;
+  reserved 2;  // name
+  TypeRef element = 3;  // of a list
+  reserved 4;  // key
+}
+message PortSpec {
+  string name = 1;
+  PortDirection direction = 2;
+  TypeRef type = 3;
+  reserved 4 to 7;  // units, range_min, range_max, default_value
+  string description = 8;
+}
+
+// library/list: the saved trees. A library ID holds until the Core restarts.
+message ListSavedTreesRequest { RequestHeader header = 1; }
+enum TreeKind {
+  TREE_KIND_UNSPECIFIED = 0;
+  TREE_KIND_MISSION = 1;
+  TREE_KIND_SUBTREE = 2;
+}
+message SavedTree {
+  uint32 library_id = 1;
+  string name = 2;
+  TreeKind kind = 3;
+  uint32 revision = 4;
+}
+message ListSavedTreesReply {
+  ReplyHeader header = 1;
+  repeated SavedTree trees = 2;
+}
+
+// execution/start, execution/stop, execution/state
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  OUTCOME_APPLIED = 1;    // the command changed the mission state
+  OUTCOME_NO_EFFECT = 2;  // that mission was already running, or nothing was
+  OUTCOME_REPLACED = 3;   // the running mission was stopped and this one started
+}
+message StartMissionRequest {
+  RequestHeader header = 1;
+  uint32 library_id = 2;
+  reserved 3;  // the mission's typed arguments
+}
+message StartMissionReply {
+  ReplyHeader header = 1;
+  Outcome outcome = 2;
+  uint32 revision = 3;
+  uint32 active_library_id = 4;  // with BUSY: the mission that is running
+}
+message StopMissionRequest { RequestHeader header = 1; }
+message StopMissionReply {
+  ReplyHeader header = 1;
+  Outcome outcome = 2;
+}
+message GetMissionStateRequest { RequestHeader header = 1; }
+message GetMissionStateReply {
+  ReplyHeader header = 1;
+  Summary summary = 2;
+}
+
+// status/summary: published every second, and at once when `state` or `fallback_active` changes.
+enum MissionState {
+  MISSION_STATE_UNSPECIFIED = 0;
+  MISSION_STATE_IDLE = 1;       // no mission since boot
+  MISSION_STATE_RUNNING = 2;
+  MISSION_STATE_SUCCEEDED = 3;  // this and the two below: how the last mission ended
+  MISSION_STATE_FAILED = 4;
+  MISSION_STATE_STOPPED = 5;
+}
+message Summary {
+  uint32 boot = 1;
+  uint64 latest_sequence = 2;  // of the newest change event. 0: none yet
+  MissionState state = 3;
+  bool fallback_active = 4;  // the fallback tree is flying, after a FAILED
+  uint32 library_id = 5;     // of the running or the last mission
+  uint32 revision = 6;
+  // The behavior (a node without children) that started running last and still runs. 0: none.
+  uint32 active_node = 7;
+  uint32 fault_count = 8;  // since boot
+}
+
+// status/events: one batch per tick that has events. The event at position i has sequence number
+// first_sequence + i. A batch can be lost. A reader that sees a gap in the numbers, or another
+// `boot`, voids every node status it holds, and knows the mission again from the next summary.
+message ChangeEventBatch {
+  uint32 boot = 1;
+  uint64 tick = 2;
+  uint64 first_sequence = 3;  // counts from 1 at boot
+  repeated ChangeEvent events = 4;
+}
+message ChangeEvent {
+  oneof event {
+    NodeStatusChanged node_status = 1;
+    FaultRaised fault = 3;
+    MissionChanged mission = 4;
+  }
+  reserved 2;  // write
+}
+enum NodeStatus {
+  NODE_STATUS_UNSPECIFIED = 0;
+  NODE_STATUS_IDLE = 1;  // stopped before it finished
+  NODE_STATUS_RUNNING = 2;
+  NODE_STATUS_SUCCESS = 3;
+  NODE_STATUS_FAILURE = 4;
+}
+message NodeStatusChanged {
+  uint32 node = 1;
+  NodeStatus status = 2;
+}
+message FaultRaised {
+  reserved 1;  // severity
+  uint32 node = 2;  // 0: the engine or the platform
+  string description = 3;
+}
+enum MissionCause {
+  MISSION_CAUSE_UNSPECIFIED = 0;
+  MISSION_CAUSE_COMMAND = 1;
+  MISSION_CAUSE_COMPLETED = 2;
+  MISSION_CAUSE_FAILED = 3;
+  MISSION_CAUSE_FALLBACK = 4;  // the fallback tree took over. `state` stays FAILED
+  reserved 5;    // restart
+}
+// A RUNNING, and a FALLBACK, hand the tick to a new tree. They void every node status a reader
+// holds and every node ID it knows, and come before the first status of the new tree.
+message MissionChanged {
+  MissionState state = 1;
+  uint32 library_id = 2;
+  uint32 revision = 3;
+  MissionCause cause = 4;
+  bytes client_id = 5;  // with COMMAND: who sent it
+}
