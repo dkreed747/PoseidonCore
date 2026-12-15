@@ -19,18 +19,19 @@ flowchart LR
 
 | Decision | Why | Design doc said |
 | --- | --- | --- |
-| A thread in `poseidon-core` aborts the process after `watchdog_seconds` without a tick. Default 2, a `core:` setting | The API runs on the tick thread, so a hung tick can answer nothing. Only another thread can act, and all it can safely do is end the process | R5: abort after a set number of missed periods |
+| A thread in `poseidon-core` aborts the process 1 to 1.5 times `watchdog_seconds` after the last tick. Default 2, a `core:` setting | The API runs on the tick thread, so a hung tick can answer nothing. Only another thread can act, and all it can safely do is end the process | R5: abort after a set number of missed periods |
 | It looks twice, half the limit apart, and needs both looks to find no beat | A process that was suspended wakes with its watchdog thread first. One look would abort a healthy Core | Not specified |
 | It guards the headless flight too | A hung flight in CI should fail in seconds, not at the job's timeout | Not specified |
-| No off switch. The limit must be above zero | Under a debugger, set a large one | Not specified |
-| `deploy/compose.yaml` restarts the Core on failure | The abort is only useful if something follows it | The container's restart policy |
+| It is made before the engine and starts counting at the first tick | A slow start is not a hang. A node whose stop blocks while the Core shuts down is: SIGTERM then ended the loop and hung in the engine's teardown | Not specified |
+| No off switch. The limit is from 0.5 to 3600 seconds | Under five tick periods a healthy Core is aborted. Under a debugger, set an hour | Not specified |
+| `deploy/compose.yaml` restarts the Core on failure, five times at most | The abort is only useful if something follows it. Any failed exit restarts, a bad platform file included, so the tries are counted | The container's restart policy |
 
 **Not built yet**
 
 | Missing | Until then |
 | --- | --- |
 | What the restarted Core does: the interrupted-mission record and the restart policy | It comes back idle and remembers nothing. Commands decay to their failsafes |
-| A limit on crash loops (R6) | A plugin that hangs at every start restarts forever |
+| The Core's own limit on crash loops (R6) | Compose's five tries |
 | Naming the node that hung | The abort message says only that the tick hung |
 | A slow tick that is not hung: overrun warnings | Nothing between "on time" and "aborted" |
 

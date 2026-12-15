@@ -652,7 +652,8 @@ TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
   EXPECT_LT(change.revision(), 16);
 }
 
-// A Core whose only plugin has an action that never returns from its tick.
+// A Core whose only plugin has an action that never returns from its tick, and one that never
+// returns from its stop.
 struct HungTest : ApiTest {
   HungTest() : ApiTest{HUNG_DIR, HUNG_DIR "/plugins"} {}
 };
@@ -661,6 +662,16 @@ struct HungTest : ApiTest {
 // platform's command timeout and the container's restart policy can act.
 TEST_F(HungTest, EndsTheCoreWhoseTickHangs) {
   EXPECT_EQ(start(library_id("hang")).outcome(), msg::OUTCOME_APPLIED);
+  const int status = core.ended();
+  EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << status;
+}
+
+// SIGTERM ends the tick loop, and the engine then stops the mission's nodes. A stop that blocks
+// there is a hang like any other.
+TEST_F(HungTest, EndsTheCoreWhoseNodeHangsAsTheCoreShutsDown) {
+  EXPECT_EQ(start(library_id("linger")).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  kill(core.pid, SIGTERM);
   const int status = core.ended();
   EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << status;
 }

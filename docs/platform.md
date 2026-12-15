@@ -79,7 +79,7 @@ period: 10 Hz and 20 Hz runs differ slightly.
   beside it, that takes over when the mission fails. `max_seconds` is the longest a mission may
   run.
 - `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends
-  itself, 2 by default. A node or an output that blocks would otherwise leave a Core that answers
+  itself: 2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A node or an output that blocks would otherwise leave a Core that answers
   nobody, a stop included.
 - `comms.connected` is true within 1 m of the surface.
 - An unknown setting, a value of the wrong shape, a negative rate, power or capacity, or a

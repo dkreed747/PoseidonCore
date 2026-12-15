@@ -84,15 +84,16 @@ file(WRITE ${api}/core.json5
 file(WRITE ${api}/client.json5
   "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
 
-# A Core whose one plugin has an action that never returns from a tick. The watchdog must end it,
-# flying headless and serving.
+# A Core whose one plugin has an action that never returns from a tick, and one that never returns
+# from its stop. The watchdog must end it, flying headless and serving.
 set(hung ${CMAKE_CURRENT_BINARY_DIR}/hung)
 add_library(hung_plugin MODULE tests/hung_plugin.cpp)
 target_link_libraries(hung_plugin PRIVATE Poseidon::forge)
 set_target_properties(hung_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${hung}/plugins)
 file(WRITE ${hung}/trees/hang.yaml "poseidon: 1\ntree: hang\nroot: { type: Hang }\n")
+file(WRITE ${hung}/trees/linger.yaml "poseidon: 1\ntree: linger\nroot: { type: Linger }\n")
 file(WRITE ${hung}/platform.yaml
-  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, watchdog_seconds: 0.5 }\n")
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, watchdog_seconds: 1 }\n")
 file(COPY ${api}/core.json5 DESTINATION ${hung})
 # The shell is there to see the signal: CTest fails a test that dies of one, whatever it printed.
 add_test(NAME poseidon_core_ends_a_hung_flight COMMAND sh -c

@@ -136,15 +136,17 @@ Tree configure(Engine& engine, const Config& config, const Registry& registry,
 // otherwise leave a Core that commands nothing and answers nobody, a stop included, while it
 // still looks alive. The abort hands over to what can act: the platform's command timeout and the
 // container's restart policy. It looks twice, half the limit apart, so a process that was itself
-// suspended and has just woken is not taken for a hung tick.
+// suspended and has just woken is not taken for a hung tick: the abort comes 1 to 1.5 limits
+// after the last tick. Make it before the engine. It then waits for the first tick, so a slow
+// start is not a hang, and it still watches while the engine stops its nodes on the way out.
 class Watchdog {
  public:
   // `config` may set the limit, in seconds without a tick, as the core setting `watchdog_seconds`.
   explicit Watchdog(const Config& config) {
     const auto found = config.core.find("watchdog_seconds");
     const double limit = found == config.core.end() ? 2.0 : setting<double>(*found, Type::Float);
-    if (!(limit > 0)) {
-      throw std::runtime_error("core setting 'watchdog_seconds' must be above zero");
+    if (!(limit >= kLeast && limit <= kMost)) {  // false for NaN too
+      throw std::runtime_error("core setting 'watchdog_seconds' must be from 0.5 to 3600");
     }
     thread_ = std::jthread{[this, limit](const std::stop_token& stop) { watch(stop, limit); }};
   }
@@ -152,15 +154,18 @@ class Watchdog {
   void beat() { ++beats_; }
 
  private:
+  static constexpr double kLeast = 5 * kTickSeconds;  // a look must span several ticks
+  static constexpr double kMost = 3600;
+
   void watch(const std::stop_token& stop, double limit) const {
     std::mutex mutex;
     std::condition_variable_any ended;
     std::unique_lock lock{mutex};
-    std::uint64_t seen = beats_;
+    std::uint64_t seen = 0;
     int missed = 0;
     while (!ended.wait_for(lock, stop, std::chrono::duration<double>{limit / 2},
                            [&stop] { return stop.stop_requested(); })) {
-      missed = beats_ == seen ? missed + 1 : 0;
+      missed = seen != 0 && beats_ == seen ? missed + 1 : 0;
       seen = beats_;
       if (missed == 2) {
         std::cerr << "poseidon-core: no tick for " << limit
@@ -238,6 +243,7 @@ bool fly(const Registry& registry, const Library& library, const std::span<char*
   recorder.track.open(paths[1]);
   recorder.track << "time,north,east,depth,node,behavior\n";
   recorder.add(tree);
+  Watchdog watchdog{config};
   Engine engine{
       registry,
       [&recorder](double now, const std::vector<Event>& events) { recorder.record(now, events); },
@@ -247,7 +253,6 @@ bool fly(const Registry& registry, const Library& library, const std::span<char*
   engine.start(std::move(tree));
   bool succeeded = false;
   std::string_view flying = "mission";
-  Watchdog watchdog{config};
   for (int ticks = 1; engine.active(); ++ticks) {
     watchdog.beat();
     const std::optional<Status> status = engine.tick(ticks * kTickSeconds);
@@ -285,6 +290,7 @@ void serve(const Registry& registry, const Library& library, const std::string& 
     *field = setting<std::string>(*found, Type::String);
   }
   std::vector<Event> happened;
+  Watchdog watchdog{config};
   Engine engine{
       registry,
       [&happened](double /*now*/, const std::vector<Event>& events) { happened = events; },
@@ -293,7 +299,6 @@ void serve(const Registry& registry, const Library& library, const std::string& 
   std::signal(SIGINT, [](int /*signal*/) { g_ended = 1; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = 1; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
-  Watchdog watchdog{config};
   const auto begin = std::chrono::steady_clock::now();
   for (int ticks = 1; g_ended == 0; ++ticks) {
     watchdog.beat();
