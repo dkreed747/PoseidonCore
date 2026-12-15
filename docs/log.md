@@ -2,6 +2,46 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 Headless demo and track plot
+
+`docker compose -f demo/compose.yaml up --build` flies `demo/mission.yaml` and draws the track.
+
+![The demo track](demo-track.png)
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| `poseidon-core <mission> <track.csv> [<platform>]` flies one mission and exits with its result | The smallest Core that runs a saved mission. The CLI feature replaces the arguments | A long-running Core driven over the API |
+| Time is the tick count, 10 Hz, with no wait | The simulator has no clock, so 12 minutes fly in a tenth of a second | A tick source behind an interface |
+| The platform file is a map of Io name to settings, read by `io_settings_from_yaml` | A mission must not name its platform, and the engine already takes this map | "Configuration file", shape open |
+| The track is CSV written by the event sink: time, position, and the id and type of the running leaf node | The sink already sees all three. No recorder part yet | A recorder |
+| A test holds the recorded track against the mission file: waypoints reached, Drift carried out and driven back, Loiter near its circle | "Mission succeeded" is also what a Timeout over a broken behavior prints | Not specified |
+| The plot is a Python script in a `demo` image stage, not in the Core | matplotlib adds 490 MB the runtime image should not carry | Not specified |
+| The plot reads the mission too: every `target` and `center` on the chart, and a panel of distance from the running behavior's point | The picture shows what was asked beside what was flown. Drift retraces one line on the chart, and is a sawtooth in the panel | Not specified |
+| The demo folder is mounted, not copied into the image | Edit the mission, run again, no rebuild | Not specified |
+| The picture is committed as `docs/demo-track.png` | The README shows it. The simulator is deterministic, so CI's artifact is the same picture | Not specified |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| Real-time ticking | Needed for HoloOcean and hardware. The loop in `main.cpp` has no wait |
+| An end for a mission that never ends | The Core flies it forever and the track grows. CI gives the demo 5 minutes |
+| An operator stop | Ctrl-C. The platform's flat battery is still the only override |
+| A check that the committed picture is the current one | Rerun the demo and copy `demo/out/track.png` after changing a behavior or the simulator |
+
+**Pain points**
+
+- Loiter flies a clean circle, but 3 m down-current of the one asked for, so its distance from
+  the center swings between 8 and 16 m. Its steering has no term for the current.
+- "Loiter for seven minutes" is three nodes and seven lines of YAML: ForceSuccess, Timeout, Loiter.
+- The plot guesses the plan from port names (`target`, `center`, `radius`). A behavior that names
+  its area differently is not drawn.
+- The container writes into a mounted folder, so its user must match the host's: `DEMO_UID`.
+- A track row belongs to the node that was running at the end of its tick, so a waypoint's last
+  row is the tick before it arrived.
+
 ## 2026-12-15 Behaviors: MoveToWaypoint, Drift, Loiter
 
 `plugins/behaviors`, prebuilt into the image. Each takes `position` from `nav.position` and
@@ -75,7 +115,6 @@ Decisions and pain points from the rapid prototype, newest first. Each is open f
 | Keep-in areas and constraints standardized beside authority | A behavior's own ports |
 | The platform's command timeout when the Core dies | The sim only runs when the Core ticks it |
 | An operator-triggered override in the simulator | The flat battery |
-| Settings from a config file | The caller of `Engine` passes them |
 | Sensor noise | It would need a seed setting to stay deterministic |
 
 **Pain points**
@@ -151,7 +190,6 @@ root:
 | `kind`, `requires`, `interface` (feature 9, subtrees) | Each is a bad field |
 | Limits on depth, node count and text size (R15) | yaml-cpp's own depth guard |
 | A node type version in the file | An old file fails at compile on its ports |
-| Core loading a mission at startup | Nothing installed links `core_yaml`. The `runtime` image will need `libyaml-cpp0.8` when something does |
 
 **Pain points**
 

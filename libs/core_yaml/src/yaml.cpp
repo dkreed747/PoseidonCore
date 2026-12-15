@@ -215,6 +215,43 @@ std::expected<TreeDef, std::vector<std::string>> from_yaml(std::string_view text
   return Parser{}.parse(text);
 }
 
+std::expected<IoSettings, std::vector<std::string>> io_settings_from_yaml(std::string_view text) {
+  IoSettings all;
+  std::vector<std::string> errors;
+  const auto fail = [&errors](const YAML::Node& yaml, const std::string& what) {
+    errors.push_back(std::format("line {}: {}", yaml.Mark().line + 1, what));
+  };
+  try {
+    const YAML::Node file = YAML::Load(std::string{text});
+    if (!file.IsMap()) {
+      return std::unexpected{std::vector<std::string>{"the file is not a map of Io names"}};
+    }
+    for (const auto& platform : file) {
+      const auto name = platform.first.as<std::string>("");
+      Settings& settings = all[name];
+      if (!platform.second.IsMap()) {
+        fail(platform.second, "'" + name + "' is not a map of settings");
+        continue;
+      }
+      for (const auto& entry : platform.second) {
+        const auto setting = entry.first.as<std::string>("");
+        const std::optional<Binding> value = read(entry.second);
+        if (value && std::holds_alternative<Value>(*value)) {
+          settings.emplace(setting, std::get<Value>(*value));
+        } else {
+          fail(entry.second, std::format("{} setting '{}' is not a value", name, setting));
+        }
+      }
+    }
+  } catch (const YAML::Exception& error) {
+    errors.emplace_back(error.what());
+  }
+  if (errors.empty()) {
+    return all;
+  }
+  return std::unexpected{std::move(errors)};
+}
+
 std::string to_yaml(const TreeDef& def) {
   YAML::Emitter out;
   out << YAML::BeginMap << YAML::Key << "poseidon" << YAML::Value << kFormat;
