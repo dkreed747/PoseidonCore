@@ -114,7 +114,7 @@ struct Config {
 
 // The registry the Core flies with: every node, and the Ios the configuration file names. A file
 // that names none, or no file, runs every Io. So a second platform adapter can be mounted beside
-// the simulator, and the file says which of the two runs.
+// the simulator, and the file says which of the two runs. Each Io left out is reported.
 Registry chosen(const Registry& loaded, const Config& config) {
   if (config.ios.empty()) {
     return loaded;
@@ -126,6 +126,9 @@ Registry chosen(const Registry& loaded, const Config& config) {
   for (const IoManifest& platform : loaded.ios()) {
     if (config.ios.contains(platform.name)) {
       named.add(platform);
+    } else {  // said aloud: a mounted adapter the file forgot would otherwise just not run
+      std::cerr << "io " << platform.name
+                << " is loaded but does not run: the platform file names others\n";
     }
   }
   return named;

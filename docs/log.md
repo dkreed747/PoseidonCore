@@ -23,6 +23,7 @@ core: { name: auv1 }          # every Io, as before
 | --- | --- | --- |
 | A file that names an Io runs only the Ios it names. A file that names none, or no file, runs them all | Naming an Io already meant "this is my platform". Every file and test written so far keeps its meaning | Not specified |
 | The Core flies with a second registry: every node, the named Ios. Ten lines in `main.cpp` | The compiler and the engine number the keys from the same registry, so both must see the same Ios. Neither changed, and nor did Forge | Not specified |
+| Each loaded Io the file leaves out is printed at start: `io holoocean is loaded but does not run` | Before, a second adapter stopped the Core. Now a mounted adapter the file forgot would fly the simulator in silence | Not specified |
 | The catalog (`poseidon-core` with no arguments) still lists every loaded Io | It answers "what is installed" | Not specified |
 
 **Not built yet**

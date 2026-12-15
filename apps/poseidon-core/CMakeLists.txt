@@ -124,8 +124,8 @@ set(twin ${CMAKE_CURRENT_BINARY_DIR}/twin)
 add_library(twin_plugin MODULE tests/twin_plugin.cpp)
 target_link_libraries(twin_plugin PRIVATE Poseidon::forge)
 set_target_properties(twin_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${twin}/plugins)
-add_custom_command(TARGET twin_plugin POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy
-  $<TARGET_FILE:poseidon_sim> ${twin}/plugins)
+add_custom_target(twin_sim ALL COMMAND ${CMAKE_COMMAND} -E copy_if_different
+  $<TARGET_FILE:poseidon_sim> ${twin}/plugins DEPENDS poseidon_sim twin_plugin)
 file(WRITE ${twin}/ready.yaml "poseidon: 1\ntree: ready\nroot: { type: Ready }\n")
 file(WRITE ${twin}/sim.yaml "sim: {}\n")
 file(WRITE ${twin}/twin.yaml "twin: {}\ncore: { max_seconds: 60 }\n")
@@ -139,6 +139,11 @@ foreach(named sim twin both none)
 endforeach()
 set_tests_properties(poseidon_core_runs_the_io_named_both poseidon_core_runs_the_io_named_none
   PROPERTIES PASS_REGULAR_EXPRESSION "world key '[a-z.]+' is declared twice")
+# The Io the file leaves out is named, so a mounted adapter the file forgot is not silent.
+set_tests_properties(poseidon_core_runs_the_io_named_sim PROPERTIES
+  PASS_REGULAR_EXPRESSION "io twin is loaded but does not run.*mission succeeded")
+set_tests_properties(poseidon_core_runs_the_io_named_twin PROPERTIES
+  PASS_REGULAR_EXPRESSION "io sim is loaded but does not run.*mission succeeded")
 
 add_executable(api_tests tests/api_test.cpp)
 add_dependencies(api_tests hung_plugin)
