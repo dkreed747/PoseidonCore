@@ -2,6 +2,53 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 Triton messages and Zenoh in the toolchain
+
+First of two parts of the Zenoh API. This one is the contract and the tools: `triton.proto`, and
+an image that can build against Zenoh. The server in the Core and its two-process test follow.
+
+```
+poseidon/<participant_id>/v1/
+├── catalog/    identity  nodes        query
+├── library/    list                   query
+├── execution/  start  stop  state     query
+└── status/     summary  events        published
+```
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| Triton is one file, `libs/triton/proto/poseidon/triton/v1/triton.proto`, with the six operations and two publications above | The smallest set a second process needs to start a mission and watch it. The package name is what the wire sees, so splitting the file later breaks nobody | Twelve files, 22 operations |
+| A field of the interface document that is not served yet is a `reserved` number | Adding it later is an addition, never a renumbering | Not specified |
+| Field numbers follow the order of the document's class diagrams | It fixes only `header = 1` and the summary's 1 to 8 | Same |
+| `library/list` is in the first set | A start names a library ID, and a client has to learn it somewhere | In scope of the Library group |
+| `SUBTREE_TREE`, `FAILED_CAUSE`, `NODE_RUNNING` and the like | Protobuf enum values share the package's scope, so `SUBTREE` and `FAILED` can each be used once | `SUBTREE`, `failed` |
+| `vec` is a `LIST` whose element is `FLOAT` | The Core's five types fit the document's `TypeRef` as it is | Same |
+| A fault's `node` is `optional` | Node 0 is the root, so 0 cannot mean "no node" | `uint32 node` |
+| A mission change to `RUNNING`, or with cause `FALLBACK`, voids every node status a reader holds | Node IDs restart with every tree. This closes "old statuses are not reset" | Not specified |
+| Three tests read the file's own descriptors: header first, a reply for every request, 0 unspecified, a stop of 38 bytes | They hold for every later addition without being edited | `buf lint` or a unit test |
+| Protobuf 3.21 from Ubuntu, the full runtime | `find_package` finds it, and the tests need descriptors | Protobuf |
+| Zenoh 1.10.2: the released `zenoh-c` archive unpacked into `/usr/local`, and `zenoh-cpp`'s headers installed from its tag. `ARG ZENOH` pins both | Ubuntu has no package. Building `zenoh-c` from source needs a Rust toolchain in the image | Zenoh 1.10.x, stable API |
+| The generated code is compiled without warnings or clang-tidy | It is protoc's, not ours | Not specified |
+| CI builds the demo image with the other images | The demo step's five minutes now cover only the flight | Not specified |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| The server | Next: `libs/core_api`, and `poseidon-core <platform.yaml>` serving it |
+| The other 16 operations, values on the wire, the snapshot | Reserved numbers. No message carries a `Value` yet |
+| `buf breaking` | Review, and the reserved numbers |
+| A checksum on the Zenoh download | The version is pinned, and the archive comes from the project's own releases over TLS |
+
+**Pain points**
+
+- `libs/triton` has no `include/` or `src/`: its header is generated, so it breaks the package
+  shape.
+- The Zenoh archive is named by Rust target, so the Dockerfile builds its URL from `uname -m`.
+- Ubuntu's Protobuf is 3.21, three years old.
+
 ## 2026-12-15 Subtrees and the tree library
 
 ```yaml

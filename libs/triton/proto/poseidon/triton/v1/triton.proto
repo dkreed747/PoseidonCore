@@ -1,0 +1,214 @@
+// Triton v1: the messages of the Poseidon API. They name no transport. The Zenoh binding is in
+// docs/api.md. Within v1 changes only add. Field 1 of every request and reply is its header, and
+// every enum but ResultCode keeps 0 for "unspecified". Reserved numbers are fields of the
+// interface document that this Core does not serve yet.
+syntax = "proto3";
+package poseidon.triton.v1;
+
+message RequestHeader {
+  bytes client_id = 1;   // a UUID, 16 bytes, chosen once per installation
+  bytes request_id = 2;  // a UUID, 16 bytes, the same on every retry of one request
+  reserved 3;            // base_revision
+  reserved 4 to 7;       // the signed principal
+}
+enum ResultCode {
+  OK = 0;  // done, or already in that state
+  INVALID_ARGUMENT = 1;
+  NOT_FOUND = 2;
+  ALREADY_EXISTS = 3;
+  STALE_REVISION = 4;
+  VALIDATION_FAILED = 5;  // the mission does not compile. `message` lists why
+  BUSY = 6;               // another mission is running
+  NOT_WRITABLE = 7;
+  WRONG_KIND = 8;  // a subtree was started
+  UNSUPPORTED = 9;
+  INTERNAL = 10;
+  PERMISSION_DENIED = 11;
+  PROPOSAL_PENDING = 12;
+}
+message ReplyHeader {
+  ResultCode code = 1;
+  string message = 2;
+}
+
+// catalog/identity
+message GetIdentityRequest { RequestHeader header = 1; }
+message GetIdentityReply {
+  ReplyHeader header = 1;
+  bytes participant_id = 2;  // a UUID, 16 bytes
+  string participant_name = 3;
+  reserved 4;  // kind
+  string core_version = 5;
+  uint32 schema_revision = 6;  // counts the additions to v1
+  uint32 forge_abi_version = 7;
+  uint32 boot = 8;  // greater after every Core start
+  reserved 9;       // type_table_hash
+}
+
+// catalog/nodes: every node type a tree can use, saved subtrees included.
+message ListNodesRequest { RequestHeader header = 1; }
+message ListNodesReply {
+  ReplyHeader header = 1;
+  repeated NodeManifest nodes = 2;
+}
+enum NodeKind {
+  NODE_KIND_UNSPECIFIED = 0;
+  COMPOSITE = 1;
+  DECORATOR = 2;
+  CONDITION = 3;
+  ACTION = 4;
+  SUBTREE = 5;
+}
+message NodeManifest {
+  string type = 1;
+  NodeKind kind = 2;
+  reserved 3;  // version
+  string description = 4;
+  repeated PortSpec ports = 5;
+  reserved 6 to 8;  // required_keys, available, missing_keys
+}
+enum PortDirection {
+  PORT_DIRECTION_UNSPECIFIED = 0;
+  INPUT = 1;
+  OUTPUT = 2;
+}
+enum TypeKind {
+  TYPE_KIND_UNSPECIFIED = 0;
+  BOOL = 1;
+  INTEGER = 2;
+  FLOAT = 3;
+  STRING = 4;
+  LIST = 9;
+  reserved 5 to 8, 10 to 14;  // enum, duration, id, time, optional, set, map, expected, struct
+}
+message TypeRef {
+  TypeKind kind = 1;
+  reserved 2;  // name
+  TypeRef element = 3;  // of a list
+  reserved 4;  // key
+}
+message PortSpec {
+  string name = 1;
+  PortDirection direction = 2;
+  TypeRef type = 3;
+  reserved 4 to 7;  // units, range_min, range_max, default_value
+  string description = 8;
+}
+
+// library/list: the saved trees. A library ID holds until the Core restarts.
+message ListSavedTreesRequest { RequestHeader header = 1; }
+enum TreeKind {
+  TREE_KIND_UNSPECIFIED = 0;
+  MISSION = 1;
+  SUBTREE_TREE = 2;
+}
+message SavedTree {
+  uint32 library_id = 1;
+  string name = 2;
+  TreeKind kind = 3;
+  uint32 revision = 4;
+}
+message ListSavedTreesReply {
+  ReplyHeader header = 1;
+  repeated SavedTree trees = 2;
+}
+
+// execution/start, execution/stop, execution/state
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  APPLIED = 1;    // the command changed the mission state
+  NO_EFFECT = 2;  // that mission was already running, or nothing was
+  REPLACED = 3;   // the running mission was stopped and this one started
+}
+message StartMissionRequest {
+  RequestHeader header = 1;
+  uint32 library_id = 2;
+}
+message StartMissionReply {
+  ReplyHeader header = 1;
+  Outcome outcome = 2;
+  uint32 revision = 3;
+  uint32 active_library_id = 4;  // with BUSY: the mission that is running
+}
+message StopMissionRequest { RequestHeader header = 1; }
+message StopMissionReply {
+  ReplyHeader header = 1;
+  Outcome outcome = 2;
+}
+message GetMissionStateRequest { RequestHeader header = 1; }
+message GetMissionStateReply {
+  ReplyHeader header = 1;
+  Summary summary = 2;
+}
+
+// status/summary: published every second, and at once when `state` or `fallback_active` changes.
+enum MissionState {
+  MISSION_STATE_UNSPECIFIED = 0;
+  IDLE = 1;       // no mission since boot
+  RUNNING = 2;
+  SUCCEEDED = 3;  // this and the two below: how the last mission ended
+  FAILED = 4;
+  STOPPED = 5;
+}
+message Summary {
+  uint32 boot = 1;
+  uint64 latest_sequence = 2;  // of the newest change event. 0: none yet
+  MissionState state = 3;
+  bool fallback_active = 4;  // the fallback tree is flying, after a FAILED
+  uint32 library_id = 5;     // of the running or the last mission
+  uint32 revision = 6;
+  uint32 active_node = 7;  // the behavior (a node without children) that started running last
+  uint32 fault_count = 8;  // since boot
+}
+
+// status/events: one batch per tick that has events. The event at position i has sequence number
+// first_sequence + i. A batch can be lost: a reader that sees a gap has missed events.
+message ChangeEventBatch {
+  uint32 boot = 1;
+  uint64 tick = 2;
+  uint64 first_sequence = 3;  // counts from 1 at boot
+  repeated ChangeEvent events = 4;
+}
+message ChangeEvent {
+  oneof event {
+    NodeStatusChanged node_status = 1;
+    FaultRaised fault = 3;
+    MissionChanged mission = 4;
+  }
+  reserved 2;  // write
+}
+enum NodeStatus {
+  NODE_STATUS_UNSPECIFIED = 0;
+  NODE_IDLE = 1;  // stopped before it finished
+  NODE_RUNNING = 2;
+  NODE_SUCCESS = 3;
+  NODE_FAILURE = 4;
+}
+// A node ID is the node's place in the running tree, subtrees expanded, counted depth first from
+// the root at 0.
+message NodeStatusChanged {
+  uint32 node = 1;
+  NodeStatus status = 2;
+}
+message FaultRaised {
+  reserved 1;  // severity
+  optional uint32 node = 2;  // unset: the engine or the platform
+  string description = 3;
+}
+enum MissionCause {
+  MISSION_CAUSE_UNSPECIFIED = 0;
+  COMMAND = 1;
+  COMPLETED = 2;
+  FAILED_CAUSE = 3;
+  FALLBACK = 4;  // the fallback tree took over. `state` stays FAILED
+  reserved 5;    // restart
+}
+// A RUNNING, and a FALLBACK, hand the tick to a new tree: every node status a reader holds is
+// void, and the node IDs that follow are the new tree's.
+message MissionChanged {
+  MissionState state = 1;
+  uint32 library_id = 2;
+  uint32 revision = 3;
+  MissionCause cause = 4;
+  bytes client_id = 5;  // with COMMAND: who sent it
+}
