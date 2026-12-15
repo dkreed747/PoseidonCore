@@ -1,5 +1,6 @@
 #pragma once
 
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -15,25 +16,26 @@ struct Key {
   std::string name;  // e.g. "nav.position"
   Type type;
   std::string description;  // meaning and units
-  // Commands only. An unwritten command holds its last value for grace_s seconds, then becomes
-  // the failsafe. No failsafe means hold forever.
-  double grace_s = 0;
-  std::optional<Value> failsafe;
+  // How long a value stays in force after it was written. Older telemetry reads as unset. An
+  // older command becomes the failsafe, or unset when there is none.
+  double max_age_s = std::numeric_limits<double>::infinity();
+  std::optional<Value> failsafe;  // commands only
 };
 
-inline Key telemetry(std::string name, Type type, std::string description) {
+inline Key telemetry(std::string name, Type type, std::string description,
+                     double max_age_s = std::numeric_limits<double>::infinity()) {
   return {.name = std::move(name),
           .type = type,
           .description = std::move(description),
-          .grace_s = 0,
+          .max_age_s = max_age_s,
           .failsafe = std::nullopt};
 }
-inline Key command(std::string name, Type type, std::string description, double grace_s,
+inline Key command(std::string name, Type type, std::string description, double max_age_s,
                    std::optional<Value> failsafe) {
   return {.name = std::move(name),
           .type = type,
           .description = std::move(description),
-          .grace_s = grace_s,
+          .max_age_s = max_age_s,
           .failsafe = std::move(failsafe)};
 }
 
@@ -44,7 +46,7 @@ class Ingest {
   virtual void push(std::string_view key, Value value) = 0;
 };
 
-// What the tree commanded this tick, after grace periods and failsafes.
+// What the tree commanded this tick, after ageing and failsafes.
 class Commands {
  public:
   virtual ~Commands() = default;

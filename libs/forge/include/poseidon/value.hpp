@@ -4,6 +4,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -17,6 +19,14 @@ enum class Type : std::uint8_t { Bool, Int, Float, String, Vec };
 // Vec is list<float>: a position [north, east, depth], a polygon as flat pairs, and so on.
 using Vec = std::vector<double>;
 using Value = std::variant<bool, std::int64_t, double, std::string, Vec>;
+
+// type_of relies on the two orders matching.
+template <Type type, class T>
+inline constexpr bool kTypeHolds =
+    std::is_same_v<std::variant_alternative_t<std::to_underlying(type), Value>, T>;
+static_assert(kTypeHolds<Type::Bool, bool> && kTypeHolds<Type::Int, std::int64_t> &&
+              kTypeHolds<Type::Float, double> && kTypeHolds<Type::String, std::string> &&
+              kTypeHolds<Type::Vec, Vec>);
 
 inline Type type_of(const Value& value) { return static_cast<Type>(value.index()); }
 

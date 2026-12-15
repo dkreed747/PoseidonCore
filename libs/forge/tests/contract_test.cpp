@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -28,7 +29,8 @@ struct FakeContext : TickContext {
   Status tick_child(std::size_t /*index*/) override { return Status::Failure; }
 };
 
-// Counts down from its `ticks` port, writing what is left to `left`.
+// Counts down from its `ticks` port, writing what is left to `left`. Throws in on_tick once the
+// `boom` port is set.
 struct Countdown : Action {
   std::int64_t left = 0;
   std::vector<StopReason> stops;
@@ -38,6 +40,9 @@ struct Countdown : Action {
     return left > 0 ? Status::Running : Status::Success;
   }
   Status on_tick(TickContext& ctx) override {
+    if (ctx.input("boom") != nullptr) {
+      throw std::runtime_error("boom");
+    }
     ctx.output("left", --left);
     return left > 0 ? Status::Running : Status::Success;
   }
@@ -68,12 +73,19 @@ TEST(Action, StopsOnceWithTheReasonWhenPreemptedAndRestartsAfter) {
   EXPECT_EQ(action.left, 5);  // on_start ran again
 }
 
-TEST(Action, AStartThatThrowsStillGetsItsStop) {
-  FakeContext ctx;  // no `ticks` port, so get throws
+TEST(Action, AThrowInStartOrTickStopsItOnceAndTheNextTickStartsAgain) {
+  FakeContext ctx;  // no `ticks` port, so on_start throws
   Countdown action;
   EXPECT_THROW(action.tick(ctx), std::runtime_error);
-  action.stop(ctx, StopReason::Completed);
-  EXPECT_EQ(action.stops.size(), 1);
+  EXPECT_EQ(action.stops, std::vector{StopReason::Completed});
+
+  ctx.ports["ticks"] = std::int64_t{5};
+  EXPECT_EQ(action.tick(ctx), Status::Running);  // on_start again, not on_tick
+  ctx.ports["boom"] = true;
+  EXPECT_THROW(action.tick(ctx), std::runtime_error);
+  EXPECT_EQ(action.stops.size(), 2);
+  action.stop(ctx, StopReason::Preempted);  // already stopped: no third on_stop
+  EXPECT_EQ(action.stops.size(), 2);
 }
 
 TEST(Condition, MapsBoolToStatus) {
@@ -117,6 +129,9 @@ TEST(Registry, FindsNodesAndRejectsDuplicatesAndBadDefaults) {
 
   EXPECT_THROW(registry.add(countdown("Countdown", std::int64_t{3})), std::invalid_argument);
   EXPECT_THROW(registry.add(countdown("BadDefault", 1.5)), std::invalid_argument);
+  NodeManifest twice = countdown("DuplicatePort", std::int64_t{3});
+  twice.ports.push_back(in("left", Type::Int, "same name as the output"));
+  EXPECT_THROW(registry.add(std::move(twice)), std::invalid_argument);
 }
 
 TEST(Registry, RejectsDuplicateAndUnusableIo) {
@@ -124,18 +139,28 @@ TEST(Registry, RejectsDuplicateAndUnusableIo) {
   const auto make = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
     return std::make_unique<Io>();
   };
-  const auto sim = [&make](std::string name) {
+  const auto sim = [&make](std::string name, Key cmd) {
     return IoManifest{.name = std::move(name),
                       .description = "",
-                      .telemetry = {telemetry("nav.speed", Type::Float, "m/s")},
-                      .commands = {command("cmd.speed", Type::Float, "m/s", 2.0, Value{0.0})},
+                      .telemetry = {telemetry("nav.speed", Type::Float, "m/s", 1.0)},
+                      .commands = {std::move(cmd)},
                       .make = make};
   };
-  registry.add(sim("sim"));
+  const Key speed = command("cmd.speed", Type::Float, "m/s", 2.0, Value{std::int64_t{0}});
+  registry.add(sim("sim", speed));
   EXPECT_EQ(registry.ios().size(), 1);
-  EXPECT_THROW(registry.add(sim("sim")), std::invalid_argument);
-  IoManifest unusable = sim("no_factory");
+  EXPECT_THROW(registry.add(sim("sim", speed)), std::invalid_argument);
+
+  IoManifest unusable = sim("no_factory", speed);
   unusable.make = nullptr;
   EXPECT_THROW(registry.add(std::move(unusable)), std::invalid_argument);
+
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  for (const Key& bad : {command("cmd.speed", Type::Float, "wrong failsafe type", 2.0, Value{true}),
+                         command("cmd.speed", Type::Float, "negative age", -1.0, Value{0.0}),
+                         command("cmd.speed", Type::Float, "no age", nan, Value{0.0}),
+                         command("nav.speed", Type::Float, "also telemetry", 2.0, Value{0.0})}) {
+    EXPECT_THROW(registry.add(sim("bad", bad)), std::invalid_argument) << bad.description;
+  }
 }
 }  // namespace

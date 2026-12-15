@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "poseidon/value.hpp"
 
@@ -61,9 +62,14 @@ class Action : public Node {
   virtual void on_stop(TickContext& /*ctx*/, StopReason /*why*/) {}
 
   Status tick(TickContext& ctx) final {
-    const bool resuming = running_;
-    running_ = true;  // set before on_start so a throw there still gets its on_stop
-    const Status status = resuming ? on_tick(ctx) : on_start(ctx);
+    const bool resuming = std::exchange(running_, true);
+    Status status = Status::Failure;
+    try {
+      status = resuming ? on_tick(ctx) : on_start(ctx);
+    } catch (...) {
+      stop(ctx, StopReason::Completed);  // a throw ends the action like a failure does
+      throw;
+    }
     if (status != Status::Running) {
       stop(ctx, StopReason::Completed);
     }

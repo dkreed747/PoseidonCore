@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <array>
+#include <set>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 #include "poseidon/registry.hpp"
@@ -13,16 +15,35 @@ std::string_view version() { return POSEIDON_VERSION; }
 namespace {
 constexpr std::array<std::string_view, 5> kTypeNames{"bool", "int", "float", "string", "vec"};
 
-// Rejects a default that the port could never hold, so the mistake surfaces at plugin load.
-void check(const NodeManifest& manifest) {
-  if (manifest.name.empty() || !manifest.make) {
-    throw std::invalid_argument("node manifest needs a name and a factory");
+void require(bool holds, const std::string& what) {
+  if (!holds) {
+    throw std::invalid_argument(what);
   }
+}
+
+// Each check rejects a manifest the engine could never use, so the mistake surfaces at load.
+void check(const NodeManifest& manifest) {
+  require(!manifest.name.empty() && manifest.make, "node manifest needs a name and a factory");
+  std::set<std::string_view> names;
   for (const Port& port : manifest.ports) {
+    const std::string where = manifest.name + "." + port.name;
+    require(names.insert(port.name).second, where + ": duplicate port");
     const auto* literal = std::get_if<Value>(&port.fallback);
-    if (literal != nullptr && !coerce(*literal, port.type)) {
-      throw std::invalid_argument(manifest.name + "." + port.name + ": default is not a " +
-                                  std::string{type_name(port.type)});
+    require(literal == nullptr || coerce(*literal, port.type).has_value(),
+            where + ": default is not a " + std::string{type_name(port.type)});
+  }
+}
+
+void check(const IoManifest& manifest) {
+  require(!manifest.name.empty() && manifest.make, "io manifest needs a name and a factory");
+  std::set<std::string_view> names;
+  for (const auto* keys : {&manifest.telemetry, &manifest.commands}) {
+    for (const Key& key : *keys) {
+      const std::string where = manifest.name + ": key '" + key.name + "'";
+      require(names.insert(key.name).second, where + " is declared twice");
+      require(key.max_age_s >= 0, where + " needs a max age of zero or more");  // false for NaN
+      require(!key.failsafe || coerce(*key.failsafe, key.type).has_value(),
+              where + " has a failsafe that is not a " + std::string{type_name(key.type)});
     }
   }
 }
@@ -51,19 +72,15 @@ std::optional<Value> coerce(const Value& value, Type type) {
 
 void Registry::add(NodeManifest manifest) {
   check(manifest);
-  if (find_node(manifest.name) != nullptr) {
-    throw std::invalid_argument("node '" + manifest.name + "' is already registered");
-  }
+  require(find_node(manifest.name) == nullptr,
+          "node '" + manifest.name + "' is already registered");
   nodes_.push_back(std::move(manifest));
 }
 
 void Registry::add(IoManifest manifest) {
-  if (manifest.name.empty() || !manifest.make) {
-    throw std::invalid_argument("io manifest needs a name and a factory");
-  }
-  if (std::ranges::contains(ios_, manifest.name, &IoManifest::name)) {
-    throw std::invalid_argument("io '" + manifest.name + "' is already registered");
-  }
+  check(manifest);
+  require(!std::ranges::contains(ios_, manifest.name, &IoManifest::name),
+          "io '" + manifest.name + "' is already registered");
   ios_.push_back(std::move(manifest));
 }
 
