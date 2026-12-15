@@ -1,3 +1,5 @@
+#include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -10,10 +12,12 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "poseidon/core/api.hpp"
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/loader.hpp"
 #include "poseidon/core/engine/tree.hpp"
@@ -91,6 +95,37 @@ T setting(const Settings::value_type& entry, Type type) {
   return std::get<T>(*fitted);
 }
 
+// The configuration file: the settings of each Io under its name, and the Core's under `core`.
+struct Config {
+  explicit Config(const std::string& path)
+      : ios{path.empty() ? IoSettings{} : checked(io_settings_from_yaml(slurp(path)), path)},
+        core{std::exchange(ios["core"], {})} {
+    ios.erase("core");
+  }
+  IoSettings ios;
+  Settings core;
+};
+
+// Gives the engine the Core's settings that are its own, and returns the fallback tree, empty if
+// there is none. `path` is the configuration file: the fallback is a mission file beside it.
+Tree configure(Engine& engine, const Config& config, const Registry& registry,
+               const Library& library, const std::string& path) {
+  Tree fallback;
+  for (const auto& entry : config.core) {
+    if (entry.first == "fallback") {
+      const std::string file =
+          std::filesystem::path{path}.replace_filename(setting<std::string>(entry, Type::String));
+      fallback = checked(compile(whole(registry, library, file), registry), file);
+      engine.set_fallback(fallback);
+    } else if (entry.first == "max_seconds") {
+      engine.set_time_limit(setting<double>(entry, Type::Float));
+    } else if (entry.first != "id" && entry.first != "name") {  // the API's
+      throw std::runtime_error("unknown core setting '" + entry.first + "'");
+    }
+  }
+  return fallback;
+}
+
 // The track: a row per tick with the time, the position, and the id and type of the behavior (the
 // leaf node) that was running. The fallback tree's ids go on from the mission's.
 struct Recorder {
@@ -148,11 +183,8 @@ bool fly(const Registry& registry, const Library& library, const std::span<char*
   const TreeDef mission = whole(registry, library, paths[0]);
   Tree tree = checked(compile(mission, registry), paths[0]);
   std::ofstream{flown} << to_yaml(mission);
-  // The configuration file: the settings of each Io under its name, and the Core's under `core`.
-  IoSettings config =
-      paths.size() > 2 ? checked(io_settings_from_yaml(slurp(paths[2])), paths[2]) : IoSettings{};
-  const Settings core = std::exchange(config["core"], {});
-  config.erase("core");
+  const std::string platform = paths.size() > 2 ? paths[2] : "";
+  const Config config{platform};
 
   Recorder recorder;
   recorder.track.open(paths[1]);
@@ -161,20 +193,8 @@ bool fly(const Registry& registry, const Library& library, const std::span<char*
   Engine engine{
       registry,
       [&recorder](double now, const std::vector<Event>& events) { recorder.record(now, events); },
-      config};
-  for (const auto& entry : core) {
-    if (entry.first == "fallback") {  // a mission file, beside the configuration file
-      const std::string path = std::filesystem::path{paths[2]}.replace_filename(
-          setting<std::string>(entry, Type::String));
-      Tree fallback = checked(compile(whole(registry, library, path), registry), path);
-      recorder.add(fallback);
-      engine.set_fallback(std::move(fallback));
-    } else if (entry.first == "max_seconds") {
-      engine.set_time_limit(setting<double>(entry, Type::Float));
-    } else {
-      throw std::runtime_error("unknown core setting '" + entry.first + "'");
-    }
-  }
+      config.ios};
+  recorder.add(configure(engine, config, registry, library, platform));
 
   engine.start(std::move(tree));
   bool succeeded = false;
@@ -195,8 +215,46 @@ bool fly(const Registry& registry, const Library& library, const std::span<char*
   return succeeded;
 }
 
+// Set by SIGINT and SIGTERM.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+volatile std::sig_atomic_t g_ended = 0;
+
+// Serves the API until a signal ends the process: missions start and stop when a client says so.
+// Time is the wall clock, ten ticks a second. The file's `core` map names the Core: `id`, a UUID,
+// and `name`.
+void serve(const Registry& registry, const Library& library, const std::string& path) {
+  const Config config{path};
+  Identity identity;
+  for (const auto& [setting_name, field] :
+       {std::pair{"id", &identity.id}, {"name", &identity.name}}) {
+    const auto found = config.core.find(setting_name);
+    if (found == config.core.end()) {
+      throw std::runtime_error(std::string{"the API needs the core setting '"} + setting_name +
+                               "'");
+    }
+    *field = setting<std::string>(*found, Type::String);
+  }
+  std::vector<Event> happened;
+  Engine engine{
+      registry,
+      [&happened](double /*now*/, const std::vector<Event>& events) { happened = events; },
+      config.ios};
+  Api api{registry, library, identity, configure(engine, config, registry, library, path)};
+  std::signal(SIGINT, [](int /*signal*/) { g_ended = 1; });
+  std::signal(SIGTERM, [](int /*signal*/) { g_ended = 1; });
+  std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
+  const auto begin = std::chrono::steady_clock::now();
+  for (int ticks = 1; g_ended == 0; ++ticks) {
+    api.serve(engine);
+    const std::optional<Status> result = engine.tick(ticks * kTickSeconds);
+    api.publish(ticks * kTickSeconds, result, happened, engine.active());
+    std::this_thread::sleep_until(begin + ticks * std::chrono::duration<double>{kTickSeconds});
+  }
+}
+
 }  // namespace
 
+// poseidon-core <platform.yaml>                       then serves the API on Zenoh until stopped
 // poseidon-core                                       loads every plugin and prints the catalog
 // poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]   then flies the mission, and exits
 //                                                     0 only if the mission itself succeeded
@@ -206,9 +264,9 @@ int main(int argc, char** argv) {
   try {
     std::cout << "poseidon-core " << version() << '\n';
     const std::span<char*> paths = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
-    if (paths.size() == 1 || paths.size() > 3) {
+    if (paths.size() > 3) {
       throw std::runtime_error(
-          "usage: poseidon-core [<mission.yaml> <track.csv> [<platform.yaml>]]");
+          "usage: poseidon-core [<platform.yaml> | <mission.yaml> <track.csv> [<platform.yaml>]]");
     }
     const char* chosen = std::getenv("POSEIDON_PLUGINS");
     const std::filesystem::path plugins =
@@ -231,6 +289,10 @@ int main(int argc, char** argv) {
     const std::filesystem::path saved = trees != nullptr ? trees : "/var/lib/poseidon/trees";
     const Library library =
         std::filesystem::is_directory(saved) ? load_library(saved, registry) : Library{};
+    if (paths.size() == 1) {
+      serve(registry, library, paths[0]);
+      return 0;
+    }
     if (!paths.empty()) {
       return fly(registry, library, paths) ? 0 : 1;
     }

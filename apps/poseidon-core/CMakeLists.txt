@@ -1,5 +1,5 @@
 add_executable(poseidon-core src/main.cpp)
-target_link_libraries(poseidon-core PRIVATE Poseidon::core_yaml)
+target_link_libraries(poseidon-core PRIVATE Poseidon::core_api Poseidon::core_yaml)
 install(TARGETS poseidon-core)
 add_test(NAME poseidon_core_runs COMMAND poseidon-core)
 set_tests_properties(poseidon_core_runs PROPERTIES
@@ -58,3 +58,31 @@ target_compile_definitions(demo_tests PRIVATE
   FALLBACK="${demo}/fallback.yaml" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv")
 target_link_libraries(demo_tests PRIVATE Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
+
+# The API, from a second process: api_tests starts the Core as a child and is its client over
+# Zenoh, on a local port with discovery off. The saved trees are the demo's and three small
+# missions: one that ends in seconds, one that fails at once, one that does not compile.
+set(api ${CMAKE_CURRENT_BINARY_DIR}/api)
+file(COPY ${demo}/trees ${demo}/mission.yaml DESTINATION ${api})
+file(RENAME ${api}/mission.yaml ${api}/trees/demo.yaml)
+file(WRITE ${api}/trees/hop.yaml
+  "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: [2, 0, 0] } }] }\n")
+file(WRITE ${api}/trees/sink.yaml
+  "poseidon: 1\ntree: sink\nroot: { type: PlatformReady, ports: { reserve: 2 } }\n")
+file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: Nowhere }\n")
+# A fallback tree that flies for minutes, so the test can find it flying and stop it.
+file(WRITE ${api}/fallback.yaml
+  "poseidon: 1\ntree: away\nroot: { type: MoveToWaypoint, ports: { target: [500, 0, 0] } }\n")
+file(WRITE ${api}/platform.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml }\n")
+set(zenoh "scouting: { multicast: { enabled: false } }")
+file(WRITE ${api}/core.json5
+  "{ mode: 'peer', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
+file(WRITE ${api}/client.json5
+  "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
+find_package(zenohcxx REQUIRED)
+add_executable(api_tests tests/api_test.cpp)
+target_compile_definitions(api_tests PRIVATE CORE="$<TARGET_FILE:poseidon-core>" API_DIR="${api}"
+  PLUGINS="${PROJECT_BINARY_DIR}/plugins")
+target_link_libraries(api_tests PRIVATE Poseidon::triton zenohcxx::zenohc GTest::gtest_main)
+gtest_discover_tests(api_tests PROPERTIES RESOURCE_LOCK api_port)

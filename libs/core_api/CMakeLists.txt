@@ -1,0 +1,8 @@
+# The API server: Triton requests over Zenoh, answered on the tick thread. The Core's only user
+# of Zenoh.
+find_package(zenohc REQUIRED)
+find_package(zenohcxx REQUIRED)
+add_library(core_api STATIC src/api.cpp)
+add_library(Poseidon::core_api ALIAS core_api)
+target_include_directories(core_api PUBLIC include)
+target_link_libraries(core_api PUBLIC Poseidon::core_engine PRIVATE Poseidon::triton zenohcxx::zenohc)
