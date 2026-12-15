@@ -21,7 +21,7 @@ namespace poseidon {
 
 // What happened in one tick, in order.
 struct StatusChanged {
-  std::size_t node;
+  std::size_t node = 0;
   std::optional<Status> status;  // empty: stopped
 };
 struct KeyWritten {
