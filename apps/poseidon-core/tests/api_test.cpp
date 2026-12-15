@@ -431,6 +431,22 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   lost.mutable_set()->set_node(2);
   lost.mutable_set()->mutable_binding()->mutable_literal()->set_string_value("north");
   EXPECT_EQ(edit(route, {lost}).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  // Too many ops, and a tree too deep, are refused before they can hold up the tick.
+  EXPECT_EQ(edit(route, std::vector<msg::EditOp>(257)).header().code(),
+            msg::RESULT_CODE_INVALID_ARGUMENT);
+  std::vector<msg::EditOp> deeper(2);  // the first chain's nodes would be 6 to 66
+  for (msg::EditOp& chain : deeper) {
+    chain.mutable_insert()->set_parent(1);
+    msg::NodeDefinition* node = chain.mutable_insert()->mutable_node();
+    for (int level = 0; level < 60; ++level) {
+      node->set_type("Sequence");
+      node = node->add_children();
+    }
+  }
+  deeper[1].mutable_insert()->set_parent(65);  // its deepest Sequence
+  const auto deep = edit(route, deeper);
+  EXPECT_EQ(deep.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_NE(deep.header().message().find("too deep"), std::string::npos);
   EXPECT_EQ(edit(99, {}).header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(edit(library_id("LoiterFor"), {}).header().code(), msg::RESULT_CODE_WRONG_KIND);
   EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::uint32_t>{4, 2}}));

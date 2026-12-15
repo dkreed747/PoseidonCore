@@ -26,6 +26,7 @@ using Queryable = zenoh::Queryable<zenoh::channels::FifoHandler<zenoh::Query>>;
 constexpr std::uint32_t kSchemaRevision = 2;  // 2: tree/get and tree/edit
 constexpr double kSummaryPeriod = 1.0;        // seconds
 constexpr std::size_t kWaitingRequests = 16;  // per operation. Zenoh holds the rest back
+constexpr int kMaxOps = 256;  // in one edit, each of which walks the tree on the tick thread
 
 // The 16 bytes of a UUID written as text.
 std::string uuid_bytes(const std::string& text) {
@@ -97,6 +98,15 @@ void number(NodeDef& node, Draft& draft, google::protobuf::RepeatedField<std::ui
   for (NodeDef& child : node.children) {
     number(child, draft, given);
   }
+}
+// Whether the tree at `node` is within kMaxDepth and has at most `room` nodes, which it uses up.
+bool fits(const NodeDef& node, std::size_t& room, std::size_t depth = 1) {
+  if (room == 0 || depth > kMaxDepth) {
+    return false;
+  }
+  --room;
+  return std::ranges::all_of(
+      node.children, [&room, depth](const NodeDef& child) { return fits(child, room, depth + 1); });
 }
 // The node with that ID at or below `node`, or null.
 NodeDef* find(NodeDef& node, std::uint32_t wanted) {
@@ -377,6 +387,10 @@ struct Api::State {
       return;
     }
     Draft next = *mission;
+    if (request.ops_size() > kMaxOps) {
+      refuse(reply, msg::RESULT_CODE_INVALID_ARGUMENT, "an edit has at most 256 ops");
+      return;
+    }
     for (const msg::EditOp& change : request.ops()) {
       if (const std::string wrong = apply(next, change, reply); !wrong.empty()) {
         refuse(reply, msg::RESULT_CODE_INVALID_ARGUMENT, wrong);
@@ -431,6 +445,10 @@ struct Api::State {
           std::min<std::size_t>(change.insert().position(), parent->children.size());
       parent->children.insert(parent->children.begin() + static_cast<std::ptrdiff_t>(position),
                               *std::move(node));
+      // Checked here and not left to the compiler, so that no later op walks an oversize tree.
+      if (std::size_t room = kMaxNodes; !fits(root, room)) {
+        return "insert: the tree would be too large or too deep";
+      }
     } else if (!change.has_remove() || !remove(root, change.remove().node())) {
       return change.has_remove() ? "remove: no such node below the root" : "an op is empty";
     }

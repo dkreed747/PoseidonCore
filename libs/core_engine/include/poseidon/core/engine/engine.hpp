@@ -68,7 +68,7 @@ class Engine final : public Ingest {
   bool start(Tree tree, bool replace = false);
   // A live edit: the running mission goes on as `tree`, from the next tick. A node keeps its
   // state when its id (not 0), type and port bindings are unchanged, and so are its children up
-  // to the last one that has a status, so a child can come or go behind the running one. Every
+  // to the last one it ever ticked, so a child can come or go behind the running one. Every
   // other node is new: if it was running, it and all below it are stopped with the reason Edited.
   // False, and nothing changes, unless a mission is running and `tree` declares the same keys.
   bool edit(Tree tree);
@@ -94,7 +94,9 @@ class Engine final : public Ingest {
   struct Live {
     std::unique_ptr<Node> node;
     std::optional<Status> status;
-    std::uint64_t ticked = 0;  // the tick number it was last ticked in
+    // The tick number it was last ticked in. A node an edit made new keeps it from the node that
+    // had its id.
+    std::uint64_t ticked = 0;
   };
 
   void load(Tree tree, bool fallback);

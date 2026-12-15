@@ -141,6 +141,9 @@ bool Engine::edit(Tree tree) {
     } else {
       halt(index, StopReason::Edited);
       set_status(index, std::nullopt);
+      if (place != places.end()) {  // new, but its parent may have counted it: see survives
+        live.at(place->second).ticked = live_.at(index).ticked;
+      }
     }
   }
   for (const auto& [index, place] : kept) {
@@ -155,9 +158,9 @@ bool Engine::edit(Tree tree) {
 bool Engine::survives(std::size_t index, const Tree& tree, std::size_t place) const {
   const Tree::Node& was = tree_.nodes.at(index);
   const Tree::Node& next = tree.nodes.at(place);
-  std::size_t seen = 0;  // the children up to the last one with a status
+  std::size_t seen = 0;  // the children up to the last one ever ticked
   for (std::size_t child = 0; child < was.children.size(); ++child) {
-    seen = live_.at(was.children.at(child)).status ? child + 1 : seen;
+    seen = live_.at(was.children.at(child)).ticked != 0 ? child + 1 : seen;
   }
   if (was.manifest != next.manifest || was.ports != next.ports || next.children.size() < seen) {
     return false;

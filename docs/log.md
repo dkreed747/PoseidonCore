@@ -37,11 +37,12 @@ sequenceDiagram
 | The compiler is the only validator. Ops run on a copy, and only a result that compiles is kept | No second rule book. A request that goes through a state that does not compile is fine if it ends in one that does | Edit freely, compile on request |
 | The Api keeps a draft per mission, made at its first get, edit or start: subtrees expanded, every node numbered. One `tree/edit` serves a mission that is running and one that is not | A live edit is an edit that happens to find its mission running. A start flies the draft | A tree store, with create and delete |
 | A node ID lives in the draft (`NodeDef::id`), counts up from 1 and is never reused. An inserted node gets the next one | IDs hold across edits and across starts, until the Core restarts. The first numbering is depth first, so nothing on the wire moved | Same, and written back to YAML |
-| `engine.edit(tree)` keeps a node, object and status, when its ID, type and resolved ports are unchanged, and its children are unchanged up to the last one that has a status | A composite counts its place in children it has ticked. Behind those, a child can come or go without the composite knowing | Kept if ID, type, bindings and chain of parents are unchanged. Composites track position by child ID |
+| `engine.edit(tree)` keeps a node, object and status, when its ID, type and resolved ports are unchanged, and its children are unchanged up to the last one it ever ticked. A node made new at an old ID still counts as ticked | A composite counts its place in children it has ticked. Behind those, a child can come or go without the composite knowing | Kept if ID, type, bindings and chain of parents are unchanged. Composites track position by child ID |
 | Every other node is new. If it was running, it and all below it are stopped with `StopReason::Edited`, by the engine's own `halt` | One stop path. The parent of a stopped child ticks it again as a fresh node | Same, plus "restart from the root when unsure" |
 | The engine reports an `Edited` event after the stops. Events before it use the old tree's indexes, after it the new tree's | The same rule `Started` already follows. The Api swaps its index-to-ID table on it | Not specified |
 | On the wire a live edit is `MissionChanged` RUNNING with cause `EDITED`, the new revision and the client. It voids nothing | A watcher knows to call `tree/get`. Kept IDs still mean what they meant | Not specified |
 | A live edit holds the requests behind it for one tick, like a start or a stop | One edit per `Edited` event, so the table swap cannot pair with the wrong one | Not specified |
+| An edit has at most 256 ops, and an insert that takes the draft past `kMaxNodes` or `kMaxDepth` is refused on the spot | Every op walks the draft on the tick thread. A 1.7 MB request once crashed the Core | Not specified |
 | The compiler refuses an ID used twice and a tree over `kMaxNodes` or `kMaxDepth`, and names a node by its ID when it has one | Edits reach it without passing the YAML reader's limits | Not specified |
 
 **Not built yet**
@@ -61,13 +62,16 @@ sequenceDiagram
 
 - A node whose port changes is new even if it is not running, so its last `SUCCESS` is replaced by
   `IDLE`. A watcher sees a finished leg go blank when its target is edited.
+- A `set` on a finished earlier child answers `live`, yet changes nothing this run: the Sequence
+  is past it. A `set` on the running child restarts that child only. The design resets the
+  Sequence for any edit at or before the running child.
 - Changing a decorator's setting, say a Timeout's seconds, stops the behavior under it. The
   behavior starts again on the next tick, with the new timer.
 - `engine.edit` builds a fresh object for every node and then moves the kept ones over them.
-- The rule "unchanged up to the last child with a status" trusts every composite to count only
+- The rule "unchanged up to the last child ever ticked" trusts every composite to count only
   the children it has ticked. A plugin composite that precomputes over all its children breaks it.
-- A status from an earlier run of a repeated subtree still counts as "has a status", so the rule
-  is stricter than it needs to be inside a Repeat.
+- A child ticked in an earlier run of a repeated subtree still counts as ticked, so the rule is
+  stricter than it needs to be inside a Repeat.
 
 ## 2026-12-15 The API server: start, stop and watch over Zenoh
 

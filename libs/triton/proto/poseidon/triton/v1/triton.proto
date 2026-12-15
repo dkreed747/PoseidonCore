@@ -161,8 +161,8 @@ message GetTreeReply {
   TreeDefinition tree = 2;
 }
 
-// tree/edit: changes a saved mission, for as long as the Core is up. The ops apply in order and
-// all or none: the result must compile, or VALIDATION_FAILED says why and nothing changes. So
+// tree/edit: changes a saved mission, for as long as the Core is up. The ops, at most 256, apply
+// in order and all or none: the result must compile, or VALIDATION_FAILED says why and nothing changes. So
 // replacing a node is a remove and an insert in one request. If the mission is running the edit
 // is live: it takes effect before the next tick. A node keeps its state if the edit leaves it, its
 // bindings and the children it has ticked alone, so a child can be added or removed behind the

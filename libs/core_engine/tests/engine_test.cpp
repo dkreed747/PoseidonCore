@@ -434,6 +434,18 @@ TEST_F(EngineTest, AChildAddedBehindTheRunningOneLeavesItsParentWhereItIs) {
   EXPECT_TRUE(faulted("fixed stopped"));
   EXPECT_TRUE(faulted("stop 3"));
   EXPECT_EQ(platform.speed, 1.0);
+
+  // A finished child the Parallel has counted stays counted when an edit makes it new, so a
+  // second edit that replaces it makes the Parallel new, and the replacement is ticked.
+  both = legs({9}, "Parallel");
+  both.children.push_back(named(3, fixed("success")));
+  start(both);
+  tick();
+  both.children.back() = named(3, fixed("running"));
+  EXPECT_TRUE(engine.edit(compiled(both)));
+  both.children.back() = named(8, fixed("failure"));
+  EXPECT_TRUE(engine.edit(compiled(both)));
+  EXPECT_EQ(run(), Status::Failure);
 }
 
 TEST_F(EngineTest, CompilerRefusesAnIdUsedTwiceAndATreeTooDeep) {
