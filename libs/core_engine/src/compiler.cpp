@@ -1,0 +1,109 @@
+#include <algorithm>
+#include <format>
+#include <set>
+#include <utility>
+
+#include "poseidon/core/engine/blackboard.hpp"
+#include "poseidon/core/engine/tree.hpp"
+
+namespace poseidon {
+namespace {
+
+class Compiler {
+ public:
+  Compiler(const TreeDef& def, const Registry& registry) : registry_{&registry}, board_{registry} {
+    tree_.name = def.name;
+    tree_.keys = def.keys;
+    if (!board_.open(def.keys)) {
+      errors_.emplace_back("a private key has the name of a world key");
+    }
+    add(def.root);
+    for (const std::size_t key : read_) {
+      if (board_.slot(key).role == Slot::Role::Private && !written_.contains(key)) {
+        errors_.push_back("key '" + board_.slot(key).key.name + "' is read but never written");
+      }
+    }
+  }
+
+  std::expected<Tree, std::vector<std::string>> result() {
+    if (errors_.empty()) {
+      return std::move(tree_);
+    }
+    return std::unexpected{std::move(errors_)};
+  }
+
+ private:
+  std::size_t add(const NodeDef& def) {
+    const std::size_t index = tree_.nodes.size();
+    const std::string where = "node " + std::to_string(index) + " (" + def.type + "): ";
+    Tree::Node node{.manifest = registry_->find_node(def.type), .ports = {}, .children = {}};
+    tree_.nodes.emplace_back();
+    if (node.manifest == nullptr) {
+      errors_.push_back(where + "unknown node type");
+      return index;
+    }
+    const std::size_t count = def.children.size();
+    const Kind kind = node.manifest->kind;
+    if (kind == Kind::Composite ? count == 0 : count != (kind == Kind::Decorator ? 1U : 0U)) {
+      errors_.push_back(where + "wrong number of children: " + std::to_string(count));
+    }
+    for (const auto& [name, binding] : def.ports) {
+      if (!std::ranges::contains(node.manifest->ports, name, &Port::name)) {
+        errors_.push_back(std::format("{}no port '{}'", where, name));
+      }
+    }
+    for (const Port& port : node.manifest->ports) {
+      const auto bound = def.ports.find(port.name);
+      node.ports.push_back(bind(port, bound == def.ports.end() ? port.fallback : bound->second,
+                                where + "port '" + port.name + "' "));
+    }
+    for (const NodeDef& child : def.children) {
+      node.children.push_back(add(child));
+    }
+    tree_.nodes.at(index) = std::move(node);
+    return index;
+  }
+
+  Tree::Bound bind(const Port& port, const Binding& binding, const std::string& where) {
+    const bool input = port.direction == Port::Direction::In;
+    if (const auto* literal = std::get_if<Value>(&binding)) {
+      if (std::optional<Value> typed = coerce(*literal, port.type); typed && input) {
+        return *std::move(typed);
+      }
+      errors_.push_back(where + (input ? "takes a " + std::string{type_name(port.type)}
+                                       : "is an output and cannot take a literal"));
+    } else if (const auto* ref = std::get_if<Ref>(&binding)) {
+      const std::optional<std::size_t> key = board_.find(ref->key);
+      if (!key) {
+        errors_.push_back(where + "needs key '" + ref->key + "', which nothing declares");
+      } else if (const Slot& slot = board_.slot(*key); slot.key.type != port.type) {
+        errors_.push_back(where + "is a " + std::string{type_name(port.type)} + " but key '" +
+                          ref->key + "' is a " + std::string{type_name(slot.key.type)});
+      } else if (!input && slot.role == Slot::Role::Telemetry) {
+        errors_.push_back(where + "cannot write telemetry key '" + ref->key + "'");
+      } else {
+        (input ? read_ : written_).insert(*key);
+        return *key;
+      }
+    } else if (input) {
+      errors_.push_back(where + "is required");
+    }
+    return Unbound{};
+  }
+
+  const Registry* registry_;
+  Blackboard board_;  // gives each key the slot index the engine's blackboard will give it
+  Tree tree_;
+  std::vector<std::string> errors_;
+  std::set<std::size_t> read_;
+  std::set<std::size_t> written_;
+};
+
+}  // namespace
+
+std::expected<Tree, std::vector<std::string>> compile(const TreeDef& def,
+                                                      const Registry& registry) {
+  return Compiler{def, registry}.result();
+}
+
+}  // namespace poseidon
