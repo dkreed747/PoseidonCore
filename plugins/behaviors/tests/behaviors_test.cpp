@@ -1,0 +1,177 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "poseidon/core/engine/engine.hpp"
+#include "poseidon/core/engine/loader.hpp"
+
+namespace {
+using namespace poseidon;
+
+// The behaviors and the simulator, loaded as the Core loads them, under the real engine.
+struct Behaviors : testing::Test {
+  Behaviors() {
+    EXPECT_EQ(load_plugins(SIM_DIR, registry), std::vector<std::string>{});
+    EXPECT_EQ(load_plugins(PLUGIN_DIR, registry), std::vector<std::string>{});
+  }
+
+  // Starts a one-node mission in an ocean with the given settings.
+  void start(std::string type, std::map<std::string, Binding, std::less<>> ports,
+             const Settings& ocean = {}) {
+    engine = std::make_unique<Engine>(
+        registry,
+        [this](double /*now*/, const std::vector<Event>& events) {
+          for (const Event& event : events) {
+            if (const auto* written = std::get_if<KeyWritten>(&event)) {
+              seen.insert_or_assign(written->key, written->value);
+            } else if (const auto* fault = std::get_if<Fault>(&event)) {
+              faults.push_back(fault->what);
+            }
+          }
+        },
+        std::map<std::string, Settings, std::less<>>{{"sim", ocean}});
+    auto tree =
+        compile({.name = "test",
+                 .keys = {},
+                 .root = {.type = std::move(type), .ports = std::move(ports), .children = {}}},
+                registry);
+    ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
+    engine->start(*std::move(tree));
+  }
+  // Ticks at 10 Hz for `seconds`, or until the mission ends. `each` sees every tick.
+  template <class Each = void (*)()>
+  std::optional<Status> run(double seconds, Each each = [] {}) {
+    std::optional<Status> status = Status::Running;
+    for (const int end = ticks + static_cast<int>(std::lround(seconds * 10));
+         ticks < end && status == Status::Running;) {
+      status = engine->tick(++ticks * 0.1);
+      each();
+    }
+    return status;
+  }
+  template <class T>
+  [[nodiscard]] T at(const std::string& key) const {
+    return std::get<T>(seen.at(key));
+  }
+  // Metres over the ground from the vehicle to a point.
+  [[nodiscard]] double range(const Vec& point) const {
+    const Vec here = at<Vec>("nav.position");
+    return std::hypot(point[0] - here[0], point[1] - here[1]);
+  }
+
+  Registry registry;
+  std::map<std::string, Value, std::less<>> seen;  // the latest value written to each key
+  std::vector<std::string> faults;
+  std::unique_ptr<Engine> engine;
+  int ticks = 0;
+};
+
+TEST_F(Behaviors, MoveToWaypointArrivesAcrossACurrentAndAtDepth) {
+  const Vec target{50, 30, 5};
+  start("MoveToWaypoint", {{"target", target}, {"speed", 2}},  // an int literal is a float
+        {{"current", Vec{0, 0.3}}});
+  EXPECT_EQ(run(1), Status::Running);
+  EXPECT_NEAR(at<double>("autopilot.heading"), 31, 1);  // straight at it
+  EXPECT_EQ(at<double>("autopilot.speed"), 2);
+  EXPECT_EQ(at<double>("autopilot.depth"), 5);
+
+  EXPECT_EQ(run(120), Status::Success);
+  EXPECT_LT(ticks, 400);  // 58 m at 2 m/s, plus the turn
+  EXPECT_LE(range(target), 2);
+  EXPECT_NEAR(at<Vec>("nav.position")[2], 5, 2);
+  EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
+TEST_F(Behaviors, MoveToWaypointWaitsOverTheTargetForTheDive) {
+  const Vec target{3, 0, 10};
+  start("MoveToWaypoint", {{"target", target}, {"radius", 1.0}});
+  EXPECT_EQ(run(15), Status::Running);  // there in a few seconds, but 10 m takes 20 s to dive
+  EXPECT_LE(range(target), 1);
+  EXPECT_EQ(at<double>("autopilot.speed"), 0);
+  EXPECT_EQ(run(15), Status::Success);
+  EXPECT_NEAR(at<Vec>("nav.position")[2], 10, 1);
+}
+
+TEST_F(Behaviors, DriftSpendsNothingInsideTheAreaAndDrivesBackWhenCarriedOut) {
+  const Vec center{0, 0, 0};
+  start("Drift", {{"center", center}, {"radius", 20.0}}, {{"current", Vec{0, 0.5}}});
+  run(39);  // 0.5 m/s takes 40 s to carry it 20 m
+  EXPECT_EQ(at<double>("autopilot.speed"), 0);
+  EXPECT_NEAR(range(center), 19.5, 0.1);
+
+  double farthest = 0;
+  int returns = 0;
+  bool returning = false;
+  EXPECT_EQ(run(600,
+                [&] {
+                  farthest = std::max(farthest, range(center));
+                  const bool driving = at<double>("autopilot.speed") > 0;
+                  if (driving) {
+                    EXPECT_NEAR(at<double>("autopilot.heading"), 270, 1e-9);  // against the current
+                    EXPECT_GT(range(center), 10 - 0.1);  // only as far as half way
+                  }
+                  returns += static_cast<int>(driving && !returning);
+                  returning = driving;
+                }),
+            Status::Running);
+  EXPECT_LT(farthest, 21);  // it overshoots the edge while it gets under way
+  EXPECT_GE(returns, 10);   // about 20 s out, 20 s back
+  EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
+TEST_F(Behaviors, LoiterHoldsACircleInACurrentForLessPowerThanCruising) {
+  const Vec center{0, 20, 5};
+  start("Loiter", {{"center", center}}, {{"current", Vec{0.1, 0}}});
+  run(120);  // reach the circle and settle on it
+  const auto charge = at<double>("engineering.battery");
+  double nearest = std::numeric_limits<double>::infinity();
+  double farthest = 0;
+  double turned = 0;
+  auto heading = at<double>("nav.heading");
+  EXPECT_EQ(run(300,
+                [&] {
+                  nearest = std::min(nearest, range(center));
+                  farthest = std::max(farthest, range(center));
+                  turned += std::remainder(at<double>("nav.heading") - heading, 360);
+                  heading = at<double>("nav.heading");
+                }),
+            Status::Running);
+  EXPECT_GT(nearest, 8);
+  EXPECT_LT(farthest, 12);
+  EXPECT_GT(turned, 2 * 360);  // clockwise, a lap takes about two minutes
+  EXPECT_EQ(at<Vec>("nav.position")[2], 5);
+  // Five minutes at the simulator's 1 m/s cost 120 W. At 0.5 m/s it is 32.5 W.
+  EXPECT_LT(charge - at<double>("engineering.battery"), 0.3 * 120 * 300 / 3600 / 500);
+  EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
+TEST_F(Behaviors, ABadInputFailsTheBehaviorBeforeItWritesASetpoint) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const std::vector<std::pair<std::string, std::map<std::string, Binding, std::less<>>>> bad{
+      {"MoveToWaypoint", {{"target", Vec{1, 2}}}},
+      {"MoveToWaypoint", {{"target", Vec{1, nan, 0}}}},
+      {"MoveToWaypoint", {{"target", Vec{9, 9, 0}}, {"speed", 0.0}}},
+      {"Drift", {{"center", Vec{9, 9, 0}}, {"radius", -5.0}}},
+      {"Loiter", {{"center", Vec{9, 9, 0}}, {"radius", 0.0}}},
+      {"Loiter", {{"center", Vec{9, 9, 0}}, {"speed", nan}}},
+  };
+  for (const auto& [type, ports] : bad) {
+    seen.clear();
+    faults.clear();
+    start(type, ports);
+    EXPECT_EQ(run(1), Status::Failure) << type;
+    EXPECT_EQ(faults.size(), 1) << type;
+    EXPECT_FALSE(seen.contains("autopilot.heading") || seen.contains("autopilot.speed") ||
+                 seen.contains("autopilot.depth"))
+        << type;
+  }
+}
+}  // namespace

@@ -49,5 +49,6 @@ cmake -S . -B build -G Ninja && cmake --build build
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
 | `plugins/example/` | The smallest plugin, to copy. Not in the image |
 | `plugins/sim/` | The simulated vehicle, prebuilt into the image. See `docs/platform.md` |
+| `plugins/behaviors/` | MoveToWaypoint, Drift and Loiter, prebuilt into the image |
 | `docker/Dockerfile` | Stages `toolchain`, `build`, `runtime`, `workbench` |
 | `deploy/compose.yaml` | Runs the `runtime` image with the plugin mount |
