@@ -1,0 +1,2 @@
+// The CLI's Zenoh session: a client of the Core's port, by its compose service name.
+{ mode: "client", scouting: { multicast: { enabled: false } }, connect: { endpoints: ["tcp/poseidon-core:7447"] } }

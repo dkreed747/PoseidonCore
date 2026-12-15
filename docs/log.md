@@ -2,6 +2,51 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 The `poseidon` command-line client
+
+`poseidon` lists, starts, stops and watches a served Core. `deploy/compose.yaml` now serves, and
+`demo/live.sh` flies the demo from the CLI, in CI too.
+
+```
+poseidon [--core <name|id>]  cores | nodes | trees | start <tree> [--watch] | stop | state | watch
+```
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| `libs/triton_zenoh` is the client half only: discovery, the request header, timeouts, retries. The CLI and `api_tests` are both built on it | The test's client code moved, it was not copied. The server keeps its own key strings, because live edits are changing `api.cpp` tonight | One binding shared by server and clients |
+| A command is a function and one row of `kCommands` in `main.cpp` | Adding an operation is two small additions. No parser library | CLI11, `poseidon mission start 3` |
+| Every command first asks `poseidon/*/v1/catalog/identity`, then uses literal keys under the prefix of the Core it found | The only wildcard is on a read. `--core` is needed only when several Cores answer | Discovery, then the participant ID |
+| Discovery returns at the first answer, and gives up after 5 s | A lone Core answers in a tick. Waiting 5 s on every command is not a tool anyone uses | Wait the whole Edit timeout |
+| `start --watch` subscribes, then starts, and follows the events to the mission's end. Exit 0 only for a success | No event is missed, and a script can wait on a mission. `watch` alone never ends | Not specified |
+| An enum prints as its value's name without the enum's own, in lower case | No table of words to keep beside the `.proto` | Not specified |
+| A new client ID with every run | Nothing reads it yet but the `MissionChanged` of a command | One per installation |
+| The CLI ships in the runtime image, and compose runs it as a second service | One image. The Zenoh files of both ends sit in `deploy/config/` | A CLI image |
+| `cli_tests` starts the real Core and runs the real `poseidon`, as `api_tests` does | The printed text and the exit codes are the interface | A system test folder |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| A client ID that outlives the run | `watch` does not say who sent a command |
+| Node names in `watch` | Node IDs. No operation returns the running tree |
+| The link multiplier, the Bulk timeout class | 2 s for commands, 5 s for lists, doubled on each of three retries |
+| The liveliness subscriber | `cores` asks again |
+| A fallback tree in `deploy/` | The served Core has none. The headless demo shows it |
+| A way to reach the Core without a Zenoh file | `ZENOH_CONFIG`, as for the Core |
+
+**Pain points**
+
+- A query to a Core that has not declared its keys yet returns at once with nothing, so the retry
+  rule alone does not wait for a starting Core. Discovery polls instead.
+- The summary can arrive before the events it sums up: they are two publishers with two
+  priorities. `start --watch` prints events only.
+- The demo mission takes twelve minutes of wall clock when served, so the scripted demo stops it
+  after ten seconds and flies a short one to its end.
+- `docker compose run poseidon-core` now serves. The catalog printout needs
+  `--entrypoint poseidon-core`.
+
 ## 2026-12-15 The API server: start, stop and watch over Zenoh
 
 Second part of the Zenoh API. `poseidon-core <platform.yaml>` now stays up and serves the Triton

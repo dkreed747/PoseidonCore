@@ -80,9 +80,8 @@ file(WRITE ${api}/core.json5
   "{ mode: 'peer', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
 file(WRITE ${api}/client.json5
   "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
-find_package(zenohcxx REQUIRED)
 add_executable(api_tests tests/api_test.cpp)
 target_compile_definitions(api_tests PRIVATE CORE="$<TARGET_FILE:poseidon-core>" API_DIR="${api}"
   PLUGINS="${PROJECT_BINARY_DIR}/plugins")
-target_link_libraries(api_tests PRIVATE Poseidon::triton zenohcxx::zenohc GTest::gtest_main)
+target_link_libraries(api_tests PRIVATE Poseidon::triton_zenoh GTest::gtest_main)
 gtest_discover_tests(api_tests PROPERTIES RESOURCE_LOCK api_port)

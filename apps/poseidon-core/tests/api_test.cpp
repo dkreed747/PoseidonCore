@@ -17,16 +17,16 @@
 #include <utility>
 #include <variant>
 #include <vector>
-#include <zenoh.hxx>
 
-#include "poseidon/triton/v1/triton.pb.h"
+#include "poseidon/triton/client.hpp"
 
 namespace {
 namespace msg = poseidon::triton::v1;
+using poseidon::triton::Answer;
+using poseidon::triton::Client;
 using namespace std::chrono_literals;
 
 const std::string kPrefix = "poseidon/0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41/v1/";
-const std::string kClient(16, 'c');
 
 // The Core as a child process, for as long as this lives.
 struct Core {
@@ -38,6 +38,7 @@ struct Core {
     setenv("POSEIDON_TREES", API_DIR "/trees", 1);
     setenv("ZENOH_CONFIG", API_DIR "/core.json5", 1);
     EXPECT_EQ(posix_spawn(&pid, CORE, nullptr, nullptr, args.data(), environ), 0);
+    setenv("ZENOH_CONFIG", API_DIR "/client.json5", 1);  // from here on, for the client
   }
   Core(const Core&) = delete;
   Core& operator=(const Core&) = delete;
@@ -56,63 +57,22 @@ struct Core {
 };
 
 struct ApiTest : testing::Test {
-  // A session with the Core, once it listens and answers.
-  static zenoh::Session connect() {
-    for (int tries = 0;; ++tries) {
-      try {
-        return zenoh::Session::open(zenoh::Config::from_file(API_DIR "/client.json5"));
-      } catch (const zenoh::ZException&) {
-        if (tries == 100) {
-          throw;
-        }
-        std::this_thread::sleep_for(100ms);
-      }
-    }
-  }
+  // The Core answers once it has declared its last operation.
   ApiTest() {
-    const zenoh::KeyExpr last{kPrefix + "execution/state"};  // the last operation it declares
-    for (int tries = 0; tries < 50 && !query<msg::GetMissionStateReply>(last, ""); ++tries) {
+    for (int tries = 0; tries < 50 && query("execution/state", "").empty(); ++tries) {
       std::this_thread::sleep_for(100ms);
     }
   }
-  using Feed = zenoh::Subscriber<zenoh::channels::FifoHandler<zenoh::Sample>>;
-  [[nodiscard]] Feed subscribe(const std::string& suffix) const {
-    return session.declare_subscriber(zenoh::KeyExpr{kPrefix + suffix},
-                                      zenoh::channels::FifoChannel{4096});
-  }
 
-  // The Core's reply to one request. `bare` leaves the header empty.
+  // The Core's reply to one request.
   template <class Reply, class Request = msg::GetIdentityRequest>
-  Reply ask(const std::string& operation, Request request = {}, bool bare = false) {
-    if (!bare) {
-      request.mutable_header()->set_client_id(kClient);
-      request.mutable_header()->set_request_id(std::string(16, 'r'));
-    }
-    const auto reply =
-        query<Reply>(zenoh::KeyExpr{kPrefix + operation}, request.SerializeAsString());
-    EXPECT_TRUE(reply) << "no reply to " << operation;
-    return reply.value_or(Reply{});
+  Reply ask(const std::string& operation, const Request& request = {}) {
+    return client.call<Reply>(kPrefix + operation, request, 2s);
   }
-  // The reply to a payload, or nothing if the Core sent none or an error.
-  template <class Reply>
-  std::optional<Reply> query(const zenoh::KeyExpr& operation, std::string payload) {
-    zenoh::Session::GetOptions options;
-    options.payload = std::move(payload);
-    options.timeout_ms = 2000;
-    const auto replies =
-        session.get(operation, "", zenoh::channels::FifoChannel{1}, std::move(options));
-    const auto got = replies.recv();
-    const auto* answer = std::get_if<zenoh::Reply>(&got);
-    Reply reply;
-    if (answer != nullptr && !answer->is_ok()) {
-      refused_as = answer->get_err().get_encoding().as_string();
-    }
-    if (answer == nullptr || !answer->is_ok() ||
-        !reply.ParseFromString(answer->get_ok().get_payload().as_string())) {
-      return std::nullopt;
-    }
-    replied_on = answer->get_ok().get_keyexpr().as_string_view();
-    return reply;
+  // Every answer to a payload, which need not be a request.
+  [[nodiscard]] std::vector<Answer> query(const std::string& operation,
+                                          const std::string& payload) const {
+    return client.get(kPrefix + operation, payload, 2s);
   }
   msg::StartMissionReply start(std::uint32_t library_id) {
     msg::StartMissionRequest request;
@@ -181,11 +141,9 @@ struct ApiTest : testing::Test {
   }
 
   Core core;
-  zenoh::Session session = connect();
-  Feed events = subscribe("status/events");
-  Feed summaries = subscribe("status/summary");
-  std::string replied_on;  // the key of the last reply
-  std::string refused_as;  // the encoding of the last error reply
+  Client client;
+  Client::Feed events = client.subscribe(kPrefix + "status/events");
+  Client::Feed summaries = client.subscribe(kPrefix + "status/summary");
   msg::ChangeEventBatch batch;
   int at = 0;                  // the next event of `batch` to read
   std::uint64_t sequence = 0;  // of the last event received
@@ -232,15 +190,21 @@ TEST_F(ApiTest, ListsWhoItIsAndWhatItCanDo) {
 
 TEST_F(ApiTest, RefusesWhatItCannotDo) {
   // A request needs its header, and its payload must be the request.
-  const auto bare = ask<msg::GetIdentityReply>("catalog/identity", {}, true);
+  msg::GetIdentityReply bare;
+  ASSERT_TRUE(bare.ParseFromString(query("catalog/identity", "").at(0).payload));
   EXPECT_EQ(bare.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   EXPECT_TRUE(bare.participant_name().empty());
-  EXPECT_FALSE(
-      query<msg::StopMissionReply>(zenoh::KeyExpr{kPrefix + "execution/stop"}, "\xff\xff\xff"));
-  EXPECT_EQ(refused_as, "text/plain");
+  const std::vector<Answer> unread = query("execution/stop", "\xff\xff\xff");
+  ASSERT_EQ(unread.size(), 1);
+  EXPECT_FALSE(unread[0].ok);
+  EXPECT_EQ(unread[0].encoding, "text/plain");
+  EXPECT_THROW(ask<msg::StopMissionReply>("catalog/none"), std::runtime_error);  // nobody answers
   // A query for every Core is answered on this Core's own key, not on the wildcard.
-  EXPECT_TRUE(query<msg::GetIdentityReply>(zenoh::KeyExpr{"poseidon/*/v1/catalog/identity"}, ""));
-  EXPECT_EQ(replied_on, kPrefix + "catalog/identity");
+  const auto everyone = client.get("poseidon/*/v1/catalog/identity", "", 2s, true);
+  ASSERT_EQ(everyone.size(), 1);
+  EXPECT_EQ(everyone[0].key, kPrefix + "catalog/identity");
+  ASSERT_EQ(client.cores().size(), 1);  // discovery finds it, and the prefix of its keys
+  EXPECT_EQ(poseidon::triton::key_prefix(client.cores().at(0)), kPrefix);
 
   EXPECT_EQ(start(99).header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(start(0).header().code(), msg::RESULT_CODE_NOT_FOUND);
@@ -263,7 +227,7 @@ TEST_F(ApiTest, StartsAMissionAndWatchesItToItsEnd) {
     EXPECT_EQ(running.state(), msg::MISSION_STATE_RUNNING);
     EXPECT_EQ(running.library_id(), hop);
     EXPECT_EQ(running.cause(), msg::MISSION_CAUSE_COMMAND);
-    EXPECT_EQ(running.client_id(), kClient);
+    EXPECT_EQ(running.client_id(), client.header().client_id());
     EXPECT_TRUE(statuses.empty());  // nothing of the mission before comes after its end
 
     const msg::MissionChanged ended = watch();
@@ -299,7 +263,7 @@ TEST_F(ApiTest, StopsAMissionAndRefusesASecondOne) {
   const msg::MissionChanged ended = watch();
   EXPECT_EQ(ended.state(), msg::MISSION_STATE_STOPPED);
   EXPECT_EQ(ended.cause(), msg::MISSION_CAUSE_COMMAND);
-  EXPECT_EQ(ended.client_id(), kClient);
+  EXPECT_EQ(ended.client_id(), client.header().client_id());
   const auto again = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(again.outcome(), msg::OUTCOME_NO_EFFECT);
   const auto state = ask<msg::GetMissionStateReply>("execution/state");

@@ -1,4 +1,6 @@
 # Run from the repository root: docker compose -f deploy/compose.yaml up --build
+# Serves the Core's API on Zenoh, port 7447. Talk to it with the CLI, from a second terminal:
+#   docker compose -f deploy/compose.yaml run --rm poseidon trees
 services:
   poseidon-core:
     image: poseidon-core
@@ -6,8 +8,27 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
       target: runtime
+    # The platform file names this Core and sets up its platform I/O.
+    command: [/etc/poseidon/platform.yaml]
+    environment:
+      ZENOH_CONFIG: /etc/poseidon/core.json5
+    ports:
+      - "7447:7447"
     volumes:
+      - ./config:/etc/poseidon:ro
       # Adding a plugin: drop its .so in deploy/plugins/, or mount your own directory here.
       - ./plugins:/opt/poseidon/lib/poseidon/plugins/extra:ro
-      # The tree library: drop a saved mission or subtree in deploy/trees/ as a .yaml file.
-      - ./trees:/var/lib/poseidon/trees:ro
+      # The tree library: drop a saved mission or subtree in deploy/trees/ as a .yaml file, or
+      # set TREES to your own directory.
+      - ${TREES:-./trees}:/var/lib/poseidon/trees:ro
+
+  # The command-line client, from the same image. Only `run` starts it.
+  poseidon:
+    image: poseidon-core
+    profiles: [cli]
+    depends_on: [poseidon-core]
+    entrypoint: poseidon
+    environment:
+      ZENOH_CONFIG: /etc/poseidon/client.json5
+    volumes:
+      - ./config:/etc/poseidon:ro
