@@ -50,6 +50,9 @@ struct Leg {
 Leg leg_to(const TickContext& ctx, std::string_view port) {
   const Vec here = point(ctx, "position");
   const Vec there = point(ctx, port);
+  if (there[2] < 0) {
+    refuse(port, "at or below the surface");
+  }
   const double north = there[0] - here[0];
   const double east = there[1] - here[1];
   return {.range = std::hypot(north, east),
@@ -58,10 +61,17 @@ Leg leg_to(const TickContext& ctx, std::string_view port) {
           .depth = there[2]};
 }
 
-// Commands the autopilot along the leg's bearing, at the leg's depth.
+// Commands the autopilot along the leg's bearing, at the leg's depth. Full speed only dead
+// ahead: it tapers to a turn on the spot from 45 degrees off, so a vehicle that turns slowly
+// cannot circle a point it is close to.
 void steer(TickContext& ctx, const Leg& leg, double speed) {
+  const auto heading = ctx.get<double>("heading");
+  if (!std::isfinite(heading)) {
+    refuse("heading", "a real number");
+  }
+  const double off = std::abs(std::remainder(leg.bearing - heading, 360));
   ctx.output("heading_setpoint", leg.bearing - (360 * std::floor(leg.bearing / 360)));
-  ctx.output("speed_setpoint", speed);
+  ctx.output("speed_setpoint", speed * std::max(0.0, 1 - (off / 45)));
   ctx.output("depth_setpoint", leg.depth);
 }
 
@@ -93,9 +103,10 @@ class Drift : public poseidon::Node {
     steer(ctx, leg, returning_ ? speed : 0);
     return Status::Running;
   }
+  void stop(TickContext& /*ctx*/, poseidon::StopReason /*why*/) override { returning_ = false; }
 
  private:
-  bool returning_ = false;  // kept across a preemption, so a return cut short is finished
+  bool returning_ = false;
 };
 
 // Circles the center clockwise, slowly, which is the cheap way to hold a position while keeping
@@ -113,13 +124,14 @@ class Loiter : public poseidon::Node {
   }
 };
 
-// A behavior's own ports, then the ones all three share: where the vehicle is and the autopilot
-// it steers. A tree can rebind them, for example to hold a point relative to a peer.
+// A behavior's own ports, then the ones all three share: where the vehicle is and points, and the
+// autopilot it steers. A tree can rebind them, for example to hold a point relative to a peer.
 std::vector<poseidon::Port> with_platform(std::vector<poseidon::Port> ports) {
   using poseidon::out;
   using poseidon::Ref;
   ports.insert(ports.end(),
                {in("position", Type::Vec, "[north, east, depth], metres", Ref{"nav.position"}),
+                in("heading", Type::Float, "Degrees true", Ref{"nav.heading"}),
                 out("heading_setpoint", Type::Float, "Degrees true", Ref{"autopilot.heading"}),
                 out("speed_setpoint", Type::Float, "m/s", Ref{"autopilot.speed"}),
                 out("depth_setpoint", Type::Float, "Metres", Ref{"autopilot.depth"})});

@@ -80,7 +80,9 @@ TEST_F(Behaviors, MoveToWaypointArrivesAcrossACurrentAndAtDepth) {
         {{"current", Vec{0, 0.3}}});
   EXPECT_EQ(run(1), Status::Running);
   EXPECT_NEAR(at<double>("autopilot.heading"), 31, 1);  // straight at it
-  EXPECT_EQ(at<double>("autopilot.speed"), 2);
+  EXPECT_LT(at<double>("autopilot.speed"), 2);          // gently, until it points there
+  EXPECT_EQ(run(4), Status::Running);
+  EXPECT_NEAR(at<double>("autopilot.speed"), 2, 0.01);
   EXPECT_EQ(at<double>("autopilot.depth"), 5);
 
   EXPECT_EQ(run(120), Status::Success);
@@ -98,6 +100,35 @@ TEST_F(Behaviors, MoveToWaypointWaitsOverTheTargetForTheDive) {
   EXPECT_EQ(at<double>("autopilot.speed"), 0);
   EXPECT_EQ(run(15), Status::Success);
   EXPECT_NEAR(at<Vec>("nav.position")[2], 10, 1);
+}
+
+TEST_F(Behaviors, MoveToWaypointReachesATargetInsideItsTurningCircle) {
+  // At 10 degrees/s the vehicle turns in 5.7 m per m/s, so full speed would circle these forever.
+  for (const double speed : {1.0, 2.0}) {
+    for (const double east : {3.0, 5.0, 8.0, 12.0}) {
+      for (const double north : {0.0, -4.0}) {  // abeam and behind
+        const Vec target{north, east, 0};
+        start("MoveToWaypoint", {{"target", target}, {"speed", speed}, {"radius", 1.0}});
+        EXPECT_EQ(run(40), Status::Success) << speed << " m/s to " << north << ", " << east;
+        EXPECT_LE(range(target), 1);
+      }
+    }
+  }
+}
+
+TEST_F(Behaviors, MoveToWaypointSucceedsAtOnceWhenAlreadyThere) {
+  start("MoveToWaypoint", {{"target", Vec{7, 7, 3}}}, {{"start", Vec{8, 7, 2}}});
+  EXPECT_EQ(run(1), Status::Success);
+  EXPECT_EQ(ticks, 1);
+  EXPECT_FALSE(seen.contains("autopilot.speed"));
+}
+
+TEST_F(Behaviors, DriftHoldsAnAreaSmallerThanItsTurningCircle) {
+  const Vec center{0, 0, 0};
+  start("Drift", {{"center", center}, {"radius", 3.0}, {"speed", 2}}, {{"current", Vec{0, 0.5}}});
+  double farthest = 0;
+  EXPECT_EQ(run(600, [&] { farthest = std::max(farthest, range(center)); }), Status::Running);
+  EXPECT_LT(farthest, 4);  // the edge, plus the turn to face the center the first time
 }
 
 TEST_F(Behaviors, DriftSpendsNothingInsideTheAreaAndDrivesBackWhenCarriedOut) {
@@ -158,6 +189,7 @@ TEST_F(Behaviors, ABadInputFailsTheBehaviorBeforeItWritesASetpoint) {
   const std::vector<std::pair<std::string, std::map<std::string, Binding, std::less<>>>> bad{
       {"MoveToWaypoint", {{"target", Vec{1, 2}}}},
       {"MoveToWaypoint", {{"target", Vec{1, nan, 0}}}},
+      {"MoveToWaypoint", {{"target", Vec{9, 9, -1}}}},  // above the surface
       {"MoveToWaypoint", {{"target", Vec{9, 9, 0}}, {"speed", 0.0}}},
       {"Drift", {{"center", Vec{9, 9, 0}}, {"radius", -5.0}}},
       {"Loiter", {{"center", Vec{9, 9, 0}}, {"radius", 0.0}}},

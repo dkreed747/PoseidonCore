@@ -5,7 +5,7 @@ Decisions and pain points from the rapid prototype, newest first. Each is open f
 ## 2026-12-15 Behaviors: MoveToWaypoint, Drift, Loiter
 
 `plugins/behaviors`, prebuilt into the image. Each takes `position` from `nav.position` and
-writes the three autopilot setpoints every tick.
+`heading` from `nav.heading`, and writes the three autopilot setpoints every tick.
 
 | Node | Ports (default) | Does | Ends |
 | --- | --- | --- | --- |
@@ -23,6 +23,8 @@ writes the three autopilot setpoints every tick.
 | No behavior writes on stop or on success | The last setpoints hold for 1 s, then the failsafes. The next node writes within that second | Same |
 | Over the target but not at its depth, MoveToWaypoint commands speed 0 and waits | Diving is slower than driving, and circling a point needs a turn radius | Not specified |
 | Drift comes back to half the radius, not the center | The time spent driving is current over speed wherever it turns round, so the shorter trip only means shorter cycles. No extra port | Not specified |
+| Speed is full only dead ahead and tapers to zero at 45 degrees off the bearing | At full speed a slow-turning vehicle circles a nearby point forever. A taper on `cos` still spiralled in at a crawl | Not specified |
+| A target or center above the surface is a bad input | A typo in a sign should not read as "surface" | Not specified |
 | Loiter steers by range alone: tangent on the circle, leaning in or out in proportion off it | One line, no state, and it also brings the vehicle to the circle | Not specified |
 | The setpoint outputs are ports (`heading_setpoint`, ...) defaulting to the profile keys | An input and an output cannot share the name `speed` | Not specified |
 | The tests load the built `sim` and `behaviors` plugins into the real engine | The plugin is tested as the Core runs it | A harness over a fake context |
@@ -34,6 +36,7 @@ writes the three autopilot setpoints every tick.
 | A reaction to `autopilot.engaged = false` | The behavior keeps writing setpoints the platform ignores |
 | Crab angle into a current | A curved track. A current faster than `speed` is never beaten |
 | Speed chosen to arrive at a time, or for least energy | The `speed` port |
+| A depth tolerance of its own for MoveToWaypoint | `radius` is both: with the default 2 m, a 1.5 m deep waypoint succeeds from the surface |
 | Loiter direction, and a check that the circle is flyable | Clockwise. A radius under the turn radius (speed over turn rate) gives a wider circle |
 | Drift that drives up-current of the center | Cycles of about `radius / 2 / current` seconds each way |
 
@@ -45,9 +48,11 @@ writes the three autopilot setpoints every tick.
   the three manifests are written out.
 - Never-ending behaviors need a Timeout above them, and Timeout fails. "Loiter for five minutes,
   then go on" takes `ForceSuccess(Timeout(Loiter))`.
-- Drift holds heading toward the center at speed 0. The simulator turns on the spot. A real
-  vehicle cannot.
-- `nav.heading` is not read: with no crab angle there is nothing to compare it with.
+- Every behavior turns on the spot when its point is more than 45 degrees off, and Drift holds
+  heading at speed 0. The simulator can. A vehicle that needs way on to steer cannot, and would
+  need a minimum speed from the platform.
+- The 45 degree taper is a constant. The right angle depends on the platform's turn rate, which
+  the profile does not publish.
 
 ## 2026-12-15 Platform profile and simulated vehicle
 
