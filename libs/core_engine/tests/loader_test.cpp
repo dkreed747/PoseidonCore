@@ -16,7 +16,7 @@ struct LoaderTest : testing::Test {
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir / "extra");
   }
-  void link(const char* library, const char* name) const {
+  void link(const std::filesystem::path& library, const char* name) const {
     std::filesystem::create_symlink(library, dir / name);
   }
 
@@ -28,7 +28,12 @@ struct LoaderTest : testing::Test {
 
 TEST_F(LoaderTest, LoadsEveryLibraryInTheDirectoryAndBelow) {
   link(STANDARD_PLUGIN, "libstandard.so");
-  link(EXAMPLE_PLUGIN, "extra/libexample.so");
+  // A folder of plugins linked into the mount, as a compose file might arrange it.
+  const std::filesystem::path elsewhere = dir.string() + "_elsewhere";
+  std::filesystem::remove_all(elsewhere);
+  std::filesystem::create_directories(elsewhere);
+  std::filesystem::create_symlink(EXAMPLE_PLUGIN, elsewhere / "libexample.so");
+  link(elsewhere, "extra/linked");
   std::ofstream{dir / "notes.txt"} << "not a library";
 
   EXPECT_EQ(load_plugins(dir, registry), std::vector<std::string>{});
@@ -37,18 +42,19 @@ TEST_F(LoaderTest, LoadsEveryLibraryInTheDirectoryAndBelow) {
 }
 
 TEST_F(LoaderTest, RefusesWhatIsNotAPluginForThisCore) {
-  link(STALE_PLUGIN, "libstale.so");
+  link(BAD_PLUGINS, "bad");
   link(FORGE_LIBRARY, "libforge.so");
   std::ofstream{dir / "libgarbage.so"} << "garbage";
   link(STANDARD_PLUGIN, "libstandard.so");
-  link(STANDARD_PLUGIN, "extra/libstandard_again.so");
+  link(STANDARD_PLUGIN, "extra/libcopy.so");  // sorts first, yet the shipped plugin wins
 
   const std::vector<std::string> errors = load_plugins(dir, registry);
   const std::string text = testing::PrintToString(errors);
-  EXPECT_EQ(errors.size(), 4) << text;
+  EXPECT_EQ(errors.size(), 5) << text;
   for (const char* expected :
-       {"libstale.so: built for Forge ABI 2, this Core is 1", "libforge.so: not a Poseidon plugin",
-        "libgarbage.so: ", "libstandard.so: node 'Inverter' is already registered"}) {
+       {"libstale_plugin.so: built for Forge ABI 2, this Core is 1",
+        "libthrowing_plugin.so: unknown exception", "libforge.so: not a Poseidon plugin",
+        "libgarbage.so: ", "libcopy.so: node 'Inverter' is already registered"}) {
     EXPECT_TRUE(text.contains(expected)) << expected << " not in " << text;
   }
   EXPECT_EQ(load_plugins(dir / "missing", registry).size(), 1);

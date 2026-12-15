@@ -7,6 +7,7 @@
 #include <format>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 
 namespace poseidon {
 namespace {
@@ -28,7 +29,7 @@ void load(const std::filesystem::path& path, Registry& registry) {
   if (abi == nullptr || add == nullptr) {
     throw std::runtime_error("not a Poseidon plugin");
   }
-  if (abi() != kForgeAbi) {  // checked before any other plugin code runs
+  if (abi() != kForgeAbi) {  // checked before the plugin registers anything
     throw std::runtime_error(
         std::format("built for Forge ABI {}, this Core is {}", abi(), kForgeAbi));
   }
@@ -41,7 +42,8 @@ std::vector<std::string> load_plugins(const std::filesystem::path& directory, Re
   std::vector<std::string> errors;
   std::vector<std::filesystem::path> libraries;
   std::error_code failed;
-  for (std::filesystem::recursive_directory_iterator entry{directory, failed};
+  for (std::filesystem::recursive_directory_iterator entry{
+           directory, std::filesystem::directory_options::follow_directory_symlink, failed};
        !failed && entry != std::filesystem::recursive_directory_iterator{};
        entry.increment(failed)) {
     if (entry->path().extension() == ".so") {
@@ -51,12 +53,18 @@ std::vector<std::string> load_plugins(const std::filesystem::path& directory, Re
   if (failed) {
     errors.push_back(std::format("{}: {}", directory.string(), failed.message()));
   }
-  std::ranges::sort(libraries);
+  // The directory's own libraries first, so a mounted plugin that reuses a shipped node name
+  // is the one refused.
+  std::ranges::sort(libraries, {}, [&directory](const std::filesystem::path& library) {
+    return std::pair{library.parent_path() != directory, library};
+  });
   for (const std::filesystem::path& library : libraries) {
     try {
       load(library, registry);
     } catch (const std::exception& error) {
       errors.push_back(std::format("{}: {}", library.string(), error.what()));
+    } catch (...) {  // a plugin may throw anything
+      errors.push_back(std::format("{}: unknown exception", library.string()));
     }
   }
   return errors;

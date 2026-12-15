@@ -36,12 +36,13 @@ struct Scripted : Node {
 };
 
 // The composites, the plugin loaded from its build directory as the Core loads it, and two
-// scripted leaves: the decorated `Child` and a `Flag` to drive a key.
-Registry catalog(Script& child, Script& flag) {
+// scripted leaves: the decorated `Child`, a `Flag` to drive a key and an `Idle` alternative.
+Registry catalog(Script& child, Script& flag, Script& idle) {
   Registry registry;
   add_composites(registry);
   EXPECT_EQ(load_plugins(PLUGIN_DIR, registry), std::vector<std::string>{});
-  for (const auto& [name, script] : {std::pair{"Child", &child}, std::pair{"Flag", &flag}}) {
+  for (const auto& [name, script] :
+       {std::pair{"Child", &child}, std::pair{"Flag", &flag}, std::pair{"Idle", &idle}}) {
     registry.add(NodeManifest{.name = name,
                               .kind = Kind::Action,
                               .description = "",
@@ -60,6 +61,14 @@ NodeDef over_child(std::string type, std::map<std::string, Binding, std::less<>>
   return node(std::move(type), std::move(ports), {node("Child")});
 }
 Binding times(std::int64_t count) { return Value{count}; }
+// Runs `decorated` while the flag is up and Idle while it is down, which preempts `decorated`.
+NodeDef preemptable(NodeDef decorated) {
+  return node(
+      "Sequence", {{"memory", false}},
+      {node("Flag", {{"flag", Ref{"go"}}}),
+       node("Fallback", {{"memory", false}},
+            {node("Guard", {{"condition", Ref{"go"}}}, {std::move(decorated)}), node("Idle")})});
+}
 
 struct StandardPlugin : testing::Test {
   void start(NodeDef root) {
@@ -67,6 +76,13 @@ struct StandardPlugin : testing::Test {
         compile({.name = "test", .keys = {{"go", Type::Bool}}, .root = std::move(root)}, registry);
     ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
     engine.start(*std::move(tree));
+  }
+  // Preempts what `preemptable` wraps for one tick. From then on the tree fails without it.
+  void preempt() {
+    flag.flag = false;
+    EXPECT_EQ(tick(Running), Running);
+    flag.flag = true;
+    idle.says = Failure;
   }
   // One tick, a second after the last, in which the child returns `says`.
   std::optional<Status> tick(Status says) {
@@ -76,7 +92,8 @@ struct StandardPlugin : testing::Test {
 
   Script child;
   Script flag;
-  Registry registry = catalog(child, flag);
+  Script idle{.says = Running, .flag = true, .ticks = 0, .stops = 0};
+  Registry registry = catalog(child, flag, idle);
   Engine engine{registry};
   double now = 0;
 };
@@ -130,6 +147,32 @@ TEST_F(StandardPlugin, RetryCountsAfreshEachTimeItStarts) {
   EXPECT_EQ(tick(Success), Running);  // Retry succeeded with one retry left unused
   EXPECT_EQ(tick(Failure), Running);  // so its second run still has two
   EXPECT_EQ(tick(Failure), Failure);
+}
+
+TEST_F(StandardPlugin, RetryAndRepeatCountAfreshAfterBeingPreempted) {
+  start(preemptable(over_child("Retry", {{"times", times(2)}})));
+  EXPECT_EQ(tick(Failure), Running);
+  preempt();
+  EXPECT_EQ(tick(Failure), Running);  // one run, not two
+  EXPECT_EQ(tick(Failure), Failure);
+
+  idle.says = Running;
+  start(preemptable(over_child("Repeat", {{"times", times(2)}})));
+  EXPECT_EQ(tick(Success), Running);
+  preempt();
+  EXPECT_EQ(tick(Success), Running);
+  EXPECT_EQ(tick(Success), Success);
+}
+
+TEST_F(StandardPlugin, TimeoutStartsItsClockAgainAfterBeingPreempted) {
+  start(preemptable(over_child("Timeout", {{"seconds", 2.5}})));
+  EXPECT_EQ(tick(Running), Running);  // 1 s: the clock starts
+  preempt();                          // 2 s
+  EXPECT_EQ(tick(Running), Running);  // 3 s: the clock starts again
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_EQ(tick(Running), Failure);  // 6 s: 3 s into the second run
+  EXPECT_EQ(child.stops, 2);          // once preempted, once timed out
 }
 
 TEST_F(StandardPlugin, TimeoutFailsAndStopsAChildThatRunsTooLong) {
