@@ -51,11 +51,14 @@ jobs:
       - name: Core loads the prebuilt and the mounted plugin
         run: |
           set -o pipefail
-          docker compose -f deploy/compose.yaml run --rm poseidon-core | tee catalog.txt
+          docker compose -f deploy/compose.yaml run --rm --entrypoint poseidon-core poseidon-core | tee catalog.txt
           grep -x 'node Inverter' catalog.txt && grep -x 'node AtLeast' catalog.txt
       - name: Fly the demo mission and draw its track
         timeout-minutes: 5
         run: DEMO_UID=$(id -u) docker compose -f demo/compose.yaml up --exit-code-from demo
+      - name: Serve the Core and fly the demo from the CLI
+        timeout-minutes: 5
+        run: demo/live.sh
       - uses: actions/upload-artifact@v7
         with:
           name: demo-track

@@ -1,7 +1,8 @@
 # Poseidon Core
 
 A behavior-tree robot autonomy runtime. So far: the plugin contracts in Forge, the engine, the
-plugin loader, YAML missions, a simulated vehicle and three behaviors. Decisions and pain points
+plugin loader, YAML missions, a simulated vehicle, three behaviors, an API on Zenoh and the
+`poseidon` command-line client. Decisions and pain points
 are in `docs/log.md`.
 
 ## Demo
@@ -17,6 +18,9 @@ subtrees from `demo/trees/`, mounted as the tree library. Edit any of them and r
 brings the vehicle home.
 
 ![The demo track: a waypoint, a drift area and a loiter circle](docs/demo-track.png)
+
+`demo/live.sh` is the same mission live: it serves the Core, then flies it from the `poseidon`
+CLI as an operator does.
 
 ## Develop
 
@@ -35,8 +39,17 @@ cmake --workflow --preset ci    # the same with clang-tidy and warnings as error
 ## Run
 
 ```sh
-docker compose -f deploy/compose.yaml up --build
+docker compose -f deploy/compose.yaml up --build                 # serves the API, port 7447
+docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a second terminal
 ```
+
+| `poseidon` | Does |
+| --- | --- |
+| `cores` | Lists every Core that answers. `--core <name or id>` in front of a command picks one. With one Core it is not needed |
+| `nodes`, `trees` | List the node types with their ports, and the saved trees |
+| `start <tree> [--watch]` | Starts a saved mission, by name or library ID. `--watch` follows it to its end and exits 0 only if it succeeded |
+| `stop` | The operator's stop: ends the mission, or the fallback tree |
+| `state`, `watch` | Print the mission's state once, or follow the summary and every change event |
 
 The image ships Core with the prebuilt plugins. To add a plugin, put its `.so` in
 `deploy/plugins/`, which is mounted at `/opt/poseidon/lib/poseidon/plugins/extra`. Core loads
@@ -78,6 +91,8 @@ cmake -S . -B build -G Ninja && cmake --build build
 | `libs/core_yaml/` | Mission and platform files |
 | `libs/triton/` | The API's messages, one `.proto` file |
 | `libs/core_api/` | The API server: Triton over Zenoh, answered on the tick thread |
+| `libs/triton_zenoh/` | The client's half of the API: discovery, request headers, timeouts, retries |
+| `apps/poseidon-cli/` | `poseidon`, the command-line client |
 | `demo/` | The demo mission, its subtrees, its fallback tree, its ocean, the plot script and the compose file that runs them |
 | `docker/Dockerfile` | Stages `toolchain`, `build`, `runtime`, `demo`, `workbench` |
-| `deploy/compose.yaml` | Runs the `runtime` image with the plugin and tree library mounts |
+| `deploy/compose.yaml` | Serves the `runtime` image with the plugin and tree library mounts, and runs the CLI against it |

@@ -17,12 +17,12 @@
 #include <utility>
 #include <variant>
 #include <vector>
-#include <zenoh.hxx>
 
-#include "poseidon/triton/v1/triton.pb.h"
+#include "poseidon/triton/client.hpp"
 
 namespace {
 namespace msg = poseidon::triton::v1;
+using poseidon::triton::Client;
 using namespace std::chrono_literals;
 
 const std::string kPrefix = "poseidon/0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41/v1/";
@@ -39,6 +39,7 @@ struct Core {
     setenv("POSEIDON_TREES", API_DIR "/trees", 1);
     setenv("ZENOH_CONFIG", API_DIR "/core.json5", 1);
     EXPECT_EQ(posix_spawn(&pid, CORE, nullptr, nullptr, args.data(), environ), 0);
+    setenv("ZENOH_CONFIG", API_DIR "/client.json5", 1);  // from here on, for the client
   }
   Core(const Core&) = delete;
   Core& operator=(const Core&) = delete;
@@ -57,29 +58,15 @@ struct Core {
 };
 
 struct ApiTest : testing::Test {
-  // A session with the Core, once it listens and answers.
-  static zenoh::Session connect() {
-    for (int tries = 0;; ++tries) {
-      try {
-        return zenoh::Session::open(zenoh::Config::from_file(API_DIR "/client.json5"));
-      } catch (const zenoh::ZException&) {
-        if (tries == 100) {
-          throw;
-        }
-        std::this_thread::sleep_for(100ms);
-      }
-    }
-  }
   ApiTest() {
     const zenoh::KeyExpr last{kPrefix + "execution/state"};  // the last operation it declares
     for (int tries = 0; tries < 50 && !query<msg::GetMissionStateReply>(last, ""); ++tries) {
       std::this_thread::sleep_for(100ms);
     }
   }
-  using Feed = zenoh::Subscriber<zenoh::channels::FifoHandler<zenoh::Sample>>;
+  using Feed = Client::Feed;
   [[nodiscard]] Feed subscribe(const std::string& suffix) const {
-    return session.declare_subscriber(zenoh::KeyExpr{kPrefix + suffix},
-                                      zenoh::channels::FifoChannel{4096});
+    return api.subscribe(kPrefix + suffix);
   }
 
   // The Core's reply to one request. `bare` leaves the header empty.
@@ -96,23 +83,16 @@ struct ApiTest : testing::Test {
   }
   // The reply to a payload, or nothing if the Core sent none or an error.
   template <class Reply>
-  std::optional<Reply> query(const zenoh::KeyExpr& operation, std::string payload) {
-    zenoh::Session::GetOptions options;
-    options.payload = std::move(payload);
-    options.timeout_ms = 2000;
-    const auto replies =
-        session.get(operation, "", zenoh::channels::FifoChannel{1}, std::move(options));
-    const auto got = replies.recv();
-    const auto* answer = std::get_if<zenoh::Reply>(&got);
+  std::optional<Reply> query(const zenoh::KeyExpr& operation, const std::string& payload) {
+    const auto answers = api.get(std::string{operation.as_string_view()}, payload, 2s);
     Reply reply;
-    if (answer != nullptr && !answer->is_ok()) {
-      refused_as = answer->get_err().get_encoding().as_string();
+    if (!answers.empty() && !answers[0].ok) {
+      refused_as = answers[0].encoding;
     }
-    if (answer == nullptr || !answer->is_ok() ||
-        !reply.ParseFromString(answer->get_ok().get_payload().as_string())) {
+    if (answers.empty() || !answers[0].ok || !reply.ParseFromString(answers[0].payload)) {
       return std::nullopt;
     }
-    replied_on = answer->get_ok().get_keyexpr().as_string_view();
+    replied_on = answers[0].key;
     return reply;
   }
   msg::StartMissionReply start(std::uint32_t library_id) {
@@ -228,7 +208,7 @@ struct ApiTest : testing::Test {
   }
 
   Core core;
-  zenoh::Session session = connect();
+  Client api;  // the library every client is built on
   Feed events = subscribe("status/events");
   Feed summaries = subscribe("status/summary");
   std::string client = kClient;  // the station that asks
@@ -290,6 +270,8 @@ TEST_F(ApiTest, RefusesWhatItCannotDo) {
   // A query for every Core is answered on this Core's own key, not on the wildcard.
   EXPECT_TRUE(query<msg::GetIdentityReply>(zenoh::KeyExpr{"poseidon/*/v1/catalog/identity"}, ""));
   EXPECT_EQ(replied_on, kPrefix + "catalog/identity");
+  ASSERT_EQ(api.cores().size(), 1);  // discovery finds it, and the prefix of its keys
+  EXPECT_EQ(poseidon::triton::key_prefix(api.cores().at(0)), kPrefix);
 
   EXPECT_EQ(start(99).header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(start(0).header().code(), msg::RESULT_CODE_NOT_FOUND);
@@ -565,8 +547,8 @@ TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
     *request.mutable_ops(0)->mutable_set()->mutable_binding() = target(14 + revision);
     zenoh::Session::GetOptions options;
     options.payload = request.SerializeAsString();
-    edits.push_back(session.get(zenoh::KeyExpr{kPrefix + "tree/edit"}, "",
-                                zenoh::channels::FifoChannel{1}, std::move(options)));
+    edits.push_back(api.session().get(zenoh::KeyExpr{kPrefix + "tree/edit"}, "",
+                                      zenoh::channels::FifoChannel{1}, std::move(options)));
   }
   const auto sent = std::chrono::steady_clock::now();
   const auto stopped =

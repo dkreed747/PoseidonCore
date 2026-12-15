@@ -1,0 +1,1 @@
+{ mode: "client", scouting: { multicast: { enabled: false } }, connect: { endpoints: ["tcp/poseidon-core:7447"] } }
