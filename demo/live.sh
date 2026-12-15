@@ -23,5 +23,5 @@ $poseidon start demo --watch & # the long one, followed until the operator stops
 sleep 10
 $poseidon state
 $poseidon stop
-! wait $!                      # it was stopped, so it did not succeed
+if wait $!; then exit 1; fi    # it was stopped, so it did not succeed
 $poseidon state | grep 'demo stopped'

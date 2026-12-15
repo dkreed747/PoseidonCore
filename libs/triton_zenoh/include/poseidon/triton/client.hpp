@@ -35,8 +35,8 @@ class Client {
   using Feed = zenoh::Subscriber<zenoh::channels::FifoHandler<zenoh::Sample>>;
 
   // Opens the Zenoh session, with the configuration file $ZENOH_CONFIG names if it is set. Keeps
-  // trying for ten seconds, since the Core it connects to may still be starting. Throws what
-  // Zenoh throws.
+  // trying for ten seconds, since the Core it connects to may still be starting, then throws
+  // std::runtime_error.
   Client();
 
   // The header of a new request from this client.

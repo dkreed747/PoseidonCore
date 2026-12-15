@@ -13,14 +13,25 @@ file(WRITE ${cli}/trees/hop.yaml
   "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: [4, 0, 0] } }\n")
 file(WRITE ${cli}/platform.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1 }\n")
+# A second library, whose only mission flies for minutes. And two more Cores with one name, peers
+# that connect to the first.
+file(WRITE ${cli}/trees/few/slow.yaml
+  "poseidon: 1\ntree: slow\nroot: { type: MoveToWaypoint, ports: { target: [500, 0, 0] } }\n")
+set(twin 6b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
+set(other 7b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
+file(WRITE ${cli}/twin.yaml "core: { id: ${twin}, name: auv2 }\n")
+file(WRITE ${cli}/other.yaml "core: { id: ${other}, name: auv2 }\n")
 set(zenoh "scouting: { multicast: { enabled: false } }")
 file(WRITE ${cli}/core.json5
   "{ mode: 'peer', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
+file(WRITE ${cli}/peer.json5 "{ mode: 'peer', ${zenoh},
+  listen: { endpoints: ['tcp/127.0.0.1:0'] }, connect: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
 file(WRITE ${cli}/client.json5
   "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
 add_executable(cli_tests tests/cli_test.cpp)
 target_compile_definitions(cli_tests PRIVATE CORE="$<TARGET_FILE:poseidon-core>"
-  POSEIDON="$<TARGET_FILE:poseidon>" CLI_DIR="${cli}" PLUGINS="${PROJECT_BINARY_DIR}/plugins")
+  POSEIDON="$<TARGET_FILE:poseidon>" CLI_DIR="${cli}" PLUGINS="${PROJECT_BINARY_DIR}/plugins"
+  TWIN="${twin}" OTHER="${other}")
 target_link_libraries(cli_tests PRIVATE GTest::gtest_main)
 add_dependencies(cli_tests poseidon poseidon-core)
 gtest_discover_tests(cli_tests PROPERTIES RESOURCE_LOCK cli_port)

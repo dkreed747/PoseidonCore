@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <format>
@@ -12,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -56,19 +58,24 @@ struct Cli {
       return prefix;
     }
     std::string names;
+    int matches = 0;
     for (const msg::GetIdentityReply& found : client.cores()) {
       const std::string name = found.participant_name();
       const std::string uuid = poseidon::triton::uuid_text(found.participant_id());
       names += std::format(" {} ({})", name, uuid);
-      if (wanted.empty() ? prefix.empty() : (wanted == name || wanted == uuid)) {
+      if (wanted.empty() || wanted == name || wanted == uuid) {
         prefix = poseidon::triton::key_prefix(found);
-      } else if (wanted.empty()) {
-        throw std::runtime_error("several Cores answer. Choose one with --core:" + names);
+        ++matches;
       }
     }
-    if (prefix.empty()) {
-      throw std::runtime_error(names.empty() ? "no Core answers"
-                                             : "no Core is '" + wanted + "'. There is" + names);
+    if (names.empty()) {
+      throw std::runtime_error("no Core answers");
+    }
+    if (matches != 1) {
+      throw std::runtime_error((matches == 0
+                                    ? "no Core is '" + wanted + "'. There is"
+                                    : "several Cores answer. Choose one by its ID with --core:") +
+                               names);
     }
     return prefix;
   }
@@ -118,9 +125,14 @@ std::string line(const msg::Summary& summary, const std::map<std::uint32_t, std:
   return std::format("{}, {} faults", text, summary.fault_count());
 }
 
-// Prints a batch of change events. Returns the state a mission ended in, if one did.
+// How long `follow` goes on: for ever, or to the end of the mission that has yet to start, or
+// of the one that runs.
+enum class Until : std::uint8_t { Killed, Started, Ended };
+
+// Prints a batch of change events. Returns the state the awaited mission ended in, if it did.
 std::optional<msg::MissionState> print(const msg::ChangeEventBatch& batch,
-                                       const std::map<std::uint32_t, std::string>& names) {
+                                       const std::map<std::uint32_t, std::string>& names,
+                                       Until& until) {
   std::optional<msg::MissionState> ended;
   for (const msg::ChangeEvent& event : batch.events()) {
     if (event.has_node_status()) {
@@ -134,7 +146,9 @@ std::optional<msg::MissionState> print(const msg::ChangeEventBatch& batch,
       const auto name = names.find(mission.library_id());
       std::cout << std::format("mission {} {} ({})\n", name != names.end() ? name->second : "?",
                                word(mission.state()), word(mission.cause()));
-      if (mission.state() != msg::MISSION_STATE_RUNNING) {
+      if (mission.state() == msg::MISSION_STATE_RUNNING && until == Until::Started) {
+        until = Until::Ended;  // an end before this was of the mission before
+      } else if (mission.state() != msg::MISSION_STATE_RUNNING && until == Until::Ended) {
         ended = mission.state();
       }
     }
@@ -142,37 +156,60 @@ std::optional<msg::MissionState> print(const msg::ChangeEventBatch& batch,
   return ended;
 }
 
-// Prints what the feed brings: a line per change event, and a line per summary that says
-// something new. Forever, or `to_the_end` of the mission: then 0 if it succeeded.
-int follow(Cli& cli, const Client::Feed& feed, bool to_the_end) {
-  const std::map<std::uint32_t, std::string> names = cli.names();
+// The next sample of the feed. To the end of a mission it waits five seconds at most: a Core
+// that lives publishes its summary every second.
+zenoh::Sample next(const Client::Feed& feed, bool to_the_end) {
+  const auto silent = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+  for (;;) {
+    auto got = feed.handler().try_recv();
+    if (std::holds_alternative<zenoh::Sample>(got)) {
+      return std::get<zenoh::Sample>(std::move(got));
+    }
+    if (to_the_end && std::chrono::steady_clock::now() > silent) {
+      throw std::runtime_error("the Core went silent");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds{20});
+  }
+}
+
+// Prints what the feed of status/* brings. Forever: a line per change event, and a line per
+// summary that says something new. Or to the end of a mission: the events, then 0 if it
+// succeeded.
+int follow(Cli& cli, const Client::Feed& feed, Until until) {
+  const bool to_the_end = until != Until::Killed;
+  std::map<std::uint32_t, std::string> names = cli.names();
   std::string last;            // the summary printed last, without its sequence number
   std::uint64_t sequence = 0;  // of the last event received
+  std::uint32_t boot = 0;      // of the Core that sent it
   for (;;) {
-    const auto got = feed.handler().recv();
-    if (!std::holds_alternative<zenoh::Sample>(got)) {
-      throw std::runtime_error("the subscription ended");
-    }
-    const auto& sample = std::get<zenoh::Sample>(got);
+    const zenoh::Sample sample = next(feed, to_the_end);
     const std::string payload = sample.get_payload().as_string();
     msg::Summary summary;
     msg::ChangeEventBatch batch;
-    if (!sample.get_keyexpr().as_string_view().ends_with("summary")) {
-      batch.ParseFromString(payload);
-      if (sequence != 0 && batch.first_sequence() != sequence + 1) {
-        std::cout << "events were missed: node statuses are unknown until they change\n";
-      }
-      sequence = batch.first_sequence() + static_cast<std::uint64_t>(batch.events_size()) - 1;
-    } else if (summary.ParseFromString(payload)) {
-      summary.clear_latest_sequence();
-      if (summary.SerializeAsString() != last) {
-        std::cout << "summary: " << line(summary, names) << '\n';
-        last = summary.SerializeAsString();
-      }
+    const bool events = sample.get_keyexpr().as_string_view().ends_with("events");
+    if (events ? !batch.ParseFromString(payload) : !summary.ParseFromString(payload)) {
+      continue;
     }
-    const std::optional<msg::MissionState> ended = print(batch, names);
+    if (boot != 0 && boot != batch.boot() + summary.boot()) {  // one of the two is empty
+      std::cout << "the Core restarted\n";
+      sequence = 0;
+      names = cli.names();  // library IDs are new with every boot
+    }
+    boot = batch.boot() + summary.boot();
+    if (events && sequence != 0 && batch.first_sequence() != sequence + 1) {
+      std::cout << "events were missed: node statuses are unknown until they change\n";
+    }
+    if (events) {
+      sequence = batch.first_sequence() + static_cast<std::uint64_t>(batch.events_size()) - 1;
+    }
+    summary.clear_latest_sequence();
+    if (!events && !to_the_end && summary.SerializeAsString() != last) {
+      std::cout << "summary: " << line(summary, names) << '\n';
+      last = summary.SerializeAsString();
+    }
+    const std::optional<msg::MissionState> ended = print(batch, names, until);
     std::cout << std::flush;
-    if (to_the_end && ended) {
+    if (ended) {
       return ended == msg::MISSION_STATE_SUCCEEDED ? 0 : 1;
     }
   }
@@ -208,9 +245,6 @@ int trees(Cli& cli, Args /*args*/) {
 }
 
 int start(Cli& cli, Args args) {
-  if (args.size() == 2 && args[1] != "--watch") {
-    throw std::runtime_error("start does not know '" + args[1] + "'");
-  }
   msg::StartMissionRequest request;
   for (const msg::SavedTree& tree : cli.trees()) {
     if (tree.name() == args[0] || std::to_string(tree.library_id()) == args[0]) {
@@ -221,13 +255,12 @@ int start(Cli& cli, Args args) {
     throw std::runtime_error("no saved tree is '" + args[0] + "'. `poseidon trees` lists them");
   }
   // Subscribed before the start, so that not one event of the mission is missed.
-  const Client::Feed feed = cli.client.subscribe(cli.core() + "status/events");
+  const Client::Feed feed = cli.client.subscribe(cli.core() + "status/*");
   const auto reply = cli.call<msg::StartMissionReply, msg::StartMissionRequest>("execution/start",
                                                                                 request, kCommand);
-  std::cout << args[0]
-            << (reply.outcome() == msg::OUTCOME_NO_EFFECT ? " is already running\n" : " started\n")
-            << std::flush;
-  return args.size() == 2 ? follow(cli, feed, true) : 0;
+  const bool flying = reply.outcome() == msg::OUTCOME_NO_EFFECT;
+  std::cout << args[0] << (flying ? " is already running\n" : " started\n") << std::flush;
+  return args.size() > 1 ? follow(cli, feed, flying ? Until::Ended : Until::Started) : 0;
 }
 
 int stop(Cli& cli, Args /*args*/) {
@@ -248,23 +281,21 @@ int state(Cli& cli, Args /*args*/) {
 int watch(Cli& cli, Args args) {
   const Client::Feed feed = cli.client.subscribe(cli.core() + "status/*");
   state(cli, args);
-  return follow(cli, feed, false);
+  return follow(cli, feed, Until::Killed);
 }
 
-// A command. Its usage line holds its name, and how many arguments it takes: every <one>, and
-// perhaps each [one].
+// A command. Its usage line holds its name and what it takes: every <argument>, and perhaps
+// each [option].
 struct Command {
   constexpr Command(std::string_view usage, int (*run)(Cli&, Args), std::string_view does)
       : usage{usage},
         name{usage.substr(0, usage.find(' '))},
         least{static_cast<std::size_t>(std::ranges::count(usage, '<'))},
-        most{least + static_cast<std::size_t>(std::ranges::count(usage, '['))},
         run{run},
         does{does} {}
   std::string_view usage;
   std::string_view name;
-  std::size_t least;
-  std::size_t most;
+  std::size_t least;  // how many arguments it needs
   int (*run)(Cli&, Args);
   std::string_view does;
 };
@@ -292,15 +323,23 @@ int main(int argc, char** argv) {
     wanted = args[1];
     args.erase(args.begin(), args.begin() + 2);
   }
+  const bool help = args == std::vector<std::string>{"--help"};
   const auto* command =
       args.empty() ? kCommands.end() : std::ranges::find(kCommands, args[0], &Command::name);
-  if (command == kCommands.end() || args.size() - 1 < command->least ||
-      args.size() - 1 > command->most) {
-    std::cerr << "usage: poseidon [--core <name|id>] <command>\n";
+  // An argument past the ones a command needs is one of its [options].
+  const bool fits =
+      command != kCommands.end() && args.size() > command->least &&
+      std::ranges::all_of(args.begin() + 1 + static_cast<std::ptrdiff_t>(command->least),
+                          args.end(), [command](const std::string& option) {
+                            return command->usage.contains("[" + option + "]");
+                          });
+  if (!fits) {
+    std::ostream& out = help ? std::cout : std::cerr;
+    out << "usage: poseidon [--core <name|id>] <command>\n";
     for (const Command& known : kCommands) {
-      std::cerr << std::format("  {:<24}{}\n", known.usage, known.does);
+      out << std::format("  {:<24}{}\n", known.usage, known.does);
     }
-    return 2;
+    return help ? 0 : 2;
   }
   try {
     Cli cli;

@@ -30,6 +30,7 @@ poseidon [--core <name|id>]  cores | nodes | trees | start <tree> [--watch] | st
 | Missing | Until then |
 | --- | --- |
 | A client ID that outlives the run | `watch` does not say who sent a command |
+| The server's reply cache | A start retried after a lost reply prints "is already running" |
 | Node names in `watch` | Node IDs. No operation returns the running tree |
 | The link multiplier, the Bulk timeout class | 2 s for commands, 5 s for lists, doubled on each of three retries |
 | The liveliness subscriber | `cores` asks again |

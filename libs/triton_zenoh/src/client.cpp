@@ -22,7 +22,7 @@ zenoh::Session open() {
                                       : zenoh::Config::create_default());
     } catch (const zenoh::ZException&) {
       if (tries == 100) {
-        throw;
+        throw std::runtime_error("cannot reach Zenoh. $ZENOH_CONFIG names its configuration file");
       }
       std::this_thread::sleep_for(100ms);
     }
