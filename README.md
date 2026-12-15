@@ -1,7 +1,19 @@
 # Poseidon Core
 
-A behavior-tree robot autonomy runtime. So far: build, checks, containers, the plugin contracts
-in Forge, the engine, the plugin loader and the standard decorators. Decisions and pain points are in `docs/log.md`.
+A behavior-tree robot autonomy runtime. So far: the plugin contracts in Forge, the engine, the
+plugin loader, YAML missions, a simulated vehicle and three behaviors. Decisions and pain points
+are in `docs/log.md`.
+
+## Demo
+
+```sh
+docker compose -f demo/compose.yaml up --build   # DEMO_UID=$(id -u) first if you are not user 1000
+```
+
+Flies `demo/mission.yaml` headless in the simulator set up by `demo/platform.yaml`, and writes
+`demo/out/track.csv` and `demo/out/track.png`. Edit either file and run it again.
+
+![The demo track: a waypoint, a drift area and a loiter circle](docs/demo-track.png)
 
 ## Develop
 
@@ -25,8 +37,13 @@ docker compose -f deploy/compose.yaml up --build
 
 The image ships Core with the prebuilt plugins. To add a plugin, put its `.so` in
 `deploy/plugins/`, which is mounted at `/opt/poseidon/lib/poseidon/plugins/extra`. Core loads
-every `.so` in the plugin directory and below it, prints the catalog, and refuses to start if
-any plugin is refused. `POSEIDON_PLUGINS` points it at another directory.
+every `.so` in the plugin directory and below it, and refuses to start if any plugin is refused.
+`POSEIDON_PLUGINS` points it at another directory.
+
+| Command | Does |
+| --- | --- |
+| `poseidon-core` | Prints the catalog of nodes and platform I/O |
+| `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end and records the track. Exits 0 if the mission succeeded |
 
 ## Write a plugin
 
@@ -50,5 +67,7 @@ cmake -S . -B build -G Ninja && cmake --build build
 | `plugins/example/` | The smallest plugin, to copy. Not in the image |
 | `plugins/sim/` | The simulated vehicle, prebuilt into the image. See `docs/platform.md` |
 | `plugins/behaviors/` | MoveToWaypoint, Drift and Loiter, prebuilt into the image |
-| `docker/Dockerfile` | Stages `toolchain`, `build`, `runtime`, `workbench` |
+| `libs/core_yaml/` | Mission and platform files |
+| `demo/` | The demo mission, its ocean, the plot script and the compose file that runs them |
+| `docker/Dockerfile` | Stages `toolchain`, `build`, `runtime`, `demo`, `workbench` |
 | `deploy/compose.yaml` | Runs the `runtime` image with the plugin mount |

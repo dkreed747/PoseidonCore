@@ -178,4 +178,21 @@ TEST(Yaml, AFileThatIsNotAMissionIsRejected) {
                 "line 1: the file has no 'tree'"}));
 }
 
+TEST(Yaml, APlatformFileBecomesSettingsPerIo) {
+  const auto settings =
+      io_settings_from_yaml("sim: { current: [0, 0.3], battery: 1 }\nradio: {}\n");
+  ASSERT_TRUE(settings.has_value()) << settings.error().front();
+  EXPECT_EQ(*settings,
+            (IoSettings{{"sim", {{"current", Vec{0, 0.3}}, {"battery", std::int64_t{1}}}},
+                        {"radio", {}}}));
+
+  const auto bad = io_settings_from_yaml("sim: { current: $wind, depth: ~ }\nradio: 5\n");
+  ASSERT_FALSE(bad.has_value());
+  EXPECT_EQ(bad.error(), (std::vector<std::string>{"line 1: sim setting 'current' is not a value",
+                                                   "line 1: sim setting 'depth' is not a value",
+                                                   "line 2: 'radio' is not a map of settings"}));
+  EXPECT_FALSE(io_settings_from_yaml("- sim").has_value());
+  EXPECT_FALSE(io_settings_from_yaml("sim: [").has_value());
+}
+
 }  // namespace

@@ -1,0 +1,20 @@
+# Run from the repository root: docker compose -f demo/compose.yaml up --build
+# Flies mission.yaml in the simulator described by platform.yaml and draws out/track.png. Edit
+# either file and run it again. The image only changes when the Core does.
+services:
+  demo:
+    image: poseidon-demo
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: demo
+    # Whoever owns this folder, so out/ is yours. Set DEMO_UID=$(id -u) if you are not user 1000.
+    user: "${DEMO_UID:-1000}"
+    volumes:
+      - .:/demo
+    entrypoint: sh -ec
+    command:
+      - |
+        mkdir -p out
+        poseidon-core mission.yaml out/track.csv platform.yaml
+        python3 plot.py mission.yaml out/track.csv out/track.png

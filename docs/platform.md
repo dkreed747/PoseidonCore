@@ -64,6 +64,8 @@ period: 10 Hz and 20 Hz runs differ slightly.
 | `battery`, `battery_wh` | 1, 500 | Starting charge, capacity |
 | `hotel_w`, `payload_w`, `propulsion_w` | 20, 30, 100 | Watts. Propulsion is at 1 m/s and grows with speed cubed |
 
+- Settings come from a platform file, one map per Io name: `sim: { current: [-0.1, 0.25] }`.
+  `poseidon-core <mission.yaml> <track.csv> <platform.yaml>` reads it. See `demo/platform.yaml`.
 - A flat battery is the simulator's frontseat override: it stops, surfaces and reports
   `autopilot.engaged = false`, whatever the tree commands.
 - `comms.connected` is true within 1 m of the surface.
