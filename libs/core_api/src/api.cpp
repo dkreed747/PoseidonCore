@@ -141,18 +141,22 @@ struct Api::State {
   }
 
   // Declares one operation. A payload that is not its request gets an error reply, and a request
-  // without the two IDs gets INVALID_ARGUMENT. Everything else gets what `handle` fills in.
+  // without the two IDs gets INVALID_ARGUMENT. Everything else gets what `handle` fills in. The
+  // reply is on the operation's own key, so that a query with a wildcard, which several Cores and
+  // several operations answer, gets every answer under its own name.
   template <class Request, class Reply>
   void add(const std::string& suffix, void (State::*handle)(Engine&, const Request&, Reply&)) {
     operations.emplace_back(
         session.declare_queryable(zenoh::KeyExpr{prefix + suffix},
                                   zenoh::channels::FifoChannel{kWaitingRequests}, complete()),
-        [this, handle](Engine& engine, zenoh::Query& query) {
+        [this, handle, key = prefix + suffix](Engine& engine, zenoh::Query& query) {
           Request request;
           Reply reply;
           const auto payload = query.get_payload();
           if (!request.ParseFromString(payload ? payload->get().as_string() : std::string{})) {
-            query.reply_err("the payload is not a " + request.GetTypeName());
+            zenoh::Query::ReplyErrOptions plain;
+            plain.encoding = zenoh::Encoding{"text/plain"};
+            query.reply_err("the payload is not a " + request.GetTypeName(), std::move(plain));
             return;
           }
           if (request.header().client_id().size() != 16 ||
@@ -164,7 +168,7 @@ struct Api::State {
           }
           zenoh::Query::ReplyOptions sent;
           sent.encoding = encoding(reply);
-          query.reply(query.get_keyexpr(), reply.SerializeAsString(), std::move(sent));
+          query.reply(zenoh::KeyExpr{key}, reply.SerializeAsString(), std::move(sent));
         });
   }
 

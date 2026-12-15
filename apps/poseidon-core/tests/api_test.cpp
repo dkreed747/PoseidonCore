@@ -46,8 +46,10 @@ struct Core {
   // The Core ends cleanly on SIGTERM, which is how a container is stopped.
   ~Core() {
     int status = -1;
-    kill(pid, SIGTERM);
-    waitpid(pid, &status, 0);
+    if (pid > 0) {  // 0 would signal this process and its whole group
+      kill(pid, SIGTERM);
+      waitpid(pid, &status, 0);
+    }
     EXPECT_EQ(status, 0);
   }
   pid_t pid = 0;
@@ -102,10 +104,14 @@ struct ApiTest : testing::Test {
     const auto got = replies.recv();
     const auto* answer = std::get_if<zenoh::Reply>(&got);
     Reply reply;
+    if (answer != nullptr && !answer->is_ok()) {
+      refused_as = answer->get_err().get_encoding().as_string();
+    }
     if (answer == nullptr || !answer->is_ok() ||
         !reply.ParseFromString(answer->get_ok().get_payload().as_string())) {
       return std::nullopt;
     }
+    replied_on = answer->get_ok().get_keyexpr().as_string_view();
     return reply;
   }
   msg::StartMissionReply start(std::uint32_t library_id) {
@@ -178,6 +184,8 @@ struct ApiTest : testing::Test {
   zenoh::Session session = connect();
   Feed events = subscribe("status/events");
   Feed summaries = subscribe("status/summary");
+  std::string replied_on;  // the key of the last reply
+  std::string refused_as;  // the encoding of the last error reply
   msg::ChangeEventBatch batch;
   int at = 0;                  // the next event of `batch` to read
   std::uint64_t sequence = 0;  // of the last event received
@@ -229,6 +237,10 @@ TEST_F(ApiTest, RefusesWhatItCannotDo) {
   EXPECT_TRUE(bare.participant_name().empty());
   EXPECT_FALSE(
       query<msg::StopMissionReply>(zenoh::KeyExpr{kPrefix + "execution/stop"}, "\xff\xff\xff"));
+  EXPECT_EQ(refused_as, "text/plain");
+  // A query for every Core is answered on this Core's own key, not on the wildcard.
+  EXPECT_TRUE(query<msg::GetIdentityReply>(zenoh::KeyExpr{"poseidon/*/v1/catalog/identity"}, ""));
+  EXPECT_EQ(replied_on, kPrefix + "catalog/identity");
 
   EXPECT_EQ(start(99).header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(start(0).header().code(), msg::RESULT_CODE_NOT_FOUND);

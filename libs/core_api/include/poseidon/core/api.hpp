@@ -19,8 +19,9 @@ struct Identity {
 };
 
 // The Core's API on Zenoh, under poseidon/<id>/v1: the catalog, the saved trees, start, stop and
-// state as queries, and the summary and the change events as publications. docs/api.md has the
-// keys. It has no thread: requests wait until serve, so everything here runs on the tick thread.
+// state as queries, and the summary and the change events as publications. triton.proto has
+// the keys. It has no thread: requests wait until serve, so everything here runs on the tick
+// thread.
 class Api {
  public:
   // Opens the Zenoh session, with the configuration file $ZENOH_CONFIG names if it is set. The
