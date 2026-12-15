@@ -1,0 +1,11 @@
+# The fallback tree: what the Core flies when the mission fails. Come home on the surface, for as
+# long as the platform still follows the setpoints.
+poseidon: 1
+tree: come-home
+root:
+  type: Sequence
+  ports: { memory: false }
+  children:
+    - type: PlatformReady
+    - type: MoveToWaypoint
+      ports: { target: [0, 0, 0] }

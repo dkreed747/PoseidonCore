@@ -20,6 +20,19 @@ flowchart LR
   def --> expand
   lib --> expand
   expand -->|"one plain TreeDef"| compile --> engine["Engine"]
+## 2026-12-15 Failure handling and the operator's stop
+
+`PLATFORM=fault.yaml docker compose -f demo/compose.yaml up --build` flies the demo mission on a
+battery too small for it. The guard fails the mission at its reserve, 182 s in, and the fallback
+tree brings the vehicle home.
+
+![The fallback flight: the mission is cut short in the drift area and the vehicle comes home](demo-fallback.png)
+
+```mermaid
+flowchart LR
+  mission["Mission"] -->|"root fails, or the time limit passes"| fallback["Fallback tree"]
+  mission -->|"succeeds, or stop()"| idle["Idle: failsafes"]
+  fallback -->|"ends either way, or stop()"| idle
 ```
 
 **Decisions**
@@ -28,17 +41,30 @@ flowchart LR
 | --- | --- | --- |
 | `expand(mission, library, registry)` inlines every subtree before `compile`. The result is an ordinary mission | The compiler, the engine and node ids did not change, and every binding is checked again against the real nodes | Subtree expansion inside the compiler |
 | A subtree's interface is a list of Forge `Port`s on `TreeDef` | The same struct a node's manifest has, so a subtree binds and lists like a node | Same idea |
-| Each use gets its own copy of the subtree's keys, named `LoiterFor#2.leg` in the mission's scope | One private scope in the blackboard, as before. Two uses cannot see each other | A scope per subtree instance |
+| Each use gets its own copy of the subtree's keys, named `LoiterFor#2.leg` in the mission's scope. A mission cannot declare or name a key with a `#` | One private scope in the blackboard, as before. Two uses cannot see each other, and the mission cannot see either | A scope per subtree instance |
 | Inside a subtree a `$name` is a port, one of its keys or a world key. Anything else is an error | A subtree must not reach the keys of the mission that uses it | Same |
 | An interface default is a literal, inputs only | A world key is reached by leaving the inner node's port unbound | `default` on inputs |
 | No `requires` list | The compiler already rejects a tree whose nodes need a key nothing provides | `requires: [mobility]` |
 | `Library` is a map of name to `TreeDef`. Reading a directory is 20 lines in `main.cpp` | Format (`from_yaml`), storage and expansion do not know each other. A database replaces those 20 lines | A tree store in `core_model` |
 | The library is `$POSEIDON_TREES`, else `/var/lib/poseidon/trees`. The compose files bind-mount a folder there | Same pattern as the plugin mount, and a folder is easier to fill than a named volume | A named volume |
-| A library file that is not a tree is reported and left out. The mission that needs it then fails to compile | R16: one bad file must not stop boot | Same |
-| The Core writes the mission as flown beside the track (`track.yaml`), and the plot and `demo_tests` read that | Track ids count nodes after expansion. It is also R7's "expanded closure" | Not specified |
+| A library entry that cannot be read, is not a tree or has a node type's name is reported and left out. The mission that needs it then fails to compile. A `$POSEIDON_TREES` that is no directory stops the Core | R16: one bad file must not stop boot. A wrong path is a mistake to fix on the bench | Same |
+| The Core writes the mission as flown beside the track (`track.csv.yaml`), and the plot and `demo_tests` read that. A flight that would write over a file it reads is refused | Track ids count nodes after expansion. It is also R7's "expanded closure" | Not specified |
 | A file is one document, at most 1 MiB, 10 000 nodes, 100 levels and a million values, counted through aliases. Expansion has the same node and depth caps | A 600 byte file of nested aliases is refused in milliseconds. An alias can name its own parent, which crashed the reader | R15 |
 | A repeated field is an error | yaml-cpp kept the first or the last, depending on the call | Not specified |
 | `Ref`, `Unbound`, `Port`, `NodeDef` and `TreeDef` have `==`, and the round-trip tests compare definitions | The saved text could agree with itself and still lose something | Round-trips |
+| `engine.set_fallback(tree)` keeps a compiled tree. A failed mission hands over to it on the next tick | No disk and no compile at the moment it is needed. The grace period covers the one tick | Same |
+| Nothing follows the fallback tree, a success or `engine.stop()` | The ladder's third rung is idle and the failsafes | Same |
+| `engine.start(tree, replace)` returns false while a mission runs, unless `replace` | The start policy is one argument. Whoever holds the setting (the API) passes it | A configuration component |
+| The fallback tree never blocks a start | An operator's new mission is the way out of it | Not specified |
+| `engine.set_time_limit(seconds)` stops a mission that overstays, and it has failed | A mission with no Timeout must still end. The fallback tree has no limit: "hold here until told" is a fair one | Not in the docs |
+| A `Started` event marks each handover | Node ids restart with every tree, so the recorder must know whose they are | Mission events that name the tree |
+| The guard is a Condition, `PlatformReady`, first in a Sequence without memory | It reads `autopilot.engaged` and the battery against a `reserve`, so one node covers takeover and low battery. No engine rule to learn | Not in the docs |
+| Behaviors still do not fail by themselves when the platform disengages | A tree without the guard keeps its old meaning. The guard is one line of YAML | Not specified |
+| The operator's stop is the simulator setting `stop_at`: from that second the platform halts, surfaces and disengages, for good | The same override path as the flat battery. A headless run faster than real time has no operator to press anything | Not in the docs |
+| Fault injection is the platform file, not a new part: a small `battery`, or `stop_at` | The profile has no command acknowledgement, so "a command fails" can only show as telemetry the tree reads | A simulator setting that makes a command fail |
+| The platform file's `core:` map holds the Core's settings: `fallback` (a mission file beside it) and `max_seconds` | It is already the one configuration file. The reader needed no change | A configuration file, shape open |
+| Exit status 0 only if the mission itself succeeded. The fallback's result is printed | A script must be able to tell "flew the plan" from "came home" | Not specified |
+| In the track, the fallback tree's node ids go on from the mission's | One id column still names one node, and the plot reads both files | Not specified |
 
 **Not built yet**
 
@@ -50,15 +76,35 @@ flowchart LR
 | Checking a subtree by itself when it is saved (R7) | It is checked in every mission that uses it |
 | Saving to the library, revisions, pinned subtree versions (R7, R14) | Files put there by hand, read at startup |
 | Starting a saved mission by name | A path on the command line |
+| The fallback tree as flown | The plot and `demo_tests` read `fallback.yaml` itself, so a fallback that uses a subtree flies right and is drawn wrong |
 
 **Pain points**
 
 - An error inside a subtree names the expanded node (`node 7 (Timeout)`), not the file or the use
   it came from.
-- A saved tree with the name of a node type is only caught when a mission uses that name.
 - `DriftFor` and `LoiterFor` differ by one node type. A subtree cannot take a node as an input.
 - The subtree tests live in `core_yaml`'s tests although `expand` is in `core_engine`: writing
   trees as YAML is a tenth of the lines.
+| A stop the operator triggers while the Core runs (the API's StopMission, a signal) | `engine.stop()` is the call. Nothing outside the process reaches it yet |
+| A takeover that ends: the platform hands control back | `stop_at` is for good. The fallback tree's guard fails and the Core goes idle |
+| Restart policy and the interrupted-mission record | Nothing survives a restart yet |
+| "Start on the mission already running succeeds without effect" | A tree has no identity to compare. The second start is refused like any other |
+| Fault severity, and a mission-ended event with its cause | A fault string and the tick's return value |
+| A limit on the fallback tree, crash-loop counting (R6) | A fallback tree that never ends flies until stopped |
+
+**Pain points**
+
+- The guard costs every mission a wrapping Sequence and two indents. A root-level `guard:` in the
+  mission file, or the engine reading `autopilot.engaged` itself, would be less to write.
+- After the operator's stop the mission fails and the fallback tree is started, only to fail on its
+  own guard one tick later. The engine cannot tell "failed" from "taken from us".
+- The fallback tree is ticked from a cold start: OneShot, Timeout and private keys start afresh,
+  and it cannot ask why the mission failed.
+- The reserve is a fraction of charge. Whether it is enough to get home depends on the distance,
+  which the guard does not know.
+- The plot draws the handover as one more colour change. It does not say where the mission failed.
+- `max_seconds` is the Core's, so every mission flown on that file shares it. A mission cannot ask
+  for more.
 
 ## 2026-12-15 Headless demo and track plot
 

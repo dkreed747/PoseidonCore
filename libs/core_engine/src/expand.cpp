@@ -29,6 +29,11 @@ class Expander {
     if (mission.interface) {
       errors_.push_back("tree '" + mission.name + "' is a subtree, and only a mission can start");
     }
+    for (const auto& [key, type] : mission.keys) {
+      if (key.contains('#')) {  // the mark of a subtree's own key, once expanded
+        errors_.push_back("key '" + key + "' has a '#', which a mission's key cannot");
+      }
+    }
     try {
       made_.root = node(mission.root, {}, 1);
     } catch (const std::length_error& error) {
@@ -47,14 +52,21 @@ class Expander {
 
   // The node as the mission sees it. `where` names it by the id the compiler will give it.
   NodeDef node(const NodeDef& def, const Scope& scope, std::size_t depth) {
+    if (++visits_ > kMaxNodes || depth > kMaxDepth) {  // a refused use is a visit too
+      throw std::length_error(std::format(
+          "the mission has more than {} nodes, or is more than {} deep", kMaxNodes, kMaxDepth));
+    }
     const std::string where = std::format("node {} ({}): ", count_, def.type);
     NodeDef made{.type = def.type, .ports = {}, .children = {}};
     for (const auto& [port, binding] : def.ports) {
       const auto* ref = std::get_if<Ref>(&binding);
       const auto outer = ref == nullptr ? scope.end() : scope.find(ref->key);
-      if (outer == scope.end() && ref != nullptr && !uses_.empty() && !world_.contains(ref->key)) {
-        errors_.push_back(std::format("{}port '{}' needs key '{}', which subtree {} does not have",
-                                      where, port, ref->key, uses_.back()));
+      // A mission cannot name a subtree's own key, and a subtree cannot name a mission's.
+      if (ref != nullptr && outer == scope.end() &&
+          (uses_.empty() ? ref->key.contains('#') : !world_.contains(ref->key))) {
+        errors_.push_back(std::format("{}port '{}' needs key '{}', which {} does not have", where,
+                                      port, ref->key,
+                                      uses_.empty() ? "the mission" : "subtree " + uses_.back()));
       }
       made.ports.emplace(port, outer == scope.end() ? binding : outer->second);
     }
@@ -62,10 +74,7 @@ class Expander {
       made.children = def.children;
       return use(saved->second, made, where, depth);
     }
-    if (++count_ > kMaxNodes || depth > kMaxDepth) {
-      throw std::length_error(std::format(
-          "the mission has more than {} nodes, or is more than {} deep", kMaxNodes, kMaxDepth));
-    }
+    ++count_;
     for (const NodeDef& child : def.children) {
       made.children.push_back(node(child, scope, depth + 1));
     }
@@ -142,6 +151,7 @@ class Expander {
   TreeDef made_;
   std::vector<std::string> errors_;
   std::vector<std::string> uses_;  // the subtrees being expanded, outermost first
+  std::size_t visits_ = 0;         // nodes and uses looked at
   std::size_t count_ = 0;          // nodes made
   std::size_t used_ = 0;           // subtrees used
 };

@@ -383,6 +383,14 @@ root:
       errors_of("root: { type: Sequence, children: [{ type: Fallback }] }\n",
                 library_of({"poseidon: 1\ntree: Fallback\nkind: subtree\nroot: {type: GoTo}\n"})),
       std::vector<std::string>{"node 1 (Fallback): is both a node type and a saved tree"});
+  EXPECT_EQ(errors_of("blackboard: { Leg#1.halfway: bool }\n"
+                      "root: { type: Leg, ports: { target: [1, 2, 3], done: $Leg#1.halfway } }\n",
+                      library),
+            (std::vector<std::string>{
+                "key 'Leg#1.halfway' has a '#', which a mission's key cannot",
+                "node 0 (Leg): port 'done' needs key 'Leg#1.halfway', which the mission does not "
+                "have",
+                "node 0 (Leg): key 'halfway' is also a port, or a key of the mission"}));
   const auto started = expand(*from_yaml(kLeg), library, make_registry());
   ASSERT_FALSE(started.has_value());
   EXPECT_TRUE(any_has(started.error(), "only a mission can start"));
@@ -401,6 +409,19 @@ TEST(Subtree, AMissionThatExpandsTooFarIsRefused) {
   EXPECT_EQ(
       errors_of("root: { type: S14 }\n", library),
       std::vector<std::string>{"the mission has more than 10000 nodes, or is more than 100 deep"});
+
+  // A use that is refused makes no node, and still counts: 30 * 30 * 30 of them here.
+  for (const auto& [name, used] : {std::pair{"R0", "R0"}, {"R1", "R0"}, {"R2", "R1"}}) {
+    std::string text = std::format("poseidon: 1\ntree: {}\nkind: subtree\n", name);
+    text += "root:\n  type: Sequence\n  children:\n";
+    for (int use = 0; use < 30; ++use) {
+      text += std::format("    - {{ type: {} }}\n", used);
+    }
+    library.emplace(name, *from_yaml(text));
+  }
+  const std::vector<std::string> refused = errors_of("root: { type: R2 }\n", library);
+  EXPECT_LT(refused.size(), kMaxNodes);
+  EXPECT_TRUE(any_has(refused, "more than 10000 nodes"));
 }
 
 TEST(Yaml, APlatformFileBecomesSettingsPerIo) {

@@ -4,7 +4,9 @@
 #include <cmath>
 #include <cstddef>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
+#include <list>
 #include <map>
 #include <sstream>
 #include <string>
@@ -33,34 +35,43 @@ T port(const NodeDef& node, const std::string& name, Type type) {
   return std::get<T>(coerce(std::get<Value>(node.ports.at(name)), type).value_or(Value{}));
 }
 
-// The track poseidon_core_flies_the_demo recorded, held against the mission that asked for it:
-// every behavior must have done its job, not merely ended.
-TEST(Demo, EveryBehaviorDidWhatTheMissionAsked) {
-  const auto mission = from_yaml(slurp(MISSION));
-  ASSERT_TRUE(mission.has_value());
-  std::vector<const NodeDef*> nodes;
-  flatten(mission->root, nodes);
-
-  // Metres over the ground from the behavior's target or center, tick by tick, per node id.
-  std::map<std::size_t, std::vector<double>> ranges;
-  std::ifstream track{TRACK};
-  std::string line;
-  std::getline(track, line);
-  ASSERT_EQ(line, "time,north,east,depth,node,behavior");
-  while (std::getline(track, line)) {
-    std::ranges::replace(line, ',', ' ');
-    std::istringstream row{line};
-    double time = 0;
-    double north = 0;
-    double east = 0;
-    double depth = 0;
-    std::size_t node = 0;
-    ASSERT_TRUE(row >> time >> north >> east >> depth >> node) << line;
-    const NodeDef& behavior = *nodes.at(node);
-    const Vec point =
-        port<Vec>(behavior, behavior.ports.contains("target") ? "target" : "center", Type::Vec);
-    ranges[node].push_back(std::hypot(north - point.at(0), east - point.at(1)));
+// A recorded track held against the trees that were flown, the mission and then any fallback:
+// metres over the ground from the behavior's target or center, tick by tick, per track id.
+struct Flight {
+  Flight(const char* track_path, std::initializer_list<const char*> tree_paths) {
+    for (const char* path : tree_paths) {
+      trees.push_back(from_yaml(slurp(path)).value());
+      flatten(trees.back().root, nodes);
+    }
+    std::ifstream track{track_path};
+    std::string line;
+    std::getline(track, line);
+    EXPECT_EQ(line, "time,north,east,depth,node,behavior");
+    while (std::getline(track, line)) {
+      std::ranges::replace(line, ',', ' ');
+      std::istringstream row{line};
+      double north = 0;
+      double east = 0;
+      double depth = 0;
+      EXPECT_TRUE(row >> seconds >> north >> east >> depth >> last) << line;
+      const NodeDef& behavior = *nodes.at(last);
+      const Vec point =
+          port<Vec>(behavior, behavior.ports.contains("target") ? "target" : "center", Type::Vec);
+      ranges[last].push_back(std::hypot(north - point.at(0), east - point.at(1)));
+    }
   }
+  std::list<TreeDef> trees;  // a list: the nodes point into them
+  std::vector<const NodeDef*> nodes;
+  std::map<std::size_t, std::vector<double>> ranges;
+  double seconds = 0;    // the time of the last row
+  std::size_t last = 0;  // the track id of the last row
+};
+
+// The track poseidon_core_flies_the_demo recorded: every behavior must have done its job, not
+// merely ended.
+TEST(Demo, EveryBehaviorDidWhatTheMissionAsked) {
+  const Flight flight{TRACK, {MISSION}};
+  const auto& [trees, nodes, ranges, seconds, last] = flight;
 
   std::map<std::string, int, std::less<>> flown;
   for (const auto& [node, range] : ranges) {
@@ -86,6 +97,17 @@ TEST(Demo, EveryBehaviorDidWhatTheMissionAsked) {
   }
   EXPECT_EQ(flown, (std::map<std::string, int, std::less<>>{
                        {"Drift", 1}, {"Loiter", 1}, {"MoveToWaypoint", 2}}));
+}
+
+// The track poseidon_core_flies_the_fallback recorded, with a battery too small for the mission:
+// the mission was cut short, and the fallback tree's MoveToWaypoint brought the vehicle home.
+TEST(Demo, AFaultHandsOverToTheFallbackTreeWhichBringsTheVehicleHome) {
+  const Flight flight{FAULT_TRACK, {MISSION, FALLBACK}};
+  ASSERT_EQ(flight.last, flight.nodes.size() - 1) << "the fallback tree did not fly last";
+  EXPECT_EQ(flight.nodes.at(flight.last)->type, "MoveToWaypoint");
+  EXPECT_LT(flight.ranges.at(flight.last).back(), 2.5) << "it did not come home";
+  EXPECT_GT(flight.ranges.at(flight.last).front(), 30) << "the mission failed before it left";
+  EXPECT_LT(flight.ranges.size(), 5) << "the mission was not cut short";
 }
 
 }  // namespace
