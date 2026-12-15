@@ -35,6 +35,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libprotobuf32t6
 COPY --from=build /opt/poseidon /opt/poseidon
 ENV PATH=/opt/poseidon/bin:$PATH
 USER ubuntu
+# Where the CLI keeps its station's ID. deploy/compose.yaml mounts a volume here.
+RUN mkdir -p /home/ubuntu/.config/poseidon
 ENTRYPOINT ["poseidon-core"]
 
 # The runtime plus what draws a track. demo/compose.yaml mounts a mission at /demo and flies it.

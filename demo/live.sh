@@ -1,5 +1,6 @@
 #!/bin/sh
 # The demo, live: serves the Core of deploy/compose.yaml and flies it from the `poseidon` CLI.
+# Station A edits the mission as it flies. Station B takes control, and A can only stop.
 set -eu
 cd "$(dirname "$0")"
 mkdir -p out/trees
@@ -18,9 +19,15 @@ $poseidon cores
 $poseidon nodes
 $poseidon trees
 $poseidon start hop --watch    # a short mission, followed to its end
-$poseidon start demo --watch & # the long one, followed until the operator stops it
-sleep 10
+$poseidon take                 # station A holds control
+$poseidon start demo --watch & # the long one, followed until an operator stops it
+sleep 5
+$poseidon tree demo
+$poseidon set demo 4 'target=[30,20,5]' # the waypoint it is driving to, moved as it drives
+$poseidon tree demo | grep -F 'target=[30,20,5]'
+STATION=b $poseidon take       # station B takes control from A
+if $poseidon set demo 4 speed=1; then exit 1; fi # so A edits no more
 $poseidon state
-$poseidon stop
+$poseidon stop                 # and still stops: every station does, always
 if wait $!; then exit 1; fi    # it was stopped, so it did not succeed
 $poseidon state | grep 'demo stopped'

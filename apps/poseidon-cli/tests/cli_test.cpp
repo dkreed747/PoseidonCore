@@ -72,7 +72,16 @@ struct CliTest : testing::Test {
     return printed;
   }
 
+  // The same from a second station: another file holds another client ID.
+  static std::pair<int, std::string> other(const std::string& arguments) {
+    setenv("POSEIDON_STATION", CLI_DIR "/station-b", 1);
+    auto result = poseidon(arguments);
+    setenv("POSEIDON_STATION", CLI_DIR "/station-a", 1);
+    return result;
+  }
+
   int library = setenv("POSEIDON_TREES", CLI_DIR "/trees", 1);  // before the Core starts
+  int station = setenv("POSEIDON_STATION", CLI_DIR "/station-a", 1);
   std::unique_ptr<Core> core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5");
 };
 
@@ -120,16 +129,52 @@ TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
   EXPECT_EQ(done("state"), "demo stopped, 0 faults\n");
 }
 
+TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
+  EXPECT_EQ(done("tree hop"), "hop revision 1\n1 MoveToWaypoint target=[4,0,0]\n");
+  const std::string mine = "control is with this station, ";
+  const std::string here = done("take").substr(mine.size(), 36);  // this station's ID
+  EXPECT_EQ(done("start demo"), "demo started\n");
+  EXPECT_EQ(done("set demo 4 target=[30,20,5] speed=2"), "demo is at revision 2, live\n");
+  const std::string added = done("insert 3 3 end MoveToWaypoint 'target=$nav.position'");
+  EXPECT_TRUE(added.starts_with("demo is at revision 3, live, new node ")) << added;
+  const std::string tree = done("tree demo");
+  EXPECT_EQ(tree.find("demo revision 3\n1 Sequence memory=false\n  2 PlatformReady"), 0) << tree;
+  EXPECT_NE(tree.find("\n    4 MoveToWaypoint speed=2 target=[30,20,5]\n"), std::string::npos);
+  EXPECT_TRUE(tree.ends_with(" MoveToWaypoint target=$nav.position\n")) << tree;
+  EXPECT_EQ(done("remove demo " + added.substr(added.rfind(' ') + 1)),
+            "demo is at revision 4, live\n");
+  EXPECT_EQ(done("set demo 4 speed"), "demo is at revision 5, live\n");  // back to its default
+  EXPECT_NE(done("tree demo").find(" 4 MoveToWaypoint target=[30,20,5]\n"), std::string::npos);
+
+  // A second station takes control. The first has kept its ID, and is refused all but a stop.
+  const std::string there = other("take").second.substr(mine.size(), 36);
+  EXPECT_NE(here, there);
+  const auto [refused, why] = poseidon("set demo 4 speed=1");
+  EXPECT_EQ(refused, 1);
+  EXPECT_TRUE(why.starts_with("poseidon: refused, permission denied: ")) << why;
+  EXPECT_EQ(poseidon("pass " + there).first, 1);  // only the holder passes control on
+  EXPECT_TRUE(done("state").ends_with("\ncontrol is with station " + there + "\n"));
+  EXPECT_EQ(done("stop"), "stopped\n");
+  EXPECT_EQ(other("pass " + here).second, "control is with station " + here + "\n");
+  EXPECT_EQ(done("take"), mine + here + "\n");
+  EXPECT_EQ(done("release"), "control is with nobody\n");
+  EXPECT_EQ(other("start hop").second, "hop started\n");
+}
+
 TEST_F(CliTest, SaysWhatItCannotDo) {
   EXPECT_TRUE(done("--help").starts_with("usage: poseidon"));
-  for (const char* wrong : {"", "fly", "start", "stop now", "start hop --now"}) {
+  for (const char* wrong :
+       {"", "fly", "start", "stop now", "start hop --now", "set demo 4", "pass"}) {
     const auto [code, printed] = poseidon(wrong);
     EXPECT_EQ(code, 2) << wrong;
     EXPECT_EQ(printed.find("usage: poseidon"), 0);
     EXPECT_NE(printed.find("\n  start <tree> [--watch]  starts a saved mission"),
               std::string::npos);
   }
-  const std::array<std::pair<const char*, const char*>, 3> refused{{
+  const std::array<std::pair<const char*, const char*>, 6> refused{{
+      {"tree nowhere", "poseidon: no saved tree is 'nowhere'"},
+      {"remove hop one", "poseidon: 'one' is not a node ID"},
+      {"pass me", "poseidon: not a UUID: 'me'"},
       {"start nowhere", "poseidon: no saved tree is 'nowhere'"},
       {"start LoiterFor", "poseidon: refused, wrong kind: 'LoiterFor' is a subtree"},
       {"--core auv2 trees", "poseidon: no Core is 'auv2'. There is auv1 (5b0c7a2e-"},
@@ -183,6 +228,7 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
 }
 
 TEST(Cli, SaysThatNoCoreAnswers) {
+  setenv("POSEIDON_STATION", CLI_DIR "/station-a", 1);
   setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);  // a peer of nobody: it opens, and is alone
   EXPECT_EQ(CliTest::poseidon("trees").second, "poseidon: no Core answers\n");
   setenv("ZENOH_CONFIG", CLI_DIR "/client.json5", 1);  // a client of a Core that is not there

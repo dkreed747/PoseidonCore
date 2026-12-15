@@ -20,7 +20,8 @@ brings the vehicle home.
 ![The demo track: a waypoint, a drift area and a loiter circle](docs/demo-track.png)
 
 `demo/live.sh` is the same mission live: it serves the Core, then flies it from the `poseidon`
-CLI as an operator does.
+CLI as two operators do. Station A moves a waypoint while the vehicle drives to it. Station B
+takes control, A's next edit is refused, and A's stop still stops.
 
 ## Develop
 
@@ -49,7 +50,16 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `nodes`, `trees` | List the node types with their ports, and the saved trees |
 | `start <tree> [--watch]` | Starts a saved mission, by name or library ID. `--watch` follows it to its end and exits 0 only if it succeeded |
 | `stop` | The operator's stop: ends the mission, or the fallback tree |
-| `state`, `watch` | Print the mission's state once, or follow the summary and every change event |
+| `state`, `watch` | Print the mission's state and who holds control once, or follow the summary and every change event |
+| `tree <mission>` | Prints a saved mission as the Core starts it: its revision, and every node with its ID and the ports it binds |
+| `set <mission> <node> <port=value>...` | Binds ports of a node: `speed=2`, `'target=[30,20,5]'`, `'target=$nav.position'` for a blackboard key (quoted, for the shell), `speed` alone for its default. Live if the mission is running |
+| `insert <mission> <parent> <position> <type> [port=value]...` | Adds a node among a parent's children, counted from 0. `end` puts it last |
+| `remove <mission> <node>` | Removes a node with everything below it |
+| `take`, `pass <station>`, `release` | Take control for this station, pass it to another by its ID, or give it up. While a station holds control no other starts or edits. Every station stops, always |
+
+A station is the client ID the CLI wrote at its first run, to the file `POSEIDON_STATION` names or
+`~/.config/poseidon/station`. `take` prints it. In compose it is kept in the `stations` volume, and
+`STATION=b` in front of a command is a second station.
 
 The image ships Core with the prebuilt plugins. To add a plugin, put its `.so` in
 `deploy/plugins/`, which is mounted at `/opt/poseidon/lib/poseidon/plugins/extra`. Core loads

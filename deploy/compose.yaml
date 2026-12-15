@@ -30,5 +30,11 @@ services:
     entrypoint: poseidon
     environment:
       ZENOH_CONFIG: /etc/poseidon/client.json5
+      # The file that holds this station's ID. A second station on this machine names another.
+      POSEIDON_STATION: /home/ubuntu/.config/poseidon/${STATION:-station}
     volumes:
       - ./config:/etc/poseidon:ro
+      - stations:/home/ubuntu/.config/poseidon
+
+volumes:
+  stations:
