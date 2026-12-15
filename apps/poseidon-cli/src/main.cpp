@@ -2,18 +2,27 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -24,6 +33,8 @@ namespace msg = poseidon::triton::v1;
 using poseidon::triton::Client;
 using poseidon::triton::kCommand;
 using poseidon::triton::kEdit;
+using poseidon::triton::uuid_bytes;
+using poseidon::triton::uuid_text;
 using Args = std::span<const std::string>;
 
 // An enum value in words: its name without the enum's own. RESULT_CODE_NOT_FOUND is "not found".
@@ -44,6 +55,41 @@ std::string word(Enum value) {
   return text;
 }
 
+// The whole of a text as a number, or nothing.
+template <class Number>
+std::optional<Number> number(std::string_view text) {
+  Number value{};
+  const char* last = std::to_address(text.end());
+  const auto [end, error] = std::from_chars(std::to_address(text.begin()), last, value);
+  return error == std::errc{} && end == last ? std::optional{value} : std::nullopt;
+}
+
+// This station's client: its ID is the UUID in the file $POSEIDON_STATION names, or in
+// ~/.config/poseidon/station. The first run writes it, so the station is the same in every run
+// after, and holds the control it took.
+Client station() {
+  const char* named = std::getenv("POSEIDON_STATION");
+  const char* home = std::getenv("HOME");
+  const std::filesystem::path file =
+      named != nullptr
+          ? std::filesystem::path{named}
+          : std::filesystem::path{home != nullptr ? home : "."} / ".config/poseidon/station";
+  std::string text;
+  std::string kept;
+  try {
+    kept = std::ifstream{file} >> text ? uuid_bytes(text) : "";
+  } catch (const std::runtime_error&) {  // never a reason not to stop a mission
+    std::cerr << "poseidon: " << file << " holds no station ID, so this station is a new one\n";
+  }
+  Client client{kept};
+  std::error_code failed;  // the write below says so
+  std::filesystem::create_directories(file.parent_path(), failed);
+  if (kept.empty() && !(std::ofstream{file} << uuid_text(client.id()) << '\n')) {
+    std::cerr << "poseidon: cannot write " << file << ", so this station is new at every run\n";
+  }
+  return client;
+}
+
 // What a command works with: the session, and the Core that --core chose.
 struct Cli {
   // The key prefix of the Core the commands go to: the one --core names, by name or by ID, or
@@ -56,7 +102,7 @@ struct Cli {
     int matches = 0;
     for (const msg::GetIdentityReply& found : client.cores()) {
       const std::string name = found.participant_name();
-      const std::string uuid = poseidon::triton::uuid_text(found.participant_id());
+      const std::string uuid = uuid_text(found.participant_id());
       names += std::format(" {} ({})", name, uuid);
       if (wanted.empty() || wanted == name || wanted == uuid) {
         prefix = poseidon::triton::key_prefix(found);
@@ -80,7 +126,7 @@ struct Cli {
   Reply call(const std::string& operation, const Request& request = {},
              std::chrono::milliseconds timeout = kEdit) {
     auto reply = client.call<Reply>(core() + operation, request, timeout);
-    if (reply.header().code() != msg::RESULT_CODE_OK) {
+    if (reply.header().code() != msg::RESULT_CODE_OK && reply.header().code() != allowed) {
       throw std::runtime_error(
           std::format("refused, {}: {}", word(reply.header().code()), reply.header().message()));
     }
@@ -96,8 +142,26 @@ struct Cli {
     return names;
   }
 
-  Client client;
-  std::string wanted;  // --core
+  // The library ID of a saved tree, named by its name or by that ID.
+  std::uint32_t saved(const std::string& tree) {
+    for (const auto& [library_id, name] : names()) {
+      if (name == tree || std::to_string(library_id) == tree) {
+        return library_id;
+      }
+    }
+    throw std::runtime_error("no saved tree is '" + tree + "'. `poseidon trees` lists them");
+  }
+  // A client, as an operator knows it.
+  [[nodiscard]] std::string who(const std::string& client_id) const {
+    if (client_id.empty()) {
+      return "nobody";
+    }
+    return (client_id == client.id() ? "this station, " : "station ") + uuid_text(client_id);
+  }
+
+  Client client = station();
+  msg::ResultCode allowed = msg::RESULT_CODE_OK;  // a refusal `call` hands back to its caller
+  std::string wanted;                             // --core
   std::string prefix;
 };
 
@@ -126,6 +190,10 @@ std::optional<msg::MissionState> print(const msg::ChangeEventBatch& batch,
     } else if (event.has_fault()) {
       std::cout << std::format("fault at node {}: {}\n", event.fault().node(),
                                event.fault().description());
+    } else if (event.has_control()) {
+      const std::string& holder = event.control().holder();
+      std::cout << "control is with "
+                << (holder.empty() ? "nobody" : "station " + uuid_text(holder)) << '\n';
     } else if (event.has_mission()) {
       const msg::MissionChanged& mission = event.mission();
       const auto name = names.find(mission.library_id());
@@ -203,8 +271,7 @@ int cores(Cli& cli, Args /*args*/) {
   const auto found = cli.client.cores();
   for (const msg::GetIdentityReply& core : found) {
     std::cout << std::format("{}  {}  core {}\n", core.participant_name(),
-                             poseidon::triton::uuid_text(core.participant_id()),
-                             core.core_version());
+                             uuid_text(core.participant_id()), core.core_version());
   }
   return found.empty() ? 1 : 0;
 }
@@ -233,14 +300,7 @@ int trees(Cli& cli, Args /*args*/) {
 
 int start(Cli& cli, Args args) {
   msg::StartMissionRequest request;
-  for (const auto& [library_id, name] : cli.names()) {
-    if (name == args[0] || std::to_string(library_id) == args[0]) {
-      request.set_library_id(library_id);
-    }
-  }
-  if (request.library_id() == 0) {
-    throw std::runtime_error("no saved tree is '" + args[0] + "'. `poseidon trees` lists them");
-  }
+  request.set_library_id(cli.saved(args[0]));
   // Subscribed before the start, so that not one event of the mission is missed.
   const Client::Feed feed = cli.client.subscribe(cli.core() + "status/*");
   const auto reply = cli.call<msg::StartMissionReply, msg::StartMissionRequest>("execution/start",
@@ -262,6 +322,9 @@ int state(Cli& cli, Args /*args*/) {
   const auto reply = cli.call<msg::GetMissionStateReply, msg::GetMissionStateRequest>(
       "execution/state", {}, kCommand);
   std::cout << line(reply.summary(), names) << '\n';
+  if (!reply.controller().empty()) {
+    std::cout << "control is with " << cli.who(reply.controller()) << '\n';
+  }
   return 0;
 }
 
@@ -271,7 +334,159 @@ int watch(Cli& cli, Args args) {
   return follow(cli, feed, Until::Killed);
 }
 
-// A command. Its usage holds its name and what it takes: every <argument>, perhaps each [option].
+// A literal as `tree` prints it and `set` reads it: true, 3, 1.5, [60,40,5], or else a string.
+std::string text(const msg::Value& value) {
+  switch (value.kind_case()) {
+    case msg::Value::kBoolValue:
+      return value.bool_value() ? "true" : "false";
+    case msg::Value::kIntValue:
+      return std::to_string(value.int_value());
+    case msg::Value::kFloatValue:
+      return std::format("{}", value.float_value());
+    case msg::Value::kListValue: {
+      std::string items;
+      for (const msg::Value& item : value.list_value().items()) {
+        items += (items.empty() ? "" : ",") + text(item);
+      }
+      return "[" + items + "]";
+    }
+    default:
+      return value.string_value();
+  }
+}
+msg::Value literal(std::string_view text) {
+  msg::Value value;
+  if (text.starts_with('[') && text.ends_with(']')) {
+    msg::ValueList& list = *value.mutable_list_value();
+    for (const auto part : std::views::split(text.substr(1, text.size() - 2), ',')) {
+      const std::string_view item{part};
+      *list.add_items() = literal(item.substr(std::min(item.find_first_not_of(' '), item.size())));
+    }
+  } else if (text == "true" || text == "false") {
+    value.set_bool_value(text == "true");
+  } else if (const auto whole = number<std::int64_t>(text)) {
+    value.set_int_value(*whole);
+  } else if (const auto real = number<double>(text); real && std::isfinite(*real)) {
+    value.set_float_value(*real);
+  } else {
+    value.set_string_value(std::string{text});
+  }
+  return value;
+}
+// port=value binds a port to a literal, port=$key to a blackboard key, port alone to its default.
+msg::PortBinding binding(std::string_view written) {
+  msg::PortBinding binding;
+  const std::size_t equals = written.find('=');
+  binding.set_port(std::string{written.substr(0, equals)});
+  if (equals != std::string_view::npos && written.substr(equals + 1).starts_with('$')) {
+    binding.set_key(std::string{written.substr(equals + 2)});
+  } else if (equals != std::string_view::npos) {
+    *binding.mutable_literal() = literal(written.substr(equals + 1));
+  }
+  return binding;
+}
+std::uint32_t node_id(const std::string& written) {
+  const auto node = number<std::uint32_t>(written);
+  if (!node) {
+    throw std::runtime_error("'" + written + "' is not a node ID. `poseidon tree` has them");
+  }
+  return *node;
+}
+
+msg::TreeDefinition get(Cli& cli, const std::string& name) {
+  msg::GetTreeRequest request;
+  request.set_library_id(cli.saved(name));
+  return cli.call<msg::GetTreeReply, msg::GetTreeRequest>("tree/get", request).tree();
+}
+
+void print(const msg::NodeDefinition& node, int depth) {
+  std::cout << std::format("{:{}}{} {}", "", depth * 2, node.id(), node.type());
+  for (const msg::PortBinding& port : node.ports()) {
+    std::cout << std::format(" {}={}", port.port(),
+                             port.has_key() ? "$" + port.key() : text(port.literal()));
+  }
+  std::cout << '\n';
+  for (const msg::NodeDefinition& child : node.children()) {
+    print(child, depth + 1);
+  }
+}
+
+int tree(Cli& cli, Args args) {
+  const msg::TreeDefinition tree = get(cli, args[0]);
+  std::cout << std::format("{} revision {}\n", tree.name(), tree.revision());
+  print(tree.root(), 0);
+  return 0;
+}
+
+// Sends the ops as one edit of a saved mission, made against the revision the Core has now. If
+// another client's edit came in between, it reads the revision again, three times at most.
+int edit(Cli& cli, const std::string& name, msg::EditTreeRequest request) {
+  for (int tries = 3;; --tries) {
+    const msg::TreeDefinition tree = get(cli, name);
+    request.set_library_id(tree.library_id());
+    request.set_base_revision(tree.revision());
+    cli.allowed = tries > 0 ? msg::RESULT_CODE_STALE_REVISION : msg::RESULT_CODE_OK;
+    const auto reply = cli.call<msg::EditTreeReply, msg::EditTreeRequest>("tree/edit", request);
+    if (reply.header().code() != msg::RESULT_CODE_OK) {
+      continue;
+    }
+    std::cout << std::format("{} is at revision {}{}", tree.name(), reply.revision(),
+                             reply.live() ? ", live" : "");
+    for (const std::uint32_t node : reply.assigned()) {
+      std::cout << ", new node " << node;
+    }
+    std::cout << '\n';
+    return 0;
+  }
+}
+
+int set(Cli& cli, Args args) {
+  msg::EditTreeRequest request;
+  for (const std::string& written : args.subspan(2)) {
+    msg::SetPort& set = *request.add_ops()->mutable_set();
+    set.set_node(node_id(args[1]));
+    *set.mutable_binding() = binding(written);
+  }
+  return edit(cli, args[0], std::move(request));
+}
+
+int insert(Cli& cli, Args args) {
+  msg::EditTreeRequest request;
+  msg::InsertNode& insert = *request.add_ops()->mutable_insert();
+  insert.set_parent(node_id(args[1]));
+  const auto position = number<std::uint32_t>(args[2]);
+  if (!position && args[2] != "end") {
+    throw std::runtime_error("'" + args[2] + "' is not a position: a number from 0, or `end`");
+  }
+  insert.set_position(position.value_or(UINT32_MAX));
+  insert.mutable_node()->set_type(args[3]);
+  for (const std::string& written : args.subspan(4)) {
+    *insert.mutable_node()->add_ports() = binding(written);
+  }
+  return edit(cli, args[0], std::move(request));
+}
+
+int remove(Cli& cli, Args args) {
+  msg::EditTreeRequest request;
+  request.add_ops()->mutable_remove()->set_node(node_id(args[1]));
+  return edit(cli, args[0], std::move(request));
+}
+
+// Asks the Core to give control to a client, or to nobody.
+int control(Cli& cli, const std::string& holder) {
+  msg::SetControlRequest request;
+  request.set_holder(holder);
+  const auto reply = cli.call<msg::SetControlReply, msg::SetControlRequest>("authority/control",
+                                                                            request, kCommand);
+  std::cout << "control is with " << cli.who(reply.holder()) << '\n';
+  return 0;
+}
+int take(Cli& cli, Args /*args*/) { return control(cli, cli.client.id()); }
+int pass(Cli& cli, Args args) { return control(cli, uuid_bytes(args[0])); }
+int release(Cli& cli, Args /*args*/) { return control(cli, {}); }
+
+// A command. Its usage holds its name and what it takes: every <argument>, perhaps each [option],
+// and with `...` any number more.
 struct Command {
   constexpr Command(std::string_view usage, int (*run)(Cli&, Args), std::string_view does)
       : usage{usage},
@@ -294,6 +509,16 @@ constexpr std::array kCommands{
     Command{"stop", stop, "stops the mission, or the fallback tree. The operator's stop"},
     Command{"state", state, "prints the state of the mission"},
     Command{"watch", watch, "follows the summary and the change events until killed"},
+    Command{"tree <mission>", tree,
+            "prints a saved mission: its revision, its nodes and their IDs"},
+    Command{"set <mission> <node> <port=value>...", set,
+            "binds ports of a node, live if the mission runs. port=$key, or port for its default"},
+    Command{"insert <mission> <parent> <position> <type> [port=value]...", insert,
+            "adds a node among a parent's children, from 0, or at the end"},
+    Command{"remove <mission> <node>", remove, "removes a node with everything below it"},
+    Command{"take", take, "takes control for this station: no other then starts or edits"},
+    Command{"pass <station>", pass, "passes control on to another station, by its ID"},
+    Command{"release", release, "gives control up: every station commands again"},
 };
 
 }  // namespace
@@ -317,13 +542,17 @@ int main(int argc, char** argv) {
       command != kCommands.end() && args.size() > command->least &&
       std::ranges::all_of(args.begin() + 1 + static_cast<std::ptrdiff_t>(command->least),
                           args.end(), [command](const std::string& option) {
-                            return command->usage.contains("[" + option + "]");
+                            return command->usage.contains("...") ||
+                                   command->usage.contains("[" + option + "]");
                           });
   if (!fits) {
     std::ostream& out = help ? std::cout : std::cerr;
     out << "usage: poseidon [--core <name|id>] <command>\n";
     for (const Command& known : kCommands) {
-      out << std::format("  {:<24}{}\n", known.usage, known.does);
+      // A long usage has a line of its own.
+      out << std::format(
+          "  {:<24}{}{}\n", known.usage, known.usage.size() > 22 ? "\n" : "",
+          known.usage.size() > 22 ? std::format("{:26}{}", "", known.does) : known.does);
     }
     return help ? 0 : 2;
   }

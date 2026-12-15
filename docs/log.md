@@ -2,6 +2,55 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 CLI: live edits and station handoff
+
+The CLI now does all the API does. `demo/live.sh` is the "complete single agent" demo, in CI.
+
+```mermaid
+sequenceDiagram
+  participant A as Station A
+  participant C as Poseidon Core
+  participant B as Station B
+  A->>C: take, start demo
+  A->>C: set demo 4 target=[30,20,5]
+  C-->>A: revision 2, live
+  B->>C: take
+  A->>C: set demo 4 speed=1
+  C-->>A: refused, permission denied
+  A->>C: stop
+  C-->>A: stopped
+```
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| A station is a file with one UUID, written at the first run: `$POSEIDON_STATION`, else `~/.config/poseidon/station` | Control outlives a run. A second station on one machine is a second file | One client ID per installation |
+| `Client` takes the ID. The CLI owns the file | The library still touches no disk | Not specified |
+| An edit command reads the mission, then edits against that revision. Stale: it reads again, three times at most | Node IDs survive edits, so `remove demo 7` means the same node whoever edited in between | The client holds the revision it read |
+| One command is one atomic edit: `set` with several ports, or one `insert`, or one `remove` | No edit script format to own | Batched ops |
+| `insert` adds one node with its ports. A branch is built insert by insert | No tree syntax to own on a command line | A node with children |
+| Values are written as `tree` prints them: `true`, `3`, `1.5`, `[60,40,5]`, `$key`, else a string | Copy from `tree`, paste into `set` | Not specified |
+| In compose the station files live in a named volume, and `STATION=b` picks another | `run --rm` throws the container away | Not specified |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| Replacing a node in one edit (remove and insert together) | Two commands, two revisions |
+| A way to write a string that reads as a number, a list or a key | `3` is sent as the integer 3 |
+| Node type names in `watch` | Node IDs, which `tree` explains |
+| A name for a station | Its UUID, which `take` prints |
+| Inserting a saved subtree | The Core refuses it as an unknown node type, though `nodes` lists it |
+
+**Pain points**
+
+- A station file that cannot be written, or holds no ID, leaves the CLI with a new ID. It warns
+  and goes on, because a stop must never wait on a file. A `take` can then hold control for one
+  command.
+- Two first runs at once write two IDs to one file. The later one wins.
+- Station B's first `take` in the demo is also what creates B. `pass` needs B's ID first.
+
 ## 2026-12-15 The `poseidon` command-line client
 
 `poseidon` lists, starts, stops and watches a served Core. `deploy/compose.yaml` now serves, and
@@ -26,9 +75,7 @@ poseidon [--core <name|id>]  cores | nodes | trees | start <tree> [--watch] | st
 
 | Missing | Until then |
 | --- | --- |
-| A client ID that outlives the run | `watch` does not say who sent a command |
 | The server's reply cache | A start retried after a lost reply prints "is already running" |
-| Commands for `tree/get`, `tree/edit` and `authority/control`, and node names in `watch` | Node IDs. Live edits and handoff have no CLI yet |
 | The link multiplier, the Bulk timeout class | 2 s for commands, 5 s for lists, doubled on each of three retries |
 
 **Pain points**

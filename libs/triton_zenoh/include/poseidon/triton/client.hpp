@@ -25,6 +25,8 @@ struct Answer {
 
 // The 36 characters of a UUID held as 16 bytes, as it is in a key.
 std::string uuid_text(const std::string& bytes);
+// The other way. Throws std::runtime_error for anything but a lowercase UUID.
+std::string uuid_bytes(const std::string& text);
 // The key every operation of that Core starts with: poseidon/<id>/v1/
 std::string key_prefix(const v1::GetIdentityReply& core);
 
@@ -35,8 +37,10 @@ class Client {
   using Feed = zenoh::Subscriber<zenoh::channels::FifoHandler<zenoh::Sample>>;
 
   // Opens the Zenoh session, configured by the file $ZENOH_CONFIG names if it is set. Tries for
-  // ten seconds, since the Core may still be starting, then throws std::runtime_error.
-  Client();
+  // ten seconds, since the Core may still be starting, then throws std::runtime_error. The
+  // client ID is 16 bytes a caller kept from an earlier Client, or new and random.
+  explicit Client(std::string client_id = {});
+  [[nodiscard]] const std::string& id() const { return id_; }
   [[nodiscard]] const zenoh::Session& session() const { return session_; }
   // The header of a new request from this client.
   [[nodiscard]] v1::RequestHeader header() const;
@@ -67,7 +71,7 @@ class Client {
                                 std::chrono::milliseconds timeout) const;
 
   zenoh::Session session_;
-  std::string id_;  // the client ID: 16 random bytes, new with every Client
+  std::string id_;
 };
 
 }  // namespace poseidon::triton

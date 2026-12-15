@@ -1,7 +1,9 @@
 #include "poseidon/triton/client.hpp"
 
+#include <charconv>
 #include <cstdlib>
 #include <format>
+#include <memory>
 #include <random>
 #include <thread>
 #include <variant>
@@ -51,11 +53,27 @@ std::string uuid_text(const std::string& bytes) {
   return text;
 }
 
+std::string uuid_bytes(const std::string& text) {
+  std::string bytes;
+  for (std::size_t at = 0; at + 2 <= text.size(); at += 2) {
+    at += text[at] == '-' ? 1 : 0;
+    unsigned char byte = 0;
+    const std::string_view pair = std::string_view{text}.substr(at, 2);
+    std::from_chars(std::to_address(pair.begin()), std::to_address(pair.end()), byte, 16);
+    bytes.push_back(static_cast<char>(byte));
+  }
+  if (bytes.size() != 16 || uuid_text(bytes) != text) {
+    throw std::runtime_error("not a lowercase UUID: '" + text + "'");
+  }
+  return bytes;
+}
+
 std::string key_prefix(const v1::GetIdentityReply& core) {
   return "poseidon/" + uuid_text(core.participant_id()) + "/v1/";
 }
 
-Client::Client() : session_{open()}, id_{random_id()} {}
+Client::Client(std::string client_id)
+    : session_{open()}, id_{client_id.empty() ? random_id() : std::move(client_id)} {}
 
 v1::RequestHeader Client::header() const {
   v1::RequestHeader header;
