@@ -65,9 +65,9 @@ struct Tree {
 };
 
 // The tree, or every reason it cannot run: an unknown node type or port, a wrong child count, a
-// type mismatch, a required input left unbound, a key nobody declares, provides or writes, an id
-// used twice, more than kMaxNodes or kMaxDepth. An error names a node by its id, or by its index
-// when it has none.
+// type mismatch, a literal its port's check refuses, a required input left unbound, a key nobody
+// declares, provides or writes, an id used twice, more than kMaxNodes or kMaxDepth. An error names
+// a node by its id, or by its index when it has none.
 std::expected<Tree, std::vector<std::string>> compile(const TreeDef& def, const Registry& registry);
 
 // Registers Sequence, Fallback and Parallel.

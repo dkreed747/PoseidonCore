@@ -28,9 +28,12 @@ void check(const NodeManifest& manifest) {
   for (const Port& port : manifest.ports) {
     const std::string where = manifest.name + "." + port.name;
     require(names.insert(port.name).second, where + ": duplicate port");
-    const auto* literal = std::get_if<Value>(&port.fallback);
-    require(literal == nullptr || coerce(*literal, port.type).has_value(),
-            where + ": default is not a " + std::string{type_name(port.type)});
+    if (const auto* literal = std::get_if<Value>(&port.fallback)) {
+      const std::optional<Value> typed = coerce(*literal, port.type);
+      require(typed.has_value(), where + ": default is not a " + std::string{type_name(port.type)});
+      require(!typed || port.check == nullptr || port.check(*typed).empty(),
+              where + ": default is not what the port's check takes");
+    }
   }
 }
 

@@ -2,6 +2,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -95,6 +96,14 @@ class OneShot : public poseidon::Node {
   std::optional<Status> result_;
 };
 
+// The ports' checks, which the Core asks before a tree runs.
+std::string_view at_least_one(const poseidon::Value& value) {
+  return std::get<std::int64_t>(value) >= 1 ? "" : "1 or more";
+}
+std::string_view not_negative(const poseidon::Value& value) {
+  return std::get<double>(value) >= 0 ? "" : "zero or more";  // false for NaN
+}
+
 using Factory = std::unique_ptr<poseidon::Node> (*)();
 
 poseidon::NodeManifest decorator(Factory factory, std::string name, std::string description,
@@ -116,15 +125,16 @@ POSEIDON_PLUGIN(registry) {
       decorator(make<Final<Success, Success>>, "ForceSuccess", "Succeeds when the child ends."));
   registry.add(
       decorator(make<Final<Failure, Failure>>, "ForceFailure", "Fails when the child ends."));
-  registry.add(decorator(make<Loop<Failure>>, "Retry",
-                         "Runs a failing child again, up to a number of runs.",
-                         {poseidon::in("times", Type::Int, "Runs before the failure stands.")}));
+  registry.add(decorator(
+      make<Loop<Failure>>, "Retry", "Runs a failing child again, up to a number of runs.",
+      {poseidon::in("times", Type::Int, "Runs before the failure stands.", {}, at_least_one)}));
   registry.add(decorator(
       make<Loop<Success>>, "Repeat", "Runs a succeeding child again, for a number of runs.",
-      {poseidon::in("times", Type::Int, "Successful runs before it succeeds.")}));
-  registry.add(decorator(
-      make<Timeout>, "Timeout", "Fails a child that runs for too long.",
-      {poseidon::in("seconds", Type::Float, "The longest the child may run, in seconds.")}));
+      {poseidon::in("times", Type::Int, "Successful runs before it succeeds.", {}, at_least_one)}));
+  registry.add(
+      decorator(make<Timeout>, "Timeout", "Fails a child that runs for too long.",
+                {poseidon::in("seconds", Type::Float, "The longest the child may run, in seconds.",
+                              {}, not_negative)}));
   registry.add(decorator(
       make<Guard>, "Guard", "Ticks the child only while a condition holds, and fails otherwise.",
       {poseidon::in("condition", Type::Bool, "Bind to the key that allows the child to run.")}));

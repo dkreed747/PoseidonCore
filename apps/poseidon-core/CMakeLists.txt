@@ -71,7 +71,7 @@ file(WRITE ${api}/trees/hop.yaml
 file(WRITE ${api}/trees/route.yaml
   "poseidon: 1\ntree: route\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: [10, 0, 0], speed: 2 } }, { type: MoveToWaypoint, ports: { target: [500, 0, 0], speed: 2 } }] }\n")
 file(WRITE ${api}/trees/sink.yaml
-  "poseidon: 1\ntree: sink\nroot: { type: PlatformReady, ports: { reserve: 2 } }\n")
+  "poseidon: 1\ntree: sink\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
 file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: Nowhere }\n")
 # A fallback tree that flies for minutes, so the test can find it flying and stop it.
 file(WRITE ${api}/fallback.yaml

@@ -20,7 +20,8 @@ class TickContext {
  public:
   virtual ~TickContext() = default;
 
-  // The value bound to an input port, or null when the bound key has never been written.
+  // The value bound to an input port, or null when the bound key has never been written. Throws
+  // if the key's value is not what the port's check takes, which fails the node with a fault.
   [[nodiscard]] virtual const Value* input(std::string_view port) const = 0;
   virtual void output(std::string_view port, Value value) = 0;
 

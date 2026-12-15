@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <map>
@@ -27,6 +28,7 @@ constexpr std::uint32_t kSchemaRevision = 3;  // 3: authority/control and base_r
 constexpr double kSummaryPeriod = 1.0;        // seconds
 constexpr std::size_t kWaitingRequests = 16;  // per operation. Zenoh holds the rest back
 constexpr int kMaxOps = 256;  // in one edit, each of which walks the tree on the tick thread
+constexpr std::size_t kRemembered = 64;  // replies to commands, for the client that asks again
 
 // The 16 bytes of a UUID written as text.
 std::string uuid_bytes(const std::string& text) {
@@ -115,6 +117,12 @@ NodeDef* find(NodeDef& node, std::uint32_t wanted) {
     found = find(node.children[child], wanted);
   }
   return found;
+}
+// Whether a saved tree is named at or below `node`.
+bool uses(const NodeDef& node, const Library& library) {
+  return library.contains(node.type) ||
+         std::ranges::any_of(node.children,
+                             [&library](const NodeDef& child) { return uses(child, library); });
 }
 // Takes the node with that ID, and all below it, out from under `node`.
 bool remove(NodeDef& node, std::uint32_t wanted) {
@@ -286,6 +294,7 @@ struct Api::State {
   // without the two IDs gets INVALID_ARGUMENT, unless the operation is for anyone. An operation
   // for the holder is refused to every other client while one holds control. Everything else
   // gets what `handle` fills in. The
+  // A start or an edit sent again under its request ID gets its first reply again. The
   // reply is on the operation's own key, so that a query with a wildcard, which several Cores and
   // several operations answer, gets every answer under its own name.
   template <class Request, class Reply>
@@ -308,17 +317,38 @@ struct Api::State {
                                        request.header().request_id().size() != 16)) {
             refuse(reply, msg::RESULT_CODE_INVALID_ARGUMENT,
                    "the header needs a client_id and a request_id");
-          } else if (from == From::Holder && !holder.empty() &&
-                     holder != request.header().client_id()) {
-            refuse(reply, msg::RESULT_CODE_PERMISSION_DENIED,
-                   "another client holds control of this Core");
-          } else {
+          } else if (from != From::Holder) {
             (this->*handle)(engine, request, reply);
+          } else if (!again(request.header(), key, reply)) {
+            if (!holder.empty() && holder != request.header().client_id()) {
+              refuse(reply, msg::RESULT_CODE_PERMISSION_DENIED,
+                     "another client holds control of this Core");
+            } else {
+              (this->*handle)(engine, request, reply);
+            }
+            answered.back().second = reply.SerializeAsString();
           }
           zenoh::Query::ReplyOptions sent;
           sent.encoding = encoding(reply);
           query.reply(zenoh::KeyExpr{key}, reply.SerializeAsString(), std::move(sent));
         });
+  }
+
+  // A client that got no reply sends its command again, under the same request ID. True if this
+  // is such a request: the reply is then the one the first got, and nothing is done twice.
+  // False: the request is new, and the last of `answered` waits for its reply.
+  bool again(const msg::RequestHeader& header, const std::string& key,
+             google::protobuf::Message& reply) {
+    std::string asked = header.client_id() + header.request_id() + key;
+    const auto found = std::ranges::find(answered, asked, &decltype(answered)::value_type::first);
+    if (found != answered.end()) {
+      return reply.ParseFromString(found->second);
+    }
+    if (answered.size() == kRemembered) {
+      answered.pop_front();
+    }
+    answered.emplace_back(std::move(asked), std::string{});
+    return false;
   }
 
   // NOLINTNEXTLINE(readability-make-member-function-const): the shape of every operation
@@ -442,8 +472,24 @@ struct Api::State {
     *mission = std::move(next);
     reply.set_revision(mission->revision);
   }
+  // Puts the nodes of each saved subtree the node names in the place of its name, as the mission
+  // had it done at its first read. Returns what is wrong with a use, or nothing.
+  [[nodiscard]] std::string inlined(NodeDef& node) const {
+    if (!uses(node, *library)) {
+      return {};
+    }
+    auto whole = expand({.name = "", .keys = {}, .root = node}, *library, *registry);
+    if (!whole) {
+      return whole.error().front();
+    }
+    if (!whole->keys.empty()) {  // engine.edit takes no new keys
+      return "a subtree with keys of its own cannot be inserted yet";
+    }
+    node = std::move(whole->root);
+    return {};
+  }
   // One op on the draft. Returns what is wrong with it, or nothing.
-  static std::string apply(Draft& next, const msg::EditOp& change, msg::EditTreeReply& reply) {
+  std::string apply(Draft& next, const msg::EditOp& change, msg::EditTreeReply& reply) const {
     NodeDef& root = next.def.root;
     if (change.has_set()) {
       NodeDef* node = find(root, change.set().node());
@@ -460,6 +506,9 @@ struct Api::State {
       std::optional<NodeDef> node = read(change.insert().node());
       if (parent == nullptr || !node) {
         return parent == nullptr ? "insert: no such parent" : "insert: not a value a port can take";
+      }
+      if (const std::string wrong = inlined(*node); !wrong.empty()) {
+        return "insert: " + wrong;
       }
       number(*node, next, reply.mutable_assigned());
       const std::size_t position =
@@ -631,6 +680,8 @@ struct Api::State {
   msg::ChangeEventBatch batch;  // the events since the last one sent
   std::string commander;        // the client whose command last changed the mission
   std::string holder;           // the client that holds control. Empty: nobody, so anyone commands
+  // The last starts and edits, each as client ID + request ID + key, and the reply it got.
+  std::deque<std::pair<std::string, std::string>> answered;
   // A start, a stop or a live edit was applied since the last tick. The requests behind it wait for
   // the tick, so the engine's events never mix two commands.
   bool commanded = false;
