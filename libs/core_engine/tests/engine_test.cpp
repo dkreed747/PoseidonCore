@@ -309,6 +309,7 @@ TEST(EngineSettings, EachIoIsMadeWithTheSettingsFiledUnderItsName) {
   const Engine engine{registry, {}, {{"left", {{"gain", 2.0}}}}};
   EXPECT_EQ(made.at("left"), (Settings{{"gain", 2.0}}));
   EXPECT_TRUE(made.at("right").empty());
+  EXPECT_THROW((Engine{registry, {}, {{"lefft", {}}}}), std::invalid_argument);  // a typo
 }
 
 }  // namespace

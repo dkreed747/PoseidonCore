@@ -10,9 +10,13 @@
 // keeps the last word: when `autopilot.engaged` is false it is not following the setpoints.
 namespace poseidon {
 
+// How long a profile key stays in force, in seconds.
+inline constexpr double kPlatformMaxAge = 1;
+
 // Frames and units: positions are [north, east, depth] in metres in a local frame, headings are
 // degrees true in [0, 360), speeds are m/s.
-inline std::vector<Key> platform_telemetry(double max_age_s = 1) {
+inline std::vector<Key> platform_telemetry() {
+  const double max_age_s = kPlatformMaxAge;
   return {
       telemetry("nav.position", Type::Vec, "[north, east, depth], metres", max_age_s),
       telemetry("nav.heading", Type::Float, "Degrees true", max_age_s),
@@ -28,7 +32,8 @@ inline std::vector<Key> platform_telemetry(double max_age_s = 1) {
 
 // A setpoint the tree stops writing holds for `max_age_s`, then becomes its failsafe: stop,
 // surface, payload off. Heading has none, so the platform holds the heading it has.
-inline std::vector<Key> platform_commands(double max_age_s = 1) {
+inline std::vector<Key> platform_commands() {
+  const double max_age_s = kPlatformMaxAge;
   return {
       command("autopilot.heading", Type::Float, "Degrees true", max_age_s, std::nullopt),
       command("autopilot.speed", Type::Float, "Speed through the water, m/s", max_age_s, 0.0),

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -8,6 +9,8 @@
 #include <string_view>
 #include <utility>
 
+#include "poseidon/core/engine/engine.hpp"
+#include "poseidon/platform.hpp"
 #include "poseidon/registry.hpp"
 
 extern "C" void poseidon_register(poseidon::Registry& registry);
@@ -72,6 +75,8 @@ TEST_F(SimTest, ReportsEveryProfileKeyFromTheStart) {
   EXPECT_EQ(world.position(), (Vec{5, 6, 7}));
   EXPECT_EQ(world.at<double>("nav.heading"), 45);  // an int setting is taken as a float
   EXPECT_FALSE(world.at<bool>("comms.connected"));
+  make({{"heading", -90.0}});
+  EXPECT_EQ(world.at<double>("nav.heading"), 270);
 }
 
 TEST_F(SimTest, DrivesAlongTheCommandedHeadingAtTheCommandedSpeed) {
@@ -96,6 +101,21 @@ TEST_F(SimTest, TurnsTheShortWayAtALimitedRate) {
               1e-9);  // 10 deg/s, via north
   run(5);
   EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 20);
+}
+
+TEST_F(SimTest, ASetpointThatIsNotANumberCountsAsNotCommanded) {
+  make({{"start", Vec{0, 0, 5}}});
+  world.commanded = {{"autopilot.heading", 90.0}, {"autopilot.speed", 1.0}};
+  run(3);
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  world.commanded = {
+      {"autopilot.heading", nan}, {"autopilot.speed", inf}, {"autopilot.depth", nan}};
+  run(3);
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 30);  // held
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 0);     // stopped
+  EXPECT_DOUBLE_EQ(world.position()[2], 5);               // held
+  EXPECT_TRUE(std::isfinite(world.position()[0]) && std::isfinite(world.position()[1]));
 }
 
 TEST_F(SimTest, DivesAndLosesItsRadioThenSurfacesWhenTheSetpointIsGone) {
@@ -152,13 +172,83 @@ TEST_F(SimTest, TheSameTicksGiveTheSameTrack) {
     return world.seen;
   };
   const auto first = mission();
-  EXPECT_NE(std::get<Vec>(first.at("nav.position")), (Vec{0, 0, 0}));
   EXPECT_EQ(mission(), first);
+  // Pinned, so a change to the model or its integration order shows up here.
+  const Vec& end = std::get<Vec>(first.at("nav.position"));
+  EXPECT_NEAR(end[0], -9.451640, 1e-6);
+  EXPECT_NEAR(end[1], 21.066513, 1e-6);
+  EXPECT_NEAR(end[2], 4, 1e-6);
 }
 
 TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
   EXPECT_THROW(make({{"curent", Vec{0, 0.5}}}), std::invalid_argument);
   EXPECT_THROW(make({{"current", 0.5}}), std::invalid_argument);
   EXPECT_THROW(make({{"current", Vec{0.5}}}), std::invalid_argument);
+  for (const char* rate : {"max_speed", "acceleration", "turn_rate", "dive_rate", "battery",
+                           "battery_wh", "hotel_w", "payload_w", "propulsion_w"}) {
+    EXPECT_THROW(make({{rate, -1.0}}), std::invalid_argument) << rate;
+  }
+  EXPECT_THROW(make({{"battery", 5.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"battery_wh", 0.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"heading", std::numeric_limits<double>::quiet_NaN()}}),
+               std::invalid_argument);
+}
+
+// Writes its two setpoints every tick, for as long as the mission runs.
+struct Cruise : poseidon::Node {
+  poseidon::Status tick(poseidon::TickContext& ctx) override {
+    ctx.output("speed", 1.0);
+    ctx.output("depth", 5.0);
+    return poseidon::Status::Running;
+  }
+};
+
+TEST_F(SimTest, UnderTheEngineItStopsAndSurfacesOnceTheSetpointsAgeOut) {
+  using poseidon::out;
+  using poseidon::Ref;
+  using poseidon::Type;
+  registry.add(
+      poseidon::NodeManifest{.name = "Cruise",
+                             .kind = poseidon::Kind::Action,
+                             .description = "",
+                             .ports = {out("speed", Type::Float, "", Ref{"autopilot.speed"}),
+                                       out("depth", Type::Float, "", Ref{"autopilot.depth"})},
+                             .make = poseidon::make<Cruise>});
+  Vec position;
+  double speed = 0;
+  const auto sink = [&](double /*now*/, const std::vector<poseidon::Event>& events) {
+    for (const poseidon::Event& event : events) {
+      const auto* written = std::get_if<poseidon::KeyWritten>(&event);
+      if (written != nullptr && written->key == "nav.position") {
+        position = std::get<Vec>(written->value);
+      } else if (written != nullptr && written->key == "nav.speed") {
+        speed = std::get<double>(written->value);
+      }
+    }
+  };
+  poseidon::Engine engine{registry, sink, {{"sim", {{"start", Vec{0, 0, 5}}}}}};
+  const auto fly = [&engine, this](double seconds) {
+    for (const int end = world.ticks + static_cast<int>(std::lround(seconds * 10));
+         world.ticks < end;) {
+      engine.tick(++world.ticks * 0.1);
+    }
+  };
+  auto tree = poseidon::compile(
+      {.name = "cruise", .keys = {}, .root = {.type = "Cruise", .ports = {}, .children = {}}},
+      registry);
+  ASSERT_TRUE(tree.has_value()) << tree.error().front();
+  engine.start(*std::move(tree));
+  fly(10);
+  EXPECT_GT(position[0], 7);
+  EXPECT_DOUBLE_EQ(position[2], 5);  // the start setting reached the simulator
+  EXPECT_DOUBLE_EQ(speed, 1);
+
+  engine.stop();
+  fly(poseidon::kPlatformMaxAge - 0.2);
+  EXPECT_DOUBLE_EQ(speed, 1);  // the last setpoints are still in force
+  EXPECT_DOUBLE_EQ(position[2], 5);
+  fly(15);  // then the failsafes: stop and surface
+  EXPECT_DOUBLE_EQ(speed, 0);
+  EXPECT_DOUBLE_EQ(position[2], 0);
 }
 }  // namespace

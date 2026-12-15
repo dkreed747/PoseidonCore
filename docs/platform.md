@@ -51,7 +51,8 @@ Declared once, in `libs/forge/include/poseidon/platform.hpp`. Positions are
 
 `plugins/sim` is the Io named `sim`: a kinematic vehicle with rate limits, an ocean current and a
 battery. It has no clock and no thread. Each `send` advances it to the tick's time, so the same
-ticks always give the same track, at any speed.
+ticks always give the same track, however fast they are run. The track does depend on the tick
+period: 10 Hz and 20 Hz runs differ slightly.
 
 | Setting | Default | |
 | --- | --- | --- |
@@ -66,7 +67,8 @@ ticks always give the same track, at any speed.
 - A flat battery is the simulator's frontseat override: it stops, surfaces and reports
   `autopilot.engaged = false`, whatever the tree commands.
 - `comms.connected` is true within 1 m of the surface.
-- An unknown setting or a value of the wrong shape fails at startup.
+- An unknown setting, a value of the wrong shape, a negative rate, power or capacity, or a
+  `battery` outside 0 to 1 fails at startup.
 
 ## Plugging in another platform
 

@@ -44,6 +44,13 @@ poseidon::Settings merged(const poseidon::Settings& given) {
     if (!fitted || (list != nullptr && list->size() != std::get<Vec>(known->second).size())) {
       throw std::invalid_argument("sim: setting '" + name + "' has the wrong type or length");
     }
+    // Rates, powers and capacity are never negative, and only the heading may be any angle.
+    const auto* number = std::get_if<double>(&*fitted);
+    if (number != nullptr &&
+        (!std::isfinite(*number) || (*number < 0 && name != "heading") ||
+         (*number > 1 && name == "battery") || (*number == 0 && name == "battery_wh"))) {
+      throw std::invalid_argument("sim: setting '" + name + "' is out of range");
+    }
     known->second = *std::move(fitted);
   }
   return all;
@@ -54,6 +61,9 @@ double approach(double value, double target, double step) {
   return value + std::clamp(target - value, -step, step);
 }
 
+// The same heading in [0, 360).
+double wrapped(double degrees) { return degrees - (360 * std::floor(degrees / 360)); }
+
 // A kinematic vehicle: it follows the setpoints at limited rates, is carried by the current and
 // drains a battery. It has no clock and no thread. Each send advances it to the tick's time, so
 // the same ticks always give the same track.
@@ -63,15 +73,17 @@ class Sim final : public poseidon::Io {
       : ingest_{&ingest},
         set_{merged(settings)},
         position_{std::get<Vec>(set_.at("start"))},
-        heading_{num("heading")},
+        heading_{wrapped(num("heading"))},
         battery_{num("battery")} {
     move(0);
   }
 
   void send(const poseidon::Commands& commands) override {
+    // A setpoint that is missing or not a number counts as not commanded.
     const auto wanted = [&commands](std::string_view key, double otherwise) {
       const Value* value = commands.get(key);
-      return value == nullptr ? otherwise : std::get<double>(*value);
+      return value != nullptr && std::isfinite(std::get<double>(*value)) ? std::get<double>(*value)
+                                                                         : otherwise;
     };
     const Value* payload = commands.get("payload.enable");
     const double step = std::max(0.0, commands.now() - time_.value_or(commands.now()));
@@ -87,8 +99,8 @@ class Sim final : public poseidon::Io {
 
     speed_ = approach(speed_, std::clamp(speed, 0.0, num("max_speed")), num("acceleration") * step);
     // The short way round, then back into [0, 360).
-    heading_ = approach(heading_, heading_ + std::remainder(turn, 360), num("turn_rate") * step);
-    heading_ -= 360 * std::floor(heading_ / 360);
+    heading_ =
+        wrapped(approach(heading_, heading_ + std::remainder(turn, 360), num("turn_rate") * step));
     position_[2] = approach(position_[2], std::max(depth, 0.0), num("dive_rate") * step);
     const double watts = num("hotel_w") + (payload_ ? num("payload_w") : 0) +
                          (num("propulsion_w") * speed_ * speed_ * speed_);

@@ -75,6 +75,11 @@ class Engine::Context final : public TickContext {
 Engine::Engine(const Registry& registry, EventSink sink,
                const std::map<std::string, Settings, std::less<>>& io_settings)
     : board_{registry}, sink_{std::move(sink)} {
+  for (const auto& [name, settings] : io_settings) {
+    if (!std::ranges::contains(registry.ios(), name, &IoManifest::name)) {
+      throw std::invalid_argument("settings for '" + name + "', which is not a registered Io");
+    }
+  }
   for (const IoManifest& manifest : registry.ios()) {
     const auto found = io_settings.find(manifest.name);
     ios_.push_back(manifest.make(*this, found == io_settings.end() ? Settings{} : found->second));
