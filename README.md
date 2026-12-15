@@ -12,6 +12,8 @@ docker compose -f demo/compose.yaml up --build   # DEMO_UID=$(id -u) first if yo
 
 Flies `demo/mission.yaml` headless in the simulator set up by `demo/platform.yaml`, and writes
 `demo/out/track.csv` and `demo/out/track.png`. Edit either file and run it again.
+`PLATFORM=fault.yaml` in front injects a fault: the mission fails and `demo/fallback.yaml`
+brings the vehicle home.
 
 ![The demo track: a waypoint, a drift area and a loiter circle](docs/demo-track.png)
 
@@ -43,7 +45,7 @@ every `.so` in the plugin directory and below it, and refuses to start if any pl
 | Command | Does |
 | --- | --- |
 | `poseidon-core` | Prints the catalog of nodes and platform I/O |
-| `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end and records the track. Exits 0 if the mission succeeded |
+| `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end, then the fallback tree if it failed, and records the track. Exits 0 if the mission succeeded |
 
 ## Write a plugin
 
@@ -66,8 +68,8 @@ cmake -S . -B build -G Ninja && cmake --build build
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
 | `plugins/example/` | The smallest plugin, to copy. Not in the image |
 | `plugins/sim/` | The simulated vehicle, prebuilt into the image. See `docs/platform.md` |
-| `plugins/behaviors/` | MoveToWaypoint, Drift and Loiter, prebuilt into the image |
+| `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter and the PlatformReady guard, prebuilt into the image |
 | `libs/core_yaml/` | Mission and platform files |
-| `demo/` | The demo mission, its ocean, the plot script and the compose file that runs them |
+| `demo/` | The demo mission, its fallback tree, its ocean, the plot script and the compose file that runs them |
 | `docker/Dockerfile` | Stages `toolchain`, `build`, `runtime`, `demo`, `workbench` |
 | `deploy/compose.yaml` | Runs the `runtime` image with the plugin mount |

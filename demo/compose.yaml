@@ -1,6 +1,6 @@
 # Run from the repository root: docker compose -f demo/compose.yaml up --build
 # Flies mission.yaml in the simulator described by platform.yaml and draws out/track.png. Edit
-# either file and run it again. The image only changes when the Core does.
+# either file and run it again. PLATFORM=fault.yaml flies the same mission with a fault injected. The image only changes when the Core does.
 services:
   demo:
     image: poseidon-demo
@@ -16,5 +16,6 @@ services:
     command:
       - |
         mkdir -p out
-        poseidon-core mission.yaml out/track.csv platform.yaml
-        python3 plot.py mission.yaml out/track.csv out/track.png platform.yaml
+        poseidon-core mission.yaml out/track.csv ${PLATFORM:-platform.yaml} && flown=0 || flown=$$?
+        python3 plot.py mission.yaml out/track.csv out/track.png ${PLATFORM:-platform.yaml}
+        exit $$flown  # 0 only if the mission itself succeeded

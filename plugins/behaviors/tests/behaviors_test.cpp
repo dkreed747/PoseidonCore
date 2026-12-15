@@ -21,11 +21,15 @@ struct Behaviors : testing::Test {
   Behaviors() {
     EXPECT_EQ(load_plugins(SIM_DIR, registry), std::vector<std::string>{});
     EXPECT_EQ(load_plugins(PLUGIN_DIR, registry), std::vector<std::string>{});
+    add_composites(registry);
   }
 
   // Starts a one-node mission in an ocean with the given settings.
   void start(std::string type, std::map<std::string, Binding, std::less<>> ports,
              const Settings& ocean = {}) {
+    start(NodeDef{.type = std::move(type), .ports = std::move(ports), .children = {}}, ocean);
+  }
+  void start(NodeDef root, const Settings& ocean = {}) {
     engine = std::make_unique<Engine>(
         registry,
         [this](double /*now*/, const std::vector<Event>& events) {
@@ -38,11 +42,7 @@ struct Behaviors : testing::Test {
           }
         },
         std::map<std::string, Settings, std::less<>>{{"sim", ocean}});
-    auto tree =
-        compile({.name = "test",
-                 .keys = {},
-                 .root = {.type = std::move(type), .ports = std::move(ports), .children = {}}},
-                registry);
+    auto tree = compile({.name = "test", .keys = {}, .root = std::move(root)}, registry);
     ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
     engine->start(*std::move(tree));
   }
@@ -205,5 +205,35 @@ TEST_F(Behaviors, ABadInputFailsTheBehaviorBeforeItWritesASetpoint) {
                  seen.contains("autopilot.depth"))
         << type;
   }
+}
+
+// Loiter under the guard, as a mission would fly it.
+NodeDef guarded(double reserve) {
+  return {.type = "Sequence",
+          .ports = {{"memory", false}},
+          .children = {{.type = "PlatformReady", .ports = {{"reserve", reserve}}, .children = {}},
+                       {.type = "Loiter", .ports = {{"center", Vec{0, 20, 0}}}, .children = {}}}};
+}
+
+TEST_F(Behaviors, PlatformReadyFailsTheMissionWhenTheOperatorStopsTheVehicle) {
+  start(guarded(0), {{"stop_at", 20.0}});
+  EXPECT_EQ(run(19), Status::Running);
+  EXPECT_GT(at<double>("nav.speed"), 0.4);
+  EXPECT_EQ(run(5), Status::Failure);
+  EXPECT_NEAR(ticks * 0.1, 20, 0.25);
+  EXPECT_FALSE(at<bool>("autopilot.engaged"));
+  for (int idle = 0; idle < 50; ++idle) {
+    EXPECT_EQ(engine->tick(++ticks * 0.1), std::nullopt);
+  }
+  EXPECT_EQ(at<double>("nav.speed"), 0);  // halted
+  EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
+TEST_F(Behaviors, PlatformReadyFailsTheMissionAtTheBatteryReserve) {
+  start(guarded(0.5), {{"battery_wh", 1.0}});  // 30 W or so: half of 1 Wh lasts about a minute
+  EXPECT_EQ(run(30), Status::Running);
+  EXPECT_EQ(run(120), Status::Failure);
+  EXPECT_NEAR(at<double>("engineering.battery"), 0.5, 0.01);
+  EXPECT_TRUE(at<bool>("autopilot.engaged"));  // the vehicle can still be flown home
 }
 }  // namespace
