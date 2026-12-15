@@ -1,0 +1,97 @@
+# Semantics: what the engine promises a node
+
+The rules a plugin writer can rely on, as the code keeps them today. The engine's tests hold each
+one. Where a rule is a choice, `docs/log.md` has the reason.
+
+## A tick
+
+```mermaid
+flowchart LR
+  latch["1. Latch telemetry<br/>pushed since the last tick"] --> tree["2. Tick the root"]
+  tree --> out["3. Every Io sends<br/>the command keys"] --> events["4. Hand the tick's<br/>events to the sink"]
+```
+
+- One thread runs all four steps. A node, an Io's `send` and the API's requests never overlap.
+- `Engine::push` is the only call another thread may make. The latest sample per key wins.
+- A node sees one time for the whole tick, `ctx.now()`. Served, it is the steady clock at the
+  tick's start. Headless, it is the tick's number times 0.1 s.
+- The served Core ticks ten times a second. A tick that runs over its period skips the ticks it
+  ran over and raises a fault. A tick that never returns ends the process (`watchdog_seconds`).
+
+## A node's life
+
+```mermaid
+stateDiagram-v2
+  [*] --> Idle
+  Idle --> Running: tick returns Running
+  Idle --> Idle: tick returns Success or Failure
+  Running --> Running: ticked again
+  Running --> Idle: returns Success or Failure
+  Running --> Idle: stop(why)
+```
+
+| Rule | Detail |
+| --- | --- |
+| `stop` is called once on a node that last returned Running and will not be ticked again | Never on a node that is not running |
+| A parent that ends, or does not tick a running child this tick, has that child stopped for it | The engine does it, reason `Preempted`. A decorator or composite cannot forget |
+| Children stop before their parent | Depth first |
+| A throw from `tick` is a Failure and a fault that names the node | The node is stopped, reason `Completed` |
+| A throw from `stop` is a fault. The stop still counts | |
+| For an `Action`, every `on_start` is followed by exactly one `on_stop` | Also when it returns Success or Failure by itself, reason `Completed` |
+| A `Condition` never returns Running | It answers within the tick |
+| A node object lives for one run of its tree | A new mission, the fallback tree or a restart makes new objects |
+
+Stop reasons: `Completed` (it ended by itself), `Preempted` (its parent moved on),
+`MissionStopped` (the operator's stop, the time limit, a new mission, shutdown), `Edited` (a live
+edit replaced it).
+
+## Composites
+
+| Node | Each tick | `memory` |
+| --- | --- | --- |
+| `Sequence` | Ticks children in order until one does not succeed | `true` (default): resumes at the running child. `false`: starts from the first child every tick, so an earlier condition is checked again and can preempt |
+| `Fallback` | Ticks children in order until one does not fail | The same |
+| `Parallel` | Ticks every child that has not succeeded. Fails when one fails, succeeds when all have | None |
+
+Without memory, a child that already finished is ticked again from its start.
+
+## Ports and keys
+
+- A node reaches only its own ports. A port is bound to a literal, a mission key, or a world key
+  that an Io declares.
+- `ctx.input` returns null for a key never written, and for telemetry older than its `max_age_s`.
+- A command key older than its `max_age_s` reads as its failsafe. So when nothing writes a
+  setpoint any more, the platform gets the failsafe.
+- A value that fails the port's check fails the node with a fault. A literal is checked when the
+  mission is compiled or edited, before it flies.
+- `on_stop` must not write command keys.
+
+## A mission's life
+
+```mermaid
+flowchart LR
+  idle["Idle"] -->|"start"| mission["Mission"]
+  mission -->|"root succeeds, or stop"| idle
+  mission -->|"root fails, or the time limit"| fallback["Fallback tree"]
+  fallback -->|"ends, or stop"| idle
+  boot["Core starts on a record"] -->|"restart policy"| fallback
+```
+
+- A start is refused while a mission runs. The fallback tree never blocks a start.
+- Nothing follows the fallback tree. Idle means the command keys decay to their failsafes.
+- A stop is taken from any client, always.
+
+## A live edit
+
+A node keeps its object and state when its ID, type and port bindings are unchanged and the
+children it has already ticked are the same, in the same order. Every other node is new. If it was
+running, it and all below it are stopped with `Edited`.
+
+## Not promised
+
+| Not promised | Today |
+| --- | --- |
+| A bound on how long one node may run | The watchdog bounds the whole tick |
+| That samples pushed together are latched together | Each key is latched alone |
+| Typed checks between a port and the key bound to it, beyond the five value types | `bool`, `int`, `float`, `string`, `vec` |
+| State across a restart | The Core knows only that a mission was interrupted |
