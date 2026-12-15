@@ -83,8 +83,27 @@ file(WRITE ${api}/core.json5
   "{ mode: 'peer', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
 file(WRITE ${api}/client.json5
   "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
+
+# A Core whose one plugin has an action that never returns from a tick, and one that never returns
+# from its stop. The watchdog must end it, flying headless and serving.
+set(hung ${CMAKE_CURRENT_BINARY_DIR}/hung)
+add_library(hung_plugin MODULE tests/hung_plugin.cpp)
+target_link_libraries(hung_plugin PRIVATE Poseidon::forge)
+set_target_properties(hung_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${hung}/plugins)
+file(WRITE ${hung}/trees/hang.yaml "poseidon: 1\ntree: hang\nroot: { type: Hang }\n")
+file(WRITE ${hung}/trees/linger.yaml "poseidon: 1\ntree: linger\nroot: { type: Linger }\n")
+file(WRITE ${hung}/platform.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, watchdog_seconds: 1 }\n")
+file(COPY ${api}/core.json5 DESTINATION ${hung})
+# The shell is there to see the signal: CTest fails a test that dies of one, whatever it printed.
+add_test(NAME poseidon_core_ends_a_hung_flight COMMAND sh -c
+  "$<TARGET_FILE:poseidon-core> ${hung}/trees/hang.yaml hung.csv ${hung}/platform.yaml; test $? -eq 134")
+set_tests_properties(poseidon_core_ends_a_hung_flight PROPERTIES TIMEOUT 30
+  ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins")
+
 add_executable(api_tests tests/api_test.cpp)
+add_dependencies(api_tests hung_plugin)
 target_compile_definitions(api_tests PRIVATE CORE="$<TARGET_FILE:poseidon-core>" API_DIR="${api}"
-  PLUGINS="${PROJECT_BINARY_DIR}/plugins")
+  PLUGINS="${PROJECT_BINARY_DIR}/plugins" HUNG_DIR="${hung}")
 target_link_libraries(api_tests PRIVATE Poseidon::triton_zenoh GTest::gtest_main)
 gtest_discover_tests(api_tests PROPERTIES RESOURCE_LOCK api_port)

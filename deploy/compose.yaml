@@ -10,6 +10,9 @@ services:
       target: runtime
     # The platform file names this Core and sets up its platform I/O.
     command: [/etc/poseidon/platform.yaml]
+    # The Core ends itself when its tick hangs. This brings it back, idle. Five tries, so a Core
+    # that cannot start (a bad platform file, a plugin that always hangs) does not loop forever.
+    restart: on-failure:5
     environment:
       ZENOH_CONFIG: /etc/poseidon/core.json5
     ports:

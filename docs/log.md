@@ -2,6 +2,46 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 Watchdog: a hung tick ends the Core
+
+First fix from the prototype review. One blocked plugin call used to leave a Core that looked
+alive and answered nobody: `stop`, `state` and discovery all timed out, and SIGTERM was ignored.
+
+```mermaid
+flowchart LR
+  tick["Tick thread"] -->|"beat, once a tick"| dog["Watchdog thread"]
+  dog -->|"two looks, no beat"| abort["abort"]
+  abort --> platform["Platform: command timeout"]
+  abort --> restart["Container: restart, idle"]
+```
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| A thread in `poseidon-core` aborts the process 1 to 1.5 times `watchdog_seconds` after the last tick. Default 2, a `core:` setting | The API runs on the tick thread, so a hung tick can answer nothing. Only another thread can act, and all it can safely do is end the process | R5: abort after a set number of missed periods |
+| It looks twice, half the limit apart, and needs both looks to find no beat | A process that was suspended wakes with its watchdog thread first. One look would abort a healthy Core | Not specified |
+| It guards the headless flight too | A hung flight in CI should fail in seconds, not at the job's timeout | Not specified |
+| It is made before the engine and starts counting at the first tick | A slow start is not a hang. A node whose stop blocks while the Core shuts down is: SIGTERM then ended the loop and hung in the engine's teardown | Not specified |
+| No off switch. The limit is from 0.5 to 3600 seconds | Under five tick periods a healthy Core is aborted. Under a debugger, set an hour | Not specified |
+| `deploy/compose.yaml` restarts the Core on failure, five times at most | The abort is only useful if something follows it. Any failed exit restarts, a bad platform file included, so the tries are counted | The container's restart policy |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| What the restarted Core does: the interrupted-mission record and the restart policy | It comes back idle and remembers nothing. Commands decay to their failsafes |
+| The Core's own limit on crash loops (R6) | Compose's five tries |
+| Naming the node that hung | The abort message says only that the tick hung |
+| A slow tick that is not hung: overrun warnings | Nothing between "on time" and "aborted" |
+
+**Pain points**
+
+- An abort skips every destructor, so a plugin's hardware is left as it was. That is the
+  platform's command timeout to handle, and the simulator has none.
+- CTest fails a test that dies of a signal whatever it printed, so the headless test runs under
+  `sh` to read the exit status.
+
 ## 2026-12-15 Bad values are refused before they fly
 
 A port can say what its value must be. The Core asks at two moments, with one function:
