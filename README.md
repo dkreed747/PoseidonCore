@@ -1,7 +1,7 @@
 # Poseidon Core
 
-A behavior-tree robot autonomy runtime. This is the skeleton: build, checks and containers, no
-engine yet.
+A behavior-tree robot autonomy runtime. So far: build, checks, containers and the plugin
+contracts in Forge. No engine yet. Decisions and pain points are in `docs/log.md`.
 
 ## Develop
 
@@ -28,7 +28,10 @@ The image ships Core with the prebuilt plugins. To add a plugin, put its `.so` i
 
 ## Write a plugin
 
-In the Poseidon Plugins container, copy `plugins/standard/` and build it on its own:
+A plugin is a shared library that registers nodes and platform I/O in one `POSEIDON_PLUGIN`
+block. The contracts are four headers in `libs/forge/include/poseidon/`: `value.hpp`, `node.hpp`,
+`io.hpp` and `registry.hpp`. In the Poseidon Plugins container, copy `plugins/standard/` and
+build it on its own:
 
 ```sh
 cmake -S . -B build -G Ninja && cmake --build build

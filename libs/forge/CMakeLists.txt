@@ -1,7 +1,7 @@
 # Forge: the contracts and type system every plugin links. Links nothing but the standard library.
 include(GenerateExportHeader)
 
-add_library(forge SHARED src/version.cpp)
+add_library(forge SHARED src/forge.cpp)
 add_library(Poseidon::forge ALIAS forge)
 generate_export_header(forge BASE_NAME poseidon_forge EXPORT_FILE_NAME include/poseidon/export.hpp)
 set_target_properties(forge PROPERTIES OUTPUT_NAME poseidon_forge SOVERSION ${PROJECT_VERSION_MAJOR})
@@ -18,6 +18,6 @@ install(DIRECTORY include/ ${CMAKE_CURRENT_BINARY_DIR}/include/ TYPE INCLUDE)
 install(EXPORT PoseidonForge NAMESPACE Poseidon:: FILE PoseidonForgeConfig.cmake
   DESTINATION lib/cmake/PoseidonForge)
 
-add_executable(forge_tests tests/version_test.cpp)
+add_executable(forge_tests tests/version_test.cpp tests/contract_test.cpp)
 target_link_libraries(forge_tests PRIVATE Poseidon::forge GTest::gtest_main)
 gtest_discover_tests(forge_tests)

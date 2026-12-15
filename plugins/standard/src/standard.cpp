@@ -1,6 +1,30 @@
-#include "poseidon/version.hpp"
+#include "poseidon/registry.hpp"
 
-// Placeholder until the plugin contract lands: proves a plugin links Forge and exports a symbol.
-extern "C" POSEIDON_FORGE_EXPORT const char* poseidon_standard_forge_version() {
-  return poseidon::version().data();
+namespace {
+using poseidon::Status;
+
+// Swaps success and failure.
+class Inverter : public poseidon::Node {
+ public:
+  Status tick(poseidon::TickContext& ctx) override {
+    switch (ctx.tick_child(0)) {
+      case Status::Success:
+        return Status::Failure;
+      case Status::Failure:
+        return Status::Success;
+      case Status::Running:
+        break;
+    }
+    return Status::Running;
+  }
+};
+}  // namespace
+
+// The standard decorators. Only Inverter so far: it proves the contract from outside the Core.
+POSEIDON_PLUGIN(registry) {
+  registry.add({.name = "Inverter",
+                .kind = poseidon::Kind::Decorator,
+                .description = "Swaps success and failure.",
+                .ports = {},
+                .make = poseidon::make<Inverter>});
 }

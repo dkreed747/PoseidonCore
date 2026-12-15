@@ -5,6 +5,14 @@ Checks: >
   modernize-*,
   performance-*,
   readability-*,
-  -modernize-use-trailing-return-type
+  -modernize-use-trailing-return-type,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -readability-magic-numbers
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*/(libs|apps|plugins)/.*'
+ExcludeHeaderFilterRegex: '.*/build/.*'
+CheckOptions:
+  # An interface declares a virtual destructor and nothing else.
+  cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor: true
+  # GoogleTest assertions expand to branches that are not the test's own complexity.
+  readability-function-cognitive-complexity.IgnoreMacros: true
