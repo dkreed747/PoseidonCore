@@ -3,12 +3,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -32,7 +34,11 @@ struct Fault {
   std::optional<std::size_t> node;  // empty: the engine or platform I/O
   std::string what;
 };
-using Event = std::variant<StatusChanged, KeyWritten, Fault>;
+// A tree took over the tick. Node ids in later events are its own.
+struct Started {
+  bool fallback = false;  // the fallback tree, because the mission failed
+};
+using Event = std::variant<StatusChanged, KeyWritten, Fault, Started>;
 // Called once at the end of every tick, on the tick thread, so it must not block.
 using EventSink = std::function<void(double now, const std::vector<Event>& events)>;
 
@@ -54,14 +60,25 @@ class Engine final : public Ingest {
   // sample for an unknown or non-telemetry key, or of the wrong type, becomes a fault.
   void push(std::string_view key, Value value) override;
 
-  // Replaces the mission, stopping the one that is running. The tree must have been compiled
-  // against this engine's registry.
-  void start(Tree tree);
+  // Starts a mission. The start policy: while another mission is running the start is refused
+  // (false), unless `replace` says to stop that one first. The fallback tree never blocks a
+  // start. The tree must have been compiled against this engine's registry.
+  bool start(Tree tree, bool replace = false);
+  // The operator's stop: ends whatever is running and goes idle. No fallback follows.
   void stop();
+  // The tree kept ready to take over, one tick later, when a mission fails. It does not follow a
+  // success or a stop, and nothing follows it. An empty tree: none.
+  void set_fallback(Tree tree) { fallback_ = std::move(tree); }
+  // The longest a mission may run, in seconds, before it is stopped and has failed. The fallback
+  // tree has no limit.
+  void set_time_limit(double seconds) { time_limit_ = seconds; }
+  // A mission or the fallback tree will be ticked next.
+  [[nodiscard]] bool active() const { return active_; }
 
   // One cycle: latch telemetry, tick the tree, send commands, emit events. The caller owns the
-  // clock and the wait between ticks. Returns the root's status, or nothing when idle. A mission
-  // ends when its root stops running, and from then on commands decay to their failsafes.
+  // clock and the wait between ticks. Returns the status of the root it ticked, or nothing when
+  // idle. A mission ends when its root stops running. If it failed, the fallback tree is ticked
+  // from the next tick. Otherwise the engine is idle and commands decay to their failsafes.
   std::optional<Status> tick(double now);
 
  private:
@@ -72,6 +89,7 @@ class Engine final : public Ingest {
     std::uint64_t ticked = 0;  // the tick number it was last ticked in
   };
 
+  void load(Tree tree, bool fallback);
   Status tick_node(std::size_t index);
   void halt(std::size_t index, StopReason why);
   void set_status(std::size_t index, std::optional<Status> status);
@@ -84,6 +102,10 @@ class Engine final : public Ingest {
   Tree tree_;
   std::vector<Live> live_;  // parallel to tree_.nodes
   bool active_ = false;
+  bool recovering_ = false;  // tree_ is the fallback
+  Tree fallback_;
+  double time_limit_ = std::numeric_limits<double>::infinity();
+  std::optional<double> started_;  // the time of the running tree's first tick
   std::vector<Event> events_;
   std::vector<std::unique_ptr<Io>> ios_;  // last, so I/O threads stop before what they push to
 };

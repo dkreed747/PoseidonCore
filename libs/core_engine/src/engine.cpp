@@ -93,8 +93,16 @@ void Engine::push(std::string_view key, Value value) {
   inbox_.insert_or_assign(std::string{key}, std::move(value));
 }
 
-void Engine::start(Tree tree) {
+bool Engine::start(Tree tree, bool replace) {
+  if (active_ && !recovering_ && !replace) {
+    return false;
+  }
   stop();
+  load(std::move(tree), false);
+  return true;
+}
+
+void Engine::load(Tree tree, bool fallback) {
   tree_ = std::move(tree);
   board_.open(tree_.keys);
   live_.clear();
@@ -102,6 +110,9 @@ void Engine::start(Tree tree) {
     live_.push_back({.node = node.manifest->make(), .status = {}, .ticked = 0});
   }
   active_ = !tree_.nodes.empty();
+  recovering_ = fallback;
+  started_.reset();
+  events_.emplace_back(Started{.fallback = fallback});
 }
 
 void Engine::stop() {
@@ -131,8 +142,18 @@ std::optional<Status> Engine::tick(double now) {
 
   std::optional<Status> result;
   if (active_) {
-    result = tick_node(0);
+    started_ = started_.value_or(now);
+    if (!recovering_ && now - *started_ > time_limit_) {
+      events_.emplace_back(Fault{.node = {}, .what = "the mission ran past its time limit"});
+      halt(0, StopReason::MissionStopped);
+      result = Status::Failure;
+    } else {
+      result = tick_node(0);
+    }
     active_ = result == Status::Running;
+    if (result == Status::Failure && !recovering_ && !fallback_.nodes.empty()) {
+      load(fallback_, true);
+    }
   }
 
   for (const std::unique_ptr<Io>& output : ios_) {

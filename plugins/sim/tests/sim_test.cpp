@@ -161,6 +161,23 @@ TEST_F(SimTest, GoingSlowlySavesBatteryAndAFlatBatteryStopsTheVehicle) {
   EXPECT_EQ(world.position(), stopped);
 }
 
+TEST_F(SimTest, TheOperatorsStopHaltsAndSurfacesTheVehicleWhateverIsCommanded) {
+  make({{"start", Vec{0, 0, 3}}, {"stop_at", 5.0}});
+  world.commanded = {{"autopilot.speed", 1.0}, {"autopilot.depth", 3.0}};
+  run(4.9);
+  EXPECT_TRUE(world.at<bool>("autopilot.engaged"));
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 1);
+  run(0.1);
+  EXPECT_FALSE(world.at<bool>("autopilot.engaged"));
+  run(8);  // 2 s to stop, 6 s to surface
+  EXPECT_EQ(world.at<double>("nav.speed"), 0);
+  const Vec stopped = world.position();
+  EXPECT_EQ(stopped[2], 0);
+  run(10);
+  EXPECT_EQ(world.position(), stopped);  // for good
+  EXPECT_FALSE(world.at<bool>("autopilot.engaged"));
+}
+
 TEST_F(SimTest, TheSameTicksGiveTheSameTrack) {
   const auto mission = [this] {
     world = {};

@@ -114,12 +114,16 @@ NodeDef go_to(double target) { return node("GoTo", {{"target", target}}); }
 NodeDef fixed(std::string says) { return node("Fixed", {{"says", std::move(says)}}); }
 
 struct EngineTest : testing::Test {
-  // Compiles and starts a mission.
-  void start(NodeDef root, std::map<std::string, Type, std::less<>> keys = {}) {
+  [[nodiscard]] Tree compiled(NodeDef root,
+                              std::map<std::string, Type, std::less<>> keys = {}) const {
     auto tree =
         compile({.name = "test", .keys = std::move(keys), .root = std::move(root)}, registry);
-    ASSERT_TRUE(tree.has_value()) << tree.error().front();
-    engine.start(*std::move(tree));
+    EXPECT_TRUE(tree.has_value()) << tree.error().front();
+    return tree.value_or(Tree{});
+  }
+  // Compiles and starts a mission, in place of any that is running.
+  void start(NodeDef root, std::map<std::string, Type, std::less<>> keys = {}) {
+    engine.start(compiled(std::move(root), std::move(keys)), true);
   }
   // Ticks until the root stops running, at most `limit` times. Returns the last result.
   std::optional<Status> run(int limit = 100) {
@@ -287,10 +291,66 @@ TEST_F(EngineTest, StopAndReplaceStopRunningActions) {
   start(go_to(5));
   tick();
   events.clear();
-  start(go_to(-5));
+  EXPECT_FALSE(engine.start(compiled(go_to(-5))));  // the start policy: refused while busy
+  tick();
+  EXPECT_EQ(platform.speed, 1.0);
+  EXPECT_TRUE(engine.start(compiled(go_to(-5)), true));  // unless told to replace
   tick();
   EXPECT_TRUE(faulted("stop 2"));
   EXPECT_EQ(platform.speed, -1.0);
+}
+
+TEST_F(EngineTest, AFailedMissionHandsOverToTheFallbackTree) {
+  engine.set_fallback(compiled(go_to(0.3)));
+  start(node("Sequence", {}, {go_to(0.2), fixed("failure")}));  // an action forced to fail
+  EXPECT_EQ(run(), Status::Failure);
+  EXPECT_TRUE(engine.active());
+  EXPECT_EQ(run(), Status::Success);     // the fallback tree, from the next tick
+  EXPECT_NEAR(platform.pos, 0.3, 0.15);  // the last speed setpoint holds for its grace period
+  EXPECT_FALSE(engine.active());
+  const std::vector<Started> started = seen<Started>();
+  ASSERT_EQ(started.size(), 2);
+  EXPECT_FALSE(started[0].fallback);
+  EXPECT_TRUE(started[1].fallback);
+
+  // While the fallback runs the engine is not busy: an operator's new mission takes over.
+  start(fixed("failure"));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_TRUE(engine.start(compiled(go_to(0.3))));
+  EXPECT_EQ(run(), Status::Success);
+}
+
+TEST_F(EngineTest, NoFallbackFollowsASuccessAStopOrAFailedFallback) {
+  engine.set_fallback(compiled(fixed("failure")));
+  start(fixed("success"));
+  EXPECT_EQ(tick(), Status::Success);
+  EXPECT_EQ(tick(), std::nullopt);
+  start(go_to(5));
+  tick();
+  engine.stop();  // the operator's stop ends in idle
+  EXPECT_EQ(tick(), std::nullopt);
+  EXPECT_EQ(platform.speed, 1.0);  // held for the grace period, then the failsafe
+  tick();
+  tick();
+  EXPECT_EQ(platform.speed, 0.0);
+  start(fixed("failure"));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(tick(), Status::Failure);  // the fallback tree fails too
+  EXPECT_EQ(tick(), std::nullopt);
+  EXPECT_EQ(seen<Started>().size(), 4);
+}
+
+TEST_F(EngineTest, AMissionPastItsTimeLimitIsStoppedAndHasFailed) {
+  engine.set_time_limit(1);
+  engine.set_fallback(compiled(go_to(-5)));
+  start(go_to(5));
+  EXPECT_EQ(run(), Status::Failure);
+  EXPECT_NEAR(platform.pos, 1.1, 0.15);
+  EXPECT_TRUE(faulted("time limit"));
+  EXPECT_TRUE(faulted("stop 2"));
+  EXPECT_EQ(run(30), Status::Running);  // the fallback tree has no limit
+  EXPECT_LT(platform.pos, -1);
 }
 
 TEST(EngineSettings, EachIoIsMadeWithTheSettingsFiledUnderItsName) {

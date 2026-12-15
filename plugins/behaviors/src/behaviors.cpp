@@ -124,6 +124,15 @@ class Loiter : public poseidon::Node {
   }
 };
 
+// The guard for a mission: true while the platform follows the setpoints and has more than
+// `reserve` of its battery. Put it first in a Sequence without memory, so it is asked every tick.
+class PlatformReady : public poseidon::Condition {
+ public:
+  bool evaluate(TickContext& ctx) override {
+    return ctx.get<bool>("engaged") && ctx.get<double>("battery") > ctx.get<double>("reserve");
+  }
+};
+
 // A behavior's own ports, then the ones all three share: where the vehicle is and points, and the
 // autopilot it steers. A tree can rebind them, for example to hold a point relative to a peer.
 std::vector<poseidon::Port> with_platform(std::vector<poseidon::Port> ports) {
@@ -165,4 +174,13 @@ POSEIDON_PLUGIN(registry) {
                                in("radius", Type::Float, "The circle's radius, metres", 10.0),
                                in("speed", Type::Float, "m/s", 0.5)}),
        .make = poseidon::make<Loiter>});
+  registry.add(
+      {.name = "PlatformReady",
+       .kind = Kind::Condition,
+       .description = "Fails once the platform takes control or the battery is down to a reserve.",
+       .ports = {in("reserve", Type::Float, "Charge to keep, 0 to 1", 0.0),
+                 in("engaged", Type::Bool, "", poseidon::Ref{"autopilot.engaged"}),
+                 in("battery", Type::Float, "Charge left, 0 to 1",
+                    poseidon::Ref{"engineering.battery"})},
+       .make = poseidon::make<PlatformReady>});
 }

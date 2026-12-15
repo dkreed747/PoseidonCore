@@ -44,6 +44,10 @@ Declared once, in `libs/forge/include/poseidon/platform.hpp`. Positions are
   becomes its failsafe.
 - The platform keeps the last word. It may ignore setpoints at any time and says so with
   `autopilot.engaged`. The Core cannot refuse.
+- There is always a way to stop the robot: the operator stops it at the platform, not through the
+  tree. The platform halts, reports `autopilot.engaged = false`, and no setpoint moves it.
+- A mission reacts with the `PlatformReady` guard: it fails once the platform has taken control
+  or the battery is down to the mission's `reserve`, and the Core flies the fallback tree.
 - A platform must also make itself safe when the Core goes silent. The Core's failsafes do not run
   if the Core is dead.
 
@@ -63,11 +67,17 @@ period: 10 Hz and 20 Hz runs differ slightly.
 | `turn_rate`, `dive_rate` | 10, 0.5 | degrees/s, m/s |
 | `battery`, `battery_wh` | 1, 500 | Starting charge, capacity |
 | `hotel_w`, `payload_w`, `propulsion_w` | 20, 30, 100 | Watts. Propulsion is at 1 m/s and grows with speed cubed |
+| `stop_at` | 0 | Seconds: when the operator stops the vehicle. 0 is never |
 
 - Settings come from a platform file, one map per Io name: `sim: { current: [-0.1, 0.25] }`.
   `poseidon-core <mission.yaml> <track.csv> <platform.yaml>` reads it. See `demo/platform.yaml`.
-- A flat battery is the simulator's frontseat override: it stops, surfaces and reports
-  `autopilot.engaged = false`, whatever the tree commands.
+- The simulator's frontseat override: on a flat battery, or from `stop_at` on, it stops, surfaces
+  and reports `autopilot.engaged = false`, whatever the tree commands, for good.
+- To inject a fault, edit the platform file: a small `battery` trips a mission's reserve, and
+  `stop_at` takes the vehicle away from it. See `demo/fault.yaml`.
+- The same file holds the Core's own settings under `core:`. `fallback` names the mission file,
+  beside it, that takes over when the mission fails. `max_seconds` is the longest a mission may
+  run.
 - `comms.connected` is true within 1 m of the surface.
 - An unknown setting, a value of the wrong shape, a negative rate, power or capacity, or a
   `battery` outside 0 to 1 fails at startup.

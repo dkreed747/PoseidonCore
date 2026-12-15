@@ -29,6 +29,7 @@ poseidon::Settings defaults() {
       {"hotel_w", 20.0},        // drawn all the time
       {"payload_w", 30.0},      // drawn while the payload is on
       {"propulsion_w", 100.0},  // drawn at 1 m/s. Grows with speed cubed, so slow is cheap
+      {"stop_at", 0.0},         // seconds: when the operator stops the vehicle. 0: never
   };
 }
 
@@ -93,13 +94,13 @@ class Sim final : public poseidon::Io {
     const double step = std::max(0.0, commands.now() - time_.value_or(commands.now()));
     time_ = commands.now();
 
-    // The platform's own safety, whatever the tree commands: a flat battery stops the vehicle,
-    // brings it to the surface and disengages the autopilot.
-    const bool alive = battery_ > 0;
-    const double speed = alive ? wanted("autopilot.speed", 0) : 0;
-    const double turn = alive ? wanted("autopilot.heading", heading_) - heading_ : 0;
-    const double depth = alive ? wanted("autopilot.depth", position_[2]) : 0;
-    payload_ = alive && payload != nullptr && std::get<bool>(*payload);
+    // The platform's own safety, whatever the tree commands: a flat battery or the operator's
+    // stop halts the vehicle, brings it to the surface and disengages the autopilot, for good.
+    engaged_ = battery_ > 0 && (num("stop_at") == 0 || commands.now() < num("stop_at"));
+    const double speed = engaged_ ? wanted("autopilot.speed", 0) : 0;
+    const double turn = engaged_ ? wanted("autopilot.heading", heading_) - heading_ : 0;
+    const double depth = engaged_ ? wanted("autopilot.depth", position_[2]) : 0;
+    payload_ = engaged_ && payload != nullptr && std::get<bool>(*payload);
 
     speed_ = approach(speed_, std::clamp(speed, 0.0, num("max_speed")), num("acceleration") * step);
     // The short way round, then back into [0, 360).
@@ -129,7 +130,7 @@ class Sim final : public poseidon::Io {
     ingest_->push("nav.position", position_);
     ingest_->push("nav.heading", heading_);
     ingest_->push("nav.speed", std::hypot(north, east));
-    ingest_->push("autopilot.engaged", battery_ > 0);
+    ingest_->push("autopilot.engaged", engaged_);
     ingest_->push("engineering.battery", battery_);
     ingest_->push("payload.active", payload_);
     ingest_->push("comms.connected", position_[2] < 1);  // a radio: only at the surface
@@ -140,7 +141,8 @@ class Sim final : public poseidon::Io {
   Vec position_;
   double heading_;
   double battery_;
-  double speed_ = 0;  // through the water
+  double speed_ = 0;     // through the water
+  bool engaged_ = true;  // following the setpoints
   bool payload_ = false;
   std::optional<double> time_;  // of the last send
 };

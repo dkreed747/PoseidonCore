@@ -2,6 +2,7 @@
 plot.py <mission.yaml> <track.csv> <picture.png> [<platform.yaml>]"""
 import csv
 import math
+import os
 import sys
 
 import matplotlib
@@ -32,6 +33,12 @@ def flat(node):
 
 
 nodes = flat(mission["root"])
+if platform_path:  # the fallback tree's ids go on from the mission's
+    with open(platform_path[0]) as file:
+        fallback = yaml.safe_load(file).get("core", {}).get("fallback")
+    if fallback:
+        with open(os.path.join(os.path.dirname(platform_path[0]), fallback)) as file:
+            nodes += flat(yaml.safe_load(file)["root"])
 plt.rcParams.update({"font.size": 10, "text.color": INK, "axes.labelcolor": MUTED,
                      "axes.edgecolor": GRID, "xtick.color": MUTED, "ytick.color": MUTED})
 fig, (chart, ranges, profile) = plt.subplots(
