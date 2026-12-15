@@ -2,6 +2,58 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 Behaviors: MoveToWaypoint, Drift, Loiter
+
+`plugins/behaviors`, prebuilt into the image. Each takes `position` from `nav.position` and
+`heading` from `nav.heading`, and writes the three autopilot setpoints every tick.
+
+| Node | Ports (default) | Does | Ends |
+| --- | --- | --- | --- |
+| `MoveToWaypoint` | `target`, `radius` (2), `speed` (1) | Drives straight at the target | Success within `radius`, over the ground and in depth |
+| `Drift` | `center`, `radius`, `speed` (1) | Speed 0 inside the area. Carried out, drives back to half the radius | Never |
+| `Loiter` | `center`, `radius` (10), `speed` (0.5) | Circles the center clockwise | Never |
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| A point is one vec, `[north, east, depth]`, and its depth is the depth setpoint | The profile's own shape for a position | Not specified |
+| An area is a center and a radius | Enough for Drift. A polygon waits for standardized keep-in areas | Not specified |
+| A bad input (not three real numbers, a radius or speed of zero or less) fails the node before it writes anything | No setpoint is ever built from a NaN, and the failsafes take over | Not specified |
+| No behavior writes on stop or on success | The last setpoints hold for 1 s, then the failsafes. The next node writes within that second | Same |
+| Over the target but not at its depth, MoveToWaypoint commands speed 0 and waits | Diving is slower than driving, and circling a point needs a turn radius | Not specified |
+| Drift comes back to half the radius, not the center | The time spent driving is current over speed wherever it turns round, so the shorter trip only means shorter cycles. No extra port | Not specified |
+| Speed is full only dead ahead and tapers to zero at 45 degrees off the bearing | At full speed a slow-turning vehicle circles a nearby point forever. A taper on `cos` still spiralled in at a crawl | Not specified |
+| A target or center above the surface is a bad input | A typo in a sign should not read as "surface" | Not specified |
+| Loiter steers by range alone: tangent on the circle, leaning in or out in proportion off it | One line, no state, and it also brings the vehicle to the circle | Not specified |
+| The setpoint outputs are ports (`heading_setpoint`, ...) defaulting to the profile keys | An input and an output cannot share the name `speed` | Not specified |
+| The tests load the built `sim` and `behaviors` plugins into the real engine | The plugin is tested as the Core runs it | A harness over a fake context |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| A reaction to `autopilot.engaged = false` | The behavior keeps writing setpoints the platform ignores |
+| Crab angle into a current | A curved track. A current faster than `speed` is never beaten |
+| Speed chosen to arrive at a time, or for least energy | The `speed` port |
+| A depth tolerance of its own for MoveToWaypoint | `radius` is both: with the default 2 m, a 1.5 m deep waypoint succeeds from the surface |
+| Loiter direction, and a check that the circle is flyable | Clockwise. A radius under the turn radius (speed over turn rate) gives a wider circle |
+| Drift that drives up-current of the center | Cycles of about `radius / 2 / current` seconds each way |
+
+**Pain points**
+
+- Three nodes repeat the same four platform ports. A helper appends them, but a tree author still
+  sees seven ports on a node that needs three.
+- A manifest helper templated on the node class trips `performance-unnecessary-value-param`, so
+  the three manifests are written out.
+- Never-ending behaviors need a Timeout above them, and Timeout fails. "Loiter for five minutes,
+  then go on" takes `ForceSuccess(Timeout(Loiter))`.
+- Every behavior turns on the spot when its point is more than 45 degrees off, and Drift holds
+  heading at speed 0. The simulator can. A vehicle that needs way on to steer cannot, and would
+  need a minimum speed from the platform.
+- The 45 degree taper is a constant. The right angle depends on the platform's turn rate, which
+  the profile does not publish.
+
 ## 2026-12-15 Platform profile and simulated vehicle
 
 **Decisions**
@@ -34,8 +86,6 @@ Decisions and pain points from the rapid prototype, newest first. Each is open f
   tick.
 - A plugin test cannot link the plugin, so `sim_tests` compiles `sim.cpp` in and calls
   `poseidon_register` directly.
-
-## 2026-12-15 Plugin loader and standard decorators
 
 ## 2026-12-15 Mission files (YAML)
 
