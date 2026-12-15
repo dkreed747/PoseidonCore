@@ -2,6 +2,52 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 Real time: a late tick is skipped, not caught up
+
+Third fix from the prototype review. The served Core counted time in ticks and, after a stall,
+ticked with no wait until it had caught up.
+
+```mermaid
+flowchart LR
+  subgraph before["Before: catch up"]
+    direction LR
+    a1["tick 7<br/>runs 0.35 s"] --> a2["8, 9, 10<br/>at once"] --> a3["tick 11"]
+  end
+  subgraph after["Now: skip"]
+    direction LR
+    b1["tick 7<br/>runs 0.35 s"] --> b2["fault:<br/>3 skipped"] --> b3["tick 11<br/>on its period"]
+  end
+```
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| A tick that runs past its period skips the ticks it ran over | Catching up sends a burst of commands built from one stale reading, and a real input's samples age out during it | R17: unstated, skip or catch up |
+| A served tick's time is the steady clock's at its start, not its number times 0.1 | An age, a Timeout and the mission's time limit count seconds whatever the ticks did | Monotonic, injected with the tick source |
+| An overrun is a fault, `the tick overran its period: N skipped`, with the next tick's events | The operator sees a slow Core before the watchdog ends a hung one. It fails nothing | A warning fault |
+| `engine.fault(what)` lets the caller of `tick` report it | The engine does not know the period. Its caller does | Not specified |
+| The headless flight still counts ticks | It has no clock, which is what makes it repeatable | A manual tick source |
+| A `tsan` preset and CI job, beside `asan` | `Engine::push` is the one place two threads meet, and now a test crosses it: an Io with its own thread | `tsan` from the night the tick thread exists |
+| `tsan.supp` silences what Zenoh does inside `libzenohc.so` and the threads it leaves, with `called_from_lib` and `thread`, not `race` | Zenoh ships prebuilt, so the sanitizer sees half of its locking: 137 false races in 22 tests. `race:libzenohc.so` would also hide a race in Poseidon code that runs on a Zenoh thread, as a real Io's callback will | Not specified |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| Naming the node that was slow, per-node tick timing | The fault says only that the tick overran |
+| A batch of samples latched as one (R10) | Each key is latched alone, so a position and a heading can be a push apart |
+| A real input with a thread: HoloOcean | The test's `Beacon` |
+
+**Found by the `tsan` job:** the flag that SIGTERM sets was a `volatile sig_atomic_t`, written by the handler on whichever thread took the signal and read by the tick thread. It is now a lock-free atomic.
+
+**Pain point:** with `called_from_lib` alone, a callback closure made on one thread and called by Zenoh on another reports a false race in zenoh-cpp's `closures.hxx`. The Core has no such callback yet: its queries wait in a channel for the tick thread.
+
+**Pain points**
+
+- A Core that overruns every tick reports a fault every tick.
+- After a suspension the simulator takes the whole gap as one step.
+
 ## 2026-12-15 Sanitizers in CI
 
 Second fix from the prototype review. Every test now also runs under AddressSanitizer and

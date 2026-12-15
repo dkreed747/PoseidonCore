@@ -34,14 +34,23 @@ jobs:
         run: $TOOLCHAIN cmake --workflow --preset ci
 
   sanitizers:
-    name: Sanitizers
+    name: Sanitizers (${{ matrix.preset }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # asan is AddressSanitizer with UndefinedBehaviorSanitizer. tsan is ThreadSanitizer.
+        preset: [asan, tsan]
     steps:
       - uses: actions/checkout@v7
       - name: Build the toolchain image
         run: docker build -f docker/Dockerfile --target toolchain -t poseidon-toolchain .
-      - name: Build and unit tests under AddressSanitizer and UndefinedBehaviorSanitizer
-        run: $TOOLCHAIN cmake --workflow --preset asan
+      # ThreadSanitizer cannot map its shadow memory under the runner's 32 bits of address
+      # randomization, and a container may not switch that off for itself.
+      - name: Less address randomization
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      - name: Build and unit tests under the sanitizer
+        run: $TOOLCHAIN cmake --workflow --preset ${{ matrix.preset }}
 
   containers:
     name: Images and plugin mount
