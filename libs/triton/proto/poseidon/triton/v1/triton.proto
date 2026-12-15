@@ -1,7 +1,12 @@
-// Triton v1: the messages of the Poseidon API. They name no transport. The Zenoh binding is in
-// docs/api.md. Within v1 changes only add. Field 1 of every request and reply is its header, and
-// every enum but ResultCode keeps 0 for "unspecified". Reserved numbers are fields of the
-// interface document that this Core does not serve yet.
+// Triton v1: the messages of the Poseidon API. They name no transport: the key each one travels
+// on is given beside it. Within v1 changes only add. Field 1 of every request and reply is its
+// header. Every enum value starts with its enum's name, and every enum but ResultCode keeps 0 for
+// "unspecified". Reserved numbers are fields of the interface document that no Core serves yet.
+//
+// A node ID is a number the Core gives a node of the running tree. It is never 0: 0 means "no
+// node". An ID holds until the next MissionChanged that voids node statuses, and means nothing
+// after it. This Core numbers the nodes of the tree it starts, subtrees expanded, depth first
+// from the root at 1. A reader must not rely on that order.
 syntax = "proto3";
 package poseidon.triton.v1;
 
@@ -12,19 +17,19 @@ message RequestHeader {
   reserved 4 to 7;       // the signed principal
 }
 enum ResultCode {
-  OK = 0;  // done, or already in that state
-  INVALID_ARGUMENT = 1;
-  NOT_FOUND = 2;
-  ALREADY_EXISTS = 3;
-  STALE_REVISION = 4;
-  VALIDATION_FAILED = 5;  // the mission does not compile. `message` lists why
-  BUSY = 6;               // another mission is running
-  NOT_WRITABLE = 7;
-  WRONG_KIND = 8;  // a subtree was started
-  UNSUPPORTED = 9;
-  INTERNAL = 10;
-  PERMISSION_DENIED = 11;
-  PROPOSAL_PENDING = 12;
+  RESULT_CODE_OK = 0;  // done, or already in that state
+  RESULT_CODE_INVALID_ARGUMENT = 1;
+  RESULT_CODE_NOT_FOUND = 2;
+  RESULT_CODE_ALREADY_EXISTS = 3;
+  RESULT_CODE_STALE_REVISION = 4;
+  RESULT_CODE_VALIDATION_FAILED = 5;  // the mission does not compile. `message` lists why
+  RESULT_CODE_BUSY = 6;               // another mission is running
+  RESULT_CODE_NOT_WRITABLE = 7;
+  RESULT_CODE_WRONG_KIND = 8;  // a subtree was started
+  RESULT_CODE_UNSUPPORTED = 9;
+  RESULT_CODE_INTERNAL = 10;
+  RESULT_CODE_PERMISSION_DENIED = 11;
+  RESULT_CODE_PROPOSAL_PENDING = 12;
 }
 message ReplyHeader {
   ResultCode code = 1;
@@ -41,7 +46,7 @@ message GetIdentityReply {
   string core_version = 5;
   uint32 schema_revision = 6;  // counts the additions to v1
   uint32 forge_abi_version = 7;
-  uint32 boot = 8;  // greater after every Core start
+  uint32 boot = 8;  // differs after every Core start
   reserved 9;       // type_table_hash
 }
 
@@ -53,11 +58,11 @@ message ListNodesReply {
 }
 enum NodeKind {
   NODE_KIND_UNSPECIFIED = 0;
-  COMPOSITE = 1;
-  DECORATOR = 2;
-  CONDITION = 3;
-  ACTION = 4;
-  SUBTREE = 5;
+  NODE_KIND_COMPOSITE = 1;
+  NODE_KIND_DECORATOR = 2;
+  NODE_KIND_CONDITION = 3;
+  NODE_KIND_ACTION = 4;
+  NODE_KIND_SUBTREE = 5;
 }
 message NodeManifest {
   string type = 1;
@@ -69,16 +74,16 @@ message NodeManifest {
 }
 enum PortDirection {
   PORT_DIRECTION_UNSPECIFIED = 0;
-  INPUT = 1;
-  OUTPUT = 2;
+  PORT_DIRECTION_INPUT = 1;
+  PORT_DIRECTION_OUTPUT = 2;
 }
 enum TypeKind {
   TYPE_KIND_UNSPECIFIED = 0;
-  BOOL = 1;
-  INTEGER = 2;
-  FLOAT = 3;
-  STRING = 4;
-  LIST = 9;
+  TYPE_KIND_BOOL = 1;
+  TYPE_KIND_INTEGER = 2;
+  TYPE_KIND_FLOAT = 3;
+  TYPE_KIND_STRING = 4;
+  TYPE_KIND_LIST = 9;
   reserved 5 to 8, 10 to 14;  // enum, duration, id, time, optional, set, map, expected, struct
 }
 message TypeRef {
@@ -99,8 +104,8 @@ message PortSpec {
 message ListSavedTreesRequest { RequestHeader header = 1; }
 enum TreeKind {
   TREE_KIND_UNSPECIFIED = 0;
-  MISSION = 1;
-  SUBTREE_TREE = 2;
+  TREE_KIND_MISSION = 1;
+  TREE_KIND_SUBTREE = 2;
 }
 message SavedTree {
   uint32 library_id = 1;
@@ -116,13 +121,14 @@ message ListSavedTreesReply {
 // execution/start, execution/stop, execution/state
 enum Outcome {
   OUTCOME_UNSPECIFIED = 0;
-  APPLIED = 1;    // the command changed the mission state
-  NO_EFFECT = 2;  // that mission was already running, or nothing was
-  REPLACED = 3;   // the running mission was stopped and this one started
+  OUTCOME_APPLIED = 1;    // the command changed the mission state
+  OUTCOME_NO_EFFECT = 2;  // that mission was already running, or nothing was
+  OUTCOME_REPLACED = 3;   // the running mission was stopped and this one started
 }
 message StartMissionRequest {
   RequestHeader header = 1;
   uint32 library_id = 2;
+  reserved 3;  // the mission's typed arguments
 }
 message StartMissionReply {
   ReplyHeader header = 1;
@@ -144,11 +150,11 @@ message GetMissionStateReply {
 // status/summary: published every second, and at once when `state` or `fallback_active` changes.
 enum MissionState {
   MISSION_STATE_UNSPECIFIED = 0;
-  IDLE = 1;       // no mission since boot
-  RUNNING = 2;
-  SUCCEEDED = 3;  // this and the two below: how the last mission ended
-  FAILED = 4;
-  STOPPED = 5;
+  MISSION_STATE_IDLE = 1;       // no mission since boot
+  MISSION_STATE_RUNNING = 2;
+  MISSION_STATE_SUCCEEDED = 3;  // this and the two below: how the last mission ended
+  MISSION_STATE_FAILED = 4;
+  MISSION_STATE_STOPPED = 5;
 }
 message Summary {
   uint32 boot = 1;
@@ -157,12 +163,14 @@ message Summary {
   bool fallback_active = 4;  // the fallback tree is flying, after a FAILED
   uint32 library_id = 5;     // of the running or the last mission
   uint32 revision = 6;
-  uint32 active_node = 7;  // the behavior (a node without children) that started running last
+  // The behavior (a node without children) that started running last and still runs. 0: none.
+  uint32 active_node = 7;
   uint32 fault_count = 8;  // since boot
 }
 
 // status/events: one batch per tick that has events. The event at position i has sequence number
-// first_sequence + i. A batch can be lost: a reader that sees a gap has missed events.
+// first_sequence + i. A batch can be lost. A reader that sees a gap in the numbers, or another
+// `boot`, voids every node status it holds, and knows the mission again from the next summary.
 message ChangeEventBatch {
   uint32 boot = 1;
   uint64 tick = 2;
@@ -179,32 +187,30 @@ message ChangeEvent {
 }
 enum NodeStatus {
   NODE_STATUS_UNSPECIFIED = 0;
-  NODE_IDLE = 1;  // stopped before it finished
-  NODE_RUNNING = 2;
-  NODE_SUCCESS = 3;
-  NODE_FAILURE = 4;
+  NODE_STATUS_IDLE = 1;  // stopped before it finished
+  NODE_STATUS_RUNNING = 2;
+  NODE_STATUS_SUCCESS = 3;
+  NODE_STATUS_FAILURE = 4;
 }
-// A node ID is the node's place in the running tree, subtrees expanded, counted depth first from
-// the root at 0.
 message NodeStatusChanged {
   uint32 node = 1;
   NodeStatus status = 2;
 }
 message FaultRaised {
   reserved 1;  // severity
-  optional uint32 node = 2;  // unset: the engine or the platform
+  uint32 node = 2;  // 0: the engine or the platform
   string description = 3;
 }
 enum MissionCause {
   MISSION_CAUSE_UNSPECIFIED = 0;
-  COMMAND = 1;
-  COMPLETED = 2;
-  FAILED_CAUSE = 3;
-  FALLBACK = 4;  // the fallback tree took over. `state` stays FAILED
+  MISSION_CAUSE_COMMAND = 1;
+  MISSION_CAUSE_COMPLETED = 2;
+  MISSION_CAUSE_FAILED = 3;
+  MISSION_CAUSE_FALLBACK = 4;  // the fallback tree took over. `state` stays FAILED
   reserved 5;    // restart
 }
-// A RUNNING, and a FALLBACK, hand the tick to a new tree: every node status a reader holds is
-// void, and the node IDs that follow are the new tree's.
+// A RUNNING, and a FALLBACK, hand the tick to a new tree. They void every node status a reader
+// holds and every node ID it knows, and come before the first status of the new tree.
 message MissionChanged {
   MissionState state = 1;
   uint32 library_id = 2;

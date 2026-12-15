@@ -23,11 +23,13 @@ poseidon/<participant_id>/v1/
 | A field of the interface document that is not served yet is a `reserved` number | Adding it later is an addition, never a renumbering | Not specified |
 | Field numbers follow the order of the document's class diagrams | It fixes only `header = 1` and the summary's 1 to 8 | Same |
 | `library/list` is in the first set | A start names a library ID, and a client has to learn it somewhere | In scope of the Library group |
-| `SUBTREE_TREE`, `FAILED_CAUSE`, `NODE_RUNNING` and the like | Protobuf enum values share the package's scope, so `SUBTREE` and `FAILED` can each be used once | `SUBTREE`, `failed` |
+| Every enum value starts with its enum's name: `NODE_KIND_SUBTREE`, `MISSION_CAUSE_FAILED`, `RESULT_CODE_OK` | Protobuf enum values share the package's scope, so a bare `SUBTREE`, `FAILED` or `COMMAND` can be used once, and the next enum to want it could not have it | Bare names: `SUBTREE`, `OK` |
+| A node ID on the wire is never 0, and 0 means "no node". This Core sends the engine's index plus one | `active_node` must tell "nothing runs" from "the root runs", a fault must be able to name no node, and the document's `KeyRef` already keeps 0 for the world scope | Node 0 is not ruled out |
+| A node ID is the Core's to give. It holds until the next mission change that voids statuses. Depth-first numbering is what this Core does, not the contract | Live edits add and remove nodes of a running tree, and a place in depth-first order would shift under them | Assigned by the Core, written `n12` in YAML |
+| `StartMissionRequest` keeps field 3 for the mission's typed arguments | ADR 0002 item 3: a declared command is a mission with a typed signature | Not in the document |
 | `vec` is a `LIST` whose element is `FLOAT` | The Core's five types fit the document's `TypeRef` as it is | Same |
-| A fault's `node` is `optional` | Node 0 is the root, so 0 cannot mean "no node" | `uint32 node` |
-| A mission change to `RUNNING`, or with cause `FALLBACK`, voids every node status a reader holds | Node IDs restart with every tree. This closes "old statuses are not reset" | Not specified |
-| Three tests read the file's own descriptors: header first, a reply for every request, 0 unspecified, a stop of 38 bytes | They hold for every later addition without being edited | `buf lint` or a unit test |
+| A mission change to `RUNNING`, or with cause `FALLBACK`, voids every node status and ID a reader holds, and comes before the new tree's first status. So does a gap in the sequence numbers | Node IDs restart with every tree. This closes "old statuses are not reset" | A gap is recovered from the snapshot |
+| The tests read the file's own descriptors: header first, a reply for every request, enum values prefixed, 0 unspecified, summary tags of one byte, a stop of 38 bytes | They hold for a later addition without being edited | `buf lint` or a unit test |
 | Protobuf 3.21 from Ubuntu, the full runtime | `find_package` finds it, and the tests need descriptors | Protobuf |
 | Zenoh 1.10.2: the released `zenoh-c` archive unpacked into `/usr/local`, and `zenoh-cpp`'s headers installed from its tag. `ARG ZENOH` pins both | Ubuntu has no package. Building `zenoh-c` from source needs a Rust toolchain in the image | Zenoh 1.10.x, stable API |
 | The generated code is compiled without warnings or clang-tidy | It is protoc's, not ours | Not specified |
@@ -40,6 +42,7 @@ poseidon/<participant_id>/v1/
 | The server | Next: `libs/core_api`, and `poseidon-core <platform.yaml>` serving it |
 | The other 16 operations, values on the wire, the snapshot | Reserved numbers. No message carries a `Value` yet |
 | `buf breaking` | Review, and the reserved numbers |
+| The boot counter kept on the volume | `boot` only promises to differ after a restart. The server will send its start time in Unix seconds, which needs no file but goes backwards if the clock does |
 | A checksum on the Zenoh download | The version is pinned, and the archive comes from the project's own releases over TLS |
 
 **Pain points**
