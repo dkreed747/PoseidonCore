@@ -87,8 +87,10 @@ TEST_F(StandardPlugin, InverterAndForceReplaceOnlyTheFinalStatus) {
     Status on_success;
     Status on_failure;
   };
-  for (const Row& row : {Row{"Inverter", Failure, Success}, Row{"ForceSuccess", Success, Success},
-                         Row{"ForceFailure", Failure, Failure}}) {
+  for (const Row& row :
+       {Row{.type = "Inverter", .on_success = Failure, .on_failure = Success},
+        Row{.type = "ForceSuccess", .on_success = Success, .on_failure = Success},
+        Row{.type = "ForceFailure", .on_success = Failure, .on_failure = Failure}}) {
     start(over_child(row.type));
     EXPECT_EQ(tick(Running), Running) << row.type;
     EXPECT_EQ(tick(Success), row.on_success) << row.type;
