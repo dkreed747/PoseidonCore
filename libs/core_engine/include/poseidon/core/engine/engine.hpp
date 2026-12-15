@@ -40,8 +40,10 @@ using EventSink = std::function<void(double now, const std::vector<Event>& event
 // thread, the tick thread.
 class Engine final : public Ingest {
  public:
-  // Makes every registered Io.
-  explicit Engine(const Registry& registry, EventSink sink = {});
+  // Makes every registered Io, each with the settings filed under its name. Throws
+  // std::invalid_argument on settings for a name no Io has.
+  explicit Engine(const Registry& registry, EventSink sink = {},
+                  const std::map<std::string, Settings, std::less<>>& io_settings = {});
   Engine(const Engine&) = delete;
   Engine& operator=(const Engine&) = delete;
   Engine(Engine&&) = delete;

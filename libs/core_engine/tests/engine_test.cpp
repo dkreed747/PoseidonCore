@@ -293,4 +293,23 @@ TEST_F(EngineTest, StopAndReplaceStopRunningActions) {
   EXPECT_EQ(platform.speed, -1.0);
 }
 
+TEST(EngineSettings, EachIoIsMadeWithTheSettingsFiledUnderItsName) {
+  std::map<std::string, Settings, std::less<>> made;
+  Registry registry;
+  for (const std::string name : {"left", "right"}) {
+    registry.add(IoManifest{.name = name,
+                            .description = "",
+                            .telemetry = {},
+                            .commands = {},
+                            .make = [&made, name](Ingest& /*ingest*/, const Settings& settings) {
+                              made[name] = settings;
+                              return std::make_unique<Io>();
+                            }});
+  }
+  const Engine engine{registry, {}, {{"left", {{"gain", 2.0}}}}};
+  EXPECT_EQ(made.at("left"), (Settings{{"gain", 2.0}}));
+  EXPECT_TRUE(made.at("right").empty());
+  EXPECT_THROW((Engine{registry, {}, {{"lefft", {}}}}), std::invalid_argument);  // a typo
+}
+
 }  // namespace
