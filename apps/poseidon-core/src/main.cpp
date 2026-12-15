@@ -182,6 +182,11 @@ class Watchdog {
   std::jthread thread_;  // last, so it stops before what it reads
 };
 
+// The starts in a row that may find a record and fly the fallback tree. The next stays idle.
+constexpr int kMostRestarts = 3;
+// A Core that has ticked this often since its start stayed up: the count begins again.
+constexpr std::int64_t kSteadyTicks = 100;
+
 // What survives a restart of the Core: a file in the `state` folder that names the mission for as
 // long as it, or the fallback tree after it, is flying. A start that finds the file knows that a
 // mission was interrupted. The file also counts the starts in a row that found it and did not
@@ -206,11 +211,14 @@ class Record {
         throw std::runtime_error("core setting 'state' is not a directory: " + folder.string());
       }
       file_ = folder / "interrupted";
-      // A record that cannot be read is still a record: something was flying.
-      if (std::ifstream left{file_};
-          left && !std::getline(left >> restarts_ >> std::ws, mission_)) {
-        restarts_ = 0;
-        mission_ = "unknown";
+      // A record that cannot be read, or whose count the Core never writes, is still a record:
+      // something was flying.
+      if (std::ifstream left{file_}; left) {
+        const bool read = static_cast<bool>(std::getline(left >> restarts_ >> std::ws, mission_));
+        if (!read || restarts_ < 0 || restarts_ > kMostRestarts) {
+          restarts_ = 0;
+          mission_ = "unknown";
+        }
       }
     }
   }
@@ -246,11 +254,6 @@ class Record {
   bool idle_ = false;
 };
 
-// The starts in a row that may find a record and fly the fallback tree. The next stays idle.
-constexpr int kMostRestarts = 3;
-// A Core that has ticked this often since its start stayed up: the count begins again.
-constexpr std::int64_t kSteadyTicks = 100;
-
 // The restart policy. If the last run of the Core ended with a mission or the fallback tree
 // flying, says so as a fault and flies the fallback tree, unless the policy or the count of
 // restarts says to stay idle.
@@ -258,7 +261,11 @@ void recover(Engine& engine, Record& record) {
   if (record.mission().empty()) {
     return;
   }
+  // The count is on file before the fallback tree's nodes are made: a node whose constructor
+  // ends the Core must still run out of restarts.
+  const std::string mission = record.mission();
   const int restarts = record.restarts() + 1;
+  bool kept = restarts > kMostRestarts || record.keep(mission, restarts);
   std::string then = "the Core stays idle";
   if (restarts > kMostRestarts) {
     then = std::format("that is restart {} in a row, so the Core stays idle", restarts);
@@ -266,10 +273,11 @@ void recover(Engine& engine, Record& record) {
     then = "the fallback tree flies";
   }
   const std::string what =
-      std::format("a restart of the Core interrupted mission '{}': {}", record.mission(), then);
+      std::format("a restart of the Core interrupted mission '{}': {}", mission, then);
   std::cerr << what << '\n';
   engine.fault(what);
-  if (!record.keep(engine.active() ? record.mission() : "", restarts)) {
+  kept = (engine.active() || record.keep("", 0)) && kept;
+  if (!kept) {
     engine.fault("cannot write the restart record in the 'state' folder");
   }
 }
@@ -395,6 +403,7 @@ void serve(const Registry& registry, const Library& library, const std::string& 
       config.ios};
   Api api{registry, library, identity, configure(engine, config, registry, library, path)};
   Record record{config, path};
+  watchdog.beat();  // from here a start that hangs, in a fallback node's constructor, is ended
   recover(engine, record);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });

@@ -108,6 +108,16 @@ add_test(NAME poseidon_core_ends_a_hung_flight COMMAND sh -c
 set_tests_properties(poseidon_core_ends_a_hung_flight PROPERTIES TIMEOUT 30
   ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins")
 
+# A fallback tree with a node that ends the Core as it is made, and a record of a mission that
+# was flying. Three starts die of it. The fourth must stay idle and serve.
+file(WRITE ${hung}/unmakeable.yaml "poseidon: 1\ntree: unmakeable\nroot: { type: Unmakeable }\n")
+file(WRITE ${hung}/loop.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: unmakeable.yaml, state: . }\n")
+add_test(NAME poseidon_core_runs_out_of_restarts COMMAND sh -c
+  "echo '0 route' > ${hung}/interrupted; for n in 1 2 3; do $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; test $? -eq 134 || exit 1; done; timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; test $? -eq 124")
+set_tests_properties(poseidon_core_runs_out_of_restarts PROPERTIES TIMEOUT 60 RESOURCE_LOCK api_port
+  ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins;POSEIDON_TREES=${hung}/trees;ZENOH_CONFIG=${hung}/core.json5")
+
 add_executable(api_tests tests/api_test.cpp)
 add_dependencies(api_tests hung_plugin)
 target_compile_definitions(api_tests PRIVATE CORE="$<TARGET_FILE:poseidon-core>" API_DIR="${api}"
