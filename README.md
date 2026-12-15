@@ -39,6 +39,9 @@ cmake --workflow --preset asan  # the same under AddressSanitizer and UndefinedB
 cmake --workflow --preset tsan  # the same under ThreadSanitizer
 ```
 
+If `tsan` stops with "incompatible memory layout", the host randomizes addresses too widely for
+it: `sudo sysctl vm.mmap_rnd_bits=28` on the host, as CI does.
+
 ## Run
 
 ```sh
