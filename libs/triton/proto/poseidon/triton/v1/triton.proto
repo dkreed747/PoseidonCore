@@ -3,10 +3,10 @@
 // header. Every enum value starts with its enum's name, and every enum but ResultCode keeps 0 for
 // "unspecified". Reserved numbers are fields of the interface document that no Core serves yet.
 //
-// A node ID is a number the Core gives a node of the running tree. It is never 0: 0 means "no
-// node". An ID holds until the next MissionChanged that voids node statuses, and means nothing
-// after it. This Core numbers the nodes of the tree it starts, subtrees expanded, depth first
-// from the root at 1. A reader must not rely on that order.
+// A node ID is a number the Core gives a node of a mission, subtrees expanded. It is never 0: 0
+// means "no node". An edit keeps the ID of every node it leaves in the tree and gives each node
+// it adds a new one, so IDs follow no order: tree/get has them. A reader of the events drops
+// what it knows at the next MissionChanged that voids node statuses.
 syntax = "proto3";
 package poseidon.triton.v1;
 
@@ -118,6 +118,86 @@ message ListSavedTreesReply {
   repeated SavedTree trees = 2;
 }
 
+// tree/get: a saved mission as the Core starts it, with its subtrees expanded, its node IDs and
+// every edit since boot.
+message Value {
+  oneof kind {
+    bool bool_value = 1;
+    sint64 int_value = 2;
+    double float_value = 3;
+    string string_value = 4;
+    ValueList list_value = 9;  // a vec: every item a float_value or an int_value
+  }
+  reserved 5 to 8, 10;  // enum, duration, id, time, struct
+}
+message ValueList { repeated Value items = 1; }
+message PortBinding {
+  string port = 1;
+  oneof to {  // neither: the port's default
+    Value literal = 2;
+    string key = 3;  // a blackboard key, without the `$`
+  }
+}
+message NodeDefinition {
+  uint32 id = 1;  // the Core's to give: ignored in a request
+  string type = 2;
+  repeated PortBinding ports = 3;  // the ports the tree binds. The rest take their defaults
+  repeated NodeDefinition children = 4;
+}
+message TreeDefinition {
+  string name = 1;
+  reserved 2;  // kind
+  uint32 library_id = 3;
+  uint32 revision = 4;
+  reserved 5 to 7;  // requires, interface, keys
+  NodeDefinition root = 8;
+}
+message GetTreeRequest {
+  RequestHeader header = 1;
+  uint32 library_id = 2;
+}
+message GetTreeReply {
+  ReplyHeader header = 1;
+  TreeDefinition tree = 2;
+}
+
+// tree/edit: changes a saved mission, for as long as the Core is up. The ops, at most 256, apply
+// in order and all or none: the result must compile, or VALIDATION_FAILED says why and nothing changes. So
+// replacing a node is a remove and an insert in one request. If the mission is running the edit
+// is live: it takes effect before the next tick. A node keeps its state if the edit leaves it, its
+// bindings and the children it has ticked alone, so a child can be added or removed behind the
+// running one. Any other node the edit touches starts fresh, and if it was running it is stopped
+// with everything below it.
+message SetPort {
+  uint32 node = 1;
+  PortBinding binding = 2;
+}
+message InsertNode {
+  uint32 parent = 1;
+  uint32 position = 2;  // among the parent's children, from 0. Past the end: last
+  NodeDefinition node = 3;
+}
+message RemoveNode { uint32 node = 1; }  // with everything below it. Not the root
+message EditOp {
+  oneof op {
+    SetPort set = 1;
+    InsertNode insert = 2;
+    RemoveNode remove = 3;
+  }
+}
+message EditTreeRequest {
+  RequestHeader header = 1;
+  uint32 library_id = 2;
+  repeated EditOp ops = 3;
+}
+message EditTreeReply {
+  ReplyHeader header = 1;
+  uint32 revision = 2;  // counts the edits of this mission since boot, from 1
+  // The IDs given to the inserted nodes: each insert's nodes depth first, the inserts in order.
+  repeated uint32 assigned = 3;
+  bool live = 4;  // the mission is running and has taken the edit
+}
+
 // execution/start, execution/stop, execution/state
 enum Outcome {
   OUTCOME_UNSPECIFIED = 0;
@@ -208,13 +288,16 @@ enum MissionCause {
   MISSION_CAUSE_FAILED = 3;
   MISSION_CAUSE_FALLBACK = 4;  // the fallback tree took over. `state` stays FAILED
   reserved 5;    // restart
+  MISSION_CAUSE_EDITED = 6;  // a live edit. `state` stays RUNNING
 }
-// A RUNNING, and a FALLBACK, hand the tick to a new tree. They void every node status a reader
-// holds and every node ID it knows, and come before the first status of the new tree.
+// A COMMAND with RUNNING, and a FALLBACK, hand the tick to a new tree. They void every node
+// status a reader holds and every node ID it knows, and come before the first status of the new
+// tree. An EDITED voids nothing: it comes after the IDLE of every node the edit stopped or made
+// new, a removed node's ID means nothing after it, and tree/get has the tree as it now is.
 message MissionChanged {
   MissionState state = 1;
   uint32 library_id = 2;
   uint32 revision = 3;
   MissionCause cause = 4;
-  bytes client_id = 5;  // with COMMAND: who sent it
+  bytes client_id = 5;  // with COMMAND and EDITED: who sent it
 }

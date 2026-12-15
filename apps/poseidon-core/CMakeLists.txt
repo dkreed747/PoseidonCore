@@ -60,13 +60,16 @@ target_link_libraries(demo_tests PRIVATE Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
 # The API, from a second process: api_tests starts the Core as a child and is its client over
-# Zenoh, on a local port with discovery off. The saved trees are the demo's and three small
-# missions: one that ends in seconds, one that fails at once, one that does not compile.
+# Zenoh, on a local port with discovery off. The saved trees are the demo's and four small
+# missions: one that ends in seconds, one with a leg to edit, one that fails at once, one that
+# does not compile.
 set(api ${CMAKE_CURRENT_BINARY_DIR}/api)
 file(COPY ${demo}/trees ${demo}/mission.yaml DESTINATION ${api})
 file(RENAME ${api}/mission.yaml ${api}/trees/demo.yaml)
 file(WRITE ${api}/trees/hop.yaml
   "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: [2, 0, 0] } }] }\n")
+file(WRITE ${api}/trees/route.yaml
+  "poseidon: 1\ntree: route\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: [10, 0, 0], speed: 2 } }, { type: MoveToWaypoint, ports: { target: [500, 0, 0], speed: 2 } }] }\n")
 file(WRITE ${api}/trees/sink.yaml
   "poseidon: 1\ntree: sink\nroot: { type: PlatformReady, ports: { reserve: 2 } }\n")
 file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: Nowhere }\n")

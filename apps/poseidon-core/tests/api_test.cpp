@@ -89,6 +89,40 @@ struct ApiTest : testing::Test {
     return 0;
   }
 
+  // A MoveToWaypoint to a point this far north, as an edit sends it.
+  static msg::NodeDefinition leg(double north) {
+    msg::NodeDefinition node;
+    node.set_type("MoveToWaypoint");
+    *node.add_ports() = target(north);
+    return node;
+  }
+  static msg::PortBinding target(double north) {
+    msg::PortBinding binding;
+    binding.set_port("target");
+    for (const double item : {north, 0.0, 0.0}) {
+      binding.mutable_literal()->mutable_list_value()->add_items()->set_float_value(item);
+    }
+    return binding;
+  }
+  msg::EditTreeReply edit(std::uint32_t library_id, const std::vector<msg::EditOp>& ops) {
+    msg::EditTreeRequest request;
+    request.set_library_id(library_id);
+    request.mutable_ops()->Assign(ops.begin(), ops.end());
+    return ask<msg::EditTreeReply>("tree/edit", request);
+  }
+  // The mission as the Core has it: its revision, and the IDs of the root's children in order.
+  std::pair<std::uint32_t, std::vector<std::uint32_t>> tree(std::uint32_t library_id) {
+    msg::GetTreeRequest request;
+    request.set_library_id(library_id);
+    const auto reply = ask<msg::GetTreeReply>("tree/get", request);
+    EXPECT_EQ(reply.tree().library_id(), library_id);
+    std::vector<std::uint32_t> children;
+    for (const msg::NodeDefinition& child : reply.tree().root().children()) {
+      children.push_back(child.id());
+    }
+    return {reply.tree().revision(), children};
+  }
+
   // Reads the next message of a subscription, for up to 30 seconds.
   template <class Message>
   static Message next(const auto& subscriber) {
@@ -180,7 +214,7 @@ TEST_F(ApiTest, ListsWhoItIsAndWhatItCanDo) {
   EXPECT_FALSE(nodes.contains("demo"));
 
   const auto listed = ask<msg::ListSavedTreesReply>("library/list");
-  ASSERT_EQ(listed.trees_size(), 6);  // in name order
+  ASSERT_EQ(listed.trees_size(), 7);  // in name order
   EXPECT_EQ(listed.trees(0).name(), "DriftFor");
   EXPECT_EQ(listed.trees(0).kind(), msg::TREE_KIND_SUBTREE);
   EXPECT_EQ(listed.trees(3).name(), "demo");
@@ -287,5 +321,105 @@ TEST_F(ApiTest, ReportsAFailedMissionAndTheFallbackTree) {
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(summary_where([](const msg::Summary& last) { return !last.fallback_active(); }).state(),
             msg::MISSION_STATE_FAILED);
+}
+
+// The mission `route` is a Sequence, node 1, of two legs, nodes 2 and 3. The second is 500 m long.
+TEST_F(ApiTest, ChangesAWaypointOfARunningMissionAndTheRestFliesOn) {
+  const std::uint32_t route = library_id("route");
+  EXPECT_EQ(tree(route), (std::pair{1U, std::vector<std::uint32_t>{2, 3}}));
+  EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+
+  msg::EditOp nearer;  // the leg ahead, while the first one is flown
+  nearer.mutable_set()->set_node(3);
+  *nearer.mutable_set()->mutable_binding() = target(14);
+  const auto edited = edit(route, {nearer});
+  EXPECT_EQ(edited.header().code(), msg::RESULT_CODE_OK) << edited.header().message();
+  EXPECT_TRUE(edited.live());
+  EXPECT_EQ(edited.revision(), 2);
+  const msg::MissionChanged changed = watch();
+  EXPECT_EQ(changed.state(), msg::MISSION_STATE_RUNNING);
+  EXPECT_EQ(changed.cause(), msg::MISSION_CAUSE_EDITED);
+  EXPECT_EQ(changed.revision(), 2);
+  EXPECT_EQ(changed.client_id(), client.header().client_id());
+  for (const msg::NodeStatusChanged& status : statuses) {  // nothing was stopped for the edit
+    EXPECT_EQ(status.status(), msg::NODE_STATUS_RUNNING) << status.node();
+  }
+
+  // The first leg and the Sequence kept their state: each ends once, and the second leg is short.
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_SUCCEEDED);
+  std::vector<std::pair<std::uint32_t, msg::NodeStatus>> flown;
+  flown.reserve(statuses.size());
+  for (const msg::NodeStatusChanged& status : statuses) {
+    flown.emplace_back(status.node(), status.status());
+  }
+  EXPECT_EQ(flown, (std::vector<std::pair<std::uint32_t, msg::NodeStatus>>{
+                       {2, msg::NODE_STATUS_SUCCESS},
+                       {3, msg::NODE_STATUS_RUNNING},
+                       {3, msg::NODE_STATUS_SUCCESS},
+                       {1, msg::NODE_STATUS_SUCCESS}}));
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().revision(), 2);
+}
+
+TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
+  const std::uint32_t route = library_id("route");
+  msg::EditOp remove;
+  remove.mutable_remove()->set_node(3);
+  msg::EditOp insert;
+  insert.mutable_insert()->set_parent(1);
+  insert.mutable_insert()->set_position(0);
+  msg::NodeDefinition& detour = *insert.mutable_insert()->mutable_node();
+  detour.set_type("Sequence");
+  *detour.add_children() = leg(5);
+  // To replace a node is to remove it and insert another, in one request.
+  const auto replaced = edit(route, {remove, insert});
+  EXPECT_EQ(replaced.header().code(), msg::RESULT_CODE_OK) << replaced.header().message();
+  EXPECT_FALSE(replaced.live());
+  EXPECT_EQ(std::vector(replaced.assigned().begin(), replaced.assigned().end()),
+            (std::vector<std::uint32_t>{4, 5}));  // new IDs. The old ones are as they were
+  EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::uint32_t>{4, 2}}));
+
+  // All or nothing: a good op beside one that does not compile changes nothing.
+  insert.mutable_insert()->mutable_node()->set_type("Nowhere");
+  remove.mutable_remove()->set_node(2);
+  const auto broken = edit(route, {remove, insert});
+  EXPECT_EQ(broken.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_NE(broken.header().message().find("Nowhere"), std::string::npos);
+  EXPECT_EQ(broken.assigned_size(), 0);
+  remove.mutable_remove()->set_node(1);  // the root stays
+  EXPECT_EQ(edit(route, {remove}).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  msg::EditOp lost;
+  lost.mutable_set()->set_node(3);  // removed above
+  *lost.mutable_set()->mutable_binding() = target(1);
+  EXPECT_EQ(edit(route, {lost}).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  lost.mutable_set()->set_node(2);
+  lost.mutable_set()->mutable_binding()->mutable_literal()->set_string_value("north");
+  EXPECT_EQ(edit(route, {lost}).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  // Too many ops, and a tree too deep, are refused before they can hold up the tick.
+  EXPECT_EQ(edit(route, std::vector<msg::EditOp>(257)).header().code(),
+            msg::RESULT_CODE_INVALID_ARGUMENT);
+  std::vector<msg::EditOp> deeper(2);  // the first chain's nodes would be 6 to 66
+  for (msg::EditOp& chain : deeper) {
+    chain.mutable_insert()->set_parent(1);
+    msg::NodeDefinition* node = chain.mutable_insert()->mutable_node();
+    for (int level = 0; level < 60; ++level) {
+      node->set_type("Sequence");
+      node = node->add_children();
+    }
+  }
+  deeper[1].mutable_insert()->set_parent(65);  // its deepest Sequence
+  const auto deep = edit(route, deeper);
+  EXPECT_EQ(deep.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_NE(deep.header().message().find("too deep"), std::string::npos);
+  EXPECT_EQ(edit(99, {}).header().code(), msg::RESULT_CODE_NOT_FOUND);
+  EXPECT_EQ(edit(library_id("LoiterFor"), {}).header().code(), msg::RESULT_CODE_WRONG_KIND);
+  EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::uint32_t>{4, 2}}));
+
+  // The edited mission is what a start flies: 5 m north, then the first leg.
+  EXPECT_EQ(start(route).revision(), 2);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  EXPECT_EQ(
+      summary_where([](const msg::Summary& last) { return last.active_node() != 0; }).active_node(),
+      5);
 }
 }  // namespace

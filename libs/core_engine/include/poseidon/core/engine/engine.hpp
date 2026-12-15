@@ -38,7 +38,9 @@ struct Fault {
 struct Started {
   bool fallback = false;  // the fallback tree, because the mission failed
 };
-using Event = std::variant<StatusChanged, KeyWritten, Fault, Started>;
+// The running mission took an edit. Node indexes in later events are the edited tree's.
+struct Edited {};
+using Event = std::variant<StatusChanged, KeyWritten, Fault, Started, Edited>;
 // Called once at the end of every tick, on the tick thread, so it must not block.
 using EventSink = std::function<void(double now, const std::vector<Event>& events)>;
 
@@ -64,6 +66,12 @@ class Engine final : public Ingest {
   // (false), unless `replace` says to stop that one first. The fallback tree never blocks a
   // start. The tree must have been compiled against this engine's registry.
   bool start(Tree tree, bool replace = false);
+  // A live edit: the running mission goes on as `tree`, from the next tick. A node keeps its
+  // state when its id (not 0), type and port bindings are unchanged, and so are its children up
+  // to the last one it ever ticked, so a child can come or go behind the running one. Every
+  // other node is new: if it was running, it and all below it are stopped with the reason Edited.
+  // False, and nothing changes, unless a mission is running and `tree` declares the same keys.
+  bool edit(Tree tree);
   // The operator's stop: ends whatever is running and goes idle. No fallback follows.
   void stop();
   // The tree kept ready to take over, one tick later, when a mission fails. It does not follow a
@@ -86,10 +94,13 @@ class Engine final : public Ingest {
   struct Live {
     std::unique_ptr<Node> node;
     std::optional<Status> status;
-    std::uint64_t ticked = 0;  // the tick number it was last ticked in
+    // The tick number it was last ticked in. A node an edit made new keeps it from the node that
+    // had its id.
+    std::uint64_t ticked = 0;
   };
 
   void load(Tree tree, bool fallback);
+  [[nodiscard]] bool survives(std::size_t index, const Tree& tree, std::size_t place) const;
   Status tick_node(std::size_t index);
   void halt(std::size_t index, StopReason why);
   void set_status(std::size_t index, std::optional<Status> status);

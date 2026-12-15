@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdint>
 #include <format>
 #include <set>
 #include <utility>
@@ -16,7 +17,7 @@ class Compiler {
     if (!board_.open(def.keys)) {
       errors_.emplace_back("a private key has the name of a world key");
     }
-    add(def.root);
+    add(def.root, 1);
     for (const std::size_t key : read_) {
       if (board_.slot(key).role == Slot::Role::Private && !written_.contains(key)) {
         errors_.push_back("key '" + board_.slot(key).key.name + "' is read but never written");
@@ -32,11 +33,15 @@ class Compiler {
   }
 
  private:
-  std::size_t add(const NodeDef& def) {
+  std::size_t add(const NodeDef& def, std::size_t depth) {
     const std::size_t index = tree_.nodes.size();
-    const std::string where = "node " + std::to_string(index) + " (" + def.type + "): ";
-    Tree::Node node{.manifest = registry_->find_node(def.type), .ports = {}, .children = {}};
+    const std::string where = std::format("node {} ({}): ", def.id != 0 ? def.id : index, def.type);
+    Tree::Node node{
+        .manifest = registry_->find_node(def.type), .ports = {}, .children = {}, .id = def.id};
     tree_.nodes.emplace_back();
+    if (!fits(def, depth, where)) {
+      return index;
+    }
     if (node.manifest == nullptr) {
       errors_.push_back(where + "unknown node type");
     } else {
@@ -57,10 +62,23 @@ class Compiler {
       }
     }
     for (const NodeDef& child : def.children) {
-      node.children.push_back(add(child));
+      node.children.push_back(add(child, depth + 1));
     }
     tree_.nodes.at(index) = std::move(node);
     return index;
+  }
+
+  // Checks the node's id, and that the tree has room for it. False: it has not.
+  bool fits(const NodeDef& def, std::size_t depth, const std::string& where) {
+    if (def.id != 0 && !ids_.insert(def.id).second) {
+      errors_.push_back(where + "its id is used twice");
+    }
+    const bool room = depth <= kMaxDepth && tree_.nodes.size() <= kMaxNodes;
+    if (!room && !std::exchange(oversize_, true)) {
+      errors_.push_back(
+          std::format("the tree has more than {} nodes or {} levels", kMaxNodes, kMaxDepth));
+    }
+    return room;
   }
 
   Tree::Bound bind(const Port& port, const Binding& binding, const std::string& where) {
@@ -96,6 +114,8 @@ class Compiler {
   std::vector<std::string> errors_;
   std::set<std::size_t> read_;
   std::set<std::size_t> written_;
+  std::set<std::uint32_t> ids_;
+  bool oversize_ = false;
 };
 
 }  // namespace
