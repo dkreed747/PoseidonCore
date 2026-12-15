@@ -35,7 +35,62 @@ Decisions and pain points from the rapid prototype, newest first. Each is open f
 - A plugin test cannot link the plugin, so `sim_tests` compiles `sim.cpp` in and calls
   `poseidon_register` directly.
 
+## 2026-12-15 Mission files (YAML)
+
+```yaml
+poseidon: 1                # file format version
+tree: survey
+blackboard: { leg: int }   # private keys
+root:
+  type: Sequence
+  ports: { memory: false }
+  children:
+    - type: GoTo
+      ports: { target: [10, 0, 5], speed: $cruise, note: "$$5 a leg", done: ~ }
+```
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| `from_yaml(text)` and `to_yaml(def)` work on strings. No paths, no files | The same two calls serve a file, a database row and an API upload. Storage is the library feature's job | Import, export and the library together in `core_model` |
+| `libs/core_yaml` is its own library and the only user of yaml-cpp | The engine stays free of third-party code (review finding C2) | YAML inside `core_model` |
+| The file is `TreeDef` and nothing more: `poseidon`, `tree`, `blackboard`, `root`; a node is `type`, `ports`, `children` | One shape to learn, and the compiler stays the only judge of meaning | Also `kind`, `requires`, `interface`, node ids |
+| A composite's settings go under `ports` | Settings are ports since the Forge PR | `memory: true` as a node field |
+| A port value is a literal, `$key`, or `~` for unbound. `$$` starts a literal `$` | `~` lets a tree discard an output whose default is a key | `$name`, the rest open |
+| A plain scalar is the first of bool, int, float, string that reads it. A quoted scalar is a string. Only `true` and `false` are bools | YAML 1.2 rules, so `on`, `yes` and `no` stay strings | Not specified |
+| The writer quotes every string and gives every float a `.` or an exponent | A literal comes back with the type it left with | Round-trips |
+| Any field the reader does not know is an error | A typo such as `port:` would silently drop the bindings | Not specified |
+| A reader error names the node by the compiler's id, its type and the line: `line 7: node 1 (GoTo): ...` | Reader and compiler errors point at the same node. The compiler has no lines, the reader has no manifests | Compile error format open (X8) |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| Stable node ids written back to the file (`n12`) | The depth-first index, which moves when the tree is edited |
+| `kind`, `requires`, `interface` (feature 9, subtrees) | Each is a bad field |
+| Limits on depth, node count and text size (R15) | yaml-cpp's own depth guard |
+| A node type version in the file | An old file fails at compile on its ports |
+| Core loading a mission at startup | Nothing installed links `core_yaml`. The `runtime` image will need `libyaml-cpp0.8` when something does |
+
+**Pain points**
+
+- A comment in a mission file does not survive load and save.
+- The reader cannot say that `speed: "2"` is wrong, only the compiler can, and the compiler has
+  no line numbers. Carrying a line on `NodeDef` would fix it and cost a field every client fills.
+- `NodeDef` and `Binding` have no `==`, so the round-trip test compares the saved text.
+- yaml-cpp reads `010` as octal 8 and accepts a repeated map key. Neither is caught.
+
 ## 2026-12-15 Engine: blackboard, compiler, tick cycle
+
+```mermaid
+flowchart LR
+  io["Io plugins"] -->|"push, any thread"| inbox["Inbox: latest per key"]
+  inbox -->|"1 latch"| board["Blackboard"]
+  board <-->|"2 tick the tree"| tree["Tree"]
+  board -->|"3 send"| io
+  tree -->|"4 events"| sink["EventSink"]
+```
 
 **Decisions**
 
@@ -63,6 +118,7 @@ Decisions and pain points from the rapid prototype, newest first. Each is open f
 | Fallback mission when the root fails (feature 8) | The engine goes idle and commands decay to failsafes |
 | Mission start and stop events that name the tree | Root status changes. Ids restart per mission and old statuses are not reset |
 | Slot origin, mailbox keyed on source and instance (ADR 0002 seams) | One writer per world key |
+| Batches latched atomically, a tick-synchronous input (R10) | An Io that pushes from `send` is already synchronous |
 
 **Pain points**
 
@@ -71,6 +127,7 @@ Decisions and pain points from the rapid prototype, newest first. Each is open f
 - Events raised by `stop()` between ticks wait for the next tick to reach the sink.
 - `on_stop` must not write a command key: it runs in the tick that already wrote it, or between
   ticks, and the write is refused as a second writer. Stopping is the failsafe's job.
+- A node's `stop` cannot tell "my parent finished" from "my parent was preempted".
 
 ## 2026-12-15 Plugin contracts and types (Forge)
 

@@ -5,7 +5,8 @@ ARG UBUNTU=26.04
 # Compiler, linters and third-party libraries. No Poseidon code.
 FROM ubuntu:${UBUNTU} AS toolchain
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates clang clang-format clang-tidy cmake gdb git libgtest-dev ninja-build \
+        ca-certificates clang clang-format clang-tidy cmake gdb git libgtest-dev libyaml-cpp-dev \
+        ninja-build \
     && rm -rf /var/lib/apt/lists/*
 
 # A tested release build installed to /opt/poseidon. Not published.
