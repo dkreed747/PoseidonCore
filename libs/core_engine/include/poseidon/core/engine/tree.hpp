@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <expected>
 #include <map>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -17,12 +18,32 @@ struct NodeDef {
   std::string type;
   std::map<std::string, Binding, std::less<>> ports;
   std::vector<NodeDef> children;
+  bool operator==(const NodeDef&) const = default;
 };
 struct TreeDef {
   std::string name;
-  std::map<std::string, Type, std::less<>> keys;  // the mission's private blackboard keys
+  std::map<std::string, Type, std::less<>> keys;  // the tree's private blackboard keys
   NodeDef root;
+  // Set on a subtree: the ports it shows the tree that uses it. A mission has none.
+  std::optional<std::vector<Port>> interface = std::nullopt;
+  bool operator==(const TreeDef&) const = default;
 };
+
+// The most nodes one tree may hold and the most levels it may have, as text and once its
+// subtrees are expanded.
+inline constexpr std::size_t kMaxNodes = 10'000;
+inline constexpr std::size_t kMaxDepth = 100;
+
+// Saved trees by name. Where they are kept (files, a database) is the caller's business.
+using Library = std::map<std::string, TreeDef, std::less<>>;
+
+// The mission with every node whose type names a saved subtree replaced by that subtree's nodes,
+// or every reason it cannot be. The result is an ordinary mission for compile. Inside a subtree a
+// `$name` is one of its interface ports, one of its own keys or a world key. Each use gets its
+// own copy of the subtree's keys, named `<subtree>#<use>.<key>`.
+std::expected<TreeDef, std::vector<std::string>> expand(const TreeDef& mission,
+                                                        const Library& library,
+                                                        const Registry& registry);
 
 // A validated tree, flat and immutable. A node's id is its index, in depth-first order from the
 // root at 0. Manifests point into the registry, which must outlive the tree.

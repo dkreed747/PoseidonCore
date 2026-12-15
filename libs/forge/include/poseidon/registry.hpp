@@ -22,10 +22,13 @@ inline constexpr int kForgeAbi = 1;
 // A reference to a blackboard key, written `$name` in YAML.
 struct Ref {
   std::string key;
+  bool operator==(const Ref&) const = default;
 };
 // What a port is bound to. Unbound is only legal as a default: it makes an input port required
 // and an output port discarded.
-struct Unbound {};
+struct Unbound {
+  bool operator==(const Unbound&) const = default;
+};
 using Binding = std::variant<Unbound, Value, Ref>;
 
 struct Port {
@@ -37,6 +40,7 @@ struct Port {
   // Used when the tree does not bind the port. A Ref to a world-scope key is how a node
   // declares the telemetry and commands it requires.
   Binding fallback;
+  bool operator==(const Port&) const = default;
 };
 
 inline Port in(std::string name, Type type, std::string description, Binding fallback = {}) {

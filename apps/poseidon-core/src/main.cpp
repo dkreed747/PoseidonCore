@@ -5,6 +5,7 @@
 #include <iostream>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -45,8 +46,39 @@ T checked(std::expected<T, std::vector<std::string>> result, const std::string& 
   return *std::move(result);
 }
 
-Tree load(const Registry& registry, const std::string& path) {
-  return checked(compile(checked(from_yaml(slurp(path)), path), registry), path);
+// The tree library: the trees in the directory's .yaml files, by name. The one place that knows
+// saved trees are files. An entry that cannot be read or is not a tree is reported and left out,
+// and so is a tree with the name of a node type or of an earlier tree.
+Library load_library(const std::filesystem::path& trees, const Registry& registry) {
+  Library library;
+  for (const auto& file : std::set<std::filesystem::path>{
+           std::filesystem::directory_iterator{trees}, std::filesystem::directory_iterator{}}) {
+    if (file.extension() != ".yaml") {
+      continue;
+    }
+    std::string refused;
+    try {
+      const auto tree = from_yaml(slurp(file.string()));
+      if (!tree) {
+        refused = tree.error().front();
+      } else if (registry.find_node(tree->name) != nullptr) {
+        refused = "'" + tree->name + "' is the name of a node type";
+      } else if (!library.emplace(tree->name, *tree).second) {
+        refused = "a second '" + tree->name + "'";
+      }
+    } catch (const std::exception& error) {
+      refused = error.what();
+    }
+    if (!refused.empty()) {
+      std::cerr << "tree refused: " << file.string() << ": " << refused << '\n';
+    }
+  }
+  return library;
+}
+
+// A tree file with its subtrees expanded: the tree as it is flown.
+TreeDef whole(const Registry& registry, const Library& library, const std::string& path) {
+  return checked(expand(checked(from_yaml(slurp(path)), path), library, registry), path);
 }
 
 // A Core setting from the configuration file, as the type it must have.
@@ -101,9 +133,21 @@ struct Recorder {
 };
 
 // Flies one mission to its end, and the fallback tree after it if it fails. Time is the tick
-// count, not the wall clock, so a simulated mission runs as fast as the machine allows.
-bool fly(const Registry& registry, const std::span<char*> paths) {
-  Tree tree = load(registry, paths[0]);
+// count, not the wall clock, so a simulated mission runs as fast as the machine allows. Beside
+// the track goes the mission as flown, its subtrees expanded: the tree the track's ids count in.
+bool fly(const Registry& registry, const Library& library, const std::span<char*> paths) {
+  const std::string flown = std::string{paths[1]} + ".yaml";
+  for (std::size_t read = 0; read < paths.size(); read += 2) {  // the mission, the platform file
+    for (const std::string& written : {std::string{paths[1]}, flown}) {
+      if (std::filesystem::weakly_canonical(written) ==
+          std::filesystem::weakly_canonical(paths[read])) {
+        throw std::runtime_error("the flight would overwrite " + written + ", which it reads");
+      }
+    }
+  }
+  const TreeDef mission = whole(registry, library, paths[0]);
+  Tree tree = checked(compile(mission, registry), paths[0]);
+  std::ofstream{flown} << to_yaml(mission);
   // The configuration file: the settings of each Io under its name, and the Core's under `core`.
   IoSettings config =
       paths.size() > 2 ? checked(io_settings_from_yaml(slurp(paths[2])), paths[2]) : IoSettings{};
@@ -120,8 +164,9 @@ bool fly(const Registry& registry, const std::span<char*> paths) {
       config};
   for (const auto& entry : core) {
     if (entry.first == "fallback") {  // a mission file, beside the configuration file
-      Tree fallback = load(registry, std::filesystem::path{paths[2]}.replace_filename(
-                                         setting<std::string>(entry, Type::String)));
+      const std::string path = std::filesystem::path{paths[2]}.replace_filename(
+          setting<std::string>(entry, Type::String));
+      Tree fallback = checked(compile(whole(registry, library, path), registry), path);
       recorder.add(fallback);
       engine.set_fallback(std::move(fallback));
     } else if (entry.first == "max_seconds") {
@@ -156,6 +201,7 @@ bool fly(const Registry& registry, const std::span<char*> paths) {
 // poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]   then flies the mission, and exits
 //                                                     0 only if the mission itself succeeded
 // The plugin directory is $POSEIDON_PLUGINS, or lib/poseidon/plugins beside the installed bin/.
+// The tree library is $POSEIDON_TREES, or /var/lib/poseidon/trees.
 int main(int argc, char** argv) {
   try {
     std::cout << "poseidon-core " << version() << '\n';
@@ -178,11 +224,21 @@ int main(int argc, char** argv) {
     if (!refused.empty()) {
       return 1;  // a Core missing a behavior must not start
     }
+    const char* trees = std::getenv("POSEIDON_TREES");
+    if (trees != nullptr && !std::filesystem::is_directory(trees)) {
+      throw std::runtime_error(std::string{"POSEIDON_TREES is not a directory: "} + trees);
+    }
+    const std::filesystem::path saved = trees != nullptr ? trees : "/var/lib/poseidon/trees";
+    const Library library =
+        std::filesystem::is_directory(saved) ? load_library(saved, registry) : Library{};
     if (!paths.empty()) {
-      return fly(registry, paths) ? 0 : 1;
+      return fly(registry, library, paths) ? 0 : 1;
     }
     for (const NodeManifest& node : registry.nodes()) {
       std::cout << "node " << node.name << '\n';
+    }
+    for (const auto& [name, tree] : library) {
+      std::cout << (tree.interface ? "subtree " : "mission ") << name << '\n';
     }
     for (const IoManifest& platform : registry.ios()) {
       std::cout << "io " << platform.name << '\n';

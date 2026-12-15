@@ -2,6 +2,24 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 Subtrees and the tree library
+
+```yaml
+# demo/trees/loiter_for.yaml, in the library      # demo/mission.yaml
+tree: LoiterFor                                   - type: LoiterFor
+kind: subtree                                       ports: { center: [15, 85, 0], seconds: 420 }
+interface:
+  inputs: { center: vec, radius: { type: float, default: 10 }, seconds: float }
+root: ...  # ForceSuccess, Timeout, Loiter, bound to $center, $radius, $seconds
+```
+
+```mermaid
+flowchart LR
+  files["Library: .yaml files"] -->|"from_yaml"| lib["Library: TreeDef by name"]
+  mission["Mission text"] -->|"from_yaml"| def["TreeDef"]
+  def --> expand
+  lib --> expand
+  expand -->|"one plain TreeDef"| compile --> engine["Engine"]
 ## 2026-12-15 Failure handling and the operator's stop
 
 `PLATFORM=fault.yaml docker compose -f demo/compose.yaml up --build` flies the demo mission on a
@@ -21,6 +39,19 @@ flowchart LR
 
 | Decision | Why | Design doc said |
 | --- | --- | --- |
+| `expand(mission, library, registry)` inlines every subtree before `compile`. The result is an ordinary mission | The compiler, the engine and node ids did not change, and every binding is checked again against the real nodes | Subtree expansion inside the compiler |
+| A subtree's interface is a list of Forge `Port`s on `TreeDef` | The same struct a node's manifest has, so a subtree binds and lists like a node | Same idea |
+| Each use gets its own copy of the subtree's keys, named `LoiterFor#2.leg` in the mission's scope. A mission cannot declare or name a key with a `#` | One private scope in the blackboard, as before. Two uses cannot see each other, and the mission cannot see either | A scope per subtree instance |
+| Inside a subtree a `$name` is a port, one of its keys or a world key. Anything else is an error | A subtree must not reach the keys of the mission that uses it | Same |
+| An interface default is a literal, inputs only | A world key is reached by leaving the inner node's port unbound | `default` on inputs |
+| No `requires` list | The compiler already rejects a tree whose nodes need a key nothing provides | `requires: [mobility]` |
+| `Library` is a map of name to `TreeDef`. Reading a directory is 20 lines in `main.cpp` | Format (`from_yaml`), storage and expansion do not know each other. A database replaces those 20 lines | A tree store in `core_model` |
+| The library is `$POSEIDON_TREES`, else `/var/lib/poseidon/trees`. The compose files bind-mount a folder there | Same pattern as the plugin mount, and a folder is easier to fill than a named volume | A named volume |
+| A library entry that cannot be read, is not a tree or has a node type's name is reported and left out. The mission that needs it then fails to compile. A `$POSEIDON_TREES` that is no directory stops the Core | R16: one bad file must not stop boot. A wrong path is a mistake to fix on the bench | Same |
+| The Core writes the mission as flown beside the track (`track.csv.yaml`), and the plot and `demo_tests` read that. A flight that would write over a file it reads is refused | Track ids count nodes after expansion. It is also R7's "expanded closure" | Not specified |
+| A file is one document, at most 1 MiB, 10 000 nodes, 100 levels and a million values, counted through aliases. Expansion has the same node and depth caps | A 600 byte file of nested aliases is refused in milliseconds. An alias can name its own parent, which crashed the reader | R15 |
+| A repeated field is an error | yaml-cpp kept the first or the last, depending on the call | Not specified |
+| `Ref`, `Unbound`, `Port`, `NodeDef` and `TreeDef` have `==`, and the round-trip tests compare definitions | The saved text could agree with itself and still lose something | Round-trips |
 | `engine.set_fallback(tree)` keeps a compiled tree. A failed mission hands over to it on the next tick | No disk and no compile at the moment it is needed. The grace period covers the one tick | Same |
 | Nothing follows the fallback tree, a success or `engine.stop()` | The ladder's third rung is idle and the failsafes | Same |
 | `engine.start(tree, replace)` returns false while a mission runs, unless `replace` | The start policy is one argument. Whoever holds the setting (the API) passes it | A configuration component |
@@ -39,6 +70,21 @@ flowchart LR
 
 | Missing | Until then |
 | --- | --- |
+| Stable node ids in the file (`id: n1`), and an address for a node inside a subtree (R8) | The depth-first index of the expanded mission. Left for live edits, their first user, to choose the shape |
+| The subtree as a node of its own in events ("LoiterFor is running") | Its root node stands for it |
+| A type check where a `$key` is bound to an interface port | The compiler finds the mismatch at the inner node, and names that node |
+| Checking a subtree by itself when it is saved (R7) | It is checked in every mission that uses it |
+| Saving to the library, revisions, pinned subtree versions (R7, R14) | Files put there by hand, read at startup |
+| Starting a saved mission by name | A path on the command line |
+| The fallback tree as flown | The plot and `demo_tests` read `fallback.yaml` itself, so a fallback that uses a subtree flies right and is drawn wrong |
+
+**Pain points**
+
+- An error inside a subtree names the expanded node (`node 7 (Timeout)`), not the file or the use
+  it came from.
+- `DriftFor` and `LoiterFor` differ by one node type. A subtree cannot take a node as an input.
+- The subtree tests live in `core_yaml`'s tests although `expand` is in `core_engine`: writing
+  trees as YAML is a tenth of the lines.
 | A stop the operator triggers while the Core runs (the API's StopMission, a signal) | `engine.stop()` is the call. Nothing outside the process reaches it yet |
 | A takeover that ends: the platform hands control back | `stop_at` is for good. The fallback tree's guard fails and the Core goes idle |
 | Restart policy and the interrupted-mission record | Nothing survives a restart yet |
