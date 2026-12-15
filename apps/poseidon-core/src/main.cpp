@@ -5,6 +5,7 @@
 #include <iostream>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -43,11 +44,38 @@ T checked(std::expected<T, std::vector<std::string>> result, const std::string& 
   return *std::move(result);
 }
 
+// The tree library: the trees in the directory's .yaml files, by name. The one place that knows
+// saved trees are files. A file that is not a tree is reported and left out, and so is a second
+// tree of one name.
+Library load_library(const std::filesystem::path& trees) {
+  Library library;
+  if (!std::filesystem::is_directory(trees)) {
+    return library;
+  }
+  for (const auto& file : std::set<std::filesystem::path>{
+           std::filesystem::directory_iterator{trees}, std::filesystem::directory_iterator{}}) {
+    if (file.extension() != ".yaml") {
+      continue;
+    }
+    auto tree = from_yaml(slurp(file.string()));
+    if (!tree) {
+      std::cerr << "tree refused: " << file.string() << ": " << tree.error().front() << '\n';
+    } else if (!library.emplace(tree->name, *tree).second) {
+      std::cerr << "tree refused: " << file.string() << ": a second '" << tree->name << "'\n";
+    }
+  }
+  return library;
+}
+
 // Flies one mission to its end and records the track: a row per tick with the time, the
 // position, and the id and type of the behavior (the leaf node) that was running. Time is the tick
-// count, not the wall clock, so a simulated mission runs as fast as the machine allows.
-bool fly(const Registry& registry, const std::span<char*> paths) {
-  Tree tree = checked(compile(checked(from_yaml(slurp(paths[0])), paths[0]), registry), paths[0]);
+// count, not the wall clock, so a simulated mission runs as fast as the machine allows. Beside
+// the track goes the mission as flown, its subtrees expanded: the tree the track's ids count in.
+bool fly(const Registry& registry, const Library& library, const std::span<char*> paths) {
+  const TreeDef mission =
+      checked(expand(checked(from_yaml(slurp(paths[0])), paths[0]), library, registry), paths[0]);
+  Tree tree = checked(compile(mission, registry), paths[0]);
+  std::ofstream{std::filesystem::path{paths[1]}.replace_extension("yaml")} << to_yaml(mission);
   std::vector<std::string> leaves;  // by node id. Empty for a node with children
   leaves.reserve(tree.nodes.size());
   for (const Tree::Node& node : tree.nodes) {
@@ -99,6 +127,7 @@ bool fly(const Registry& registry, const std::span<char*> paths) {
 // poseidon-core                                       loads every plugin and prints the catalog
 // poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]   then flies the mission
 // The plugin directory is $POSEIDON_PLUGINS, or lib/poseidon/plugins beside the installed bin/.
+// The tree library is $POSEIDON_TREES, or /var/lib/poseidon/trees.
 int main(int argc, char** argv) {
   try {
     std::cout << "poseidon-core " << version() << '\n';
@@ -121,11 +150,16 @@ int main(int argc, char** argv) {
     if (!refused.empty()) {
       return 1;  // a Core missing a behavior must not start
     }
+    const char* trees = std::getenv("POSEIDON_TREES");
+    const Library library = load_library(trees != nullptr ? trees : "/var/lib/poseidon/trees");
     if (!paths.empty()) {
-      return fly(registry, paths) ? 0 : 1;
+      return fly(registry, library, paths) ? 0 : 1;
     }
     for (const NodeManifest& node : registry.nodes()) {
       std::cout << "node " << node.name << '\n';
+    }
+    for (const auto& [name, tree] : library) {
+      std::cout << (tree.interface ? "subtree " : "mission ") << name << '\n';
     }
     for (const IoManifest& platform : registry.ios()) {
       std::cout << "io " << platform.name << '\n';

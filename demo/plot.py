@@ -1,5 +1,5 @@
 """Draws a track recorded by poseidon-core:
-plot.py <mission.yaml> <track.csv> <picture.png> [<platform.yaml>]"""
+plot.py <flown.yaml> <track.csv> <picture.png> [<platform.yaml>]"""
 import csv
 import math
 import sys

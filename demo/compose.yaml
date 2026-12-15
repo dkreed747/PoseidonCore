@@ -1,6 +1,7 @@
 # Run from the repository root: docker compose -f demo/compose.yaml up --build
-# Flies mission.yaml in the simulator described by platform.yaml and draws out/track.png. Edit
-# either file and run it again. The image only changes when the Core does.
+# Flies mission.yaml in the simulator described by platform.yaml and draws out/track.png. The
+# mission's subtrees come from trees/, mounted as the Core's tree library. Edit any of them and
+# run it again. The image only changes when the Core does.
 services:
   demo:
     image: poseidon-demo
@@ -12,9 +13,10 @@ services:
     user: "${DEMO_UID:-1000}"
     volumes:
       - .:/demo
+      - ./trees:/var/lib/poseidon/trees:ro
     entrypoint: sh -ec
     command:
       - |
         mkdir -p out
         poseidon-core mission.yaml out/track.csv platform.yaml
-        python3 plot.py mission.yaml out/track.csv out/track.png platform.yaml
+        python3 plot.py out/track.yaml out/track.csv out/track.png platform.yaml

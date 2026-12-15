@@ -1,0 +1,157 @@
+#include <algorithm>
+#include <format>
+#include <set>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+
+#include "poseidon/core/engine/tree.hpp"
+
+namespace poseidon {
+namespace {
+
+class Expander {
+ public:
+  Expander(const Library& library, const Registry& registry)
+      : library_{&library}, registry_{&registry} {
+    for (const IoManifest& manifest : registry.ios()) {
+      for (const auto* keys : {&manifest.telemetry, &manifest.commands}) {
+        for (const Key& key : *keys) {
+          world_.insert(key.name);
+        }
+      }
+    }
+  }
+
+  std::expected<TreeDef, std::vector<std::string>> run(const TreeDef& mission) {
+    made_.name = mission.name;
+    made_.keys = mission.keys;
+    if (mission.interface) {
+      errors_.push_back("tree '" + mission.name + "' is a subtree, and only a mission can start");
+    }
+    try {
+      made_.root = node(mission.root, {}, 1);
+    } catch (const std::length_error& error) {
+      errors_.emplace_back(error.what());
+    }
+    if (errors_.empty()) {
+      return std::move(made_);
+    }
+    return std::unexpected{std::move(errors_)};
+  }
+
+ private:
+  // What a `$name` written inside one use of a subtree is outside it: the binding of an interface
+  // port, or that use's copy of a private key.
+  using Scope = std::map<std::string, Binding, std::less<>>;
+
+  // The node as the mission sees it. `where` names it by the id the compiler will give it.
+  NodeDef node(const NodeDef& def, const Scope& scope, std::size_t depth) {
+    const std::string where = std::format("node {} ({}): ", count_, def.type);
+    NodeDef made{.type = def.type, .ports = {}, .children = {}};
+    for (const auto& [port, binding] : def.ports) {
+      const auto* ref = std::get_if<Ref>(&binding);
+      const auto outer = ref == nullptr ? scope.end() : scope.find(ref->key);
+      if (outer == scope.end() && ref != nullptr && !uses_.empty() && !world_.contains(ref->key)) {
+        errors_.push_back(std::format("{}port '{}' needs key '{}', which subtree {} does not have",
+                                      where, port, ref->key, uses_.back()));
+      }
+      made.ports.emplace(port, outer == scope.end() ? binding : outer->second);
+    }
+    if (const auto saved = library_->find(def.type); saved != library_->end()) {
+      made.children = def.children;
+      return use(saved->second, made, where, depth);
+    }
+    if (++count_ > kMaxNodes || depth > kMaxDepth) {
+      throw std::length_error(std::format(
+          "the mission has more than {} nodes, or is more than {} deep", kMaxNodes, kMaxDepth));
+    }
+    for (const NodeDef& child : def.children) {
+      made.children.push_back(node(child, scope, depth + 1));
+    }
+    return made;
+  }
+
+  // Why this node cannot be a use of a subtree, or nothing.
+  [[nodiscard]] std::string_view refusal(const NodeDef& call) const {
+    if (registry_->find_node(call.type) != nullptr) {
+      return "is both a node type and a saved tree";
+    }
+    if (!call.children.empty()) {
+      return "is a subtree and takes no children";
+    }
+    const bool endless = std::ranges::contains(uses_, call.type) || uses_.size() == kMaxDepth;
+    return endless ? "uses itself, or is too many subtrees down" : "";
+  }
+
+  // What a use binds to one interface port: what its node says, or else the port's default.
+  Binding bind(const Port& port, const NodeDef& call, const std::string& where) {
+    const bool input = port.direction == Port::Direction::In;
+    const auto bound = call.ports.find(port.name);
+    Binding binding = bound == call.ports.end() ? port.fallback : bound->second;
+    if (const auto* literal = std::get_if<Value>(&binding)) {
+      if (std::optional<Value> typed = coerce(*literal, port.type); typed && input) {
+        return *std::move(typed);
+      }
+      errors_.push_back(std::format("{}port '{}' {}", where, port.name,
+                                    input ? "takes a " + std::string{type_name(port.type)}
+                                          : "is an output and cannot take a literal"));
+    } else if (input && std::holds_alternative<Unbound>(binding)) {
+      errors_.push_back(std::format("{}port '{}' is required", where, port.name));
+    }
+    return binding;
+  }
+
+  // The subtree's root in place of the node that names it, with that node's bindings in the
+  // place of the subtree's interface ports.
+  NodeDef use(const TreeDef& subtree, const NodeDef& call, const std::string& where,
+              std::size_t depth) {
+    const std::string_view refused = refusal(call);
+    if (!subtree.interface || !refused.empty()) {
+      errors_.push_back(
+          where + (refused.empty() ? "is a saved mission, not a subtree" : std::string{refused}));
+      return call;
+    }
+    const std::vector<Port>& interface = *subtree.interface;
+    Scope scope;
+    for (const auto& [name, binding] : call.ports) {
+      if (!std::ranges::contains(interface, name, &Port::name)) {
+        errors_.push_back(std::format("{}no port '{}'", where, name));
+      }
+    }
+    for (const Port& port : interface) {
+      scope.emplace(port.name, bind(port, call, where));
+    }
+    const std::string prefix = std::format("{}#{}.", call.type, ++used_);
+    for (const auto& [key, type] : subtree.keys) {
+      if (!scope.emplace(key, Ref{prefix + key}).second ||
+          !made_.keys.emplace(prefix + key, type).second) {
+        errors_.push_back(
+            std::format("{}key '{}' is also a port, or a key of the mission", where, key));
+      }
+    }
+    uses_.push_back(call.type);
+    NodeDef root = node(subtree.root, scope, depth);
+    uses_.pop_back();
+    return root;
+  }
+
+  const Library* library_;
+  const Registry* registry_;
+  std::set<std::string, std::less<>> world_;  // every world key's name
+  TreeDef made_;
+  std::vector<std::string> errors_;
+  std::vector<std::string> uses_;  // the subtrees being expanded, outermost first
+  std::size_t count_ = 0;          // nodes made
+  std::size_t used_ = 0;           // subtrees used
+};
+
+}  // namespace
+
+std::expected<TreeDef, std::vector<std::string>> expand(const TreeDef& mission,
+                                                        const Library& library,
+                                                        const Registry& registry) {
+  return Expander{library, registry}.run(mission);
+}
+
+}  // namespace poseidon

@@ -9,3 +9,5 @@ services:
     volumes:
       # Adding a plugin: drop its .so in deploy/plugins/, or mount your own directory here.
       - ./plugins:/opt/poseidon/lib/poseidon/plugins/extra:ro
+      # The tree library: drop a saved mission or subtree in deploy/trees/ as a .yaml file.
+      - ./trees:/var/lib/poseidon/trees:ro
