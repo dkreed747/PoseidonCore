@@ -78,6 +78,11 @@ file(WRITE ${api}/fallback.yaml
   "poseidon: 1\ntree: away\nroot: { type: MoveToWaypoint, ports: { target: [500, 0, 0] } }\n")
 file(WRITE ${api}/platform.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml }\n")
+# The same Core with a folder for its restart record, and one whose restart policy is to wait.
+set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
+file(MAKE_DIRECTORY ${api}/state)
+file(WRITE ${api}/restart.yaml "core: { ${named}, state: state }\n")
+file(WRITE ${api}/idle.yaml "core: { ${named}, state: state, restart: idle }\n")
 set(zenoh "scouting: { multicast: { enabled: false } }")
 file(WRITE ${api}/core.json5
   "{ mode: 'peer', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
@@ -102,6 +107,16 @@ add_test(NAME poseidon_core_ends_a_hung_flight COMMAND sh -c
   "$<TARGET_FILE:poseidon-core> ${hung}/trees/hang.yaml hung.csv ${hung}/platform.yaml; test $? -eq 134")
 set_tests_properties(poseidon_core_ends_a_hung_flight PROPERTIES TIMEOUT 30
   ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins")
+
+# A fallback tree with a node that ends the Core as it is made, and a record of a mission that
+# was flying. Three starts die of it. The fourth must stay idle and serve.
+file(WRITE ${hung}/unmakeable.yaml "poseidon: 1\ntree: unmakeable\nroot: { type: Unmakeable }\n")
+file(WRITE ${hung}/loop.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: unmakeable.yaml, state: . }\n")
+add_test(NAME poseidon_core_runs_out_of_restarts COMMAND sh -c
+  "echo '0 route' > ${hung}/interrupted; for n in 1 2 3; do $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; test $? -eq 134 || exit 1; done; timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; test $? -eq 124")
+set_tests_properties(poseidon_core_runs_out_of_restarts PROPERTIES TIMEOUT 60 RESOURCE_LOCK api_port
+  ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins;POSEIDON_TREES=${hung}/trees;ZENOH_CONFIG=${hung}/core.json5")
 
 add_executable(api_tests tests/api_test.cpp)
 add_dependencies(api_tests hung_plugin)

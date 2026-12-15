@@ -1,4 +1,5 @@
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 
 #include "poseidon/registry.hpp"
@@ -36,9 +37,21 @@ class Slow : public poseidon::Action {
     return poseidon::Status::Running;
   }
 };
+
+// A node that cannot even be made: its constructor ends the process.
+class Unmakeable : public poseidon::Condition {
+ public:
+  Unmakeable() { std::abort(); }
+  bool evaluate(poseidon::TickContext& /*ctx*/) override { return true; }
+};
 }  // namespace
 
 POSEIDON_PLUGIN(registry) {
+  registry.add({.name = "Unmakeable",
+                .kind = poseidon::Kind::Condition,
+                .description = "Ends the process when it is made.",
+                .ports = {},
+                .make = poseidon::make<Unmakeable>});
   registry.add({.name = "Hang",
                 .kind = poseidon::Kind::Action,
                 .description = "Never returns from its first tick.",

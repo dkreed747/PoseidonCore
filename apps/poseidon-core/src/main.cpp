@@ -125,8 +125,9 @@ Tree configure(Engine& engine, const Config& config, const Registry& registry,
       engine.set_fallback(fallback);
     } else if (entry.first == "max_seconds") {
       engine.set_time_limit(setting<double>(entry, Type::Float));
-    } else if (entry.first != "id" && entry.first != "name" &&  // the API's
-               entry.first != "watchdog_seconds") {             // the watchdog's
+    } else if (entry.first != "id" && entry.first != "name" &&        // the API's
+               entry.first != "watchdog_seconds" &&                   // the watchdog's
+               entry.first != "state" && entry.first != "restart") {  // the record's
       throw std::runtime_error("unknown core setting '" + entry.first + "'");
     }
   }
@@ -180,6 +181,106 @@ class Watchdog {
   std::atomic<std::uint64_t> beats_{0};
   std::jthread thread_;  // last, so it stops before what it reads
 };
+
+// The starts in a row that may find a record and fly the fallback tree. The next stays idle.
+constexpr int kMostRestarts = 3;
+// A Core that has ticked this often since its start stayed up: the count begins again.
+constexpr std::int64_t kSteadyTicks = 100;
+
+// What survives a restart of the Core: a file in the `state` folder that names the mission for as
+// long as it, or the fallback tree after it, is flying. A start that finds the file knows that a
+// mission was interrupted. The file also counts the starts in a row that found it and did not
+// stay up, so a tree that ends the Core every time is not flown forever.
+class Record {
+ public:
+  // Reads what the last run left. `path` is the configuration file: a relative `state` folder is
+  // beside it. Without the setting nothing is kept. `restart` is what a start does that finds a
+  // record: `fallback`, the default, flies the fallback tree if there is one, `idle` waits.
+  Record(const Config& config, const std::string& path) {
+    if (const auto policy = config.core.find("restart"); policy != config.core.end()) {
+      const auto chosen = setting<std::string>(*policy, Type::String);
+      if (chosen != "fallback" && chosen != "idle") {
+        throw std::runtime_error("core setting 'restart' must be fallback or idle");
+      }
+      idle_ = chosen == "idle";
+    }
+    if (const auto state = config.core.find("state"); state != config.core.end()) {
+      const std::filesystem::path folder =
+          std::filesystem::path{path}.replace_filename(setting<std::string>(*state, Type::String));
+      if (!std::filesystem::is_directory(folder)) {
+        throw std::runtime_error("core setting 'state' is not a directory: " + folder.string());
+      }
+      file_ = folder / "interrupted";
+      // A record that cannot be read, or whose count the Core never writes, is still a record:
+      // something was flying.
+      if (std::ifstream left{file_}; left) {
+        const bool read = static_cast<bool>(std::getline(left >> restarts_ >> std::ws, mission_));
+        if (!read || restarts_ < 0 || restarts_ > kMostRestarts) {
+          restarts_ = 0;
+          mission_ = "unknown";
+        }
+      }
+    }
+  }
+  [[nodiscard]] const std::string& mission() const { return mission_; }
+  [[nodiscard]] int restarts() const { return restarts_; }
+  [[nodiscard]] bool idle() const { return idle_; }
+  // Makes the file say this. No mission: no file. False if the file could not be changed.
+  bool keep(const std::string& mission, int restarts) {
+    restarts = mission.empty() ? 0 : restarts;
+    if (file_.empty() || (mission == mission_ && restarts == restarts_)) {
+      return true;
+    }
+    mission_ = mission;
+    restarts_ = restarts;
+    std::error_code failed;
+    if (mission.empty()) {
+      std::filesystem::remove(file_, failed);
+      return !failed;
+    }
+    // Written whole beside it, then renamed: a Core killed here leaves the old file or the new.
+    const std::filesystem::path whole = file_.string() + ".new";
+    std::ofstream draft{whole};
+    draft << restarts << ' ' << mission << '\n';
+    draft.close();
+    std::filesystem::rename(whole, file_, failed);
+    return draft.good() && !failed;
+  }
+
+ private:
+  std::filesystem::path file_;  // empty: nothing is kept
+  std::string mission_;
+  int restarts_ = 0;
+  bool idle_ = false;
+};
+
+// The restart policy. If the last run of the Core ended with a mission or the fallback tree
+// flying, says so as a fault and flies the fallback tree, unless the policy or the count of
+// restarts says to stay idle.
+void recover(Engine& engine, Record& record) {
+  if (record.mission().empty()) {
+    return;
+  }
+  // The count is on file before the fallback tree's nodes are made: a node whose constructor
+  // ends the Core must still run out of restarts.
+  const std::string mission = record.mission();
+  const int restarts = record.restarts() + 1;
+  bool kept = restarts > kMostRestarts || record.keep(mission, restarts);
+  std::string then = "the Core stays idle";
+  if (restarts > kMostRestarts) {
+    then = std::format("that is restart {} in a row, so the Core stays idle", restarts);
+  } else if (!record.idle() && engine.fall_back()) {
+    then = "the fallback tree flies";
+  }
+  const std::string what =
+      std::format("a restart of the Core interrupted mission '{}': {}", mission, then);
+  std::cerr << what << '\n';
+  engine.fault(what);
+  kept = (engine.active() || record.keep("", 0)) && kept;
+  if (!kept) {
+    engine.fault("cannot write the restart record in the 'state' folder");
+  }
+}
 
 // The track: a row per tick with the time, the position, and the id and type of the behavior (the
 // leaf node) that was running. The fallback tree's ids go on from the mission's.
@@ -280,7 +381,8 @@ static_assert(std::atomic<bool>::is_always_lock_free, "a signal handler may only
 
 // Serves the API until a signal ends the process: missions start and stop when a client says so.
 // Time is a steady clock, ten ticks a second. The file's `core` map names the Core: `id`, a UUID,
-// and `name`. A tick that hangs ends the process: see Watchdog.
+// and `name`. A tick that hangs ends the process: see Watchdog. What the next start then does:
+// see Record.
 void serve(const Registry& registry, const Library& library, const std::string& path) {
   const Config config{path};
   Identity identity;
@@ -300,6 +402,9 @@ void serve(const Registry& registry, const Library& library, const std::string& 
       [&happened](double /*now*/, const std::vector<Event>& events) { happened = events; },
       config.ios};
   Api api{registry, library, identity, configure(engine, config, registry, library, path)};
+  Record record{config, path};
+  watchdog.beat();  // from here a start that hangs, in a fallback node's constructor, is ended
+  recover(engine, record);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
@@ -316,6 +421,15 @@ void serve(const Registry& registry, const Library& library, const std::string& 
     api.serve(engine);
     const double now = std::chrono::duration<double>{Clock::now() - begin}.count();
     const std::optional<Status> result = engine.tick(now);
+    // The record names what flies: the mission, also while the fallback tree flies after it. It
+    // is written before the tick is published, so a mission a client saw running is on record.
+    std::string flying = engine.active() ? api.mission() : "";
+    if (engine.active() && flying.empty()) {
+      flying = record.mission();  // the fallback tree after a restart
+    }
+    if (!record.keep(flying, due > kSteadyTicks ? 0 : record.restarts())) {
+      engine.fault("cannot write the restart record in the 'state' folder");
+    }
     api.publish(now, result, happened, engine.active());
     const auto current = static_cast<std::int64_t>((Clock::now() - begin) / period);
     if (current > due) {
@@ -323,6 +437,7 @@ void serve(const Registry& registry, const Library& library, const std::string& 
       due = current;
     }
   }
+  record.keep("", 0);  // told to end, the Core stops the mission itself: nothing was interrupted
 }
 
 }  // namespace

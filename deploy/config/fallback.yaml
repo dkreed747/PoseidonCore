@@ -1,0 +1,7 @@
+# The fallback tree: what the Core flies when a mission fails or a restart interrupts one. Come
+# home on the surface. Replace it with what is safe for your platform.
+poseidon: 1
+tree: come-home
+root:
+  type: MoveToWaypoint
+  ports: { target: [0, 0, 0] }

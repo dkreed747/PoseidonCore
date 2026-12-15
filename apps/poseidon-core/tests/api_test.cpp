@@ -9,10 +9,12 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <format>
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -37,13 +39,14 @@ const std::string kOther(16, 'd');  // a second station
 struct Site {
   std::string dir = API_DIR;
   std::string plugins = PLUGINS;
+  std::string platform = "platform.yaml";
 };
 
 struct Core {
   explicit Core(const Site& site) {
     const std::string& dir = site.dir;
     std::string core = CORE;
-    std::string platform = dir + "/platform.yaml";
+    std::string platform = dir + "/" + site.platform;
     std::array<char*, 3> args{core.data(), platform.data(), nullptr};
     setenv("POSEIDON_PLUGINS", site.plugins.c_str(), 1);
     setenv("POSEIDON_TREES", (dir + "/trees").c_str(), 1);
@@ -73,10 +76,20 @@ struct Core {
 
 struct ApiTest : testing::Test {
   explicit ApiTest(const Site& site = {}) : core{site} {
+    state_where([](const msg::Summary& /*any*/) { return true; });
+  }
+  // The Core's summary once it answers and `met` holds for it, asked for fifteen seconds at most.
+  msg::Summary state_where(const std::function<bool(const msg::Summary&)>& met) {
     const zenoh::KeyExpr last{kPrefix + "execution/state"};  // the last operation it declares
-    for (int tries = 0; tries < 50 && !query<msg::GetMissionStateReply>(last, ""); ++tries) {
+    msg::GetMissionStateRequest request;
+    request.mutable_header()->set_client_id(client);
+    request.mutable_header()->set_request_id(std::string(16, 's'));
+    std::optional<msg::GetMissionStateReply> reply;
+    for (int tries = 0; tries < 150 && !(reply && met(reply->summary())); ++tries) {
       std::this_thread::sleep_for(100ms);
+      reply = query<msg::GetMissionStateReply>(last, request.SerializeAsString());
     }
+    return reply ? reply->summary() : msg::Summary{};
   }
   using Feed = Client::Feed;
   [[nodiscard]] Feed subscribe(const std::string& suffix) const {
@@ -701,5 +714,71 @@ TEST_F(HungTest, ReportsATickThatOverrunsAndFliesOn) {
   EXPECT_GE(std::stoi(fault.substr(said.size())), 3) << fault;
   const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+}
+
+// A Core that keeps a record of the mission it flies, and is killed and started again.
+const std::string kRecord = API_DIR "/state/interrupted";
+struct RestartTest : ApiTest {
+  explicit RestartTest(const std::string& platform = "restart.yaml")
+      : ApiTest{fresh(platform)}, site{.dir = API_DIR, .plugins = PLUGINS, .platform = platform} {}
+  // The site with nothing on record from the test before.
+  static Site fresh(const std::string& platform) {
+    std::filesystem::remove(kRecord);
+    return {.dir = API_DIR, .plugins = PLUGINS, .platform = platform};
+  }
+  // Kills the Core mid-flight, as a crash or the watchdog does, and starts it again. Returns its
+  // summary once it has reported the fault, or the last one if it never does.
+  msg::Summary restart(Core& running) {
+    kill(running.pid, SIGKILL);
+    running.ended();
+    next_core = std::make_unique<Core>(site);
+    return state_where([](const msg::Summary& last) { return last.fault_count() > 0; });
+  }
+  void fly() {
+    EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);
+    EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  }
+  Site site;
+  std::unique_ptr<Core> next_core;
+};
+struct IdleRestartTest : RestartTest {
+  IdleRestartTest() : RestartTest{"idle.yaml"} {}
+};
+
+// The Core has no memory of where the tree was. It knows from its record that a mission was
+// flying, says so, and flies the fallback tree. A stop ends that, and nothing is left on record.
+TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
+  fly();
+  const msg::Summary back = restart(core);
+  EXPECT_EQ(back.fault_count(), 1);
+  EXPECT_TRUE(back.fallback_active());
+  EXPECT_EQ(back.state(), msg::MISSION_STATE_FAILED);
+
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+  state_where([](const msg::Summary& last) { return !last.fallback_active(); });
+  EXPECT_FALSE(std::filesystem::exists(kRecord));
+}
+
+// A fallback tree that ends the Core every time is flown three times, not forever.
+TEST_F(RestartTest, StaysIdleWhenTheCoreKeepsRestarting) {
+  fly();
+  EXPECT_TRUE(restart(core).fallback_active());
+  EXPECT_TRUE(restart(*next_core).fallback_active());
+  EXPECT_TRUE(restart(*next_core).fallback_active());
+  const msg::Summary fourth = restart(*next_core);
+  EXPECT_EQ(fourth.fault_count(), 1);
+  EXPECT_FALSE(fourth.fallback_active());
+  EXPECT_EQ(fourth.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_FALSE(std::filesystem::exists(kRecord));
+}
+
+// With `restart: idle` the Core reports the interrupted mission and waits for a command.
+TEST_F(IdleRestartTest, WaitsForACommandAfterARestartWhenToldTo) {
+  fly();
+  const msg::Summary back = restart(core);
+  EXPECT_EQ(back.fault_count(), 1);
+  EXPECT_FALSE(back.fallback_active());
+  EXPECT_EQ(back.state(), msg::MISSION_STATE_IDLE);
 }
 }  // namespace
