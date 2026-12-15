@@ -590,19 +590,6 @@ flowchart LR
   def --> expand
   lib --> expand
   expand -->|"one plain TreeDef"| compile --> engine["Engine"]
-## 2026-12-15 Failure handling and the operator's stop
-
-`PLATFORM=fault.yaml docker compose -f demo/compose.yaml up --build` flies the demo mission on a
-battery too small for it. The guard fails the mission at its reserve, 182 s in, and the fallback
-tree brings the vehicle home.
-
-![The fallback flight: the mission is cut short in the drift area and the vehicle comes home](demo-fallback.png)
-
-```mermaid
-flowchart LR
-  mission["Mission"] -->|"root fails, or the time limit passes"| fallback["Fallback tree"]
-  mission -->|"succeeds, or stop()"| idle["Idle: failsafes"]
-  fallback -->|"ends either way, or stop()"| idle
 ```
 
 **Decisions**
@@ -622,19 +609,6 @@ flowchart LR
 | A file is one document, at most 1 MiB, 10 000 nodes, 100 levels and a million values, counted through aliases. Expansion has the same node and depth caps | A 600 byte file of nested aliases is refused in milliseconds. An alias can name its own parent, which crashed the reader | R15 |
 | A repeated field is an error | yaml-cpp kept the first or the last, depending on the call | Not specified |
 | `Ref`, `Unbound`, `Port`, `NodeDef` and `TreeDef` have `==`, and the round-trip tests compare definitions | The saved text could agree with itself and still lose something | Round-trips |
-| `engine.set_fallback(tree)` keeps a compiled tree. A failed mission hands over to it on the next tick | No disk and no compile at the moment it is needed. The grace period covers the one tick | Same |
-| Nothing follows the fallback tree, a success or `engine.stop()` | The ladder's third rung is idle and the failsafes | Same |
-| `engine.start(tree, replace)` returns false while a mission runs, unless `replace` | The start policy is one argument. Whoever holds the setting (the API) passes it | A configuration component |
-| The fallback tree never blocks a start | An operator's new mission is the way out of it | Not specified |
-| `engine.set_time_limit(seconds)` stops a mission that overstays, and it has failed | A mission with no Timeout must still end. The fallback tree has no limit: "hold here until told" is a fair one | Not in the docs |
-| A `Started` event marks each handover | Node ids restart with every tree, so the recorder must know whose they are | Mission events that name the tree |
-| The guard is a Condition, `PlatformReady`, first in a Sequence without memory | It reads `autopilot.engaged` and the battery against a `reserve`, so one node covers takeover and low battery. No engine rule to learn | Not in the docs |
-| Behaviors still do not fail by themselves when the platform disengages | A tree without the guard keeps its old meaning. The guard is one line of YAML | Not specified |
-| The operator's stop is the simulator setting `stop_at`: from that second the platform halts, surfaces and disengages, for good | The same override path as the flat battery. A headless run faster than real time has no operator to press anything | Not in the docs |
-| Fault injection is the platform file, not a new part: a small `battery`, or `stop_at` | The profile has no command acknowledgement, so "a command fails" can only show as telemetry the tree reads | A simulator setting that makes a command fail |
-| The platform file's `core:` map holds the Core's settings: `fallback` (a mission file beside it) and `max_seconds` | It is already the one configuration file. The reader needed no change | A configuration file, shape open |
-| Exit status 0 only if the mission itself succeeded. The fallback's result is printed | A script must be able to tell "flew the plan" from "came home" | Not specified |
-| In the track, the fallback tree's node ids go on from the mission's | One id column still names one node, and the plot reads both files | Not specified |
 
 **Not built yet**
 
@@ -655,12 +629,51 @@ flowchart LR
 - `DriftFor` and `LoiterFor` differ by one node type. A subtree cannot take a node as an input.
 - The subtree tests live in `core_yaml`'s tests although `expand` is in `core_engine`: writing
   trees as YAML is a tenth of the lines.
+
+## 2026-12-15 Failure handling and the operator's stop
+
+`PLATFORM=fault.yaml docker compose -f demo/compose.yaml up --build` flies the demo mission on a
+battery too small for it. The guard fails the mission at its reserve, 182 s in, and the fallback
+tree brings the vehicle home.
+
+![The fallback flight: the mission is cut short in the drift area and the vehicle comes home](demo-fallback.png)
+
+```mermaid
+flowchart LR
+  mission["Mission"] -->|"root fails, or the time limit passes"| fallback["Fallback tree"]
+  mission -->|"succeeds, or stop()"| idle["Idle: failsafes"]
+  fallback -->|"ends either way, or stop()"| idle
+```
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| `engine.set_fallback(tree)` keeps a compiled tree. A failed mission hands over to it on the next tick | No disk and no compile at the moment it is needed. The grace period covers the one tick | Same |
+| Nothing follows the fallback tree, a success or `engine.stop()` | The ladder's third rung is idle and the failsafes | Same |
+| `engine.start(tree, replace)` returns false while a mission runs, unless `replace` | The start policy is one argument. Whoever holds the setting (the API) passes it | A configuration component |
+| The fallback tree never blocks a start | An operator's new mission is the way out of it | Not specified |
+| `engine.set_time_limit(seconds)` stops a mission that overstays, and it has failed | A mission with no Timeout must still end. The fallback tree has no limit: "hold here until told" is a fair one | Not in the docs |
+| A `Started` event marks each handover | Node ids restart with every tree, so the recorder must know whose they are | Mission events that name the tree |
+| The guard is a Condition, `PlatformReady`, first in a Sequence without memory | It reads `autopilot.engaged` and the battery against a `reserve`, so one node covers takeover and low battery. No engine rule to learn | Not in the docs |
+| Behaviors still do not fail by themselves when the platform disengages | A tree without the guard keeps its old meaning. The guard is one line of YAML | Not specified |
+| The operator's stop is the simulator setting `stop_at`: from that second the platform halts, surfaces and disengages, for good | The same override path as the flat battery. A headless run faster than real time has no operator to press anything | Not in the docs |
+| Fault injection is the platform file, not a new part: a small `battery`, or `stop_at` | The profile has no command acknowledgement, so "a command fails" can only show as telemetry the tree reads | A simulator setting that makes a command fail |
+| The platform file's `core:` map holds the Core's settings: `fallback` (a mission file beside it) and `max_seconds` | It is already the one configuration file. The reader needed no change | A configuration file, shape open |
+| Exit status 0 only if the mission itself succeeded. The fallback's result is printed | A script must be able to tell "flew the plan" from "came home" | Not specified |
+| In the track, the fallback tree's node ids go on from the mission's | One id column still names one node, and the plot reads both files | Not specified |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
 | A stop the operator triggers while the Core runs (the API's StopMission, a signal) | `engine.stop()` is the call. Nothing outside the process reaches it yet |
 | A takeover that ends: the platform hands control back | `stop_at` is for good. The fallback tree's guard fails and the Core goes idle |
 | Restart policy and the interrupted-mission record | Nothing survives a restart yet |
 | "Start on the mission already running succeeds without effect" | A tree has no identity to compare. The second start is refused like any other |
 | Fault severity, and a mission-ended event with its cause | A fault string and the tick's return value |
 | A limit on the fallback tree, crash-loop counting (R6) | A fallback tree that never ends flies until stopped |
+
 
 **Pain points**
 

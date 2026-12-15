@@ -1,0 +1,100 @@
+# Architecture, as built
+
+What is in this repository today and how the parts meet. `docs/semantics.md` has the rules the
+engine keeps, `docs/platform.md` the platform profile and the simulator, `docs/log.md` every
+decision with its reason, and `docs/decisions/` the two accepted ADRs.
+
+**The idea in one line:** clients talk to trees, the Core runs the trees, plugins tell the Core
+what it can do.
+
+```mermaid
+flowchart LR
+  subgraph clients["Clients"]
+    cli["poseidon CLI"]
+    other["Any Triton client"]
+  end
+  subgraph core["poseidon-core, one process"]
+    api["core_api<br/>Triton over Zenoh"]
+    engine["core_engine<br/>blackboard, compiler, tick"]
+    yaml["core_yaml<br/>mission and platform files"]
+  end
+  subgraph plugins["Plugins, loaded at start"]
+    nodes["Nodes<br/>standard, behaviors"]
+    ios["Io<br/>sim"]
+  end
+  cli --> api
+  other --> api
+  api -->|"start, stop, edit"| engine
+  engine -->|"events"| api
+  yaml -->|"TreeDef"| engine
+  engine -->|"tick"| nodes
+  ios -->|"telemetry"| engine
+  engine -->|"commands"| ios
+  ios <--> platform["Platform or simulator"]
+```
+
+## Parts
+
+| Part | Path | Owns | Links |
+| --- | --- | --- | --- |
+| Forge | `libs/forge` | The plugin contracts: `Node`, `Action`, `Condition`, `Io`, `Port`, `Registry`, the five value types, the platform profile | The standard library only |
+| Engine | `libs/core_engine` | The blackboard, `expand` (subtrees), `compile`, the tick, the fallback tree, the time limit, live edits, the plugin loader | Forge |
+| YAML | `libs/core_yaml` | `from_yaml`, `to_yaml`, the platform file. Strings in and out, no files | Engine, yaml-cpp |
+| Triton | `libs/triton` | The API's messages, one `.proto` file | Protobuf |
+| API | `libs/core_api` | The Zenoh session, the operations, the summary and events, who holds control, the reply cache | Engine, Triton, Zenoh |
+| Client | `libs/triton_zenoh` | Discovery, request headers, timeouts and retries for a client | Triton, Zenoh |
+| Core | `apps/poseidon-core` | Startup, the configuration file, the tree library folder, the serve loop and its clock, the watchdog, the restart record | API, YAML |
+| CLI | `apps/poseidon-cli` | `poseidon`, every operation as a command | Client |
+| Plugins | `plugins/*` | `standard` (decorators), `behaviors`, `sim`, `example` | Forge only |
+
+## Startup
+
+```mermaid
+flowchart LR
+  load["Load plugins<br/>a refusal stops the Core"] --> lib["Read the tree library<br/>a bad file is left out"]
+  lib --> conf["Read the platform file<br/>Io settings and core:"]
+  conf --> make["Make the engine, the Ios the<br/>file names, the fallback tree"]
+  make --> zenoh["Open Zenoh,<br/>declare the API"]
+  zenoh --> rec["Apply the restart policy"]
+  rec --> tick["Tick at 10 Hz"]
+```
+
+## Threads
+
+| Thread | Does | Meets the tick thread at |
+| --- | --- | --- |
+| Tick (main) | Answers API requests, ticks the tree, sends commands, publishes | |
+| Watchdog | Ends the process when the tick stops beating | An atomic counter |
+| An Io's own | Pushes telemetry | `Engine::push`, one mutex |
+| Zenoh's | Receive requests into channels | The channels, read by the tick thread |
+
+CI runs every test under AddressSanitizer with UndefinedBehaviorSanitizer and under
+ThreadSanitizer.
+
+## Where the build differs from the design
+
+The design documents were written before the code. These are the differences that matter to
+someone who has read them. The design documents and the review findings the ADRs cite (R1 to R17)
+are not in the repository yet.
+
+| Design | Built | Why |
+| --- | --- | --- |
+| An executor with its own thread and tick source | `Engine::tick(now)`, called by a loop in `main.cpp` | Time is passed in, so a headless flight is repeatable and as fast as the machine |
+| A `core_model` library and a tree store | `TreeDef` in the engine, a `Library` map filled from a folder | Less to keep. A database would replace twenty lines |
+| Subtree expansion inside the compiler | `expand` runs before `compile` | The compiler, the engine and node IDs did not change |
+| A configuration component, settings over the API | The platform file's `core:` map, read at start | No client has needed to change a setting live |
+| The Core waits for the platform to report its identity | `id` and `name` in the platform file | No platform reports one yet |
+| An API thread | Requests wait in channels and are answered on the tick thread | Nothing to lock. A hung tick answers nobody, which is why the watchdog exists |
+| `Parallel` succeeds on all, any or a subset | On all | Nothing has needed the others |
+| A live edit keeps a node whose chain of parents is unchanged | It keeps a node whose ID, type and bindings are unchanged and whose already ticked children are the same | A child can come or go behind the running one |
+| Write-conflict mode is a setting | A second write to a command key in a tick is always refused | One rule to learn |
+| A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it goes. A plugin writer makes the condition for their platform |
+| Typed ports from a closed type system | Five value types and a per-port check | Decided: typed ports come before outside behaviors do |
+| An authority model with roles | One holder of control, taken by any client | Decided: the authority layer is to be built |
+| Saving trees, revisions that identify content | Trees are files put in the folder by hand. Edits and revisions last until the Core restarts | Not built |
+| Restart: resume, fallback or idle | Fallback or idle | Resume needs the mission as flown to be saved |
+
+## Not built
+
+Multi-agent (ADR 0002), a HoloOcean adapter, saving to the library, the authority layer, typed
+ports, per-node timing.
