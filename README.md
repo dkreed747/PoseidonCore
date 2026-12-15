@@ -52,8 +52,8 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `stop` | The operator's stop: ends the mission, or the fallback tree |
 | `state`, `watch` | Print the mission's state and who holds control once, or follow the summary and every change event |
 | `tree <mission>` | Prints a saved mission as the Core starts it: its revision, and every node with its ID and the ports it binds |
-| `set <mission> <node> <port=value>...` | Binds ports of a node: `speed=2`, `'target=[30,20,5]'`, `'target=$nav.position'` for a blackboard key (quoted, for the shell), `speed` alone for its default. Live if the mission is running |
-| `insert <mission> <parent> <position> <type> [port=value]...` | Adds a node among a parent's children, counted from 0. `end` puts it last |
+| `set <mission> <node> <port=value>...` | Binds ports of a node: `speed=2`, `'target=[30,20,5]'`, `'target=$nav.position'` for a blackboard key (quoted, for the shell), `speed` alone for its default. Live if the mission is running. A value the port does not take, `speed=-3`, is refused with the reason and changes nothing |
+| `insert <mission> <parent> <position> <type> [port=value]...` | Adds a node, or a saved subtree by its name, among a parent's children, counted from 0. `end` puts it last |
 | `remove <mission> <node>` | Removes a node with everything below it |
 | `take`, `pass <station>`, `release` | Take control for this station, pass it to another by its ID, or give it up. While a station holds control no other starts or edits. Every station stops, always |
 

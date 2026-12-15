@@ -185,7 +185,13 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
                            "binds ports"),
               std::string::npos);
   }
-  const std::array<std::pair<const char*, const char*>, 9> refused{{
+  const std::array<std::pair<const char*, const char*>, 11> refused{{
+      {"set hop 1 speed=-3",
+       "poseidon: refused, validation failed: node 1 (MoveToWaypoint): port "
+       "'speed' must be a number above zero"},
+      {"set hop 1 target=[30,20]",
+       "poseidon: refused, validation failed: node 1 (MoveToWaypoint): "
+       "port 'target' must be [north, east, depth] in real numbers"},
       {"set hop 1 speed=nan", "poseidon: refused, validation failed: "},
       {"set hop 1 speed=inf", "poseidon: refused, validation failed: "},
       {"insert hop 1 edn Loiter", "poseidon: 'edn' is not a position"},

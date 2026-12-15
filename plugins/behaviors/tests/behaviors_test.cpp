@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -184,27 +185,33 @@ TEST_F(Behaviors, LoiterHoldsACircleInACurrentForLessPowerThanCruising) {
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
 
-TEST_F(Behaviors, ABadInputFailsTheBehaviorBeforeItWritesASetpoint) {
+TEST_F(Behaviors, ABadLiteralNeverCompilesAndABadKeyValueFailsTheBehaviorBeforeASetpoint) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
-  const std::vector<std::pair<std::string, std::map<std::string, Binding, std::less<>>>> bad{
-      {"MoveToWaypoint", {{"target", Vec{1, 2}}}},
-      {"MoveToWaypoint", {{"target", Vec{1, nan, 0}}}},
-      {"MoveToWaypoint", {{"target", Vec{9, 9, -1}}}},  // above the surface
-      {"MoveToWaypoint", {{"target", Vec{9, 9, 0}}, {"speed", 0.0}}},
-      {"Drift", {{"center", Vec{9, 9, 0}}, {"radius", -5.0}}},
-      {"Loiter", {{"center", Vec{9, 9, 0}}, {"radius", 0.0}}},
-      {"Loiter", {{"center", Vec{9, 9, 0}}, {"speed", nan}}},
+  using Ports = std::map<std::string, Binding, std::less<>>;
+  const std::vector<std::tuple<std::string, Ports, std::string>> bad{
+      {"MoveToWaypoint", {{"target", Vec{1, 2}}}, "[north, east, depth] in real numbers"},
+      {"MoveToWaypoint", {{"target", Vec{1, nan, 0}}}, "[north, east, depth] in real numbers"},
+      {"MoveToWaypoint", {{"target", Vec{9, 9, -1}}}, "at or below the surface"},
+      {"MoveToWaypoint", {{"target", Vec{9, 9, 0}}, {"speed", 0.0}}, "a number above zero"},
+      {"Drift", {{"center", Vec{9, 9, 0}}, {"radius", -5.0}}, "a number above zero"},
+      {"Loiter", {{"center", Vec{9, 9, 0}}, {"radius", 0.0}}, "a number above zero"},
+      {"Loiter", {{"center", Vec{9, 9, 0}}, {"speed", nan}}, "a number above zero"},
+      {"PlatformReady", {{"reserve", 2.0}}, "from 0 to 1"},
   };
-  for (const auto& [type, ports] : bad) {
-    seen.clear();
-    faults.clear();
-    start(type, ports);
-    EXPECT_EQ(run(1), Status::Failure) << type;
-    EXPECT_EQ(faults.size(), 1) << type;
-    EXPECT_FALSE(seen.contains("autopilot.heading") || seen.contains("autopilot.speed") ||
-                 seen.contains("autopilot.depth"))
-        << type;
+  for (const auto& [type, ports, why] : bad) {
+    const auto tree =
+        compile({.name = "bad", .keys = {}, .root = {.type = type, .ports = ports, .children = {}}},
+                registry);
+    ASSERT_FALSE(tree.has_value()) << type;
+    EXPECT_TRUE(tree.error().front().contains("must be " + why)) << tree.error().front();
   }
+  // The same checks meet a key's value when the behavior reads it: here the speed of a vehicle
+  // at rest, zero, bound as the speed to drive at.
+  start("MoveToWaypoint", {{"target", Vec{9, 9, 0}}, {"speed", Ref{"nav.speed"}}});
+  EXPECT_EQ(run(1), Status::Failure);
+  EXPECT_EQ(faults, std::vector<std::string>{"input port 'speed' must be a number above zero"});
+  EXPECT_FALSE(seen.contains("autopilot.heading") || seen.contains("autopilot.speed") ||
+               seen.contains("autopilot.depth"));
 }
 
 // Loiter under the guard, as a mission would fly it.

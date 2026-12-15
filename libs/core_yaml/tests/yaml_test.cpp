@@ -367,16 +367,15 @@ root:
                 "node 1 (Leg): no port 'sped'", "node 1 (Leg): port 'target' takes a vec",
                 "node 1 (Leg): port 'done' is an output and cannot take a literal",
                 "node 4 (Leg): port 'target' is required",
+                "node 4 (Leg): port 'speed' is a float but key 'name' is a string",
                 "node 7 (Leg): is a subtree and takes no children",
                 "node 7 (survey): is a saved mission, not a subtree",
                 "node 7 (Ping): uses itself, or is too many subtrees down",
                 "node 7 (GoTo): port 'done' needs key 'home', which subtree Peek does not have"}));
   // What expand cannot see, compile does, at the node inside the subtree.
-  EXPECT_EQ(errors_of("blackboard: { name: string }\n"
-                      "root: { type: Leg, ports: { target: [1, 2, 3], speed: $name } }\n",
-                      library),
+  EXPECT_EQ(errors_of("root: { type: Leg, ports: { target: [1, 2, 3], speed: $name } }\n", library),
             std::vector<std::string>{
-                "node 1 (GoTo): port 'speed' is a float but key 'name' is a string"});
+                "node 1 (GoTo): port 'speed' needs key 'name', which nothing declares"});
   EXPECT_EQ(errors_of("root: { type: Leg, ports: { target: [1, 2, 3] } }\n", {}),
             std::vector<std::string>{"node 0 (Leg): unknown node type"});
   EXPECT_EQ(

@@ -17,7 +17,7 @@ class Expander {
     for (const IoManifest& manifest : registry.ios()) {
       for (const auto* keys : {&manifest.telemetry, &manifest.commands}) {
         for (const Key& key : *keys) {
-          world_.insert(key.name);
+          world_.emplace(key.name, key.type);
         }
       }
     }
@@ -105,7 +105,14 @@ class Expander {
       errors_.push_back(std::format("{}port '{}' {}", where, port.name,
                                     input ? "takes a " + std::string{type_name(port.type)}
                                           : "is an output and cannot take a literal"));
-    } else if (input && std::holds_alternative<Unbound>(binding)) {
+    } else if (const auto* ref = std::get_if<Ref>(&binding)) {
+      // A key nothing declares is the compiler's to report, at the node that needs it.
+      const auto& keys = world_.contains(ref->key) ? world_ : made_.keys;
+      if (const auto key = keys.find(ref->key); key != keys.end() && key->second != port.type) {
+        errors_.push_back(std::format("{}port '{}' is a {} but key '{}' is a {}", where, port.name,
+                                      type_name(port.type), ref->key, type_name(key->second)));
+      }
+    } else if (input) {
       errors_.push_back(std::format("{}port '{}' is required", where, port.name));
     }
     return binding;
@@ -147,7 +154,7 @@ class Expander {
 
   const Library* library_;
   const Registry* registry_;
-  std::set<std::string, std::less<>> world_;  // every world key's name
+  std::map<std::string, Type, std::less<>> world_;  // every world key
   TreeDef made_;
   std::vector<std::string> errors_;
   std::vector<std::string> uses_;  // the subtrees being expanded, outermost first

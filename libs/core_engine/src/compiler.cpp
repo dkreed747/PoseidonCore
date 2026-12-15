@@ -84,7 +84,14 @@ class Compiler {
   Tree::Bound bind(const Port& port, const Binding& binding, const std::string& where) {
     const bool input = port.direction == Port::Direction::In;
     if (const auto* literal = std::get_if<Value>(&binding)) {
-      if (std::optional<Value> typed = coerce(*literal, port.type); typed && input) {
+      std::optional<Value> typed = coerce(*literal, port.type);
+      if (const std::string_view wanted =
+              typed && input && port.check != nullptr ? port.check(*typed) : "";
+          !wanted.empty()) {
+        errors_.push_back(where + "must be " + std::string{wanted});
+        return Unbound{};
+      }
+      if (typed && input) {
         return *std::move(typed);
       }
       errors_.push_back(where + (input ? "takes a " + std::string{type_name(port.type)}

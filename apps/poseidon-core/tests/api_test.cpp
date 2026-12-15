@@ -9,7 +9,9 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
+#include <format>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -69,12 +71,13 @@ struct ApiTest : testing::Test {
     return api.subscribe(kPrefix + suffix);
   }
 
-  // The Core's reply to one request. `bare` leaves the header empty.
+  // The Core's reply to one request, each under a request ID of its own. `bare` leaves the header
+  // empty.
   template <class Reply, class Request = msg::GetIdentityRequest>
   Reply ask(const std::string& operation, Request request = {}, bool bare = false) {
     if (!bare) {
       request.mutable_header()->set_client_id(client);
-      request.mutable_header()->set_request_id(std::string(16, 'r'));
+      request.mutable_header()->set_request_id(std::format("{:016}", ++asked));
     }
     const auto reply =
         query<Reply>(zenoh::KeyExpr{kPrefix + operation}, request.SerializeAsString());
@@ -123,6 +126,19 @@ struct ApiTest : testing::Test {
     for (const double item : {north, 0.0, 0.0}) {
       binding.mutable_literal()->mutable_list_value()->add_items()->set_float_value(item);
     }
+    return binding;
+  }
+  // A new value for one port of a node.
+  static msg::EditOp set(std::uint32_t node, const msg::PortBinding& binding) {
+    msg::EditOp change;
+    change.mutable_set()->set_node(node);
+    *change.mutable_set()->mutable_binding() = binding;
+    return change;
+  }
+  static msg::PortBinding speed(double value) {
+    msg::PortBinding binding;
+    binding.set_port("speed");
+    binding.mutable_literal()->set_float_value(value);
     return binding;
   }
   // An edit made against the revision `base`.
@@ -212,6 +228,7 @@ struct ApiTest : testing::Test {
   Feed events = subscribe("status/events");
   Feed summaries = subscribe("status/summary");
   std::string client = kClient;  // the station that asks
+  int asked = 0;                 // requests so far, which numbers the next one
   std::string replied_on;        // the key of the last reply
   std::string refused_as;        // the encoding of the last error reply
   msg::ChangeEventBatch batch;
@@ -411,8 +428,8 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   EXPECT_EQ(std::vector(replaced.assigned().begin(), replaced.assigned().end()),
             (std::vector<std::uint32_t>{4, 5}));  // new IDs. The old ones are as they were
   EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::uint32_t>{4, 2}}));
-  // The same edit again, as a retry after a lost reply or from a client that read revision 1:
-  // it is not applied twice, and the reply names the revision to read.
+  // The same edit again from a client that read revision 1: it is not applied twice, and the
+  // reply names the revision to read.
   const auto stale = edit(route, {insert}, 1);
   EXPECT_EQ(stale.header().code(), msg::RESULT_CODE_STALE_REVISION);
   EXPECT_EQ(stale.revision(), 2);
@@ -461,6 +478,71 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   EXPECT_EQ(
       summary_where([](const msg::Summary& last) { return last.active_node() != 0; }).active_node(),
       5);
+}
+
+// A value its port's check refuses never reaches the vehicle: the edit is refused whole, with the
+// reason, and the mission flies on as it was.
+TEST_F(ApiTest, RefusesABadValueInALiveEditAndTheMissionFliesOn) {
+  const std::uint32_t route = library_id("route");
+  EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+
+  msg::PortBinding flat = target(30);  // a point without its depth
+  flat.mutable_literal()->mutable_list_value()->mutable_items()->RemoveLast();
+  const std::vector<std::pair<msg::PortBinding, std::string>> bad{
+      {speed(-3), "node 3 (MoveToWaypoint): port 'speed' must be a number above zero"},
+      {speed(std::numeric_limits<double>::infinity()), "port 'speed' must be a number above zero"},
+      {flat, "port 'target' must be [north, east, depth] in real numbers"}};
+  for (const auto& [binding, why] : bad) {
+    // Beside a good op, which is refused with it. Node 2 is the leg being flown.
+    const auto refused = edit(route, {set(3, target(14)), set(2, binding), set(3, binding)}, 1);
+    EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+    EXPECT_NE(refused.header().message().find(why), std::string::npos)
+        << refused.header().message();
+    EXPECT_FALSE(refused.live());
+    EXPECT_EQ(refused.revision(), 1);
+  }
+  EXPECT_EQ(edit(route, {set(3, target(14))}, 1).revision(), 2);  // a good one, to end the flight
+  EXPECT_EQ(watch().cause(), msg::MISSION_CAUSE_EDITED);  // the first change since the start
+  for (const msg::NodeStatusChanged& status : statuses) {
+    EXPECT_EQ(status.status(), msg::NODE_STATUS_RUNNING) << status.node();  // nothing stopped
+  }
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_SUCCEEDED);
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().fault_count(), 0);
+}
+
+// `LoiterFor` is a saved subtree of three nodes. A client that got no reply asks again under the
+// same request ID, and gets the first reply: the edit is not applied a second time.
+TEST_F(ApiTest, InsertsASavedSubtreeLiveAndAnswersARepeatedEditFromMemory) {
+  const std::uint32_t route = library_id("route");
+  EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  msg::EditOp insert;
+  insert.mutable_insert()->set_parent(1);
+  insert.mutable_insert()->set_position(9);
+  msg::NodeDefinition& hold = *insert.mutable_insert()->mutable_node();
+  hold.set_type("LoiterFor");
+  *hold.add_ports() = target(0);
+  hold.mutable_ports(0)->set_port("center");
+  const auto incomplete = edit(route, {insert}, 1);
+  EXPECT_EQ(incomplete.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_NE(incomplete.header().message().find("port 'seconds' is required"), std::string::npos);
+  hold.add_ports()->set_port("seconds");
+  hold.mutable_ports(1)->mutable_literal()->set_int_value(5);
+
+  for (const int first = asked, last = asked + 2; asked < last;) {
+    asked = first;  // so the second time is under the first's request ID
+    const auto inserted = edit(route, {insert}, 1);
+    EXPECT_EQ(inserted.header().code(), msg::RESULT_CODE_OK) << inserted.header().message();
+    EXPECT_TRUE(inserted.live());
+    EXPECT_EQ(inserted.revision(), 2);
+    EXPECT_EQ(std::vector(inserted.assigned().begin(), inserted.assigned().end()),
+              (std::vector<std::uint32_t>{4, 5, 6}));  // ForceSuccess, Timeout, Loiter
+    EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::uint32_t>{2, 3, 4}}));
+  }
+  // Under a new request ID it is another edit, made against a revision that has gone by.
+  EXPECT_EQ(edit(route, {insert}, 1).header().code(), msg::RESULT_CODE_STALE_REVISION);
+  EXPECT_EQ(watch().cause(), msg::MISSION_CAUSE_EDITED);
 }
 
 // Two stations, each with a client ID of its own, and one Core.
@@ -537,12 +619,12 @@ TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
   msg::EditTreeRequest request;
   request.mutable_header()->set_client_id(kClient);
-  request.mutable_header()->set_request_id(std::string(16, 'r'));
   request.set_library_id(route);
   request.add_ops()->mutable_set()->set_node(3);
   std::vector<zenoh::channels::FifoHandler<zenoh::Reply>> edits;  // sent, their replies not awaited
   edits.reserve(15);
   for (std::uint32_t revision = 1; revision <= 15; ++revision) {
+    request.mutable_header()->set_request_id(std::format("{:016}", revision));
     request.set_base_revision(revision);
     *request.mutable_ops(0)->mutable_set()->mutable_binding() = target(14 + revision);
     zenoh::Session::GetOptions options;

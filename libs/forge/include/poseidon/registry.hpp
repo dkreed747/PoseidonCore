@@ -17,7 +17,7 @@
 namespace poseidon {
 
 // Bumped on any change that breaks a built plugin. The Core refuses a plugin built for another.
-inline constexpr int kForgeAbi = 1;
+inline constexpr int kForgeAbi = 2;  // 2: Port::check
 
 // A reference to a blackboard key, written `$name` in YAML.
 struct Ref {
@@ -31,6 +31,10 @@ struct Unbound {
 };
 using Binding = std::variant<Unbound, Value, Ref>;
 
+// What a port's value must be, in words that follow "must be", or nothing when the value is
+// that. The value is of the port's type.
+using Check = std::string_view (*)(const Value&);
+
 struct Port {
   enum class Direction : std::uint8_t { In, Out };
   std::string name;
@@ -40,22 +44,28 @@ struct Port {
   // Used when the tree does not bind the port. A Ref to a world-scope key is how a node
   // declares the telemetry and commands it requires.
   Binding fallback;
+  // Asked by the Core of a literal when a tree is compiled or edited, and of a key's value when
+  // the node reads it. So a tree with a bad literal never runs, and a node never sees a bad value.
+  Check check = nullptr;
   bool operator==(const Port&) const = default;
 };
 
-inline Port in(std::string name, Type type, std::string description, Binding fallback = {}) {
+inline Port in(std::string name, Type type, std::string description, Binding fallback = {},
+               Check check = nullptr) {
   return {.name = std::move(name),
           .direction = Port::Direction::In,
           .type = type,
           .description = std::move(description),
-          .fallback = std::move(fallback)};
+          .fallback = std::move(fallback),
+          .check = check};
 }
 inline Port out(std::string name, Type type, std::string description, Binding fallback = {}) {
   return {.name = std::move(name),
           .direction = Port::Direction::Out,
           .type = type,
           .description = std::move(description),
-          .fallback = std::move(fallback)};
+          .fallback = std::move(fallback),
+          .check = nullptr};
 }
 
 // Kind fixes the number of children: none, none, exactly one, any.

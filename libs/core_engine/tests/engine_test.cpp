@@ -89,9 +89,13 @@ Registry make_registry(Platform& platform) {
                  .make = [&platform](Ingest& ingest, const Settings& /*settings*/) {
                    return std::make_unique<FakeIo>(ingest, platform);
                  }});
-  const std::vector<Port> go_to{
-      in("target", Type::Float, "metres"), in("pos", Type::Float, "metres", Ref{"nav.pos"}),
-      out("speed", Type::Float, "m/s", Ref{"cmd.speed"}), out("arrived", Type::Bool, "")};
+  const Check near_home = [](const Value& value) -> std::string_view {
+    return std::abs(std::get<double>(value)) <= 1000 ? "" : "within a kilometre";
+  };
+  const std::vector<Port> go_to{in("target", Type::Float, "metres", {}, near_home),
+                                in("pos", Type::Float, "metres", Ref{"nav.pos"}, near_home),
+                                out("speed", Type::Float, "m/s", Ref{"cmd.speed"}),
+                                out("arrived", Type::Bool, "")};
   const auto add = [&registry](std::string name, Kind kind, std::vector<Port> ports,
                                std::function<std::unique_ptr<Node>()> factory) {
     registry.add(NodeManifest{.name = std::move(name),
@@ -279,6 +283,19 @@ TEST_F(EngineTest, FaultsFailTheNodeNotTheEngine) {
   start(node("Parallel", {}, {go_to(5), go_to(-5)}));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("written twice"));
+}
+
+// One check, asked twice: of a literal before the tree exists, of a key's value at the read.
+TEST_F(EngineTest, APortsCheckRefusesALiteralAtCompileAndAKeysValueAtTheTick) {
+  const auto far = compile({.name = "far", .keys = {}, .root = go_to(2000)}, registry);
+  ASSERT_FALSE(far.has_value());
+  EXPECT_EQ(far.error(),
+            std::vector<std::string>{"node 0 (GoTo): port 'target' must be within a kilometre"});
+  start(go_to(5));
+  EXPECT_EQ(tick(), Status::Running);
+  engine.push("nav.pos", 5000.0);  // a navigation fix gone wild
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_TRUE(faulted("input port 'pos' must be within a kilometre"));
 }
 
 TEST_F(EngineTest, StaleTelemetryReadsAsUnsetAndBadSamplesAreFaults) {

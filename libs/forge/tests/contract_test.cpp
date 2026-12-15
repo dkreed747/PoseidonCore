@@ -129,6 +129,11 @@ TEST(Registry, FindsNodesAndRejectsDuplicatesAndBadDefaults) {
 
   EXPECT_THROW(registry.add(countdown("Countdown", std::int64_t{3})), std::invalid_argument);
   EXPECT_THROW(registry.add(countdown("BadDefault", 1.5)), std::invalid_argument);
+  NodeManifest odd = countdown("DefaultFailsItsCheck", std::int64_t{3});
+  odd.ports.front().check = [](const Value& value) -> std::string_view {
+    return std::get<std::int64_t>(value) % 2 == 0 ? "" : "even";
+  };
+  EXPECT_THROW(registry.add(std::move(odd)), std::invalid_argument);
   NodeManifest twice = countdown("DuplicatePort", std::int64_t{3});
   twice.ports.push_back(in("left", Type::Int, "same name as the output"));
   EXPECT_THROW(registry.add(std::move(twice)), std::invalid_argument);

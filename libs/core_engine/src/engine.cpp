@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <exception>
+#include <format>
 #include <map>
 #include <stdexcept>
 #include <utility>
@@ -27,11 +28,19 @@ class Engine::Context final : public TickContext {
       : engine_{&engine}, index_{index}, node_{&engine.tree_.nodes.at(index)} {}
 
   [[nodiscard]] const Value* input(std::string_view port) const override {
-    const Tree::Bound& bound = node_->ports.at(find(port));
-    if (const auto* slot = std::get_if<std::size_t>(&bound)) {
-      return engine_->board_.read(*slot);
+    const std::size_t found = find(port);
+    const Tree::Bound& bound = node_->ports.at(found);
+    const auto* slot = std::get_if<std::size_t>(&bound);
+    if (slot == nullptr) {
+      return std::get_if<Value>(&bound);  // a literal, which the compiler has checked
     }
-    return std::get_if<Value>(&bound);
+    const Value* value = engine_->board_.read(*slot);
+    const Check check = node_->manifest->ports.at(found).check;
+    if (const std::string_view wanted = value != nullptr && check != nullptr ? check(*value) : "";
+        !wanted.empty()) {
+      throw std::runtime_error(std::format("input port '{}' must be {}", port, wanted));
+    }
+    return value;
   }
   void output(std::string_view port, Value value) override {
     const std::size_t found = find(port);

@@ -2,6 +2,61 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 Bad values are refused before they fly
+
+A port can say what its value must be. The Core asks at two moments, with one function:
+
+```mermaid
+flowchart LR
+  lit["literal<br/>speed: -3"] -->|"compile: file, start, live edit"| chk{"Port::check"}
+  key["key's value<br/>speed: $nav.speed"] -->|"every read, at the tick"| chk
+  chk -->|"literal fails"| ref["refused: node 3 (MoveToWaypoint):<br/>port 'speed' must be a number above zero.<br/>The running mission is untouched"]
+  chk -->|"key's value fails"| flt["the node fails with a fault,<br/>before it builds a setpoint"]
+  chk -->|"passes"| node["the node gets the value"]
+```
+
+Before this, `set demo 4 speed=-3` went live and failed the mission on the next tick.
+
+| Port | Must be |
+| --- | --- |
+| MoveToWaypoint `target`, Drift and Loiter `center` | `[north, east, depth]`, real numbers, depth 0 or more |
+| `radius`, `speed` of all three | A real number above zero |
+| `position`, `heading` of all three | A point, a real number |
+| PlatformReady `reserve` | 0 to 1 |
+| Retry and Repeat `times`, Timeout `seconds` | 1 or more, zero or more |
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| `Port::check` is a plain function, `string_view(const Value&)`: what the value must be, or nothing | A range, a list's shape and "depth is not negative" are all one line of C++. A function pointer compares, so `Port` keeps its `==` | Not specified |
+| The compiler asks it of literals, the engine of a key's value at the read | The behaviors lost their own input checks: a node never sees a value its port refuses | Not specified |
+| No stock checks in Forge. A plugin writes its own | Five small functions so far, and no two plugins share one yet | Not specified |
+| A manifest whose default fails its own check is refused at load | The mistake is the plugin author's, and surfaces at startup | Not specified |
+| Forge ABI 2 | `Port` grew a field | Bump on a breaking change |
+| `expand` checks a `$key` against the interface port it is bound to | The error names the use (`node 4 (Leg)`), not a node inside the subtree | A type check at the interface |
+| An inserted node that names a saved subtree is expanded on the way in, like the mission was at its first read | `tree/edit` and the engine did not change. The reply's `assigned` lists every node the subtree became | Subtree insert |
+| The Core remembers its last 64 replies to `tree/edit` and `execution/start`, by client ID, request ID and key. The same request again gets the same reply | The CLI retries a lost reply under the same request ID, got `STALE_REVISION`, read again and applied the edit a second time | 256 replies for 10 minutes |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| An upper limit on speed: `speed=1e3` is accepted | A behavior does not know the vehicle. The simulator clamps to its `max_speed`. The limit belongs in the platform profile, on `autopilot.speed`, with the keep-in areas |
+| The check in the catalog, for a client to show or apply before it sends | The port's description says it in words, and the refusal says it again |
+| Inserting a subtree that has keys of its own | Refused by name. `engine.edit` takes no new keys |
+| Replies that expire by age, and a cache that survives a restart | The oldest of 64 goes first. Revisions restart with the Core anyway |
+| Checks across ports (Drift's return radius against its area) | None needed yet |
+
+**Pain points**
+
+- A refused subtree insert names nodes by their place in the inserted piece (`node 0 (LoiterFor)`),
+  since they have no ID yet.
+- A key's value is checked at every read, every tick. It is a function call per port.
+- A fake `TickContext` in a plugin's unit test does not run checks. A test through the engine does.
+- `sink`, the API test's mission that fails at once, used `reserve: 2`. That is now refused, so it
+  uses 1.
+
 ## 2026-12-15 CLI: live edits and station handoff
 
 The CLI now does all the API does. `demo/live.sh` is the "complete single agent" demo, in CI.
@@ -41,7 +96,6 @@ sequenceDiagram
 | A way to write a string that reads as a number, a list or a key | `3` is sent as the integer 3 |
 | Node type names in `watch` | Node IDs, which `tree` explains |
 | A name for a station | Its UUID, which `take` prints |
-| Inserting a saved subtree | The Core refuses it as an unknown node type, though `nodes` lists it |
 
 **Pain points**
 
