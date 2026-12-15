@@ -17,5 +17,6 @@ enable_testing()
 
 add_subdirectory(libs/forge)
 add_subdirectory(libs/core_engine)
+add_subdirectory(libs/core_yaml)
 add_subdirectory(plugins/standard)
 add_subdirectory(apps/poseidon-core)
