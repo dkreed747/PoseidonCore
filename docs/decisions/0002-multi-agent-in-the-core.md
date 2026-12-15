@@ -2,6 +2,8 @@
 
 Dec 14, 2026 · @Devon Reed · status: accepted
 
+Supersedes the "distributed blackboard" line in the architecture doc.
+
 ## Decision
 
 The Core lets a participant see its team and be seen. The tree decides what teamwork means: formations, task allocation and leadership are behaviors.

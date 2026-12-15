@@ -32,10 +32,10 @@ stateDiagram-v2
 
 | Rule | Detail |
 | --- | --- |
-| `stop` is called once on a node that last returned Running and will not be ticked again | Never on a node that is not running |
+| `stop` is called once on a node that last returned Running and will not be ticked again | Otherwise only on a node whose `tick` threw, see below |
 | A parent that ends, or does not tick a running child this tick, has that child stopped for it | The engine does it, reason `Preempted`. A decorator or composite cannot forget |
-| Children stop before their parent | Depth first |
-| A throw from `tick` is a Failure and a fault that names the node | The node is stopped, reason `Completed` |
+| Children stop before their parent | Depth first. The exception: a parent that throws is stopped first, then its running children |
+| A throw from `tick` is a Failure and a fault that names the node | The node is stopped, reason `Completed`, also if it never returned Running |
 | A throw from `stop` is a fault. The stop still counts | |
 | For an `Action`, every `on_start` is followed by exactly one `on_stop` | Also when it returns Success or Failure by itself, reason `Completed` |
 | A `Condition` never returns Running | It answers within the tick |
@@ -64,7 +64,9 @@ Without memory, a child that already finished is ticked again from its start.
   setpoint any more, the platform gets the failsafe.
 - A value that fails the port's check fails the node with a fault. A literal is checked when the
   mission is compiled or edited, before it flies.
-- `on_stop` must not write command keys.
+- A command key takes one write a tick. A second write throws, which fails the node that made it:
+  two children of a `Parallel` cannot both write one setpoint.
+- So `on_stop` must not write command keys.
 
 ## A mission's life
 
@@ -72,9 +74,11 @@ Without memory, a child that already finished is ticked again from its start.
 flowchart LR
   idle["Idle"] -->|"start"| mission["Mission"]
   mission -->|"root succeeds, or stop"| idle
-  mission -->|"root fails, or the time limit"| fallback["Fallback tree"]
+  mission -->|"root fails, or the time limit,<br/>and a fallback tree is set"| fallback["Fallback tree"]
+  mission -->|"the same, and none is set"| idle
   fallback -->|"ends, or stop"| idle
-  boot["Core starts on a record"] -->|"restart policy"| fallback
+  boot["Core starts on a record"] -->|"restart: fallback"| fallback
+  boot -->|"restart: idle, or<br/>restart 4 in a row"| idle
 ```
 
 - A start is refused while a mission runs. The fallback tree never blocks a start.

@@ -43,7 +43,7 @@ flowchart LR
 | Triton | `libs/triton` | The API's messages, one `.proto` file | Protobuf |
 | API | `libs/core_api` | The Zenoh session, the operations, the summary and events, who holds control, the reply cache | Engine, Triton, Zenoh |
 | Client | `libs/triton_zenoh` | Discovery, request headers, timeouts and retries for a client | Triton, Zenoh |
-| Core | `apps/poseidon-core` | Startup, the configuration file, the tree library folder, the serve loop and its clock, the watchdog, the restart record | All of the above |
+| Core | `apps/poseidon-core` | Startup, the configuration file, the tree library folder, the serve loop and its clock, the watchdog, the restart record | API, YAML |
 | CLI | `apps/poseidon-cli` | `poseidon`, every operation as a command | Client |
 | Plugins | `plugins/*` | `standard` (decorators), `behaviors`, `sim`, `example` | Forge only |
 
@@ -85,6 +85,10 @@ are not in the repository yet.
 | A configuration component, settings over the API | The platform file's `core:` map, read at start | No client has needed to change a setting live |
 | The Core waits for the platform to report its identity | `id` and `name` in the platform file | No platform reports one yet |
 | An API thread | Requests wait in channels and are answered on the tick thread | Nothing to lock. A hung tick answers nobody, which is why the watchdog exists |
+| `Parallel` succeeds on all, any or a subset | On all | Nothing has needed the others |
+| A live edit keeps a node whose chain of parents is unchanged | It keeps a node whose ID, type and bindings are unchanged and whose already ticked children are the same | A child can come or go behind the running one |
+| Write-conflict mode is a setting | A second write to a command key in a tick is always refused | One rule to learn |
+| A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it goes. A plugin writer makes the condition for their platform |
 | Typed ports from a closed type system | Five value types and a per-port check | Decided: typed ports come before outside behaviors do |
 | An authority model with roles | One holder of control, taken by any client | Decided: the authority layer is to be built |
 | Saving trees, revisions that identify content | Trees are files put in the folder by hand. Edits and revisions last until the Core restarts | Not built |
