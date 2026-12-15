@@ -35,6 +35,7 @@ Open the folder in VS Code and pick a dev container:
 ```sh
 cmake --workflow --preset dev   # configure, build, test
 cmake --workflow --preset ci    # the same with clang-tidy and warnings as errors
+cmake --workflow --preset asan  # the same under AddressSanitizer and UndefinedBehaviorSanitizer
 ```
 
 ## Run

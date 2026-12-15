@@ -21,6 +21,14 @@
       }
     },
     {
+      "name": "asan",
+      "displayName": "dev under AddressSanitizer and UndefinedBehaviorSanitizer",
+      "inherits": "dev",
+      "cacheVariables": {
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+      }
+    },
+    {
       "name": "release",
       "displayName": "What ships in the images",
       "inherits": "dev",
@@ -33,11 +41,13 @@
   "buildPresets": [
     { "name": "dev", "configurePreset": "dev" },
     { "name": "ci", "configurePreset": "ci" },
+    { "name": "asan", "configurePreset": "asan" },
     { "name": "release", "configurePreset": "release" }
   ],
   "testPresets": [
     { "name": "dev", "configurePreset": "dev", "output": { "outputOnFailure": true } },
-    { "name": "ci", "inherits": "dev", "configurePreset": "ci" }
+    { "name": "ci", "inherits": "dev", "configurePreset": "ci" },
+    { "name": "asan", "inherits": "dev", "configurePreset": "asan" }
   ],
   "workflowPresets": [
     {
@@ -54,6 +64,14 @@
         { "type": "configure", "name": "ci" },
         { "type": "build", "name": "ci" },
         { "type": "test", "name": "ci" }
+      ]
+    },
+    {
+      "name": "asan",
+      "steps": [
+        { "type": "configure", "name": "asan" },
+        { "type": "build", "name": "asan" },
+        { "type": "test", "name": "asan" }
       ]
     }
   ]

@@ -2,6 +2,27 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 Sanitizers in CI
+
+Second fix from the prototype review. Every test now also runs under AddressSanitizer and
+UndefinedBehaviorSanitizer, in a CI job of its own: `cmake --workflow --preset asan`.
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| One preset, `asan`, carries both sanitizers | They run together, and one more build is the cost of a CI job | An `asan` preset from the first commit |
+| An undefined-behavior finding ends the test | By default it prints and carries on, and the test passes | Not specified |
+| The whole suite runs, the two-process tests too | The Core that `api_tests` and `cli_tests` spawn is the instrumented one | Not specified |
+| A job of its own, beside lint and tests | It builds everything a second time. In line it would double the wait | Not specified |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| ThreadSanitizer | Nothing in the repo pushes telemetry from a second thread yet. It comes with the first test that does |
+| Coverage, fuzz targets for the YAML reader and the API's decoder (R15) | The reader's limits have tests. The review's lifecycle fuzz was a scratch program |
+
 ## 2026-12-15 Watchdog: a hung tick ends the Core
 
 First fix from the prototype review. One blocked plugin call used to leave a Core that looked
