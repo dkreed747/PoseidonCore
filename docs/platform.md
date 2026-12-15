@@ -75,6 +75,9 @@ period: 10 Hz and 20 Hz runs differ slightly.
   and reports `autopilot.engaged = false`, whatever the tree commands, for good.
 - To inject a fault, edit the platform file: a small `battery` trips a mission's reserve, and
   `stop_at` takes the vehicle away from it. See `demo/fault.yaml`.
+- The file names the Ios that run. With two platform adapters loaded, say the simulator and one
+  mounted beside it, name the one to run. A file that names none runs every loaded Io. The Core prints each loaded
+  Io that it leaves out.
 - The same file holds the Core's own settings under `core:`. `fallback` names the mission file,
   beside it, that takes over when the mission fails. `max_seconds` is the longest a mission may
   run.

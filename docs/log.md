@@ -2,6 +2,37 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 The platform file names the Io that runs
+
+Sixth fix from the prototype review. The engine made every registered Io, and the simulator is
+prebuilt into the image. So a mounted platform adapter that declares the profile's keys stopped
+the Core with `world key 'nav.position' is declared twice`.
+
+```yaml
+# platform.yaml               # runs
+sim: { current: [0, 0.5] }    # the simulator only
+---
+holoocean: {}                 # the adapter only, though the simulator is loaded too
+---
+core: { name: auv1 }          # every Io, as before
+```
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| A file that names an Io runs only the Ios it names. A file that names none, or no file, runs them all | Naming an Io already meant "this is my platform". Every file and test written so far keeps its meaning | Not specified |
+| The Core flies with a second registry: every node, the named Ios. Ten lines in `main.cpp` | The compiler and the engine number the keys from the same registry, so both must see the same Ios. Neither changed, and nor did Forge | Not specified |
+| Each loaded Io the file leaves out is printed at start: `io holoocean is loaded but does not run` | Before, a second adapter stopped the Core. Now a mounted adapter the file forgot would fly the simulator in silence | Not specified |
+| The catalog (`poseidon-core` with no arguments) still lists every loaded Io | It answers "what is installed" | Not specified |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| A hint in the "declared twice" error | It names the key, not the two Ios or the fix |
+| The chosen Ios in the API | `catalog/identity` does not say what runs |
+
 ## 2026-12-15 Restart: the Core knows a mission was interrupted
 
 Fourth fix from the prototype review. A Core killed mid-mission came back idle, with nothing
