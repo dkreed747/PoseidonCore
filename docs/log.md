@@ -29,6 +29,7 @@ flowchart LR
 | `engine.fault(what)` lets the caller of `tick` report it | The engine does not know the period. Its caller does | Not specified |
 | The headless flight still counts ticks | It has no clock, which is what makes it repeatable | A manual tick source |
 | A `tsan` preset and CI job, beside `asan` | `Engine::push` is the one place two threads meet, and now a test crosses it: an Io with its own thread | `tsan` from the night the tick thread exists |
+| `tsan.supp` silences reports from inside `libzenohc.so` | Zenoh ships prebuilt, so the sanitizer sees half of its locking: 137 false races in 22 tests. A race between Poseidon threads is still caught (proven by removing the lock in `push`) | Not specified |
 
 **Not built yet**
 

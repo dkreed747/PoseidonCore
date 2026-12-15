@@ -1,0 +1,5 @@
+# Zenoh ships prebuilt and uninstrumented, so ThreadSanitizer sees only half of its locking.
+# Races between Poseidon threads are still reported.
+called_from_lib:libzenohc.so
+race:libzenohc.so
+thread:libzenohc.so
