@@ -44,8 +44,8 @@ T checked(std::expected<T, std::vector<std::string>> result, const std::string& 
 }
 
 // Flies one mission to its end and records the track: a row per tick with the time, the
-// position and the behavior (the leaf node) that was running. Time is the tick count, not the
-// wall clock, so a simulated mission runs as fast as the machine allows.
+// position, and the id and type of the behavior (the leaf node) that was running. Time is the tick
+// count, not the wall clock, so a simulated mission runs as fast as the machine allows.
 bool fly(const Registry& registry, const std::span<char*> paths) {
   Tree tree = checked(compile(checked(from_yaml(slurp(paths[0])), paths[0]), registry), paths[0]);
   std::vector<std::string> leaves;  // by node id. Empty for a node with children
@@ -54,9 +54,9 @@ bool fly(const Registry& registry, const std::span<char*> paths) {
     leaves.push_back(node.children.empty() ? node.manifest->name : "");
   }
   std::ofstream track{paths[1]};
-  track << "time,north,east,depth,behavior\n";
+  track << "time,north,east,depth,node,behavior\n";
   Vec position;
-  std::string behavior;
+  std::size_t behavior = 0;  // the id of the leaf that started running last
   Engine engine{
       registry,
       [&](double now, const std::vector<Event>& events) {
@@ -67,7 +67,7 @@ bool fly(const Registry& registry, const std::span<char*> paths) {
             }
           } else if (const auto* changed = std::get_if<StatusChanged>(&event)) {
             if (changed->status == Status::Running && !leaves[changed->node].empty()) {
-              behavior = leaves[changed->node];
+              behavior = changed->node;
             }
           } else {
             std::cerr << "fault at " << now << " s: " << std::get<Fault>(event).what << '\n';
@@ -75,7 +75,7 @@ bool fly(const Registry& registry, const std::span<char*> paths) {
         }
         if (position.size() == 3) {
           track << now << ',' << position[0] << ',' << position[1] << ',' << position[2] << ','
-                << behavior << '\n';
+                << behavior << ',' << leaves[behavior] << '\n';
         }
       },
       paths.size() > 2 ? checked(io_settings_from_yaml(slurp(paths[2])), paths[2]) : IoSettings{}};

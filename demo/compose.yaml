@@ -17,4 +17,4 @@ services:
       - |
         mkdir -p out
         poseidon-core mission.yaml out/track.csv platform.yaml
-        python3 plot.py mission.yaml out/track.csv out/track.png
+        python3 plot.py mission.yaml out/track.csv out/track.png platform.yaml

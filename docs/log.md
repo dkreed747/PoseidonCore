@@ -15,9 +15,10 @@ Decisions and pain points from the rapid prototype, newest first. Each is open f
 | `poseidon-core <mission> <track.csv> [<platform>]` flies one mission and exits with its result | The smallest Core that runs a saved mission. The CLI feature replaces the arguments | A long-running Core driven over the API |
 | Time is the tick count, 10 Hz, with no wait | The simulator has no clock, so 12 minutes fly in a tenth of a second | A tick source behind an interface |
 | The platform file is a map of Io name to settings, read by `io_settings_from_yaml` | A mission must not name its platform, and the engine already takes this map | "Configuration file", shape open |
-| The track is CSV written by the event sink: time, position and the running leaf node | The sink already sees all three. No recorder part yet | A recorder |
+| The track is CSV written by the event sink: time, position, and the id and type of the running leaf node | The sink already sees all three. No recorder part yet | A recorder |
+| A test holds the recorded track against the mission file: waypoints reached, Drift carried out and driven back, Loiter near its circle | "Mission succeeded" is also what a Timeout over a broken behavior prints | Not specified |
 | The plot is a Python script in a `demo` image stage, not in the Core | matplotlib adds 490 MB the runtime image should not carry | Not specified |
-| The plot reads the mission too, and draws every `target` and `center` with its `radius` | The picture shows what was asked beside what was flown | Not specified |
+| The plot reads the mission too: every `target` and `center` on the chart, and a panel of distance from the running behavior's point | The picture shows what was asked beside what was flown. Drift retraces one line on the chart, and is a sawtooth in the panel | Not specified |
 | The demo folder is mounted, not copied into the image | Edit the mission, run again, no rebuild | Not specified |
 | The picture is committed as `docs/demo-track.png` | The README shows it. The simulator is deterministic, so CI's artifact is the same picture | Not specified |
 
@@ -32,15 +33,14 @@ Decisions and pain points from the rapid prototype, newest first. Each is open f
 
 **Pain points**
 
-- Loiter flies a clean circle, but 3 m down-current of the one asked for. Its steering has no
-  term for the current.
-- Drift's whole life is one line on the plot: out with the current, back along the same path.
+- Loiter flies a clean circle, but 3 m down-current of the one asked for, so its distance from
+  the center swings between 8 and 16 m. Its steering has no term for the current.
 - "Loiter for seven minutes" is three nodes and seven lines of YAML: ForceSuccess, Timeout, Loiter.
 - The plot guesses the plan from port names (`target`, `center`, `radius`). A behavior that names
   its area differently is not drawn.
 - The container writes into a mounted folder, so its user must match the host's: `DEMO_UID`.
-- Loiter starts while the vehicle is still 5 m deep and surfaces on the way, so the leg between
-  the two areas is flown by Loiter. A real mission would want a MoveToWaypoint between them.
+- A track row belongs to the node that was running at the end of its tick, so a waypoint's last
+  row is the tick before it arrived.
 
 ## 2026-12-15 Behaviors: MoveToWaypoint, Drift, Loiter
 

@@ -1,4 +1,5 @@
-# The demo: drive to a waypoint, drift there for four minutes, then loiter at the surface.
+# The demo: drive to a waypoint, drift there for four minutes, then surface on the way to a
+# second waypoint and loiter beside it.
 # Drift and Loiter never end by themselves, so each runs under a Timeout, and ForceSuccess turns
 # "time is up" into "go on".
 poseidon: 1
@@ -15,6 +16,8 @@ root:
           children:
             - type: Drift
               ports: { center: [60, 40, 5], radius: 10 }
+    - type: MoveToWaypoint
+      ports: { target: [15, 73, 0], speed: 1.5 }
     - type: ForceSuccess
       children:
         - type: Timeout
