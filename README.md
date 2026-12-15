@@ -50,6 +50,7 @@ directory. The file format is in `libs/core_yaml/include/poseidon/core/yaml.hpp`
 | Command | Does |
 | --- | --- |
 | `poseidon-core` | Prints the catalog of nodes, saved trees and platform I/O |
+| `poseidon-core <platform.yaml>` | Serves the API on Zenoh until stopped: a client lists the catalog and the saved trees, starts and stops a mission, and follows the summary and the change events. The file names the Core, `core: { id: <uuid>, name: auv1 }`. `ZENOH_CONFIG` names a Zenoh configuration file. Keys and messages are in `triton.proto` |
 | `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end, then the fallback tree if it failed, and records the track. Beside it goes the mission as flown, subtrees expanded (`track.csv.yaml`). Exits 0 if the mission succeeded |
 
 ## Write a plugin
@@ -75,7 +76,8 @@ cmake -S . -B build -G Ninja && cmake --build build
 | `plugins/sim/` | The simulated vehicle, prebuilt into the image. See `docs/platform.md` |
 | `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter and the PlatformReady guard, prebuilt into the image |
 | `libs/core_yaml/` | Mission and platform files |
-| `libs/triton/` | The API's messages, one `.proto` file. The server that speaks them is next |
+| `libs/triton/` | The API's messages, one `.proto` file |
+| `libs/core_api/` | The API server: Triton over Zenoh, answered on the tick thread |
 | `demo/` | The demo mission, its subtrees, its fallback tree, its ocean, the plot script and the compose file that runs them |
 | `docker/Dockerfile` | Stages `toolchain`, `build`, `runtime`, `demo`, `workbench` |
 | `deploy/compose.yaml` | Runs the `runtime` image with the plugin and tree library mounts |

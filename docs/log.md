@@ -2,6 +2,67 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 The API server: start, stop and watch over Zenoh
+
+Second part of the Zenoh API. `poseidon-core <platform.yaml>` now stays up and serves the Triton
+messages, and a second process starts a mission, watches it and stops it. This is the live
+operator stop.
+
+```mermaid
+sequenceDiagram
+  participant CL as Client process
+  participant A as Api, on the tick thread
+  participant E as Engine
+  CL->>A: execution/start, library ID 5
+  Note over A: waits in a queue until the next tick
+  A->>E: serve: compile, engine.start
+  A-->>CL: OK, APPLIED
+  E->>A: tick, then its events
+  A->>CL: status/events: MissionChanged RUNNING, then the new tree's node statuses
+  A->>CL: status/summary, at once and then every second
+```
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| The Api has no thread. Each operation is a Zenoh queryable with a 16-deep queue, and `api.serve(engine)` empties them before each tick | No mutex, no command queue of ours, and a handler may call the engine directly. A reply waits at most one tick, 0.1 s | An API server thread, and a queue to the tick thread |
+| After a start or a stop is applied, the requests behind it wait for the next tick | The engine's events for one tick then belong to one command, so `MissionChanged` can be put in the right place among them | Not specified |
+| `MissionChanged` is written where the engine's `Started` event sits | The old tree's last statuses come before it and the new tree's first come after it, in the same batch | Mission change, then statuses |
+| Wire node ID = engine index + 1. `active_node` goes back to 0 when that node stops running | 0 is "no node", as the messages now say | Same |
+| The Api's own record of the mission is the `Summary` message it publishes | One struct is the state, the reply to `execution/state` and the publication | Not specified |
+| A library ID is the tree's place in name order, counted from 1 when the Core starts | The library is a folder read at startup. Nothing is saved while it runs, so nothing can shift | Assigned on first save, stable for the life of the library |
+| Start policy: refuse while busy. The same mission again is `NO_EFFECT`. The fallback tree does not block a start, and a stop ends it | The engine can replace, but nothing asks for it yet | A setting chooses reject or replace |
+| No reply cache | Start and stop are safe to repeat: the retry of an applied start is `NO_EFFECT`, of a stop too | 256 replies for 10 minutes |
+| `boot` is the Unix time the Core started | It differs after a restart without a file to keep. It goes backwards if the clock does | A counter on the volume |
+| Identity is `core: { id, name }` in the platform file, and the Core will not serve without it | The document's override. The platform profile has no identity keys yet | From the platform, else the override, else wait |
+| Zenoh is configured by the file `$ZENOH_CONFIG` names, else Zenoh's defaults | Zenoh's own mechanism. Endpoints, mode and scouting are a deployment's business | Not specified |
+| Serving ticks on the wall clock, ten a second, until SIGINT or SIGTERM | A client lives in real time. The headless flight still runs as fast as it can | A tick source |
+| The test is two processes: `api_tests` spawns the Core and is its client, on `tcp/127.0.0.1:17447` with scouting off | The real binary, the real transport, no container needed, and it runs in the image build too | Not specified |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| The snapshot | A reader that joins late, or sees a gap, knows the mission from the next summary and node statuses from the next change |
+| An event when the fallback tree ends | `fallback_active` in the summary, published at once |
+| The other 16 operations, `catalog/keys` and `catalog/types` among them | A query for one times out. The Core cannot say `UNSUPPORTED` for a key it does not declare |
+| Port defaults and world keys in the catalog | No message carries a `Value` yet |
+| Identity from the platform, and waiting for it | The Core stops with an error if `id` or `name` is missing |
+| `deploy/compose.yaml` serving | It still prints the catalog. The CLI feature needs it to serve, with a platform file and a port |
+| The track while serving | Only the headless flight records one |
+
+**Pain points**
+
+- A mission is compiled on the tick thread, so a big one delays a tick.
+- Requests are answered per operation, not in the order they arrived. A stop and a start sent by
+  two clients in the same tenth of a second can be answered start first.
+- The client half of the binding (timeouts, retries, request IDs) lives in the test. The CLI
+  needs it as a library.
+- Zenoh's default configuration listens on IPv6. In a container without it the session fails to
+  open, and the fix is a config file.
+- One port for the test, so the five API tests cannot run in parallel (`RESOURCE_LOCK`).
+
 ## 2026-12-15 Triton messages and Zenoh in the toolchain
 
 First of two parts of the Zenoh API. This one is the contract and the tools: `triton.proto`, and

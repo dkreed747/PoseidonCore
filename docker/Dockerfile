@@ -29,8 +29,9 @@ RUN cmake --preset release && cmake --build --preset release \
 
 # Core, Forge and the prebuilt plugins. Extra plugins are mounted, see deploy/compose.yaml.
 FROM ubuntu:${UBUNTU} AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends libyaml-cpp0.8 \
-    && rm -rf /var/lib/apt/lists/*
+COPY --from=toolchain /usr/local/lib/libzenohc.so /usr/local/lib/
+RUN apt-get update && apt-get install -y --no-install-recommends libprotobuf32t64 libyaml-cpp0.8 \
+    && rm -rf /var/lib/apt/lists/* && ldconfig
 COPY --from=build /opt/poseidon /opt/poseidon
 ENV PATH=/opt/poseidon/bin:$PATH
 USER ubuntu

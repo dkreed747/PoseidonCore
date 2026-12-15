@@ -1,0 +1,49 @@
+#pragma once
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "poseidon/core/engine/engine.hpp"
+#include "poseidon/core/engine/tree.hpp"
+#include "poseidon/node.hpp"
+#include "poseidon/registry.hpp"
+
+namespace poseidon {
+
+// Who this Core is on the network.
+struct Identity {
+  std::string id;  // a UUID as text, 8-4-4-4-12 lowercase hexadecimal digits
+  std::string name;
+};
+
+// The Core's API on Zenoh, under poseidon/<id>/v1: the catalog, the saved trees, start, stop and
+// state as queries, and the summary and the change events as publications. docs/api.md has the
+// keys. It has no thread: requests wait until serve, so everything here runs on the tick thread.
+class Api {
+ public:
+  // Opens the Zenoh session, with the configuration file $ZENOH_CONFIG names if it is set. The
+  // registry and the library must outlive the Api. `fallback` is the engine's fallback tree.
+  // Throws std::invalid_argument on an id that is not a UUID, and what Zenoh throws.
+  Api(const Registry& registry, const Library& library, const Identity& identity,
+      const Tree& fallback);
+  Api(const Api&) = delete;
+  Api& operator=(const Api&) = delete;
+  Api(Api&&) = delete;
+  Api& operator=(Api&&) = delete;
+  ~Api();
+
+  // Answers every request that has arrived. Call before each tick.
+  void serve(Engine& engine);
+  // Publishes what the tick did: its result, the events its sink was given, and whether the
+  // engine is still active. Call after each tick.
+  void publish(double now, std::optional<Status> result, const std::vector<Event>& events,
+               bool active);
+
+ private:
+  struct State;
+  std::unique_ptr<State> state_;
+};
+
+}  // namespace poseidon
