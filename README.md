@@ -1,1 +1,45 @@
-# PoseidonCore
+# Poseidon Core
+
+A behavior-tree robot autonomy runtime. This is the skeleton: build, checks and containers, no
+engine yet.
+
+## Develop
+
+Open the folder in VS Code and pick a dev container:
+
+| Container | For | Image stage |
+| --- | --- | --- |
+| Poseidon Core | Working on Core and Forge | `toolchain` |
+| Poseidon Plugins | Writing any plugin type against the installed Forge SDK | `workbench` |
+
+```sh
+cmake --workflow --preset dev   # configure, build, test
+cmake --workflow --preset ci    # the same with clang-tidy and warnings as errors
+```
+
+## Run
+
+```sh
+docker compose -f deploy/compose.yaml up --build
+```
+
+The image ships Core with the prebuilt plugins. To add a plugin, put its `.so` in
+`deploy/plugins/`, which is mounted at `/opt/poseidon/lib/poseidon/plugins/extra`.
+
+## Write a plugin
+
+In the Poseidon Plugins container, copy `plugins/standard/` and build it on its own:
+
+```sh
+cmake -S . -B build -G Ninja && cmake --build build
+```
+
+## Layout
+
+| Path | Holds |
+| --- | --- |
+| `libs/forge/` | `libposeidon_forge.so`, the only thing a plugin links |
+| `apps/poseidon-core/` | The runtime executable |
+| `plugins/` | Plugins prebuilt into the image |
+| `docker/Dockerfile` | Stages `toolchain`, `build`, `runtime`, `workbench` |
+| `deploy/compose.yaml` | Runs the `runtime` image with the plugin mount |
