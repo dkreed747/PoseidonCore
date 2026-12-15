@@ -468,6 +468,7 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   const auto deep = edit(route, deeper, 2);
   EXPECT_EQ(deep.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   EXPECT_NE(deep.header().message().find("too deep"), std::string::npos);
+  EXPECT_EQ(edit(route, {}, 2).revision(), 2);  // nothing to do is no new revision
   EXPECT_EQ(edit(99, {}, 1).header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(edit(library_id("LoiterFor"), {}, 1).header().code(), msg::RESULT_CODE_WRONG_KIND);
   EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::uint32_t>{4, 2}}));
@@ -539,5 +540,45 @@ TEST_F(ApiTest, HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops
   EXPECT_EQ(control("").holder(), "");
   client = kOther;
   EXPECT_EQ(start(hop).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  ASSERT_EQ(handoffs.size(), 4);
+  EXPECT_EQ(handoffs[2].holder(), kClient);  // passed
+  EXPECT_EQ(handoffs[2].client_id(), kOther);
+  EXPECT_EQ(handoffs[3].holder(), "");  // given up
+  EXPECT_EQ(handoffs[3].client_id(), kClient);
+}
+
+// A live edit holds the requests behind it for a tick, a tenth of a second. A stop is not behind.
+TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
+  const std::uint32_t route = library_id("route");
+  EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  msg::EditTreeRequest request;
+  request.mutable_header()->set_client_id(kClient);
+  request.mutable_header()->set_request_id(std::string(16, 'r'));
+  request.set_library_id(route);
+  request.add_ops()->mutable_set()->set_node(3);
+  std::vector<zenoh::channels::FifoHandler<zenoh::Reply>> edits;  // sent, their replies not awaited
+  edits.reserve(15);
+  for (std::uint32_t revision = 1; revision <= 15; ++revision) {
+    request.set_base_revision(revision);
+    *request.mutable_ops(0)->mutable_set()->mutable_binding() = target(14 + revision);
+    zenoh::Session::GetOptions options;
+    options.payload = request.SerializeAsString();
+    edits.push_back(session.get(zenoh::KeyExpr{kPrefix + "tree/edit"}, "",
+                                zenoh::channels::FifoChannel{1}, std::move(options)));
+  }
+  const auto sent = std::chrono::steady_clock::now();
+  const auto stopped =
+      ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop", {}, true);
+  EXPECT_LT(std::chrono::steady_clock::now() - sent, 1s);   // in line it would wait 1.5 s
+  EXPECT_EQ(stopped.header().code(), msg::RESULT_CODE_OK);  // and it had no header
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+  msg::MissionChanged change = watch();
+  while (change.cause() == msg::MISSION_CAUSE_EDITED) {  // the few edits that came first
+    change = watch();
+  }
+  EXPECT_EQ(change.state(), msg::MISSION_STATE_STOPPED);
+  EXPECT_LT(change.revision(), 16);
 }
 }  // namespace

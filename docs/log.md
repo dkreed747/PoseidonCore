@@ -41,7 +41,8 @@ The two-process test flies exactly this, then B passes control back and A gives 
 | A station is a client ID. Nothing is signed | The header's principal range stays reserved. Control here stops accidents between honest stations, not an attacker, who can claim any ID | Signed principals, checked offline against a trust root |
 | Anyone can take control at any time | A holder that is out of reach must not strand the vehicle. This is the "open" adoption policy, without the check that the holder is really gone | Open, succession or rank override, chosen in the authority configuration |
 | Nobody holds control after boot, and then every client commands | The CLI makes a new client ID per run, so it could not hold control from one command to the next. One station needs no ceremony | Not specified |
-| `execution/stop` is never refused | Devon: there is always a way to stop the robot | Act permission for every command |
+| `execution/stop` is never refused. It needs no header: an empty payload stops | Devon: there is always a way to stop the robot | Act permission for every command |
+| `serve` answers stops first, then control, then the rest | A command that applies holds the requests behind it for a tick. With edits ahead of it, a stop waited a tick per edit: 4 s behind 40 of them | Not specified |
 | The check is one line in the request pipeline, on the operations marked `guarded`: `tree/edit` and `execution/start` | An operation added later is guarded by a flag, not by remembering to check | A fixed pipeline with an authority stage |
 | A change of control is a `ControlChanged` event, and `execution/state` names the holder. The summary does not | The summary goes out every second on the weakest link, and a client ID is 16 bytes | An authority summary in the beacon |
 | `tree/edit` must name the revision it was made against, `base_revision`. Any other gets `STALE_REVISION` with the latest revision, and changes nothing | Two clients cannot overwrite each other, and an insert sent twice is applied once. One check does both jobs | Same, plus a reply cache |
@@ -56,6 +57,8 @@ The two-process test flies exactly this, then B passes control back and A gives 
 | Asking the holder for control, and the holder saying yes or no | Take it |
 | Permission levels (observe, propose, act), proposals, delegation | A client holds control or does not |
 | Control that survives a Core restart | Nobody holds it after boot |
+| Revisions that survive a Core restart | They start at 1 again, so a client holds a revision together with `boot`, and reads the mission again when `boot` changes |
+| A stop from a payload that is no message at all | An error reply. Send nothing, or a `StopMissionRequest` |
 | A stop that only the holder can undo | After anyone's stop, the holder starts again |
 | Keep-in areas and constraints under authority | Not started |
 

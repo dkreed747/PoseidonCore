@@ -198,15 +198,18 @@ message EditTreeRequest {
 }
 message EditTreeReply {
   ReplyHeader header = 1;
-  uint32 revision = 2;  // counts the edits of this mission since boot, from 1
+  // Counts the edits of this mission since boot, from 1. An edit without ops is none. With an
+  // error: the revision the mission is at.
+  uint32 revision = 2;
   // The IDs given to the inserted nodes: each insert's nodes depth first, the inserts in order.
   repeated uint32 assigned = 3;
   bool live = 4;  // the mission is running and has taken the edit
 }
 
 // authority/control: one client at a time holds control of a Core, and no other may start or
-// edit: it gets PERMISSION_DENIED. A stop is taken from every client, always. After boot nobody
-// holds control, and then any client may command. Any client may take control for itself, also
+// edit: it gets PERMISSION_DENIED. A stop is taken from every client, always, and before any
+// request that waits. It needs no header, so an empty payload on execution/stop stops. After
+// boot nobody holds control, and then any client may command. Any client may take control for itself, also
 // from a holder that is out of reach. Only the holder passes it to another or gives it up.
 message SetControlRequest {
   RequestHeader header = 1;

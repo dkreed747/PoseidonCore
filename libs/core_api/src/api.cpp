@@ -232,6 +232,9 @@ void refuse(Reply& reply, msg::ResultCode code, const std::string& message) {
 }  // namespace
 
 struct Api::State {
+  // Whose request an operation takes: anyone's, even without a header, there being always a way
+  // to stop the robot. A client's, named in the header. Or only the holder of control's.
+  enum class From : std::uint8_t { Anyone, Client, Holder };
   State(const Registry& nodes, const Library& trees, const Identity& identity, const Tree& fallback)
       : registry{&nodes},
         library{&trees},
@@ -257,14 +260,16 @@ struct Api::State {
     for (const auto& entry : trees) {  // a library ID is the tree's place in name order, from 1
       saved.push_back(&entry);
     }
+    // serve answers in this order, and a command that applies holds the rest for a tick. So a
+    // stop is first: no queue of edits makes it wait. Then control, to take it from their sender.
+    add("execution/stop", &State::stop, From::Anyone);
+    add("authority/control", &State::control);
     add("catalog/identity", &State::identify);
     add("catalog/nodes", &State::list_nodes);
     add("library/list", &State::list_trees);
     add("tree/get", &State::get);
-    add("tree/edit", &State::edit, true);
-    add("authority/control", &State::control);
-    add("execution/start", &State::start, true);
-    add("execution/stop", &State::stop);  // from anyone: there is always a way to stop the robot
+    add("tree/edit", &State::edit, From::Holder);
+    add("execution/start", &State::start, From::Holder);
     add("execution/state", &State::state);
   }
 
@@ -278,17 +283,18 @@ struct Api::State {
   }
 
   // Declares one operation. A payload that is not its request gets an error reply, and a request
-  // without the two IDs gets INVALID_ARGUMENT. A `guarded` operation is for the client that holds
-  // control, if one does. Everything else gets what `handle` fills in. The
+  // without the two IDs gets INVALID_ARGUMENT, unless the operation is for anyone. An operation
+  // for the holder is refused to every other client while one holds control. Everything else
+  // gets what `handle` fills in. The
   // reply is on the operation's own key, so that a query with a wildcard, which several Cores and
   // several operations answer, gets every answer under its own name.
   template <class Request, class Reply>
   void add(const std::string& suffix, void (State::*handle)(Engine&, const Request&, Reply&),
-           bool guarded = false) {
+           From from = From::Client) {
     operations.emplace_back(
         session.declare_queryable(zenoh::KeyExpr{prefix + suffix},
                                   zenoh::channels::FifoChannel{kWaitingRequests}, complete()),
-        [this, handle, guarded, key = prefix + suffix](Engine& engine, zenoh::Query& query) {
+        [this, handle, from, key = prefix + suffix](Engine& engine, zenoh::Query& query) {
           Request request;
           Reply reply;
           const auto payload = query.get_payload();
@@ -298,11 +304,12 @@ struct Api::State {
             query.reply_err("the payload is not a " + request.GetTypeName(), std::move(plain));
             return;
           }
-          if (request.header().client_id().size() != 16 ||
-              request.header().request_id().size() != 16) {
+          if (from != From::Anyone && (request.header().client_id().size() != 16 ||
+                                       request.header().request_id().size() != 16)) {
             refuse(reply, msg::RESULT_CODE_INVALID_ARGUMENT,
                    "the header needs a client_id and a request_id");
-          } else if (guarded && !holder.empty() && holder != request.header().client_id()) {
+          } else if (from == From::Holder && !holder.empty() &&
+                     holder != request.header().client_id()) {
             refuse(reply, msg::RESULT_CODE_PERMISSION_DENIED,
                    "another client holds control of this Core");
           } else {
@@ -392,9 +399,12 @@ struct Api::State {
     if (mission == nullptr) {
       return;
     }
+    reply.set_revision(mission->revision);  // unless the edit applies: also the one to read
     if (request.base_revision() != mission->revision) {
-      reply.set_revision(mission->revision);
       refuse(reply, msg::RESULT_CODE_STALE_REVISION, "the mission is at another revision");
+      return;
+    }
+    if (request.ops_size() == 0) {  // nothing to do is no new revision
       return;
     }
     Draft next = *mission;
