@@ -3,12 +3,17 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
+#include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -502,4 +507,46 @@ TEST(EngineSettings, EachIoIsMadeWithTheSettingsFiledUnderItsName) {
   EXPECT_THROW((Engine{registry, {}, {{"lefft", {}}}}), std::invalid_argument);  // a typo
 }
 
+// An Io with a thread of its own, like a driver's callback: it pushes as fast as it can.
+class Beacon : public Io {
+ public:
+  explicit Beacon(Ingest& ingest)
+      : thread_{[&ingest](const std::stop_token& stop) {
+          for (double pos = 0; !stop.stop_requested(); pos += 1) {
+            ingest.push("nav.pos", pos);
+          }
+        }} {}
+
+ private:
+  std::jthread thread_;
+};
+
+// The one place two threads meet. ThreadSanitizer watches it in the tsan preset.
+TEST(EngineThreads, LatchesTelemetryPushedFromAnotherThread) {
+  Registry registry;
+  registry.add(IoManifest{.name = "beacon",
+                          .description = "",
+                          .telemetry = {telemetry("nav.pos", Type::Float, "metres")},
+                          .commands = {},
+                          .make = [](Ingest& ingest, const Settings& /*settings*/) {
+                            return std::make_unique<Beacon>(ingest);
+                          }});
+  std::vector<double> latched;
+  int faults = 0;
+  Engine engine{registry, [&latched, &faults](double /*now*/, const std::vector<Event>& events) {
+                  for (const Event& event : events) {
+                    if (const auto* written = std::get_if<KeyWritten>(&event)) {
+                      latched.push_back(std::get<double>(written->value));
+                    }
+                    faults += std::holds_alternative<Fault>(event) ? 1 : 0;
+                  }
+                }};
+  for (int tick = 1; tick <= 200; ++tick) {
+    engine.tick(tick * 0.1);
+    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+  }
+  EXPECT_EQ(faults, 0);
+  EXPECT_GT(latched.size(), 1);
+  EXPECT_TRUE(std::ranges::is_sorted(latched));
+}
 }  // namespace

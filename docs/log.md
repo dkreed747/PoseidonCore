@@ -2,6 +2,47 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-15 Real time: a late tick is skipped, not caught up
+
+Third fix from the prototype review. The served Core counted time in ticks and, after a stall,
+ticked with no wait until it had caught up.
+
+```mermaid
+flowchart LR
+  subgraph before["Before: catch up"]
+    direction LR
+    a1["tick 7<br/>runs 0.35 s"] --> a2["8, 9, 10<br/>at once"] --> a3["tick 11"]
+  end
+  subgraph after["Now: skip"]
+    direction LR
+    b1["tick 7<br/>runs 0.35 s"] --> b2["fault:<br/>3 skipped"] --> b3["tick 11<br/>on its period"]
+  end
+```
+
+**Decisions**
+
+| Decision | Why | Design doc said |
+| --- | --- | --- |
+| A tick that runs past its period skips the ticks it ran over | Catching up sends a burst of commands built from one stale reading, and a real input's samples age out during it | R17: unstated, skip or catch up |
+| A served tick's time is the steady clock's at its start, not its number times 0.1 | An age, a Timeout and the mission's time limit count seconds whatever the ticks did | Monotonic, injected with the tick source |
+| An overrun is a fault, `the tick overran its period: N skipped`, with the next tick's events | The operator sees a slow Core before the watchdog ends a hung one. It fails nothing | A warning fault |
+| `engine.fault(what)` lets the caller of `tick` report it | The engine does not know the period. Its caller does | Not specified |
+| The headless flight still counts ticks | It has no clock, which is what makes it repeatable | A manual tick source |
+| A `tsan` preset and CI job, beside `asan` | `Engine::push` is the one place two threads meet, and now a test crosses it: an Io with its own thread | `tsan` from the night the tick thread exists |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| Naming the node that was slow, per-node tick timing | The fault says only that the tick overran |
+| A batch of samples latched as one (R10) | Each key is latched alone, so a position and a heading can be a push apart |
+| A real input with a thread: HoloOcean | The test's `Beacon` |
+
+**Pain points**
+
+- A Core that overruns every tick reports a fault every tick.
+- After a suspension the simulator takes the whole gap as one step.
+
 ## 2026-12-15 Sanitizers in CI
 
 Second fix from the prototype review. Every test now also runs under AddressSanitizer and

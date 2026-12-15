@@ -680,4 +680,22 @@ TEST_F(HungTest, EndsTheCoreWhoseNodeHangsAsTheCoreShutsDown) {
   const int status = core.ended();
   EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << status;
 }
+
+// A tick that runs past its period is a fault, not a hang: the Core reports it, skips the ticks
+// it ran over, and goes on serving.
+TEST_F(HungTest, ReportsATickThatOverrunsAndFliesOn) {
+  EXPECT_EQ(start(library_id("slow")).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  std::string fault;
+  while (fault.empty()) {
+    const auto published = next<msg::ChangeEventBatch>(events);
+    ASSERT_GT(published.events_size(), 0);
+    for (const msg::ChangeEvent& event : published.events()) {
+      fault = event.has_fault() ? event.fault().description() : fault;
+    }
+  }
+  EXPECT_TRUE(fault.starts_with("the tick overran its period: ")) << fault;
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+}
 }  // namespace

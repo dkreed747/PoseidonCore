@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -276,7 +277,7 @@ bool fly(const Registry& registry, const Library& library, const std::span<char*
 volatile std::sig_atomic_t g_ended = 0;
 
 // Serves the API until a signal ends the process: missions start and stop when a client says so.
-// Time is the wall clock, ten ticks a second. The file's `core` map names the Core: `id`, a UUID,
+// Time is a steady clock, ten ticks a second. The file's `core` map names the Core: `id`, a UUID,
 // and `name`. A tick that hangs ends the process: see Watchdog.
 void serve(const Registry& registry, const Library& library, const std::string& path) {
   const Config config{path};
@@ -300,13 +301,25 @@ void serve(const Registry& registry, const Library& library, const std::string& 
   std::signal(SIGINT, [](int /*signal*/) { g_ended = 1; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = 1; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
-  const auto begin = std::chrono::steady_clock::now();
-  for (int ticks = 1; g_ended == 0; ++ticks) {
+  // Tick `due` is due that many periods after the start. A node sees the time its tick really
+  // began, so an age or a Timeout counts seconds, not ticks. A tick that runs past its period
+  // is reported, and the ticks it ran over are skipped: catching up would send a burst of
+  // commands built from one stale reading.
+  using Clock = std::chrono::steady_clock;
+  const std::chrono::duration<double> period{kTickSeconds};
+  const auto begin = Clock::now();
+  for (std::int64_t due = 1; g_ended == 0; ++due) {
+    std::this_thread::sleep_until(begin + due * period);
     watchdog.beat();
     api.serve(engine);
-    const std::optional<Status> result = engine.tick(ticks * kTickSeconds);
-    api.publish(ticks * kTickSeconds, result, happened, engine.active());
-    std::this_thread::sleep_until(begin + ticks * std::chrono::duration<double>{kTickSeconds});
+    const double now = std::chrono::duration<double>{Clock::now() - begin}.count();
+    const std::optional<Status> result = engine.tick(now);
+    api.publish(now, result, happened, engine.active());
+    const auto current = static_cast<std::int64_t>((Clock::now() - begin) / period);
+    if (current > due) {
+      engine.fault(std::format("the tick overran its period: {} skipped", current - due));
+      due = current;
+    }
   }
 }
 

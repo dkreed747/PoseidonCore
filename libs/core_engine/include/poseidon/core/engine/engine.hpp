@@ -80,6 +80,9 @@ class Engine final : public Ingest {
   // The longest a mission may run, in seconds, before it is stopped and has failed. The fallback
   // tree has no limit.
   void set_time_limit(double seconds) { time_limit_ = seconds; }
+  // Reports a problem of the caller's own, such as a tick that ran late, with the next tick's
+  // events. It fails nothing.
+  void fault(std::string what) { events_.emplace_back(Fault{.node = {}, .what = std::move(what)}); }
   // A mission or the fallback tree will be ticked next.
   [[nodiscard]] bool active() const { return active_; }
 

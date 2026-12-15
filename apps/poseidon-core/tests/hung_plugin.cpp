@@ -26,6 +26,16 @@ class Linger : public poseidon::Action {
   }
   void on_stop(poseidon::TickContext& /*ctx*/, poseidon::StopReason /*why*/) override { block(); }
 };
+
+// An action whose every tick takes three and a half periods.
+class Slow : public poseidon::Action {
+ public:
+  poseidon::Status on_start(poseidon::TickContext& ctx) override { return on_tick(ctx); }
+  poseidon::Status on_tick(poseidon::TickContext& /*ctx*/) override {
+    std::this_thread::sleep_for(std::chrono::milliseconds{350});
+    return poseidon::Status::Running;
+  }
+};
 }  // namespace
 
 POSEIDON_PLUGIN(registry) {
@@ -39,4 +49,9 @@ POSEIDON_PLUGIN(registry) {
                 .description = "Never returns from its stop.",
                 .ports = {},
                 .make = poseidon::make<Linger>});
+  registry.add({.name = "Slow",
+                .kind = poseidon::Kind::Action,
+                .description = "Takes 0.35 s a tick.",
+                .ports = {},
+                .make = poseidon::make<Slow>});
 }

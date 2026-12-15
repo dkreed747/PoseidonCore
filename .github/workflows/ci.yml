@@ -34,14 +34,19 @@ jobs:
         run: $TOOLCHAIN cmake --workflow --preset ci
 
   sanitizers:
-    name: Sanitizers
+    name: Sanitizers (${{ matrix.preset }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # asan is AddressSanitizer with UndefinedBehaviorSanitizer. tsan is ThreadSanitizer.
+        preset: [asan, tsan]
     steps:
       - uses: actions/checkout@v7
       - name: Build the toolchain image
         run: docker build -f docker/Dockerfile --target toolchain -t poseidon-toolchain .
-      - name: Build and unit tests under AddressSanitizer and UndefinedBehaviorSanitizer
-        run: $TOOLCHAIN cmake --workflow --preset asan
+      - name: Build and unit tests under the sanitizer
+        run: $TOOLCHAIN cmake --workflow --preset ${{ matrix.preset }}
 
   containers:
     name: Images and plugin mount
