@@ -6,13 +6,15 @@ Core is C++ in a container. So the adapter is two halves with UDP between them.
 
 ```mermaid
 flowchart LR
-  c0["Container: a Core<br/>Io holoocean, vehicle auv0"] <-->|"setpoints / telemetry"| p0
-  c1["Container: a second Core<br/>vehicle auv1"] <--> p1
+  c0["Container: a Core<br/>Io holoocean, vehicle auv1"] <-->|"setpoints / telemetry"| p0
+  c1["Container: a second Core<br/>vehicle auv2"] <--> p1
   subgraph host["bridge.py, on the machine with the GPU"]
-    p0["Platform of auv0<br/>autopilot, battery, payload"] <-->|"thrusters / sensors"| ocean["HoloOcean<br/>one world"]
-    p1["Platform of auv1"] <--> ocean
+    p0["Platform of auv1<br/>autopilot, battery, payload"] <-->|"thrusters / sensors"| ocean["HoloOcean<br/>one world"]
+    p1["Platform of auv2"] <--> ocean
   end
 ```
+
+![The demo mission in the built-in simulator and in HoloOcean](../../docs/demo-holoocean.png)
 
 ## Fly it
 
@@ -28,6 +30,11 @@ On Windows with Docker Desktop, from the repository root in Git Bash. Linux is n
 | 5. Serve a Core on it | `PLATFORM=holoocean.yaml docker compose -f deploy/compose.yaml up` |
 | 6. Fly the demo, about 13 minutes | `docker compose -f deploy/compose.yaml run --rm poseidon start demo --watch` |
 
+For two vehicles in one world, give step 2 `two.json` in place of `world.json`, and step 5
+`PLATFORM=holoocean.yaml SECOND=holoocean-second.yaml docker compose -f deploy/compose.yaml --profile team up`.
+Commands then name a Core: `poseidon --core auv2 start demo`. Nothing keeps the two apart: send
+them to different places.
+
 To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second.
 It does not say which behavior ran, so `demo/plot.py` cannot draw it.
 
@@ -37,7 +44,7 @@ Serve the Core, as in step 5: `poseidon-core <mission> <track>` does not run by 
 
 ## Settings
 
-The Io's are in the platform file, all optional: `vehicle`, the one this Core drives (`auv0`),
+The Io's are in the platform file, all optional: `vehicle`, the one this Core drives (`auv1`),
 and the bridge's `host` (`host.docker.internal`, the machine outside the container) and UDP
 `port` (7500).
 
@@ -59,7 +66,7 @@ The world's are in the bridge's JSON file. Positions are `[north, east, depth]`,
 - No word from the Core for 1 s: it stops, surfaces and turns the payload off. It follows again
   when the Core is back.
 - A flat battery: the same, and `autopilot.engaged` is false for good.
-- The platform stop: type `stop` where the bridge runs, or `stop auv0` for one vehicle. The same as
+- The platform stop: type `stop` where the bridge runs, or `stop auv1` for one vehicle. The same as
   a flat battery: no Core can undo it, and only a new start of the bridge flies again.
   `poseidon stop` is milder: it ends the mission, and the Core takes the next one.
 - A vehicle follows one Core. Another is ignored until the first has been silent for 1 s.

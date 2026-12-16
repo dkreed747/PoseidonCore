@@ -1,8 +1,10 @@
 # Run from the repository root: docker compose -f deploy/compose.yaml up --build
 # Serves the Core's API on Zenoh, port 7447. Talk to it with the CLI, from a second terminal:
 #   docker compose -f deploy/compose.yaml run --rm poseidon trees
+# `--profile team` before `up` adds a second Core, with a vehicle of its own. The CLI then wants
+# to know which one: poseidon --core auv2 trees
 services:
-  poseidon-core:
+  poseidon-core: &core
     image: poseidon-core
     build:
       context: ..
@@ -17,8 +19,7 @@ services:
     restart: on-failure:5
     environment:
       ZENOH_CONFIG: /etc/poseidon/core.json5
-    ports:
-      - "7447:7447"
+    ports: ["7447:7447"]
     volumes:
       - ./config:/etc/poseidon:ro
       # Adding a plugin: drop its .so in deploy/plugins/, or mount your own directory here.
@@ -28,6 +29,20 @@ services:
       - ${TREES:-./trees}:/var/lib/poseidon/trees:ro
       # The record of the mission in flight, which must outlive the container.
       - state:/var/lib/poseidon/state
+
+  # The second Core. Clients reach it through the first, so it needs no port of its own.
+  second-core:
+    <<: *core
+    profiles: [team]
+    command: ["/etc/poseidon/${SECOND:-second.yaml}"]
+    environment:
+      ZENOH_CONFIG: /etc/poseidon/second.json5
+    ports: []
+    volumes:
+      - ./config:/etc/poseidon:ro
+      - ./plugins:/opt/poseidon/lib/poseidon/plugins/extra:ro
+      - ${TREES:-./trees}:/var/lib/poseidon/trees:ro
+      - second-state:/var/lib/poseidon/state
 
   # The command-line client, from the same image. Only `run` starts it. It must not depend on the
   # Core's service: `run` would replace a flying Core when PLATFORM or TREES is not set the same.
@@ -45,4 +60,5 @@ services:
 
 volumes:
   state:
+  second-state:
   stations:

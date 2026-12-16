@@ -25,7 +25,7 @@ root:
 
 class CoreTest(unittest.TestCase):
     def test_brings_the_vehicle_home_after_a_restart(self):
-        world = bridge_test.world_of(auv0={"start": [8, 0, 3]})
+        world = bridge_test.world_of(auv1={"start": [8, 0, 3]})
         link = bridge.Link(bridge.vehicles_of(world), 0)
         self.addCleanup(link.socket.close)
         folder = tempfile.TemporaryDirectory()
@@ -44,7 +44,7 @@ class CoreTest(unittest.TestCase):
             " fallback: fallback.yaml, state: . }\n"
             f"holoocean: {{ host: 127.0.0.1, port: {link.socket.getsockname()[1]} }}\n")
         ocean = bridge_test.FakeOcean(bridge.scenario_of(world), seconds=60)
-        body = ocean.bodies["auv0"]
+        body = ocean.bodies["auv1"]
 
         def pace():  # a Core flies by the clock
             time.sleep(bridge_test.STEP)

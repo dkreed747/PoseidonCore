@@ -1,0 +1,6 @@
+# The second Core's fallback tree: home is 20 m west of the first one's, so the two never meet.
+poseidon: 1
+tree: come-home
+root:
+  type: MoveToWaypoint
+  ports: { target: [0, -20, 0] }

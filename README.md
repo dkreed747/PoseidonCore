@@ -67,6 +67,10 @@ A station is the client ID the CLI wrote at its first run, to the file `POSEIDON
 `~/.config/poseidon/station`. `take` prints it. In compose it is kept in the `stations` volume, and
 `STATION=b` in front of a command is a second station.
 
+For two Cores, each with a vehicle of its own, start them with
+`docker compose -f deploy/compose.yaml --profile team up`. Commands then begin with `--core auv1` or
+`--core auv2`. They cannot see each other yet: that is the Team milestone (ADR 0002).
+
 The image ships Core with the prebuilt plugins. To add a plugin, put its `.so` in
 `deploy/plugins/`, which is mounted at `/opt/poseidon/lib/poseidon/plugins/extra`. Core loads
 every `.so` in the plugin directory and below it, and refuses to start if any plugin is refused.

@@ -37,7 +37,7 @@ constexpr double kNone = std::numeric_limits<double>::quiet_NaN();  // not comma
 struct Address {
   std::string host = "host.docker.internal";  // the machine outside the Core's container
   std::int64_t port = 7500;
-  std::string vehicle = "auv0";  // the vehicle of the bridge's world that this Core drives
+  std::string vehicle = "auv1";  // the vehicle of the bridge's world that this Core drives
 };
 
 Address address_from(const poseidon::Settings& settings) {
