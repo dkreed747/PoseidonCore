@@ -125,9 +125,9 @@ TEST_F(HoloOceanTest, HasHeardThePlatformBeforeTheFirstTick) {
 
 TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
   Settings settings = bridge.settings();
-  settings["vehicle"] = "auv1";
+  settings["vehicle"] = "auv2";
   const auto adapter = meet(settings);
-  EXPECT_EQ(greeting, "auv1 nan nan nan 0");
+  EXPECT_EQ(greeting, "auv2 nan nan nan 0");
   adapter->send(world);
   EXPECT_EQ(bridge.receive(), greeting);
   world.commanded = {{"autopilot.heading", 90.5},
@@ -139,7 +139,7 @@ TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
   while (sent == greeting) {  // a slow machine has sent more than one
     sent = bridge.receive();
   }
-  EXPECT_EQ(sent, "auv1 90.5 1 5 1");
+  EXPECT_EQ(sent, "auv2 90.5 1 5 1");
 }
 
 TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
@@ -173,7 +173,7 @@ TEST_F(HoloOceanTest, OutlivesABridgeThatIsNotThere) {
     std::this_thread::sleep_for(std::chrono::milliseconds{100});
   }
   const std::string said = testing::internal::GetCapturedStderr();
-  EXPECT_NE(said.find("no telemetry of auv0 from 127.0.0.1:1."), std::string::npos) << said;
+  EXPECT_NE(said.find("no telemetry of auv1 from 127.0.0.1:1."), std::string::npos) << said;
   EXPECT_EQ(said.find("no telemetry"), said.rfind("no telemetry"));  // once
 }
 

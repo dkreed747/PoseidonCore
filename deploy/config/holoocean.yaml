@@ -5,4 +5,4 @@ core:
   fallback: fallback.yaml
   max_seconds: 3600
   state: /var/lib/poseidon/state
-holoocean: { host: host.docker.internal, port: 7500, vehicle: auv0 }
+holoocean: { host: host.docker.internal, port: 7500, vehicle: auv1 }

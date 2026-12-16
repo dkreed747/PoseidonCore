@@ -1,6 +1,7 @@
 #!/bin/sh
 # The demo, live: serves the Core of deploy/compose.yaml and flies it from the `poseidon` CLI.
-# Station A edits the mission as it flies. Station B takes control, and A can only stop.
+# Station A edits the mission as it flies. Station B takes control, and A can only stop. Then a
+# second Core joins.
 set -eu
 cd "$(dirname "$0")"
 mkdir -p out/trees
@@ -11,7 +12,7 @@ root: { type: MoveToWaypoint, ports: { target: [8, 0, 0] } }' > out/trees/hop.ya
 export TREES="$PWD/out/trees"
 compose="docker compose -f ../deploy/compose.yaml"
 poseidon="$compose run --rm -T poseidon"
-trap '$compose down' EXIT
+trap '$compose --profile team down' EXIT
 $compose up --build --detach poseidon-core
 
 set -x
@@ -32,3 +33,13 @@ $poseidon state | grep 'control is with station'
 $poseidon stop                 # and still stops: every station does, always
 if wait $!; then exit 1; fi    # it was stopped, so it did not succeed
 $poseidon state | grep 'demo stopped'
+# A second Core joins, reached through the first. Each flies its own vehicle.
+$compose up --detach second-core
+tries=0
+until $poseidon cores | grep '^auv2 '; do
+  tries=$((tries + 1))
+  [ $tries -lt 30 ]  # or it ends here
+  sleep 1
+done
+$poseidon --core auv2 start hop --watch
+$poseidon --core auv1 state | grep 'demo stopped'
