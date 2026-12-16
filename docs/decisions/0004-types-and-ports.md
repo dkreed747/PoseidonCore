@@ -1,6 +1,6 @@
 # ADR 0004: One Core-readable value form, typed port members
 
-Dec 15, 2026 · @Devon Reed · status: proposed, calls marked **D** made by Devon on decision cards, the rest are defaults open to veto
+Dec 15, 2026 · @Devon Reed · status: accepted Dec 16 with PR 24. Calls marked **D** were made by Devon on decision cards, the rest were defaults he let stand
 
 Replaces the five value types and the manifest's port table. Forge ABI 3.
 

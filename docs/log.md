@@ -28,13 +28,13 @@ flowchart LR
 
 | Decision | Why | ADR 0004 said |
 | --- | --- | --- |
-| A struct value is its fields by name, an enum value is its symbol | A value prints and travels without its type. A file's map reads into one before any type is known | Self-describing |
+| In memory a struct value is its fields by name, an enum value is its symbol | A value prints without its type, and a file's map reads into one before any type is known. This is not the wire form: see below | Self-describing |
 | `Value` has ten shapes. `Type` says which a port takes. `coerce` is the only place the two meet | YAML, the wire and the blackboard already called `coerce` at every edge | One closed form |
 | `Type` is a value compared field by field. The registry keeps one per name and refuses a second description at load | Two plugins that disagree on `nav.Point` are caught before either runs | Name plus a hash. The hash comes with the wire, build order 3 |
 | A plain value converts to `Value` on its own, always by its description. Back is `from_value<T>` or `ctx.get<T>` | `{"target", Waypoint{...}}` in a test or a default reads as what it is. An int that does not fit throws, in and out | Forge converts at the port |
 | The macro takes member names, and Forge binds each by name | A list bound by position would swap two doubles in silence | One field list |
 | `Type::Float` still works: a kind converts to its type | Ninety call sites did not change. Build order 2 replaces them | |
-| A file still names only `bool`, `int`, `float`, `string` and `vec`, which is `list<float>`. Errors and the catalog say `list<float>` | The YAML format does not change here. Removing `vec` is a default Devon can veto, and needs struct literals first | `vec` goes |
+| A file still names only `bool`, `int`, `float`, `string` and `vec`, which is `list<float>`. Errors and the catalog say `list<float>` | The YAML format does not change here. Removing `vec` needs struct literals in a file, so it goes with build order 3 | `vec` goes |
 | A struct or enum name is identifiers joined by dots, a field or symbol is an identifier | Names go into YAML and onto the wire next, where `list<nav.Point>` must not be a struct's name | `namespace.Name` |
 | Forge ABI 3 now | A plugin built before this would be read wrongly | ABI 3 |
 
@@ -53,7 +53,10 @@ A tick is 100 ms, so no cache.
 
 | Missing | Until then |
 | --- | --- |
-| `set`, `map`, `expected` | Built when first used, each held in the shapes `Value` has, and each a kind added after `Enum`. How a map shows its keys is designed then |
+| `set`, `map`, `expected` | Designed in the ICD's "Values and types": a set is a sorted list, a map a sorted list of `[key, value]` pairs, an expected is `[ok, value or error]`. Built when first used, in the shapes `Value` has, each a kind added after `Enum` |
+| The wire form of a value (build order 3) | The ICD's stands: no field names, an enum as its ordinal, a struct's values in declared order, so team topics stay small. The Core converts at the API with the type table. The ICD carries time and duration in ms and `Value` holds ns, so one of the two must change for a round trip |
+| `nav.position` as a struct (ADR 0004 call 5) | Still `list<float>` in the platform profile. It changes with `vec`, in build order 3 |
+| A struct field marked as the instance key (ADR 0002) | Team milestone. `Type` has no place for it, so adding it then changes `Type` and bumps the Forge ABI |
 | A version in the type table | ADR 0004's table has one. Here a changed struct is a different type under the same name, refused at load |
 | A struct that holds itself (a tree of tasks) | `type_of` throws, so the plugin is refused at load |
 | A check that the macro lists every field | A field left out comes back as its default, in silence |
