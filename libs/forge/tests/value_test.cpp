@@ -393,7 +393,10 @@ TEST(Text, AnIdATimeAndADurationReadBackFromTheirText) {
   }
   // A string stays a string where a string is wanted, and a number is no duration.
   EXPECT_EQ(coerce(Value{"90s"}, Type::String), Value{"90s"});
-  EXPECT_FALSE(coerce(Value{90}, Type::Duration));
+  EXPECT_EQ(coerce(Value{90}, Type::Duration).error_or(""),
+            "holds an int, not a duration such as 90s or 1500ms");
+  EXPECT_EQ(coerce(Value{}, Type::Time).error_or(""),
+            "holds nothing, not a time such as 2026-12-16T05:19:17Z");
 }
 
 TEST(Type, ItsHashIsOfItsWholeDescription) {

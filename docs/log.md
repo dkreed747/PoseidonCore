@@ -31,6 +31,7 @@ flowchart LR
 | A struct's `Type` carries a default per field: what `T{}` holds | Devon: authoring feels like plain C++. Nothing more to write | Issue #36 |
 | `coerce` fills a field a value leaves out, any field | No "required" marker for now (Devon). A node that needs a field checks it | A missing field was a refusal |
 | A nested struct left out is the outer struct's default for it. One given in part is filled from its own type | As `Waypoint{.at = {.north = 5}}` reads in C++ | |
+| A literal replaces a port's default whole: `band: { low: -5 }` on a port that defaults to 0 to 1 has `high` 0, the struct's | A port's default is one value, not a second set of field defaults | |
 | Defaults are part of what a type is: `==`, the registry's one description per name, the hash | Two plugins whose `radius` defaults differ would fly the same file differently | Issue #36 |
 | `type_hash` is FNV-1a, 32 bits, over `described(type)`, a text with every nested struct and enum written out | The text is what the registry prints when two plugins disagree. Nothing sends the hash yet: the catalog and the identity carry it in part 3, which closes #37 | ADR 0004 call 6. The ICD has `fixed32` |
 | `coerce` returns the value or the reason: `field 'route[2].north' holds a string, not the float wanted` | Promised to two usability reviews. A typo in a field name lists the fields the type has | It returned nothing, and the compiler said `takes a nav.Waypoint` |
@@ -44,7 +45,7 @@ flowchart LR
 | --- | --- | --- |
 | Duration text | A whole count and a unit: `90s`, `1500ms`, `2h`. Units ns, us, ms, s, min, h. No `1.5s` | Decimals, or ISO 8601 `PT90S` |
 | Time text | UTC only, RFC 3339 with `Z`: `2026-12-16T05:19:17.5Z`, from 1677-09-21 to 2262-04-11, which is what a `Time` holds | Offsets such as `+01:00` |
-| A bare number for a duration | Refused: `90` has no unit | Read as seconds |
+| A bare number for a duration | Refused, and told how: `holds an int, not a duration such as 90s or 1500ms` | Read as seconds |
 | Hash size | 32 bits, as the ICD's `type_table_hash`. It catches a mismatch, it is not a signature | 64 bits |
 | How a float default is spelled in what the hash covers | As `std::format` writes the shortest text that reads back: `1e+06`, and `0.10000000149011612` for a `float` of 0.1. Every Core is this C++, so every Core agrees. A client in another language that computes the hash itself must spell floats the same way | Pin a spelling of our own, digit by digit, before a second implementation exists |
 | A default that is another each time (`Time made = now()`, a counter) | Described once per plugin, so the plugin agrees with itself. Two plugins that share the struct disagree and the second is refused, with both descriptions | Refuse such a struct, which Forge cannot detect |

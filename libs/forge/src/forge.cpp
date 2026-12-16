@@ -473,24 +473,30 @@ Fitted coerce(const Record& record, const Type& type) {
   return typed;
 }
 
-// What was read from a text, or that the text is not `like` one. A Value made from an empty
-// optional would be a value, of nothing, so the optional is asked here.
+// What an id, a time or a duration looks like, to say to whoever wrote something else.
+std::string_view like(Type::Kind kind) {
+  if (kind == Type::Id) {
+    return "an id such as 123e4567-e89b-12d3-a456-426614174000";
+  }
+  return kind == Type::Time ? "a time such as 2026-12-16T05:19:17Z"
+                            : "a duration such as 90s or 1500ms";
+}
+// What was read from a text, or that the text is not one. A Value made from an empty optional
+// would be a value, of nothing, so the optional is asked here.
 template <class T>
-Fitted read_as(const std::optional<T>& read, const std::string& text, std::string_view like) {
+Fitted read_as(const std::optional<T>& read, const std::string& text, Type::Kind kind) {
   if (!read) {
-    return std::unexpected{std::format("holds {}, not {}", text_of(text), like)};
+    return std::unexpected{std::format("holds {}, not {}", text_of(text), like(kind))};
   }
   return *read;
 }
 // An id, a time or a duration from its text.
 Fitted from_text(const std::string& text, Type::Kind kind) {
   if (kind == Type::Id) {
-    return read_as(id_from(text), text, "an id such as 123e4567-e89b-12d3-a456-426614174000");
+    return read_as(id_from(text), text, kind);
   }
-  if (kind == Type::Time) {
-    return read_as(time_from(text), text, "a time such as 2026-12-16T05:19:17Z");
-  }
-  return read_as(duration_from(text), text, "a duration such as 90s or 1500ms");
+  return kind == Type::Time ? read_as(time_from(text), text, kind)
+                            : read_as(duration_from(text), text, kind);
 }
 }  // namespace
 
@@ -512,6 +518,9 @@ Fitted coerce(const Value& value, const Type& type) {
     case Type::Duration:
       if (text != nullptr) {
         return from_text(*text, type.kind);
+      }
+      if (value.index() != std::to_underlying(type.kind) + 1U) {  // 90, for a duration
+        return std::unexpected{std::format("holds {}, not {}", shape_name(value), like(type.kind))};
       }
       break;
     case Type::Optional:
