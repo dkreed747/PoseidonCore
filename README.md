@@ -163,6 +163,7 @@ or a key that another node writes.
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
 | `plugins/example/` | The smallest plugin, to copy. Not in the image |
 | `plugins/sim/` | The simulated vehicle, prebuilt into the image. See `docs/platform.md` |
+| `plugins/holoocean/` | A vehicle in HoloOcean: the platform adapter and the bridge beside the simulator. Not in the image |
 | `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter and the PlatformReady guard, prebuilt into the image |
 | `libs/core_yaml/` | Mission and platform files |
 | `libs/triton/` | The API's messages, one `.proto` file |

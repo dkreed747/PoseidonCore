@@ -2,6 +2,18 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-16 A HoloOcean vehicle is a platform (#44)
+
+A Core flies a vehicle in HoloOcean. Picture, steps and wire: `plugins/holoocean/README.md`.
+
+| Decision | Why | Instead of |
+| --- | --- | --- |
+| A Python bridge beside HoloOcean, a C++ Io in the Core, UDP between them | HoloOcean is Python on shared memory, on the GPU machine. The Core is in a container | Python embedded in the plugin: it ties the Core to the GPU machine. HoloOcean in a container: Docker Desktop on this laptop gives it no GPU |
+| One text datagram each way with the whole state | A lost one is replaced by the next, restarts need no handshake, no new dependency | Zenoh or Protobuf: a library in the plugin for fourteen fields. TCP: old setpoints queue behind a stall |
+| The autopilot and failsafes are in the bridge | They must work when the Core's process is dead | |
+| One bridge for all vehicles, each datagram names its own | A second vehicle is one line in the world file and a second Core (ADR 0002) | HoloOcean takes one client per world |
+| `HoveringAUV` on its thrusters | It stops, turns on the spot and holds depth, which the behaviors ask for | `TorpedoAUV` must move to steer. HoloOcean's PID goes to points |
+
 ## 2026-12-16 Typed port members (ADR 0004, build order 2)
 
 A node's ports were a table written beside the class and read by name each tick. They are now

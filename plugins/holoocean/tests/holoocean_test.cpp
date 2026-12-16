@@ -1,0 +1,162 @@
+#include <arpa/inet.h>
+#include <gtest/gtest.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include <array>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+
+#include "poseidon/platform.hpp"
+#include "poseidon/registry.hpp"
+
+extern "C" void poseidon_register(poseidon::Registry& registry);
+
+namespace {
+using poseidon::Settings;
+using poseidon::Value;
+using poseidon::Vec;
+
+// The engine as the adapter sees it. Telemetry arrives on the adapter's own thread.
+struct World : poseidon::Ingest, poseidon::Commands {
+  std::mutex mutex;
+  std::condition_variable pushed;
+  std::map<std::string, Value, std::less<>> seen;
+  std::map<std::string, Value, std::less<>> commanded;
+
+  void push(std::string_view key, Value value) override {
+    const std::scoped_lock lock{mutex};
+    seen.insert_or_assign(std::string{key}, std::move(value));
+    pushed.notify_all();
+  }
+  [[nodiscard]] const Value* get(std::string_view key) const override {
+    const auto found = commanded.find(key);
+    return found == commanded.end() ? nullptr : &found->second;
+  }
+  [[nodiscard]] double now() const override { return 0; }
+
+  // Waits until every one of `count` keys has arrived, and returns what was seen.
+  std::map<std::string, Value, std::less<>> wait(std::size_t count) {
+    std::unique_lock lock{mutex};
+    pushed.wait_for(lock, std::chrono::seconds{5}, [&] { return seen.size() >= count; });
+    return seen;
+  }
+};
+
+// The bridge's end of the link: a UDP socket on this machine.
+class Bridge {
+ public:
+  Bridge() {
+    address_.sin_family = AF_INET;
+    address_.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const timeval patience{.tv_sec = 5, .tv_usec = 0};
+    if (setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &patience, sizeof patience) != 0 ||
+        bind(fd_, generic(), size_) != 0 || getsockname(fd_, generic(), &size_) != 0) {
+      throw std::runtime_error("no socket");
+    }
+  }
+  ~Bridge() { close(fd_); }
+  Bridge(const Bridge&) = delete;
+  Bridge& operator=(const Bridge&) = delete;
+  Bridge(Bridge&&) = delete;
+  Bridge& operator=(Bridge&&) = delete;
+
+  [[nodiscard]] Settings settings() const {
+    return {{"host", "127.0.0.1"}, {"port", std::int64_t{ntohs(address_.sin_port)}}};
+  }
+  // The next datagram. `reply` then goes to whoever sent it.
+  std::string receive() {
+    std::array<char, 512> bytes{};
+    const ssize_t size = recvfrom(fd_, bytes.data(), bytes.size(), 0, generic(), &size_);
+    return size > 0 ? std::string{bytes.data(), static_cast<std::size_t>(size)} : std::string{};
+  }
+  void reply(std::string_view text) { sendto(fd_, text.data(), text.size(), 0, generic(), size_); }
+
+ private:
+  // The sockets API takes every kind of address by a pointer to this one.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+  sockaddr* generic() { return reinterpret_cast<sockaddr*>(&address_); }
+
+  int fd_ = socket(AF_INET, SOCK_DGRAM, 0);
+  sockaddr_in address_{};
+  socklen_t size_ = sizeof address_;
+};
+
+struct HoloOceanTest : testing::Test {
+  HoloOceanTest() { poseidon_register(registry); }
+  std::unique_ptr<poseidon::Io> make(const Settings& settings) {
+    return registry.ios().front().make(world, settings);
+  }
+  poseidon::Registry registry;
+  World world;
+  Bridge bridge;
+};
+
+TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
+  Settings settings = bridge.settings();
+  settings["vehicle"] = "auv1";
+  const auto adapter = make(settings);
+  adapter->send(world);
+  EXPECT_EQ(bridge.receive(), "auv1 nan nan nan 0");
+  world.commanded = {{"autopilot.heading", 90.5},
+                     {"autopilot.speed", 1.0},
+                     {"autopilot.depth", 5.0},
+                     {"payload.enable", true}};
+  adapter->send(world);
+  EXPECT_EQ(bridge.receive(), "auv1 90.5 1 5 1");
+}
+
+TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
+  const auto adapter = make(bridge.settings());
+  adapter->send(world);
+  bridge.receive();
+  for (const std::string_view bad : {"", "1 2 3", "1 2 nan 90 1 1 0.5 0 1", "1 2 3 90 1 7 1 0 1"}) {
+    bridge.reply(bad);
+  }
+  bridge.reply("1.5 -2 3 90 0.75 1 0.5 0 1");
+  const std::size_t keys = registry.ios().front().telemetry.size();
+  EXPECT_EQ(world.wait(keys),
+            (std::map<std::string, Value, std::less<>>{{"nav.position", Vec{1.5, -2, 3}},
+                                                       {"nav.heading", 90.0},
+                                                       {"nav.speed", 0.75},
+                                                       {"autopilot.engaged", true},
+                                                       {"engineering.battery", 0.5},
+                                                       {"payload.active", false},
+                                                       {"comms.connected", true}}));
+}
+
+TEST_F(HoloOceanTest, OutlivesABridgeThatIsNotThere) {
+  Settings settings = bridge.settings();
+  settings["port"] = std::int64_t{1};  // nobody listens: each send is refused
+  const auto adapter = make(settings);
+  testing::internal::CaptureStderr();
+  for (int tick = 0; tick < 15; ++tick) {
+    EXPECT_NO_THROW(adapter->send(world));
+    std::this_thread::sleep_for(std::chrono::milliseconds{100});
+  }
+  const std::string said = testing::internal::GetCapturedStderr();
+  EXPECT_NE(said.find("no telemetry of auv0 from 127.0.0.1:1."), std::string::npos) << said;
+  EXPECT_EQ(said.find("no telemetry"), said.rfind("no telemetry"));  // once
+}
+
+TEST_F(HoloOceanTest, RefusesSettingsItDoesNotKnow) {
+  for (const Settings& bad :
+       {Settings{{"hots", "127.0.0.1"}}, Settings{{"port", std::int64_t{0}}},
+        Settings{{"port", std::int64_t{65536}}}, Settings{{"port", "7500"}}, Settings{{"host", ""}},
+        Settings{{"vehicle", "auv 0"}}, Settings{{"vehicle", 1.0}}}) {
+    EXPECT_THROW(make(bad), std::invalid_argument);
+  }
+}
+}  // namespace

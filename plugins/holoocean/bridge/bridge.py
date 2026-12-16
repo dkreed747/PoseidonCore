@@ -1,0 +1,167 @@
+"""Flies HoloOcean vehicles for Poseidon Cores, one Core to a vehicle. Runs where HoloOcean runs,
+with HoloOcean's Python: bridge.py <world.json> [--headless]. See plugins/holoocean/README.md."""
+import argparse
+import contextlib
+import json
+import math
+import socket
+
+from vehicle import Setpoints, State, Vehicle
+
+TICKS = 30  # per second, of the world and of the autopilots
+
+
+class Link:
+    """The UDP side: setpoints in, the vehicle's state back to the Core that sent them."""
+
+    def __init__(self, vehicles, port, host="127.0.0.1"):
+        self.vehicles = vehicles
+        self.cores = {}  # vehicle name: the address of the Core that drives it
+        self.refused = set()
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.socket.bind((host, port))
+        self.socket.setblocking(False)
+
+    def receive(self):
+        """Takes what has arrived, up to a bound: a flood must not hold up the vehicles."""
+        for _ in range(100):
+            try:
+                datagram, core = self.socket.recvfrom(512)
+            except BlockingIOError:
+                return
+            except OSError:  # Windows: one longer than that, or an earlier reply found no Core
+                continue
+            try:
+                name, heading, speed, depth, payload = datagram.decode("ascii").split()
+                setpoints = Setpoints(float(heading), float(speed), float(depth), payload == "1")
+            except ValueError:
+                self.refuse(core, "not a command")
+                continue
+            vehicle = self.vehicles.get(name)
+            if vehicle is None:
+                self.refuse(core, f"no vehicle {name!r} here, only {', '.join(self.vehicles)}")
+            elif self.cores.get(name) == core or vehicle.silent:
+                if self.cores.get(name) != core:
+                    print(f"{name} follows the Core at {core}", flush=True)
+                    self.cores[name] = core
+                vehicle.command(setpoints)
+            else:  # a vehicle follows one Core until that Core falls silent
+                self.refuse(core, f"{name} follows another Core, at {self.cores[name]}")
+
+    def refuse(self, core, why):
+        """Says so once for each sender and reason, and no more at all after a hundred."""
+        if len(self.refused) < 100 and (core, why) not in self.refused:
+            self.refused.add((core, why))
+            print(f"refused {core}: {why}", flush=True)
+
+    def send(self, name, state):
+        vehicle = self.vehicles[name]
+        if vehicle.silent:
+            return
+        text = (f"{state.north:.3f} {state.east:.3f} {state.depth:.3f} "
+                f"{round(state.heading, 2) % 360:.2f} "
+                f"{math.hypot(state.v_north, state.v_east):.3f} {vehicle.engaged:d} "
+                f"{vehicle.battery:.6f} {vehicle.payload:d} {vehicle.connected:d}")
+        with contextlib.suppress(OSError):  # the Core is gone, or the network is full
+            self.socket.sendto(text.encode("ascii"), self.cores[name])
+
+
+def check(world):
+    """Stops on the first thing in a world file that cannot be flown, and names it."""
+
+    def need(fits, what):
+        if not fits:
+            raise SystemExit(f"world file: {what}")
+
+    def numbers(value, count):
+        return (isinstance(value, list) and len(value) == count
+                and all(type(each) in (int, float) and math.isfinite(each) for each in value))
+
+    need(isinstance(world, dict) and world.keys() == {"world", "port", "origin", "vehicles"},
+         "needs 'world', 'port', 'origin' and 'vehicles', only these")
+    need(isinstance(world["world"], str), "'world' must be a name")
+    need(type(world["port"]) is int and 0 < world["port"] < 65536, "'port' must be 1 to 65535")
+    need(numbers(world["origin"], 2), "'origin' must be [x, y]")
+    need(isinstance(world["vehicles"], dict) and world["vehicles"], "'vehicles' has no vehicle")
+    for name, settings in world["vehicles"].items():
+        need(name.isascii() and name.split() == [name], f"{name!r} must be one ASCII word")
+        need(isinstance(settings, dict) and numbers(settings.get("start"), 3),
+             f"{name} needs 'start': [north, east, depth]")
+        for key, value in settings.items():
+            need(key in ("start", "heading", "battery"), f"{name} has an unknown '{key}'")
+            need(key == "start" or numbers([value], 1), f"{name}: '{key}' must be a number")
+        need(0 <= settings.get("battery", 1) <= 1, f"{name}: 'battery' must be 0 to 1")
+
+
+def state_of(dynamics, origin):
+    """HoloOcean's DynamicsSensor, north-west-up and counterclockwise, in Poseidon's frame."""
+    vx, vy, vz, x, y, z = (float(each) for each in dynamics[3:9])
+    return State(north=x - origin[0], east=origin[1] - y, depth=-z,
+                 heading=-float(dynamics[17]) % 360, v_north=vx, v_east=-vy, v_down=-vz,
+                 turn_rate=-math.degrees(float(dynamics[14])))
+
+
+def scenario_of(world):
+    """The HoloOcean scenario for a world file: a HoveringAUV per vehicle, on its thrusters."""
+    origin = world["origin"]
+    return {
+        "name": "poseidon",
+        "package_name": "Ocean",
+        "world": world["world"],
+        "main_agent": next(iter(world["vehicles"])),
+        "ticks_per_sec": TICKS,
+        "frames_per_sec": TICKS,  # no faster than real time: a Core ticks by the clock
+        "agents": [
+            {
+                "agent_name": name,
+                "agent_type": "HoveringAUV",
+                "control_scheme": 0,
+                "location": [origin[0] + vehicle["start"][0], origin[1] - vehicle["start"][1],
+                             -vehicle["start"][2]],
+                "rotation": [0, 0, -vehicle.get("heading", 0)],
+                "sensors": [{"sensor_type": "DynamicsSensor"}],
+            }
+            for name, vehicle in world["vehicles"].items()
+        ],
+    }
+
+
+def run(env, world, link):
+    """Steps the world for ever: one tick of every vehicle's platform, then one of the ocean."""
+    vehicles = link.vehicles
+    full = env.tick()
+    while True:
+        link.receive()
+        for name, vehicle in vehicles.items():
+            # With a single vehicle HoloOcean returns its sensors without its name.
+            sensors = full[name] if len(vehicles) > 1 else full
+            state = state_of(sensors["DynamicsSensor"], world["origin"])
+            env.act(name, vehicle.update(state, 1 / TICKS))
+            link.send(name, state)
+        full = env.tick()
+
+
+def vehicles_of(world):
+    """The platform of each vehicle in a world file."""
+    return {name: Vehicle(each.get("battery", 1.0)) for name, each in world["vehicles"].items()}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Flies HoloOcean vehicles for Poseidon Cores.")
+    parser.add_argument("world", help="the world file")
+    parser.add_argument("--headless", action="store_true", help="open no window")
+    options = parser.parse_args()
+    with open(options.world, encoding="utf-8") as file:
+        world = json.load(file)
+    check(world)
+    import holoocean  # here, so that the rest runs where HoloOcean is not installed
+
+    link = Link(vehicles_of(world), world["port"])
+    with holoocean.make(scenario_cfg=scenario_of(world),
+                        show_viewport=not options.headless) as env:
+        print(f"{', '.join(link.vehicles)} in {world['world']}, port {world['port']}", flush=True)
+        run(env, world, link)
+
+
+if __name__ == "__main__":
+    main()

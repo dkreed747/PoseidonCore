@@ -8,8 +8,9 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
       target: runtime
-    # The platform file names this Core and sets up its platform I/O.
-    command: [/etc/poseidon/platform.yaml]
+    # The platform file names this Core and sets up its platform I/O. PLATFORM=holoocean.yaml
+    # flies a HoloOcean vehicle instead of the simulator: see plugins/holoocean/README.md.
+    command: ["/etc/poseidon/${PLATFORM:-platform.yaml}"]
     # The Core ends itself when its tick hangs. This brings it back, and it then flies the
     # fallback tree if a mission was interrupted. Five tries, so a Core that cannot start (a bad
     # platform file, a plugin that always hangs) does not loop forever.
