@@ -1,9 +1,13 @@
 #include <algorithm>
 #include <array>
+#include <map>
+#include <optional>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "poseidon/registry.hpp"
 #include "poseidon/version.hpp"
@@ -13,7 +17,15 @@ namespace poseidon {
 std::string_view version() { return POSEIDON_VERSION; }
 
 namespace {
-constexpr std::array<std::string_view, 5> kTypeNames{"bool", "int", "float", "string", "vec"};
+// In the order of Type::Kind.
+constexpr std::array<std::string_view, 9> kKindNames{"bool", "int",      "float",    "string", "id",
+                                                     "time", "duration", "optional", "list"};
+
+// A name once only, and none empty.
+bool distinct(std::vector<std::string> names) {
+  std::ranges::sort(names);
+  return std::ranges::adjacent_find(names) == names.end() && !std::ranges::contains(names, "");
+}
 
 void require(bool holds, const std::string& what) {
   if (!holds) {
@@ -28,9 +40,10 @@ void check(const NodeManifest& manifest) {
   for (const Port& port : manifest.ports) {
     const std::string where = manifest.name + "." + port.name;
     require(names.insert(port.name).second, where + ": duplicate port");
+    require(malformed(port.type).empty(), where + ": " + std::string{malformed(port.type)});
     if (const auto* literal = std::get_if<Value>(&port.fallback)) {
       const std::optional<Value> typed = coerce(*literal, port.type);
-      require(typed.has_value(), where + ": default is not a " + std::string{type_name(port.type)});
+      require(typed.has_value(), where + ": default is not a " + type_name(port.type));
       require(!typed || port.check == nullptr || port.check(*typed).empty(),
               where + ": default is not what the port's check takes");
     }
@@ -44,47 +57,174 @@ void check(const IoManifest& manifest) {
     for (const Key& key : *keys) {
       const std::string where = manifest.name + ": key '" + key.name + "'";
       require(names.insert(key.name).second, where + " is declared twice");
+      require(malformed(key.type).empty(), where + ": " + std::string{malformed(key.type)});
       require(key.max_age_s >= 0, where + " needs a max age of zero or more");  // false for NaN
       require(!key.failsafe || coerce(*key.failsafe, key.type).has_value(),
-              where + " has a failsafe that is not a " + std::string{type_name(key.type)});
+              where + " has a failsafe that is not a " + type_name(key.type));
     }
   }
 }
 }  // namespace
 
-std::string_view type_name(Type type) { return kTypeNames.at(std::to_underlying(type)); }
+std::string type_name(const Type& type) {
+  if (type.kind == Type::Struct || type.kind == Type::Enum) {
+    return type.name;
+  }
+  const std::string kind{kKindNames.at(std::to_underlying(type.kind))};
+  return type.args.empty() ? kind : kind + "<" + type_name(type.args.front()) + ">";
+}
 
 std::optional<Type> type_from_name(std::string_view name) {
-  const auto* found = std::ranges::find(kTypeNames, name);
-  if (found == kTypeNames.end()) {
+  if (name == "vec") {
+    return type_of<Vec>();
+  }
+  const std::size_t open = name.find('<');
+  const auto* found = std::ranges::find(kKindNames, name.substr(0, open));
+  if (found == kKindNames.end()) {
     return std::nullopt;
   }
-  return static_cast<Type>(found - kTypeNames.begin());
+  Type type{static_cast<Type::Kind>(found - kKindNames.begin())};
+  if (open != std::string_view::npos && name.ends_with('>')) {
+    if (auto arg = type_from_name(name.substr(open + 1, name.size() - open - 2))) {
+      type.args.push_back(*std::move(arg));
+    }
+  }
+  return malformed(type).empty() ? std::optional{type} : std::nullopt;
 }
 
-std::optional<Value> coerce(const Value& value, Type type) {
-  if (type_of(value) == type) {
-    return value;
+std::string_view malformed(const Type& type) {
+  const bool named = type.kind == Type::Struct || type.kind == Type::Enum;
+  const bool wraps = type.kind == Type::Optional || type.kind == Type::List;
+  const std::size_t dot = type.name.find('.');
+  if (named ? dot == 0 || dot >= type.name.size() - 1 : !type.name.empty()) {
+    return "a struct or enum, and nothing else, is named `namespace.Name`";
   }
-  if (const auto* integer = std::get_if<std::int64_t>(&value);
-      integer != nullptr && type == Type::Float) {
-    return static_cast<double>(*integer);
+  const std::size_t fields = type.kind == Type::Struct ? type.names.size() : 0;
+  if (type.args.size() != (wraps ? 1 : fields)) {
+    return "an optional and a list wrap one type, a struct has one per field";
   }
-  return std::nullopt;
+  if (type.names.empty() ? named : !named || !distinct(type.names)) {
+    return "a struct's fields and an enum's symbols are named, once each";
+  }
+  if (type.kind == Type::Optional && type.args.front().kind == Type::Optional) {
+    return "an optional of an optional is an optional";
+  }
+  for (const Type& arg : type.args) {
+    if (const std::string_view wrong = malformed(arg); !wrong.empty()) {
+      return wrong;
+    }
+  }
+  return "";
 }
+
+std::vector<std::string> split_names(std::string_view listed) {
+  std::vector<std::string> names;
+  for (const auto part : std::views::split(listed, ',')) {
+    const std::string_view name{part};
+    const std::size_t from = name.find_first_not_of(' ');
+    names.emplace_back(name.substr(from, name.find_last_not_of(' ') + 1 - from));
+  }
+  return names;
+}
+
+namespace {
+std::optional<Value> coerce(const Record& record, const Type& type) {
+  Record typed;
+  std::size_t used = 0;
+  for (std::size_t at = 0; at < type.names.size(); ++at) {
+    const auto found = std::ranges::find(record, type.names[at], &Field::name);
+    used += found == record.end() ? 0 : 1;
+    std::optional<Value> value =
+        coerce(found == record.end() ? Value{} : found->value, type.args[at]);
+    if (!value) {
+      return std::nullopt;
+    }
+    typed.push_back({.name = type.names[at], .value = *std::move(value)});
+  }
+  // Every field given is one the type has. The type's names are distinct, so none came twice
+  // unless the record is longer than what was used.
+  return used == record.size() ? std::optional<Value>{std::move(typed)} : std::nullopt;
+}
+}  // namespace
+
+std::optional<Value> coerce(const Value& value, const Type& type) {
+  switch (type.kind) {
+    case Type::Float:
+      if (const auto* whole = std::get_if<std::int64_t>(&value)) {
+        return static_cast<double>(*whole);
+      }
+      break;
+    case Type::Optional:
+      return value.index() == 0 ? value : coerce(value, type.args.front());
+    case Type::List:
+      if (const auto* list = std::get_if<List>(&value)) {
+        List typed;
+        for (const Value& item : *list) {
+          std::optional<Value> fitted = coerce(item, type.args.front());
+          if (!fitted) {
+            return std::nullopt;
+          }
+          typed.push_back(*std::move(fitted));
+        }
+        return typed;
+      }
+      return std::nullopt;
+    case Type::Struct:
+      if (const auto* record = std::get_if<Record>(&value)) {
+        return coerce(*record, type);
+      }
+      return std::nullopt;
+    case Type::Enum:
+      if (const auto* symbol = std::get_if<std::string>(&value)) {
+        return std::ranges::contains(type.names, *symbol) ? std::optional{value} : std::nullopt;
+      }
+      return std::nullopt;
+    default:
+      break;
+  }
+  // A scalar is held as the alternative after monostate, in the order of Type::Kind.
+  return value.index() == std::to_underlying(type.kind) + 1U ? std::optional{value} : std::nullopt;
+}
+
+namespace {
+using Types = std::map<std::string, Type, std::less<>>;
+
+// Adds the structs and enums a type uses. One name is one description, whoever declares it.
+void learn(Types& types, const Type& type) {
+  if (!type.name.empty()) {
+    require(types.emplace(type.name, type).first->second == type,
+            "type '" + type.name + "' is already registered with other fields");
+  }
+  for (const Type& arg : type.args) {
+    learn(types, arg);
+  }
+}
+}  // namespace
 
 void Registry::add(NodeManifest manifest) {
   check(manifest);
   require(find_node(manifest.name) == nullptr,
           "node '" + manifest.name + "' is already registered");
+  Types types = types_;
+  for (const Port& port : manifest.ports) {
+    learn(types, port.type);
+  }
   nodes_.push_back(std::move(manifest));
+  types_ = std::move(types);
 }
 
 void Registry::add(IoManifest manifest) {
   check(manifest);
   require(!std::ranges::contains(ios_, manifest.name, &IoManifest::name),
           "io '" + manifest.name + "' is already registered");
+  Types types = types_;
+  for (const auto* keys : {&manifest.telemetry, &manifest.commands}) {
+    for (const Key& key : *keys) {
+      learn(types, key.type);
+    }
+  }
   ios_.push_back(std::move(manifest));
+  types_ = std::move(types);
 }
 
 const NodeManifest* Registry::find_node(std::string_view name) const {

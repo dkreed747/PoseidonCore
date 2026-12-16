@@ -57,32 +57,41 @@ void emit(YAML::Emitter& out, double number) {
   out << (text.find_first_of(".e") == std::string::npos ? text + ".0" : text);
 }
 
+// A literal. The shapes a file cannot hold yet (ADR 0004, build order 3) are refused.
+void emit(YAML::Emitter& out, const Value& value) {
+  std::visit(Overloaded{
+                 [&out](bool flag) { out << flag; },
+                 [&out](std::int64_t whole) { out << whole; },
+                 [&out](double number) { emit(out, number); },
+                 [&out](const std::string& text) {
+                   out << YAML::DoubleQuoted << (text.starts_with('$') ? "$" + text : text);
+                 },
+                 [&out](const List& list) {
+                   out << YAML::Flow << YAML::BeginSeq;
+                   for (const Value& item : list) {
+                     emit(out, item);
+                   }
+                   out << YAML::EndSeq;
+                 },
+                 [](const auto& /*other*/) {
+                   throw std::invalid_argument("a value of this type cannot be written yet");
+                 },
+             },
+             value);
+}
+
 void emit(YAML::Emitter& out, const Binding& binding) {
-  const Overloaded literal{
-      [&out](const std::string& text) {
-        out << YAML::DoubleQuoted << (text.starts_with('$') ? "$" + text : text);
-      },
-      [&out](double number) { emit(out, number); },
-      [&out](const Vec& vec) {
-        out << YAML::Flow << YAML::BeginSeq;
-        for (const double item : vec) {
-          emit(out, item);
-        }
-        out << YAML::EndSeq;
-      },
-      [&out](auto other) { out << other; },
-  };
   std::visit(Overloaded{
                  [&out](Unbound /*unbound*/) { out << YAML::Null; },
                  [&out](const Ref& ref) { out << "$" + ref.key; },
-                 [&literal](const Value& value) { std::visit(literal, value); },
+                 [&out](const Value& value) { emit(out, value); },
              },
              binding);
 }
 
 void emit(YAML::Emitter& out, const Port& port) {
   out << YAML::Key << port.name << YAML::Value << YAML::Flow << YAML::BeginMap;
-  out << YAML::Key << "type" << YAML::Value << std::string{type_name(port.type)};
+  out << YAML::Key << "type" << YAML::Value << type_name(port.type);
   if (!port.description.empty()) {
     out << YAML::Key << "description" << YAML::Value << YAML::DoubleQuoted << port.description;
   }
@@ -129,7 +138,7 @@ std::optional<Binding> read(const YAML::Node& yaml, Budget& budget) {
         return std::nullopt;
       }
     }
-    return Value{std::move(vec)};
+    return Value{vec};
   }
   if (!yaml.IsScalar()) {
     return std::nullopt;
@@ -399,7 +408,7 @@ std::string to_yaml(const TreeDef& def) {
   if (!def.keys.empty()) {
     out << YAML::Key << "blackboard" << YAML::Value << YAML::BeginMap;
     for (const auto& [name, type] : def.keys) {
-      out << YAML::Key << name << YAML::Value << std::string{type_name(type)};
+      out << YAML::Key << name << YAML::Value << type_name(type);
     }
     out << YAML::EndMap;
   }

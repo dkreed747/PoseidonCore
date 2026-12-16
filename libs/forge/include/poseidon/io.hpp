@@ -25,7 +25,7 @@ struct Key {
 inline Key telemetry(std::string name, Type type, std::string description,
                      double max_age_s = std::numeric_limits<double>::infinity()) {
   return {.name = std::move(name),
-          .type = type,
+          .type = std::move(type),
           .description = std::move(description),
           .max_age_s = max_age_s,
           .failsafe = std::nullopt};
@@ -33,7 +33,7 @@ inline Key telemetry(std::string name, Type type, std::string description,
 inline Key command(std::string name, Type type, std::string description, double max_age_s,
                    std::optional<Value> failsafe) {
   return {.name = std::move(name),
-          .type = type,
+          .type = std::move(type),
           .description = std::move(description),
           .max_age_s = max_age_s,
           .failsafe = std::move(failsafe)};

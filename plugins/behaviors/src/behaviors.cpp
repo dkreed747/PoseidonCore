@@ -13,6 +13,7 @@ namespace {
 using poseidon::Status;
 using poseidon::TickContext;
 using poseidon::Type;
+using poseidon::type_of;
 using poseidon::Value;
 using poseidon::Vec;
 
@@ -27,7 +28,7 @@ std::string_view above_zero(const Value& value) {
   return std::isfinite(number) && number > 0 ? "" : "a number above zero";
 }
 std::string_view point(const Value& value) {
-  const Vec& vec = std::get<Vec>(value);
+  const Vec& vec = from_value<Vec>(value);
   const bool fits =
       vec.size() == 3 && std::ranges::all_of(vec, [](double each) { return std::isfinite(each); });
   return fits ? "" : "[north, east, depth] in real numbers";
@@ -40,7 +41,7 @@ std::string_view fraction(const Value& value) {
 // A point the vehicle can be sent to.
 std::string_view place(const Value& value) {
   const std::string_view wanted = point(value);
-  return wanted.empty() && std::get<Vec>(value)[2] < 0 ? "at or below the surface" : wanted;
+  return wanted.empty() && from_value<Vec>(value)[2] < 0 ? "at or below the surface" : wanted;
 }
 
 // The way from the vehicle to a point.
@@ -138,7 +139,7 @@ std::vector<poseidon::Port> with_platform(std::vector<poseidon::Port> ports) {
   using poseidon::Ref;
   ports.insert(
       ports.end(),
-      {in("position", Type::Vec, "[north, east, depth], metres", Ref{"nav.position"}, point),
+      {in("position", type_of<Vec>(), "[north, east, depth], metres", Ref{"nav.position"}, point),
        in("heading", Type::Float, "Degrees true", Ref{"nav.heading"}, real),
        out("heading_setpoint", Type::Float, "Degrees true", Ref{"autopilot.heading"}),
        out("speed_setpoint", Type::Float, "m/s", Ref{"autopilot.speed"}),
@@ -155,7 +156,7 @@ POSEIDON_PLUGIN(registry) {
        .kind = Kind::Action,
        .description = "Drives to a point and succeeds within radius of it.",
        .ports = with_platform(
-           {in("target", Type::Vec, "[north, east, depth], metres", {}, place),
+           {in("target", type_of<Vec>(), "[north, east, depth], metres", {}, place),
             in("radius", Type::Float, "How close counts as there, metres", 2.0, above_zero),
             in("speed", Type::Float, "m/s", 1.0, above_zero)}),
        .make = poseidon::make<MoveToWaypoint>});
@@ -163,7 +164,7 @@ POSEIDON_PLUGIN(registry) {
                 .kind = Kind::Action,
                 .description = "Drifts inside an area and drives back in when carried out of it.",
                 .ports = with_platform(
-                    {in("center", Type::Vec, "[north, east, depth], metres", {}, place),
+                    {in("center", type_of<Vec>(), "[north, east, depth], metres", {}, place),
                      in("radius", Type::Float, "The area's radius, metres", {}, above_zero),
                      in("speed", Type::Float, "For the drive back, m/s", 1.0, above_zero)}),
                 .make = poseidon::make<Drift>});
@@ -171,7 +172,7 @@ POSEIDON_PLUGIN(registry) {
                 .kind = Kind::Action,
                 .description = "Circles a point slowly to hold position at low power.",
                 .ports = with_platform(
-                    {in("center", Type::Vec, "[north, east, depth], metres", {}, place),
+                    {in("center", type_of<Vec>(), "[north, east, depth], metres", {}, place),
                      in("radius", Type::Float, "The circle's radius, metres", 10.0, above_zero),
                      in("speed", Type::Float, "m/s", 0.5, above_zero)}),
                 .make = poseidon::make<Loiter>});

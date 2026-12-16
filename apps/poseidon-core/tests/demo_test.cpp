@@ -31,8 +31,8 @@ void flatten(const NodeDef& node, std::vector<const NodeDef*>& nodes) {
 }
 
 template <class T>
-T port(const NodeDef& node, const std::string& name, Type type) {
-  return std::get<T>(coerce(std::get<Value>(node.ports.at(name)), type).value_or(Value{}));
+T port(const NodeDef& node, const std::string& name, const Type& type) {
+  return from_value<T>(coerce(std::get<Value>(node.ports.at(name)), type).value_or(Value{}));
 }
 
 // A recorded track held against the trees that were flown, the mission and then any fallback:
@@ -55,8 +55,8 @@ struct Flight {
       double depth = 0;
       EXPECT_TRUE(row >> seconds >> north >> east >> depth >> last) << line;
       const NodeDef& behavior = *nodes.at(last);
-      const Vec point =
-          port<Vec>(behavior, behavior.ports.contains("target") ? "target" : "center", Type::Vec);
+      const Vec point = port<Vec>(behavior, behavior.ports.contains("target") ? "target" : "center",
+                                  type_of<Vec>());
       ranges[last].push_back(std::hypot(north - point.at(0), east - point.at(1)));
     }
   }

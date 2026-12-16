@@ -60,7 +60,7 @@ struct Behaviors : testing::Test {
   }
   template <class T>
   [[nodiscard]] T at(const std::string& key) const {
-    return std::get<T>(seen.at(key));
+    return from_value<T>(seen.at(key));
   }
   // Metres over the ground from the vehicle to a point.
   [[nodiscard]] double range(const Vec& point) const {

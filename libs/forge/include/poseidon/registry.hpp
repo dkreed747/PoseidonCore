@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -17,7 +18,7 @@
 namespace poseidon {
 
 // Bumped on any change that breaks a built plugin. The Core refuses a plugin built for another.
-inline constexpr int kForgeAbi = 2;  // 2: Port::check
+inline constexpr int kForgeAbi = 3;  // 3: the type system of ADR 0004
 
 // A reference to a blackboard key, written `$name` in YAML.
 struct Ref {
@@ -54,7 +55,7 @@ inline Port in(std::string name, Type type, std::string description, Binding fal
                Check check = nullptr) {
   return {.name = std::move(name),
           .direction = Port::Direction::In,
-          .type = type,
+          .type = std::move(type),
           .description = std::move(description),
           .fallback = std::move(fallback),
           .check = check};
@@ -62,7 +63,7 @@ inline Port in(std::string name, Type type, std::string description, Binding fal
 inline Port out(std::string name, Type type, std::string description, Binding fallback = {}) {
   return {.name = std::move(name),
           .direction = Port::Direction::Out,
-          .type = type,
+          .type = std::move(type),
           .description = std::move(description),
           .fallback = std::move(fallback),
           .check = nullptr};
@@ -96,15 +97,19 @@ std::unique_ptr<Node> make() {
 // Everything the Core can do, and the source of the catalog. Filled once at startup.
 class POSEIDON_FORGE_EXPORT Registry {
  public:
-  // Both throw std::invalid_argument on a duplicate name or a manifest that is not usable.
+  // Both throw std::invalid_argument on a duplicate name, a manifest that is not usable, or a
+  // struct or enum that another manifest described differently under the same name.
   void add(NodeManifest manifest);
   void add(IoManifest manifest);
 
   [[nodiscard]] const NodeManifest* find_node(std::string_view name) const;
   [[nodiscard]] const std::vector<NodeManifest>& nodes() const { return nodes_; }
   [[nodiscard]] const std::vector<IoManifest>& ios() const { return ios_; }
+  // Every struct and enum a port or key uses, by name.
+  [[nodiscard]] const std::map<std::string, Type, std::less<>>& types() const { return types_; }
 
  private:
+  std::map<std::string, Type, std::less<>> types_;
   std::vector<NodeManifest> nodes_;
   std::vector<IoManifest> ios_;
 };

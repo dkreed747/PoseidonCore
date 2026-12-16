@@ -2,6 +2,62 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-16 Values and types (ADR 0004, build order 1)
+
+The blackboard held five types. It now holds one value form that carries any plugin's struct, and
+the Core reads it with no plugin code. Ports and files still use the old spellings until build
+order 2 and 3.
+
+```cpp
+struct Waypoint { Point at; double radius; };
+POSEIDON_STRUCT(Waypoint, "nav.Waypoint", at, radius)   // the one line an author adds
+
+Value value = Waypoint{{10, 0, 5}, 2};                  // in
+auto waypoint = ctx.get<Waypoint>("target");            // out
+```
+
+```mermaid
+flowchart LR
+  plain["Plain C++<br/>struct, enum, vector, optional"] -->|"Convert&lt;T&gt;"| value["Value<br/>fields by name"]
+  plain -->|"type_of&lt;T&gt;()"| type["Type<br/>kind, name, fields"]
+  file["A file or a client<br/>any field order, ints for floats"] -->|"coerce(value, type)"| value
+  type --> table["Registry::types()<br/>one description per name"]
+```
+
+**Decisions**
+
+| Decision | Why | ADR 0004 said |
+| --- | --- | --- |
+| A struct value is its fields by name, an enum value is its symbol | A value prints and travels without its type. A file's map reads into one before any type is known | Self-describing |
+| `Value` has ten shapes. `Type` says which a port takes. `coerce` is the only place the two meet | YAML, the wire and the blackboard already called `coerce` at every edge | One closed form |
+| `Type` is a value compared field by field. The registry keeps one per name and refuses a second description at load | Two plugins that disagree on `nav.Point` are caught before either runs | Name plus a hash. The hash comes with the wire, build order 3 |
+| A plain value converts to `Value` on its own. Back is `from_value<T>` or `ctx.get<T>` | `{"target", Waypoint{...}}` in a test or a default reads as what it is | Forge converts at the port |
+| The macro takes member names, and Forge binds each by name | A list bound by position would swap two doubles in silence | One field list |
+| `Type::Float` still works: a kind converts to its type | Ninety call sites did not change. Build order 2 replaces them | |
+| `vec` is still read, as `list<float>`. Errors and the catalog say `list<float>` | Removing it is a default Devon can veto, and needs struct literals in YAML first | `vec` goes |
+| Forge ABI 3 now | A plugin built before this would be read wrongly | ABI 3 |
+
+**Cost, measured** (release build, this machine)
+
+| | ns |
+| --- | --- |
+| Read a float | under 1 |
+| Read a `Waypoint` (four floats, nested) | 17 |
+| Make a `Waypoint` value | 86 |
+| The blackboard's check on writing it | 228 |
+
+A tick is 100 ms, so no cache.
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| `set`, `map`, `expected` | Built when first used. Each is a list underneath, so `Value` and the ABI do not change: a set is a sorted list, a map a list of pairs, an expected a record of `value` or `error` |
+| Structs, enums, `id`, `time`, `duration` in YAML and Triton (build order 3) | `to_yaml` refuses them, the catalog sends their kind unset. Nothing in the tree uses one yet |
+| Typed port members (build order 2) | `in("target", type_of<Waypoint>(), ...)` |
+| Why a value does not fit | "takes a nav.Waypoint", not which field |
+| A field added without breaking saved missions | A changed struct is a different type |
+
 ## 2026-12-15 The platform file names the Io that runs
 
 Sixth fix from the prototype review. The engine made every registered Io, and the simulator is
