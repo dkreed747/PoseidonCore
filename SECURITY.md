@@ -1,0 +1,17 @@
+# Security
+
+Poseidon Core is a pre-release prototype. Only `main` gets fixes.
+
+## Report a vulnerability
+
+Report it privately: [open a security advisory](https://github.com/dkreed747/poseidoncore/security/advisories/new).
+Do not open a public issue or PR for it.
+
+Say what is affected, how to reproduce it and what an attacker gains. Expect a first answer within
+a week.
+
+## Not a vulnerability
+
+The Zenoh API has no authentication or encryption yet, so anyone who can reach the router can
+command the Core. Run it on a trusted network only. Signing is tracked in
+[#56](https://github.com/dkreed747/poseidoncore/issues/56).
