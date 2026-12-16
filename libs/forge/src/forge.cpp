@@ -479,7 +479,7 @@ std::string_view like(Type::Kind kind) {
     return "an id such as 123e4567-e89b-12d3-a456-426614174000";
   }
   return kind == Type::Time ? "a time such as 2026-12-16T05:19:17Z"
-                            : "a duration such as 90s or 1500ms";
+                            : "a duration such as 90s: a whole count and ns, us, ms, s, min or h";
 }
 // What was read from a text, or that the text is not one. A Value made from an empty optional
 // would be a value, of nothing, so the optional is asked here.

@@ -35,7 +35,8 @@
 // - A field is bool, an integer, float or double, std::string, Id, Time, Duration, a struct or
 //   enum with its own line, or a std::optional or std::vector of those.
 // - A value from a file or a client may leave fields out. Each takes its C++ default, as in
-//   `Waypoint{.at = ...}`: radius is 5 and note is empty. The defaults are part of the type.
+//   `Waypoint{.at = ...}`: radius is 5 and note is empty. The defaults are part of the type, so
+//   an enum field's default is a value its line lists: `Gait gait = Gait::Walk;`.
 // Then a port carries it: `In<Waypoint> target{this, "target", "Where to go"};` in a node class,
 // read in a tick as `target(ctx)`. See node.hpp.
 namespace poseidon {
@@ -445,16 +446,20 @@ struct Convert<T> {
 
  private:
   static Type describe() {
+    static_assert(std::default_initializable<T>,
+                  "A struct with a Poseidon type is made from nothing, `T{}`: its fields are the "
+                  "defaults. Give it a constructor that takes no arguments.");
     const std::string name{poseidon_describe(none).name};
+    const T made{};  // its fields are the defaults. What its constructor throws is not ours to word
     std::vector<Value> defaults;
     try {
-      Value made = to(T{});  // its fields are the defaults
-      for (Field& field : std::get<Record>(made)) {
+      Value carried = to(made);
+      for (Field& field : std::get<Record>(carried)) {
         defaults.push_back(std::move(field.value));
       }
     } catch (const std::exception& error) {
       throw std::logic_error(name + ": the default of " + error.what() +
-                             ". Give the field a default that can be: `Gait gait = Gait::Walk;`");
+                             ". Give the field a default that its type can carry");
     }
     return std::apply(
         [&](auto... member) {

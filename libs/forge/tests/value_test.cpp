@@ -76,6 +76,11 @@ struct Stride {
   Gait gait = Gait::Hover;
 };
 POSEIDON_STRUCT(Stride, "nav.Stride", gait)
+struct Chart {
+  Chart() { throw std::runtime_error("no chart file"); }
+  int scale = 1;
+};
+POSEIDON_STRUCT(Chart, "nav.Chart", scale)
 }  // namespace nav
 
 namespace {
@@ -354,7 +359,6 @@ TEST(Text, AnIdATimeAndADurationReadBackFromTheirText) {
       {Duration{7}, "7ns"},
       {Duration::max(), "9223372036854775807ns"},
       {Duration::min(), "-9223372036854775808ns"},
-      // The least and the most a Time holds, a likely "never" among them.
       {Time::max(), "2262-04-11T23:47:16.854775807Z"},
       {Time::min(), "1677-09-21T00:12:43.145224192Z"},
       {Time{Duration{-1}}, "1969-12-31T23:59:59.999999999Z"},
@@ -367,8 +371,9 @@ TEST(Text, AnIdATimeAndADurationReadBackFromTheirText) {
   }
   EXPECT_EQ(coerce(Value{"123E4567-E89B-12D3-A456-426614174000"}, Type::Id), Value{uuid});
   EXPECT_EQ(coerce(Value{"3min"}, Type::Duration), Value{Duration{180s}});
-  EXPECT_EQ(coerce(Value{"3 min"}, Type::Duration).error_or(""),
-            "holds \"3 min\", not a duration such as 90s or 1500ms");
+  EXPECT_EQ(
+      coerce(Value{"3 min"}, Type::Duration).error_or(""),
+      "holds \"3 min\", not a duration such as 90s: a whole count and ns, us, ms, s, min or h");
   for (const char* bad : {"", "s", "90", "1.5s", "90sec", "+5s", "--5s", "9223372036854775807s",
                           "99999999999999999999ns", "-9223372036854775809ns", "-9223372037s"}) {
     EXPECT_FALSE(coerce(Value{bad}, Type::Duration)) << bad;
@@ -394,7 +399,7 @@ TEST(Text, AnIdATimeAndADurationReadBackFromTheirText) {
   // A string stays a string where a string is wanted, and a number is no duration.
   EXPECT_EQ(coerce(Value{"90s"}, Type::String), Value{"90s"});
   EXPECT_EQ(coerce(Value{90}, Type::Duration).error_or(""),
-            "holds an int, not a duration such as 90s or 1500ms");
+            "holds an int, not a duration such as 90s: a whole count and ns, us, ms, s, min or h");
   EXPECT_EQ(coerce(Value{}, Type::Time).error_or(""),
             "holds nothing, not a time such as 2026-12-16T05:19:17Z");
 }
@@ -405,7 +410,6 @@ TEST(Type, ItsHashIsOfItsWholeDescription) {
             "{north: 0.0, east: 0.0, depth: 0.0},radius:float=5.0,"
             "gait:nav.Gait(Transit,Survey)=\"Survey\",lap:optional<int>=~,notes:list<string>=[]}");
   EXPECT_EQ(described(type_of<std::vector<double>>()), "list<float>");
-  // FNV-1a, 32 bits: the same on every machine.
   EXPECT_EQ(type_hash(Type::Float), 0xa6c45d85U);
   EXPECT_EQ(type_hash(type_of<Point>()), 0x53785efeU);
 
@@ -427,6 +431,8 @@ TEST(Type, ADefaultMayBeNotANumberOrAnything) {
   // A default that is another each time it is made is described once, and is one type.
   EXPECT_EQ(type_of<nav::Ticket>(), type_of<nav::Ticket>());
   EXPECT_EQ(type_of<nav::Ticket>().defaults, std::vector<Value>{1});
+  // What a struct's own constructor throws is passed on as it is.
+  EXPECT_THROW(type_of<nav::Chart>(), std::runtime_error);
   // A default the enum's line does not list cannot be carried, and says where.
   try {
     type_of<nav::Stride>();
@@ -435,7 +441,7 @@ TEST(Type, ADefaultMayBeNotANumberOrAnything) {
     EXPECT_STREQ(
         error.what(),
         "nav.Stride: the default of field 'gait' holds a value that nav.Gait does not list. Give "
-        "the field a default that can be: `Gait gait = Gait::Walk;`");
+        "the field a default that its type can carry");
   }
 }
 

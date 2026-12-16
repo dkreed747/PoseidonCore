@@ -11,11 +11,6 @@ struct Waypoint { Point at; double radius = 5; };
 POSEIDON_STRUCT(Waypoint, "nav.Waypoint", at, radius)
 ```
 
-```cpp
-// A literal that leaves fields out: depth is 0 and radius is 5, as in C++.
-coerce(Record{{"at", Record{{"north", 60}, {"east", 40}}}}, type_of<Waypoint>());
-```
-
 ```mermaid
 flowchart LR
   cpp["T{}<br/>the C++ defaults"] -->|"type_of&lt;T&gt;()"| type["Type<br/>fields, types, defaults"]
@@ -36,7 +31,6 @@ flowchart LR
 | `type_hash` is FNV-1a, 32 bits, over `described(type)`, a text with every nested struct and enum written out | The text is what the registry prints when two plugins disagree. Nothing sends the hash yet: the catalog and the identity carry it in part 3, which closes #37 | ADR 0004 call 6. The ICD has `fixed32` |
 | `coerce` returns the value or the reason: `field 'route[2].north' holds a string, not the float wanted` | Promised to two usability reviews. A typo in a field name lists the fields the type has | It returned nothing, and the compiler said `takes a nav.Waypoint` |
 | An id, a time and a duration have one text each, and `coerce` reads it where the type asks for one | A file reader knows no types: it reads a string, and the port's type makes it a time | Issue #38 |
-| `to_text(value)` writes any value on one line, as a file would | One spelling for a default in a description, a literal in a file and a value in a message | |
 | Forge ABI 5 | `Type` grew a member | |
 
 **Defaults taken overnight, for Devon to confirm**
@@ -45,7 +39,7 @@ flowchart LR
 | --- | --- | --- |
 | Duration text | A whole count and a unit: `90s`, `1500ms`, `2h`. Units ns, us, ms, s, min, h. No `1.5s` | Decimals, or ISO 8601 `PT90S` |
 | Time text | UTC only, RFC 3339 with `Z`: `2026-12-16T05:19:17.5Z`, from 1677-09-21 to 2262-04-11, which is what a `Time` holds | Offsets such as `+01:00` |
-| A bare number for a duration | Refused, and told how: `holds an int, not a duration such as 90s or 1500ms` | Read as seconds |
+| A bare number for a duration | Refused, and told how: `holds an int, not a duration such as 90s: a whole count and ns, us, ms, s, min or h` | Read as seconds |
 | Hash size | 32 bits, as the ICD's `type_table_hash`. It catches a mismatch, it is not a signature | 64 bits |
 | How a float default is spelled in what the hash covers | As `std::format` writes the shortest text that reads back: `1e+06`, and `0.10000000149011612` for a `float` of 0.1. Every Core is this C++, so every Core agrees. A client in another language that computes the hash itself must spell floats the same way | Pin a spelling of our own, digit by digit, before a second implementation exists |
 | A default that is another each time (`Time made = now()`, a counter) | Described once per plugin, so the plugin agrees with itself. Two plugins that share the struct disagree and the second is refused, with both descriptions | Refuse such a struct, which Forge cannot detect |
@@ -61,7 +55,6 @@ flowchart LR
 | `coerce` of a literal with fields left out, once at compile | refused | 163 |
 | `coerce` of a whole value, the blackboard's check on a write | 328 | 199 |
 | `Type ==`, at compile and at load only | 41 | 1193 |
-| `type_hash` | | 991 |
 
 **Not built yet**
 
@@ -69,8 +62,8 @@ flowchart LR
 | --- | --- |
 | A struct literal in a mission file, type names in an interface, `vec` removed (#38, next PR) | A file still reads only numbers, strings and lists of numbers |
 | The type table and every value shape on the wire (#29, the PR after) | The catalog shows the old five kinds |
-| A field marked required | Every field has its C++ default |
-| A float with decimals as a duration | Write `1500ms` |
+| A field marked required | Every field has its C++ default. To require one: make it a `std::optional` and refuse nothing in the port's check |
+| Naming the one field that differs when two plugins disagree on a type | Both whole descriptions are printed |
 | The hash on the wire, and a Core refused at subscribe (#37) | `type_hash` is computed and tested, and nothing sends it. Part 3 puts it in the catalog and the identity |
 | A refusal about an item of a list that is itself the port's value | It reads `port 'route' field '[2]' holds ...` |
 
