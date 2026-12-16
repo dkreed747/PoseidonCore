@@ -32,7 +32,8 @@ On Windows with Docker Desktop, from the repository root in Git Bash. Linux is n
 
 For two vehicles in one world, give step 2 `two.json` in place of `world.json`, and step 5
 `PLATFORM=holoocean.yaml SECOND=holoocean-second.yaml docker compose -f deploy/compose.yaml --profile team up`.
-Commands then name a Core: `poseidon --core auv2 start demo`. Nothing keeps the two apart: send
+Commands then name a Core: `poseidon --core auv2 start demo`. Stop both with `--profile team down`: a
+plain `down` leaves the second one flying, out of reach. Nothing keeps the two apart: send
 them to different places.
 
 To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second.

@@ -1,4 +1,5 @@
-# The second Core's fallback tree: home is 20 m west of the first one's, so the two never meet.
+# The second Core's fallback tree: home is 20 m west of the first one's, so that two vehicles in
+# one HoloOcean world do not come home to the same point.
 poseidon: 1
 tree: come-home
 root:

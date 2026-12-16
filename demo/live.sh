@@ -35,6 +35,11 @@ if wait $!; then exit 1; fi    # it was stopped, so it did not succeed
 $poseidon state | grep 'demo stopped'
 # A second Core joins, reached through the first. Each flies its own vehicle.
 $compose up --detach second-core
-until $poseidon cores | grep '^auv2 '; do sleep 1; done
+tries=0
+until $poseidon cores | grep '^auv2 '; do
+  tries=$((tries + 1))
+  [ $tries -lt 30 ]  # or it ends here
+  sleep 1
+done
 $poseidon --core auv2 start hop --watch
 $poseidon --core auv1 state | grep 'demo stopped'

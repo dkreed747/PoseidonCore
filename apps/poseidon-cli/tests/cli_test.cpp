@@ -217,7 +217,7 @@ TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {
   for (const char* several : {"trees", "--core auv2 stop"}) {
     const auto [code, printed] = poseidon(several);
     EXPECT_EQ(code, 1);
-    EXPECT_TRUE(printed.starts_with("poseidon: several Cores answer. Choose one by its ID"));
+    EXPECT_TRUE(printed.starts_with("poseidon: several Cores answer. Choose one with --core"));
     for (const char* each : {" auv1 (5b0c7a2e-", " auv2 (" TWIN ")", " auv2 (" OTHER ")"}) {
       EXPECT_NE(printed.find(each), std::string::npos) << printed;  // in the order they answer
     }

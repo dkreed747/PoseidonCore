@@ -113,10 +113,11 @@ struct Cli {
       throw std::runtime_error("no Core answers");
     }
     if (matches != 1) {
-      throw std::runtime_error((matches == 0
-                                    ? "no Core is '" + wanted + "'. There is"
-                                    : "several Cores answer. Choose one by its ID with --core:") +
-                               names);
+      throw std::runtime_error(
+          (matches == 0
+               ? "no Core is '" + wanted + "'. There is"
+               : "several Cores answer. Choose one with --core, by ID if two share a name:") +
+          names);
     }
     return prefix;
   }

@@ -2,7 +2,8 @@
 # Serves the Core's API on Zenoh, port 7447. Talk to it with the CLI, from a second terminal:
 #   docker compose -f deploy/compose.yaml run --rm poseidon trees
 # `--profile team` before `up` adds a second Core, with a vehicle of its own. The CLI then wants
-# to know which one: poseidon --core auv2 trees
+# to know which one: poseidon --core auv2 trees. Stop both with `--profile team down`: a plain
+# `down` leaves the second one flying, out of reach.
 services:
   poseidon-core: &core
     image: poseidon-core

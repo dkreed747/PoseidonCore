@@ -69,7 +69,8 @@ A station is the client ID the CLI wrote at its first run, to the file `POSEIDON
 
 For two Cores, each with a vehicle of its own, start them with
 `docker compose -f deploy/compose.yaml --profile team up`. Commands then begin with `--core auv1` or
-`--core auv2`. They cannot see each other yet: that is the Team milestone (ADR 0002).
+`--core auv2`. Stop them with `--profile team down`: a plain `down` leaves the second one flying, out
+of reach. They cannot see each other yet: that is the Team milestone (ADR 0002).
 
 The image ships Core with the prebuilt plugins. To add a plugin, put its `.so` in
 `deploy/plugins/`, which is mounted at `/opt/poseidon/lib/poseidon/plugins/extra`. Core loads
