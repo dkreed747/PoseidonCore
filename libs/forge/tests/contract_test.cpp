@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <limits>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -164,6 +166,24 @@ TEST(Registry, FindsNodesAndRejectsDuplicatesAndBadDefaults) {
   NodeManifest twice = countdown("DuplicatePort", std::int64_t{3});
   twice.ports.push_back(in("left", Type::Int, "same name as the output"));
   EXPECT_THROW(registry.add(std::move(twice)), std::invalid_argument);
+}
+
+TEST(Ports, ADefaultIsATAsABracedTWouldTakeIt) {
+  struct Speeds : Condition {
+    In<double> whole{this, "whole", "", 1};
+    In<std::optional<double>> maybe{this, "maybe", "", 2.5};
+    bool evaluate(TickContext& /*ctx*/) override { return true; }
+  };
+  const Speeds node;
+  EXPECT_EQ(node.ports().at(0).fallback, Binding{Value{1.0}});
+  EXPECT_EQ(node.ports().at(1).fallback, Binding{Value{2.5}});
+  using Whole = In<std::int64_t>;
+  using Flag = In<bool>;
+  using Float = In<double>;
+  static_assert(!std::constructible_from<Whole, Node*, const char*, const char*, double>);
+  static_assert(!std::constructible_from<Flag, Node*, const char*, const char*, const char*>);
+  static_assert(!std::constructible_from<Float, Node*, const char*, const char*, bool>);
+  static_assert(!std::constructible_from<Float, Node*, const char*, const char*, const char*>);
 }
 
 TEST(Ports, ACheckIsNotAskedOfNothingAndOneThatThrowsIsAnAnswer) {

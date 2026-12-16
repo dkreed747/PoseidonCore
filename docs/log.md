@@ -35,7 +35,7 @@ registry.add<MoveToWaypoint>("MoveToWaypoint", "Drives to a point.");
 | Shared ports are a plain class with a `Node*` constructor, held as a member | A base class would put its ports before the node's own in the catalog | |
 | `TickContext::input` and `output` are private, reached only by `In` and `Out` | A node reaches only the ports it declared, each in its direction. A fake context still overrides them | |
 | `Action::on_start` runs `on_tick` unless overridden | A leaf can no longer derive from `Node`, and eight actions had written that line | |
-| A default is a `T`, as a braced `T` takes it: `In<double> speed{this, "speed", "m/s", 1.0}`. A key is a `Ref`. A check follows either, or stands alone | `"fast"` for a float does not compile, nor `3.7` for an int, `"yes"` for a bool or `1` for a float. No `{}` to hold a place before a check | |
+| A default is a `T`, as a braced `T` takes it: `In<double> speed{this, "speed", "m/s", 1.0}`. A key is a `Ref`. A check follows either, or stands alone | `"fast"` for a float does not compile, nor `3.7` for an int or `"yes"` for a bool. `1` for a float does, as `double speed{1};` does. No `{}` to hold a place before a check | |
 | `Out` takes a `Ref` or nothing | A literal default on an output loaded, and then every tree that used the node was refused | |
 | The Core asks a check through `unmet(port, value)` | One place where an empty optional is not asked, and where a check that throws is an answer: `Band.limit: default must be a value its check can read: the check threw` | |
 | A constructor that throws under `registry.add<T>` is named: `node 'Sonar' could not be made: no hardware` | The load error gave only the library | |

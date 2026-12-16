@@ -184,11 +184,13 @@ class In : detail::Fixed {
   In(Node* node, const std::string& name, const std::string& description, Check check = nullptr)
       : In{node, in(name, type_of<T>(), description, {}, check)} {}
   // A default is a T, as a braced T would take it: no number cut short, no pointer for a bool.
+  // A whole number is also a float's default, as in `double speed{1};`.
   template <class Default>
-    requires requires(const Default& fallback) { T{fallback}; }
+    requires requires(const Default& fallback) { T{fallback}; } ||
+             (std::floating_point<T> && std::integral<Default> && !std::same_as<Default, bool>)
   In(Node* node, const std::string& name, const std::string& description, const Default& fallback,
      Check check = nullptr)
-      : In{node, in(name, type_of<T>(), description, Value{T{fallback}}, check)} {}
+      : In{node, in(name, type_of<T>(), description, Value{T(fallback)}, check)} {}
   template <std::same_as<Ref> Key>  // so that `{}` is not read as a key with no name
   In(Node* node, const std::string& name, const std::string& description, const Key& key,
      Check check = nullptr)
