@@ -1,5 +1,6 @@
 """Flies HoloOcean vehicles for Poseidon Cores, one Core to a vehicle. Runs where HoloOcean runs,
-with HoloOcean's Python: bridge.py <world.json>. See plugins/holoocean/README.md."""
+with HoloOcean's Python: bridge.py <world.json> [--headless] [--track <file.csv>]. See
+plugins/holoocean/README.md."""
 import argparse
 import contextlib
 import dataclasses
@@ -11,7 +12,7 @@ import socket
 import sys
 import threading
 
-from vehicle import Setpoints, State, Vehicle, felt
+from vehicle import MAX_SPEED, Setpoints, State, Vehicle, felt
 
 TICKS = 30  # per second, of the world and of the autopilots
 
@@ -85,7 +86,9 @@ def check(world):
     needed = {"world", "port", "origin", "vehicles"}
     need(isinstance(world, dict) and needed <= world.keys() <= needed | {"current"},
          "needs 'world', 'port', 'origin' and 'vehicles', and may have 'current', only these")
-    need(numbers(world.get("current", [0, 0]), 2), "'current' must be [north, east]")
+    current = world.get("current", [0, 0])
+    need(numbers(current, 2) and math.hypot(*current) <= MAX_SPEED,
+         f"'current' must be [north, east], at most {MAX_SPEED} m/s")
     need(isinstance(world["world"], str), "'world' must be a name")
     need(type(world["port"]) is int and 0 < world["port"] < 65536, "'port' must be 1 to 65535")
     need(numbers(world["origin"], 2), "'origin' must be [x, y]")
@@ -134,14 +137,16 @@ def scenario_of(world):
 
 
 def listen(vehicles, lines):
-    """The operator's console, beside the Cores: `stop <vehicle>`."""
+    """The platform stop, typed where the bridge runs: `stop` for every vehicle, or `stop <vehicle>`."""
     for line in lines:
-        word, _, name = line.strip().partition(" ")
-        if word == "stop" and name in vehicles:
-            vehicles[name].stop()
-            print(f"{name} is stopped by the operator", flush=True)
+        word, *names = line.lower().split() or [""]
+        if word == "stop" and {*names} <= {name.lower() for name in vehicles}:
+            for name, vehicle in vehicles.items():
+                if not names or name.lower() in names:
+                    vehicle.stop()
+                    print(f"{name} is stopped for good, on the surface", flush=True)
         else:
-            print(f"say: stop <vehicle>, one of {', '.join(vehicles)}", flush=True)
+            print(f"say: stop, or stop <vehicle>: {', '.join(vehicles)}", flush=True)
 
 
 def run(env, world, link, track=None):
@@ -183,17 +188,21 @@ def main():
     with open(options.world, encoding="utf-8") as file:
         world = json.load(file)
     check(world)
+    try:
+        track = options.track.open("w") if options.track else None
+    except OSError as error:
+        raise SystemExit(f"track file: {error}") from None
+    if track:
+        print("time,vehicle,north,east,depth", file=track)
     import holoocean  # here, so that the rest runs where HoloOcean is not installed
 
     link = Link(vehicles_of(world), world["port"])
     with holoocean.make(scenario_cfg=scenario_of(world),
                         show_viewport=not options.headless) as env:
-        print(f"{', '.join(link.vehicles)} in {world['world']}, port {world['port']}", flush=True)
-        threading.Thread(target=listen, args=(link.vehicles, sys.stdin), daemon=True).start()
-        with options.track.open("w") if options.track else contextlib.nullcontext() as track:
-            if track:
-                print("time,vehicle,north,east,depth", file=track)
-            run(env, world, link, track)
+        print(f"{', '.join(link.vehicles)} in {world['world']}, port {world['port']}. Type `stop` "
+              "here to stop them all for good, or `stop <vehicle>`", flush=True)
+        threading.Thread(target=listen, args=(link.vehicles, sys.stdin or ()), daemon=True).start()
+        run(env, world, link, track)
 
 
 if __name__ == "__main__":

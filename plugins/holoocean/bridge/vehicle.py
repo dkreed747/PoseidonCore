@@ -1,6 +1,7 @@
 """The platform of one HoloOcean HoveringAUV: what sits between Poseidon's setpoints and the
-vehicle's eight thrusters. It knows nothing of HoloOcean or the network, so a test can fly it."""
+vehicle's eight thrusters. It calls neither HoloOcean nor the network, so a test can fly it."""
 import math
+import time
 from dataclasses import dataclass
 
 MAX_THRUST = 77.5  # N, each thruster. HoloOcean clamps there
@@ -57,11 +58,11 @@ class Vehicle:
     def __init__(self, battery=1.0, current=(0.0, 0.0)):
         self.battery = battery  # charge left, 0 to 1
         self.current = current  # of the water, [north, east], m/s
-        self.stopped = False  # by the operator
+        self.stopped = False  # at the platform, by the operator
         self.engaged = True  # following the setpoints
         self.payload = False
         self.connected = False  # the radio reaches an operator
-        self.time = 0.0
+        self.clock = time.monotonic  # not the world's: that may run slower than the Core
         self.heard = -math.inf  # when the Core last spoke
         self.setpoints = STOP
         self.heading = self.depth = math.nan  # held while none is commanded
@@ -69,20 +70,19 @@ class Vehicle:
     @property
     def silent(self):
         """No Core has spoken for a while."""
-        return self.time - self.heard >= SILENCE
+        return self.clock() - self.heard >= SILENCE
 
     def stop(self):
-        """The operator's stop, at the platform: nothing a Core says moves the vehicle again."""
+        """The platform stop: nothing a Core says moves the vehicle again."""
         self.stopped = True
 
     def command(self, setpoints):
         self.setpoints = setpoints
-        self.heard = self.time
+        self.heard = self.clock()
 
     def update(self, state, step):
         """Advances the platform by `step` seconds and returns the thrusters' forces."""
-        self.time += step
-        # The platform's last word. The operator's stop or a flat battery ends it for good.
+        # The platform's last word. The platform stop or a flat battery ends it for good.
         self.engaged = self.engaged and self.battery > 0 and not self.stopped
         wanted = self.setpoints if self.engaged and not self.silent else STOP
         self.payload = wanted.payload

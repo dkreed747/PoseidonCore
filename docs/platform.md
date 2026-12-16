@@ -103,8 +103,9 @@ A platform is one `Io` that declares `platform_telemetry()` and `platform_comman
 | Setpoints | Integrated in `send` | Forwarded in `send` to the agent's controller | Forwarded to the autopilot |
 | Settings | Table above | Which agent this Core drives, where the world is | Device addresses |
 
-- **Push every key once before the constructor returns**, with a bound on the wait. A restarted
-  Core flies the fallback tree from its first tick, and a key without a value fails it.
+- **Push every key once before the constructor returns**, for now, with a bound on the wait. A
+  restarted Core flies the fallback tree from its first tick, and a key without a value fails it.
+  The Core should do this waiting, for every Io: #70.
 - **One platform Io per Core.** Two Ios that declare the same key stop the Core at startup, so
   install `sim` or the adapter, not both.
 - **A second vehicle is a second Core**, with its own platform Io and settings (ADR 0002, item

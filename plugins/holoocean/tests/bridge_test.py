@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import unittest
+import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "bridge"))
 import bridge  # noqa: E402
@@ -31,6 +32,7 @@ class FakeOcean:
                        for agent in scenario["agents"]}
         self.currents = {}
         self.actions = {}
+        self.time = 0.0
         self.left = seconds * bridge.TICKS
         self.each_tick = lambda: None
 
@@ -45,6 +47,7 @@ class FakeOcean:
         self.left -= 1
         if self.left < 0:
             raise Done
+        self.time += STEP
         self.each_tick()
         for name, force in self.actions.items():
             self.move(self.bodies[name], force, self.currents.get(name, [0, 0, 0]))
@@ -88,6 +91,8 @@ class Flight:
         self.world = world
         self.link = bridge.Link(bridge.vehicles_of(world), 0)
         self.ocean = FakeOcean(bridge.scenario_of(world))
+        for vehicle in self.link.vehicles.values():
+            vehicle.clock = lambda: self.ocean.time  # the test does not wait for the real one
         self.track = None
         self.commands = {}
         self.heard = {}  # vehicle name: the last state its Core was sent
@@ -177,20 +182,29 @@ class BridgeTest(unittest.TestCase):
         self.assertAlmostEqual(flight.telemetry()[0] - north, 10, delta=0.3)
         self.assertAlmostEqual(flight.telemetry()[1] - east, 3, delta=0.2)
 
-    def test_the_operator_stops_a_vehicle_for_good(self):
+    def test_the_platform_stop_is_for_good(self):
         flight = self.fly(world_of(auv0={"start": [0, 0, 3]}, auv1={"start": [0, 20, 3]}))
         flight.commands = {"auv0": "0 0.8 3 1", "auv1": "0 0.8 3 1"}
         flight.run(5)
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
-            bridge.listen(flight.link.vehicles, ["halt\n", "stop auv9\n", "stop auv0\n"])
-        self.assertEqual(said.getvalue().count("say: stop <vehicle>, one of auv0, auv1"), 2)
+            bridge.listen(flight.link.vehicles, ["halt\n", "\n", "stop auv9\n", " STOP  Auv0 \n"])
+        self.assertEqual(said.getvalue().count("say: stop, or stop <vehicle>: auv0, auv1"), 3)
         flight.run(30)
         _, _, depth, _, speed, engaged, _, payload, _ = flight.telemetry()
         self.assertEqual((engaged, payload), (0, 0))
         self.assertLess(depth, 1)
         self.assertLess(speed, 0.05)
         self.assertEqual(flight.telemetry("auv1")[5], 1)
+        with contextlib.redirect_stdout(said):
+            bridge.listen(flight.link.vehicles, ["Stop\n"])
+        flight.run(1)
+        self.assertEqual(flight.telemetry("auv1")[5], 0)
+
+    def test_refuses_a_track_it_cannot_write_before_it_starts_the_ocean(self):
+        world = pathlib.Path(bridge.__file__).with_name("world.json")
+        with unittest.mock.patch("sys.argv", ["bridge.py", str(world), "--track", "none/a.csv"]):
+            self.assertRaisesRegex(SystemExit, "track file: .*none", bridge.main)
 
     def test_outlives_a_vehicle_that_does_not_know_where_it_is(self):
         flight = self.fly(world_of(auv0={"start": [0, 0, 3]}))
@@ -292,6 +306,7 @@ class BridgeTest(unittest.TestCase):
         bridge.check({**good, "current": [0.1, -0.2]})
         for change, said in (({"prot": 1}, "only these"), ({"port": 0}, "'port'"),
                              ({"current": [0]}, "'current'"),
+                             ({"current": [1e9, 0]}, "at most 2"),
                              ({"vehicles": {}}, "no vehicle"),
                              ({"vehicles": {"auv 0": {"start": [0, 0, 3]}}}, "'auv 0'"),
                              ({"vehicles": {"a": {}}}, "a needs 'start'"),

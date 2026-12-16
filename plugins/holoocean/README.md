@@ -29,6 +29,7 @@ On Windows with Docker Desktop, from the repository root in Git Bash. Linux is n
 | 6. Fly the demo, about 13 minutes | `docker compose -f deploy/compose.yaml run --rm poseidon start demo --watch` |
 
 To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second.
+It does not say which behavior ran, so `demo/plot.py` cannot draw it.
 
 If nothing moves, the Core's output says what it misses, and the bridge's whom it refused and why.
 
@@ -47,7 +48,7 @@ The world's are in the bridge's JSON file. Positions are `[north, east, depth]`,
 | `world` | A world of HoloOcean's `Ocean` package, such as `OpenWater` |
 | `port` | The UDP port. The bridge listens on this machine only |
 | `origin` | HoloOcean's `[x, y]` of the local frame's zero. HoloOcean's x is north |
-| `current` | The water's, `[north, east]` in m/s. Optional, none by default |
+| `current` | The water's, `[north, east]` in m/s, at most 2. Optional, none by default. The demo's is set |
 | `vehicles` | By name: `start`, and if you like `heading`, degrees true, and `battery`, the starting charge, 0 to 1 |
 
 ## The platform below the Core
@@ -58,8 +59,9 @@ The world's are in the bridge's JSON file. Positions are `[north, east, depth]`,
 - No word from the Core for 1 s: it stops, surfaces and turns the payload off. It follows again
   when the Core is back.
 - A flat battery: the same, and `autopilot.engaged` is false for good.
-- The operator's stop: type `stop auv0` where the bridge runs. The same as a flat battery, and no
-  Core can undo it. Restart the bridge to fly again.
+- The platform stop: type `stop` where the bridge runs, or `stop auv0` for one vehicle. The same as
+  a flat battery: no Core can undo it, and only a new start of the bridge flies again.
+  `poseidon stop` is milder: it ends the mission, and the Core takes the next one.
 - A vehicle follows one Core. Another is ignored until the first has been silent for 1 s.
 
 ## The wire

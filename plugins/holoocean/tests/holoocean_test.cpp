@@ -163,7 +163,10 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
 TEST_F(HoloOceanTest, OutlivesABridgeThatIsNotThere) {
   Settings settings = bridge.settings();
   settings["port"] = std::int64_t{1};  // nobody listens: each send is refused
+  const auto begin = std::chrono::steady_clock::now();
   const auto adapter = make(settings);
+  const auto waited = std::chrono::steady_clock::now() - begin;
+  EXPECT_GE(waited, std::chrono::seconds{2});  // for a bridge that may be on its way
   testing::internal::CaptureStderr();
   for (int tick = 0; tick < 15; ++tick) {
     EXPECT_NO_THROW(adapter->send(world));

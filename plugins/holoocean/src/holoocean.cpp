@@ -26,6 +26,13 @@
 namespace {
 using poseidon::Value;
 using poseidon::Vec;
+using Clock = std::chrono::steady_clock;
+
+constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
+constexpr std::chrono::milliseconds kRetry{50};  // before a greeting that was refused goes again
+constexpr std::chrono::seconds kGreeting{2};     // the longest wait for the platform at the start
+constexpr std::chrono::seconds kLost{1};         // without telemetry before the adapter says so
+constexpr double kNone = std::numeric_limits<double>::quiet_NaN();  // not commanded
 
 struct Address {
   std::string host = "host.docker.internal";  // the machine outside the Core's container
@@ -88,7 +95,8 @@ class Socket {
   [[nodiscard]] std::string receive() const {
     pollfd ready{.fd = fd_, .events = POLLIN, .revents = 0};
     std::array<char, 512> bytes{};
-    const ssize_t size = poll(&ready, 1, 100) > 0 ? recv(fd_, bytes.data(), bytes.size(), 0) : 0;
+    const ssize_t size =
+        poll(&ready, 1, kPoll.count()) > 0 ? recv(fd_, bytes.data(), bytes.size(), 0) : 0;
     return size > 0 ? std::string{bytes.data(), static_cast<std::size_t>(size)} : std::string{};
   }
 
@@ -105,34 +113,36 @@ class HoloOcean final : public poseidon::Io {
         socket_{address} {
     std::cerr << std::format("holoocean: flying {} through the bridge at {}\n", vehicle_, bridge_);
     // The first tick must find the platform's keys: after a restart the fallback tree flies at
-    // once. The bridge answers whoever commands, so this commands nothing, for 2 s at most: longer
-    // than the bridge takes to let go of the Core that flew this vehicle before.
-    for (int tries = 0; tries < 20; ++tries) {
-      socket_.send(vehicle_ + " nan nan nan 0");
-      if (publish(socket_.receive())) {
-        break;
-      }
+    // once. The bridge answers whoever commands, so this commands nothing. The wait is longer than
+    // the bridge takes to let go of the Core that flew this vehicle before.
+    const auto end = Clock::now() + kGreeting;
+    command(kNone, kNone, kNone, false);
+    while (!publish(socket_.receive()) && Clock::now() < end) {
+      std::this_thread::sleep_for(kRetry);
+      command(kNone, kNone, kNone, false);
     }
     listener_ = std::jthread{[this](const std::stop_token& stop) { listen(stop); }};
   }
 
   // Sent every tick, also with nothing commanded: to the bridge it is the sign that the Core is
-  // alive. `nan` is a setpoint that is not commanded.
+  // alive.
   void send(const poseidon::Commands& commands) override {
     const auto wanted = [&commands](std::string_view key) {
       const Value* value = commands.get(key);
-      return value != nullptr ? std::get<double>(*value) : std::numeric_limits<double>::quiet_NaN();
+      return value != nullptr ? std::get<double>(*value) : kNone;
     };
     const Value* payload = commands.get("payload.enable");
-    socket_.send(std::format("{} {} {} {} {:d}", vehicle_, wanted("autopilot.heading"),
-                             wanted("autopilot.speed"), wanted("autopilot.depth"),
-                             payload != nullptr && std::get<bool>(*payload)));
+    command(wanted("autopilot.heading"), wanted("autopilot.speed"), wanted("autopilot.depth"),
+            payload != nullptr && std::get<bool>(*payload));
   }
 
  private:
+  void command(double heading, double speed, double depth, bool payload) const {
+    socket_.send(std::format("{} {} {} {} {:d}", vehicle_, heading, speed, depth, payload));
+  }
+
   // Passes the telemetry on, and says when it stops and when it is back.
   void listen(const std::stop_token& stop) {
-    using Clock = std::chrono::steady_clock;
     auto heard = Clock::now();
     bool lost = false;
     while (!stop.stop_requested()) {
@@ -141,7 +151,7 @@ class HoloOcean final : public poseidon::Io {
         if (std::exchange(lost, false)) {
           std::cerr << std::format("holoocean: {} is back\n", vehicle_);
         }
-      } else if (!lost && Clock::now() - heard > std::chrono::seconds{1}) {
+      } else if (!lost && Clock::now() - heard > kLost) {
         lost = true;
         std::cerr << std::format(
             "holoocean: no telemetry of {0} from {1}. Is the bridge running there, is {0} in its "
