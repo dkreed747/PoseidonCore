@@ -73,6 +73,21 @@ flowchart LR
 | The hash on the wire, and a Core refused at subscribe (#37) | `type_hash` is computed and tested, and nothing sends it. Part 3 puts it in the catalog and the identity |
 | A refusal about an item of a list that is itself the port's value | It reads `port 'route' field '[2]' holds ...` |
 
+## 2026-12-16 Two Cores, two vehicles (#46)
+
+`--profile team` starts a second Core beside the first (ADR 0002, v1 change 8). In the simulator
+each has an ocean of its own. In HoloOcean they share one world: both flew there at once, one the
+demo, while the other's Core was killed, came back and flew its vehicle home.
+
+![The demo mission in the built-in simulator and in HoloOcean](demo-holoocean.png)
+
+| Decision | Why | Instead of |
+| --- | --- | --- |
+| A second service in the one compose file, behind a profile | One network, one CLI. `up` alone is unchanged | `docker compose -p`, a project for each Core: the Cores could not reach each other later |
+| The second Core connects to the first over Zenoh, and clients reach it through the first | No port of its own, no list of Cores in the client's file | A Zenoh router: another container. The cost: with the first Core down, no client reaches the second |
+| Each Core has a fallback tree with its own home | Both would come home to one point | One file: a fallback tree takes no arguments yet |
+| A HoloOcean vehicle has its Core's name | Core `auv1` flew vehicle `auv0` | |
+
 ## 2026-12-16 The demo flies in HoloOcean (#45)
 
 Drive, drift and loiter, unchanged, on the platform layer of `plugins/holoocean/bridge/`.
