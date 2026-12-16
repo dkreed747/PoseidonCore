@@ -4,8 +4,10 @@
 #include <unistd.h>
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <format>
+#include <iostream>
 #include <limits>
 #include <memory>
 #include <sstream>
@@ -14,13 +16,13 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 #include "poseidon/platform.hpp"
 #include "poseidon/registry.hpp"
 
-// The platform profile over UDP, to one vehicle of the HoloOcean bridge: see
-// plugins/holoocean/README.md for the two datagrams. Each carries the whole state, so a lost one
-// is replaced by the next, and either side may restart at any time.
+// The platform profile over UDP, to one vehicle of the HoloOcean bridge. The two datagrams are in
+// plugins/holoocean/README.md. Each is the whole state, so the next one replaces a lost one.
 namespace {
 using poseidon::Value;
 using poseidon::Vec;
@@ -43,8 +45,12 @@ Address address_from(const poseidon::Settings& settings) {
       address.vehicle = *text;
     } else if (name == "port" && number != nullptr && *number > 0 && *number < 65536) {
       address.port = *number;
+    } else if (name == "host" || name == "vehicle") {
+      throw std::invalid_argument("holoocean: '" + name + "' must be text, a vehicle one word");
+    } else if (name == "port") {
+      throw std::invalid_argument("holoocean: 'port' must be a whole number from 1 to 65535");
     } else {
-      throw std::invalid_argument("holoocean: setting '" + name + "' is unknown or not valid");
+      throw std::invalid_argument("holoocean: unknown setting '" + name + "'");
     }
   }
   return address;
@@ -95,12 +101,9 @@ class HoloOcean final : public poseidon::Io {
   HoloOcean(poseidon::Ingest& ingest, const Address& address)
       : ingest_{&ingest},
         vehicle_{address.vehicle},
+        bridge_{std::format("{}:{}", address.host, address.port)},
         socket_{address},
-        listener_{[this](const std::stop_token& stop) {
-          while (!stop.stop_requested()) {
-            publish(socket_.receive());
-          }
-        }} {}
+        listener_{[this](const std::stop_token& stop) { listen(stop); }} {}
 
   // Sent every tick, also with nothing commanded: to the bridge it is the sign that the Core is
   // alive. `nan` is a setpoint that is not commanded.
@@ -116,8 +119,30 @@ class HoloOcean final : public poseidon::Io {
   }
 
  private:
-  // Pushes the vehicle's state, all of it or, if the datagram is not a whole one, nothing.
-  void publish(const std::string& datagram) {
+  // Passes the telemetry on, and says when it stops and when it is back.
+  void listen(const std::stop_token& stop) {
+    using Clock = std::chrono::steady_clock;
+    std::cerr << std::format("holoocean: flying {} through the bridge at {}\n", vehicle_, bridge_);
+    auto heard = Clock::now();
+    bool lost = false;
+    while (!stop.stop_requested()) {
+      if (publish(socket_.receive())) {
+        heard = Clock::now();
+        if (std::exchange(lost, false)) {
+          std::cerr << std::format("holoocean: {} is back\n", vehicle_);
+        }
+      } else if (!lost && Clock::now() - heard > std::chrono::seconds{1}) {
+        lost = true;
+        std::cerr << std::format(
+            "holoocean: no telemetry of {0} from {1}. Is the bridge running there, is {0} in its "
+            "world file, does another Core fly it?\n",
+            vehicle_, bridge_);
+      }
+    }
+  }
+
+  // Pushes the vehicle's state. False, and nothing is pushed, if the datagram is not a whole one.
+  bool publish(const std::string& datagram) {
     std::istringstream text{datagram};
     Vec position(3);
     double heading = 0;
@@ -126,20 +151,24 @@ class HoloOcean final : public poseidon::Io {
     bool engaged = false;
     bool payload = false;
     bool connected = false;
-    if (text >> position[0] >> position[1] >> position[2] >> heading >> speed >> engaged >>
-        battery >> payload >> connected) {
-      ingest_->push("nav.position", position);
-      ingest_->push("nav.heading", heading);
-      ingest_->push("nav.speed", speed);
-      ingest_->push("autopilot.engaged", engaged);
-      ingest_->push("engineering.battery", battery);
-      ingest_->push("payload.active", payload);
-      ingest_->push("comms.connected", connected);
+    text >> position[0] >> position[1] >> position[2] >> heading >> speed >> engaged >> battery >>
+        payload >> connected;
+    if (!text) {
+      return false;
     }
+    ingest_->push("nav.position", position);
+    ingest_->push("nav.heading", heading);
+    ingest_->push("nav.speed", speed);
+    ingest_->push("autopilot.engaged", engaged);
+    ingest_->push("engineering.battery", battery);
+    ingest_->push("payload.active", payload);
+    ingest_->push("comms.connected", connected);
+    return true;
   }
 
   poseidon::Ingest* ingest_;
   std::string vehicle_;
+  std::string bridge_;  // host:port
   Socket socket_;
   std::jthread listener_;  // last, so it stops before what it uses
 };

@@ -1,5 +1,4 @@
-# The same Core as platform.yaml, flying vehicle auv0 of a HoloOcean world: see
-# plugins/holoocean/README.md. The bridge runs on this machine, outside the container.
+# The same Core as platform.yaml, flying a HoloOcean vehicle: see plugins/holoocean/README.md.
 core:
   id: 7c3e1a52-4b8d-4f0e-9a61-d2f5c8b7e394
   name: auv1

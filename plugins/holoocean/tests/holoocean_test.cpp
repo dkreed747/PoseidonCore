@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 #include "poseidon/platform.hpp"
@@ -140,9 +141,14 @@ TEST_F(HoloOceanTest, OutlivesABridgeThatIsNotThere) {
   Settings settings = bridge.settings();
   settings["port"] = std::int64_t{1};  // nobody listens: each send is refused
   const auto adapter = make(settings);
-  for (int tick = 0; tick < 3; ++tick) {
+  testing::internal::CaptureStderr();
+  for (int tick = 0; tick < 15; ++tick) {
     EXPECT_NO_THROW(adapter->send(world));
+    std::this_thread::sleep_for(std::chrono::milliseconds{100});
   }
+  const std::string said = testing::internal::GetCapturedStderr();
+  EXPECT_NE(said.find("no telemetry of auv0 from 127.0.0.1:1."), std::string::npos) << said;
+  EXPECT_EQ(said.find("no telemetry"), said.rfind("no telemetry"));  // once
 }
 
 TEST_F(HoloOceanTest, RefusesSettingsItDoesNotKnow) {

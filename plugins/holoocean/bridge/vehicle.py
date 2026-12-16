@@ -6,8 +6,19 @@ from dataclasses import dataclass
 MAX_THRUST = 77.5  # N, each thruster. HoloOcean clamps there
 SILENCE = 1.0  # seconds without a word from the Core before the platform stops and surfaces
 MAX_SPEED = 2.0  # m/s through the water
-DAMPING = 31.0  # N per m/s. HoloOcean damps a HoveringAUV's speed over the ground
-DRAG = 2.0  # N per (m/s)^2, through the water, as HoloOcean applies it
+DAMPING = 31.0  # N per m/s: what HoloOcean holds a HoveringAUV back with
+DRAG = 2.0  # N per (m/s)^2: the same
+SPEED_GAIN = 150.0  # N of thrust per m/s too slow
+TURN_LIMIT = 20.0  # degrees: a larger turn is made no harder than this one
+TURN_GAIN = 1.5  # N per degree still to turn
+TURN_DAMPING = 1.2  # N per degree/s already turning
+DIVE_GAIN = 0.5  # m/s per metre still to dive
+DIVE_RATE = 0.4  # m/s, the fastest dive or climb
+HEAVE_GAIN = 400.0  # N per m/s too slow in the dive
+BATTERY = 500.0 * 3600  # J
+HOTEL, PAYLOAD = 20.0, 30.0  # W: drawn all the time, and while the payload is on
+PROPULSION = 100.0  # W at 1 m/s, grows with speed cubed
+RADIO_DEPTH = 1.0  # metres: the antenna is out of the water above it
 SURFACE = 0.4  # metres: the shallowest the autopilot goes. Out of the water the thrusters are cut
 
 
@@ -43,22 +54,15 @@ STOP = Setpoints(speed=0.0, depth=0.0)
 
 
 class Vehicle:
-    def __init__(self, current=(0.0, 0.0), battery=1.0, battery_wh=500.0, hotel_w=20.0,
-                 payload_w=30.0, propulsion_w=100.0, stop_at=math.inf):
-        self.current = current  # [north, east], m/s
-        self.battery = battery  # 0 to 1
-        self.battery_wh = battery_wh
-        self.hotel_w = hotel_w  # drawn all the time
-        self.payload_w = payload_w  # drawn while the payload is on
-        self.propulsion_w = propulsion_w  # drawn at 1 m/s, grows with speed cubed
-        self.stop_at = stop_at  # seconds: when the operator stops the vehicle
+    def __init__(self, battery=1.0):
+        self.battery = battery  # charge left, 0 to 1
         self.engaged = True  # following the setpoints
         self.payload = False
+        self.connected = False  # the radio reaches an operator
         self.time = 0.0
         self.heard = -math.inf  # when the Core last spoke
         self.setpoints = STOP
-        self.hold_heading = None
-        self.hold_depth = None
+        self.heading = self.depth = math.nan  # held while none is commanded
 
     @property
     def silent(self):
@@ -72,45 +76,29 @@ class Vehicle:
     def update(self, state, step):
         """Advances the platform by `step` seconds and returns the thrusters' forces."""
         self.time += step
-        # The platform's last word. A flat battery or the operator's stop ends it for good.
-        self.engaged = self.engaged and self.battery > 0 and self.time < self.stop_at
+        # The platform's last word. A flat battery ends it for good.
+        self.engaged = self.engaged and self.battery > 0
         wanted = self.setpoints if self.engaged and not self.silent else STOP
         self.payload = wanted.payload
+        self.connected = state.depth < RADIO_DEPTH
 
-        if self.hold_heading is None or math.isfinite(wanted.heading):
-            self.hold_heading = wanted.heading if math.isfinite(wanted.heading) else state.heading
-        if self.hold_depth is None or math.isfinite(wanted.depth):
-            self.hold_depth = wanted.depth if math.isfinite(wanted.depth) else state.depth
+        self.heading = next(filter(math.isfinite, (wanted.heading, self.heading, state.heading)))
+        self.depth = next(filter(math.isfinite, (wanted.depth, self.depth, state.depth)))
         speed = min(max(0.0, wanted.speed), MAX_SPEED) if math.isfinite(wanted.speed) else 0.0
 
         heading = math.radians(state.heading)
-        through_water = ((state.v_north - self.current[0]) * math.cos(heading)
-                         + (state.v_east - self.current[1]) * math.sin(heading))
+        ahead = state.v_north * math.cos(heading) + state.v_east * math.sin(heading)
         # Stopped, the thrusters are off and the vehicle drifts with the water.
         surge = (0.0 if speed == 0 else
-                 DAMPING * speed + DRAG * speed**2 + 150 * (speed - through_water))
-        turn = clamp(math.remainder(self.hold_heading - state.heading, 360), 20)
-        yaw = 1.5 * turn - 1.2 * state.turn_rate
-        dive = clamp(0.5 * (max(self.hold_depth, SURFACE) - state.depth), 0.4)
-        heave = 400 * (dive - state.v_down)
+                 DAMPING * speed + DRAG * speed**2 + SPEED_GAIN * (speed - ahead))
+        turn = clamp(math.remainder(self.heading - state.heading, 360), TURN_LIMIT)
+        yaw = TURN_GAIN * turn - TURN_DAMPING * state.turn_rate
+        dive = clamp(DIVE_GAIN * (max(self.depth, SURFACE) - state.depth), DIVE_RATE)
+        heave = HEAVE_GAIN * (dive - state.v_down)
 
-        watts = self.hotel_w + self.payload_w * self.payload + self.propulsion_w * speed**3
-        self.battery = max(0.0, self.battery - watts * step / 3600 / self.battery_wh)
+        watts = HOTEL + PAYLOAD * self.payload + PROPULSION * speed**3
+        self.battery = max(0.0, self.battery - watts * step / BATTERY)
         return thrusters(surge, yaw, heave)
-
-
-def felt(current, velocity):
-    """The current to ask HoloOcean for, [north, east], so that the vehicle feels `current`.
-
-    HoloOcean's current only acts through DRAG, which is far weaker than its DAMPING toward
-    standing still, so a vehicle hardly drifts. This is the current whose push is the one that
-    damping toward the moving water would give."""
-    water = [flow - over_ground for flow, over_ground in zip(current, velocity)]
-    through = DRAG * math.hypot(*water)
-    push = [DAMPING * flow + through * each for flow, each in zip(current, water)]
-    size = math.sqrt(DRAG * math.hypot(*push))
-    return [over_ground + (each / size if size else 0.0)
-            for over_ground, each in zip(velocity, push)]
 
 
 def thrusters(surge, yaw, heave):

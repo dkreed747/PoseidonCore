@@ -115,7 +115,5 @@ A platform is one `Io` that declares `platform_telemetry()` and `platform_comman
 
 ## HoloOcean
 
-`plugins/holoocean` is the Io named `holoocean`, and the Python bridge that runs beside the
-simulator and holds each vehicle's autopilot. The two meet over UDP. HoloOcean steps in real time,
-and the Core ticks by the clock. How to fly it, its settings and its wire are in
-`plugins/holoocean/README.md`.
+`plugins/holoocean` is the Io named `holoocean`, and the Python bridge beside HoloOcean that holds
+each vehicle's autopilot. How to fly it, its settings and its wire are in its `README.md`.
