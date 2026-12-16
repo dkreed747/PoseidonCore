@@ -46,6 +46,13 @@ struct Tree {
   std::vector<Tree> kids;
 };
 POSEIDON_STRUCT(Tree, "nav.Tree", name, kids)
+// A base class's fields are listed like the struct's own.
+struct Fix : Point {
+  double error = 0;
+  bool operator==(const Fix&) const = default;
+};
+POSEIDON_STRUCT(Fix, "nav.Fix", north, east, depth, error)
+
 struct Forest {
   Tree oak;
 };
@@ -140,6 +147,13 @@ TEST(Value, APlainValueGoesInAndComesBackTheSame) {
   EXPECT_EQ(from_value<Id>(Value{Id{{1, 2, 3}}}), (Id{{1, 2, 3}}));
   EXPECT_EQ(from_value<Vec>(Value{Vec{1, 2}}), (Vec{1, 2}));
   EXPECT_EQ(from_value<std::optional<int>>(Value{7}), 7);
+}
+
+TEST(Value, AStructCarriesItsBaseClassesFields) {
+  const nav::Fix fix{{.north = 1, .east = 2, .depth = 3}, 0.5};
+  EXPECT_EQ(type_of<nav::Fix>().names,
+            (std::vector<std::string>{"north", "east", "depth", "error"}));
+  EXPECT_EQ(from_value<nav::Fix>(Value{fix}), fix);
 }
 
 TEST(Value, ADescribedTypeIsHeldAsDescribedWhateverElseItConvertsTo) {

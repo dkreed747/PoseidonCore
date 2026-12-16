@@ -28,7 +28,8 @@
 //   enum class Gait { Walk, Run };
 //   POSEIDON_ENUM(Gait, "nav.Gait", Walk, Run)
 // - The line goes at namespace scope, in the type's own namespace. Not inside a class.
-// - The struct is default-constructible, with public fields that are not const.
+// - The struct is default-constructible, with public fields that are not const. A base class's
+//   fields are listed like its own.
 // - A field is bool, an integer, float or double, std::string, Id, Time, Duration, a struct or
 //   enum with its own line, or a std::optional or std::vector of those.
 // - A value from a file or a client must give every field that is not an optional. A C++ default
@@ -276,22 +277,27 @@ constexpr std::size_t listed(std::string_view list) {
   }
   return count;
 }
-// How many fields an aggregate has: the most values that initialise it.
+// How many fields an aggregate has, its base classes' among them: the most values that initialise
+// it. A value stands for any one field, and never for a whole base class.
+template <class T>
 struct Any {
-  template <class T>
-  operator T() const;  // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
+  template <class Field>
+    requires(!std::is_base_of_v<Field, T>)
+  operator Field() const;  // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
 };
 template <class T, class... Given>
 constexpr std::size_t fields() {
-  if constexpr (requires { T{Given{}..., Any{}}; }) {
-    return fields<T, Given..., Any>();
+  if constexpr (requires { T{Given{}..., Any<T>{}}; }) {
+    return fields<T, Given..., Any<T>>();
   } else {
     return sizeof...(Given);
   }
 }
-template <class T, class... Each>
-constexpr bool all_plain(const std::tuple<Each T::*...>& /*members*/) {
-  return (Plain<Each> && ...);
+template <class Class, class Field>
+Field field_of(Field Class::* member);
+template <class... Member>
+constexpr bool all_plain(const std::tuple<Member...>& /*members*/) {
+  return (Plain<decltype(field_of(std::declval<Member>()))> && ...);
 }
 
 template <DescribedType T>
