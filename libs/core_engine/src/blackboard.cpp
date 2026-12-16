@@ -12,7 +12,7 @@ Blackboard::Blackboard(const Registry& registry) {
         throw std::invalid_argument("world key '" + key.name + "' is declared twice");
       }
       if (key.failsafe) {
-        key.failsafe = coerce(*key.failsafe, key.type);  // the registry checked that it fits
+        key.failsafe = coerce(*key.failsafe, key.type).value();  // the registry checked it fits
       }
       slots_.emplace_back(std::move(key), role);
     }
@@ -59,15 +59,14 @@ const Value* Blackboard::get(std::string_view key) const {
 
 const Value& Blackboard::write(std::size_t index, const Value& value) {
   Slot& slot = slots_.at(index);
-  std::optional<Value> typed = coerce(value, slot.key.type);
+  auto typed = coerce(value, slot.key.type);
   if (!typed) {
-    throw std::runtime_error("key '" + slot.key.name + "' takes a " +
-                             std::string{type_name(slot.key.type)});
+    throw std::runtime_error("key '" + slot.key.name + "' " + typed.error());
   }
   if (slot.role == Slot::Role::Command && slot.value && slot.tick == tick_) {
     throw std::runtime_error("command key '" + slot.key.name + "' was written twice in one tick");
   }
-  slot.value = std::move(typed);
+  slot.value = *std::move(typed);
   slot.written = now_;
   slot.tick = tick_;
   return *slot.value;

@@ -1,6 +1,12 @@
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <expected>
 #include <format>
+#include <limits>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -44,6 +50,16 @@ bool distinct(std::vector<std::string> names) {
   return std::ranges::adjacent_find(names) == names.end() && std::ranges::all_of(names, identifier);
 }
 
+// "north, east" from {"north", "east"}.
+std::string joined(const std::vector<std::string>& names, std::string_view with) {
+  std::string all;
+  for (const std::string& name : names) {
+    all += all.empty() ? "" : with;
+    all += name;
+  }
+  return all;
+}
+
 void require(bool holds, const std::string& what) {
   if (!holds) {
     throw std::invalid_argument(what);
@@ -59,8 +75,8 @@ void check(const NodeManifest& manifest) {
     require(names.insert(port.name).second, where + ": duplicate port");
     require(malformed(port.type).empty(), where + ": " + std::string{malformed(port.type)});
     if (const auto* literal = std::get_if<Value>(&port.fallback)) {
-      const std::optional<Value> typed = coerce(*literal, port.type);
-      require(typed.has_value(), where + ": default is not a " + type_name(port.type));
+      const auto typed = coerce(*literal, port.type);
+      require(typed.has_value(), where + ": default " + typed.error_or(""));
       const std::string_view wanted = typed ? unmet(port, *typed) : "";
       require(wanted.empty(), where + ": default must be " + std::string{wanted});
     }
@@ -76,8 +92,10 @@ void check(const IoManifest& manifest) {
       require(names.insert(key.name).second, where + " is declared twice");
       require(malformed(key.type).empty(), where + ": " + std::string{malformed(key.type)});
       require(key.max_age_s >= 0, where + " needs a max age of zero or more");  // false for NaN
-      require(!key.failsafe || coerce(*key.failsafe, key.type).has_value(),
-              where + " has a failsafe that is not a " + type_name(key.type));
+      if (key.failsafe) {
+        const auto fitted = coerce(*key.failsafe, key.type);
+        require(fitted.has_value(), where + ": failsafe " + fitted.error_or(""));
+      }
     }
   }
 }
@@ -130,7 +148,62 @@ std::string_view malformed(const Type& type) {
       return wrong;
     }
   }
+  if (type.defaults.size() != fields) {
+    return "a struct, and nothing else, has one default per field";
+  }
+  for (std::size_t at = 0; at < fields; ++at) {
+    const Value& given = type.defaults[at];
+    if (coerce(given, type.args[at]).transform(to_text) != to_text(given)) {
+      return "a default is in its field's own form: 1.0 for a float, every field of a struct";
+    }
+  }
   return "";
+}
+
+bool Type::operator==(const Type& other) const {
+  return kind == other.kind && args == other.args && name == other.name && names == other.names &&
+         std::ranges::equal(defaults, other.defaults, {}, to_text, to_text);
+}
+
+namespace {
+// Never out of bounds, so a malformed type can be shown too.
+void describe(std::string& out, const Type& type) {
+  const bool named = type.kind == Type::Struct || type.kind == Type::Enum;
+  out += named ? type.name : kKindNames.at(std::to_underlying(type.kind));
+  if (type.kind == Type::Enum) {
+    out += "(" + joined(type.names, ",") + ")";
+  } else if (type.kind == Type::Struct) {
+    out += '{';
+    for (std::size_t at = 0; at < type.names.size(); ++at) {
+      out += (at == 0 ? "" : ",") + type.names[at] + ":";
+      if (at < type.args.size()) {
+        describe(out, type.args[at]);
+      }
+      out += "=" + (at < type.defaults.size() ? to_text(type.defaults[at]) : "");
+    }
+    out += '}';
+  } else if (!type.args.empty()) {
+    out += '<';
+    describe(out, type.args.front());
+    out += '>';
+  }
+}
+}  // namespace
+
+std::string described(const Type& type) {
+  std::string out;
+  describe(out, type);
+  return out;
+}
+
+std::uint32_t type_hash(const Type& type) {
+  constexpr std::uint32_t kBasis = 2166136261U;
+  constexpr std::uint32_t kPrime = 16777619U;
+  std::uint32_t hash = kBasis;
+  for (const char byte : described(type)) {
+    hash = (hash ^ static_cast<std::uint8_t>(byte)) * kPrime;
+  }
+  return hash;
 }
 
 std::vector<std::string> detail::split_names(std::string_view listed) {
@@ -145,50 +218,318 @@ std::vector<std::string> detail::split_names(std::string_view listed) {
 
 std::string detail::in_field(std::string_view name, std::string_view what) {
   constexpr std::string_view kInner = "field '";
-  return what.starts_with(kInner) ? std::format("field '{}.{}", name, what.substr(kInner.size()))
-                                  : std::format("field '{}' {}", name, what);
+  if (!what.starts_with(kInner)) {
+    return std::format("field '{}' {}", name, what);
+  }
+  what.remove_prefix(kInner.size());
+  return std::format("field '{}{}{}", name, what.starts_with('[') ? "" : ".", what);
 }
 
 namespace {
-std::optional<Value> coerce(const List& list, const Type& item) {
+template <class... Fn>
+struct Overloaded : Fn... {
+  using Fn::operator()...;
+};
+
+// A duration's units, longest first, in nanoseconds.
+constexpr std::array<std::pair<std::string_view, std::int64_t>, 6> kUnits{{
+    {"h", 3'600'000'000'000},
+    {"min", 60'000'000'000},
+    {"s", 1'000'000'000},
+    {"ms", 1'000'000},
+    {"us", 1'000},
+    {"ns", 1},
+}};
+constexpr std::string_view kDigits = "0123456789";
+
+// The number a text of digits is, with a sign in front if `sign` is set.
+std::optional<std::int64_t> whole(std::string_view text, bool sign = false) {
+  std::int64_t number = 0;
+  const std::string_view digits = text.substr(sign && text.starts_with('-') ? 1 : 0);
+  if (digits.empty() || digits.find_first_not_of(kDigits) != std::string_view::npos ||
+      std::from_chars(std::to_address(text.begin()), std::to_address(text.end()), number).ec !=
+          std::errc{}) {
+    return std::nullopt;
+  }
+  return number;
+}
+
+// The longest unit that counts it whole: 90s, not 1min and a half.
+std::string text_of(Duration length) {
+  const auto* unit = std::ranges::find_if(
+      kUnits, [&](const auto& each) { return length.count() % each.second == 0; });
+  return length.count() == 0 ? "0s"
+                             : std::format("{}{}", length.count() / unit->second, unit->first);
+}
+std::optional<Duration> duration_from(std::string_view text) {
+  const std::size_t digits = text.find_first_not_of(kDigits, text.starts_with('-') ? 1 : 0);
+  const auto* unit = std::ranges::find(kUnits, text.substr(std::min(digits, text.size())),
+                                       &std::pair<std::string_view, std::int64_t>::first);
+  const std::optional<std::int64_t> count = whole(text.substr(0, digits), true);
+  if (unit == kUnits.end() || !count) {
+    return std::nullopt;
+  }
+  // Every count a Duration can hold, its least included.
+  if (*count > Duration::max().count() / unit->second ||
+      *count < Duration::min().count() / unit->second) {
+    return std::nullopt;
+  }
+  return Duration{*count * unit->second};
+}
+
+// A time as whole seconds since 1970 and the nanoseconds after them. Its least and its most are
+// compared in this form, where no sum can overflow.
+constexpr std::int64_t kSecond = 1'000'000'000;
+std::pair<std::int64_t, std::int64_t> split(Time time) {
+  const std::int64_t count = time.time_since_epoch().count();
+  const std::int64_t after = ((count % kSecond) + kSecond) % kSecond;
+  return {(count / kSecond) - (count % kSecond < 0 ? 1 : 0), after};
+}
+
+// Seconds are written with as many decimals as they have, up to nine. Worked from the split
+// form: the library's own formatting overflows at the least time.
+std::string text_of(Time time) {
+  constexpr std::int64_t kDay = 86'400;
+  const auto [since, nanos] = split(time);
+  const std::int64_t clock = ((since % kDay) + kDay) % kDay;  // seconds into its day
+  using namespace std::chrono;
+  const year_month_day date{sys_days{days{static_cast<int>((since - clock) / kDay)}}};
+  std::string text =
+      std::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:09}", static_cast<int>(date.year()),
+                  static_cast<unsigned>(date.month()), static_cast<unsigned>(date.day()),
+                  clock / 3600, clock / 60 % 60, clock % 60, nanos);
+  text.erase(text.find_last_not_of('0') + 1);
+  text.erase(text.find_last_not_of('.') + 1);
+  return text + "Z";
+}
+std::optional<Time> time_from(std::string_view text) {
+  constexpr std::string_view kLayout = "0000-00-00T00:00:00";
+  constexpr std::size_t kMostDecimals = 9;
+  std::string layout{text.substr(0, kLayout.size())};
+  std::ranges::replace_if(layout, [](char each) { return kDigits.contains(each); }, '0');
+  std::string_view decimals = text.substr(std::min(kLayout.size(), text.size()));
+  if (layout != kLayout || !decimals.ends_with('Z')) {
+    return std::nullopt;
+  }
+  decimals.remove_suffix(1);
+  std::int64_t nanos = 0;
+  if (!decimals.empty()) {
+    const std::optional<std::int64_t> given = whole(decimals.substr(1));
+    if (decimals.front() != '.' || decimals.size() > kMostDecimals + 1 || !given) {
+      return std::nullopt;
+    }
+    nanos = *given;
+    for (std::size_t place = decimals.size() - 1; place < kMostDecimals; ++place) {
+      nanos *= 10;
+    }
+  }
+  const auto part = [&](std::size_t from, std::size_t count) {
+    return static_cast<unsigned>(whole(text.substr(from, count)).value_or(0));
+  };
+  using namespace std::chrono;
+  const year_month_day date{year{static_cast<int>(part(0, 4))}, month{part(5, 2)}, day{part(8, 2)}};
+  const std::array clock{part(11, 2), part(14, 2), part(17, 2)};
+  if (!date.ok() || clock[0] > 23 || clock[1] > 59 || clock[2] > 59) {
+    return std::nullopt;
+  }
+  // Nanoseconds in 64 bits reach from 1677-09-21 to 2262-04-11, to the nanosecond.
+  const sys_seconds second =
+      sys_days{date} + hours{clock[0]} + minutes{clock[1]} + seconds{clock[2]};
+  const std::int64_t since = second.time_since_epoch().count();
+  if (const std::pair given{since, nanos};
+      given < split(Time::min()) || given > split(Time::max())) {
+    return std::nullopt;
+  }
+  // Before 1970 the sum is taken from the second after, or its first step could overflow.
+  return Time{Duration{since < 0 ? ((since + 1) * kSecond) + (nanos - kSecond)
+                                 : (since * kSecond) + nanos}};
+}
+
+std::string text_of(const Id& uuid) {
+  std::string text;
+  for (std::size_t at = 0; at < uuid.bytes.size(); ++at) {
+    text += std::format("{}{:02x}", at == 4 || at == 6 || at == 8 || at == 10 ? "-" : "",
+                        uuid.bytes.at(at));
+  }
+  return text;
+}
+std::optional<Id> id_from(std::string_view text) {
+  constexpr std::string_view kLayout = "00000000-0000-0000-0000-000000000000";
+  constexpr std::string_view kHex = "0123456789abcdefABCDEF";
+  std::string digits;
+  for (std::size_t at = 0; at < text.size() && text.size() == kLayout.size(); ++at) {
+    if (kLayout.at(at) == '0' && kHex.contains(text.at(at))) {
+      digits += text.at(at);
+    } else if (kLayout.at(at) != text.at(at)) {
+      return std::nullopt;
+    }
+  }
+  Id uuid;
+  if (digits.size() != 2 * uuid.bytes.size()) {
+    return std::nullopt;
+  }
+  for (std::size_t at = 0; at < uuid.bytes.size(); ++at) {
+    uuid.bytes.at(at) = static_cast<std::uint8_t>(std::stoi(digits.substr(2 * at, 2), nullptr, 16));
+  }
+  return uuid;
+}
+
+std::string text_of(double number) {
+  if (std::isnan(number)) {
+    return ".nan";
+  }
+  if (std::isinf(number)) {
+    return number < 0 ? "-.inf" : ".inf";
+  }
+  const std::string text = std::format("{}", number);
+  return text.find_first_of(".e") == std::string::npos ? text + ".0" : text;
+}
+std::string text_of(const std::string& text) {
+  std::string quoted = "\"";
+  for (const char each : text) {
+    constexpr std::string_view kBreaks = "\n\r\t";
+    constexpr std::array<std::string_view, 3> kEscapes{"\\n", "\\r", "\\t"};
+    if (const std::size_t found = kBreaks.find(each); found != std::string_view::npos) {
+      quoted += kEscapes.at(found);
+    } else {
+      quoted += each == '"' || each == '\\' ? std::format("\\{}", each) : std::string{each};
+    }
+  }
+  return quoted + "\"";
+}
+}  // namespace
+
+std::string to_text(const Value& value) {
+  return std::visit(Overloaded{
+                        [](std::monostate /*nothing*/) -> std::string { return "~"; },
+                        [](bool flag) -> std::string { return flag ? "true" : "false"; },
+                        [](std::int64_t number) -> std::string { return std::to_string(number); },
+                        [](const List& list) -> std::string {
+                          std::string items;
+                          for (const Value& item : list) {
+                            items += (items.empty() ? "" : ", ") + to_text(item);
+                          }
+                          return "[" + items + "]";
+                        },
+                        [](const Record& record) -> std::string {
+                          std::string fields;
+                          for (const Field& field : record) {
+                            fields += (fields.empty() ? "" : ", ") + field.name + ": " +
+                                      to_text(field.value);
+                          }
+                          return "{" + fields + "}";
+                        },
+                        [](const auto& scalar) -> std::string { return text_of(scalar); },
+                    },
+                    static_cast<const detail::Shapes&>(value));
+}
+
+namespace {
+using Fitted = std::expected<Value, std::string>;
+
+Fitted wrong_shape(const Value& value, const Type& type) {
+  return std::unexpected{
+      std::format("holds {}, not the {} wanted", shape_name(value), type_name(type))};
+}
+
+Fitted coerce(const List& list, const Type& item) {
   List typed;
   for (const Value& each : list) {
-    std::optional<Value> fitted = coerce(each, item);
+    Fitted fitted = coerce(each, item);
     if (!fitted) {
-      return std::nullopt;
+      return std::unexpected{detail::in_field(std::format("[{}]", typed.size()), fitted.error())};
     }
     typed.push_back(*std::move(fitted));
   }
   return typed;
 }
-std::optional<Value> coerce(const Record& record, const Type& type) {
+
+// Why a record with a field too many does not fit: a field the type lacks, or one given twice.
+std::string stray(const Record& record, const Type& type) {
+  for (const Field& field : record) {
+    if (!std::ranges::contains(type.names, field.name)) {
+      return std::format("holds a field '{}', not one of {}: {}", field.name, type.name,
+                         joined(type.names, ", "));
+    }
+    if (std::ranges::count(record, field.name, &Field::name) > 1) {
+      return std::format("holds field '{}' twice", field.name);
+    }
+  }
+  return "holds a field too many";
+}
+
+// The type's fields in their order, each as given or else its default.
+Fitted coerce(const Record& record, const Type& type) {
   Record typed;
+  typed.reserve(type.names.size());
   std::size_t used = 0;
   for (std::size_t at = 0; at < type.names.size(); ++at) {
-    const auto found = std::ranges::find(record, type.names[at], &Field::name);
-    used += found == record.end() ? 0 : 1;
-    std::optional<Value> value =
-        coerce(found == record.end() ? Value{} : found->value, type.args[at]);
-    if (!value) {
-      return std::nullopt;
+    const auto given = std::ranges::find(record, type.names[at], &Field::name);
+    if (given == record.end()) {
+      typed.push_back({.name = type.names[at], .value = type.defaults[at]});
+      continue;
     }
-    typed.push_back({.name = type.names[at], .value = *std::move(value)});
+    ++used;
+    Fitted fitted = coerce(given->value, type.args[at]);
+    if (!fitted) {
+      return std::unexpected{detail::in_field(given->name, fitted.error())};
+    }
+    typed.push_back({.name = type.names[at], .value = *std::move(fitted)});
   }
-  // Every field given is one the type has. The type's names are distinct, so none came twice
-  // unless the record is longer than what was used.
-  return used == record.size() ? std::optional<Value>{std::move(typed)} : std::nullopt;
+  if (used != record.size()) {
+    return std::unexpected{stray(record, type)};
+  }
+  return typed;
+}
+
+// What an id, a time or a duration looks like, to say to whoever wrote something else.
+std::string_view like(Type::Kind kind) {
+  if (kind == Type::Id) {
+    return "an id such as 123e4567-e89b-12d3-a456-426614174000";
+  }
+  return kind == Type::Time ? "a time such as 2026-12-16T05:19:17Z"
+                            : "a duration such as 90s: a whole count and ns, us, ms, s, min or h";
+}
+// What was read from a text, or that the text is not one. A Value made from an empty optional
+// would be a value, of nothing, so the optional is asked here.
+template <class T>
+Fitted read_as(const std::optional<T>& read, const std::string& text, Type::Kind kind) {
+  if (!read) {
+    return std::unexpected{std::format("holds {}, not {}", text_of(text), like(kind))};
+  }
+  return *read;
+}
+// An id, a time or a duration from its text.
+Fitted from_text(const std::string& text, Type::Kind kind) {
+  if (kind == Type::Id) {
+    return read_as(id_from(text), text, kind);
+  }
+  return kind == Type::Time ? read_as(time_from(text), text, kind)
+                            : read_as(duration_from(text), text, kind);
 }
 }  // namespace
 
-std::optional<Value> coerce(const Value& value, const Type& type) {
+Fitted coerce(const Value& value, const Type& type) {
   const bool wraps = type.kind == Type::Optional || type.kind == Type::List;
-  if (type.args.size() != (wraps ? 1 : type.names.size()) && type.kind != Type::Enum) {
-    return std::nullopt;  // malformed
+  const std::size_t fields = type.kind == Type::Struct ? type.names.size() : 0;
+  if (type.args.size() != (wraps ? 1 : fields) || type.defaults.size() != fields) {
+    return std::unexpected{"is of a malformed type"};
   }
+  const auto* text = std::get_if<std::string>(&value);
   switch (type.kind) {
     case Type::Float:
-      if (const auto* whole = std::get_if<std::int64_t>(&value)) {
-        return static_cast<double>(*whole);
+      if (const auto* number = std::get_if<std::int64_t>(&value)) {
+        return static_cast<double>(*number);
+      }
+      break;
+    case Type::Id:
+    case Type::Time:
+    case Type::Duration:
+      if (text != nullptr) {
+        return from_text(*text, type.kind);
+      }
+      if (value.index() != std::to_underlying(type.kind) + 1U) {  // 90, for a duration
+        return std::unexpected{std::format("holds {}, not {}", shape_name(value), like(type.kind))};
       }
       break;
     case Type::Optional:
@@ -197,22 +538,27 @@ std::optional<Value> coerce(const Value& value, const Type& type) {
       if (const auto* list = std::get_if<List>(&value)) {
         return coerce(*list, type.args.front());
       }
-      return std::nullopt;
+      return wrong_shape(value, type);
     case Type::Struct:
       if (const auto* record = std::get_if<Record>(&value)) {
         return coerce(*record, type);
       }
-      return std::nullopt;
+      return wrong_shape(value, type);
     case Type::Enum:
-      if (const auto* symbol = std::get_if<std::string>(&value)) {
-        return std::ranges::contains(type.names, *symbol) ? std::optional{value} : std::nullopt;
+      if (text == nullptr) {
+        return wrong_shape(value, type);
       }
-      return std::nullopt;
+      if (!std::ranges::contains(type.names, *text)) {
+        return std::unexpected{std::format("holds {}, not one of {}: {}", text_of(*text), type.name,
+                                           joined(type.names, ", "))};
+      }
+      return value;
     default:
       break;
   }
   // A scalar is held as the alternative after monostate, in the order of Type::Kind.
-  return value.index() == std::to_underlying(type.kind) + 1U ? std::optional{value} : std::nullopt;
+  return value.index() == std::to_underlying(type.kind) + 1U ? Fitted{value}
+                                                             : wrong_shape(value, type);
 }
 
 namespace {
@@ -221,8 +567,10 @@ using Types = std::map<std::string, Type, std::less<>>;
 // Adds the structs and enums a type uses. One name is one description, whoever declares it.
 void learn(Types& types, const Type& type) {
   if (!type.name.empty()) {
-    require(types.emplace(type.name, type).first->second == type,
-            "type '" + type.name + "' is already registered by another plugin with other fields");
+    const Type& known = types.emplace(type.name, type).first->second;
+    require(known == type, std::format("type '{}' is already registered by another plugin as {}, "
+                                       "not {}",
+                                       type.name, described(known), described(type)));
   }
   for (const Type& arg : type.args) {
     learn(types, arg);

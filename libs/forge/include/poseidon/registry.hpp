@@ -22,7 +22,7 @@
 namespace poseidon {
 
 // Bumped on any change that breaks a built plugin. The Core refuses a plugin built for another.
-inline constexpr int kForgeAbi = 4;  // 4: ports are members of the node (ADR 0004)
+inline constexpr int kForgeAbi = 5;  // 5: a struct's type carries its fields' defaults
 
 struct NodeManifest {
   std::string name;  // the `type:` in a tree

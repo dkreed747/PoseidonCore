@@ -89,7 +89,7 @@ are not in the repository yet.
 | A live edit keeps a node whose chain of parents is unchanged | It keeps a node whose ID, type and bindings are unchanged and whose already ticked children are the same | A child can come or go behind the running one |
 | Write-conflict mode is a setting | A second write to a command key in a tick is always refused | One rule to learn |
 | A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it goes to the platform's plugin and the guard tree (ADR 0006) |
-| Typed ports from a closed type system | The value form and type descriptions (build order 1). Ports are still a table by name, and files and the wire carry the old five types | Decided: ADR 0004, build order 2 and 3 |
+| Typed ports from a closed type system | The value form, type descriptions with defaults and a hash, typed port members. Files and the wire carry the old five types | Decided: ADR 0004, build order 3 |
 | An authority model with roles | One holder of control, taken by any client | Decided: ADR 0003 |
 | Saving trees, revisions that identify content | Trees are files put in the folder by hand. Edits and revisions last until the Core restarts | Decided: ADR 0005 |
 | Restart: resume, fallback or idle | Fallback or idle | Decided: ADR 0007 |
@@ -109,7 +109,7 @@ flowchart LR
 
 | # | PR | ADR | Why here |
 | --- | --- | --- | --- |
-| 1 to 3 | Types. **1 is built** | 0004 | Every later contract carries typed values |
+| 1 to 3 | Types. **1 and 2 are built, 3 in part**: field defaults and the type hash | 0004 | Every later contract carries typed values |
 | 4, 5 | Mission identity | 0005 | Resume, the guard tree and peer tasking name a mission by hash |
 | 6 | API thread | 0008 | Save compiles and writes to disk, which the tick must not pay for |
 | 7 | Authority | 0003 | The guard needs a supervisor |
@@ -118,4 +118,4 @@ flowchart LR
 
 ## Not built
 
-Multi-agent (ADR 0002), a HoloOcean adapter, and build order 2 to 9.
+Multi-agent (ADR 0002), a HoloOcean adapter, the rest of build order 3, and build order 4 to 9.

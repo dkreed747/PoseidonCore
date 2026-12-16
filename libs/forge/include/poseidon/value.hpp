@@ -6,6 +6,8 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
+#include <format>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -32,42 +34,12 @@
 //   fields are listed like its own.
 // - A field is bool, an integer, float or double, std::string, Id, Time, Duration, a struct or
 //   enum with its own line, or a std::optional or std::vector of those.
-// - A value from a file or a client must give every field that is not an optional. A C++ default
-//   (radius = 5) does not fill one in.
+// - A value from a file or a client may leave fields out. Each takes its C++ default, as in
+//   `Waypoint{.at = ...}`: radius is 5 and note is empty. The defaults are part of the type, so
+//   an enum field's default is a value its line lists: `Gait gait = Gait::Walk;`.
 // Then a port carries it: `In<Waypoint> target{this, "target", "Where to go"};` in a node class,
 // read in a tick as `target(ctx)`. See node.hpp.
 namespace poseidon {
-
-// What a port or a key takes. Compared by value: two structs are the same type when their names,
-// field names and field types all match.
-struct Type {
-  enum class Kind : std::uint8_t {
-    Bool,
-    Int,
-    Float,
-    String,
-    Id,        // a UUID
-    Time,      // wall time
-    Duration,  // a length of time
-    Optional,  // of args[0]: that, or nothing
-    List,      // of args[0]
-    Struct,    // `name`, with fields `names` of types `args`
-    Enum,      // `name`, one of `names`
-    // A new kind goes here, at the end: the scalars' numbers are their places in Value.
-  };
-  using enum Kind;  // so Type::Float is a kind, and converts to the type
-
-  // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
-  Type(Kind kind, std::vector<Type> args = {}, std::string name = {},
-       std::vector<std::string> names = {})
-      : kind{kind}, args{std::move(args)}, name{std::move(name)}, names{std::move(names)} {}
-
-  Kind kind;
-  std::vector<Type> args;
-  std::string name;  // of a struct or enum, as `namespace.Name`
-  std::vector<std::string> names;
-  bool operator==(const Type&) const = default;
-};
 
 struct Id {
   std::array<std::uint8_t, 16> bytes{};
@@ -120,6 +92,51 @@ struct Value : detail::Shapes {
   Value(const char* text);  // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
   Value(std::nullptr_t) = delete;
 };
+struct Field {
+  std::string name;
+  Value value;
+  bool operator==(const Field&) const = default;
+};
+
+// What a port or a key takes. Compared by value: two structs are the same type when their names,
+// field names, field types and field defaults all match.
+struct Type {
+  enum class Kind : std::uint8_t {
+    Bool,
+    Int,
+    Float,
+    String,
+    Id,        // a UUID
+    Time,      // wall time
+    Duration,  // a length of time
+    Optional,  // of args[0]: that, or nothing
+    List,      // of args[0]
+    Struct,    // `name`, with fields `names` of types `args`
+    Enum,      // `name`, one of `names`
+    // A new kind goes here, at the end: the scalars' numbers are their places in Value.
+  };
+  using enum Kind;  // so Type::Float is a kind, and converts to the type
+
+  // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
+  Type(Kind kind, std::vector<Type> args = {}, std::string name = {},
+       std::vector<std::string> names = {}, std::vector<Value> defaults = {})
+      : kind{kind},
+        args{std::move(args)},
+        name{std::move(name)},
+        names{std::move(names)},
+        defaults(std::move(defaults)) {}  // not braces: a list is itself a Value
+
+  Kind kind;
+  std::vector<Type> args;
+  std::string name;  // of a struct or enum, as `namespace.Name`
+  std::vector<std::string> names;
+  // Of a struct: what each field is in a value that leaves it out, in the field's own form. From
+  // the C++ struct, they are what `T{}` holds.
+  std::vector<Value> defaults;
+  // Defaults are compared as text, so a field that defaults to NaN is still the same type.
+  POSEIDON_FORGE_EXPORT bool operator==(const Type& other) const;
+};
+
 // coerce relies on a scalar's alternative being its kind's number plus one.
 static_assert(
     std::is_same_v<
@@ -127,12 +144,6 @@ static_assert(
         Duration> &&
     std::is_same_v<std::variant_alternative_t<std::to_underlying(Type::Bool) + 1, detail::Shapes>,
                    bool>);
-struct Field {
-  std::string name;
-  Value value;
-  bool operator==(const Field&) const = default;
-};
-
 // Defined here, where a record's fields are a complete type.
 inline Value::Value() = default;
 template <class T>
@@ -151,10 +162,31 @@ POSEIDON_FORGE_EXPORT std::optional<Type> type_from_name(std::string_view name);
 // What is wrong with a type a plugin or a file declared, or nothing.
 POSEIDON_FORGE_EXPORT std::string_view malformed(const Type& type);
 
-// The value as `type`, or nothing if it does not fit. An int fits a float, fields may come in any
-// order, and a missing optional field is nothing. The result is in the type's own form, which is
-// what the blackboard holds and a node reads. Nothing fits a malformed type.
-POSEIDON_FORGE_EXPORT std::optional<Value> coerce(const Value& value, const Type& type);
+// The value as `type`, or why it does not fit, in words that follow the name of what held it:
+// "field 'at.north' holds a string, not the float wanted". An int fits a float, a struct's fields
+// may come in any order and one left out takes the type's default, and an id, a time or a duration
+// may come as its text. The result is in the type's own form, which is what the blackboard holds
+// and a node reads. Nothing fits a malformed type.
+POSEIDON_FORGE_EXPORT std::expected<Value, std::string> coerce(const Value& value,
+                                                               const Type& type);
+
+// A value on one line, as a mission file writes it: true, 3, 1.5, "text", [1, 2], {north: 1.0},
+// ~ for nothing. An id is 8-4-4-4-12 hex digits, a time is UTC as 2026-12-16T05:19:17Z with up to
+// nine decimals of a second, a duration is a whole count and a unit: 90s, 1500ms. The units are
+// ns, us, ms, s, min and h. coerce reads those three back from a string, every one that a Time
+// or a Duration can hold. A float is the shortest text that reads back the same, as std::format
+// writes it (1e+06, not 1000000.0), and a string escapes only " \ and line ends and tabs.
+POSEIDON_FORGE_EXPORT std::string to_text(const Value& value);
+
+// A type's identity beside its name: a hash of its whole description, which is its name, its
+// fields or symbols in order, their types and their defaults, and the same of every struct and
+// enum inside it. Two plugins, or two Cores, mean the same type when name and hash agree. It is
+// FNV-1a, 32 bits, over the text described() gives. Another language computes the same hash only
+// if it spells a default as to_text does, floats above all.
+POSEIDON_FORGE_EXPORT std::uint32_t type_hash(const Type& type);
+// What type_hash hashes: `nav.Waypoint{at:nav.Point{north:float=0.0,...}={...},radius:float=5.0}`,
+// `nav.Gait(Transit,Survey)`, `list<float>`.
+POSEIDON_FORGE_EXPORT std::string described(const Type& type);
 
 // What a value is, in a word: nothing, a bool, an int, a float, a string, a list, a struct.
 POSEIDON_FORGE_EXPORT std::string_view shape_name(const Value& value);
@@ -183,6 +215,12 @@ using Vec = std::vector<double>;
 
 // ---- The conversions. Nothing below is for a plugin author to call. ----
 namespace detail {
+
+// "one, two" as {"one", "two"}.
+POSEIDON_FORGE_EXPORT std::vector<std::string> split_names(std::string_view listed);
+// A refusal one field further out: "field 'at' holds ...", and around that "field 'leg.at' holds
+// ...". An item of a list is named by its place: "field 'route[2].north' holds ...".
+POSEIDON_FORGE_EXPORT std::string in_field(std::string_view name, std::string_view what);
 
 template <class T, Type::Kind kind>
 struct Same {
@@ -246,7 +284,11 @@ struct Convert<std::vector<T>> {
   static std::vector<T> from(const Value& value) {
     std::vector<T> plain;
     for (const Value& item : std::get<List>(value)) {
-      plain.push_back(from_value<T>(item));
+      try {
+        plain.push_back(from_value<T>(item));
+      } catch (const std::exception& error) {
+        throw std::invalid_argument(in_field(std::format("[{}]", plain.size()), error.what()));
+      }
     }
     return plain;
   }
@@ -260,11 +302,6 @@ struct Described {
   std::string_view listed;
   Members members;
 };
-// "one, two" as {"one", "two"}.
-POSEIDON_FORGE_EXPORT std::vector<std::string> split_names(std::string_view listed);
-// A refusal one field further out: "field 'at' holds ...", and around that "field 'leg.at' holds
-// ...".
-POSEIDON_FORGE_EXPORT std::string in_field(std::string_view name, std::string_view what);
 
 template <class T>
 concept DescribedType = requires(const T* none) { poseidon_describe(none); };
@@ -351,7 +388,9 @@ struct Convert<T> {
     static const std::vector<std::string> kNames = split_names(poseidon_describe(none).listed);
     return kNames;
   }
-  // A struct that holds itself, in a list or an optional, has no type: this throws.
+  // Described once, so a default that differs from one `T{}` to the next (a clock, a counter)
+  // is still one type. A struct that holds itself, in a list or an optional, has no type: this
+  // throws, each time it is asked.
   static Type type() {
     thread_local bool describing = false;
     if (describing) {
@@ -359,29 +398,28 @@ struct Convert<T> {
     }
     describing = true;
     try {
-      Type type = std::apply(
-          [](auto... member) {
-            return Type{Type::Struct,
-                        {type_of<std::remove_cvref_t<decltype(std::declval<T>().*member)>>()...},
-                        std::string{poseidon_describe(none).name},
-                        names()};
-          },
-          poseidon_describe(none).members);
+      static const Type kType = describe();
       describing = false;
-      return type;
+      return kType;
     } catch (...) {
       describing = false;
       throw;
     }
   }
+  // A field that cannot be carried, an enum value its line leaves out, is named.
   static Value to(const T& plain) {
     Record record;
     record.reserve(names().size());
-    std::apply(
-        [&](auto... member) {
-          (record.push_back({.name = names()[record.size()], .value = plain.*member}), ...);
-        },
-        poseidon_describe(none).members);
+    const auto carry = [&](const auto& field) {
+      const std::string& name = names()[record.size()];
+      try {
+        record.push_back({.name = name, .value = field});
+      } catch (const std::exception& error) {
+        throw std::out_of_range(in_field(name, error.what()));
+      }
+    };
+    std::apply([&](auto... member) { (carry(plain.*member), ...); },
+               poseidon_describe(none).members);
     return record;
   }
   static T from(const Value& value) {
@@ -407,6 +445,32 @@ struct Convert<T> {
   }
 
  private:
+  static Type describe() {
+    static_assert(std::default_initializable<T>,
+                  "A struct with a Poseidon type is made from nothing, `T{}`: its fields are the "
+                  "defaults. Give it a constructor that takes no arguments.");
+    const std::string name{poseidon_describe(none).name};
+    const T made{};  // its fields are the defaults. What its constructor throws is not ours to word
+    std::vector<Value> defaults;
+    try {
+      Value carried = to(made);
+      for (Field& field : std::get<Record>(carried)) {
+        defaults.push_back(std::move(field.value));
+      }
+    } catch (const std::exception& error) {
+      throw std::logic_error(name + ": the default of " + error.what() +
+                             ". Give the field a default that its type can carry");
+    }
+    return std::apply(
+        [&](auto... member) {
+          return Type{Type::Struct,
+                      {type_of<std::remove_cvref_t<decltype(std::declval<T>().*member)>>()...},
+                      name,
+                      names(),
+                      std::move(defaults)};
+        },
+        poseidon_describe(none).members);
+  }
   static constexpr const T* none = nullptr;
 };
 

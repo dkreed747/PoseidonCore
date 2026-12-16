@@ -157,8 +157,9 @@ root:
   const auto tree = compile(*def, registry);
   ASSERT_FALSE(tree.has_value());
   EXPECT_EQ(tree.error(),
-            (std::vector<std::string>{"node 2 (GoTo): port 'target' takes a list<float>",
-                                      "node 3 (Warp): unknown node type"}));
+            (std::vector<std::string>{
+                "node 2 (GoTo): port 'target' holds a string, not the list<float> wanted",
+                "node 3 (Warp): unknown node type"}));
 }
 
 TEST(Yaml, AFileThatIsNotAMissionIsRejected) {
@@ -293,7 +294,7 @@ root: { type: GoTo }
   ASSERT_FALSE(bad.has_value());
   EXPECT_EQ(bad.error(), (std::vector<std::string>{
                              "line 3: the file has a bad field 'kind'",
-                             "line 5: port 'speed' has a default that is not a float",
+                             "line 5: port 'speed' default holds a string, not the float wanted",
                              "line 5: port 'far' needs a type: bool, int, float, string or vec",
                              "line 5: port 'near' has a bad field 'units'",
                              "line 5: port 'near' needs a type: bool, int, float, string or vec",
@@ -365,7 +366,8 @@ root:
 )",
                       library),
             (std::vector<std::string>{
-                "node 1 (Leg): no port 'sped'", "node 1 (Leg): port 'target' takes a list<float>",
+                "node 1 (Leg): no port 'sped'",
+                "node 1 (Leg): port 'target' holds a string, not the list<float> wanted",
                 "node 1 (Leg): port 'done' is an output and cannot take a literal",
                 "node 4 (Leg): port 'target' is required",
                 "node 4 (Leg): port 'speed' is a float but key 'name' is a string",

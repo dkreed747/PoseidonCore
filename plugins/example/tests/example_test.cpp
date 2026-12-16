@@ -54,17 +54,28 @@ TEST_F(ExamplePlugin, AStructPortTakesALiteralWithFieldsInAnyOrderAndIntsForFloa
   EXPECT_DOUBLE_EQ(margin, 2);
 }
 
-TEST_F(ExamplePlugin, ALiteralThatIsNotTheStructIsRefusedBeforeItRuns) {
-  const auto tree =
-      compile({.name = "test",
-               .keys = {},
-               .root = {.type = "Within",
-                        .ports = {{"value", 1.0}, {"band", Record{{.name = "low", .value = 10}}}},
-                        .children = {}}},
-              registry);
-  ASSERT_FALSE(tree.has_value());
-  EXPECT_EQ(tree.error(),
-            std::vector<std::string>{"node 0 (Within): port 'band' takes a example.Band"});
+TEST_F(ExamplePlugin, AFieldALiteralLeavesOutTakesItsCppDefault) {
+  // Band's `high` is 0 in C++, so this band is from -5 to 0.
+  const Value band = Record{{.name = "low", .value = -5}};
+  EXPECT_EQ(within({{"value", -1.0}, {"band", band}}), Status::Success);
+  EXPECT_DOUBLE_EQ(margin, 1);
+}
+
+TEST_F(ExamplePlugin, ALiteralThatIsNotTheStructIsRefusedBeforeItRunsAndNamesTheField) {
+  const auto refused = [this](const Value& band) {
+    const auto tree = compile(
+        {.name = "test",
+         .keys = {},
+         .root = {.type = "Within", .ports = {{"value", 1.0}, {"band", band}}, .children = {}}},
+        registry);
+    return tree.has_value() ? std::vector<std::string>{} : tree.error();
+  };
+  EXPECT_EQ(refused(Record{{.name = "low", .value = "deep"}}),
+            std::vector<std::string>{
+                "node 0 (Within): port 'band' field 'low' holds a string, not the float wanted"});
+  EXPECT_EQ(refused(Record{{.name = "hihg", .value = 1}}),
+            std::vector<std::string>{"node 0 (Within): port 'band' holds a field 'hihg', not one "
+                                     "of example.Band: low, high"});
 }
 
 TEST_F(ExamplePlugin, TheCatalogDescribesTheStruct) {

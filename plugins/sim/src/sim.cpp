@@ -42,7 +42,7 @@ poseidon::Settings merged(const poseidon::Settings& given) {
     }
     // A setting is a number or a list of numbers, as its default is.
     const auto* shape = std::get_if<poseidon::List>(&known->second);
-    std::optional<Value> fitted = poseidon::coerce(
+    auto fitted = poseidon::coerce(
         value, shape == nullptr ? poseidon::Type::Float : poseidon::type_of<Vec>());
     const auto* list = fitted ? std::get_if<poseidon::List>(&*fitted) : nullptr;
     if (!fitted || (list != nullptr && list->size() != shape->size())) {
