@@ -109,15 +109,34 @@ std::string type_name(const Type& type) {
   return type.args.empty() ? kind : kind + "<" + type_name(type.args.front()) + ">";
 }
 
-std::optional<Type> type_from_name(std::string_view name) {
-  if (name == "vec") {
-    return type_of<Vec>();
+namespace {
+// `room` is how many more wrappers a name may nest. A type is walked by recursion, so a name
+// nested without end must not become one.
+std::optional<Type> named(std::string_view name, const TypeTable& types, std::size_t room) {
+  for (const Type::Kind kind : {Type::Optional, Type::List}) {
+    const std::string open = std::string{kKindNames.at(std::to_underlying(kind))} + "<";
+    if (name.starts_with(open) && name.ends_with('>')) {
+      name = name.substr(open.size(), name.size() - open.size() - 1);
+      auto inner = room == 0 ? std::nullopt : named(name, types, room - 1);
+      if (!inner || (kind == Type::Optional && inner->kind == Type::Optional)) {
+        return std::nullopt;
+      }
+      return Type{kind, {*std::move(inner)}};
+    }
   }
-  const auto* found = std::ranges::find(kKindNames, name);
-  if (found - kKindNames.begin() > std::to_underlying(Type::String)) {
+  if (const auto found = types.find(name); found != types.end()) {
+    return found->second;
+  }
+  const auto scalar = std::ranges::find(kKindNames, name) - kKindNames.begin();
+  if (std::cmp_greater(scalar, std::to_underlying(Type::Duration))) {
     return std::nullopt;
   }
-  return static_cast<Type::Kind>(found - kKindNames.begin());
+  return static_cast<Type::Kind>(scalar);
+}
+}  // namespace
+
+std::optional<Type> type_from_name(std::string_view name, const TypeTable& types) {
+  return named(name, types, 16);
 }
 
 std::string_view shape_name(const Value& value) {
@@ -427,9 +446,13 @@ std::string to_text(const Value& value) {
 namespace {
 using Fitted = std::expected<Value, std::string>;
 
+// A text is quoted back, and a struct that got another shape is told its fields.
 Fitted wrong_shape(const Value& value, const Type& type) {
+  const auto* text = std::get_if<std::string>(&value);
   return std::unexpected{
-      std::format("holds {}, not the {} wanted", shape_name(value), type_name(type))};
+      std::format("holds {}, not the {} wanted{}",
+                  text != nullptr ? text_of(*text) : shape_name(value), type_name(type),
+                  type.kind == Type::Struct ? ": its fields are " + joined(type.names, ", ") : "")};
 }
 
 Fitted coerce(const List& list, const Type& item) {
@@ -487,7 +510,7 @@ std::string_view like(Type::Kind kind) {
   if (kind == Type::Id) {
     return "an id such as 123e4567-e89b-12d3-a456-426614174000";
   }
-  return kind == Type::Time ? "a time such as 2026-12-16T05:19:17Z"
+  return kind == Type::Time ? "a time in UTC that ends in Z, such as 2026-12-16T05:19:17Z"
                             : "a duration such as 90s: a whole count and ns, us, ms, s, min or h";
 }
 // What was read from a text, or that the text is not one. A Value made from an empty optional
@@ -562,10 +585,8 @@ Fitted coerce(const Value& value, const Type& type) {
 }
 
 namespace {
-using Types = std::map<std::string, Type, std::less<>>;
-
 // Adds the structs and enums a type uses. One name is one description, whoever declares it.
-void learn(Types& types, const Type& type) {
+void learn(TypeTable& types, const Type& type) {
   if (!type.name.empty()) {
     const Type& known = types.emplace(type.name, type).first->second;
     require(known == type, std::format("type '{}' is already registered by another plugin as {}, "
@@ -582,7 +603,7 @@ void Registry::add(NodeManifest manifest) {
   check(manifest);
   require(find_node(manifest.name) == nullptr,
           "node '" + manifest.name + "' is already registered");
-  Types types = types_;
+  TypeTable types = types_;
   for (const Port& port : manifest.ports) {
     learn(types, port.type);
   }
@@ -594,7 +615,7 @@ void Registry::add(IoManifest manifest) {
   check(manifest);
   require(!std::ranges::contains(ios_, manifest.name, &IoManifest::name),
           "io '" + manifest.name + "' is already registered");
-  Types types = types_;
+  TypeTable types = types_;
   for (const auto* keys : {&manifest.telemetry, &manifest.commands}) {
     for (const Key& key : *keys) {
       learn(types, key.type);

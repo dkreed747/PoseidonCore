@@ -126,7 +126,7 @@ message Value {
     sint64 int_value = 2;
     double float_value = 3;
     string string_value = 4;
-    ValueList list_value = 9;  // a vec: every item a float_value or an int_value
+    ValueList list_value = 9;  // of floats: every item a float_value or an int_value
   }
   reserved 5 to 8, 10;  // enum, duration, id, time, struct
 }

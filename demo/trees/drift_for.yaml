@@ -5,7 +5,7 @@ tree: DriftFor
 kind: subtree
 interface:
   inputs:
-    center: { type: vec, description: "north, east, depth in metres" }
+    center: { type: list<float>, description: "north, east, depth in metres" }
     radius: { type: float, description: "metres" }
     seconds: float
 root:

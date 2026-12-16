@@ -155,8 +155,9 @@ it on its own:
 cmake -S . -B build -G Ninja && cmake --build build
 ```
 
-A mission file cannot write a struct yet (build order 3), so from a file `band` takes its default
-or a key that another node writes.
+In a mission file `band` is a map, and a field left out takes its C++ default:
+`ports: { value: $depth, band: { high: 20 } }`. `libs/core_yaml/include/poseidon/core/yaml.hpp`
+has how every type is written.
 
 ## Layout
 

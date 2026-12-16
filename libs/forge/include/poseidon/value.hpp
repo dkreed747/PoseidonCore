@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -156,9 +157,12 @@ inline Value::Value(const char* text) : detail::Shapes{std::string{text}} {}
 
 // bool, int, float, string, id, time, duration, optional<T>, list<T>, or a struct's or enum's name.
 POSEIDON_FORGE_EXPORT std::string type_name(const Type& type);
-// The types a file can name today: bool, int, float, string, and vec for list<float>. The rest
-// get their spelling with build order 3 of ADR 0004.
-POSEIDON_FORGE_EXPORT std::optional<Type> type_from_name(std::string_view name);
+// Every struct and enum the Core knows, by name: Registry::types().
+using TypeTable = std::map<std::string, Type, std::less<>>;
+// The type that type_name spells so, or nothing: a scalar, `optional<T>`, `list<T>`, or a struct
+// or enum of `types` by its name.
+POSEIDON_FORGE_EXPORT std::optional<Type> type_from_name(std::string_view name,
+                                                         const TypeTable& types);
 // What is wrong with a type a plugin or a file declared, or nothing.
 POSEIDON_FORGE_EXPORT std::string_view malformed(const Type& type);
 

@@ -112,16 +112,33 @@ TEST(Type, IsDerivedFromThePlainTypeAndNamed) {
   EXPECT_EQ(malformed(waypoint), "");
 }
 
-TEST(Type, AFileNamesOnlyTheOldFive) {
+TEST(Type, ItsNameReadsBackAsTheType) {
+  const TypeTable types{{"nav.Point", type_of<Point>()}, {"nav.Gait", type_of<Gait>()}};
   for (const Type& type :
-       {Type{Type::Bool}, Type{Type::Int}, Type{Type::Float}, Type{Type::String}}) {
-    EXPECT_EQ(type_from_name(type_name(type)), type) << type_name(type);
+       {Type{Type::Bool}, Type{Type::Int}, Type{Type::Float}, Type{Type::String}, Type{Type::Id},
+        Type{Type::Time}, Type{Type::Duration}, type_of<Point>(), type_of<Gait>(),
+        type_of<std::vector<Point>>(), type_of<std::optional<std::vector<std::vector<double>>>>(),
+        type_of<std::vector<std::optional<Gait>>>()}) {
+    EXPECT_EQ(type_from_name(type_name(type), types), type) << type_name(type);
   }
-  EXPECT_EQ(type_from_name("vec"), type_of<Vec>());
-  for (const char* bad : {"heading", "id", "time", "duration", "list", "optional", "list<float>",
-                          "bool<", "int<x>", "nav.Point", ""}) {
-    EXPECT_FALSE(type_from_name(bad)) << bad;
+  for (const char* bad : {"heading", "vec", "list", "optional", "list<>", "list<float", "float>",
+                          "list<float>>", "bool<", "int<x>", "nav.Waypoint",
+                          "optional<optional<int>>", "struct", "enum", " int", ""}) {
+    EXPECT_FALSE(type_from_name(bad, types)) << bad;
   }
+  EXPECT_FALSE(type_from_name("nav.Point", {})) << "no table, no struct";
+  // A name nested without end is no type, and is refused without a deep stack.
+
+  const auto nested = [](std::size_t levels) {
+    std::string name;
+    for (std::size_t level = 0; level < levels; ++level) {
+      name += "list<";
+    }
+    return name + "int" + std::string(levels, '>');
+  };
+  EXPECT_TRUE(type_from_name(nested(16), types));
+  EXPECT_FALSE(type_from_name(nested(17), types));
+  EXPECT_FALSE(type_from_name(nested(100'000), types));
 }
 
 TEST(Type, AMalformedOneSaysWhy) {
@@ -310,7 +327,8 @@ TEST(Coerce, ARefusalNamesTheFieldAndWhatItHeld) {
     return coerce(value, type).error_or("fits");
   };
   EXPECT_EQ(refusal(Value{3.5}, Type::Int), "holds a float, not the int wanted");
-  EXPECT_EQ(refusal(Value{Vec{1, 2, 3}}, point), "holds a list, not the nav.Point wanted");
+  EXPECT_EQ(refusal(Value{Vec{1, 2, 3}}, point),
+            "holds a list, not the nav.Point wanted: its fields are north, east, depth");
   EXPECT_EQ(refusal(Value{Record{{"north", 1}, {"up", 4}}}, point),
             "holds a field 'up', not one of nav.Point: north, east, depth");
   EXPECT_EQ(refusal(Value{Record{{"north", 1}, {"north", 1}}}, point), "holds field 'north' twice");
@@ -321,7 +339,7 @@ TEST(Coerce, ARefusalNamesTheFieldAndWhatItHeld) {
   EXPECT_EQ(refusal(Value{Record{{"gait", "Hover"}}}, type_of<Waypoint>()),
             "field 'gait' holds \"Hover\", not one of nav.Gait: Transit, Survey");
   EXPECT_EQ(refusal(Value{List{Point{}, Record{{"east", "far"}}}}, type_of<std::vector<Point>>()),
-            "field '[1].east' holds a string, not the float wanted");
+            "field '[1].east' holds \"far\", not the float wanted");
   EXPECT_EQ(refusal(Value{Record{{"notes", List{"dock", 2}}}}, type_of<Waypoint>()),
             "field 'notes[1]' holds an int, not the string wanted");
 }
@@ -379,7 +397,7 @@ TEST(Text, AnIdATimeAndADurationReadBackFromTheirText) {
     EXPECT_FALSE(coerce(Value{bad}, Type::Duration)) << bad;
   }
   EXPECT_EQ(coerce(Value{"noon"}, Type::Time).error_or(""),
-            "holds \"noon\", not a time such as 2026-12-16T05:19:17Z");
+            "holds \"noon\", not a time in UTC that ends in Z, such as 2026-12-16T05:19:17Z");
   for (const char* bad :
        {"2026-12-16T05:19:17", "2026-12-16 05:19:17Z", "2026-13-16T05:19:17Z",
         "2026-02-30T05:19:17Z", "2026-12-16T24:00:00Z", "2026-12-16T05:19:60Z",
@@ -401,7 +419,7 @@ TEST(Text, AnIdATimeAndADurationReadBackFromTheirText) {
   EXPECT_EQ(coerce(Value{90}, Type::Duration).error_or(""),
             "holds an int, not a duration such as 90s: a whole count and ns, us, ms, s, min or h");
   EXPECT_EQ(coerce(Value{}, Type::Time).error_or(""),
-            "holds nothing, not a time such as 2026-12-16T05:19:17Z");
+            "holds nothing, not a time in UTC that ends in Z, such as 2026-12-16T05:19:17Z");
 }
 
 TEST(Type, ItsHashIsOfItsWholeDescription) {

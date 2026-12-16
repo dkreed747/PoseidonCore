@@ -15,16 +15,35 @@ namespace poseidon {
 //
 //   poseidon: 1                # file format version
 //   tree: survey
-//   blackboard: { leg: int }   # private keys: bool, int, float, string or vec
+//   blackboard: { leg: int, home: nav.Point }   # private keys, each with its type
 //   root:
 //     type: Sequence
 //     ports: { memory: false }
 //     children:
 //       - type: GoTo
-//         ports: { target: [10, 0, 5], speed: $cruise, note: "$$5 a leg", done: ~ }
+//         ports: { target: { north: 10, depth: 5 }, speed: $cruise, note: "$$5 a leg", done: ~ }
 //
 // A port value is a literal, a `$key` reference, or `~` for unbound. A string that starts with
-// `$$` is the literal that starts with `$`. Quote a string that reads as a number or a bool.
+// `$$` is the literal that starts with `$`. Quote a string that reads as a number or a bool. A
+// whole number is decimal: `010` is ten, and `0x10` is no number.
+
+//
+// A literal is written as the port's type reads it:
+//   a struct       { north: 10, depth: 5 }   any order. A field left out takes the default its
+//                                            type gives it, not the port's: a literal replaces
+//                                            a port's default whole
+//   a list         [1, 2.5], or [{ north: 1 }, { north: 2 }] for a list of structs
+//   an enum        Survey                    its symbol
+//   a duration     90s                       a whole count and ns, us, ms, s, min or h
+//   a time         2026-12-16T05:19:17Z      UTC, with up to nine decimals of a second
+//   an id          123e4567-e89b-12d3-a456-426614174000
+//   nothing        ~                         inside a list or a map, for an optional
+//
+// The catalog has each port's type. No port of the prebuilt behaviors takes a struct yet: a
+// position is still `[north, east, depth]`, a list<float>.
+//
+// A type is named bool, int, float, string, id, time, duration, optional<T>, list<T>, or by the
+// `namespace.Name` of a struct or enum that a plugin declares.
 //
 // A subtree is the same file with a kind and an interface. Another tree uses it as a node, by
 // its name, and binds its ports. Inside it, `$speed` is the port.
@@ -32,24 +51,29 @@ namespace poseidon {
 //   tree: Leg
 //   kind: subtree              # or mission, which is what a file without `kind` is
 //   interface:
-//     inputs:  { target: vec, speed: { type: float, default: 1.5, description: "m/s" } }
+//     inputs:  { target: nav.Point, speed: { type: float, default: 1.5, description: "m/s" } }
 //     outputs: { done: bool }
 //
 // A file is one document of at most 1 MiB, 10 000 nodes and 100 levels, counted after its
 // aliases are followed.
 
 // The definition, or every reason the text is not one. An error under `root` names its node by
-// the id the compiler gives it (depth-first from 0), its type and its line.
-std::expected<TreeDef, std::vector<std::string>> from_yaml(std::string_view text);
+// the id the compiler gives it (depth-first from 0), its type and its line. `types` is the
+// registry's: without it a file can name no struct or enum. A literal is held as written, and
+// compile holds it to its port's type.
+std::expected<TreeDef, std::vector<std::string>> from_yaml(std::string_view text,
+                                                           const TypeTable& types = {});
 
-// from_yaml(to_yaml(def)) is def.
+// from_yaml(to_yaml(def), types) is def, but for an id, a time or a duration, which come back as
+// their text until compile reads them.
 std::string to_yaml(const TreeDef& def);
 
 // A platform file: the settings of each Io, filed under its name, as the Engine takes them.
 //
 //   sim: { start: [0, 0, 0], current: [0, 0.3] }
 //
-// A setting is a literal, read as a port literal is.
+// A setting is a literal, read as a port literal is: a map or a nested list too. The Io that
+// takes it holds it to a type, as a port does.
 using IoSettings = std::map<std::string, Settings, std::less<>>;
 std::expected<IoSettings, std::vector<std::string>> io_settings_from_yaml(std::string_view text);
 

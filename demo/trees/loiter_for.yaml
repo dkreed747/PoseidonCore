@@ -4,7 +4,7 @@ tree: LoiterFor
 kind: subtree
 interface:
   inputs:
-    center: { type: vec, description: "north, east, depth in metres" }
+    center: { type: list<float>, description: "north, east, depth in metres" }
     radius: { type: float, default: 10, description: "metres" }
     seconds: float
 root:

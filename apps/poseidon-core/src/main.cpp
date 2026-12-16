@@ -68,7 +68,7 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
     }
     std::string refused;
     try {
-      const auto tree = from_yaml(slurp(file.string()));
+      const auto tree = from_yaml(slurp(file.string()), registry.types());
       if (!tree) {
         refused = tree.error().front();
       } else if (registry.find_node(tree->name) != nullptr) {
@@ -88,7 +88,8 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
 
 // A tree file with its subtrees expanded: the tree as it is flown.
 TreeDef whole(const Registry& registry, const Library& library, const std::string& path) {
-  return checked(expand(checked(from_yaml(slurp(path)), path), library, registry), path);
+  const auto read = from_yaml(slurp(path), registry.types());
+  return checked(expand(checked(read, path), library, registry), path);
 }
 
 // A Core setting from the configuration file, as the type it must have.
