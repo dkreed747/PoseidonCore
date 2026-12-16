@@ -43,7 +43,11 @@ class TickContext {
     if (value == nullptr) {
       throw std::runtime_error("input port '" + std::string{port} + "' has no value");
     }
-    return from_value<T>(*value);
+    try {
+      return from_value<T>(*value);
+    } catch (const std::exception& error) {
+      throw std::runtime_error("input port '" + std::string{port} + "' " + error.what());
+    }
   }
 };
 

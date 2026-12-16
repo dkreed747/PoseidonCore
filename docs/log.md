@@ -32,7 +32,7 @@ flowchart LR
 | `Value` has ten shapes. `Type` says which a port takes. `coerce` is the only place the two meet | YAML, the wire and the blackboard already called `coerce` at every edge | One closed form |
 | `Type` is a value compared field by field. The registry keeps one per name and refuses a second description at load | Two plugins that disagree on `nav.Point` are caught before either runs | Name plus a hash. The hash comes with the wire, build order 3 |
 | A plain value converts to `Value` on its own, always by its description. Back is `from_value<T>` or `ctx.get<T>` | `{"target", Waypoint{...}}` in a test or a default reads as what it is. An int that does not fit throws, in and out | Forge converts at the port |
-| The macro takes member names, and Forge binds each by name | A list bound by position would swap two doubles in silence | One field list |
+| The macro takes member names, and Forge binds each by name. A field left out, a stray comma or a field type Poseidon cannot carry stops the build with a sentence that says so | A list bound by position would swap two doubles in silence | One field list |
 | `Type::Float` still works: a kind converts to its type | Ninety call sites did not change. Build order 2 replaces them | |
 | A file still names only `bool`, `int`, `float`, `string` and `vec`, which is `list<float>`. Errors and the catalog say `list<float>` | The YAML format does not change here. Removing `vec` needs struct literals in a file, so it goes with build order 3 | `vec` goes |
 | A struct or enum name is identifiers joined by dots, a field or symbol is an identifier | Names go into YAML and onto the wire next, where `list<nav.Point>` must not be a struct's name | `namespace.Name` |
@@ -59,7 +59,8 @@ A tick is 100 ms, so no cache.
 | A struct field marked as the instance key (ADR 0002) | Team milestone. `Type` has no place for it, so adding it then changes `Type` and bumps the Forge ABI |
 | A version in the type table | ADR 0004's table has one. Here a changed struct is a different type under the same name, refused at load |
 | A struct that holds itself (a tree of tasks) | `type_of` throws, so the plugin is refused at load |
-| A check that the macro lists every field | A field left out comes back as its default, in silence |
+| A struct port in `plugins/example` and the README's "Write a plugin" | With build order 2, which rewrites both for typed port members. Until then the author's rules are at the top of `value.hpp` |
+| The field's name in a refusal | "holds a float, not the int wanted" names the port, not the field inside a struct |
 | An enum told apart from a string by the value alone | `"Run"` fits `nav.Gait`, and a `Gait` fits a string key. The type tells them apart |
 | Structs, enums, `id`, `time`, `duration` in YAML and Triton (build order 3) | `to_yaml` refuses them, the catalog sends their kind unset. Nothing in the tree uses one yet |
 | Typed port members (build order 2) | `in("target", type_of<Waypoint>(), ...)` |

@@ -157,8 +157,28 @@ TEST(Value, AnIntThatDoesNotFitIsRefusedBothWays) {
   EXPECT_THROW(from_value<std::uint64_t>(Value{-1}), std::out_of_range);
 }
 
+// What a conversion that throws says.
+template <class T>
+std::string refusal(const Value& value) {
+  try {
+    from_value<T>(value);
+  } catch (const std::exception& error) {
+    return error.what();
+  }
+  return "";
+}
+
+TEST(Value, ARefusalSaysWhatWasHeldAndWhatWasWanted) {
+  EXPECT_EQ(refusal<int>(Value{1.5}), "holds a float, not the int wanted");
+  EXPECT_EQ(refusal<double>(Value{}), "holds nothing, not the float wanted");
+  EXPECT_EQ(refusal<Point>(Value{Vec{1, 2, 3}}), "holds a list, not the nav.Point wanted");
+  EXPECT_EQ(refusal<Waypoint>(Value{Record{{"at", 1.0}}}), "does not hold a nav.Waypoint");
+  EXPECT_EQ(refusal<Gait>(Value{"Hover"}), "holds a symbol that nav.Gait does not list");
+  EXPECT_EQ(refusal<std::uint8_t>(Value{300}), "holds an int too large for where it goes");
+}
+
 TEST(Value, OneOfAnotherFormDoesNotComeBack) {
-  EXPECT_THROW(from_value<double>(Value{true}), std::bad_variant_access);
+  EXPECT_THROW(from_value<double>(Value{true}), std::invalid_argument);
   EXPECT_THROW(from_value<Gait>(Value{std::string{"Hover"}}), std::out_of_range);
   EXPECT_THROW(Value{Gait::Hover}, std::out_of_range);
   EXPECT_THROW(from_value<Point>(Value{Record{{"north", 1.0}}}), std::invalid_argument);

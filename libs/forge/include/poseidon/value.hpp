@@ -19,9 +19,21 @@
 #include "poseidon/export.hpp"
 
 // The type system: one closed form for every value on the blackboard, in a tree and on the wire,
-// and the description of what a port or key takes. A plugin author writes plain C++ types and one
-// POSEIDON_STRUCT or POSEIDON_ENUM line each. The Core reads, checks and prints any plugin's
+// and the description of what a port or key takes. The Core reads, checks and prints any plugin's
 // value from its description alone.
+//
+// For a plugin author: write plain C++ types, and one line after each struct or enum.
+//   struct Waypoint { Point at; double radius = 5; std::optional<std::string> note; };
+//   POSEIDON_STRUCT(Waypoint, "nav.Waypoint", at, radius, note)
+//   enum class Gait { Walk, Run };
+//   POSEIDON_ENUM(Gait, "nav.Gait", Walk, Run)
+// - The line goes at namespace scope, in the type's own namespace. Not inside a class.
+// - The struct is default-constructible, with public fields that are not const.
+// - A field is bool, an integer, float or double, std::string, Id, Time, Duration, a struct or
+//   enum with its own line, or a std::optional or std::vector of those.
+// - A value from a file or a client must give every field that is not an optional. A C++ default
+//   (radius = 5) does not fill one in.
+// Then `Value value = waypoint;` goes in, and `ctx.get<Waypoint>("target")` comes out.
 namespace poseidon {
 
 // What a port or a key takes. Compared by value: two structs are the same type when their names,
@@ -67,14 +79,10 @@ struct Field;
 using List = std::vector<Value>;
 using Record = std::vector<Field>;  // a struct's fields, in the order its type declares
 
+namespace detail {
 // Convert<T> exists for every C++ type that has a Poseidon type: see the end of this file.
 template <class T>
 struct Convert;
-template <class T>
-concept Plain = requires { Convert<T>::type(); };
-
-// One value of any type. Nothing (an empty optional) when default-made. An enum is held as its
-// symbol's name, so a value explains itself without its type.
 using Shapes = std::variant<std::monostate, bool, std::int64_t, double, std::string, Id, Time,
                             Duration, List, Record>;
 template <class T, class Variant>
@@ -83,25 +91,40 @@ template <class T, class... Each>
 inline constexpr bool kHolds<T, std::variant<Each...>> = (std::same_as<T, Each> || ...);
 template <class T>
 concept Shape = kHolds<T, Shapes>;
+}  // namespace detail
 
-struct Value : Shapes {
+// A C++ type that has a Poseidon type.
+template <class T>
+concept Plain = requires { detail::Convert<T>::type(); };
+// What to do about a type that is not, for the compiler to print. A static_assert takes a literal.
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
+#define POSEIDON_NOT_PLAIN                                                                       \
+  "This type has no Poseidon type. A struct or enum needs POSEIDON_STRUCT(T, \"ns.Name\", ...) " \
+  "or POSEIDON_ENUM after it, at namespace scope, in its own namespace. See the top of value.hpp."
+
+// One value of any type. Nothing (an empty optional) when default-made. In memory a struct is its
+// fields by name and an enum is its symbol's name, so a value explains itself without its type.
+struct Value : detail::Shapes {
   Value();
   // From one of the shapes, as it is.
   template <class T>
-    requires Shape<std::remove_cvref_t<T>>
+    requires detail::Shape<std::remove_cvref_t<T>>
   Value(T&& shape);  // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
   // From any other plain C++ value, by its Convert: a struct, an enum, a vector, an optional, a
   // number. A type with a description is always held as that says, whatever else it converts to.
   template <Plain T>
-    requires(!Shape<T>)
+    requires(!detail::Shape<T>)
   Value(const T& plain);    // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
   Value(const char* text);  // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
+  Value(std::nullptr_t) = delete;
 };
 // coerce relies on a scalar's alternative being its kind's number plus one.
 static_assert(
-    std::is_same_v<std::variant_alternative_t<std::to_underlying(Type::Duration) + 1, Shapes>,
-                   Duration> &&
-    std::is_same_v<std::variant_alternative_t<std::to_underlying(Type::Bool) + 1, Shapes>, bool>);
+    std::is_same_v<
+        std::variant_alternative_t<std::to_underlying(Type::Duration) + 1, detail::Shapes>,
+        Duration> &&
+    std::is_same_v<std::variant_alternative_t<std::to_underlying(Type::Bool) + 1, detail::Shapes>,
+                   bool>);
 struct Field {
   std::string name;
   Value value;
@@ -111,12 +134,12 @@ struct Field {
 // Defined here, where a record's fields are a complete type.
 inline Value::Value() = default;
 template <class T>
-  requires Shape<std::remove_cvref_t<T>>
-Value::Value(T&& shape) : Shapes{std::forward<T>(shape)} {}
+  requires detail::Shape<std::remove_cvref_t<T>>
+Value::Value(T&& shape) : detail::Shapes{std::forward<T>(shape)} {}
 template <Plain T>
-  requires(!Shape<T>)
-Value::Value(const T& plain) : Shapes{Convert<T>::to(plain)} {}
-inline Value::Value(const char* text) : Shapes{std::string{text}} {}
+  requires(!detail::Shape<T>)
+Value::Value(const T& plain) : detail::Shapes{detail::Convert<T>::to(plain)} {}
+inline Value::Value(const char* text) : detail::Shapes{std::string{text}} {}
 
 // bool, int, float, string, id, time, duration, optional<T>, list<T>, or a struct's or enum's name.
 POSEIDON_FORGE_EXPORT std::string type_name(const Type& type);
@@ -131,20 +154,32 @@ POSEIDON_FORGE_EXPORT std::string_view malformed(const Type& type);
 // what the blackboard holds and a node reads. Nothing fits a malformed type.
 POSEIDON_FORGE_EXPORT std::optional<Value> coerce(const Value& value, const Type& type);
 
-template <Plain T>
+// What a value is, in a word: nothing, a bool, an int, a float, a string, a list, a struct.
+POSEIDON_FORGE_EXPORT std::string_view shape_name(const Value& value);
+
+template <class T>
 Type type_of() {
-  return Convert<T>::type();
+  static_assert(Plain<T>, POSEIDON_NOT_PLAIN);
+  return detail::Convert<T>::type();
 }
-// The plain C++ value. Throws when the value is not in T's form.
-template <Plain T>
+// The plain C++ value. Throws, with words that follow the name of what held the value, when it
+// is not in T's form: "holds a float, not the int wanted".
+template <class T>
 T from_value(const Value& value) {
-  return Convert<T>::from(value);
+  static_assert(Plain<T>, POSEIDON_NOT_PLAIN);
+  try {
+    return detail::Convert<T>::from(value);
+  } catch (const std::bad_variant_access&) {
+    throw std::invalid_argument("holds " + std::string{shape_name(value)} + ", not the " +
+                                type_name(type_of<T>()) + " wanted");
+  }
 }
 
 // The old spelling of a list of floats. A position is [north, east, depth].
 using Vec = std::vector<double>;
 
 // ---- The conversions. Nothing below is for a plugin author to call. ----
+namespace detail {
 
 template <class T, Type::Kind kind>
 struct Same {
@@ -182,7 +217,7 @@ struct Convert<T> {
   template <class To>
   static To fitted(auto whole) {
     if (!std::in_range<To>(whole)) {
-      throw std::out_of_range("an int too large for where it goes");
+      throw std::out_of_range("holds an int too large for where it goes");
     }
     return static_cast<To>(whole);
   }
@@ -228,6 +263,37 @@ POSEIDON_FORGE_EXPORT std::vector<std::string> split_names(std::string_view list
 template <class T>
 concept DescribedType = requires(const T* none) { poseidon_describe(none); };
 
+// How many names a macro's list holds, or 0 when one of them is empty.
+constexpr std::size_t listed(std::string_view list) {
+  std::size_t count = 0;
+  for (bool more = true; more; ++count) {
+    const std::string_view name = list.substr(0, list.find(','));
+    if (name.find_first_not_of(' ') == std::string_view::npos) {
+      return 0;
+    }
+    more = name.size() < list.size();
+    list.remove_prefix(more ? name.size() + 1 : 0);
+  }
+  return count;
+}
+// How many fields an aggregate has: the most values that initialise it.
+struct Any {
+  template <class T>
+  operator T() const;  // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
+};
+template <class T, class... Given>
+constexpr std::size_t fields() {
+  if constexpr (requires { T{Given{}..., Any{}}; }) {
+    return fields<T, Given..., Any>();
+  } else {
+    return sizeof...(Given);
+  }
+}
+template <class T, class... Each>
+constexpr bool all_plain(const std::tuple<Each T::*...>& /*members*/) {
+  return (Plain<Each> && ...);
+}
+
 template <DescribedType T>
   requires std::is_enum_v<T>
 struct Convert<T> {
@@ -242,14 +308,16 @@ struct Convert<T> {
     const auto& values = poseidon_describe(none).members;
     const auto found = std::ranges::find(values, plain);
     if (found == values.end()) {
-      throw std::out_of_range("a value its enum does not list");
+      throw std::out_of_range("holds a value that " + std::string{poseidon_describe(none).name} +
+                              " does not list");
     }
     return names()[static_cast<std::size_t>(found - values.begin())];
   }
   static T from(const Value& value) {
     const auto found = std::ranges::find(names(), std::get<std::string>(value));
     if (found == names().end()) {
-      throw std::out_of_range("a symbol its enum does not list");
+      throw std::out_of_range("holds a symbol that " + std::string{poseidon_describe(none).name} +
+                              " does not list");
     }
     return poseidon_describe(none).members.at(static_cast<std::size_t>(found - names().begin()));
   }
@@ -262,6 +330,13 @@ template <DescribedType T>
   requires std::is_class_v<T>
 struct Convert<T> {
   static const std::vector<std::string>& names() {
+    using Members = decltype(poseidon_describe(none).members);
+    static_assert(listed(poseidon_describe(none).listed) == std::tuple_size_v<Members>,
+                  "POSEIDON_STRUCT needs its fields named, with no stray comma.");
+    static_assert(!std::is_aggregate_v<T> || fields<T>() == std::tuple_size_v<Members>,
+                  "POSEIDON_STRUCT must list every field of the struct, once each.");
+    static_assert(all_plain(poseidon_describe(none).members),
+                  "A field of this struct has a type Poseidon cannot carry. " POSEIDON_NOT_PLAIN);
     static const std::vector<std::string> kNames = split_names(poseidon_describe(none).listed);
     return kNames;
   }
@@ -301,14 +376,14 @@ struct Convert<T> {
   static T from(const Value& value) {
     const auto& record = std::get<Record>(value);
     if (record.size() != names().size()) {
-      throw std::invalid_argument("not a " + std::string{poseidon_describe(none).name});
+      throw std::invalid_argument("does not hold a " + std::string{poseidon_describe(none).name});
     }
     T plain{};
     std::size_t next = 0;
     const auto read = [&](auto member) {
       const Field& field = record[next];
       if (field.name != names()[next++]) {
-        throw std::invalid_argument("not a " + std::string{poseidon_describe(none).name});
+        throw std::invalid_argument("does not hold a " + std::string{poseidon_describe(none).name});
       }
       plain.*member = from_value<std::remove_cvref_t<decltype(plain.*member)>>(field.value);
     };
@@ -320,6 +395,7 @@ struct Convert<T> {
   static constexpr const T* none = nullptr;
 };
 
+}  // namespace detail
 }  // namespace poseidon
 
 // NOLINTBEGIN(cppcoreguidelines-macro-usage,bugprone-macro-parentheses)
@@ -340,15 +416,17 @@ struct Convert<T> {
 // Write it after the struct, in the struct's namespace:
 //   struct Waypoint { Point at; double radius; };
 //   POSEIDON_STRUCT(Waypoint, "nav.Waypoint", at, radius)
-#define POSEIDON_STRUCT(T, name, ...)                                                             \
-  [[maybe_unused]] constexpr auto poseidon_describe(const T* /*none*/) {                          \
-    return poseidon::Described{name, #__VA_ARGS__, std::tuple{POSEIDON_EACH(&T::, __VA_ARGS__)}}; \
+#define POSEIDON_STRUCT(T, name, ...)                                                     \
+  [[maybe_unused]] constexpr auto poseidon_describe(const T* /*none*/) {                  \
+    return ::poseidon::detail::Described{name, #__VA_ARGS__,                              \
+                                         ::std::tuple{POSEIDON_EACH(&T::, __VA_ARGS__)}}; \
   }
 // The same for an enum, then every value:
 //   enum class Gait { Walk, Run };
 //   POSEIDON_ENUM(Gait, "nav.Gait", Walk, Run)
-#define POSEIDON_ENUM(T, name, ...)                                                              \
-  [[maybe_unused]] constexpr auto poseidon_describe(const T* /*none*/) {                         \
-    return poseidon::Described{name, #__VA_ARGS__, std::array{POSEIDON_EACH(T::, __VA_ARGS__)}}; \
+#define POSEIDON_ENUM(T, name, ...)                                                      \
+  [[maybe_unused]] constexpr auto poseidon_describe(const T* /*none*/) {                 \
+    return ::poseidon::detail::Described{name, #__VA_ARGS__,                             \
+                                         ::std::array{POSEIDON_EACH(T::, __VA_ARGS__)}}; \
   }
 // NOLINTEND(cppcoreguidelines-macro-usage,bugprone-macro-parentheses)

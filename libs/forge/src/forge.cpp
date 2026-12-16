@@ -100,6 +100,13 @@ std::optional<Type> type_from_name(std::string_view name) {
   return static_cast<Type::Kind>(found - kKindNames.begin());
 }
 
+std::string_view shape_name(const Value& value) {
+  static constexpr std::array<std::string_view, 10> kShapes{
+      "nothing", "a bool", "an int",     "a float", "a string",
+      "an id",   "a time", "a duration", "a list",  "a struct"};
+  return kShapes.at(value.index());
+}
+
 std::string_view malformed(const Type& type) {
   const bool named = type.kind == Type::Struct || type.kind == Type::Enum;
   const bool wraps = type.kind == Type::Optional || type.kind == Type::List;
@@ -111,7 +118,7 @@ std::string_view malformed(const Type& type) {
     return "an optional and a list wrap one type, a struct has one per field";
   }
   if (type.names.empty() ? named : !named || !distinct(type.names)) {
-    return "a struct's fields and an enum's symbols are identifiers, once each";
+    return "a struct needs fields and an enum symbols, each an identifier, once";
   }
   if (type.kind == Type::Optional && type.args.front().kind == Type::Optional) {
     return "an optional of an optional is an optional";
@@ -124,7 +131,7 @@ std::string_view malformed(const Type& type) {
   return "";
 }
 
-std::vector<std::string> split_names(std::string_view listed) {
+std::vector<std::string> detail::split_names(std::string_view listed) {
   std::vector<std::string> names;
   for (const auto part : std::views::split(listed, ',')) {
     const std::string_view name{part};
@@ -207,7 +214,7 @@ using Types = std::map<std::string, Type, std::less<>>;
 void learn(Types& types, const Type& type) {
   if (!type.name.empty()) {
     require(types.emplace(type.name, type).first->second == type,
-            "type '" + type.name + "' is already registered with other fields");
+            "type '" + type.name + "' is already registered by another plugin with other fields");
   }
   for (const Type& arg : type.args) {
     learn(types, arg);
