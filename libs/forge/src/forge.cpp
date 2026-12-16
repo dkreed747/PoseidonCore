@@ -286,9 +286,18 @@ std::pair<std::int64_t, std::int64_t> split(Time time) {
   return {(count / kSecond) - (count % kSecond < 0 ? 1 : 0), after};
 }
 
-// Seconds are written with as many decimals as they have, up to nine.
+// Seconds are written with as many decimals as they have, up to nine. Worked from the split
+// form: the library's own formatting overflows at the least time.
 std::string text_of(Time time) {
-  std::string text = std::format("{:%FT%T}", time);
+  constexpr std::int64_t kDay = 86'400;
+  const auto [since, nanos] = split(time);
+  const std::int64_t clock = ((since % kDay) + kDay) % kDay;  // seconds into its day
+  using namespace std::chrono;
+  const year_month_day date{sys_days{days{static_cast<int>((since - clock) / kDay)}}};
+  std::string text =
+      std::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:09}", static_cast<int>(date.year()),
+                  static_cast<unsigned>(date.month()), static_cast<unsigned>(date.day()),
+                  clock / 3600, clock / 60 % 60, clock % 60, nanos);
   text.erase(text.find_last_not_of('0') + 1);
   text.erase(text.find_last_not_of('.') + 1);
   return text + "Z";
