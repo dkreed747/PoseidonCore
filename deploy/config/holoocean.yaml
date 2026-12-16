@@ -1,0 +1,8 @@
+# The same Core as platform.yaml, flying a HoloOcean vehicle: see plugins/holoocean/README.md.
+core:
+  id: 7c3e1a52-4b8d-4f0e-9a61-d2f5c8b7e394
+  name: auv1
+  fallback: fallback.yaml
+  max_seconds: 3600
+  state: /var/lib/poseidon/state
+holoocean: { host: host.docker.internal, port: 7500, vehicle: auv0 }

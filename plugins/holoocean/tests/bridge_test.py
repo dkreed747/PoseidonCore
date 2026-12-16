@@ -1,0 +1,316 @@
+import contextlib
+import io
+import itertools
+import math
+import pathlib
+import socket
+import subprocess
+import sys
+import time
+import unittest
+import unittest.mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "bridge"))
+import bridge  # noqa: E402
+from vehicle import MAX_THRUST  # noqa: E402
+
+STEP = 1 / bridge.TICKS
+
+
+class Done(Exception):
+    """The flight's time is up."""
+
+class FakeOcean:
+    """Stands in for HoloOcean: its interface and frames, and its HoveringAUV's mass, drag and
+    thruster layout, as measured in HoloOcean 2.4.1, without its engine."""
+
+    MASS, INERTIA = 31.0, 2.5
+    def __init__(self, scenario, seconds=math.inf):
+        # [x, y, z, yaw, vx, vy, vz, yaw rate], metres, radians, z up, counterclockwise
+        self.bodies = {agent["agent_name"]: [*agent["location"],
+                                             math.radians(agent["rotation"][2]), 0, 0, 0, 0]
+                       for agent in scenario["agents"]}
+        self.currents = {}
+        self.actions = {}
+        self.time = 0.0
+        self.left = seconds * bridge.TICKS
+        self.each_tick = lambda: None
+
+    def set_ocean_currents(self, name, velocity):
+        self.currents[name] = velocity
+
+    def act(self, name, action):
+        assert len(action) == 8 and all(abs(each) <= MAX_THRUST for each in action)
+        self.actions[name] = action
+
+    def tick(self):
+        self.left -= 1
+        if self.left < 0:
+            raise Done
+        self.time += STEP
+        self.each_tick()
+        for name, force in self.actions.items():
+            self.move(self.bodies[name], force, self.currents.get(name, [0, 0, 0]))
+        sensors = {}
+        for name, (x, y, z, yaw, vx, vy, vz, rate) in self.bodies.items():
+            sensors[name] = {"DynamicsSensor":
+                             [0, 0, 0, vx, vy, vz, x, y, z, 0, 0, 0, 0, 0, rate, 0, 0,
+                              math.degrees(math.remainder(yaw, math.tau))]}
+        return sensors if len(sensors) > 1 else next(iter(sensors.values()))
+
+    def move(self, body, force, current):
+        yaw = body[3]
+        forward = left = torque = 0
+        # Where the level thrusters are, forward and left, and which way each pushes.
+        for (along, across, side), push in zip(
+                ((0.13, -0.18, 1), (0.13, 0.18, -1), (-0.15, 0.18, 1), (-0.15, -0.18, -1)),
+                force[4:]):
+            forward += push / math.sqrt(2)
+            left += side * push / math.sqrt(2)
+            torque += (along * side - across) * push / math.sqrt(2)
+        thrust = (forward * math.cos(yaw) - left * math.sin(yaw),
+                  forward * math.sin(yaw) + left * math.cos(yaw),
+                  sum(force[:4]))
+        water = [current[axis] - body[4 + axis] for axis in range(3)]
+        for axis in range(3):
+            drag = 2 * math.hypot(*water) * water[axis] - self.MASS * body[4 + axis]
+            body[4 + axis] += (thrust[axis] + drag) / self.MASS * STEP
+        body[7] += (torque / self.INERTIA - 0.75 * body[7]) * STEP
+        for axis in range(4):
+            body[axis] += body[4 + axis] * STEP
+
+
+def world_of(**vehicles):
+    return {"world": "OpenWater", "port": 0, "origin": [100, 50], "vehicles": vehicles}
+
+
+class Flight:
+    """A bridge on a fake ocean, and a Core's socket for each vehicle."""
+
+    def __init__(self, world):
+        self.world = world
+        self.link = bridge.Link(bridge.vehicles_of(world), 0)
+        self.ocean = FakeOcean(bridge.scenario_of(world))
+        for vehicle in self.link.vehicles.values():
+            vehicle.clock = lambda: self.ocean.time  # the test does not wait for the real one
+        self.track = None
+        self.commands = {}
+        self.heard = {}  # vehicle name: the last state its Core was sent
+        self.cores = {name: self.core() for name in world["vehicles"]}
+        self.ocean.each_tick = self.speak
+        self.ticks = itertools.count()
+
+    def core(self):
+        core = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        core.connect(self.link.socket.getsockname())
+        core.setblocking(False)
+        return core
+
+    def speak(self):
+        for name, core in self.cores.items():
+            with contextlib.suppress(BlockingIOError):
+                while True:
+                    self.heard[name] = [float(each) for each in core.recv(512).split()]
+        if next(self.ticks) % 3 == 0:  # ten times a second, as a Core ticks
+            for name, command in self.commands.items():
+                self.cores[name].send(f"{name} {command}".encode())
+
+    def run(self, seconds):
+        self.ocean.left = seconds * bridge.TICKS
+        with contextlib.suppress(Done):
+            bridge.run(self.ocean, self.world, self.link, self.track)
+
+    def telemetry(self, name="auv0"):  # the numbers of the last datagram its Core was sent
+        return self.heard.get(name)
+
+    def close(self):
+        for each in (self.link.socket, *self.cores.values()):
+            each.close()
+
+
+class BridgeTest(unittest.TestCase):
+    def fly(self, world):
+        flight = Flight(world)
+        self.addCleanup(flight.close)
+        return flight
+
+    def test_reaches_the_heading_the_speed_and_the_depth(self):
+        flight = self.fly(world_of(auv0={"start": [0, 0, 1]}))
+        flight.commands["auv0"] = "90 0.8 5 1"
+        flight.run(60)
+        north, east, depth, heading, speed, engaged, _, payload, connected = flight.telemetry()
+        self.assertAlmostEqual(heading, 90, delta=1)
+        self.assertAlmostEqual(speed, 0.8, delta=0.05)
+        self.assertAlmostEqual(depth, 5, delta=0.1)
+        self.assertGreater(east, 35)
+        self.assertLess(abs(north), 5)
+        self.assertEqual((engaged, payload, connected), (1, 1, 0))
+
+    def test_reports_in_the_local_frame(self):
+        flight = self.fly(world_of(auv0={"start": [3, 4, 5], "heading": 270}))
+        self.assertEqual(flight.ocean.bodies["auv0"][:3], [103, 46, -5])
+        flight.commands["auv0"] = "inf nan -inf 0"  # none of them counts as commanded
+        flight.run(5)
+        north, east, depth, heading = flight.telemetry()[:4]
+        self.assertAlmostEqual(north, 3, delta=0.1)
+        self.assertAlmostEqual(east, 4, delta=0.1)
+        self.assertAlmostEqual(depth, 5, delta=0.1)  # held
+        self.assertAlmostEqual(heading, 270, delta=1)
+
+    def test_turns_the_short_way(self):
+        flight = self.fly(world_of(auv0={"start": [0, 0, 5], "heading": 350}))
+        flight.commands["auv0"] = "20 0 5 0"
+        flight.run(1.5)
+        heading = flight.telemetry()[3]
+        self.assertTrue(heading > 350 or heading < 21, heading)
+
+    def test_a_stopped_vehicle_drifts_with_the_current(self):
+        flight = self.fly({**world_of(auv0={"start": [0, 0, 5]}), "current": [0, 0.3]})
+        flight.commands["auv0"] = "0 0 5 0"
+        flight.run(30)
+        north, east, _, _, speed = flight.telemetry()[:5]
+        self.assertAlmostEqual(speed, 0.3, delta=0.01)
+        self.assertGreater(east, 8)
+        self.assertLess(abs(north), 0.1)
+
+    def test_the_current_carries_a_driven_vehicle(self):
+        flight = self.fly({**world_of(auv0={"start": [0, 0, 5]}), "current": [0, 0.3]})
+        flight.commands["auv0"] = "0 1 5 0"
+        flight.run(30)
+        north, east = flight.telemetry()[:2]
+        flight.run(10)
+        self.assertAlmostEqual(flight.telemetry()[0] - north, 10, delta=0.3)
+        self.assertAlmostEqual(flight.telemetry()[1] - east, 3, delta=0.2)
+
+    def test_the_platform_stop_is_for_good(self):
+        flight = self.fly(world_of(auv0={"start": [0, 0, 3]}, auv1={"start": [0, 20, 3]}))
+        flight.commands = {"auv0": "0 0.8 3 1", "auv1": "0 0.8 3 1"}
+        flight.run(5)
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            bridge.listen(flight.link.vehicles, ["halt\n", "\n", "stop auv9\n", " STOP  Auv0 \n"])
+        self.assertEqual(said.getvalue().count("say: stop, or stop <vehicle>: auv0, auv1"), 3)
+        flight.run(30)
+        _, _, depth, _, speed, engaged, _, payload, _ = flight.telemetry()
+        self.assertEqual((engaged, payload), (0, 0))
+        self.assertLess(depth, 1)
+        self.assertLess(speed, 0.05)
+        self.assertEqual(flight.telemetry("auv1")[5], 1)
+        with contextlib.redirect_stdout(said):
+            bridge.listen(flight.link.vehicles, ["Stop\n"])
+        flight.run(1)
+        self.assertEqual(flight.telemetry("auv1")[5], 0)
+
+    def test_refuses_a_track_it_cannot_write_before_it_starts_the_ocean(self):
+        world = pathlib.Path(bridge.__file__).with_name("world.json")
+        with unittest.mock.patch("sys.argv", ["bridge.py", str(world), "--track", "none/a.csv"]):
+            self.assertRaisesRegex(SystemExit, "track file: .*none", bridge.main)
+
+    def test_outlives_a_vehicle_that_does_not_know_where_it_is(self):
+        flight = self.fly(world_of(auv0={"start": [0, 0, 3]}))
+        flight.commands["auv0"] = "0 0.8 3 0"
+        known = flight.ocean.bodies["auv0"]
+        flight.ocean.bodies["auv0"] = [math.nan] * 8
+        flight.run(1)
+        self.assertIsNone(flight.telemetry())
+        flight.ocean.bodies["auv0"] = known
+        flight.run(10)
+        self.assertAlmostEqual(flight.telemetry()[4], 0.8, delta=0.05)
+
+    def test_records_the_track_once_a_second(self):
+        flight = self.fly(world_of(auv0={"start": [1, 2, 3]}))
+        flight.track = io.StringIO()
+        flight.run(3.5)
+        lines = flight.track.getvalue().splitlines()
+        self.assertEqual([line.split(",")[:2] for line in lines],
+                         [[str(second), "auv0"] for second in range(4)])
+        self.assertEqual(lines[0], "0,auv0,1.00,2.00,3.00")
+
+    def test_surfaces_and_stops_when_the_core_goes_silent(self):
+        flight = self.fly(world_of(auv0={"start": [0, 0, 5]}))
+        flight.commands["auv0"] = "0 0.8 5 1"
+        flight.run(20)
+        flight.commands.clear()
+        flight.run(2)
+        flight.heard.clear()
+        flight.run(38)
+        self.assertIsNone(flight.telemetry())  # nor is a silent Core told anything
+        flight.commands["auv0"] = "nan 0 0 0"  # it is back, and is told
+        flight.run(0.5)
+        _, _, depth, _, speed, engaged, _, payload, connected = flight.telemetry()
+        self.assertLess(depth, 1)
+        self.assertLess(speed, 0.05)
+        self.assertEqual((engaged, payload, connected), (1, 0, 1))
+
+    def test_a_flat_battery_disengages_for_good(self):
+        flight = self.fly(world_of(auv0={"start": [0, 0, 3], "battery": 0.0002}))
+        flight.commands["auv0"] = "0 0.8 3 1"
+        flight.run(40)
+        _, _, depth, _, speed, engaged, _, payload, _ = flight.telemetry()
+        self.assertEqual((engaged, payload), (0, 0))
+        self.assertLess(depth, 1)
+        self.assertLess(speed, 0.05)
+
+    def test_each_core_drives_its_own_vehicle(self):
+        flight = self.fly(world_of(auv0={"start": [0, 0, 3]}, auv1={"start": [0, 20, 3]}))
+        flight.commands = {"auv0": "0 0.5 3 0", "auv1": "180 0.5 3 0"}
+        flight.run(30)
+        self.assertGreater(flight.telemetry("auv0")[0], 5)
+        self.assertLess(flight.telemetry("auv1")[0], -3)
+
+    def test_follows_one_core_until_it_falls_silent(self):
+        flight = self.fly(world_of(auv0={"start": [0, 0, 3]}))
+        flight.commands["auv0"] = "0 0 3 0"
+        flight.run(1)
+        second = flight.core()
+        self.addCleanup(second.close)
+        second.send(b"auv0 0 0.8 3 1")
+        flight.run(0.5)
+        self.assertFalse(flight.link.vehicles["auv0"].payload)
+        flight.commands.clear()
+        flight.run(2)
+        second.send(b"auv0 0 0.8 3 1")
+        flight.run(0.5)
+        self.assertTrue(flight.link.vehicles["auv0"].payload)
+
+    def test_refuses_what_is_not_a_command_and_says_so_once(self):
+        flight = self.fly(world_of(auv0={"start": [0, 0, 3]}))
+        self.assertEqual(flight.link.socket.getsockname()[0], "127.0.0.1")
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            for bad in (b"", b"auv0 1 2", b"auv0 x 0 0 0", b"\xff", b"x" * 2000, b"auv9 0 0 0 0"):
+                flight.cores["auv0"].send(bad)
+                flight.run(0.1)
+        self.assertIsNone(flight.telemetry())
+        self.assertEqual(said.getvalue().count("not a command"), 1)
+        self.assertIn("no vehicle 'auv9' here, only auv0", said.getvalue())
+
+    def test_flies_on_under_a_flood_of_junk(self):
+        flight = self.fly(world_of(auv0={"start": [0, 0, 3]}))
+        port = flight.link.socket.getsockname()[1]
+        flood = subprocess.Popen([sys.executable, "-c", "import socket; junk = socket.socket("
+                                  "socket.AF_INET, socket.SOCK_DGRAM)\nwhile True: "
+                                  f"junk.sendto(b'junk', ('127.0.0.1', {port}))"])
+        self.addCleanup(flood.wait)
+        self.addCleanup(flood.kill)
+        while not flight.link.refused:
+            flight.run(0.1)
+        start = time.monotonic()
+        flight.run(10)
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertEqual(len(flight.link.refused), 1)
+
+    def test_names_what_is_wrong_in_a_world_file(self):
+        good = {**world_of(auv0={"start": [0, 0, 3]}), "port": 7500}
+        bridge.check(good)
+        bridge.check({**good, "current": [0.1, -0.2]})
+        for change, said in (({"prot": 1}, "only these"), ({"port": 0}, "'port'"),
+                             ({"current": [0]}, "'current'"),
+                             ({"current": [1e9, 0]}, "at most 2"),
+                             ({"vehicles": {}}, "no vehicle"),
+                             ({"vehicles": {"auv 0": {"start": [0, 0, 3]}}}, "'auv 0'"),
+                             ({"vehicles": {"a": {}}}, "a needs 'start'"),
+                             ({"vehicles": {"a": {"start": [0, 0, 3], "batery": 1}}}, "'batery'"),
+                             ({"vehicles": {"a": {"start": [0, 0, 3], "battery": 2}}}, "0 to 1")):
+            with self.subTest(change), self.assertRaisesRegex(SystemExit, said):
+                bridge.check({**good, **change})

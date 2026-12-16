@@ -98,11 +98,14 @@ A platform is one `Io` that declares `platform_telemetry()` and `platform_comman
 
 | | Simulator | HoloOcean adapter | Hardware |
 | --- | --- | --- | --- |
-| Time | The tick's time | HoloOcean's clock, read in its own thread | Wall clock |
+| Time | The tick's time | Wall clock. HoloOcean is held to real time | Wall clock |
 | Telemetry | Pushed in `send` | Pushed from a thread as sensor data arrives | Same |
 | Setpoints | Integrated in `send` | Forwarded in `send` to the agent's controller | Forwarded to the autopilot |
 | Settings | Table above | Which agent this Core drives, where the world is | Device addresses |
 
+- **Push every key once before the constructor returns**, for now, with a bound on the wait. A
+  restarted Core flies the fallback tree from its first tick, and a key without a value fails it.
+  The Core should do this waiting, for every Io: #70.
 - **One platform Io per Core.** Two Ios that declare the same key stop the Core at startup, so
   install `sim` or the adapter, not both.
 - **A second vehicle is a second Core**, with its own platform Io and settings (ADR 0002, item
@@ -113,5 +116,7 @@ A platform is one `Io` that declares `platform_telemetry()` and `platform_comman
 - A vehicle with more to offer (a sonar, a second payload) adds its own keys in the same Io,
   beside the profile.
 
-Open for the adapter: HoloOcean is driven from Python, so the C++ Io needs a bridge to it, and
-HoloOcean has to step in real time or the Core has to wait for it.
+## HoloOcean
+
+`plugins/holoocean` is the Io named `holoocean`, and the Python bridge beside HoloOcean that holds
+each vehicle's autopilot. How to fly it, its settings and its wire are in its `README.md`.
