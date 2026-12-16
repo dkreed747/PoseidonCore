@@ -46,6 +46,10 @@ struct Tree {
   std::vector<Tree> kids;
 };
 POSEIDON_STRUCT(Tree, "nav.Tree", name, kids)
+struct Forest {
+  Tree oak;
+};
+POSEIDON_STRUCT(Forest, "nav.Forest", oak)
 }  // namespace nav
 
 namespace {
@@ -107,7 +111,15 @@ TEST(Type, AMalformedOneSaysWhy) {
 
 TEST(Type, AStructThatHoldsItselfHasNone) {
   EXPECT_THROW(type_of<nav::Tree>(), std::logic_error);
-  EXPECT_THROW(type_of<nav::Tree>(), std::logic_error) << "and says so every time";
+  for (int again = 0; again < 2; ++again) {
+    try {
+      type_of<nav::Forest>();
+      FAIL();
+    } catch (const std::logic_error& error) {
+      EXPECT_STREQ(error.what(), "nav.Tree holds itself");
+    }
+  }
+  static_assert(!Plain<char> && !Plain<wchar_t> && Plain<signed char> && Plain<std::uint8_t>);
 }
 
 TEST(Value, APlainValueGoesInAndComesBackTheSame) {

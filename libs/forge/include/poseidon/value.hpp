@@ -167,8 +167,12 @@ struct Convert<Time> : Same<Time, Type::Time> {};
 template <>
 struct Convert<Duration> : Same<Duration, Type::Duration> {};
 
-// Every other integer, and char. A value out of range throws, in and out.
-template <std::integral T>
+// Every other integer. A value out of range throws, in and out. A character is not a number:
+// carry it as an int or a string.
+template <class T>
+concept Whole =
+    std::integral<T> && !kHolds<T, std::variant<bool, char, wchar_t, char8_t, char16_t, char32_t>>;
+template <Whole T>
 struct Convert<T> {
   static Type type() { return Type::Int; }
   static Value to(T plain) { return fitted<std::int64_t>(plain); }
@@ -264,20 +268,25 @@ struct Convert<T> {
   // A struct that holds itself, in a list or an optional, has no type: this throws.
   static Type type() {
     thread_local bool describing = false;
-    if (std::exchange(describing, true)) {
-      describing = false;
+    if (describing) {
       throw std::logic_error(std::string{poseidon_describe(none).name} + " holds itself");
     }
-    Type type = std::apply(
-        [](auto... member) {
-          return Type{Type::Struct,
-                      {type_of<std::remove_cvref_t<decltype(std::declval<T>().*member)>>()...},
-                      std::string{poseidon_describe(none).name},
-                      names()};
-        },
-        poseidon_describe(none).members);
-    describing = false;
-    return type;
+    describing = true;
+    try {
+      Type type = std::apply(
+          [](auto... member) {
+            return Type{Type::Struct,
+                        {type_of<std::remove_cvref_t<decltype(std::declval<T>().*member)>>()...},
+                        std::string{poseidon_describe(none).name},
+                        names()};
+          },
+          poseidon_describe(none).members);
+      describing = false;
+      return type;
+    } catch (...) {
+      describing = false;
+      throw;
+    }
   }
   static Value to(const T& plain) {
     Record record;
