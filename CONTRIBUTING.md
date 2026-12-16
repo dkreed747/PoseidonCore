@@ -1,0 +1,53 @@
+# Contributing
+
+Planning lives in GitHub: milestones are the roadmap, issues are the work, a PR closes one issue.
+
+```mermaid
+flowchart LR
+  i["Issue<br/>milestone + labels"] --> b["Branch<br/>from main, for that issue"] --> pr["PR<br/>Closes #N"]
+  pr --> rev["Independent reviews<br/>3 kickbacks each"]
+  rev -->|"fine-to-merge, checks green"| m["Merge, issue closes"]
+  rev -->|"needs-human-approval"| d["Devon decides"] --> m
+  rev -->|"a 4th kickback"| d
+```
+
+## Issue
+
+- No branch without an issue. Found something mid-PR that is out of scope: open an issue, do not
+  widen the PR.
+- Every issue has one milestone, or none if it is backlog, and one kind label.
+
+| Label | Means |
+| --- | --- |
+| `build-order` | A numbered PR of the Build order in `docs/architecture.md` |
+| `deferred` | Decided and designed, left out on purpose. The issue says what it waits for |
+| `follow-up` | Found by a review or a probe, not yet fixed |
+| `bug`, `enhancement`, `documentation` | From using the system |
+
+## Branch and PR
+
+- One issue, one branch, one PR. Name the branch `<issue>-<short-name>`. An agent's branch name is
+  assigned to it, so the line that counts is `Closes #<issue>` in the PR body.
+- The PR takes the issue's milestone. Rules for the change itself are in `CLAUDE.md`.
+- A deferred item built inside a larger PR is closed by that PR: `Closes #12, closes #31`.
+
+## Review
+
+Each PR gets fresh reviewers that see the code and the issue, not the implementer's conclusions.
+
+| Reviewer | Asks | When |
+| --- | --- | --- |
+| Security | Can this be misused or made to fail unsafe? | When the classification calls for it |
+| Usability | Is it obvious to whoever uses it: a plugin author, an API client, another agent? | Always |
+| Quality | Is it clean, a deeper fix instead of another patch, and easier to navigate after the merge? | Always |
+| Correctness | Is the issue really done, sensibly, with tests or reproducible criteria that prove it? | Always |
+
+- A reviewer sends work back at most 3 times. A fourth goes to Devon.
+- Only a reviewer merges, never the implementer.
+
+## Classification
+
+| Label | When | Merge |
+| --- | --- | --- |
+| `needs-human-approval` | The PR changes a contract (Forge ABI, Triton wire, YAML format), a safety default or a call Devon made, or a reviewer finds it goes against the architecture docs | Devon, given the reason, the impact, open questions and where to look |
+| `fine-to-merge` | Everything else | A reviewer, once every review passes and every check is green |

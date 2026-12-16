@@ -11,3 +11,5 @@
   `find_package`. Never fetch or vendor.
 - Rules: simple patterns, the best part is no part, small amounts of high-quality code. One
   feature per PR, under 1000 changed lines, every check green.
+- Work starts from a GitHub issue and a PR closes it: `CONTRIBUTING.md` has the flow, the reviews
+  and the merge labels.
