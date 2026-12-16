@@ -1,5 +1,6 @@
 #pragma once
 
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -10,6 +11,7 @@
 #include <variant>
 #include <vector>
 
+#include "poseidon/export.hpp"
 #include "poseidon/value.hpp"
 
 namespace poseidon {
@@ -32,7 +34,10 @@ struct Unbound {
 using Binding = std::variant<Unbound, Value, Ref>;
 
 // What a port's value must be, in words that follow "must be", or nothing when the value is
-// that. The value is of the port's type.
+// that. The value is of the port's type and never nothing: an empty optional is not asked.
+//   std::string_view above_zero(const Value& value) {
+//     return std::get<double>(value) > 0 ? "" : "above zero";
+//   }
 using Check = std::string_view (*)(const Value&);
 
 // A port as the catalog, the compiler and a subtree's interface see it. A node declares its own
@@ -78,7 +83,11 @@ inline bool binds(const Port& port, const Type& key) {
          (port.type.kind == Type::Optional && port.direction == Port::Direction::In &&
           port.type.args.front() == key);
 }
-// An input that the tree may leave unbound.
+// What the port's check says of a value of the port's type: words that follow "must be", or
+// nothing. The Core asks through this, so a check never sees an empty optional and one that
+// throws is an answer, not a crash.
+POSEIDON_FORGE_EXPORT std::string_view unmet(const Port& port, const Value& value);
+// A port that the tree may leave unbound: any output, and an input of an optional type.
 inline bool may_be_unbound(const Port& port) {
   return port.direction == Port::Direction::Out || port.type.kind == Type::Optional;
 }
@@ -89,12 +98,6 @@ class TickContext {
  public:
   virtual ~TickContext() = default;
 
-  // A port by its place among the node's ports. In and Out, below, are how a node calls these.
-  // Null when the port is unbound or its key has no value. Throws if the key's value is not what
-  // the port's check takes, which fails the node with a fault.
-  [[nodiscard]] virtual const Value* input(std::size_t port) const = 0;
-  virtual void output(std::size_t port, Value value) = 0;
-
   // Seconds on the Core's clock. A node never reads the wall clock or assumes a tick period.
   [[nodiscard]] virtual double now() const = 0;
   // Reports a problem to clients without failing the node. To fail, throw or return Failure.
@@ -104,6 +107,18 @@ class TickContext {
   // does not tick again is stopped by the engine, so a node never stops a child itself.
   [[nodiscard]] virtual std::size_t child_count() const = 0;
   virtual Status tick_child(std::size_t index) = 0;
+
+ private:
+  template <class T>
+  friend class In;
+  template <class T>
+  friend class Out;
+  // A port by its place among the node's ports. In and Out, below, are the only callers, so a
+  // node reaches only the ports it declared, each in its own direction.
+  // Null when the port is unbound or its key has no value. Throws if the key's value is not what
+  // the port's check takes, which fails the node with a fault.
+  [[nodiscard]] virtual const Value* input(std::size_t port) const = 0;
+  virtual void output(std::size_t port, Value value) = 0;
 };
 
 // The one contract the engine ticks. A node class derives from Action, Condition, Decorator or
@@ -135,23 +150,50 @@ class Node {
   std::vector<Port> ports_;
 };
 
+namespace detail {
 template <class T>
 inline constexpr bool kIsOptional = false;
 template <class T>
 inline constexpr bool kIsOptional<std::optional<T>> = true;
+}  // namespace detail
+
+namespace detail {
+// Not copied or moved: a port is its place in one node, and a copy would be a second name for
+// that place, not a second port.
+class Fixed {
+ public:
+  Fixed(const Fixed&) = delete;
+  Fixed& operator=(const Fixed&) = delete;
+  Fixed(Fixed&&) = delete;
+  Fixed& operator=(Fixed&&) = delete;
+
+ protected:
+  Fixed() = default;
+  ~Fixed() = default;
+};
+}  // namespace detail
 
 // An input port, as a member of its node:
-//   In<Waypoint> target{this, "target", "Where to go"};
-//   In<double> speed{this, "speed", "m/s", 1.0, above_zero};              // a default and a check
-//   In<Point> position{this, "position", "", Ref{"nav.position"}};        // a world key by default
+//   In<Waypoint> target{this, "target", "Where to go"};                  // required
+//   In<double> speed{this, "speed", "m/s", 1.0};                         // a default, which is a T
+//   In<Point> position{this, "position", "", Ref{"nav.position"}};       // a world key by default
 //   In<std::optional<double>> limit{this, "limit", "m/s, if there is one"};  // may be left unbound
-// and read in a tick as `target(ctx)`.
+// and read in a tick as `target(ctx)`. Each form takes a Check as one more argument:
+//   In<double> radius{this, "radius", "metres", above_zero};
 template <class T>
-class In {
+class In : detail::Fixed {
  public:
-  In(Node* node, const std::string& name, const std::string& description,
-     const Binding& fallback = {}, Check check = nullptr)
-      : node_{node}, index_{node->declare(in(name, type_of<T>(), description, fallback, check))} {}
+  In(Node* node, const std::string& name, const std::string& description, Check check = nullptr)
+      : node_{node}, index_{node->declare(in(name, type_of<T>(), description, {}, check))} {}
+  template <std::convertible_to<T> Default>
+  In(Node* node, const std::string& name, const std::string& description, const Default& fallback,
+     Check check = nullptr)
+      : node_{node},
+        index_{node->declare(in(name, type_of<T>(), description, Value{T(fallback)}, check))} {}
+  template <std::same_as<Ref> Key>  // so that `{}` is not read as a key with no name
+  In(Node* node, const std::string& name, const std::string& description, const Key& key,
+     Check check = nullptr)
+      : node_{node}, index_{node->declare(in(name, type_of<T>(), description, key, check))} {}
 
   // The value now. Nothing, when T is an optional and the port is unbound or its key has no
   // value. Any other T throws then, which fails the node with a fault.
@@ -164,7 +206,7 @@ class In {
         throw std::runtime_error("input port '" + node_->ports_[index_].name + "' " + error.what());
       }
     }
-    if constexpr (kIsOptional<T>) {
+    if constexpr (detail::kIsOptional<T>) {
       return std::nullopt;
     } else {
       throw std::runtime_error("input port '" + node_->ports_[index_].name + "' has no value");
@@ -176,25 +218,30 @@ class In {
   std::size_t index_;
 };
 
-// An output port, written in a tick as `range(ctx, 12.5)`. Unbound, the value is discarded.
+// An output port, written in a tick as `range.set(ctx, 12.5)`. Unbound, the value is discarded.
+//   Out<double> range{this, "range", "metres"};
+//   Out<double> speed{this, "speed", "m/s", Ref{"autopilot.speed"}};     // a world key by default
 template <class T>
-class Out {
+class Out : detail::Fixed {
  public:
-  Out(Node* node, const std::string& name, const std::string& description,
-      const Binding& fallback = {})
-      : index_{node->declare(out(name, type_of<T>(), description, fallback))} {}
+  Out(Node* node, const std::string& name, const std::string& description)
+      : index_{node->declare(out(name, type_of<T>(), description))} {}
+  template <std::same_as<Ref> Key>
+  Out(Node* node, const std::string& name, const std::string& description, const Key& key)
+      : index_{node->declare(out(name, type_of<T>(), description, key))} {}
 
-  void operator()(TickContext& ctx, const T& value) const { ctx.output(index_, value); }
+  void set(TickContext& ctx, const T& value) const { ctx.output(index_, value); }
 
  private:
   std::size_t index_;
 };
 
-// Work over time. Every on_start is followed by exactly one on_stop, with the reason.
+// Work over time. Every on_start is followed by exactly one on_stop, with the reason. An action
+// with nothing to set up overrides on_tick alone: its first tick is like the rest.
 class Action : public Node {
  public:
   static constexpr Kind kKind = Kind::Action;
-  virtual Status on_start(TickContext& ctx) = 0;
+  virtual Status on_start(TickContext& ctx) { return on_tick(ctx); }
   virtual Status on_tick(TickContext& ctx) = 0;
   virtual void on_stop(TickContext& /*ctx*/, StopReason /*why*/) {}
 

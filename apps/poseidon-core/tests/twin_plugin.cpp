@@ -13,11 +13,7 @@ class Ready : public poseidon::Condition {
 // A second platform adapter: it declares the keys the simulator declares, and does nothing. And
 // a node, so that a mission can fly with only these two plugins.
 POSEIDON_PLUGIN(registry) {
-  registry.add({.name = "Ready",
-                .kind = poseidon::Kind::Condition,
-                .description = "Always true.",
-                .ports = {},
-                .make = poseidon::make<Ready>});
+  registry.add<Ready>("Ready", "Always true.");
   registry.add(poseidon::IoManifest{
       .name = "twin",
       .description = "Declares the platform profile.",

@@ -105,6 +105,7 @@ class Engine final : public Ingest {
     std::uint64_t ticked = 0;
   };
 
+  static std::vector<Live> make(const Tree& tree);
   void load(Tree tree, bool fallback);
   [[nodiscard]] bool survives(std::size_t index, const Tree& tree, std::size_t place) const;
   Status tick_node(std::size_t index);

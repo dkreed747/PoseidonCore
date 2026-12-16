@@ -85,8 +85,7 @@ class Compiler {
     const bool input = port.direction == Port::Direction::In;
     if (const auto* literal = std::get_if<Value>(&binding)) {
       std::optional<Value> typed = coerce(*literal, port.type);
-      if (const std::string_view wanted =
-              typed && input && port.check != nullptr ? port.check(*typed) : "";
+      if (const std::string_view wanted = typed && input ? unmet(port, *typed) : "";
           !wanted.empty()) {
         errors_.push_back(where + "must be " + std::string{wanted});
         return Unbound{};

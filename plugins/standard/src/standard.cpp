@@ -56,11 +56,9 @@ class Loop : public poseidon::Decorator {
   void stop(TickContext& /*ctx*/, poseidon::StopReason /*why*/) override { runs_ = 0; }
 
  private:
-  In<std::int64_t> times_{this,
-                          "times",
+  In<std::int64_t> times_{this, "times",
                           again == Status::Failure ? "Runs before the failure stands."
                                                    : "Successful runs before it succeeds.",
-                          {},
                           at_least_one};
   std::int64_t runs_ = 0;
 };
@@ -80,8 +78,7 @@ class Timeout : public poseidon::Decorator {
   void stop(TickContext& /*ctx*/, poseidon::StopReason /*why*/) override { started_.reset(); }
 
  private:
-  In<double> seconds_{
-      this, "seconds", "The longest the child may run, in seconds.", {}, not_negative};
+  In<double> seconds_{this, "seconds", "The longest the child may run, in seconds.", not_negative};
   std::optional<double> started_;
 };
 

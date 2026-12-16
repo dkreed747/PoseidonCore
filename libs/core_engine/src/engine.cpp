@@ -35,8 +35,7 @@ class Engine::Context final : public TickContext {
     }
     const Value* value = engine_->board_.read(*slot);
     const Port& spec = node_->manifest->ports.at(port);
-    if (const std::string_view wanted =
-            value != nullptr && spec.check != nullptr ? spec.check(*value) : "";
+    if (const std::string_view wanted = value != nullptr ? unmet(spec, *value) : "";
         !wanted.empty()) {
       throw std::runtime_error(std::format("input port '{}' must be {}", spec.name, wanted));
     }
@@ -108,13 +107,27 @@ bool Engine::fall_back() {
   return true;
 }
 
+// Every node of a tree, made. The engine binds a node's ports as its manifest lists them and the
+// node reads them as its class declares them, so a manifest written by hand that says otherwise
+// is refused here, before a tick reads one port for another.
+std::vector<Engine::Live> Engine::make(const Tree& tree) {
+  std::vector<Live> live;
+  live.reserve(tree.nodes.size());
+  for (const Tree::Node& node : tree.nodes) {
+    live.push_back({.node = node.manifest->make(), .status = {}, .ticked = 0});
+    if (live.back().node->ports() != node.manifest->ports) {
+      throw std::logic_error(
+          std::format("node type '{}': its manifest lists other ports than its class declares",
+                      node.manifest->name));
+    }
+  }
+  return live;
+}
+
 void Engine::load(Tree tree, bool fallback) {
+  live_ = make(tree);
   tree_ = std::move(tree);
   board_.open(tree_.keys);
-  live_.clear();
-  for (const Tree::Node& node : tree_.nodes) {
-    live_.push_back({.node = node.manifest->make(), .status = {}, .ticked = 0});
-  }
   active_ = !tree_.nodes.empty();
   recovering_ = fallback;
   started_.reset();
@@ -130,11 +143,7 @@ bool Engine::edit(Tree tree) {
     places.emplace(tree.nodes.at(place).id, place);
   }
   places.erase(0);
-  std::vector<Live> live;
-  live.reserve(tree.nodes.size());
-  for (const Tree::Node& node : tree.nodes) {
-    live.push_back({.node = node.manifest->make(), .status = {}, .ticked = 0});
-  }
+  std::vector<Live> live = make(tree);
   // A parent comes before its children, so it is judged while their statuses are still the ones
   // it last saw. All the stopping happens in the old tree, before anything moves.
   std::vector<std::pair<std::size_t, std::size_t>> kept;

@@ -61,8 +61,8 @@ void check(const NodeManifest& manifest) {
     if (const auto* literal = std::get_if<Value>(&port.fallback)) {
       const std::optional<Value> typed = coerce(*literal, port.type);
       require(typed.has_value(), where + ": default is not a " + type_name(port.type));
-      require(!typed || port.check == nullptr || port.check(*typed).empty(),
-              where + ": default is not what the port's check takes");
+      require(!typed || unmet(port, *typed).empty(),
+              where + ": default must be " + std::string{typed ? unmet(port, *typed) : ""});
     }
   }
 }
@@ -254,6 +254,17 @@ void Registry::add(IoManifest manifest) {
   }
   ios_.push_back(std::move(manifest));
   types_ = std::move(types);
+}
+
+std::string_view unmet(const Port& port, const Value& value) {
+  if (port.check == nullptr || value.index() == 0) {
+    return "";
+  }
+  try {
+    return port.check(value);
+  } catch (const std::exception&) {
+    return "a value its check can read: the check threw";
+  }
 }
 
 const NodeManifest* Registry::find_node(std::string_view name) const {

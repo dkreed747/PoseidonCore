@@ -218,10 +218,9 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
 struct Cruise : poseidon::Action {
   poseidon::Out<double> speed{this, "speed", "", poseidon::Ref{"autopilot.speed"}};
   poseidon::Out<double> depth{this, "depth", "", poseidon::Ref{"autopilot.depth"}};
-  poseidon::Status on_start(poseidon::TickContext& ctx) override { return on_tick(ctx); }
   poseidon::Status on_tick(poseidon::TickContext& ctx) override {
-    speed(ctx, 1.0);
-    depth(ctx, 5.0);
+    speed.set(ctx, 1.0);
+    depth.set(ctx, 5.0);
     return poseidon::Status::Running;
   }
 };

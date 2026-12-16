@@ -78,9 +78,9 @@ class Pilot {
   // cannot circle a point it is close to.
   void steer(TickContext& ctx, const Leg& leg, double speed) const {
     const double off = std::abs(std::remainder(leg.bearing - heading_(ctx), 360));
-    heading_setpoint_(ctx, leg.bearing - (360 * std::floor(leg.bearing / 360)));
-    speed_setpoint_(ctx, speed * std::max(0.0, 1 - (off / 45)));
-    depth_setpoint_(ctx, leg.depth);
+    heading_setpoint_.set(ctx, leg.bearing - (360 * std::floor(leg.bearing / 360)));
+    speed_setpoint_.set(ctx, speed * std::max(0.0, 1 - (off / 45)));
+    depth_setpoint_.set(ctx, leg.depth);
   }
 
  private:
@@ -95,7 +95,6 @@ class Pilot {
 // target but not yet at its depth, it stops and waits for the dive.
 class MoveToWaypoint : public poseidon::Action {
  public:
-  Status on_start(TickContext& ctx) override { return on_tick(ctx); }
   Status on_tick(TickContext& ctx) override {
     const Leg leg = pilot_.leg_to(ctx, target_(ctx));
     const double radius = radius_(ctx);
@@ -107,7 +106,7 @@ class MoveToWaypoint : public poseidon::Action {
   }
 
  private:
-  In<Vec> target_{this, "target", "[north, east, depth], metres", {}, place};
+  In<Vec> target_{this, "target", "[north, east, depth], metres", place};
   In<double> radius_{this, "radius", "How close counts as there, metres", 2.0, above_zero};
   In<double> speed_{this, "speed", "m/s", 1.0, above_zero};
   Pilot pilot_{this};
@@ -117,7 +116,6 @@ class MoveToWaypoint : public poseidon::Action {
 // back to half the radius and lets go again. Never finishes: bound it with a Timeout.
 class Drift : public poseidon::Action {
  public:
-  Status on_start(TickContext& ctx) override { return on_tick(ctx); }
   Status on_tick(TickContext& ctx) override {
     const Leg leg = pilot_.leg_to(ctx, center_(ctx));
     const double radius = radius_(ctx);
@@ -128,8 +126,8 @@ class Drift : public poseidon::Action {
   void on_stop(TickContext& /*ctx*/, poseidon::StopReason /*why*/) override { returning_ = false; }
 
  private:
-  In<Vec> center_{this, "center", "[north, east, depth], metres", {}, place};
-  In<double> radius_{this, "radius", "The area's radius, metres", {}, above_zero};
+  In<Vec> center_{this, "center", "[north, east, depth], metres", place};
+  In<double> radius_{this, "radius", "The area's radius, metres", above_zero};
   In<double> speed_{this, "speed", "For the drive back, m/s", 1.0, above_zero};
   Pilot pilot_{this};
   bool returning_ = false;
@@ -139,7 +137,6 @@ class Drift : public poseidon::Action {
 // steerage. Never finishes: bound it with a Timeout.
 class Loiter : public poseidon::Action {
  public:
-  Status on_start(TickContext& ctx) override { return on_tick(ctx); }
   Status on_tick(TickContext& ctx) override {
     Leg leg = pilot_.leg_to(ctx, center_(ctx));
     // On the circle it flies the tangent. Off it, it leans in or out, in proportion, up to
@@ -150,7 +147,7 @@ class Loiter : public poseidon::Action {
   }
 
  private:
-  In<Vec> center_{this, "center", "[north, east, depth], metres", {}, place};
+  In<Vec> center_{this, "center", "[north, east, depth], metres", place};
   In<double> radius_{this, "radius", "The circle's radius, metres", 10.0, above_zero};
   In<double> speed_{this, "speed", "m/s", 0.5, above_zero};
   Pilot pilot_{this};

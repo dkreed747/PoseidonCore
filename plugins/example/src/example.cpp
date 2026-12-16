@@ -29,7 +29,7 @@ class Within : public poseidon::Condition {
   bool evaluate(poseidon::TickContext& ctx) override {
     const Band band = band_(ctx);
     const double value = value_(ctx);
-    margin_(ctx, std::min(value - band.low, band.high - value));
+    margin_.set(ctx, std::min(value - band.low, band.high - value));
     return band.low <= value && value <= band.high;
   }
 

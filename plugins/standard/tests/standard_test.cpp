@@ -28,7 +28,7 @@ struct Scripted : Node {
   explicit Scripted(Script& script) : script{&script} {}
   Status tick(TickContext& ctx) override {
     ++script->ticks;
-    flag(ctx, script->flag);
+    flag.set(ctx, script->flag);
     return script->says;
   }
   void stop(TickContext& /*ctx*/, StopReason /*why*/) override { ++script->stops; }

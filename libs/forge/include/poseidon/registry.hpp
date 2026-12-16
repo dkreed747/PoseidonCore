@@ -2,9 +2,11 @@
 
 #include <concepts>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -52,15 +54,19 @@ NodeManifest manifest(const std::string& name, const std::string& description) {
       "A node class derives from poseidon::Action, Condition, Decorator or Composite.");
   static_assert(!std::is_abstract_v<T>,
                 "This node class leaves a function of its base class without an override: "
-                "on_start and on_tick, evaluate, or tick.");
+                "on_tick, evaluate, or tick.");
   static_assert(std::is_abstract_v<T> || std::default_initializable<T>,
                 "registry.add<T> makes a T from nothing to read its ports. Give the node class a "
                 "public constructor that takes no arguments, or register a NodeManifest by hand.");
-  return {.name = name,
-          .kind = T::kKind,
-          .description = description,
-          .ports = T{}.ports(),
-          .make = make<T>};
+  try {
+    return {.name = name,
+            .kind = T::kKind,
+            .description = description,
+            .ports = T{}.ports(),
+            .make = make<T>};
+  } catch (const std::exception& error) {
+    throw std::invalid_argument("node '" + name + "' could not be made: " + error.what());
+  }
 }
 
 // Everything the Core can do, and the source of the catalog. Filled once at startup.

@@ -52,18 +52,17 @@ std::string_view near_home(const Value& value) {
 
 // Drives toward `target` at 1 m/s. Reports why it was stopped as a fault, so tests can see it.
 struct GoTo : Action {
-  In<double> target{this, "target", "metres", {}, near_home};
+  In<double> target{this, "target", "metres", near_home};
   In<double> pos{this, "pos", "metres", Ref{"nav.pos"}, near_home};
   Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
   Out<bool> arrived{this, "arrived", ""};
 
-  Status on_start(TickContext& ctx) override { return on_tick(ctx); }
   Status on_tick(TickContext& ctx) override {
     if (std::abs(target(ctx) - pos(ctx)) < 0.05) {
-      arrived(ctx, true);
+      arrived.set(ctx, true);
       return Status::Success;
     }
-    speed(ctx, target(ctx) > pos(ctx) ? 1.0 : -1.0);
+    speed.set(ctx, target(ctx) > pos(ctx) ? 1.0 : -1.0);
     return Status::Running;
   }
   void on_stop(TickContext& ctx, StopReason why) override {
@@ -584,5 +583,68 @@ TEST(EngineThreads, LatchesTelemetryPushedFromAnotherThread) {
   EXPECT_EQ(faults, 0);
   EXPECT_GT(latched.size(), 1);
   EXPECT_TRUE(std::ranges::is_sorted(latched));
+}
+TEST(Engine, ACheckOnAnOptionalPortIsNotAskedOfNothing) {
+  struct Cap : Condition {
+    static std::string_view positive(const Value& value) {
+      return std::get<double>(value) > 0 ? "" : "above zero";
+    }
+    In<std::optional<double>> limit{this, "limit", "", positive};
+    bool evaluate(TickContext& ctx) override { return !limit(ctx).has_value(); }
+  };
+  struct Clear : Condition {
+    Out<std::optional<double>> cap{this, "cap", ""};
+    bool evaluate(TickContext& ctx) override {
+      cap.set(ctx, std::nullopt);
+      return true;
+    }
+  };
+  Registry registry;
+  add_composites(registry);
+  registry.add<Cap>("Cap", "");
+  registry.add<Clear>("Clear", "");
+  for (const Binding& limit : {Binding{Value{}}, Binding{Ref{"cap"}}}) {
+    auto tree = compile(
+        {.name = "test",
+         .keys = {{"cap", type_of<std::optional<double>>()}},
+         .root = {.type = "Sequence",
+                  .ports = {},
+                  .children = {{.type = "Clear", .ports = {{"cap", Ref{"cap"}}}, .children = {}},
+                               {.type = "Cap", .ports = {{"limit", limit}}, .children = {}}}}},
+        registry);
+    ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
+    Engine engine{registry};
+    engine.start(std::move(tree).value());
+    EXPECT_EQ(engine.tick(1), Status::Success);
+  }
+}
+
+TEST(Engine, RefusesANodeWhoseHandWrittenManifestIsNotItsClass) {
+  struct Limit : Condition {
+    In<double> limit{this, "limit", ""};
+    In<bool> flag{this, "flag", ""};
+    bool evaluate(TickContext& ctx) override { return flag(ctx) && limit(ctx) > 0; }
+  };
+  Registry registry;
+  registry.add({.name = "Limit",
+                .kind = Kind::Condition,
+                .description = "",
+                .ports = {in("flag", Type::Bool, ""), in("limit", Type::Float, "")},
+                .make = make<Limit>});
+  auto tree = compile(
+      {.name = "test",
+       .keys = {},
+       .root = {.type = "Limit", .ports = {{"flag", true}, {"limit", 1.0}}, .children = {}}},
+      registry);
+  ASSERT_TRUE(tree.has_value());
+  Engine engine{registry};
+  try {
+    engine.start(std::move(tree).value());
+    FAIL();
+  } catch (const std::logic_error& error) {
+    EXPECT_STREQ(error.what(),
+                 "node type 'Limit': its manifest lists other ports than its class declares");
+  }
+  EXPECT_FALSE(engine.active());
 }
 }  // namespace

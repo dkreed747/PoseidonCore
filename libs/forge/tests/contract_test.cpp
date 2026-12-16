@@ -1,9 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <limits>
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "poseidon/registry.hpp"
@@ -50,31 +53,33 @@ struct Countdown : Action {
     if (boom(ctx)) {
       throw std::runtime_error("boom");
     }
-    remaining(ctx, --left);
+    remaining.set(ctx, --left);
     return left > 0 ? Status::Running : Status::Success;
   }
   void on_stop(TickContext& /*ctx*/, StopReason why) override { stops.push_back(why); }
 };
-constexpr std::size_t kTicks = 0;
-constexpr std::size_t kLeft = 1;
-constexpr std::size_t kBoom = 2;
+// Where a node's port is in a FakeContext.
+std::size_t place(const Node& node, std::string_view name) {
+  const auto found = std::ranges::find(node.ports(), name, &Port::name);
+  return static_cast<std::size_t>(found - node.ports().begin());
+}
 
 TEST(Action, StartsTicksAndStopsOnceWhenItCompletes) {
   FakeContext ctx;
-  ctx.ports[kTicks] = std::int64_t{2};
   Countdown action;
+  ctx.ports[place(action, "ticks")] = std::int64_t{2};
   EXPECT_EQ(action.tick(ctx), Status::Running);
   EXPECT_EQ(action.tick(ctx), Status::Running);
   EXPECT_TRUE(action.stops.empty());
   EXPECT_EQ(action.tick(ctx), Status::Success);
-  EXPECT_EQ(ctx.ports[kLeft], Value{std::int64_t{0}});
+  EXPECT_EQ(ctx.ports[place(action, "left")], Value{std::int64_t{0}});
   EXPECT_EQ(action.stops, std::vector{StopReason::Completed});
 }
 
 TEST(Action, StopsOnceWithTheReasonWhenPreemptedAndRestartsAfter) {
   FakeContext ctx;
-  ctx.ports[kTicks] = std::int64_t{5};
   Countdown action;
+  ctx.ports[place(action, "ticks")] = std::int64_t{5};
   action.tick(ctx);
   action.stop(ctx, StopReason::Preempted);
   action.stop(ctx, StopReason::Preempted);  // not running: no second on_stop
@@ -89,9 +94,9 @@ TEST(Action, AThrowInStartOrTickStopsItOnceAndTheNextTickStartsAgain) {
   EXPECT_THROW(action.tick(ctx), std::runtime_error);
   EXPECT_EQ(action.stops, std::vector{StopReason::Completed});
 
-  ctx.ports[kTicks] = std::int64_t{5};
+  ctx.ports[place(action, "ticks")] = std::int64_t{5};
   EXPECT_EQ(action.tick(ctx), Status::Running);  // on_start again, not on_tick
-  ctx.ports[kBoom] = true;
+  ctx.ports[place(action, "boom")] = true;
   EXPECT_THROW(action.tick(ctx), std::runtime_error);
   EXPECT_EQ(action.stops.size(), 2);
   action.stop(ctx, StopReason::Preempted);  // already stopped: no third on_stop
@@ -106,7 +111,7 @@ TEST(Condition, MapsBoolToStatus) {
   FakeContext ctx;
   IsSet condition;
   EXPECT_EQ(condition.tick(ctx), Status::Failure);
-  ctx.ports[0] = true;
+  ctx.ports[place(condition, "flag")] = true;
   EXPECT_EQ(condition.tick(ctx), Status::Success);
 }
 
@@ -159,6 +164,28 @@ TEST(Registry, FindsNodesAndRejectsDuplicatesAndBadDefaults) {
   NodeManifest twice = countdown("DuplicatePort", std::int64_t{3});
   twice.ports.push_back(in("left", Type::Int, "same name as the output"));
   EXPECT_THROW(registry.add(std::move(twice)), std::invalid_argument);
+}
+
+TEST(Ports, ACheckIsNotAskedOfNothingAndOneThatThrowsIsAnAnswer) {
+  const Port ticks = in("ticks", type_of<std::optional<std::int64_t>>(), "", {}, not_negative);
+  EXPECT_EQ(unmet(ticks, Value{}), "");
+  EXPECT_EQ(unmet(ticks, Value{std::int64_t{-1}}), "zero or more");
+  EXPECT_EQ(unmet(ticks, Value{"many"}), "a value its check can read: the check threw");
+  EXPECT_EQ(unmet(in("free", Type::Int, ""), Value{std::int64_t{-1}}), "");
+}
+
+TEST(Registry, NamesANodeWhoseConstructorThrows) {
+  struct NoHardware : Condition {
+    NoHardware() { throw std::runtime_error("no hardware"); }
+    bool evaluate(TickContext& /*ctx*/) override { return true; }
+  };
+  Registry registry;
+  try {
+    registry.add<NoHardware>("Sonar", "");
+    FAIL();
+  } catch (const std::invalid_argument& error) {
+    EXPECT_STREQ(error.what(), "node 'Sonar' could not be made: no hardware");
+  }
 }
 
 TEST(Registry, RejectsDuplicateAndUnusableIo) {

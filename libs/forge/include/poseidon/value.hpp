@@ -34,7 +34,8 @@
 //   enum with its own line, or a std::optional or std::vector of those.
 // - A value from a file or a client must give every field that is not an optional. A C++ default
 //   (radius = 5) does not fill one in.
-// Then `Value value = waypoint;` goes in, and `ctx.get<Waypoint>("target")` comes out.
+// Then a port carries it: `In<Waypoint> target{this, "target", "Where to go"};` in a node class,
+// read in a tick as `target(ctx)`. See node.hpp.
 namespace poseidon {
 
 // What a port or a key takes. Compared by value: two structs are the same type when their names,
