@@ -135,11 +135,9 @@ bool remove(NodeDef& node, std::uint32_t wanted) {
 struct Ports {
   const Registry* registry;
   const Library* library;
-  // A port no node has reads as a bool: a scalar is then kept as sent, and the compiler says
-  // that there is no such port.
+  // The type of a port of a node type or a saved subtree, or null if there is no such port.
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-  [[nodiscard]] const Type& type(const std::string& node, const std::string& port) const {
-    static const Type kNone{Type::Bool};
+  [[nodiscard]] const Type* type(const std::string& node, const std::string& port) const {
     const std::vector<Port>* ports = nullptr;
     if (const NodeManifest* made = registry->find_node(node)) {
       ports = &made->ports;
@@ -149,26 +147,31 @@ struct Ports {
     }
     if (ports != nullptr) {
       if (const auto found = std::ranges::find(*ports, port, &Port::name); found != ports->end()) {
-        return found->type;
+        return &found->type;
       }
     }
-    return kNone;
+    return nullptr;
   }
 
-  // A binding from the wire, or why its literal is not of the shape the port takes.
+  // A binding from the wire, or why its literal is not of the shape the port takes. A literal
+  // for a port that no node has cannot be read. It is held as nothing, and the compiler says
+  // what is wrong: no such port, or no such node type.
   [[nodiscard]] std::expected<Binding, std::string> read(const std::string& node,
                                                          const msg::PortBinding& sent) const {
     if (!sent.has_literal()) {
       return sent.has_key() ? Binding{Ref{.key = sent.key()}} : Binding{};
     }
-    auto value = triton::from_wire(sent.literal(), type(node, sent.port()));
+    const Type* wanted = type(node, sent.port());
+    if (wanted == nullptr) {
+      return Value{};
+    }
+    auto value = triton::from_wire(sent.literal(), *wanted);
     if (!value) {
       return std::unexpected{std::format("port '{}' {}", sent.port(), value.error())};
     }
     return *std::move(value);
   }
   // A node and all below it. A request's node has no ID yet, whatever it says.
-
   [[nodiscard]] std::expected<NodeDef, std::string> read(const msg::NodeDefinition& sent) const {
     NodeDef node{.type = sent.type(), .ports = {}, .children = {}};
     for (const msg::PortBinding& port : sent.ports()) {
@@ -188,8 +191,8 @@ struct Ports {
     return node;
   }
   // A literal is sent as its port's type holds it: every field, in order. One that does not fit,
-  // which the compiler has refused or will, is sent as it is.
-
+  // which the compiler has refused or will, is sent as the text a file would hold, and one for a
+  // port no node has as nothing.
   void show(msg::NodeDefinition& sent, const NodeDef& node) const {
     sent.set_id(node.id);
     sent.set_type(node.type);
@@ -199,8 +202,14 @@ struct Ports {
       if (const auto* ref = std::get_if<Ref>(&binding)) {
         port.set_key(ref->key);
       } else if (const auto* value = std::get_if<Value>(&binding)) {
-        const Type& wanted = type(node.type, name);
-        triton::to_wire(coerce(*value, wanted).value_or(*value), wanted, *port.mutable_literal());
+        msg::Value& literal = *port.mutable_literal();
+        const Type* wanted = type(node.type, name);
+        if (const auto fitted =
+                wanted != nullptr ? coerce(*value, *wanted) : std::unexpected{std::string{}}) {
+          triton::to_wire(*fitted, *wanted, literal);
+        } else if (wanted != nullptr) {
+          literal.set_string_value(to_text(*value));
+        }
       }
     }
     for (const NodeDef& child : node.children) {
@@ -516,9 +525,12 @@ struct Api::State {
       }
     } else if (change.has_insert()) {
       NodeDef* parent = find(root, change.insert().parent());
+      if (parent == nullptr) {
+        return "insert: no such parent";
+      }
       auto node = ports.read(change.insert().node());
-      if (parent == nullptr || !node) {
-        return parent == nullptr ? "insert: no such parent" : "insert: " + node.error();
+      if (!node) {
+        return "insert: " + node.error();
       }
       if (const std::string wrong = inlined(*node); !wrong.empty()) {
         return "insert: " + wrong;

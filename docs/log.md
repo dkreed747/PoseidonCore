@@ -30,9 +30,10 @@ flowchart LR
 | Question | Taken | The other way |
 | --- | --- | --- |
 | Time and duration on the wire | Nanoseconds, `time_ns` and `duration_ns`, as `Value` holds them: nothing is lost in a round trip | The ICD's milliseconds, which would round a typed value |
+| Fields the ICD lacks | `TypeDescriptor.hash` and `FieldSpec.default_value`. A client checks one type, and shows a default, without Forge | Neither: a client hashes and guesses |
 | Hash size | 64 bits (FNV-1a), `fixed64` on the wire. The reviewer of part 1 called it free before the hash was sent anywhere | The ICD's `fixed32`: a clash among a few thousand types is likelier |
 | A struct field sent as nothing | Its default, unless it is an optional: then it is nothing. Fields left off the end take their defaults | Refuse a short struct, so every client must send every field |
-| A port no node has | Its scalar literal is kept as sent, and the compiler says "no port". A struct or list there is refused as not a bool | A refusal of its own at the API |
+| A literal for a port no node has | It cannot be read without a type. It is held as nothing, and the compiler says "no port" or "unknown node type" | A refusal of its own at the API |
 | The CLI | Next PR. It still sends and prints the old five shapes, which the Core reads as before | One PR over 1000 lines |
 
 **Not built yet**

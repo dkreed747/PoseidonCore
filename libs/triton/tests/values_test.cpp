@@ -72,6 +72,11 @@ TEST(Wire, EveryShapeOfValueCrossesAndReadsBackTheSame) {
   EXPECT_EQ(list.list_value().items(0).kind_case(), msg::Value::KIND_NOT_SET);
   EXPECT_EQ(received(list, laps), some);
   EXPECT_EQ(received(msg::Value{}, type_of<std::optional<survey::Plan>>()), Value{});
+
+  // What the Core holds but could not fit, a symbol the enum lacks, is sent as the text it is.
+  msg::Value sprint;
+  triton::to_wire(Value{"Sprint"}, type_of<survey::Gait>(), sprint);
+  EXPECT_EQ(sprint.string_value(), "Sprint");
 }
 
 TEST(Wire, AFieldLeftOffOrSentAsNothingTakesItsDefault) {
@@ -104,7 +109,7 @@ TEST(Wire, AValueOfAnotherShapeIsRefusedInWords) {
   msg::Value sent;
   sent.set_enum_value(2);
   EXPECT_EQ(refusal(sent, type_of<survey::Gait>()),
-            "holds enum value 2, not the survey.Gait wanted");
+            "holds enum value 2, and survey.Gait has 2, from 0");
   EXPECT_EQ(refusal(sent, Type::Int), "holds enum value 2, not the int wanted");
   sent.set_id_value("short");
   EXPECT_EQ(refusal(sent, Type::Id), "holds an id of 5 bytes, not 16");

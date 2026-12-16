@@ -36,6 +36,8 @@ void to_wire(const Type& type, v1::TypeRef& sent) {
       v1::TYPE_KIND_BOOL, v1::TYPE_KIND_INTEGER, v1::TYPE_KIND_FLOAT,    v1::TYPE_KIND_STRING,
       v1::TYPE_KIND_ID,   v1::TYPE_KIND_TIME,    v1::TYPE_KIND_DURATION, v1::TYPE_KIND_OPTIONAL,
       v1::TYPE_KIND_LIST, v1::TYPE_KIND_STRUCT,  v1::TYPE_KIND_ENUM};  // in the order of Type::Kind
+  static_assert(kKinds.size() == std::to_underlying(Type::Enum) + 1, "a kind was added");
+
   sent.set_kind(kKinds.at(std::to_underlying(type.kind)));
   sent.set_name(type.name);
   if (type.kind == Type::Optional || type.kind == Type::List) {
@@ -47,15 +49,15 @@ void to_wire(const Type& type, v1::TypeDescriptor& sent) {
   sent.set_name(type.name);
   sent.set_kind(type.kind == Type::Enum ? v1::TYPE_KIND_ENUM : v1::TYPE_KIND_STRUCT);
   sent.set_hash(type_hash(type));
-  for (std::size_t place = 0; place < type.names.size(); ++place) {
-    if (type.kind == Type::Enum) {
-      sent.add_labels(type.names.at(place));
-    } else if (place < type.defaults.size()) {
-      v1::FieldSpec& field = *sent.add_fields();
-      field.set_name(type.names.at(place));
-      to_wire(part(type, place), *field.mutable_type());
-      to_wire(type.defaults.at(place), part(type, place), *field.mutable_default_value());
-    }
+  if (type.kind == Type::Enum) {
+    sent.mutable_labels()->Assign(type.names.begin(), type.names.end());
+    return;
+  }
+  for (std::size_t place = 0; place < type.defaults.size(); ++place) {
+    v1::FieldSpec& field = *sent.add_fields();
+    field.set_name(type.names.at(place));
+    to_wire(part(type, place), *field.mutable_type());
+    to_wire(type.defaults.at(place), part(type, place), *field.mutable_default_value());
   }
 }
 
@@ -67,9 +69,10 @@ void to_wire(const Value& value, const Type& type, v1::Value& sent) {
                  [&sent](std::int64_t whole) { sent.set_int_value(whole); },
                  [&sent](double number) { sent.set_float_value(number); },
                  [&](const std::string& text) {
-                   if (inner.kind == Type::Enum) {
-                     sent.set_enum_value(static_cast<std::uint32_t>(
-                         std::ranges::find(inner.names, text) - inner.names.begin()));
+                   // A text that is no symbol of the enum is sent as the text it is.
+                   const auto symbol = std::ranges::find(inner.names, text);
+                   if (inner.kind == Type::Enum && symbol != inner.names.end()) {
+                     sent.set_enum_value(static_cast<std::uint32_t>(symbol - inner.names.begin()));
                    } else {
                      sent.set_string_value(text);
                    }
@@ -154,8 +157,12 @@ std::expected<Value, std::string> from_wire(const v1::Value& sent, const Type& t
       return uuid;
     }
     case v1::Value::kEnumValue:
-      if (inner.kind != Type::Enum || sent.enum_value() >= inner.names.size()) {
+      if (inner.kind != Type::Enum) {
         return wrong(std::format("enum value {}", sent.enum_value()), type);
+      }
+      if (sent.enum_value() >= inner.names.size()) {
+        return std::unexpected{std::format("holds enum value {}, and {} has {}, from 0",
+                                           sent.enum_value(), inner.name, inner.names.size())};
       }
       return inner.names.at(sent.enum_value());
     case v1::Value::kListValue:

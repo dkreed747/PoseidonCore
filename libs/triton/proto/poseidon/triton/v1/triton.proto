@@ -47,7 +47,7 @@ message GetIdentityReply {
   uint32 schema_revision = 6;  // counts the additions to v1
   uint32 forge_abi_version = 7;
   uint32 boot = 8;  // differs after every Core start
-    fixed64 type_table_hash = 9;  // catalog/types has the types it is of
+      fixed64 type_table_hash = 9;  // catalog/types has the types it is of
 }
 
 // catalog/nodes: every node type a tree can use, saved subtrees included.
@@ -83,7 +83,7 @@ enum TypeKind {
   TYPE_KIND_INTEGER = 2;
   TYPE_KIND_FLOAT = 3;
   TYPE_KIND_STRING = 4;
-    TYPE_KIND_ENUM = 5;
+      TYPE_KIND_ENUM = 5;
   TYPE_KIND_DURATION = 6;
   TYPE_KIND_ID = 7;
   TYPE_KIND_TIME = 8;
@@ -112,7 +112,8 @@ message TypeDescriptor {
   TypeKind kind = 2;  // STRUCT or ENUM
   repeated string labels = 3;     // an enum's symbols, in order
   repeated FieldSpec fields = 4;  // a struct's, in order
-  // FNV-1a, 64 bits, of the type's whole description: docs/semantics.md has the text it is of.
+    // FNV-1a, 64 bits, of the type's whole description: the text Forge's described() gives, in
+  // value.hpp.
   fixed64 hash = 5;
 }
 message ListTypesReply {
@@ -147,7 +148,9 @@ message ListSavedTreesReply {
 }
 
 // A value, read by the type of the port or field it is for. None of `kind` set is nothing: an
-// empty optional. A float takes an int_value too.
+// empty optional. A float takes an int_value too. An enum, a time, a duration and an id also take
+// a string_value, as a mission file writes them: the symbol, `2026-12-16T08:00:00Z`, `90s`, a
+// UUID. A number is no time and no duration: send time_ns or duration_ns.
 message Value {
   oneof kind {
     bool bool_value = 1;
@@ -172,6 +175,8 @@ message PortBinding {
     string key = 3;  // a blackboard key, without the `$`
   }
 }
+// tree/get: a saved mission as the Core starts it, with its subtrees expanded, its node IDs and
+// every edit since boot. A literal is as its port holds it: every field, defaults filled.
 message NodeDefinition {
   uint32 id = 1;  // the Core's to give: ignored in a request
   string type = 2;
@@ -207,6 +212,10 @@ message GetTreeReply {
 // comes back with the latest `revision` and nothing changes: read the mission again. So two
 // clients never overwrite each other, and an edit sent twice is applied once. A client whose
 // reply was lost gets STALE_REVISION for its retry, and finds its edit in tree/get.
+//
+// A literal that its port's type cannot read, a list for a struct or a field too many, is
+// INVALID_ARGUMENT, and `message` starts with the op: `set: port 'at' ...`. One that reads but
+// does not fit, or fails the port's check, is the compiler's VALIDATION_FAILED: `node 4 (Fly):`.
 message SetPort {
   uint32 node = 1;
   PortBinding binding = 2;

@@ -505,8 +505,6 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
       5);
 }
 
-// A value its port's check refuses never reaches the vehicle: the edit is refused whole, with the
-// reason, and the mission flies on as it was.
 // `Within` is the example plugin's node, with a port of its struct `example.Band{low, high}`.
 TEST_F(ApiTest, ListsItsTypesAndTakesAStructByItsFieldsInOrder) {
   const auto listed = ask<msg::ListTypesReply>("catalog/types");
@@ -560,8 +558,15 @@ TEST_F(ApiTest, ListsItsTypesAndTakesAStructByItsFieldsInOrder) {
   EXPECT_EQ(refused.header().message(),
             "insert: port 'band' holds a list, not the example.Band wanted");
   EXPECT_EQ(refused.revision(), 2);
+  // A literal for a port the node lacks cannot be read, whatever its shape: the compiler says so.
+  sent.set_port("bend");
+  refused = edit(route, {insert}, 2);
+  EXPECT_NE(refused.header().message().find("(Within): no port 'bend'"), std::string::npos)
+      << refused.header().message();
 }
 
+// A value its port's check refuses never reaches the vehicle: the edit is refused whole, with the
+// reason, and the mission flies on as it was.
 TEST_F(ApiTest, RefusesABadValueInALiveEditAndTheMissionFliesOn) {
   const std::uint32_t route = library_id("route");
   EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
