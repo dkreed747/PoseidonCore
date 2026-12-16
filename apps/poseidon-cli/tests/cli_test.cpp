@@ -90,11 +90,11 @@ TEST_F(CliTest, ListsTheCoreItsNodesAndItsTrees) {
   EXPECT_EQ(done("cores").find("auv1  5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50  core "), 0);
   const std::string nodes = done("nodes");
   EXPECT_NE(nodes.find("action MoveToWaypoint  "), std::string::npos);
-  EXPECT_NE(nodes.find("\n  input target list of float  "), std::string::npos);
+  EXPECT_NE(nodes.find("\n  input target list<float>  "), std::string::npos);
   EXPECT_NE(nodes.find("subtree LoiterFor"), std::string::npos);
   EXPECT_EQ(done("trees"),
             "1  subtree  DriftFor\n2  subtree  LoiterFor\n3  mission  demo\n"
-            "4  mission  hop\n");
+            "4  mission  hop\n5  mission  slip\n");
   EXPECT_EQ(done("--core auv1 state"), "idle, 0 faults\n");
 }
 
@@ -131,7 +131,7 @@ TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
 }
 
 TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
-  EXPECT_EQ(done("tree hop"), "hop revision 1\n1 MoveToWaypoint target=[4,0,0]\n");
+  EXPECT_EQ(done("tree hop"), "hop revision 1\n1 MoveToWaypoint target=[4.0, 0.0, 0.0]\n");
   const std::string mine = "control is with this station, ";
   const std::string here = done("take").substr(mine.size(), 36);  // this station's ID
   EXPECT_EQ(done("start demo"), "demo started\n");
@@ -140,12 +140,14 @@ TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
   EXPECT_TRUE(added.starts_with("demo is at revision 3, live, new node ")) << added;
   const std::string tree = done("tree demo");
   EXPECT_EQ(tree.find("demo revision 3\n1 Sequence memory=false\n  2 PlatformReady"), 0) << tree;
-  EXPECT_NE(tree.find("\n    4 MoveToWaypoint speed=2 target=[30,20,5]\n"), std::string::npos);
+  EXPECT_NE(tree.find("\n    4 MoveToWaypoint speed=2.0 target=[30.0, 20.0, 5.0]\n"),
+            std::string::npos);
   EXPECT_TRUE(tree.ends_with(" MoveToWaypoint target=$nav.position\n")) << tree;
   EXPECT_EQ(done("remove demo " + added.substr(added.rfind(' ') + 1)),
             "demo is at revision 4, live\n");
   EXPECT_EQ(done("set demo 4 speed"), "demo is at revision 5, live\n");  // back to its default
-  EXPECT_NE(done("tree demo").find(" 4 MoveToWaypoint target=[30,20,5]\n"), std::string::npos);
+  EXPECT_NE(done("tree demo").find(" 4 MoveToWaypoint target=[30.0, 20.0, 5.0]\n"),
+            std::string::npos);
 
   // A second station takes control. The first has kept its ID, and is refused all but a stop.
   const std::string there = other("take").second.substr(mine.size(), 36);
@@ -172,6 +174,36 @@ TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
   }
 }
 
+// `Within` is the example plugin's node, with a port of its struct `example.Band{low, high}`.
+TEST_F(CliTest, ListsTheTypesAndWritesAStructAsAMissionFileWould) {
+  EXPECT_NE(done("types").find("struct example.Band\n  low float = 0.0\n  high float = 0.0\n"),
+            std::string::npos);
+  EXPECT_NE(done("nodes").find("\n  input band example.Band  "), std::string::npos);
+  EXPECT_EQ(done("insert demo 3 end Within value=1 'band={high: 2}'"),
+            "demo is at revision 2, new node 12\n");
+  // Printed as it is written: every field, and what `set` takes back.
+  EXPECT_NE(done("tree demo").find(" 12 Within band={low: 0.0, high: 2.0} value=1.0\n"),
+            std::string::npos);
+  EXPECT_EQ(done("set demo 12 'band={low: 0.0, high: 2.0}' value=3"), "demo is at revision 3\n");
+  EXPECT_NE(done("tree demo").find(" 12 Within band={low: 0.0, high: 2.0} value=3.0\n"),
+            std::string::npos);
+}
+
+// `tree` shows the file the operator must mend, and `set` mends it.
+TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
+  EXPECT_EQ(done("tree slip"),
+            "slip revision 1\n1 MoveToWaypoint sped=? speed=\"fast\" (is no float)\n");
+  EXPECT_EQ(poseidon("set slip 1 sped speed")
+                .second.find("poseidon: refused, validation failed: "
+                             "node 1 (MoveToWaypoint): port 'target'"),
+            0);
+  EXPECT_EQ(done("set slip 1 sped speed 'target=[4, 0, 0]'"), "slip is at revision 2\n");
+  // A key and a default are written as a file writes them.
+  EXPECT_EQ(done("set slip 1 'speed=$nav.speed' 'radius=~'"), "slip is at revision 3\n");
+  EXPECT_EQ(done("tree slip"),
+            "slip revision 3\n1 MoveToWaypoint speed=$nav.speed target=[4.0, 0.0, 0.0]\n");
+}
+
 TEST_F(CliTest, SaysWhatItCannotDo) {
   EXPECT_TRUE(done("--help").starts_with("usage: poseidon"));
   for (const char* wrong :
@@ -185,15 +217,24 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
                            "binds ports"),
               std::string::npos);
   }
-  const std::array<std::pair<const char*, const char*>, 11> refused{{
+  const std::array<std::pair<const char*, const char*>, 19> refused{{
       {"set hop 1 speed=-3",
        "poseidon: refused, validation failed: node 1 (MoveToWaypoint): port "
        "'speed' must be a number above zero"},
       {"set hop 1 target=[30,20]",
        "poseidon: refused, validation failed: node 1 (MoveToWaypoint): "
        "port 'target' must be [north, east, depth] in real numbers"},
-      {"set hop 1 speed=nan", "poseidon: refused, validation failed: "},
-      {"set hop 1 speed=inf", "poseidon: refused, validation failed: "},
+      {"set hop 1 speed=.nan", "poseidon: refused, validation failed: "},
+      {"set hop 1 speed=.inf", "poseidon: refused, validation failed: "},
+      {"set hop 1 speed=fast", "poseidon: port 'speed' holds \"fast\", not the float wanted"},
+      {"set hop 1 sped=2", "poseidon: 'MoveToWaypoint' has no port 'sped'. `poseidon nodes`"},
+      {"set hop 1 sped", "poseidon: 'MoveToWaypoint' has no port 'sped'. `poseidon nodes`"},
+      {"set hop 1 target={north: 60}", "poseidon: port 'target' is no value: "},
+      {"set hop 9 speed=2", "poseidon: 'hop' has no node 9. `poseidon tree` has them"},
+      {"insert demo 3 end Within 'band={hi: 2}'",
+       "poseidon: port 'band' holds a field 'hi', not one of example.Band: low, high"},
+      {"insert demo 3 end Within 'band={low: [}'", "poseidon: port 'band' is no value: "},
+      {"insert demo 3 end Whitin value=1", "poseidon: no node type 'Whitin'. `poseidon nodes`"},
       {"insert hop 1 edn Loiter", "poseidon: 'edn' is not a position"},
       {"tree nowhere", "poseidon: no saved tree is 'nowhere'"},
       {"remove hop one", "poseidon: 'one' is not a node ID"},

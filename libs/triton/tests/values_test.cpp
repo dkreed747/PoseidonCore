@@ -147,6 +147,21 @@ TEST(Wire, ATypeIsDescribedWithItsFieldsTheirDefaultsAndItsHash) {
   EXPECT_EQ(described.fields(4).default_value().int_value(), 2);
   EXPECT_EQ(described.fields(6).default_value().string_value(), "none");
 
+  // A client makes the same types of the catalog, whatever order it lists them in.
+  google::protobuf::RepeatedPtrField<msg::TypeDescriptor> listed;
+  for (const Type& type : {plan, type_of<survey::Gait>(), type_of<survey::Point>()}) {
+    triton::to_wire(type, *listed.Add());
+  }
+  const TypeTable read = triton::from_wire(listed);
+  ASSERT_EQ(read.size(), 3);
+  EXPECT_EQ(read.at("survey.Plan"), plan);
+  EXPECT_EQ(type_hash(read.at("survey.Plan")), type_hash(plan));
+  EXPECT_EQ(triton::from_wire(described.fields(0).type(), read),
+            type_of<std::vector<survey::Point>>());
+  listed.DeleteSubrange(2, 1);  // without Point there is no Plan, and no list of Point
+  EXPECT_EQ(triton::from_wire(listed).size(), 1);
+  EXPECT_FALSE(triton::from_wire(described.fields(0).type(), triton::from_wire(listed)));
+
   msg::TypeDescriptor gait;
   triton::to_wire(type_of<survey::Gait>(), gait);
   EXPECT_EQ(gait.kind(), msg::TYPE_KIND_ENUM);

@@ -29,15 +29,14 @@ const Type& part(const Type& type, std::size_t place) {
 std::unexpected<std::string> wrong(std::string_view shape, const Type& type) {
   return std::unexpected{std::format("holds {}, not the {} wanted", shape, type_name(type))};
 }
+constexpr std::array kKinds{
+    v1::TYPE_KIND_BOOL, v1::TYPE_KIND_INTEGER, v1::TYPE_KIND_FLOAT,    v1::TYPE_KIND_STRING,
+    v1::TYPE_KIND_ID,   v1::TYPE_KIND_TIME,    v1::TYPE_KIND_DURATION, v1::TYPE_KIND_OPTIONAL,
+    v1::TYPE_KIND_LIST, v1::TYPE_KIND_STRUCT,  v1::TYPE_KIND_ENUM};  // in the order of Type::Kind
+static_assert(kKinds.size() == std::to_underlying(Type::Enum) + 1, "a kind was added");
 }  // namespace
 
 void to_wire(const Type& type, v1::TypeRef& sent) {
-  static constexpr std::array kKinds{
-      v1::TYPE_KIND_BOOL, v1::TYPE_KIND_INTEGER, v1::TYPE_KIND_FLOAT,    v1::TYPE_KIND_STRING,
-      v1::TYPE_KIND_ID,   v1::TYPE_KIND_TIME,    v1::TYPE_KIND_DURATION, v1::TYPE_KIND_OPTIONAL,
-      v1::TYPE_KIND_LIST, v1::TYPE_KIND_STRUCT,  v1::TYPE_KIND_ENUM};  // in the order of Type::Kind
-  static_assert(kKinds.size() == std::to_underlying(Type::Enum) + 1, "a kind was added");
-
   sent.set_kind(kKinds.at(std::to_underlying(type.kind)));
   sent.set_name(type.name);
   if (type.kind == Type::Optional || type.kind == Type::List) {
@@ -174,6 +173,67 @@ std::expected<Value, std::string> from_wire(const v1::Value& sent, const Type& t
       break;
   }
   return Value{};
+}
+
+std::optional<Type> from_wire(const v1::TypeRef& sent, const TypeTable& types) {
+  const auto kind =
+      static_cast<Type::Kind>(std::ranges::find(kKinds, sent.kind()) - kKinds.begin());
+  if (kind == Type::Struct || kind == Type::Enum) {
+    const auto named = types.find(sent.name());
+    return named != types.end() && named->second.kind == kind ? std::optional{named->second}
+                                                              : std::nullopt;
+  }
+  if (kind == Type::Optional || kind == Type::List) {
+    auto inner = from_wire(sent.element(), types);
+    if (!inner || (kind == Type::Optional && inner->kind == Type::Optional)) {
+      return std::nullopt;
+    }
+    return Type{kind, {*std::move(inner)}};
+  }
+  return std::to_underlying(kind) < kKinds.size() ? std::optional<Type>{kind} : std::nullopt;
+}
+
+namespace {
+// The type, once the table has every type its fields name.
+std::optional<Type> made(const v1::TypeDescriptor& sent, const TypeTable& types) {
+  if (sent.kind() == v1::TYPE_KIND_ENUM) {
+    return Type{Type::Enum, {}, sent.name(), {sent.labels().begin(), sent.labels().end()}};
+  }
+  if (sent.kind() != v1::TYPE_KIND_STRUCT) {
+    return std::nullopt;
+  }
+  Type type{Type::Struct, {}, sent.name()};
+  for (const v1::FieldSpec& field : sent.fields()) {
+    const std::optional<Type> held = from_wire(field.type(), types);
+    if (!held) {
+      return std::nullopt;
+    }
+    const auto fallback =
+        from_wire(field.default_value(), *held).and_then([&held](const Value& read) {
+          return coerce(read, *held);
+        });
+    if (!fallback) {
+      return std::nullopt;
+    }
+    type.names.push_back(field.name());
+    type.args.push_back(*held);
+    type.defaults.push_back(*fallback);
+  }
+  return type;
+}
+}  // namespace
+
+TypeTable from_wire(const google::protobuf::RepeatedPtrField<v1::TypeDescriptor>& sent) {
+  TypeTable types;
+  // A struct can name one listed after it, so the list is read until a pass adds nothing.
+  for (bool grew = true; std::exchange(grew, false);) {
+    for (const v1::TypeDescriptor& described : sent) {
+      if (auto type = types.contains(described.name()) ? std::nullopt : made(described, types)) {
+        grew = types.emplace(described.name(), *std::move(type)).second;
+      }
+    }
+  }
+  return types;
 }
 
 }  // namespace poseidon::triton

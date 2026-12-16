@@ -67,6 +67,11 @@ std::expected<TreeDef, std::vector<std::string>> from_yaml(std::string_view text
 // their text until compile reads them.
 std::string to_yaml(const TreeDef& def);
 
+// What one port is bound to, as a file writes it: `{ north: 10, depth: 5 }`, `90s`, `$key`, `~`,
+// and `$$text` for the string `$text`. A literal is held as written. For a client that takes a
+// value in words, so that it reads as a file does.
+std::expected<Binding, std::string> binding_from_yaml(std::string_view text);
+
 // A platform file: the settings of each Io, filed under its name, as the Engine takes them.
 //
 //   sim: { start: [0, 0, 0], current: [0, 0.3] }

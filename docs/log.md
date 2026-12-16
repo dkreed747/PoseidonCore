@@ -2,6 +2,46 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-16 The CLI reads and writes every type (build order 3, part 4 of 5: #78)
+
+```console
+$ poseidon types
+struct example.Band
+  low float = 0.0
+  high float = 0.0
+$ poseidon insert demo 3 end Within value=1 'band={high: 2}'
+demo is at revision 2, new node 12
+$ poseidon tree demo
+   12 Within band={low: 0.0, high: 2.0} value=1.0
+```
+
+**Decisions**
+
+| Decision | Why | Said before |
+| --- | --- | --- |
+| A binding is written as a mission file writes it, `$key`, `~` and `$$` too, and read by `binding_from_yaml` in `core_yaml` | One spelling to learn, one reader. The CLI had a parser of its own for five shapes | Part 2 |
+| `tree` prints a value with `to_text`: `[30.0, 20.0, 5.0]`, and `set` takes it back | Same. It was `[30,20,5]` | |
+| The CLI fits a value to its port's type before it sends it, with the catalog (`catalog/types`, `catalog/nodes`) | The wire has no field names, so the sender must know the type. A mistake is told without a round trip, in `coerce`'s words | Part 3 |
+| `libs/triton` reads `TypeDescriptor`s back into a `TypeTable` | Any C++ client needs it. A type whose field names one the reply lacks is left out | |
+
+**Defaults taken overnight, for Devon to confirm**
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| A string that reads as a number | Quoted, as in a file: `label='"5"'`. The refusal says so | Guess from the port's type |
+| A struct written in part | The fields left out take the type's defaults, as in a file: `set demo 4 'to={north: 70}'` puts east and depth at 0. The help says so | Merge into what the node has now, which a file cannot mean |
+| `nan` and `inf` | `.nan` and `.inf`, as YAML has them. `nan` is a string | Read both spellings |
+| The CLI links `core_yaml` and yaml-cpp | No second literal parser | A client free of the Core's libraries |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| The catalog kept between runs, checked by `type_table_hash` | Every `tree`, `set` and `insert` asks for it: two requests more |
+| A port's default in `nodes` | `speed` alone sets a default the operator cannot look up |
+| An enum printed bare | `tree` and `types` print `gait="Survey"`, as `to_text` does. Both spellings read back |
+| A list item named as one | A refusal says `port 'gaits' field '[1]'` |
+
 ## 2026-12-16 The wire carries every type (build order 3, part 3 of 5: #29, #37)
 
 ```mermaid
