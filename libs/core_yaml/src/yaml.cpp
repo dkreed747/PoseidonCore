@@ -434,6 +434,17 @@ std::expected<TreeDef, std::vector<std::string>> from_yaml(std::string_view text
   return Parser{types}.parse(text);
 }
 
+std::expected<Value, std::string> literal_from_yaml(std::string_view text) {
+  try {
+    Budget budget;
+    return literal(document(text), budget).transform_error([](const std::string& why) {
+      return "is no value: it " + why;
+    });
+  } catch (const std::exception& error) {
+    return std::unexpected{std::format("is no value: {}", error.what())};
+  }
+}
+
 std::expected<IoSettings, std::vector<std::string>> io_settings_from_yaml(std::string_view text) {
   IoSettings all;
   std::vector<std::string> errors;

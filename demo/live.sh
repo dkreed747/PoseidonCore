@@ -26,7 +26,7 @@ sleep 5
 $poseidon tree demo
 # The waypoint it is driving to, moved as it drives.
 $poseidon set demo 4 'target=[30,20,5]' | grep ', live'
-$poseidon tree demo | grep -F 'target=[30,20,5]'
+$poseidon tree demo | grep -F 'target=[30.0, 20.0, 5.0]'
 STATION=b $poseidon take       # station B takes control from A
 $poseidon set demo 4 speed=1 2>&1 | grep 'permission denied' # so A edits no more
 $poseidon state | grep 'control is with station'

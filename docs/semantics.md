@@ -97,5 +97,4 @@ running, it and all below it are stopped with `Edited`.
 | --- | --- |
 | A bound on how long one node may run | The watchdog bounds the whole tick |
 | That samples pushed together are latched together | Each key is latched alone |
-| A struct or an enum in the CLI | The blackboard, mission files and the wire hold them. `poseidon` sends and prints `bool`, `int`, `float`, `string` and lists of numbers |
 | State across a restart | The Core knows only that a mission was interrupted |

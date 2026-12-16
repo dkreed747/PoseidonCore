@@ -53,12 +53,12 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `poseidon` | Does |
 | --- | --- |
 | `cores` | Lists every Core that answers. `--core <name or id>` in front of a command picks one. With one Core it is not needed |
-| `nodes`, `trees` | List the node types with their ports, and the saved trees |
+| `nodes`, `types`, `trees` | List the node types with their ports, the structs and enums a port can take with their fields and defaults, and the saved trees |
 | `start <tree> [--watch]` | Starts a saved mission, by name or library ID. `--watch` follows it to its end and exits 0 only if it succeeded |
 | `stop` | The operator's stop: ends the mission, or the fallback tree |
 | `state`, `watch` | Print the mission's state and who holds control once, or follow the summary and every change event |
 | `tree <mission>` | Prints a saved mission as the Core starts it: its revision, and every node with its ID and the ports it binds |
-| `set <mission> <node> <port=value>...` | Binds ports of a node: `speed=2`, `'target=[30,20,5]'`, `'target=$nav.position'` for a blackboard key (quoted, for the shell), `speed` alone for its default. Live if the mission is running. A value the port does not take, `speed=-3`, is refused with the reason and changes nothing |
+| `set <mission> <node> <port=value>...` | Binds ports of a node. A value is written as in a mission file, and as `tree` prints it: `speed=2`, `'target=[30, 20, 5]'`, `'band={low: 0, high: 2}'` for a struct, `dwell=90s`. `'target=$nav.position'` binds a blackboard key (quoted, for the shell), `speed` alone its default. A value that is not of the port's type is refused before it is sent. Live if the mission is running. A value the port does not take, `speed=-3`, is refused with the reason and changes nothing |
 | `insert <mission> <parent> <position> <type> [port=value]...` | Adds a node, or a saved subtree by its name, among a parent's children, counted from 0. `end` puts it last |
 | `remove <mission> <node>` | Removes a node with everything below it |
 | `take`, `pass <station>`, `release` | Take control for this station, pass it to another by its ID, or give it up. While a station holds control no other starts or edits. Every station stops, always |

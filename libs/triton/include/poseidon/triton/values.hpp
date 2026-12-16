@@ -1,6 +1,7 @@
 #pragma once
 
 #include <expected>
+#include <optional>
 #include <string>
 
 #include "poseidon/triton/v1/triton.pb.h"
@@ -20,5 +21,11 @@ void to_wire(const Value& value, const Type& type, v1::Value& sent);
 // without those the sender left to their defaults, and an enum's symbol. Or why it is no value
 // of that type's shape.
 std::expected<Value, std::string> from_wire(const v1::Value& sent, const Type& type);
+
+// For a client. catalog/types as the table its values are read by: a type whose description
+// names one the reply lacks is left out.
+TypeTable from_wire(const google::protobuf::RepeatedPtrField<v1::TypeDescriptor>& sent);
+// A port's or a field's type, or nothing if it names a struct or enum the table lacks.
+std::optional<Type> from_wire(const v1::TypeRef& sent, const TypeTable& types);
 
 }  // namespace poseidon::triton

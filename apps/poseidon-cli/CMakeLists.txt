@@ -1,6 +1,7 @@
 # The `poseidon` command-line client: lists, starts, stops and watches over the API.
 add_executable(poseidon src/main.cpp)
-target_link_libraries(poseidon PRIVATE Poseidon::triton_zenoh)
+target_link_libraries(poseidon PRIVATE Poseidon::triton_zenoh Poseidon::triton_values
+  Poseidon::core_yaml)
 install(TARGETS poseidon)
 
 # The CLI against a served Core: cli_tests starts the Core and runs `poseidon` commands, on a

@@ -26,10 +26,14 @@
 #include <variant>
 #include <vector>
 
+#include "poseidon/core/yaml.hpp"
 #include "poseidon/triton/client.hpp"
+#include "poseidon/triton/values.hpp"
 
 namespace {
 namespace msg = poseidon::triton::v1;
+using poseidon::Type;
+using poseidon::Value;
 using poseidon::triton::Client;
 using poseidon::triton::kCommand;
 using poseidon::triton::kEdit;
@@ -277,15 +281,62 @@ int cores(Cli& cli, Args /*args*/) {
   return found.empty() ? 1 : 0;
 }
 
+// What the Core's catalog says: its structs and enums, and the type of every port of every node
+// type. A value on the wire has no field names, so it is printed and written by its port's type.
+struct Catalog {
+  explicit Catalog(Cli& cli)
+      : types{poseidon::triton::from_wire(
+            cli.call<msg::ListTypesReply, msg::ListTypesRequest>("catalog/types").types())},
+        nodes{cli.call<msg::ListNodesReply, msg::ListNodesRequest>("catalog/nodes")} {}
+
+  // Throws that the node type has no such port, which is all a value without a type can be told.
+  [[nodiscard]] Type type(const std::string& node, const std::string& port) const {
+    const auto made = std::ranges::find(nodes.nodes(), node, &msg::NodeManifest::type);
+    if (made == nodes.nodes().end()) {
+      throw std::runtime_error("no node type '" + node + "'. `poseidon nodes` lists them");
+    }
+    const auto found = std::ranges::find(made->ports(), port, &msg::PortSpec::name);
+    if (found == made->ports().end()) {
+      throw std::runtime_error("'" + node + "' has no port '" + port +
+                               "'. `poseidon nodes` lists them");
+    }
+    const auto type = poseidon::triton::from_wire(found->type(), types);
+    if (!type) {
+      throw std::runtime_error("port '" + port + "' is of a type `poseidon types` does not list");
+    }
+    return *type;
+  }
+
+  poseidon::TypeTable types;
+  msg::ListNodesReply nodes;
+};
+
 int nodes(Cli& cli, Args /*args*/) {
-  const auto reply = cli.call<msg::ListNodesReply, msg::ListNodesRequest>("catalog/nodes");
-  for (const msg::NodeManifest& node : reply.nodes()) {
+  const Catalog catalog{cli};
+  for (const msg::NodeManifest& node : catalog.nodes.nodes()) {
     std::cout << std::format("{} {}  {}\n", word(node.kind()), node.type(), node.description());
     for (const msg::PortSpec& port : node.ports()) {
-      const bool list = port.type().kind() == msg::TYPE_KIND_LIST;
-      std::cout << std::format(
-          "  {} {} {}{}  {}\n", word(port.direction()), port.name(), list ? "list of " : "",
-          word(list ? port.type().element().kind() : port.type().kind()), port.description());
+      std::cout << std::format("  {} {} {}  {}\n", word(port.direction()), port.name(),
+                               poseidon::triton::from_wire(port.type(), catalog.types)
+                                   .transform(poseidon::type_name)
+                                   .value_or("?"),
+                               port.description());
+    }
+  }
+  return 0;
+}
+
+// A struct with each field's type and default, an enum with its symbols.
+int types(Cli& cli, Args /*args*/) {
+  for (const auto& [name, type] : Catalog{cli}.types) {
+    std::cout << (type.kind == Type::Enum ? "enum " : "struct ") << name << '\n';
+    for (std::size_t place = 0; place < type.names.size(); ++place) {
+      std::cout << "  " << type.names.at(place)
+                << (type.kind == Type::Enum
+                        ? ""
+                        : std::format(" {} = {}", type_name(type.args.at(place)),
+                                      to_text(type.defaults.at(place))))
+                << '\n';
     }
   }
   return 0;
@@ -335,54 +386,25 @@ int watch(Cli& cli, Args args) {
   return follow(cli, feed, Until::Killed);
 }
 
-// A literal as `tree` prints it and `set` reads it: true, 3, 1.5, [60,40,5], or else a string.
-std::string text(const msg::Value& value) {
-  switch (value.kind_case()) {
-    case msg::Value::kBoolValue:
-      return value.bool_value() ? "true" : "false";
-    case msg::Value::kIntValue:
-      return std::to_string(value.int_value());
-    case msg::Value::kFloatValue:
-      return std::format("{}", value.float_value());
-    case msg::Value::kListValue: {
-      std::string items;
-      for (const msg::Value& item : value.list_value().items()) {
-        items += (items.empty() ? "" : ",") + text(item);
-      }
-      return "[" + items + "]";
-    }
-    default:
-      return value.string_value();
-  }
-}
-msg::Value literal(std::string_view text) {
-  msg::Value value;
-  if (text.starts_with('[') && text.ends_with(']')) {
-    msg::ValueList& list = *value.mutable_list_value();
-    for (const auto part : std::views::split(text.substr(1, text.size() - 2), ',')) {
-      const std::string_view item{part};
-      *list.add_items() = literal(item.substr(std::min(item.find_first_not_of(' '), item.size())));
-    }
-  } else if (text == "true" || text == "false") {
-    value.set_bool_value(text == "true");
-  } else if (const auto whole = number<std::int64_t>(text)) {
-    value.set_int_value(*whole);
-  } else if (const auto real = number<double>(text); real && std::isfinite(*real)) {
-    value.set_float_value(*real);
-  } else {
-    value.set_string_value(std::string{text});
-  }
-  return value;
-}
-// port=value binds a port to a literal, port=$key to a blackboard key, port alone to its default.
-msg::PortBinding binding(std::string_view written) {
+// port=value binds a port of a `node` type to a literal, port=$key to a blackboard key, port
+// alone to its default. A literal is written as a mission file writes it, `{north: 60, depth: 5}`
+// or `[60, 40, 5]` or `90s`, which is also how `tree` prints it. Throws why it is not one of the
+// port's type.
+msg::PortBinding binding(const Catalog& catalog, const std::string& node,
+                         std::string_view written) {
   msg::PortBinding binding;
   const std::size_t equals = written.find('=');
   binding.set_port(std::string{written.substr(0, equals)});
   if (equals != std::string_view::npos && written.substr(equals + 1).starts_with('$')) {
     binding.set_key(std::string{written.substr(equals + 2)});
   } else if (equals != std::string_view::npos) {
-    *binding.mutable_literal() = literal(written.substr(equals + 1));
+    const Type type = catalog.type(node, binding.port());
+    const auto value = poseidon::literal_from_yaml(written.substr(equals + 1))
+                           .and_then([&type](const Value& read) { return coerce(read, type); });
+    if (!value) {
+      throw std::runtime_error(std::format("port '{}' {}", binding.port(), value.error()));
+    }
+    poseidon::triton::to_wire(*value, type, *binding.mutable_literal());
   }
   return binding;
 }
@@ -400,23 +422,38 @@ msg::TreeDefinition get(Cli& cli, const std::string& name) {
   return cli.call<msg::GetTreeReply, msg::GetTreeRequest>("tree/get", request).tree();
 }
 
-void print(const msg::NodeDefinition& node, int depth) {
+void print(const Catalog& catalog, const msg::NodeDefinition& node, int depth) {
   std::cout << std::format("{:{}}{} {}", "", depth * 2, node.id(), node.type());
   for (const msg::PortBinding& port : node.ports()) {
-    std::cout << std::format(" {}={}", port.port(),
-                             port.has_key() ? "$" + port.key() : text(port.literal()));
+    std::string shown = "$" + port.key();
+    if (!port.has_key()) {
+      // A literal the catalog cannot read, from a Core whose types changed since, is a `?`.
+      shown = poseidon::triton::from_wire(port.literal(), catalog.type(node.type(), port.port()))
+                  .transform(poseidon::to_text)
+                  .value_or("?");
+    }
+    std::cout << std::format(" {}={}", port.port(), shown);
   }
   std::cout << '\n';
   for (const msg::NodeDefinition& child : node.children()) {
-    print(child, depth + 1);
+    print(catalog, child, depth + 1);
   }
 }
 
 int tree(Cli& cli, Args args) {
   const msg::TreeDefinition tree = get(cli, args[0]);
   std::cout << std::format("{} revision {}\n", tree.name(), tree.revision());
-  print(tree.root(), 0);
+  print(Catalog{cli}, tree.root(), 0);
   return 0;
+}
+
+// The type of the node with that ID at or below `node`, or nothing.
+std::string type_of_node(const msg::NodeDefinition& node, std::uint32_t wanted) {
+  std::string found = node.id() == wanted ? node.type() : "";
+  for (int child = 0; found.empty() && child < node.children_size(); ++child) {
+    found = type_of_node(node.children(child), wanted);
+  }
+  return found;
 }
 
 // Sends the ops as one edit of a saved mission, made against the revision the Core has now. If
@@ -443,10 +480,16 @@ int edit(Cli& cli, const std::string& name, msg::EditTreeRequest request) {
 
 int set(Cli& cli, Args args) {
   msg::EditTreeRequest request;
+  const Catalog catalog{cli};
+  const std::string type = type_of_node(get(cli, args[0]).root(), node_id(args[1]));
+  if (type.empty()) {
+    throw std::runtime_error("'" + args[0] + "' has no node " + args[1] +
+                             ". `poseidon tree` has them");
+  }
   for (const std::string& written : args.subspan(2)) {
     msg::SetPort& set = *request.add_ops()->mutable_set();
     set.set_node(node_id(args[1]));
-    *set.mutable_binding() = binding(written);
+    *set.mutable_binding() = binding(catalog, type, written);
   }
   return edit(cli, args[0], std::move(request));
 }
@@ -461,8 +504,9 @@ int insert(Cli& cli, Args args) {
   }
   insert.set_position(position.value_or(UINT32_MAX));
   insert.mutable_node()->set_type(args[3]);
+  const Catalog catalog{cli};
   for (const std::string& written : args.subspan(4)) {
-    *insert.mutable_node()->add_ports() = binding(written);
+    *insert.mutable_node()->add_ports() = binding(catalog, args[3], written);
   }
   return edit(cli, args[0], std::move(request));
 }
@@ -504,6 +548,7 @@ struct Command {
 constexpr std::array kCommands{
     Command{"cores", cores, "lists every Core that answers: name, ID, version"},
     Command{"nodes", nodes, "lists the node types a tree can use, with their ports"},
+    Command{"types", types, "lists the structs and enums a port can take, with their fields"},
     Command{"trees", trees, "lists the saved trees: library ID, kind, name"},
     Command{"start <tree> [--watch]", start,
             "starts a saved mission, by name or library ID. --watch follows it to its end"},
@@ -513,7 +558,8 @@ constexpr std::array kCommands{
     Command{"tree <mission>", tree,
             "prints a saved mission: its revision, its nodes and their IDs"},
     Command{"set <mission> <node> <port=value>...", set,
-            "binds ports of a node, live if the mission runs. port=$key, or port for its default"},
+            "binds ports of a node, live if the mission runs. A value is written as in a mission "
+            "file: 2, '[60, 40, 5]', '{north: 60}'. port=$key, or port for its default"},
     Command{"insert <mission> <parent> <position> <type> [port=value]...", insert,
             "adds a node among a parent's children, from 0, or at the end"},
     Command{"remove <mission> <node>", remove, "removes a node with everything below it"},
