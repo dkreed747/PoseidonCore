@@ -28,6 +28,8 @@ On Windows with Docker Desktop, from the repository root in Git Bash. Linux is n
 | 5. Serve a Core on it | `PLATFORM=holoocean.yaml docker compose -f deploy/compose.yaml up` |
 | 6. Fly the demo, about 13 minutes | `docker compose -f deploy/compose.yaml run --rm poseidon start demo --watch` |
 
+To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second.
+
 If nothing moves, the Core's output says what it misses, and the bridge's whom it refused and why.
 
 Serve the Core, as in step 5: `poseidon-core <mission> <track>` does not run by the clock.
@@ -45,6 +47,7 @@ The world's are in the bridge's JSON file. Positions are `[north, east, depth]`,
 | `world` | A world of HoloOcean's `Ocean` package, such as `OpenWater` |
 | `port` | The UDP port. The bridge listens on this machine only |
 | `origin` | HoloOcean's `[x, y]` of the local frame's zero. HoloOcean's x is north |
+| `current` | The water's, `[north, east]` in m/s. Optional, none by default |
 | `vehicles` | By name: `start`, and if you like `heading`, degrees true, and `battery`, the starting charge, 0 to 1 |
 
 ## The platform below the Core
@@ -55,6 +58,8 @@ The world's are in the bridge's JSON file. Positions are `[north, east, depth]`,
 - No word from the Core for 1 s: it stops, surfaces and turns the payload off. It follows again
   when the Core is back.
 - A flat battery: the same, and `autopilot.engaged` is false for good.
+- The operator's stop: type `stop auv0` where the bridge runs. The same as a flat battery, and no
+  Core can undo it. Restart the bridge to fly again.
 - A vehicle follows one Core. Another is ignored until the first has been silent for 1 s.
 
 ## The wire
@@ -67,4 +72,5 @@ replaces a lost one, and either half can restart at any time.
 | Core to bridge | vehicle, heading, speed, depth, payload `0` or `1`. `nan` is not commanded | Every tick |
 | Bridge to Core | north, east, depth, heading, speed, engaged, battery, payload, connected | Every tick of the world, 30 Hz |
 
-HoloOcean has no battery or radio: the bridge stands in with the simulator's.
+HoloOcean has no battery or radio: the bridge stands in with the simulator's. Its own current hardly
+moves a vehicle, so the bridge asks it for a stronger one: `felt()` in `bridge/vehicle.py`.

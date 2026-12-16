@@ -1,12 +1,17 @@
 """Flies HoloOcean vehicles for Poseidon Cores, one Core to a vehicle. Runs where HoloOcean runs,
-with HoloOcean's Python: bridge.py <world.json> [--headless]. See plugins/holoocean/README.md."""
+with HoloOcean's Python: bridge.py <world.json>. See plugins/holoocean/README.md."""
 import argparse
 import contextlib
+import dataclasses
+import itertools
 import json
 import math
+import pathlib
 import socket
+import sys
+import threading
 
-from vehicle import Setpoints, State, Vehicle
+from vehicle import Setpoints, State, Vehicle, felt
 
 TICKS = 30  # per second, of the world and of the autopilots
 
@@ -77,8 +82,10 @@ def check(world):
         return (isinstance(value, list) and len(value) == count
                 and all(type(each) in (int, float) and math.isfinite(each) for each in value))
 
-    need(isinstance(world, dict) and world.keys() == {"world", "port", "origin", "vehicles"},
-         "needs 'world', 'port', 'origin' and 'vehicles', only these")
+    needed = {"world", "port", "origin", "vehicles"}
+    need(isinstance(world, dict) and needed <= world.keys() <= needed | {"current"},
+         "needs 'world', 'port', 'origin' and 'vehicles', and may have 'current', only these")
+    need(numbers(world.get("current", [0, 0]), 2), "'current' must be [north, east]")
     need(isinstance(world["world"], str), "'world' must be a name")
     need(type(world["port"]) is int and 0 < world["port"] < 65536, "'port' must be 1 to 65535")
     need(numbers(world["origin"], 2), "'origin' must be [x, y]")
@@ -126,30 +133,52 @@ def scenario_of(world):
     }
 
 
-def run(env, world, link):
-    """Steps the world for ever: one tick of every vehicle's platform, then one of the ocean."""
+def listen(vehicles, lines):
+    """The operator's console, beside the Cores: `stop <vehicle>`."""
+    for line in lines:
+        word, _, name = line.strip().partition(" ")
+        if word == "stop" and name in vehicles:
+            vehicles[name].stop()
+            print(f"{name} is stopped by the operator", flush=True)
+        else:
+            print(f"say: stop <vehicle>, one of {', '.join(vehicles)}", flush=True)
+
+
+def run(env, world, link, track=None):
+    """Steps the world for ever: one tick of every vehicle's platform, then one of the ocean.
+    Writes where every vehicle is to `track`, a file, once a second."""
     vehicles = link.vehicles
     full = env.tick()
-    while True:
+    for tick in itertools.count():
         link.receive()
         for name, vehicle in vehicles.items():
             # With a single vehicle HoloOcean returns its sensors without its name.
             sensors = full[name] if len(vehicles) > 1 else full
             state = state_of(sensors["DynamicsSensor"], world["origin"])
+            if not all(map(math.isfinite, dataclasses.astuple(state))):
+                env.act(name, [0.0] * 8)  # lost: it drifts, and its Core hears nothing
+                continue
             env.act(name, vehicle.update(state, 1 / TICKS))
+            north, east = felt(vehicle.current, (state.v_north, state.v_east))
+            env.set_ocean_currents(name, [north, -east, 0])
             link.send(name, state)
+            if track and tick % TICKS == 0:
+                print(tick // TICKS, name, f"{state.north:.2f}", f"{state.east:.2f}",
+                      f"{state.depth:.2f}", sep=",", file=track, flush=True)
         full = env.tick()
 
 
 def vehicles_of(world):
     """The platform of each vehicle in a world file."""
-    return {name: Vehicle(each.get("battery", 1.0)) for name, each in world["vehicles"].items()}
+    return {name: Vehicle(each.get("battery", 1.0), world.get("current", (0, 0)))
+            for name, each in world["vehicles"].items()}
 
 
 def main():
     parser = argparse.ArgumentParser(description="Flies HoloOcean vehicles for Poseidon Cores.")
     parser.add_argument("world", help="the world file")
     parser.add_argument("--headless", action="store_true", help="open no window")
+    parser.add_argument("--track", type=pathlib.Path, help="write the vehicles' tracks here, CSV")
     options = parser.parse_args()
     with open(options.world, encoding="utf-8") as file:
         world = json.load(file)
@@ -160,7 +189,11 @@ def main():
     with holoocean.make(scenario_cfg=scenario_of(world),
                         show_viewport=not options.headless) as env:
         print(f"{', '.join(link.vehicles)} in {world['world']}, port {world['port']}", flush=True)
-        run(env, world, link)
+        threading.Thread(target=listen, args=(link.vehicles, sys.stdin), daemon=True).start()
+        with options.track.open("w") if options.track else contextlib.nullcontext() as track:
+            if track:
+                print("time,vehicle,north,east,depth", file=track)
+            run(env, world, link, track)
 
 
 if __name__ == "__main__":

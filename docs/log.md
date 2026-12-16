@@ -2,6 +2,18 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-16 The demo flies in HoloOcean (#45)
+
+Drive, drift and loiter, unchanged, on the platform layer of `plugins/holoocean/bridge/`.
+
+| Decision | Why | Instead of |
+| --- | --- | --- |
+| The bridge asks HoloOcean for a stronger current than the one set | Its current pushes far less than its damping holds: a stopped vehicle drifted at 0.004 m/s in a current of 0.27 m/s. Now at 0.26 | Moving the vehicle: that goes around the physics |
+| The operator's stop is typed at the bridge | It must work when the Core does not, and no Core may undo it | A key or an API call: both go through the Core |
+| The adapter waits up to 2 s for the platform before it lets the Core start (#68) | After a restart the fallback tree flies at once. It found no telemetry and failed | Waiting in the Core: right for every Io, but a Core change. The guard (ADR 0006) is where it belongs |
+| The CLI's compose service does not depend on the Core's | `run` replaced a flying Core when `PLATFORM` was not set the same, and the demo flew in the simulator | `--no-deps` in every command |
+| `PlatformReady` stays the guard | The platform's own readiness condition needs the guard tree (ADR 0006, build order 8) | A second condition that reads the same keys |
+
 ## 2026-12-16 A HoloOcean vehicle is a platform (#44)
 
 A Core flies a vehicle in HoloOcean. Picture, steps and wire: `plugins/holoocean/README.md`.

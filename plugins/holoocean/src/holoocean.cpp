@@ -102,8 +102,19 @@ class HoloOcean final : public poseidon::Io {
       : ingest_{&ingest},
         vehicle_{address.vehicle},
         bridge_{std::format("{}:{}", address.host, address.port)},
-        socket_{address},
-        listener_{[this](const std::stop_token& stop) { listen(stop); }} {}
+        socket_{address} {
+    std::cerr << std::format("holoocean: flying {} through the bridge at {}\n", vehicle_, bridge_);
+    // The first tick must find the platform's keys: after a restart the fallback tree flies at
+    // once. The bridge answers whoever commands, so this commands nothing, for 2 s at most: longer
+    // than the bridge takes to let go of the Core that flew this vehicle before.
+    for (int tries = 0; tries < 20; ++tries) {
+      socket_.send(vehicle_ + " nan nan nan 0");
+      if (publish(socket_.receive())) {
+        break;
+      }
+    }
+    listener_ = std::jthread{[this](const std::stop_token& stop) { listen(stop); }};
+  }
 
   // Sent every tick, also with nothing commanded: to the bridge it is the sign that the Core is
   // alive. `nan` is a setpoint that is not commanded.
@@ -122,7 +133,6 @@ class HoloOcean final : public poseidon::Io {
   // Passes the telemetry on, and says when it stops and when it is back.
   void listen(const std::stop_token& stop) {
     using Clock = std::chrono::steady_clock;
-    std::cerr << std::format("holoocean: flying {} through the bridge at {}\n", vehicle_, bridge_);
     auto heard = Clock::now();
     bool lost = false;
     while (!stop.stop_requested()) {

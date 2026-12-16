@@ -29,11 +29,11 @@ services:
       # The record of the mission in flight, which must outlive the container.
       - state:/var/lib/poseidon/state
 
-  # The command-line client, from the same image. Only `run` starts it.
+  # The command-line client, from the same image. Only `run` starts it. It must not depend on the
+  # Core's service: `run` would replace a flying Core when PLATFORM or TREES is not set the same.
   poseidon:
     image: poseidon-core
     profiles: [cli]
-    depends_on: [poseidon-core]
     entrypoint: poseidon
     environment:
       ZENOH_CONFIG: /etc/poseidon/client.json5
