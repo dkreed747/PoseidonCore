@@ -2,21 +2,11 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
-## 2026-12-16 Field defaults, type hash, text forms (ADR 0004, build order 3, part 1 of 3)
-
-Build order 3 is three PRs: this one in Forge (#36, #37), then YAML (#38), then Triton (#29).
+## 2026-12-16 Field defaults, type hash, text forms (build order 3, part 1 of 4: #36, #37)
 
 ```cpp
 struct Waypoint { Point at; double radius = 5; };
 POSEIDON_STRUCT(Waypoint, "nav.Waypoint", at, radius)
-```
-
-```mermaid
-flowchart LR
-  cpp["T{}<br/>the C++ defaults"] -->|"type_of&lt;T&gt;()"| type["Type<br/>fields, types, defaults"]
-  type -->|"described()"| text["nav.Waypoint{at:...,radius:float=5.0}"] -->|"FNV-1a"| hash["type_hash"]
-  file["A literal with fields left out"] -->|"coerce(value, type)"| full["Every field, or<br/>field 'at.north' holds a string, ..."]
-  type --> full
 ```
 
 **Decisions**
@@ -45,7 +35,7 @@ flowchart LR
 | A default that is another each time (`Time made = now()`, a counter) | Described once per plugin, so the plugin agrees with itself. Two plugins that share the struct disagree and the second is refused, with both descriptions | Refuse such a struct, which Forge cannot detect |
 | A default that cannot be carried (an enum value its line leaves out) | The plugin is refused at load, naming the field | Carry nothing as the default |
 | An optional field with a C++ default (`std::optional<double> error = 0.5`) | Left out it is 0.5, written `~` it is nothing | Left out is always nothing |
-| PR split | Three PRs for build order 3, each closing its own issues | One PR over 2000 lines |
+| PR split | Four PRs for build order 3: Forge, YAML (#38), Triton (#29), positions as a struct | One PR over 2500 lines |
 
 **Cost, measured** (`clang++ -O2`, the toolchain image, `Waypoint` of a `Point` and a float)
 
