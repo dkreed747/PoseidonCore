@@ -39,9 +39,9 @@ using Floats = std::vector<double>;
 const std::string kTypes =
     "bool, int, float, string, id, time, duration, optional<T>, list<T>, "
     "or a struct or enum that a plugin declares";
-const std::string kNoValue =
-    "is not a value or a $key. Inside a list or a map, a string that "
-    "starts with $ is written $$";
+const std::string kInside =
+    " inside a list or a map. A $key binds a whole port, not a field or an item of one. A string "
+    "that starts with $ is written $$";
 
 struct GoTo : Node {
   Status tick(TickContext& /*ctx*/) override { return Status::Success; }
@@ -168,11 +168,12 @@ root:
 )");
   ASSERT_FALSE(def.has_value());
   EXPECT_EQ(def.error(),
-            (std::vector<std::string>{"line 7: node 1 (GoTo): has a bad field 'port'",
-                                      "line 11: node 3 (GoTo): port 'target' " + kNoValue,
-                                      "line 11: node 3 (GoTo): port 'note' " + kNoValue,
-                                      "line 11: node 3 (GoTo): port 'plan' " + kNoValue,
-                                      "line 12: node 4 (): has no 'type'"}));
+            (std::vector<std::string>{
+                "line 7: node 1 (GoTo): has a bad field 'port'",
+                "line 11: node 3 (GoTo): port 'target' has $north" + kInside,
+                "line 11: node 3 (GoTo): port 'note' has $note" + kInside,
+                "line 11: node 3 (GoTo): port 'plan' has a field whose name is not a word",
+                "line 12: node 4 (): has no 'type'"}));
 }
 
 TEST(Yaml, AStructLiteralIsAMapAndItsPortsTypeReadsIt) {
@@ -233,7 +234,7 @@ TEST(Yaml, ALiteralThatDoesNotFitNamesTheFieldAndWhatItHeld) {
   };
   EXPECT_EQ(
       refused("{ route: [{ north: 1 }, { north: far }] }"),
-      "node 0 (GoTo): port 'plan' field 'route[1].north' holds a string, not the float wanted");
+      "node 0 (GoTo): port 'plan' field 'route[1].north' holds \"far\", not the float wanted");
   EXPECT_EQ(refused("{ gait: Jog }"),
             "node 0 (GoTo): port 'plan' field 'gait' holds \"Jog\", not one of survey.Gait: "
             "Transit, Survey");
@@ -250,16 +251,34 @@ TEST(Yaml, ALiteralThatDoesNotFitNamesTheFieldAndWhatItHeld) {
             "dwell, start, owner");
   EXPECT_EQ(refused("{ gait: Survey, gait: Transit }"),
             "node 0 (GoTo): port 'plan' holds field 'gait' twice");
-  EXPECT_EQ(refused("[1, 2]"),
-            "node 0 (GoTo): port 'plan' holds a list, not the survey.Plan wanted");
+  EXPECT_EQ(
+      refused("[1, 2]"),
+      "node 0 (GoTo): port 'plan' holds a list, not the survey.Plan wanted: its fields are route, "
+      "gait, dwell, start, owner");
   EXPECT_EQ(refused("{ start: ~, owner: ~ }"), "");
 
-  // A value nested without end is refused, not read until the stack runs out.
-  const std::string deep = std::string(kMaxDepth + 1, '[') + std::string(kMaxDepth + 1, ']');
+  // A value nested without end is refused, not read until the stack runs out. So is a list that
+  // holds itself.
+  const auto read = [](const std::string& target) {
+    return from_yaml("poseidon: 1\ntree: deep\nroot: { type: GoTo, ports: { target: " + target +
+                     " } }");
+  };
+  const std::vector<std::string> too_deep{"a value is more than 100 deep"};
+  EXPECT_TRUE(read(std::string(kMaxDepth, '[') + std::string(kMaxDepth, ']')).has_value());
+  EXPECT_EQ(read(std::string(kMaxDepth + 1, '[') + std::string(kMaxDepth + 1, ']')).error(),
+            too_deep);
+  EXPECT_EQ(read("&again [*again]").error(), too_deep);
+}
+
+TEST(Yaml, AWholeNumberIsDecimal) {
+  const auto def = from_yaml(
+      "poseidon: 1\ntree: zeros\nroot: { type: GoTo, ports: { speed: 010, "
+      "target: [010, +020, -05, 0x10, 0o17, 1e1] } }");
+  ASSERT_TRUE(def.has_value()) << def.error().front();
+  EXPECT_EQ(std::get<Value>(def->root.ports.at("speed")), Value{std::int64_t{10}});
   EXPECT_EQ(
-      from_yaml("poseidon: 1\ntree: deep\nroot: { type: GoTo, ports: { target: " + deep + " } }")
-          .error(),
-      std::vector<std::string>{"a value is more than 100 deep"});
+      std::get<Value>(def->root.ports.at("target")),
+      (Value{List{std::int64_t{10}, std::int64_t{20}, std::int64_t{-5}, "0x10", "0o17", 10.0}}));
 }
 
 TEST(Yaml, ATypeIsNamedAsTheCatalogNamesIt) {
@@ -282,7 +301,12 @@ TEST(Yaml, ATypeIsNamedAsTheCatalogNamesIt) {
             "poseidon: 1\ntree: keys\nblackboard: {{ key: \"{}\" }}\nroot: {{ type: GoTo }}", name),
         registry.types());
     ASSERT_FALSE(def.has_value()) << name;
-    EXPECT_EQ(def.error().front(), "line 3: key 'key' needs a type: " + kTypes) << name;
+    EXPECT_EQ(def.error().front(),
+              name == std::string{"vec"}
+                  ? "line 3: key 'key' needs a type: `vec` is now written list<float>"
+                  : std::format("line 3: key 'key' needs a type, which '{}' is not: {}: {}", name,
+                                kTypes, "survey.Gait, survey.Plan, survey.Point"))
+        << name;
   }
   // A plugin's type is not known to a reader that was not given the type table.
   EXPECT_FALSE(
@@ -306,7 +330,7 @@ root:
   ASSERT_FALSE(tree.has_value());
   EXPECT_EQ(tree.error(),
             (std::vector<std::string>{
-                "node 2 (GoTo): port 'target' holds a string, not the list<float> wanted",
+                "node 2 (GoTo): port 'target' holds \"north\", not the list<float> wanted",
                 "node 3 (Warp): unknown node type"}));
 }
 
@@ -324,8 +348,9 @@ TEST(Yaml, AFileThatIsNotAMissionIsRejected) {
   EXPECT_EQ(fields.error(),
             (std::vector<std::string>{
                 "line 1: the file is not format 1, the one this Core reads",
-                "line 2: key 'leg' needs a type: " + kTypes, "line 3: node 0 (): is not a map",
-                "line 4: the file has a bad field 'extra'", "line 1: the file has no 'tree'"}));
+                "line 2: key 'leg' needs a type, which 'number' is not: " + kTypes,
+                "line 3: node 0 (): is not a map", "line 4: the file has a bad field 'extra'",
+                "line 1: the file has no 'tree'"}));
 }
 
 // What an API client could send: each is refused, and quickly.
@@ -441,8 +466,8 @@ root: { type: GoTo }
   ASSERT_FALSE(bad.has_value());
   EXPECT_EQ(bad.error(), (std::vector<std::string>{
                              "line 3: the file has a bad field 'kind'",
-                             "line 5: port 'speed' default holds a string, not the float wanted",
-                             "line 5: port 'far' needs a type: " + kTypes,
+                             "line 5: port 'speed' default holds \"fast\", not the float wanted",
+                             "line 5: port 'far' needs a type, which 'polygon' is not: " + kTypes,
                              "line 5: port 'near' has a bad field 'units'",
                              "line 5: port 'near' needs a type: " + kTypes,
                              "line 6: port 'twice' is both an input and an output",
@@ -515,7 +540,7 @@ root:
                       library),
             (std::vector<std::string>{
                 "node 1 (Leg): no port 'sped'",
-                "node 1 (Leg): port 'target' holds a string, not the list<float> wanted",
+                "node 1 (Leg): port 'target' holds \"north\", not the list<float> wanted",
                 "node 1 (Leg): port 'done' is an output and cannot take a literal",
                 "node 4 (Leg): port 'target' is required",
                 "node 4 (Leg): port 'speed' is a float but key 'name' is a string",

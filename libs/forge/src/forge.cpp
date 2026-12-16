@@ -109,37 +109,34 @@ std::string type_name(const Type& type) {
   return type.args.empty() ? kind : kind + "<" + type_name(type.args.front()) + ">";
 }
 
-std::optional<Type> type_from_name(std::string_view name, const TypeTable& types) {
-  // A type is walked by recursion, so a name nested without end would run the stack out: more
-  // than kMostWrappers deep is no type.
-  constexpr std::size_t kMostWrappers = 16;
-  std::vector<Type::Kind> wrappers;
-  for (bool peeled = true; std::exchange(peeled, false) && wrappers.size() <= kMostWrappers;) {
-    for (const Type::Kind kind : {Type::Optional, Type::List}) {
-      const std::string_view word = kKindNames.at(std::to_underlying(kind));
-      if (name.starts_with(word) && name.substr(word.size()).starts_with('<') &&
-          name.ends_with('>')) {
-        name = name.substr(word.size() + 1, name.size() - word.size() - 2);
-        wrappers.push_back(kind);
-        peeled = true;
+namespace {
+// `room` is how many more wrappers a name may nest. A type is walked by recursion, so a name
+// nested without end must not become one.
+std::optional<Type> named(std::string_view name, const TypeTable& types, std::size_t room) {
+  for (const Type::Kind kind : {Type::Optional, Type::List}) {
+    const std::string open = std::string{kKindNames.at(std::to_underlying(kind))} + "<";
+    if (name.starts_with(open) && name.ends_with('>')) {
+      name = name.substr(open.size(), name.size() - open.size() - 1);
+      auto inner = room == 0 ? std::nullopt : named(name, types, room - 1);
+      if (!inner || (kind == Type::Optional && inner->kind == Type::Optional)) {
+        return std::nullopt;
       }
+      return Type{kind, {*std::move(inner)}};
     }
   }
-  const auto* scalar = std::ranges::find(kKindNames, name);
-  const auto named = types.find(name);
-  if (wrappers.size() > kMostWrappers ||
-      (named == types.end() && scalar - kKindNames.begin() > std::to_underlying(Type::Duration))) {
+  if (const auto found = types.find(name); found != types.end()) {
+    return found->second;
+  }
+  const auto scalar = std::ranges::find(kKindNames, name) - kKindNames.begin();
+  if (std::cmp_greater(scalar, std::to_underlying(Type::Duration))) {
     return std::nullopt;
   }
-  Type type =
-      named == types.end() ? static_cast<Type::Kind>(scalar - kKindNames.begin()) : named->second;
-  for (const Type::Kind kind : std::views::reverse(wrappers)) {
-    if (kind == Type::Optional && type.kind == Type::Optional) {
-      return std::nullopt;
-    }
-    type = Type{kind, {std::move(type)}};
-  }
-  return type;
+  return static_cast<Type::Kind>(scalar);
+}
+}  // namespace
+
+std::optional<Type> type_from_name(std::string_view name, const TypeTable& types) {
+  return named(name, types, 16);
 }
 
 std::string_view shape_name(const Value& value) {
@@ -449,9 +446,13 @@ std::string to_text(const Value& value) {
 namespace {
 using Fitted = std::expected<Value, std::string>;
 
+// A text is quoted back, and a struct that got another shape is told its fields.
 Fitted wrong_shape(const Value& value, const Type& type) {
+  const auto* text = std::get_if<std::string>(&value);
   return std::unexpected{
-      std::format("holds {}, not the {} wanted", shape_name(value), type_name(type))};
+      std::format("holds {}, not the {} wanted{}",
+                  text != nullptr ? text_of(*text) : shape_name(value), type_name(type),
+                  type.kind == Type::Struct ? ": its fields are " + joined(type.names, ", ") : "")};
 }
 
 Fitted coerce(const List& list, const Type& item) {
@@ -509,7 +510,7 @@ std::string_view like(Type::Kind kind) {
   if (kind == Type::Id) {
     return "an id such as 123e4567-e89b-12d3-a456-426614174000";
   }
-  return kind == Type::Time ? "a time such as 2026-12-16T05:19:17Z"
+  return kind == Type::Time ? "a time in UTC that ends in Z, such as 2026-12-16T05:19:17Z"
                             : "a duration such as 90s: a whole count and ns, us, ms, s, min or h";
 }
 // What was read from a text, or that the text is not one. A Value made from an empty optional

@@ -28,7 +28,7 @@ Declared once, in `libs/forge/include/poseidon/platform.hpp`. Positions are
 
 | Key | Type | Direction | Meaning |
 | --- | --- | --- | --- |
-| `nav.position` | vec | up | `[north, east, depth]` |
+| `nav.position` | list<float> | up | `[north, east, depth]` |
 | `nav.heading` | float | up | Degrees true, 0 to 360 |
 | `nav.speed` | float | up | Speed over ground |
 | `autopilot.engaged` | bool | up | The platform is following the setpoints |

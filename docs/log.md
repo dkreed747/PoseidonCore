@@ -34,6 +34,8 @@ flowchart LR
 | `vec` is no longer a type name. Write `list<float>` | ADR 0004 call 5 | `vec` goes |
 | An id, a time and a duration are written as their text, and read back by the port's type | Issue #38. A reader without types cannot tell `90s` from a string, and need not | |
 | `~` inside a list or a map is nothing, for an optional. A `$key` there is refused | A key binds a whole port. Binding one field is left open, not half built | |
+| A whole number is decimal: `010` is ten and `0x10` is no number | A list item was read as a float before and as yaml-cpp's int now, so `[010, 020, 5]` would have flown to (8, 16, 5). Closes the octal trap for scalars too | Log, feature 4 |
+| Forge ABI 6 | `type_from_name` takes the type table, and it is exported | |
 | A value more than 100 deep, or a type name more than 16 wrappers deep, is refused | Both are walked by recursion, and a file must not be able to run the stack out | |
 
 **Defaults taken overnight, for Devon to confirm**
@@ -51,6 +53,10 @@ flowchart LR
 | A struct or an enum over the API and in the CLI (#29, part 3) | The wire carries the old five kinds |
 | `nav.position` as a struct, `Vec` gone from C++ (part 4) | A position is `[north, east, depth]` |
 | A `$key` for one field of a struct | Bind the whole port |
+| A line number in a compile refusal. Every struct mistake is one | It names `node 7 (Hold)` and the field's path |
+| The merge key `<<: *home`, and tags such as `!duration 90s` | `<<` reads as a field named `<<`. A tag is ignored |
+| A struct's field names for a mission author | A refusal lists them, until the catalog has types (part 3) |
+| A platform file's setting can be a map or a nested list, as a port literal can | The Io that takes it refuses what does not fit |
 
 ## 2026-12-16 Field defaults, type hash, text forms (build order 3, part 1 of 4: #36, #37)
 
