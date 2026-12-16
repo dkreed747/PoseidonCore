@@ -298,9 +298,9 @@ class Parser {
     }
     port.type = *type;
     if (const auto* fallback = std::get_if<Value>(&port.fallback)) {
-      const std::optional<Value> typed = coerce(*fallback, *type);
+      const auto typed = coerce(*fallback, *type);
       if (!typed) {
-        fail(spec, where + "has a default that is not a " + std::string{type_name(*type)});
+        fail(spec, where + "default " + typed.error());
         return std::nullopt;
       }
       port.fallback = *typed;

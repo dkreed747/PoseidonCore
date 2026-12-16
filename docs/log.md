@@ -2,6 +2,73 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-16 Field defaults, type hash, text forms (ADR 0004, build order 3, part 1 of 3)
+
+Build order 3 is three PRs: this one in Forge (#36, #37), then YAML (#38), then Triton (#29).
+
+```cpp
+struct Waypoint { Point at; double radius = 5; };
+POSEIDON_STRUCT(Waypoint, "nav.Waypoint", at, radius)
+```
+
+```cpp
+// A literal that leaves fields out: depth is 0 and radius is 5, as in C++.
+coerce(Record{{"at", Record{{"north", 60}, {"east", 40}}}}, type_of<Waypoint>());
+```
+
+```mermaid
+flowchart LR
+  cpp["T{}<br/>the C++ defaults"] -->|"type_of&lt;T&gt;()"| type["Type<br/>fields, types, defaults"]
+  type -->|"described()"| text["nav.Waypoint{at:...,radius:float=5.0}"] -->|"FNV-1a"| hash["type_hash"]
+  file["A literal with fields left out"] -->|"coerce(value, type)"| full["Every field, or<br/>field 'at.north' holds a string, ..."]
+  type --> full
+```
+
+**Decisions**
+
+| Decision | Why | Said before |
+| --- | --- | --- |
+| A struct's `Type` carries a default per field: what `T{}` holds | Devon: authoring feels like plain C++. Nothing more to write | Issue #36 |
+| `coerce` fills a field a value leaves out, any field | No "required" marker for now (Devon). A node that needs a field checks it | A missing field was a refusal |
+| A nested struct left out is the outer struct's default for it. One given in part is filled from its own type | As `Waypoint{.at = {.north = 5}}` reads in C++ | |
+| Defaults are part of what a type is: `==`, the registry's one description per name, the hash | Two plugins whose `radius` defaults differ would fly the same file differently | Issue #36 |
+| `type_hash` is FNV-1a, 32 bits, over `described(type)`, a text with every nested struct and enum written out | Any language can compute it, and the text is what the registry prints when two plugins disagree | ADR 0004 call 6. The ICD has `fixed32` |
+| `coerce` returns the value or the reason: `field 'route[2].north' holds a string, not the float wanted` | Promised to two usability reviews. A typo in a field name lists the fields the type has | It returned nothing, and the compiler said `takes a nav.Waypoint` |
+| An id, a time and a duration have one text each, and `coerce` reads it where the type asks for one | A file reader knows no types: it reads a string, and the port's type makes it a time | Issue #38 |
+| `to_text(value)` writes any value on one line, as a file would | One spelling for a default in a description, a literal in a file and a value in a message | |
+| Forge ABI 5 | `Type` grew a member | |
+
+**Defaults taken overnight, for Devon to confirm**
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| Duration text | A whole count and a unit: `90s`, `1500ms`, `2h`. Units ns, us, ms, s, min, h. No `1.5s` | Decimals, or ISO 8601 `PT90S` |
+| Time text | UTC only, RFC 3339 with `Z`: `2026-12-16T05:19:17.5Z`, years 1678 to 2261 | Offsets such as `+01:00` |
+| A bare number for a duration | Refused: `90` has no unit | Read as seconds |
+| Hash size | 32 bits, as the ICD's `type_table_hash`. It catches a mismatch, it is not a signature | 64 bits |
+| A default that cannot be carried (an enum value its line leaves out) | The plugin is refused at load, naming the field | Carry nothing as the default |
+| An optional field with a C++ default (`std::optional<double> error = 0.5`) | Left out it is 0.5, written `~` it is nothing | Left out is always nothing |
+| PR split | Three PRs for build order 3, each closing its own issues | One PR over 2000 lines |
+
+**Cost, measured** (`clang++ -O2`, the toolchain image, `Waypoint` of a `Point` and a float)
+
+| | ns |
+| --- | --- |
+| `type_of<Waypoint>()`, once per struct port when a node is made | 576 |
+| `coerce` of a literal with fields left out, once at compile | 333 |
+| `coerce` of a whole value, the blackboard's check on a write | 410 |
+| `type_hash` | 1011 |
+| `Type ==`, at compile only | 1314 |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| A struct literal in a mission file, type names in an interface, `vec` removed (#38, next PR) | A file still reads only numbers, strings and lists of numbers |
+| The type table and every value shape on the wire (#29, the PR after) | The catalog shows the old five kinds |
+| A field marked required | Every field has its C++ default |
+| A float with decimals as a duration | Write `1500ms` |
+
 ## 2026-12-16 Typed port members (ADR 0004, build order 2)
 
 A node's ports were a table written beside the class and read by name each tick. They are now

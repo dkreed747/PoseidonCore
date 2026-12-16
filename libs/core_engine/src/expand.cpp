@@ -99,12 +99,13 @@ class Expander {
     const auto bound = call.ports.find(port.name);
     Binding binding = bound == call.ports.end() ? port.fallback : bound->second;
     if (const auto* literal = std::get_if<Value>(&binding)) {
-      if (std::optional<Value> typed = coerce(*literal, port.type); typed && input) {
+      auto typed = coerce(*literal, port.type);
+      if (typed && input) {
         return *std::move(typed);
       }
-      errors_.push_back(std::format("{}port '{}' {}", where, port.name,
-                                    input ? "takes a " + std::string{type_name(port.type)}
-                                          : "is an output and cannot take a literal"));
+      errors_.push_back(
+          std::format("{}port '{}' {}", where, port.name,
+                      input ? typed.error_or("") : "is an output and cannot take a literal"));
     } else if (const auto* ref = std::get_if<Ref>(&binding)) {
       // A key nothing declares is the compiler's to report, at the node that needs it.
       const auto& keys = world_.contains(ref->key) ? world_ : made_.keys;
