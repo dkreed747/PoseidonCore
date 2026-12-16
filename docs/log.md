@@ -14,6 +14,88 @@ A Core flies a vehicle in HoloOcean. Picture, steps and wire: `plugins/holoocean
 | One bridge for all vehicles, each datagram names its own | A second vehicle is one line in the world file and a second Core (ADR 0002) | HoloOcean takes one client per world |
 | `HoveringAUV` on its thrusters | It stops, turns on the spot and holds depth, which the behaviors ask for | `TorpedoAUV` must move to steer. HoloOcean's PID goes to points |
 
+## 2026-12-16 Typed port members (ADR 0004, build order 2)
+
+A node's ports were a table written beside the class and read by name each tick. They are now
+members of the class, and the table is read off them.
+
+```cpp
+class MoveToWaypoint : public poseidon::Action {
+ public:
+  Status on_tick(TickContext& ctx) override {
+    const Leg leg = pilot_.leg_to(ctx, target_(ctx));      // read
+    ...
+  }
+ private:
+  In<Vec> target_{this, "target", "[north, east, depth], metres", place};   // required, checked
+  In<double> radius_{this, "radius", "How close counts as there, metres", 2.0, above_zero};
+  Pilot pilot_{this};                                      // a group of ports three behaviors share
+};
+
+registry.add<MoveToWaypoint>("MoveToWaypoint", "Drives to a point.");
+```
+
+**Decisions**
+
+| Decision | Why | ADR 0004 said |
+| --- | --- | --- |
+| A port is read as `target_(ctx)` and written as `range_.set(ctx, value)` | The port holds its place and its node, for the port's name in a refusal, which is why a node is not copied or moved. No pointer to the engine to go stale, and a test's fake context works as before. A read is a getter and stays short in maths. A write gets a verb, so `In` and `Out` differ where they are used | The sketch read `*target` |
+| A port is its place among the node's ports. `TickContext::input` and `output` take the place | No search by name in a tick, and no name to mistype | Lookups bound once |
+| `registry.add<T>(name, description)` makes one `T` and reads its kind and ports | The manifest cannot disagree with the class. A node whose constructor must not run at load keeps a manifest written by hand, and the engine refuses to start a tree when that one lists other ports than the class declares | Manifest derived from the members |
+| A node derives from `Action`, `Condition`, `Decorator` or `Composite` | The base says how many children, so the kind is not written twice | |
+| `In<std::optional<T>>` may be left unbound, binds to a key of `T`, and reads nothing while the key has no value | Absence is a type (R4) | The same |
+| Shared ports are a plain class with a `Node*` constructor, held as a member | A base class would put its ports before the node's own in the catalog | |
+| `TickContext::input` and `output` are private, reached only by `In` and `Out` | A node reaches only the ports it declared, each in its direction. A fake context still overrides them | |
+| `Action::on_start` runs `on_tick` unless overridden | A leaf can no longer derive from `Node`, and eight actions had written that line | |
+| A default is a `T`, as a braced `T` takes it: `In<double> speed{this, "speed", "m/s", 1.0}`. A key is a `Ref`. A check follows either, or stands alone | `"fast"` for a float does not compile, nor `3.7` for an int or `"yes"` for a bool. `1` for a float does, as `double speed{1};` does. No `{}` to hold a place before a check | |
+| `Out` takes a `Ref` or nothing | A literal default on an output loaded, and then every tree that used the node was refused | |
+| The Core asks a check through `unmet(port, value)` | One place where an empty optional is not asked, and where a check that throws is an answer: `Band.limit: default must be a value its check can read: the check threw` | |
+| A constructor that throws under `registry.add<T>` is named: `node 'Sonar' could not be made: no hardware` | The load error gave only the library | |
+| Checks stay functions over `Value` | They are also asked of literals before any node exists | The same |
+| Forge ABI 4 | Build order 1 merged as ABI 3 with the old port table. A plugin built against that would be read wrongly | Both changes under ABI 3 |
+| A refusal inside a struct names the field: `input port 'target' field 'at.north' holds a string, not the float wanted` | Promised to build order 1's usability review | |
+| `registry.add<T>` says in a sentence when `T` has no kind, an override missing or no constructor that takes nothing | The compiler's own words pointed into `registry.hpp` | |
+| `plugins/example` has a struct port (`Within`, `example.Band`) and a test that runs it in the engine. The README's "Write a plugin" shows it | The template an author copies now shows every part: a struct, a default, a read, a write | |
+
+**Defaults taken overnight, for Devon to confirm** (2026-12-16: "go with recommended defaults and document them")
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| Forge ABI 4, or 3 as the ADR says | 4. Main already loads ABI 3 plugins with the old port table | 3, if no plugin outside this repo was ever built |
+| Read and write syntax | `target_(ctx)` and `range_.set(ctx, value)`, the plugin-author reviewer's pick | `*target`, which needs the port to hold the context. `get`/`set` both |
+| `registry.add<T>` makes one `T` at load | Yes. A constructor with side effects keeps a manifest by hand, which the engine holds against the class at start | A static port list beside the class, written twice |
+| Shared ports | A member class (`Pilot`) | A base class, whose ports would come first in the catalog |
+| Checks | Functions over `Value` | Over `T`, once a check is no longer asked before a node exists |
+| PR size | About 1400 changed lines, over the 1000 rule. Three reviews each added fixes that belong with the contract | Split the example and README into a second PR |
+
+**Cost, measured** (`g++ -O2`, this machine, a loop of five million calls over a fake context)
+
+| | ns |
+| --- | --- |
+| Read `In<double>` | 4 |
+| Read `In<std::string>` | 6 |
+| Read `In<Waypoint>` (a nested `Point` and a float) | 36 |
+| Write `Out<Waypoint>` | 92 |
+| Make a node with four ports | 584 |
+
+A tick is 100 ms, so a struct read converts every tick and nothing is cached. A node builds its
+port table when it is made, so starting a tree of 10000 nodes spends about 6 ms there.
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| `InAll<T>` and a filter on a binding (ADR 0002) | Nothing: a port holds one value |
+| A check written over `T` | `std::get<double>(value)` in the check |
+| An output bound to a key of `optional<T>` | The types must match |
+| A fallback tree with a node that cannot be made | The Core ends when the fallback is needed, as it does for a constructor that throws there. A start or an edit with such a node is refused and what flies goes on |
+| A struct with an empty base class (`struct W : Tag { double r; };`) | Wrongly refused by the every-field check, which counts the base as a field. Give the struct no empty base |
+| Which item of a list a refusal is about | It names the field that holds the list |
+| Which field of a tree's literal does not fit (build order 3, with struct literals in a file) | `port 'band' takes a example.Band`, article and all. Only `from_value` names the field, which a test's fake context reaches and the engine, which coerces first, does not |
+| A fake context for an author's test (issue #42) | A fake is keyed by a port's place and applies no default. In the tree, a test runs the node in the engine, as `plugins/example/tests` does. The copied example builds no test out of tree |
+| A port's name held to any rule, a port declared outside the constructor | The first loads. The engine refuses the second at start |
+| A struct port set in a mission file (build order 3) | `Within`'s `band` takes its default or a key. A test binds a `Record` literal |
+
 ## 2026-12-16 Values and types (ADR 0004, build order 1)
 
 The blackboard held five types. It now holds one value form that carries any plugin's struct, and
@@ -71,11 +153,8 @@ A tick is 100 ms, so no cache.
 | A struct field marked as the instance key (ADR 0002) | Team milestone. `Type` has no place for it, so adding it then changes `Type` and bumps the Forge ABI |
 | A version in the type table | ADR 0004's table has one. Here a changed struct is a different type under the same name, refused at load |
 | A struct that holds itself (a tree of tasks) | `type_of` throws, so the plugin is refused at load |
-| A struct port in `plugins/example` and the README's "Write a plugin" | With build order 2, which rewrites both for typed port members. Until then the author's rules are at the top of `value.hpp` |
-| The field's name in a refusal | "holds a float, not the int wanted" names the port, not the field inside a struct |
 | An enum told apart from a string by the value alone | `"Run"` fits `nav.Gait`, and a `Gait` fits a string key. The type tells them apart |
 | Structs, enums, `id`, `time`, `duration` in YAML and Triton (build order 3) | `to_yaml` refuses them, the catalog sends their kind unset. Nothing in the tree uses one yet |
-| Typed port members (build order 2) | `in("target", type_of<Waypoint>(), ...)` |
 | Why a value does not fit | "takes a nav.Waypoint", not which field |
 | A field added without breaking saved missions | A changed struct is a different type |
 

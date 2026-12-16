@@ -1,11 +1,15 @@
 #pragma once
 
+#include <concepts>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -18,59 +22,7 @@
 namespace poseidon {
 
 // Bumped on any change that breaks a built plugin. The Core refuses a plugin built for another.
-inline constexpr int kForgeAbi = 3;  // 3: the type system of ADR 0004
-
-// A reference to a blackboard key, written `$name` in YAML.
-struct Ref {
-  std::string key;
-  bool operator==(const Ref&) const = default;
-};
-// What a port is bound to. Unbound is only legal as a default: it makes an input port required
-// and an output port discarded.
-struct Unbound {
-  bool operator==(const Unbound&) const = default;
-};
-using Binding = std::variant<Unbound, Value, Ref>;
-
-// What a port's value must be, in words that follow "must be", or nothing when the value is
-// that. The value is of the port's type.
-using Check = std::string_view (*)(const Value&);
-
-struct Port {
-  enum class Direction : std::uint8_t { In, Out };
-  std::string name;
-  Direction direction;
-  Type type;
-  std::string description;  // meaning and units
-  // Used when the tree does not bind the port. A Ref to a world-scope key is how a node
-  // declares the telemetry and commands it requires.
-  Binding fallback;
-  // Asked by the Core of a literal when a tree is compiled or edited, and of a key's value when
-  // the node reads it. So a tree with a bad literal never runs, and a node never sees a bad value.
-  Check check = nullptr;
-  bool operator==(const Port&) const = default;
-};
-
-inline Port in(std::string name, Type type, std::string description, Binding fallback = {},
-               Check check = nullptr) {
-  return {.name = std::move(name),
-          .direction = Port::Direction::In,
-          .type = std::move(type),
-          .description = std::move(description),
-          .fallback = std::move(fallback),
-          .check = check};
-}
-inline Port out(std::string name, Type type, std::string description, Binding fallback = {}) {
-  return {.name = std::move(name),
-          .direction = Port::Direction::Out,
-          .type = std::move(type),
-          .description = std::move(description),
-          .fallback = std::move(fallback),
-          .check = nullptr};
-}
-
-// Kind fixes the number of children: none, none, exactly one, any.
-enum class Kind : std::uint8_t { Action, Condition, Decorator, Composite };
+inline constexpr int kForgeAbi = 4;  // 4: ports are members of the node (ADR 0004)
 
 struct NodeManifest {
   std::string name;  // the `type:` in a tree
@@ -94,12 +46,40 @@ std::unique_ptr<Node> make() {
   return std::make_unique<T>();
 }
 
+// What node class T is: its kind from its base class, its ports from its In and Out members.
+template <std::derived_from<Node> T>
+NodeManifest manifest(const std::string& name, const std::string& description) {
+  static_assert(
+      requires { requires std::same_as<decltype(T::kKind), const Kind>; },
+      "A node class derives from poseidon::Action, Condition, Decorator or Composite.");
+  static_assert(!std::is_abstract_v<T>,
+                "This node class leaves a function of its base class without an override: "
+                "on_tick, evaluate, or tick.");
+  static_assert(std::is_abstract_v<T> || std::default_initializable<T>,
+                "registry.add<T> makes a T from nothing to read its ports. Give the node class a "
+                "public constructor that takes no arguments, or register a NodeManifest by hand.");
+  try {
+    return {.name = name,
+            .kind = T::kKind,
+            .description = description,
+            .ports = T{}.ports(),
+            .make = make<T>};
+  } catch (const std::exception& error) {
+    throw std::invalid_argument("node '" + name + "' could not be made: " + error.what());
+  }
+}
+
 // Everything the Core can do, and the source of the catalog. Filled once at startup.
 class POSEIDON_FORGE_EXPORT Registry {
  public:
   // Both throw std::invalid_argument on a duplicate name, a manifest that is not usable, or a
   // struct or enum that another manifest described differently under the same name.
   void add(NodeManifest manifest);
+  // Node class T under the `type:` a tree names it by: registry.add<Loiter>("Loiter", "Circles").
+  template <std::derived_from<Node> T>
+  void add(const std::string& name, const std::string& description) {
+    add(manifest<T>(name, description));
+  }
   void add(IoManifest manifest);
 
   [[nodiscard]] const NodeManifest* find_node(std::string_view name) const;

@@ -27,27 +27,22 @@ class Engine::Context final : public TickContext {
   Context(Engine& engine, std::size_t index)
       : engine_{&engine}, index_{index}, node_{&engine.tree_.nodes.at(index)} {}
 
-  [[nodiscard]] const Value* input(std::string_view port) const override {
-    const std::size_t found = find(port);
-    const Tree::Bound& bound = node_->ports.at(found);
+  [[nodiscard]] const Value* input(std::size_t port) const override {
+    const Tree::Bound& bound = node_->ports.at(port);
     const auto* slot = std::get_if<std::size_t>(&bound);
     if (slot == nullptr) {
       return std::get_if<Value>(&bound);  // a literal, which the compiler has checked
     }
     const Value* value = engine_->board_.read(*slot);
-    const Check check = node_->manifest->ports.at(found).check;
-    if (const std::string_view wanted = value != nullptr && check != nullptr ? check(*value) : "";
+    const Port& spec = node_->manifest->ports.at(port);
+    if (const std::string_view wanted = value != nullptr ? unmet(spec, *value) : "";
         !wanted.empty()) {
-      throw std::runtime_error(std::format("input port '{}' must be {}", port, wanted));
+      throw std::runtime_error(std::format("input port '{}' must be {}", spec.name, wanted));
     }
     return value;
   }
-  void output(std::string_view port, Value value) override {
-    const std::size_t found = find(port);
-    if (node_->manifest->ports.at(found).direction != Port::Direction::Out) {
-      throw std::runtime_error("port '" + std::string{port} + "' is not an output");
-    }
-    if (const auto* slot = std::get_if<std::size_t>(&node_->ports.at(found))) {
+  void output(std::size_t port, Value value) override {
+    if (const auto* slot = std::get_if<std::size_t>(&node_->ports.at(port))) {
       engine_->write(*slot, value);
     }
   }
@@ -69,15 +64,6 @@ class Engine::Context final : public TickContext {
   }
 
  private:
-  [[nodiscard]] std::size_t find(std::string_view port) const {
-    const auto& ports = node_->manifest->ports;
-    const auto found = std::ranges::find(ports, port, &Port::name);
-    if (found == ports.end()) {
-      throw std::runtime_error("no port '" + std::string{port} + "'");
-    }
-    return static_cast<std::size_t>(found - ports.begin());
-  }
-
   Engine* engine_;
   std::size_t index_;
   const Tree::Node* node_;
@@ -108,8 +94,9 @@ bool Engine::start(Tree tree, bool replace) {
   if (active_ && !recovering_ && !replace) {
     return false;
   }
+  std::vector<Live> live = make(tree);  // first: a tree that cannot be made stops nothing
   stop();
-  load(std::move(tree), false);
+  load(std::move(tree), std::move(live), false);
   return true;
 }
 
@@ -117,17 +104,31 @@ bool Engine::fall_back() {
   if (active_ || fallback_.nodes.empty()) {
     return false;
   }
-  load(fallback_, true);
+  load(fallback_, make(fallback_), true);
   return true;
 }
 
-void Engine::load(Tree tree, bool fallback) {
+// Every node of a tree, made. The engine binds a node's ports as its manifest lists them and the
+// node reads them as its class declares them, so a manifest written by hand that says otherwise
+// is refused here, before a tick reads one port for another.
+std::vector<Engine::Live> Engine::make(const Tree& tree) {
+  std::vector<Live> live;
+  live.reserve(tree.nodes.size());
+  for (const Tree::Node& node : tree.nodes) {
+    live.push_back({.node = node.manifest->make(), .status = {}, .ticked = 0});
+    if (live.back().node->ports() != node.manifest->ports) {
+      throw std::logic_error(
+          std::format("node type '{}': its manifest lists other ports than its class declares",
+                      node.manifest->name));
+    }
+  }
+  return live;
+}
+
+void Engine::load(Tree tree, std::vector<Live> live, bool fallback) {
+  live_ = std::move(live);
   tree_ = std::move(tree);
   board_.open(tree_.keys);
-  live_.clear();
-  for (const Tree::Node& node : tree_.nodes) {
-    live_.push_back({.node = node.manifest->make(), .status = {}, .ticked = 0});
-  }
   active_ = !tree_.nodes.empty();
   recovering_ = fallback;
   started_.reset();
@@ -143,11 +144,7 @@ bool Engine::edit(Tree tree) {
     places.emplace(tree.nodes.at(place).id, place);
   }
   places.erase(0);
-  std::vector<Live> live;
-  live.reserve(tree.nodes.size());
-  for (const Tree::Node& node : tree.nodes) {
-    live.push_back({.node = node.manifest->make(), .status = {}, .ticked = 0});
-  }
+  std::vector<Live> live = make(tree);
   // A parent comes before its children, so it is judged while their statuses are still the ones
   // it last saw. All the stopping happens in the old tree, before anything moves.
   std::vector<std::pair<std::size_t, std::size_t>> kept;
@@ -228,7 +225,7 @@ std::optional<Status> Engine::tick(double now) {
     }
     active_ = result == Status::Running;
     if (result == Status::Failure && !recovering_ && !fallback_.nodes.empty()) {
-      load(fallback_, true);
+      load(fallback_, make(fallback_), true);
     }
   }
 
