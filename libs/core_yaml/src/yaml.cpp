@@ -148,7 +148,6 @@ bool is_ref(std::string_view text) { return text.starts_with('$') && !text.start
 // string.
 Value scalar(const YAML::Node& yaml) {
   const std::string text = yaml.Scalar().substr(yaml.Scalar().starts_with('$') ? 1 : 0);
-
   if (yaml.Tag() == "!") {  // yaml-cpp's mark for a quoted scalar
     return Value{text};
   }

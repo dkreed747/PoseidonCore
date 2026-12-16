@@ -2,6 +2,47 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-16 The wire carries every type (build order 3, part 3 of 5: #29, #37)
+
+```mermaid
+flowchart LR
+  reg["Registry::types()<br/>every struct and enum"] -->|"catalog/types"| table["TypeDescriptor<br/>fields, defaults, hash"]
+  reg -->|"catalog/identity"| hash["type_table_hash"]
+  client["Client"] -->|"Value: fields in order,<br/>enum by place"| read["from_wire(value, port's type)<br/>fields by name, symbol"]
+  read -->|"compile: coerce"| draft["Draft"]
+  draft -->|"coerce, to_wire"| client
+  table --> client
+```
+
+**Decisions**
+
+| Decision | Why | Said before |
+| --- | --- | --- |
+| A value on the wire has no field names and no symbols: a struct is its fields in order, an enum its place. The port's type reads it | The interface document, decision 3 | ICD: compact and schema-relative |
+| `libs/triton` has `to_wire` and `from_wire`, and links Forge | The Core and a client must mean the same by a value. One place, as `coerce` is for a file | Triton was protoc's code only |
+| The Core reads a wire value into what a file would hold, and the compiler fits it | A wire literal and a file literal are refused in the same words | Part 2 |
+| `tree/get` sends a literal as its port holds it: every field, defaults filled | A client needs no defaults to show a value | |
+| `catalog/types` lists structs and enums in name order, each with its hash. Identity carries the hash of the table | A client that kept the catalog asks only for identity | #37 |
+| Schema revision 4. Forge ABI 7 | New fields and an operation. `type_hash` returns 64 bits | |
+
+**Defaults taken overnight, for Devon to confirm**
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| Time and duration on the wire | Nanoseconds, `time_ns` and `duration_ns`, as `Value` holds them: nothing is lost in a round trip | The ICD's milliseconds, which would round a typed value |
+| Hash size | 64 bits (FNV-1a), `fixed64` on the wire. The reviewer of part 1 called it free before the hash was sent anywhere | The ICD's `fixed32`: a clash among a few thousand types is likelier |
+| A struct field sent as nothing | Its default, unless it is an optional: then it is nothing. Fields left off the end take their defaults | Refuse a short struct, so every client must send every field |
+| A port no node has | Its scalar literal is kept as sent, and the compiler says "no port". A struct or list there is refused as not a bool | A refusal of its own at the API |
+| The CLI | Next PR. It still sends and prints the old five shapes, which the Core reads as before | One PR over 1000 lines |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| `poseidon types`, struct literals in `set` and `insert` (part 4) | The CLI shows a struct as a list of its fields |
+| A port's default and range in `catalog/nodes` | A client reads the node's description |
+| `set`, `map`, `expected` (#39, #40) | Their numbers stay reserved |
+
 ## 2026-12-16 A mission file writes any type (build order 3, part 2 of 4: #38)
 
 ```yaml

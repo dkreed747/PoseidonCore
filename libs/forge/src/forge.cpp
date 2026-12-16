@@ -215,14 +215,26 @@ std::string described(const Type& type) {
   return out;
 }
 
-std::uint32_t type_hash(const Type& type) {
-  constexpr std::uint32_t kBasis = 2166136261U;
-  constexpr std::uint32_t kPrime = 16777619U;
-  std::uint32_t hash = kBasis;
-  for (const char byte : described(type)) {
+namespace {
+std::uint64_t fnv1a(std::string_view text) {
+  constexpr std::uint64_t kBasis = 14695981039346656037U;
+  constexpr std::uint64_t kPrime = 1099511628211U;
+  std::uint64_t hash = kBasis;
+  for (const char byte : text) {
     hash = (hash ^ static_cast<std::uint8_t>(byte)) * kPrime;
   }
   return hash;
+}
+}  // namespace
+
+std::uint64_t type_hash(const Type& type) { return fnv1a(described(type)); }
+
+std::uint64_t type_hash(const TypeTable& types) {
+  std::string all;
+  for (const auto& [name, type] : types) {
+    all += described(type) + '\n';
+  }
+  return fnv1a(all);
 }
 
 std::vector<std::string> detail::split_names(std::string_view listed) {
