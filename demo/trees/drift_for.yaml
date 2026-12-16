@@ -5,7 +5,7 @@ tree: DriftFor
 kind: subtree
 interface:
   inputs:
-    center: { type: nav.Point, description: "The middle of the area" }
+    center: { type: nav.Point, description: "The middle of the area, metres north, east and down" }
     radius: { type: float, description: "metres" }
     seconds: float
 root:

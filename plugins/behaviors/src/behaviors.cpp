@@ -30,9 +30,9 @@ std::string_view above_zero(const Value& value) {
   return std::isfinite(number) && number > 0 ? "" : "a number above zero";
 }
 std::string_view point(const Value& value) {
-  const auto place = from_value<Point>(value);
+  const auto given = from_value<Point>(value);
   const bool fits =
-      std::isfinite(place.north) && std::isfinite(place.east) && std::isfinite(place.depth);
+      std::isfinite(given.north) && std::isfinite(given.east) && std::isfinite(given.depth);
   return fits ? "" : "a point in real numbers";
 }
 // A share of the battery.
@@ -59,7 +59,8 @@ struct Leg {
 class Pilot {
  public:
   explicit Pilot(poseidon::Node* node)
-      : position_{node, "position", "Where the vehicle is", Ref{"nav.position"}, point},
+      : position_{node, "position", "Where the vehicle is, metres north, east and down",
+                  Ref{"nav.position"}, point},
         heading_{node, "heading", "Degrees true", Ref{"nav.heading"}, real},
         heading_setpoint_{node, "heading_setpoint", "Degrees true", Ref{"autopilot.heading"}},
         speed_setpoint_{node, "speed_setpoint", "m/s", Ref{"autopilot.speed"}},
@@ -107,7 +108,7 @@ class MoveToWaypoint : public poseidon::Action {
   }
 
  private:
-  In<Point> target_{this, "target", "Where to go", place};
+  In<Point> target_{this, "target", "Where to go, metres north, east and down", place};
   In<double> radius_{this, "radius", "How close counts as there, metres", 2.0, above_zero};
   In<double> speed_{this, "speed", "m/s", 1.0, above_zero};
   Pilot pilot_{this};
@@ -127,7 +128,7 @@ class Drift : public poseidon::Action {
   void on_stop(TickContext& /*ctx*/, poseidon::StopReason /*why*/) override { returning_ = false; }
 
  private:
-  In<Point> center_{this, "center", "The middle of the area", place};
+  In<Point> center_{this, "center", "The middle of the area, metres north, east and down", place};
   In<double> radius_{this, "radius", "The area's radius, metres", above_zero};
   In<double> speed_{this, "speed", "For the drive back, m/s", 1.0, above_zero};
   Pilot pilot_{this};
@@ -148,7 +149,7 @@ class Loiter : public poseidon::Action {
   }
 
  private:
-  In<Point> center_{this, "center", "The middle of the area", place};
+  In<Point> center_{this, "center", "The middle of the area, metres north, east and down", place};
   In<double> radius_{this, "radius", "The circle's radius, metres", 10.0, above_zero};
   In<double> speed_{this, "speed", "m/s", 0.5, above_zero};
   Pilot pilot_{this};

@@ -15,7 +15,7 @@ using poseidon::Value;
 using poseidon::nav::Point;
 using Floats = std::vector<double>;
 
-// Every setting and its default. Anything else, or a value of another shape, is refused.
+// Every setting and its default. Anything else, or a value of another type, is refused.
 poseidon::Settings defaults() {
   return {
       {"start", Point{}},         // where the vehicle is at first
@@ -34,6 +34,26 @@ poseidon::Settings defaults() {
   };
 }
 
+// A setting's type: a number, but for two.
+poseidon::Type type_of_setting(std::string_view name) {
+  if (name == "start") {
+    return poseidon::type_of<Point>();
+  }
+  return name == "current" ? poseidon::type_of<Floats>() : poseidon::Type::Float;
+}
+
+// No number in it is nan or infinite.
+bool finite(const Value& value) {  // NOLINT(misc-no-recursion): as deep as a setting's type
+  if (const auto* list = std::get_if<poseidon::List>(&value)) {
+    return std::ranges::all_of(*list, finite);
+  }
+  if (const auto* fields = std::get_if<poseidon::Record>(&value)) {
+    return std::ranges::all_of(*fields, finite, &poseidon::Field::value);
+  }
+  const auto* number = std::get_if<double>(&value);
+  return number == nullptr || std::isfinite(*number);
+}
+
 poseidon::Settings merged(const poseidon::Settings& given) {
   poseidon::Settings all = defaults();
   for (const auto& [name, value] : given) {
@@ -41,33 +61,22 @@ poseidon::Settings merged(const poseidon::Settings& given) {
     if (known == all.end()) {
       throw std::invalid_argument("sim: unknown setting '" + name + "'");
     }
-    // A setting is a number, a point or a list of numbers, as its default is.
-    const auto* shape = std::get_if<poseidon::List>(&known->second);
-    poseidon::Type type = poseidon::Type::Float;
-    if (std::holds_alternative<poseidon::Record>(known->second)) {
-      type = poseidon::type_of<Point>();
-    } else if (shape != nullptr) {
-      type = poseidon::type_of<Floats>();
+    auto fitted = poseidon::coerce(value, type_of_setting(name));
+    if (!fitted) {  // in coerce's words, as a mission's refusal is
+      throw std::invalid_argument("sim: setting '" + name + "' " + fitted.error());
     }
-    auto fitted = poseidon::coerce(value, type);
-    const auto* list = fitted ? std::get_if<poseidon::List>(&*fitted) : nullptr;
-    if (!fitted || (list != nullptr && list->size() != shape->size())) {
-      throw std::invalid_argument("sim: setting '" + name + "' has the wrong type or length");
+    const auto* list = std::get_if<poseidon::List>(&*fitted);
+    if (list != nullptr && list->size() != std::get<poseidon::List>(known->second).size()) {
+      throw std::invalid_argument("sim: setting '" + name + "' has the wrong length");
     }
-    const auto* point = std::get_if<poseidon::Record>(&*fitted);
-    if ((list != nullptr &&
-         !std::ranges::all_of(
-             *list, [](const Value& each) { return std::isfinite(std::get<double>(each)); })) ||
-        (point != nullptr && !std::ranges::all_of(*point, [](const poseidon::Field& each) {
-           return std::isfinite(std::get<double>(each.value));
-         }))) {
+    if (!finite(*fitted)) {
       throw std::invalid_argument("sim: setting '" + name + "' is out of range");
     }
     // Rates, powers and capacity are never negative, and only the heading may be any angle.
     const auto* number = std::get_if<double>(&*fitted);
     if (number != nullptr &&
-        (!std::isfinite(*number) || (*number < 0 && name != "heading") ||
-         (*number > 1 && name == "battery") || (*number == 0 && name == "battery_wh"))) {
+        ((*number < 0 && name != "heading") || (*number > 1 && name == "battery") ||
+         (*number == 0 && name == "battery_wh"))) {
       throw std::invalid_argument("sim: setting '" + name + "' is out of range");
     }
     known->second = *std::move(fitted);

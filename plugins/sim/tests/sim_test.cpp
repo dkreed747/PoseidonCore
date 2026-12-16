@@ -203,6 +203,14 @@ TEST_F(SimTest, TheSameTicksGiveTheSameTrack) {
 TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
   EXPECT_THROW(make({{"curent", Floats{0, 0.5}}}), std::invalid_argument);
   EXPECT_THROW(make({{"current", 0.5}}), std::invalid_argument);
+  try {  // a platform file written before a position was a point is told what one is
+    make({{"start", Floats{0, 0, 0}}});
+    ADD_FAILURE();
+  } catch (const std::invalid_argument& refusal) {
+    EXPECT_STREQ(refusal.what(),
+                 "sim: setting 'start' holds a list, not the nav.Point wanted: "
+                 "its fields are north, east, depth");
+  }
   EXPECT_THROW(make({{"current", Floats{0.5}}}), std::invalid_argument);
   for (const char* rate : {"max_speed", "acceleration", "turn_rate", "dive_rate", "battery",
                            "battery_wh", "hotel_w", "payload_w", "propulsion_w"}) {

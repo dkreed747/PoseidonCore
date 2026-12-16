@@ -148,7 +148,7 @@ std::string_view above_zero(const poseidon::Value& value) {
 ```
 
 The contracts are four headers in `libs/forge/include/poseidon/`: `value.hpp`, `node.hpp`,
-`io.hpp` and `registry.hpp`. In the Poseidon Plugins container, copy `plugins/example/` and build
+`io.hpp` and `registry.hpp`. `platform.hpp` has the profile's keys and `poseidon::nav::Point`. In the Poseidon Plugins container, copy `plugins/example/` and build
 it on its own:
 
 ```sh

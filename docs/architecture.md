@@ -109,7 +109,7 @@ flowchart LR
 
 | # | PR | ADR | Why here |
 | --- | --- | --- | --- |
-| 1 to 3 | Types. **Built** | 0004 | Every later contract carries typed values |
+| 1 to 3 | Types. **Built**, but for `set`, `map` (#40) and `expected` (#39, with 5) | 0004 | Every later contract carries typed values |
 | 4, 5 | Mission identity | 0005 | Resume, the guard tree and peer tasking name a mission by hash |
 | 6 | API thread | 0008 | Save compiles and writes to disk, which the tick must not pay for |
 | 7 | Authority | 0003 | The guard needs a supervisor |

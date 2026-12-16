@@ -10,7 +10,7 @@ ports: { target: [60, 40, 5] }        ports: { target: { north: 60, east: 40, de
 ```
 
 ```cpp
-In<nav::Point> target_{this, "target", "Where to go", place};  // target_(ctx).north
+In<nav::Point> target_{this, "target", "Where to go, metres north, east and down", place};  // target_(ctx).north
 ```
 
 **Decisions**
@@ -26,7 +26,7 @@ In<nav::Point> target_{this, "target", "Where to go", place};  // target_(ctx).n
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| A point's field left out | 0, the type's default: `target: { north: 60 }` is on the surface, due north | Refuse a point not written in full. Needs the "required" marker that ADR 0004 left out |
+| A point's field left out | 0, the type's default: `target: { north: 60 }` is on the surface, due north. `target: {}` is the origin and passes "is required" | Refuse a point not written in full. Needs the "required" marker that ADR 0004 left out |
 | `set demo 4 'target={north: 70}'` on a node that has a target | East and depth go to 0, as part 4 has it, and the help says so | Merge into what the node has now. Devon decides |
 | The sim's `current` | Stays `[north, east]`, a list of two | A `nav.Velocity` type, when a second thing needs one |
 | The HoloOcean bridge's JSON | `"start": [north, east, depth]` stays a list | The bridge is Python and reads no Forge type. A second reader of type descriptions for one field |
@@ -36,6 +36,8 @@ In<nav::Point> target_{this, "target", "Where to go", place};  // target_(ctx).n
 | Missing | Until then |
 | --- | --- |
 | A point checked field by field in a refusal | `port 'target' must be a point in real numbers` does not say which field is `nan` |
+| `set` and `insert` echo the node as `tree` prints it | `set demo 4 'target={north: 70}'` answers only the revision while a live vehicle turns for east 0 at the surface |
+| A plugin that declares `nav.Point` again is told Forge owns it | It reads "registered by another plugin" |
 | `Area`, `Waypoint` and the other shared types of ADR 0006 | They come with the guard tree, build order 8 |
 
 ## 2026-12-16 The CLI reads and writes every type (build order 3, part 4 of 5: #78)

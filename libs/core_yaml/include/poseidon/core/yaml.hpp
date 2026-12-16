@@ -73,7 +73,7 @@ std::expected<Binding, std::string> binding_from_yaml(std::string_view text);
 
 // A platform file: the settings of each Io, filed under its name, as the Engine takes them.
 //
-//   sim: { start: [0, 0, 0], current: [0, 0.3] }
+//   sim: { start: { north: 0, east: 0, depth: 5 }, current: [0, 0.3] }
 //
 // A setting is a literal, read as a port literal is: a map or a nested list too. The Io that
 // takes it holds it to a type, as a port does.

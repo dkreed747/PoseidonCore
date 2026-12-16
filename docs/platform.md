@@ -24,7 +24,8 @@ flowchart LR
 ## The profile
 
 Declared once, in `libs/forge/include/poseidon/platform.hpp`. A position is a
-`nav.Point`, `{ north, east, depth }` in metres in a local frame, depth positive down, headings are degrees true, speeds are m/s.
+`nav.Point`, `{ north, east, depth }` in metres in a local frame, depth positive down.
+Headings are degrees true, speeds are m/s.
 
 | Key | Type | Direction | Meaning |
 | --- | --- | --- | --- |

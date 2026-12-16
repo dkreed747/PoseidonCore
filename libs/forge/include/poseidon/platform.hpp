@@ -29,7 +29,8 @@ inline constexpr double kPlatformMaxAge = 1;
 inline std::vector<Key> platform_telemetry() {
   const double max_age_s = kPlatformMaxAge;
   return {
-      telemetry("nav.position", type_of<nav::Point>(), "Where the vehicle is", max_age_s),
+      telemetry("nav.position", type_of<nav::Point>(),
+                "Where the vehicle is, metres north, east and down", max_age_s),
       telemetry("nav.heading", Type::Float, "Degrees true", max_age_s),
       telemetry("nav.speed", Type::Float, "Speed over ground, m/s", max_age_s),
       telemetry("autopilot.engaged", Type::Bool,

@@ -78,8 +78,8 @@ for end in range(1, len(rows) + 1):
         profile.plot(time[span], depth[span], **style)
         point = at(ports.get("target") or ports.get("center"))
         if point:
-            away = [math.hypot(north[at] - point[0], east[at] - point[1])
-                    for at in range(start, end)]
+            away = [math.hypot(north[row] - point[0], east[row] - point[1])
+                    for row in range(start, end)]
             ranges.plot(time[start:end], away, **style)
             if "radius" in ports:
                 ranges.plot([time[start], time[end - 1]], [ports["radius"]] * 2, color=MUTED,
