@@ -23,12 +23,13 @@ flowchart LR
 
 ## The profile
 
-Declared once, in `libs/forge/include/poseidon/platform.hpp`. Positions are
-`[north, east, depth]` in metres in a local frame, headings are degrees true, speeds are m/s.
+Declared once, in `libs/forge/include/poseidon/platform.hpp`. A position is a
+`nav.Point`, `{ north, east, depth }` in metres in a local frame, depth positive down.
+Headings are degrees true, speeds are m/s.
 
 | Key | Type | Direction | Meaning |
 | --- | --- | --- | --- |
-| `nav.position` | list<float> | up | `[north, east, depth]` |
+| `nav.position` | nav.Point | up | Where the vehicle is |
 | `nav.heading` | float | up | Degrees true, 0 to 360 |
 | `nav.speed` | float | up | Speed over ground |
 | `autopilot.engaged` | bool | up | The platform is following the setpoints |
@@ -60,7 +61,7 @@ period: 10 Hz and 20 Hz runs differ slightly.
 
 | Setting | Default | |
 | --- | --- | --- |
-| `start` | `[0, 0, 0]` | `[north, east, depth]`, metres |
+| `start` | `{ north: 0, east: 0, depth: 0 }` | A `nav.Point`. A field left out is 0 |
 | `heading` | 0 | Degrees true |
 | `current` | `[0, 0]` | Ocean current `[north, east]`, m/s |
 | `max_speed`, `acceleration` | 2, 0.5 | m/s, m/s² |

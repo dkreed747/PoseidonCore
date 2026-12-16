@@ -44,10 +44,15 @@ plt.rcParams.update({"font.size": 10, "text.color": INK, "axes.labelcolor": MUTE
 fig, (chart, ranges, profile) = plt.subplots(
     3, 1, figsize=(8, 12), height_ratios=[4, 1.4, 1], layout="constrained")
 
+# A nav.Point of a mission file as (north, east). A field left out is 0.
+def at(point):
+    return (point.get("north", 0), point.get("east", 0)) if point else None
+
+
 # What the mission asked for: each node's target point, or its area.
 for node in nodes:
     ports = node.get("ports", {})
-    point = ports.get("target") or ports.get("center")
+    point = at(ports.get("target") or ports.get("center"))
     if point:
         chart.plot(point[1], point[0], marker="+", color=MUTED, markersize=9, linestyle="none")
         area = "radius" in ports and "center" in ports
@@ -71,10 +76,10 @@ for end in range(1, len(rows) + 1):
         span = slice(max(start - 1, 0), end)
         chart.plot(east[span], north[span], label=name, **style)
         profile.plot(time[span], depth[span], **style)
-        point = ports.get("target") or ports.get("center")
+        point = at(ports.get("target") or ports.get("center"))
         if point:
-            away = [math.hypot(north[at] - point[0], east[at] - point[1])
-                    for at in range(start, end)]
+            away = [math.hypot(north[row] - point[0], east[row] - point[1])
+                    for row in range(start, end)]
             ranges.plot(time[start:end], away, **style)
             if "radius" in ports:
                 ranges.plot([time[start], time[end - 1]], [ports["radius"]] * 2, color=MUTED,

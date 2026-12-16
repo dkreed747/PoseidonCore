@@ -4,6 +4,7 @@
 #include <string_view>
 #include <vector>
 
+#include "poseidon/platform.hpp"
 #include "poseidon/registry.hpp"
 
 // Three ways to move a vehicle, written against the platform profile only, so they run on the
@@ -16,7 +17,7 @@ using poseidon::Ref;
 using poseidon::Status;
 using poseidon::TickContext;
 using poseidon::Value;
-using poseidon::Vec;
+using poseidon::nav::Point;
 
 // The ports' checks. The Core asks them of every literal before a tree runs and of every key's
 // value as a behavior reads it, so the behaviors below take their inputs as good.
@@ -29,10 +30,10 @@ std::string_view above_zero(const Value& value) {
   return std::isfinite(number) && number > 0 ? "" : "a number above zero";
 }
 std::string_view point(const Value& value) {
-  const Vec& vec = from_value<Vec>(value);
+  const auto given = from_value<Point>(value);
   const bool fits =
-      vec.size() == 3 && std::ranges::all_of(vec, [](double each) { return std::isfinite(each); });
-  return fits ? "" : "[north, east, depth] in real numbers";
+      std::isfinite(given.north) && std::isfinite(given.east) && std::isfinite(given.depth);
+  return fits ? "" : "a point in real numbers";
 }
 // A share of the battery.
 std::string_view fraction(const Value& value) {
@@ -42,7 +43,7 @@ std::string_view fraction(const Value& value) {
 // A point the vehicle can be sent to.
 std::string_view place(const Value& value) {
   const std::string_view wanted = point(value);
-  return wanted.empty() && from_value<Vec>(value)[2] < 0 ? "at or below the surface" : wanted;
+  return wanted.empty() && from_value<Point>(value).depth < 0 ? "at or below the surface" : wanted;
 }
 
 // The way from the vehicle to a point.
@@ -58,20 +59,21 @@ struct Leg {
 class Pilot {
  public:
   explicit Pilot(poseidon::Node* node)
-      : position_{node, "position", "[north, east, depth], metres", Ref{"nav.position"}, point},
+      : position_{node, "position", "Where the vehicle is, metres north, east and down",
+                  Ref{"nav.position"}, point},
         heading_{node, "heading", "Degrees true", Ref{"nav.heading"}, real},
         heading_setpoint_{node, "heading_setpoint", "Degrees true", Ref{"autopilot.heading"}},
         speed_setpoint_{node, "speed_setpoint", "m/s", Ref{"autopilot.speed"}},
         depth_setpoint_{node, "depth_setpoint", "Metres", Ref{"autopilot.depth"}} {}
 
-  [[nodiscard]] Leg leg_to(const TickContext& ctx, const Vec& there) const {
-    const Vec here = position_(ctx);
-    const double north = there[0] - here[0];
-    const double east = there[1] - here[1];
+  [[nodiscard]] Leg leg_to(const TickContext& ctx, const Point& there) const {
+    const Point here = position_(ctx);
+    const double north = there.north - here.north;
+    const double east = there.east - here.east;
     return {.range = std::hypot(north, east),
             .bearing = std::atan2(east, north) * 180 / std::numbers::pi,
-            .climb = std::abs(there[2] - here[2]),
-            .depth = there[2]};
+            .climb = std::abs(there.depth - here.depth),
+            .depth = there.depth};
   }
   // Commands the autopilot along the leg's bearing, at the leg's depth. Full speed only dead
   // ahead: it tapers to a turn on the spot from 45 degrees off, so a vehicle that turns slowly
@@ -84,7 +86,7 @@ class Pilot {
   }
 
  private:
-  In<Vec> position_;
+  In<Point> position_;
   In<double> heading_;
   Out<double> heading_setpoint_;
   Out<double> speed_setpoint_;
@@ -106,7 +108,7 @@ class MoveToWaypoint : public poseidon::Action {
   }
 
  private:
-  In<Vec> target_{this, "target", "[north, east, depth], metres", place};
+  In<Point> target_{this, "target", "Where to go, metres north, east and down", place};
   In<double> radius_{this, "radius", "How close counts as there, metres", 2.0, above_zero};
   In<double> speed_{this, "speed", "m/s", 1.0, above_zero};
   Pilot pilot_{this};
@@ -126,7 +128,7 @@ class Drift : public poseidon::Action {
   void on_stop(TickContext& /*ctx*/, poseidon::StopReason /*why*/) override { returning_ = false; }
 
  private:
-  In<Vec> center_{this, "center", "[north, east, depth], metres", place};
+  In<Point> center_{this, "center", "The middle of the area, metres north, east and down", place};
   In<double> radius_{this, "radius", "The area's radius, metres", above_zero};
   In<double> speed_{this, "speed", "For the drive back, m/s", 1.0, above_zero};
   Pilot pilot_{this};
@@ -147,7 +149,7 @@ class Loiter : public poseidon::Action {
   }
 
  private:
-  In<Vec> center_{this, "center", "[north, east, depth], metres", place};
+  In<Point> center_{this, "center", "The middle of the area, metres north, east and down", place};
   In<double> radius_{this, "radius", "The circle's radius, metres", 10.0, above_zero};
   In<double> speed_{this, "speed", "m/s", 0.5, above_zero};
   Pilot pilot_{this};

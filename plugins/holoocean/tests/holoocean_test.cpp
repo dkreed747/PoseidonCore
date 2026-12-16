@@ -27,7 +27,8 @@ extern "C" void poseidon_register(poseidon::Registry& registry);
 namespace {
 using poseidon::Settings;
 using poseidon::Value;
-using poseidon::Vec;
+using poseidon::nav::Point;
+using Floats = std::vector<double>;
 
 // The engine as the adapter sees it. Telemetry arrives on the adapter's own thread.
 struct World : poseidon::Ingest, poseidon::Commands {
@@ -150,14 +151,14 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
   }
   bridge.reply("1.5 -2 3 90 0.75 1 0.5 0 1");
   const std::size_t keys = registry.ios().front().telemetry.size();
-  EXPECT_EQ(world.wait(keys),
-            (std::map<std::string, Value, std::less<>>{{"nav.position", Vec{1.5, -2, 3}},
-                                                       {"nav.heading", 90.0},
-                                                       {"nav.speed", 0.75},
-                                                       {"autopilot.engaged", true},
-                                                       {"engineering.battery", 0.5},
-                                                       {"payload.active", false},
-                                                       {"comms.connected", true}}));
+  EXPECT_EQ(world.wait(keys), (std::map<std::string, Value, std::less<>>{
+                                  {"nav.position", Point{.north = 1.5, .east = -2, .depth = 3}},
+                                  {"nav.heading", 90.0},
+                                  {"nav.speed", 0.75},
+                                  {"autopilot.engaged", true},
+                                  {"engineering.battery", 0.5},
+                                  {"payload.active", false},
+                                  {"comms.connected", true}}));
 }
 
 TEST_F(HoloOceanTest, OutlivesABridgeThatIsNotThere) {

@@ -4,7 +4,7 @@ tree: LoiterFor
 kind: subtree
 interface:
   inputs:
-    center: { type: list<float>, description: "north, east, depth in metres" }
+    center: { type: nav.Point, description: "The middle of the area, metres north, east and down" }
     radius: { type: float, default: 10, description: "metres" }
     seconds: float
 root:

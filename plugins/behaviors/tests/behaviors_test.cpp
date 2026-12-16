@@ -13,9 +13,12 @@
 
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/loader.hpp"
+#include "poseidon/platform.hpp"
 
 namespace {
 using namespace poseidon;
+using poseidon::nav::Point;
+using Floats = std::vector<double>;
 
 // The behaviors and the simulator, loaded as the Core loads them, under the real engine.
 struct Behaviors : testing::Test {
@@ -63,9 +66,9 @@ struct Behaviors : testing::Test {
     return from_value<T>(seen.at(key));
   }
   // Metres over the ground from the vehicle to a point.
-  [[nodiscard]] double range(const Vec& point) const {
-    const Vec here = at<Vec>("nav.position");
-    return std::hypot(point[0] - here[0], point[1] - here[1]);
+  [[nodiscard]] double range(const Point& point) const {
+    const auto here = at<Point>("nav.position");
+    return std::hypot(point.north - here.north, point.east - here.east);
   }
 
   Registry registry;
@@ -76,9 +79,9 @@ struct Behaviors : testing::Test {
 };
 
 TEST_F(Behaviors, MoveToWaypointArrivesAcrossACurrentAndAtDepth) {
-  const Vec target{50, 30, 5};
+  const Point target{.north = 50, .east = 30, .depth = 5};
   start("MoveToWaypoint", {{"target", target}, {"speed", 2}},  // an int literal is a float
-        {{"current", Vec{0, 0.3}}});
+        {{"current", Floats{0, 0.3}}});
   EXPECT_EQ(run(1), Status::Running);
   EXPECT_NEAR(at<double>("autopilot.heading"), 31, 1);  // straight at it
   EXPECT_LT(at<double>("autopilot.speed"), 2);          // gently, until it points there
@@ -89,18 +92,18 @@ TEST_F(Behaviors, MoveToWaypointArrivesAcrossACurrentAndAtDepth) {
   EXPECT_EQ(run(120), Status::Success);
   EXPECT_LT(ticks, 400);  // 58 m at 2 m/s, plus the turn
   EXPECT_LE(range(target), 2);
-  EXPECT_NEAR(at<Vec>("nav.position")[2], 5, 2);
+  EXPECT_NEAR(at<Point>("nav.position").depth, 5, 2);
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
 
 TEST_F(Behaviors, MoveToWaypointWaitsOverTheTargetForTheDive) {
-  const Vec target{3, 0, 10};
+  const Point target{.north = 3, .east = 0, .depth = 10};
   start("MoveToWaypoint", {{"target", target}, {"radius", 1.0}});
   EXPECT_EQ(run(15), Status::Running);  // there in a few seconds, but 10 m takes 20 s to dive
   EXPECT_LE(range(target), 1);
   EXPECT_EQ(at<double>("autopilot.speed"), 0);
   EXPECT_EQ(run(15), Status::Success);
-  EXPECT_NEAR(at<Vec>("nav.position")[2], 10, 1);
+  EXPECT_NEAR(at<Point>("nav.position").depth, 10, 1);
 }
 
 TEST_F(Behaviors, MoveToWaypointReachesATargetInsideItsTurningCircle) {
@@ -108,7 +111,7 @@ TEST_F(Behaviors, MoveToWaypointReachesATargetInsideItsTurningCircle) {
   for (const double speed : {1.0, 2.0}) {
     for (const double east : {3.0, 5.0, 8.0, 12.0}) {
       for (const double north : {0.0, -4.0}) {  // abeam and behind
-        const Vec target{north, east, 0};
+        const Point target{.north = north, .east = east, .depth = 0};
         start("MoveToWaypoint", {{"target", target}, {"speed", speed}, {"radius", 1.0}});
         EXPECT_EQ(run(40), Status::Success) << speed << " m/s to " << north << ", " << east;
         EXPECT_LE(range(target), 1);
@@ -118,23 +121,25 @@ TEST_F(Behaviors, MoveToWaypointReachesATargetInsideItsTurningCircle) {
 }
 
 TEST_F(Behaviors, MoveToWaypointSucceedsAtOnceWhenAlreadyThere) {
-  start("MoveToWaypoint", {{"target", Vec{7, 7, 3}}}, {{"start", Vec{8, 7, 2}}});
+  start("MoveToWaypoint", {{"target", Point{.north = 7, .east = 7, .depth = 3}}},
+        {{"start", Point{.north = 8, .east = 7, .depth = 2}}});
   EXPECT_EQ(run(1), Status::Success);
   EXPECT_EQ(ticks, 1);
   EXPECT_FALSE(seen.contains("autopilot.speed"));
 }
 
 TEST_F(Behaviors, DriftHoldsAnAreaSmallerThanItsTurningCircle) {
-  const Vec center{0, 0, 0};
-  start("Drift", {{"center", center}, {"radius", 3.0}, {"speed", 2}}, {{"current", Vec{0, 0.5}}});
+  const Point center{.north = 0, .east = 0, .depth = 0};
+  start("Drift", {{"center", center}, {"radius", 3.0}, {"speed", 2}},
+        {{"current", Floats{0, 0.5}}});
   double farthest = 0;
   EXPECT_EQ(run(600, [&] { farthest = std::max(farthest, range(center)); }), Status::Running);
   EXPECT_LT(farthest, 4);  // the edge, plus the turn to face the center the first time
 }
 
 TEST_F(Behaviors, DriftSpendsNothingInsideTheAreaAndDrivesBackWhenCarriedOut) {
-  const Vec center{0, 0, 0};
-  start("Drift", {{"center", center}, {"radius", 20.0}}, {{"current", Vec{0, 0.5}}});
+  const Point center{.north = 0, .east = 0, .depth = 0};
+  start("Drift", {{"center", center}, {"radius", 20.0}}, {{"current", Floats{0, 0.5}}});
   run(39);  // 0.5 m/s takes 40 s to carry it 20 m
   EXPECT_EQ(at<double>("autopilot.speed"), 0);
   EXPECT_NEAR(range(center), 19.5, 0.1);
@@ -160,8 +165,8 @@ TEST_F(Behaviors, DriftSpendsNothingInsideTheAreaAndDrivesBackWhenCarriedOut) {
 }
 
 TEST_F(Behaviors, LoiterHoldsACircleInACurrentForLessPowerThanCruising) {
-  const Vec center{0, 20, 5};
-  start("Loiter", {{"center", center}}, {{"current", Vec{0.1, 0}}});
+  const Point center{.north = 0, .east = 20, .depth = 5};
+  start("Loiter", {{"center", center}}, {{"current", Floats{0.1, 0}}});
   run(120);  // reach the circle and settle on it
   const auto charge = at<double>("engineering.battery");
   double nearest = std::numeric_limits<double>::infinity();
@@ -179,7 +184,7 @@ TEST_F(Behaviors, LoiterHoldsACircleInACurrentForLessPowerThanCruising) {
   EXPECT_GT(nearest, 8);
   EXPECT_LT(farthest, 12);
   EXPECT_GT(turned, 2 * 360);  // clockwise, a lap takes about two minutes
-  EXPECT_EQ(at<Vec>("nav.position")[2], 5);
+  EXPECT_EQ(at<Point>("nav.position").depth, 5);
   // Five minutes at the simulator's 1 m/s cost 120 W. At 0.5 m/s it is 32.5 W.
   EXPECT_LT(charge - at<double>("engineering.battery"), 0.3 * 120 * 300 / 3600 / 500);
   EXPECT_EQ(faults, std::vector<std::string>{});
@@ -189,13 +194,24 @@ TEST_F(Behaviors, ABadLiteralNeverCompilesAndABadKeyValueFailsTheBehaviorBeforeA
   const double nan = std::numeric_limits<double>::quiet_NaN();
   using Ports = std::map<std::string, Binding, std::less<>>;
   const std::vector<std::tuple<std::string, Ports, std::string>> bad{
-      {"MoveToWaypoint", {{"target", Vec{1, 2}}}, "[north, east, depth] in real numbers"},
-      {"MoveToWaypoint", {{"target", Vec{1, nan, 0}}}, "[north, east, depth] in real numbers"},
-      {"MoveToWaypoint", {{"target", Vec{9, 9, -1}}}, "at or below the surface"},
-      {"MoveToWaypoint", {{"target", Vec{9, 9, 0}}, {"speed", 0.0}}, "a number above zero"},
-      {"Drift", {{"center", Vec{9, 9, 0}}, {"radius", -5.0}}, "a number above zero"},
-      {"Loiter", {{"center", Vec{9, 9, 0}}, {"radius", 0.0}}, "a number above zero"},
-      {"Loiter", {{"center", Vec{9, 9, 0}}, {"speed", nan}}, "a number above zero"},
+      {"MoveToWaypoint",
+       {{"target", Point{.north = 1, .east = nan, .depth = 0}}},
+       "a point in real numbers"},
+      {"MoveToWaypoint",
+       {{"target", Point{.north = 9, .east = 9, .depth = -1}}},
+       "at or below the surface"},
+      {"MoveToWaypoint",
+       {{"target", Point{.north = 9, .east = 9, .depth = 0}}, {"speed", 0.0}},
+       "a number above zero"},
+      {"Drift",
+       {{"center", Point{.north = 9, .east = 9, .depth = 0}}, {"radius", -5.0}},
+       "a number above zero"},
+      {"Loiter",
+       {{"center", Point{.north = 9, .east = 9, .depth = 0}}, {"radius", 0.0}},
+       "a number above zero"},
+      {"Loiter",
+       {{"center", Point{.north = 9, .east = 9, .depth = 0}}, {"speed", nan}},
+       "a number above zero"},
       {"PlatformReady", {{"reserve", 2.0}}, "from 0 to 1"},
   };
   for (const auto& [type, ports, why] : bad) {
@@ -207,7 +223,8 @@ TEST_F(Behaviors, ABadLiteralNeverCompilesAndABadKeyValueFailsTheBehaviorBeforeA
   }
   // The same checks meet a key's value when the behavior reads it: here the speed of a vehicle
   // at rest, zero, bound as the speed to drive at.
-  start("MoveToWaypoint", {{"target", Vec{9, 9, 0}}, {"speed", Ref{"nav.speed"}}});
+  start("MoveToWaypoint",
+        {{"target", Point{.north = 9, .east = 9, .depth = 0}}, {"speed", Ref{"nav.speed"}}});
   EXPECT_EQ(run(1), Status::Failure);
   EXPECT_EQ(faults, std::vector<std::string>{"input port 'speed' must be a number above zero"});
   EXPECT_FALSE(seen.contains("autopilot.heading") || seen.contains("autopilot.speed") ||
@@ -219,7 +236,9 @@ NodeDef guarded(double reserve) {
   return {.type = "Sequence",
           .ports = {{"memory", false}},
           .children = {{.type = "PlatformReady", .ports = {{"reserve", reserve}}, .children = {}},
-                       {.type = "Loiter", .ports = {{"center", Vec{0, 20, 0}}}, .children = {}}}};
+                       {.type = "Loiter",
+                        .ports = {{"center", Point{.north = 0, .east = 20, .depth = 0}}},
+                        .children = {}}}};
 }
 
 TEST_F(Behaviors, PlatformReadyFailsTheMissionWhenTheOperatorStopsTheVehicle) {

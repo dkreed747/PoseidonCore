@@ -28,6 +28,7 @@
 #include "poseidon/core/engine/loader.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/yaml.hpp"
+#include "poseidon/platform.hpp"
 #include "poseidon/version.hpp"
 
 namespace {
@@ -320,7 +321,7 @@ struct Recorder {
     for (const Event& event : events) {
       if (const auto* written = std::get_if<KeyWritten>(&event)) {
         if (written->key == "nav.position") {
-          position = from_value<Vec>(written->value);
+          position = from_value<nav::Point>(written->value);
         }
       } else if (const auto* changed = std::get_if<StatusChanged>(&event)) {
         if (changed->status == Status::Running && !leaves[first + changed->node].empty()) {
@@ -332,16 +333,16 @@ struct Recorder {
         std::cerr << "fault at " << now << " s: " << std::get<Fault>(event).what << '\n';
       }
     }
-    if (position.size() == 3) {
-      track << now << ',' << position[0] << ',' << position[1] << ',' << position[2] << ','
-            << behavior << ',' << leaves[behavior] << '\n';
+    if (position) {
+      track << now << ',' << position->north << ',' << position->east << ',' << position->depth
+            << ',' << behavior << ',' << leaves[behavior] << '\n';
     }
   }
 
   std::ofstream track;
   std::vector<std::string> leaves;  // by track id. Empty for a node with children
   std::size_t mission_nodes = 0;
-  Vec position;
+  std::optional<nav::Point> position;
   std::size_t first = 0;     // the track id of the running tree's root
   std::size_t behavior = 0;  // the track id of the leaf that started running last
 };
