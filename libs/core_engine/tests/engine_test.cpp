@@ -619,13 +619,17 @@ TEST(Engine, ACheckOnAnOptionalPortIsNotAskedOfNothing) {
   }
 }
 
-TEST(Engine, RefusesANodeWhoseHandWrittenManifestIsNotItsClass) {
+TEST(Engine, RefusesANodeWhoseHandWrittenManifestIsNotItsClassAndStopsNothing) {
   struct Limit : Condition {
     In<double> limit{this, "limit", ""};
     In<bool> flag{this, "flag", ""};
     bool evaluate(TickContext& ctx) override { return flag(ctx) && limit(ctx) > 0; }
   };
+  struct Forever : Action {
+    Status on_tick(TickContext& /*ctx*/) override { return Status::Running; }
+  };
   Registry registry;
+  registry.add<Forever>("Forever", "");
   registry.add({.name = "Limit",
                 .kind = Kind::Condition,
                 .description = "",
@@ -637,14 +641,20 @@ TEST(Engine, RefusesANodeWhoseHandWrittenManifestIsNotItsClass) {
        .root = {.type = "Limit", .ports = {{"flag", true}, {"limit", 1.0}}, .children = {}}},
       registry);
   ASSERT_TRUE(tree.has_value());
+  auto flying = compile(
+      {.name = "flying", .keys = {}, .root = {.type = "Forever", .ports = {}, .children = {}}},
+      registry);
+  ASSERT_TRUE(flying.has_value());
   Engine engine{registry};
+  engine.start(std::move(flying).value());
+  EXPECT_EQ(engine.tick(1), Status::Running);
   try {
-    engine.start(std::move(tree).value());
+    engine.start(std::move(tree).value(), true);
     FAIL();
   } catch (const std::logic_error& error) {
     EXPECT_STREQ(error.what(),
                  "node type 'Limit': its manifest lists other ports than its class declares");
   }
-  EXPECT_FALSE(engine.active());
+  EXPECT_EQ(engine.tick(2), Status::Running);  // the mission it would have replaced flies on
 }
 }  // namespace

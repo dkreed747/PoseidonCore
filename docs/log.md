@@ -35,7 +35,7 @@ registry.add<MoveToWaypoint>("MoveToWaypoint", "Drives to a point.");
 | Shared ports are a plain class with a `Node*` constructor, held as a member | A base class would put its ports before the node's own in the catalog | |
 | `TickContext::input` and `output` are private, reached only by `In` and `Out` | A node reaches only the ports it declared, each in its direction. A fake context still overrides them | |
 | `Action::on_start` runs `on_tick` unless overridden | A leaf can no longer derive from `Node`, and eight actions had written that line | |
-| A default is a `T`: `In<double> speed{this, "speed", "m/s", 1.0}`. A key is a `Ref`. A check follows either, or stands alone | `"fast"` for a float does not compile. No `{}` to hold a place before a check | |
+| A default is a `T`, as a braced `T` takes it: `In<double> speed{this, "speed", "m/s", 1.0}`. A key is a `Ref`. A check follows either, or stands alone | `"fast"` for a float does not compile, nor `3.7` for an int, `"yes"` for a bool or `1` for a float. No `{}` to hold a place before a check | |
 | `Out` takes a `Ref` or nothing | A literal default on an output loaded, and then every tree that used the node was refused | |
 | The Core asks a check through `unmet(port, value)` | One place where an empty optional is not asked, and where a check that throws is an answer: `Band.limit: default must be a value its check can read: the check threw` | |
 | A constructor that throws under `registry.add<T>` is named: `node 'Sonar' could not be made: no hardware` | The load error gave only the library | |
@@ -54,7 +54,7 @@ registry.add<MoveToWaypoint>("MoveToWaypoint", "Drives to a point.");
 | `registry.add<T>` makes one `T` at load | Yes. A constructor with side effects keeps a manifest by hand, which the engine holds against the class at start | A static port list beside the class, written twice |
 | Shared ports | A member class (`Pilot`) | A base class, whose ports would come first in the catalog |
 | Checks | Functions over `Value` | Over `T`, once a check is no longer asked before a node exists |
-| PR size | 1200 changed lines, over the 1000 rule. Three reviews each added fixes that belong with the contract | Split the example and README into a second PR |
+| PR size | About 1400 changed lines, over the 1000 rule. Three reviews each added fixes that belong with the contract | Split the example and README into a second PR |
 
 **Cost, measured** (`g++ -O2`, this machine, a loop of five million calls over a fake context)
 
@@ -76,11 +76,12 @@ port table when it is made, so starting a tree of 10000 nodes spends about 6 ms 
 | `InAll<T>` and a filter on a binding (ADR 0002) | Nothing: a port holds one value |
 | A check written over `T` | `std::get<double>(value)` in the check |
 | An output bound to a key of `optional<T>` | The types must match |
+| A fallback tree with a node that cannot be made | The Core ends when the fallback is needed, as it does for a constructor that throws there. A start or an edit with such a node is refused and what flies goes on |
 | A struct with an empty base class (`struct W : Tag { double r; };`) | Wrongly refused by the every-field check, which counts the base as a field. Give the struct no empty base |
 | Which item of a list a refusal is about | It names the field that holds the list |
 | Which field of a tree's literal does not fit (build order 3, with struct literals in a file) | `port 'band' takes a example.Band`, article and all. Only `from_value` names the field, which a test's fake context reaches and the engine, which coerces first, does not |
 | A fake context for an author's test (issue #42) | A fake is keyed by a port's place and applies no default. In the tree, a test runs the node in the engine, as `plugins/example/tests` does. The copied example builds no test out of tree |
-| A port's name held to any rule, a port declared outside the constructor, `In<unsigned>` with a default of -1 | The first two load. The engine refuses the second at start. The third faults at its first read |
+| A port's name held to any rule, a port declared outside the constructor | The first loads. The engine refuses the second at start |
 | A struct port set in a mission file (build order 3) | `Within`'s `band` takes its default or a key. A test binds a `Record` literal |
 
 ## 2026-12-16 Values and types (ADR 0004, build order 1)

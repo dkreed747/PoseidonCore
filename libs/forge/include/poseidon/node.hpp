@@ -155,9 +155,7 @@ template <class T>
 inline constexpr bool kIsOptional = false;
 template <class T>
 inline constexpr bool kIsOptional<std::optional<T>> = true;
-}  // namespace detail
 
-namespace detail {
 // Not copied or moved: a port is its place in one node, and a copy would be a second name for
 // that place, not a second port.
 class Fixed {
@@ -184,16 +182,17 @@ template <class T>
 class In : detail::Fixed {
  public:
   In(Node* node, const std::string& name, const std::string& description, Check check = nullptr)
-      : node_{node}, index_{node->declare(in(name, type_of<T>(), description, {}, check))} {}
-  template <std::convertible_to<T> Default>
+      : In{node, in(name, type_of<T>(), description, {}, check)} {}
+  // A default is a T, as a braced T would take it: no number cut short, no pointer for a bool.
+  template <class Default>
+    requires requires(const Default& fallback) { T{fallback}; }
   In(Node* node, const std::string& name, const std::string& description, const Default& fallback,
      Check check = nullptr)
-      : node_{node},
-        index_{node->declare(in(name, type_of<T>(), description, Value{T(fallback)}, check))} {}
+      : In{node, in(name, type_of<T>(), description, Value{T{fallback}}, check)} {}
   template <std::same_as<Ref> Key>  // so that `{}` is not read as a key with no name
   In(Node* node, const std::string& name, const std::string& description, const Key& key,
      Check check = nullptr)
-      : node_{node}, index_{node->declare(in(name, type_of<T>(), description, key, check))} {}
+      : In{node, in(name, type_of<T>(), description, key, check)} {}
 
   // The value now. Nothing, when T is an optional and the port is unbound or its key has no
   // value. Any other T throws then, which fails the node with a fault.
@@ -214,6 +213,7 @@ class In : detail::Fixed {
   }
 
  private:
+  In(Node* node, Port port) : node_{node}, index_{node->declare(std::move(port))} {}
   const Node* node_;
   std::size_t index_;
 };

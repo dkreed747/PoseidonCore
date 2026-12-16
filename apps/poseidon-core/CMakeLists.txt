@@ -99,6 +99,7 @@ set_target_properties(hung_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${hung}/pl
 file(WRITE ${hung}/trees/hang.yaml "poseidon: 1\ntree: hang\nroot: { type: Hang }\n")
 file(WRITE ${hung}/trees/linger.yaml "poseidon: 1\ntree: linger\nroot: { type: Linger }\n")
 file(WRITE ${hung}/trees/slow.yaml "poseidon: 1\ntree: slow\nroot: { type: Slow }\n")
+file(WRITE ${hung}/trees/sneak.yaml "poseidon: 1\ntree: sneak\nroot: { type: Mislabelled }\n")
 file(WRITE ${hung}/platform.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, watchdog_seconds: 1 }\n")
 file(COPY ${api}/core.json5 DESTINATION ${hung})

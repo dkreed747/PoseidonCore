@@ -94,8 +94,9 @@ bool Engine::start(Tree tree, bool replace) {
   if (active_ && !recovering_ && !replace) {
     return false;
   }
+  std::vector<Live> live = make(tree);  // first: a tree that cannot be made stops nothing
   stop();
-  load(std::move(tree), false);
+  load(std::move(tree), std::move(live), false);
   return true;
 }
 
@@ -103,7 +104,7 @@ bool Engine::fall_back() {
   if (active_ || fallback_.nodes.empty()) {
     return false;
   }
-  load(fallback_, true);
+  load(fallback_, make(fallback_), true);
   return true;
 }
 
@@ -124,8 +125,8 @@ std::vector<Engine::Live> Engine::make(const Tree& tree) {
   return live;
 }
 
-void Engine::load(Tree tree, bool fallback) {
-  live_ = make(tree);
+void Engine::load(Tree tree, std::vector<Live> live, bool fallback) {
+  live_ = std::move(live);
   tree_ = std::move(tree);
   board_.open(tree_.keys);
   active_ = !tree_.nodes.empty();
@@ -224,7 +225,7 @@ std::optional<Status> Engine::tick(double now) {
     }
     active_ = result == Status::Running;
     if (result == Status::Failure && !recovering_ && !fallback_.nodes.empty()) {
-      load(fallback_, true);
+      load(fallback_, make(fallback_), true);
     }
   }
 

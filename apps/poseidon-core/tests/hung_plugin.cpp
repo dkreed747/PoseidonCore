@@ -41,15 +41,29 @@ class Unmakeable : public poseidon::Condition {
   Unmakeable() { std::abort(); }
   bool evaluate(poseidon::TickContext& /*ctx*/) override { return true; }
 };
+// A node whose manifest, written by hand below, leaves out the port its class declares.
+class Mislabelled : public poseidon::Condition {
+ public:
+  bool evaluate(poseidon::TickContext& ctx) override { return flag_(ctx); }
+
+ private:
+  poseidon::In<bool> flag_{this, "flag", "", true};
+};
 }  // namespace
 
 POSEIDON_PLUGIN(registry) {
-  // The one manifest written by hand: registry.add<Unmakeable> would make one here, at load.
+  // The manifests written by hand: registry.add<Unmakeable> would make one here, at load, and
+  // registry.add<Mislabelled> could not get its ports wrong.
   registry.add({.name = "Unmakeable",
                 .kind = poseidon::Kind::Condition,
                 .description = "Ends the process when it is made.",
                 .ports = {},
                 .make = poseidon::make<Unmakeable>});
+  registry.add({.name = "Mislabelled",
+                .kind = poseidon::Kind::Condition,
+                .description = "Declares a port its manifest does not list.",
+                .ports = {},
+                .make = poseidon::make<Mislabelled>});
   registry.add<Hang>("Hang", "Never returns from its first tick.");
   registry.add<Linger>("Linger", "Never returns from its stop.");
   registry.add<Slow>("Slow", "Takes 0.35 s a tick.");

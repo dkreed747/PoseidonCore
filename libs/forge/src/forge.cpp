@@ -61,8 +61,8 @@ void check(const NodeManifest& manifest) {
     if (const auto* literal = std::get_if<Value>(&port.fallback)) {
       const std::optional<Value> typed = coerce(*literal, port.type);
       require(typed.has_value(), where + ": default is not a " + type_name(port.type));
-      require(!typed || unmet(port, *typed).empty(),
-              where + ": default must be " + std::string{typed ? unmet(port, *typed) : ""});
+      const std::string_view wanted = typed ? unmet(port, *typed) : "";
+      require(wanted.empty(), where + ": default must be " + std::string{wanted});
     }
   }
 }
