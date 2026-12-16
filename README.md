@@ -22,7 +22,11 @@ brings the vehicle home.
 
 `demo/live.sh` is the same mission live: it serves the Core, then flies it from the `poseidon`
 CLI as two operators do. Station A moves a waypoint while the vehicle drives to it. Station B
-takes control, A's next edit is refused, and A's stop still stops.
+takes control, A's next edit is refused, and A's stop still stops. In Windows PowerShell:
+`powershell -ExecutionPolicy Bypass -File demo/live.ps1`.
+
+Where this page puts `NAME=value` in front of a command, PowerShell wants `$env:NAME = 'value';`
+there. It then stays set in that terminal, until `$env:NAME = $null`.
 
 ## Develop
 

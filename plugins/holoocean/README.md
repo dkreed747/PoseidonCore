@@ -18,20 +18,26 @@ flowchart LR
 
 ## Fly it
 
-On Windows with Docker Desktop, from the repository root in Git Bash. Linux is not supported yet:
+On Windows with Docker Desktop, from the repository root in PowerShell. Linux is not supported yet:
 `host.docker.internal` does not resolve there, and the bridge listens on loopback only (#67).
 
 | Step | Command |
 | --- | --- |
 | 1. Install HoloOcean 2.4.1 and its `Ocean` package, by its own instructions | |
-| 2. Start the world, with HoloOcean's Python. `--headless` opens no window | `python plugins/holoocean/bridge/bridge.py plugins/holoocean/bridge/world.json` |
+| 2. Start the world, with HoloOcean's Python. `--headless` opens no window | `& <its python.exe> plugins/holoocean/bridge/bridge.py plugins/holoocean/bridge/world.json` |
 | 3. Build the plugin in the Poseidon Plugins container, which VS Code opens from `.devcontainer/plugin`, and mount it | `cmake -S plugins/holoocean -B build/holoocean -G Ninja && cmake --build build/holoocean && cp build/holoocean/*.so deploy/plugins/` |
-| 4. Put the demo mission and its subtrees in the tree library | `cp demo/mission.yaml demo/trees/*.yaml deploy/trees/` |
-| 5. Serve a Core on it | `PLATFORM=holoocean.yaml docker compose -f deploy/compose.yaml up` |
+| 4. Put the demo mission and its subtrees in the tree library | `cp demo/mission.yaml, demo/trees/*.yaml deploy/trees/` |
+| 5. Serve a Core on it | `$env:PLATFORM = 'holoocean.yaml'; docker compose -f deploy/compose.yaml up --build` |
 | 6. Fly the demo, about 13 minutes | `docker compose -f deploy/compose.yaml run --rm poseidon start demo --watch` |
 
+In step 2, give the full path of the `python.exe` in HoloOcean's virtual environment: `python` alone
+may be the Microsoft Store's placeholder. If `Ocean` is not in HoloOcean's default folder, name its
+folder first: `$env:HOLODECKPATH = '<folder>'`, the one that holds `2.4.1`.
+
+Step 5 builds the Core from this checkout, as step 3 does the plugin. The two must match.
+
 For two vehicles in one world, give step 2 `two.json` in place of `world.json`, and step 5
-`PLATFORM=holoocean.yaml SECOND=holoocean-second.yaml docker compose -f deploy/compose.yaml --profile team up`.
+`$env:PLATFORM = 'holoocean.yaml'; $env:SECOND = 'holoocean-second.yaml'; docker compose -f deploy/compose.yaml --profile team up --build`.
 Commands then name a Core: `poseidon --core auv2 start demo`. Stop both with `--profile team down`: a
 plain `down` leaves the second one flying, out of reach. Nothing keeps the two apart: send
 them to different places.
