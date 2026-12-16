@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import unittest
+import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "bridge"))
 import bridge  # noqa: E402
@@ -29,9 +30,14 @@ class FakeOcean:
         self.bodies = {agent["agent_name"]: [*agent["location"],
                                              math.radians(agent["rotation"][2]), 0, 0, 0, 0]
                        for agent in scenario["agents"]}
+        self.currents = {}
         self.actions = {}
+        self.time = 0.0
         self.left = seconds * bridge.TICKS
         self.each_tick = lambda: None
+
+    def set_ocean_currents(self, name, velocity):
+        self.currents[name] = velocity
 
     def act(self, name, action):
         assert len(action) == 8 and all(abs(each) <= MAX_THRUST for each in action)
@@ -41,9 +47,10 @@ class FakeOcean:
         self.left -= 1
         if self.left < 0:
             raise Done
+        self.time += STEP
         self.each_tick()
         for name, force in self.actions.items():
-            self.move(self.bodies[name], force)
+            self.move(self.bodies[name], force, self.currents.get(name, [0, 0, 0]))
         sensors = {}
         for name, (x, y, z, yaw, vx, vy, vz, rate) in self.bodies.items():
             sensors[name] = {"DynamicsSensor":
@@ -51,7 +58,7 @@ class FakeOcean:
                               math.degrees(math.remainder(yaw, math.tau))]}
         return sensors if len(sensors) > 1 else next(iter(sensors.values()))
 
-    def move(self, body, force):
+    def move(self, body, force, current):
         yaw = body[3]
         forward = left = torque = 0
         # Where the level thrusters are, forward and left, and which way each pushes.
@@ -64,10 +71,10 @@ class FakeOcean:
         thrust = (forward * math.cos(yaw) - left * math.sin(yaw),
                   forward * math.sin(yaw) + left * math.cos(yaw),
                   sum(force[:4]))
-        speed = math.hypot(*body[4:7])
+        water = [current[axis] - body[4 + axis] for axis in range(3)]
         for axis in range(3):
-            drag = (2 * speed + self.MASS) * body[4 + axis]
-            body[4 + axis] += (thrust[axis] - drag) / self.MASS * STEP
+            drag = 2 * math.hypot(*water) * water[axis] - self.MASS * body[4 + axis]
+            body[4 + axis] += (thrust[axis] + drag) / self.MASS * STEP
         body[7] += (torque / self.INERTIA - 0.75 * body[7]) * STEP
         for axis in range(4):
             body[axis] += body[4 + axis] * STEP
@@ -84,6 +91,9 @@ class Flight:
         self.world = world
         self.link = bridge.Link(bridge.vehicles_of(world), 0)
         self.ocean = FakeOcean(bridge.scenario_of(world))
+        for vehicle in self.link.vehicles.values():
+            vehicle.clock = lambda: self.ocean.time  # the test does not wait for the real one
+        self.track = None
         self.commands = {}
         self.heard = {}  # vehicle name: the last state its Core was sent
         self.cores = {name: self.core() for name in world["vehicles"]}
@@ -108,7 +118,7 @@ class Flight:
     def run(self, seconds):
         self.ocean.left = seconds * bridge.TICKS
         with contextlib.suppress(Done):
-            bridge.run(self.ocean, self.world, self.link)
+            bridge.run(self.ocean, self.world, self.link, self.track)
 
     def telemetry(self, name="auv0"):  # the numbers of the last datagram its Core was sent
         return self.heard.get(name)
@@ -153,6 +163,68 @@ class BridgeTest(unittest.TestCase):
         flight.run(1.5)
         heading = flight.telemetry()[3]
         self.assertTrue(heading > 350 or heading < 21, heading)
+
+    def test_a_stopped_vehicle_drifts_with_the_current(self):
+        flight = self.fly({**world_of(auv0={"start": [0, 0, 5]}), "current": [0, 0.3]})
+        flight.commands["auv0"] = "0 0 5 0"
+        flight.run(30)
+        north, east, _, _, speed = flight.telemetry()[:5]
+        self.assertAlmostEqual(speed, 0.3, delta=0.01)
+        self.assertGreater(east, 8)
+        self.assertLess(abs(north), 0.1)
+
+    def test_the_current_carries_a_driven_vehicle(self):
+        flight = self.fly({**world_of(auv0={"start": [0, 0, 5]}), "current": [0, 0.3]})
+        flight.commands["auv0"] = "0 1 5 0"
+        flight.run(30)
+        north, east = flight.telemetry()[:2]
+        flight.run(10)
+        self.assertAlmostEqual(flight.telemetry()[0] - north, 10, delta=0.3)
+        self.assertAlmostEqual(flight.telemetry()[1] - east, 3, delta=0.2)
+
+    def test_the_platform_stop_is_for_good(self):
+        flight = self.fly(world_of(auv0={"start": [0, 0, 3]}, auv1={"start": [0, 20, 3]}))
+        flight.commands = {"auv0": "0 0.8 3 1", "auv1": "0 0.8 3 1"}
+        flight.run(5)
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            bridge.listen(flight.link.vehicles, ["halt\n", "\n", "stop auv9\n", " STOP  Auv0 \n"])
+        self.assertEqual(said.getvalue().count("say: stop, or stop <vehicle>: auv0, auv1"), 3)
+        flight.run(30)
+        _, _, depth, _, speed, engaged, _, payload, _ = flight.telemetry()
+        self.assertEqual((engaged, payload), (0, 0))
+        self.assertLess(depth, 1)
+        self.assertLess(speed, 0.05)
+        self.assertEqual(flight.telemetry("auv1")[5], 1)
+        with contextlib.redirect_stdout(said):
+            bridge.listen(flight.link.vehicles, ["Stop\n"])
+        flight.run(1)
+        self.assertEqual(flight.telemetry("auv1")[5], 0)
+
+    def test_refuses_a_track_it_cannot_write_before_it_starts_the_ocean(self):
+        world = pathlib.Path(bridge.__file__).with_name("world.json")
+        with unittest.mock.patch("sys.argv", ["bridge.py", str(world), "--track", "none/a.csv"]):
+            self.assertRaisesRegex(SystemExit, "track file: .*none", bridge.main)
+
+    def test_outlives_a_vehicle_that_does_not_know_where_it_is(self):
+        flight = self.fly(world_of(auv0={"start": [0, 0, 3]}))
+        flight.commands["auv0"] = "0 0.8 3 0"
+        known = flight.ocean.bodies["auv0"]
+        flight.ocean.bodies["auv0"] = [math.nan] * 8
+        flight.run(1)
+        self.assertIsNone(flight.telemetry())
+        flight.ocean.bodies["auv0"] = known
+        flight.run(10)
+        self.assertAlmostEqual(flight.telemetry()[4], 0.8, delta=0.05)
+
+    def test_records_the_track_once_a_second(self):
+        flight = self.fly(world_of(auv0={"start": [1, 2, 3]}))
+        flight.track = io.StringIO()
+        flight.run(3.5)
+        lines = flight.track.getvalue().splitlines()
+        self.assertEqual([line.split(",")[:2] for line in lines],
+                         [[str(second), "auv0"] for second in range(4)])
+        self.assertEqual(lines[0], "0,auv0,1.00,2.00,3.00")
 
     def test_surfaces_and_stops_when_the_core_goes_silent(self):
         flight = self.fly(world_of(auv0={"start": [0, 0, 5]}))
@@ -231,7 +303,10 @@ class BridgeTest(unittest.TestCase):
     def test_names_what_is_wrong_in_a_world_file(self):
         good = {**world_of(auv0={"start": [0, 0, 3]}), "port": 7500}
         bridge.check(good)
+        bridge.check({**good, "current": [0.1, -0.2]})
         for change, said in (({"prot": 1}, "only these"), ({"port": 0}, "'port'"),
+                             ({"current": [0]}, "'current'"),
+                             ({"current": [1e9, 0]}, "at most 2"),
                              ({"vehicles": {}}, "no vehicle"),
                              ({"vehicles": {"auv 0": {"start": [0, 0, 3]}}}, "'auv 0'"),
                              ({"vehicles": {"a": {}}}, "a needs 'start'"),

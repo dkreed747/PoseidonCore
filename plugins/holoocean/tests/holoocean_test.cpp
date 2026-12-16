@@ -47,6 +47,10 @@ struct World : poseidon::Ingest, poseidon::Commands {
   }
   [[nodiscard]] double now() const override { return 0; }
 
+  void forget() {
+    const std::scoped_lock lock{mutex};
+    seen.clear();
+  }
   // Waits until every one of `count` keys has arrived, and returns what was seen.
   std::map<std::string, Value, std::less<>> wait(std::size_t count) {
     std::unique_lock lock{mutex};
@@ -99,29 +103,48 @@ struct HoloOceanTest : testing::Test {
   std::unique_ptr<poseidon::Io> make(const Settings& settings) {
     return registry.ios().front().make(world, settings);
   }
+  // The same, with a bridge that answers: the adapter waits for that.
+  std::unique_ptr<poseidon::Io> meet(const Settings& settings) {
+    const std::jthread answer{[this] {
+      greeting = bridge.receive();
+      bridge.reply("0 0 0 0 0 1 1 0 0");
+    }};
+    return make(settings);
+  }
   poseidon::Registry registry;
   World world;
   Bridge bridge;
+  std::string greeting;
 };
+
+// A tree that flies from the first tick, as the fallback tree does after a restart, needs it.
+TEST_F(HoloOceanTest, HasHeardThePlatformBeforeTheFirstTick) {
+  const auto adapter = meet(bridge.settings());
+  EXPECT_EQ(world.wait(0).size(), registry.ios().front().telemetry.size());
+}
 
 TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
   Settings settings = bridge.settings();
   settings["vehicle"] = "auv1";
-  const auto adapter = make(settings);
+  const auto adapter = meet(settings);
+  EXPECT_EQ(greeting, "auv1 nan nan nan 0");
   adapter->send(world);
-  EXPECT_EQ(bridge.receive(), "auv1 nan nan nan 0");
+  EXPECT_EQ(bridge.receive(), greeting);
   world.commanded = {{"autopilot.heading", 90.5},
                      {"autopilot.speed", 1.0},
                      {"autopilot.depth", 5.0},
                      {"payload.enable", true}};
   adapter->send(world);
-  EXPECT_EQ(bridge.receive(), "auv1 90.5 1 5 1");
+  std::string sent = greeting;
+  while (sent == greeting) {  // a slow machine has sent more than one
+    sent = bridge.receive();
+  }
+  EXPECT_EQ(sent, "auv1 90.5 1 5 1");
 }
 
 TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
-  const auto adapter = make(bridge.settings());
-  adapter->send(world);
-  bridge.receive();
+  const auto adapter = meet(bridge.settings());
+  world.forget();
   for (const std::string_view bad : {"", "1 2 3", "1 2 nan 90 1 1 0.5 0 1", "1 2 3 90 1 7 1 0 1"}) {
     bridge.reply(bad);
   }
@@ -140,7 +163,10 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
 TEST_F(HoloOceanTest, OutlivesABridgeThatIsNotThere) {
   Settings settings = bridge.settings();
   settings["port"] = std::int64_t{1};  // nobody listens: each send is refused
+  const auto begin = std::chrono::steady_clock::now();
   const auto adapter = make(settings);
+  const auto waited = std::chrono::steady_clock::now() - begin;
+  EXPECT_GE(waited, std::chrono::seconds{2});  // for a bridge that may be on its way
   testing::internal::CaptureStderr();
   for (int tick = 0; tick < 15; ++tick) {
     EXPECT_NO_THROW(adapter->send(world));
