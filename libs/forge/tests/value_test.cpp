@@ -60,7 +60,12 @@ struct Forest {
 POSEIDON_STRUCT(Forest, "nav.Forest", oak)
 
 // Defaults an author may well write: not a number for "not set", a default the enum's line left
-// out, a nested struct that differs from its own type's default.
+// out, a nested struct that differs from its own type's default, one that differs every time.
+inline int made = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+struct Ticket {
+  int number = ++made;
+};
+POSEIDON_STRUCT(Ticket, "nav.Ticket", number)
 struct Fix2d {
   double heading = std::numeric_limits<double>::quiet_NaN();
   Point at{.north = 1, .east = 2, .depth = 3};
@@ -226,6 +231,12 @@ TEST(Value, OneOfAnotherFormDoesNotComeBack) {
   EXPECT_THROW(from_value<double>(Value{true}), std::invalid_argument);
   EXPECT_THROW(from_value<Gait>(Value{std::string{"Hover"}}), std::out_of_range);
   EXPECT_THROW(Value{Gait::Hover}, std::out_of_range);
+  try {
+    const Value stride = nav::Stride{};
+    FAIL() << to_text(stride);
+  } catch (const std::out_of_range& error) {
+    EXPECT_STREQ(error.what(), "field 'gait' holds a value that nav.Gait does not list");
+  }
   EXPECT_THROW(from_value<Point>(Value{Record{{"north", 1.0}}}), std::invalid_argument);
   EXPECT_THROW(from_value<Point>(Value{Record{{"east", 2.0}, {"north", 1.0}, {"depth", 3.0}}}),
                std::invalid_argument);
@@ -318,7 +329,8 @@ TEST(Text, WritesAValueOnOneLineAsAFileWould) {
   EXPECT_EQ(to_text(Value{1e300}), "1e+300");
   EXPECT_EQ(to_text(Value{-std::numeric_limits<double>::infinity()}), "-.inf");
   EXPECT_EQ(to_text(Value{std::numeric_limits<double>::quiet_NaN()}), ".nan");
-  EXPECT_EQ(to_text(Value{"say \"hi\"\n\\"}), R"("say \"hi\"\n\\")");
+  EXPECT_EQ(to_text(Value{"say \"hi\"\n\r\t\\"}), R"("say \"hi\"\n\r\t\\")");
+  EXPECT_EQ(to_text(Value{1e6}), "1e+06") << "as std::format spells it";
   EXPECT_EQ(to_text(Value{kHome}),
             "{at: {north: 1.0, east: 2.0, depth: 3.0}, radius: 5.0, gait: \"Survey\", lap: ~, "
             "notes: [\"dock\"]}");
@@ -341,6 +353,11 @@ TEST(Text, AnIdATimeAndADurationReadBackFromTheirText) {
       {Duration{0}, "0s"},
       {Duration{7}, "7ns"},
       {Duration::max(), "9223372036854775807ns"},
+      {Duration::min(), "-9223372036854775808ns"},
+      // The least and the most a Time holds, a likely "never" among them.
+      {Time::max(), "2262-04-11T23:47:16.854775807Z"},
+      {Time::min(), "1677-09-21T00:12:43.145224192Z"},
+      {Time{Duration{-1}}, "1969-12-31T23:59:59.999999999Z"},
   };
   for (const auto& [value, text] : forms) {
     EXPECT_EQ(to_text(value), text);
@@ -353,7 +370,7 @@ TEST(Text, AnIdATimeAndADurationReadBackFromTheirText) {
   EXPECT_EQ(coerce(Value{"3 min"}, Type::Duration).error_or(""),
             "holds \"3 min\", not a duration such as 90s or 1500ms");
   for (const char* bad : {"", "s", "90", "1.5s", "90sec", "+5s", "--5s", "9223372036854775807s",
-                          "99999999999999999999ns"}) {
+                          "99999999999999999999ns", "-9223372036854775809ns", "-9223372037s"}) {
     EXPECT_FALSE(coerce(Value{bad}, Type::Duration)) << bad;
   }
   EXPECT_EQ(coerce(Value{"noon"}, Type::Time).error_or(""),
@@ -362,7 +379,9 @@ TEST(Text, AnIdATimeAndADurationReadBackFromTheirText) {
        {"2026-12-16T05:19:17", "2026-12-16 05:19:17Z", "2026-13-16T05:19:17Z",
         "2026-02-30T05:19:17Z", "2026-12-16T24:00:00Z", "2026-12-16T05:19:60Z",
         "2026-12-16T05:19:17.Z", "2026-12-16T05:19:17.0000000001Z", "2026-12-16T05:19:17+01:00",
-        "1600-01-01T00:00:00Z", "2300-01-01T00:00:00Z", "2026-12-16T05:19:1xZ"}) {
+        "1600-01-01T00:00:00Z", "2300-01-01T00:00:00Z", "2026-12-16T05:19:1xZ",
+        "2262-04-11T23:47:16.854775808Z", "1677-09-21T00:12:43.145224191Z", "2262-04-11T23:47:17Z",
+        "1677-09-21T00:12:43Z"}) {
     EXPECT_FALSE(coerce(Value{bad}, Type::Time)) << bad;
   }
   EXPECT_EQ(coerce(Value{"123e4567"}, Type::Id).error_or(""),
@@ -402,6 +421,9 @@ TEST(Type, ADefaultMayBeNotANumberOrAnything) {
   EXPECT_EQ(fix, type_of<nav::Fix2d>()) << "NaN differs from itself, the type does not";
   EXPECT_EQ(malformed(fix), "");
   EXPECT_EQ(type_hash(fix), type_hash(type_of<nav::Fix2d>()));
+  // A default that is another each time it is made is described once, and is one type.
+  EXPECT_EQ(type_of<nav::Ticket>(), type_of<nav::Ticket>());
+  EXPECT_EQ(type_of<nav::Ticket>().defaults, std::vector<Value>{1});
   // A default the enum's line does not list cannot be carried, and says where.
   try {
     type_of<nav::Stride>();
@@ -409,7 +431,8 @@ TEST(Type, ADefaultMayBeNotANumberOrAnything) {
   } catch (const std::logic_error& error) {
     EXPECT_STREQ(
         error.what(),
-        "nav.Stride: the default of field 'gait' holds a value that nav.Gait does not list");
+        "nav.Stride: the default of field 'gait' holds a value that nav.Gait does not list. Give "
+        "the field a default that can be: `Gait gait = Gait::Walk;`");
   }
 }
 

@@ -172,13 +172,16 @@ POSEIDON_FORGE_EXPORT std::expected<Value, std::string> coerce(const Value& valu
 // A value on one line, as a mission file writes it: true, 3, 1.5, "text", [1, 2], {north: 1.0},
 // ~ for nothing. An id is 8-4-4-4-12 hex digits, a time is UTC as 2026-12-16T05:19:17Z with up to
 // nine decimals of a second, a duration is a whole count and a unit: 90s, 1500ms. The units are
-// ns, us, ms, s, min and h. coerce reads those three back from a string.
+// ns, us, ms, s, min and h. coerce reads those three back from a string, every one that a Time
+// or a Duration can hold. A float is the shortest text that reads back the same, as std::format
+// writes it (1e+06, not 1000000.0), and a string escapes only " \ and line ends and tabs.
 POSEIDON_FORGE_EXPORT std::string to_text(const Value& value);
 
 // A type's identity beside its name: a hash of its whole description, which is its name, its
 // fields or symbols in order, their types and their defaults, and the same of every struct and
 // enum inside it. Two plugins, or two Cores, mean the same type when name and hash agree. It is
-// FNV-1a, 32 bits, over the text described() gives, so any language can compute it.
+// FNV-1a, 32 bits, over the text described() gives. Another language computes the same hash only
+// if it spells a default as to_text does, floats above all.
 POSEIDON_FORGE_EXPORT std::uint32_t type_hash(const Type& type);
 // What type_hash hashes: `nav.Waypoint{at:nav.Point{north:float=0.0,...}={...},radius:float=5.0}`,
 // `nav.Gait(Transit,Survey)`, `list<float>`.
@@ -384,7 +387,9 @@ struct Convert<T> {
     static const std::vector<std::string> kNames = split_names(poseidon_describe(none).listed);
     return kNames;
   }
-  // A struct that holds itself, in a list or an optional, has no type: this throws.
+  // Described once, so a default that differs from one `T{}` to the next (a clock, a counter)
+  // is still one type. A struct that holds itself, in a list or an optional, has no type: this
+  // throws, each time it is asked.
   static Type type() {
     thread_local bool describing = false;
     if (describing) {
@@ -392,41 +397,28 @@ struct Convert<T> {
     }
     describing = true;
     try {
-      const T made{};  // its fields are the defaults
-      const std::string name{poseidon_describe(none).name};
-      std::size_t next = 0;
-      const auto fallback = [&](const auto& field) {
-        const std::string& field_name = names().at(next++);
-        try {
-          return Value{field};
-        } catch (const std::exception& error) {
-          throw std::logic_error(name + ": the default of " + in_field(field_name, error.what()));
-        }
-      };
-      Type type = std::apply(
-          [&](auto... member) {
-            return Type{Type::Struct,
-                        {type_of<std::remove_cvref_t<decltype(made.*member)>>()...},
-                        name,
-                        names(),
-                        {fallback(made.*member)...}};
-          },
-          poseidon_describe(none).members);
+      static const Type kType = describe();
       describing = false;
-      return type;
+      return kType;
     } catch (...) {
       describing = false;
       throw;
     }
   }
+  // A field that cannot be carried, an enum value its line leaves out, is named.
   static Value to(const T& plain) {
     Record record;
     record.reserve(names().size());
-    std::apply(
-        [&](auto... member) {
-          (record.push_back({.name = names()[record.size()], .value = plain.*member}), ...);
-        },
-        poseidon_describe(none).members);
+    const auto carry = [&](const auto& field) {
+      const std::string& name = names()[record.size()];
+      try {
+        record.push_back({.name = name, .value = field});
+      } catch (const std::exception& error) {
+        throw std::out_of_range(in_field(name, error.what()));
+      }
+    };
+    std::apply([&](auto... member) { (carry(plain.*member), ...); },
+               poseidon_describe(none).members);
     return record;
   }
   static T from(const Value& value) {
@@ -452,6 +444,28 @@ struct Convert<T> {
   }
 
  private:
+  static Type describe() {
+    const std::string name{poseidon_describe(none).name};
+    std::vector<Value> defaults;
+    try {
+      Value made = to(T{});  // its fields are the defaults
+      for (Field& field : std::get<Record>(made)) {
+        defaults.push_back(std::move(field.value));
+      }
+    } catch (const std::exception& error) {
+      throw std::logic_error(name + ": the default of " + error.what() +
+                             ". Give the field a default that can be: `Gait gait = Gait::Walk;`");
+    }
+    return std::apply(
+        [&](auto... member) {
+          return Type{Type::Struct,
+                      {type_of<std::remove_cvref_t<decltype(std::declval<T>().*member)>>()...},
+                      name,
+                      names(),
+                      std::move(defaults)};
+        },
+        poseidon_describe(none).members);
+  }
   static constexpr const T* none = nullptr;
 };
 

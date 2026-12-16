@@ -92,8 +92,10 @@ void check(const IoManifest& manifest) {
       require(names.insert(key.name).second, where + " is declared twice");
       require(malformed(key.type).empty(), where + ": " + std::string{malformed(key.type)});
       require(key.max_age_s >= 0, where + " needs a max age of zero or more");  // false for NaN
-      const auto failsafe = coerce(key.failsafe.value_or(Value{}), key.type);
-      require(!key.failsafe || failsafe.has_value(), where + ": failsafe " + failsafe.error_or(""));
+      if (key.failsafe) {
+        const auto fitted = coerce(*key.failsafe, key.type);
+        require(fitted.has_value(), where + ": failsafe " + fitted.error_or(""));
+      }
     }
   }
 }
@@ -264,15 +266,24 @@ std::optional<Duration> duration_from(std::string_view text) {
   const auto* unit = std::ranges::find(kUnits, text.substr(std::min(digits, text.size())),
                                        &std::pair<std::string_view, std::int64_t>::first);
   const std::optional<std::int64_t> count = whole(text.substr(0, digits), true);
-  constexpr std::int64_t kMost = std::numeric_limits<std::int64_t>::max();
   if (unit == kUnits.end() || !count) {
     return std::nullopt;
   }
-  const std::int64_t most = kMost / unit->second;
-  if (*count > most || *count < -most) {
+  // Every count a Duration can hold, its least included.
+  if (*count > Duration::max().count() / unit->second ||
+      *count < Duration::min().count() / unit->second) {
     return std::nullopt;
   }
   return Duration{*count * unit->second};
+}
+
+// A time as whole seconds since 1970 and the nanoseconds after them. Its least and its most are
+// compared in this form, where no sum can overflow.
+constexpr std::int64_t kSecond = 1'000'000'000;
+std::pair<std::int64_t, std::int64_t> split(Time time) {
+  const std::int64_t count = time.time_since_epoch().count();
+  const std::int64_t after = ((count % kSecond) + kSecond) % kSecond;
+  return {(count / kSecond) - (count % kSecond < 0 ? 1 : 0), after};
 }
 
 // Seconds are written with as many decimals as they have, up to nine.
@@ -309,15 +320,20 @@ std::optional<Time> time_from(std::string_view text) {
   using namespace std::chrono;
   const year_month_day date{year{static_cast<int>(part(0, 4))}, month{part(5, 2)}, day{part(8, 2)}};
   const std::array clock{part(11, 2), part(14, 2), part(17, 2)};
-  // Nanoseconds in 64 bits reach from 1678 to 2262.
-  constexpr year kFirst{1678};
-  constexpr year kLast{2261};
-  if (!date.ok() || date.year() < kFirst || date.year() > kLast || clock[0] > 23 || clock[1] > 59 ||
-      clock[2] > 59) {
+  if (!date.ok() || clock[0] > 23 || clock[1] > 59 || clock[2] > 59) {
     return std::nullopt;
   }
-  return Time{sys_days{date}} + hours{clock[0]} + minutes{clock[1]} + seconds{clock[2]} +
-         nanoseconds{nanos};
+  // Nanoseconds in 64 bits reach from 1677-09-21 to 2262-04-11, to the nanosecond.
+  const sys_seconds second =
+      sys_days{date} + hours{clock[0]} + minutes{clock[1]} + seconds{clock[2]};
+  const std::int64_t since = second.time_since_epoch().count();
+  if (const std::pair given{since, nanos};
+      given < split(Time::min()) || given > split(Time::max())) {
+    return std::nullopt;
+  }
+  // Before 1970 the sum is taken from the second after, or its first step could overflow.
+  return Time{Duration{since < 0 ? ((since + 1) * kSecond) + (nanos - kSecond)
+                                 : (since * kSecond) + nanos}};
 }
 
 std::string text_of(const Id& uuid) {
@@ -362,8 +378,10 @@ std::string text_of(double number) {
 std::string text_of(const std::string& text) {
   std::string quoted = "\"";
   for (const char each : text) {
-    if (each == '\n') {
-      quoted += "\\n";
+    constexpr std::string_view kBreaks = "\n\r\t";
+    constexpr std::array<std::string_view, 3> kEscapes{"\\n", "\\r", "\\t"};
+    if (const std::size_t found = kBreaks.find(each); found != std::string_view::npos) {
+      quoted += kEscapes.at(found);
     } else {
       quoted += each == '"' || each == '\\' ? std::format("\\{}", each) : std::string{each};
     }
@@ -417,51 +435,62 @@ Fitted coerce(const List& list, const Type& item) {
   return typed;
 }
 
+// Why a record with a field too many does not fit: a field the type lacks, or one given twice.
+std::string stray(const Record& record, const Type& type) {
+  for (const Field& field : record) {
+    if (!std::ranges::contains(type.names, field.name)) {
+      return std::format("holds a field '{}', not one of {}: {}", field.name, type.name,
+                         joined(type.names, ", "));
+    }
+    if (std::ranges::count(record, field.name, &Field::name) > 1) {
+      return std::format("holds field '{}' twice", field.name);
+    }
+  }
+  return "holds a field too many";
+}
+
 // The type's fields in their order, each as given or else its default.
 Fitted coerce(const Record& record, const Type& type) {
   Record typed;
+  typed.reserve(type.names.size());
+  std::size_t used = 0;
   for (std::size_t at = 0; at < type.names.size(); ++at) {
-    typed.push_back({.name = type.names[at], .value = type.defaults[at]});
-  }
-  std::vector<bool> given(typed.size());
-  for (const Field& field : record) {
-    const auto place =
-        static_cast<std::size_t>(std::ranges::find(type.names, field.name) - type.names.begin());
-    if (place == typed.size()) {
-      return std::unexpected{std::format("holds a field '{}', not one of {}: {}", field.name,
-                                         type.name, joined(type.names, ", "))};
+    const auto given = std::ranges::find(record, type.names[at], &Field::name);
+    if (given == record.end()) {
+      typed.push_back({.name = type.names[at], .value = type.defaults[at]});
+      continue;
     }
-    if (given[place]) {
-      return std::unexpected{std::format("holds field '{}' twice", field.name)};
-    }
-    given[place] = true;
-    Fitted fitted = coerce(field.value, type.args[place]);
+    ++used;
+    Fitted fitted = coerce(given->value, type.args[at]);
     if (!fitted) {
-      return std::unexpected{detail::in_field(field.name, fitted.error())};
+      return std::unexpected{detail::in_field(given->name, fitted.error())};
     }
-    typed[place].value = *std::move(fitted);
+    typed.push_back({.name = type.names[at], .value = *std::move(fitted)});
+  }
+  if (used != record.size()) {
+    return std::unexpected{stray(record, type)};
   }
   return typed;
 }
 
+// What was read from a text, or that the text is not `like` one. A Value made from an empty
+// optional would be a value, of nothing, so the optional is asked here.
+template <class T>
+Fitted read_as(const std::optional<T>& read, const std::string& text, std::string_view like) {
+  if (!read) {
+    return std::unexpected{std::format("holds {}, not {}", text_of(text), like)};
+  }
+  return *read;
+}
 // An id, a time or a duration from its text.
 Fitted from_text(const std::string& text, Type::Kind kind) {
-  // Each `if` asks has_value: a Value made from an empty optional would be a value, of nothing.
-  std::string_view like = "a duration such as 90s or 1500ms";
   if (kind == Type::Id) {
-    if (const std::optional<Id> uuid = id_from(text)) {
-      return *uuid;
-    }
-    like = "an id such as 123e4567-e89b-12d3-a456-426614174000";
-  } else if (kind == Type::Time) {
-    if (const std::optional<Time> time = time_from(text)) {
-      return *time;
-    }
-    like = "a time such as 2026-12-16T05:19:17Z";
-  } else if (const std::optional<Duration> length = duration_from(text)) {
-    return *length;
+    return read_as(id_from(text), text, "an id such as 123e4567-e89b-12d3-a456-426614174000");
   }
-  return std::unexpected{std::format("holds {}, not {}", text_of(text), like)};
+  if (kind == Type::Time) {
+    return read_as(time_from(text), text, "a time such as 2026-12-16T05:19:17Z");
+  }
+  return read_as(duration_from(text), text, "a duration such as 90s or 1500ms");
 }
 }  // namespace
 

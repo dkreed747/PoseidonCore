@@ -32,7 +32,7 @@ flowchart LR
 | `coerce` fills a field a value leaves out, any field | No "required" marker for now (Devon). A node that needs a field checks it | A missing field was a refusal |
 | A nested struct left out is the outer struct's default for it. One given in part is filled from its own type | As `Waypoint{.at = {.north = 5}}` reads in C++ | |
 | Defaults are part of what a type is: `==`, the registry's one description per name, the hash | Two plugins whose `radius` defaults differ would fly the same file differently | Issue #36 |
-| `type_hash` is FNV-1a, 32 bits, over `described(type)`, a text with every nested struct and enum written out | Any language can compute it, and the text is what the registry prints when two plugins disagree | ADR 0004 call 6. The ICD has `fixed32` |
+| `type_hash` is FNV-1a, 32 bits, over `described(type)`, a text with every nested struct and enum written out | The text is what the registry prints when two plugins disagree. Nothing sends the hash yet: the catalog and the identity carry it in part 3, which closes #37 | ADR 0004 call 6. The ICD has `fixed32` |
 | `coerce` returns the value or the reason: `field 'route[2].north' holds a string, not the float wanted` | Promised to two usability reviews. A typo in a field name lists the fields the type has | It returned nothing, and the compiler said `takes a nav.Waypoint` |
 | An id, a time and a duration have one text each, and `coerce` reads it where the type asks for one | A file reader knows no types: it reads a string, and the port's type makes it a time | Issue #38 |
 | `to_text(value)` writes any value on one line, as a file would | One spelling for a default in a description, a literal in a file and a value in a message | |
@@ -43,22 +43,24 @@ flowchart LR
 | Question | Taken | The other way |
 | --- | --- | --- |
 | Duration text | A whole count and a unit: `90s`, `1500ms`, `2h`. Units ns, us, ms, s, min, h. No `1.5s` | Decimals, or ISO 8601 `PT90S` |
-| Time text | UTC only, RFC 3339 with `Z`: `2026-12-16T05:19:17.5Z`, years 1678 to 2261 | Offsets such as `+01:00` |
+| Time text | UTC only, RFC 3339 with `Z`: `2026-12-16T05:19:17.5Z`, from 1677-09-21 to 2262-04-11, which is what a `Time` holds | Offsets such as `+01:00` |
 | A bare number for a duration | Refused: `90` has no unit | Read as seconds |
 | Hash size | 32 bits, as the ICD's `type_table_hash`. It catches a mismatch, it is not a signature | 64 bits |
+| How a float default is spelled in what the hash covers | As `std::format` writes the shortest text that reads back: `1e+06`, and `0.10000000149011612` for a `float` of 0.1. Every Core is this C++, so every Core agrees. A client in another language that computes the hash itself must spell floats the same way | Pin a spelling of our own, digit by digit, before a second implementation exists |
+| A default that is another each time (`Time made = now()`, a counter) | Described once per plugin, so the plugin agrees with itself. Two plugins that share the struct disagree and the second is refused, with both descriptions | Refuse such a struct, which Forge cannot detect |
 | A default that cannot be carried (an enum value its line leaves out) | The plugin is refused at load, naming the field | Carry nothing as the default |
 | An optional field with a C++ default (`std::optional<double> error = 0.5`) | Left out it is 0.5, written `~` it is nothing | Left out is always nothing |
 | PR split | Three PRs for build order 3, each closing its own issues | One PR over 2000 lines |
 
 **Cost, measured** (`clang++ -O2`, the toolchain image, `Waypoint` of a `Point` and a float)
 
-| | ns |
-| --- | --- |
-| `type_of<Waypoint>()`, once per struct port when a node is made | 576 |
-| `coerce` of a literal with fields left out, once at compile | 333 |
-| `coerce` of a whole value, the blackboard's check on a write | 410 |
-| `type_hash` | 1011 |
-| `Type ==`, at compile only | 1314 |
+| ns | Before | Now |
+| --- | --- | --- |
+| `type_of<Waypoint>()`, once per struct port when a node is made | 256 | 296 |
+| `coerce` of a literal with fields left out, once at compile | refused | 163 |
+| `coerce` of a whole value, the blackboard's check on a write | 328 | 199 |
+| `Type ==`, at compile and at load only | 41 | 1193 |
+| `type_hash` | | 991 |
 
 **Not built yet**
 
@@ -68,6 +70,8 @@ flowchart LR
 | The type table and every value shape on the wire (#29, the PR after) | The catalog shows the old five kinds |
 | A field marked required | Every field has its C++ default |
 | A float with decimals as a duration | Write `1500ms` |
+| The hash on the wire, and a Core refused at subscribe (#37) | `type_hash` is computed and tested, and nothing sends it. Part 3 puts it in the catalog and the identity |
+| A refusal about an item of a list that is itself the port's value | It reads `port 'route' field '[2]' holds ...` |
 
 ## 2026-12-16 The demo flies in HoloOcean (#45)
 
