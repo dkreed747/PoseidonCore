@@ -18,6 +18,7 @@
 #include <zenoh.hxx>
 
 #include "poseidon/triton/v1/triton.pb.h"
+#include "poseidon/triton/values.hpp"
 #include "poseidon/version.hpp"
 
 namespace poseidon {
@@ -25,7 +26,7 @@ namespace {
 namespace msg = triton::v1;
 using Queryable = zenoh::Queryable<zenoh::channels::FifoHandler<zenoh::Query>>;
 
-constexpr std::uint32_t kSchemaRevision = 3;  // 3: authority/control and base_revision
+constexpr std::uint32_t kSchemaRevision = 4;  // 4: catalog/types and every shape of value
 constexpr double kSummaryPeriod = 1.0;        // seconds
 constexpr std::size_t kWaitingRequests = 16;  // per operation. Zenoh holds the rest back
 constexpr int kMaxOps = 256;  // in one edit, each of which walks the tree on the tick thread
@@ -48,18 +49,6 @@ zenoh::Encoding encoding(const google::protobuf::Message& message) {
   return zenoh::Encoding{"application/protobuf;" + message.GetTypeName()};
 }
 
-// A type as the catalog shows it. Only the kinds the wire has (ADR 0004, build order 3).
-void show(msg::TypeRef& sent, const Type& type) {
-  static constexpr std::array kKinds{msg::TYPE_KIND_BOOL, msg::TYPE_KIND_INTEGER,
-                                     msg::TYPE_KIND_FLOAT, msg::TYPE_KIND_STRING};
-  if (type.kind == Type::List) {
-    sent.set_kind(msg::TYPE_KIND_LIST);
-    show(*sent.mutable_element(), type.args.front());
-  } else if (std::to_underlying(type.kind) < kKinds.size()) {
-    sent.set_kind(kKinds.at(std::to_underlying(type.kind)));
-  }
-}
-
 void describe(msg::NodeManifest& node, const std::string& type, msg::NodeKind kind,
               const std::vector<Port>& ports) {
   node.set_type(type);
@@ -70,7 +59,7 @@ void describe(msg::NodeManifest& node, const std::string& type, msg::NodeKind ki
     spec.set_direction(port.direction == Port::Direction::In ? msg::PORT_DIRECTION_INPUT
                                                              : msg::PORT_DIRECTION_OUTPUT);
     spec.set_description(port.description);
-    show(*spec.mutable_type(), port.type);
+    triton::to_wire(port.type, *spec.mutable_type());
   }
 }
 
@@ -141,90 +130,95 @@ bool remove(NodeDef& node, std::uint32_t wanted) {
                              [wanted](NodeDef& child) { return remove(child, wanted); });
 }
 
-// A binding between the wire and a tree definition. Nothing comes back for a value no port takes.
-std::optional<Binding> read(const msg::PortBinding& sent) {
-  if (!sent.has_literal()) {
-    return sent.has_key() ? Binding{Ref{.key = sent.key()}} : Binding{};
-  }
-  const msg::Value& literal = sent.literal();
-  switch (literal.kind_case()) {
-    case msg::Value::kBoolValue:
-      return Value{literal.bool_value()};
-    case msg::Value::kIntValue:
-      return Value{std::int64_t{literal.int_value()}};
-    case msg::Value::kFloatValue:
-      return Value{literal.float_value()};
-    case msg::Value::kStringValue:
-      return Value{literal.string_value()};
-    case msg::Value::kListValue:
-      break;
-    default:
-      return std::nullopt;
-  }
-  Vec items;
-  for (const msg::Value& item : literal.list_value().items()) {
-    if (!item.has_float_value() && !item.has_int_value()) {
-      return std::nullopt;
+// What reads a literal on the wire, which carries no field names: the types of the ports of the
+// node types and the saved subtrees.
+struct Ports {
+  const Registry* registry;
+  const Library* library;
+  // The type of a port of a node type or a saved subtree, or null if there is no such port.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  [[nodiscard]] const Type* type(const std::string& node, const std::string& port) const {
+    const std::vector<Port>* ports = nullptr;
+    if (const NodeManifest* made = registry->find_node(node)) {
+      ports = &made->ports;
+    } else if (const auto saved = library->find(node); saved != library->end()) {
+      const std::optional<std::vector<Port>>& interface = saved->second.interface;
+      ports = interface ? &*interface : nullptr;
     }
-    items.push_back(item.has_int_value() ? static_cast<double>(item.int_value())
-                                         : item.float_value());
+    if (ports != nullptr) {
+      if (const auto found = std::ranges::find(*ports, port, &Port::name); found != ports->end()) {
+        return &found->type;
+      }
+    }
+    return nullptr;
   }
-  return Value{items};
-}
-// A literal. Only the shapes the wire has (ADR 0004, build order 3): the rest are sent unset.
-void show(msg::Value& sent, const Value& value) {
-  if (const auto* flag = std::get_if<bool>(&value)) {
-    sent.set_bool_value(*flag);
-  } else if (const auto* whole = std::get_if<std::int64_t>(&value)) {
-    sent.set_int_value(*whole);
-  } else if (const auto* real = std::get_if<double>(&value)) {
-    sent.set_float_value(*real);
-  } else if (const auto* text = std::get_if<std::string>(&value)) {
-    sent.set_string_value(*text);
-  } else if (const auto* list = std::get_if<List>(&value)) {
-    for (const Value& item : *list) {
-      show(*sent.mutable_list_value()->add_items(), item);
+
+  // A binding from the wire, or why its literal is not of the shape the port takes. A literal
+  // for a port that no node has cannot be read. It is held as nothing, and the compiler says
+  // what is wrong: no such port, or no such node type.
+  [[nodiscard]] std::expected<Binding, std::string> read(const std::string& node,
+                                                         const msg::PortBinding& sent) const {
+    if (!sent.has_literal()) {
+      return sent.has_key() ? Binding{Ref{.key = sent.key()}} : Binding{};
+    }
+    const Type* wanted = type(node, sent.port());
+    if (wanted == nullptr) {
+      return Value{};
+    }
+    auto value = triton::from_wire(sent.literal(), *wanted);
+    if (!value) {
+      return std::unexpected{std::format("port '{}' {}", sent.port(), value.error())};
+    }
+    return *std::move(value);
+  }
+  // A node and all below it. A request's node has no ID yet, whatever it says.
+  [[nodiscard]] std::expected<NodeDef, std::string> read(const msg::NodeDefinition& sent) const {
+    NodeDef node{.type = sent.type(), .ports = {}, .children = {}};
+    for (const msg::PortBinding& port : sent.ports()) {
+      auto binding = read(sent.type(), port);
+      if (!binding) {
+        return std::unexpected{std::move(binding).error()};
+      }
+      node.ports.insert_or_assign(port.port(), *std::move(binding));
+    }
+    for (const msg::NodeDefinition& below : sent.children()) {
+      auto child = read(below);
+      if (!child) {
+        return child;
+      }
+      node.children.push_back(*std::move(child));
+    }
+    return node;
+  }
+  // A literal is sent as its port's type holds it: every field, in order. One that does not fit,
+  // which the compiler has refused or will, is sent as the text a file would hold, and one for a
+  // port no node has as nothing.
+  void show(msg::NodeDefinition& sent, const NodeDef& node) const {
+    sent.set_id(node.id);
+    sent.set_type(node.type);
+    for (const auto& [name, binding] : node.ports) {
+      msg::PortBinding& port = *sent.add_ports();
+      port.set_port(name);
+      if (const auto* ref = std::get_if<Ref>(&binding)) {
+        port.set_key(ref->key);
+      } else if (const auto* value = std::get_if<Value>(&binding)) {
+        msg::Value& literal = *port.mutable_literal();
+        const Type* wanted = type(node.type, name);
+        if (wanted == nullptr) {
+          continue;  // sent as nothing
+        }
+        if (const auto fitted = coerce(*value, *wanted)) {
+          triton::to_wire(*fitted, *wanted, literal);
+        } else {
+          literal.set_string_value(to_text(*value));
+        }
+      }
+    }
+    for (const NodeDef& child : node.children) {
+      show(*sent.add_children(), child);
     }
   }
-}
-void show(msg::PortBinding& sent, const Binding& binding) {
-  if (const auto* ref = std::get_if<Ref>(&binding)) {
-    sent.set_key(ref->key);
-  } else if (const auto* value = std::get_if<Value>(&binding)) {
-    show(*sent.mutable_literal(), *value);
-  }
-}
-// A node and all below it. A request's node has no ID yet, whatever it says.
-std::optional<NodeDef> read(const msg::NodeDefinition& sent) {
-  NodeDef node{.type = sent.type(), .ports = {}, .children = {}};
-  for (const msg::PortBinding& port : sent.ports()) {
-    const std::optional<Binding> binding = read(port);
-    if (!binding) {
-      return std::nullopt;
-    }
-    node.ports.insert_or_assign(port.port(), *binding);
-  }
-  for (const msg::NodeDefinition& below : sent.children()) {
-    std::optional<NodeDef> child = read(below);
-    if (!child) {
-      return std::nullopt;
-    }
-    node.children.push_back(*std::move(child));
-  }
-  return node;
-}
-void show(msg::NodeDefinition& sent, const NodeDef& node) {
-  sent.set_id(node.id);
-  sent.set_type(node.type);
-  for (const auto& [name, binding] : node.ports) {
-    msg::PortBinding& port = *sent.add_ports();
-    port.set_port(name);
-    show(port, binding);
-  }
-  for (const NodeDef& child : node.children) {
-    show(*sent.add_children(), child);
-  }
-}
+};
 
 // The Zenoh session, configured by the file $ZENOH_CONFIG names if it is set. Zenoh logs its
 // errors, or what $RUST_LOG asks for.
@@ -255,6 +249,7 @@ struct Api::State {
   State(const Registry& nodes, const Library& trees, const Identity& identity, const Tree& fallback)
       : registry{&nodes},
         library{&trees},
+        ports{.registry = &nodes, .library = &trees},
         shapes{std::vector<Shown>{}, shape_of(fallback)},
         prefix{"poseidon/" + identity.id + "/v1/"},
         session{open()},
@@ -266,6 +261,7 @@ struct Api::State {
     whoami.set_core_version(std::string{version()});
     whoami.set_schema_revision(kSchemaRevision);
     whoami.set_forge_abi_version(kForgeAbi);
+    whoami.set_type_table_hash(type_hash(nodes.types()));
     // The time of the start counts up across restarts, and needs no file to remember it.
     whoami.set_boot(
         static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(
@@ -283,6 +279,7 @@ struct Api::State {
     add("authority/control", &State::control);
     add("catalog/identity", &State::identify);
     add("catalog/nodes", &State::list_nodes);
+    add("catalog/types", &State::list_types);
     add("library/list", &State::list_trees);
     add("tree/get", &State::get);
     add("tree/edit", &State::edit, From::Holder);
@@ -381,6 +378,14 @@ struct Api::State {
       }
     }
   }
+  // NOLINTNEXTLINE(readability-make-member-function-const): the shape of every operation
+  void list_types(Engine& /*engine*/, const msg::ListTypesRequest& /*request*/,
+                  msg::ListTypesReply& reply) {
+    for (const auto& entry : registry->types()) {
+      triton::to_wire(entry.second, *reply.add_types());
+    }
+    reply.set_type_table_hash(whoami.type_table_hash());
+  }
   void list_trees(Engine& /*engine*/, const msg::ListSavedTreesRequest& /*request*/,
                   msg::ListSavedTreesReply& reply) {
     for (const auto* tree : saved) {
@@ -428,7 +433,7 @@ struct Api::State {
       reply.mutable_tree()->set_name(mission->def.name);
       reply.mutable_tree()->set_library_id(request.library_id());
       reply.mutable_tree()->set_revision(mission->revision);
-      show(*reply.mutable_tree()->mutable_root(), mission->def.root);
+      ports.show(*reply.mutable_tree()->mutable_root(), mission->def.root);
     }
   }
   // Every op on a copy, then the compiler. Only a result that compiles becomes the draft, and
@@ -509,9 +514,12 @@ struct Api::State {
     NodeDef& root = next.def.root;
     if (change.has_set()) {
       NodeDef* node = find(root, change.set().node());
-      const std::optional<Binding> binding = read(change.set().binding());
-      if (node == nullptr || !binding) {
-        return node == nullptr ? "set: no such node" : "set: not a value a port can take";
+      if (node == nullptr) {
+        return "set: no such node";
+      }
+      const auto binding = ports.read(node->type, change.set().binding());
+      if (!binding) {
+        return "set: " + binding.error();
       }
       node->ports.erase(change.set().binding().port());
       if (!std::holds_alternative<Unbound>(*binding)) {
@@ -519,9 +527,12 @@ struct Api::State {
       }
     } else if (change.has_insert()) {
       NodeDef* parent = find(root, change.insert().parent());
-      std::optional<NodeDef> node = read(change.insert().node());
-      if (parent == nullptr || !node) {
-        return parent == nullptr ? "insert: no such parent" : "insert: not a value a port can take";
+      if (parent == nullptr) {
+        return "insert: no such parent";
+      }
+      auto node = ports.read(change.insert().node());
+      if (!node) {
+        return "insert: " + node.error();
       }
       if (const std::string wrong = inlined(*node); !wrong.empty()) {
         return "insert: " + wrong;
@@ -692,6 +703,7 @@ struct Api::State {
 
   const Registry* registry;
   const Library* library;
+  Ports ports;
   std::vector<const Library::value_type*> saved;  // by library ID - 1
   std::map<std::uint32_t, Draft> drafts;          // by library ID: the missions used since boot
   std::array<std::vector<Shown>, 2> shapes;       // of the mission, of the fallback tree

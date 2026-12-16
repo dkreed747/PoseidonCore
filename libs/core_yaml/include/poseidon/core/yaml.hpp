@@ -26,7 +26,6 @@ namespace poseidon {
 // A port value is a literal, a `$key` reference, or `~` for unbound. A string that starts with
 // `$$` is the literal that starts with `$`. Quote a string that reads as a number or a bool. A
 // whole number is decimal: `010` is ten, and `0x10` is no number.
-
 //
 // A literal is written as the port's type reads it:
 //   a struct       { north: 10, depth: 5 }   any order. A field left out takes the default its

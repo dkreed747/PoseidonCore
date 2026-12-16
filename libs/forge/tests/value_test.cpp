@@ -428,8 +428,8 @@ TEST(Type, ItsHashIsOfItsWholeDescription) {
             "{north: 0.0, east: 0.0, depth: 0.0},radius:float=5.0,"
             "gait:nav.Gait(Transit,Survey)=\"Survey\",lap:optional<int>=~,notes:list<string>=[]}");
   EXPECT_EQ(described(type_of<std::vector<double>>()), "list<float>");
-  EXPECT_EQ(type_hash(Type::Float), 0xa6c45d85U);
-  EXPECT_EQ(type_hash(type_of<Point>()), 0x53785efeU);
+  EXPECT_EQ(type_hash(Type::Float), 0xa00a62a942b20165U);
+  EXPECT_EQ(type_hash(type_of<Point>()), 0xdc4fc29ff64273beU);
 
   // Another default, another type: a mission that leaves the field out would fly differently.
   Type wider = type_of<Waypoint>();

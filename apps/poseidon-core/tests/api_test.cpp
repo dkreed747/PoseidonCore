@@ -505,6 +505,66 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
       5);
 }
 
+// `Within` is the example plugin's node, with a port of its struct `example.Band{low, high}`.
+TEST_F(ApiTest, ListsItsTypesAndTakesAStructByItsFieldsInOrder) {
+  const auto listed = ask<msg::ListTypesReply>("catalog/types");
+  EXPECT_EQ(listed.header().code(), msg::RESULT_CODE_OK);
+  EXPECT_NE(listed.type_table_hash(), 0);
+  EXPECT_EQ(listed.type_table_hash(),
+            ask<msg::GetIdentityReply>("catalog/identity").type_table_hash());
+  const auto band = std::ranges::find(listed.types(), "example.Band", &msg::TypeDescriptor::name);
+  ASSERT_NE(band, listed.types().end());
+  EXPECT_EQ(band->kind(), msg::TYPE_KIND_STRUCT);
+  ASSERT_EQ(band->fields_size(), 2);
+  EXPECT_EQ(band->fields(1).name(), "high");
+  EXPECT_EQ(band->fields(1).type().kind(), msg::TYPE_KIND_FLOAT);
+  EXPECT_TRUE(band->fields(1).default_value().has_float_value());
+  EXPECT_TRUE(std::ranges::is_sorted(listed.types(), {}, &msg::TypeDescriptor::name));
+
+  // A band of which only `low` is sent, and as an int: `high` takes its default.
+  const std::uint32_t route = library_id("route");
+  msg::EditOp insert;
+  insert.mutable_insert()->set_parent(1);
+  msg::NodeDefinition& within = *insert.mutable_insert()->mutable_node();
+  within.set_type("Within");
+  msg::PortBinding& value = *within.add_ports();
+  value.set_port("value");
+  value.mutable_literal()->set_float_value(-1);
+  msg::PortBinding& sent = *within.add_ports();
+  sent.set_port("band");
+  sent.mutable_literal()->mutable_struct_value()->add_items()->set_int_value(-2);
+  const auto added = edit(route, {insert}, 1);
+  ASSERT_EQ(added.header().code(), msg::RESULT_CODE_OK) << added.header().message();
+  msg::GetTreeRequest request;
+  request.set_library_id(route);
+  const auto read = ask<msg::GetTreeReply>("tree/get", request);
+  const msg::NodeDefinition& node = read.tree().root().children(0);
+  const auto kept = std::ranges::find(node.ports(), "band", &msg::PortBinding::port);
+  ASSERT_NE(kept, node.ports().end());
+  ASSERT_EQ(kept->literal().struct_value().items_size(), 2);  // every field, in order, typed
+  EXPECT_EQ(kept->literal().struct_value().items(0).float_value(), -2);
+  EXPECT_EQ(kept->literal().struct_value().items(1).float_value(), 0);
+
+  // What is not of the port's shape is refused in the port's words, and nothing changes.
+  sent.mutable_literal()->mutable_struct_value()->add_items()->set_string_value("high");
+  auto refused = edit(route, {insert}, 2);
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_NE(refused.header().message().find(
+                "port 'band' field 'high' holds \"high\", not the float wanted"),
+            std::string::npos)
+      << refused.header().message();
+  sent.mutable_literal()->mutable_list_value();
+  refused = edit(route, {insert}, 2);
+  EXPECT_EQ(refused.header().message(),
+            "insert: port 'band' holds a list, not the example.Band wanted");
+  EXPECT_EQ(refused.revision(), 2);
+  // A literal for a port the node lacks cannot be read, whatever its shape: the compiler says so.
+  sent.set_port("bend");
+  refused = edit(route, {insert}, 2);
+  EXPECT_NE(refused.header().message().find("(Within): no port 'bend'"), std::string::npos)
+      << refused.header().message();
+}
+
 // A value its port's check refuses never reaches the vehicle: the edit is refused whole, with the
 // reason, and the mission flies on as it was.
 TEST_F(ApiTest, RefusesABadValueInALiveEditAndTheMissionFliesOn) {

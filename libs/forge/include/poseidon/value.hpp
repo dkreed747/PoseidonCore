@@ -163,6 +163,9 @@ using TypeTable = std::map<std::string, Type, std::less<>>;
 // or enum of `types` by its name.
 POSEIDON_FORGE_EXPORT std::optional<Type> type_from_name(std::string_view name,
                                                          const TypeTable& types);
+// One hash for a whole table: of every description, in name order, each ended by a line feed. A
+// client that kept the catalog asks only for this to know whether it still holds.
+POSEIDON_FORGE_EXPORT std::uint64_t type_hash(const TypeTable& types);
 // What is wrong with a type a plugin or a file declared, or nothing.
 POSEIDON_FORGE_EXPORT std::string_view malformed(const Type& type);
 
@@ -185,9 +188,9 @@ POSEIDON_FORGE_EXPORT std::string to_text(const Value& value);
 // A type's identity beside its name: a hash of its whole description, which is its name, its
 // fields or symbols in order, their types and their defaults, and the same of every struct and
 // enum inside it. Two plugins, or two Cores, mean the same type when name and hash agree. It is
-// FNV-1a, 32 bits, over the text described() gives. Another language computes the same hash only
+// FNV-1a, 64 bits, over the text described() gives. Another language computes the same hash only
 // if it spells a default as to_text does, floats above all.
-POSEIDON_FORGE_EXPORT std::uint32_t type_hash(const Type& type);
+POSEIDON_FORGE_EXPORT std::uint64_t type_hash(const Type& type);
 // What type_hash hashes: `nav.Waypoint{at:nav.Point{north:float=0.0,...}={...},radius:float=5.0}`,
 // `nav.Gait(Transit,Survey)`, `list<float>`.
 POSEIDON_FORGE_EXPORT std::string described(const Type& type);
