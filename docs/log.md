@@ -2,6 +2,36 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-16 A HoloOcean vehicle is a platform (#44)
+
+The platform file names `holoocean` in place of `sim`, and the same missions fly a vehicle in
+HoloOcean. `plugins/holoocean/README.md` has the picture and the steps.
+
+**Decisions**
+
+| Decision | Why | Instead of |
+| --- | --- | --- |
+| A Python bridge beside HoloOcean, a C++ Io in the Core, UDP between them | HoloOcean is Python on shared memory, on the GPU machine. The Core is in a container, here on Windows. Neither has to change | Python embedded in the plugin: it ties the Core to the GPU machine. HoloOcean in a container: no GPU there under Docker Desktop on Hyper-V |
+| One datagram each way, the whole state in it, as text | A lost one is replaced by the next, restarts need no handshake, `nc` can read it, and Forge gets no new dependency | Zenoh or Protobuf: a library in the plugin for fourteen numbers. TCP: reconnects, and old setpoints queued behind a stall |
+| The vehicle's platform is in the bridge, not in the Io | It must stop the vehicle when the Core dies, so it cannot live in the Core's process | |
+| One bridge and one port for all vehicles, each datagram names its vehicle | A second vehicle is one line in the world file and a second Core (ADR 0002) | A bridge per vehicle: HoloOcean has one client per world |
+| `HoveringAUV` on its thrusters | It can stop, turn on the spot and hold depth while it drifts, which the behaviors ask for | `TorpedoAUV`: it must move to steer. HoloOcean's own PID: it goes to points, not at a heading and speed |
+
+**Measured in HoloOcean 2.4.1**, OpenWater, headless, 30 Hz on the laptop
+
+| | |
+| --- | --- |
+| World time against the clock over two minutes | Equal, to 0.1 s |
+| Turn of 90 degrees, dive of 4 m | Within 0.1 degrees in 8 s, within 1 cm in 17 s |
+| Drift in a 0.27 m/s current | 0.26 m/s. HoloOcean alone: 0.004 m/s, see the README |
+
+**Open**
+
+| Question | Until then |
+| --- | --- |
+| A Core on another machine. The bridge trusts whoever can reach its port | It listens on its own machine only, with no option to listen wider |
+| The operator's stop at the platform | `stop_at` in the world file, as in the simulator |
+
 ## 2026-12-16 Values and types (ADR 0004, build order 1)
 
 The blackboard held five types. It now holds one value form that carries any plugin's struct, and
