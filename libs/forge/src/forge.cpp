@@ -21,10 +21,25 @@ namespace {
 constexpr std::array<std::string_view, 9> kKindNames{"bool", "int",      "float",    "string", "id",
                                                      "time", "duration", "optional", "list"};
 
-// A name once only, and none empty.
+// Letters, digits and underscores, not starting with a digit.
+bool identifier(std::string_view name) {
+  constexpr std::string_view kDigits = "0123456789";
+  constexpr std::string_view kLetters =
+      "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789";
+  return !name.empty() && !kDigits.contains(name.front()) &&
+         name.find_first_not_of(kLetters) == std::string_view::npos;
+}
+// `namespace.Name`: two identifiers or more, joined by dots.
+bool qualified(std::string_view name) {
+  const std::size_t dot = name.find('.');
+  return dot != std::string_view::npos &&
+         std::ranges::all_of(std::views::split(name, '.'),
+                             [](auto part) { return identifier(std::string_view{part}); });
+}
+// Identifiers, each once only.
 bool distinct(std::vector<std::string> names) {
   std::ranges::sort(names);
-  return std::ranges::adjacent_find(names) == names.end() && !std::ranges::contains(names, "");
+  return std::ranges::adjacent_find(names) == names.end() && std::ranges::all_of(names, identifier);
 }
 
 void require(bool holds, const std::string& what) {
@@ -78,25 +93,17 @@ std::optional<Type> type_from_name(std::string_view name) {
   if (name == "vec") {
     return type_of<Vec>();
   }
-  const std::size_t open = name.find('<');
-  const auto* found = std::ranges::find(kKindNames, name.substr(0, open));
-  if (found == kKindNames.end()) {
+  const auto* found = std::ranges::find(kKindNames, name);
+  if (found - kKindNames.begin() > std::to_underlying(Type::String)) {
     return std::nullopt;
   }
-  Type type{static_cast<Type::Kind>(found - kKindNames.begin())};
-  if (open != std::string_view::npos && name.ends_with('>')) {
-    if (auto arg = type_from_name(name.substr(open + 1, name.size() - open - 2))) {
-      type.args.push_back(*std::move(arg));
-    }
-  }
-  return malformed(type).empty() ? std::optional{type} : std::nullopt;
+  return static_cast<Type::Kind>(found - kKindNames.begin());
 }
 
 std::string_view malformed(const Type& type) {
   const bool named = type.kind == Type::Struct || type.kind == Type::Enum;
   const bool wraps = type.kind == Type::Optional || type.kind == Type::List;
-  const std::size_t dot = type.name.find('.');
-  if (named ? dot == 0 || dot >= type.name.size() - 1 : !type.name.empty()) {
+  if (named ? !qualified(type.name) : !type.name.empty()) {
     return "a struct or enum, and nothing else, is named `namespace.Name`";
   }
   const std::size_t fields = type.kind == Type::Struct ? type.names.size() : 0;
@@ -104,7 +111,7 @@ std::string_view malformed(const Type& type) {
     return "an optional and a list wrap one type, a struct has one per field";
   }
   if (type.names.empty() ? named : !named || !distinct(type.names)) {
-    return "a struct's fields and an enum's symbols are named, once each";
+    return "a struct's fields and an enum's symbols are identifiers, once each";
   }
   if (type.kind == Type::Optional && type.args.front().kind == Type::Optional) {
     return "an optional of an optional is an optional";
@@ -128,6 +135,17 @@ std::vector<std::string> split_names(std::string_view listed) {
 }
 
 namespace {
+std::optional<Value> coerce(const List& list, const Type& item) {
+  List typed;
+  for (const Value& each : list) {
+    std::optional<Value> fitted = coerce(each, item);
+    if (!fitted) {
+      return std::nullopt;
+    }
+    typed.push_back(*std::move(fitted));
+  }
+  return typed;
+}
 std::optional<Value> coerce(const Record& record, const Type& type) {
   Record typed;
   std::size_t used = 0;
@@ -148,6 +166,10 @@ std::optional<Value> coerce(const Record& record, const Type& type) {
 }  // namespace
 
 std::optional<Value> coerce(const Value& value, const Type& type) {
+  const bool wraps = type.kind == Type::Optional || type.kind == Type::List;
+  if (type.args.size() != (wraps ? 1 : type.names.size()) && type.kind != Type::Enum) {
+    return std::nullopt;  // malformed
+  }
   switch (type.kind) {
     case Type::Float:
       if (const auto* whole = std::get_if<std::int64_t>(&value)) {
@@ -158,15 +180,7 @@ std::optional<Value> coerce(const Value& value, const Type& type) {
       return value.index() == 0 ? value : coerce(value, type.args.front());
     case Type::List:
       if (const auto* list = std::get_if<List>(&value)) {
-        List typed;
-        for (const Value& item : *list) {
-          std::optional<Value> fitted = coerce(item, type.args.front());
-          if (!fitted) {
-            return std::nullopt;
-          }
-          typed.push_back(*std::move(fitted));
-        }
-        return typed;
+        return coerce(*list, type.args.front());
       }
       return std::nullopt;
     case Type::Struct:

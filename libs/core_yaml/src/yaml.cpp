@@ -57,6 +57,9 @@ void emit(YAML::Emitter& out, double number) {
   out << (text.find_first_of(".e") == std::string::npos ? text + ".0" : text);
 }
 
+// A type as a file names it, which is as type_from_name reads it.
+std::string spelled(const Type& type) { return type == type_of<Vec>() ? "vec" : type_name(type); }
+
 // A literal. The shapes a file cannot hold yet (ADR 0004, build order 3) are refused.
 void emit(YAML::Emitter& out, const Value& value) {
   std::visit(Overloaded{
@@ -91,7 +94,7 @@ void emit(YAML::Emitter& out, const Binding& binding) {
 
 void emit(YAML::Emitter& out, const Port& port) {
   out << YAML::Key << port.name << YAML::Value << YAML::Flow << YAML::BeginMap;
-  out << YAML::Key << "type" << YAML::Value << type_name(port.type);
+  out << YAML::Key << "type" << YAML::Value << spelled(port.type);
   if (!port.description.empty()) {
     out << YAML::Key << "description" << YAML::Value << YAML::DoubleQuoted << port.description;
   }
@@ -408,7 +411,7 @@ std::string to_yaml(const TreeDef& def) {
   if (!def.keys.empty()) {
     out << YAML::Key << "blackboard" << YAML::Value << YAML::BeginMap;
     for (const auto& [name, type] : def.keys) {
-      out << YAML::Key << name << YAML::Value << type_name(type);
+      out << YAML::Key << name << YAML::Value << spelled(type);
     }
     out << YAML::EndMap;
   }

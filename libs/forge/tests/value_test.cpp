@@ -31,6 +31,21 @@ struct Waypoint {
   bool operator==(const Waypoint&) const = default;
 };
 POSEIDON_STRUCT(Waypoint, "nav.Waypoint", at, radius, gait, lap, notes)
+
+// Types that convert to a scalar on their own are still held as they are described.
+enum Mode : std::uint8_t { Idle, Transit, Survey };  // NOLINT(cppcoreguidelines-use-enum-class)
+POSEIDON_ENUM(Mode, "nav.Mode", Idle, Transit, Survey)
+struct Depth {
+  double metres = 0;
+  explicit(false) operator double() const { return metres; }  // NOLINT
+};
+POSEIDON_STRUCT(Depth, "nav.Depth", metres)
+
+struct Tree {
+  std::string name;
+  std::vector<Tree> kids;
+};
+POSEIDON_STRUCT(Tree, "nav.Tree", name, kids)
 }  // namespace nav
 
 namespace {
@@ -61,16 +76,14 @@ TEST(Type, IsDerivedFromThePlainTypeAndNamed) {
   EXPECT_EQ(malformed(waypoint), "");
 }
 
-TEST(Type, NamesReadBackAndBadNamesDoNot) {
+TEST(Type, AFileNamesOnlyTheOldFive) {
   for (const Type& type :
-       {Type{Type::Bool}, Type{Type::Int}, Type{Type::Float}, Type{Type::String}, Type{Type::Id},
-        Type{Type::Time}, Type{Type::Duration}, type_of<std::optional<double>>(),
-        type_of<std::vector<std::optional<Id>>>()}) {
+       {Type{Type::Bool}, Type{Type::Int}, Type{Type::Float}, Type{Type::String}}) {
     EXPECT_EQ(type_from_name(type_name(type)), type) << type_name(type);
   }
   EXPECT_EQ(type_from_name("vec"), type_of<Vec>());
-  for (const char* bad : {"heading", "list", "list<>", "list<float", "float<int>", "nav.Point",
-                          "optional<optional<int>>", "list<int>>", ""}) {
+  for (const char* bad : {"heading", "id", "time", "duration", "list", "optional", "list<float>",
+                          "bool<", "int<x>", "nav.Point", ""}) {
     EXPECT_FALSE(type_from_name(bad)) << bad;
   }
 }
@@ -78,13 +91,23 @@ TEST(Type, NamesReadBackAndBadNamesDoNot) {
 TEST(Type, AMalformedOneSaysWhy) {
   EXPECT_NE(malformed(Type::List), "");
   EXPECT_NE(malformed({Type::Float, {}, "nav.Float"}), "");
-  EXPECT_NE(malformed({Type::Enum, {}, "Gait", {"Walk"}}), "");
-  EXPECT_NE(malformed({Type::Enum, {}, "nav.", {"Walk"}}), "");
+  for (const char* name :
+       {"Gait", "nav.", ".Gait", "nav..Gait", "list<nav.Gait>", "nav.Ga it", "nav.9Gait", ""}) {
+    EXPECT_NE(malformed({Type::Enum, {}, name, {"Walk"}}), "") << name;
+  }
+  EXPECT_EQ(malformed({Type::Enum, {}, "nav.sea.Gait_2", {"Walk"}}), "");
   EXPECT_NE(malformed({Type::Enum, {}, "nav.Gait", {"Walk", "Walk"}}), "");
+  EXPECT_NE(malformed({Type::Enum, {}, "nav.Gait", {"Wa-lk"}}), "");
   EXPECT_NE(malformed({Type::Enum, {}, "nav.Gait", {}}), "");
   EXPECT_NE(malformed({Type::Struct, {Type::Float}, "nav.Point", {"north", "east"}}), "");
   EXPECT_NE(malformed({Type::Struct, {Type::Float}, "nav.Point", {""}}), "");
   EXPECT_NE(malformed({Type::List, {{Type::Optional, {Type::List}}}}), "");
+  EXPECT_NE(malformed({Type::Optional, {{Type::Optional, {Type::Int}}}}), "");
+}
+
+TEST(Type, AStructThatHoldsItselfHasNone) {
+  EXPECT_THROW(type_of<nav::Tree>(), std::logic_error);
+  EXPECT_THROW(type_of<nav::Tree>(), std::logic_error) << "and says so every time";
 }
 
 TEST(Value, APlainValueGoesInAndComesBackTheSame) {
@@ -107,9 +130,23 @@ TEST(Value, APlainValueGoesInAndComesBackTheSame) {
   EXPECT_EQ(from_value<std::optional<int>>(Value{7}), 7);
 }
 
+TEST(Value, ADescribedTypeIsHeldAsDescribedWhateverElseItConvertsTo) {
+  EXPECT_EQ(Value{nav::Survey}, Value{"Survey"});
+  EXPECT_EQ(from_value<nav::Mode>(Value{nav::Survey}), nav::Survey);
+  const Value depth = nav::Depth{.metres = 4};
+  EXPECT_EQ(depth, (Value{Record{{"metres", 4.0}}}));
+  EXPECT_EQ(coerce(depth, type_of<nav::Depth>()), depth);
+}
+
+TEST(Value, AnIntThatDoesNotFitIsRefusedBothWays) {
+  EXPECT_THROW(Value{std::uint64_t{1} << 63U}, std::out_of_range);
+  EXPECT_EQ(Value{std::uint64_t{7}}, Value{7});
+  EXPECT_THROW(from_value<std::uint8_t>(Value{300}), std::out_of_range);
+  EXPECT_THROW(from_value<std::uint64_t>(Value{-1}), std::out_of_range);
+}
+
 TEST(Value, OneOfAnotherFormDoesNotComeBack) {
   EXPECT_THROW(from_value<double>(Value{true}), std::bad_variant_access);
-  EXPECT_THROW(from_value<std::uint8_t>(Value{300}), std::out_of_range);
   EXPECT_THROW(from_value<Gait>(Value{std::string{"Hover"}}), std::out_of_range);
   EXPECT_THROW(Value{Gait::Hover}, std::out_of_range);
   EXPECT_THROW(from_value<Point>(Value{Record{{"north", 1.0}}}), std::invalid_argument);
@@ -129,6 +166,10 @@ TEST(Coerce, PutsAValueInItsTypesForm) {
   EXPECT_FALSE(coerce(Value{List{1, true}}, type_of<Vec>()));
   EXPECT_EQ(coerce(Value{std::string{"Survey"}}, type_of<Gait>()), Value{Gait::Survey});
   EXPECT_FALSE(coerce(Value{std::string{"Hover"}}, type_of<Gait>()));
+  // Nothing fits a malformed type.
+  EXPECT_FALSE(coerce(Value{List{}}, Type::List));
+  EXPECT_FALSE(coerce(Value{}, Type::Optional));
+  EXPECT_FALSE(coerce(Value{Record{}}, {Type::Struct, {}, "nav.Point", {"north"}}));
 }
 
 TEST(Coerce, ReadsAStructAsAFileWouldWriteIt) {

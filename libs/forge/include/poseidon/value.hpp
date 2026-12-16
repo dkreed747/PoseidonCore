@@ -39,6 +39,7 @@ struct Type {
     List,      // of args[0]
     Struct,    // `name`, with fields `names` of types `args`
     Enum,      // `name`, one of `names`
+    // A new kind goes here, at the end: the scalars' numbers are their places in Value.
   };
   using enum Kind;  // so Type::Float is a kind, and converts to the type
 
@@ -76,13 +77,25 @@ concept Plain = requires { Convert<T>::type(); };
 // symbol's name, so a value explains itself without its type.
 using Shapes = std::variant<std::monostate, bool, std::int64_t, double, std::string, Id, Time,
                             Duration, List, Record>;
+template <class T, class Variant>
+inline constexpr bool kHolds = false;
+template <class T, class... Each>
+inline constexpr bool kHolds<T, std::variant<Each...>> = (std::same_as<T, Each> || ...);
+template <class T>
+concept Shape = kHolds<T, Shapes>;
+
 struct Value : Shapes {
-  using Shapes::variant;  // NOLINT(modernize-use-equals-default): not a constructor to default
-  // From any plain C++ value: a struct, an enum, a vector, an optional.
+  Value();
+  // From one of the shapes, as it is.
+  template <class T>
+    requires Shape<std::remove_cvref_t<T>>
+  Value(T&& shape);  // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
+  // From any other plain C++ value, by its Convert: a struct, an enum, a vector, an optional, a
+  // number. A type with a description is always held as that says, whatever else it converts to.
   template <Plain T>
-    requires(!std::constructible_from<Shapes, const T&>)
-  // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
-  Value(const T& plain) : Shapes{Convert<T>::to(plain)} {}
+    requires(!Shape<T>)
+  Value(const T& plain);    // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
+  Value(const char* text);  // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
 };
 // coerce relies on a scalar's alternative being its kind's number plus one.
 static_assert(
@@ -95,16 +108,27 @@ struct Field {
   bool operator==(const Field&) const = default;
 };
 
+// Defined here, where a record's fields are a complete type.
+inline Value::Value() = default;
+template <class T>
+  requires Shape<std::remove_cvref_t<T>>
+Value::Value(T&& shape) : Shapes{std::forward<T>(shape)} {}
+template <Plain T>
+  requires(!Shape<T>)
+Value::Value(const T& plain) : Shapes{Convert<T>::to(plain)} {}
+inline Value::Value(const char* text) : Shapes{std::string{text}} {}
+
 // bool, int, float, string, id, time, duration, optional<T>, list<T>, or a struct's or enum's name.
 POSEIDON_FORGE_EXPORT std::string type_name(const Type& type);
-// The type a name spells, when it needs no struct or enum. `vec` is the old name of list<float>.
+// The types a file can name today: bool, int, float, string, and vec for list<float>. The rest
+// get their spelling with build order 3 of ADR 0004.
 POSEIDON_FORGE_EXPORT std::optional<Type> type_from_name(std::string_view name);
 // What is wrong with a type a plugin or a file declared, or nothing.
 POSEIDON_FORGE_EXPORT std::string_view malformed(const Type& type);
 
 // The value as `type`, or nothing if it does not fit. An int fits a float, fields may come in any
 // order, and a missing optional field is nothing. The result is in the type's own form, which is
-// what the blackboard holds and a node reads.
+// what the blackboard holds and a node reads. Nothing fits a malformed type.
 POSEIDON_FORGE_EXPORT std::optional<Value> coerce(const Value& value, const Type& type);
 
 template <Plain T>
@@ -143,16 +167,20 @@ struct Convert<Time> : Same<Time, Type::Time> {};
 template <>
 struct Convert<Duration> : Same<Duration, Type::Duration> {};
 
+// Every other integer, and char. A value out of range throws, in and out.
 template <std::integral T>
 struct Convert<T> {
   static Type type() { return Type::Int; }
-  static Value to(T plain) { return static_cast<std::int64_t>(plain); }
-  static T from(const Value& value) {
-    const auto whole = std::get<std::int64_t>(value);
-    if (!std::in_range<T>(whole)) {
-      throw std::out_of_range("an int does not fit the node's own");
+  static Value to(T plain) { return fitted<std::int64_t>(plain); }
+  static T from(const Value& value) { return fitted<T>(std::get<std::int64_t>(value)); }
+
+ private:
+  template <class To>
+  static To fitted(auto whole) {
+    if (!std::in_range<To>(whole)) {
+      throw std::out_of_range("an int too large for where it goes");
     }
-    return static_cast<T>(whole);
+    return static_cast<To>(whole);
   }
 };
 template <>
@@ -233,8 +261,14 @@ struct Convert<T> {
     static const std::vector<std::string> kNames = split_names(poseidon_describe(none).listed);
     return kNames;
   }
+  // A struct that holds itself, in a list or an optional, has no type: this throws.
   static Type type() {
-    return std::apply(
+    thread_local bool describing = false;
+    if (std::exchange(describing, true)) {
+      describing = false;
+      throw std::logic_error(std::string{poseidon_describe(none).name} + " holds itself");
+    }
+    Type type = std::apply(
         [](auto... member) {
           return Type{Type::Struct,
                       {type_of<std::remove_cvref_t<decltype(std::declval<T>().*member)>>()...},
@@ -242,6 +276,8 @@ struct Convert<T> {
                       names()};
         },
         poseidon_describe(none).members);
+    describing = false;
+    return type;
   }
   static Value to(const T& plain) {
     Record record;
@@ -291,6 +327,7 @@ struct Convert<T> {
 #define POSEIDON_EACH_NEXT() POSEIDON_EACH_ONE
 
 // Gives a plain struct a Poseidon type: its name as `namespace.Name`, then every field to carry.
+// A field left out is not carried: it comes back as the struct's default.
 // Write it after the struct, in the struct's namespace:
 //   struct Waypoint { Point at; double radius; };
 //   POSEIDON_STRUCT(Waypoint, "nav.Waypoint", at, radius)
