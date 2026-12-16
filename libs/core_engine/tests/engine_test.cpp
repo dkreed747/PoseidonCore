@@ -46,19 +46,23 @@ class FakeIo : public Io {
   Platform* platform_;
 };
 
-bool near(TickContext& ctx) {
-  return std::abs(ctx.get<double>("target") - ctx.get<double>("pos")) < 0.05;
+std::string_view near_home(const Value& value) {
+  return std::abs(std::get<double>(value)) <= 1000 ? "" : "within a kilometre";
 }
 
 // Drives toward `target` at 1 m/s. Reports why it was stopped as a fault, so tests can see it.
 struct GoTo : Action {
-  Status on_start(TickContext& ctx) override { return on_tick(ctx); }
+  In<double> target{this, "target", "metres", near_home};
+  In<double> pos{this, "pos", "metres", Ref{"nav.pos"}, near_home};
+  Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
+  Out<bool> arrived{this, "arrived", ""};
+
   Status on_tick(TickContext& ctx) override {
-    if (near(ctx)) {
-      ctx.output("arrived", true);
+    if (std::abs(target(ctx) - pos(ctx)) < 0.05) {
+      arrived.set(ctx, true);
       return Status::Success;
     }
-    ctx.output("speed", ctx.get<double>("target") > ctx.get<double>("pos") ? 1.0 : -1.0);
+    speed.set(ctx, target(ctx) > pos(ctx) ? 1.0 : -1.0);
     return Status::Running;
   }
   void on_stop(TickContext& ctx, StopReason why) override {
@@ -66,19 +70,27 @@ struct GoTo : Action {
   }
 };
 struct IsTrue : Condition {
-  bool evaluate(TickContext& ctx) override { return ctx.get<bool>("flag"); }
+  In<bool> flag{this, "flag", ""};
+  bool evaluate(TickContext& ctx) override { return flag(ctx); }
+};
+// True while its optional `pos` port has a value.
+struct Sees : Condition {
+  In<std::optional<double>> pos{this, "pos", "metres"};
+  bool evaluate(TickContext& ctx) override { return pos(ctx).has_value(); }
 };
 // Returns what its `says` port says: success, failure, running or throw.
 struct Fixed : Node {
+  static constexpr Kind kKind = Kind::Action;
+  In<std::string> says{this, "says", ""};
   Status tick(TickContext& ctx) override {
-    const auto says = ctx.get<std::string>("says");
-    if (says == "throw") {
+    const std::string said = says(ctx);
+    if (said == "throw") {
       throw std::runtime_error("boom");
     }
-    if (says == "running") {
+    if (said == "running") {
       return Status::Running;
     }
-    return says == "success" ? Status::Success : Status::Failure;
+    return said == "success" ? Status::Success : Status::Failure;
   }
   void stop(TickContext& ctx, StopReason /*why*/) override { ctx.fault("fixed stopped"); }
 };
@@ -94,24 +106,10 @@ Registry make_registry(Platform& platform) {
                  .make = [&platform](Ingest& ingest, const Settings& /*settings*/) {
                    return std::make_unique<FakeIo>(ingest, platform);
                  }});
-  const Check near_home = [](const Value& value) -> std::string_view {
-    return std::abs(std::get<double>(value)) <= 1000 ? "" : "within a kilometre";
-  };
-  const std::vector<Port> go_to{in("target", Type::Float, "metres", {}, near_home),
-                                in("pos", Type::Float, "metres", Ref{"nav.pos"}, near_home),
-                                out("speed", Type::Float, "m/s", Ref{"cmd.speed"}),
-                                out("arrived", Type::Bool, "")};
-  const auto add = [&registry](std::string name, Kind kind, std::vector<Port> ports,
-                               std::function<std::unique_ptr<Node>()> factory) {
-    registry.add(NodeManifest{.name = std::move(name),
-                              .kind = kind,
-                              .description = "",
-                              .ports = std::move(ports),
-                              .make = std::move(factory)});
-  };
-  add("GoTo", Kind::Action, go_to, make<GoTo>);
-  add("IsTrue", Kind::Condition, {in("flag", Type::Bool, "")}, make<IsTrue>);
-  add("Fixed", Kind::Action, {in("says", Type::String, "")}, make<Fixed>);
+  registry.add<GoTo>("GoTo", "");
+  registry.add<IsTrue>("IsTrue", "");
+  registry.add<Fixed>("Fixed", "");
+  registry.add<Sees>("Sees", "");
   return registry;
 }
 
@@ -301,6 +299,29 @@ TEST_F(EngineTest, APortsCheckRefusesALiteralAtCompileAndAKeysValueAtTheTick) {
   engine.push("nav.pos", 5000.0);  // a navigation fix gone wild
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("input port 'pos' must be within a kilometre"));
+}
+
+TEST_F(EngineTest, AnOptionalInputReadsNothingWhenUnboundOrItsKeyHasNoValue) {
+  start(node("Sees"));  // unbound is allowed
+  EXPECT_EQ(tick(), Status::Failure);
+  start(node("Sees", {{"pos", std::int64_t{3}}}));
+  EXPECT_EQ(tick(), Status::Success);
+  start(node("Sees", {{"pos", Ref{"nav.pos"}}}));  // a float key fits an optional float port
+  EXPECT_EQ(tick(), Status::Success);
+  platform.silent = true;
+  tick();    // latches the last sample
+  now += 1;  // past the key's max age
+  start(node("Sees", {{"pos", Ref{"nav.pos"}}}));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_TRUE(seen<Fault>().empty());
+
+  const auto wrong = compile({.name = "wrong",
+                              .keys = {{"flag", Type::Bool}},
+                              .root = node("Sees", {{"pos", Ref{"flag"}}})},
+                             registry);
+  ASSERT_FALSE(wrong.has_value());
+  EXPECT_TRUE(
+      testing::PrintToString(wrong.error()).contains("is a optional<float> but key 'flag'"));
 }
 
 TEST_F(EngineTest, StaleTelemetryReadsAsUnsetAndBadSamplesAreFaults) {
@@ -562,5 +583,78 @@ TEST(EngineThreads, LatchesTelemetryPushedFromAnotherThread) {
   EXPECT_EQ(faults, 0);
   EXPECT_GT(latched.size(), 1);
   EXPECT_TRUE(std::ranges::is_sorted(latched));
+}
+TEST(Engine, ACheckOnAnOptionalPortIsNotAskedOfNothing) {
+  struct Cap : Condition {
+    static std::string_view positive(const Value& value) {
+      return std::get<double>(value) > 0 ? "" : "above zero";
+    }
+    In<std::optional<double>> limit{this, "limit", "", positive};
+    bool evaluate(TickContext& ctx) override { return !limit(ctx).has_value(); }
+  };
+  struct Clear : Condition {
+    Out<std::optional<double>> cap{this, "cap", ""};
+    bool evaluate(TickContext& ctx) override {
+      cap.set(ctx, std::nullopt);
+      return true;
+    }
+  };
+  Registry registry;
+  add_composites(registry);
+  registry.add<Cap>("Cap", "");
+  registry.add<Clear>("Clear", "");
+  for (const Binding& limit : {Binding{Value{}}, Binding{Ref{"cap"}}}) {
+    auto tree = compile(
+        {.name = "test",
+         .keys = {{"cap", type_of<std::optional<double>>()}},
+         .root = {.type = "Sequence",
+                  .ports = {},
+                  .children = {{.type = "Clear", .ports = {{"cap", Ref{"cap"}}}, .children = {}},
+                               {.type = "Cap", .ports = {{"limit", limit}}, .children = {}}}}},
+        registry);
+    ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
+    Engine engine{registry};
+    engine.start(std::move(tree).value());
+    EXPECT_EQ(engine.tick(1), Status::Success);
+  }
+}
+
+TEST(Engine, RefusesANodeWhoseHandWrittenManifestIsNotItsClassAndStopsNothing) {
+  struct Limit : Condition {
+    In<double> limit{this, "limit", ""};
+    In<bool> flag{this, "flag", ""};
+    bool evaluate(TickContext& ctx) override { return flag(ctx) && limit(ctx) > 0; }
+  };
+  struct Forever : Action {
+    Status on_tick(TickContext& /*ctx*/) override { return Status::Running; }
+  };
+  Registry registry;
+  registry.add<Forever>("Forever", "");
+  registry.add({.name = "Limit",
+                .kind = Kind::Condition,
+                .description = "",
+                .ports = {in("flag", Type::Bool, ""), in("limit", Type::Float, "")},
+                .make = make<Limit>});
+  auto tree = compile(
+      {.name = "test",
+       .keys = {},
+       .root = {.type = "Limit", .ports = {{"flag", true}, {"limit", 1.0}}, .children = {}}},
+      registry);
+  ASSERT_TRUE(tree.has_value());
+  auto flying = compile(
+      {.name = "flying", .keys = {}, .root = {.type = "Forever", .ports = {}, .children = {}}},
+      registry);
+  ASSERT_TRUE(flying.has_value());
+  Engine engine{registry};
+  engine.start(std::move(flying).value());
+  EXPECT_EQ(engine.tick(1), Status::Running);
+  try {
+    engine.start(std::move(tree).value(), true);
+    FAIL();
+  } catch (const std::logic_error& error) {
+    EXPECT_STREQ(error.what(),
+                 "node type 'Limit': its manifest lists other ports than its class declares");
+  }
+  EXPECT_EQ(engine.tick(2), Status::Running);  // the mission it would have replaced flies on
 }
 }  // namespace

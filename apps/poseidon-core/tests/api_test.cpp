@@ -716,6 +716,18 @@ TEST_F(HungTest, ReportsATickThatOverrunsAndFliesOn) {
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
 }
 
+// A node that cannot be made is a tree that cannot start: the client is told why, and the Core
+// serves on.
+TEST_F(HungTest, RefusesAMissionWithANodeThatIsNotWhatItsManifestSays) {
+  const auto refused = start(library_id("sneak"));
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_EQ(refused.header().message(),
+            "node type 'Mislabelled': its manifest lists other ports than its class declares\n");
+  EXPECT_EQ(start(library_id("slow")).outcome(), msg::OUTCOME_APPLIED);
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+}
+
 // A Core that keeps a record of the mission it flies, and is killed and started again.
 const std::string kRecord = API_DIR "/state/interrupted";
 struct RestartTest : ApiTest {

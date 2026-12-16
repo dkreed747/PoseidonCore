@@ -65,6 +65,8 @@ class Engine final : public Ingest {
   // Starts a mission. The start policy: while another mission is running the start is refused
   // (false), unless `replace` says to stop that one first. The fallback tree never blocks a
   // start. The tree must have been compiled against this engine's registry.
+  // start and edit make the tree's nodes first. If one cannot be made (its constructor throws,
+  // or a manifest written by hand is not its class) they throw, and nothing has changed.
   bool start(Tree tree, bool replace = false);
   // A live edit: the running mission goes on as `tree`, from the next tick. A node keeps its
   // state when its id (not 0), type and port bindings are unchanged, and so are its children up
@@ -105,7 +107,8 @@ class Engine final : public Ingest {
     std::uint64_t ticked = 0;
   };
 
-  void load(Tree tree, bool fallback);
+  static std::vector<Live> make(const Tree& tree);
+  void load(Tree tree, std::vector<Live> live, bool fallback);
   [[nodiscard]] bool survives(std::size_t index, const Tree& tree, std::size_t place) const;
   Status tick_node(std::size_t index);
   void halt(std::size_t index, StopReason why);

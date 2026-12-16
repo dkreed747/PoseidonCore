@@ -52,7 +52,7 @@ TEST_F(LoaderTest, RefusesWhatIsNotAPluginForThisCore) {
   const std::string text = testing::PrintToString(errors);
   EXPECT_EQ(errors.size(), 5) << text;
   for (const char* expected :
-       {"libstale_plugin.so: built for Forge ABI 4, this Core is 3",
+       {"libstale_plugin.so: built for Forge ABI 5, this Core is 4",
         "libthrowing_plugin.so: unknown exception", "libforge.so: not a Poseidon plugin",
         "libgarbage.so: ", "libcopy.so: node 'Inverter' is already registered"}) {
     EXPECT_TRUE(text.contains(expected)) << expected << " not in " << text;

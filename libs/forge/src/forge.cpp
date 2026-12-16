@@ -1,11 +1,13 @@
 #include <algorithm>
 #include <array>
+#include <format>
 #include <map>
 #include <optional>
 #include <ranges>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -59,8 +61,8 @@ void check(const NodeManifest& manifest) {
     if (const auto* literal = std::get_if<Value>(&port.fallback)) {
       const std::optional<Value> typed = coerce(*literal, port.type);
       require(typed.has_value(), where + ": default is not a " + type_name(port.type));
-      require(!typed || port.check == nullptr || port.check(*typed).empty(),
-              where + ": default is not what the port's check takes");
+      const std::string_view wanted = typed ? unmet(port, *typed) : "";
+      require(wanted.empty(), where + ": default must be " + std::string{wanted});
     }
   }
 }
@@ -139,6 +141,12 @@ std::vector<std::string> detail::split_names(std::string_view listed) {
     names.emplace_back(name.substr(from, name.find_last_not_of(' ') + 1 - from));
   }
   return names;
+}
+
+std::string detail::in_field(std::string_view name, std::string_view what) {
+  constexpr std::string_view kInner = "field '";
+  return what.starts_with(kInner) ? std::format("field '{}.{}", name, what.substr(kInner.size()))
+                                  : std::format("field '{}' {}", name, what);
 }
 
 namespace {
@@ -246,6 +254,17 @@ void Registry::add(IoManifest manifest) {
   }
   ios_.push_back(std::move(manifest));
   types_ = std::move(types);
+}
+
+std::string_view unmet(const Port& port, const Value& value) {
+  if (port.check == nullptr || value.index() == 0) {
+    return "";
+  }
+  try {
+    return port.check(value);
+  } catch (const std::exception&) {
+    return "a value its check can read: the check threw";
+  }
 }
 
 const NodeManifest* Registry::find_node(std::string_view name) const {

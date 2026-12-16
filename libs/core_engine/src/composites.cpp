@@ -9,16 +9,15 @@ namespace {
 
 // Sequence and Fallback: ticks children in order while they return `pass`. With memory it
 // resumes at the child that was running, without it every tick starts from the first child.
-class Chain : public Node {
+template <Status pass>
+class Chain : public Composite {
  public:
-  explicit Chain(Status pass) : pass_{pass} {}
-
   Status tick(TickContext& ctx) override {
-    if (!ctx.get<bool>("memory")) {
+    if (!memory_(ctx)) {
       next_ = 0;
     }
     for (; next_ < ctx.child_count(); ++next_) {
-      if (const Status status = ctx.tick_child(next_); status != pass_) {
+      if (const Status status = ctx.tick_child(next_); status != pass) {
         if (status != Status::Running) {
           next_ = 0;
         }
@@ -26,17 +25,18 @@ class Chain : public Node {
       }
     }
     next_ = 0;
-    return pass_;
+    return pass;
   }
   void stop(TickContext& /*ctx*/, StopReason /*why*/) override { next_ = 0; }
 
  private:
-  Status pass_;
+  In<bool> memory_{this, "memory",
+                   "Resume at the running child instead of re-checking from the first.", true};
   std::size_t next_ = 0;
 };
 
 // Ticks every unfinished child each tick. Fails as soon as one fails, succeeds when all have.
-class Parallel : public Node {
+class Parallel : public Composite {
  public:
   Status tick(TickContext& ctx) override {
     done_.resize(ctx.child_count());
@@ -59,25 +59,13 @@ class Parallel : public Node {
   std::vector<bool> done_;
 };
 
-NodeManifest chain(std::string name, std::string description, Status pass) {
-  return {.name = std::move(name),
-          .kind = Kind::Composite,
-          .description = std::move(description),
-          .ports = {in("memory", Type::Bool,
-                       "Resume at the running child instead of re-checking from the first.", true)},
-          .make = [pass] { return std::make_unique<Chain>(pass); }};
-}
-
 }  // namespace
 
 void add_composites(Registry& registry) {
-  registry.add(chain("Sequence", "Ticks children in order until one fails.", Status::Success));
-  registry.add(chain("Fallback", "Ticks children in order until one succeeds.", Status::Failure));
-  registry.add({.name = "Parallel",
-                .kind = Kind::Composite,
-                .description = "Ticks all children. Fails when one fails, succeeds when all have.",
-                .ports = {},
-                .make = make<Parallel>});
+  registry.add<Chain<Status::Success>>("Sequence", "Ticks children in order until one fails.");
+  registry.add<Chain<Status::Failure>>("Fallback", "Ticks children in order until one succeeds.");
+  registry.add<Parallel>("Parallel",
+                         "Ticks all children. Fails when one fails, succeeds when all have.");
 }
 
 }  // namespace poseidon

@@ -84,14 +84,74 @@ directory. The file format is in `libs/core_yaml/include/poseidon/core/yaml.hpp`
 
 ## Write a plugin
 
-A plugin is a shared library that registers nodes and platform I/O in one `POSEIDON_PLUGIN`
-block. The contracts are four headers in `libs/forge/include/poseidon/`: `value.hpp`, `node.hpp`,
-`io.hpp` and `registry.hpp`. In the Poseidon Plugins container, copy `plugins/example/` and
-build it on its own:
+A plugin is a shared library that registers node classes and platform I/O in one
+`POSEIDON_PLUGIN` block. It links only Forge.
+
+```cpp
+#include "poseidon/registry.hpp"
+
+namespace {
+using poseidon::In;
+using poseidon::Out;
+
+struct Band {
+  double low = 0;
+  double high = 0;
+};
+POSEIDON_STRUCT(Band, "example.Band", low, high)  // the one line that makes a struct a port type
+
+// Succeeds while `value` is inside `band`, and says by how much.
+class Within : public poseidon::Condition {
+ public:
+  bool evaluate(poseidon::TickContext& ctx) override {
+    const Band band = band_(ctx);                                 // read a port
+    const double value = value_(ctx);
+    margin_.set(ctx, std::min(value - band.low, band.high - value));  // write one
+    return band.low <= value && value <= band.high;
+  }
+
+ private:
+  In<double> value_{this, "value", "The value to check."};        // required
+  In<Band> band_{this, "band", "Where it must stay.", Band{.low = 0, .high = 1}};  // has a default
+  Out<double> margin_{this, "margin", "How far inside the band. Negative outside it."};
+};
+}  // namespace
+
+POSEIDON_PLUGIN(registry) {
+  registry.add<Within>("Within", "Succeeds while value is inside band.");
+}
+```
+
+| To | Write |
+| --- | --- |
+| Pick the kind of node | Derive from `Action` (`on_tick`, and `on_start` and `on_stop` when it has something to set up or put back), `Condition` (`evaluate`), `Decorator` or `Composite` (`tick`, with `ctx.tick_child`) |
+| Declare a port | An `In<T>` or `Out<T>` member, given `this`, a name and a description. The catalog is read off the members, in the order they are declared |
+| Make an input optional | `In<std::optional<T>>`. A tree may leave it unbound, and it reads `std::nullopt` |
+| Give a default | A fourth argument: a `T` (`In<double> speed_{this, "speed", "m/s", 1.0}`), or a key (`poseidon::Ref{"nav.speed"}`). An `Out` takes only a key |
+| Refuse a bad value | A check as the last argument: `In<double> radius_{this, "radius", "metres", above_zero}`. The Core asks it before the node reads, and never of an empty optional |
+| Carry your own type | A plain struct or enum, then `POSEIDON_STRUCT` or `POSEIDON_ENUM`. The rules are at the top of `value.hpp` |
+| Share ports between nodes | A plain class with a `Node*` constructor that holds the ports, kept as a member. See `Pilot` in `plugins/behaviors` |
+| Test a node | In this repo, run it in the engine: `plugins/example/tests`. A test harness for a plugin built on its own is issue #42 |
+
+A check is a function over the port's `Value` that returns words to follow "must be", or nothing
+when the value is fine:
+
+```cpp
+std::string_view above_zero(const poseidon::Value& value) {
+  return std::get<double>(value) > 0 ? "" : "above zero";
+}
+```
+
+The contracts are four headers in `libs/forge/include/poseidon/`: `value.hpp`, `node.hpp`,
+`io.hpp` and `registry.hpp`. In the Poseidon Plugins container, copy `plugins/example/` and build
+it on its own:
 
 ```sh
 cmake -S . -B build -G Ninja && cmake --build build
 ```
+
+A mission file cannot write a struct yet (build order 3), so from a file `band` takes its default
+or a key that another node writes.
 
 ## Layout
 

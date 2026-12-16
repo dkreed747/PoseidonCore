@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
+#include <exception>
 #include <functional>
 #include <limits>
 #include <map>
@@ -466,12 +467,19 @@ struct Api::State {
     ++next.revision;
     if (summary.state() == msg::MISSION_STATE_RUNNING &&
         summary.library_id() == request.library_id()) {
-      edited = shape_of(*tree);
-      if (!engine.edit(std::move(*tree))) {  // no op changes a key, so this is a bug in the Core
-        refuse(reply, msg::RESULT_CODE_INTERNAL, "the running mission did not take the edit");
+      std::vector<Shown> shape = shape_of(*tree);
+      try {
+        if (!engine.edit(std::move(*tree))) {  // no op changes a key, so this is a bug in the Core
+          refuse(reply, msg::RESULT_CODE_INTERNAL, "the running mission did not take the edit");
+          reply.clear_assigned();
+          return;
+        }
+      } catch (const std::exception& error) {  // a node that cannot be made: nothing changed
+        invalid(reply, {error.what()});
         reply.clear_assigned();
         return;
       }
+      edited = std::move(shape);
       summary.set_revision(next.revision);
       commander = request.header().client_id();
       commanded = true;
@@ -581,8 +589,14 @@ struct Api::State {
       invalid(reply, tree.error());
       return;
     }
-    shapes[0] = shape_of(*tree);
-    engine.start(std::move(*tree));
+    std::vector<Shown> shape = shape_of(*tree);
+    try {
+      engine.start(std::move(*tree));
+    } catch (const std::exception& error) {  // a node that cannot be made: nothing changed
+      invalid(reply, {error.what()});
+      return;
+    }
+    shapes[0] = std::move(shape);
     summary.set_state(msg::MISSION_STATE_RUNNING);
     summary.set_library_id(wanted);
     summary.set_revision(mission.revision);
