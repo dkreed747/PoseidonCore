@@ -3,15 +3,45 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+// A plugin's types, to write in a file.
+namespace survey {
+enum class Gait : std::uint8_t { Transit, Survey };
+POSEIDON_ENUM(Gait, "survey.Gait", Transit, Survey)
+struct Point {
+  double north = 0;
+  double east = 0;
+  double depth = 0;
+};
+POSEIDON_STRUCT(Point, "survey.Point", north, east, depth)
+struct Plan {
+  std::vector<Point> route;
+  Gait gait = Gait::Transit;
+  poseidon::Duration dwell = std::chrono::seconds{30};
+  std::optional<poseidon::Time> start;
+  std::optional<poseidon::Id> owner;
+};
+POSEIDON_STRUCT(Plan, "survey.Plan", route, gait, dwell, start, owner)
+}  // namespace survey
+
 namespace {
 using namespace poseidon;
+using Floats = std::vector<double>;
+// What a refusal ends with: the types a file can name, and what a port can be bound to.
+const std::string kTypes =
+    "bool, int, float, string, id, time, duration, optional<T>, list<T>, "
+    "or a struct or enum that a plugin declares";
+const std::string kNoValue =
+    "is not a value or a $key. Inside a list or a map, a string that "
+    "starts with $ is written $$";
 
 struct GoTo : Node {
   Status tick(TickContext& /*ctx*/) override { return Status::Success; }
@@ -25,9 +55,10 @@ Registry make_registry() {
       .name = "GoTo",
       .kind = Kind::Action,
       .description = "",
-      .ports = {in("target", type_of<Vec>(), "north, east, depth in metres"),
+      .ports = {in("target", type_of<Floats>(), "north, east, depth in metres"),
                 in("speed", Type::Float, "m/s", 1.0), in("tries", Type::Int, "", std::int64_t{1}),
-                in("note", Type::String, "", std::string{}), out("done", Type::Bool, "")},
+                in("note", Type::String, "", std::string{}), out("done", Type::Bool, ""),
+                in("plan", type_of<std::optional<survey::Plan>>(), "")},
       .make = make<GoTo>});
   return registry;
 }
@@ -64,13 +95,13 @@ TEST(Yaml, AMissionFileBecomesADefinition) {
   EXPECT_EQ(std::get<Value>(def->root.ports.at("memory")), Value{false});
 
   const auto& first = def->root.children.at(0).ports;
-  EXPECT_EQ(std::get<Value>(first.at("target")), (Value{Vec{10, 0, 5.5}}));
+  EXPECT_EQ(std::get<Value>(first.at("target")), (Value{List{10, 0, 5.5}}));  // as written
   EXPECT_EQ(std::get<Value>(first.at("speed")), Value{std::int64_t{2}});  // the compiler widens it
   EXPECT_EQ(std::get<Value>(first.at("note")), Value{std::string{"5"}});  // quoted stays a string
   EXPECT_EQ(std::get<Ref>(first.at("done")).key, "arrived");
 
   const auto& second = def->root.children.at(1).ports;
-  EXPECT_EQ(std::get<Value>(second.at("target")), Value{Vec{}});
+  EXPECT_EQ(std::get<Value>(second.at("target")), Value{List{}});
   EXPECT_EQ(std::get<Value>(second.at("speed")), Value{1.5});
   EXPECT_EQ(std::get<Value>(second.at("note")), Value{std::string{"$5 a leg"}});
   EXPECT_TRUE(std::holds_alternative<Unbound>(second.at("done")));
@@ -104,8 +135,10 @@ TEST(Yaml, LiteralsKeepTheirType) {
                                   std::string{"true"},
                                   std::string{"$cash"},
                                   std::string{"two\nlines: \"quoted\" # not a comment"},
-                                  Vec{},
-                                  Vec{1, -0.5, 1e-7}};
+                                  List{},
+                                  List{1, -0.5, 1e-7, "$x", true, List{2}},
+                                  Record{},
+                                  Record{{"at", Record{{"north", 1.5}}}, {"lap", Value{}}}};
   TreeDef def{.name = "literals", .keys = {}, .root = {.type = "Any", .ports = {}, .children = {}}};
   for (std::size_t index = 0; index < values.size(); ++index) {
     def.root.ports.emplace("p" + std::to_string(index), values.at(index));
@@ -130,15 +163,130 @@ root:
     - type: Sequence
       children:
         - type: GoTo
-          ports: { target: { north: 1 } }
+          ports: { target: { north: $north }, note: [$note], plan: { [1, 2]: 3 } }
         - ports: { speed: 2 }
 )");
   ASSERT_FALSE(def.has_value());
   EXPECT_EQ(def.error(),
-            (std::vector<std::string>{
-                "line 7: node 1 (GoTo): has a bad field 'port'",
-                "line 11: node 3 (GoTo): port 'target' is not a value, a list of numbers or a $key",
-                "line 12: node 4 (): has no 'type'"}));
+            (std::vector<std::string>{"line 7: node 1 (GoTo): has a bad field 'port'",
+                                      "line 11: node 3 (GoTo): port 'target' " + kNoValue,
+                                      "line 11: node 3 (GoTo): port 'note' " + kNoValue,
+                                      "line 11: node 3 (GoTo): port 'plan' " + kNoValue,
+                                      "line 12: node 4 (): has no 'type'"}));
+}
+
+TEST(Yaml, AStructLiteralIsAMapAndItsPortsTypeReadsIt) {
+  const Registry registry = make_registry();
+  const auto def = from_yaml(R"(poseidon: 1
+tree: plan
+blackboard: { home: survey.Point, legs: list<survey.Plan>, since: optional<time> }
+root:
+  type: GoTo
+  ports:
+    target: [1, 2, 3]
+    plan:
+      route: [{ north: 60, east: 40 }, { depth: 5 }]
+      gait: Survey
+      dwell: 90s
+      start: 2026-12-16T05:19:17.5Z
+      owner: 123e4567-e89b-12d3-a456-426614174000
+)",
+                             registry.types());
+  ASSERT_TRUE(def.has_value()) << def.error().front();
+  EXPECT_EQ(def->keys.at("home"), type_of<survey::Point>());
+  EXPECT_EQ(def->keys.at("legs"), type_of<std::vector<survey::Plan>>());
+  EXPECT_EQ(def->keys.at("since"), type_of<std::optional<Time>>());
+
+  // The file holds the literal as written. compile holds it to the port's type: the fields a map
+  // leaves out are the struct's C++ defaults, and the texts are a duration, a time and an id.
+  const auto tree = compile(*def, registry);
+  ASSERT_TRUE(tree.has_value()) << tree.error().front();
+  const Value plan = std::get<Value>(tree->nodes.at(0).ports.at(5));
+  EXPECT_EQ(to_text(plan),
+            "{route: [{north: 60.0, east: 40.0, depth: 0.0}, {north: 0.0, east: 0.0, depth: 5.0}], "
+            "gait: \"Survey\", dwell: 90s, start: 2026-12-16T05:19:17.5Z, "
+            "owner: 123e4567-e89b-12d3-a456-426614174000}");
+  EXPECT_EQ(from_value<std::optional<survey::Plan>>(plan).value_or(survey::Plan{}).dwell,
+            std::chrono::seconds{90});
+
+  // Written back, as written or as typed, it reads and compiles to the same.
+  TreeDef typed = *def;
+  typed.root.ports.at("plan") = plan;
+  for (const TreeDef& saved : {*def, typed}) {
+    const auto loaded = from_yaml(to_yaml(saved), registry.types());
+    ASSERT_TRUE(loaded.has_value()) << loaded.error().front();
+    EXPECT_TRUE(loaded->keys == def->keys) << to_yaml(saved);
+    const auto again = compile(*loaded, registry);
+    ASSERT_TRUE(again.has_value()) << again.error().front();
+    EXPECT_EQ(std::get<Value>(again->nodes.at(0).ports.at(5)), plan) << to_yaml(saved);
+  }
+}
+
+TEST(Yaml, ALiteralThatDoesNotFitNamesTheFieldAndWhatItHeld) {
+  const auto refused = [](const std::string& plan) {
+    const Registry registry = make_registry();
+    const auto def = from_yaml(
+        "poseidon: 1\ntree: plan\nroot: { type: GoTo, ports: { target: [], plan: " + plan + " } }");
+    EXPECT_TRUE(def.has_value());
+    const auto tree = compile(*def, registry);
+    return tree ? "" : tree.error().front();
+  };
+  EXPECT_EQ(
+      refused("{ route: [{ north: 1 }, { north: far }] }"),
+      "node 0 (GoTo): port 'plan' field 'route[1].north' holds a string, not the float wanted");
+  EXPECT_EQ(refused("{ gait: Jog }"),
+            "node 0 (GoTo): port 'plan' field 'gait' holds \"Jog\", not one of survey.Gait: "
+            "Transit, Survey");
+  EXPECT_EQ(
+      refused("{ dwell: 90 }"),
+      "node 0 (GoTo): port 'plan' field 'dwell' holds an int, not a duration such as 90s: a whole "
+      "count and ns, us, ms, s, min or h");
+  EXPECT_EQ(
+      refused("{ dwell: 1.5 minutes }"),
+      "node 0 (GoTo): port 'plan' field 'dwell' holds \"1.5 minutes\", not a duration such as "
+      "90s: a whole count and ns, us, ms, s, min or h");
+  EXPECT_EQ(refused("{ rout: [] }"),
+            "node 0 (GoTo): port 'plan' holds a field 'rout', not one of survey.Plan: route, gait, "
+            "dwell, start, owner");
+  EXPECT_EQ(refused("{ gait: Survey, gait: Transit }"),
+            "node 0 (GoTo): port 'plan' holds field 'gait' twice");
+  EXPECT_EQ(refused("[1, 2]"),
+            "node 0 (GoTo): port 'plan' holds a list, not the survey.Plan wanted");
+  EXPECT_EQ(refused("{ start: ~, owner: ~ }"), "");
+
+  // A value nested without end is refused, not read until the stack runs out.
+  const std::string deep = std::string(kMaxDepth + 1, '[') + std::string(kMaxDepth + 1, ']');
+  EXPECT_EQ(
+      from_yaml("poseidon: 1\ntree: deep\nroot: { type: GoTo, ports: { target: " + deep + " } }")
+          .error(),
+      std::vector<std::string>{"a value is more than 100 deep"});
+}
+
+TEST(Yaml, ATypeIsNamedAsTheCatalogNamesIt) {
+  const Registry registry = make_registry();
+  for (const char* name : {"bool", "int", "float", "string", "id", "time", "duration",
+                           "list<float>", "optional<list<list<survey.Gait>>>", "survey.Plan"}) {
+    const auto def = from_yaml(
+        std::format("poseidon: 1\ntree: keys\nblackboard: {{ key: {} }}\nroot: {{ type: GoTo }}",
+                    name),
+        registry.types());
+    ASSERT_TRUE(def.has_value()) << name << ": " << def.error().front();
+    EXPECT_EQ(type_name(def->keys.at("key")), name);
+    EXPECT_TRUE(to_yaml(*def).contains(std::format("key: {}", name))) << to_yaml(*def);
+  }
+  for (const char* name :
+       {"vec", "list", "list<>", "list<float", "listfloat>", "optional<optional<int>>",
+        "survey.Plane", "Survey.Plan", "list<survey.Plan> ", "[float]"}) {
+    const auto def = from_yaml(
+        std::format(
+            "poseidon: 1\ntree: keys\nblackboard: {{ key: \"{}\" }}\nroot: {{ type: GoTo }}", name),
+        registry.types());
+    ASSERT_FALSE(def.has_value()) << name;
+    EXPECT_EQ(def.error().front(), "line 3: key 'key' needs a type: " + kTypes) << name;
+  }
+  // A plugin's type is not known to a reader that was not given the type table.
+  EXPECT_FALSE(
+      from_yaml("poseidon: 1\ntree: keys\nblackboard: { key: survey.Plan }\nroot: { type: GoTo }"));
 }
 
 // The parser counts nodes the way the compiler does, so both name the same node.
@@ -176,9 +324,8 @@ TEST(Yaml, AFileThatIsNotAMissionIsRejected) {
   EXPECT_EQ(fields.error(),
             (std::vector<std::string>{
                 "line 1: the file is not format 1, the one this Core reads",
-                "line 2: key 'leg' needs a type: bool, int, float, string or vec",
-                "line 3: node 0 (): is not a map", "line 4: the file has a bad field 'extra'",
-                "line 1: the file has no 'tree'"}));
+                "line 2: key 'leg' needs a type: " + kTypes, "line 3: node 0 (): is not a map",
+                "line 4: the file has a bad field 'extra'", "line 1: the file has no 'tree'"}));
 }
 
 // What an API client could send: each is refused, and quickly.
@@ -227,7 +374,7 @@ kind: subtree
 interface:
   outputs: { done: bool }
   inputs:
-    target: vec
+    target: list<float>
     speed: { type: float, default: 2, description: "m/s" }
 blackboard: { halfway: bool }
 root:
@@ -239,7 +386,7 @@ root:
 constexpr std::string_view kLap = R"(poseidon: 1
 tree: Lap
 kind: subtree
-interface: { inputs: { far: vec } }
+interface: { inputs: { far: list<float> } }
 root:
   type: Sequence
   children:
@@ -274,7 +421,7 @@ std::vector<std::string> errors_of(std::string_view mission, const Library& libr
 TEST(Subtree, ASubtreeFileHasAnInterfaceAndRoundTrips) {
   const auto leg = from_yaml(kLeg);
   ASSERT_TRUE(leg.has_value()) << leg.error().front();
-  EXPECT_TRUE(leg->interface == (std::vector<Port>{in("target", type_of<Vec>(), ""),
+  EXPECT_TRUE(leg->interface == (std::vector<Port>{in("target", type_of<Floats>(), ""),
                                                    in("speed", Type::Float, "m/s", 2.0),
                                                    out("done", Type::Bool, "")}));
   const auto loaded = from_yaml(to_yaml(*leg));
@@ -295,9 +442,9 @@ root: { type: GoTo }
   EXPECT_EQ(bad.error(), (std::vector<std::string>{
                              "line 3: the file has a bad field 'kind'",
                              "line 5: port 'speed' default holds a string, not the float wanted",
-                             "line 5: port 'far' needs a type: bool, int, float, string or vec",
+                             "line 5: port 'far' needs a type: " + kTypes,
                              "line 5: port 'near' has a bad field 'units'",
-                             "line 5: port 'near' needs a type: bool, int, float, string or vec",
+                             "line 5: port 'near' needs a type: " + kTypes,
                              "line 6: port 'twice' is both an input and an output",
                              "line 6: port 'done' has a bad field 'default'",
                              "line 7: interface has a bad field 'returns'",
@@ -320,6 +467,7 @@ root:
   ASSERT_TRUE(mission.has_value()) << mission.error().front();
   const auto whole = expand(*mission, library_of({kLeg, kLap}), registry);
   ASSERT_TRUE(whole.has_value()) << whole.error().front();
+  // A literal that passed through a subtree's port is in the port's type: floats.
   const auto expected = from_yaml(R"(poseidon: 1
 tree: laps
 blackboard: { home: bool, Leg#2.halfway: bool, Leg#3.halfway: bool, Leg#4.halfway: bool }
@@ -330,16 +478,16 @@ root:
       children:
         - type: Sequence
           children:
-            - { type: GoTo, ports: { target: [10, 0, 5], speed: 3.0, done: $Leg#2.halfway } }
-            - { type: GoTo, ports: { target: [10, 0, 5], done: ~ } }
+            - { type: GoTo, ports: { target: [10.0, 0.0, 5.0], speed: 3.0, done: $Leg#2.halfway } }
+            - { type: GoTo, ports: { target: [10.0, 0.0, 5.0], done: ~ } }
         - type: Sequence
           children:
-            - { type: GoTo, ports: { target: [0, 0, 0], speed: 2.0, done: $Leg#3.halfway } }
-            - { type: GoTo, ports: { target: [0, 0, 0], done: ~ } }
+            - { type: GoTo, ports: { target: [0.0, 0.0, 0.0], speed: 2.0, done: $Leg#3.halfway } }
+            - { type: GoTo, ports: { target: [0.0, 0.0, 0.0], done: ~ } }
     - type: Sequence
       children:
-        - { type: GoTo, ports: { target: [1, 1, 1], speed: 2.0, done: $Leg#4.halfway } }
-        - { type: GoTo, ports: { target: [1, 1, 1], done: $home } }
+        - { type: GoTo, ports: { target: [1.0, 1.0, 1.0], speed: 2.0, done: $Leg#4.halfway } }
+        - { type: GoTo, ports: { target: [1.0, 1.0, 1.0], done: $home } }
 )");
   ASSERT_TRUE(expected.has_value()) << expected.error().front();
   EXPECT_TRUE(*whole == *expected) << to_yaml(*whole);
@@ -431,7 +579,7 @@ TEST(Yaml, APlatformFileBecomesSettingsPerIo) {
       io_settings_from_yaml("sim: { current: [0, 0.3], battery: 1 }\nradio: {}\n");
   ASSERT_TRUE(settings.has_value()) << settings.error().front();
   EXPECT_EQ(*settings,
-            (IoSettings{{"sim", {{"current", Vec{0, 0.3}}, {"battery", std::int64_t{1}}}},
+            (IoSettings{{"sim", {{"current", List{0, 0.3}}, {"battery", std::int64_t{1}}}},
                         {"radio", {}}}));
 
   const auto bad = io_settings_from_yaml("sim: { current: $wind, depth: ~ }\nradio: 5\n");

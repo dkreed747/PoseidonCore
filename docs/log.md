@@ -2,6 +2,56 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-16 A mission file writes any type (build order 3, part 2 of 4: #38)
+
+```yaml
+blackboard: { home: nav.Point, legs: list<survey.Plan> }   # types by the catalog's names
+root:
+  type: Survey
+  ports:
+    plan:
+      route: [{ north: 60, east: 40 }, { depth: 5 }]   # fields left out take their C++ default
+      gait: Survey                                     # an enum's symbol
+      dwell: 90s
+      start: 2026-12-16T05:19:17Z
+```
+
+```mermaid
+flowchart LR
+  file["Mission file<br/>maps, lists, scalars"] -->|"from_yaml: as written"| def["TreeDef<br/>untyped literals"]
+  cpp["T{}<br/>the C++ defaults"] -->|"type_of&lt;T&gt;()"| type["Type<br/>fields, types, defaults"]
+  def -->|"compile: coerce(value, type)"| full["Every field, typed, or<br/>port 'plan' field 'route[1].north' holds a string, ..."]
+  type --> full
+  type -->|"type_name / type_from_name"| names["nav.Point, list&lt;nav.Point&gt;<br/>in interface and blackboard"]
+```
+
+**Decisions**
+
+| Decision | Why | Said before |
+| --- | --- | --- |
+| The reader knows no types. A map is a struct's fields, a list is a list, and the port's type reads them at compile | One place where a value meets a type (`coerce`), so a file, a default and the wire are refused in the same words | ADR 0004: struct literals as maps |
+| A type is named as the catalog prints it: `optional<T>`, `list<T>`, `namespace.Name` | One spelling to learn. `from_yaml(text, registry.types())` looks a struct up | Type names in interfaces |
+| `vec` is no longer a type name. Write `list<float>` | ADR 0004 call 5 | `vec` goes |
+| An id, a time and a duration are written as their text, and read back by the port's type | Issue #38. A reader without types cannot tell `90s` from a string, and need not | |
+| `~` inside a list or a map is nothing, for an optional. A `$key` there is refused | A key binds a whole port. Binding one field is left open, not half built | |
+| A value more than 100 deep, or a type name more than 16 wrappers deep, is refused | Both are walked by recursion, and a file must not be able to run the stack out | |
+
+**Defaults taken overnight, for Devon to confirm**
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| File format number | Stays `poseidon: 1`. Only `vec` stops reading, with a refusal that lists the type names | `poseidon: 2`, which refuses every older file |
+| A literal after a round trip | `to_yaml` writes a typed id, time or duration as text, and it reads back as a string until compile | Tags in the file (`!duration 90s`) |
+| Positions | Still `list<float>` here. `nav.position` and the behaviors' points become `nav.Point` in part 4, after the wire can carry a struct (part 3) | Change them here and break `poseidon set target=...` until part 3 |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| A struct or an enum over the API and in the CLI (#29, part 3) | The wire carries the old five kinds |
+| `nav.position` as a struct, `Vec` gone from C++ (part 4) | A position is `[north, east, depth]` |
+| A `$key` for one field of a struct | Bind the whole port |
+
 ## 2026-12-16 Field defaults, type hash, text forms (build order 3, part 1 of 4: #36, #37)
 
 ```cpp

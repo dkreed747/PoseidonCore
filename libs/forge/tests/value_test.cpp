@@ -112,16 +112,30 @@ TEST(Type, IsDerivedFromThePlainTypeAndNamed) {
   EXPECT_EQ(malformed(waypoint), "");
 }
 
-TEST(Type, AFileNamesOnlyTheOldFive) {
+TEST(Type, ItsNameReadsBackAsTheType) {
+  const TypeTable types{{"nav.Point", type_of<Point>()}, {"nav.Gait", type_of<Gait>()}};
   for (const Type& type :
-       {Type{Type::Bool}, Type{Type::Int}, Type{Type::Float}, Type{Type::String}}) {
-    EXPECT_EQ(type_from_name(type_name(type)), type) << type_name(type);
+       {Type{Type::Bool}, Type{Type::Int}, Type{Type::Float}, Type{Type::String}, Type{Type::Id},
+        Type{Type::Time}, Type{Type::Duration}, type_of<Point>(), type_of<Gait>(),
+        type_of<std::vector<Point>>(), type_of<std::optional<std::vector<std::vector<double>>>>(),
+        type_of<std::vector<std::optional<Gait>>>()}) {
+    EXPECT_EQ(type_from_name(type_name(type), types), type) << type_name(type);
   }
-  EXPECT_EQ(type_from_name("vec"), type_of<Vec>());
-  for (const char* bad : {"heading", "id", "time", "duration", "list", "optional", "list<float>",
-                          "bool<", "int<x>", "nav.Point", ""}) {
-    EXPECT_FALSE(type_from_name(bad)) << bad;
+  for (const char* bad : {"heading", "vec", "list", "optional", "list<>", "list<float", "float>",
+                          "list<float>>", "bool<", "int<x>", "nav.Waypoint",
+                          "optional<optional<int>>", "struct", "enum", " int", ""}) {
+    EXPECT_FALSE(type_from_name(bad, types)) << bad;
   }
+  EXPECT_FALSE(type_from_name("nav.Point", {})) << "no table, no struct";
+  // A name nested without end is no type, and is refused without a deep stack.
+  constexpr std::size_t kLevels = 100'000;
+  std::string deep;
+  for (std::size_t level = 0; level < kLevels; ++level) {
+    deep += "list<";
+  }
+  deep += "int" + std::string(kLevels, '>');
+  EXPECT_FALSE(type_from_name(deep, types));
+  EXPECT_TRUE(type_from_name("list<list<list<list<list<list<list<list<int>>>>>>>>", types));
 }
 
 TEST(Type, AMalformedOneSaysWhy) {

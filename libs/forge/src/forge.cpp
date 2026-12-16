@@ -109,15 +109,37 @@ std::string type_name(const Type& type) {
   return type.args.empty() ? kind : kind + "<" + type_name(type.args.front()) + ">";
 }
 
-std::optional<Type> type_from_name(std::string_view name) {
-  if (name == "vec") {
-    return type_of<Vec>();
+std::optional<Type> type_from_name(std::string_view name, const TypeTable& types) {
+  // A type is walked by recursion, so a name nested without end would run the stack out: more
+  // than kMostWrappers deep is no type.
+  constexpr std::size_t kMostWrappers = 16;
+  std::vector<Type::Kind> wrappers;
+  for (bool peeled = true; std::exchange(peeled, false) && wrappers.size() <= kMostWrappers;) {
+    for (const Type::Kind kind : {Type::Optional, Type::List}) {
+      const std::string_view word = kKindNames.at(std::to_underlying(kind));
+      if (name.starts_with(word) && name.substr(word.size()).starts_with('<') &&
+          name.ends_with('>')) {
+        name = name.substr(word.size() + 1, name.size() - word.size() - 2);
+        wrappers.push_back(kind);
+        peeled = true;
+      }
+    }
   }
-  const auto* found = std::ranges::find(kKindNames, name);
-  if (found - kKindNames.begin() > std::to_underlying(Type::String)) {
+  const auto* scalar = std::ranges::find(kKindNames, name);
+  const auto named = types.find(name);
+  if (wrappers.size() > kMostWrappers ||
+      (named == types.end() && scalar - kKindNames.begin() > std::to_underlying(Type::Duration))) {
     return std::nullopt;
   }
-  return static_cast<Type::Kind>(found - kKindNames.begin());
+  Type type =
+      named == types.end() ? static_cast<Type::Kind>(scalar - kKindNames.begin()) : named->second;
+  for (const Type::Kind kind : std::views::reverse(wrappers)) {
+    if (kind == Type::Optional && type.kind == Type::Optional) {
+      return std::nullopt;
+    }
+    type = Type{kind, {std::move(type)}};
+  }
+  return type;
 }
 
 std::string_view shape_name(const Value& value) {
@@ -562,10 +584,8 @@ Fitted coerce(const Value& value, const Type& type) {
 }
 
 namespace {
-using Types = std::map<std::string, Type, std::less<>>;
-
 // Adds the structs and enums a type uses. One name is one description, whoever declares it.
-void learn(Types& types, const Type& type) {
+void learn(TypeTable& types, const Type& type) {
   if (!type.name.empty()) {
     const Type& known = types.emplace(type.name, type).first->second;
     require(known == type, std::format("type '{}' is already registered by another plugin as {}, "
@@ -582,7 +602,7 @@ void Registry::add(NodeManifest manifest) {
   check(manifest);
   require(find_node(manifest.name) == nullptr,
           "node '" + manifest.name + "' is already registered");
-  Types types = types_;
+  TypeTable types = types_;
   for (const Port& port : manifest.ports) {
     learn(types, port.type);
   }
@@ -594,7 +614,7 @@ void Registry::add(IoManifest manifest) {
   check(manifest);
   require(!std::ranges::contains(ios_, manifest.name, &IoManifest::name),
           "io '" + manifest.name + "' is already registered");
-  Types types = types_;
+  TypeTable types = types_;
   for (const auto* keys : {&manifest.telemetry, &manifest.commands}) {
     for (const Key& key : *keys) {
       learn(types, key.type);

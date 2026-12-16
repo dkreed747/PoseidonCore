@@ -57,30 +57,35 @@ void emit(YAML::Emitter& out, double number) {
   out << (text.find_first_of(".e") == std::string::npos ? text + ".0" : text);
 }
 
-// A type as a file names it, which is as type_from_name reads it.
-std::string spelled(const Type& type) { return type == type_of<Vec>() ? "vec" : type_name(type); }
-
-// A literal. The shapes a file cannot hold yet (ADR 0004, build order 3) are refused.
+// A literal. A struct is a map, an enum its symbol, and an id, a time and a duration their text.
 void emit(YAML::Emitter& out, const Value& value) {
-  std::visit(Overloaded{
-                 [&out](bool flag) { out << flag; },
-                 [&out](std::int64_t whole) { out << whole; },
-                 [&out](double number) { emit(out, number); },
-                 [&out](const std::string& text) {
-                   out << YAML::DoubleQuoted << (text.starts_with('$') ? "$" + text : text);
-                 },
-                 [&out](const List& list) {
-                   out << YAML::Flow << YAML::BeginSeq;
-                   for (const Value& item : list) {
-                     emit(out, item);
-                   }
-                   out << YAML::EndSeq;
-                 },
-                 [](const auto& /*other*/) {
-                   throw std::invalid_argument("a value of this type cannot be written yet");
-                 },
-             },
-             value);
+  std::visit(
+      Overloaded{
+          [&out](std::monostate /*nothing*/) { out << YAML::Null; },
+          [&out](bool flag) { out << flag; },
+          [&out](std::int64_t whole) { out << whole; },
+          [&out](double number) { emit(out, number); },
+          [&out](const std::string& text) {
+            out << YAML::DoubleQuoted << (text.starts_with('$') ? "$" + text : text);
+          },
+          [&out](const List& list) {
+            out << YAML::Flow << YAML::BeginSeq;
+            for (const Value& item : list) {
+              emit(out, item);
+            }
+            out << YAML::EndSeq;
+          },
+          [&out](const Record& record) {
+            out << YAML::Flow << YAML::BeginMap;
+            for (const Field& field : record) {
+              out << YAML::Key << field.name << YAML::Value;
+              emit(out, field.value);
+            }
+            out << YAML::EndMap;
+          },
+          [&](const auto& /*id_time_or_duration*/) { out << YAML::DoubleQuoted << to_text(value); },
+      },
+      static_cast<const detail::Shapes&>(value));
 }
 
 void emit(YAML::Emitter& out, const Binding& binding) {
@@ -94,7 +99,7 @@ void emit(YAML::Emitter& out, const Binding& binding) {
 
 void emit(YAML::Emitter& out, const Port& port) {
   out << YAML::Key << port.name << YAML::Value << YAML::Flow << YAML::BeginMap;
-  out << YAML::Key << "type" << YAML::Value << spelled(port.type);
+  out << YAML::Key << "type" << YAML::Value << type_name(port.type);
   if (!port.description.empty()) {
     out << YAML::Key << "description" << YAML::Value << YAML::DoubleQuoted << port.description;
   }
@@ -125,33 +130,18 @@ void emit(YAML::Emitter& out, const NodeDef& node) {
   out << YAML::EndMap;
 }
 
-// What a port's YAML means, or nothing if it is not a port value. A plain scalar is the first of
-// bool, int, float and string that reads it. A quoted one is a string.
-std::optional<Binding> read(const YAML::Node& yaml, Budget& budget) {
-  if (yaml.IsNull()) {
-    return Unbound{};
-  }
-  if (yaml.IsSequence()) {
-    Vec vec;
-    budget.spend(yaml.size());
-    for (const YAML::Node& item : yaml) {
-      if (double number = 0; item.IsScalar() && YAML::convert<double>::decode(item, number)) {
-        vec.push_back(number);
-      } else {
-        return std::nullopt;
-      }
-    }
-    return Value{vec};
-  }
-  if (!yaml.IsScalar()) {
-    return std::nullopt;
-  }
+// A literal as written, before any type is known: `~` is nothing, a list is a list, a map is a
+// struct's fields by name. The port's type then reads an int as a float, a string as an enum's
+// symbol, an id, a time or a duration, and fills the fields a map leaves out. Nothing comes back
+// for what is no literal: a map whose key is not a word, or a `$key` inside a list or a map.
+std::optional<Value> literal(const YAML::Node& yaml, Budget& budget, std::size_t depth = 1);
+
+// A plain scalar is the first of bool, int, float and string that reads it. A quoted one is a
+// string.
+std::optional<Value> scalar(const YAML::Node& yaml) {
   const std::string& text = yaml.Scalar();
-  if (text.starts_with("$$")) {
-    return Value{text.substr(1)};
-  }
   if (text.starts_with('$')) {
-    return Ref{text.substr(1)};
+    return text.starts_with("$$") ? std::optional{Value{text.substr(1)}} : std::nullopt;
   }
   if (yaml.Tag() == "!") {  // yaml-cpp's mark for a quoted scalar
     return Value{text};
@@ -167,9 +157,64 @@ std::optional<Binding> read(const YAML::Node& yaml, Budget& budget) {
   }
   return Value{text};
 }
+std::optional<Value> items(const YAML::Node& yaml, Budget& budget, std::size_t depth) {
+  List list;
+  for (const YAML::Node& item : yaml) {
+    std::optional<Value> value = literal(item, budget, depth);
+    if (!value) {
+      return std::nullopt;
+    }
+    list.push_back(*std::move(value));
+  }
+  return list;
+}
+std::optional<Value> fields(const YAML::Node& yaml, Budget& budget, std::size_t depth) {
+  Record record;
+  for (const auto& entry : yaml) {
+    std::optional<Value> value = literal(entry.second, budget, depth);
+    if (!value || !entry.first.IsScalar()) {
+      return std::nullopt;
+    }
+    record.push_back({.name = entry.first.Scalar(), .value = *std::move(value)});
+  }
+  return record;
+}
+std::optional<Value> literal(const YAML::Node& yaml, Budget& budget, std::size_t depth) {
+  if (depth > kMaxDepth) {  // an alias can name its own parent
+    throw std::length_error(std::format("a value is more than {} deep", kMaxDepth));
+  }
+  if (yaml.IsNull()) {
+    return Value{};
+  }
+  if (yaml.IsScalar()) {
+    return scalar(yaml);
+  }
+  budget.spend(yaml.size());
+  return yaml.IsMap() ? fields(yaml, budget, depth + 1) : items(yaml, budget, depth + 1);
+}
+
+// What a port's YAML means: `~` leaves it unbound, `$key` binds it to a key, anything else is a
+// literal. Nothing comes back if it is none of them.
+std::optional<Binding> read(const YAML::Node& yaml, Budget& budget) {
+  if (yaml.IsNull()) {
+    return Unbound{};
+  }
+  if (yaml.IsScalar() && yaml.Scalar().starts_with('$') && !yaml.Scalar().starts_with("$$")) {
+    return Ref{yaml.Scalar().substr(1)};
+  }
+  return literal(yaml, budget);
+}
+
+constexpr std::string_view kTypes =
+    "bool, int, float, string, id, time, duration, optional<T>, list<T>, or a struct or enum that "
+    "a plugin declares";
+constexpr std::string_view kNoValue =
+    "is not a value or a $key. Inside a list or a map, a string that starts with $ is written $$";
 
 class Parser {
  public:
+  explicit Parser(const TypeTable& types) : types_{&types} {}
+
   std::expected<TreeDef, std::vector<std::string>> parse(std::string_view text) {
     TreeDef def;
     try {
@@ -226,10 +271,10 @@ class Parser {
         ports = interface(value);
       } else if (field == "blackboard") {
         each(value, "blackboard ", [&](const std::string& key, const YAML::Node& type) {
-          if (const auto known = type_from_name(type.as<std::string>(""))) {
+          if (const auto known = type_from_name(type.as<std::string>(""), *types_)) {
             def.keys.emplace(key, *known);
           } else {
-            fail(type, "key '" + key + "' needs a type: bool, int, float, string or vec");
+            fail(type, std::format("key '{}' needs a type: {}", key, kTypes));
           }
         });
       } else if (field == "root") {
@@ -276,12 +321,13 @@ class Parser {
   std::optional<Port> port(bool input, const std::string& name, const YAML::Node& spec) {
     const std::string where = "port '" + name + "' ";
     Port port = input ? in(name, Type::Bool, "") : out(name, Type::Bool, "");
-    std::optional<Type> type = spec.IsScalar() ? type_from_name(spec.Scalar()) : std::nullopt;
+    std::optional<Type> type =
+        spec.IsScalar() ? type_from_name(spec.Scalar(), *types_) : std::nullopt;
     if (spec.IsMap()) {
       each(spec, where, [&](const std::string& field, const YAML::Node& value) {
         const std::optional<Binding> literal = read(value, budget_);
         if (field == "type") {
-          type = type_from_name(value.as<std::string>(""));
+          type = type_from_name(value.as<std::string>(""), *types_);
         } else if (field == "description" && value.IsScalar()) {
           port.description = value.Scalar();
         } else if (field == "default" && input && literal &&
@@ -293,7 +339,7 @@ class Parser {
       });
     }
     if (!type) {
-      fail(spec, where + "needs a type: bool, int, float, string or vec");
+      fail(spec, std::format("{}needs a type: {}", where, kTypes));
       return std::nullopt;
     }
     port.type = *type;
@@ -323,7 +369,7 @@ class Parser {
           if (auto binding = read(bound, budget_)) {
             def.ports.emplace(port, *std::move(binding));
           } else {
-            fail(bound, where + "port '" + port + "' is not a value, a list of numbers or a $key");
+            fail(bound, std::format("{}port '{}' {}", where, port, kNoValue));
           }
         });
       } else if (field == "children" && value.IsSequence()) {
@@ -340,6 +386,7 @@ class Parser {
     return def;
   }
 
+  const TypeTable* types_;
   std::vector<std::string> errors_;
   Budget budget_;
   std::size_t count_ = 0;  // nodes seen, so each gets the id the compiler will give it
@@ -347,8 +394,9 @@ class Parser {
 
 }  // namespace
 
-std::expected<TreeDef, std::vector<std::string>> from_yaml(std::string_view text) {
-  return Parser{}.parse(text);
+std::expected<TreeDef, std::vector<std::string>> from_yaml(std::string_view text,
+                                                           const TypeTable& types) {
+  return Parser{types}.parse(text);
 }
 
 std::expected<IoSettings, std::vector<std::string>> io_settings_from_yaml(std::string_view text) {
@@ -411,7 +459,7 @@ std::string to_yaml(const TreeDef& def) {
   if (!def.keys.empty()) {
     out << YAML::Key << "blackboard" << YAML::Value << YAML::BeginMap;
     for (const auto& [name, type] : def.keys) {
-      out << YAML::Key << name << YAML::Value << spelled(type);
+      out << YAML::Key << name << YAML::Value << type_name(type);
     }
     out << YAML::EndMap;
   }
