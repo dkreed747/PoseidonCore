@@ -2,7 +2,7 @@
 
 What is in this repository today and how the parts meet. `docs/semantics.md` has the rules the
 engine keeps, `docs/platform.md` the platform profile and the simulator, `docs/log.md` every
-decision with its reason, and `docs/decisions/` the two accepted ADRs.
+decision with its reason, and `docs/decisions/` the ADRs. ADRs 0003 to 0008 are decided and not built: see Build order.
 
 **The idea in one line:** clients talk to trees, the Core runs the trees, plugins tell the Core
 what it can do.
@@ -84,17 +84,38 @@ are not in the repository yet.
 | Subtree expansion inside the compiler | `expand` runs before `compile` | The compiler, the engine and node IDs did not change |
 | A configuration component, settings over the API | The platform file's `core:` map, read at start | No client has needed to change a setting live |
 | The Core waits for the platform to report its identity | `id` and `name` in the platform file | No platform reports one yet |
-| An API thread | Requests wait in channels and are answered on the tick thread | Nothing to lock. A hung tick answers nobody, which is why the watchdog exists |
+| An API thread | Requests wait in channels and are answered on the tick thread | Decided: an API thread, ADR 0008 |
 | `Parallel` succeeds on all, any or a subset | On all | Nothing has needed the others |
 | A live edit keeps a node whose chain of parents is unchanged | It keeps a node whose ID, type and bindings are unchanged and whose already ticked children are the same | A child can come or go behind the running one |
 | Write-conflict mode is a setting | A second write to a command key in a tick is always refused | One rule to learn |
-| A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it goes. A plugin writer makes the condition for their platform |
-| Typed ports from a closed type system | Five value types and a per-port check | Decided: typed ports come before outside behaviors do |
-| An authority model with roles | One holder of control, taken by any client | Decided: the authority layer is to be built |
-| Saving trees, revisions that identify content | Trees are files put in the folder by hand. Edits and revisions last until the Core restarts | Not built |
-| Restart: resume, fallback or idle | Fallback or idle | Resume needs the mission as flown to be saved |
+| A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it goes to the platform's plugin and the guard tree (ADR 0006) |
+| Typed ports from a closed type system | Five value types and a per-port check | Decided: ADR 0004 |
+| An authority model with roles | One holder of control, taken by any client | Decided: ADR 0003 |
+| Saving trees, revisions that identify content | Trees are files put in the folder by hand. Edits and revisions last until the Core restarts | Decided: ADR 0005 |
+| Restart: resume, fallback or idle | Fallback or idle | Decided: ADR 0007 |
+
+## Build order
+
+Decided Dec 15, 2026. One PR each unless it passes 1000 lines. Each changes a contract, so each
+needs Devon's approval.
+
+```mermaid
+flowchart LR
+  t["1 Values and types"] --> p["2 Typed port members"] --> w["3 Types in YAML and Triton"]
+  w --> l["4 Library: hash, save, node paths"] --> a["5 Mission arguments and result"]
+  a --> th["6 API thread"] --> au["7 Authority"] --> g["8 Guard tree and constraints"]
+  g --> sm["9 State machine, recovery, resume"] --> h["HoloOcean adapter"]
+```
+
+| # | PR | ADR | Why here |
+| --- | --- | --- | --- |
+| 1 to 3 | Types | 0004 | Every later contract carries typed values |
+| 4, 5 | Mission identity | 0005 | Resume, the guard tree and peer tasking name a mission by hash |
+| 6 | API thread | 0008 | Save compiles and writes to disk, which the tick must not pay for |
+| 7 | Authority | 0003 | The guard needs a supervisor |
+| 8 | Guard and constraints | 0006 | Removes `PlatformReady` and `max_seconds` from where they are |
+| 9 | State machine | 0007 | Needs the guard (clear to return) and the saved mission as flown |
 
 ## Not built
 
-Multi-agent (ADR 0002), a HoloOcean adapter, saving to the library, the authority layer, typed
-ports, per-node timing.
+Multi-agent (ADR 0002), a HoloOcean adapter, and everything in Build order.
