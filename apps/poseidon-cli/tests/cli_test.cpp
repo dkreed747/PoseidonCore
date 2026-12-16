@@ -94,7 +94,7 @@ TEST_F(CliTest, ListsTheCoreItsNodesAndItsTrees) {
   EXPECT_NE(nodes.find("subtree LoiterFor"), std::string::npos);
   EXPECT_EQ(done("trees"),
             "1  subtree  DriftFor\n2  subtree  LoiterFor\n3  mission  demo\n"
-            "4  mission  hop\n");
+            "4  mission  hop\n5  mission  slip\n");
   EXPECT_EQ(done("--core auv1 state"), "idle, 0 faults\n");
 }
 
@@ -189,6 +189,21 @@ TEST_F(CliTest, ListsTheTypesAndWritesAStructAsAMissionFileWould) {
             std::string::npos);
 }
 
+// `tree` shows the file the operator must mend, and `set` mends it.
+TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
+  EXPECT_EQ(done("tree slip"),
+            "slip revision 1\n1 MoveToWaypoint sped=? speed=\"fast\" (is no float)\n");
+  EXPECT_EQ(poseidon("set slip 1 sped speed")
+                .second.find("poseidon: refused, validation failed: "
+                             "node 1 (MoveToWaypoint): port 'target'"),
+            0);
+  EXPECT_EQ(done("set slip 1 sped speed 'target=[4, 0, 0]'"), "slip is at revision 2\n");
+  // A key and a default are written as a file writes them.
+  EXPECT_EQ(done("set slip 1 'speed=$nav.speed' 'radius=~'"), "slip is at revision 3\n");
+  EXPECT_EQ(done("tree slip"),
+            "slip revision 3\n1 MoveToWaypoint speed=$nav.speed target=[4.0, 0.0, 0.0]\n");
+}
+
 TEST_F(CliTest, SaysWhatItCannotDo) {
   EXPECT_TRUE(done("--help").starts_with("usage: poseidon"));
   for (const char* wrong :
@@ -202,7 +217,7 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
                            "binds ports"),
               std::string::npos);
   }
-  const std::array<std::pair<const char*, const char*>, 17> refused{{
+  const std::array<std::pair<const char*, const char*>, 19> refused{{
       {"set hop 1 speed=-3",
        "poseidon: refused, validation failed: node 1 (MoveToWaypoint): port "
        "'speed' must be a number above zero"},
@@ -213,6 +228,8 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
       {"set hop 1 speed=.inf", "poseidon: refused, validation failed: "},
       {"set hop 1 speed=fast", "poseidon: port 'speed' holds \"fast\", not the float wanted"},
       {"set hop 1 sped=2", "poseidon: 'MoveToWaypoint' has no port 'sped'. `poseidon nodes`"},
+      {"set hop 1 sped", "poseidon: 'MoveToWaypoint' has no port 'sped'. `poseidon nodes`"},
+      {"set hop 1 target={north: 60}", "poseidon: port 'target' is no value: "},
       {"set hop 9 speed=2", "poseidon: 'hop' has no node 9. `poseidon tree` has them"},
       {"insert demo 3 end Within 'band={hi: 2}'",
        "poseidon: port 'band' holds a field 'hi', not one of example.Band: low, high"},

@@ -199,6 +199,9 @@ std::optional<Type> made(const v1::TypeDescriptor& sent, const TypeTable& types)
   if (sent.kind() == v1::TYPE_KIND_ENUM) {
     return Type{Type::Enum, {}, sent.name(), {sent.labels().begin(), sent.labels().end()}};
   }
+  if (sent.kind() != v1::TYPE_KIND_STRUCT) {
+    return std::nullopt;
+  }
   Type type{Type::Struct, {}, sent.name()};
   for (const v1::FieldSpec& field : sent.fields()) {
     const std::optional<Type> held = from_wire(field.type(), types);

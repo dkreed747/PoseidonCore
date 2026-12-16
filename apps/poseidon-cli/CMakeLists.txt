@@ -12,6 +12,9 @@ file(COPY ${demo}/trees DESTINATION ${cli})
 file(COPY_FILE ${demo}/mission.yaml ${cli}/trees/demo.yaml)
 file(WRITE ${cli}/trees/hop.yaml
   "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: [4, 0, 0] } }\n")
+# A mission with what a hand slips in: a port its node lacks, and a value that is no number.
+file(WRITE ${cli}/trees/slip.yaml
+  "poseidon: 1\ntree: slip\nroot: { type: MoveToWaypoint, ports: { sped: 2, speed: fast } }\n")
 file(WRITE ${cli}/platform.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1 }\n")
 # A second library, whose only mission flies for minutes: library ID 1, which was DriftFor's.

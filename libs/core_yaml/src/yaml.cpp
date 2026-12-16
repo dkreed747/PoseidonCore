@@ -434,10 +434,10 @@ std::expected<TreeDef, std::vector<std::string>> from_yaml(std::string_view text
   return Parser{types}.parse(text);
 }
 
-std::expected<Value, std::string> literal_from_yaml(std::string_view text) {
+std::expected<Binding, std::string> binding_from_yaml(std::string_view text) {
   try {
     Budget budget;
-    return literal(document(text), budget).transform_error([](const std::string& why) {
+    return read(document(text), budget).transform_error([](const std::string& why) {
       return "is no value: it " + why;
     });
   } catch (const std::exception& error) {
