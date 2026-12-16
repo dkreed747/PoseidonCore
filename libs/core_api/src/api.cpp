@@ -204,10 +204,12 @@ struct Ports {
       } else if (const auto* value = std::get_if<Value>(&binding)) {
         msg::Value& literal = *port.mutable_literal();
         const Type* wanted = type(node.type, name);
-        if (const auto fitted =
-                wanted != nullptr ? coerce(*value, *wanted) : std::unexpected{std::string{}}) {
+        if (wanted == nullptr) {
+          continue;  // sent as nothing
+        }
+        if (const auto fitted = coerce(*value, *wanted)) {
           triton::to_wire(*fitted, *wanted, literal);
-        } else if (wanted != nullptr) {
+        } else {
           literal.set_string_value(to_text(*value));
         }
       }

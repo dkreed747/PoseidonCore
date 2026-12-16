@@ -29,9 +29,10 @@ flowchart LR
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| Time and duration on the wire | Nanoseconds, `time_ns` and `duration_ns`, as `Value` holds them: nothing is lost in a round trip | The ICD's milliseconds, which would round a typed value |
+| Time and duration on the wire | Nanoseconds, `time_ns` and `duration_ns`, as `Value` holds them: nothing is lost in a round trip. A time is then a 9 or 10 byte varint | The ICD's milliseconds, about 6 bytes, which would round a typed value. Matters on an acoustic link |
+| Text forms | An enum, a time, a duration and an id also take a `string_value`, as a file writes them: the wire and a file are read by one `coerce` | The ICD's ordinal and number only, refused otherwise |
 | Fields the ICD lacks | `TypeDescriptor.hash` and `FieldSpec.default_value`. A client checks one type, and shows a default, without Forge | Neither: a client hashes and guesses |
-| Hash size | 64 bits (FNV-1a), `fixed64` on the wire. The reviewer of part 1 called it free before the hash was sent anywhere | The ICD's `fixed32`: a clash among a few thousand types is likelier |
+| Hash size | 64 bits (FNV-1a), `fixed64` on the wire. The reviewer of part 1 called it free before the hash was sent anywhere. 4 bytes more wherever it repeats | The ICD's `fixed32`: a clash among a few thousand types is likelier |
 | A struct field sent as nothing | Its default, unless it is an optional: then it is nothing. Fields left off the end take their defaults | Refuse a short struct, so every client must send every field |
 | A literal for a port no node has | It cannot be read without a type. It is held as nothing, and the compiler says "no port" or "unknown node type" | A refusal of its own at the API |
 | The CLI | Next PR. It still sends and prints the old five shapes, which the Core reads as before | One PR over 1000 lines |
@@ -40,9 +41,10 @@ flowchart LR
 
 | Missing | Until then |
 | --- | --- |
-| `poseidon types`, struct literals in `set` and `insert` (part 4) | The CLI shows a struct as a list of its fields |
+| `poseidon types`, struct literals in `set` and `insert` (part 4) | The CLI prints a struct literal as nothing, and cannot write one |
 | A port's default and range in `catalog/nodes` | A client reads the node's description |
 | `set`, `map`, `expected` (#39, #40) | Their numbers stay reserved |
+| A size cap on a request before it is parsed (#80) | A request of tens of megabytes stalls the tick until the watchdog ends the Core |
 
 ## 2026-12-16 A mission file writes any type (build order 3, part 2 of 4: #38)
 
