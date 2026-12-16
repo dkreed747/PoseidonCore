@@ -2,6 +2,42 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-16 A position is a `nav.Point` (build order 3, part 5 of 5: #79, closes #29)
+
+```yaml
+# before                              # now
+ports: { target: [60, 40, 5] }        ports: { target: { north: 60, east: 40, depth: 5 } }
+```
+
+```cpp
+In<nav::Point> target_{this, "target", "Where to go", place};  // target_(ctx).north
+```
+
+**Decisions**
+
+| Decision | Why | Said before |
+| --- | --- | --- |
+| `nav::Point{north, east, depth}` is declared in `platform.hpp`, beside the profile that uses it | `nav.position` and every behavior's point are one type. A plugin gets it with Forge, with no library to link | ADR 0004: `nav.position` as a struct |
+| `nav.position`, `target`, `center` and the sim's `start` are a `nav.Point`. A list is refused: `port 'target' holds a list, not the nav.Point wanted: its fields are north, east, depth` | A field has a name, so `[east, north]` cannot be written by mistake. No second spelling to keep | They were `list<float>` |
+| The `Vec` alias is gone from `value.hpp` | Nothing is a bare vector of three any more. A list of floats is `std::vector<double>` | PR 25 kept it for this part |
+| Forge ABI 8 | A plugin built before reads `nav.position` as a list and would fail on its first tick | |
+
+**Defaults taken overnight, for Devon to confirm**
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| A point's field left out | 0, the type's default: `target: { north: 60 }` is on the surface, due north | Refuse a point not written in full. Needs the "required" marker that ADR 0004 left out |
+| `set demo 4 'target={north: 70}'` on a node that has a target | East and depth go to 0, as part 4 has it, and the help says so | Merge into what the node has now. Devon decides |
+| The sim's `current` | Stays `[north, east]`, a list of two | A `nav.Velocity` type, when a second thing needs one |
+| The HoloOcean bridge's JSON | `"start": [north, east, depth]` stays a list | The bridge is Python and reads no Forge type. A second reader of type descriptions for one field |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| A point checked field by field in a refusal | `port 'target' must be a point in real numbers` does not say which field is `nan` |
+| `Area`, `Waypoint` and the other shared types of ADR 0006 | They come with the guard tree, build order 8 |
+
 ## 2026-12-16 The CLI reads and writes every type (build order 3, part 4 of 5: #78)
 
 ```console

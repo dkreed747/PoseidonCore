@@ -10,15 +10,26 @@
 // keeps the last word: when `autopilot.engaged` is false it is not following the setpoints.
 namespace poseidon {
 
+namespace nav {
+// A place in the local frame, in metres. Depth is positive down, and 0 is the surface.
+struct Point {
+  double north = 0;
+  double east = 0;
+  double depth = 0;
+  bool operator==(const Point&) const = default;
+};
+POSEIDON_STRUCT(Point, "nav.Point", north, east, depth)
+}  // namespace nav
+
 // How long a profile key stays in force, in seconds.
 inline constexpr double kPlatformMaxAge = 1;
 
-// Frames and units: positions are [north, east, depth] in metres in a local frame, headings are
+// Frames and units: a position is a nav.Point, in metres in a local frame, headings are
 // degrees true in [0, 360), speeds are m/s.
 inline std::vector<Key> platform_telemetry() {
   const double max_age_s = kPlatformMaxAge;
   return {
-      telemetry("nav.position", type_of<Vec>(), "[north, east, depth], metres", max_age_s),
+      telemetry("nav.position", type_of<nav::Point>(), "Where the vehicle is", max_age_s),
       telemetry("nav.heading", Type::Float, "Degrees true", max_age_s),
       telemetry("nav.speed", Type::Float, "Speed over ground, m/s", max_age_s),
       telemetry("autopilot.engaged", Type::Bool,

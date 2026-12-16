@@ -90,7 +90,7 @@ TEST_F(CliTest, ListsTheCoreItsNodesAndItsTrees) {
   EXPECT_EQ(done("cores").find("auv1  5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50  core "), 0);
   const std::string nodes = done("nodes");
   EXPECT_NE(nodes.find("action MoveToWaypoint  "), std::string::npos);
-  EXPECT_NE(nodes.find("\n  input target list<float>  "), std::string::npos);
+  EXPECT_NE(nodes.find("\n  input target nav.Point  "), std::string::npos);
   EXPECT_NE(nodes.find("subtree LoiterFor"), std::string::npos);
   EXPECT_EQ(done("trees"),
             "1  subtree  DriftFor\n2  subtree  LoiterFor\n3  mission  demo\n"
@@ -131,23 +131,27 @@ TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
 }
 
 TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
-  EXPECT_EQ(done("tree hop"), "hop revision 1\n1 MoveToWaypoint target=[4.0, 0.0, 0.0]\n");
+  EXPECT_EQ(done("tree hop"),
+            "hop revision 1\n1 MoveToWaypoint target={north: 4.0, east: 0.0, depth: 0.0}\n");
   const std::string mine = "control is with this station, ";
   const std::string here = done("take").substr(mine.size(), 36);  // this station's ID
   EXPECT_EQ(done("start demo"), "demo started\n");
-  EXPECT_EQ(done("set demo 4 target=[30,20,5] speed=2"), "demo is at revision 2, live\n");
+  EXPECT_EQ(done("set demo 4 'target={north: 30, east: 20, depth: 5}' speed=2"),
+            "demo is at revision 2, live\n");
   const std::string added = done("insert 3 3 end MoveToWaypoint 'target=$nav.position'");
   EXPECT_TRUE(added.starts_with("demo is at revision 3, live, new node ")) << added;
   const std::string tree = done("tree demo");
   EXPECT_EQ(tree.find("demo revision 3\n1 Sequence memory=false\n  2 PlatformReady"), 0) << tree;
-  EXPECT_NE(tree.find("\n    4 MoveToWaypoint speed=2.0 target=[30.0, 20.0, 5.0]\n"),
-            std::string::npos);
+  EXPECT_NE(
+      tree.find("\n    4 MoveToWaypoint speed=2.0 target={north: 30.0, east: 20.0, depth: 5.0}\n"),
+      std::string::npos);
   EXPECT_TRUE(tree.ends_with(" MoveToWaypoint target=$nav.position\n")) << tree;
   EXPECT_EQ(done("remove demo " + added.substr(added.rfind(' ') + 1)),
             "demo is at revision 4, live\n");
   EXPECT_EQ(done("set demo 4 speed"), "demo is at revision 5, live\n");  // back to its default
-  EXPECT_NE(done("tree demo").find(" 4 MoveToWaypoint target=[30.0, 20.0, 5.0]\n"),
-            std::string::npos);
+  EXPECT_NE(
+      done("tree demo").find(" 4 MoveToWaypoint target={north: 30.0, east: 20.0, depth: 5.0}\n"),
+      std::string::npos);
 
   // A second station takes control. The first has kept its ID, and is refused all but a stop.
   const std::string there = other("take").second.substr(mine.size(), 36);
@@ -197,11 +201,12 @@ TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
                 .second.find("poseidon: refused, validation failed: "
                              "node 1 (MoveToWaypoint): port 'target'"),
             0);
-  EXPECT_EQ(done("set slip 1 sped speed 'target=[4, 0, 0]'"), "slip is at revision 2\n");
+  EXPECT_EQ(done("set slip 1 sped speed 'target={north: 4}'"), "slip is at revision 2\n");
   // A key and a default are written as a file writes them.
   EXPECT_EQ(done("set slip 1 'speed=$nav.speed' 'radius=~'"), "slip is at revision 3\n");
   EXPECT_EQ(done("tree slip"),
-            "slip revision 3\n1 MoveToWaypoint speed=$nav.speed target=[4.0, 0.0, 0.0]\n");
+            "slip revision 3\n1 MoveToWaypoint speed=$nav.speed target={north: 4.0, east: 0.0, "
+            "depth: 0.0}\n");
 }
 
 TEST_F(CliTest, SaysWhatItCannotDo) {
@@ -217,13 +222,15 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
                            "binds ports"),
               std::string::npos);
   }
-  const std::array<std::pair<const char*, const char*>, 19> refused{{
+  const std::array<std::pair<const char*, const char*>, 20> refused{{
       {"set hop 1 speed=-3",
        "poseidon: refused, validation failed: node 1 (MoveToWaypoint): port "
        "'speed' must be a number above zero"},
-      {"set hop 1 target=[30,20]",
+      {"set hop 1 'target={depth: -1}'",
        "poseidon: refused, validation failed: node 1 (MoveToWaypoint): "
-       "port 'target' must be [north, east, depth] in real numbers"},
+       "port 'target' must be at or below the surface"},
+      {"set hop 1 target=[30,20]",
+       "poseidon: port 'target' holds a list, not the nav.Point wanted"},
       {"set hop 1 speed=.nan", "poseidon: refused, validation failed: "},
       {"set hop 1 speed=.inf", "poseidon: refused, validation failed: "},
       {"set hop 1 speed=fast", "poseidon: port 'speed' holds \"fast\", not the float wanted"},

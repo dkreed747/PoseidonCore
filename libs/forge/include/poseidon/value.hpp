@@ -217,9 +217,6 @@ T from_value(const Value& value) {
   }
 }
 
-// The old spelling of a list of floats. A position is [north, east, depth].
-using Vec = std::vector<double>;
-
 // ---- The conversions. Nothing below is for a plugin author to call. ----
 namespace detail {
 

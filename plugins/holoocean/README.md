@@ -49,7 +49,7 @@ The Io's are in the platform file, all optional: `vehicle`, the one this Core dr
 and the bridge's `host` (`host.docker.internal`, the machine outside the container) and UDP
 `port` (7500).
 
-The world's are in the bridge's JSON file. Positions are `[north, east, depth]`, as in the profile.
+The world's are in the bridge's JSON file. Positions there are lists, `[north, east, depth]`: the bridge is Python and reads no Forge type.
 
 | Setting | |
 | --- | --- |

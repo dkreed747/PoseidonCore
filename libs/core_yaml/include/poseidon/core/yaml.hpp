@@ -38,8 +38,7 @@ namespace poseidon {
 //   an id          123e4567-e89b-12d3-a456-426614174000
 //   nothing        ~                         inside a list or a map, for an optional
 //
-// The catalog has each port's type. No port of the prebuilt behaviors takes a struct yet: a
-// position is still `[north, east, depth]`, a list<float>.
+// The catalog has each port's type. A position is a nav.Point: `{ north: 30, east: 20, depth: 5 }`.
 //
 // A type is named bool, int, float, string, id, time, duration, optional<T>, list<T>, or by the
 // `namespace.Name` of a struct or enum that a plugin declares.

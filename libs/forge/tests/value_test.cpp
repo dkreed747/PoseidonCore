@@ -85,6 +85,7 @@ POSEIDON_STRUCT(Chart, "nav.Chart", scale)
 
 namespace {
 using namespace poseidon;
+using Floats = std::vector<double>;
 using nav::Gait;
 using nav::Point;
 using nav::Waypoint;
@@ -192,7 +193,7 @@ TEST(Value, APlainValueGoesInAndComesBackTheSame) {
   EXPECT_EQ(from_value<Time>(Value{now}), now);
   EXPECT_EQ(from_value<Duration>(Value{Duration{5}}), Duration{5});
   EXPECT_EQ(from_value<Id>(Value{Id{{1, 2, 3}}}), (Id{{1, 2, 3}}));
-  EXPECT_EQ(from_value<Vec>(Value{Vec{1, 2}}), (Vec{1, 2}));
+  EXPECT_EQ(from_value<Floats>(Value{Floats{1, 2}}), (Floats{1, 2}));
   EXPECT_EQ(from_value<std::optional<int>>(Value{7}), 7);
 }
 
@@ -232,7 +233,7 @@ std::string refusal(const Value& value) {
 TEST(Value, ARefusalSaysWhatWasHeldAndWhatWasWanted) {
   EXPECT_EQ(refusal<int>(Value{1.5}), "holds a float, not the int wanted");
   EXPECT_EQ(refusal<double>(Value{}), "holds nothing, not the float wanted");
-  EXPECT_EQ(refusal<Point>(Value{Vec{1, 2, 3}}), "holds a list, not the nav.Point wanted");
+  EXPECT_EQ(refusal<Point>(Value{Floats{1, 2, 3}}), "holds a list, not the nav.Point wanted");
   EXPECT_EQ(refusal<std::vector<Point>>(Value{List{Point{}, Record{{"north", 1.0}}}}),
             "field '[1]' does not hold a nav.Point");
   EXPECT_EQ(refusal<Waypoint>(Value{Record{{"at", 1.0}}}), "does not hold a nav.Waypoint");
@@ -272,8 +273,8 @@ TEST(Coerce, PutsAValueInItsTypesForm) {
   EXPECT_FALSE(coerce(Value{Duration{1}}, Type::Time));
   EXPECT_EQ(coerce(Value{}, type_of<std::optional<double>>()), Value{});
   EXPECT_EQ(coerce(Value{2}, type_of<std::optional<double>>()), Value{2.0});
-  EXPECT_EQ(coerce(Value{List{1, 2.5}}, type_of<Vec>()), (Value{Vec{1, 2.5}}));
-  EXPECT_FALSE(coerce(Value{List{1, true}}, type_of<Vec>()));
+  EXPECT_EQ(coerce(Value{List{1, 2.5}}, type_of<Floats>()), (Value{Floats{1, 2.5}}));
+  EXPECT_FALSE(coerce(Value{List{1, true}}, type_of<Floats>()));
   EXPECT_EQ(coerce(Value{std::string{"Survey"}}, type_of<Gait>()), Value{Gait::Survey});
   EXPECT_FALSE(coerce(Value{std::string{"Hover"}}, type_of<Gait>()));
   // Nothing fits a malformed type.
@@ -327,7 +328,7 @@ TEST(Coerce, ARefusalNamesTheFieldAndWhatItHeld) {
     return coerce(value, type).error_or("fits");
   };
   EXPECT_EQ(refusal(Value{3.5}, Type::Int), "holds a float, not the int wanted");
-  EXPECT_EQ(refusal(Value{Vec{1, 2, 3}}, point),
+  EXPECT_EQ(refusal(Value{Floats{1, 2, 3}}, point),
             "holds a list, not the nav.Point wanted: its fields are north, east, depth");
   EXPECT_EQ(refusal(Value{Record{{"north", 1}, {"up", 4}}}, point),
             "holds a field 'up', not one of nav.Point: north, east, depth");

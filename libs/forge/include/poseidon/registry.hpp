@@ -22,7 +22,7 @@
 namespace poseidon {
 
 // Bumped on any change that breaks a built plugin. The Core refuses a plugin built for another.
-inline constexpr int kForgeAbi = 7;  // 7: a type's hash is 64 bits
+inline constexpr int kForgeAbi = 8;  // 8: nav.position is a nav.Point
 
 struct NodeManifest {
   std::string name;  // the `type:` in a tree

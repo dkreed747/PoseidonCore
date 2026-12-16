@@ -149,7 +149,7 @@ struct ApiTest : testing::Test {
     msg::PortBinding binding;
     binding.set_port("target");
     for (const double item : {north, 0.0, 0.0}) {
-      binding.mutable_literal()->mutable_list_value()->add_items()->set_float_value(item);
+      binding.mutable_literal()->mutable_struct_value()->add_items()->set_float_value(item);
     }
     return binding;
   }
@@ -285,8 +285,8 @@ TEST_F(ApiTest, ListsWhoItIsAndWhatItCanDo) {
   ASSERT_GT(move.ports_size(), 0);
   EXPECT_EQ(move.ports(0).name(), "target");
   EXPECT_EQ(move.ports(0).direction(), msg::PORT_DIRECTION_INPUT);
-  EXPECT_EQ(move.ports(0).type().kind(), msg::TYPE_KIND_LIST);
-  EXPECT_EQ(move.ports(0).type().element().kind(), msg::TYPE_KIND_FLOAT);
+  EXPECT_EQ(move.ports(0).type().kind(), msg::TYPE_KIND_STRUCT);
+  EXPECT_EQ(move.ports(0).type().name(), "nav.Point");
   EXPECT_EQ(nodes["LoiterFor"].kind(),
             msg::NODE_KIND_SUBTREE);  // a saved subtree is a node type too
   EXPECT_EQ(nodes["LoiterFor"].ports_size(), 3);
@@ -572,12 +572,12 @@ TEST_F(ApiTest, RefusesABadValueInALiveEditAndTheMissionFliesOn) {
   EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
 
-  msg::PortBinding flat = target(30);  // a point without its depth
-  flat.mutable_literal()->mutable_list_value()->mutable_items()->RemoveLast();
+  msg::PortBinding high = target(30);  // a point in the air
+  high.mutable_literal()->mutable_struct_value()->mutable_items(2)->set_float_value(-1);
   const std::vector<std::pair<msg::PortBinding, std::string>> bad{
       {speed(-3), "node 3 (MoveToWaypoint): port 'speed' must be a number above zero"},
       {speed(std::numeric_limits<double>::infinity()), "port 'speed' must be a number above zero"},
-      {flat, "port 'target' must be [north, east, depth] in real numbers"}};
+      {high, "port 'target' must be at or below the surface"}};
   for (const auto& [binding, why] : bad) {
     // Beside a good op, which is refused with it. Node 2 is the leg being flown.
     const auto refused = edit(route, {set(3, target(14)), set(2, binding), set(3, binding)}, 1);

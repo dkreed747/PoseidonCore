@@ -25,7 +25,7 @@
 // plugins/holoocean/README.md. Each is the whole state, so the next one replaces a lost one.
 namespace {
 using poseidon::Value;
-using poseidon::Vec;
+using poseidon::nav::Point;
 using Clock = std::chrono::steady_clock;
 
 constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
@@ -164,15 +164,15 @@ class HoloOcean final : public poseidon::Io {
   // Pushes the vehicle's state. False, and nothing is pushed, if the datagram is not a whole one.
   bool publish(const std::string& datagram) {
     std::istringstream text{datagram};
-    Vec position(3);
+    Point position;
     double heading = 0;
     double speed = 0;
     double battery = 0;
     bool engaged = false;
     bool payload = false;
     bool connected = false;
-    text >> position[0] >> position[1] >> position[2] >> heading >> speed >> engaged >> battery >>
-        payload >> connected;
+    text >> position.north >> position.east >> position.depth >> heading >> speed >> engaged >>
+        battery >> payload >> connected;
     if (!text) {
       return false;
     }
