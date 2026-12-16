@@ -4,6 +4,7 @@ on:
     branches: [main]
   pull_request:
 
+# The token can only read the code. A job that needs more asks for it itself.
 permissions:
   contents: read
 
@@ -16,16 +17,19 @@ jobs:
     name: Secret detection
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact
 
   build:
     name: Format, tidy, build, test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build the toolchain image
         run: docker build -f docker/Dockerfile --target toolchain -t poseidon-toolchain .
       - name: clang-format
@@ -42,7 +46,9 @@ jobs:
         # asan is AddressSanitizer with UndefinedBehaviorSanitizer. tsan is ThreadSanitizer.
         preset: [asan, tsan]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build the toolchain image
         run: docker build -f docker/Dockerfile --target toolchain -t poseidon-toolchain .
       # ThreadSanitizer cannot map its shadow memory under the runner's 32 bits of address
@@ -56,7 +62,9 @@ jobs:
     name: Images and plugin mount
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build the runtime, demo and workbench images
         run: |
           docker compose -f deploy/compose.yaml build
@@ -78,7 +86,7 @@ jobs:
       - name: Serve the Core and fly the demo from the CLI
         timeout-minutes: 5
         run: demo/live.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: demo-track
           path: demo/out/
