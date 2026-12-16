@@ -35,14 +35,19 @@ class TickContext {
   [[nodiscard]] virtual std::size_t child_count() const = 0;
   virtual Status tick_child(std::size_t index) = 0;
 
-  // An input port's value. Throws if it has none, which fails the node with a fault.
+  // An input port's value as a plain C++ type. Throws if it has none, which fails the node with
+  // a fault.
   template <class T>
   [[nodiscard]] T get(std::string_view port) const {
     const Value* value = input(port);
     if (value == nullptr) {
       throw std::runtime_error("input port '" + std::string{port} + "' has no value");
     }
-    return std::get<T>(*value);
+    try {
+      return from_value<T>(*value);
+    } catch (const std::exception& error) {
+      throw std::runtime_error("input port '" + std::string{port} + "' " + error.what());
+    }
   }
 };
 

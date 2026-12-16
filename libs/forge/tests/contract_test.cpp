@@ -99,17 +99,6 @@ TEST(Condition, MapsBoolToStatus) {
   EXPECT_EQ(condition.tick(ctx), Status::Success);
 }
 
-TEST(Value, TypesHaveNamesAndOnlyIntWidensToFloat) {
-  for (const Type type : {Type::Bool, Type::Int, Type::Float, Type::String, Type::Vec}) {
-    EXPECT_EQ(type_from_name(type_name(type)), type);
-  }
-  EXPECT_FALSE(type_from_name("heading"));
-  EXPECT_EQ(type_of(Value{Vec{1, 2}}), Type::Vec);
-  EXPECT_EQ(coerce(Value{std::int64_t{3}}, Type::Float), Value{3.0});
-  EXPECT_FALSE(coerce(Value{3.5}, Type::Int));
-  EXPECT_FALSE(coerce(Value{std::string{"3"}}, Type::Float));
-}
-
 NodeManifest countdown(std::string name, Value ticks) {
   return {.name = std::move(name),
           .kind = Kind::Action,

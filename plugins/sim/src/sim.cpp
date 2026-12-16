@@ -40,13 +40,17 @@ poseidon::Settings merged(const poseidon::Settings& given) {
     if (known == all.end()) {
       throw std::invalid_argument("sim: unknown setting '" + name + "'");
     }
-    std::optional<Value> fitted = poseidon::coerce(value, poseidon::type_of(known->second));
-    const auto* list = fitted ? std::get_if<Vec>(&*fitted) : nullptr;
-    if (!fitted || (list != nullptr && list->size() != std::get<Vec>(known->second).size())) {
+    // A setting is a number or a list of numbers, as its default is.
+    const auto* shape = std::get_if<poseidon::List>(&known->second);
+    std::optional<Value> fitted = poseidon::coerce(
+        value, shape == nullptr ? poseidon::Type::Float : poseidon::type_of<Vec>());
+    const auto* list = fitted ? std::get_if<poseidon::List>(&*fitted) : nullptr;
+    if (!fitted || (list != nullptr && list->size() != shape->size())) {
       throw std::invalid_argument("sim: setting '" + name + "' has the wrong type or length");
     }
-    if (list != nullptr &&
-        !std::ranges::all_of(*list, [](double each) { return std::isfinite(each); })) {
+    if (list != nullptr && !std::ranges::all_of(*list, [](const Value& each) {
+          return std::isfinite(std::get<double>(each));
+        })) {
       throw std::invalid_argument("sim: setting '" + name + "' is out of range");
     }
     // Rates, powers and capacity are never negative, and only the heading may be any angle.
@@ -77,7 +81,7 @@ class Sim final : public poseidon::Io {
   Sim(poseidon::Ingest& ingest, const poseidon::Settings& settings)
       : ingest_{&ingest},
         set_{merged(settings)},
-        position_{std::get<Vec>(set_.at("start"))},
+        position_{from_value<Vec>(set_.at("start"))},
         heading_{wrapped(num("heading"))},
         battery_{num("battery")} {
     move(0);
@@ -120,7 +124,7 @@ class Sim final : public poseidon::Io {
 
   // Moves for `step` seconds at the present speed and heading, then reports the new state.
   void move(double step) {
-    const Vec& current = std::get<Vec>(set_.at("current"));
+    const Vec& current = from_value<Vec>(set_.at("current"));
     const double radians = heading_ * std::numbers::pi / 180;
     const double north = (speed_ * std::cos(radians)) + current[0];
     const double east = (speed_ * std::sin(radians)) + current[1];

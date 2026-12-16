@@ -2,6 +2,71 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-16 Values and types (ADR 0004, build order 1)
+
+The blackboard held five types. It now holds one value form that carries any plugin's struct, and
+the Core reads it with no plugin code. Ports and files still use the old spellings until build
+order 2 and 3.
+
+```cpp
+struct Waypoint { Point at; double radius; };
+POSEIDON_STRUCT(Waypoint, "nav.Waypoint", at, radius)   // the one line an author adds
+
+Value value = Waypoint{{10, 0, 5}, 2};                  // in
+auto waypoint = ctx.get<Waypoint>("target");            // out
+```
+
+```mermaid
+flowchart LR
+  plain["Plain C++<br/>struct, enum, vector, optional"] -->|"Convert&lt;T&gt;"| value["Value<br/>fields by name"]
+  plain -->|"type_of&lt;T&gt;()"| type["Type<br/>kind, name, fields"]
+  file["A file or a client<br/>any field order, ints for floats"] -->|"coerce(value, type)"| value
+  type --> table["Registry::types()<br/>one description per name"]
+```
+
+**Decisions**
+
+| Decision | Why | ADR 0004 said |
+| --- | --- | --- |
+| In memory a struct value is its fields by name, an enum value is its symbol | A value prints without its type, and a file's map reads into one before any type is known. This is not the wire form: see below | Self-describing |
+| `Value` has ten shapes. `Type` says which a port takes. `coerce` is the only place the two meet | YAML, the wire and the blackboard already called `coerce` at every edge | One closed form |
+| `Type` is a value compared field by field. The registry keeps one per name and refuses a second description at load | Two plugins that disagree on `nav.Point` are caught before either runs | Name plus a hash. The hash comes with the wire, build order 3 |
+| A plain value converts to `Value` on its own, always by its description. Back is `from_value<T>` or `ctx.get<T>` | `{"target", Waypoint{...}}` in a test or a default reads as what it is. An int that does not fit throws, in and out | Forge converts at the port |
+| The macro takes member names, and Forge binds each by name. A field left out, a stray comma or a field type Poseidon cannot carry stops the build with a sentence that says so | A list bound by position would swap two doubles in silence | One field list |
+| `Type::Float` still works: a kind converts to its type | Ninety call sites did not change. Build order 2 replaces them | |
+| A file still names only `bool`, `int`, `float`, `string` and `vec`, which is `list<float>`. Errors and the catalog say `list<float>` | The YAML format does not change here. Removing `vec` needs struct literals in a file, so it goes with build order 3 | `vec` goes |
+| A struct or enum name is identifiers joined by dots, a field or symbol is an identifier | Names go into YAML and onto the wire next, where `list<nav.Point>` must not be a struct's name | `namespace.Name` |
+| Forge ABI 3 now | A plugin built before this would be read wrongly | ABI 3 |
+
+**Cost, measured** (release build, this machine)
+
+| | ns |
+| --- | --- |
+| Read a float | under 1 |
+| Read a `Waypoint` (four floats, nested) | 17 |
+| Make a `Waypoint` value | 86 |
+| The blackboard's check on writing it | 228 |
+
+A tick is 100 ms, so no cache.
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| `set`, `map`, `expected` | Designed in the ICD's "Values and types": a set is a sorted list, a map a sorted list of `[key, value]` pairs, an expected is `[ok, value or error]`. Built when first used, in the shapes `Value` has, each a kind added after `Enum` |
+| The wire form of a value (build order 3) | The ICD's stands: no field names, an enum as its ordinal, a struct's values in declared order, so team topics stay small. The Core converts at the API with the type table. The ICD carries time and duration in ms and `Value` holds ns, so one of the two must change for a round trip |
+| `nav.position` as a struct (ADR 0004 call 5) | Still `list<float>` in the platform profile. It changes with `vec`, in build order 3 |
+| A struct field marked as the instance key (ADR 0002) | Team milestone. `Type` has no place for it, so adding it then changes `Type` and bumps the Forge ABI |
+| A version in the type table | ADR 0004's table has one. Here a changed struct is a different type under the same name, refused at load |
+| A struct that holds itself (a tree of tasks) | `type_of` throws, so the plugin is refused at load |
+| A struct port in `plugins/example` and the README's "Write a plugin" | With build order 2, which rewrites both for typed port members. Until then the author's rules are at the top of `value.hpp` |
+| The field's name in a refusal | "holds a float, not the int wanted" names the port, not the field inside a struct |
+| An enum told apart from a string by the value alone | `"Run"` fits `nav.Gait`, and a `Gait` fits a string key. The type tells them apart |
+| Structs, enums, `id`, `time`, `duration` in YAML and Triton (build order 3) | `to_yaml` refuses them, the catalog sends their kind unset. Nothing in the tree uses one yet |
+| Typed port members (build order 2) | `in("target", type_of<Waypoint>(), ...)` |
+| Why a value does not fit | "takes a nav.Waypoint", not which field |
+| A field added without breaking saved missions | A changed struct is a different type |
+
 ## 2026-12-15 The platform file names the Io that runs
 
 Sixth fix from the prototype review. The engine made every registered Io, and the simulator is

@@ -93,7 +93,7 @@ TreeDef whole(const Registry& registry, const Library& library, const std::strin
 
 // A Core setting from the configuration file, as the type it must have.
 template <class T>
-T setting(const Settings::value_type& entry, Type type) {
+T setting(const Settings::value_type& entry, const Type& type) {
   const std::optional<Value> fitted = coerce(entry.second, type);
   if (!fitted) {
     throw std::runtime_error("core setting '" + entry.first + "' has the wrong type");
@@ -319,7 +319,7 @@ struct Recorder {
     for (const Event& event : events) {
       if (const auto* written = std::get_if<KeyWritten>(&event)) {
         if (written->key == "nav.position") {
-          position = std::get<Vec>(written->value);
+          position = from_value<Vec>(written->value);
         }
       } else if (const auto* changed = std::get_if<StatusChanged>(&event)) {
         if (changed->status == Status::Running && !leaves[first + changed->node].empty()) {

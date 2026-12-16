@@ -25,7 +25,7 @@ Registry make_registry() {
       .name = "GoTo",
       .kind = Kind::Action,
       .description = "",
-      .ports = {in("target", Type::Vec, "north, east, depth in metres"),
+      .ports = {in("target", type_of<Vec>(), "north, east, depth in metres"),
                 in("speed", Type::Float, "m/s", 1.0), in("tries", Type::Int, "", std::int64_t{1}),
                 in("note", Type::String, "", std::string{}), out("done", Type::Bool, "")},
       .make = make<GoTo>});
@@ -156,8 +156,9 @@ root:
   const Registry registry = make_registry();
   const auto tree = compile(*def, registry);
   ASSERT_FALSE(tree.has_value());
-  EXPECT_EQ(tree.error(), (std::vector<std::string>{"node 2 (GoTo): port 'target' takes a vec",
-                                                    "node 3 (Warp): unknown node type"}));
+  EXPECT_EQ(tree.error(),
+            (std::vector<std::string>{"node 2 (GoTo): port 'target' takes a list<float>",
+                                      "node 3 (Warp): unknown node type"}));
 }
 
 TEST(Yaml, AFileThatIsNotAMissionIsRejected) {
@@ -272,9 +273,9 @@ std::vector<std::string> errors_of(std::string_view mission, const Library& libr
 TEST(Subtree, ASubtreeFileHasAnInterfaceAndRoundTrips) {
   const auto leg = from_yaml(kLeg);
   ASSERT_TRUE(leg.has_value()) << leg.error().front();
-  EXPECT_TRUE(leg->interface ==
-              (std::vector<Port>{in("target", Type::Vec, ""), in("speed", Type::Float, "m/s", 2.0),
-                                 out("done", Type::Bool, "")}));
+  EXPECT_TRUE(leg->interface == (std::vector<Port>{in("target", type_of<Vec>(), ""),
+                                                   in("speed", Type::Float, "m/s", 2.0),
+                                                   out("done", Type::Bool, "")}));
   const auto loaded = from_yaml(to_yaml(*leg));
   ASSERT_TRUE(loaded.has_value()) << loaded.error().front();
   EXPECT_TRUE(*loaded == *leg) << to_yaml(*leg);
@@ -364,7 +365,7 @@ root:
 )",
                       library),
             (std::vector<std::string>{
-                "node 1 (Leg): no port 'sped'", "node 1 (Leg): port 'target' takes a vec",
+                "node 1 (Leg): no port 'sped'", "node 1 (Leg): port 'target' takes a list<float>",
                 "node 1 (Leg): port 'done' is an output and cannot take a literal",
                 "node 4 (Leg): port 'target' is required",
                 "node 4 (Leg): port 'speed' is a float but key 'name' is a string",

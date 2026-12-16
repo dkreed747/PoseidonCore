@@ -37,7 +37,7 @@ struct World : poseidon::Ingest, poseidon::Commands {
 
   template <class T>
   [[nodiscard]] T at(std::string_view key) const {
-    return std::get<T>(seen.find(key)->second);
+    return poseidon::from_value<T>(seen.find(key)->second);
   }
   [[nodiscard]] Vec position() const { return at<Vec>("nav.position"); }
 };
@@ -70,7 +70,8 @@ TEST_F(SimTest, ReportsEveryProfileKeyFromTheStart) {
   ASSERT_EQ(world.seen.size(), manifest.telemetry.size());
   for (const poseidon::Key& key : manifest.telemetry) {
     ASSERT_TRUE(world.seen.contains(key.name)) << key.name;
-    EXPECT_EQ(poseidon::type_of(world.seen.at(key.name)), key.type) << key.name;
+    EXPECT_EQ(poseidon::coerce(world.seen.at(key.name), key.type), world.seen.at(key.name))
+        << key.name;
   }
   EXPECT_EQ(world.position(), (Vec{5, 6, 7}));
   EXPECT_EQ(world.at<double>("nav.heading"), 45);  // an int setting is taken as a float
@@ -191,7 +192,7 @@ TEST_F(SimTest, TheSameTicksGiveTheSameTrack) {
   const auto first = mission();
   EXPECT_EQ(mission(), first);
   // Pinned, so a change to the model or its integration order shows up here.
-  const Vec& end = std::get<Vec>(first.at("nav.position"));
+  const Vec& end = from_value<Vec>(first.at("nav.position"));
   EXPECT_NEAR(end[0], -9.451640, 1e-6);
   EXPECT_NEAR(end[1], 21.066513, 1e-6);
   EXPECT_NEAR(end[2], 4, 1e-6);
@@ -239,7 +240,7 @@ TEST_F(SimTest, UnderTheEngineItStopsAndSurfacesOnceTheSetpointsAgeOut) {
     for (const poseidon::Event& event : events) {
       const auto* written = std::get_if<poseidon::KeyWritten>(&event);
       if (written != nullptr && written->key == "nav.position") {
-        position = std::get<Vec>(written->value);
+        position = from_value<Vec>(written->value);
       } else if (written != nullptr && written->key == "nav.speed") {
         speed = std::get<double>(written->value);
       }

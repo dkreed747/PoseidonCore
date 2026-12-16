@@ -47,11 +47,20 @@ zenoh::Encoding encoding(const google::protobuf::Message& message) {
   return zenoh::Encoding{"application/protobuf;" + message.GetTypeName()};
 }
 
+// A type as the catalog shows it. Only the kinds the wire has (ADR 0004, build order 3).
+void show(msg::TypeRef& sent, const Type& type) {
+  static constexpr std::array kKinds{msg::TYPE_KIND_BOOL, msg::TYPE_KIND_INTEGER,
+                                     msg::TYPE_KIND_FLOAT, msg::TYPE_KIND_STRING};
+  if (type.kind == Type::List) {
+    sent.set_kind(msg::TYPE_KIND_LIST);
+    show(*sent.mutable_element(), type.args.front());
+  } else if (std::to_underlying(type.kind) < kKinds.size()) {
+    sent.set_kind(kKinds.at(std::to_underlying(type.kind)));
+  }
+}
+
 void describe(msg::NodeManifest& node, const std::string& type, msg::NodeKind kind,
               const std::vector<Port>& ports) {
-  static constexpr std::array kKinds{msg::TYPE_KIND_BOOL, msg::TYPE_KIND_INTEGER,
-                                     msg::TYPE_KIND_FLOAT, msg::TYPE_KIND_STRING,
-                                     msg::TYPE_KIND_LIST};  // in the order of Type
   node.set_type(type);
   node.set_kind(kind);
   for (const Port& port : ports) {
@@ -60,10 +69,7 @@ void describe(msg::NodeManifest& node, const std::string& type, msg::NodeKind ki
     spec.set_direction(port.direction == Port::Direction::In ? msg::PORT_DIRECTION_INPUT
                                                              : msg::PORT_DIRECTION_OUTPUT);
     spec.set_description(port.description);
-    spec.mutable_type()->set_kind(kKinds.at(std::to_underlying(port.type)));
-    if (port.type == Type::Vec) {
-      spec.mutable_type()->mutable_element()->set_kind(msg::TYPE_KIND_FLOAT);
-    }
+    show(*spec.mutable_type(), port.type);
   }
 }
 
@@ -162,27 +168,29 @@ std::optional<Binding> read(const msg::PortBinding& sent) {
     items.push_back(item.has_int_value() ? static_cast<double>(item.int_value())
                                          : item.float_value());
   }
-  return Value{std::move(items)};
+  return Value{items};
+}
+// A literal. Only the shapes the wire has (ADR 0004, build order 3): the rest are sent unset.
+void show(msg::Value& sent, const Value& value) {
+  if (const auto* flag = std::get_if<bool>(&value)) {
+    sent.set_bool_value(*flag);
+  } else if (const auto* whole = std::get_if<std::int64_t>(&value)) {
+    sent.set_int_value(*whole);
+  } else if (const auto* real = std::get_if<double>(&value)) {
+    sent.set_float_value(*real);
+  } else if (const auto* text = std::get_if<std::string>(&value)) {
+    sent.set_string_value(*text);
+  } else if (const auto* list = std::get_if<List>(&value)) {
+    for (const Value& item : *list) {
+      show(*sent.mutable_list_value()->add_items(), item);
+    }
+  }
 }
 void show(msg::PortBinding& sent, const Binding& binding) {
   if (const auto* ref = std::get_if<Ref>(&binding)) {
     sent.set_key(ref->key);
   } else if (const auto* value = std::get_if<Value>(&binding)) {
-    msg::Value& literal = *sent.mutable_literal();
-    if (const auto* flag = std::get_if<bool>(value)) {
-      literal.set_bool_value(*flag);
-    } else if (const auto* whole = std::get_if<std::int64_t>(value)) {
-      literal.set_int_value(*whole);
-    } else if (const auto* real = std::get_if<double>(value)) {
-      literal.set_float_value(*real);
-    } else if (const auto* text = std::get_if<std::string>(value)) {
-      literal.set_string_value(*text);
-    } else {
-      msg::ValueList& list = *literal.mutable_list_value();
-      for (const double item : std::get<Vec>(*value)) {
-        list.add_items()->set_float_value(item);
-      }
-    }
+    show(*sent.mutable_literal(), *value);
   }
 }
 // A node and all below it. A request's node has no ID yet, whatever it says.

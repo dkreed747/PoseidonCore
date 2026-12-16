@@ -97,5 +97,5 @@ running, it and all below it are stopped with `Edited`.
 | --- | --- |
 | A bound on how long one node may run | The watchdog bounds the whole tick |
 | That samples pushed together are latched together | Each key is latched alone |
-| Typed checks between a port and the key bound to it, beyond the five value types | `bool`, `int`, `float`, `string`, `vec` |
+| A struct or an enum in a mission file or over the API | The blackboard holds them. Files and the wire carry `bool`, `int`, `float`, `string`, `vec` |
 | State across a restart | The Core knows only that a mission was interrupted |
