@@ -215,25 +215,19 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
 }
 
 // Writes its two setpoints every tick, for as long as the mission runs.
-struct Cruise : poseidon::Node {
-  poseidon::Status tick(poseidon::TickContext& ctx) override {
-    ctx.output("speed", 1.0);
-    ctx.output("depth", 5.0);
+struct Cruise : poseidon::Action {
+  poseidon::Out<double> speed{this, "speed", "", poseidon::Ref{"autopilot.speed"}};
+  poseidon::Out<double> depth{this, "depth", "", poseidon::Ref{"autopilot.depth"}};
+  poseidon::Status on_start(poseidon::TickContext& ctx) override { return on_tick(ctx); }
+  poseidon::Status on_tick(poseidon::TickContext& ctx) override {
+    speed(ctx, 1.0);
+    depth(ctx, 5.0);
     return poseidon::Status::Running;
   }
 };
 
 TEST_F(SimTest, UnderTheEngineItStopsAndSurfacesOnceTheSetpointsAgeOut) {
-  using poseidon::out;
-  using poseidon::Ref;
-  using poseidon::Type;
-  registry.add(
-      poseidon::NodeManifest{.name = "Cruise",
-                             .kind = poseidon::Kind::Action,
-                             .description = "",
-                             .ports = {out("speed", Type::Float, "", Ref{"autopilot.speed"}),
-                                       out("depth", Type::Float, "", Ref{"autopilot.depth"})},
-                             .make = poseidon::make<Cruise>});
+  registry.add<Cruise>("Cruise", "");
   Vec position;
   double speed = 0;
   const auto sink = [&](double /*now*/, const std::vector<poseidon::Event>& events) {

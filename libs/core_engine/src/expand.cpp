@@ -108,11 +108,11 @@ class Expander {
     } else if (const auto* ref = std::get_if<Ref>(&binding)) {
       // A key nothing declares is the compiler's to report, at the node that needs it.
       const auto& keys = world_.contains(ref->key) ? world_ : made_.keys;
-      if (const auto key = keys.find(ref->key); key != keys.end() && key->second != port.type) {
+      if (const auto key = keys.find(ref->key); key != keys.end() && !binds(port, key->second)) {
         errors_.push_back(std::format("{}port '{}' is a {} but key '{}' is a {}", where, port.name,
                                       type_name(port.type), ref->key, type_name(key->second)));
       }
-    } else if (input) {
+    } else if (!may_be_unbound(port)) {
       errors_.push_back(std::format("{}port '{}' is required", where, port.name));
     }
     return binding;

@@ -100,7 +100,7 @@ class Compiler {
       const std::optional<std::size_t> key = board_.find(ref->key);
       if (!key) {
         errors_.push_back(where + "needs key '" + ref->key + "', which nothing declares");
-      } else if (const Slot& slot = board_.slot(*key); slot.key.type != port.type) {
+      } else if (const Slot& slot = board_.slot(*key); !binds(port, slot.key.type)) {
         errors_.push_back(where + "is a " + std::string{type_name(port.type)} + " but key '" +
                           ref->key + "' is a " + std::string{type_name(slot.key.type)});
       } else if (!input && slot.role == Slot::Role::Telemetry) {
@@ -109,7 +109,7 @@ class Compiler {
         (input ? read_ : written_).insert(*key);
         return *key;
       }
-    } else if (input) {
+    } else if (!may_be_unbound(port)) {
       errors_.push_back(where + "is required");
     }
     return Unbound{};

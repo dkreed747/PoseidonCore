@@ -28,11 +28,12 @@ struct Scripted : Node {
   explicit Scripted(Script& script) : script{&script} {}
   Status tick(TickContext& ctx) override {
     ++script->ticks;
-    ctx.output("flag", script->flag);
+    flag(ctx, script->flag);
     return script->says;
   }
   void stop(TickContext& /*ctx*/, StopReason /*why*/) override { ++script->stops; }
   Script* script;
+  Out<bool> flag{this, "flag", ""};
 };
 
 // The composites, the plugin loaded from its build directory as the Core loads it, and two
@@ -46,7 +47,7 @@ Registry catalog(Script& child, Script& flag, Script& idle) {
     registry.add(NodeManifest{.name = name,
                               .kind = Kind::Action,
                               .description = "",
-                              .ports = {out("flag", Type::Bool, "")},
+                              .ports = Scripted{*script}.ports(),
                               .make = [script] { return std::make_unique<Scripted>(*script); }});
   }
   return registry;

@@ -187,6 +187,15 @@ TEST(Value, ARefusalSaysWhatWasHeldAndWhatWasWanted) {
   EXPECT_EQ(refusal<double>(Value{}), "holds nothing, not the float wanted");
   EXPECT_EQ(refusal<Point>(Value{Vec{1, 2, 3}}), "holds a list, not the nav.Point wanted");
   EXPECT_EQ(refusal<Waypoint>(Value{Record{{"at", 1.0}}}), "does not hold a nav.Waypoint");
+}
+
+TEST(Value, ARefusalInsideAStructNamesTheField) {
+  Value home = kHome;
+  std::get<Record>(std::get<Record>(home).front().value).at(1).value = "east";
+  EXPECT_EQ(refusal<Waypoint>(home), "field 'at.east' holds a string, not the float wanted");
+  EXPECT_EQ(refusal<nav::Fix>(
+                Value{Record{{"north", 1.0}, {"east", 2.0}, {"depth", 3.0}, {"error", true}}}),
+            "field 'error' holds a bool, not the float wanted");
   EXPECT_EQ(refusal<Gait>(Value{"Hover"}), "holds a symbol that nav.Gait does not list");
   EXPECT_EQ(refusal<std::uint8_t>(Value{300}), "holds an int too large for where it goes");
 }

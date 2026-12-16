@@ -1,11 +1,13 @@
 #include <algorithm>
 #include <array>
+#include <format>
 #include <map>
 #include <optional>
 #include <ranges>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -139,6 +141,12 @@ std::vector<std::string> detail::split_names(std::string_view listed) {
     names.emplace_back(name.substr(from, name.find_last_not_of(' ') + 1 - from));
   }
   return names;
+}
+
+std::string detail::in_field(std::string_view name, std::string_view what) {
+  constexpr std::string_view kInner = "field '";
+  return what.starts_with(kInner) ? std::format("field '{}.{}", name, what.substr(kInner.size()))
+                                  : std::format("field '{}' {}", name, what);
 }
 
 namespace {

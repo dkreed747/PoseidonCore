@@ -164,7 +164,8 @@ Type type_of() {
   return detail::Convert<T>::type();
 }
 // The plain C++ value. Throws, with words that follow the name of what held the value, when it
-// is not in T's form: "holds a float, not the int wanted".
+// is not in T's form: "holds a float, not the int wanted". Inside a struct it names the field:
+// "field 'at.north' holds a string, not the float wanted".
 template <class T>
 T from_value(const Value& value) {
   static_assert(Plain<T>, POSEIDON_NOT_PLAIN);
@@ -260,6 +261,9 @@ struct Described {
 };
 // "one, two" as {"one", "two"}.
 POSEIDON_FORGE_EXPORT std::vector<std::string> split_names(std::string_view listed);
+// A refusal one field further out: "field 'at' holds ...", and around that "field 'leg.at' holds
+// ...".
+POSEIDON_FORGE_EXPORT std::string in_field(std::string_view name, std::string_view what);
 
 template <class T>
 concept DescribedType = requires(const T* none) { poseidon_describe(none); };
@@ -391,7 +395,11 @@ struct Convert<T> {
       if (field.name != names()[next++]) {
         throw std::invalid_argument("does not hold a " + std::string{poseidon_describe(none).name});
       }
-      plain.*member = from_value<std::remove_cvref_t<decltype(plain.*member)>>(field.value);
+      try {
+        plain.*member = from_value<std::remove_cvref_t<decltype(plain.*member)>>(field.value);
+      } catch (const std::exception& error) {
+        throw std::invalid_argument(in_field(field.name, error.what()));
+      }
     };
     std::apply([&](auto... member) { (read(member), ...); }, poseidon_describe(none).members);
     return plain;

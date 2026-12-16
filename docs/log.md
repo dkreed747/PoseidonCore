@@ -2,6 +2,54 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-16 Typed port members (ADR 0004, build order 2)
+
+A node's ports were a table written beside the class and read by name each tick. They are now
+members of the class, and the table is read off them.
+
+```cpp
+class MoveToWaypoint : public poseidon::Action {
+ public:
+  Status on_tick(TickContext& ctx) override {
+    const Leg leg = pilot_.leg_to(ctx, target_(ctx));      // read
+    ...
+  }
+ private:
+  In<Vec> target_{this, "target", "[north, east, depth], metres", {}, place};
+  In<double> radius_{this, "radius", "How close counts as there, metres", 2.0, above_zero};
+  Pilot pilot_{this};                                      // a group of ports three behaviors share
+};
+
+registry.add<MoveToWaypoint>("MoveToWaypoint", "Drives to a point.");
+```
+
+**Decisions**
+
+| Decision | Why | ADR 0004 said |
+| --- | --- | --- |
+| A port is read as `target_(ctx)` and written as `range_(ctx, value)` | The port holds its place and nothing else. No pointer to the engine to go stale, and a test's fake context works as before | The sketch read `*target` |
+| A port is its place among the node's ports. `TickContext::input` and `output` take the place | No search by name in a tick, and no name to mistype | Lookups bound once |
+| `registry.add<T>(name, description)` makes one `T` and reads its kind and ports | The manifest cannot disagree with the class. A node whose constructor must not run at load keeps a manifest written by hand | Manifest derived from the members |
+| A node derives from `Action`, `Condition`, `Decorator` or `Composite` | The base says how many children, so the kind is not written twice | |
+| `In<std::optional<T>>` may be left unbound, binds to a key of `T`, and reads nothing while the key has no value | Absence is a type (R4) | The same |
+| Shared ports are a plain class with a `Node*` constructor, held as a member | A base class would put its ports before the node's own in the catalog | |
+| Checks stay functions over `Value` | They are also asked of literals before any node exists | The same |
+| Forge ABI 4 | Build order 1 merged as ABI 3 with the old port table. A plugin built against that would be read wrongly | Both changes under ABI 3 |
+| A refusal inside a struct names the field: `input port 'target' field 'at.north' holds a string, not the float wanted` | Promised to build order 1's usability review | |
+| `registry.add<T>` says in a sentence when `T` has no kind, an override missing or no constructor that takes nothing | The compiler's own words pointed into `registry.hpp` | |
+| `plugins/example` has a struct port (`Within`, `example.Band`) and a test that runs it in the engine. The README's "Write a plugin" shows it | The template an author copies now shows every part: a struct, a default, a read, a write | |
+
+**Not built yet**
+
+| Missing | Until then |
+| --- | --- |
+| `InAll<T>` and a filter on a binding (ADR 0002) | Nothing: a port holds one value |
+| A check written over `T` | `std::get<double>(value)` in the check |
+| An output bound to a key of `optional<T>` | The types must match |
+| A struct with an empty base class (`struct W : Tag { double r; };`) | Wrongly refused by the every-field check, which counts the base as a field. Give the struct no empty base |
+| Which item of a list a refusal is about | It names the field that holds the list |
+| A struct port set in a mission file (build order 3) | `Within`'s `band` takes its default or a key. A test binds a `Record` literal |
+
 ## 2026-12-16 Values and types (ADR 0004, build order 1)
 
 The blackboard held five types. It now holds one value form that carries any plugin's struct, and
@@ -59,11 +107,8 @@ A tick is 100 ms, so no cache.
 | A struct field marked as the instance key (ADR 0002) | Team milestone. `Type` has no place for it, so adding it then changes `Type` and bumps the Forge ABI |
 | A version in the type table | ADR 0004's table has one. Here a changed struct is a different type under the same name, refused at load |
 | A struct that holds itself (a tree of tasks) | `type_of` throws, so the plugin is refused at load |
-| A struct port in `plugins/example` and the README's "Write a plugin" | With build order 2, which rewrites both for typed port members. Until then the author's rules are at the top of `value.hpp` |
-| The field's name in a refusal | "holds a float, not the int wanted" names the port, not the field inside a struct |
 | An enum told apart from a string by the value alone | `"Run"` fits `nav.Gait`, and a `Gait` fits a string key. The type tells them apart |
 | Structs, enums, `id`, `time`, `duration` in YAML and Triton (build order 3) | `to_yaml` refuses them, the catalog sends their kind unset. Nothing in the tree uses one yet |
-| Typed port members (build order 2) | `in("target", type_of<Waypoint>(), ...)` |
 | Why a value does not fit | "takes a nav.Waypoint", not which field |
 | A field added without breaking saved missions | A changed struct is a different type |
 

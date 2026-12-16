@@ -27,27 +27,23 @@ class Engine::Context final : public TickContext {
   Context(Engine& engine, std::size_t index)
       : engine_{&engine}, index_{index}, node_{&engine.tree_.nodes.at(index)} {}
 
-  [[nodiscard]] const Value* input(std::string_view port) const override {
-    const std::size_t found = find(port);
-    const Tree::Bound& bound = node_->ports.at(found);
+  [[nodiscard]] const Value* input(std::size_t port) const override {
+    const Tree::Bound& bound = node_->ports.at(port);
     const auto* slot = std::get_if<std::size_t>(&bound);
     if (slot == nullptr) {
       return std::get_if<Value>(&bound);  // a literal, which the compiler has checked
     }
     const Value* value = engine_->board_.read(*slot);
-    const Check check = node_->manifest->ports.at(found).check;
-    if (const std::string_view wanted = value != nullptr && check != nullptr ? check(*value) : "";
+    const Port& spec = node_->manifest->ports.at(port);
+    if (const std::string_view wanted =
+            value != nullptr && spec.check != nullptr ? spec.check(*value) : "";
         !wanted.empty()) {
-      throw std::runtime_error(std::format("input port '{}' must be {}", port, wanted));
+      throw std::runtime_error(std::format("input port '{}' must be {}", spec.name, wanted));
     }
     return value;
   }
-  void output(std::string_view port, Value value) override {
-    const std::size_t found = find(port);
-    if (node_->manifest->ports.at(found).direction != Port::Direction::Out) {
-      throw std::runtime_error("port '" + std::string{port} + "' is not an output");
-    }
-    if (const auto* slot = std::get_if<std::size_t>(&node_->ports.at(found))) {
+  void output(std::size_t port, Value value) override {
+    if (const auto* slot = std::get_if<std::size_t>(&node_->ports.at(port))) {
       engine_->write(*slot, value);
     }
   }
@@ -69,15 +65,6 @@ class Engine::Context final : public TickContext {
   }
 
  private:
-  [[nodiscard]] std::size_t find(std::string_view port) const {
-    const auto& ports = node_->manifest->ports;
-    const auto found = std::ranges::find(ports, port, &Port::name);
-    if (found == ports.end()) {
-      throw std::runtime_error("no port '" + std::string{port} + "'");
-    }
-    return static_cast<std::size_t>(found - ports.begin());
-  }
-
   Engine* engine_;
   std::size_t index_;
   const Tree::Node* node_;
