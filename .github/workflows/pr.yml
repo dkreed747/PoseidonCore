@@ -9,6 +9,11 @@ permissions:
   contents: read
   pull-requests: read
 
+# A label that arrives seconds after the PR opens ends the older run, so the last event decides.
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   rules:
     name: PR rules
@@ -28,7 +33,7 @@ jobs:
         run: |
           broken=0
           no() { echo "::error::$1"; broken=1; }
-          has() { jq -e --arg label "$1" 'index($label)' <<<"$LABELS" >/dev/null; }
+          has() { jq -e --arg label "$1" 'any(. == $label)' <<<"$LABELS" >/dev/null; }
 
           changed=$((ADDED + DELETED))
           if [ "$changed" -ge 1000 ] && ! has size-approved; then
@@ -41,11 +46,12 @@ jobs:
           if [ "$merge" -ne 1 ]; then
             no "$merge merge labels. A PR carries one of needs-human-approval and fine-to-merge"
           fi
-          # The contracts: the Forge ABI, the Triton wire, the mission file format.
-          contracts='^(libs/forge/include/|libs/triton/proto/|libs/core_yaml/include/poseidon/core/yaml\.hpp$)'
-          files=$(gh api "$FILES" --paginate --jq '.[].filename') || exit 1
-          touched=$(grep -E "$contracts" <<<"$files" | tr '\n' ' ' || true)
+          # The contracts: the Forge ABI, the Triton wire, the mission file format, and these
+          # checks themselves. A file moved away counts under its old name.
+          contracts='^(libs/forge/include/|libs/triton/proto/|libs/core_yaml/include/poseidon/core/yaml\.hpp$|\.github/)'
+          files=$(gh api "$FILES" --paginate --jq '.[] | .filename, (.previous_filename // empty)') || exit 1
+          touched=$(grep -E "$contracts" <<<"$files" | paste -sd ' ' || true)
           if [ -n "$touched" ] && ! has needs-human-approval; then
-            no "It changes a contract ($touched) and so needs the label needs-human-approval"
+            no "It changes a contract ($touched). Its merge label is needs-human-approval, not fine-to-merge"
           fi
           exit $broken
