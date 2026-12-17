@@ -44,8 +44,8 @@ flowchart LR
 | API | `libs/core_api` | The Zenoh session, the operations, the summary and events, who holds control, the reply cache | Engine, Triton, Zenoh |
 | Client | `libs/triton_zenoh` | Discovery, request headers, timeouts and retries for a client | Triton, Zenoh |
 | Core | `apps/poseidon-core` | Startup, the configuration file, the tree library folder, the serve loop and its clock, the watchdog, the restart record | API, YAML |
-| CLI | `apps/poseidon-cli` | `poseidon`, every operation as a command | Client |
-| Plugins | `plugins/*` | `standard` (decorators), `behaviors`, `sim`, `example` | Forge only |
+| CLI | `apps/poseidon-cli` | `poseidon`, every operation as a command | Client, Triton, YAML |
+| Plugins | `plugins/*` | `standard` (decorators), `behaviors`, `sim`, `holoocean`, `example`, and the `uuv` domain header they share | Forge, or a domain header over it |
 
 ## Startup
 

@@ -33,7 +33,7 @@ jobs:
       - name: Build the toolchain image
         run: docker build -f docker/Dockerfile --target toolchain -t poseidon-toolchain .
       - name: clang-format
-        run: git ls-files '*.cpp' '*.hpp' | xargs $TOOLCHAIN clang-format --dry-run --Werror
+        run: git ls-files '*.cpp' '*.hpp' '*.proto' | xargs $TOOLCHAIN clang-format --dry-run --Werror
       - name: Clang build, clang-tidy and unit tests
         run: $TOOLCHAIN cmake --workflow --preset ci
 

@@ -170,6 +170,7 @@ has how every type is written.
 | `plugins/example/` | The smallest plugin, to copy. Not in the image |
 | `plugins/sim/` | The simulated vehicle, prebuilt into the image. See `docs/platform.md` |
 | `plugins/holoocean/` | A vehicle in HoloOcean: the platform adapter and the bridge beside the simulator. Not in the image |
+| `plugins/uuv/` | The UUV domain: the header of keys and types that the vehicle plugins and behaviors share. Not loaded by the Core |
 | `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter and the PlatformReady guard, prebuilt into the image |
 | `libs/core_yaml/` | Mission and platform files |
 | `libs/triton/` | The API's messages, one `.proto` file |
