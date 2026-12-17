@@ -1,7 +1,7 @@
 #include <memory>
 
-#include "poseidon/platform.hpp"
 #include "poseidon/registry.hpp"
+#include "uuv/platform.hpp"
 
 namespace {
 class Ready : public poseidon::Condition {
@@ -17,8 +17,8 @@ POSEIDON_PLUGIN(registry) {
   registry.add(poseidon::IoManifest{
       .name = "twin",
       .description = "Declares the platform profile.",
-      .telemetry = poseidon::platform_telemetry(),
-      .commands = poseidon::platform_commands(),
+      .telemetry = uuv::platform().telemetry,
+      .commands = uuv::platform().commands,
       .make = [](poseidon::Ingest& /*ingest*/, const poseidon::Settings& /*settings*/) {
         return std::make_unique<poseidon::Io>();
       }});

@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "poseidon/core/yaml.hpp"
-#include "poseidon/platform.hpp"
+#include "uuv/platform.hpp"
 
 namespace {
 using namespace poseidon;
@@ -41,7 +41,7 @@ T port(const NodeDef& node, const std::string& name, const Type& type) {
 struct Flight {
   Flight(const char* track_path, std::initializer_list<const char*> tree_paths) {
     for (const char* path : tree_paths) {
-      trees.push_back(from_yaml(slurp(path), {{"nav.Point", type_of<nav::Point>()}}).value());
+      trees.push_back(from_yaml(slurp(path), {{"nav.Point", type_of<uuv::Point>()}}).value());
       flatten(trees.back().root, nodes);
     }
     std::ifstream track{track_path};
@@ -56,8 +56,8 @@ struct Flight {
       double depth = 0;
       EXPECT_TRUE(row >> seconds >> north >> east >> depth >> last) << line;
       const NodeDef& behavior = *nodes.at(last);
-      const auto point = port<nav::Point>(
-          behavior, behavior.ports.contains("target") ? "target" : "center", type_of<nav::Point>());
+      const auto point = port<uuv::Point>(
+          behavior, behavior.ports.contains("target") ? "target" : "center", type_of<uuv::Point>());
       ranges[last].push_back(std::hypot(north - point.north, east - point.east));
     }
   }

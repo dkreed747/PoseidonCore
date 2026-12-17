@@ -48,6 +48,15 @@ std::expected<TreeDef, std::vector<std::string>> expand(const TreeDef& mission,
                                                         const Library& library,
                                                         const Registry& registry);
 
+// The world: every key the registered Ios declare, telemetry and commands, with its type.
+std::map<std::string, Type, std::less<>> world_keys(const Registry& registry);
+
+// What the registered nodes need of the world and no Io provides: one line per missing key, with
+// the node ports that default to it: `no Io declares 'nav.heading': Steer.heading, Hold.heading`.
+// It is what expand and compile will refuse, known before there is a mission: a mission that
+// leaves such a port unbound does not compile, and one that binds it to something else flies.
+std::vector<std::string> unprovided(const Registry& registry);
+
 // A validated tree, flat and immutable. A node is named by its index, in depth-first order from
 // the root at 0. Its `id` is its definition's, and is what a live edit knows it by. Manifests
 // point into the registry, which must outlive the tree.

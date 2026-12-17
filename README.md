@@ -85,7 +85,7 @@ directory. The file format is in `libs/core_yaml/include/poseidon/core/yaml.hpp`
 | --- | --- |
 | `poseidon-core` | Prints the catalog of nodes, saved trees and platform I/O |
 | `poseidon-core <platform.yaml>` | Serves the API on Zenoh until stopped: a client lists the catalog and the saved trees, starts and stops a mission, and follows the summary and the change events. The file names the Core, `core: { id: <uuid>, name: auv1 }`. `ZENOH_CONFIG` names a Zenoh configuration file. Keys and messages are in `triton.proto` |
-| `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end, then the fallback tree if it failed, and records the track. Beside it goes the mission as flown, subtrees expanded (`track.csv.yaml`). Exits 0 if the mission succeeded |
+| `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end, then the fallback tree if it failed, and records the track: the time, the key the platform file names with `core: { track: nav.position }`, and the running behavior. With no `track` there is no position in it. Beside it goes the mission as flown, subtrees expanded (`track.csv.yaml`). Exits 0 if the mission succeeded |
 
 ## Write a plugin
 
@@ -148,7 +148,7 @@ std::string_view above_zero(const poseidon::Value& value) {
 ```
 
 The contracts are four headers in `libs/forge/include/poseidon/`: `value.hpp`, `node.hpp`,
-`io.hpp` and `registry.hpp`. `platform.hpp` has the profile's keys and `poseidon::nav::Point`. In the Poseidon Plugins container, copy `plugins/example/` and build
+`io.hpp` and `registry.hpp`. Forge knows no vehicle: the keys and types a vehicle's Ios and behaviors share are a domain header, such as `plugins/uuv/include/uuv/platform.hpp` with `uuv::Point` (link `Poseidon::uuv`, see `docs/platform.md`). In the Poseidon Plugins container, copy `plugins/example/` and build
 it on its own:
 
 ```sh

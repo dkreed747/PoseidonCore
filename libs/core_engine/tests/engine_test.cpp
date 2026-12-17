@@ -657,4 +657,40 @@ TEST(Engine, RefusesANodeWhoseHandWrittenManifestIsNotItsClassAndStopsNothing) {
   }
   EXPECT_EQ(engine.tick(2), Status::Running);  // the mission it would have replaced flies on
 }
+// A node that needs a heading from the platform and steers it, and one that needs nothing.
+struct Steer : Action {
+  In<double> heading{this, "heading", "degrees", Ref{"nav.heading"}};
+  Out<double> rudder{this, "rudder", "degrees", Ref{"helm.rudder"}};
+  Out<double> log{this, "log", "degrees"};
+  Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
+};
+
+TEST(Unprovided, NamesEachKeyNoIoDeclaresAndTheNodePortsThatDefaultToIt) {
+  Registry registry;
+  registry.add<Steer>("Steer", "");
+  registry.add<Steer>("Hold", "");
+  EXPECT_EQ(
+      unprovided(registry),
+      (std::vector<std::string>{"no Io declares 'helm.rudder': Steer.rudder, Hold.rudder",
+                                "no Io declares 'nav.heading': Steer.heading, Hold.heading"}));
+
+  const auto none = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
+    return std::make_unique<Io>();
+  };
+  registry.add(IoManifest{.name = "compass",
+                          .description = "",
+                          .telemetry = {telemetry("nav.heading", Type::Float, "degrees")},
+                          .commands = {},
+                          .make = none});
+  EXPECT_EQ(unprovided(registry),
+            std::vector<std::string>{"no Io declares 'helm.rudder': Steer.rudder, Hold.rudder"});
+
+  registry.add(IoManifest{.name = "helm",
+                          .description = "",
+                          .telemetry = {},
+                          .commands = {command("helm.rudder", Type::Float, "degrees", 1, 0.0)},
+                          .make = none});
+  EXPECT_EQ(unprovided(registry), std::vector<std::string>{});
+}
+
 }  // namespace
