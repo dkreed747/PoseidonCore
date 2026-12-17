@@ -56,7 +56,7 @@ add_executable(demo_tests tests/demo_test.cpp)
 target_compile_definitions(demo_tests PRIVATE
   MISSION="${CMAKE_CURRENT_BINARY_DIR}/track.csv.yaml" TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv"
   FALLBACK="${demo}/fallback.yaml" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv")
-target_link_libraries(demo_tests PRIVATE Poseidon::core_yaml GTest::gtest_main)
+target_link_libraries(demo_tests PRIVATE Poseidon::uuv Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
 # The API, from a second process: api_tests starts the Core as a child and is its client over
@@ -123,7 +123,7 @@ set_tests_properties(poseidon_core_runs_out_of_restarts PROPERTIES TIMEOUT 60 RE
 # The platform file names the one that runs. Naming none runs both, which cannot be.
 set(twin ${CMAKE_CURRENT_BINARY_DIR}/twin)
 add_library(twin_plugin MODULE tests/twin_plugin.cpp)
-target_link_libraries(twin_plugin PRIVATE Poseidon::forge)
+target_link_libraries(twin_plugin PRIVATE Poseidon::uuv)
 set_target_properties(twin_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${twin}/plugins)
 add_custom_target(twin_sim ALL COMMAND ${CMAKE_COMMAND} -E copy_if_different
   $<TARGET_FILE:poseidon_sim> ${twin}/plugins DEPENDS poseidon_sim twin_plugin)
@@ -145,6 +145,31 @@ set_tests_properties(poseidon_core_runs_the_io_named_sim PROPERTIES
   PASS_REGULAR_EXPRESSION "io twin is loaded but does not run.*mission succeeded")
 set_tests_properties(poseidon_core_runs_the_io_named_twin PROPERTIES
   PASS_REGULAR_EXPRESSION "io sim is loaded but does not run.*mission succeeded")
+
+# The track's key is a core setting. One that is no telemetry key, or not numbers, is refused.
+file(WRITE ${twin}/untracked.yaml "sim: {}\ncore: { track: nav.where }\n")
+file(WRITE ${twin}/unplottable.yaml "sim: {}\ncore: { track: autopilot.engaged }\n")
+foreach(named untracked unplottable)
+  add_test(NAME poseidon_core_refuses_the_track_key_${named}
+    COMMAND poseidon-core ${twin}/ready.yaml ${named}.csv ${twin}/${named}.yaml)
+  set_tests_properties(poseidon_core_refuses_the_track_key_${named} PROPERTIES
+    ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins")
+endforeach()
+set_tests_properties(poseidon_core_refuses_the_track_key_untracked PROPERTIES
+  PASS_REGULAR_EXPRESSION "core setting 'track': no Io declares telemetry key 'nav.where'")
+set_tests_properties(poseidon_core_refuses_the_track_key_unplottable PROPERTIES
+  PASS_REGULAR_EXPRESSION "core setting 'track': key 'autopilot.engaged' is a bool, not a number")
+# A flight refused for its track key has written no file.
+add_test(NAME poseidon_core_leaves_no_file_of_a_refused_track COMMAND sh -c
+  "$<TARGET_FILE:poseidon-core> ${twin}/ready.yaml none.csv ${twin}/untracked.yaml; test $? -eq 1 && test ! -e none.csv && test ! -e none.csv.yaml")
+set_tests_properties(poseidon_core_leaves_no_file_of_a_refused_track PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins")
+
+# Behaviors with no platform under them: each key they default to and no Io declares is named.
+add_test(NAME poseidon_core_names_what_no_io_provides COMMAND poseidon-core)
+set_tests_properties(poseidon_core_names_what_no_io_provides PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_behaviors>" PASS_REGULAR_EXPRESSION
+  "warning: no Io declares 'nav.position': MoveToWaypoint.position, Drift.position, Loiter.position")
 
 add_executable(api_tests tests/api_test.cpp)
 add_dependencies(api_tests hung_plugin)

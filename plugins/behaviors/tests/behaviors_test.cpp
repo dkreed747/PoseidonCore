@@ -13,11 +13,11 @@
 
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/loader.hpp"
-#include "poseidon/platform.hpp"
+#include "uuv/platform.hpp"
 
 namespace {
 using namespace poseidon;
-using poseidon::nav::Point;
+using uuv::Point;
 using Floats = std::vector<double>;
 
 // The behaviors and the simulator, loaded as the Core loads them, under the real engine.

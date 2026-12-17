@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -28,7 +29,6 @@
 #include "poseidon/core/engine/loader.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/yaml.hpp"
-#include "poseidon/platform.hpp"
 #include "poseidon/version.hpp"
 
 namespace {
@@ -114,25 +114,30 @@ struct Config {
   Settings core;
 };
 
+// Says which nodes this platform cannot run as they are: see unprovided.
+void warn_unprovided(const Registry& registry) {
+  for (const std::string& line : unprovided(registry)) {
+    std::cerr << "warning: " << line << '\n';
+  }
+}
+
 // The registry the Core flies with: every node, and the Ios the configuration file names. A file
 // that names none, or no file, runs every Io. So a second platform adapter can be mounted beside
 // the simulator, and the file says which of the two runs. Each Io left out is reported.
 Registry chosen(const Registry& loaded, const Config& config) {
-  if (config.ios.empty()) {
-    return loaded;
-  }
   Registry named;
   for (const NodeManifest& node : loaded.nodes()) {
     named.add(node);
   }
   for (const IoManifest& platform : loaded.ios()) {
-    if (config.ios.contains(platform.name)) {
+    if (config.ios.empty() || config.ios.contains(platform.name)) {
       named.add(platform);
     } else {  // said aloud: a mounted adapter the file forgot would otherwise just not run
       std::cerr << "io " << platform.name
                 << " is loaded but does not run: the platform file names others\n";
     }
   }
+  warn_unprovided(named);
   return named;
 }
 
@@ -151,7 +156,8 @@ Tree configure(Engine& engine, const Config& config, const Registry& registry,
       engine.set_time_limit(setting<double>(entry, Type::Float));
     } else if (entry.first != "id" && entry.first != "name" &&        // the API's
                entry.first != "watchdog_seconds" &&                   // the watchdog's
-               entry.first != "state" && entry.first != "restart") {  // the record's
+               entry.first != "state" && entry.first != "restart" &&  // the record's
+               entry.first != "track") {                              // the recorder's
       throw std::runtime_error("unknown core setting '" + entry.first + "'");
     }
   }
@@ -306,9 +312,53 @@ void recover(Engine& engine, Record& record) {
   }
 }
 
-// The track: a row per tick with the time, the position, and the id and type of the behavior (the
-// leaf node) that was running. The fallback tree's ids go on from the mission's.
+// The columns of the track that hold the value of the telemetry key `key`: one, or one per field
+// of a struct. A cell is a number, so that the file stays one any CSV reader takes.
+std::vector<std::string> track_columns(const Registry& registry, const std::string& key) {
+  const Key* found = nullptr;
+  for (const IoManifest& platform : registry.ios()) {
+    for (const Key& declared : platform.telemetry) {
+      found = declared.name == key ? &declared : found;
+    }
+  }
+  if (found == nullptr) {
+    throw std::runtime_error("core setting 'track': no Io declares telemetry key '" + key + "'");
+  }
+  const bool fields = found->type.kind == Type::Struct;
+  const auto number = [](const Type& cell) {
+    return cell.kind == Type::Int || cell.kind == Type::Float;
+  };
+  if (!(fields ? std::ranges::all_of(found->type.args, number) : number(found->type))) {
+    throw std::runtime_error(
+        std::format("core setting 'track': key '{}' is a {}, not a number or a struct of numbers",
+                    key, type_name(found->type)));
+  }
+  return fields ? found->type.names : std::vector{key};
+}
+
+// The track: a row per tick with the time, the value of one telemetry key, and the id and type of
+// the behavior (the leaf node) that was running. The fallback tree's ids go on from the
+// mission's. The key is the one the core setting `track` names, usually the vehicle's position.
+// Rows begin when the key has a value. Without the setting there is no such column, and a row
+// for every tick.
 struct Recorder {
+  // The file is made by open, so that a setting that is refused leaves no file.
+  Recorder(const Config& config, const Registry& registry) {
+    if (const auto named = config.core.find("track"); named != config.core.end()) {
+      key = setting<std::string>(*named, Type::String);
+      columns = track_columns(registry, key);
+    } else {
+      std::cerr << "the track has no position: no core setting 'track' names a key\n";
+    }
+  }
+  void open(const std::string& path) {
+    track.open(path);
+    track << "time";
+    for (const std::string& column : columns) {
+      track << ',' << column;
+    }
+    track << ",node,behavior\n";
+  }
   // Call for the mission, then for the fallback tree.
   void add(const Tree& tree) {
     mission_nodes = leaves.size();
@@ -320,8 +370,8 @@ struct Recorder {
   void record(double now, const std::vector<Event>& events) {
     for (const Event& event : events) {
       if (const auto* written = std::get_if<KeyWritten>(&event)) {
-        if (written->key == "nav.position") {
-          position = from_value<nav::Point>(written->value);
+        if (written->key == key) {
+          value = written->value;
         }
       } else if (const auto* changed = std::get_if<StatusChanged>(&event)) {
         if (changed->status == Status::Running && !leaves[first + changed->node].empty()) {
@@ -333,16 +383,26 @@ struct Recorder {
         std::cerr << "fault at " << now << " s: " << std::get<Fault>(event).what << '\n';
       }
     }
-    if (position) {
-      track << now << ',' << position->north << ',' << position->east << ',' << position->depth
-            << ',' << behavior << ',' << leaves[behavior] << '\n';
+    if (!key.empty() && !value) {
+      return;
     }
+    track << now;
+    if (const auto* fields = value ? std::get_if<poseidon::Record>(&*value) : nullptr) {
+      for (const Field& field : *fields) {
+        track << ',' << to_text(field.value);
+      }
+    } else if (value) {
+      track << ',' << to_text(*value);
+    }
+    track << ',' << behavior << ',' << leaves[behavior] << '\n';
   }
 
   std::ofstream track;
-  std::vector<std::string> leaves;  // by track id. Empty for a node with children
+  std::string key;                   // empty: none
+  std::vector<std::string> columns;  // the key's
+  std::optional<Value> value;        // the key's latest
+  std::vector<std::string> leaves;   // by track id. Empty for a node with children
   std::size_t mission_nodes = 0;
-  std::optional<nav::Point> position;
   std::size_t first = 0;     // the track id of the running tree's root
   std::size_t behavior = 0;  // the track id of the leaf that started running last
 };
@@ -365,11 +425,9 @@ bool fly(const Registry& loaded, const Library& library, const std::span<char*> 
   const Registry registry = chosen(loaded, config);
   const TreeDef mission = whole(registry, library, paths[0]);
   Tree tree = checked(compile(mission, registry), paths[0]);
+  Recorder recorder{config, registry};
   std::ofstream{flown} << to_yaml(mission);
-
-  Recorder recorder;
-  recorder.track.open(paths[1]);
-  recorder.track << "time,north,east,depth,node,behavior\n";
+  recorder.open(paths[1]);
   recorder.add(tree);
   Watchdog watchdog{config};
   Engine engine{
@@ -510,6 +568,7 @@ int main(int argc, char** argv) {
     if (!paths.empty()) {
       return fly(registry, library, paths) ? 0 : 1;
     }
+    warn_unprovided(registry);
     for (const NodeManifest& node : registry.nodes()) {
       std::cout << "node " << node.name << '\n';
     }

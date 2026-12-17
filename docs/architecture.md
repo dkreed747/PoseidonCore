@@ -37,7 +37,7 @@ flowchart LR
 
 | Part | Path | Owns | Links |
 | --- | --- | --- | --- |
-| Forge | `libs/forge` | The plugin contracts: `Node`, `Action`, `Condition`, `Io`, `Port`, `Registry`, the type system, the platform profile | The standard library only |
+| Forge | `libs/forge` | The plugin contracts: `Node`, `Action`, `Condition`, `Io`, `Port`, `Registry`, the type system | The standard library only |
 | Engine | `libs/core_engine` | The blackboard, `expand` (subtrees), `compile`, the tick, the fallback tree, the time limit, live edits, the plugin loader | Forge |
 | YAML | `libs/core_yaml` | `from_yaml`, `to_yaml`, the platform file. Strings in and out, no files | Engine, yaml-cpp |
 | Triton | `libs/triton` | The API's messages, one `.proto` file, and a Forge type or value as its message and back | Protobuf, Forge |
@@ -45,7 +45,7 @@ flowchart LR
 | Client | `libs/triton_zenoh` | Discovery, request headers, timeouts and retries for a client | Triton, Zenoh |
 | Core | `apps/poseidon-core` | Startup, the configuration file, the tree library folder, the serve loop and its clock, the watchdog, the restart record | API, YAML |
 | CLI | `apps/poseidon-cli` | `poseidon`, every operation as a command | Client, Triton, YAML |
-| Plugins | `plugins/*` | `standard` (decorators), `behaviors`, `sim`, `holoocean`, `example` | Forge only |
+| Plugins | `plugins/*` | `standard` (decorators), `behaviors`, `sim`, `holoocean`, `example`, and the `uuv` domain header they share | Forge, or a domain header over it |
 
 ## Startup
 

@@ -5,7 +5,10 @@
 # same to a reader. Every plugin, a test's plugin too, takes the plugin row. A test, which is an
 # executable that links GoogleTest, needs none. A row is named for its target: the CLI's is
 # links_poseidon.
-set(links_plugin Poseidon::forge)
+#
+# A domain is header-only, over Forge. A plugin may link Forge through one.
+set(links_uuv Poseidon::forge)
+set(links_plugin Poseidon::forge Poseidon::uuv)
 set(links_forge "")
 set(links_core_engine Poseidon::forge ${CMAKE_DL_LIBS})
 set(links_core_yaml Poseidon::core_engine yaml-cpp::yaml-cpp)
