@@ -29,6 +29,9 @@ flowchart LR
 - One issue, one branch, one PR. Name the branch `<issue>-<short-name>`. An agent's branch name is
   assigned to it, so the line that counts is `Closes #<issue>` in the PR body.
 - The PR takes the issue's milestone. Rules for the change itself are in `CLAUDE.md`.
+- The `PR rules` check (`.github/workflows/pr.yml`) holds every PR to four things: under 1000
+  changed lines unless Devon adds the label `size-approved`, `Closes #N` in the body, one merge
+  label, and `needs-human-approval` when it touches a contract's files.
 - A deferred item built inside a larger PR is closed by that PR: `Closes #12, closes #31`.
 
 ## Review
