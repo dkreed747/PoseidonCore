@@ -38,6 +38,7 @@ check passes "fixes, in any case" 10 "This FIXES #12." "$fine" docs/log.md
 check fails "no issue" 10 "Part of #5" "$fine" docs/log.md
 check fails "an empty body" 10 "" "$fine" docs/log.md
 check fails "no merge label" 10 "Closes #5" '[]' docs/log.md
+check fails "labels that did not arrive" 10 "Closes #5" "" docs/log.md
 check fails "both merge labels" 10 "Closes #5" '["fine-to-merge","needs-human-approval"]' docs/log.md
 check fails "a Forge header as fine-to-merge" 10 "Closes #5" "$fine" libs/forge/include/poseidon/forge/value.hpp
 check passes "a Forge header for Devon" 10 "Closes #5" "$human" libs/forge/include/poseidon/forge/value.hpp

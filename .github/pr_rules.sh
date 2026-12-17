@@ -15,7 +15,7 @@ if ! grep -Eiq '\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+' <<<"$BODY"; the
   no "The body names no issue. A PR closes one: write Closes #N"
 fi
 merge=$(jq '[.[] | select(. == "needs-human-approval" or . == "fine-to-merge")] | length' <<<"$LABELS")
-if [ "$merge" -ne 1 ]; then
+if [ "$merge" != 1 ]; then
   no "$merge merge labels. A PR carries one of needs-human-approval and fine-to-merge"
 fi
 # The contracts: the Forge ABI, the Triton wire, the mission file format, the uuv domain's keys
