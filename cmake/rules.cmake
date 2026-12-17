@@ -95,7 +95,7 @@ endforeach()
 file(GLOB_RECURSE headers RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS
   ${PROJECT_SOURCE_DIR}/libs/*.h* ${PROJECT_SOURCE_DIR}/apps/*.h* ${PROJECT_SOURCE_DIR}/plugins/*.h*)
 foreach(header IN LISTS headers)
-  if(NOT header MATCHES "^[a-z]+/[^/]+/include/")
+  if(header MATCHES "\\.(h|hh|hpp)$" AND NOT header MATCHES "^[a-z]+/[^/]+/include/")
     message(SEND_ERROR "${header} is a header outside its package's include/")
   endif()
 endforeach()
