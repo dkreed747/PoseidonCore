@@ -32,7 +32,7 @@ flowchart LR
 - The `PR rules` check (`.github/workflows/pr.yml`) holds every PR to four things: under 1000
   changed lines unless Devon adds the label `size-approved`, `Closes #N` in the body, written just
   so, one merge label, and `needs-human-approval` when it touches a contract's files or
-  `.github/`.
+  the rules (`.github/`, `cmake/rules.cmake`).
 - A deferred item built inside a larger PR is closed by that PR: `Closes #12, closes #31`.
 
 ## Review
