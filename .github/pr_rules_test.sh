@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs pr_rules.sh over made-up PRs, with a stand-in for gh that lists the files in GH_FILES.
+# Runs pr_rules.sh over made-up PRs, with a stand-in for gh that answers as the API does for the
+# files in GH_FILES. old>new is a file moved from old to new.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 bin=$(mktemp -d)
@@ -7,7 +8,9 @@ trap 'rm -rf "$bin"' EXIT
 cat >"$bin/gh" <<'GH'
 #!/usr/bin/env bash
 [ "$GH_FILES" = fail ] && exit 1
-tr ' ' '\n' <<<"$GH_FILES"
+tr ' ' '\n' <<<"$GH_FILES" |
+  jq -R 'split(">") | {filename: .[-1]} + if length > 1 then {previous_filename: .[0]} else {} end' |
+  jq -s . | jq -r "${@: -1}"
 GH
 chmod +x "$bin/gh"
 
@@ -44,6 +47,7 @@ check fails "the uuv domain" 10 "Closes #5" "$fine" plugins/uuv/include/poseidon
 check fails "a workflow" 10 "Closes #5" "$fine" .github/workflows/ci.yml
 check fails "the repository rules" 10 "Closes #5" "$fine" cmake/rules.cmake
 check fails "a contract among other files" 10 "Closes #5" "$fine" "README.md libs/triton/proto/triton.proto"
+check fails "a contract file moved away" 10 "Closes #5" "$fine" "libs/triton/proto/triton.proto>docs/old.proto"
 check passes "a Forge source file" 10 "Closes #5" "$fine" libs/forge/src/forge.cpp
 check fails "files that cannot be listed" 10 "Closes #5" "$fine" fail
 exit $failed
