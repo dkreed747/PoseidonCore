@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  # Every C++ step runs in the toolchain image, the same one the Core dev container uses.
+  # Every lint and C++ step runs in the toolchain image, the same one the Core dev container uses.
   TOOLCHAIN: docker run --rm -v ${{ github.workspace }}:/src -w /src poseidon-toolchain
 
 jobs:
@@ -21,7 +21,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact
+      # The tag and the digest move together: `docker buildx imagetools inspect <image>:<tag>`.
+      - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git /repo --redact
 
   build:
     name: Format, tidy, build, test
@@ -34,6 +35,10 @@ jobs:
         run: docker build -f docker/Dockerfile --target toolchain -t poseidon-toolchain .
       - name: clang-format
         run: git ls-files '*.cpp' '*.hpp' '*.proto' | xargs $TOOLCHAIN clang-format --dry-run --Werror
+      - name: ruff
+        run: $TOOLCHAIN ruff check --no-cache
+      - name: shellcheck
+        run: git ls-files '*.sh' | xargs $TOOLCHAIN shellcheck
       - name: Clang build, clang-tidy and unit tests
         run: $TOOLCHAIN cmake --workflow --preset ci
 

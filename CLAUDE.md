@@ -1,7 +1,8 @@
 # Poseidon Core, for agents
 
-- Build and test: `cmake --workflow --preset dev`. Before pushing: `cmake --workflow --preset ci`
-  and `git ls-files '*.cpp' '*.hpp' '*.proto' | xargs clang-format -i`.
+- Build and test: `cmake --workflow --preset dev`. Before pushing: `cmake --workflow --preset ci`,
+  `git ls-files '*.cpp' '*.hpp' '*.proto' | xargs clang-format -i`, `ruff check` and
+  `git ls-files '*.sh' | xargs shellcheck`.
 - Tool versions come from the `toolchain` stage of `docker/Dockerfile`. A different local
   clang-format or clang-tidy can disagree with CI, so run checks in that image.
 - Package shape: `libs|apps|plugins/<name>/{CMakeLists.txt,include/,src/,tests/}`. Headers only

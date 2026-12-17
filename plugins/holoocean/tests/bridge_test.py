@@ -11,8 +11,8 @@ import unittest
 import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "bridge"))
-import bridge  # noqa: E402
-from vehicle import MAX_THRUST  # noqa: E402
+import bridge
+from vehicle import MAX_THRUST
 
 STEP = 1 / bridge.TICKS
 
@@ -288,9 +288,9 @@ class BridgeTest(unittest.TestCase):
     def test_flies_on_under_a_flood_of_junk(self):
         flight = self.fly(world_of(auv0={"start": [0, 0, 3]}))
         port = flight.link.socket.getsockname()[1]
-        flood = subprocess.Popen([sys.executable, "-c", "import socket; junk = socket.socket("
-                                  "socket.AF_INET, socket.SOCK_DGRAM)\nwhile True: "
-                                  f"junk.sendto(b'junk', ('127.0.0.1', {port}))"])
+        junk = ("import socket; junk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+                f"while True: junk.sendto(b'junk', ('127.0.0.1', {port}))")
+        flood = subprocess.Popen([sys.executable, "-c", junk])
         self.addCleanup(flood.wait)
         self.addCleanup(flood.kill)
         while not flight.link.refused:
