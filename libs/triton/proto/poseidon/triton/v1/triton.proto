@@ -237,9 +237,10 @@ message InsertNode {
   uint32 position = 2;  // among the parent's children, from 0. Past the end: last
   NodeDefinition node = 3;
 }
+// With everything below it. Not the root.
 message RemoveNode {
   uint32 node = 1;
-}  // with everything below it. Not the root
+}
 message EditOp {
   oneof op {
     SetPort set = 1;

@@ -1,8 +1,11 @@
 # The repository's rules, checked at configure. A broken rule stops the build and says which.
 # The sentences are in CLAUDE.md. Included last, from the top CMakeLists.txt.
 
-# Who may link what: the Parts table of docs/architecture.md. A plugin, a test's plugin too, links
-# only Forge and needs no row. Neither does a test, which is whatever links GoogleTest.
+# Who may link what. This table is the rule, and the Parts table of docs/architecture.md says the
+# same to a reader. Every plugin, a test's plugin too, takes the plugin row. A test, which is an
+# executable that links GoogleTest, needs none. A row is named for its target: the CLI's is
+# links_poseidon.
+set(links_plugin Poseidon::forge)
 set(links_forge "")
 set(links_core_engine Poseidon::forge ${CMAKE_DL_LIBS})
 set(links_core_yaml Poseidon::core_engine yaml-cpp::yaml-cpp)
@@ -21,24 +24,37 @@ function(check_links directory)
   get_directory_property(targets DIRECTORY ${directory} BUILDSYSTEM_TARGETS)
   foreach(target IN LISTS targets)
     get_target_property(type ${target} TYPE)
-    get_target_property(links ${target} LINK_LIBRARIES)
-    if(NOT links)
-      set(links "")
-    endif()
-    if(type STREQUAL "UTILITY" OR "GTest::gtest_main" IN_LIST links)
+    # What it links for itself and what it hands on. A private link of a static library is
+    # handed on as $<LINK_ONLY:name>.
+    set(links "")
+    foreach(property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+      get_target_property(named ${target} ${property})
+      if(named)
+        string(REGEX REPLACE "\\$<LINK_ONLY:([^>]*)>" "\\1" named "${named}")
+        list(APPEND links ${named})
+      endif()
+    endforeach()
+    list(REMOVE_DUPLICATES links)
+    if(type STREQUAL "UTILITY")
       continue()
     elseif(type STREQUAL "MODULE_LIBRARY")
-      set(allowed Poseidon::forge)
+      set(allowed ${links_plugin})
+    elseif(type STREQUAL "EXECUTABLE" AND "GTest::gtest_main" IN_LIST links)
+      continue()
     elseif(DEFINED links_${target})
       set(allowed ${links_${target}})
     else()
-      message(SEND_ERROR "${target} has no row in cmake/rules.cmake that says what it may link")
+      message(SEND_ERROR "${target} has no row in cmake/rules.cmake that says what it may link. "
+        "A test needs none: it is an executable that links GTest::gtest_main")
       continue()
     endif()
     list(JOIN allowed ", " may)
+    if(NOT allowed)
+      set(may "nothing")
+    endif()
     foreach(link IN LISTS links)
       if(NOT link IN_LIST allowed)
-        message(SEND_ERROR "${target} links ${link}. It may link only: ${may}")
+        message(SEND_ERROR "${target} links ${link}. By these names, it may link only: ${may}")
       endif()
     endforeach()
   endforeach()
@@ -48,19 +64,28 @@ check_links(${PROJECT_SOURCE_DIR})
 # A package is libs|apps|plugins/<name> with a CMakeLists.txt, and both tables of packages name it.
 file(READ ${PROJECT_SOURCE_DIR}/README.md readme)
 file(READ ${PROJECT_SOURCE_DIR}/docs/architecture.md architecture)
+file(STRINGS ${PROJECT_SOURCE_DIR}/docs/architecture.md plugins_row REGEX "^\\| Plugins \\|")
 file(GLOB packages RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS
   ${PROJECT_SOURCE_DIR}/libs/* ${PROJECT_SOURCE_DIR}/apps/* ${PROJECT_SOURCE_DIR}/plugins/*)
 foreach(package IN LISTS packages)
+  if(NOT IS_DIRECTORY ${PROJECT_SOURCE_DIR}/${package})
+    continue()
+  endif()
   if(NOT EXISTS ${PROJECT_SOURCE_DIR}/${package}/CMakeLists.txt)
-    message(SEND_ERROR "${package} has no CMakeLists.txt")
+    message(SEND_ERROR "${package} is in a package's place and has no CMakeLists.txt. "
+      "Delete it if a branch switch left it behind")
+    continue()
   endif()
   string(FIND "${readme}" "| `${package}/` |" in_readme)
   if(in_readme EQUAL -1)
-    message(SEND_ERROR "${package} is not in the Layout table of README.md")
+    message(SEND_ERROR "The Layout table of README.md has no row | `${package}/` |")
   endif()
   # The Parts table has one row for all plugins, which names each.
-  string(REGEX REPLACE "^plugins/" "" part ${package})
-  string(FIND "${architecture}" "`${part}`" in_architecture)
+  if(package MATCHES "^plugins/(.*)")
+    string(FIND "${plugins_row}" "`${CMAKE_MATCH_1}`" in_architecture)
+  else()
+    string(FIND "${architecture}" "| `${package}` |" in_architecture)
+  endif()
   if(in_architecture EQUAL -1)
     message(SEND_ERROR "${package} is not in the Parts table of docs/architecture.md")
   endif()
@@ -68,7 +93,7 @@ endforeach()
 
 # Headers only in include/.
 file(GLOB_RECURSE headers RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS
-  ${PROJECT_SOURCE_DIR}/libs/*.hpp ${PROJECT_SOURCE_DIR}/apps/*.hpp ${PROJECT_SOURCE_DIR}/plugins/*.hpp)
+  ${PROJECT_SOURCE_DIR}/libs/*.h* ${PROJECT_SOURCE_DIR}/apps/*.h* ${PROJECT_SOURCE_DIR}/plugins/*.h*)
 foreach(header IN LISTS headers)
   if(NOT header MATCHES "^[a-z]+/[^/]+/include/")
     message(SEND_ERROR "${header} is a header outside its package's include/")
@@ -76,11 +101,13 @@ foreach(header IN LISTS headers)
 endforeach()
 
 # Never fetch or vendor: third-party libraries come from the toolchain image.
-file(GLOB_RECURSE build_files CONFIGURE_DEPENDS
+# This file is the one that may name the two modules.
+file(GLOB_RECURSE build_files RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS
   ${PROJECT_SOURCE_DIR}/libs/*CMakeLists.txt ${PROJECT_SOURCE_DIR}/apps/*CMakeLists.txt
-  ${PROJECT_SOURCE_DIR}/plugins/*CMakeLists.txt)
-foreach(build_file IN LISTS build_files ITEMS ${PROJECT_SOURCE_DIR}/CMakeLists.txt)
-  file(STRINGS ${build_file} fetches REGEX "FetchContent|ExternalProject")
+  ${PROJECT_SOURCE_DIR}/plugins/*CMakeLists.txt ${PROJECT_SOURCE_DIR}/cmake/*.cmake)
+list(REMOVE_ITEM build_files cmake/rules.cmake)
+foreach(build_file IN LISTS build_files ITEMS CMakeLists.txt)
+  file(STRINGS ${PROJECT_SOURCE_DIR}/${build_file} fetches REGEX "FetchContent|ExternalProject")
   if(fetches)
     message(SEND_ERROR "${build_file} fetches a dependency: ${fetches}")
   endif()
