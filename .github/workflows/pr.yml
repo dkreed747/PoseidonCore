@@ -21,7 +21,8 @@ jobs:
           # Whatever a PR's author wrote reaches the script as data, never as script text.
           BODY: ${{ github.event.pull_request.body }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          CHANGED: ${{ github.event.pull_request.additions + github.event.pull_request.deletions }}
+          ADDED: ${{ github.event.pull_request.additions }}
+          DELETED: ${{ github.event.pull_request.deletions }}
           FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -29,8 +30,9 @@ jobs:
           no() { echo "::error::$1"; broken=1; }
           has() { jq -e --arg label "$1" 'index($label)' <<<"$LABELS" >/dev/null; }
 
-          if [ "$CHANGED" -ge 1000 ] && ! has size-approved; then
-            no "$CHANGED changed lines. A PR stays under 1000: split it, or Devon adds the label size-approved"
+          changed=$((ADDED + DELETED))
+          if [ "$changed" -ge 1000 ] && ! has size-approved; then
+            no "$changed changed lines. A PR stays under 1000: split it, or Devon adds the label size-approved"
           fi
           if ! grep -Eiq '\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+' <<<"$BODY"; then
             no "The body names no issue. A PR closes one: write Closes #N"
