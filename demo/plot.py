@@ -21,6 +21,8 @@ with open(track_path, newline="") as file:
     rows = list(csv.DictReader(file))
 if not rows:
     sys.exit(f"{track_path} has no track")
+if "north" not in rows[0]:
+    sys.exit(f"{track_path} has no position: the platform file needs core: {{ track: nav.position }}")
 time, north, east, depth = (
     [float(row[name]) for row in rows] for name in ("time", "north", "east", "depth")
 )

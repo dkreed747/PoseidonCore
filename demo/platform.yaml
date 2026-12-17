@@ -2,4 +2,4 @@
 sim: { current: [-0.1, 0.25] }
 # The Core's own settings: the tree that takes over when the mission fails, and the longest a
 # mission may run before it is stopped and has failed.
-core: { fallback: fallback.yaml, max_seconds: 1800 }
+core: { fallback: fallback.yaml, max_seconds: 1800, track: nav.position }

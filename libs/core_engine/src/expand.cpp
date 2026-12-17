@@ -13,15 +13,7 @@ namespace {
 class Expander {
  public:
   Expander(const Library& library, const Registry& registry)
-      : library_{&library}, registry_{&registry} {
-    for (const IoManifest& manifest : registry.ios()) {
-      for (const auto* keys : {&manifest.telemetry, &manifest.commands}) {
-        for (const Key& key : *keys) {
-          world_.emplace(key.name, key.type);
-        }
-      }
-    }
-  }
+      : library_{&library}, registry_{&registry}, world_{world_keys(registry)} {}
 
   std::expected<TreeDef, std::vector<std::string>> run(const TreeDef& mission) {
     made_.name = mission.name;
@@ -155,7 +147,7 @@ class Expander {
 
   const Library* library_;
   const Registry* registry_;
-  std::map<std::string, Type, std::less<>> world_;  // every world key
+  std::map<std::string, Type, std::less<>> world_;
   TreeDef made_;
   std::vector<std::string> errors_;
   std::vector<std::string> uses_;  // the subtrees being expanded, outermost first
@@ -165,6 +157,38 @@ class Expander {
 };
 
 }  // namespace
+
+std::map<std::string, Type, std::less<>> world_keys(const Registry& registry) {
+  std::map<std::string, Type, std::less<>> world;
+  for (const IoManifest& manifest : registry.ios()) {
+    for (const auto* keys : {&manifest.telemetry, &manifest.commands}) {
+      for (const Key& key : *keys) {
+        world.emplace(key.name, key.type);
+      }
+    }
+  }
+  return world;
+}
+
+std::vector<std::string> unprovided(const Registry& registry) {
+  const auto world = world_keys(registry);
+  std::map<std::string, std::string, std::less<>> wanted;  // by key: the ports that default to it
+  for (const NodeManifest& node : registry.nodes()) {
+    for (const Port& port : node.ports) {
+      const auto* needed = std::get_if<Ref>(&port.fallback);
+      if (needed != nullptr && !world.contains(needed->key)) {
+        std::string& ports = wanted[needed->key];
+        ports += std::format("{}{}.{}", ports.empty() ? "" : ", ", node.name, port.name);
+      }
+    }
+  }
+  std::vector<std::string> lines;
+  lines.reserve(wanted.size());
+  for (const auto& [key, ports] : wanted) {
+    lines.push_back(std::format("no Io declares '{}': {}", key, ports));
+  }
+  return lines;
+}
 
 std::expected<TreeDef, std::vector<std::string>> expand(const TreeDef& mission,
                                                         const Library& library,

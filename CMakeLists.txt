@@ -23,8 +23,12 @@ add_subdirectory(libs/core_api)
 add_subdirectory(libs/triton_zenoh)
 add_subdirectory(plugins/standard)
 add_subdirectory(plugins/example)
+add_subdirectory(plugins/uuv)
 add_subdirectory(plugins/sim)
 add_subdirectory(plugins/holoocean)
 add_subdirectory(plugins/behaviors)
 add_subdirectory(apps/poseidon-core)
 add_subdirectory(apps/poseidon-cli)
+
+# The rules of the repository, checked against everything above.
+include(cmake/rules.cmake)

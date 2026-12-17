@@ -21,7 +21,7 @@ enum ResultCode {
   RESULT_CODE_INVALID_ARGUMENT = 1;
   RESULT_CODE_NOT_FOUND = 2;
   RESULT_CODE_ALREADY_EXISTS = 3;
-  RESULT_CODE_STALE_REVISION = 4;  // the edit was made against another revision than the latest
+  RESULT_CODE_STALE_REVISION = 4;     // the edit was made against another revision than the latest
   RESULT_CODE_VALIDATION_FAILED = 5;  // the mission does not compile. `message` lists why
   RESULT_CODE_BUSY = 6;               // another mission is running
   RESULT_CODE_NOT_WRITABLE = 7;
@@ -37,7 +37,9 @@ message ReplyHeader {
 }
 
 // catalog/identity
-message GetIdentityRequest { RequestHeader header = 1; }
+message GetIdentityRequest {
+  RequestHeader header = 1;
+}
 message GetIdentityReply {
   ReplyHeader header = 1;
   bytes participant_id = 2;  // a UUID, 16 bytes
@@ -46,12 +48,14 @@ message GetIdentityReply {
   string core_version = 5;
   uint32 schema_revision = 6;  // counts the additions to v1
   uint32 forge_abi_version = 7;
-  uint32 boot = 8;  // differs after every Core start
+  uint32 boot = 8;              // differs after every Core start
   fixed64 type_table_hash = 9;  // catalog/types has the types it is of
 }
 
 // catalog/nodes: every node type a tree can use, saved subtrees included.
-message ListNodesRequest { RequestHeader header = 1; }
+message ListNodesRequest {
+  RequestHeader header = 1;
+}
 message ListNodesReply {
   ReplyHeader header = 1;
   repeated NodeManifest nodes = 2;
@@ -101,15 +105,17 @@ message TypeRef {
 
 // catalog/types: every struct and enum a port or a key uses, in name order. A value on the wire
 // carries no field names and no symbols, so a client reads and writes one with these.
-message ListTypesRequest { RequestHeader header = 1; }
+message ListTypesRequest {
+  RequestHeader header = 1;
+}
 message FieldSpec {
   string name = 1;
   TypeRef type = 2;
   Value default_value = 3;  // what the field is in a value that leaves it out
 }
 message TypeDescriptor {
-  string name = 1;  // `namespace.Name`
-  TypeKind kind = 2;  // STRUCT or ENUM
+  string name = 1;                // `namespace.Name`
+  TypeKind kind = 2;              // STRUCT or ENUM
   repeated string labels = 3;     // an enum's symbols, in order
   repeated FieldSpec fields = 4;  // a struct's, in order
   // FNV-1a, 64 bits, of the type's whole description: the text Forge's described() gives, in
@@ -130,7 +136,9 @@ message PortSpec {
 }
 
 // library/list: the saved trees. A library ID holds until the Core restarts.
-message ListSavedTreesRequest { RequestHeader header = 1; }
+message ListSavedTreesRequest {
+  RequestHeader header = 1;
+}
 enum TreeKind {
   TREE_KIND_UNSPECIFIED = 0;
   TREE_KIND_MISSION = 1;
@@ -167,7 +175,9 @@ message Value {
     ValueList struct_value = 10;
   }
 }
-message ValueList { repeated Value items = 1; }
+message ValueList {
+  repeated Value items = 1;
+}
 message PortBinding {
   string port = 1;
   oneof to {  // neither: the port's default
@@ -203,12 +213,12 @@ message GetTreeReply {
 }
 
 // tree/edit: changes a saved mission, for as long as the Core is up. The ops, at most 256, apply
-// in order and all or none: the result must compile, or VALIDATION_FAILED says why and nothing changes. So
-// replacing a node is a remove and an insert in one request. If the mission is running the edit
-// is live: it takes effect before the next tick. A node keeps its state if the edit leaves it, its
-// bindings and the children it has ticked alone, so a child can be added or removed behind the
-// running one. Any other node the edit touches starts fresh, and if it was running it is stopped
-// with everything below it.
+// in order and all or none: the result must compile, or VALIDATION_FAILED says why and nothing
+// changes. So replacing a node is a remove and an insert in one request. If the mission is running
+// the edit is live: it takes effect before the next tick. A node keeps its state if the edit leaves
+// it, its bindings and the children it has ticked alone, so a child can be added or removed behind
+// the running one. Any other node the edit touches starts fresh, and if it was running it is
+// stopped with everything below it.
 //
 // An edit names the revision it was made against. If the mission has moved on, STALE_REVISION
 // comes back with the latest `revision` and nothing changes: read the mission again. So two
@@ -227,7 +237,10 @@ message InsertNode {
   uint32 position = 2;  // among the parent's children, from 0. Past the end: last
   NodeDefinition node = 3;
 }
-message RemoveNode { uint32 node = 1; }  // with everything below it. Not the root
+// With everything below it. Not the root.
+message RemoveNode {
+  uint32 node = 1;
+}
 message EditOp {
   oneof op {
     SetPort set = 1;
@@ -254,8 +267,9 @@ message EditTreeReply {
 // authority/control: one client at a time holds control of a Core, and no other may start or
 // edit: it gets PERMISSION_DENIED. A stop is taken from every client, always, and before any
 // request that waits. It needs no header, so an empty payload on execution/stop stops. After
-// boot nobody holds control, and then any client may command. Any client may take control for itself, also
-// from a holder that is out of reach. Only the holder passes it to another or gives it up.
+// boot nobody holds control, and then any client may command. Any client may take control for
+// itself, also from a holder that is out of reach. Only the holder passes it to another or gives it
+// up.
 message SetControlRequest {
   RequestHeader header = 1;
   bytes holder = 2;  // the client to hold control from now on: a client ID. Empty: nobody
@@ -283,12 +297,16 @@ message StartMissionReply {
   uint32 revision = 3;
   uint32 active_library_id = 4;  // with BUSY: the mission that is running
 }
-message StopMissionRequest { RequestHeader header = 1; }
+message StopMissionRequest {
+  RequestHeader header = 1;
+}
 message StopMissionReply {
   ReplyHeader header = 1;
   Outcome outcome = 2;
 }
-message GetMissionStateRequest { RequestHeader header = 1; }
+message GetMissionStateRequest {
+  RequestHeader header = 1;
+}
 message GetMissionStateReply {
   ReplyHeader header = 1;
   Summary summary = 2;
@@ -298,7 +316,7 @@ message GetMissionStateReply {
 // status/summary: published every second, and at once when `state` or `fallback_active` changes.
 enum MissionState {
   MISSION_STATE_UNSPECIFIED = 0;
-  MISSION_STATE_IDLE = 1;       // no mission since boot
+  MISSION_STATE_IDLE = 1;  // no mission since boot
   MISSION_STATE_RUNNING = 2;
   MISSION_STATE_SUCCEEDED = 3;  // this and the two below: how the last mission ended
   MISSION_STATE_FAILED = 4;
@@ -346,7 +364,7 @@ message NodeStatusChanged {
   NodeStatus status = 2;
 }
 message FaultRaised {
-  reserved 1;  // severity
+  reserved 1;       // severity
   uint32 node = 2;  // 0: the engine or the platform
   string description = 3;
 }
@@ -356,8 +374,8 @@ enum MissionCause {
   MISSION_CAUSE_COMPLETED = 2;
   MISSION_CAUSE_FAILED = 3;
   MISSION_CAUSE_FALLBACK = 4;  // the fallback tree took over. `state` stays FAILED
-  reserved 5;    // restart
-  MISSION_CAUSE_EDITED = 6;  // a live edit. `state` stays RUNNING
+  reserved 5;                  // restart
+  MISSION_CAUSE_EDITED = 6;    // a live edit. `state` stays RUNNING
 }
 // A COMMAND with RUNNING, and a FALLBACK, hand the tick to a new tree. They void every node
 // status a reader holds and every node ID it knows, and come before the first status of the new

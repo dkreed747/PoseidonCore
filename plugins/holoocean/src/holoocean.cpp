@@ -18,14 +18,14 @@
 #include <thread>
 #include <utility>
 
-#include "poseidon/platform.hpp"
 #include "poseidon/registry.hpp"
+#include "uuv/platform.hpp"
 
-// The platform profile over UDP, to one vehicle of the HoloOcean bridge. The two datagrams are in
+// The UUV platform over UDP, to one vehicle of the HoloOcean bridge. The two datagrams are in
 // plugins/holoocean/README.md. Each is the whole state, so the next one replaces a lost one.
 namespace {
 using poseidon::Value;
-using poseidon::nav::Point;
+using uuv::Point;
 using Clock = std::chrono::steady_clock;
 
 constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
@@ -198,8 +198,8 @@ POSEIDON_PLUGIN(registry) {
   registry.add(poseidon::IoManifest{
       .name = "holoocean",
       .description = "A vehicle in the HoloOcean simulator, through its bridge.",
-      .telemetry = poseidon::platform_telemetry(),
-      .commands = poseidon::platform_commands(),
+      .telemetry = uuv::platform().telemetry,
+      .commands = uuv::platform().commands,
       .make = [](poseidon::Ingest& ingest, const poseidon::Settings& settings) {
         return std::make_unique<HoloOcean>(ingest, address_from(settings));
       }});

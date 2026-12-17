@@ -10,15 +10,15 @@
 #include <utility>
 
 #include "poseidon/core/engine/engine.hpp"
-#include "poseidon/platform.hpp"
 #include "poseidon/registry.hpp"
+#include "uuv/platform.hpp"
 
 extern "C" void poseidon_register(poseidon::Registry& registry);
 
 namespace {
 using poseidon::Settings;
 using poseidon::Value;
-using poseidon::nav::Point;
+using uuv::Point;
 using Floats = std::vector<double>;
 
 // The engine as the simulator sees it: where telemetry lands and what the tree commands.
@@ -269,7 +269,7 @@ TEST_F(SimTest, UnderTheEngineItStopsAndSurfacesOnceTheSetpointsAgeOut) {
   EXPECT_DOUBLE_EQ(speed, 1);
 
   engine.stop();
-  fly(poseidon::kPlatformMaxAge - 0.2);
+  fly(uuv::kMaxAge - 0.2);
   EXPECT_DOUBLE_EQ(speed, 1);  // the last setpoints are still in force
   EXPECT_DOUBLE_EQ(position.depth, 5);
   fly(15);  // then the failsafes: stop and surface
