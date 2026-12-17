@@ -3,7 +3,6 @@ cmake_minimum_required(VERSION 3.28)
 project(poseidon_behaviors LANGUAGES CXX)
 
 if(NOT TARGET Poseidon::uuv)
-  find_package(PoseidonForge REQUIRED)
   find_package(PoseidonUuv REQUIRED)
 endif()
 

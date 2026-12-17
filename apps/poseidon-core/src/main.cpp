@@ -125,16 +125,12 @@ void warn_unprovided(const Registry& registry) {
 // that names none, or no file, runs every Io. So a second platform adapter can be mounted beside
 // the simulator, and the file says which of the two runs. Each Io left out is reported.
 Registry chosen(const Registry& loaded, const Config& config) {
-  if (config.ios.empty()) {
-    warn_unprovided(loaded);
-    return loaded;
-  }
   Registry named;
   for (const NodeManifest& node : loaded.nodes()) {
     named.add(node);
   }
   for (const IoManifest& platform : loaded.ios()) {
-    if (config.ios.contains(platform.name)) {
+    if (config.ios.empty() || config.ios.contains(platform.name)) {
       named.add(platform);
     } else {  // said aloud: a mounted adapter the file forgot would otherwise just not run
       std::cerr << "io " << platform.name
@@ -316,43 +312,52 @@ void recover(Engine& engine, Record& record) {
   }
 }
 
-// The track: a row per tick with the time, the value of one world key, and the id and type of the
-// behavior (the leaf node) that was running. The fallback tree's ids go on from the mission's.
-// The key is the one the core setting `track` names, usually the vehicle's position. Its value
-// fills one column, or one per field if it is a struct. Rows begin when the key has a value.
-// Without the setting there is no such column, and a row for every tick.
+// The columns of the track that hold the value of the telemetry key `key`: one, or one per field
+// of a struct. A cell is a number, so that the file stays one any CSV reader takes.
+std::vector<std::string> track_columns(const Registry& registry, const std::string& key) {
+  const Key* found = nullptr;
+  for (const IoManifest& platform : registry.ios()) {
+    for (const Key& declared : platform.telemetry) {
+      found = declared.name == key ? &declared : found;
+    }
+  }
+  if (found == nullptr) {
+    throw std::runtime_error("core setting 'track': no Io declares telemetry key '" + key + "'");
+  }
+  const bool fields = found->type.kind == Type::Struct;
+  const auto number = [](const Type& cell) {
+    return cell.kind == Type::Int || cell.kind == Type::Float;
+  };
+  if (!(fields ? std::ranges::all_of(found->type.args, number) : number(found->type))) {
+    throw std::runtime_error(
+        std::format("core setting 'track': key '{}' is a {}, not a number or a struct of numbers",
+                    key, type_name(found->type)));
+  }
+  return fields ? found->type.names : std::vector{key};
+}
+
+// The track: a row per tick with the time, the value of one telemetry key, and the id and type of
+// the behavior (the leaf node) that was running. The fallback tree's ids go on from the
+// mission's. The key is the one the core setting `track` names, usually the vehicle's position.
+// Rows begin when the key has a value. Without the setting there is no such column, and a row
+// for every tick.
 struct Recorder {
-  Recorder(const std::string& path, const Config& config, const Registry& registry) : track{path} {
-    track << "time";
+  // The file is made by open, so that a setting that is refused leaves no file.
+  Recorder(const Config& config, const Registry& registry) {
     if (const auto named = config.core.find("track"); named != config.core.end()) {
       key = setting<std::string>(*named, Type::String);
-      for (const std::string& column : columns(registry)) {
-        track << ',' << column;
-      }
+      columns = track_columns(registry, key);
+    } else {
+      std::cerr << "the track has no position: no core setting 'track' names a key\n";
+    }
+  }
+  void open(const std::string& path) {
+    track.open(path);
+    track << "time";
+    for (const std::string& column : columns) {
+      track << ',' << column;
     }
     track << ",node,behavior\n";
-  }
-  // The key's columns. A cell is a number, so that the file stays one any CSV reader takes.
-  [[nodiscard]] std::vector<std::string> columns(const Registry& registry) const {
-    for (const IoManifest& platform : registry.ios()) {
-      for (const Key& declared : platform.telemetry) {
-        if (declared.name != key) {
-          continue;
-        }
-        const Type& type = declared.type;
-        const bool whole = type.kind != Type::Struct;
-        if (std::ranges::any_of(whole ? std::vector{type} : type.args, [](const Type& cell) {
-              return cell.kind != Type::Int && cell.kind != Type::Float;
-            })) {
-          break;
-        }
-        return whole ? std::vector{key} : type.names;
-      }
-    }
-    throw std::runtime_error(
-        "core setting 'track' needs a telemetry key that is a number or a "
-        "struct of numbers, and '" +
-        key + "' is not one");
   }
   // Call for the mission, then for the fallback tree.
   void add(const Tree& tree) {
@@ -393,9 +398,10 @@ struct Recorder {
   }
 
   std::ofstream track;
-  std::string key;                  // empty: none
-  std::optional<Value> value;       // the key's latest
-  std::vector<std::string> leaves;  // by track id. Empty for a node with children
+  std::string key;                   // empty: none
+  std::vector<std::string> columns;  // the key's
+  std::optional<Value> value;        // the key's latest
+  std::vector<std::string> leaves;   // by track id. Empty for a node with children
   std::size_t mission_nodes = 0;
   std::size_t first = 0;     // the track id of the running tree's root
   std::size_t behavior = 0;  // the track id of the leaf that started running last
@@ -419,9 +425,9 @@ bool fly(const Registry& loaded, const Library& library, const std::span<char*> 
   const Registry registry = chosen(loaded, config);
   const TreeDef mission = whole(registry, library, paths[0]);
   Tree tree = checked(compile(mission, registry), paths[0]);
+  Recorder recorder{config, registry};
   std::ofstream{flown} << to_yaml(mission);
-
-  Recorder recorder{paths[1], config, registry};
+  recorder.open(paths[1]);
   recorder.add(tree);
   Watchdog watchdog{config};
   Engine engine{

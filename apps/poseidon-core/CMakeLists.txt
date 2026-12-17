@@ -153,15 +153,23 @@ foreach(named untracked unplottable)
   add_test(NAME poseidon_core_refuses_the_track_key_${named}
     COMMAND poseidon-core ${twin}/ready.yaml ${named}.csv ${twin}/${named}.yaml)
   set_tests_properties(poseidon_core_refuses_the_track_key_${named} PROPERTIES
-    ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins"
-    PASS_REGULAR_EXPRESSION "core setting 'track' needs a telemetry key")
+    ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins")
 endforeach()
+set_tests_properties(poseidon_core_refuses_the_track_key_untracked PROPERTIES
+  PASS_REGULAR_EXPRESSION "core setting 'track': no Io declares telemetry key 'nav.where'")
+set_tests_properties(poseidon_core_refuses_the_track_key_unplottable PROPERTIES
+  PASS_REGULAR_EXPRESSION "core setting 'track': key 'autopilot.engaged' is a bool, not a number")
+# A flight refused for its track key has written no file.
+add_test(NAME poseidon_core_leaves_no_file_of_a_refused_track COMMAND sh -c
+  "$<TARGET_FILE:poseidon-core> ${twin}/ready.yaml none.csv ${twin}/untracked.yaml; test $? -eq 1 && test ! -e none.csv && test ! -e none.csv.yaml")
+set_tests_properties(poseidon_core_leaves_no_file_of_a_refused_track PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins")
 
-# Behaviors with no platform under them: each port that defaults to a key no Io declares is named.
+# Behaviors with no platform under them: each key they default to and no Io declares is named.
 add_test(NAME poseidon_core_names_what_no_io_provides COMMAND poseidon-core)
 set_tests_properties(poseidon_core_names_what_no_io_provides PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_behaviors>" PASS_REGULAR_EXPRESSION
-  "warning: node MoveToWaypoint: port 'position' defaults to key 'nav.position', which no Io declares")
+  "warning: no Io declares 'nav.position': MoveToWaypoint.position, Drift.position, Loiter.position")
 
 add_executable(api_tests tests/api_test.cpp)
 add_dependencies(api_tests hung_plugin)

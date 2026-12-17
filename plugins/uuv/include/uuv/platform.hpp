@@ -1,6 +1,5 @@
 #pragma once
 
-#include <initializer_list>
 #include <optional>
 #include <vector>
 
@@ -14,7 +13,8 @@
 // Frames and units: metres in a local frame, headings in degrees true in [0, 360), speeds in m/s.
 namespace uuv {
 
-// A place in the local frame, in metres. Depth is positive down, and 0 is the surface.
+// A place in the local frame, in metres. Depth is positive down, and 0 is the surface. A mission
+// file and the API call it `nav.Point`: types are named for their service, as the keys are.
 struct Point {
   double north = 0;
   double east = 0;
@@ -27,11 +27,17 @@ POSEIDON_STRUCT(Point, "nav.Point", north, east, depth)
 // holds that long, then becomes its failsafe.
 inline constexpr double kMaxAge = 1;
 
-// The keys of one service, or of several: what an IoManifest takes.
+// The keys of one service, or of several: what an IoManifest takes. An Io for two services
+// declares their sum: `uuv::nav() + uuv::engineering()`.
 struct Keys {
   std::vector<poseidon::Key> telemetry;
   std::vector<poseidon::Key> commands;
 };
+inline Keys operator+(Keys sum, const Keys& more) {
+  sum.telemetry.insert(sum.telemetry.end(), more.telemetry.begin(), more.telemetry.end());
+  sum.commands.insert(sum.commands.end(), more.commands.begin(), more.commands.end());
+  return sum;
+}
 
 inline Keys nav() {
   return {.telemetry = {poseidon::telemetry("nav.position", poseidon::type_of<Point>(),
@@ -79,13 +85,6 @@ inline Keys comms() {
 }
 
 // Every service at once, for an Io that is the whole platform.
-inline Keys platform() {
-  Keys all;
-  for (const Keys& service : {nav(), autopilot(), engineering(), payload(), comms()}) {
-    all.telemetry.insert(all.telemetry.end(), service.telemetry.begin(), service.telemetry.end());
-    all.commands.insert(all.commands.end(), service.commands.begin(), service.commands.end());
-  }
-  return all;
-}
+inline Keys platform() { return nav() + autopilot() + engineering() + payload() + comms(); }
 
 }  // namespace uuv

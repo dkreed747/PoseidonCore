@@ -5,12 +5,9 @@
 #include <algorithm>
 #include <exception>
 #include <format>
-#include <set>
 #include <stdexcept>
-#include <string_view>
 #include <system_error>
 #include <utility>
-#include <variant>
 
 namespace poseidon {
 namespace {
@@ -71,28 +68,6 @@ std::vector<std::string> load_plugins(const std::filesystem::path& directory, Re
     }
   }
   return errors;
-}
-
-std::vector<std::string> unprovided(const Registry& registry) {
-  std::set<std::string_view> declared;
-  for (const IoManifest& platform : registry.ios()) {
-    for (const std::vector<Key>* keys : {&platform.telemetry, &platform.commands}) {
-      for (const Key& key : *keys) {
-        declared.insert(key.name);
-      }
-    }
-  }
-  std::vector<std::string> lines;
-  for (const NodeManifest& node : registry.nodes()) {
-    for (const Port& port : node.ports) {
-      const auto* needed = std::get_if<Ref>(&port.fallback);
-      if (needed != nullptr && !declared.contains(needed->key)) {
-        lines.push_back(std::format("node {}: port '{}' defaults to key '{}', which no Io declares",
-                                    node.name, port.name, needed->key));
-      }
-    }
-  }
-  return lines;
 }
 
 }  // namespace poseidon

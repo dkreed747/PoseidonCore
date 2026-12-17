@@ -20,7 +20,7 @@ flowchart LR
 | Keys come by service: `nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`, each with `.telemetry` and `.commands`, and `platform()` for all | A small Io declares its part. `sim` and `holoocean` still declare the whole | `platform_telemetry()`, `platform_commands()` |
 | A plugin may link a header-only domain over Forge | The one way two plugins share a header without Forge holding it | A plugin links only Forge |
 | The headless track records the key named by `core: { track: nav.position }`, a column per field | The Core app read `nav.position` as a `nav::Point`. Now it knows no key and no type | Columns were fixed: north, east, depth |
-| At startup the Core warns of each node port that defaults to a key no Io declares | A platform that misses a service is said before a mission needs it. The mission compile still refuses | Only the compile said so |
+| At startup the Core warns of each key that node ports default to and no Io declares, one line a key | A platform that misses a service is said before a mission needs it. The mission compile still refuses | Only the compile said so |
 
 **Defaults taken, for Devon to confirm**
 
@@ -29,7 +29,7 @@ flowchart LR
 | Where the domain lives | `plugins/uuv`, an "honorary plugin": same package shape, nothing the Core loads | A new top-level `domains/` |
 | Who owns the 1 s age and the failsafes | The domain (`uuv::kMaxAge`, in each `command`). Behaviors rely on "stop writing and the vehicle stops" | Each Io chooses, and behaviors cannot rely on it |
 | Track cells | Int and float only. A bool, a string or a nested struct is refused at startup | Write any value as text and leave CSV quoting to the reader |
-| Track without the setting | Time and behavior only, a row per tick | Refuse to fly without `track` |
+| Track without the setting | Time and behavior only, a row per tick, and the Core says so | Refuse to fly without `track` |
 
 **Not built**
 

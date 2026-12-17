@@ -32,8 +32,10 @@ Declared once, in `plugins/uuv/include/uuv/platform.hpp`, by service. A position
 Headings are degrees true, speeds are m/s.
 
 ```cpp
-#include "uuv/platform.hpp"                 // link Poseidon::uuv
+#include "uuv/platform.hpp"                 // CMake: find_package(PoseidonUuv REQUIRED), then
+                                            // target_link_libraries(my_plugin PRIVATE Poseidon::uuv)
 .telemetry = uuv::nav().telemetry,          // an Io for one service
+.telemetry = (uuv::nav() + uuv::engineering()).telemetry,   // for two
 .telemetry = uuv::platform().telemetry,     // an Io that is the whole platform
 In<uuv::Point> position{this, "position", "", Ref{"nav.position"}};   // a behavior
 ```
@@ -98,7 +100,8 @@ period: 10 Hz and 20 Hz runs differ slightly.
   run.
 - `track` under `core:` names the telemetry key that `poseidon-core <mission.yaml> <track.csv>`
   records every tick: `track: nav.position`. The key is a number, or a struct of numbers with a
-  column per field. Without it the track has the time and the running behavior only.
+  column per field. Without it the track has the time and the running behavior only, the Core
+  says so, and `demo/plot.py` has no position to draw. A Core that serves the API ignores it.
 - `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends
   itself: 2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A node or an output that blocks would otherwise leave a Core that answers
   nobody, a stop included.
@@ -127,8 +130,8 @@ each declare a service. An Io is an input, an output or both.
   The Core should do this waiting, for every Io: #70.
 - **One key, one Io.** The Core's world is the union of the keys of every Io that runs. Two Ios
   that declare the same key stop the Core at startup, so run `sim` or the adapter, not both.
-- **A key no Io declares is said at startup**, once per node port that defaults to it:
-  `warning: node Loiter: port 'position' defaults to key 'nav.position', which no Io declares`.
+- **A key no Io declares is said at startup**, with the node ports that default to it:
+  `warning: no Io declares 'nav.heading': MoveToWaypoint.heading, Drift.heading, Loiter.heading`.
   A mission that leaves such a port unbound does not compile. One that binds it elsewhere flies.
 - **Another domain is another header**, outside Forge and the Core. Two plugins that describe a
   type of the same name differently are refused at load, so a shared header is the easy way to
