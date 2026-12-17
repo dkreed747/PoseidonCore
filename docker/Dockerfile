@@ -14,7 +14,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libgtest-dev libprotobuf-dev libyaml-cpp-dev llvm ninja-build protobuf-compiler \
         shellcheck unzip \
     && rm -rf /var/lib/apt/lists/*
-# A new ZENOH or RUFF needs new sums here: `sha256sum` of each release file, per machine.
+# A new ZENOH or RUFF needs four new sums, one per file and machine: `curl -fsSL <url> | sha256sum`
+# with the URLs below. Ruff also publishes each as `<url>.sha256`.
 COPY <<EOF /tmp/downloads.sha256
 d2da2ac370381d553cb6619abe23549966b80207687ebea6de9c4a491fda5f67  zenohc-x86_64.zip
 0fdafdf08cee6f0da361735da159cd6cbe4dfcf351ee578cb0ea9f05ce083b47  zenohc-aarch64.zip
@@ -26,8 +27,9 @@ EOF
 RUN cd /tmp && arch=$(uname -m) \
     && curl -fsSL -o zenohc-$arch.zip "https://github.com/eclipse-zenoh/zenoh-c/releases/download/${ZENOH}/zenoh-c-${ZENOH}-$arch-unknown-linux-gnu-standalone.zip" \
     && curl -fsSL -o ruff-$arch.tar.gz "https://github.com/astral-sh/ruff/releases/download/${RUFF}/ruff-$arch-unknown-linux-gnu.tar.gz" \
-    && grep -- "-$arch[.]" downloads.sha256 | sha256sum -c - \
-    && tar -xzf ruff-$arch.tar.gz -C /usr/local/bin --strip-components 1 \
+    && for file in zenohc-$arch.zip ruff-$arch.tar.gz; do \
+        grep " $file\$" downloads.sha256 | sha256sum -c - || exit 1; done \
+    && tar --no-same-owner -xzf ruff-$arch.tar.gz -C /usr/local/bin --strip-components 1 \
     && unzip -q zenohc-$arch.zip -d /usr/local -x lib/libzenohc.a && ldconfig \
     && git -c advice.detachedHead=false clone -q --depth 1 -b ${ZENOH} \
         https://github.com/eclipse-zenoh/zenoh-cpp /tmp/zenoh-cpp \

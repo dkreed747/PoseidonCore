@@ -979,7 +979,6 @@ poseidon/<participant_id>/v1/
 | The other 16 operations, values on the wire, the snapshot | Reserved numbers. No message carries a `Value` yet |
 | `buf breaking` | Review, and the reserved numbers |
 | The boot counter kept on the volume | `boot` only promises to differ after a restart. The server will send its start time in Unix seconds, which needs no file but goes backwards if the clock does |
-| A checksum on the Zenoh download | The version is pinned, and the archive comes from the project's own releases over TLS |
 
 **Pain points**
 
