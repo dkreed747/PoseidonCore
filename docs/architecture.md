@@ -20,7 +20,7 @@ flowchart LR
   end
   subgraph plugins["Plugins, loaded at start"]
     nodes["Nodes<br/>standard, behaviors"]
-    ios["Io<br/>sim"]
+    ios["Io<br/>sim, holoocean"]
   end
   cli --> api
   other --> api
@@ -104,7 +104,7 @@ flowchart LR
   t["1 Values and types"] --> p["2 Typed port members"] --> w["3 Types in YAML and Triton"]
   w --> l["4 Library: hash, save, node paths"] --> a["5 Mission arguments and result"]
   a --> th["6 API thread"] --> au["7 Authority"] --> g["8 Guard tree and constraints"]
-  g --> sm["9 State machine, recovery, resume"] --> h["HoloOcean adapter"]
+  g --> sm["9 State machine, recovery, resume"]
 ```
 
 | # | PR | ADR | Why here |
@@ -118,4 +118,5 @@ flowchart LR
 
 ## Not built
 
-Multi-agent (ADR 0002), a HoloOcean adapter, the rest of build order 3, and build order 4 to 9.
+Multi-agent (ADR 0002), the types `set`, `map` (#40) and `expected` (#39), and build order 4 to 9.
+The HoloOcean adapter was built ahead of its place, after build order 3: `plugins/holoocean`.

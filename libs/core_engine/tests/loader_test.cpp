@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -51,10 +52,12 @@ TEST_F(LoaderTest, RefusesWhatIsNotAPluginForThisCore) {
   const std::vector<std::string> errors = load_plugins(dir, registry);
   const std::string text = testing::PrintToString(errors);
   EXPECT_EQ(errors.size(), 5) << text;
-  for (const char* expected :
-       {"libstale_plugin.so: built for Forge ABI 9, this Core is 8",
-        "libthrowing_plugin.so: unknown exception", "libforge.so: not a Poseidon plugin",
-        "libgarbage.so: ", "libcopy.so: node 'Inverter' is already registered"}) {
+  const std::string stale = std::format(
+      "libstale_plugin.so: built for Forge ABI {}, this Core is {}", kForgeAbi + 1, kForgeAbi);
+  for (const std::string_view expected :
+       {std::string_view{stale}, std::string_view{"libthrowing_plugin.so: unknown exception"},
+        std::string_view{"libforge.so: not a Poseidon plugin"}, std::string_view{"libgarbage.so: "},
+        std::string_view{"libcopy.so: node 'Inverter' is already registered"}}) {
     EXPECT_TRUE(text.contains(expected)) << expected << " not in " << text;
   }
   EXPECT_EQ(load_plugins(dir / "missing", registry).size(), 1);
