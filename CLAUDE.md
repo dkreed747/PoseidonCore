@@ -1,7 +1,7 @@
 # Poseidon Core, for agents
 
 - Build and test: `cmake --workflow --preset dev`. Before pushing: `cmake --workflow --preset ci`
-  and `git ls-files '*.cpp' '*.hpp' | xargs clang-format -i`.
+  and `git ls-files '*.cpp' '*.hpp' '*.proto' | xargs clang-format -i`.
 - Tool versions come from the `toolchain` stage of `docker/Dockerfile`. A different local
   clang-format or clang-tidy can disagree with CI, so run checks in that image.
 - Package shape: `libs|apps|plugins/<name>/{CMakeLists.txt,include/,src/,tests/}`. Headers only
@@ -9,6 +9,8 @@
 - Dependencies: a plugin links only `Poseidon::forge`. Forge links nothing but the standard
   library. Third-party libraries are installed in the toolchain image and found with
   `find_package`. Never fetch or vendor.
+- The configure checks the two bullets above, and that `README.md` and `docs/architecture.md`
+  list every package: `cmake/rules.cmake`, which also holds who may link what.
 - Rules: simple patterns, the best part is no part, small amounts of high-quality code. One
   feature per PR, under 1000 changed lines, every check green.
 - Work starts from a GitHub issue and a PR closes it: `CONTRIBUTING.md` has the flow, the reviews

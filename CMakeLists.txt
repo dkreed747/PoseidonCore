@@ -28,3 +28,6 @@ add_subdirectory(plugins/holoocean)
 add_subdirectory(plugins/behaviors)
 add_subdirectory(apps/poseidon-core)
 add_subdirectory(apps/poseidon-cli)
+
+# The rules of the repository, checked against everything above.
+include(cmake/rules.cmake)

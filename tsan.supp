@@ -1,5 +1,7 @@
 # Zenoh ships prebuilt and uninstrumented, so ThreadSanitizer sees only half of its locking.
 # These silence what Zenoh does inside itself and the threads it leaves behind. A race in
 # Poseidon code is still reported, also on a thread that Zenoh made, such as a callback's.
+# Never a race: line for it: that hid a real race in Poseidon code on a Zenoh thread, and the
+# configure refuses it (cmake/rules.cmake).
 called_from_lib:libzenohc.so
 thread:libzenohc.so
