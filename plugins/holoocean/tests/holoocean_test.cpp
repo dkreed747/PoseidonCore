@@ -19,15 +19,15 @@
 #include <thread>
 #include <utility>
 
-#include "poseidon/platform.hpp"
 #include "poseidon/registry.hpp"
+#include "uuv/platform.hpp"
 
 extern "C" void poseidon_register(poseidon::Registry& registry);
 
 namespace {
 using poseidon::Settings;
 using poseidon::Value;
-using poseidon::nav::Point;
+using uuv::Point;
 using Floats = std::vector<double>;
 
 // The engine as the adapter sees it. Telemetry arrives on the adapter's own thread.

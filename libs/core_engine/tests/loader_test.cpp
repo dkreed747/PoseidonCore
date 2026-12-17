@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -59,4 +60,40 @@ TEST_F(LoaderTest, RefusesWhatIsNotAPluginForThisCore) {
   }
   EXPECT_EQ(load_plugins(dir / "missing", registry).size(), 1);
 }
+// A node that needs a heading from the platform and steers it, and one that needs nothing.
+struct Steer : Action {
+  In<double> heading{this, "heading", "degrees", Ref{"nav.heading"}};
+  Out<double> rudder{this, "rudder", "degrees", Ref{"helm.rudder"}};
+  Out<double> log{this, "log", "degrees"};
+  Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
+};
+
+TEST(Unprovided, NamesEachNodePortWhoseDefaultKeyNoIoDeclares) {
+  Registry registry;
+  registry.add<Steer>("Steer", "");
+  EXPECT_EQ(unprovided(registry),
+            (std::vector<std::string>{
+                "node Steer: port 'heading' defaults to key 'nav.heading', which no Io declares",
+                "node Steer: port 'rudder' defaults to key 'helm.rudder', which no Io declares"}));
+
+  const auto none = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
+    return std::make_unique<Io>();
+  };
+  registry.add(IoManifest{.name = "compass",
+                          .description = "",
+                          .telemetry = {telemetry("nav.heading", Type::Float, "degrees")},
+                          .commands = {},
+                          .make = none});
+  EXPECT_EQ(unprovided(registry),
+            std::vector<std::string>{
+                "node Steer: port 'rudder' defaults to key 'helm.rudder', which no Io declares"});
+
+  registry.add(IoManifest{.name = "helm",
+                          .description = "",
+                          .telemetry = {},
+                          .commands = {command("helm.rudder", Type::Float, "degrees", 1, 0.0)},
+                          .make = none});
+  EXPECT_EQ(unprovided(registry), std::vector<std::string>{});
+}
+
 }  // namespace

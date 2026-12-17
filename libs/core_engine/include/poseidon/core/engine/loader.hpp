@@ -14,4 +14,9 @@ namespace poseidon {
 // Libraries are never unloaded, because the registry holds their code.
 std::vector<std::string> load_plugins(const std::filesystem::path& directory, Registry& registry);
 
+// What the loaded nodes need of the platform and the loaded Ios do not provide: one line per node
+// port whose default is a world key no Io declares. Such a node still runs in a mission that binds
+// the port to something else. A mission that leaves it unbound does not compile.
+std::vector<std::string> unprovided(const Registry& registry);
+
 }  // namespace poseidon

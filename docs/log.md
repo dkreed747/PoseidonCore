@@ -2,6 +2,41 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-17 The platform profile leaves Forge (#84)
+
+```mermaid
+flowchart LR
+  forge["Forge<br/>no domain"] --> uuv["plugins/uuv<br/>uuv/platform.hpp"]
+  uuv --> ios["Ios: sim, holoocean, small ones"]
+  uuv --> nodes["Behaviors"]
+```
+
+**Decisions**
+
+| Decision | Why | Said before |
+| --- | --- | --- |
+| `platform.hpp` is gone from Forge. The keys and `Point` are `plugins/uuv/include/uuv/platform.hpp`, target `Poseidon::uuv`, header-only, installed beside the SDK as `PoseidonUuv` | Devon: domain knowledge does not belong in Forge or the Core. The engine and the API never read it | The profile is two functions in a Forge header |
+| The C++ names are `uuv::Point` and `uuv::nav()`. The type and key names are unchanged: `nav.Point`, `nav.position` | No mission file, wire message or built plugin changes. No Forge ABI bump | `poseidon::nav::Point` |
+| Keys come by service: `nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`, each with `.telemetry` and `.commands`, and `platform()` for all | A small Io declares its part. `sim` and `holoocean` still declare the whole | `platform_telemetry()`, `platform_commands()` |
+| A plugin may link a header-only domain over Forge | The one way two plugins share a header without Forge holding it | A plugin links only Forge |
+| The headless track records the key named by `core: { track: nav.position }`, a column per field | The Core app read `nav.position` as a `nav::Point`. Now it knows no key and no type | Columns were fixed: north, east, depth |
+| At startup the Core warns of each node port that defaults to a key no Io declares | A platform that misses a service is said before a mission needs it. The mission compile still refuses | Only the compile said so |
+
+**Defaults taken, for Devon to confirm**
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| Where the domain lives | `plugins/uuv`, an "honorary plugin": same package shape, nothing the Core loads | A new top-level `domains/` |
+| Who owns the 1 s age and the failsafes | The domain (`uuv::kMaxAge`, in each `command`). Behaviors rely on "stop writing and the vehicle stops" | Each Io chooses, and behaviors cannot rely on it |
+| Track cells | Int and float only. A bool, a string or a nested struct is refused at startup | Write any value as text and leave CSV quoting to the reader |
+| Track without the setting | Time and behavior only, a row per tick | Refuse to fly without `track` |
+
+**Not built**
+
+| Left out | Where it went |
+| --- | --- |
+| A domain the Core loads, versions and checks coverage against | Spike #85 |
+
 ## 2026-12-16 A position is a `nav.Point` (build order 3, part 5 of 5: #79, closes #29)
 
 ```yaml

@@ -1,14 +1,18 @@
 # Platform layer
 
-One set of world keys, the **platform profile**, stands between the tree and every vehicle.
-Behaviors bind to the profile, so they run unchanged on the simulator, HoloOcean and hardware.
+The **platform profile** is the set of world keys the loaded Ios declare. It stands between the
+tree and the vehicle. Behaviors bind to key names, so they run unchanged on any platform whose Ios
+declare the keys they use: the simulator, HoloOcean, hardware.
+
+Poseidon Core and Forge know no key and no vehicle. What a position is, and what the keys are
+called, is a **domain**: one header that Io and behavior plugins share.
 
 ```mermaid
 flowchart LR
   subgraph core["Poseidon Core (backseat)"]
     tree["Tree"]
   end
-  subgraph platform["Platform (frontseat): one Io plugin"]
+  subgraph platform["Platform (frontseat): one Io, or one per service"]
     nav["Nav"]
     ap["Autopilot"]
     eng["Engineering"]
@@ -21,11 +25,21 @@ flowchart LR
   ap -.->|"autopilot.engaged = false: the platform took over"| tree
 ```
 
-## The profile
+## The UUV domain
 
-Declared once, in `libs/forge/include/poseidon/platform.hpp`. A position is a
+Declared once, in `plugins/uuv/include/uuv/platform.hpp`, by service. A position is a
 `nav.Point`, `{ north, east, depth }` in metres in a local frame, depth positive down.
 Headings are degrees true, speeds are m/s.
+
+```cpp
+#include "uuv/platform.hpp"                 // link Poseidon::uuv
+.telemetry = uuv::nav().telemetry,          // an Io for one service
+.telemetry = uuv::platform().telemetry,     // an Io that is the whole platform
+In<uuv::Point> position{this, "position", "", Ref{"nav.position"}};   // a behavior
+```
+
+Services: `nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`. Each has `.telemetry`
+and `.commands`.
 
 | Key | Type | Direction | Meaning |
 | --- | --- | --- | --- |
@@ -82,6 +96,9 @@ period: 10 Hz and 20 Hz runs differ slightly.
 - The same file holds the Core's own settings under `core:`. `fallback` names the mission file,
   beside it, that takes over when the mission fails. `max_seconds` is the longest a mission may
   run.
+- `track` under `core:` names the telemetry key that `poseidon-core <mission.yaml> <track.csv>`
+  records every tick: `track: nav.position`. The key is a number, or a struct of numbers with a
+  column per field. Without it the track has the time and the running behavior only.
 - `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends
   itself: 2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A node or an output that blocks would otherwise leave a Core that answers
   nobody, a stop included.
@@ -95,7 +112,8 @@ period: 10 Hz and 20 Hz runs differ slightly.
 
 ## Plugging in another platform
 
-A platform is one `Io` that declares `platform_telemetry()` and `platform_commands()`.
+A platform is the Ios that run: one that declares `uuv::platform()`, or several small ones that
+each declare a service. An Io is an input, an output or both.
 
 | | Simulator | HoloOcean adapter | Hardware |
 | --- | --- | --- | --- |
@@ -107,15 +125,22 @@ A platform is one `Io` that declares `platform_telemetry()` and `platform_comman
 - **Push every key once before the constructor returns**, for now, with a bound on the wait. A
   restarted Core flies the fallback tree from its first tick, and a key without a value fails it.
   The Core should do this waiting, for every Io: #70.
-- **One platform Io per Core.** Two Ios that declare the same key stop the Core at startup, so
-  install `sim` or the adapter, not both.
+- **One key, one Io.** The Core's world is the union of the keys of every Io that runs. Two Ios
+  that declare the same key stop the Core at startup, so run `sim` or the adapter, not both.
+- **A key no Io declares is said at startup**, once per node port that defaults to it:
+  `warning: node Loiter: port 'position' defaults to key 'nav.position', which no Io declares`.
+  A mission that leaves such a port unbound does not compile. One that binds it elsewhere flies.
+- **Another domain is another header**, outside Forge and the Core. Two plugins that describe a
+  type of the same name differently are refused at load, so a shared header is the easy way to
+  agree, not the only one. A domain as something the Core loads and checks is an open question:
+  #85.
 - **A second vehicle is a second Core**, with its own platform Io and settings (ADR 0002, item
   8). In the simulator each Core has its own ocean. In HoloOcean every Core's adapter names a
   different agent in one shared world.
 - **Peers are not platform keys.** A teammate's position will arrive as a read-only replica
   through a port (ADR 0002), never as a second `nav.position`. Keep vehicle ids out of key names.
-- A vehicle with more to offer (a sonar, a second payload) adds its own keys in the same Io,
-  beside the profile.
+- A vehicle with more to offer (a sonar, a second payload) adds its own keys, in an Io of its
+  own or in one it has.
 
 ## HoloOcean
 

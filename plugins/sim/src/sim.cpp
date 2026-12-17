@@ -7,12 +7,12 @@
 #include <string>
 #include <string_view>
 
-#include "poseidon/platform.hpp"
 #include "poseidon/registry.hpp"
+#include "uuv/platform.hpp"
 
 namespace {
 using poseidon::Value;
-using poseidon::nav::Point;
+using uuv::Point;
 using Floats = std::vector<double>;
 
 // Every setting and its default. Anything else, or a value of another type, is refused.
@@ -175,8 +175,8 @@ POSEIDON_PLUGIN(registry) {
   registry.add(poseidon::IoManifest{
       .name = "sim",
       .description = "A kinematic vehicle with an ocean current and a battery.",
-      .telemetry = poseidon::platform_telemetry(),
-      .commands = poseidon::platform_commands(),
+      .telemetry = uuv::platform().telemetry,
+      .commands = uuv::platform().commands,
       .make = [](poseidon::Ingest& ingest, const poseidon::Settings& settings) {
         return std::make_unique<Sim>(ingest, settings);
       }});

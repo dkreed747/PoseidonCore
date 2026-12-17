@@ -4,11 +4,11 @@
 #include <string_view>
 #include <vector>
 
-#include "poseidon/platform.hpp"
 #include "poseidon/registry.hpp"
+#include "uuv/platform.hpp"
 
-// Three ways to move a vehicle, written against the platform profile only, so they run on the
-// simulator, HoloOcean and hardware alike. None writes a setpoint when it stops: the profile's
+// Three ways to move a vehicle, written against the UUV domain's keys only, so they run on the
+// simulator, HoloOcean and hardware alike. None writes a setpoint when it stops: the domain's
 // failsafes are the stop.
 namespace {
 using poseidon::In;
@@ -17,7 +17,7 @@ using poseidon::Ref;
 using poseidon::Status;
 using poseidon::TickContext;
 using poseidon::Value;
-using poseidon::nav::Point;
+using uuv::Point;
 
 // The ports' checks. The Core asks them of every literal before a tree runs and of every key's
 // value as a behavior reads it, so the behaviors below take their inputs as good.

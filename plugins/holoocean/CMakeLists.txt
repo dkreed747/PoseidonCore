@@ -2,19 +2,20 @@
 cmake_minimum_required(VERSION 3.28)
 project(poseidon_holoocean LANGUAGES CXX)
 
-if(NOT TARGET Poseidon::forge)
+if(NOT TARGET Poseidon::uuv)
   find_package(PoseidonForge REQUIRED)
+  find_package(PoseidonUuv REQUIRED)
 endif()
 
 add_library(poseidon_holoocean MODULE src/holoocean.cpp)
-target_link_libraries(poseidon_holoocean PRIVATE Poseidon::forge)
+target_link_libraries(poseidon_holoocean PRIVATE Poseidon::uuv)
 
 if(TARGET GTest::gtest_main)  # in-tree only
   # Not in the plugin directory: the in-tree tests run every Io there, with no platform file.
   set_target_properties(poseidon_holoocean PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/adapters)
   add_executable(holoocean_tests tests/holoocean_test.cpp src/holoocean.cpp)
-  target_link_libraries(holoocean_tests PRIVATE Poseidon::forge GTest::gtest_main)
+  target_link_libraries(holoocean_tests PRIVATE Poseidon::uuv GTest::gtest_main)
   gtest_discover_tests(holoocean_tests)
 
   # The bridge's autopilot and its UDP side, flown on a stand-in for the simulator.
