@@ -1,0 +1,39 @@
+name: PR
+# The PR's own rules, from CONTRIBUTING.md. Apart from CI, so a label or an edited body is
+# checked again in seconds without a rebuild.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+# A label that arrives seconds after the PR opens ends the older run, so the last event decides.
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  rules:
+    name: PR rules
+    # Dependabot's bumps of pinned actions have no issue and no label.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: The rules catch what they should
+        run: bash .github/pr_rules_test.sh
+      - name: Size, issue, merge label, contracts
+        env:
+          # Whatever a PR's author wrote reaches the script as data, never as script text.
+          BODY: ${{ github.event.pull_request.body }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          ADDED: ${{ github.event.pull_request.additions }}
+          DELETED: ${{ github.event.pull_request.deletions }}
+          LISTING: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/pr_rules.sh
