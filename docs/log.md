@@ -16,7 +16,7 @@ Decisions and pain points from the rapid prototype, newest first. Each is open f
 
 | Left out | Why |
 | --- | --- |
-| A check that keeps domain names out of `libs/` and `apps/*/src` | The tests there fly stub platforms with keys such as `nav.pos`, so it needs their rename first |
+| A check that keeps domain names out of `libs/` and `apps/*/src` | #110. The tests there fly stub platforms with keys such as `nav.pos`, so it needs their rename first |
 
 ## 2026-12-17 The platform profile leaves Forge (#84)
 

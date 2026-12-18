@@ -403,8 +403,8 @@ std::string hint(std::string_view text, const Type& type, std::string_view port)
              : "";
 }
 
-// port=value binds a port of a `node` type as a mission file would: to a literal, `{north: 60}`
-// or `[60, 40, 5]` or `90s`, which is also how `tree` prints it, to a blackboard key by `$key`,
+// port=value binds a port of a `node` type as a mission file would: to a literal, `{x: 10}`
+// or `[1, 2.5]` or `90s`, which is also how `tree` prints it, to a blackboard key by `$key`,
 // or, by `~` or the port alone, back to its default. `$$text` is the string `$text`.
 // Throws why a literal is not one of the port's type, or that the node type has no such port:
 // `now` is the node, if it is in the tree, whose bindings to ports its type lacks can still be
