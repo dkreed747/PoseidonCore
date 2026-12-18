@@ -23,8 +23,6 @@ their bugs by running something the tests did not. `B` below is the build folder
 - A mission with a far target and no `core: max_seconds` never ends: wrap a probe in `timeout`.
 - To see an abort, start the Core as a direct child and read `wait $pid` (134). `kill -0` on an
   unreaped child lies.
-- After a change of the Forge ABI, rebuild every scratch plugin: a stale one reads "unknown node
-  type".
 
 ## What to try
 
