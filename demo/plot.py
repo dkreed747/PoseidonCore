@@ -46,7 +46,7 @@ plt.rcParams.update({"font.size": 10, "text.color": INK, "axes.labelcolor": MUTE
 fig, (chart, ranges, profile) = plt.subplots(
     3, 1, figsize=(8, 12), height_ratios=[4, 1.4, 1], layout="constrained")
 
-# A nav.Point of a mission file as (north, east). A field left out is 0.
+# A uuv.Point of a mission file as (north, east). A field left out is 0.
 def at(point):
     return (point.get("north", 0), point.get("east", 0)) if point else None
 

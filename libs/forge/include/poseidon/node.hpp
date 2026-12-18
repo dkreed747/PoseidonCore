@@ -174,7 +174,7 @@ class Fixed {
 // An input port, as a member of its node:
 //   In<Waypoint> target{this, "target", "Where to go"};                  // required
 //   In<double> speed{this, "speed", "m/s", 1.0};                         // a default, which is a T
-//   In<Point> position{this, "position", "", Ref{"nav.position"}};       // a world key by default
+//   In<Point> position{this, "position", "", Ref{"example.position"}};   // a world key by default
 //   In<std::optional<double>> limit{this, "limit", "m/s, if there is one"};  // may be left unbound
 // and read in a tick as `target(ctx)`. Each form takes a Check as one more argument:
 //   In<double> radius{this, "radius", "metres", above_zero};
@@ -222,7 +222,7 @@ class In : detail::Fixed {
 
 // An output port, written in a tick as `range.set(ctx, 12.5)`. Unbound, the value is discarded.
 //   Out<double> range{this, "range", "metres"};
-//   Out<double> speed{this, "speed", "m/s", Ref{"autopilot.speed"}};     // a world key by default
+//   Out<double> speed{this, "speed", "m/s", Ref{"example.speed"}};       // a world key by default
 template <class T>
 class Out : detail::Fixed {
  public:

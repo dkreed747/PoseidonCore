@@ -338,9 +338,8 @@ std::vector<std::string> track_columns(const Registry& registry, const std::stri
 
 // The track: a row per tick with the time, the value of one telemetry key, and the id and type of
 // the behavior (the leaf node) that was running. The fallback tree's ids go on from the
-// mission's. The key is the one the core setting `track` names, usually the vehicle's position.
-// Rows begin when the key has a value. Without the setting there is no such column, and a row
-// for every tick.
+// mission's. The key is the one the core setting `track` names. Rows begin when the key has a
+// value. Without the setting there is no such column, and a row for every tick.
 struct Recorder {
   // The file is made by open, so that a setting that is refused leaves no file.
   Recorder(const Config& config, const Registry& registry) {

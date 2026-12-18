@@ -2,6 +2,22 @@
 
 Decisions and pain points from the rapid prototype, newest first. Each is open for review.
 
+## 2026-12-18 A position is a `uuv.Point` (#106)
+
+| Decision | Why | Said before |
+| --- | --- | --- |
+| The type `nav.Point` is `uuv.Point`. The keys keep their names: `nav.position` | Devon: one name to grep, the same in C++ (`uuv::Point`), a mission file and the API. A type is named for its domain, a key for its service | The type kept its name when it left Forge |
+| A mission file or a saved tree that says `nav.Point` is refused (`needs a type, which 'nav.Point' is not`), and so must be edited. A plugin built on the old header must be rebuilt | Nothing is deployed, so no second spelling to keep | |
+| No Forge ABI bump | Forge did not change. An old behavior on a new Io does not compile: `is a nav.Point but key 'nav.position' is a uuv.Point` | |
+| The domain stays in `plugins/uuv` | Devon's call | A default taken in #84 |
+| Comments in Forge and the Core use made-up names: `example.Point`, `example.position`, `{ x: 10, y: 5 }` | Forge and the Core know no domain, in what they say too | 13 comments named `nav.` keys and types |
+
+**Not built**
+
+| Left out | Why |
+| --- | --- |
+| A check that keeps domain names out of `libs/` and `apps/*/src` | The tests there fly stub platforms with keys such as `nav.pos`, so it needs their rename first |
+
 ## 2026-12-17 The platform profile leaves Forge (#84)
 
 ```mermaid

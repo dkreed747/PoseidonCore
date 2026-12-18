@@ -208,7 +208,7 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
     ADD_FAILURE();
   } catch (const std::invalid_argument& refusal) {
     EXPECT_STREQ(refusal.what(),
-                 "sim: setting 'start' holds a list, not the nav.Point wanted: "
+                 "sim: setting 'start' holds a list, not the uuv.Point wanted: "
                  "its fields are north, east, depth");
   }
   EXPECT_THROW(make({{"current", Floats{0.5}}}), std::invalid_argument);
