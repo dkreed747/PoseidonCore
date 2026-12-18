@@ -90,7 +90,7 @@ TEST_F(CliTest, ListsTheCoreItsNodesAndItsTrees) {
   EXPECT_EQ(done("cores").find("auv1  5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50  core "), 0);
   const std::string nodes = done("nodes");
   EXPECT_NE(nodes.find("action MoveToWaypoint  "), std::string::npos);
-  EXPECT_NE(nodes.find("\n  input target nav.Point  "), std::string::npos);
+  EXPECT_NE(nodes.find("\n  input target uuv.Point  "), std::string::npos);
   EXPECT_NE(nodes.find("subtree LoiterFor"), std::string::npos);
   EXPECT_EQ(done("trees"),
             "1  subtree  DriftFor\n2  subtree  LoiterFor\n3  mission  demo\n"
@@ -230,7 +230,7 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
        "poseidon: refused, validation failed: node 1 (MoveToWaypoint): "
        "port 'target' must be at or below the surface"},
       {"set hop 1 target=[30,20]",
-       "poseidon: port 'target' holds a list, not the nav.Point wanted"},
+       "poseidon: port 'target' holds a list, not the uuv.Point wanted"},
       {"set hop 1 speed=.nan", "poseidon: refused, validation failed: "},
       {"set hop 1 speed=.inf", "poseidon: refused, validation failed: "},
       {"set hop 1 speed=fast", "poseidon: port 'speed' holds \"fast\", not the float wanted"},

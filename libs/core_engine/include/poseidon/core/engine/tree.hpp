@@ -52,7 +52,7 @@ std::expected<TreeDef, std::vector<std::string>> expand(const TreeDef& mission,
 std::map<std::string, Type, std::less<>> world_keys(const Registry& registry);
 
 // What the registered nodes need of the world and no Io provides: one line per missing key, with
-// the node ports that default to it: `no Io declares 'nav.heading': Steer.heading, Hold.heading`.
+// the node ports that default to it: `no Io declares 'example.level': Fill.level, Hold.level`.
 // It is what expand and compile will refuse, known before there is a mission: a mission that
 // leaves such a port unbound does not compile, and one that binds it to something else flies.
 std::vector<std::string> unprovided(const Registry& registry);

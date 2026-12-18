@@ -41,7 +41,7 @@ T port(const NodeDef& node, const std::string& name, const Type& type) {
 struct Flight {
   Flight(const char* track_path, std::initializer_list<const char*> tree_paths) {
     for (const char* path : tree_paths) {
-      trees.push_back(from_yaml(slurp(path), {{"nav.Point", type_of<uuv::Point>()}}).value());
+      trees.push_back(from_yaml(slurp(path), {{"uuv.Point", type_of<uuv::Point>()}}).value());
       flatten(trees.back().root, nodes);
     }
     std::ifstream track{track_path};

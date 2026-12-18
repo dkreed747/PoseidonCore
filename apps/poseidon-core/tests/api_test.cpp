@@ -286,7 +286,7 @@ TEST_F(ApiTest, ListsWhoItIsAndWhatItCanDo) {
   EXPECT_EQ(move.ports(0).name(), "target");
   EXPECT_EQ(move.ports(0).direction(), msg::PORT_DIRECTION_INPUT);
   EXPECT_EQ(move.ports(0).type().kind(), msg::TYPE_KIND_STRUCT);
-  EXPECT_EQ(move.ports(0).type().name(), "nav.Point");
+  EXPECT_EQ(move.ports(0).type().name(), "uuv.Point");
   EXPECT_EQ(nodes["LoiterFor"].kind(),
             msg::NODE_KIND_SUBTREE);  // a saved subtree is a node type too
   EXPECT_EQ(nodes["LoiterFor"].ports_size(), 3);

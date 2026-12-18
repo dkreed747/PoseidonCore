@@ -13,7 +13,7 @@ namespace poseidon {
 
 // A world-scope key that platform I/O provides (telemetry) or consumes (command).
 struct Key {
-  std::string name;  // e.g. "nav.position"
+  std::string name;  // e.g. "example.position"
   Type type;
   std::string description;  // meaning and units
   // How long a value stays in force after it was written. Older telemetry reads as unset. An
