@@ -60,7 +60,7 @@ T checked(std::expected<T, std::vector<std::string>> result, const std::string& 
 
 // The trees someone put in the directory by hand: those of its .yaml files, by name. An entry that
 // cannot be read or is not a tree is reported and left out, and so is a tree with the name of a
-// node type or of an earlier tree, or with an `@`, the mark of a revision.
+// node type or of an earlier tree, or with a name the library cannot save.
 Library load_library(const std::filesystem::path& trees, const Registry& registry) {
   Library library;
   for (const auto& file : std::set<std::filesystem::path>{
@@ -73,11 +73,8 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
       const auto tree = from_yaml(slurp(file.string()), registry.types());
       if (!tree) {
         refused = tree.error().front();
-      } else if (registry.find_node(tree->name) != nullptr) {
-        refused = "'" + tree->name + "' is the name of a node type";
-      } else if (tree->name.contains('@')) {
-        refused = "'" + tree->name + "' has an '@' in its name";
-      } else if (!library.emplace(tree->name, *tree).second) {
+      } else if (refused = misnamed(tree->name, registry);
+                 refused.empty() && !library.emplace(tree->name, *tree).second) {
         refused = "a second '" + tree->name + "'";
       }
     } catch (const std::exception& error) {
@@ -215,21 +212,6 @@ class Watchdog {
   std::jthread thread_;  // last, so it stops before what it reads
 };
 
-// The folder for what must outlive the Core, which the core setting `state` names, or nothing.
-// `path` is the configuration file: a relative folder is beside it.
-std::optional<std::filesystem::path> state_folder(const Config& config, const std::string& path) {
-  const auto state = config.core.find("state");
-  if (state == config.core.end()) {
-    return std::nullopt;
-  }
-  std::filesystem::path folder =
-      std::filesystem::path{path}.replace_filename(setting<std::string>(*state, Type::String));
-  if (!std::filesystem::is_directory(folder)) {
-    throw std::runtime_error("core setting 'state' is not a directory: " + folder.string());
-  }
-  return folder;
-}
-
 // The starts in a row that may find a record and fly the fallback tree. The next stays idle.
 constexpr int kMostRestarts = 3;
 // A Core that has ticked this often since its start stayed up: the count begins again.
@@ -241,9 +223,9 @@ constexpr std::int64_t kSteadyTicks = 100;
 // stay up, so a tree that ends the Core every time is not flown forever.
 class Record {
  public:
-  // Reads what the last run left. Without a `state` folder nothing is kept. `restart` is what a
-  // start does that finds a record: `fallback`, the default, flies the fallback tree if there is
-  // one, `idle` waits.
+  // Reads what the last run left. `path` is the configuration file: a relative `state` folder is
+  // beside it. Without the setting nothing is kept. `restart` is what a start does that finds a
+  // record: `fallback`, the default, flies the fallback tree if there is one, `idle` waits.
   Record(const Config& config, const std::string& path) {
     if (const auto policy = config.core.find("restart"); policy != config.core.end()) {
       const auto chosen = setting<std::string>(*policy, Type::String);
@@ -252,8 +234,13 @@ class Record {
       }
       idle_ = chosen == "idle";
     }
-    if (const auto folder = state_folder(config, path)) {
-      file_ = *folder / "interrupted";
+    if (const auto state = config.core.find("state"); state != config.core.end()) {
+      const std::filesystem::path folder =
+          std::filesystem::path{path}.replace_filename(setting<std::string>(*state, Type::String));
+      if (!std::filesystem::is_directory(folder)) {
+        throw std::runtime_error("core setting 'state' is not a directory: " + folder.string());
+      }
+      file_ = folder / "interrupted";
       // A record that cannot be read, or whose count the Core never writes, is still a record:
       // something was flying.
       if (std::ifstream left{file_}; left) {
@@ -497,15 +484,11 @@ void serve(const Registry& loaded, const Library& library, const std::string& pa
       registry,
       [&happened](double /*now*/, const std::vector<Event>& events) { happened = events; },
       config.ios};
-  // The fallback tree uses the hand-written subtrees only, not what was saved.
+  // The fallback tree uses the hand-written subtrees only.
   const Tree fallback = configure(engine, config, registry, library, path);
-  std::optional<FolderStore> store;
-  if (const auto folder = state_folder(config, path)) {
-    store.emplace(*folder / "library");
-  }
-  const MissionLibrary missions{registry, library, store ? &*store : nullptr};
-  for (const std::string& trouble : missions.troubles()) {
-    std::cerr << "library: " << trouble << '\n';
+  const MissionLibrary missions{registry, library};
+  for (const std::string& line : missions.report()) {
+    std::cerr << "library: " << line << '\n';
   }
   Api api{registry, missions, identity, fallback};
   Record record{config, path};

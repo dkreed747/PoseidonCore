@@ -1,25 +1,42 @@
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <algorithm>
+#include <cstdint>
+#include <filesystem>
 #include <format>
 #include <fstream>
-#include <iterator>
 #include <regex>
-#include <set>
+#include <sstream>
 #include <stdexcept>
-#include <utility>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include "poseidon/core/library.hpp"
 
 namespace poseidon {
+namespace {
+
+// Returns once the file, or the names in the folder, are on the disk.
+void sync(const std::filesystem::path& path) {
+  const int opened = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);  // NOLINT(*-vararg)
+  const bool synced = opened >= 0 && ::fsync(opened) == 0;
+  if (opened >= 0) {
+    ::close(opened);
+  }
+  if (!synced) {
+    throw std::runtime_error("cannot write " + path.string());
+  }
+}
+
+}  // namespace
 
 struct FolderStore::File {
   std::filesystem::path path;
   Revision revision;
   std::uint64_t place = 0;
 };
-
-FolderStore::FolderStore(std::filesystem::path folder) : folder_{std::move(folder)} {
-  std::filesystem::create_directories(folder_);
-}
 
 std::vector<FolderStore::File> FolderStore::files() const {
   static const std::regex kName{R"(([A-Za-z0-9_-]+)\.([0-9]{1,18})\.([0-9a-f]{16})\.yaml)"};
@@ -32,61 +49,48 @@ std::vector<FolderStore::File> FolderStore::files() const {
                        .place = std::stoull(part[2])});
     }
   }
-  std::ranges::sort(found, std::ranges::greater{}, &File::place);
+  std::ranges::sort(found, {}, &File::place);
   return found;
 }
 
 void FolderStore::put(const Revision& revision, std::string_view text) {
+  std::filesystem::create_directories(folder_);
   const std::vector<File> kept = files();
-  const auto newest =
-      std::ranges::find(kept, revision.name, [](const File& file) { return file.revision.name; });
-  if (newest != kept.end() && newest->revision == revision) {
-    return;
-  }
-  const std::filesystem::path path =
-      folder_ / std::format("{}.{}.{:016x}.yaml", revision.name,
-                            newest == kept.end() ? 1 : newest->place + 1, revision.hash);
-  if (const auto old = std::ranges::find(kept, revision, &File::revision); old != kept.end()) {
-    std::filesystem::rename(old->path, path);
-    return;
+  std::uint64_t place = 1;
+  for (const File& file : kept) {
+    if (file.revision.name == revision.name) {  // the last is the newest
+      place = file.place + (file.revision == revision ? 0 : 1);
+    }
   }
   // Written whole beside it, then renamed: a Core killed here leaves the file whole or not at all.
-  const std::filesystem::path whole = folder_ / "saving.new";
-  std::ofstream draft{whole};
-  draft << text;
-  draft.close();
-  if (!draft.good()) {
-    throw std::runtime_error("cannot write " + whole.string());
+  // What was there is replaced and not trusted, so a save mends a damaged file.
+  const std::filesystem::path draft = folder_ / "saving.new";
+  const std::filesystem::path path =
+      folder_ / std::format("{}.{}.{:016x}.yaml", revision.name, place, revision.hash);
+  if (!(std::ofstream{draft} << text).flush()) {
+    throw std::runtime_error("cannot write " + draft.string());
   }
-  std::filesystem::rename(whole, path);
-}
-
-std::string FolderStore::get(std::uint64_t hash) const {
-  for (const File& file : files()) {
-    if (file.revision.hash == hash) {
-      std::ifstream text{file.path};
-      return {std::istreambuf_iterator<char>{text}, {}};
+  sync(draft);
+  std::filesystem::rename(draft, path);
+  sync(folder_);
+  for (const File& file : kept) {
+    if (file.revision == revision && file.path != path) {
+      std::filesystem::remove(file.path);
     }
   }
-  throw std::runtime_error(std::format("{} has no {:016x}", folder_.string(), hash));
 }
 
-std::set<std::string> FolderStore::names() const {
-  std::set<std::string> names;
-  for (const File& file : files()) {
-    names.insert(file.revision.name);
+std::vector<Store::Kept> FolderStore::read() const {
+  std::vector<Kept> all;
+  if (!std::filesystem::exists(folder_)) {
+    return all;
   }
-  return names;
-}
-
-std::vector<std::uint64_t> FolderStore::history(const std::string& name) const {
-  std::vector<std::uint64_t> hashes;
   for (const File& file : files()) {
-    if (file.revision.name == name) {
-      hashes.push_back(file.revision.hash);
-    }
+    std::ostringstream text;
+    text << std::ifstream{file.path}.rdbuf();
+    all.push_back({.revision = file.revision, .text = text.str()});
   }
-  return hashes;
+  return all;
 }
 
 }  // namespace poseidon

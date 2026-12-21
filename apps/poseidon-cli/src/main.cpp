@@ -27,6 +27,7 @@
 #include <variant>
 #include <vector>
 
+#include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/yaml.hpp"
 #include "poseidon/triton/client.hpp"
 #include "poseidon/triton/values.hpp"
@@ -97,7 +98,7 @@ Client station() {
 
 // A saved tree as a node names it, by its whole hash, or by its name alone if it has none.
 std::string key(const msg::SavedTree& tree) {
-  return tree.hash() == 0 ? tree.name() : std::format("{}@{:016x}", tree.name(), tree.hash());
+  return poseidon::Revision{.name = tree.name(), .hash = tree.hash()}.key();
 }
 // The same for a person: six digits of the hash.
 std::string shown(const msg::SavedTree& tree) {
@@ -167,7 +168,7 @@ struct Cli {
   // digits do, or by its library ID.
   msg::SavedTree saved(const std::string& tree) {
     const std::vector<msg::SavedTree> all = library();
-    const bool exact = tree.contains('@') && !tree.ends_with('@');
+    const bool exact = poseidon::tree_name(tree) != tree;
     const auto named = [&](const msg::SavedTree& one) {
       return one.name() == tree || std::to_string(one.library_id()) == tree ||
              (exact && key(one).starts_with(tree));
@@ -379,7 +380,8 @@ int trees(Cli& cli, Args /*args*/) {
 int start(Cli& cli, Args args) {
   msg::StartMissionRequest request;
   const msg::SavedTree tree = cli.saved(args[0]);
-  if (args[0].contains('@') && tree.revision() != 1) {  // a hash names what was saved, and no other
+  if (poseidon::tree_name(args[0]) != args[0] &&
+      tree.revision() != 1) {  // a hash names what was saved, and no other
     throw std::runtime_error(shown(tree) + " was edited since. `start " +
                              std::to_string(tree.library_id()) + "` flies it with the edits");
   }

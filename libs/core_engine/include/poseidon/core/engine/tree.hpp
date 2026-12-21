@@ -7,6 +7,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -38,8 +39,20 @@ struct TreeDef {
 inline constexpr std::size_t kMaxNodes = 10'000;
 inline constexpr std::size_t kMaxDepth = 100;
 
-// Saved trees by what a node names them by: `LoiterFor`, or one revision of it, `LoiterFor@<hash>`.
-// Where they are kept (files, a database) is the caller's business.
+// One saved content of a tree. It never changes, so two Cores that hold the same hash hold the same
+// tree, down to every subtree in it.
+struct Revision {
+  std::string name;
+  std::uint64_t hash = 0;  // 0: the tree is not saved, because it does not compile
+  // What a node names it by: `LoiterFor@3fa9c2e1b0d4c7a8`, or the name alone if it is not saved.
+  [[nodiscard]] std::string key() const;
+  bool operator==(const Revision&) const = default;
+};
+// The name in a revision's key: `LoiterFor`. Of any other text, the text.
+std::string_view tree_name(std::string_view key);
+
+// Saved trees by what a node names them by, a name or a revision's key. Where they are kept (files,
+// a database) is the caller's business.
 using Library = std::map<std::string, TreeDef, std::less<>>;
 
 // The mission with every node whose type names a saved subtree replaced by that subtree's nodes,

@@ -200,7 +200,7 @@ TEST_F(EngineTest, CompilerReportsEveryMistake) {
        .keys = {{"flag", Type::Bool}, {"count", Type::Int}},
        .root = node("Sequence", {{"memory", std::int64_t{1}}, {"nope", true}},
                     {node("Sequence"),                                      // no children
-                     node("Missing", {}, {node("Missing")}),                // unknown type, twice
+                     node("Missing", {}, {node("Leg@59e152")}),             // unknown type, twice
                      node("GoTo"),                                          // target is required
                      node("GoTo", {{"target", 1.0}, {"pos", Ref{"gps"}}}),  // undeclared key
                      node("GoTo", {{"target", 1.0}, {"speed", Ref{"nav.pos"}}}),  // telemetry
@@ -212,9 +212,10 @@ TEST_F(EngineTest, CompilerReportsEveryMistake) {
   ASSERT_FALSE(tree.has_value());
   const std::string errors = testing::PrintToString(tree.error());
   EXPECT_EQ(tree.error().size(), 12) << errors;
-  for (const char* expected : {"node 3 (Missing): unknown node type", "port 'target' is required",
-                               "needs key 'gps'", "cannot write telemetry key 'nav.pos'",
-                               "key 'flag' is read but never written", "no port 'nope'"}) {
+  for (const char* expected :
+       {"node 2 (Missing): unknown node type", "node 3 (Leg@59e152): unknown revision",
+        "port 'target' is required", "needs key 'gps'", "cannot write telemetry key 'nav.pos'",
+        "key 'flag' is read but never written", "no port 'nope'"}) {
     EXPECT_TRUE(errors.contains(expected)) << expected;
   }
   EXPECT_FALSE(

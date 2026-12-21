@@ -28,20 +28,18 @@ flowchart LR
 
 ## As built
 
-Hash, store and save are built, and the Core saves the hand-written files with them. `library/save`
-and `library/get` come next (#30), then the rest. Every start compiles, so the catalog's hash of
-row 7 is not recorded: nothing would read it.
+Hash, pins and save are built, and the Core saves the hand-written files with them, in memory. Next
+is the store on disk, then `library/save` and `library/get` (#30), then the rest. Every start
+compiles, so the catalog's hash of row 7 is not recorded: nothing would read it.
 
 | # | Decision | Why |
 | --- | --- | --- |
-| 11 | A pin is part of the node's type: `type: LoiterFor@3fa9c2e1b0d4c7a8`. A bare name means the newest, and `save` pins it | No new field in the file, and `expand` finds a revision as it finds a name |
-| 12 | The canonical form is the file as it reads back after each literal was put in its port's type: `2` for a float is `2.0`, `60s` is `1min`, a struct has every field | One mission, however it was typed. The hash then needs no catalog, so any Core can check it |
+| 11 | A pin is part of the node's type: `type: LoiterFor@3fa9c2e1b0d4c7a8`. A bare name means the newest, and `save` pins it | No new field in the file, and `expand` finds a revision as it finds a name. The first digits of a hash do, as in the CLI |
+| 12 | The canonical form is the file `save` writes, and the hash is of that text. Each literal is in its port's type: `2` for a float is `2.0`, `60s` is `1min`, a struct has every field | One mission, however it was typed. A file proves its own hash, whatever plugins a Core has, and a new field of the format is in the hash the day it is in the file. The price: a writer that lays out YAML another way gives the same mission another hash, so a test holds one hash fixed |
 | 13 | The hash covers the name and the descriptions: all that the file says but its comments | A hash gives back one file. Under another name it is another mission |
 | 14 | A subtree is compiled at save with its ports as keys | Its mistakes show where it is saved, not in the first mission that uses it |
-| 15 | The store keeps text under a name and a hash. In the folder a file is `<name>.<n>.<hash>.yaml`, and the highest n is the newest | Order without a clock, which a vehicle may not have set |
-| 16 | A stored file whose hash is not that of its name is reported and left out | A changed file is another revision. Save it as one |
-| 17 | The hand-written files are saved at start, unless the library has them. One that does not compile is listed without a hash | They are drafts someone put there. `poseidon tree` still shows what is wrong with one |
-| 18 | The fallback tree uses the hand-written subtrees only | A client that saves a subtree must not change what flies when a mission fails |
+| 15 | A hand-written file that does not compile is listed under its name without a hash | It is a draft someone put there. A start says what is wrong with it, and so does the Core's log |
+| 16 | The fallback tree and a headless run use the hand-written subtrees only, by bare name | A subtree a client saves must not change what flies when a mission fails |
 
 ## Multi-agent
 

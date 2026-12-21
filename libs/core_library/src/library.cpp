@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <exception>
 #include <format>
+#include <iterator>
 #include <regex>
 #include <set>
 #include <utility>
@@ -13,46 +14,42 @@
 namespace poseidon {
 namespace {
 
-std::string quoted(const std::string& text) { return to_text(Value{text}); }
-
-// The text the hash is of. Every name is quoted, so no two trees share a text.
-void describe(std::string& out, const Binding& binding) {
-  if (const auto* ref = std::get_if<Ref>(&binding)) {
-    out += "$" + quoted(ref->key);
-  } else if (const auto* literal = std::get_if<Value>(&binding)) {
-    out += to_text(*literal);
-  } else {
-    out += "unbound";
+// Gives the keys and ports of a subtree names that no world key has, as a use of it does.
+void rename(NodeDef& node, const TreeDef& tree, const std::vector<Port>& ports) {
+  for (auto& entry : node.ports) {
+    if (auto* ref = std::get_if<Ref>(&entry.second);
+        ref != nullptr &&
+        (tree.keys.contains(ref->key) || std::ranges::contains(ports, ref->key, &Port::name))) {
+      ref->key = tree.name + ":" + ref->key;
+    }
   }
-}
-void describe(std::string& out, const NodeDef& node) {
-  out += quoted(node.type) + "(";
-  for (const auto& [port, binding] : node.ports) {
-    out += quoted(port) + ":";
-    describe(out, binding);
-    out += ",";
+  for (NodeDef& child : node.children) {
+    rename(child, tree, ports);
   }
-  out += ")[";
-  for (const NodeDef& child : node.children) {
-    describe(out, child);
-  }
-  out += "]";
 }
 
 // Whether the tree works by itself. A subtree is held to it with its ports as keys: its inputs are
 // written by whoever uses it.
-std::vector<std::string> wrong(TreeDef def, const Library& trees, const Registry& registry) {
+std::vector<std::string> wrong(const TreeDef& def, const Library& trees, const Registry& registry) {
+  TreeDef alone{.name = def.name, .keys = def.keys, .root = def.root};
   std::set<std::string, std::less<>> given;
-  for (const Port& port : def.interface.value_or(std::vector<Port>{})) {
-    if (!def.keys.emplace(port.name, port.type).second) {
-      return {"key '" + port.name + "' is also a port"};
+  if (def.interface) {
+    rename(alone.root, def, *def.interface);
+    alone.keys.clear();
+    for (const auto& [key, type] : def.keys) {
+      alone.keys.emplace(def.name + ":" + key, type);
     }
-    if (port.direction == Port::Direction::In) {
-      given.insert(port.name);
+    for (const Port& port : *def.interface) {
+      const std::string key = def.name + ":" + port.name;
+      if (!alone.keys.emplace(key, port.type).second) {
+        return {"key '" + port.name + "' is also a port"};
+      }
+      if (port.direction == Port::Direction::In) {
+        given.insert(key);
+      }
     }
   }
-  def.interface.reset();
-  const auto whole = expand(def, trees, registry);
+  const auto whole = expand(alone, trees, registry);
   if (!whole) {
     return whole.error();
   }
@@ -61,63 +58,26 @@ std::vector<std::string> wrong(TreeDef def, const Library& trees, const Registry
 }
 
 bool names(const NodeDef& node, const std::string& tree) {
-  return node.type == tree || std::ranges::any_of(node.children, [&tree](const NodeDef& child) {
-           return names(child, tree);
-         });
+  return tree_name(node.type) == tree ||
+         std::ranges::any_of(node.children,
+                             [&tree](const NodeDef& child) { return names(child, tree); });
 }
 
 }  // namespace
 
-std::string Revision::key() const {
-  return hash == 0 ? name : std::format("{}@{:016x}", name, hash);
+std::string misnamed(const std::string& name, const Registry& registry) {
+  static const std::regex kName{"[A-Za-z0-9_-]{1,64}"};
+  if (!std::regex_match(name, kName)) {
+    return "'" + name + "' is no name for a tree: 1 to 64 letters, digits, '_' and '-' are";
+  }
+  return registry.find_node(name) != nullptr ? "'" + name + "' is the name of a node type" : "";
 }
 
-std::uint64_t tree_hash(const TreeDef& def) {
-  std::string text = quoted(def.name) + "{";
-  for (const auto& [key, type] : def.keys) {
-    text += quoted(key) + ":" + type_name(type) + ",";
-  }
-  text += "}";
-  if (def.interface) {
-    text += "<";
-    for (const Port& port : *def.interface) {
-      text += port.direction == Port::Direction::In ? "in " : "out ";
-      text += quoted(port.name) + ":" + type_name(port.type) + "=";
-      describe(text, port.fallback);
-      text += quoted(port.description) + ",";
-    }
-    text += ">";
-  }
-  describe(text, def.root);
-  return fnv1a(text);
-}
-
-MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, Store* store)
-    : registry_{&registry}, store_{store} {
-  if (store_ != nullptr) {
-    read_store();
-  }
+MissionLibrary::MissionLibrary(const Registry& registry, const Library& files)
+    : registry_{&registry} {
   std::set<std::string> seen;
   for (const auto& entry : files) {
     take(files, entry.first, seen);
-  }
-}
-
-void MissionLibrary::read_store() {
-  for (const std::string& name : store_->names()) {
-    std::vector<std::uint64_t> hashes = store_->history(name);
-    std::ranges::reverse(hashes);  // `add` makes each the newest in turn
-    for (const std::uint64_t hash : hashes) {
-      const Revision revision{.name = name, .hash = hash};
-      const auto def = from_yaml(store_->get(hash), registry_->types());
-      if (!def) {
-        troubles_.push_back(revision.key() + " is left out: " + def.error().front());
-      } else if (def->name != name || tree_hash(*def) != hash) {
-        troubles_.push_back(revision.key() + " is left out: its file was changed after the save");
-      } else {
-        add(revision, *def);
-      }
-    }
   }
 }
 
@@ -127,7 +87,7 @@ void MissionLibrary::take(const Library& files, const std::string& name,
   if (!seen.insert(name).second) {
     return;
   }
-  const TreeDef& def = files.at(name);
+  TreeDef def = files.at(name);
   for (const auto& entry : files) {
     if (names(def.root, entry.first)) {
       take(files, entry.first, seen);
@@ -135,49 +95,63 @@ void MissionLibrary::take(const Library& files, const std::string& name,
   }
   const auto tree = canonical(def);
   if (!tree) {
-    troubles_.push_back("the file of '" + name + "' is not saved: " + tree.error().front());
-    trees_.try_emplace(name, def);
+    report_.push_back("the file of '" + name + "' is not saved: " + tree.error().front());
+    add({.def = def, .file = "", .revision = {.name = name}});
     return;
   }
-  const Revision revision{.name = name, .hash = tree_hash(*tree)};
-  const std::vector<std::uint64_t>& known = history_[name];
-  if (std::ranges::contains(known, revision.hash)) {
-    if (known.front() != revision.hash) {
-      troubles_.push_back("the file of '" + name + "' is an older revision, " + revision.key() +
-                          ". The newest stays " +
-                          Revision{.name = name, .hash = known.front()}.key());
-    }
-    return;
-  }
-  try {
-    if (store_ != nullptr) {
-      store_->put(revision, to_yaml(*tree));
-    }
-  } catch (const std::exception& error) {  // no reason not to fly it
-    troubles_.emplace_back(error.what());
-  }
-  add(revision, *tree);
+  add(*tree);
 }
 
-void MissionLibrary::add(const Revision& revision, const TreeDef& def) {
-  std::vector<std::uint64_t>& hashes = history_[revision.name];
+void MissionLibrary::add(const Saved& saved) {
+  const Revision& revision = saved.revision;
+  std::vector<std::uint64_t>& hashes = hashes_[revision.name];
   std::erase(hashes, revision.hash);
+  if (std::erase(hashes, 0) > 0) {
+    trees_.erase(revision.name);
+  }
   hashes.insert(hashes.begin(), revision.hash);
-  trees_.insert_or_assign(revision.key(), def);
-  trees_.insert_or_assign(revision.name, def);
+  trees_.insert_or_assign(revision.key(), saved.def);
+  files_.insert_or_assign(revision.key(), saved.file);
 }
 
-void MissionLibrary::settle(NodeDef& node, std::vector<std::string>& errors) const {
+std::expected<std::string, std::string> MissionLibrary::resolve(const std::string& type) const {
+  const auto known = hashes_.find(tree_name(type));
+  if (known == hashes_.end()) {
+    return std::unexpected{"no tree '" + type + "' is saved here"};
+  }
+  if (known->first == type) {
+    return Revision{.name = type, .hash = known->second.front()}.key();
+  }
+  std::vector<std::string> fit;
+  for (const std::uint64_t hash : known->second) {
+    if (const std::string key = Revision{.name = known->first, .hash = hash}.key();
+        key.starts_with(type)) {
+      fit.push_back(key);
+    }
+  }
+  if (fit.size() == 1) {
+    return fit.front();
+  }
+  return std::unexpected{fit.empty() ? "no revision '" + type + "' is saved here"
+                                     : "several revisions are '" + type + "'"};
+}
+
+const TreeDef* MissionLibrary::find(const std::string& type) const {
+  const auto key = resolve(type);
+  return key ? &trees_.at(*key) : nullptr;
+}
+
+std::vector<std::string> MissionLibrary::pin(NodeDef& node) const {
+  std::vector<std::string> errors;
   const std::vector<Port>* ports = nullptr;
   if (const NodeManifest* manifest = registry_->find_node(node.type)) {
     ports = &manifest->ports;
-  } else if (const auto used = trees_.find(node.type); used != trees_.end()) {
-    ports = used->second.interface ? &*used->second.interface : nullptr;
-    if (const auto known = history_.find(node.type); known != history_.end()) {
-      node.type = Revision{.name = node.type, .hash = known->second.front()}.key();
-    } else if (!node.type.contains('@')) {
-      errors.push_back("it uses '" + node.type + "', which is not saved");
-    }
+  } else if (auto key = resolve(node.type)) {
+    node.type = *std::move(key);
+    const auto& interface = trees_.at(node.type).interface;
+    ports = interface ? &*interface : nullptr;
+  } else if (tree_name(node.type) != node.type) {  // else the compiler says it is no node type
+    errors.push_back(key.error());
   }
   for (auto& [name, binding] : node.ports) {
     auto* literal = std::get_if<Value>(&binding);
@@ -191,65 +165,70 @@ void MissionLibrary::settle(NodeDef& node, std::vector<std::string>& errors) con
     }
   }
   for (NodeDef& child : node.children) {
-    settle(child, errors);
+    std::ranges::move(pin(child), std::back_inserter(errors));
   }
+  return errors;
 }
 
-std::expected<TreeDef, std::vector<std::string>> MissionLibrary::canonical(TreeDef def) const {
-  // The name is part of a file's name and of a key.
-  static const std::regex kName{"[A-Za-z0-9_-]{1,64}"};
-  std::vector<std::string> errors;
-  if (!std::regex_match(def.name, kName)) {
-    errors.push_back("'" + def.name +
-                     "' is no name to save: 1 to 64 letters, digits, '_' and '-' are");
+// The tree as its file reads back: a duration is then text, here as in every Core that gets the
+// file. `def` is left pinned either way.
+std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::canonical(
+    TreeDef& def) const {
+  if (std::string refused = misnamed(def.name, *registry_); !refused.empty()) {
+    return std::unexpected{std::vector{std::move(refused)}};
   }
-  settle(def.root, errors);
-  if (!errors.empty()) {
+  if (auto errors = pin(def.root); !errors.empty()) {
     return std::unexpected{std::move(errors)};
   }
-  // As its file reads back: a duration is then text, here as in every Core that gets the file.
-  auto read = from_yaml(to_yaml(def), registry_->types());
-  if (read) {
-    errors = wrong(*read, trees_, *registry_);
+  std::string file = to_yaml(def);
+  auto read = from_yaml(file, registry_->types());
+  if (!read) {
+    return std::unexpected{std::move(read.error())};
   }
-  return errors.empty() ? std::move(read) : std::unexpected{std::move(errors)};
+  if (auto errors = wrong(*read, trees_, *registry_); !errors.empty()) {
+    return std::unexpected{std::move(errors)};
+  }
+  const Revision revision{.name = def.name, .hash = fnv1a(file)};
+  return Saved{.def = *std::move(read), .file = std::move(file), .revision = revision};
 }
 
 std::expected<Revision, std::vector<std::string>> MissionLibrary::save(std::string_view file) {
-  const auto tree = from_yaml(file, registry_->types()).and_then([this](const TreeDef& def) {
-    return canonical(def);
-  });
+  auto def = from_yaml(file, registry_->types());
+  if (!def) {
+    return std::unexpected{std::move(def.error())};
+  }
+  const auto tree = canonical(*def);
   if (!tree) {
     return std::unexpected{tree.error()};
   }
-  Revision revision{.name = tree->name, .hash = tree_hash(*tree)};
-  if (const auto same = trees_.find(revision.key());
-      same != trees_.end() && same->second != *tree) {
-    return std::unexpected{std::vector{"another tree has the hash of " + revision.key()}};
+  if (const auto same = files_.find(tree->revision.key());
+      same != files_.end() && same->second != tree->file) {
+    return std::unexpected{std::vector{"another tree has the hash of " + tree->revision.key()}};
   }
-  if (store_ != nullptr) {
-    store_->put(revision, to_yaml(*tree));
-  }
-  add(revision, *tree);
-  return revision;
+  add(*tree);
+  return tree->revision;
 }
 
 std::vector<Revision> MissionLibrary::list() const {
   std::vector<Revision> all;
-  for (const auto& entry : trees_) {
-    if (const auto known = history_.find(entry.first); known != history_.end()) {
-      for (const std::uint64_t hash : known->second) {
-        all.push_back({.name = entry.first, .hash = hash});
-      }
-    } else if (!entry.first.contains('@')) {
-      all.push_back({.name = entry.first});
+  for (const auto& [name, hashes] : hashes_) {
+    for (const std::uint64_t hash : hashes) {
+      all.push_back({.name = name, .hash = hash});
     }
   }
   return all;
 }
 
-std::string MissionLibrary::file(const Revision& revision) const {
-  return to_yaml(trees_.at(revision.key()));
+std::map<std::string, const TreeDef*> MissionLibrary::newest() const {
+  std::map<std::string, const TreeDef*> newest;
+  for (const auto& [name, hashes] : hashes_) {
+    newest.emplace(name, &trees_.at(Revision{.name = name, .hash = hashes.front()}.key()));
+  }
+  return newest;
+}
+
+const std::string& MissionLibrary::file(const Revision& revision) const {
+  return files_.at(revision.key());
 }
 
 }  // namespace poseidon

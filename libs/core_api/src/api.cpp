@@ -134,15 +134,15 @@ bool remove(NodeDef& node, std::uint32_t wanted) {
 // node types and the saved subtrees.
 struct Ports {
   const Registry* registry;
-  const Library* library;
+  const MissionLibrary* missions;
   // The type of a port of a node type or a saved subtree, or null if there is no such port.
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   [[nodiscard]] const Type* type(const std::string& node, const std::string& port) const {
     const std::vector<Port>* ports = nullptr;
     if (const NodeManifest* made = registry->find_node(node)) {
       ports = &made->ports;
-    } else if (const auto saved = library->find(node); saved != library->end()) {
-      const std::optional<std::vector<Port>>& interface = saved->second.interface;
+    } else if (const TreeDef* saved = missions->find(node)) {
+      const std::optional<std::vector<Port>>& interface = saved->interface;
       ports = interface ? &*interface : nullptr;
     }
     if (ports != nullptr) {
@@ -250,7 +250,7 @@ struct Api::State {
         const Tree& fallback)
       : registry{&nodes},
         library{&missions.trees()},
-        ports{.registry = &nodes, .library = library},
+        ports{.registry = &nodes, .missions = &missions},
         saved{missions.list()},
         shapes{std::vector<Shown>{}, shape_of(fallback)},
         prefix{"poseidon/" + identity.id + "/v1/"},
@@ -372,9 +372,9 @@ struct Api::State {
       describe(listed, node.name, kKinds.at(std::to_underlying(node.kind)), node.ports);
       listed.set_description(node.description);
     }
-    for (const auto& [name, tree] : *library) {
-      if (tree.interface && !name.contains('@')) {  // the newest of each name
-        describe(*reply.add_nodes(), name, msg::NODE_KIND_SUBTREE, *tree.interface);
+    for (const auto& [name, tree] : ports.missions->newest()) {
+      if (tree->interface) {
+        describe(*reply.add_nodes(), name, msg::NODE_KIND_SUBTREE, *tree->interface);
       }
     }
   }
@@ -499,6 +499,9 @@ struct Api::State {
   // Puts the nodes of each saved subtree the node names in the place of its name, as the mission
   // had it done at its first read. Returns what is wrong with a use, or nothing.
   [[nodiscard]] std::string inlined(NodeDef& node) const {
+    if (const auto errors = ports.missions->pin(node); !errors.empty()) {
+      return errors.front();
+    }
     if (!uses(node, *library)) {
       return {};
     }

@@ -52,7 +52,7 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `poseidon` | Does |
 | --- | --- |
 | `cores` | Lists every Core that answers. `--core <name or id>` in front of a command picks one. With one Core it is not needed |
-| `nodes`, `types`, `trees` | List the node types with their ports, the structs and enums a port can take with their fields and defaults, and every revision of the saved trees, newest first |
+| `nodes`, `types`, `trees` | List the node types with their ports, the structs and enums a port can take with their fields and defaults, and the saved trees, every revision of a name, newest first |
 | `start <tree> [--watch]` | Starts a saved mission, by name, which is its newest revision, by `name@hash`, of which the first digits do, or by library ID. `--watch` follows it to its end and exits 0 only if it succeeded |
 | `stop` | The operator's stop: ends the mission, or the fallback tree |
 | `state`, `watch` | Print the mission's state and who holds control once, or follow the summary and every change event |
@@ -76,11 +76,12 @@ The image ships Core with the prebuilt plugins. To add a plugin, put its `.so` i
 every `.so` in the plugin directory and below it, and refuses to start if any plugin is refused.
 `POSEIDON_PLUGINS` points it at another directory.
 
-A saved tree is a mission or a subtree, and every content it ever had is a revision, `demo@3fa9c2`.
+A saved tree is a mission or a subtree, and each content it has had is a revision, `demo@3fa9c2`.
 To add one, put its `.yaml` in `deploy/trees/`, mounted at `/var/lib/poseidon/trees`. The Core saves
-what is new there when it starts, in `library/` of the platform file's `state` folder. Edits (`set`,
-`insert`, `remove`) last until the Core restarts. A mission uses a saved subtree as a node, by its
-name, or by `name@hash` for one revision. `POSEIDON_TREES` points Core at another directory. The file format is in `libs/core_yaml/include/poseidon/core/yaml.hpp`.
+what is there when it starts. Edits (`set`, `insert`, `remove`) last until the Core restarts. A
+mission uses a saved subtree as a node, by its name, or by `name@hash`, as `trees` prints it, for
+one revision. A headless run and the fallback tree know names only. `POSEIDON_TREES` points Core at
+another directory. The file format is in `libs/core_yaml/include/poseidon/core/yaml.hpp`.
 
 | Command | Does |
 | --- | --- |
@@ -167,7 +168,7 @@ has how every type is written.
 | `libs/forge/` | `libposeidon_forge.so`, the only thing a plugin links |
 | `apps/poseidon-core/` | The runtime executable |
 | `libs/core_engine/` | The engine and the plugin loader |
-| `libs/core_library/` | The mission library: revisions, `save` and the folder that keeps them |
+| `libs/core_library/` | The mission library: revisions, pins and `save` |
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
 | `plugins/example/` | The smallest plugin, to copy. Not in the image |
 | `plugins/sim/` | The simulated vehicle, prebuilt into the image. See `docs/platform.md` |

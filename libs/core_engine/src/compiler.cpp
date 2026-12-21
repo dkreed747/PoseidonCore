@@ -46,7 +46,10 @@ class Compiler {
       return index;
     }
     if (node.manifest == nullptr) {
-      errors_.push_back(where + "unknown node type");
+      errors_.push_back(where + (tree_name(def.type) == def.type
+                                     ? "unknown node type"
+                                     : "unknown revision of a subtree. A headless run and the "
+                                       "fallback tree know none"));
     } else {
       const std::size_t count = def.children.size();
       const Kind kind = node.manifest->kind;
