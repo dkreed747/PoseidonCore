@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <limits>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -34,7 +35,8 @@
 // - The struct is default-constructible, with public fields that are not const. A base class's
 //   fields are listed like its own.
 // - A field is bool, an integer, float or double, std::string, Id, Time, Duration, a struct or
-//   enum with its own line, or a std::optional or std::vector of those.
+//   enum with its own line, or a std::optional or std::vector of those. A mission that writes an
+//   integer too large for the C++ one is refused when it compiles.
 // - A value from a file or a client may leave fields out. Each takes its C++ default, as in
 //   `Waypoint{.at = ...}`: radius is 5 and note is empty. The defaults are part of the type, so
 //   an enum field's default is a value its line lists: `Gait gait = Gait::Walk;`.
@@ -100,7 +102,8 @@ struct Field {
 };
 
 // What a port or a key takes. Compared by value: two structs are the same type when their names,
-// field names, field types and field defaults all match.
+// field names, field types and field defaults all match. An int is an int whatever its range, so
+// an `In<int>` binds to any int key.
 struct Type {
   enum class Kind : std::uint8_t {
     Bool,
@@ -134,6 +137,9 @@ struct Type {
   // Of a struct: what each field is in a value that leaves it out, in the field's own form. From
   // the C++ struct, they are what `T{}` holds.
   std::vector<Value> defaults;
+  // Of an int: what its C++ integer holds, which is what coerce lets through.
+  std::int64_t least = std::numeric_limits<std::int64_t>::min();
+  std::int64_t most = std::numeric_limits<std::int64_t>::max();
   // Defaults are compared as text, so a field that defaults to NaN is still the same type.
   POSEIDON_FORGE_EXPORT bool operator==(const Type& other) const;
 };
@@ -170,10 +176,10 @@ POSEIDON_FORGE_EXPORT std::uint64_t type_hash(const TypeTable& types);
 POSEIDON_FORGE_EXPORT std::string_view malformed(const Type& type);
 
 // The value as `type`, or why it does not fit, in words that follow the name of what held it:
-// "field 'at.x' holds a string, not the float wanted". An int fits a float, a struct's fields
-// may come in any order and one left out takes the type's default, and an id, a time or a duration
-// may come as its text. The result is in the type's own form, which is what the blackboard holds
-// and a node reads. Nothing fits a malformed type.
+// "field 'at.x' holds a string, not the float wanted". An int fits a float, and an int type only
+// within its range. A struct's fields may come in any order and one left out takes the type's
+// default, and an id, a time or a duration may come as its text. The result is in the type's own
+// form, which is what the blackboard holds and a node reads. Nothing fits a malformed type.
 POSEIDON_FORGE_EXPORT std::expected<Value, std::string> coerce(const Value& value,
                                                                const Type& type);
 
@@ -247,6 +253,9 @@ struct Convert<Time> : Same<Time, Type::Time> {};
 template <>
 struct Convert<Duration> : Same<Duration, Type::Duration> {};
 
+// "holds 300, not an int from 0 to 255".
+POSEIDON_FORGE_EXPORT std::string out_of_range(std::int64_t held, const Type& type);
+
 // Every other integer. A value out of range throws, in and out. A character is not a number:
 // carry it as an int or a string.
 template <class T>
@@ -254,17 +263,25 @@ concept Whole =
     std::integral<T> && !kHolds<T, std::variant<bool, char, wchar_t, char8_t, char16_t, char32_t>>;
 template <Whole T>
 struct Convert<T> {
-  static Type type() { return Type::Int; }
-  static Value to(T plain) { return fitted<std::int64_t>(plain); }
-  static T from(const Value& value) { return fitted<T>(std::get<std::int64_t>(value)); }
-
- private:
-  template <class To>
-  static To fitted(auto whole) {
-    if (!std::in_range<To>(whole)) {
-      throw std::out_of_range("holds an int too large for where it goes");
+  static Type type() {
+    using Limits = std::numeric_limits<T>;
+    Type type = Type::Int;
+    type.least = Limits::min();
+    type.most = std::in_range<std::int64_t>(Limits::max()) ? Limits::max() : type.most;
+    return type;
+  }
+  static Value to(T plain) {
+    if (!std::in_range<std::int64_t>(plain)) {
+      throw std::out_of_range("holds an int too large for a value, which has 64 bits and a sign");
     }
-    return static_cast<To>(whole);
+    return static_cast<std::int64_t>(plain);
+  }
+  static T from(const Value& value) {
+    const auto whole = std::get<std::int64_t>(value);
+    if (!std::in_range<T>(whole)) {
+      throw std::out_of_range(out_of_range(whole, type()));
+    }
+    return static_cast<T>(whole);
   }
 };
 template <>
