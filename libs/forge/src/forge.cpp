@@ -50,7 +50,7 @@ bool distinct(std::vector<std::string> names) {
   return std::ranges::adjacent_find(names) == names.end() && std::ranges::all_of(names, identifier);
 }
 
-// "north, east" from {"north", "east"}.
+// "one, two" from {"one", "two"}.
 std::string joined(const std::vector<std::string>& names, std::string_view with) {
   std::string all;
   for (const std::string& name : names) {

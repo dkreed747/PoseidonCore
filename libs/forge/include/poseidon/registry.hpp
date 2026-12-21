@@ -22,7 +22,7 @@
 namespace poseidon {
 
 // Bumped on any change that breaks a built plugin. The Core refuses a plugin built for another.
-inline constexpr int kForgeAbi = 8;  // 8: nav.position is a nav.Point
+inline constexpr int kForgeAbi = 8;  // 8: a platform key, then still in Forge, became a struct
 
 struct NodeManifest {
   std::string name;  // the `type:` in a tree
@@ -75,7 +75,7 @@ class POSEIDON_FORGE_EXPORT Registry {
   // Both throw std::invalid_argument on a duplicate name, a manifest that is not usable, or a
   // struct or enum that another manifest described differently under the same name.
   void add(NodeManifest manifest);
-  // Node class T under the `type:` a tree names it by: registry.add<Loiter>("Loiter", "Circles").
+  // Node class T under the `type:` a tree names it by: registry.add<Within>("Within", "Checks").
   template <std::derived_from<Node> T>
   void add(const std::string& name, const std::string& description) {
     add(manifest<T>(name, description));

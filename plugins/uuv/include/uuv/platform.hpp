@@ -14,14 +14,14 @@
 namespace uuv {
 
 // A place in the local frame, in metres. Depth is positive down, and 0 is the surface. A mission
-// file and the API call it `nav.Point`: types are named for their service, as the keys are.
+// file and the API call it `uuv.Point`. A type is named for the domain, a key for its service.
 struct Point {
   double north = 0;
   double east = 0;
   double depth = 0;
   bool operator==(const Point&) const = default;
 };
-POSEIDON_STRUCT(Point, "nav.Point", north, east, depth)
+POSEIDON_STRUCT(Point, "uuv.Point", north, east, depth)
 
 // How long a key of the domain stays in force, in seconds. A setpoint the tree stops writing
 // holds that long, then becomes its failsafe.

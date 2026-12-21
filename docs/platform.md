@@ -28,7 +28,7 @@ flowchart LR
 ## The UUV domain
 
 Declared once, in `plugins/uuv/include/uuv/platform.hpp`, by service. A position is a
-`nav.Point`, `{ north, east, depth }` in metres in a local frame, depth positive down.
+`uuv.Point`, `{ north, east, depth }` in metres in a local frame, depth positive down.
 Headings are degrees true, speeds are m/s.
 
 ```cpp
@@ -45,7 +45,7 @@ and `.commands`.
 
 | Key | Type | Direction | Meaning |
 | --- | --- | --- | --- |
-| `nav.position` | nav.Point | up | Where the vehicle is |
+| `nav.position` | uuv.Point | up | Where the vehicle is |
 | `nav.heading` | float | up | Degrees true, 0 to 360 |
 | `nav.speed` | float | up | Speed over ground |
 | `autopilot.engaged` | bool | up | The platform is following the setpoints |
@@ -77,7 +77,7 @@ period: 10 Hz and 20 Hz runs differ slightly.
 
 | Setting | Default | |
 | --- | --- | --- |
-| `start` | `{ north: 0, east: 0, depth: 0 }` | A `nav.Point`. A field left out is 0 |
+| `start` | `{ north: 0, east: 0, depth: 0 }` | A `uuv.Point`. A field left out is 0 |
 | `heading` | 0 | Degrees true |
 | `current` | `[0, 0]` | Ocean current `[north, east]`, m/s |
 | `max_speed`, `acceleration` | 2, 0.5 | m/s, m/s² |

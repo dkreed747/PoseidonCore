@@ -15,30 +15,30 @@ namespace poseidon {
 //
 //   poseidon: 1                # file format version
 //   tree: survey
-//   blackboard: { leg: int, home: nav.Point }   # private keys, each with its type
+//   blackboard: { leg: int, home: example.Point }   # private keys, each with its type
 //   root:
 //     type: Sequence
 //     ports: { memory: false }
 //     children:
 //       - type: GoTo
-//         ports: { target: { north: 10, depth: 5 }, speed: $cruise, note: "$$5 a leg", done: ~ }
+//         ports: { target: { x: 10, y: 5 }, speed: $cruise, note: "$$5 a leg", done: ~ }
 //
 // A port value is a literal, a `$key` reference, or `~` for unbound. A string that starts with
 // `$$` is the literal that starts with `$`. Quote a string that reads as a number or a bool. A
 // whole number is decimal: `010` is ten, and `0x10` is no number.
 //
 // A literal is written as the port's type reads it:
-//   a struct       { north: 10, depth: 5 }   any order. A field left out takes the default its
+//   a struct       { x: 10, y: 5 }           any order. A field left out takes the default its
 //                                            type gives it, not the port's: a literal replaces
 //                                            a port's default whole
-//   a list         [1, 2.5], or [{ north: 1 }, { north: 2 }] for a list of structs
+//   a list         [1, 2.5], or [{ x: 1 }, { x: 2 }] for a list of structs
 //   an enum        Survey                    its symbol
 //   a duration     90s                       a whole count and ns, us, ms, s, min or h
 //   a time         2026-12-16T05:19:17Z      UTC, with up to nine decimals of a second
 //   an id          123e4567-e89b-12d3-a456-426614174000
 //   nothing        ~                         inside a list or a map, for an optional
 //
-// The catalog has each port's type. A position is a nav.Point: `{ north: 30, east: 20, depth: 5 }`.
+// The catalog has each port's type.
 //
 // A type is named bool, int, float, string, id, time, duration, optional<T>, list<T>, or by the
 // `namespace.Name` of a struct or enum that a plugin declares.
@@ -49,7 +49,7 @@ namespace poseidon {
 //   tree: Leg
 //   kind: subtree              # or mission, which is what a file without `kind` is
 //   interface:
-//     inputs:  { target: nav.Point, speed: { type: float, default: 1.5, description: "m/s" } }
+//     inputs:  { target: example.Point, speed: { type: float, default: 1.5, description: "m/s" } }
 //     outputs: { done: bool }
 //
 // A file is one document of at most 1 MiB, 10 000 nodes and 100 levels, counted after its
@@ -66,14 +66,14 @@ std::expected<TreeDef, std::vector<std::string>> from_yaml(std::string_view text
 // their text until compile reads them.
 std::string to_yaml(const TreeDef& def);
 
-// What one port is bound to, as a file writes it: `{ north: 10, depth: 5 }`, `90s`, `$key`, `~`,
+// What one port is bound to, as a file writes it: `{ x: 10, y: 5 }`, `90s`, `$key`, `~`,
 // and `$$text` for the string `$text`. A literal is held as written. For a client that takes a
 // value in words, so that it reads as a file does.
 std::expected<Binding, std::string> binding_from_yaml(std::string_view text);
 
 // A platform file: the settings of each Io, filed under its name, as the Engine takes them.
 //
-//   sim: { start: { north: 0, east: 0, depth: 5 }, current: [0, 0.3] }
+//   example: { start: { x: 0, y: 5 }, gains: [0, 0.3] }
 //
 // A setting is a literal, read as a port literal is: a map or a nested list too. The Io that
 // takes it holds it to a type, as a port does.

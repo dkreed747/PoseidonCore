@@ -27,9 +27,9 @@
 //
 // For a plugin author: write plain C++ types, and one line after each struct or enum.
 //   struct Waypoint { Point at; double radius = 5; std::optional<std::string> note; };
-//   POSEIDON_STRUCT(Waypoint, "nav.Waypoint", at, radius, note)
+//   POSEIDON_STRUCT(Waypoint, "example.Waypoint", at, radius, note)
 //   enum class Gait { Walk, Run };
-//   POSEIDON_ENUM(Gait, "nav.Gait", Walk, Run)
+//   POSEIDON_ENUM(Gait, "example.Gait", Walk, Run)
 // - The line goes at namespace scope, in the type's own namespace. Not inside a class.
 // - The struct is default-constructible, with public fields that are not const. A base class's
 //   fields are listed like its own.
@@ -170,14 +170,14 @@ POSEIDON_FORGE_EXPORT std::uint64_t type_hash(const TypeTable& types);
 POSEIDON_FORGE_EXPORT std::string_view malformed(const Type& type);
 
 // The value as `type`, or why it does not fit, in words that follow the name of what held it:
-// "field 'at.north' holds a string, not the float wanted". An int fits a float, a struct's fields
+// "field 'at.x' holds a string, not the float wanted". An int fits a float, a struct's fields
 // may come in any order and one left out takes the type's default, and an id, a time or a duration
 // may come as its text. The result is in the type's own form, which is what the blackboard holds
 // and a node reads. Nothing fits a malformed type.
 POSEIDON_FORGE_EXPORT std::expected<Value, std::string> coerce(const Value& value,
                                                                const Type& type);
 
-// A value on one line, as a mission file writes it: true, 3, 1.5, "text", [1, 2], {north: 1.0},
+// A value on one line, as a mission file writes it: true, 3, 1.5, "text", [1, 2], {x: 1.0},
 // ~ for nothing. An id is 8-4-4-4-12 hex digits, a time is UTC as 2026-12-16T05:19:17Z with up to
 // nine decimals of a second, a duration is a whole count and a unit: 90s, 1500ms. The units are
 // ns, us, ms, s, min and h. coerce reads those three back from a string, every one that a Time
@@ -191,8 +191,8 @@ POSEIDON_FORGE_EXPORT std::string to_text(const Value& value);
 // FNV-1a, 64 bits, over the text described() gives. Another language computes the same hash only
 // if it spells a default as to_text does, floats above all.
 POSEIDON_FORGE_EXPORT std::uint64_t type_hash(const Type& type);
-// What type_hash hashes: `nav.Waypoint{at:nav.Point{north:float=0.0,...}={...},radius:float=5.0}`,
-// `nav.Gait(Transit,Survey)`, `list<float>`.
+// What type_hash hashes: `list<float>`, `example.Gait(Walk,Run)`,
+// `example.Waypoint{at:example.Point{x:float=0.0,...}={...},radius:float=5.0}`.
 POSEIDON_FORGE_EXPORT std::string described(const Type& type);
 
 // What a value is, in a word: nothing, a bool, an int, a float, a string, a list, a struct.
@@ -205,7 +205,7 @@ Type type_of() {
 }
 // The plain C++ value. Throws, with words that follow the name of what held the value, when it
 // is not in T's form: "holds a float, not the int wanted". Inside a struct it names the field:
-// "field 'at.north' holds a string, not the float wanted".
+// "field 'at.x' holds a string, not the float wanted".
 template <class T>
 T from_value(const Value& value) {
   static_assert(Plain<T>, POSEIDON_NOT_PLAIN);
@@ -223,7 +223,7 @@ namespace detail {
 // "one, two" as {"one", "two"}.
 POSEIDON_FORGE_EXPORT std::vector<std::string> split_names(std::string_view listed);
 // A refusal one field further out: "field 'at' holds ...", and around that "field 'leg.at' holds
-// ...". An item of a list is named by its place: "field 'route[2].north' holds ...".
+// ...". An item of a list is named by its place: "field 'route[2].x' holds ...".
 POSEIDON_FORGE_EXPORT std::string in_field(std::string_view name, std::string_view what);
 
 template <class T, Type::Kind kind>
@@ -498,7 +498,7 @@ struct Convert<T> {
 // A field left out is not carried: it comes back as the struct's default.
 // Write it after the struct, in the struct's namespace:
 //   struct Waypoint { Point at; double radius; };
-//   POSEIDON_STRUCT(Waypoint, "nav.Waypoint", at, radius)
+//   POSEIDON_STRUCT(Waypoint, "example.Waypoint", at, radius)
 #define POSEIDON_STRUCT(T, name, ...)                                                     \
   [[maybe_unused]] constexpr auto poseidon_describe(const T* /*none*/) {                  \
     return ::poseidon::detail::Described{name, #__VA_ARGS__,                              \
@@ -506,7 +506,7 @@ struct Convert<T> {
   }
 // The same for an enum, then every value:
 //   enum class Gait { Walk, Run };
-//   POSEIDON_ENUM(Gait, "nav.Gait", Walk, Run)
+//   POSEIDON_ENUM(Gait, "example.Gait", Walk, Run)
 #define POSEIDON_ENUM(T, name, ...)                                                      \
   [[maybe_unused]] constexpr auto poseidon_describe(const T* /*none*/) {                 \
     return ::poseidon::detail::Described{name, #__VA_ARGS__,                             \
