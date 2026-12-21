@@ -1,5 +1,6 @@
 """The docs site. Built by `docker build -f docker/Dockerfile --target docs -o build/docs .`"""
 
+import re
 import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -11,6 +12,9 @@ ROOT = HERE.parents[1]
 DOXYGEN = ROOT / "build" / "doxygen"
 
 project = "Poseidon"
+LICENSE = (ROOT / "LICENSE").read_text(encoding="utf-8")
+# In every page's footer, where Furo links it to copyright.rst.
+copyright = re.search(r"Copyright \(c\) (.+)", LICENSE)[1] + ", MIT License"
 release = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 extensions = ["breathe", "sphinx_copybutton"]
 smartquotes = False  # a quote in a comment is code to paste
@@ -21,7 +25,16 @@ nitpick_ignore_regex = [
 ]
 html_theme = "furo"
 html_title = f"Poseidon {release}"
-html_show_copyright = False
+html_theme_options = {
+    "footer_icons": [
+        {
+            "name": "Poseidon on GitHub",
+            "url": "https://github.com/dkreed747/PoseidonCore",
+            "html": "Poseidon on GitHub",
+            "class": "",
+        }
+    ]
+}
 html_copy_source = False
 
 breathe_projects = {"forge": str(DOXYGEN / "xml")}
