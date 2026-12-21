@@ -1,0 +1,66 @@
+name: Release images
+# Builds, tests and publishes the Core image and the plugin SDK image of one version tag. Started
+# by hand, from the tag: Actions, Release images, Run workflow, and pick the tag v<VERSION>.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  images:
+    name: Build, test, publish
+    runs-on: ubuntu-latest
+    # Its protection rules are repository settings: who approves a release, and from which tags.
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag is v<VERSION>, on main
+        run: |
+          version=$(cat VERSION)
+          if [ "$GITHUB_REF" != "refs/tags/v$version" ]; then
+            echo "::error::Run this from the tag v$version, not from $GITHUB_REF"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$GITHUB_REF_NAME is not on main"
+            exit 1
+          fi
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+      - name: Build both images, then build a plugin with one and fly it in the other
+        run: plugins/example/fly.sh
+      # The layers come from the cache of the step above, so what was tested is what is published.
+      # A version already published is left alone, so a run that stopped halfway can run again.
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          # publish <image> <stage> <description>
+          publish() {
+            local image=ghcr.io/$GITHUB_REPOSITORY_OWNER/$1:$VERSION
+            if docker manifest inspect "$image" >/dev/null 2>&1; then
+              echo "::warning::$image is already published, left as it is"
+              return
+            fi
+            # Every label is set here, or the image keeps Ubuntu's own.
+            docker build -f docker/Dockerfile --target "$2" -t "$image" \
+              --label org.opencontainers.image.title="$1" \
+              --label org.opencontainers.image.description="$3" \
+              --label org.opencontainers.image.created="$(git log -1 --format=%cI)" \
+              --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label org.opencontainers.image.revision="$GITHUB_SHA" \
+              --label org.opencontainers.image.version="$VERSION" .
+            docker push "$image"
+          }
+          publish poseidon-core runtime "Poseidon Core with its prebuilt plugins, and the CLI"
+          publish poseidon-workbench workbench "The Forge SDK and a compiler, to build Poseidon plugins"
