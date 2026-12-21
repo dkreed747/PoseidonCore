@@ -80,7 +80,7 @@ TEST_F(ExamplePlugin, ALiteralThatIsNotTheStructIsRefusedBeforeItRunsAndNamesThe
 
 TEST_F(ExamplePlugin, TheCatalogDescribesTheStruct) {
   ASSERT_TRUE(registry.types().contains("example.Band"));
-  EXPECT_EQ(registry.types().find("example.Band")->second.names,
-            (std::vector<std::string>{"low", "high"}));
+  EXPECT_EQ(described(registry.types().at("example.Band")),
+            "example.Band{low:float=0.0,high:float=0.0}");
 }
 }  // namespace

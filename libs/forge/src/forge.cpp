@@ -50,6 +50,15 @@ bool distinct(std::vector<std::string> names) {
   return std::ranges::adjacent_find(names) == names.end() && std::ranges::all_of(names, identifier);
 }
 
+std::vector<std::string> field_names(const Type& type) {
+  std::vector<std::string> names;
+  names.reserve(type.fields.size());
+  for (const FieldSpec& field : type.fields) {
+    names.push_back(field.name);
+  }
+  return names;
+}
+
 // "one, two" from {"one", "two"}.
 std::string joined(const std::vector<std::string>& names, std::string_view with) {
   std::string all;
@@ -106,7 +115,7 @@ std::string type_name(const Type& type) {
     return type.name;
   }
   const std::string kind{kKindNames.at(std::to_underlying(type.kind))};
-  return type.args.empty() ? kind : kind + "<" + type_name(type.args.front()) + ">";
+  return type.item.empty() ? kind : kind + "<" + type_name(type.item.front()) + ">";
 }
 
 namespace {
@@ -121,7 +130,7 @@ std::optional<Type> named(std::string_view name, const TypeTable& types, std::si
       if (!inner || (kind == Type::Optional && inner->kind == Type::Optional)) {
         return std::nullopt;
       }
-      return Type{kind, {*std::move(inner)}};
+      return Type{kind, *std::move(inner)};
     }
   }
   if (const auto found = types.find(name); found != types.end()) {
@@ -152,36 +161,34 @@ std::string_view malformed(const Type& type) {
   if (named ? !qualified(type.name) : !type.name.empty()) {
     return "a struct or enum, and nothing else, is named `namespace.Name`";
   }
-  const std::size_t fields = type.kind == Type::Struct ? type.names.size() : 0;
-  if (type.args.size() != (wraps ? 1 : fields)) {
-    return "an optional and a list wrap one type, a struct has one per field";
+  if (type.item.size() != (wraps ? 1 : 0)) {
+    return "an optional and a list wrap one type, and nothing else does";
   }
-  if (type.names.empty() ? named : !named || !distinct(type.names)) {
+  if (type.fields.empty() == (type.kind == Type::Struct) ||
+      type.symbols.empty() == (type.kind == Type::Enum) || !distinct(field_names(type)) ||
+      !distinct(type.symbols)) {
     return "a struct needs fields and an enum symbols, each an identifier, once";
   }
-  if (type.kind == Type::Optional && type.args.front().kind == Type::Optional) {
+  if (type.kind == Type::Optional && type.item.front().kind == Type::Optional) {
     return "an optional of an optional is an optional";
   }
-  for (const Type& arg : type.args) {
-    if (const std::string_view wrong = malformed(arg); !wrong.empty()) {
+  for (const FieldSpec& field : type.fields) {
+    if (const std::string_view wrong = malformed(field.type); !wrong.empty()) {
       return wrong;
     }
-  }
-  if (type.defaults.size() != fields) {
-    return "a struct, and nothing else, has one default per field";
-  }
-  for (std::size_t at = 0; at < fields; ++at) {
-    const Value& given = type.defaults[at];
-    if (coerce(given, type.args[at]).transform(to_text) != to_text(given)) {
+    if (coerce(field.fallback, field.type).transform(to_text) != to_text(field.fallback)) {
       return "a default is in its field's own form: 1.0 for a float, every field of a struct";
     }
   }
-  return "";
+  return wraps ? malformed(type.item.front()) : "";
 }
 
 bool Type::operator==(const Type& other) const {
-  return kind == other.kind && args == other.args && name == other.name && names == other.names &&
-         std::ranges::equal(defaults, other.defaults, {}, to_text, to_text);
+  return kind == other.kind && item == other.item && name == other.name && fields == other.fields &&
+         symbols == other.symbols;
+}
+bool FieldSpec::operator==(const FieldSpec& other) const {
+  return name == other.name && type == other.type && to_text(fallback) == to_text(other.fallback);
 }
 
 namespace {
@@ -190,20 +197,18 @@ void describe(std::string& out, const Type& type) {
   const bool named = type.kind == Type::Struct || type.kind == Type::Enum;
   out += named ? type.name : kKindNames.at(std::to_underlying(type.kind));
   if (type.kind == Type::Enum) {
-    out += "(" + joined(type.names, ",") + ")";
+    out += "(" + joined(type.symbols, ",") + ")";
   } else if (type.kind == Type::Struct) {
     out += '{';
-    for (std::size_t at = 0; at < type.names.size(); ++at) {
-      out += (at == 0 ? "" : ",") + type.names[at] + ":";
-      if (at < type.args.size()) {
-        describe(out, type.args[at]);
-      }
-      out += "=" + (at < type.defaults.size() ? to_text(type.defaults[at]) : "");
+    for (const FieldSpec& field : type.fields) {
+      out += (&field == &type.fields.front() ? "" : ",") + field.name + ":";
+      describe(out, field.type);
+      out += "=" + to_text(field.fallback);
     }
     out += '}';
-  } else if (!type.args.empty()) {
+  } else if (!type.item.empty()) {
     out += '<';
-    describe(out, type.args.front());
+    describe(out, type.item.front());
     out += '>';
   }
 }
@@ -463,10 +468,10 @@ using Fitted = std::expected<Value, std::string>;
 // A text is quoted back, and a struct that got another shape is told its fields.
 Fitted wrong_shape(const Value& value, const Type& type) {
   const auto* text = std::get_if<std::string>(&value);
-  return std::unexpected{
-      std::format("holds {}, not the {} wanted{}",
-                  text != nullptr ? text_of(*text) : shape_name(value), type_name(type),
-                  type.kind == Type::Struct ? ": its fields are " + joined(type.names, ", ") : "")};
+  return std::unexpected{std::format(
+      "holds {}, not the {} wanted{}", text != nullptr ? text_of(*text) : shape_name(value),
+      type_name(type),
+      type.kind == Type::Struct ? ": its fields are " + joined(field_names(type), ", ") : "")};
 }
 
 Fitted coerce(const List& list, const Type& item) {
@@ -484,9 +489,9 @@ Fitted coerce(const List& list, const Type& item) {
 // Why a record with a field too many does not fit: a field the type lacks, or one given twice.
 std::string stray(const Record& record, const Type& type) {
   for (const Field& field : record) {
-    if (!std::ranges::contains(type.names, field.name)) {
+    if (!std::ranges::contains(type.fields, field.name, &FieldSpec::name)) {
       return std::format("holds a field '{}', not one of {}: {}", field.name, type.name,
-                         joined(type.names, ", "));
+                         joined(field_names(type), ", "));
     }
     if (std::ranges::count(record, field.name, &Field::name) > 1) {
       return std::format("holds field '{}' twice", field.name);
@@ -498,20 +503,20 @@ std::string stray(const Record& record, const Type& type) {
 // The type's fields in their order, each as given or else its default.
 Fitted coerce(const Record& record, const Type& type) {
   Record typed;
-  typed.reserve(type.names.size());
+  typed.reserve(type.fields.size());
   std::size_t used = 0;
-  for (std::size_t at = 0; at < type.names.size(); ++at) {
-    const auto given = std::ranges::find(record, type.names[at], &Field::name);
+  for (const FieldSpec& field : type.fields) {
+    const auto given = std::ranges::find(record, field.name, &Field::name);
     if (given == record.end()) {
-      typed.push_back({.name = type.names[at], .value = type.defaults[at]});
+      typed.push_back({.name = field.name, .value = field.fallback});
       continue;
     }
     ++used;
-    Fitted fitted = coerce(given->value, type.args[at]);
+    Fitted fitted = coerce(given->value, field.type);
     if (!fitted) {
       return std::unexpected{detail::in_field(given->name, fitted.error())};
     }
-    typed.push_back({.name = type.names[at], .value = *std::move(fitted)});
+    typed.push_back({.name = field.name, .value = *std::move(fitted)});
   }
   if (used != record.size()) {
     return std::unexpected{stray(record, type)};
@@ -559,8 +564,7 @@ Fitted from_text(const std::string& text, Type::Kind kind) {
 
 Fitted coerce(const Value& value, const Type& type) {
   const bool wraps = type.kind == Type::Optional || type.kind == Type::List;
-  const std::size_t fields = type.kind == Type::Struct ? type.names.size() : 0;
-  if (type.args.size() != (wraps ? 1 : fields) || type.defaults.size() != fields) {
+  if (wraps && type.item.empty()) {
     return std::unexpected{"is of a malformed type"};
   }
   const auto* text = std::get_if<std::string>(&value);
@@ -582,10 +586,10 @@ Fitted coerce(const Value& value, const Type& type) {
       }
       break;
     case Type::Optional:
-      return value.index() == 0 ? value : coerce(value, type.args.front());
+      return value.index() == 0 ? value : coerce(value, type.item.front());
     case Type::List:
       if (const auto* list = std::get_if<List>(&value)) {
-        return coerce(*list, type.args.front());
+        return coerce(*list, type.item.front());
       }
       return wrong_shape(value, type);
     case Type::Struct:
@@ -597,9 +601,9 @@ Fitted coerce(const Value& value, const Type& type) {
       if (text == nullptr) {
         return wrong_shape(value, type);
       }
-      if (!std::ranges::contains(type.names, *text)) {
+      if (!std::ranges::contains(type.symbols, *text)) {
         return std::unexpected{std::format("holds {}, not one of {}: {}", text_of(*text), type.name,
-                                           joined(type.names, ", "))};
+                                           joined(type.symbols, ", "))};
       }
       return value;
     default:
@@ -617,7 +621,10 @@ Type unranged(Type type) {
   const Type whole = Type::Int;
   type.least = whole.least;
   type.most = whole.most;
-  std::ranges::transform(type.args, type.args.begin(), unranged);
+  std::ranges::transform(type.item, type.item.begin(), unranged);
+  for (FieldSpec& field : type.fields) {
+    field.type = unranged(std::move(field.type));
+  }
   return type;
 }
 
@@ -629,8 +636,11 @@ void learn(TypeTable& types, const Type& type) {
                                        "not {}",
                                        type.name, described(known), described(type)));
   }
-  for (const Type& arg : type.args) {
-    learn(types, arg);
+  for (const Type& item : type.item) {
+    learn(types, item);
+  }
+  for (const FieldSpec& field : type.fields) {
+    learn(types, field.type);
   }
 }
 }  // namespace

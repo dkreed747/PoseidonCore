@@ -360,13 +360,12 @@ int types(Cli& cli, Args /*args*/) {
   const auto listed = cli.call<msg::ListTypesReply, msg::ListTypesRequest>("catalog/types");
   for (const auto& [name, type] : poseidon::triton::from_wire(listed.types())) {
     std::cout << (type.kind == Type::Enum ? "enum " : "struct ") << name << '\n';
-    for (std::size_t place = 0; place < type.names.size(); ++place) {
-      std::cout << "  " << type.names.at(place)
-                << (type.kind == Type::Enum
-                        ? ""
-                        : std::format(" {} = {}", type_name(type.args.at(place)),
-                                      to_text(type.defaults.at(place))))
-                << '\n';
+    for (const std::string& symbol : type.symbols) {
+      std::cout << "  " << symbol << '\n';
+    }
+    for (const poseidon::FieldSpec& field : type.fields) {
+      std::cout << std::format("  {} {} = {}\n", field.name, type_name(field.type),
+                               to_text(field.fallback));
     }
   }
   return 0;
