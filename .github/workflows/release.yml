@@ -14,6 +14,7 @@ jobs:
   images:
     name: Build, test, publish
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     # Its protection rules are repository settings: who approves a release, and from which tags.
     environment: release
     permissions:
@@ -47,10 +48,15 @@ jobs:
           docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
           # publish <image> <stage> <description>
           publish() {
-            local image=ghcr.io/$GITHUB_REPOSITORY_OWNER/$1:$VERSION
-            if docker manifest inspect "$image" >/dev/null 2>&1; then
+            local image=ghcr.io/$GITHUB_REPOSITORY_OWNER/$1:$VERSION found
+            if found=$(docker manifest inspect "$image" 2>&1); then
               echo "::warning::$image is already published, left as it is"
               return
+            fi
+            # Only these answers mean it is missing. A registry that fails must not lead to a push.
+            if ! grep -Eq 'no such manifest|manifest unknown|name unknown|denied' <<<"$found"; then
+              echo "::error::Cannot tell whether $image is published: $found"
+              exit 1
             fi
             # Every label is set here, or the image keeps Ubuntu's own.
             docker build -f docker/Dockerfile --target "$2" -t "$image" \
