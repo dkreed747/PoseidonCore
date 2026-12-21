@@ -54,37 +54,4 @@ class View {
   const Value* value_;
 };
 
-// Whether a value already is in the type's own form, so that it can be moved in and not rebuilt.
-// Every value a plugin makes from a T is. One from a file or a client may not be: coerce it.
-inline bool settled(const Value& value, const Type& type) {
-  switch (type.kind) {
-    case Type::Optional:
-      return value.index() == 0 || settled(value, type.args.front());
-    case Type::List: {
-      const auto* list = std::get_if<List>(&value);
-      return list != nullptr && std::ranges::all_of(*list, [&type](const Value& item) {
-               return settled(item, type.args.front());
-             });
-    }
-    case Type::Struct: {
-      const auto* record = std::get_if<Record>(&value);
-      if (record == nullptr || record->size() != type.names.size()) {
-        return false;
-      }
-      for (std::size_t at = 0; at < record->size(); ++at) {
-        if ((*record)[at].name != type.names[at] || !settled((*record)[at].value, type.args[at])) {
-          return false;
-        }
-      }
-      return true;
-    }
-    case Type::Enum: {
-      const auto* text = std::get_if<std::string>(&value);
-      return text != nullptr && std::ranges::contains(type.names, *text);
-    }
-    default:
-      return value.index() == std::to_underlying(type.kind) + 1U;
-  }
-}
-
 }  // namespace poseidon

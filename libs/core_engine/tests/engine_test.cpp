@@ -571,7 +571,7 @@ TEST(EngineThreads, LatchesTelemetryPushedFromAnotherThread) {
   Engine engine{registry, [&latched, &faults](double /*now*/, const std::vector<Event>& events) {
                   for (const Event& event : events) {
                     if (const auto* written = std::get_if<KeyWritten>(&event)) {
-                      latched.push_back(std::get<double>(written->value));
+                      latched.push_back(std::get<double>(written->value->value));
                     }
                     faults += std::holds_alternative<Fault>(event) ? 1 : 0;
                   }

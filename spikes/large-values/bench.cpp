@@ -1,8 +1,10 @@
 // The numbers of issue #89: what a large value costs on the blackboard. See run.sh.
 //   bench steps   each step on its own: to Value, coerce, copy, from_value, and the candidates
+//   bench limits  the size at which that tick takes 2, 10, 20 and 100 ms with 10 readers
 //   bench ticks   the real Engine: one key pushed every tick, read by 0, 1, 10 and 100 nodes
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <format>
 #include <functional>
@@ -169,7 +171,9 @@ Cost measure(const std::function<double()>& run, double budget = 150'000) {
 Cost step(const auto& make) {
   const std::size_t count = allocations;
   const std::size_t bytes = allocated;
-  { [[maybe_unused]] const auto made = make(); }
+  {
+    [[maybe_unused]] const auto made = make();
+  }
   const std::size_t counted = allocations - count;
   const std::size_t sized = allocated - bytes;
   Cost cost = measure([&] {
@@ -190,7 +194,8 @@ Cost step(const auto& make) {
 }
 
 void row(const std::string& shape, const std::string& what, const Cost& cost) {
-  std::cout << std::format("{},{},{:.3f},{},{}", shape, what, cost.us, cost.allocations, cost.bytes) << std::endl;
+  std::cout << std::format("{},{},{:.3f},{},{}", shape, what, cost.us, cost.allocations, cost.bytes)
+            << std::endl;
 }
 
 template <class T>
@@ -232,11 +237,12 @@ void ticks(const std::string& shape, std::size_t size) {
   Registry registry;
   add_composites(registry);
   registry.add<Reader<T>>("Reader", "");
-  registry.add(IoManifest{.name = "io",
-                          .description = "",
-                          .telemetry = {telemetry("bench.value", type_of<T>(), "", 1)},
-                          .commands = {},
-                          .make = [](Ingest&, const Settings&) { return std::make_unique<Quiet>(); }});
+  registry.add(
+      IoManifest{.name = "io",
+                 .description = "",
+                 .telemetry = {telemetry("bench.value", type_of<T>(), "", 1)},
+                 .commands = {},
+                 .make = [](Ingest&, const Settings&) { return std::make_unique<Quiet>(); }});
   const T plain = filled<T>(size);
   for (const std::size_t readers : {0, 1, 10, 100}) {
     Engine engine{registry, [](double, const std::vector<Event>&) {}};
@@ -267,6 +273,42 @@ void ticks(const std::string& shape, std::size_t size) {
   }
 }
 
+// The size at which a tick with 10 readers takes `target` us, by halving.
+template <class T>
+void limit(const std::string& shape, double target) {
+  Registry registry;
+  add_composites(registry);
+  registry.add<Reader<T>>("Reader", "");
+  registry.add(
+      IoManifest{.name = "io",
+                 .description = "",
+                 .telemetry = {telemetry("bench.value", type_of<T>(), "", 1)},
+                 .commands = {},
+                 .make = [](Ingest&, const Settings&) { return std::make_unique<Quiet>(); }});
+  NodeDef root{.type = "Parallel", .ports = {}, .children = {}};
+  root.children.assign(10, NodeDef{.type = "Reader", .ports = {}, .children = {}});
+  double low = 100;
+  double high = 4'000'000;
+  while (high / low > 1.1) {
+    const double size = std::sqrt(low * high);
+    const T plain = filled<T>(static_cast<std::size_t>(size));
+    Engine engine{registry, [](double, const std::vector<Event>&) {}};
+    engine.start(compile({.name = "bench", .keys = {}, .root = root}, registry).value());
+    double now = 0;
+    std::vector<double> times;
+    // One tick far over the target settles it: no need to repeat the largest sizes.
+    while (times.size() < 7 && (times.empty() || times.front() < 3 * target)) {
+      engine.push("bench.value", Value{plain});
+      const auto start = Clock::now();
+      engine.tick(now += 0.01);
+      times.push_back(since(start));
+    }
+    std::ranges::sort(times);
+    (times[times.size() / 2] > target ? high : low) = size;
+  }
+  std::cout << std::format("{},{} ms,{:.0f},,", shape, target / 1000, low) << std::endl;
+}
+
 template <class T>
 void both(const std::string& mode, const std::string& shape, std::size_t size = 0) {
   mode == "steps" ? steps<T>(shape, size) : ticks<T>(shape, size);
@@ -275,6 +317,13 @@ void both(const std::string& mode, const std::string& shape, std::size_t size = 
 
 int main(int argc, char** argv) {
   const std::string mode = argc > 1 ? argv[1] : "steps";
+  if (mode == "limits") {
+    for (const double target : {2'000., 10'000., 20'000., 100'000.}) {
+      limit<Contacts>("contacts", target);
+      limit<Doubles>("doubles", target);
+    }
+    return 0;
+  }
   std::cout << std::format("shape,step,us,allocations,bytes") << std::endl;
   both<Nest<3>>(mode, "nested 3");
   both<Nest<6>>(mode, "nested 6");

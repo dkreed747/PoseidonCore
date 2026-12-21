@@ -370,7 +370,7 @@ struct Recorder {
     for (const Event& event : events) {
       if (const auto* written = std::get_if<KeyWritten>(&event)) {
         if (written->key == key) {
-          value = written->value;
+          value = written->value->value;
         }
       } else if (const auto* changed = std::get_if<StatusChanged>(&event)) {
         if (changed->status == Status::Running && !leaves[first + changed->node].empty()) {

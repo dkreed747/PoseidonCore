@@ -3,6 +3,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -92,6 +93,14 @@ inline bool may_be_unbound(const Port& port) {
   return port.direction == Port::Direction::Out || port.type.kind == Type::Optional;
 }
 
+// The plain C++ values already made from one stored Value, by who made them. A plugin finds only
+// its own: the tag is an address inside its library, so no C++ layout crosses a `.so`.
+using Conversions = std::vector<std::pair<const void*, std::shared_ptr<const void>>>;
+namespace detail {
+template <class T>
+[[gnu::visibility("hidden")]] inline char tag = 0;
+}  // namespace detail
+
 // Everything a node can reach: its own ports, the time, its children. The engine implements it
 // over the real blackboard and a test implements it over a fake.
 class TickContext {
@@ -119,6 +128,8 @@ class TickContext {
   // the port's check takes, which fails the node with a fault.
   [[nodiscard]] virtual const Value* input(std::size_t port) const = 0;
   virtual void output(std::size_t port, Value value) = 0;
+  // Where the conversions of the value that input returned are kept, or null: keep your own.
+  [[nodiscard]] virtual Conversions* conversions(std::size_t /*port*/) const { return nullptr; }
 };
 
 // The one contract the engine ticks. A node class derives from Action, Condition, Decorator or
@@ -198,17 +209,35 @@ class In : detail::Fixed {
 
   // The value now. Nothing, when T is an optional and the port is unbound or its key has no
   // value. Any other T throws then, which fails the node with a fault.
-  [[nodiscard]] T operator()(const TickContext& ctx) const {
+  // It is lent, read-only, until the tick ends. To keep it longer, copy it.
+  [[nodiscard]] const T& operator()(const TickContext& ctx) const {
     const Value* value = ctx.input(index_);
     if (value != nullptr) {
       try {
-        return from_value<T>(*value);
+        if constexpr (detail::Shape<T>) {
+          if (const T* held = std::get_if<T>(value)) {
+            return *held;
+          }
+        }
+        if (Conversions* known = ctx.conversions(index_)) {
+          for (const auto& [tag, plain] : *known) {
+            if (tag == &detail::tag<T>) {
+              return *static_cast<const T*>(plain.get());
+            }
+          }
+          auto made = std::make_shared<const T>(from_value<T>(*value));
+          known->emplace_back(&detail::tag<T>, made);
+          return *made;
+        }
+        own_ = std::make_shared<const T>(from_value<T>(*value));
+        return *own_;
       } catch (const std::exception& error) {
         throw std::runtime_error("input port '" + node_->ports_[index_].name + "' " + error.what());
       }
     }
     if constexpr (detail::kIsOptional<T>) {
-      return std::nullopt;
+      static const T kNothing;
+      return kNothing;
     } else {
       throw std::runtime_error("input port '" + node_->ports_[index_].name + "' has no value");
     }
@@ -218,6 +247,7 @@ class In : detail::Fixed {
   In(Node* node, Port port) : node_{node}, index_{node->declare(std::move(port))} {}
   const Node* node_;
   std::size_t index_;
+  mutable std::shared_ptr<const T> own_;  // of a literal
 };
 
 // An output port, written in a tick as `range.set(ctx, 12.5)`. Unbound, the value is discarded.

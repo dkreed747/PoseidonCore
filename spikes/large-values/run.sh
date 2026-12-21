@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds and runs the benchmark: run.sh steps|ticks. CXX picks the compiler.
+# Builds and runs the benchmark: run.sh steps|ticks|limits. CXX picks the compiler.
 set -euo pipefail
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 out=${OUT:-/tmp/large-values}

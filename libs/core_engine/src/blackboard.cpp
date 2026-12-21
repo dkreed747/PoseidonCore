@@ -47,7 +47,7 @@ std::optional<std::size_t> Blackboard::find(std::string_view name) const {
 const Value* Blackboard::read(std::size_t index) const {
   const Slot& slot = slots_.at(index);
   if (slot.value && now_ - slot.written <= slot.key.max_age_s) {
-    return &*slot.value;
+    return &slot.value->value;
   }
   return slot.key.failsafe ? &*slot.key.failsafe : nullptr;
 }
@@ -57,19 +57,25 @@ const Value* Blackboard::get(std::string_view key) const {
   return index ? read(*index) : nullptr;
 }
 
-const Value& Blackboard::write(std::size_t index, const Value& value) {
+std::shared_ptr<const Stored> Blackboard::write(std::size_t index, Value value) {
   Slot& slot = slots_.at(index);
-  auto typed = coerce(value, slot.key.type);
-  if (!typed) {
-    throw std::runtime_error("key '" + slot.key.name + "' " + typed.error());
+  if (!settled(value, slot.key.type)) {
+    auto typed = coerce(value, slot.key.type);
+    if (!typed) {
+      throw std::runtime_error("key '" + slot.key.name + "' " + typed.error());
+    }
+    value = *std::move(typed);
   }
   if (slot.role == Slot::Role::Command && slot.value && slot.tick == tick_) {
     throw std::runtime_error("command key '" + slot.key.name + "' was written twice in one tick");
   }
-  slot.value = *std::move(typed);
+  if (slot.value) {
+    retired_.push_back(std::move(slot.value));
+  }
+  slot.value = std::make_shared<const Stored>(std::move(value), Conversions{});
   slot.written = now_;
   slot.tick = tick_;
-  return *slot.value;
+  return slot.value;
 }
 
 }  // namespace poseidon

@@ -28,7 +28,7 @@ struct StatusChanged {
 };
 struct KeyWritten {
   std::string key;
-  Value value;
+  std::shared_ptr<const Stored> value;
 };
 struct Fault {
   std::optional<std::size_t> node;  // empty: the engine or platform I/O
@@ -113,7 +113,7 @@ class Engine final : public Ingest {
   Status tick_node(std::size_t index);
   void halt(std::size_t index, StopReason why);
   void set_status(std::size_t index, std::optional<Status> status);
-  void write(std::size_t slot, const Value& value);
+  void write(std::size_t slot, Value value);
 
   Blackboard board_;
   EventSink sink_;
