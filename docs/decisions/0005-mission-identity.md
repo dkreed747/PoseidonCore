@@ -1,6 +1,6 @@
 # ADR 0005: A mission is a hash, a typed signature and a path per node
 
-Dec 15, 2026 · @Devon Reed · status: proposed, calls marked **D** made by Devon on decision cards, the rest are defaults open to veto
+Dec 15, 2026 · @Devon Reed · status: accepted Dec 16 with PR 24. Calls marked **D** were made by Devon on decision cards, the rest were defaults Devon let stand
 
 Closes R7, R8 and R14. Replaces "files put in the folder by hand" and the in-memory revision counter.
 
@@ -25,6 +25,21 @@ flowchart LR
 | 8 | Live edit | Makes a new revision, unsaved, written to the state folder. So a restart can resume what was flying, and `save` can keep it |
 | 9 | Store | An interface of four calls: put, get by hash, list names, history of a name. A folder first. A database is another implementation |
 | 10 | Delete | Removes a name. A revision something pins stays |
+
+## As built
+
+Hash, pins and save are built, and the Core saves the hand-written files with them, in memory. Next
+is the store on disk, then `library/save` and `library/get` (#30), then the rest. Every start
+compiles, so the catalog's hash of row 7 is not recorded: nothing would read it.
+
+| # | Decision | Why |
+| --- | --- | --- |
+| 11 | A pin is part of the node's type: `type: LoiterFor@3fa9c2e1b0d4c7a8`. A bare name means the newest, and `save` pins it | No new field in the file, and `expand` finds a revision as it finds a name. The first digits of a hash do, as in the CLI |
+| 12 | The canonical form is the file `save` writes, and the hash is of that text. Each literal is in its port's type: `2` for a float is `2.0`, `60s` is `1min`, a struct has every field | One mission, however it was typed. A file proves its own hash, whatever plugins a Core has, and a new field of the format is in the hash the day it is in the file. The price: a writer that lays out YAML another way gives the same mission another hash, so a test holds one hash fixed |
+| 13 | The hash covers the name and the descriptions: all that the file says but its comments | A hash gives back one file. Under another name it is another mission |
+| 14 | A subtree is compiled at save with its ports as keys | Its mistakes show where it is saved, not in the first mission that uses it |
+| 15 | A hand-written file that does not compile is listed under its name without a hash | It is a draft someone put there. A start says what is wrong with it, and so does the Core's log |
+| 16 | The fallback tree and a headless run use the hand-written subtrees only, by bare name | A subtree a client saves must not change what flies when a mission fails |
 
 ## Multi-agent
 

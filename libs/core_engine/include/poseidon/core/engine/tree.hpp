@@ -5,7 +5,9 @@
 #include <expected>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -37,13 +39,26 @@ struct TreeDef {
 inline constexpr std::size_t kMaxNodes = 10'000;
 inline constexpr std::size_t kMaxDepth = 100;
 
-// Saved trees by name. Where they are kept (files, a database) is the caller's business.
+// One saved content of a tree. It never changes, so two Cores that hold the same hash hold the same
+// tree, down to every subtree in it.
+struct Revision {
+  std::string name;
+  std::uint64_t hash = 0;  // 0: not saved, as it or a subtree it uses does not compile
+  // What a node names it by: `LoiterFor@3fa9c2e1b0d4c7a8`, or the name alone if it is not saved.
+  [[nodiscard]] std::string key() const;
+  bool operator==(const Revision&) const = default;
+};
+// The name in a revision's key: `LoiterFor`. Of any other text, the text.
+std::string_view tree_name(std::string_view key);
+
+// Saved trees by what a node names them by, a name or a revision's key. Where they are kept (files,
+// a database) is the caller's business.
 using Library = std::map<std::string, TreeDef, std::less<>>;
 
 // The mission with every node whose type names a saved subtree replaced by that subtree's nodes,
 // or every reason it cannot be. The result is an ordinary mission for compile. Inside a subtree a
 // `$name` is one of its interface ports, one of its own keys or a world key. Each use gets its
-// own copy of the subtree's keys, named `<subtree>#<use>.<key>`.
+// own copy of the subtree's keys, named `<subtree>#<use>.<key>`, without the hash.
 std::expected<TreeDef, std::vector<std::string>> expand(const TreeDef& mission,
                                                         const Library& library,
                                                         const Registry& registry);
@@ -76,8 +91,11 @@ struct Tree {
 // The tree, or every reason it cannot run: an unknown node type or port, a wrong child count, a
 // type mismatch, a literal its port's check refuses, a required input left unbound, a key nobody
 // declares, provides or writes, an id used twice, more than kMaxNodes or kMaxDepth. An error names
-// a node by its id, or by its index when it has none.
-std::expected<Tree, std::vector<std::string>> compile(const TreeDef& def, const Registry& registry);
+// a node by its id, or by its index when it has none. `given` names the private keys that are
+// written from outside the tree.
+std::expected<Tree, std::vector<std::string>> compile(
+    const TreeDef& def, const Registry& registry,
+    const std::set<std::string, std::less<>>& given = {});
 
 // Registers Sequence, Fallback and Parallel.
 void add_composites(Registry& registry);
