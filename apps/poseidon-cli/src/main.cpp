@@ -17,6 +17,7 @@
 #include <optional>
 #include <ranges>
 #include <regex>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -434,21 +435,69 @@ std::string hint(std::string_view text, const Type& type, std::string_view port)
              : "";
 }
 
+// What a port of a node of the tree is bound to, in the form of the port's type, or why there is no
+// such value.
+std::expected<Value, std::string> value(const msg::PortBinding& bound, const Type& type) {
+  if (bound.has_key()) {
+    return std::unexpected{"is bound to $" + bound.key()};
+  }
+  if (!bound.has_literal()) {
+    return std::unexpected{"is at its default, which the catalog does not have"};
+  }
+  return poseidon::triton::from_wire(bound.literal(), type)
+      .and_then([&](const Value& read) { return coerce(read, type); })
+      .transform_error([](const std::string& why) { return "now " + why; });
+}
+
+// Whether a value that fits the type leaves out a field of a struct, at any depth. In a list it
+// does not count: a list is written whole, and its items as in a file.
+bool in_part(const Value& written, const Type& type) {
+  if (type.kind == Type::Optional) {
+    return in_part(written, type.item.front());
+  }
+  const auto* record = std::get_if<poseidon::Record>(&written);
+  return record != nullptr && std::ranges::any_of(type.fields, [&](const auto& field) {
+           const auto given = std::ranges::find(*record, field.name, &poseidon::Field::name);
+           return given == record->end() || in_part(given->value, field.type);
+         });
+}
+
+// `written` with every field it leaves out as it is in `now`.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): what is written, over what is there
+Value merged(const Value& written, const Value& now) {
+  const auto* fields = std::get_if<poseidon::Record>(&written);
+  const auto* held = std::get_if<poseidon::Record>(&now);
+  if (fields == nullptr || held == nullptr) {
+    return written;
+  }
+  poseidon::Record whole = *held;
+  for (poseidon::Field& field : whole) {
+    const auto given = std::ranges::find(*fields, field.name, &poseidon::Field::name);
+    if (given != fields->end()) {
+      field.value = merged(given->value, field.value);
+    }
+  }
+  return whole;
+}
+
 // port=value binds a port of a `node` type as a mission file would: to a literal, `{x: 10}`
 // or `[1, 2.5]` or `90s`, which is also how `tree` prints it, to a blackboard key by `$key`,
 // or, by `~` or the port alone, back to its default. `$$text` is the string `$text`.
-// Throws why a literal is not one of the port's type, or that the node type has no such port:
-// `now` is the node, if it is in the tree, whose bindings to ports its type lacks can still be
-// taken away.
+// `now` is the node, if it is in the tree: the fields a struct leaves out stay as they are there,
+// and its bindings to ports its type lacks can still be taken away. Throws why a literal is not one
+// of the port's type, or that the node type has no such port.
 msg::PortBinding binding(const Catalog& catalog, const std::string& node, std::string_view written,
                          const msg::NodeDefinition* now = nullptr) {
   msg::PortBinding binding;
   const std::size_t equals = written.find('=');
   binding.set_port(std::string{written.substr(0, equals)});
   const auto type = catalog.type(node, binding.port());
-  const bool bound = now != nullptr &&
-                     std::ranges::contains(now->ports(), binding.port(), &msg::PortBinding::port);
-  if (equals == std::string_view::npos && (type || bound)) {
+  msg::PortBinding bound;  // what the port is bound to now
+  if (now != nullptr) {
+    const auto found = std::ranges::find(now->ports(), binding.port(), &msg::PortBinding::port);
+    bound = found != now->ports().end() ? *found : bound;
+  }
+  if (equals == std::string_view::npos && (type || !bound.port().empty())) {
     return binding;
   }
   if (!type) {
@@ -466,11 +515,21 @@ msg::PortBinding binding(const Catalog& catalog, const std::string& node, std::s
   if (const auto* key = std::get_if<poseidon::Ref>(&*read)) {
     binding.set_key(key->key);
   } else if (const auto* literal = std::get_if<Value>(&*read)) {
-    const auto value = coerce(*literal, *type);
-    if (!value) {
-      throw refusal(value.error());
+    auto wanted = coerce(*literal, *type);
+    if (!wanted) {
+      throw refusal(wanted.error());
     }
-    poseidon::triton::to_wire(*value, *type, *binding.mutable_literal());
+    if (now != nullptr && in_part(*literal, *type)) {
+      const auto held = value(bound, *type);
+      if (!held) {
+        throw std::runtime_error(std::format(
+            "port '{}' {}, so there is no value to change a part of. Write every field of {}: "
+            "`poseidon types` lists them",
+            binding.port(), held.error(), type_name(*type)));
+      }
+      wanted = coerce(merged(*literal, *held), *type);
+    }
+    poseidon::triton::to_wire(wanted.value(), *type, *binding.mutable_literal());
   }
   return binding;
 }
@@ -488,6 +547,7 @@ msg::TreeDefinition get(Cli& cli, const std::string& name) {
   return cli.call<msg::GetTreeReply, msg::GetTreeRequest>("tree/get", request).tree();
 }
 
+// A node on one line, with the ports it binds.
 void print(const Catalog& catalog, const msg::NodeDefinition& node, int depth) {
   std::cout << std::format("{:{}}{} {}", "", depth * 2, node.id(), node.type());
   for (const msg::PortBinding& port : node.ports()) {
@@ -496,28 +556,28 @@ void print(const Catalog& catalog, const msg::NodeDefinition& node, int depth) {
       // What the catalog cannot read is a `?`: a port the node type lacks, in a file. A literal
       // that does not fit its port comes as the file's text, and is marked.
       const auto type = catalog.type(node.type(), port.port());
-      const auto value = type.and_then([&](const Type& wanted) {
-        return poseidon::triton::from_wire(port.literal(), wanted).and_then([&](const Value& read) {
-          return coerce(read, wanted);
-        });
-      });
+      const auto held = type.and_then([&](const Type& wanted) { return value(port, wanted); });
       shown =
-          type && !value && port.literal().has_string_value()
+          type && !held && port.literal().has_string_value()
               ? std::format("{} (does not fit {})", port.literal().string_value(), type_name(*type))
-              : value.transform(poseidon::to_text).value_or("?");
+              : held.transform(poseidon::to_text).value_or("?");
     }
     std::cout << std::format(" {}={}", port.port(), shown);
   }
   std::cout << '\n';
+}
+// A node with everything below it.
+void print_all(const Catalog& catalog, const msg::NodeDefinition& node, int depth = 0) {
+  print(catalog, node, depth);
   for (const msg::NodeDefinition& child : node.children()) {
-    print(catalog, child, depth + 1);
+    print_all(catalog, child, depth + 1);
   }
 }
 
 int tree(Cli& cli, Args args) {
   const msg::TreeDefinition tree = get(cli, args[0]);
   std::cout << std::format("{} revision {}\n", tree.name(), tree.revision());
-  print(Catalog{cli}, tree.root(), 0);
+  print_all(Catalog{cli}, tree.root());
   return 0;
 }
 
@@ -530,15 +590,18 @@ const msg::NodeDefinition* find(const msg::NodeDefinition& node, std::uint32_t w
   return found;
 }
 
-// Sends the ops as one edit of a saved mission, made against the revision the Core has now. If
-// another client's edit came in between, it reads the revision again, three times at most.
-int edit(Cli& cli, const std::string& name, msg::EditTreeRequest request) {
+// Sends the ops that `ops_for` a tree gives as one edit of a saved mission, made against the
+// revision the Core has now. If another client's edit came in between, it reads the revision again,
+// three times at most.
+template <class OpsFor>
+msg::EditTreeReply edit(Cli& cli, const std::string& name, const OpsFor& ops_for) {
   for (int tries = 3;; --tries) {
     const msg::TreeDefinition tree = get(cli, name);
+    msg::EditTreeRequest request = ops_for(tree);
     request.set_library_id(tree.library_id());
     request.set_base_revision(tree.revision());
     cli.allowed = tries > 0 ? msg::RESULT_CODE_STALE_REVISION : msg::RESULT_CODE_OK;
-    const auto reply = cli.call<msg::EditTreeReply, msg::EditTreeRequest>("tree/edit", request);
+    auto reply = cli.call<msg::EditTreeReply, msg::EditTreeRequest>("tree/edit", request);
     if (reply.header().code() != msg::RESULT_CODE_OK) {
       continue;
     }
@@ -547,26 +610,38 @@ int edit(Cli& cli, const std::string& name, msg::EditTreeRequest request) {
     for (const std::uint32_t node : reply.assigned()) {
       std::cout << ", new node " << node;
     }
-    std::cout << '\n';
-    return 0;
+    std::cout << '\n' << std::flush;
+    return reply;
   }
 }
 
 int set(Cli& cli, Args args) {
-  msg::EditTreeRequest request;
   const Catalog catalog{cli};
+  const std::uint32_t wanted = node_id(args[1]);
+  edit(cli, args[0], [&](const msg::TreeDefinition& tree) {
+    const msg::NodeDefinition* node = find(tree.root(), wanted);
+    if (node == nullptr) {
+      throw std::runtime_error("'" + args[0] + "' has no node " + args[1] +
+                               ". `poseidon tree` has them");
+    }
+    msg::EditTreeRequest request;
+    std::set<std::string> ports;
+    for (const std::string& written : args.subspan(2)) {
+      msg::SetPort& set = *request.add_ops()->mutable_set();
+      set.set_node(wanted);
+      *set.mutable_binding() = binding(catalog, node->type(), written, node);
+      if (!ports.insert(set.binding().port()).second) {
+        throw std::runtime_error("port '" + set.binding().port() + "' is given twice");
+      }
+    }
+    return request;
+  });
+  // As the Core has it now. Another client may have removed the node since.
   const msg::TreeDefinition tree = get(cli, args[0]);
-  const msg::NodeDefinition* node = find(tree.root(), node_id(args[1]));
-  if (node == nullptr) {
-    throw std::runtime_error("'" + args[0] + "' has no node " + args[1] +
-                             ". `poseidon tree` has them");
+  if (const msg::NodeDefinition* node = find(tree.root(), wanted)) {
+    print(catalog, *node, 0);
   }
-  for (const std::string& written : args.subspan(2)) {
-    msg::SetPort& set = *request.add_ops()->mutable_set();
-    set.set_node(node->id());
-    *set.mutable_binding() = binding(catalog, node->type(), written, node);
-  }
-  return edit(cli, args[0], std::move(request));
+  return 0;
 }
 
 int insert(Cli& cli, Args args) {
@@ -583,13 +658,20 @@ int insert(Cli& cli, Args args) {
   for (const std::string& written : args.subspan(4)) {
     *insert.mutable_node()->add_ports() = binding(catalog, args[3], written);
   }
-  return edit(cli, args[0], std::move(request));
+  const auto reply =
+      edit(cli, args[0], [&](const msg::TreeDefinition& /*tree*/) { return request; });
+  const msg::TreeDefinition tree = get(cli, args[0]);
+  if (const msg::NodeDefinition* node = find(tree.root(), reply.assigned(0))) {
+    print_all(catalog, *node);
+  }
+  return 0;
 }
 
 int remove(Cli& cli, Args args) {
   msg::EditTreeRequest request;
   request.add_ops()->mutable_remove()->set_node(node_id(args[1]));
-  return edit(cli, args[0], std::move(request));
+  edit(cli, args[0], [&](const msg::TreeDefinition& /*tree*/) { return request; });
+  return 0;
 }
 
 // Asks the Core to give control to a client, or to nobody.
@@ -639,10 +721,11 @@ constexpr std::array kCommands{
         "binds ports of a node, live if the mission runs. port=$key binds a\n"
         "                          key, port alone its default. A value is as in a mission file:\n"
         "                          speed=2 gait=Survey dwell=90s 'target={north: 60, east: 40}'\n"
-        "                          A struct's fields left out take the type's defaults, which\n"
-        "                          `poseidon types` lists, not what the node has now"},
+        "                          A struct's fields left out stay as they are. Prints the node"},
     Command{"insert <mission> <parent> <position> <type> [port=value]...", insert,
-            "adds a node among a parent's children, from 0, or at the end. Ports as for set"},
+            "adds a node among a parent's children, from 0, or at the end, and prints it.\n"
+            "                          Ports as for set, but a struct's fields left out take the\n"
+            "                          type's defaults, which `poseidon types` lists"},
     Command{"remove <mission> <node>", remove, "removes a node with everything below it"},
     Command{"take", take, "takes control for this station: no other then starts or edits"},
     Command{"pass <station>", pass, "passes control on to another station, by its ID"},

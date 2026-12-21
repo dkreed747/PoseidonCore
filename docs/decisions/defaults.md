@@ -7,7 +7,6 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| A struct written in part by `set`: `set demo 4 'target={north: 70}'` | The fields left out take the type's defaults, as in a file: east and depth go to 0. The help says so (#115) | Merge into what the node has now, which a file cannot mean |
 | A point's field left out | 0, the type's default: `target: {}` is the origin and passes "is required" | Refuse a point not written in full, which needs a "required" marker |
 | A string that reads as a number | Quoted, as in a file: `label='"5"'`. The refusal says so | Guess from the port's type |
 | `nan` and `inf` | `.nan` and `.inf`, as YAML has them. `nan` is a string | Read both spellings |

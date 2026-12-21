@@ -417,6 +417,8 @@ TEST(Text, WritesAValueOnOneLineAsAFileWould) {
   EXPECT_EQ(to_text(Value{-std::numeric_limits<double>::infinity()}), "-.inf");
   EXPECT_EQ(to_text(Value{std::numeric_limits<double>::quiet_NaN()}), ".nan");
   EXPECT_EQ(to_text(Value{"say \"hi\"\n\r\t\\"}), R"("say \"hi\"\n\r\t\\")");
+  EXPECT_EQ(to_text(Value{Record{{"words", List{"$k", "$$k", "a$"}}}}),
+            R"({words: ["$$k", "$$$k", "a$"]})");
   EXPECT_EQ(to_text(Value{1e6}), "1e+06") << "as std::format spells it";
   EXPECT_EQ(to_text(Value{kHome}),
             "{at: {north: 1.0, east: 2.0, depth: 3.0}, radius: 5.0, gait: \"Survey\", lap: ~, "
