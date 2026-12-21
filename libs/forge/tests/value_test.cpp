@@ -96,19 +96,26 @@ const Waypoint kHome{.at = {.x = 1, .y = 2, .z = 3},
                      .lap = std::nullopt,
                      .notes = {"dock"}};
 
+std::vector<std::string> names_of(const Type& type) {
+  std::vector<std::string> names;
+  names.reserve(type.fields.size());
+  for (const FieldSpec& field : type.fields) {
+    names.push_back(field.name);
+  }
+  return names;
+}
+
 TEST(Type, IsDerivedFromThePlainTypeAndNamed) {
   const Type point = type_of<Point>();
-  EXPECT_EQ(point, (Type{Type::Struct,
-                         {Type::Float, Type::Float, Type::Float},
-                         "example.Point",
-                         {"x", "y", "z"},
-                         {0.0, 0.0, 0.0}}));
+  EXPECT_EQ(point, Type::structure("example.Point", {{"x", Type::Float, 0.0},
+                                                     {"y", Type::Float, 0.0},
+                                                     {"z", Type::Float, 0.0}}));
   const Type waypoint = type_of<Waypoint>();
-  EXPECT_EQ(waypoint.names, (std::vector<std::string>{"at", "radius", "gait", "lap", "notes"}));
-  EXPECT_EQ(waypoint.args.at(0), point);
-  EXPECT_EQ(waypoint.args.at(2), (Type{Type::Enum, {}, "example.Gait", {"Transit", "Survey"}}));
+  EXPECT_EQ(names_of(waypoint), (std::vector<std::string>{"at", "radius", "gait", "lap", "notes"}));
+  EXPECT_EQ(waypoint.fields.at(0).type, point);
+  EXPECT_EQ(waypoint.fields.at(2).type, Type::enumeration("example.Gait", {"Transit", "Survey"}));
   EXPECT_EQ(type_name(waypoint), "example.Waypoint");
-  EXPECT_EQ(type_name(waypoint.args.at(3)), "optional<int>");
+  EXPECT_EQ(type_name(waypoint.fields.at(3).type), "optional<int>");
   EXPECT_EQ(type_name(type_of<std::vector<std::vector<Time>>>()), "list<list<time>>");
   EXPECT_EQ(malformed(waypoint), "");
 }
@@ -143,25 +150,60 @@ TEST(Type, ItsNameReadsBackAsTheType) {
 }
 
 TEST(Type, AMalformedOneSaysWhy) {
-  EXPECT_NE(malformed(Type::List), "");
-  EXPECT_NE(malformed({Type::Float, {}, "example.Float"}), "");
+  const auto named = [](Type type, const char* name) {
+    type.name = name;
+    return type;
+  };
+  const Type gait = Type::enumeration("example.Gait", {"Walk"});
+  EXPECT_NE(malformed(named(Type::Float, "example.Float")), "");
   for (const char* name : {"Gait", "example.", ".Gait", "example..Gait", "list<example.Gait>",
                            "example.Ga it", "example.9Gait", ""}) {
-    EXPECT_NE(malformed({Type::Enum, {}, name, {"Walk"}}), "") << name;
+    EXPECT_NE(malformed(named(gait, name)), "") << name;
   }
-  EXPECT_EQ(malformed({Type::Enum, {}, "example.sea.Gait_2", {"Walk"}}), "");
-  EXPECT_NE(malformed({Type::Enum, {}, "example.Gait", {"Walk", "Walk"}}), "");
-  EXPECT_NE(malformed({Type::Enum, {}, "example.Gait", {"Wa-lk"}}), "");
-  EXPECT_NE(malformed({Type::Enum, {}, "example.Gait", {}}), "");
-  EXPECT_NE(malformed({Type::Struct, {Type::Float}, "example.Point", {"x", "y"}}), "");
-  EXPECT_NE(malformed({Type::Struct, {Type::Float}, "example.Point", {""}, {0.0}}), "");
-  EXPECT_EQ(malformed({Type::Struct, {Type::Float}, "example.Point", {"x"}, {0.0}}), "");
-  EXPECT_NE(malformed({Type::Struct, {Type::Float}, "example.Point", {"x"}}), "") << "no default";
-  EXPECT_NE(malformed({Type::Struct, {Type::Float}, "example.Point", {"x"}, {1}}), "") << "an int";
-  EXPECT_NE(malformed({Type::Struct, {type_of<Point>()}, "example.Leg", {"to"}, {Record{}}}), "");
-  EXPECT_NE(malformed({Type::Float, {}, "", {}, {0.0}}), "");
-  EXPECT_NE(malformed({Type::List, {{Type::Optional, {Type::List}}}}), "");
-  EXPECT_NE(malformed({Type::Optional, {{Type::Optional, {Type::Int}}}}), "");
+  EXPECT_EQ(malformed(named(gait, "example.sea.Gait_2")), "");
+  for (const std::vector<std::string>& symbols :
+       {std::vector<std::string>{}, {"Walk", "Walk"}, {"Wa-lk"}}) {
+    EXPECT_NE(malformed(Type::enumeration("example.Gait", symbols)), "");
+  }
+  const auto with = [](std::vector<FieldSpec> fields) {
+    return malformed(Type::structure("example.Point", std::move(fields)));
+  };
+  EXPECT_EQ(with({{"x", Type::Float, 0.0}}), "");
+  EXPECT_NE(with({}), "");
+  EXPECT_NE(with({{"", Type::Float, 0.0}}), "");
+  EXPECT_NE(with({{"x", Type::Float, 0.0}, {"x", Type::Float, 0.0}}), "");
+  EXPECT_NE(with({{"x", Type::List, List{}}}), "");
+  EXPECT_NE(with({{"gait", Type::enumeration("example.Gait", {"Walk", "Walk"}), "Walk"}}), "");
+  EXPECT_NE(with({{"x", Type::Float, {}}}), "") << "no default";
+  EXPECT_NE(with({{"x", Type::Float, 1}}), "") << "an int";
+  EXPECT_NE(with({{"to", type_of<Point>(), Record{}}}), "");
+  // What one kind has, another does not.
+  Type both = type_of<Point>();
+  both.symbols = {"Walk"};
+  EXPECT_NE(malformed(both), "");
+  both = gait;
+  both.fields = type_of<Point>().fields;
+  EXPECT_NE(malformed(both), "");
+  both = gait;
+  both.item = {Type::Int};
+  EXPECT_NE(malformed(both), "");
+  EXPECT_NE(malformed(Type::List), "");
+  Type two{Type::List, Type::Int};
+  two.item.emplace_back(Type::Int);
+  EXPECT_NE(malformed(two), "");
+  EXPECT_NE(malformed({Type::List, {Type::Optional, Type::List}}), "");
+  EXPECT_NE(malformed({Type::Optional, {Type::Optional, Type::Int}}), "");
+}
+
+TEST(Type, IsTheSameOnlyWhenEveryPartIs) {
+  const Type point = Type::structure("example.Point", {{"x", Type::Float, 0.0}});
+  EXPECT_NE(point, Type::structure("example.Spot", {{"x", Type::Float, 0.0}}));
+  EXPECT_NE(point, Type::structure("example.Point", {{"y", Type::Float, 0.0}}));
+  const Type maybe = Type::structure("example.Lap", {{"best", {Type::Optional, Type::Int}, {}}});
+  EXPECT_NE(maybe, Type::structure("example.Lap", {{"best", {Type::Optional, Type::Float}, {}}}));
+  EXPECT_NE(Type::enumeration("example.Gait", {"Walk"}),
+            Type::enumeration("example.Gait", {"Run"}));
+  EXPECT_NE(type_of<std::vector<int>>(), type_of<std::vector<double>>());
 }
 
 TEST(Type, AStructThatHoldsItselfHasNone) {
@@ -199,7 +241,7 @@ TEST(Value, APlainValueGoesInAndComesBackTheSame) {
 
 TEST(Value, AStructCarriesItsBaseClassesFields) {
   const example::Fix fix{{.x = 1, .y = 2, .z = 3}, 0.5};
-  EXPECT_EQ(type_of<example::Fix>().names, (std::vector<std::string>{"x", "y", "z", "error"}));
+  EXPECT_EQ(names_of(type_of<example::Fix>()), (std::vector<std::string>{"x", "y", "z", "error"}));
   EXPECT_EQ(from_value<example::Fix>(Value{fix}), fix);
 }
 
@@ -276,11 +318,9 @@ TEST(Coerce, PutsAValueInItsTypesForm) {
   EXPECT_FALSE(coerce(Value{List{1, true}}, type_of<Floats>()));
   EXPECT_EQ(coerce(Value{std::string{"Survey"}}, type_of<Gait>()), Value{Gait::Survey});
   EXPECT_FALSE(coerce(Value{std::string{"Hover"}}, type_of<Gait>()));
-  // Nothing fits a malformed type.
+  // Nothing fits a list or an optional of no type.
   EXPECT_FALSE(coerce(Value{List{}}, Type::List));
   EXPECT_FALSE(coerce(Value{}, Type::Optional));
-  EXPECT_FALSE(coerce(Value{Record{}}, {Type::Struct, {}, "example.Point", {"x"}}));
-  EXPECT_FALSE(coerce(Value{Record{}}, {Type::Struct, {Type::Float}, "example.Point", {"x"}}));
 }
 
 TEST(Coerce, AnIntFitsOnlyWhatItsCppIntegerHolds) {
@@ -331,7 +371,7 @@ TEST(Coerce, AFieldLeftOutTakesItsCppDefault) {
   const Value written = Record{{"at", Record{{"z", 3}}}};
   EXPECT_EQ(coerce(written, type_of<Waypoint>()), Value{deep});
   EXPECT_EQ(coerce(Value{Record{}}, type_of<Waypoint>()), Value{Waypoint{}});
-  EXPECT_EQ(type_of<Waypoint>().defaults.at(1), Value{5.0});
+  EXPECT_EQ(type_of<Waypoint>().fields.at(1).fallback, Value{5.0});
 
   // A nested struct left out is the outer struct's default for it. One given in part is filled
   // from its own type. An optional with a default takes it, unless the value says nothing.
@@ -458,11 +498,11 @@ TEST(Type, ItsHashIsOfItsWholeDescription) {
 
   // Another default, another type: a mission that leaves the field out would fly differently.
   Type wider = type_of<Waypoint>();
-  wider.defaults.at(1) = 6.0;
+  wider.fields.at(1).fallback = 6.0;
   EXPECT_NE(wider, type_of<Waypoint>());
   EXPECT_NE(type_hash(wider), type_hash(type_of<Waypoint>()));
   Type deeper = type_of<Waypoint>();
-  deeper.args.at(0).defaults.at(2) = 1.0;
+  deeper.fields.at(0).type.fields.at(2).fallback = 1.0;
   EXPECT_NE(type_hash(deeper), type_hash(type_of<Waypoint>()));
 }
 
@@ -473,7 +513,7 @@ TEST(Type, ADefaultMayBeNotANumberOrAnything) {
   EXPECT_EQ(type_hash(fix), type_hash(type_of<example::Fix2d>()));
   // A default that is another each time it is made is described once, and is one type.
   EXPECT_EQ(type_of<example::Ticket>(), type_of<example::Ticket>());
-  EXPECT_EQ(type_of<example::Ticket>().defaults, std::vector<Value>{1});
+  EXPECT_EQ(type_of<example::Ticket>().fields.at(0).fallback, Value{1});
   // What a struct's own constructor throws is passed on as it is.
   EXPECT_THROW(type_of<example::Chart>(), std::runtime_error);
   // A default the enum's line does not list cannot be carried, and says where.
@@ -536,8 +576,8 @@ TEST(Registry, KeepsOneDescriptionPerTypeName) {
   EXPECT_TRUE(registry.types().contains("example.Gait"));
 
   // Another plugin's example.Point with other fields is refused, and leaves nothing behind.
-  const Type flat{
-      Type::Struct, {Type::Float, Type::Float}, "example.Point", {"x", "y"}, {0.0, 0.0}};
+  const Type flat =
+      Type::structure("example.Point", {{"x", Type::Float, 0.0}, {"y", Type::Float, 0.0}});
   try {
     registry.add(node("Flat", flat));
     FAIL();
@@ -549,9 +589,9 @@ TEST(Registry, KeepsOneDescriptionPerTypeName) {
   }
   // The same fields with another default are another type too.
   Type shifted = type_of<Point>();
-  shifted.defaults.at(2) = 10.0;
+  shifted.fields.at(2).fallback = 10.0;
   EXPECT_THROW(registry.add(node("Shifted", shifted)), std::invalid_argument);
-  EXPECT_THROW(registry.add(node("Flat", {Type::List, {{Type::Optional, {flat}}}})),
+  EXPECT_THROW(registry.add(node("Flat", {Type::List, {Type::Optional, flat}})),
                std::invalid_argument);
   EXPECT_EQ(registry.find_node("Flat"), nullptr);
   EXPECT_THROW(registry.add(node("Odd", Type::List)), std::invalid_argument);

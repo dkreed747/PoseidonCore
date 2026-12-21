@@ -18,13 +18,17 @@ struct Overloaded : Each... {
 // What an optional holds, or the type itself. An optional of an optional is no type.
 const Type& held(const Type& type) {
   // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter): no caller passes a temporary
-  return type.kind == Type::Optional && !type.args.empty() ? type.args.front() : type;
+  return type.kind == Type::Optional && !type.item.empty() ? type.item.front() : type;
 }
-// The type of item or field `place`. A type that has none is malformed, and reads as a bool, so
-// that coerce is the one to say so.
-const Type& part(const Type& type, std::size_t place) {
+// The type of a list's items, and of a struct's field `place`. A type that has none reads as a
+// bool, so that coerce is the one to say so.
+const Type& none() {
   static const Type kNone{Type::Bool};
-  return place < type.args.size() ? type.args.at(place) : kNone;
+  return kNone;
+}
+const Type& item_of(const Type& type) { return type.item.empty() ? none() : type.item.front(); }
+const Type& field_of(const Type& type, std::size_t place) {
+  return place < type.fields.size() ? type.fields.at(place).type : none();
 }
 std::unexpected<std::string> wrong(std::string_view shape, const Type& type) {
   return std::unexpected{std::format("holds {}, not the {} wanted", shape, type_name(type))};
@@ -40,7 +44,7 @@ void to_wire(const Type& type, v1::TypeRef& sent) {
   sent.set_kind(kKinds.at(std::to_underlying(type.kind)));
   sent.set_name(type.name);
   if (type.kind == Type::Optional || type.kind == Type::List) {
-    to_wire(part(type, 0), *sent.mutable_element());
+    to_wire(item_of(type), *sent.mutable_element());
   }
 }
 
@@ -49,59 +53,60 @@ void to_wire(const Type& type, v1::TypeDescriptor& sent) {
   sent.set_kind(type.kind == Type::Enum ? v1::TYPE_KIND_ENUM : v1::TYPE_KIND_STRUCT);
   sent.set_hash(type_hash(type));
   if (type.kind == Type::Enum) {
-    sent.mutable_labels()->Assign(type.names.begin(), type.names.end());
+    sent.mutable_labels()->Assign(type.symbols.begin(), type.symbols.end());
     return;
   }
-  for (std::size_t place = 0; place < type.defaults.size(); ++place) {
-    v1::FieldSpec& field = *sent.add_fields();
-    field.set_name(type.names.at(place));
-    to_wire(part(type, place), *field.mutable_type());
-    to_wire(type.defaults.at(place), part(type, place), *field.mutable_default_value());
+  for (const FieldSpec& field : type.fields) {
+    v1::FieldSpec& spec = *sent.add_fields();
+    spec.set_name(field.name);
+    to_wire(field.type, *spec.mutable_type());
+    to_wire(field.fallback, field.type, *spec.mutable_default_value());
   }
 }
 
 void to_wire(const Value& value, const Type& type, v1::Value& sent) {
   const Type& inner = held(type);
-  std::visit(Overloaded{
-                 [](std::monostate /*nothing*/) {},
-                 [&sent](bool flag) { sent.set_bool_value(flag); },
-                 [&sent](std::int64_t whole) { sent.set_int_value(whole); },
-                 [&sent](double number) { sent.set_float_value(number); },
-                 [&](const std::string& text) {
-                   // A text that is no symbol of the enum is sent as the text it is.
-                   const auto symbol = std::ranges::find(inner.names, text);
-                   if (inner.kind == Type::Enum && symbol != inner.names.end()) {
-                     sent.set_enum_value(static_cast<std::uint32_t>(symbol - inner.names.begin()));
-                   } else {
-                     sent.set_string_value(text);
-                   }
-                 },
-                 [&sent](const Id& uuid) {
-                   sent.set_id_value(std::string{uuid.bytes.begin(), uuid.bytes.end()});
-                 },
-                 [&sent](const Time& time) { sent.set_time_ns(time.time_since_epoch().count()); },
-                 [&sent](const Duration& length) { sent.set_duration_ns(length.count()); },
-                 [&](const List& list) {
-                   v1::ValueList& items = *sent.mutable_list_value();
-                   for (const Value& item : list) {
-                     to_wire(item, part(inner, 0), *items.add_items());
-                   }
-                 },
-                 [&](const Record& record) {
-                   v1::ValueList& fields = *sent.mutable_struct_value();
-                   for (std::size_t place = 0; place < record.size(); ++place) {
-                     to_wire(record.at(place).value, part(inner, place), *fields.add_items());
-                   }
-                 },
-             },
-             static_cast<const detail::Shapes&>(value));
+  std::visit(
+      Overloaded{
+          [](std::monostate /*nothing*/) {},
+          [&sent](bool flag) { sent.set_bool_value(flag); },
+          [&sent](std::int64_t whole) { sent.set_int_value(whole); },
+          [&sent](double number) { sent.set_float_value(number); },
+          [&](const std::string& text) {
+            // A text that is no symbol of the enum is sent as the text it is.
+            const auto symbol = std::ranges::find(inner.symbols, text);
+            if (symbol != inner.symbols.end()) {
+              sent.set_enum_value(static_cast<std::uint32_t>(symbol - inner.symbols.begin()));
+            } else {
+              sent.set_string_value(text);
+            }
+          },
+          [&sent](const Id& uuid) {
+            sent.set_id_value(std::string{uuid.bytes.begin(), uuid.bytes.end()});
+          },
+          [&sent](const Time& time) { sent.set_time_ns(time.time_since_epoch().count()); },
+          [&sent](const Duration& length) { sent.set_duration_ns(length.count()); },
+          [&](const List& list) {
+            v1::ValueList& items = *sent.mutable_list_value();
+            for (const Value& item : list) {
+              to_wire(item, item_of(inner), *items.add_items());
+            }
+          },
+          [&](const Record& record) {
+            v1::ValueList& fields = *sent.mutable_struct_value();
+            for (std::size_t place = 0; place < record.size(); ++place) {
+              to_wire(record.at(place).value, field_of(inner, place), *fields.add_items());
+            }
+          },
+      },
+      static_cast<const detail::Shapes&>(value));
 }
 
 namespace {
 std::expected<Value, std::string> list_from(const v1::ValueList& sent, const Type& type) {
   List list;
   for (const v1::Value& item : sent.items()) {
-    auto read = from_wire(item, part(type, 0));
+    auto read = from_wire(item, item_of(type));
     if (!read) {
       return read;
     }
@@ -110,22 +115,22 @@ std::expected<Value, std::string> list_from(const v1::ValueList& sent, const Typ
   return list;
 }
 std::expected<Value, std::string> struct_from(const v1::ValueList& sent, const Type& type) {
-  if (std::cmp_greater(sent.items_size(), type.names.size())) {
+  if (std::cmp_greater(sent.items_size(), type.fields.size())) {
     return std::unexpected{std::format("holds {} fields, and {} has {}", sent.items_size(),
-                                       type.name, type.names.size())};
+                                       type.name, type.fields.size())};
   }
   Record record;
   for (std::size_t place = 0; std::cmp_less(place, sent.items_size()); ++place) {
     const v1::Value& item = sent.items(static_cast<int>(place));
-    const Type& field = part(type, place);
-    if (item.kind_case() == v1::Value::KIND_NOT_SET && field.kind != Type::Optional) {
+    const FieldSpec& field = type.fields.at(place);
+    if (item.kind_case() == v1::Value::KIND_NOT_SET && field.type.kind != Type::Optional) {
       continue;  // left to its default
     }
-    auto read = from_wire(item, field);
+    auto read = from_wire(item, field.type);
     if (!read) {
-      return std::unexpected{std::format("field '{}' {}", type.names.at(place), read.error())};
+      return std::unexpected{std::format("field '{}' {}", field.name, read.error())};
     }
-    record.push_back({.name = type.names.at(place), .value = *std::move(read)});
+    record.push_back({.name = field.name, .value = *std::move(read)});
   }
   return record;
 }
@@ -159,11 +164,11 @@ std::expected<Value, std::string> from_wire(const v1::Value& sent, const Type& t
       if (inner.kind != Type::Enum) {
         return wrong(std::format("enum value {}", sent.enum_value()), type);
       }
-      if (sent.enum_value() >= inner.names.size()) {
+      if (sent.enum_value() >= inner.symbols.size()) {
         return std::unexpected{std::format("holds enum value {}, and {} has {}, from 0",
-                                           sent.enum_value(), inner.name, inner.names.size())};
+                                           sent.enum_value(), inner.name, inner.symbols.size())};
       }
-      return inner.names.at(sent.enum_value());
+      return inner.symbols.at(sent.enum_value());
     case v1::Value::kListValue:
       return inner.kind == Type::List ? list_from(sent.list_value(), inner) : wrong("a list", type);
     case v1::Value::kStructValue:
@@ -188,7 +193,7 @@ std::optional<Type> from_wire(const v1::TypeRef& sent, const TypeTable& types) {
     if (!inner || (kind == Type::Optional && inner->kind == Type::Optional)) {
       return std::nullopt;
     }
-    return Type{kind, {*std::move(inner)}};
+    return Type{kind, *std::move(inner)};
   }
   return std::to_underlying(kind) < kKinds.size() ? std::optional<Type>{kind} : std::nullopt;
 }
@@ -197,12 +202,12 @@ namespace {
 // The type, once the table has every type its fields name.
 std::optional<Type> made(const v1::TypeDescriptor& sent, const TypeTable& types) {
   if (sent.kind() == v1::TYPE_KIND_ENUM) {
-    return Type{Type::Enum, {}, sent.name(), {sent.labels().begin(), sent.labels().end()}};
+    return Type::enumeration(sent.name(), {sent.labels().begin(), sent.labels().end()});
   }
   if (sent.kind() != v1::TYPE_KIND_STRUCT) {
     return std::nullopt;
   }
-  Type type{Type::Struct, {}, sent.name()};
+  std::vector<FieldSpec> fields;
   for (const v1::FieldSpec& field : sent.fields()) {
     const std::optional<Type> held = from_wire(field.type(), types);
     if (!held) {
@@ -215,11 +220,9 @@ std::optional<Type> made(const v1::TypeDescriptor& sent, const TypeTable& types)
     if (!fallback) {
       return std::nullopt;
     }
-    type.names.push_back(field.name());
-    type.args.push_back(*held);
-    type.defaults.push_back(*fallback);
+    fields.push_back({.name = field.name(), .type = *held, .fallback = *fallback});
   }
-  return type;
+  return Type::structure(sent.name(), std::move(fields));
 }
 }  // namespace
 
