@@ -247,6 +247,10 @@ std::vector<std::string> detail::split_names(std::string_view listed) {
   return names;
 }
 
+std::string detail::out_of_range(std::int64_t held, const Type& type) {
+  return std::format("holds {}, not an int from {} to {}", held, type.least, type.most);
+}
+
 std::string detail::in_field(std::string_view name, std::string_view what) {
   constexpr std::string_view kInner = "field '";
   if (!what.starts_with(kInner)) {
@@ -517,6 +521,17 @@ Fitted coerce(const Record& record, const Type& type) {
   return typed;
 }
 
+// An int, or a float written without its point.
+Fitted from_whole(std::int64_t number, const Type& type) {
+  if (type.kind == Type::Float) {
+    return static_cast<double>(number);
+  }
+  if (number < type.least || number > type.most) {
+    return std::unexpected{detail::out_of_range(number, type)};
+  }
+  return number;
+}
+
 // What an id, a time or a duration looks like, to say to whoever wrote something else.
 std::string_view like(Type::Kind kind) {
   if (kind == Type::Id) {
@@ -552,9 +567,10 @@ Fitted coerce(const Value& value, const Type& type) {
   }
   const auto* text = std::get_if<std::string>(&value);
   switch (type.kind) {
+    case Type::Int:
     case Type::Float:
       if (const auto* number = std::get_if<std::int64_t>(&value)) {
-        return static_cast<double>(*number);
+        return from_whole(*number, type);
       }
       break;
     case Type::Id:

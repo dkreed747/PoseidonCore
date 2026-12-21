@@ -247,7 +247,7 @@ TEST(Value, ARefusalInsideAStructNamesTheField) {
                 Value{Record{{"north", 1.0}, {"east", 2.0}, {"depth", 3.0}, {"error", true}}}),
             "field 'error' holds a bool, not the float wanted");
   EXPECT_EQ(refusal<Gait>(Value{"Hover"}), "holds a symbol that nav.Gait does not list");
-  EXPECT_EQ(refusal<std::uint8_t>(Value{300}), "holds an int too large for where it goes");
+  EXPECT_EQ(refusal<std::uint8_t>(Value{300}), "holds 300, not an int from 0 to 255");
 }
 
 TEST(Value, OneOfAnotherFormDoesNotComeBack) {
@@ -282,6 +282,30 @@ TEST(Coerce, PutsAValueInItsTypesForm) {
   EXPECT_FALSE(coerce(Value{}, Type::Optional));
   EXPECT_FALSE(coerce(Value{Record{}}, {Type::Struct, {}, "nav.Point", {"north"}}));
   EXPECT_FALSE(coerce(Value{Record{}}, {Type::Struct, {Type::Float}, "nav.Point", {"north"}}));
+}
+
+TEST(Coerce, AnIntFitsOnlyWhatItsCppIntegerHolds) {
+  const auto refusal = [](const Value& value, const Type& type) {
+    return coerce(value, type).error_or("fits");
+  };
+  const Type byte = type_of<std::uint8_t>();
+  EXPECT_EQ(refusal(Value{0}, byte), "fits");
+  EXPECT_EQ(refusal(Value{255}, byte), "fits");
+  EXPECT_EQ(refusal(Value{256}, byte), "holds 256, not an int from 0 to 255");
+  EXPECT_EQ(refusal(Value{-1}, byte), "holds -1, not an int from 0 to 255");
+  EXPECT_EQ(refusal(Value{std::int64_t{1} << 31}, type_of<std::int32_t>()),
+            "holds 2147483648, not an int from -2147483648 to 2147483647");
+  EXPECT_EQ(refusal(Value{-1}, type_of<std::uint64_t>()),
+            "holds -1, not an int from 0 to 9223372036854775807");
+  EXPECT_EQ(refusal(Value{std::numeric_limits<std::int64_t>::min()}, Type::Int), "fits");
+  // Wherever the int is.
+  EXPECT_EQ(refusal(Value{256}, type_of<std::optional<std::uint8_t>>()),
+            "holds 256, not an int from 0 to 255");
+  EXPECT_EQ(refusal(Value{List{1, 256}}, type_of<std::vector<std::uint8_t>>()),
+            "field '[1]' holds 256, not an int from 0 to 255");
+  // The range is no part of what a type is: an int port of any width reads any int key.
+  EXPECT_EQ(byte, Type{Type::Int});
+  EXPECT_EQ(type_hash(byte), type_hash(Type::Int));
 }
 
 TEST(Coerce, ReadsAStructAsAFileWouldWriteIt) {
