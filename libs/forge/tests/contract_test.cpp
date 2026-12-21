@@ -249,7 +249,7 @@ TEST(Registry, RejectsDuplicateAndUnusableIo) {
   const auto sim = [&make](std::string name, Key cmd) {
     return IoManifest{.name = std::move(name),
                       .description = "",
-                      .telemetry = {telemetry("nav.speed", Type::Float, "m/s", 1.0)},
+                      .telemetry = {telemetry("example.speed", Type::Float, "m/s", 1.0)},
                       .commands = {std::move(cmd)},
                       .make = make};
   };
@@ -263,10 +263,11 @@ TEST(Registry, RejectsDuplicateAndUnusableIo) {
   EXPECT_THROW(registry.add(std::move(unusable)), std::invalid_argument);
 
   const double nan = std::numeric_limits<double>::quiet_NaN();
-  for (const Key& bad : {command("cmd.speed", Type::Float, "wrong failsafe type", 2.0, Value{true}),
-                         command("cmd.speed", Type::Float, "negative age", -1.0, Value{0.0}),
-                         command("cmd.speed", Type::Float, "no age", nan, Value{0.0}),
-                         command("nav.speed", Type::Float, "also telemetry", 2.0, Value{0.0})}) {
+  for (const Key& bad :
+       {command("cmd.speed", Type::Float, "wrong failsafe type", 2.0, Value{true}),
+        command("cmd.speed", Type::Float, "negative age", -1.0, Value{0.0}),
+        command("cmd.speed", Type::Float, "no age", nan, Value{0.0}),
+        command("example.speed", Type::Float, "also telemetry", 2.0, Value{0.0})}) {
     EXPECT_THROW(registry.add(sim("bad", bad)), std::invalid_argument) << bad.description;
   }
 }

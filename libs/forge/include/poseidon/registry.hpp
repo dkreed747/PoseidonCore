@@ -96,10 +96,10 @@ class POSEIDON_FORGE_EXPORT Registry {
 
 }  // namespace poseidon
 
-// A plugin's one entry point. Usage: POSEIDON_PLUGIN(registry) { registry.add(...); }
-// It defines the only two symbols a plugin exports, so a plugin needs no export header.
 // NOLINTBEGIN(cppcoreguidelines-macro-usage,bugprone-macro-parentheses)
 #define POSEIDON_PLUGIN_EXPORT extern "C" __attribute__((visibility("default")))
+// A plugin's one entry point. Usage: POSEIDON_PLUGIN(registry) { registry.add(...); }
+// It defines the only two symbols a plugin exports, so a plugin needs no export header.
 #define POSEIDON_PLUGIN(registry)                                                 \
   POSEIDON_PLUGIN_EXPORT int poseidon_forge_abi() { return poseidon::kForgeAbi; } \
   POSEIDON_PLUGIN_EXPORT void poseidon_register(poseidon::Registry& registry)
