@@ -76,21 +76,10 @@ inline Port out(std::string name, Type type, std::string description, Binding fa
           .check = nullptr};
 }
 
-// Whether a port can be bound to a key of that type: the same type, or the port is an optional
-// of it and reads nothing while the key has no value.
-inline bool binds(const Port& port, const Type& key) {
-  return port.type == key ||
-         (port.type.kind == Type::Optional && port.direction == Port::Direction::In &&
-          port.type.item.front() == key);
-}
 // What the port's check says of a value of the port's type: words that follow "must be", or
 // nothing. The Core asks through this, so a check never sees an empty optional and one that
 // throws is an answer, not a crash.
 POSEIDON_FORGE_EXPORT std::string_view unmet(const Port& port, const Value& value);
-// A port that the tree may leave unbound: any output, and an input of an optional type.
-inline bool may_be_unbound(const Port& port) {
-  return port.direction == Port::Direction::Out || port.type.kind == Type::Optional;
-}
 
 // Everything a node can reach: its own ports, the time, its children. The engine implements it
 // over the real blackboard and a test implements it over a fake.
