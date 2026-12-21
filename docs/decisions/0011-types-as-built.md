@@ -20,7 +20,7 @@ flowchart LR
 | 3 | `Type` is a value compared field by field. The registry keeps one per name and refuses a second description at load | Two plugins that disagree on a type are caught before either runs |
 | 4 | A plain value converts to `Value` by its description. Back is `from_value<T>`. An int that does not fit throws | `{"target", Waypoint{...}}` in a test or a default reads as what it is |
 | 5 | `POSEIDON_STRUCT` takes member names and binds each by name. A field left out, or one Poseidon cannot carry, stops the build with a sentence | A list bound by position would swap two doubles in silence |
-| 6 | A struct or enum name is identifiers joined by dots | `list<nav.Point>` must not be a struct's name |
+| 6 | A struct or enum name is identifiers joined by dots | `list<example.Point>` must not be a struct's name |
 | 7 | **D** A struct's `Type` carries a default per field: what `T{}` holds. `coerce` fills any field a value leaves out. No "required" marker | Authoring feels like plain C++ |
 | 8 | A nested struct left out is the outer struct's default for it. One given in part is filled from its own type. A literal replaces a port's default whole | As `Waypoint{.at = {.north = 5}}` reads in C++. A port's default is one value, not a second set of field defaults |
 | 9 | Defaults are part of what a type is: `==`, the registry's one description, the hash | Two plugins whose `radius` defaults differ would fly the same file differently |

@@ -36,14 +36,14 @@ struct Platform {
 class FakeIo : public Io {
  public:
   FakeIo(Ingest& ingest, Platform& platform) : ingest_{&ingest}, platform_{&platform} {
-    ingest_->push("nav.pos", platform_->pos);
+    ingest_->push("example.pos", platform_->pos);
   }
   void send(const Commands& commands) override {
     const Value* speed = commands.get("cmd.speed");
     platform_->speed = speed == nullptr ? std::nullopt : std::optional{std::get<double>(*speed)};
     platform_->pos += platform_->speed.value_or(0) * kPeriod;
     if (!platform_->silent) {
-      ingest_->push("nav.pos", platform_->pos);
+      ingest_->push("example.pos", platform_->pos);
     }
   }
   static constexpr double kPeriod = 0.1;
@@ -60,7 +60,7 @@ std::string_view near_home(const Value& value) {
 // Drives toward `target` at 1 m/s. Reports why it was stopped as a fault, so tests can see it.
 struct GoTo : Action {
   In<double> target{this, "target", "metres", near_home};
-  In<double> pos{this, "pos", "metres", Ref{"nav.pos"}, near_home};
+  In<double> pos{this, "pos", "metres", Ref{"example.pos"}, near_home};
   Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
   Out<bool> arrived{this, "arrived", ""};
 
@@ -171,7 +171,7 @@ Registry make_registry(Platform& platform) {
   registry.add(
       IoManifest{.name = "fake",
                  .description = "",
-                 .telemetry = {telemetry("nav.pos", Type::Float, "metres", 0.25)},
+                 .telemetry = {telemetry("example.pos", Type::Float, "metres", 0.25)},
                  .commands = {command("cmd.speed", Type::Float, "m/s", 0.25, std::int64_t{0})},
                  .make = [&platform](Ingest& ingest, const Settings& /*settings*/) {
                    return std::make_unique<FakeIo>(ingest, platform);
@@ -274,7 +274,7 @@ TEST_F(EngineTest, CompilerReportsEveryMistake) {
                      node("Missing", {}, {node("Missing")}),                // unknown type, twice
                      node("GoTo"),                                          // target is required
                      node("GoTo", {{"target", 1.0}, {"pos", Ref{"gps"}}}),  // undeclared key
-                     node("GoTo", {{"target", 1.0}, {"speed", Ref{"nav.pos"}}}),  // telemetry
+                     node("GoTo", {{"target", 1.0}, {"speed", Ref{"example.pos"}}}),  // telemetry
                      node("GoTo", {{"target", 1.0}, {"speed", 2.0}}),  // literal on an output
                      node("GoTo", {{"target", Ref{"count"}}}),         // int key, float port
                      node("IsTrue", {{"flag", Ref{"flag"}}}),          // nobody writes flag
@@ -284,12 +284,12 @@ TEST_F(EngineTest, CompilerReportsEveryMistake) {
   const std::string errors = testing::PrintToString(tree.error());
   EXPECT_EQ(tree.error().size(), 12) << errors;
   for (const char* expected : {"node 3 (Missing): unknown node type", "port 'target' is required",
-                               "needs key 'gps'", "cannot write telemetry key 'nav.pos'",
+                               "needs key 'gps'", "cannot write telemetry key 'example.pos'",
                                "key 'flag' is read but never written", "no port 'nope'"}) {
     EXPECT_TRUE(errors.contains(expected)) << expected;
   }
-  EXPECT_FALSE(
-      compile({.name = "shadow", .keys = {{"nav.pos", Type::Float}}, .root = go_to(1)}, registry));
+  EXPECT_FALSE(compile({.name = "shadow", .keys = {{"example.pos", Type::Float}}, .root = go_to(1)},
+                       registry));
 }
 
 TEST_F(EngineTest, CompilerFlattensDepthFirstAndResolvesPorts) {
@@ -303,7 +303,7 @@ TEST_F(EngineTest, CompilerFlattensDepthFirstAndResolvesPorts) {
   EXPECT_EQ(tree->nodes[0].children, (std::vector<std::size_t>{1, 3}));
   EXPECT_EQ(tree->nodes[2].manifest->name, "GoTo");
   EXPECT_EQ(std::get<Value>(tree->nodes[2].ports[0]), Value{1.0});  // the int became a float
-  EXPECT_TRUE(std::holds_alternative<std::size_t>(tree->nodes[2].ports[1]));  // nav.pos default
+  EXPECT_TRUE(std::holds_alternative<std::size_t>(tree->nodes[2].ports[1]));  // example.pos default
 }
 
 TEST_F(EngineTest, MissionDrivesThePlatformThenCommandsDecayToTheFailsafe) {
@@ -443,7 +443,7 @@ TEST_F(EngineTest, ACommandWrittenInOnStopFailsWhicheverNodeWritesSecond) {
   EXPECT_EQ(platform.speed, 0.0);
   // It is preempted by a child that has written, so its own write fails and that child drives on.
   start(node("Fallback", {{"memory", false}}, {go_to(5), node("BrakesOnStop", {{"runs", true}})}));
-  engine.push("nav.pos", 5000.0);  // fails the GoTo for one tick
+  engine.push("example.pos", 5000.0);  // fails the GoTo for one tick
   tick();
   EXPECT_EQ(platform.speed, 3.0);
   events.clear();
@@ -468,7 +468,7 @@ TEST_F(EngineTest, APortsCheckRefusesALiteralAtCompileAndAKeysValueAtTheTick) {
             std::vector<std::string>{"node 0 (GoTo): port 'target' must be within a kilometre"});
   start(go_to(5));
   EXPECT_EQ(tick(), Status::Running);
-  engine.push("nav.pos", 5000.0);  // a navigation fix gone wild
+  engine.push("example.pos", 5000.0);  // a navigation fix gone wild
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("input port 'pos' must be within a kilometre"));
 }
@@ -493,12 +493,12 @@ TEST_F(EngineTest, AnOptionalInputReadsNothingWhenUnboundOrItsKeyHasNoValue) {
   EXPECT_EQ(tick(), Status::Failure);
   start(node("Sees", {{"pos", std::int64_t{3}}}));
   EXPECT_EQ(tick(), Status::Success);
-  start(node("Sees", {{"pos", Ref{"nav.pos"}}}));  // a float key fits an optional float port
+  start(node("Sees", {{"pos", Ref{"example.pos"}}}));  // a float key fits an optional float port
   EXPECT_EQ(tick(), Status::Success);
   platform.silent = true;
   tick();    // latches the last sample
   now += 1;  // past the key's max age
-  start(node("Sees", {{"pos", Ref{"nav.pos"}}}));
+  start(node("Sees", {{"pos", Ref{"example.pos"}}}));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(seen<Fault>().empty());
 
@@ -519,9 +519,9 @@ TEST_F(EngineTest, StaleTelemetryReadsAsUnsetAndBadSamplesAreFaults) {
   EXPECT_TRUE(faulted("'pos' has no value"));
   // Bad samples are faults too.
   events.clear();
-  engine.push("cmd.speed", 1.0);                // not telemetry
-  engine.push("nav.depth", 1.0);                // unknown
-  engine.push("nav.pos", std::string{"here"});  // wrong type
+  engine.push("cmd.speed", 1.0);                    // not telemetry
+  engine.push("example.depth", 1.0);                // unknown
+  engine.push("example.pos", std::string{"here"});  // wrong type
   tick();
   EXPECT_EQ(seen<Fault>().size(), 3);
 }
@@ -735,7 +735,7 @@ class Beacon : public Io {
   explicit Beacon(Ingest& ingest)
       : thread_{[&ingest](const std::stop_token& stop) {
           for (double pos = 0; !stop.stop_requested(); pos += 1) {
-            ingest.push("nav.pos", pos);
+            ingest.push("example.pos", pos);
           }
         }} {}
 
@@ -748,7 +748,7 @@ TEST(EngineThreads, LatchesTelemetryPushedFromAnotherThread) {
   Registry registry;
   registry.add(IoManifest{.name = "beacon",
                           .description = "",
-                          .telemetry = {telemetry("nav.pos", Type::Float, "metres")},
+                          .telemetry = {telemetry("example.pos", Type::Float, "metres")},
                           .commands = {},
                           .make = [](Ingest& ingest, const Settings& /*settings*/) {
                             return std::make_unique<Beacon>(ingest);
@@ -846,7 +846,7 @@ TEST(Engine, RefusesANodeWhoseHandWrittenManifestIsNotItsClassAndStopsNothing) {
 }
 // A node that needs a heading from the platform and steers it, and one that needs nothing.
 struct Steer : Action {
-  In<double> heading{this, "heading", "degrees", Ref{"nav.heading"}};
+  In<double> heading{this, "heading", "degrees", Ref{"example.heading"}};
   Out<double> rudder{this, "rudder", "degrees", Ref{"helm.rudder"}};
   Out<double> log{this, "log", "degrees"};
   Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
@@ -858,15 +858,15 @@ TEST(Unprovided, NamesEachKeyNoIoDeclaresAndTheNodePortsThatDefaultToIt) {
   registry.add<Steer>("Hold", "");
   EXPECT_EQ(
       unprovided(registry),
-      (std::vector<std::string>{"no Io declares 'helm.rudder': Steer.rudder, Hold.rudder",
-                                "no Io declares 'nav.heading': Steer.heading, Hold.heading"}));
+      (std::vector<std::string>{"no Io declares 'example.heading': Steer.heading, Hold.heading",
+                                "no Io declares 'helm.rudder': Steer.rudder, Hold.rudder"}));
 
   const auto none = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
     return std::make_unique<Io>();
   };
   registry.add(IoManifest{.name = "compass",
                           .description = "",
-                          .telemetry = {telemetry("nav.heading", Type::Float, "degrees")},
+                          .telemetry = {telemetry("example.heading", Type::Float, "degrees")},
                           .commands = {},
                           .make = none});
   EXPECT_EQ(unprovided(registry),
