@@ -32,7 +32,7 @@ constraints:                      # the supervisor's list, in the platform file 
 | 1 | What a constraint is | **D** Any `Condition` with the `constraint` setting on, a setting like memory on a Sequence. Its typed inputs are the constraint's data. No guard tree, no kind to declare, no fifth plugin kind |
 | 2 | Where one lives | **D** In the supervisor's list, a flat list of named conditions, or marked in a mission tree |
 | 3 | The supervisor's list | **D** Only a supervisor changes it (ADR 0003). The Core checks every entry every tick, knowing nothing of the domain. A mission and its live edits cannot touch it |
-| 4 | Marked in a mission tree | Asked of Devon, not yet answered: checked every tick while that mission runs, wherever its branch is, and still ticked in place. It ends with the mission |
+| 4 | Marked in a mission tree | **D** Checked every tick while that mission runs, wherever its branch is, and still ticked in place. It ends with the mission |
 | 5 | Breach | **D** Instant failure unless the supervisor flags the entry `mission_may_handle`. A flagged entry still fails the mission unless the mission tree reads it as a condition |
 | 6 | Response | **D** A breach is a fault that names the constraint and flies the one fallback tree. The fallback reads the same keys, so it can surface for one breach and return home for another |
 | 7 | Behaviors read constraints | **D** Read-only keys for the supervisor's list: by name, and one list per type. Avoidance binds the list of `uuv.Area` and so sees a fence added mid-mission. A survey binds its own box |
