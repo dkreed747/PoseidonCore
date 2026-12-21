@@ -178,8 +178,9 @@ struct Cli {
     if (found == all.end()) {
       throw std::runtime_error("no saved tree is '" + tree + "'. `poseidon trees` lists them");
     }
-    if (exact && std::ranges::count_if(all, named) > 1) {
-      throw std::runtime_error("several revisions are '" + tree + "'. Give more of the hash");
+    if (const auto next = std::find_if(found + 1, all.end(), named); exact && next != all.end()) {
+      throw std::runtime_error(
+          std::format("several revisions are '{}': {}, {}", tree, key(*found), key(*next)));
     }
     return *found;
   }
@@ -449,10 +450,10 @@ int watch(Cli& cli, Args args) {
 std::string hint(std::string_view text, const Type& type, std::string_view port) {
   if (text.starts_with('{') != text.ends_with('}') ||
       text.starts_with('[') != text.ends_with(']')) {
-    return std::format(". Quote the whole of it for the shell: '{}={{north: 60}}'", port);
+    return std::format(". Quote the whole of it for the shell: '{}={{x: 60}}'", port);
   }
   if (std::regex_search(text.begin(), text.end(), std::regex{"[A-Za-z_]:[^ ]"})) {
-    return ". A space follows the colon: {north: 60}";
+    return ". A space follows the colon: {x: 60}";
   }
   return type.kind == Type::String
              ? std::format(". Quote a string that reads as a number or a bool: {}='\"5\"'", port)
@@ -665,7 +666,7 @@ constexpr std::array kCommands{
         "set <mission> <node> <port=value>...", set,
         "binds ports of a node, live if the mission runs. port=$key binds a\n"
         "                          key, port alone its default. A value is as in a mission file:\n"
-        "                          speed=2 gait=Survey dwell=90s 'target={north: 60, east: 40}'\n"
+        "                          speed=2 mode=Fast dwell=90s 'target={x: 60, y: 40}'\n"
         "                          A struct's fields left out take the type's defaults, which\n"
         "                          `poseidon types` lists, not what the node has now"},
     Command{"insert <mission> <parent> <position> <type> [port=value]...", insert,

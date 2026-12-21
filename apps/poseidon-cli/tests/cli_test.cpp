@@ -286,6 +286,9 @@ TEST_F(CliTest, SavesAMissionAndStartsIt) {
   core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
   EXPECT_EQ(await("get hop", "poseidon: 1\ntree: hop\n"), text);
   EXPECT_EQ(done("get " + saved.substr(0, 10)), text);
+  EXPECT_EQ(poseidon("get hop@")
+                .second.find("poseidon: several revisions are 'hop@': " + saved.substr(0, 10)),
+            0);
   EXPECT_EQ(done("start hop"), "hop started\n");
 
   EXPECT_EQ(poseidon("save " CLI_DIR "/nowhere.yaml").second,

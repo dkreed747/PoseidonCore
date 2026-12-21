@@ -21,10 +21,10 @@ namespace {
 using namespace poseidon;
 
 struct Spot {
-  double north = 0;
-  double east = 0;
+  double x = 0;
+  double y = 0;
 };
-POSEIDON_STRUCT(Spot, "test.Spot", north, east)
+POSEIDON_STRUCT(Spot, "test.Spot", x, y)
 
 struct GoTo : Action {
   In<Spot> to{this, "to", ""};
@@ -44,7 +44,7 @@ std::string leg(std::string_view speed) {
       "root: {{ type: GoTo, ports: {{ to: $to, speed: {} }} }}\n",
       speed);
 }
-constexpr std::string_view kUse = "type: Leg, ports: { to: { north: 5 } }";
+constexpr std::string_view kUse = "type: Leg, ports: { to: { x: 5 } }";
 
 struct LibraryTest : testing::Test {
   LibraryTest() {
@@ -79,10 +79,10 @@ TEST_F(LibraryTest, ARevisionIsTheHashOfItsWholeFile) {
       "interface: { inputs: { speed: { type: float, default: 2, description: metres }, spare: int "
       "} }\n"
       "root: { type: Sequence, children: [\n"
-      "  { type: GoTo, ports: { to: { north: 5 }, speed: $speed, dwell: 60s } },\n"
+      "  { type: GoTo, ports: { to: { x: 5 }, speed: $speed, dwell: 60s } },\n"
       "  { type: GoTo, ports: { to: {} } }] }\n";
   const Revision tour = library.save(whole).value();
-  EXPECT_EQ(tour.key(), "Tour@ec3947a7e98a0116b91fcb058acd6f06a3f17668231c8381bdcaea3d8e6739cb");
+  EXPECT_EQ(tour.key(), "Tour@b40e917703382cb58f37bf94ee4df6cfad2c56de5792a9de88bf0fc475020774");
   EXPECT_EQ(library.file(tour), to_yaml(*library.find("Tour")));
   const auto with = [&](const std::string& part, const std::string& other) {
     std::string text = whole;
@@ -91,7 +91,7 @@ TEST_F(LibraryTest, ARevisionIsTheHashOfItsWholeFile) {
   };
   // The same tree in other words.
   EXPECT_EQ(with("60s", "1min"), tour);
-  EXPECT_EQ(with("{ north: 5 }", "{ east: 0, north: 5.0 }"), tour);
+  EXPECT_EQ(with("{ x: 5 }", "{ y: 0, x: 5.0 }"), tour);
   EXPECT_EQ(with("default: 2", "default: 2.0"), tour);
   // Another tree, whichever part of it differs.
   const std::vector<std::pair<std::string, std::string>> parts{
@@ -103,7 +103,7 @@ TEST_F(LibraryTest, ARevisionIsTheHashOfItsWholeFile) {
       {"default: 2", "default: 3"},
       {"metres", "m/s"},
       {"Sequence", "Fallback"},
-      {"north: 5", "north: 6"},
+      {"x: 5", "x: 6"},
       {"dwell: 60s", "dwell: 61s"},
       {", dwell: 60s", ""},
       {"speed: $speed", "speed: 2"},
@@ -143,10 +143,11 @@ TEST_F(LibraryTest, AMissionKeepsTheSubtreeItWasSavedWith) {
 
   // Six digits of a hash, as a person sees it, make a pin.
   const auto use = [](std::string_view leg) {
-    return mission("trip", std::format("type: {}, ports: {{ to: {{ north: 5 }} }}", leg));
+    return mission("trip", std::format("type: {}, ports: {{ to: {{ x: 5 }} }}", leg));
   };
   EXPECT_EQ(library.save(use(slow.key().substr(0, 10))), first);
-  EXPECT_EQ(refusal(library, use("Leg@")), "several revisions are 'Leg@'");
+  EXPECT_EQ(refusal(library, use("Leg@")),
+            "several revisions are 'Leg@': " + fast.key() + ", " + slow.key());
   EXPECT_EQ(refusal(library, use("Leg@123456")), "no revision 'Leg@123456' is saved here");
 }
 
@@ -232,11 +233,11 @@ TEST_F(LibraryTest, FliesTheFilesWhenTheStoreCannotBeReadOrWritten) {
 
 namespace later {
 struct Spot {
-  double north = 0;
-  double east = 0;
-  double up = 0;
+  double x = 0;
+  double y = 0;
+  double z = 0;
 };
-POSEIDON_STRUCT(Spot, "test.Spot", north, east, up)
+POSEIDON_STRUCT(Spot, "test.Spot", x, y, z)
 struct GoTo : Action {
   In<Spot> to{this, "to", ""};
   Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
@@ -251,7 +252,7 @@ TEST_F(LibraryTest, ReadsWhatWasSavedWithOtherPlugins) {
       library
           .save(
               "poseidon: 1\ntree: Stay\nkind: subtree\ninterface: { inputs: { at: { type: "
-              "test.Spot, default: { north: 1 } } } }\n"
+              "test.Spot, default: { x: 1 } } } }\n"
               "root: { type: GoTo, ports: { to: $at } }\n")
           .value();
   EXPECT_TRUE(library.save(leg("1")));
@@ -271,14 +272,14 @@ TEST_F(LibraryTest, ReadsWhatWasSavedWithOtherPlugins) {
 TEST_F(LibraryTest, SavesASubtreeWithAPortNamedAsAWorldKey) {
   registry.add(IoManifest{.name = "Nav",
                           .description = "",
-                          .telemetry = {{"nav.spot", type_of<Spot>(), "", 1.0, {}}},
+                          .telemetry = {{"example.spot", type_of<Spot>(), "", 1.0, {}}},
                           .commands = {},
                           .make = [](Ingest&, const Settings&) { return std::unique_ptr<Io>{}; }});
   MissionLibrary library{registry, {}};
   EXPECT_EQ(refusal(library,
                     "poseidon: 1\ntree: Go\nkind: subtree\ninterface: { inputs: { "
-                    "nav.spot: test.Spot } }\n"
-                    "root: { type: GoTo, ports: { to: $nav.spot } }\n"),
+                    "example.spot: test.Spot } }\n"
+                    "root: { type: GoTo, ports: { to: $example.spot } }\n"),
             "saved");
 }
 

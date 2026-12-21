@@ -198,8 +198,9 @@ std::expected<std::string, std::string> MissionLibrary::resolve(const std::strin
   if (fit.size() == 1) {
     return fit.front();
   }
-  return std::unexpected{fit.empty() ? "no revision '" + type + "' is saved here"
-                                     : "several revisions are '" + type + "'"};
+  return std::unexpected{fit.empty()
+                             ? "no revision '" + type + "' is saved here"
+                             : "several revisions are '" + type + "': " + fit[0] + ", " + fit[1]};
 }
 
 const TreeDef* MissionLibrary::find(const std::string& type) const {
