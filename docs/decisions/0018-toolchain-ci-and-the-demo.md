@@ -1,0 +1,20 @@
+# ADR 0018: The toolchain image, the sanitizers and the headless demo
+
+Dec 15, 2026 · @Devon Reed · status: built. Agents made these calls while prototyping and Devon has not reviewed them, but for those marked **D**, which are his
+
+| # | Decision | Why |
+| --- | --- | --- |
+| 1 | Protobuf 3.21 from Ubuntu, the full runtime | `find_package` finds it, and the tests need descriptors |
+| 2 | Zenoh: the released `zenoh-c` archive unpacked into `/usr/local`, and `zenoh-cpp`'s headers from its tag. `ARG ZENOH` pins both | Ubuntu has no package. Building `zenoh-c` needs a Rust toolchain in the image |
+| 3 | Generated code is compiled without warnings or clang-tidy | It is protoc's, not ours |
+| 4 | One preset, `asan`, carries AddressSanitizer and UndefinedBehaviorSanitizer, in a CI job of its own. A `tsan` preset and job beside it | They run together. In line a second build would double the wait |
+| 5 | A finding aborts: the test preset sets `abort_on_error=1`, and an undefined-behavior finding ends the process | A sanitizer exits 1 by default, which a test of a refusal expects. A process that dies of a signal fails either way |
+| 6 | The whole suite runs under both, the two-process tests too | The Core that `api_tests` and `cli_tests` spawn is the instrumented one |
+| 7 | `tsan.supp` silences Zenoh inside `libzenohc.so` with `called_from_lib` and `thread`, never `race` | Zenoh ships prebuilt, so the sanitizer sees half its locking. `race:` would hide a race in Poseidon code on a Zenoh thread. A closure made on one thread and called by Zenoh on another still reports a false race: the Core has none yet |
+| 8 | `poseidon-core <mission> <track.csv> [<platform>]` flies one mission headless, as fast as the machine, and exits with its result | The smallest Core that runs a saved mission, and CI's flight |
+| 9 | The track is CSV written by the event sink: time, the tracked key, the ID and type of the running leaf | The sink already sees all three |
+| 10 | `demo_tests` holds the recorded track against the mission file: waypoints reached, Drift carried out and driven back, Loiter near its circle | "Mission succeeded" is also what a Timeout over a broken behavior prints |
+| 11 | The plot is a Python script in a `demo` image stage. It reads the mission too. The demo folder is mounted, and CI builds the image with the others | matplotlib adds 490 MB the runtime image should not carry. Edit the mission, run again, no rebuild |
+| 12 | The picture is committed as `docs/demo-track.png` | The README shows it. The simulator is deterministic, so CI's artifact is the same picture |
+
+What it leaves out: #130.

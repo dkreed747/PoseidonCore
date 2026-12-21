@@ -2,7 +2,7 @@
 
 The rules a plugin writer can rely on, as the code keeps them today. A rule names the test that
 holds it, and the configure refuses a name that is no test (`cmake/rules.cmake`). A rule with no
-name has no test yet: #101. Where a rule is a choice, `docs/log.md` has the reason.
+name has no test yet: #101. Where a rule is a choice, `docs/decisions/` has the reason.
 
 ## A tick
 

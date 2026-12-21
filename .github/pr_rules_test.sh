@@ -29,17 +29,17 @@ check() {
 
 fine='["fine-to-merge"]'
 human='["needs-human-approval"]'
-check passes "a small PR" 10 "Closes #5" "$fine" docs/log.md
-check passes "999 lines" 999 "Closes #5" "$fine" docs/log.md
-check fails "1000 lines" 1000 "Closes #5" "$fine" docs/log.md
-check passes "1000 lines, size-approved" 1000 "Closes #5" '["fine-to-merge","size-approved"]' docs/log.md
-check fails "a label that only contains size-approved" 1000 "Closes #5" '["fine-to-merge","not-size-approved"]' docs/log.md
-check passes "fixes, in any case" 10 "This FIXES #12." "$fine" docs/log.md
-check fails "no issue" 10 "Part of #5" "$fine" docs/log.md
-check fails "an empty body" 10 "" "$fine" docs/log.md
-check fails "no merge label" 10 "Closes #5" '[]' docs/log.md
-check fails "labels that did not arrive" 10 "Closes #5" "" docs/log.md
-check fails "both merge labels" 10 "Closes #5" '["fine-to-merge","needs-human-approval"]' docs/log.md
+check passes "a small PR" 10 "Closes #5" "$fine" README.md
+check passes "999 lines" 999 "Closes #5" "$fine" README.md
+check fails "1000 lines" 1000 "Closes #5" "$fine" README.md
+check passes "1000 lines, size-approved" 1000 "Closes #5" '["fine-to-merge","size-approved"]' README.md
+check fails "a label that only contains size-approved" 1000 "Closes #5" '["fine-to-merge","not-size-approved"]' README.md
+check passes "fixes, in any case" 10 "This FIXES #12." "$fine" README.md
+check fails "no issue" 10 "Part of #5" "$fine" README.md
+check fails "an empty body" 10 "" "$fine" README.md
+check fails "no merge label" 10 "Closes #5" '[]' README.md
+check fails "labels that did not arrive" 10 "Closes #5" "" README.md
+check fails "both merge labels" 10 "Closes #5" '["fine-to-merge","needs-human-approval"]' README.md
 check fails "a Forge header as fine-to-merge" 10 "Closes #5" "$fine" libs/forge/include/poseidon/forge/value.hpp
 check passes "a Forge header for Devon" 10 "Closes #5" "$human" libs/forge/include/poseidon/forge/value.hpp
 check fails "the wire" 10 "Closes #5" "$fine" libs/triton/proto/triton.proto

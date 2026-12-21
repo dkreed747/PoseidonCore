@@ -1,8 +1,9 @@
 # Architecture, as built
 
 What is in this repository today and how the parts meet. `docs/semantics.md` has the rules the
-engine keeps, `docs/platform.md` the platform profile and the simulator, `docs/log.md` every
-decision with its reason, and `docs/decisions/` the ADRs. ADRs 0003 to 0008 are decided and being built: see Build order.
+engine keeps, `docs/platform.md` the platform profile and the simulator, and `docs/decisions/` every decision
+with its reason. ADRs 0003 to 0008 are decided and being built: see Build order. ADRs 0009 to 0018
+are what the prototype built, and `docs/decisions/defaults.md` the calls Devon has yet to confirm.
 
 **The idea in one line:** clients talk to trees, the Core runs the trees, plugins tell the Core
 what it can do.
@@ -73,9 +74,9 @@ ThreadSanitizer.
 
 ## Where the build differs from the design
 
-The design documents were written before the code. These are the differences that matter to
-someone who has read them. The design documents and the review findings the ADRs cite (R1 to R17)
-are not in the repository yet.
+The design documents were written before the code and deleted on Dec 21, 2026: the ADRs and this
+page are what stands. R1 to R17 in an ADR is a finding of their review. These are the differences
+that matter to someone who read them.
 
 | Design | Built | Why |
 | --- | --- | --- |
