@@ -25,6 +25,14 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | Hash of a mission | 64 bits, FNV-1a, as for a type. Good against accidents only: someone who may save can make two missions with one hash | SHA-256, 32 bytes wherever a mission is named. To decide before a hash is signed (#56) or a peer starts by one: changing it renames every saved revision |
 | Names of saved trees | 1 to 64 letters, digits, `_` and `-`. A file with another name is reported and left out | Any text, with a rule to write it as a file name |
 
+## Control nodes
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| How a `Parallel` is told "any" or "some" | A count: `successes: 1` is any, `successes: 2` is two, left out is all | A mode by name, or a list of the children that must succeed |
+| `successes` above the number of children | The node fails at its first tick, with a fault that has both numbers. So does a live edit that leaves too few children | Refused at compile, for which a check must see the node's children. Or read as all |
+| Two children end in one tick, and the first decides it | The rest are not ticked in that tick | Every child is ticked, then the results are counted |
+
 ## Progress
 
 | Question | Taken | The other way |
