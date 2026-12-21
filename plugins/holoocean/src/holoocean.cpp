@@ -24,8 +24,8 @@
 // The UUV platform over UDP, to one vehicle of the HoloOcean bridge. The two datagrams are in
 // plugins/holoocean/README.md. Each is the whole state, so the next one replaces a lost one.
 namespace {
+using marine::GeoPosition2D;
 using poseidon::Value;
-using uuv::Point;
 using Clock = std::chrono::steady_clock;
 
 constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
@@ -34,24 +34,34 @@ constexpr std::chrono::seconds kGreeting{2};     // the longest wait for the pla
 constexpr std::chrono::seconds kLost{1};         // without telemetry before the adapter says so
 constexpr double kNone = std::numeric_limits<double>::quiet_NaN();  // not commanded
 
-struct Address {
+struct Config {
   std::string host = "host.docker.internal";  // the machine outside the Core's container
   std::int64_t port = 7500;
   std::string vehicle = "auv1";  // the vehicle of the bridge's world that this Core drives
+  GeoPosition2D geo_origin;      // where on the Earth the local frame's zero is
 };
 
-Address address_from(const poseidon::Settings& settings) {
-  Address address;
+Config config_from(const poseidon::Settings& settings) {
+  Config config;
   for (const auto& [name, value] : settings) {
     const auto* text = std::get_if<std::string>(&value);
     const auto* number = std::get_if<std::int64_t>(&value);
     if (name == "host" && text != nullptr && !text->empty()) {
-      address.host = *text;
+      config.host = *text;
     } else if (name == "vehicle" && text != nullptr && !text->empty() &&
                text->find_first_of(" \t\r\n") == std::string::npos) {
-      address.vehicle = *text;
+      config.vehicle = *text;
     } else if (name == "port" && number != nullptr && *number > 0 && *number < 65536) {
-      address.port = *number;
+      config.port = *number;
+    } else if (name == "geo_origin") {
+      const auto place = poseidon::coerce(value, poseidon::type_of<GeoPosition2D>());
+      if (!place) {
+        throw std::invalid_argument("holoocean: 'geo_origin' " + place.error());
+      }
+      config.geo_origin = from_value<GeoPosition2D>(*place);
+      if (!marine::is_origin(config.geo_origin)) {
+        throw std::invalid_argument("holoocean: 'geo_origin' must be on the Earth, off the poles");
+      }
     } else if (name == "host" || name == "vehicle") {
       throw std::invalid_argument("holoocean: '" + name + "' must be text, a vehicle one word");
     } else if (name == "port") {
@@ -60,26 +70,26 @@ Address address_from(const poseidon::Settings& settings) {
       throw std::invalid_argument("holoocean: unknown setting '" + name + "'");
     }
   }
-  return address;
+  return config;
 }
 
 // A UDP socket that exchanges datagrams with one address only.
 class Socket {
  public:
-  explicit Socket(const Address& address) {
+  explicit Socket(const Config& config) {
     addrinfo hints{};
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_DGRAM;
     addrinfo* found = nullptr;
-    if (getaddrinfo(address.host.c_str(), std::to_string(address.port).c_str(), &hints, &found) !=
+    if (getaddrinfo(config.host.c_str(), std::to_string(config.port).c_str(), &hints, &found) !=
         0) {
-      throw std::runtime_error("holoocean: cannot resolve host '" + address.host + "'");
+      throw std::runtime_error("holoocean: cannot resolve host '" + config.host + "'");
     }
     const std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> owned{found, &freeaddrinfo};
     fd_ = socket(found->ai_family, found->ai_socktype | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd_ < 0 || connect(fd_, found->ai_addr, found->ai_addrlen) != 0) {
       close(fd_);
-      throw std::runtime_error("holoocean: cannot open a socket to '" + address.host + "'");
+      throw std::runtime_error("holoocean: cannot open a socket to '" + config.host + "'");
     }
   }
   ~Socket() { close(fd_); }
@@ -106,11 +116,12 @@ class Socket {
 
 class HoloOcean final : public poseidon::Io {
  public:
-  HoloOcean(poseidon::Ingest& ingest, const Address& address)
+  HoloOcean(poseidon::Ingest& ingest, const Config& config)
       : ingest_{&ingest},
-        vehicle_{address.vehicle},
-        bridge_{std::format("{}:{}", address.host, address.port)},
-        socket_{address} {
+        vehicle_{config.vehicle},
+        geo_origin_{config.geo_origin},
+        bridge_{std::format("{}:{}", config.host, config.port)},
+        socket_{config} {
     std::cerr << std::format("holoocean: flying {} through the bridge at {}\n", vehicle_, bridge_);
     // The first tick must find the platform's keys: after a restart the fallback tree flies at
     // once. The bridge answers whoever commands, so this commands nothing. The wait is longer than
@@ -164,19 +175,22 @@ class HoloOcean final : public poseidon::Io {
   // Pushes the vehicle's state. False, and nothing is pushed, if the datagram is not a whole one.
   bool publish(const std::string& datagram) {
     std::istringstream text{datagram};
-    Point position;
+    marine::LocalPosition2D position;
+    double depth = 0;
     double heading = 0;
     double speed = 0;
     double battery = 0;
     bool engaged = false;
     bool payload = false;
     bool connected = false;
-    text >> position.north >> position.east >> position.depth >> heading >> speed >> engaged >>
-        battery >> payload >> connected;
+    text >> position.north >> position.east >> depth >> heading >> speed >> engaged >> battery >>
+        payload >> connected;
     if (!text) {
       return false;
     }
     ingest_->push("nav.position", position);
+    ingest_->push("nav.geo_position", marine::to_geo(geo_origin_, position));
+    ingest_->push("nav.depth", depth);
     ingest_->push("nav.heading", heading);
     ingest_->push("nav.speed", speed);
     ingest_->push("autopilot.engaged", engaged);
@@ -188,6 +202,7 @@ class HoloOcean final : public poseidon::Io {
 
   poseidon::Ingest* ingest_;
   std::string vehicle_;
+  GeoPosition2D geo_origin_;
   std::string bridge_;  // host:port
   Socket socket_;
   std::jthread listener_;  // last, so it stops before what it uses
@@ -201,6 +216,6 @@ POSEIDON_PLUGIN(registry) {
       .telemetry = uuv::platform().telemetry,
       .commands = uuv::platform().commands,
       .make = [](poseidon::Ingest& ingest, const poseidon::Settings& settings) {
-        return std::make_unique<HoloOcean>(ingest, address_from(settings));
+        return std::make_unique<HoloOcean>(ingest, config_from(settings));
       }});
 }

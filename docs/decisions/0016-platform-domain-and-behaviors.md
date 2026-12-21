@@ -6,7 +6,8 @@ The keys, the simulator and how to plug in a platform are `docs/platform.md`. Th
 
 ```mermaid
 flowchart LR
-  forge["Forge<br/>no domain"] --> uuv["plugins/uuv<br/>uuv/platform.hpp"]
+  forge["Forge<br/>no domain"] --> marine["plugins/marine<br/>every vehicle at sea"]
+  marine --> uuv["plugins/uuv<br/>adds depth"]
   uuv --> ios["Ios: sim, holoocean, small ones"]
   uuv --> nodes["Behaviors"]
 ```
@@ -15,15 +16,17 @@ flowchart LR
 
 | # | Decision | Why |
 | --- | --- | --- |
-| 1 | **D** Forge and the Core know no domain. The keys and `Point` are `plugins/uuv/include/uuv/platform.hpp`, target `Poseidon::uuv`, header-only, installed beside the SDK as `PoseidonUuv` | The engine and the API never read them |
-| 2 | **D** The domain stays in `plugins/uuv`, not a top-level `domains/`. A plugin may link a header-only domain over Forge | The one way two plugins share a header without Forge holding it |
-| 3 | **D** A type is named for its domain, a key for its service: the type `uuv.Point`, the key `nav.position`. C++ has `uuv::Point` | One name to grep, the same in C++, a mission file and the API |
+| 1 | **D** Forge and the Core know no domain. The keys and position types are header-only packages over Forge, each installed beside the SDK: `plugins/marine` (`Poseidon::marine`, `PoseidonMarine`) and `plugins/uuv` (`Poseidon::uuv`, `PoseidonUuv`) | The engine and the API never read them |
+| 2 | **D** What a surface and an underwater vehicle share is `plugins/marine`: positions, `nav`, `autopilot`, `engineering`, `payload`, `comms`. `plugins/uuv` is that and what only an underwater vehicle has, depth. No top-level `domains/`. Dec 21, revises "all of it stays in `plugins/uuv`" of Dec 18 | The second agent is a surface vehicle (#104), and the two exchange positions |
+| 3 | **D** A type is named for its domain, a key for its service: the type `marine.LocalPosition2D`, the key `nav.position`. C++ has `marine::LocalPosition2D` | One name to grep, the same in C++, a mission file and the API |
 | 4 | **D** Comments in Forge and the Core use made-up names: `example.Point`, `example.position` | They know no domain in what they say either. #110 has their tests |
-| 5 | Keys come by service: `nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`, each with `.telemetry` and `.commands`, and `platform()` for all | A small Io declares its part |
-| 6 | A point is a struct, `{north, east, depth}`, and a list is refused | A field has a name, so `[east, north]` cannot be written by mistake. #112 splits it |
+| 5 | Keys come by service: `nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`, each with `.telemetry` and `.commands`, and `platform()` for all. `uuv::depth()` is one more, and `uuv::platform()` has it | A small Io declares its part |
+| 6 | **D** A position is 2D: `LocalPosition2D {north, east}` in metres, `GeoPosition2D {latitude, longitude}` in degrees. Depth is a number of its own: the keys `nav.depth` and `autopilot.depth`, and the port `depth` beside a behavior's `target` or `center` | A surface vehicle shares the types and has no depth to leave out. The other way, a 3D type built from the 2D one, keeps a waypoint in one value |
+| 6a | **D** `nav.position` is local, and behaviors use only that. `nav.geo_position` is the same place on the Earth. The platform's Io sets the local frame's origin (`geo_origin`) and converts, with `marine::to_geo` | Only the platform knows its origin, and two vehicles with different ones still agree on a geo position |
+| 6b | A position is a struct, and a list is refused | A field has a name, so `[east, north]` cannot be written by mistake |
 | 7 | The frontseat's last word is one telemetry bool, `autopilot.engaged` | The tree can react to an override. Nothing lets it refuse one |
 | 8 | A second vehicle is a second Core. Key names carry no vehicle ID | ADR 0002: peers arrive as replicas through ports |
-| 9 | The headless track records the key named by `core: { track: nav.position }`, a column per field | The Core app knows no key and no type |
+| 9 | The headless track records the keys listed by `core: { track: [nav.position, nav.depth] }`, a column per number, named by key and field: `nav.position.north` | The Core app knows no key and no type |
 | 10 | At startup the Core warns of each key that node ports default to and no Io declares | A platform that misses a service is told before a mission needs it. The compile still refuses |
 
 ## Which Ios run
@@ -42,7 +45,7 @@ flowchart LR
 | 15 | The simulator's override is a flat battery: stop, surface, disengage | A real reason for the platform to take over, with no test-only side channel |
 | 16 | An area is a center and a radius | Enough for Drift. A polygon waits for the constraints design (#111) |
 | 17 | No behavior writes on stop or on success | The last setpoints hold for 1 s, then the failsafes. The next node writes within that second |
-| 18 | A behavior's inputs are checked by its ports: a point in real numbers with depth 0 or more, a radius and a speed above zero | No setpoint is built from a NaN, and a typo in a sign does not read as "surface" |
+| 18 | A behavior's inputs are checked by its ports: a point in real numbers, a depth of 0 or more, a radius and a speed above zero | No setpoint is built from a NaN, and a typo in a sign does not read as "surface" |
 | 19 | Over the target but not at its depth, MoveToWaypoint commands speed 0 and waits | Diving is slower than driving, and circling a point needs a turn radius |
 | 20 | Drift comes back to half the radius, not the center | The time spent driving is current over speed wherever it turns round. No extra port |
 | 21 | Speed is full only dead ahead and tapers to zero at 45 degrees off the bearing | At full speed a slow-turning vehicle circles a nearby point forever |

@@ -44,7 +44,8 @@ check fails "a Forge header as fine-to-merge" 10 "Closes #5" "$fine" libs/forge/
 check passes "a Forge header for Devon" 10 "Closes #5" "$human" libs/forge/include/poseidon/forge/value.hpp
 check fails "the wire" 10 "Closes #5" "$fine" libs/triton/proto/triton.proto
 check fails "the mission format" 10 "Closes #5" "$fine" libs/core_yaml/include/poseidon/core/yaml.hpp
-check fails "the uuv domain" 10 "Closes #5" "$fine" plugins/uuv/include/poseidon/uuv/platform.hpp
+check fails "the marine domain" 10 "Closes #5" "$fine" plugins/marine/include/marine/platform.hpp
+check fails "the uuv domain" 10 "Closes #5" "$fine" plugins/uuv/include/uuv/platform.hpp
 check fails "a workflow" 10 "Closes #5" "$fine" .github/workflows/ci.yml
 check fails "the repository rules" 10 "Closes #5" "$fine" cmake/rules.cmake
 check fails "a contract among other files" 10 "Closes #5" "$fine" "README.md libs/triton/proto/triton.proto"

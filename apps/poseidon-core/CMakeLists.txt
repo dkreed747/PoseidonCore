@@ -52,12 +52,20 @@ set_tests_properties(poseidon_core_keeps_the_mission_file poseidon_core_keeps_th
   PROPERTIES ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
   PASS_REGULAR_EXPRESSION "would overwrite")
 
+# A position was one type with its depth, uuv.Point. A file that says so is told the types there are.
+file(WRITE ${library}/old.yaml
+  "poseidon: 1\ntree: old\nkind: subtree\ninterface: { inputs: { home: uuv.Point } }\nroot: { type: PlatformReady }\n")
+add_test(NAME poseidon_core_names_the_position_types COMMAND poseidon-core ${library}/old.yaml old.csv)
+set_tests_properties(poseidon_core_names_the_position_types PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
+  "'uuv.Point' is not: .*marine.GeoPosition2D, marine.LocalPosition2D")
+
 # What the demo flight recorded, held against the mission as flown, its subtrees expanded.
 add_executable(demo_tests tests/demo_test.cpp)
 target_compile_definitions(demo_tests PRIVATE
   MISSION="${CMAKE_CURRENT_BINARY_DIR}/track.csv.yaml" TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv"
   FALLBACK="${demo}/fallback.yaml" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv")
-target_link_libraries(demo_tests PRIVATE Poseidon::uuv Poseidon::core_yaml GTest::gtest_main)
+target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
 # The API, from a second process: api_tests starts the Core as a child and is its client over
@@ -68,15 +76,15 @@ set(api ${CMAKE_CURRENT_BINARY_DIR}/api)
 file(COPY ${demo}/trees ${demo}/mission.yaml DESTINATION ${api})
 file(RENAME ${api}/mission.yaml ${api}/trees/demo.yaml)
 file(WRITE ${api}/trees/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: { north: 2, east: 0, depth: 0 } } }] }\n")
+  "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: { north: 2, east: 0 } } }] }\n")
 file(WRITE ${api}/trees/route.yaml
-  "poseidon: 1\ntree: route\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: { north: 10, east: 0, depth: 0 }, speed: 2 } }, { type: MoveToWaypoint, ports: { target: { north: 500, east: 0, depth: 0 }, speed: 2 } }] }\n")
+  "poseidon: 1\ntree: route\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: { north: 10, east: 0 }, speed: 2 } }, { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, speed: 2 } }] }\n")
 file(WRITE ${api}/trees/sink.yaml
   "poseidon: 1\ntree: sink\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
 file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: Nowhere }\n")
 # A fallback tree that flies for minutes, so the test can find it flying and stop it.
 file(WRITE ${api}/fallback.yaml
-  "poseidon: 1\ntree: away\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0, depth: 0 } } }\n")
+  "poseidon: 1\ntree: away\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 } } }\n")
 file(WRITE ${api}/platform.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml }\n")
 # The same Core with a folder for its restart record, and one whose restart policy is to wait.
@@ -148,8 +156,8 @@ set_tests_properties(poseidon_core_runs_the_io_named_twin PROPERTIES
   PASS_REGULAR_EXPRESSION "io sim is loaded but does not run.*mission succeeded")
 
 # The track's key is a core setting. One that is no telemetry key, or not numbers, is refused.
-file(WRITE ${twin}/untracked.yaml "sim: {}\ncore: { track: nav.where }\n")
-file(WRITE ${twin}/unplottable.yaml "sim: {}\ncore: { track: autopilot.engaged }\n")
+file(WRITE ${twin}/untracked.yaml "sim: {}\ncore: { track: [nav.where] }\n")
+file(WRITE ${twin}/unplottable.yaml "sim: {}\ncore: { track: [nav.speed, autopilot.engaged] }\n")
 foreach(named untracked unplottable)
   add_test(NAME poseidon_core_refuses_the_track_key_${named}
     COMMAND poseidon-core ${twin}/ready.yaml ${named}.csv ${twin}/${named}.yaml)

@@ -57,7 +57,7 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `stop` | The operator's stop: ends the mission, or the fallback tree |
 | `state`, `watch` | Print the mission's state and who holds control once, or follow the summary and every change event |
 | `tree <mission>` | Prints a saved mission as the Core starts it: its revision, and every node with its ID and the ports it binds |
-| `set <mission> <node> <port=value>...` | Binds ports of a node. A value is written as in a mission file, and as `tree` prints it: `speed=2`, `'target={north: 30, east: 20, depth: 5}'` for a struct, `dwell=90s`. `'target=$nav.position'` binds a blackboard key (quoted, for the shell), `speed` alone or `speed=~` its default, and `$$text` is the string `$text`. A struct's fields left out take the type's defaults, which `poseidon types` lists, not what the node has now. A value that is not of the port's type, or a port the node lacks, is refused before anything is sent. `tree` shows a file's binding to a port its node lacks as `?`, and a value that does not fit with `(is no float)` after it. Live if the mission is running. A value the port does not take, `speed=-3`, is refused with the reason and changes nothing |
+| `set <mission> <node> <port=value>...` | Binds ports of a node. A value is written as in a mission file, and as `tree` prints it: `speed=2`, `'target={north: 30, east: 20}'` for a struct, `dwell=90s`. `'target=$nav.position'` binds a blackboard key (quoted, for the shell), `speed` alone or `speed=~` its default, and `$$text` is the string `$text`. A struct's fields left out take the type's defaults, which `poseidon types` lists, not what the node has now. A value that is not of the port's type, or a port the node lacks, is refused before anything is sent. `tree` shows a file's binding to a port its node lacks as `?`, and a value that does not fit with `(is no float)` after it. Live if the mission is running. A value the port does not take, `speed=-3`, is refused with the reason and changes nothing |
 | `insert <mission> <parent> <position> <type> [port=value]...` | Adds a node, or a saved subtree by its name, among a parent's children, counted from 0. `end` puts it last |
 | `remove <mission> <node>` | Removes a node with everything below it |
 | `take`, `pass <station>`, `release` | Take control for this station, pass it to another by its ID, or give it up. While a station holds control no other starts or edits. Every station stops, always |
@@ -87,7 +87,7 @@ another directory. The file format is in `libs/core_yaml/include/poseidon/core/y
 | --- | --- |
 | `poseidon-core` | Prints the catalog of nodes, saved trees and platform I/O |
 | `poseidon-core <platform.yaml>` | Serves the API on Zenoh until stopped: a client lists the catalog and the saved trees, starts and stops a mission, and follows the summary and the change events. The file names the Core, `core: { id: <uuid>, name: auv1 }`. `ZENOH_CONFIG` names a Zenoh configuration file. Keys and messages are in `triton.proto` |
-| `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end, then the fallback tree if it failed, and records the track: the time, the key the platform file names with `core: { track: nav.position }`, and the running behavior. With no `track` there is no position in it. Beside it goes the mission as flown, subtrees expanded (`track.csv.yaml`). Exits 0 if the mission succeeded |
+| `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end, then the fallback tree if it failed, and records the track: the time, the keys the platform file lists with `core: { track: [nav.position, nav.depth] }`, and the running behavior. With no `track` there is no position in it. Beside it goes the mission as flown, subtrees expanded (`track.csv.yaml`). Exits 0 if the mission succeeded |
 
 ## Write a plugin
 
@@ -150,7 +150,7 @@ std::string_view above_zero(const poseidon::Value& value) {
 ```
 
 The contracts are four headers in `libs/forge/include/poseidon/`: `value.hpp`, `node.hpp`,
-`io.hpp` and `registry.hpp`. Forge knows no vehicle: the keys and types a vehicle's Ios and behaviors share are a domain header, such as `plugins/uuv/include/uuv/platform.hpp` with `uuv::Point` (link `Poseidon::uuv`, see `docs/platform.md`). In the Poseidon Plugins container, copy `plugins/example/` and build
+`io.hpp` and `registry.hpp`. Forge knows no vehicle: the keys and types a vehicle's Ios and behaviors share are a domain header, such as `plugins/marine/include/marine/platform.hpp` with `marine::LocalPosition2D` (link `Poseidon::marine`, see `docs/platform.md`). In the Poseidon Plugins container, copy `plugins/example/` and build
 it on its own:
 
 ```sh
@@ -173,7 +173,8 @@ has how every type is written.
 | `plugins/example/` | The smallest plugin, to copy. Not in the image |
 | `plugins/sim/` | The simulated vehicle, prebuilt into the image. See `docs/platform.md` |
 | `plugins/holoocean/` | A vehicle in HoloOcean: the platform adapter and the bridge beside the simulator. Not in the image |
-| `plugins/uuv/` | The UUV domain: the header of keys and types that the vehicle plugins and behaviors share. Not loaded by the Core |
+| `plugins/marine/` | The marine domain: the header of keys and types that the plugins of every vehicle at sea share. Not loaded by the Core |
+| `plugins/uuv/` | The UUV domain: the marine one and depth. Not loaded by the Core |
 | `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter and the PlatformReady guard, prebuilt into the image |
 | `libs/core_yaml/` | Mission and platform files |
 | `libs/triton/` | The API's messages, one `.proto` file |

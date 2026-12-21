@@ -49,7 +49,7 @@ flowchart LR
 | Client | `libs/triton_zenoh` | Discovery, request headers, timeouts and retries for a client | Triton, Zenoh |
 | Core | `apps/poseidon-core` | Startup, the configuration file, the folder of hand-written trees, the serve loop and its clock, the watchdog, the restart record | API, Library, YAML |
 | CLI | `apps/poseidon-cli` | `poseidon`, every operation as a command | Client, Triton, YAML |
-| Plugins | `plugins/*` | `standard` (decorators), `behaviors`, `sim`, `holoocean`, `example`, and the `uuv` domain header they share | Forge, or a domain header over it |
+| Plugins | `plugins/*` | `standard` (decorators), `behaviors`, `sim`, `holoocean`, `example`, and the domain headers they share, `marine` and, over it, `uuv` | Forge, or a domain header over it |
 
 ## Startup
 
@@ -94,7 +94,7 @@ that matter to someone who read them.
 | A live edit keeps a node whose chain of parents is unchanged | It keeps a node whose ID, type and bindings are unchanged and whose already ticked children are the same | A child can come or go behind the running one |
 | Write-conflict mode is a setting | A second write to a command key in a tick is always refused | One rule to learn |
 | A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it becomes a constraint from the platform's plugin (ADR 0006) |
-| Typed ports from a closed type system | The value form, type descriptions with defaults and a hash, typed port members, every type in a file, on the wire and in the CLI. A position is a `uuv.Point` | Decided: ADR 0004, build order 3 |
+| Typed ports from a closed type system | The value form, type descriptions with defaults and a hash, typed port members, every type in a file, on the wire and in the CLI. A position is a `marine.LocalPosition2D` | Decided: ADR 0004, build order 3 |
 | An authority model with roles | One holder of control, taken by any client | Decided: ADR 0003 |
 | Saving trees, revisions that identify content | The files in the folder are saved under their hash, in memory. No save over the API yet. Edits have a count, not a hash, and last until the Core restarts | Decided: ADR 0005 |
 | Restart: resume, fallback or idle | Fallback or idle | Decided: ADR 0007 |

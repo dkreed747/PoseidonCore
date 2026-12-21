@@ -1,0 +1,125 @@
+#pragma once
+
+#include <cmath>
+#include <numbers>
+#include <optional>
+#include <vector>
+
+#include "poseidon/io.hpp"
+
+// The marine domain: the types and world keys that the Ios and behaviors of every vehicle at sea
+// agree on, on the surface or under it. An Io declares the services it provides, a behavior binds
+// to the key names, and so a behavior runs on any platform whose Ios cover the keys it uses. What
+// only an underwater vehicle has is in uuv/platform.hpp. Poseidon Core and Forge know none of this.
+// Telemetry flows up, setpoints flow down, and the platform keeps the last word: when
+// `autopilot.engaged` is false it is not following the setpoints.
+// Frames and units: metres in a local frame, headings in degrees true in [0, 360), speeds in m/s.
+namespace marine {
+
+// A place in the platform's local frame, in metres from its origin. Behaviors steer by it. A
+// mission file and the API call it `marine.LocalPosition2D`. A type is named for the domain, a key
+// for its service.
+struct LocalPosition2D {
+  double north = 0;
+  double east = 0;
+  bool operator==(const LocalPosition2D&) const = default;
+};
+POSEIDON_STRUCT(LocalPosition2D, "marine.LocalPosition2D", north, east)
+
+// A place on the Earth, in degrees, WGS 84. North and east are positive.
+struct GeoPosition2D {
+  double latitude = 0;
+  double longitude = 0;
+  bool operator==(const GeoPosition2D&) const = default;
+};
+POSEIDON_STRUCT(GeoPosition2D, "marine.GeoPosition2D", latitude, longitude)
+
+// Whether a local frame can have its origin there: a place on the Earth, off the poles, where no
+// direction is east.
+inline bool is_origin(const GeoPosition2D& place) {
+  return std::abs(place.latitude) < 90 && std::abs(place.longitude) <= 180;
+}
+
+// Where a local position is on the Earth. `origin` is the local frame's zero, an is_origin place.
+// For the platform's Io, which is what knows it. The frame is flat: 10 km from an origin at 45
+// degrees the answer is about 9 m off, and the error grows with the square of the distance.
+inline GeoPosition2D to_geo(const GeoPosition2D& origin, const LocalPosition2D& local) {
+  constexpr double kEquator = 6378137;                 // the Earth's radius there, metres
+  constexpr double kEccentricity2 = 0.00669437999014;  // of the ellipsoid, squared
+  constexpr double kDegrees = 180 / std::numbers::pi;
+  const double latitude = origin.latitude / kDegrees;
+  const double sine = std::sin(latitude);
+  const double flat = 1 - (kEccentricity2 * sine * sine);
+  const double across = kEquator / std::sqrt(flat);                // radius of curvature, east
+  const double along = across * (1 - kEccentricity2) / flat;       // and north
+  const double east = local.east / (across * std::cos(latitude));  // radians
+  return {.latitude = origin.latitude + (local.north / along * kDegrees),
+          .longitude = std::remainder(origin.longitude + (east * kDegrees), 360)};
+}
+
+// How long a key of the domain stays in force, in seconds. A setpoint the tree stops writing
+// holds that long, then becomes its failsafe.
+inline constexpr double kMaxAge = 1;
+
+// The keys of one service, or of several: what an IoManifest takes. An Io for two services
+// declares their sum: `marine::nav() + marine::engineering()`.
+struct Keys {
+  std::vector<poseidon::Key> telemetry;
+  std::vector<poseidon::Key> commands;
+};
+inline Keys operator+(Keys sum, const Keys& more) {
+  sum.telemetry.insert(sum.telemetry.end(), more.telemetry.begin(), more.telemetry.end());
+  sum.commands.insert(sum.commands.end(), more.commands.begin(), more.commands.end());
+  return sum;
+}
+
+// The platform's Io sets the origin of the local frame and reports both positions. Behaviors use
+// the local one.
+inline Keys nav() {
+  return {.telemetry = {poseidon::telemetry("nav.position", poseidon::type_of<LocalPosition2D>(),
+                                            "Where the vehicle is, metres north and east", kMaxAge),
+                        poseidon::telemetry("nav.geo_position", poseidon::type_of<GeoPosition2D>(),
+                                            "The same place on the Earth, degrees", kMaxAge),
+                        poseidon::telemetry("nav.heading", poseidon::Type::Float, "Degrees true",
+                                            kMaxAge),
+                        poseidon::telemetry("nav.speed", poseidon::Type::Float,
+                                            "Speed over ground, m/s", kMaxAge)},
+          .commands = {}};
+}
+
+// The failsafe is stop. Heading has none, so the platform holds the heading it has.
+inline Keys autopilot() {
+  return {
+      .telemetry = {poseidon::telemetry(
+          "autopilot.engaged", poseidon::Type::Bool,
+          "The platform is following the setpoints. False: it took control or stopped", kMaxAge)},
+      .commands = {poseidon::command("autopilot.heading", poseidon::Type::Float, "Degrees true",
+                                     kMaxAge, std::nullopt),
+                   poseidon::command("autopilot.speed", poseidon::Type::Float,
+                                     "Speed through the water, m/s", kMaxAge, 0.0)}};
+}
+
+inline Keys engineering() {
+  return {.telemetry = {poseidon::telemetry("engineering.battery", poseidon::Type::Float,
+                                            "Charge left, 0 to 1", kMaxAge)},
+          .commands = {}};
+}
+
+// The failsafe is payload off.
+inline Keys payload() {
+  return {.telemetry = {poseidon::telemetry("payload.active", poseidon::Type::Bool,
+                                            "The payload is on", kMaxAge)},
+          .commands = {poseidon::command("payload.enable", poseidon::Type::Bool,
+                                         "Turn the payload on", kMaxAge, false)}};
+}
+
+inline Keys comms() {
+  return {.telemetry = {poseidon::telemetry("comms.connected", poseidon::Type::Bool,
+                                            "A link to an operator is up", kMaxAge)},
+          .commands = {}};
+}
+
+// Every service at once, for an Io that is the whole platform of a surface vehicle.
+inline Keys platform() { return nav() + autopilot() + engineering() + payload() + comms(); }
+
+}  // namespace marine

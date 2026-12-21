@@ -16,9 +16,10 @@
 extern "C" void poseidon_register(poseidon::Registry& registry);
 
 namespace {
+using marine::GeoPosition2D;
+using marine::LocalPosition2D;
 using poseidon::Settings;
 using poseidon::Value;
-using uuv::Point;
 using Floats = std::vector<double>;
 
 // The engine as the simulator sees it: where telemetry lands and what the tree commands.
@@ -40,7 +41,8 @@ struct World : poseidon::Ingest, poseidon::Commands {
   [[nodiscard]] T at(std::string_view key) const {
     return poseidon::from_value<T>(seen.find(key)->second);
   }
-  [[nodiscard]] Point position() const { return at<Point>("nav.position"); }
+  [[nodiscard]] LocalPosition2D position() const { return at<LocalPosition2D>("nav.position"); }
+  [[nodiscard]] double depth() const { return at<double>("nav.depth"); }
 };
 
 struct SimTest : testing::Test {
@@ -67,15 +69,16 @@ struct SimTest : testing::Test {
 
 TEST_F(SimTest, ReportsEveryProfileKeyFromTheStart) {
   const poseidon::IoManifest& manifest = registry.ios().front();
-  sim =
-      manifest.make(world, {{"start", Point{.north = 5, .east = 6, .depth = 7}}, {"heading", 45}});
+  sim = manifest.make(
+      world, {{"start", LocalPosition2D{.north = 5, .east = 6}}, {"depth", 7}, {"heading", 45}});
   ASSERT_EQ(world.seen.size(), manifest.telemetry.size());
   for (const poseidon::Key& key : manifest.telemetry) {
     ASSERT_TRUE(world.seen.contains(key.name)) << key.name;
     EXPECT_EQ(poseidon::coerce(world.seen.at(key.name), key.type), world.seen.at(key.name))
         << key.name;
   }
-  EXPECT_EQ(world.position(), (Point{.north = 5, .east = 6, .depth = 7}));
+  EXPECT_EQ(world.position(), (LocalPosition2D{.north = 5, .east = 6}));
+  EXPECT_EQ(world.depth(), 7);
   EXPECT_EQ(world.at<double>("nav.heading"), 45);  // an int setting is taken as a float
   EXPECT_FALSE(world.at<bool>("comms.connected"));
   make({{"heading", -90.0}});
@@ -96,6 +99,15 @@ TEST_F(SimTest, DrivesAlongTheCommandedHeadingAtTheCommandedSpeed) {
   EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 2);
 }
 
+TEST_F(SimTest, ReportsWhereItIsOnTheEarthFromTheOriginItIsGiven) {
+  const GeoPosition2D origin{.latitude = 60, .longitude = 5};
+  make({{"geo_origin", origin}, {"start", LocalPosition2D{.north = 100, .east = 0}}});
+  world.commanded = {{"autopilot.speed", 1.0}};
+  run(30);
+  EXPECT_GT(world.position().north, 120);
+  EXPECT_EQ(world.at<GeoPosition2D>("nav.geo_position"), marine::to_geo(origin, world.position()));
+}
+
 TEST_F(SimTest, TurnsTheShortWayAtALimitedRate) {
   make({{"heading", 350.0}});
   world.commanded = {{"autopilot.heading", 20.0}};
@@ -107,7 +119,7 @@ TEST_F(SimTest, TurnsTheShortWayAtALimitedRate) {
 }
 
 TEST_F(SimTest, ASetpointThatIsNotANumberCountsAsNotCommanded) {
-  make({{"start", Point{.north = 0, .east = 0, .depth = 5}}});
+  make({{"depth", 5.0}});
   world.commanded = {{"autopilot.heading", 90.0}, {"autopilot.speed", 1.0}};
   run(3);
   const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -117,7 +129,7 @@ TEST_F(SimTest, ASetpointThatIsNotANumberCountsAsNotCommanded) {
   run(3);
   EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 30);  // held
   EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 0);     // stopped
-  EXPECT_DOUBLE_EQ(world.position().depth, 5);            // held
+  EXPECT_DOUBLE_EQ(world.depth(), 5);                     // held
   EXPECT_TRUE(std::isfinite(world.position().north) && std::isfinite(world.position().east));
 }
 
@@ -125,13 +137,13 @@ TEST_F(SimTest, DivesAndLosesItsRadioThenSurfacesWhenTheSetpointIsGone) {
   make();
   world.commanded = {{"autopilot.depth", 10.0}, {"payload.enable", true}};
   run(30);
-  EXPECT_DOUBLE_EQ(world.position().depth, 10);
+  EXPECT_DOUBLE_EQ(world.depth(), 10);
   EXPECT_FALSE(world.at<bool>("comms.connected"));
   EXPECT_TRUE(world.at<bool>("payload.active"));
 
   world.commanded = {{"autopilot.depth", 0.0}};  // what the failsafe reads as
   run(30);
-  EXPECT_DOUBLE_EQ(world.position().depth, 0);
+  EXPECT_DOUBLE_EQ(world.depth(), 0);
   EXPECT_TRUE(world.at<bool>("comms.connected"));
   EXPECT_FALSE(world.at<bool>("payload.active"));
 }
@@ -158,14 +170,14 @@ TEST_F(SimTest, GoingSlowlySavesBatteryAndAFlatBatteryStopsTheVehicle) {
   run(40);  // 120 W empties 1 Wh in 30 s
   EXPECT_EQ(world.at<double>("engineering.battery"), 0);
   EXPECT_FALSE(world.at<bool>("autopilot.engaged"));
-  const Point stopped = world.position();
-  EXPECT_EQ(stopped.depth, 0);  // on the surface, though 3 m is still commanded
+  const LocalPosition2D stopped = world.position();
+  EXPECT_EQ(world.depth(), 0);  // on the surface, though 3 m is still commanded
   run(10);
   EXPECT_EQ(world.position(), stopped);
 }
 
 TEST_F(SimTest, TheOperatorsStopHaltsAndSurfacesTheVehicleWhateverIsCommanded) {
-  make({{"start", Point{.north = 0, .east = 0, .depth = 3}}, {"stop_at", 5.0}});
+  make({{"depth", 3.0}, {"stop_at", 5.0}});
   world.commanded = {{"autopilot.speed", 1.0}, {"autopilot.depth", 3.0}};
   run(4.9);
   EXPECT_TRUE(world.at<bool>("autopilot.engaged"));
@@ -174,8 +186,8 @@ TEST_F(SimTest, TheOperatorsStopHaltsAndSurfacesTheVehicleWhateverIsCommanded) {
   EXPECT_FALSE(world.at<bool>("autopilot.engaged"));
   run(8);  // 2 s to stop, 6 s to surface
   EXPECT_EQ(world.at<double>("nav.speed"), 0);
-  const Point stopped = world.position();
-  EXPECT_EQ(stopped.depth, 0);
+  const LocalPosition2D stopped = world.position();
+  EXPECT_EQ(world.depth(), 0);
   run(10);
   EXPECT_EQ(world.position(), stopped);  // for good
   EXPECT_FALSE(world.at<bool>("autopilot.engaged"));
@@ -194,10 +206,10 @@ TEST_F(SimTest, TheSameTicksGiveTheSameTrack) {
   const auto first = mission();
   EXPECT_EQ(mission(), first);
   // Pinned, so a change to the model or its integration order shows up here.
-  const Point& end = from_value<Point>(first.at("nav.position"));
+  const auto end = from_value<LocalPosition2D>(first.at("nav.position"));
   EXPECT_NEAR(end.north, -9.451640, 1e-6);
   EXPECT_NEAR(end.east, 21.066513, 1e-6);
-  EXPECT_NEAR(end.depth, 4, 1e-6);
+  EXPECT_NEAR(std::get<double>(first.at("nav.depth")), 4, 1e-6);
 }
 
 TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
@@ -208,21 +220,22 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
     ADD_FAILURE();
   } catch (const std::invalid_argument& refusal) {
     EXPECT_STREQ(refusal.what(),
-                 "sim: setting 'start' holds a list, not the uuv.Point wanted: "
-                 "its fields are north, east, depth");
+                 "sim: setting 'start' holds a list, not the marine.LocalPosition2D wanted: "
+                 "its fields are north, east");
   }
   EXPECT_THROW(make({{"current", Floats{0.5}}}), std::invalid_argument);
-  for (const char* rate : {"max_speed", "acceleration", "turn_rate", "dive_rate", "battery",
-                           "battery_wh", "hotel_w", "payload_w", "propulsion_w"}) {
+  for (const char* rate : {"depth", "max_speed", "acceleration", "turn_rate", "dive_rate",
+                           "battery", "battery_wh", "hotel_w", "payload_w", "propulsion_w"}) {
     EXPECT_THROW(make({{rate, -1.0}}), std::invalid_argument) << rate;
   }
   EXPECT_THROW(make({{"battery", 5.0}}), std::invalid_argument);
   EXPECT_THROW(make({{"battery_wh", 0.0}}), std::invalid_argument);
   const double nan = std::numeric_limits<double>::quiet_NaN();
   EXPECT_THROW(make({{"heading", nan}}), std::invalid_argument);
-  EXPECT_THROW(make({{"start", Point{.north = 0, .east = nan, .depth = 0}}}),
-               std::invalid_argument);
+  EXPECT_THROW(make({{"start", LocalPosition2D{.north = 0, .east = nan}}}), std::invalid_argument);
   EXPECT_THROW(make({{"current", Floats{nan, 0}}}), std::invalid_argument);
+  EXPECT_THROW(make({{"geo_origin", GeoPosition2D{.latitude = 90, .longitude = 0}}}),
+               std::invalid_argument);
 }
 
 // Writes its two setpoints every tick, for as long as the mission runs.
@@ -238,20 +251,22 @@ struct Cruise : poseidon::Action {
 
 TEST_F(SimTest, UnderTheEngineItStopsAndSurfacesOnceTheSetpointsAgeOut) {
   registry.add<Cruise>("Cruise", "");
-  Point position;
+  LocalPosition2D position;
+  double depth = 0;
   double speed = 0;
   const auto sink = [&](double /*now*/, const std::vector<poseidon::Event>& events) {
     for (const poseidon::Event& event : events) {
       const auto* written = std::get_if<poseidon::KeyWritten>(&event);
       if (written != nullptr && written->key == "nav.position") {
-        position = from_value<Point>(written->value);
+        position = from_value<LocalPosition2D>(written->value);
+      } else if (written != nullptr && written->key == "nav.depth") {
+        depth = std::get<double>(written->value);
       } else if (written != nullptr && written->key == "nav.speed") {
         speed = std::get<double>(written->value);
       }
     }
   };
-  poseidon::Engine engine{
-      registry, sink, {{"sim", {{"start", Point{.north = 0, .east = 0, .depth = 5}}}}}};
+  poseidon::Engine engine{registry, sink, {{"sim", {{"depth", 5.0}}}}};
   const auto fly = [&engine, this](double seconds) {
     for (const int end = world.ticks + static_cast<int>(std::lround(seconds * 10));
          world.ticks < end;) {
@@ -265,15 +280,15 @@ TEST_F(SimTest, UnderTheEngineItStopsAndSurfacesOnceTheSetpointsAgeOut) {
   engine.start(*std::move(tree));
   fly(10);
   EXPECT_GT(position.north, 7);
-  EXPECT_DOUBLE_EQ(position.depth, 5);  // the start setting reached the simulator
+  EXPECT_DOUBLE_EQ(depth, 5);  // the start setting reached the simulator
   EXPECT_DOUBLE_EQ(speed, 1);
 
   engine.stop();
-  fly(uuv::kMaxAge - 0.2);
+  fly(marine::kMaxAge - 0.2);
   EXPECT_DOUBLE_EQ(speed, 1);  // the last setpoints are still in force
-  EXPECT_DOUBLE_EQ(position.depth, 5);
+  EXPECT_DOUBLE_EQ(depth, 5);
   fly(15);  // then the failsafes: stop and surface
   EXPECT_DOUBLE_EQ(speed, 0);
-  EXPECT_DOUBLE_EQ(position.depth, 0);
+  EXPECT_DOUBLE_EQ(depth, 0);
 }
 }  // namespace

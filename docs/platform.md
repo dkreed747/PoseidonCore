@@ -25,27 +25,39 @@ flowchart LR
   ap -.->|"autopilot.engaged = false: the platform took over"| tree
 ```
 
-## The UUV domain
+## The marine and UUV domains
 
-Declared once, in `plugins/uuv/include/uuv/platform.hpp`, by service. A position is a
-`uuv.Point`, `{ north, east, depth }` in metres in a local frame, depth positive down.
-Headings are degrees true, speeds are m/s.
+What every vehicle at sea has is declared once, by service, in
+`plugins/marine/include/marine/platform.hpp`. `plugins/uuv/include/uuv/platform.hpp` adds what only
+an underwater vehicle has: depth. Headings are degrees true, speeds are m/s, depth is metres,
+positive down.
+
+| Type | Fields | |
+| --- | --- | --- |
+| `marine.LocalPosition2D` | `north`, `east` | Metres from the origin of the platform's local frame. What behaviors steer by |
+| `marine.GeoPosition2D` | `latitude`, `longitude` | Degrees, WGS 84. What vehicles with different origins agree on |
 
 ```cpp
 #include "uuv/platform.hpp"                 // CMake: find_package(PoseidonUuv REQUIRED), then
                                             // target_link_libraries(my_plugin PRIVATE Poseidon::uuv)
-.telemetry = uuv::nav().telemetry,          // an Io for one service
-.telemetry = (uuv::nav() + uuv::engineering()).telemetry,   // for two
+.telemetry = marine::nav().telemetry,       // an Io for one service
+.telemetry = (marine::nav() + uuv::depth()).telemetry,   // for two
 .telemetry = uuv::platform().telemetry,     // an Io that is the whole platform
-In<uuv::Point> position{this, "position", "", Ref{"nav.position"}};   // a behavior
+In<marine::LocalPosition2D> position{this, "position", "", Ref{"nav.position"}};   // a behavior
+In<double> vehicle_depth{this, "vehicle_depth", "", Ref{"nav.depth"}};
 ```
 
-Services: `nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`. Each has `.telemetry`
-and `.commands`.
+A plugin for a surface vehicle includes `marine/platform.hpp`, links `Poseidon::marine`
+(`find_package(PoseidonMarine)`) and takes `marine::platform()`, which has no depth.
+
+Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`, and
+`uuv::depth()`. Each has `.telemetry` and `.commands`.
 
 | Key | Type | Direction | Meaning |
 | --- | --- | --- | --- |
-| `nav.position` | uuv.Point | up | Where the vehicle is |
+| `nav.position` | marine.LocalPosition2D | up | Where the vehicle is |
+| `nav.geo_position` | marine.GeoPosition2D | up | The same place on the Earth |
+| `nav.depth` | float | up | How deep it is. UUV only |
 | `nav.heading` | float | up | Degrees true, 0 to 360 |
 | `nav.speed` | float | up | Speed over ground |
 | `autopilot.engaged` | bool | up | The platform is following the setpoints |
@@ -54,11 +66,14 @@ and `.commands`.
 | `comms.connected` | bool | up | A link to an operator is up |
 | `autopilot.heading` | float | down | Failsafe: none, the platform holds its heading |
 | `autopilot.speed` | float | down | Through the water. Failsafe: 0 |
-| `autopilot.depth` | float | down | Failsafe: 0, the surface |
+| `autopilot.depth` | float | down | Failsafe: 0, the surface. UUV only |
 | `payload.enable` | bool | down | Failsafe: off |
 
 - Every key ages out after 1 s. Silent telemetry reads as unset. A setpoint nobody rewrites
   becomes its failsafe.
+- The platform's Io sets the origin of the local frame and reports both positions.
+  `marine::to_geo(origin, position)` converts, and the `geo_origin` setting of `sim` and `holoocean`
+  is that origin.
 - The platform keeps the last word. It may ignore setpoints at any time and says so with
   `autopilot.engaged`. The Core cannot refuse.
 - There is always a way to stop the robot: the operator stops it at the platform, not through the
@@ -77,7 +92,8 @@ period: 10 Hz and 20 Hz runs differ slightly.
 
 | Setting | Default | |
 | --- | --- | --- |
-| `start` | `{ north: 0, east: 0, depth: 0 }` | A `uuv.Point`. A field left out is 0 |
+| `start`, `depth` | `{ north: 0, east: 0 }`, 0 | Where it is at first: a `marine.LocalPosition2D`, and metres. A field left out is 0 |
+| `geo_origin` | `{ latitude: 0, longitude: 0 }` | A `marine.GeoPosition2D`: where on the Earth the local frame's zero is. Not a pole |
 | `heading` | 0 | Degrees true |
 | `current` | `[0, 0]` | Ocean current `[north, east]`, m/s |
 | `max_speed`, `acceleration` | 2, 0.5 | m/s, m/s² |
@@ -98,9 +114,9 @@ period: 10 Hz and 20 Hz runs differ slightly.
 - The same file holds the Core's own settings under `core:`. `fallback` names the mission file,
   beside it, that takes over when the mission fails. `max_seconds` is the longest a mission may
   run.
-- `track` under `core:` names the telemetry key that `poseidon-core <mission.yaml> <track.csv>`
-  records every tick: `track: nav.position`. The key is a number, or a struct of numbers with a
-  column per field. Without it the track has the time and the running behavior only, the Core
+- `track` under `core:` lists the telemetry keys that `poseidon-core <mission.yaml> <track.csv>`
+  records every tick: `track: [nav.position, nav.depth]`. A key is a number, or a struct of numbers
+  with a column per field: `nav.position.north`. Without it the track has the time and the running behavior only, the Core
   says so, and `demo/plot.py` has no position to draw. A Core that serves the API ignores it.
 - `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends
   itself: 2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A node or an output that blocks would otherwise leave a Core that answers
@@ -110,12 +126,12 @@ period: 10 Hz and 20 Hz runs differ slightly.
   names the mission in its log, and flies the fallback tree, or waits with `restart: idle`. Without `state` it starts idle and
   remembers nothing.
 - `comms.connected` is true within 1 m of the surface.
-- An unknown setting, a value of the wrong shape, a negative rate, power or capacity, or a
+- An unknown setting, a value of the wrong shape, a negative depth, rate, power or capacity, or a
   `battery` outside 0 to 1 fails at startup.
 
 ## Plugging in another platform
 
-A platform is the Ios that run: one that declares `uuv::platform()`, or several small ones that
+A platform is the Ios that run: one that declares `uuv::platform()` or `marine::platform()`, or several small ones that
 each declare a service. An Io is an input, an output or both.
 
 | | Simulator | HoloOcean adapter | Hardware |

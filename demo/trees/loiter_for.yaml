@@ -4,7 +4,8 @@ tree: LoiterFor
 kind: subtree
 interface:
   inputs:
-    center: { type: uuv.Point, description: "The middle of the area, metres north, east and down" }
+    center: { type: marine.LocalPosition2D, description: "The middle of the area, metres north and east" }
+    depth: { type: float, default: 0, description: "metres, 0 is the surface" }
     radius: { type: float, default: 10, description: "metres" }
     seconds: float
 root:
@@ -14,4 +15,4 @@ root:
       ports: { seconds: $seconds }
       children:
         - type: Loiter
-          ports: { center: $center, radius: $radius }
+          ports: { center: $center, depth: $depth, radius: $radius }
