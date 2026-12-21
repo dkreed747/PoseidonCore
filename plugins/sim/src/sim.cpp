@@ -22,18 +22,19 @@ poseidon::Settings defaults() {
       {"start", LocalPosition2D{}},  // where the vehicle is at first
       {"depth", 0.0},                // how deep it is at first, metres
       {"geo_origin", Value{}},       // where on the Earth the local frame's zero is, if known
-      {"heading", 0.0},              // degrees true
-      {"current", Floats{0, 0}},     // ocean current [north, east], m/s
-      {"max_speed", 2.0},            // m/s through the water
-      {"acceleration", 0.5},         // m/s^2
-      {"turn_rate", 10.0},           // degrees/s
-      {"dive_rate", 0.5},            // m/s
-      {"battery", 1.0},              // starting charge, 0 to 1
-      {"battery_wh", 500.0},         // capacity
-      {"hotel_w", 20.0},             // drawn all the time
-      {"payload_w", 30.0},           // drawn while the payload is on
-      {"propulsion_w", 100.0},       // drawn at 1 m/s. Grows with speed cubed, so slow is cheap
-      {"stop_at", 0.0},              // seconds: when the operator stops the vehicle. 0: never
+
+      {"heading", 0.0},           // degrees true
+      {"current", Floats{0, 0}},  // ocean current [north, east], m/s
+      {"max_speed", 2.0},         // m/s through the water
+      {"acceleration", 0.5},      // m/s^2
+      {"turn_rate", 10.0},        // degrees/s
+      {"dive_rate", 0.5},         // m/s
+      {"battery", 1.0},           // starting charge, 0 to 1
+      {"battery_wh", 500.0},      // capacity
+      {"hotel_w", 20.0},          // drawn all the time
+      {"payload_w", 30.0},        // drawn while the payload is on
+      {"propulsion_w", 100.0},    // drawn at 1 m/s. Grows with speed cubed, so slow is cheap
+      {"stop_at", 0.0},           // seconds: when the operator stops the vehicle. 0: never
   };
 }
 
