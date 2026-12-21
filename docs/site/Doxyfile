@@ -1,0 +1,19 @@
+# Reads the plugin SDK's headers into XML, which Sphinx turns into the reference. Run by conf.py.
+PROJECT_NAME         = Forge
+INPUT                = ../../libs/forge/include
+FILE_PATTERNS        = *.hpp
+RECURSIVE            = YES
+FILTER_PATTERNS      = *.hpp="python3 doc_comments.py"
+EXCLUDE_SYMBOLS      = poseidon::detail poseidon::detail::*
+# POSEIDON_FORGE_EXPORT comes from a header that the build writes.
+MACRO_EXPANSION      = YES
+EXPAND_ONLY_PREDEF   = YES
+PREDEFINED           = POSEIDON_FORGE_EXPORT=
+SEARCH_INCLUDES      = NO
+GENERATE_HTML        = NO
+GENERATE_LATEX       = NO
+GENERATE_XML         = YES
+XML_PROGRAMLISTING   = NO
+QUIET                = YES
+WARN_IF_UNDOCUMENTED = NO
+WARN_AS_ERROR        = FAIL_ON_WARNINGS

@@ -1,0 +1,96 @@
+Your first plugin
+=================
+
+``plugins/example`` is a whole plugin. Copy the folder to start your own. Everything below is a part
+of a file in it, and CI builds, tests and flies them all. The C++ parts, one after the other, are the
+whole of ``src/example.cpp``, which begins:
+
+.. literalinclude:: ../../plugins/example/src/example.cpp
+   :language: cpp
+   :end-before: // docs: condition
+
+A condition
+-----------
+
+Its ports are members. A tick reads one by calling it.
+
+.. literalinclude:: ../../plugins/example/src/example.cpp
+   :language: cpp
+   :start-after: // docs: condition
+   :end-before: // docs: end
+
+See :cpp:class:`poseidon::Condition` and :cpp:class:`poseidon::In`.
+
+A type of your own
+------------------
+
+A port carries any plain struct or enum, once one line gives it a name. An input can have a default,
+and an output is written with ``set``.
+
+.. literalinclude:: ../../plugins/example/src/example.cpp
+   :language: cpp
+   :start-after: // docs: struct
+   :end-before: // docs: end
+
+See :doc:`forge/types` and :cpp:class:`poseidon::Out`.
+
+Register them
+-------------
+
+The name given here is the ``type:`` that a mission writes.
+
+.. literalinclude:: ../../plugins/example/src/example.cpp
+   :language: cpp
+   :start-after: // docs: register
+   :end-before: // docs: end
+
+The build file
+--------------
+
+``Poseidon::forge`` is the only library a plugin needs.
+
+.. literalinclude:: ../../plugins/example/CMakeLists.txt
+   :language: cmake
+   :start-after: # docs: build
+   :end-before: # docs: end
+
+A mission that uses it
+----------------------
+
+Both conditions are asked again every tick. When one fails, so does the mission.
+
+.. literalinclude:: ../../plugins/example/mission.yaml
+   :language: yaml
+
+Build, load and fly it
+----------------------
+
+You need Docker and a clone of the repository. Run these from its root. First the Core's image, and
+the image that plugins are built in:
+
+.. literalinclude:: ../../plugins/example/fly.sh
+   :language: sh
+   :start-after: # docs: images
+   :end-before: # docs: end
+
+Build the plugin:
+
+.. literalinclude:: ../../plugins/example/fly.sh
+   :language: sh
+   :start-after: # docs: build
+   :end-before: # docs: end
+
+Put it where the Core looks for plugins, and see that the Core lists its nodes:
+
+.. literalinclude:: ../../plugins/example/fly.sh
+   :language: sh
+   :start-after: # docs: load
+   :end-before: # docs: end
+
+Fly the mission in the built-in simulator, as fast as the machine can. It prints
+``mission succeeded``:
+
+.. literalinclude:: ../../plugins/example/fly.sh
+   :language: sh
+   :start-after: # docs: fly
+   :end-before: # docs: end

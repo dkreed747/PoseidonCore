@@ -39,6 +39,13 @@ cmake --workflow --preset asan  # the same under AddressSanitizer and UndefinedB
 cmake --workflow --preset tsan  # the same under ThreadSanitizer
 ```
 
+The docs site, with the Forge reference and a first plugin to copy, is `docs/site/`. Build it and
+open `build/docs/index.html`:
+
+```sh
+docker build -f docker/Dockerfile --target docs -o build/docs .
+```
+
 If `tsan` stops with "incompatible memory layout", the host randomizes addresses too widely for
 it: `sudo sysctl vm.mmap_rnd_bits=28` on the host, as CI does.
 
@@ -177,5 +184,6 @@ has how every type is written.
 | `libs/triton_zenoh/` | The client's half of the API: discovery, request headers, timeouts, retries |
 | `apps/poseidon-cli/` | `poseidon`, the command-line client |
 | `demo/` | The demo mission, its subtrees, its fallback tree, its ocean, the plot script and the compose file that runs them |
-| `docker/Dockerfile` | Stages `toolchain`, `build`, `runtime`, `demo`, `workbench` |
+| `docs/site/` | The docs site: Sphinx pages, and the Forge reference read from the headers |
+| `docker/Dockerfile` | Stages `toolchain`, `build`, `runtime`, `demo`, `workbench`, `docs` |
 | `deploy/compose.yaml` | Serves the `runtime` image with the plugin and tree library mounts, and runs the CLI against it |
