@@ -2,7 +2,7 @@
 # of Zenoh.
 find_package(zenohc REQUIRED)
 find_package(zenohcxx REQUIRED)
-add_library(core_api STATIC src/api.cpp)
+add_library(core_api STATIC src/api.cpp src/nodes.cpp src/trees.cpp)
 add_library(Poseidon::core_api ALIAS core_api)
 target_include_directories(core_api PUBLIC include)
 target_link_libraries(core_api PUBLIC Poseidon::core_library PRIVATE Poseidon::triton_values zenohcxx::zenohc)

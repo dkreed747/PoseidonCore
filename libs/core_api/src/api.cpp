@@ -9,7 +9,6 @@
 #include <exception>
 #include <functional>
 #include <limits>
-#include <map>
 #include <optional>
 #include <regex>
 #include <stdexcept>
@@ -17,6 +16,8 @@
 #include <variant>
 #include <zenoh.hxx>
 
+#include "poseidon/core/api/reply.hpp"
+#include "poseidon/core/api/trees.hpp"
 #include "poseidon/triton/v1/triton.pb.h"
 #include "poseidon/triton/values.hpp"
 #include "poseidon/version.hpp"
@@ -24,13 +25,14 @@
 namespace poseidon {
 namespace {
 namespace msg = triton::v1;
+using api::invalid;
+using api::refuse;
 using Queryable = zenoh::Queryable<zenoh::channels::FifoHandler<zenoh::Query>>;
 
 constexpr std::uint32_t kSchemaRevision = 6;  // 6: library/save, library/get, SHA-256
 constexpr double kSummaryPeriod = 1.0;        // seconds
 constexpr std::size_t kWaitingRequests = 16;  // per operation. Zenoh holds the rest back
-constexpr int kMaxOps = 256;  // in one edit, each of which walks the tree on the tick thread
-constexpr std::size_t kRemembered = 64;  // replies to commands, for the client that asks again
+constexpr std::size_t kRemembered = 64;       // replies to commands, for the client that asks again
 
 // The 16 bytes of a UUID written as text.
 std::string uuid_bytes(const std::string& text) {
@@ -79,147 +81,6 @@ std::vector<Shown> shape_of(const Tree& tree) {
   return shape;
 }
 
-// A mission as the Core starts and edits it: its subtrees expanded and every node numbered.
-struct Draft {
-  TreeDef def;
-  std::uint32_t revision = 1;  // counts its edits
-  std::uint32_t next_id = 1;
-};
-// Gives an ID to every node at or below `node` that has none, depth first.
-void number(NodeDef& node, Draft& draft, google::protobuf::RepeatedField<std::uint32_t>* given) {
-  if (node.id == 0) {
-    node.id = draft.next_id++;
-    if (given != nullptr) {
-      given->Add(node.id);
-    }
-  }
-  for (NodeDef& child : node.children) {
-    number(child, draft, given);
-  }
-}
-// Whether the tree at `node` is within kMaxDepth and has at most `room` nodes, which it uses up.
-bool fits(const NodeDef& node, std::size_t& room, std::size_t depth = 1) {
-  if (room == 0 || depth > kMaxDepth) {
-    return false;
-  }
-  --room;
-  return std::ranges::all_of(
-      node.children, [&room, depth](const NodeDef& child) { return fits(child, room, depth + 1); });
-}
-// The node with that ID at or below `node`, or null.
-NodeDef* find(NodeDef& node, std::uint32_t wanted) {
-  NodeDef* found = node.id == wanted ? &node : nullptr;
-  for (std::size_t child = 0; found == nullptr && child < node.children.size(); ++child) {
-    found = find(node.children[child], wanted);
-  }
-  return found;
-}
-// Whether a saved tree is named at or below `node`.
-bool uses(const NodeDef& node, const Library& library) {
-  return library.contains(node.type) ||
-         std::ranges::any_of(node.children,
-                             [&library](const NodeDef& child) { return uses(child, library); });
-}
-// Takes the node with that ID, and all below it, out from under `node`.
-bool remove(NodeDef& node, std::uint32_t wanted) {
-  if (std::erase_if(node.children, [wanted](const NodeDef& child) { return child.id == wanted; }) >
-      0) {
-    return true;
-  }
-  return std::ranges::any_of(node.children,
-                             [wanted](NodeDef& child) { return remove(child, wanted); });
-}
-
-// What reads a literal on the wire, which carries no field names: the types of the ports of the
-// node types and the saved subtrees.
-struct Ports {
-  const Registry* registry;
-  const MissionLibrary* missions;
-  // The type of a port of a node type or a saved subtree, or null if there is no such port.
-  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-  [[nodiscard]] const Type* type(const std::string& node, const std::string& port) const {
-    const std::vector<Port>* ports = nullptr;
-    if (const NodeManifest* made = registry->find_node(node)) {
-      ports = &made->ports;
-    } else if (const TreeDef* saved = missions->find(node)) {
-      const std::optional<std::vector<Port>>& interface = saved->interface;
-      ports = interface ? &*interface : nullptr;
-    }
-    if (ports != nullptr) {
-      if (const auto found = std::ranges::find(*ports, port, &Port::name); found != ports->end()) {
-        return &found->type;
-      }
-    }
-    return nullptr;
-  }
-
-  // A binding from the wire, or why its literal is not of the shape the port takes. A literal
-  // for a port that no node has cannot be read. It is held as nothing, and the compiler says
-  // what is wrong: no such port, or no such node type.
-  [[nodiscard]] std::expected<Binding, std::string> read(const std::string& node,
-                                                         const msg::PortBinding& sent) const {
-    if (!sent.has_literal()) {
-      return sent.has_key() ? Binding{Ref{.key = sent.key()}} : Binding{};
-    }
-    const Type* wanted = type(node, sent.port());
-    if (wanted == nullptr) {
-      return Value{};
-    }
-    auto value = triton::from_wire(sent.literal(), *wanted);
-    if (!value) {
-      return std::unexpected{std::format("port '{}' {}", sent.port(), value.error())};
-    }
-    return *std::move(value);
-  }
-  // A node and all below it. A request's node has no ID yet, whatever it says.
-  [[nodiscard]] std::expected<NodeDef, std::string> read(const msg::NodeDefinition& sent) const {
-    NodeDef node{.type = sent.type(), .ports = {}, .children = {}};
-    for (const msg::PortBinding& port : sent.ports()) {
-      auto binding = read(sent.type(), port);
-      if (!binding) {
-        return std::unexpected{std::move(binding).error()};
-      }
-      node.ports.insert_or_assign(port.port(), *std::move(binding));
-    }
-    for (const msg::NodeDefinition& below : sent.children()) {
-      auto child = read(below);
-      if (!child) {
-        return child;
-      }
-      node.children.push_back(*std::move(child));
-    }
-    return node;
-  }
-  // A literal is sent as its port's type holds it: every field, in order. One that does not fit,
-  // which the compiler has refused or will, is sent as the text a file would hold, and one for a
-  // port no node has as nothing.
-  void show(msg::NodeDefinition& sent, const NodeDef& node) const {
-    sent.set_id(node.id);
-    sent.set_type(node.type);
-    for (const auto& [name, binding] : node.ports) {
-      msg::PortBinding& port = *sent.add_ports();
-      port.set_port(name);
-      if (const auto* ref = std::get_if<Ref>(&binding)) {
-        port.set_key(ref->key);
-      } else if (const auto* value = std::get_if<Value>(&binding)) {
-        msg::Value& literal = *port.mutable_literal();
-        const Type* wanted = type(node.type, name);
-        if (wanted == nullptr) {
-          continue;  // sent as nothing
-        }
-        if (const auto fitted = coerce(*value, *wanted)) {
-          triton::to_wire(*fitted, *wanted, literal);
-        } else {
-          literal.set_string_value(to_text(*value));
-        }
-      }
-    }
-    for (const NodeDef& child : node.children) {
-      show(*sent.add_children(), child);
-    }
-  }
-};
-
 // The Zenoh session, configured by the file $ZENOH_CONFIG names if it is set. Zenoh logs its
 // errors, or what $RUST_LOG asks for.
 zenoh::Session open() {
@@ -235,23 +96,17 @@ zenoh::Session::QueryableOptions complete() {
   return options;
 }
 
-template <class Reply>
-void refuse(Reply& reply, msg::ResultCode code, const std::string& message) {
-  reply.mutable_header()->set_code(code);
-  reply.mutable_header()->set_message(message);
-}
 }  // namespace
 
 struct Api::State {
   // Whose request an operation takes: anyone's, even without a header, there being always a way
   // to stop the robot. A client's, named in the header. Or only the holder of control's.
   enum class From : std::uint8_t { Anyone, Client, Holder };
-  State(const Registry& nodes, MissionLibrary& trees, const Identity& identity,
+  State(const Registry& nodes, MissionLibrary& library, const Identity& identity,
         const Tree& fallback)
       : registry{&nodes},
-        missions{&trees},
-        library{&trees.trees()},
-        ports{.registry = &nodes, .missions = &trees},
+        missions{&library},
+        trees{nodes, library},
         shapes{std::vector<Shown>{}, shape_of(fallback)},
         prefix{"poseidon/" + identity.id + "/v1/"},
         session{open()},
@@ -272,9 +127,6 @@ struct Api::State {
     summary.set_boot(whoami.boot());
     summary.set_state(msg::MISSION_STATE_IDLE);
     batch.set_boot(whoami.boot());
-    for (const Revision& tree : missions->list()) {
-      library_id(tree);
-    }
     // serve answers in this order, and a command that applies holds the rest for a tick. So a
     // stop is first: no queue of edits makes it wait. Then control, to take it from their sender.
     add("execution/stop", &State::stop, From::Anyone);
@@ -282,9 +134,10 @@ struct Api::State {
     add("catalog/identity", &State::identify);
     add("catalog/nodes", &State::list_nodes);
     add("catalog/types", &State::list_types);
-    add("library/list", &State::list_trees);
-    add("library/get", &State::get_file);
-    add("tree/get", &State::get);
+    read<msg::ListSavedTreesRequest, msg::ListSavedTreesReply>("library/list", trees,
+                                                               &api::Trees::list);
+    read<msg::GetSavedTreeRequest, msg::GetSavedTreeReply>("library/get", trees, &api::Trees::file);
+    read<msg::GetTreeRequest, msg::GetTreeReply>("tree/get", trees, &api::Trees::get);
     add("tree/edit", &State::edit, From::Holder);
     add("execution/start", &State::start, From::Holder);
     add("execution/state", &State::state);
@@ -303,17 +156,35 @@ struct Api::State {
   // Declares one operation. A payload that is not its request gets an error reply, and a request
   // without the two IDs gets INVALID_ARGUMENT, unless the operation is for anyone. An operation
   // for the holder is refused to every other client while one holds control. Everything else
-  // gets what `handle` fills in. The
-  // A start or an edit sent again under its request ID gets its first reply again. The
-  // reply is on the operation's own key, so that a query with a wildcard, which several Cores and
-  // several operations answer, gets every answer under its own name.
+  // gets what `handle` fills in. A start or an edit sent again under its request ID gets its first
+  // reply again. The reply is on the operation's own key, so that a query with a wildcard, which
+  // several Cores and several operations answer, gets every answer under its own name.
   template <class Request, class Reply>
   void add(const std::string& suffix, void (State::*handle)(Engine&, const Request&, Reply&),
+           From from = From::Client) {
+    add<Request, Reply>(
+        suffix,
+        [this, handle](Engine& engine, const Request& request, Reply& reply) {
+          (this->*handle)(engine, request, reply);
+        },
+        from);
+  }
+  // One that a subject answers by itself, without the engine.
+  template <class Request, class Reply, class Subject, class Handle>
+  void read(const std::string& suffix, Subject& subject, Handle handle) {
+    add<Request, Reply>(
+        suffix, [&subject, handle](Engine& /*engine*/, const Request& request, Reply& reply) {
+          (subject.*handle)(request, reply);
+        });
+  }
+  template <class Request, class Reply>
+  void add(const std::string& suffix, std::function<void(Engine&, const Request&, Reply&)> handle,
            From from = From::Client) {
     operations.emplace_back(
         session.declare_queryable(zenoh::KeyExpr{prefix + suffix},
                                   zenoh::channels::FifoChannel{kWaitingRequests}, complete()),
-        [this, handle, from, key = prefix + suffix](Engine& engine, zenoh::Query& query) {
+        [this, handle = std::move(handle), from, key = prefix + suffix](Engine& engine,
+                                                                        zenoh::Query& query) {
           Request request;
           Reply reply;
           const auto payload = query.get_payload();
@@ -325,16 +196,16 @@ struct Api::State {
           }
           if (from != From::Anyone && (request.header().client_id().size() != 16 ||
                                        request.header().request_id().size() != 16)) {
-            refuse(reply, msg::RESULT_CODE_INVALID_ARGUMENT,
+            refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
                    "the header needs a client_id and a request_id");
           } else if (from != From::Holder) {
-            (this->*handle)(engine, request, reply);
+            handle(engine, request, reply);
           } else if (!again(request.header(), key, reply)) {
             if (!holder.empty() && holder != request.header().client_id()) {
-              refuse(reply, msg::RESULT_CODE_PERMISSION_DENIED,
+              refuse(*reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED,
                      "another client holds control of this Core");
             } else {
-              (this->*handle)(engine, request, reply);
+              handle(engine, request, reply);
             }
             answered.back().second = reply.SerializeAsString();
           }
@@ -377,7 +248,7 @@ struct Api::State {
       describe(listed, node.name, kKinds.at(std::to_underlying(node.kind)), node.ports);
       listed.set_description(node.description);
     }
-    for (const auto& [name, tree] : ports.missions->newest()) {
+    for (const auto& [name, tree] : missions->newest()) {
       if (tree->interface) {
         describe(*reply.add_nodes(), name, msg::NODE_KIND_SUBTREE, *tree->interface);
       }
@@ -391,220 +262,41 @@ struct Api::State {
     }
     reply.set_type_table_hash(whoami.type_table_hash());
   }
-  void list_trees(Engine& /*engine*/, const msg::ListSavedTreesRequest& /*request*/,
-                  msg::ListSavedTreesReply& reply) {
-    for (const Revision& tree : missions->list()) {
-      show(*reply.add_trees(), tree);
-    }
-  }
-  // The ID of a revision until the Core restarts, given at its first use.
-  std::uint32_t library_id(const Revision& tree) {
-    const auto [known, added] =
-        ids.try_emplace(tree.key(), static_cast<std::uint32_t>(saved.size() + 1));
-    if (added) {
-      saved.push_back(tree);
-    }
-    return known->second;
-  }
-  void show(msg::SavedTree& listed, const Revision& tree) {
-    listed.set_library_id(library_id(tree));
-    listed.set_name(tree.name);
-    listed.set_hash(tree.hash);
-    const bool subtree = library->at(tree.key()).interface.has_value();
-    listed.set_kind(subtree ? msg::TREE_KIND_SUBTREE : msg::TREE_KIND_MISSION);
-    const auto draft = drafts.find(listed.library_id());
-    listed.set_revision(draft == drafts.end() ? 1 : draft->second.revision);
-  }
-  // NOLINTNEXTLINE(readability-make-member-function-const): the shape of every operation
-  void get_file(Engine& /*engine*/, const msg::GetSavedTreeRequest& request,
-                msg::GetSavedTreeReply& reply) {
-    const auto found = std::ranges::find(saved, request.hash(), &Revision::hash);
-    if (request.hash().empty() || found == saved.end()) {
-      refuse(reply, msg::RESULT_CODE_NOT_FOUND, "no saved tree has that hash");
-    } else {
-      reply.set_file(missions->file(*found));
-    }
-  }
-  void save(Engine& /*engine*/, const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply) {
-    if (!missions->keeps()) {
-      refuse(reply, msg::RESULT_CODE_NOT_WRITABLE,
-             "this Core has no folder to save in: its platform file has no core setting 'state'");
-      return;
-    }
-    worked = true;
-    try {
-      if (const auto tree = missions->save(request.file())) {
-        // It starts as it was saved, without the edits made here. A flying one keeps them, and its
-        // revision in the reply says so.
-        if (const std::uint32_t known = library_id(*tree);
-            summary.state() != msg::MISSION_STATE_RUNNING || summary.library_id() != known) {
-          drafts.erase(known);
-        }
-        show(*reply.mutable_tree(), *tree);
-      } else {
-        invalid(reply, tree.error());
-      }
-    } catch (const std::exception& error) {  // the disk is full, or gone: nothing changed
-      refuse(reply, msg::RESULT_CODE_INTERNAL, error.what());
-    }
-  }
-
-  // The draft of the mission with that library ID, made at its first use. Null, and the reply
-  // says why, if no mission has that ID or its subtrees do not expand.
-  template <class Reply>
-  Draft* draft(std::uint32_t wanted, Reply& reply) {
-    const TreeDef* mission =
-        wanted - 1 < saved.size() ? &library->at(saved[wanted - 1].key()) : nullptr;
-    if (mission == nullptr) {
-      refuse(reply, msg::RESULT_CODE_NOT_FOUND, "no saved tree has that library ID");
-    } else if (mission->interface) {
-      refuse(reply, msg::RESULT_CODE_WRONG_KIND, "'" + mission->name + "' is a subtree");
-    } else if (const auto found = drafts.find(wanted); found != drafts.end()) {
-      return &found->second;
-    } else if (auto whole = expand(*mission, *library, *registry); !whole) {
-      invalid(reply, whole.error());
-    } else {
-      Draft& made = drafts[wanted];
-      made.def = *std::move(whole);
-      number(made.def.root, made, nullptr);
-      return &made;
-    }
-    return nullptr;
-  }
-  template <class Reply>
-  static void invalid(Reply& reply, const std::vector<std::string>& why) {
-    std::string errors;
-    for (const std::string& error : why) {
-      errors += error + '\n';
-    }
-    refuse(reply, msg::RESULT_CODE_VALIDATION_FAILED, errors);
-  }
-
-  void get(Engine& /*engine*/, const msg::GetTreeRequest& request, msg::GetTreeReply& reply) {
-    if (const Draft* mission = draft(request.library_id(), reply)) {
-      reply.mutable_tree()->set_name(mission->def.name);
-      reply.mutable_tree()->set_library_id(request.library_id());
-      reply.mutable_tree()->set_revision(mission->revision);
-      ports.show(*reply.mutable_tree()->mutable_root(), mission->def.root);
-    }
-  }
-  // Every op on a copy, then the compiler. Only a result that compiles becomes the draft, and
-  // the running mission if this is it.
+  // A running mission takes the edit first, or nothing changes.
   void edit(Engine& engine, const msg::EditTreeRequest& request, msg::EditTreeReply& reply) {
-    Draft* mission = draft(request.library_id(), reply);
-    if (mission == nullptr) {
+    auto made = trees.edit(request, reply);
+    if (!made) {
       return;
     }
-    reply.set_revision(mission->revision);  // unless the edit applies: also the one to read
-    if (request.base_revision() != mission->revision) {
-      refuse(reply, msg::RESULT_CODE_STALE_REVISION, "the mission is at another revision");
-      return;
-    }
-    if (request.ops_size() == 0) {  // nothing to do is no new revision
-      return;
-    }
-    Draft next = *mission;
-    if (request.ops_size() > kMaxOps) {
-      refuse(reply, msg::RESULT_CODE_INVALID_ARGUMENT, "an edit has at most 256 ops");
-      return;
-    }
-    for (const msg::EditOp& change : request.ops()) {
-      if (const std::string wrong = apply(next, change, reply); !wrong.empty()) {
-        refuse(reply, msg::RESULT_CODE_INVALID_ARGUMENT, wrong);
-        reply.clear_assigned();
-        return;
-      }
-    }
-    auto tree = compile(next.def, *registry);
-    if (!tree) {
-      invalid(reply, tree.error());
-      reply.clear_assigned();
-      return;
-    }
-    ++next.revision;
     if (summary.state() == msg::MISSION_STATE_RUNNING &&
         summary.library_id() == request.library_id()) {
-      std::vector<Shown> shape = shape_of(*tree);
+      std::vector<Shown> shape = shape_of(made->tree);
       try {
-        if (!engine.edit(std::move(*tree))) {  // no op changes a key, so this is a bug in the Core
-          refuse(reply, msg::RESULT_CODE_INTERNAL, "the running mission did not take the edit");
+        if (!engine.edit(std::move(made->tree))) {  // no op changes a key: a bug in the Core
+          refuse(*reply.mutable_header(), msg::RESULT_CODE_INTERNAL,
+                 "the running mission did not take the edit");
           reply.clear_assigned();
           return;
         }
       } catch (const std::exception& error) {  // a node that cannot be made: nothing changed
-        invalid(reply, {error.what()});
+        invalid(*reply.mutable_header(), {error.what()});
         reply.clear_assigned();
         return;
       }
       edited = std::move(shape);
-      summary.set_revision(next.revision);
+      summary.set_revision(made->draft.revision);
       commander = request.header().client_id();
       commanded = true;
       reply.set_live(true);
     }
-    *mission = std::move(next);
-    reply.set_revision(mission->revision);
+    reply.set_revision(made->draft.revision);
+    trees.keep(request.library_id(), std::move(made->draft));
   }
-  // Puts the nodes of each saved subtree the node names in the place of its name, as the mission
-  // had it done at its first read. Returns what is wrong with a use, or nothing.
-  [[nodiscard]] std::string inlined(NodeDef& node) const {
-    if (const auto errors = ports.missions->pin(node); !errors.empty()) {
-      return errors.front();
-    }
-    if (!uses(node, *library)) {
-      return {};
-    }
-    auto whole = expand({.name = "", .keys = {}, .root = node}, *library, *registry);
-    if (!whole) {
-      return whole.error().front();
-    }
-    if (!whole->keys.empty()) {  // engine.edit takes no new keys
-      return "a subtree with keys of its own cannot be inserted yet";
-    }
-    node = std::move(whole->root);
-    return {};
-  }
-  // One op on the draft. Returns what is wrong with it, or nothing.
-  std::string apply(Draft& next, const msg::EditOp& change, msg::EditTreeReply& reply) const {
-    NodeDef& root = next.def.root;
-    if (change.has_set()) {
-      NodeDef* node = find(root, change.set().node());
-      if (node == nullptr) {
-        return "set: no such node";
-      }
-      const auto binding = ports.read(node->type, change.set().binding());
-      if (!binding) {
-        return "set: " + binding.error();
-      }
-      node->ports.erase(change.set().binding().port());
-      if (!std::holds_alternative<Unbound>(*binding)) {
-        node->ports.emplace(change.set().binding().port(), *binding);
-      }
-    } else if (change.has_insert()) {
-      NodeDef* parent = find(root, change.insert().parent());
-      if (parent == nullptr) {
-        return "insert: no such parent";
-      }
-      auto node = ports.read(change.insert().node());
-      if (!node) {
-        return "insert: " + node.error();
-      }
-      if (const std::string wrong = inlined(*node); !wrong.empty()) {
-        return "insert: " + wrong;
-      }
-      number(*node, next, reply.mutable_assigned());
-      const std::size_t position =
-          std::min<std::size_t>(change.insert().position(), parent->children.size());
-      parent->children.insert(parent->children.begin() + static_cast<std::ptrdiff_t>(position),
-                              *std::move(node));
-      // Checked here and not left to the compiler, so that no later op walks an oversize tree.
-      if (std::size_t room = kMaxNodes; !fits(root, room)) {
-        return "insert: the tree would be too large or too deep";
-      }
-    } else if (!change.has_remove() || !remove(root, change.remove().node())) {
-      return change.has_remove() ? "remove: no such node below the root" : "an op is empty";
-    }
-    return {};
+
+  void save(Engine& /*engine*/, const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply) {
+    worked = true;
+    const bool flies = summary.state() == msg::MISSION_STATE_RUNNING;
+    trees.save(request, reply, flies ? summary.library_id() : 0);
   }
 
   // Control goes to the client the request names. Any client takes it for itself, which is also
@@ -613,9 +305,10 @@ struct Api::State {
                msg::SetControlReply& reply) {
     const std::string& sender = request.header().client_id();
     if (!request.holder().empty() && request.holder().size() != sender.size()) {
-      refuse(reply, msg::RESULT_CODE_INVALID_ARGUMENT, "holder is a client ID or empty");
+      refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
+             "holder is a client ID or empty");
     } else if (request.holder() != sender && holder != sender) {
-      refuse(reply, msg::RESULT_CODE_PERMISSION_DENIED,
+      refuse(*reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED,
              "only the holder passes control on or gives it up");
     } else if (request.holder() != holder) {
       holder = request.holder();
@@ -630,7 +323,7 @@ struct Api::State {
   void start(Engine& engine, const msg::StartMissionRequest& request,
              msg::StartMissionReply& reply) {
     const std::uint32_t wanted = request.library_id();
-    const Draft* mission = draft(wanted, reply);
+    const api::Draft* mission = trees.draft(wanted, *reply.mutable_header());
     const bool busy = summary.state() == msg::MISSION_STATE_RUNNING;
     if (mission == nullptr) {
       return;
@@ -640,7 +333,7 @@ struct Api::State {
       reply.set_outcome(msg::OUTCOME_NO_EFFECT);
     } else if (busy) {
       reply.set_active_library_id(summary.library_id());
-      refuse(reply, msg::RESULT_CODE_BUSY, "another mission is running");
+      refuse(*reply.mutable_header(), msg::RESULT_CODE_BUSY, "another mission is running");
     } else {
       launch(engine, *mission, wanted, reply);
     }
@@ -648,18 +341,18 @@ struct Api::State {
       commander = request.header().client_id();
     }
   }
-  void launch(Engine& engine, const Draft& mission, std::uint32_t wanted,
+  void launch(Engine& engine, const api::Draft& mission, std::uint32_t wanted,
               msg::StartMissionReply& reply) {
     auto tree = compile(mission.def, *registry);
     if (!tree) {
-      invalid(reply, tree.error());
+      invalid(*reply.mutable_header(), tree.error());
       return;
     }
     std::vector<Shown> shape = shape_of(*tree);
     try {
       engine.start(std::move(*tree));
     } catch (const std::exception& error) {  // a node that cannot be made: nothing changed
-      invalid(reply, {error.what()});
+      invalid(*reply.mutable_header(), {error.what()});
       return;
     }
     shapes[0] = std::move(shape);
@@ -757,12 +450,8 @@ struct Api::State {
   }
 
   const Registry* registry;
-  MissionLibrary* missions;
-  const Library* library;  // the trees of `missions`
-  Ports ports;
-  std::vector<Revision> saved;               // by library ID - 1
-  std::map<std::string, std::uint32_t> ids;  // the library ID of a revision, by its key
-  std::map<std::uint32_t, Draft> drafts;     // by library ID: the missions used since boot
+  const MissionLibrary* missions;
+  api::Trees trees;
   std::array<std::vector<Shown>, 2> shapes;  // of the mission, of the fallback tree
   std::vector<Shown> edited;  // of the mission once the engine reports the edit it has taken
   msg::GetIdentityReply whoami;
@@ -796,7 +485,7 @@ Api::~Api() = default;
 
 std::string Api::mission() const {
   const std::uint32_t started = state_->summary.library_id();
-  return started == 0 ? "" : state_->saved.at(started - 1).name;
+  return started == 0 ? "" : state_->trees.name(started);
 }
 
 void Api::serve(Engine& engine) {

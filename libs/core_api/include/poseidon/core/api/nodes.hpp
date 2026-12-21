@@ -1,0 +1,42 @@
+#pragma once
+
+#include <expected>
+#include <string>
+
+#include "poseidon/core/engine/tree.hpp"
+#include "poseidon/core/library.hpp"
+#include "poseidon/registry.hpp"
+#include "poseidon/triton/v1/triton.pb.h"
+#include "poseidon/value.hpp"
+
+namespace poseidon::api {
+namespace msg = triton::v1;
+
+// Reads and shows the nodes of a mission on the wire. A literal there carries no field names, so
+// it is read by the type of its port, on a node type or a saved subtree.
+class Nodes {
+ public:
+  // Both must outlive this.
+  Nodes(const Registry& registry, const MissionLibrary& library)
+      : registry_{&registry}, library_{&library} {}
+  // A binding from the wire, or why its literal is not of the shape the port takes. A literal
+  // for a port that no node has cannot be read. It is held as nothing, and the compiler says
+  // what is wrong: no such port, or no such node type.
+  [[nodiscard]] std::expected<Binding, std::string> read(const std::string& node,
+                                                         const msg::PortBinding& sent) const;
+  // A node and all below it. A request's node has no ID yet, whatever it says.
+  [[nodiscard]] std::expected<NodeDef, std::string> read(const msg::NodeDefinition& sent) const;
+  // A literal is sent as its port's type holds it: every field, in order. One that does not fit,
+  // which the compiler has refused or will, is sent as the text a file would hold, and one for a
+  // port no node has as nothing.
+  void show(msg::NodeDefinition& sent, const NodeDef& node) const;
+
+ private:
+  // The type of a port of a node type or a saved subtree, or null if there is no such port.
+  [[nodiscard]] const Type* type(const std::string& node, const std::string& port) const;
+
+  const Registry* registry_;
+  const MissionLibrary* library_;
+};
+
+}  // namespace poseidon::api
