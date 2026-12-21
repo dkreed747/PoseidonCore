@@ -773,11 +773,11 @@ struct ResumeTest : EngineTest {
   }
   // Fails when example.pos goes silent. Under it: a step that raises a flag, then `lines` lines
   // beside a step that ends at once, then a step that needs the flag.
-  static NodeDef guarded(bool resumes = true) {
+  static NodeDef guarded(bool repeats = false) {
     return node(
         "Sequence", {{"memory", false}},
         {node("Sees", {{"pos", Ref{"example.pos"}}}),
-         node("Sequence", {{"resume", resumes}},
+         node("Sequence", {{"repeat_on_resume", repeats}},
               {node("Raise", {{"flag", Ref{"up"}}}),
                node("Parallel", {}, {node("Raise"), node("Lines", {{"lines", std::int64_t{9}}})}),
                node("IsTrue", {{"flag", Ref{"up"}}})})});
@@ -813,13 +813,25 @@ TEST_F(ResumeTest, AFailedMissionGoesOnWithNewNodesAndRepeatsNothingThatHadFinis
   EXPECT_TRUE(second.progress().nodes.empty());  // nothing is left of a success
 }
 
-TEST_F(ResumeTest, ASequenceThatDoesNotResumeRepeatsItsStepsAndKeepsTheInterruptedOne) {
-  start(guarded(false), up);
+TEST_F(ResumeTest, ASequenceThatRepeatsOnResumeRunsItsFinishedStepsAndKeepsTheInterruptedOne) {
+  start(guarded(true), up);
   run(3);  // interrupted, as by a crash: the progress of a mission that runs
-  resume(guarded(false), up);
+  resume(guarded(true), up);
   EXPECT_EQ(run_second(1), Status::Running);
   EXPECT_EQ(faults(), (std::vector<std::string>{"3 raised", "6 start", "6 line 4"}));
   EXPECT_EQ(run_second(), Status::Success);
+}
+
+TEST_F(ResumeTest, ARepeatedStepThatTakesTimeLeavesTheInterruptedLegsWhereTheyAre) {
+  const auto lines = [](int count) { return node("Lines", {{"lines", std::int64_t{count}}}); };
+  const NodeDef root = node("Sequence", {{"repeat_on_resume", true}},
+                            {lines(2), node("Sequence", {}, {node("Raise"), lines(9)})});
+  start(root);
+  run(4);  // the first step ends in the second, which flies line 1 too
+  resume(root);
+  EXPECT_EQ(run_second(3), Status::Running);
+  EXPECT_EQ(faults(), (std::vector<std::string>{"1 start", "1 line 1", "1 line 2", "4 start",
+                                                "4 line 4", "4 line 5"}));
 }
 
 TEST_F(ResumeTest, AMissionThatFailsAgainBeforeItReachesItsPlaceStillHasIt) {

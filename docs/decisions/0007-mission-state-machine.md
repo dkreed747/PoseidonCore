@@ -22,7 +22,7 @@ stateDiagram-v2
 | 4 | "Starts again" | **D** Where it was: a finished leg stays finished and the interrupted one starts afresh. New node objects, the same arguments |
 | 5 | Progress | **D** The Core owns it: how each child ended, each node's `State<T>` members, and every key of the mission. All of it is saved, with nothing to mark |
 | 5a | What a node keeps | Only its `State<T>`. An action that declares one goes on from it, by way of `on_start`. A plain member, such as a device handle, is made anew with the node |
-| 5b | Steps to repeat | `resume: false` on a `Sequence` or a `Fallback` runs its finished children again, then the interrupted one from its `State` |
+| 5b | Steps to repeat | `repeat_on_resume: true` on a `Sequence` or a `Fallback` runs its finished children again, then the interrupted one from its `State` |
 | 5c | A node that gave up | It gets its tries back: a `Fallback` tries all its children again, a `Retry` has all its runs, a `Timeout` all its time. Otherwise the mission would fail again at once |
 | 6 | Tries | `recoveries` in the platform file, default 3. A mission that then runs clean for 60 s gets them back |
 | 7 | `restart:` setting | `resume` (default, this ADR), `idle` |

@@ -13,7 +13,7 @@ class Chain : public Composite {
  public:
   Status tick(TickContext& ctx) override {
     // Only the first tick of a mission that resumes finds children that have ended before it.
-    if (!std::exchange(ticked_, true) && !resume_(ctx)) {
+    if (!std::exchange(ticked_, true) && repeat_on_resume_(ctx)) {
       ctx.clear_child_results();
     }
     const bool memory = memory_(ctx);
@@ -30,11 +30,11 @@ class Chain : public Composite {
 
  private:
   In<bool> memory_{this, "memory",
-                   "Resume at the running child instead of re-checking from the first.", true};
-  In<bool> resume_{this, "resume",
-                   "When a failed or interrupted mission resumes, go past the children that had "
-                   "finished. False: run them again, then go on with the one that had not.",
-                   true};
+                   "Go on at the running child instead of re-checking from the first.", true};
+  In<bool> repeat_on_resume_{this, "repeat_on_resume",
+                             "When a failed or interrupted mission resumes, run the finished "
+                             "children again, then go on with the one that was interrupted.",
+                             false};
   bool ticked_ = false;
 };
 

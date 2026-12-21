@@ -59,10 +59,21 @@ where it was, with new node objects.
 | --- | --- | --- |
 | A node starts with its `State` as declared | Each run, also after it was preempted. Declared `Lasts::Mission`, it is never cleared | `EngineTest.EachRunOfANodeStartsWithItsStateAsDeclared` |
 | A mission that resumes repeats nothing that had finished | A finished child is not ticked. An unfinished one starts, an action by `on_start`, with the `State` it had. The mission's own keys have their values | `ResumeTest.AFailedMissionGoesOnWithNewNodesAndRepeatsNothingThatHadFinished` |
-| A `Sequence` or `Fallback` with `resume: false` runs its finished children again | For a step such as "sonar on". The interrupted child still goes on from its `State` | `ResumeTest.ASequenceThatDoesNotResumeRepeatsItsStepsAndKeepsTheInterruptedOne` |
+| A `Sequence` or `Fallback` with `repeat_on_resume: true` runs its finished children again | For a step such as "sonar on", see below. The interrupted child still goes on from its `State` | `ResumeTest.ASequenceThatRepeatsOnResumeRunsItsFinishedStepsAndKeepsTheInterruptedOne` |
 | A node that gave up has its tries back | `Fallback`, `Retry`, `Timeout` | `ResumeTest.AFailedStepRunsAgainAndAFallbackTriesAllItsChildrenAgain`, `StandardPlugin.RetryAndRepeatGoOnCountingWhenTheMissionResumes` |
 | `Timeout` counts the time its child ran, not the time between | | `StandardPlugin.TimeoutHasTheTimeItHadLeftWhenTheMissionResumes` |
 | `OneShot` runs its child once a mission, however often that resumes | Interrupted midway, the child runs again | `StandardPlugin.OneShotDoesNotRunItsChildAgainWhenTheMissionResumes` |
+
+A finished check, such as "GPS fixed", is not asked again either. Repeat it on resume, or put it in a
+`Sequence` without memory, which asks every tick.
+
+`repeat_on_resume` repeats every finished child of its own node, so give the legs a `Sequence` of
+their own. Here a mission is interrupted in its survey, at line 3:
+
+| `Sequence` with `repeat_on_resume: true` over | On resume |
+| --- | --- |
+| sonar on, `Sequence` [leg 1, leg 2, survey], sonar off | Sonar on, the survey from line 3, sonar off |
+| sonar on, leg 1, leg 2, survey, sonar off | Sonar on, **legs 1 and 2 again**, the survey from line 3, sonar off |
 
 Today only a caller of the engine can resume a mission. The Core does not yet write progress to disk
 or recover by itself (#35).

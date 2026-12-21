@@ -107,7 +107,8 @@ class TickContext {
   // does not tick again is stopped by the engine, so a node never stops a child itself.
   [[nodiscard]] virtual std::size_t child_count() const = 0;
   virtual Status tick_child(std::size_t index) = 0;
-  // How the child ended in this run of the node, Success or Failure. Nothing if it has not. The
+  // How the child ended in this run of the node, Success or Failure. Nothing while it runs, or
+  // if it has not run. The
   // Core keeps it through a live edit that moves the child, and when a mission resumes, so a
   // composite asks here which child is next instead of counting.
   [[nodiscard]] virtual std::optional<Status> child_result(std::size_t index) const = 0;
@@ -272,18 +273,34 @@ class Out : detail::Fixed {
   std::size_t index_;
 };
 
-// What a node has done so far, as a member beside its ports, of any type a port can have:
-//   State<int> line_{this};                                         // starts at int{}, 0
-//   State<double> flown_{this, 1.5};                                // starts at 1.5
-//   State<std::optional<bool>> dropped_{this, {}, Lasts::Mission};  // once per mission
-// and used like a pointer to its value: `++*line_`, `done_->size()`.
+// What a node has done so far, as a member beside its ports, of any type a port can have. It is
+// used like a pointer to its value. A survey that goes on at its line when the mission resumes:
+//   class Survey : public poseidon::Action {
+//    public:
+//     Status on_start(TickContext& ctx) override {
+//       sonar_.open();  // a plain member is made anew, so it is set here. line_ is not
+//       return on_tick(ctx);
+//     }
+//     Status on_tick(TickContext& ctx) override {
+//       if (sonar_.flown(*line_)) {
+//         ++*line_;
+//       }
+//       return *line_ >= lines_(ctx) ? Status::Success : Status::Running;
+//     }
+//    private:
+//     In<int> lines_{this, "lines", "How many to fly"};
+//     State<int> line_{this};  // from 0. `line_{this, 1}` is from 1
+//     Sonar sonar_;
+//   };
 //
-// The Core owns it. It is as declared when the node starts, so a node never clears it. It outlives
-// a live edit of the node's ports and is saved with the mission: a mission that failed or was
-// interrupted resumes with a new node object whose States are as they were left. An Action resumes
-// with on_start. So keep here what must not be done twice, and anything else in a plain member that
-// on_start sets. Two limits:
-// - After a live edit it meets ports with other values: a line number may be past the last line.
+// The Core owns it. Each run of the node finds it as declared, or each mission with
+// `State<bool> dropped_{this, false, Lasts::Mission}`. It outlives a live edit of the node's ports
+// and is saved with the mission: one that failed or was interrupted resumes with a new node object,
+// whose on_start finds the State as it was left. So keep here what must not be done twice, and:
+// - Do not set it in on_start. That works until a mission resumes, and then loses the progress.
+// - If it is why you return Failure, set it back first, as in `*misses_ = 0`. Or the mission fails
+//   again at once each time it resumes.
+// - After a live edit it meets ports with other values: a line may be past the last one.
 // - Never keep ctx.now() here. The clock is another one after a restart: keep a length of time.
 template <class T>
 class State final : public detail::AnyState {

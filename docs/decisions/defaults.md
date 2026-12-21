@@ -30,7 +30,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | Question | Taken | The other way |
 | --- | --- | --- |
 | A running action's `State` when an edit changes its ports | Kept, so a survey goes on at its line when only its speed changed. The author checks the line still exists | Cleared, so a survey starts at line 1 for any edit |
-| Steps to run again after a recovery | `resume: false` on the `Sequence` or `Fallback` around them. The default goes past them | A mark on each step |
+| Steps to run again after a recovery | `repeat_on_resume: true` on the `Sequence` or `Fallback` around them. The default goes past them | A mark on each step |
 | A `Fallback`, `Retry` or `Timeout` that gave up and failed the mission | Has all its tries or time again when the mission resumes | Fails at once, until the mission's own tries are spent |
 
 ## Types
