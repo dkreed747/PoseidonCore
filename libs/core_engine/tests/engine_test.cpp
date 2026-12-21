@@ -502,7 +502,7 @@ TEST_F(EngineTest, ASubtreesPortTakesWhatANodesPortTakes) {
        std::vector<Case>{{"GoTo", {{"target", 5}, {"arrived", Ref{"flag"}}}, ""},
                          {"GoTo", {{"target", 5}, {"speed", Unbound{}}}, ""},
                          {"Sees", {}, ""},
-                         {"Sees", {{"pos", Ref{"nav.pos"}}}, ""}}) {
+                         {"Sees", {{"pos", Ref{"example.pos"}}}, ""}}) {
     EXPECT_EQ(refusals(type, ports), (std::pair{refusal, refusal}));
   }
   // An optional output may write nothing, which a key of its item cannot hold.
