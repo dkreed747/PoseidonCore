@@ -16,36 +16,51 @@ flowchart LR
 
 ```proto
 message StartMissionRequest {
-  option (operation) = {key: "execution/start" request_max: 4096 reply_max: 256 within_s: 60};
+  option (operation) = {key: "execution/start" request_max: 4096 least: 64 within_s: 60};
 ```
 
 | # | Call | Decision |
 | --- | --- | --- |
-| 1 | The label | **D** Every operation is labelled with the capacity it needs. As a Protobuf option on its request, so it is in the contract and any language reads it |
-| 2 | What it says | Largest request, largest reply, and the seconds the answer is of use. No classes such as "bulk": an operation fits if the path carries both within that time |
-| 3 | One number, three uses | The server refuses a larger request before it parses it (#80), the client takes its timeout from it (#131), and the mesh drops a command that is older |
-| 4 | What the operator sees | **D** What the path and their role allow. The rest stays visible, with the reason. The CLI refuses at once: `library/save needs 87 min on this path` |
-| 5 | How a client knows | Each Core publishes its peers and the capacity of the path to each: the same list as `team.peers` |
-| 6 | A robot out of the client's reach | The Core with the best path to it answers on that robot's own keys and carries the request. Clients do not change |
-| 7 | Who may command | Only the robot commanded decides. The request names the operator it came from. The carrier is not asked and gains no rights |
-| 8 | On a slow link | A start names a mission by the first 8 bytes of its hash. Robots, operators and requests have 2-byte numbers there. So load missions while the link is fast, and start them by name when it is slow |
-| 9 | No path at all | The request is refused at once. With a wait, `--wait 10m`, the mesh holds it until it arrives or runs out. A late command never runs |
-| 10 | Sent twice | The reply cache answers a repeat (ADR 0012), also when it comes by another path |
-| 11 | Stop | Goes ahead of everything on every hop, from anyone, and is repeated until the robot confirms it |
-| 12 | The lease | Lasts at least three round trips of the path. The 10 s of ADR 0003 would lapse between two frames of sound |
-| 13 | Reading and writing keys | A client may read any world key. It may write only a key that the mission declares as set by the operator, and only while it holds control. So telemetry and commands keep their one writer |
+| 1 | Labels | **D** Every operation is labelled with the capacity it needs |
+| 2 | Where | A Protobuf option on its request, so it is in the contract and any language reads it |
+| 3 | What it says | The largest request the server takes, the least bytes a useful request and reply need, and the seconds the answer is of use. No classes such as "bulk" |
+| 4 | What the operator sees | **D** What the path and their role allow |
+| 5 | How that is judged | Offered: `least` arrives in time. Sent: this request, at its real size. A reply that turns out too large is refused by the robot, with its time. The rest stays visible with the reason, and the CLI refuses at once: `library/save needs 87 min on this path` |
+| 6 | One label, three uses | The server refuses a larger request before it parses it (#80), the client takes its timeout from it (#131), and the mesh drops a command that is older |
+| 7 | How a client knows | Each Core publishes its peers and the capacity of the path to each: the same list as `team.peers` |
+| 8 | A robot out of the client's reach | Every Core that knows it answers on that robot's own keys: it carries the request, or says at once that it has no path. The client library asks them all and takes the first real answer |
+| 9 | Who may command | Only the robot commanded decides. The request names the operator it came from. The carrier is not asked and gains no rights |
+| 10 | Sent twice, or by two paths | The robot's reply cache answers a repeat (ADR 0012), a stop's too, so an old stop cannot end a newer mission |
+| 11 | Overtaking | A start or an edit given before the last stop that the robot obeyed is refused, whoever sent it. A robot in the middle drops those that wait when a stop passes. The age in the frame says when each was given |
+| 12 | No path | A command other than stop is refused at once. With `--wait 10m` the mesh holds it that long, in place of the label's seconds. A late one never runs |
+| 13 | The lease | Lasts at least three round trips of the path: the 10 s of ADR 0003 would lapse between two frames of sound. Once lapsed, the last holder's next command takes control back, if nobody else has. So a dive or a wait does not lose it |
+| 14 | On a slow link | A start names a mission by the first 8 bytes of its hash. So load missions while the link is fast, and start them when it is slow |
+| 15 | Reading and writing keys | A client may read any world key. It may write only a key that the mission declares as set by the operator, and only while it holds control. So telemetry and commands keep their one writer |
+
+## Stop
+
+| # | Call | Decision |
+| --- | --- | --- |
+| 16 | From whom | Anyone, always (ADR 0003) |
+| 17 | Which way | Over every link and path at once, ahead of everything. The one exception to "always the best link". **Asked of Devon, not answered yet** |
+| 18 | Until when | Repeated until the robot confirms it, in at most one frame of three, so it cannot fill the link. The operator sees "not confirmed". It ends after 10 minutes, or when the operator calls it off |
+| 19 | No path | Held for those 10 minutes, unlike other commands |
+
+A robot out of everyone's reach cannot be stopped from outside. Its constraints, its fallback and
+its platform cover that time.
 
 ## What fits over sound
 
-100 bit/s, 32-byte frames, one hop, nobody else speaking:
+100 bit/s in 32-byte frames, one way over one hop:
 
 | Operation | Bytes | Takes |
 | --- | --- | --- |
 | Stop, start, state, a small key | one frame | 2.6 s |
-| The start request as it is today | 72 | 5.8 s |
+| A start in Triton's own form, with a 32-byte hash and two UUIDs | 72, three frames | 7.7 s |
 | Save a 64 KiB mission | 65,536 | 87 min |
 
-Three robots taking turns wait about 10 s for each frame.
+An operator waits for the answer too. With three robots taking turns that is up to about 20 s, and
+more for each hop.
 
 ## Revisit when
 

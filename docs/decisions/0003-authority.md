@@ -23,7 +23,7 @@ stateDiagram-v2
 | 3 | Stop | Accepted from anyone, listed or not, always |
 | 4 | Unlisted client | Reads only |
 | 5 | Roles | Three, ordered: `observer`, `operator`, `supervisor`. Only a supervisor sets constraints (ADR 0006) |
-| 6 | Lease | `lease_seconds` in the file, default 10. Any request from the holder renews it. Clients send `authority/renew` when otherwise quiet. Longer on a slow path (ADR 0020 row 12) |
+| 6 | Lease | `lease_seconds` in the file, default 10. Any request from the holder renews it. Clients send `authority/renew` when otherwise quiet. Longer on a slow path (ADR 0020 row 13) |
 | 7 | No authority file | The Core serves reads and stop only, and says so at start. The demo ships a file |
 | 8 | After a restart | Control is unheld. The restart policy flies without a holder |
 | 9 | Core as principal | A peer Core or an agent is a principal like any other, with a role. Nothing in the rules names a kind |

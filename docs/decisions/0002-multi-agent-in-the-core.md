@@ -44,7 +44,7 @@ flowchart LR
 - Demand is per loaded mission (and its fallback), never per ticked node. Unsubscribed topics are not sent.
 - Source filters are Zenoh key expressions, so routers drop unwanted traffic.
 - Each topic declares priority, max rate and max size. The Core picks the link (ADR 0019).
-- Staleness is the expiry, for replicas and for store-and-forward. Instance count is capped (R15).
+- Staleness decides what a port reads, not what the mesh keeps (ADR 0019 row 15). Instance count is capped (R15).
 - Fusing duplicates (two peers see one contact) is domain logic, not Core.
 
 ## Types
