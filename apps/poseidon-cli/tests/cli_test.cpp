@@ -240,6 +240,20 @@ TEST_F(CliTest, PrintsAnIntTooLargeForItsPortAndSaysTheRange) {
   EXPECT_EQ(done("set large 1 n=3"), "large is at revision 2\n");
 }
 
+// By the text `trees` prints, as in a mission file.
+TEST_F(CliTest, InsertsOneRevisionOfASubtree) {
+  await("state", "idle");
+  const std::string trees = done("trees");
+  std::smatch line;
+  ASSERT_TRUE(std::regex_search(trees, line, std::regex{"LoiterFor@[0-9a-f]{6}"})) << trees;
+  const std::string ports = " 'center={north: 2}' seconds=1";
+  EXPECT_TRUE(done("insert demo 1 end " + line.str() + ports).starts_with("demo is at revision 2"));
+  EXPECT_NE(done("tree demo").find("Loiter center={north: 2.0,"), std::string::npos);
+  EXPECT_NE(poseidon("insert demo 1 end LoiterFor@00000000" + ports)
+                .second.find("no revision 'LoiterFor@00000000' is saved here"),
+            std::string::npos);
+}
+
 TEST_F(CliTest, SaysWhatItCannotDo) {
   EXPECT_TRUE(done("--help").starts_with("usage: poseidon"));
   for (const char* wrong :

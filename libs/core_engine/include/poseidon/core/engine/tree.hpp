@@ -43,7 +43,7 @@ inline constexpr std::size_t kMaxDepth = 100;
 // tree, down to every subtree in it.
 struct Revision {
   std::string name;
-  std::uint64_t hash = 0;  // 0: the tree is not saved, because it does not compile
+  std::uint64_t hash = 0;  // 0: not saved, as it or a subtree it uses does not compile
   // What a node names it by: `LoiterFor@3fa9c2e1b0d4c7a8`, or the name alone if it is not saved.
   [[nodiscard]] std::string key() const;
   bool operator==(const Revision&) const = default;

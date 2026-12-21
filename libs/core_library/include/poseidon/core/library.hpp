@@ -32,7 +32,8 @@ class MissionLibrary {
   std::expected<Revision, std::vector<std::string>> save(std::string_view file);
   // Makes each node that names a subtree name one revision of it: the newest for a bare name, and
   // the one it fits for the first digits of a hash. Writes each literal as its port's type has it,
-  // so `2` and `2.0` for a float are one tree. Returns why a name fits no revision, or several.
+  // so `2` and `2.0` for a float are one tree. Returns why a name fits no revision, or several, or
+  // one that is not saved.
   std::vector<std::string> pin(NodeDef& node) const;
 
   // Every tree in name order, the revisions of a name newest first.

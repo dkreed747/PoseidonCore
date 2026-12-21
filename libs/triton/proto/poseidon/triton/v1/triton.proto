@@ -150,8 +150,9 @@ message SavedTree {
   string name = 2;
   TreeKind kind = 3;
   uint32 revision = 4;  // counts the edits since boot, from 1: at 1 it is what was saved
-  // Of the tree as it was saved, its subtrees pinned by their own hashes. 0: it does not compile,
-  // so it was not saved. A person sees the first six of its 16 hex digits: `patrol@3fa9c2`.
+  // Of the tree as it was saved, its subtrees pinned by their own hashes. 0: it is not saved,
+  // as it or a subtree it uses does not compile by itself. A person sees the first six of its 16
+  // hex digits: `patrol@3fa9c2`.
   fixed64 hash = 5;
 }
 message ListSavedTreesReply {

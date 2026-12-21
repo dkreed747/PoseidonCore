@@ -198,6 +198,13 @@ TEST_F(LibraryTest, ListsAFileThatDoesNotCompileWithoutAHash) {
                          files({mission("slip", "type: Nowhere"), mission("user", "type: slip")})};
   EXPECT_EQ(library.list(), (std::vector<Revision>{{.name = "slip"}, {.name = "user"}}));
   EXPECT_EQ(library.report().size(), 2);
+  // `Odd` is refused by itself, for its key, but works in a mission: that must not get a hash.
+  const std::string odd =
+      "poseidon: 1\ntree: Odd\nkind: subtree\nblackboard: { 'a#b': test.Spot }\n"
+      "root: { type: GoTo, ports: { to: {} } }\n";
+  MissionLibrary uses{registry, files({odd})};
+  EXPECT_EQ(uses.list(), (std::vector<Revision>{{.name = "Odd"}}));
+  EXPECT_EQ(refusal(uses, mission("trip", "type: Odd")), "it uses 'Odd', which is not saved");
   const Revision mended = library.save(mission("slip", "type: GoTo, ports: { to: {} }")).value();
   EXPECT_EQ(library.list(), (std::vector<Revision>{mended, {.name = "user"}}));
 }

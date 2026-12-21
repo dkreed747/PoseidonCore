@@ -284,7 +284,7 @@ TEST_F(EngineTest, CompilerReportsEveryMistake) {
   const std::string errors = testing::PrintToString(tree.error());
   EXPECT_EQ(tree.error().size(), 12) << errors;
   for (const char* expected :
-       {"node 2 (Missing): unknown node type", "node 3 (Leg@59e152): unknown revision",
+       {"node 2 (Missing): unknown node type", "node 3 (Leg@59e152): no such revision",
         "port 'target' is required", "needs key 'gps'", "cannot write telemetry key 'nav.pos'",
         "key 'flag' is read but never written", "no port 'nope'"}) {
     EXPECT_TRUE(errors.contains(expected)) << expected;

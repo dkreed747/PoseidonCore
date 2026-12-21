@@ -315,10 +315,12 @@ struct Catalog {
             cli.call<msg::ListTypesReply, msg::ListTypesRequest>("catalog/types").types())},
         nodes{cli.call<msg::ListNodesReply, msg::ListNodesRequest>("catalog/nodes")} {}
 
-  // The type of a port of a node type, or why a value for it cannot be read or written.
+  // The type of a port of a node type, or why a value for it cannot be read or written. The
+  // catalog has the newest revision of a subtree, whichever one `node` names.
   [[nodiscard]] std::expected<Type, std::string> type(const std::string& node,
                                                       const std::string& port) const {
-    const auto made = std::ranges::find(nodes.nodes(), node, &msg::NodeManifest::type);
+    const auto made =
+        std::ranges::find(nodes.nodes(), poseidon::tree_name(node), &msg::NodeManifest::type);
     if (made == nodes.nodes().end()) {
       return std::unexpected{"no node type '" + node + "'. `poseidon nodes` lists them"};
     }

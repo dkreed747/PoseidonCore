@@ -147,6 +147,9 @@ std::vector<std::string> MissionLibrary::pin(NodeDef& node) const {
   if (const NodeManifest* manifest = registry_->find_node(node.type)) {
     ports = &manifest->ports;
   } else if (auto key = resolve(node.type)) {
+    if (tree_name(*key) == *key) {  // it has no hash, so the user's would say nothing about it
+      errors.push_back("it uses '" + *key + "', which is not saved");
+    }
     node.type = *std::move(key);
     const auto& interface = trees_.at(node.type).interface;
     ports = interface ? &*interface : nullptr;
