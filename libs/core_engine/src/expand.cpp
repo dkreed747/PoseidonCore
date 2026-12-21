@@ -160,9 +160,11 @@ class Expander {
 
 std::string Revision::key() const { return hash.empty() ? name : name + "@" + hex(hash); }
 std::string hex(std::string_view bytes) {
+  constexpr std::string_view kDigits = "0123456789abcdef";
   std::string text;
   for (const char byte : bytes) {
-    text += std::format("{:02x}", static_cast<unsigned char>(byte));
+    const auto value = static_cast<unsigned char>(byte);
+    text += {kDigits.at(value / 16U), kDigits.at(value % 16U)};
   }
   return text;
 }
