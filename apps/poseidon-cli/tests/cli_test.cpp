@@ -132,20 +132,21 @@ TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
 }
 
 TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
-  EXPECT_EQ(done("tree hop"), "hop revision 1\n1 MoveToWaypoint target={north: 4.0, east: 0.0}\n");
+  EXPECT_EQ(done("tree hop"),
+            "hop revision 1\n1 MoveToWaypoint depth=0.0 target={north: 4.0, east: 0.0}\n");
   const std::string mine = "control is with this station, ";
   const std::string here = done("take").substr(mine.size(), 36);  // this station's ID
   EXPECT_EQ(done("start demo"), "demo started\n");
   EXPECT_EQ(done("set demo 4 'target={north: 30, east: 20}' speed=2"),
             "demo is at revision 2, live\n");
-  const std::string added = done("insert 3 3 end MoveToWaypoint 'target=$nav.position'");
+  const std::string added = done("insert 3 3 end MoveToWaypoint 'target=$nav.position' depth=0");
   EXPECT_TRUE(added.starts_with("demo is at revision 3, live, new node ")) << added;
   const std::string tree = done("tree demo");
   EXPECT_EQ(tree.find("demo revision 3\n1 Sequence memory=false\n  2 PlatformReady"), 0) << tree;
   EXPECT_NE(
       tree.find("\n    4 MoveToWaypoint depth=5.0 speed=2.0 target={north: 30.0, east: 20.0}\n"),
       std::string::npos);
-  EXPECT_TRUE(tree.ends_with(" MoveToWaypoint target=$nav.position\n")) << tree;
+  EXPECT_TRUE(tree.ends_with(" MoveToWaypoint depth=0.0 target=$nav.position\n")) << tree;
   EXPECT_EQ(done("remove demo " + added.substr(added.rfind(' ') + 1)),
             "demo is at revision 4, live\n");
   EXPECT_EQ(done("set demo 4 speed"), "demo is at revision 5, live\n");  // back to its default
@@ -201,11 +202,12 @@ TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
                 .second.find("poseidon: refused, validation failed: "
                              "node 1 (MoveToWaypoint): port 'target'"),
             0);
-  EXPECT_EQ(done("set slip 1 sped speed 'target={north: 4}'"), "slip is at revision 2\n");
+  EXPECT_EQ(done("set slip 1 sped speed 'target={north: 4}' depth=0"), "slip is at revision 2\n");
   // A key and a default are written as a file writes them.
   EXPECT_EQ(done("set slip 1 'speed=$nav.speed' 'radius=~'"), "slip is at revision 3\n");
   EXPECT_EQ(done("tree slip"),
-            "slip revision 3\n1 MoveToWaypoint speed=$nav.speed target={north: 4.0, east: 0.0}\n");
+            "slip revision 3\n1 MoveToWaypoint depth=0.0 speed=$nav.speed target={north: 4.0, "
+            "east: 0.0}\n");
 }
 
 // A hash names what was saved. Edited, it is that no more.
@@ -244,7 +246,7 @@ TEST_F(CliTest, InsertsOneRevisionOfASubtree) {
   const std::string trees = done("trees");
   std::smatch line;
   ASSERT_TRUE(std::regex_search(trees, line, std::regex{"LoiterFor@[0-9a-f]{6}"})) << trees;
-  const std::string ports = " 'center={north: 2}' seconds=1";
+  const std::string ports = " 'center={north: 2}' depth=0 seconds=1";
   EXPECT_TRUE(done("insert demo 1 end " + line.str() + ports).starts_with("demo is at revision 2"));
   EXPECT_NE(done("tree demo").find("Loiter center={north: 2.0,"), std::string::npos);
   EXPECT_NE(poseidon("insert demo 1 end LoiterFor@00000000" + ports)

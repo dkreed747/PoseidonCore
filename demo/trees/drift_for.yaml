@@ -6,7 +6,7 @@ kind: subtree
 interface:
   inputs:
     center: { type: marine.LocalPosition2D, description: "The middle of the area, metres north and east" }
-    depth: { type: float, default: 0, description: "metres, 0 is the surface" }
+    depth: { type: float, description: "metres, 0 is the surface" }
     radius: { type: float, description: "metres" }
     seconds: float
 root:

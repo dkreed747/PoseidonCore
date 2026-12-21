@@ -10,6 +10,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <stop_token>
@@ -38,7 +39,7 @@ struct Config {
   std::string host = "host.docker.internal";  // the machine outside the Core's container
   std::int64_t port = 7500;
   std::string vehicle = "auv1";  // the vehicle of the bridge's world that this Core drives
-  GeoPosition2D geo_origin;      // where on the Earth the local frame's zero is
+  std::optional<GeoPosition2D> geo_origin;  // where on the Earth the local frame's zero is
 };
 
 Config config_from(const poseidon::Settings& settings) {
@@ -59,7 +60,7 @@ Config config_from(const poseidon::Settings& settings) {
         throw std::invalid_argument("holoocean: 'geo_origin' " + place.error());
       }
       config.geo_origin = from_value<GeoPosition2D>(*place);
-      if (!marine::is_origin(config.geo_origin)) {
+      if (!marine::is_origin(*config.geo_origin)) {
         throw std::invalid_argument("holoocean: 'geo_origin' must be on the Earth, off the poles");
       }
     } else if (name == "host" || name == "vehicle") {
@@ -189,7 +190,9 @@ class HoloOcean final : public poseidon::Io {
       return false;
     }
     ingest_->push("nav.position", position);
-    ingest_->push("nav.geo_position", marine::to_geo(geo_origin_, position));
+    if (geo_origin_) {
+      ingest_->push("nav.geo_position", marine::to_geo(*geo_origin_, position));
+    }
     ingest_->push("nav.depth", depth);
     ingest_->push("nav.heading", heading);
     ingest_->push("nav.speed", speed);
@@ -202,7 +205,7 @@ class HoloOcean final : public poseidon::Io {
 
   poseidon::Ingest* ingest_;
   std::string vehicle_;
-  GeoPosition2D geo_origin_;
+  std::optional<GeoPosition2D> geo_origin_;
   std::string bridge_;  // host:port
   Socket socket_;
   std::jthread listener_;  // last, so it stops before what it uses

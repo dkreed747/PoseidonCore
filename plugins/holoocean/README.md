@@ -47,8 +47,9 @@ Serve the Core, as in step 5: `poseidon-core <mission> <track>` does not run by 
 
 The Io's are in the platform file, all optional: `vehicle`, the one this Core drives (`auv1`),
 the bridge's `host` (`host.docker.internal`, the machine outside the container) and UDP
-`port` (7500), and `geo_origin`, where on the Earth the local frame's zero is
-(`{ latitude: 0, longitude: 0 }`). Give every Core in one world the same one.
+`port` (7500), and `geo_origin`, where on the Earth the local frame's zero is, such as
+`{ latitude: 43.07, longitude: -70.71 }`. Without it there is no `nav.geo_position`. Give every Core
+in one world the same one.
 
 The world's are in the bridge's JSON file. Positions there are lists, `[north, east, depth]`: the bridge is Python and reads no Forge type.
 

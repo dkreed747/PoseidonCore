@@ -111,7 +111,7 @@ class MoveToWaypoint : public poseidon::Action {
 
  private:
   In<LocalPosition2D> target_{this, "target", "Where to go, metres north and east", point};
-  In<double> depth_{this, "depth", "How deep to go, metres. 0 is the surface", 0.0, below};
+  In<double> depth_{this, "depth", "How deep to go, metres. 0 is the surface", below};
   In<double> radius_{this, "radius", "How close counts as there, metres", 2.0, above_zero};
   In<double> speed_{this, "speed", "m/s", 1.0, above_zero};
   Pilot pilot_{this};
@@ -133,7 +133,7 @@ class Drift : public poseidon::Action {
  private:
   In<LocalPosition2D> center_{this, "center", "The middle of the area, metres north and east",
                               point};
-  In<double> depth_{this, "depth", "How deep to be, metres. 0 is the surface", 0.0, below};
+  In<double> depth_{this, "depth", "How deep to be, metres. 0 is the surface", below};
   In<double> radius_{this, "radius", "The area's radius, metres", above_zero};
   In<double> speed_{this, "speed", "For the drive back, m/s", 1.0, above_zero};
   Pilot pilot_{this};
@@ -156,7 +156,7 @@ class Loiter : public poseidon::Action {
  private:
   In<LocalPosition2D> center_{this, "center", "The middle of the area, metres north and east",
                               point};
-  In<double> depth_{this, "depth", "How deep to be, metres. 0 is the surface", 0.0, below};
+  In<double> depth_{this, "depth", "How deep to be, metres. 0 is the surface", below};
   In<double> radius_{this, "radius", "The circle's radius, metres", 10.0, above_zero};
   In<double> speed_{this, "speed", "m/s", 0.5, above_zero};
   Pilot pilot_{this};

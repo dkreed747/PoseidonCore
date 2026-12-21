@@ -122,7 +122,10 @@ struct HoloOceanTest : testing::Test {
 // A tree that flies from the first tick, as the fallback tree does after a restart, needs it.
 TEST_F(HoloOceanTest, HasHeardThePlatformBeforeTheFirstTick) {
   const auto adapter = meet(bridge.settings());
-  EXPECT_EQ(world.wait(0).size(), registry.ios().front().telemetry.size());
+  const auto heard = world.wait(0);
+  // Every key but the one that needs an origin, and none was given.
+  EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 1);
+  EXPECT_FALSE(heard.contains("nav.geo_position"));
 }
 
 TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {

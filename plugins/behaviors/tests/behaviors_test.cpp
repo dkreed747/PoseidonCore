@@ -113,7 +113,8 @@ TEST_F(Behaviors, MoveToWaypointReachesATargetInsideItsTurningCircle) {
     for (const double east : {3.0, 5.0, 8.0, 12.0}) {
       for (const double north : {0.0, -4.0}) {  // abeam and behind
         const LocalPosition2D target{.north = north, .east = east};
-        start("MoveToWaypoint", {{"target", target}, {"speed", speed}, {"radius", 1.0}});
+        start("MoveToWaypoint",
+              {{"target", target}, {"depth", 0.0}, {"speed", speed}, {"radius", 1.0}});
         EXPECT_EQ(run(40), Status::Success) << speed << " m/s to " << north << ", " << east;
         EXPECT_LE(range(target), 1);
       }
@@ -131,7 +132,7 @@ TEST_F(Behaviors, MoveToWaypointSucceedsAtOnceWhenAlreadyThere) {
 
 TEST_F(Behaviors, DriftHoldsAnAreaSmallerThanItsTurningCircle) {
   const LocalPosition2D center{.north = 0, .east = 0};
-  start("Drift", {{"center", center}, {"radius", 3.0}, {"speed", 2}},
+  start("Drift", {{"center", center}, {"depth", 0.0}, {"radius", 3.0}, {"speed", 2}},
         {{"current", Floats{0, 0.5}}});
   double farthest = 0;
   EXPECT_EQ(run(600, [&] { farthest = std::max(farthest, range(center)); }), Status::Running);
@@ -140,7 +141,8 @@ TEST_F(Behaviors, DriftHoldsAnAreaSmallerThanItsTurningCircle) {
 
 TEST_F(Behaviors, DriftSpendsNothingInsideTheAreaAndDrivesBackWhenCarriedOut) {
   const LocalPosition2D center{.north = 0, .east = 0};
-  start("Drift", {{"center", center}, {"radius", 20.0}}, {{"current", Floats{0, 0.5}}});
+  start("Drift", {{"center", center}, {"depth", 0.0}, {"radius", 20.0}},
+        {{"current", Floats{0, 0.5}}});
   run(39);  // 0.5 m/s takes 40 s to carry it 20 m
   EXPECT_EQ(at<double>("autopilot.speed"), 0);
   EXPECT_NEAR(range(center), 19.5, 0.1);
@@ -196,22 +198,22 @@ TEST_F(Behaviors, ABadLiteralNeverCompilesAndABadKeyValueFailsTheBehaviorBeforeA
   using Ports = std::map<std::string, Binding, std::less<>>;
   const std::vector<std::tuple<std::string, Ports, std::string>> bad{
       {"MoveToWaypoint",
-       {{"target", LocalPosition2D{.north = 1, .east = nan}}},
+       {{"target", LocalPosition2D{.north = 1, .east = nan}}, {"depth", 0.0}},
        "a point in real numbers"},
       {"MoveToWaypoint",
        {{"target", LocalPosition2D{.north = 9, .east = 9}}, {"depth", -1.0}},
        "at or below the surface"},
       {"MoveToWaypoint",
-       {{"target", LocalPosition2D{.north = 9, .east = 9}}, {"speed", 0.0}},
+       {{"target", LocalPosition2D{.north = 9, .east = 9}}, {"depth", 0.0}, {"speed", 0.0}},
        "a number above zero"},
       {"Drift",
-       {{"center", LocalPosition2D{.north = 9, .east = 9}}, {"radius", -5.0}},
+       {{"center", LocalPosition2D{.north = 9, .east = 9}}, {"depth", 0.0}, {"radius", -5.0}},
        "a number above zero"},
       {"Loiter",
-       {{"center", LocalPosition2D{.north = 9, .east = 9}}, {"radius", 0.0}},
+       {{"center", LocalPosition2D{.north = 9, .east = 9}}, {"depth", 0.0}, {"radius", 0.0}},
        "a number above zero"},
       {"Loiter",
-       {{"center", LocalPosition2D{.north = 9, .east = 9}}, {"speed", nan}},
+       {{"center", LocalPosition2D{.north = 9, .east = 9}}, {"depth", 0.0}, {"speed", nan}},
        "a number above zero"},
       {"PlatformReady", {{"reserve", 2.0}}, "from 0 to 1"},
   };
@@ -224,22 +226,38 @@ TEST_F(Behaviors, ABadLiteralNeverCompilesAndABadKeyValueFailsTheBehaviorBeforeA
   }
   // The same checks meet a key's value when the behavior reads it: here the speed of a vehicle
   // at rest, zero, bound as the speed to drive at.
-  start("MoveToWaypoint",
-        {{"target", LocalPosition2D{.north = 9, .east = 9}}, {"speed", Ref{"nav.speed"}}});
+  start("MoveToWaypoint", {{"target", LocalPosition2D{.north = 9, .east = 9}},
+                           {"depth", 0.0},
+                           {"speed", Ref{"nav.speed"}}});
   EXPECT_EQ(run(1), Status::Failure);
   EXPECT_EQ(faults, std::vector<std::string>{"input port 'speed' must be a number above zero"});
   EXPECT_FALSE(seen.contains("autopilot.heading") || seen.contains("autopilot.speed") ||
                seen.contains("autopilot.depth"));
 }
 
+// Left out, a depth of 0 would bring a submerged vehicle to the surface without a word.
+TEST_F(Behaviors, APlaceWithoutADepthNeverCompiles) {
+  const std::map<std::string, std::string> places{
+      {"MoveToWaypoint", "target"}, {"Drift", "center"}, {"Loiter", "center"}};
+  for (const auto& [type, place] : places) {
+    const NodeDef node{
+        .type = type, .ports = {{place, LocalPosition2D{}}, {"radius", 5.0}}, .children = {}};
+    const auto tree = compile({.name = "flat", .keys = {}, .root = node}, registry);
+    ASSERT_FALSE(tree.has_value()) << type;
+    EXPECT_EQ(tree.error(),
+              std::vector<std::string>{"node 0 (" + type + "): port 'depth' is required"});
+  }
+}
+
 // Loiter under the guard, as a mission would fly it.
 NodeDef guarded(double reserve) {
-  return {.type = "Sequence",
-          .ports = {{"memory", false}},
-          .children = {{.type = "PlatformReady", .ports = {{"reserve", reserve}}, .children = {}},
-                       {.type = "Loiter",
-                        .ports = {{"center", LocalPosition2D{.north = 0, .east = 20}}},
-                        .children = {}}}};
+  return {
+      .type = "Sequence",
+      .ports = {{"memory", false}},
+      .children = {{.type = "PlatformReady", .ports = {{"reserve", reserve}}, .children = {}},
+                   {.type = "Loiter",
+                    .ports = {{"center", LocalPosition2D{.north = 0, .east = 20}}, {"depth", 0.0}},
+                    .children = {}}}};
 }
 
 TEST_F(Behaviors, PlatformReadyFailsTheMissionWhenTheOperatorStopsTheVehicle) {

@@ -143,6 +143,7 @@ struct ApiTest : testing::Test {
     msg::NodeDefinition node;
     node.set_type("MoveToWaypoint");
     *node.add_ports() = target(north);
+    *node.add_ports() = depth(0);
     return node;
   }
   static msg::PortBinding target(double north) {
@@ -159,6 +160,11 @@ struct ApiTest : testing::Test {
     change.mutable_set()->set_node(node);
     *change.mutable_set()->mutable_binding() = binding;
     return change;
+  }
+  static msg::PortBinding depth(double value) {
+    msg::PortBinding binding = speed(value);
+    binding.set_port("depth");
+    return binding;
   }
   static msg::PortBinding speed(double value) {
     msg::PortBinding binding;
@@ -572,12 +578,10 @@ TEST_F(ApiTest, RefusesABadValueInALiveEditAndTheMissionFliesOn) {
   EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
 
-  msg::PortBinding high = speed(-1);  // in the air
-  high.set_port("depth");
   const std::vector<std::pair<msg::PortBinding, std::string>> bad{
       {speed(-3), "node 3 (MoveToWaypoint): port 'speed' must be a number above zero"},
       {speed(std::numeric_limits<double>::infinity()), "port 'speed' must be a number above zero"},
-      {high, "port 'depth' must be at or below the surface"}};
+      {depth(-1), "port 'depth' must be at or below the surface"}};
   for (const auto& [binding, why] : bad) {
     // Beside a good op, which is refused with it. Node 2 is the leg being flown.
     const auto refused = edit(route, {set(3, target(14)), set(2, binding), set(3, binding)}, 1);
@@ -609,11 +613,12 @@ TEST_F(ApiTest, InsertsASavedSubtreeLiveAndAnswersARepeatedEditFromMemory) {
   hold.set_type("LoiterFor");
   *hold.add_ports() = target(0);
   hold.mutable_ports(0)->set_port("center");
+  *hold.add_ports() = depth(0);
   const auto incomplete = edit(route, {insert}, 1);
   EXPECT_EQ(incomplete.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   EXPECT_NE(incomplete.header().message().find("port 'seconds' is required"), std::string::npos);
   hold.add_ports()->set_port("seconds");
-  hold.mutable_ports(1)->mutable_literal()->set_int_value(5);
+  hold.mutable_ports(2)->mutable_literal()->set_int_value(5);
 
   for (const int first = asked, last = asked + 2; asked < last;) {
     asked = first;  // so the second time is under the first's request ID

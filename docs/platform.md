@@ -73,7 +73,7 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
   becomes its failsafe.
 - The platform's Io sets the origin of the local frame and reports both positions.
   `marine::to_geo(origin, position)` converts, and the `geo_origin` setting of `sim` and `holoocean`
-  is that origin.
+  is that origin. Without it they report no `nav.geo_position`, and a node that reads it fails.
 - The platform keeps the last word. It may ignore setpoints at any time and says so with
   `autopilot.engaged`. The Core cannot refuse.
 - There is always a way to stop the robot: the operator stops it at the platform, not through the
@@ -93,7 +93,7 @@ period: 10 Hz and 20 Hz runs differ slightly.
 | Setting | Default | |
 | --- | --- | --- |
 | `start`, `depth` | `{ north: 0, east: 0 }`, 0 | Where it is at first: a `marine.LocalPosition2D`, and metres. A field left out is 0 |
-| `geo_origin` | `{ latitude: 0, longitude: 0 }` | A `marine.GeoPosition2D`: where on the Earth the local frame's zero is. Not a pole |
+| `geo_origin` | none | A `marine.GeoPosition2D`: where on the Earth the local frame's zero is. Not a pole |
 | `heading` | 0 | Degrees true |
 | `current` | `[0, 0]` | Ocean current `[north, east]`, m/s |
 | `max_speed`, `acceleration` | 2, 0.5 | m/s, m/s² |
@@ -141,9 +141,10 @@ each declare a service. An Io is an input, an output or both.
 | Setpoints | Integrated in `send` | Forwarded in `send` to the agent's controller | Forwarded to the autopilot |
 | Settings | Table above | Which agent this Core drives, where the world is | Device addresses |
 
-- **Push every key once before the constructor returns**, for now, with a bound on the wait. A
+- **Push every key the platform has once before the constructor returns** (all but
+  `nav.geo_position` without an origin), for now, with a bound on the wait. A
   restarted Core flies the fallback tree from its first tick, and a key without a value fails it.
-  The Core should do this waiting, for every Io: #70.
+  The Core should do this waiting, for every Io and for the keys the fallback tree reads: #70.
 - **One key, one Io.** The Core's world is the union of the keys of every Io that runs. Two Ios
   that declare the same key stop the Core at startup, so run `sim` or the adapter, not both.
 - **A key no Io declares is said at startup**, with the node ports that default to it:

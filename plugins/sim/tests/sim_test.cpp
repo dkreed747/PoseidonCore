@@ -69,8 +69,10 @@ struct SimTest : testing::Test {
 
 TEST_F(SimTest, ReportsEveryProfileKeyFromTheStart) {
   const poseidon::IoManifest& manifest = registry.ios().front();
-  sim = manifest.make(
-      world, {{"start", LocalPosition2D{.north = 5, .east = 6}}, {"depth", 7}, {"heading", 45}});
+  sim = manifest.make(world, {{"start", LocalPosition2D{.north = 5, .east = 6}},
+                              {"depth", 7},
+                              {"heading", 45},
+                              {"geo_origin", GeoPosition2D{.latitude = 60, .longitude = 5}}});
   ASSERT_EQ(world.seen.size(), manifest.telemetry.size());
   for (const poseidon::Key& key : manifest.telemetry) {
     ASSERT_TRUE(world.seen.contains(key.name)) << key.name;
@@ -106,6 +108,11 @@ TEST_F(SimTest, ReportsWhereItIsOnTheEarthFromTheOriginItIsGiven) {
   run(30);
   EXPECT_GT(world.position().north, 120);
   EXPECT_EQ(world.at<GeoPosition2D>("nav.geo_position"), marine::to_geo(origin, world.position()));
+
+  // Without one it says nothing, not 0 north, 0 east.
+  world = {};
+  make();
+  EXPECT_FALSE(world.seen.contains("nav.geo_position"));
 }
 
 TEST_F(SimTest, TurnsTheShortWayAtALimitedRate) {

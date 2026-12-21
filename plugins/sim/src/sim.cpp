@@ -19,21 +19,21 @@ using Floats = std::vector<double>;
 // Every setting and its default. Anything else, or a value of another type, is refused.
 poseidon::Settings defaults() {
   return {
-      {"start", LocalPosition2D{}},     // where the vehicle is at first
-      {"depth", 0.0},                   // how deep it is at first, metres
-      {"geo_origin", GeoPosition2D{}},  // where on the Earth the local frame's zero is
-      {"heading", 0.0},                 // degrees true
-      {"current", Floats{0, 0}},        // ocean current [north, east], m/s
-      {"max_speed", 2.0},               // m/s through the water
-      {"acceleration", 0.5},            // m/s^2
-      {"turn_rate", 10.0},              // degrees/s
-      {"dive_rate", 0.5},               // m/s
-      {"battery", 1.0},                 // starting charge, 0 to 1
-      {"battery_wh", 500.0},            // capacity
-      {"hotel_w", 20.0},                // drawn all the time
-      {"payload_w", 30.0},              // drawn while the payload is on
-      {"propulsion_w", 100.0},          // drawn at 1 m/s. Grows with speed cubed, so slow is cheap
-      {"stop_at", 0.0},                 // seconds: when the operator stops the vehicle. 0: never
+      {"start", LocalPosition2D{}},  // where the vehicle is at first
+      {"depth", 0.0},                // how deep it is at first, metres
+      {"geo_origin", Value{}},       // where on the Earth the local frame's zero is, if known
+      {"heading", 0.0},              // degrees true
+      {"current", Floats{0, 0}},     // ocean current [north, east], m/s
+      {"max_speed", 2.0},            // m/s through the water
+      {"acceleration", 0.5},         // m/s^2
+      {"turn_rate", 10.0},           // degrees/s
+      {"dive_rate", 0.5},            // m/s
+      {"battery", 1.0},              // starting charge, 0 to 1
+      {"battery_wh", 500.0},         // capacity
+      {"hotel_w", 20.0},             // drawn all the time
+      {"payload_w", 30.0},           // drawn while the payload is on
+      {"propulsion_w", 100.0},       // drawn at 1 m/s. Grows with speed cubed, so slow is cheap
+      {"stop_at", 0.0},              // seconds: when the operator stops the vehicle. 0: never
   };
 }
 
@@ -75,8 +75,10 @@ poseidon::Settings merged(const poseidon::Settings& given) {
     if (list != nullptr && list->size() != std::get<poseidon::List>(known->second).size()) {
       throw std::invalid_argument("sim: setting '" + name + "' has the wrong length");
     }
-    if (!finite(*fitted) ||
-        (name == "geo_origin" && !marine::is_origin(from_value<GeoPosition2D>(*fitted)))) {
+    if (name == "geo_origin" && !marine::is_origin(from_value<GeoPosition2D>(*fitted))) {
+      throw std::invalid_argument("sim: setting 'geo_origin' must be on the Earth, off the poles");
+    }
+    if (!finite(*fitted)) {
       throw std::invalid_argument("sim: setting '" + name + "' is out of range");
     }
     // Depth, rates, powers and capacity are never negative, and only the heading may be any angle.
@@ -109,7 +111,7 @@ class Sim final : public poseidon::Io {
         set_{merged(settings)},
         position_{from_value<LocalPosition2D>(set_.at("start"))},
         depth_{num("depth")},
-        geo_origin_{from_value<GeoPosition2D>(set_.at("geo_origin"))},
+        geo_origin_{from_value<std::optional<GeoPosition2D>>(set_.at("geo_origin"))},
         heading_{wrapped(num("heading"))},
         battery_{num("battery")} {
     move(0);
@@ -160,7 +162,9 @@ class Sim final : public poseidon::Io {
     position_.east += east * step;
 
     ingest_->push("nav.position", position_);
-    ingest_->push("nav.geo_position", marine::to_geo(geo_origin_, position_));
+    if (geo_origin_) {
+      ingest_->push("nav.geo_position", marine::to_geo(*geo_origin_, position_));
+    }
     ingest_->push("nav.depth", depth_);
     ingest_->push("nav.heading", heading_);
     ingest_->push("nav.speed", std::hypot(north, east));
@@ -174,7 +178,7 @@ class Sim final : public poseidon::Io {
   poseidon::Settings set_;
   LocalPosition2D position_;
   double depth_;
-  GeoPosition2D geo_origin_;
+  std::optional<GeoPosition2D> geo_origin_;
   double heading_;
   double battery_;
   double speed_ = 0;     // through the water

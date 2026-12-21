@@ -56,8 +56,8 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | An upper limit on speed | None in the Core: `speed=1e3` is accepted and the simulator clamps to its `max_speed` | A limit on `autopilot.speed`, with the constraints (#111) |
 | Track cells | Int and float only. A bool, a string or a nested struct is refused at startup | Write any value as text and leave CSV quoting to the reader |
 | Track without the `track` setting | Time and behavior only, and the Core says so | Refuse to fly |
-| A behavior's `depth` left out | 0, the surface, which is also the setpoint's failsafe | Required on every node, or the depth the vehicle has |
-| Where the local frame's zero is, `geo_origin` left out | Latitude 0, longitude 0, so `nav.geo_position` always has a value | No value, and a node that reads it fails until the platform file has an origin |
+| A behavior's `depth` left out | Refused: `port 'depth' is required`. A dive or a surfacing is always written | 0, the surface, which brings a submerged vehicle up without a word, or the depth it has, which needs state in each behavior |
+| `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |
 | Local to geo | A flat frame on the WGS 84 ellipsoid: about 9 m off at 10 km from an origin at 45 degrees | A geodesy library in the toolchain image, once a mission is longer |
 | The simulator's `current` | `[north, east]`, a list of two | A velocity type, when a second thing needs one |
 | The HoloOcean bridge's JSON | `"start": [north, east, depth]` stays a list: the bridge is Python and reads no Forge type | A second reader of type descriptions for one field |

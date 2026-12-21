@@ -42,7 +42,8 @@ inline bool is_origin(const GeoPosition2D& place) {
 
 // Where a local position is on the Earth. `origin` is the local frame's zero, an is_origin place.
 // For the platform's Io, which is what knows it. The frame is flat: 10 km from an origin at 45
-// degrees the answer is about 9 m off, and the error grows with the square of the distance.
+// degrees the answer is about 9 m off, and the error grows with the square of the distance. Not for
+// an origin beside a pole, where it can pass the pole.
 inline GeoPosition2D to_geo(const GeoPosition2D& origin, const LocalPosition2D& local) {
   constexpr double kEquator = 6378137;                 // the Earth's radius there, metres
   constexpr double kEccentricity2 = 0.00669437999014;  // of the ellipsoid, squared
