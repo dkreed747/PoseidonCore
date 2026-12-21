@@ -1,0 +1,70 @@
+# ADR 0014: A failed mission hands over to a fallback tree, and a stuck Core ends itself
+
+Dec 15, 2026 · @Devon Reed · status: built. Agents made these calls while prototyping and Devon has not reviewed them, but for those marked **D**, which are his
+
+ADR 0006 replaces rows 6 and 9, and ADR 0007 rows 1 to 3 and 16 to 21, when they are built.
+
+```mermaid
+flowchart LR
+  mission["Mission"] -->|"root fails, or the time limit passes"| fallback["Fallback tree"]
+  mission -->|"succeeds, or stop()"| idle["Idle: failsafes"]
+  fallback -->|"ends either way, or stop()"| idle
+```
+
+![The fallback flight: the mission is cut short in the drift area and the vehicle comes home](../demo-fallback.png)
+
+## Failure
+
+| # | Decision | Why |
+| --- | --- | --- |
+| 1 | `engine.set_fallback(tree)` keeps a compiled tree. A failed mission hands over to it on the next tick | No disk and no compile at the moment it is needed |
+| 2 | Nothing follows the fallback tree, a success or `engine.stop()` | The last rung is idle and the failsafes |
+| 3 | `engine.start(tree, replace)` returns false while a mission runs, unless `replace`. The fallback tree never blocks a start | The start policy is one argument. An operator's new mission is the way out of the fallback |
+| 4 | `engine.set_time_limit(seconds)` stops a mission that overstays, and it has failed. The fallback tree has no limit | A mission with no Timeout must still end. "Hold here until told" is a fair fallback |
+| 5 | A `Started` event marks each handover | Node indexes restart with every tree, so a recorder must know whose they are |
+| 6 | The guard is a Condition, `PlatformReady`, first in a Sequence without memory. Behaviors do not fail by themselves when the platform disengages | One node covers takeover and low battery, with no engine rule to learn. A tree without the guard keeps its meaning |
+| 7 | The operator's stop in the simulator is the setting `stop_at`: from that second the platform halts, surfaces and disengages. Fault injection is the platform file: a small `battery`, or `stop_at` | The same override path as a flat battery, and a headless run has no operator |
+| 8 | The platform file's `core:` map holds the Core's settings | It is already the one configuration file |
+| 9 | `max_seconds` is a `core:` setting | Every mission flown on that file shares it |
+| 10 | The headless flight exits 0 only if the mission itself succeeded | A script must tell "flew the plan" from "came home" |
+
+## Time
+
+```mermaid
+flowchart LR
+  tick["Tick thread"] -->|"beat, once a tick"| dog["Watchdog thread"]
+  dog -->|"two looks, no beat"| abort["abort"]
+  abort --> platform["Platform: command timeout"]
+  abort --> restart["Container: restart"]
+```
+
+| # | Decision | Why |
+| --- | --- | --- |
+| 11 | A thread in `poseidon-core` aborts the process 1 to 1.5 times `watchdog_seconds` after the last tick. Default 2, from 0.5 to 3600, no off switch | The API runs on the tick thread, so a hung tick answers nothing. Only another thread can act, and all it can safely do is end the process |
+| 12 | It looks twice, half the limit apart, and needs both looks to find no beat | A suspended process wakes with its watchdog thread first |
+| 13 | It is made before the engine, starts counting at the first tick, and guards the headless flight too | A slow start is no hang. A node whose stop blocks at shutdown is. A hung flight in CI fails in seconds |
+| 14 | A tick that runs past its period skips the ticks it ran over, and raises a fault, `the tick overran its period: N skipped` | Catching up sends a burst of commands built from one stale reading |
+| 15 | A served tick's time is the steady clock's at its start. The headless flight counts ticks | An age, a Timeout and the time limit count seconds whatever the ticks did. A flight with no clock repeats |
+
+## Restart
+
+```mermaid
+flowchart LR
+  fly["mission flies<br/>record: 0 route"] -->|"crash, kill,<br/>watchdog"| boot["Core starts,<br/>finds the record"]
+  boot -->|"restart 1 to 3"| back["fault + fallback tree<br/>record: n route"]
+  boot -->|"restart 4, or<br/>restart: idle"| idle["fault + idle<br/>no record"]
+  back -->|"ends, or a stop"| none["no record"]
+  back -->|"up for 100 ticks"| steady["record: 0 route"]
+```
+
+| # | Decision | Why |
+| --- | --- | --- |
+| 16 | The record is one file, `interrupted` in the `state` folder: a count and the mission's name. Without `state` nothing is kept | The Core needs to know only that something flew, and what to call it |
+| 17 | It is there while the mission or the fallback tree after it flies, and written before the tick is published | A mission a client saw running is on record |
+| 18 | A start that finds it raises a fault, `a restart of the Core interrupted mission 'X': ...` | The text goes out before a client can connect again, so in practice it is in the Core's log |
+| 19 | `restart: fallback` (the default) flies the fallback tree, `restart: idle` waits | The fallback tree if one is configured, otherwise idle |
+| 20 | The fourth start in a row that finds the record stays idle. A Core up for 100 ticks starts the count again | A tree that ends the Core every time must not fly forever |
+| 21 | SIGINT and SIGTERM remove the record | The Core was told to end. Nothing was interrupted |
+| 22 | `deploy/compose.yaml` restarts the Core on failure, five times at most, and has a fallback tree, a time limit of an hour and a `state` volume | The abort is only useful if something follows it |
+
+What it leaves out: #124, #125, #129.

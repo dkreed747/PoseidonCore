@@ -34,6 +34,13 @@ flowchart LR
   so, one merge label, and `needs-human-approval` when it touches a contract's files
   (the list is in the script) or the rules (`.github/`, `cmake/rules.cmake`).
 - A deferred item built inside a larger PR is closed by that PR: `Closes #12, closes #31`.
+- A PR keeps no log. What it leaves behind has three places:
+
+| What | Where |
+| --- | --- |
+| A decision and its reason | An ADR in `docs/decisions/`: a row in the one for its subject, or a new one |
+| A default taken for Devon to confirm | A row in `docs/decisions/defaults.md` |
+| Something left out, or a pain point | An issue, `deferred` or `follow-up` |
 
 ## Review
 
