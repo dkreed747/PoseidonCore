@@ -1,6 +1,7 @@
 # One file, four images: toolchain (Core dev container and CI), runtime (deployment), demo
-# (runtime plus a plot), workbench (plugin dev container). Every third-party version is an ARG
-# here, and every downloaded archive is checked against a sha256 below.
+# (runtime plus a plot), workbench (plugin dev container). A fifth stage, docs, is the site as
+# files. Every third-party version is an ARG here, and every downloaded archive is checked against
+# a sha256 below.
 ARG UBUNTU=26.04
 ARG ZENOH=1.10.2
 ARG RUFF=0.17.7
@@ -71,3 +72,16 @@ WORKDIR /demo
 FROM toolchain AS workbench
 COPY --from=build /opt/poseidon /opt/poseidon
 ENV CMAKE_PREFIX_PATH=/opt/poseidon
+
+# The docs site. Stands alone, so a page is built in seconds and no other image carries Sphinx.
+FROM ubuntu:${UBUNTU} AS site
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        doxygen furo python3-breathe python3-sphinx-copybutton \
+    && rm -rf /var/lib/apt/lists/*
+COPY . /src
+WORKDIR /src
+RUN sphinx-build -W --keep-going docs/site build/site
+
+# Only its files: docker build -f docker/Dockerfile --target docs -o build/docs .
+FROM scratch AS docs
+COPY --from=site /src/build/site /
