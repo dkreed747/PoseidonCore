@@ -96,7 +96,7 @@ that matter to someone who read them.
 | A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it becomes a constraint from the platform's plugin (ADR 0006) |
 | Typed ports from a closed type system | The value form, type descriptions with defaults and a hash, typed port members, every type in a file, on the wire and in the CLI. A position is a `uuv.Point` | Decided: ADR 0004, build order 3 |
 | An authority model with roles | One holder of control, taken by any client | Decided: ADR 0003 |
-| Saving trees, revisions that identify content | The files in the folder are saved under their hash. No save over the API yet. Edits have a count, not a hash, and last until the Core restarts | Decided: ADR 0005 |
+| Saving trees, revisions that identify content | The files in the folder are saved under their hash. A client saves over the API. Edits have a count, not a hash, and last until the Core restarts | Decided: ADR 0005 |
 | Restart: resume, fallback or idle | Fallback or idle | Decided: ADR 0007 |
 
 ## Build order
@@ -115,7 +115,7 @@ flowchart LR
 | # | PR | ADR | Why here |
 | --- | --- | --- | --- |
 | 1 to 3 | Types. **Built**, but for `set`, `map` (#40) and `expected` (#39, with 5) | 0004 | Every later contract carries typed values |
-| 4, 5 | Mission identity. **Built**: hash, store. Next: save over the API, then node paths | 0005 | Resume and peer tasking name a mission by hash |
+| 4, 5 | Mission identity. **Built**: hash, store, save over the API. Next: node paths | 0005 | Resume and peer tasking name a mission by hash |
 | 6 | API thread | 0008 | Save compiles and writes to disk, which the tick must not pay for |
 | 7 | Authority | 0003 | Constraints need a supervisor |
 | 8 | Constraints | 0006 | Removes `PlatformReady` and `max_seconds` from where they are |

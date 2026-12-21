@@ -12,6 +12,7 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -378,6 +379,30 @@ int trees(Cli& cli, Args /*args*/) {
   return 0;
 }
 
+int save(Cli& cli, Args args) {
+  std::ifstream file{args[0]};
+  msg::SaveTreeRequest request;
+  request.set_file(std::string{std::istreambuf_iterator<char>{file}, {}});
+  if (!file) {
+    throw std::runtime_error("cannot read " + args[0]);
+  }
+  const auto reply = cli.call<msg::SaveTreeReply, msg::SaveTreeRequest>("library/save", request);
+  std::cout << shown(reply.tree()) << " is saved\n";
+  return 0;
+}
+
+int get_file(Cli& cli, Args args) {
+  const msg::SavedTree tree = cli.saved(args[0]);
+  if (tree.hash() == 0) {
+    throw std::runtime_error("'" + args[0] + "' does not compile, so it was never saved");
+  }
+  msg::GetSavedTreeRequest request;
+  request.set_hash(tree.hash());
+  std::cout
+      << cli.call<msg::GetSavedTreeReply, msg::GetSavedTreeRequest>("library/get", request).file();
+  return 0;
+}
+
 int start(Cli& cli, Args args) {
   msg::StartMissionRequest request;
   const msg::SavedTree tree = cli.saved(args[0]);
@@ -627,6 +652,8 @@ constexpr std::array kCommands{
             "lists the structs and enums a port takes, with their fields and defaults"},
     Command{"trees", trees,
             "lists the saved trees, newest revision first: library ID, kind, name@hash"},
+    Command{"save <file>", save, "saves a mission file as the newest revision of its tree"},
+    Command{"get <tree>", get_file, "prints the mission file of a saved tree, as `save` takes it"},
     Command{"start <tree> [--watch]", start,
             "starts a saved mission, by name, name@hash or ID. --watch follows it to its end"},
     Command{"stop", stop, "stops the mission, or the fallback tree. The operator's stop"},

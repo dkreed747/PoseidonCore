@@ -36,44 +36,50 @@ struct FolderStore::File {
   std::filesystem::path path;
   Revision revision;
   std::uint64_t place = 0;
+  std::uint64_t over = 0;
 };
 
 std::vector<FolderStore::File> FolderStore::files() const {
-  static const std::regex kName{R"(([A-Za-z0-9_-]+)\.([0-9]{1,18})\.([0-9a-f]{16})\.yaml)"};
+  static const std::regex kName{
+      R"(([A-Za-z0-9_-]+)\.([0-9]{1,18})\.([0-9a-f]{16})(\.[0-9a-f]{16})?\.yaml)"};
   std::vector<File> found;
   for (const auto& entry : std::filesystem::directory_iterator{folder_}) {
     const std::string name = entry.path().filename().string();
     if (std::smatch part; std::regex_match(name, part, kName)) {
-      found.push_back({.path = entry.path(),
-                       .revision = {.name = part[1], .hash = std::stoull(part[3], nullptr, 16)},
-                       .place = std::stoull(part[2])});
+      found.push_back(
+          {.path = entry.path(),
+           .revision = {.name = part[1], .hash = std::stoull(part[3], nullptr, 16)},
+           .place = std::stoull(part[2]),
+           .over = part[4].matched ? std::stoull(part[4].str().substr(1), nullptr, 16) : 0});
     }
   }
   std::ranges::sort(found, {}, &File::place);
   return found;
 }
 
-void FolderStore::put(const Revision& revision, std::string_view text) {
+void FolderStore::put(const Kept& kept) {
+  const auto& [revision, text, over] = kept;
   std::filesystem::create_directories(folder_);
-  const std::vector<File> kept = files();
+  const std::vector<File> before = files();
   std::uint64_t place = 1;
-  for (const File& file : kept) {
+  for (const File& file : before) {
     if (file.revision.name == revision.name) {  // the last is the newest
-      place = file.place + (file.revision == revision ? 0 : 1);
+      place = file.place + (file.revision == revision && file.over == over ? 0 : 1);
     }
   }
   // Written whole beside it, then renamed: a Core killed here leaves the file whole or not at all.
   // What was there is replaced and not trusted, so a save mends a damaged file.
   const std::filesystem::path draft = folder_ / "saving.new";
   const std::filesystem::path path =
-      folder_ / std::format("{}.{}.{:016x}.yaml", revision.name, place, revision.hash);
+      folder_ / std::format("{}.{}.{:016x}{}.yaml", revision.name, place, revision.hash,
+                            over == 0 ? "" : std::format(".{:016x}", over));
   if (!(std::ofstream{draft} << text).flush()) {
     throw std::runtime_error("cannot write " + draft.string());
   }
   sync(draft);
   std::filesystem::rename(draft, path);
   sync(folder_);
-  for (const File& file : kept) {
+  for (const File& file : before) {
     if (file.revision == revision && file.path != path) {
       std::filesystem::remove(file.path);
     }
@@ -88,7 +94,7 @@ std::vector<Store::Kept> FolderStore::read() const {
   for (const File& file : files()) {
     std::ostringstream text;
     text << std::ifstream{file.path}.rdbuf();
-    all.push_back({.revision = file.revision, .text = text.str()});
+    all.push_back({.revision = file.revision, .text = text.str(), .over = file.over});
   }
   return all;
 }

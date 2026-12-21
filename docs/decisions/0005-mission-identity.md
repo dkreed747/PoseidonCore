@@ -28,9 +28,8 @@ flowchart LR
 
 ## As built
 
-Hash, store and save are built, and the Core saves the hand-written files with them. `library/save`
-and `library/get` come next (#30), then the rest. Every start compiles, so the catalog's hash of
-row 7 is not recorded: nothing would read it.
+Hash, store, `library/save` and `library/get` are built. Node IDs and paths come next (#30), then the
+rest. Every start compiles, so the catalog's hash of row 7 is not recorded: nothing would read it.
 
 | # | Decision | Why |
 | --- | --- | --- |
@@ -41,7 +40,9 @@ row 7 is not recorded: nothing would read it.
 | 15 | The store keeps text under a name and a hash, in two calls and not the four of row 9: put, and read all, once at start. In the folder a file is `<name>.<n>.<hash>.yaml`, and the highest n is the newest | Order without a clock, which a vehicle may not have set. The library holds every tree in memory, so nothing asks for one |
 | 16 | A stored file that cannot be read, or whose hash is not that of its name, is reported and left out. So is the whole store if it cannot be read, and the Core flies the hand-written files | A changed file is another revision. And after a crash in flight the fallback tree must fly, whatever the disk does |
 | 17 | While a hand-written file is there, its name means that file. At start it is saved, or made the newest again, and the Core's log says what it replaced. One that does not compile is listed under its name without a hash | Putting a mission back in git must put it back on the vehicle, and a typo must not fly the version before it. The older ones start by `name@hash` |
-| 18 | The fallback tree and a headless run use the hand-written subtrees only, by bare name | A client that saves a subtree must not change what flies when a mission fails |
+| 18 | What a client saves over a hand-written file stays the newest until the file changes. The store keeps the hash of that file with the revision, in the folder as `<name>.<n>.<hash>.<over>.yaml` | An old file nobody touched must not undo a save, and a changed file is someone's wish. One write holds both, so no crash parts them. The log says which file is not flown |
+| 19 | A mission that a client saves does not touch what flies: it is a new revision with a library ID of its own | A save is not an edit. `tree/edit` changes what flies |
+| 20 | The fallback tree and a headless run use the hand-written subtrees only, by bare name | A client that saves a subtree must not change what flies when a mission fails |
 
 ## Multi-agent
 

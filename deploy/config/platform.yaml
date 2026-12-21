@@ -3,7 +3,8 @@
 #   fallback      the tree, beside this file, that takes over when a mission fails
 #   max_seconds   the longest a mission may run before it is stopped and has failed
 #   state         the folder for the record of the mission in flight. A Core that restarts
-#                 mid-mission finds it, reports it and flies the fallback tree
+#                 mid-mission finds it, reports it and flies the fallback tree. Its `library/`
+#                 keeps every saved revision of a mission
 #   restart       `idle` makes such a Core wait for a command instead
 #   track         the telemetry key a headless flight records, see docs/platform.md
 core:

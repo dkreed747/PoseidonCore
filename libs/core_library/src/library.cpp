@@ -14,6 +14,9 @@
 namespace poseidon {
 namespace {
 
+// What names a mission file, here and in the store.
+std::uint64_t hash_of(const std::string& file) { return fnv1a(file); }
+
 // Gives the keys and ports of a subtree names that no world key has, as a use of it does.
 void rename(NodeDef& node, const TreeDef& tree, const std::vector<Port>& ports) {
   for (auto& entry : node.ports) {
@@ -75,23 +78,34 @@ std::string misnamed(const std::string& name, const Registry& registry) {
 
 MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, Store* store)
     : registry_{&registry}, store_{store} {
+  std::map<std::string, std::uint64_t> over;
   if (store_ != nullptr) {
     try {
-      read_store();
+      over = read_store();
     } catch (const std::exception& error) {  // the files are still there to fly
       report_.push_back(std::string{"what was saved cannot be read: "} + error.what());
     }
   }
   std::set<std::string> seen;
+  for (const auto& [name, def] : files) {
+    const std::uint64_t hash = by_hand_[name] = hash_of(to_yaml(def));
+    if (const auto saved = over.find(name); saved != over.end() && saved->second == hash) {
+      seen.insert(name);
+      report_.push_back(std::format("'{}' stays {}, saved over its file. Change the file to fly it",
+                                    name, resolve(name).value()));
+    }
+  }
   for (const auto& entry : files) {
     take(files, entry.first, seen);
   }
 }
 
-void MissionLibrary::read_store() {
-  for (const auto& [revision, text] : store_->read()) {
+// Returns the hash of the hand-written file that the newest of each name was saved over.
+std::map<std::string, std::uint64_t> MissionLibrary::read_store() {
+  std::map<std::string, std::uint64_t> newest;
+  for (const auto& [revision, text, over] : store_->read()) {
     std::string refused = misnamed(revision.name, *registry_);
-    if (fnv1a(text) != revision.hash) {
+    if (hash_of(text) != revision.hash) {
       refused = "its file cannot be read, or was changed after the save";
     }
     const auto def = from_yaml(text, registry_->types());
@@ -102,10 +116,12 @@ void MissionLibrary::read_store() {
     }
     if (refused.empty()) {
       add({.def = *def, .file = text, .revision = revision});
+      newest[revision.name] = over;
     } else {
       report_.push_back(revision.key() + " is left out: " + refused);
     }
   }
+  return newest;
 }
 
 // Saves the file's tree, after those it uses: it pins what they are now.
@@ -138,7 +154,7 @@ void MissionLibrary::take(const Library& files, const std::string& name,
   }
   try {
     if (store_ != nullptr) {
-      store_->put(tree->revision, tree->file);
+      store_->put({.revision = tree->revision, .text = tree->file});
     }
   } catch (const std::exception& error) {  // no reason not to fly it
     report_.push_back(tree->revision.key() + " is lost at the next start: " + error.what());
@@ -150,9 +166,6 @@ void MissionLibrary::add(const Saved& saved) {
   const Revision& revision = saved.revision;
   std::vector<std::uint64_t>& hashes = hashes_[revision.name];
   std::erase(hashes, revision.hash);
-  if (std::erase(hashes, 0) > 0) {
-    trees_.erase(revision.name);
-  }
   hashes.insert(hashes.begin(), revision.hash);
   trees_.insert_or_assign(revision.key(), saved.def);
   files_.insert_or_assign(revision.key(), saved.file);
@@ -235,7 +248,7 @@ std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::c
   if (auto errors = wrong(*read, trees_, *registry_); !errors.empty()) {
     return std::unexpected{std::move(errors)};
   }
-  const Revision revision{.name = def.name, .hash = fnv1a(file)};
+  const Revision revision{.name = def.name, .hash = hash_of(file)};
   return Saved{.def = *std::move(read), .file = std::move(file), .revision = revision};
 }
 
@@ -253,7 +266,10 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(std::stri
     return std::unexpected{std::vector{"another tree has the hash of " + tree->revision.key()}};
   }
   if (store_ != nullptr) {
-    store_->put(tree->revision, tree->file);
+    const auto file = by_hand_.find(tree->revision.name);
+    store_->put({.revision = tree->revision,
+                 .text = tree->file,
+                 .over = file == by_hand_.end() ? 0 : file->second});
   }
   add(*tree);
   return tree->revision;

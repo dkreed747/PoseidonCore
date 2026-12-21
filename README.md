@@ -53,6 +53,8 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | --- | --- |
 | `cores` | Lists every Core that answers. `--core <name or id>` in front of a command picks one. With one Core it is not needed |
 | `nodes`, `types`, `trees` | List the node types with their ports, the structs and enums a port can take with their fields and defaults, and the saved trees, every revision of a name, newest first |
+| `save <file>` | Saves a mission file as the newest revision of its tree. It must compile, and each subtree in it is pinned to the revision that is the newest now. In compose: `run --rm -T poseidon save /dev/stdin < demo.yaml` |
+| `get <tree>` | Prints the mission file of a saved tree, to edit and save again |
 | `start <tree> [--watch]` | Starts a saved mission, by name, which is its newest revision, by `name@hash`, of which the first digits do, or by library ID. `--watch` follows it to its end and exits 0 only if it succeeded |
 | `stop` | The operator's stop: ends the mission, or the fallback tree |
 | `state`, `watch` | Print the mission's state and who holds control once, or follow the summary and every change event |
@@ -77,12 +79,14 @@ every `.so` in the plugin directory and below it, and refuses to start if any pl
 `POSEIDON_PLUGINS` points it at another directory.
 
 A saved tree is a mission or a subtree, and every content it ever had is a revision, `demo@3fa9c2`.
-To add one, put its `.yaml` in `deploy/trees/`, mounted at `/var/lib/poseidon/trees`. The Core saves
-what is new there when it starts, in `library/` of the platform file's `state` folder. While a file
-is there, its name means that file, so an older one put back is the newest again. Edits (`set`,
-`insert`, `remove`) last until the Core restarts. A mission uses a saved subtree as a node, by its
-name, or by `name@hash`, as `trees` prints it, for one revision. A headless run and the fallback
-tree know names only. `POSEIDON_TREES` points Core at another directory. The file format is in
+Add one with `poseidon save`, or put its `.yaml` in `deploy/trees/`, mounted at
+`/var/lib/poseidon/trees`: the Core saves the files there when it starts. Revisions are kept in
+`library/` of the platform file's `state` folder. While a file is in `deploy/trees/`, its name means
+that file, so an older one put back is the newest again. What you `save` over it stays the newest
+until the file changes. Edits (`set`, `insert`, `remove`) last until the Core restarts. A mission
+uses a saved subtree as a node, by its name, or by `name@hash`, as `trees` prints it, for one
+revision. A headless run and the fallback tree know names only, and only the files. `POSEIDON_TREES`
+points Core at another directory. The file format is in
 `libs/core_yaml/include/poseidon/core/yaml.hpp`.
 
 | Command | Does |

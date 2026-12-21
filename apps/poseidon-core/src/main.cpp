@@ -506,7 +506,7 @@ void serve(const Registry& loaded, const Library& library, const std::string& pa
   if (const auto folder = state_folder(config, path)) {
     store.emplace(*folder / "library");
   }
-  const MissionLibrary missions{registry, library, store ? &*store : nullptr};
+  MissionLibrary missions{registry, library, store ? &*store : nullptr};
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
   }

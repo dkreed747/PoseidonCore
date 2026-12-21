@@ -316,6 +316,41 @@ TEST_F(LibraryTest, ANameMeansItsFileWhileThereIsOne) {
   EXPECT_EQ(slip.find("Atrip")->root.type, "Nowhere");
 }
 
+// `save` is how a client changes a mission that has a file. The file is the older one, until
+// someone changes it.
+TEST_F(LibraryTest, WhatIsSavedOverAFileStaysTheNewestUntilTheFileChanges) {
+  FolderStore store{folder};
+  const auto put_there =
+      files({leg("1"), mission("Atrip", kUse), mission("slip", "type: Nowhere")});
+  MissionLibrary library{registry, put_there, &store};
+  const Revision by_hand = library.list()[0];
+  const Revision trip =
+      library.save(mission("Atrip", "type: Sequence, children: [{ " + std::string{kUse} + " }]"))
+          .value();
+  const Revision slip = library.save(mission("slip", "type: GoTo, ports: { to: {} }")).value();
+  const Revision slow = library.list()[2];
+  const Revision fast = library.save(leg("3")).value();
+
+  const MissionLibrary next{registry, put_there, &store};
+  EXPECT_EQ(next.list(), (std::vector{trip, by_hand, fast, slow, slip}));
+  ASSERT_EQ(next.report().size(), 3);
+  EXPECT_EQ(next.report()[0],
+            "'Atrip' stays " + trip.key() + ", saved over its file. Change the file to fly it");
+
+  // The file of Leg changes, and is flown again. Atrip's did not, so what was saved over it stays.
+  const auto changed = files({leg("5"), mission("Atrip", kUse)});
+  MissionLibrary after{registry, changed, &store};
+  EXPECT_EQ(after.find("Leg")->root.ports.at("speed"), Binding{Value{5.0}});
+  EXPECT_EQ(after.list()[0], trip);
+  // Put back, it is flown again too, though it was once saved over.
+  EXPECT_EQ((MissionLibrary{registry, put_there, &store}.find("Leg")->root.ports.at("speed")),
+            Binding{Value{1.0}});
+  // Saving the very revision the file made is saving over it as well.
+  EXPECT_EQ(after.save(leg("1")), slow);
+  EXPECT_EQ((MissionLibrary{registry, changed, &store}.find("Leg")->root.ports.at("speed")),
+            Binding{Value{1.0}});
+}
+
 TEST_F(LibraryTest, ListsAFileThatDoesNotCompileWithoutAHash) {
   MissionLibrary library{registry,
                          files({mission("slip", "type: Nowhere"), mission("user", "type: slip")})};
@@ -329,6 +364,8 @@ TEST_F(LibraryTest, ListsAFileThatDoesNotCompileWithoutAHash) {
   EXPECT_EQ(uses.list(), (std::vector<Revision>{{.name = "Odd"}}));
   EXPECT_EQ(refusal(uses, mission("trip", "type: Odd")), "it uses 'Odd', which is not saved");
   const Revision mended = library.save(mission("slip", "type: GoTo, ports: { to: {} }")).value();
-  EXPECT_EQ(library.list(), (std::vector<Revision>{mended, {.name = "user"}}));
+  // A running mission may be the unsaved one, with edits, so it stays until the Core restarts.
+  EXPECT_EQ(library.list(), (std::vector<Revision>{mended, {.name = "slip"}, {.name = "user"}}));
+  EXPECT_EQ(library.find("slip")->root.type, "GoTo");
 }
 }  // namespace

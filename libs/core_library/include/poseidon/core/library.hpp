@@ -22,7 +22,8 @@ class Store {
  public:
   struct Kept {
     Revision revision;
-    std::string text;  // empty: it is there, and cannot be read
+    std::string text;        // from `read`, empty: it is there, and cannot be read
+    std::uint64_t over = 0;  // the hash of the hand-written file it was saved over, if any
   };
   Store() = default;
   Store(const Store&) = delete;
@@ -32,18 +33,18 @@ class Store {
   virtual ~Store() = default;
   // Keeps the text, and makes it the newest of its name, also if it was there already. Once it
   // returns, the text outlives a power cut.
-  virtual void put(const Revision& revision, std::string_view text) = 0;
+  virtual void put(const Kept& kept) = 0;
   // All there is. Of one name, an older revision comes before a newer.
   [[nodiscard]] virtual std::vector<Kept> read() const = 0;
 };
 
-// A folder of mission files named `<name>.<n>.<hash>.yaml`. The highest <n> of a name is its newest
-// revision, so the order needs no clock and outlives a copy of the folder. The first `put` makes
-// the folder.
+// A folder of mission files named `<name>.<n>.<hash>.yaml`, or `<name>.<n>.<hash>.<over>.yaml`. The
+// highest <n> of a name is its newest revision, so the order needs no clock and outlives a copy of
+// the folder. The first `put` makes the folder.
 class FolderStore : public Store {
  public:
   explicit FolderStore(std::filesystem::path folder) : folder_{std::move(folder)} {}
-  void put(const Revision& revision, std::string_view text) override;
+  void put(const Kept& kept) override;
   [[nodiscard]] std::vector<Kept> read() const override;
 
  private:
@@ -62,16 +63,19 @@ std::string misnamed(const std::string& name, const Registry& registry);
 class MissionLibrary {
  public:
   // Reads the store, then saves each of `files`, the trees someone put in a folder by hand. While
-  // a file is there, its name means that file: it is the newest again, whatever was saved since.
-  // One that does not compile is listed without a hash, so a start by its name says why. A store
+  // a file is there, its name means that file, so an older one put back is the newest again. Only
+  // what `save` put over that very file stays the newest, until someone changes the file. One
+  // that does not compile is listed without a hash, so a start by its name says why. A store
   // that cannot be read or written stops nothing: see report. Without a store the trees last as
   // long as this. The registry and the store must outlive it.
   MissionLibrary(const Registry& registry, const Library& files, Store* store = nullptr);
 
   // Saves a mission file, or says every reason it cannot be. The tree is pinned: see pin. Then it
-  // must compile, and is the newest of its name. Throws what the store throws, and then nothing
-  // has changed.
+  // must compile, and is the newest of its name. Throws what the store throws, and then this
+  // library is as it was.
   std::expected<Revision, std::vector<std::string>> save(std::string_view file);
+  // Whether there is a store, so that what is saved outlives the Core.
+  [[nodiscard]] bool keeps() const { return store_ != nullptr; }
   // Makes each node that names a subtree name one revision of it: the newest for a bare name, and
   // the one it fits for the first digits of a hash. Writes each literal as its port's type has it,
   // so `2` and `2.0` for a float are one tree. Returns why a name fits no revision, or several, or
@@ -99,15 +103,16 @@ class MissionLibrary {
   };
   [[nodiscard]] std::expected<Saved, std::vector<std::string>> canonical(TreeDef& def) const;
   [[nodiscard]] std::expected<std::string, std::string> resolve(const std::string& type) const;
-  void read_store();
+  std::map<std::string, std::uint64_t> read_store();
   void take(const Library& files, const std::string& name, std::set<std::string>& seen);
   void add(const Saved& saved);
 
   const Registry* registry_;
   Store* store_;
   Library trees_;
-  std::map<std::string, std::string> files_;  // by key
-  // By name, newest first. A 0 is the file that does not compile.
+  std::map<std::string, std::string> files_;      // by key
+  std::map<std::string, std::uint64_t> by_hand_;  // the hash of each hand-written file, by name
+  // By name, newest first. A 0 is the hand-written file, if it does not compile.
   std::map<std::string, std::vector<std::uint64_t>, std::less<>> hashes_;
   std::vector<std::string> report_;
 };

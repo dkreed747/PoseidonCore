@@ -268,6 +268,34 @@ TEST_F(CliTest, InsertsOneRevisionOfASubtree) {
             std::string::npos);
 }
 
+// get, change, save, start, and the newest is still that after a restart.
+TEST_F(CliTest, SavesAMissionAndStartsIt) {
+  const std::string file = CLI_DIR "/hop-again.yaml";
+  EXPECT_EQ(
+      poseidon("save " CLI_DIR "/trees/hop.yaml").second.find("poseidon: refused, not writable"),
+      0);
+  std::filesystem::remove_all(CLI_DIR "/state/library");
+  core.reset();
+  core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+  std::string text = await("get hop", "poseidon: 1\ntree: hop\n");
+  text.replace(text.find("4.0"), 3, "9.0");
+  std::ofstream{file} << text;
+  const std::string saved = done("save " + file);
+  ASSERT_TRUE(std::regex_match(saved, std::regex{"hop@[0-9a-f]{6} is saved\n"})) << saved;
+  core.reset();
+  core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+  EXPECT_EQ(await("get hop", "poseidon: 1\ntree: hop\n"), text);
+  EXPECT_EQ(done("get " + saved.substr(0, 10)), text);
+  EXPECT_EQ(done("start hop"), "hop started\n");
+
+  EXPECT_EQ(poseidon("save " CLI_DIR "/nowhere.yaml").second,
+            "poseidon: cannot read " CLI_DIR "/nowhere.yaml\n");
+  EXPECT_EQ(poseidon("save " CLI_DIR "/trees/slip.yaml")
+                .second.find("poseidon: refused, validation failed: "),
+            0);
+  EXPECT_EQ(poseidon("get slip").first, 1);
+}
+
 TEST_F(CliTest, SaysWhatItCannotDo) {
   EXPECT_TRUE(done("--help").starts_with("usage: poseidon"));
   for (const char* wrong :
