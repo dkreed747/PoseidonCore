@@ -107,6 +107,13 @@ class TickContext {
   // does not tick again is stopped by the engine, so a node never stops a child itself.
   [[nodiscard]] virtual std::size_t child_count() const = 0;
   virtual Status tick_child(std::size_t index) = 0;
+  // How the child ended in this run of the node, Success or Failure. Nothing if it has not. The
+  // Core keeps it through a live edit that moves the child, and when a mission resumes, so a
+  // composite asks here which child is next instead of counting.
+  [[nodiscard]] virtual std::optional<Status> child_result(std::size_t index) const = 0;
+  // Takes every child_result back, so that children that have ended run again. One that was
+  // interrupted keeps its State.
+  virtual void clear_child_results() = 0;
 
  private:
   template <class T>
@@ -120,6 +127,42 @@ class TickContext {
   [[nodiscard]] virtual const Value* input(std::size_t port) const = 0;
   virtual void output(std::size_t port, Value value) = 0;
 };
+
+// How long a State holds: for one run of its node, from its first tick until it ends or is stopped,
+// or for the whole mission, however often the node runs.
+enum class Lasts : std::uint8_t { Run, Mission };
+
+namespace detail {
+// Not copied or moved: a port or a State is its place in one node, and a copy would be a second
+// name for that place, not a second member.
+class Fixed {
+ public:
+  Fixed(const Fixed&) = delete;
+  Fixed& operator=(const Fixed&) = delete;
+  Fixed(Fixed&&) = delete;
+  Fixed& operator=(Fixed&&) = delete;
+
+ protected:
+  Fixed() = default;
+  ~Fixed() = default;
+};
+
+// A State of any type, as the Core clears, saves and restores it.
+class AnyState : Fixed {
+ public:
+  [[nodiscard]] Lasts lasts() const { return lasts_; }
+  virtual void clear() = 0;
+  [[nodiscard]] virtual Value save() const = 0;
+  virtual void restore(const Value& saved) = 0;  // throws on a value of another type
+
+ protected:
+  explicit AnyState(Lasts lasts) : lasts_{lasts} {}
+  ~AnyState() = default;
+
+ private:
+  Lasts lasts_;
+};
+}  // namespace detail
 
 // The one contract the engine ticks. A node class derives from Action, Condition, Decorator or
 // Composite, which says how many children it takes.
@@ -137,17 +180,22 @@ class Node {
 
   // The node's In and Out members, in the order they are declared. This is its manifest.
   [[nodiscard]] const std::vector<Port>& ports() const { return ports_; }
+  // The node's State members, in the order they are declared. For the Core and for tests.
+  [[nodiscard]] const std::vector<detail::AnyState*>& states() const { return states_; }
 
  private:
   template <class T>
   friend class In;
   template <class T>
   friend class Out;
+  template <class T>
+  friend class State;
   std::size_t declare(Port port) {
     ports_.push_back(std::move(port));
     return ports_.size() - 1;
   }
   std::vector<Port> ports_;
+  std::vector<detail::AnyState*> states_;
 };
 
 namespace detail {
@@ -155,20 +203,6 @@ template <class T>
 inline constexpr bool kIsOptional = false;
 template <class T>
 inline constexpr bool kIsOptional<std::optional<T>> = true;
-
-// Not copied or moved: a port is its place in one node, and a copy would be a second name for
-// that place, not a second port.
-class Fixed {
- public:
-  Fixed(const Fixed&) = delete;
-  Fixed& operator=(const Fixed&) = delete;
-  Fixed(Fixed&&) = delete;
-  Fixed& operator=(Fixed&&) = delete;
-
- protected:
-  Fixed() = default;
-  ~Fixed() = default;
-};
 }  // namespace detail
 
 // An input port, as a member of its node:
@@ -238,6 +272,41 @@ class Out : detail::Fixed {
   std::size_t index_;
 };
 
+// What a node has done so far, as a member beside its ports, of any type a port can have:
+//   State<int> line_{this};                                         // starts at int{}, 0
+//   State<double> flown_{this, 1.5};                                // starts at 1.5
+//   State<std::optional<bool>> dropped_{this, {}, Lasts::Mission};  // once per mission
+// and used like a pointer to its value: `++*line_`, `done_->size()`.
+//
+// The Core owns it. It is as declared when the node starts, so a node never clears it. It outlives
+// a live edit of the node's ports and is saved with the mission: a mission that failed or was
+// interrupted resumes with a new node object whose States are as they were left. An Action resumes
+// with on_start. So keep here what must not be done twice, and anything else in a plain member that
+// on_start sets. Two limits:
+// - After a live edit it meets ports with other values: a line number may be past the last line.
+// - Never keep ctx.now() here. The clock is another one after a restart: keep a length of time.
+template <class T>
+class State final : public detail::AnyState {
+ public:
+  explicit State(Node* node, T initial = T{}, Lasts lasts = Lasts::Run)
+      : AnyState{lasts}, value_{initial}, initial_{std::move(initial)} {
+    static_assert(Plain<T>, POSEIDON_NOT_PLAIN);
+    node->states_.push_back(this);
+  }
+  T& operator*() { return value_; }
+  const T& operator*() const { return value_; }
+  T* operator->() { return &value_; }
+  const T* operator->() const { return &value_; }
+
+  void clear() override { value_ = initial_; }
+  [[nodiscard]] Value save() const override { return Value{value_}; }
+  void restore(const Value& saved) override { value_ = from_value<T>(saved); }
+
+ private:
+  T value_;
+  T initial_;
+};
+
 // Work over time. Every on_start is followed by exactly one on_stop, with the reason. An action
 // with nothing to set up overrides on_tick alone: its first tick is like the rest.
 class Action : public Node {
@@ -280,13 +349,15 @@ class Condition : public Node {
   Status tick(TickContext& ctx) final { return evaluate(ctx) ? Status::Success : Status::Failure; }
 };
 
-// Exactly one child, ticked with ctx.tick_child(0).
+// Exactly one child, ticked with ctx.tick_child(0). A live edit changes the ports of a decorator or
+// a composite while it runs, so it reads them in each tick.
 class Decorator : public Node {
  public:
   static constexpr Kind kKind = Kind::Decorator;
 };
 
-// Any number of children.
+// Any number of children. A live edit adds and removes them while it runs, so it keeps no child's
+// index and no count from one tick to the next: ctx.child_result says where it was.
 class Composite : public Node {
  public:
   static constexpr Kind kKind = Kind::Composite;

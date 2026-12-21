@@ -1,62 +1,56 @@
 #include <cstddef>
-#include <memory>
-#include <vector>
+#include <utility>
 
 #include "poseidon/core/engine/tree.hpp"
 
 namespace poseidon {
 namespace {
 
-// Sequence and Fallback: ticks children in order while they return `pass`. With memory it
-// resumes at the child that was running, without it every tick starts from the first child.
+// Sequence and Fallback: ticks children in order while they return `pass`. With memory it goes past
+// those that have, without it every tick starts from the first child.
 template <Status pass>
 class Chain : public Composite {
  public:
   Status tick(TickContext& ctx) override {
-    if (!memory_(ctx)) {
-      next_ = 0;
+    // Only the first tick of a mission that resumes finds children that have ended before it.
+    if (!std::exchange(ticked_, true) && !resume_(ctx)) {
+      ctx.clear_child_results();
     }
-    for (; next_ < ctx.child_count(); ++next_) {
-      if (const Status status = ctx.tick_child(next_); status != pass) {
-        if (status != Status::Running) {
-          next_ = 0;
-        }
+    const bool memory = memory_(ctx);
+    for (std::size_t child = 0; child < ctx.child_count(); ++child) {
+      if (memory && ctx.child_result(child) == pass) {
+        continue;
+      }
+      if (const Status status = ctx.tick_child(child); status != pass) {
         return status;
       }
     }
-    next_ = 0;
     return pass;
   }
-  void stop(TickContext& /*ctx*/, StopReason /*why*/) override { next_ = 0; }
 
  private:
   In<bool> memory_{this, "memory",
                    "Resume at the running child instead of re-checking from the first.", true};
-  std::size_t next_ = 0;
+  In<bool> resume_{this, "resume",
+                   "When a failed or interrupted mission resumes, go past the children that had "
+                   "finished. False: run them again, then go on with the one that had not.",
+                   true};
+  bool ticked_ = false;
 };
 
 // Ticks every unfinished child each tick. Fails as soon as one fails, succeeds when all have.
 class Parallel : public Composite {
  public:
   Status tick(TickContext& ctx) override {
-    done_.resize(ctx.child_count());
     Status result = Status::Success;
-    for (std::size_t child = 0; child < done_.size() && result != Status::Failure; ++child) {
-      if (!done_.at(child)) {
+    for (std::size_t child = 0; child < ctx.child_count() && result != Status::Failure; ++child) {
+      if (ctx.child_result(child) != Status::Success) {
         const Status status = ctx.tick_child(child);
-        done_.at(child) = status == Status::Success;
         result = status == Status::Success ? result : status;
       }
     }
-    if (result != Status::Running) {
-      done_.clear();
-    }
     return result;
   }
-  void stop(TickContext& /*ctx*/, StopReason /*why*/) override { done_.clear(); }
-
- private:
-  std::vector<bool> done_;
 };
 
 }  // namespace

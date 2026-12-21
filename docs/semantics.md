@@ -43,11 +43,29 @@ stateDiagram-v2
 | A throw from `stop` is a fault. The stop still counts | An `Action` that ends by itself runs `on_stop` inside its tick, so a throw there also turns its Success into a Failure | `EngineTest.AThrowFromAStopIsAFaultAndTheStopCounts` |
 | For an `Action`, every `on_start` is followed by exactly one `on_stop` | Also when it returns Success or Failure by itself, reason `Completed` | `EngineTest.MissionDrivesThePlatformThenCommandsDecayToTheFailsafe` |
 | A `Condition` never returns Running | It answers within the tick | None needed: `evaluate` returns a `bool` |
-| A node object lives for one run of its tree | A new mission, the fallback tree or a restart makes new objects. Within a run, a node that starts again is the same object, so `on_start` resets its members | `EngineTest.ANodeObjectLivesForOneRunOfItsTree` |
+| A node object lives for one run of its tree | A new mission, the fallback tree or a restart makes new objects. Within a run, a node that starts again is the same object, so `on_start` resets its plain members | `EngineTest.ANodeObjectLivesForOneRunOfItsTree` |
 
 Stop reasons: `Completed` (it ended by itself), `Preempted` (its parent moved on),
 `MissionStopped` (the operator's stop, the time limit, a new mission, shutdown), `Edited` (a live
 edit replaced it).
+
+## Progress
+
+What a node has done lives in the Core, in two forms: how each of its children ended
+(`ctx.child_result`) and its `State<T>` members. So a mission can fail or be interrupted and go on
+where it was, with new node objects.
+
+| Rule | Detail | Test |
+| --- | --- | --- |
+| A node starts with its `State` as declared | Each run, also after it was preempted. Declared `Lasts::Mission`, it is never cleared | `EngineTest.EachRunOfANodeStartsWithItsStateAsDeclared` |
+| A mission that resumes repeats nothing that had finished | A finished child is not ticked. An unfinished one starts, an action by `on_start`, with the `State` it had. The mission's own keys have their values | `ResumeTest.AFailedMissionGoesOnWithNewNodesAndRepeatsNothingThatHadFinished` |
+| A `Sequence` or `Fallback` with `resume: false` runs its finished children again | For a step such as "sonar on". The interrupted child still goes on from its `State` | `ResumeTest.ASequenceThatDoesNotResumeRepeatsItsStepsAndKeepsTheInterruptedOne` |
+| A node that gave up has its tries back | `Fallback`, `Retry`, `Timeout` | `ResumeTest.AFailedStepRunsAgainAndAFallbackTriesAllItsChildrenAgain`, `StandardPlugin.RetryAndRepeatGoOnCountingWhenTheMissionResumes` |
+| `Timeout` counts the time its child ran, not the time between | | `StandardPlugin.TimeoutHasTheTimeItHadLeftWhenTheMissionResumes` |
+| `OneShot` runs its child once a mission, however often that resumes | Interrupted midway, the child runs again | `StandardPlugin.OneShotDoesNotRunItsChildAgainWhenTheMissionResumes` |
+
+Today only a caller of the engine can resume a mission. The Core does not yet write progress to disk
+or recover by itself (#35).
 
 ## Composites
 
@@ -105,11 +123,17 @@ flowchart LR
 
 ## A live edit
 
-A node keeps its object and state when its ID, type and port bindings are unchanged and the
-children it has already ticked are the same, in the same order. Every other node is new. If it was
-running, it and all below it are stopped with `Edited`.
-`EngineTest.ALiveEditKeepsTheStateOfEveryNodeItDoesNotTouch`,
-`EngineTest.AChildAddedBehindTheRunningOneLeavesItsParentWhereItIs`
+- A node whose ID and type are still in the tree goes on, with its `State`, how it ended and its
+  running children. `EngineTest.ALiveEditKeepsTheStateOfEveryNodeItDoesNotTouch`
+- A decorator or composite reads a changed port in its next tick, and nothing under it stops.
+  `StandardPlugin.ALiveEditOfADecoratorsSettingLeavesItsChildRunning`
+- A running action whose port changed is stopped with `Edited` and starts again with the `State` it
+  had. One that has finished stays finished: the value is for its next run.
+  `EngineTest.ALiveEditKeepsWhatHasFinishedAndTheStateOfAnActionItStartsAgain`
+- A child can come or go anywhere. One added before the running child is next. One removed is
+  stopped with `Edited`, with all below it.
+  `EngineTest.AChildAddedBehindTheRunningOneLeavesItsParentWhereItIs`,
+  `StandardPlugin.ALiveEditInALaterRunOfARepeatedSequenceKeepsItsPlace`
 
 ## Not promised
 
@@ -118,4 +142,4 @@ running, it and all below it are stopped with `Edited`.
 | A bound on how long one node may run | The watchdog bounds the whole tick |
 | That samples pushed together are latched together | Each key is latched alone |
 | That a node is destroyed when its run ends | It is kept until the next tree starts. Release things in `on_stop` |
-| State across a restart | The Core knows only that a mission was interrupted |
+| Progress across a restart | The Core knows only that a mission was interrupted (#35) |

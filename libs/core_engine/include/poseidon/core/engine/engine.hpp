@@ -44,6 +44,19 @@ using Event = std::variant<StatusChanged, KeyWritten, Fault, Started, Edited>;
 // Called once at the end of every tick, on the tick thread, so it must not block.
 using EventSink = std::function<void(double now, const std::vector<Event>& events)>;
 
+// How far a mission has come, in values that can be written to disk: what start needs to fly on
+// from there with new node objects, in this Core or after a restart.
+struct Progress {
+  struct Node {
+    std::optional<Status> result;  // how it ended, if its parent counts on that
+    List states;                   // its State members
+    bool operator==(const Node&) const = default;
+  };
+  std::map<std::string, Value, std::less<>> keys;  // the mission's own that have a value
+  std::vector<Node> nodes;                         // parallel to the tree's. Empty: the beginning
+  bool operator==(const Progress&) const = default;
+};
+
 // Runs one mission against the registered platform I/O. Everything but push belongs to one
 // thread, the tick thread.
 class Engine final : public Ingest {
@@ -67,11 +80,18 @@ class Engine final : public Ingest {
   // start. The tree must have been compiled against this engine's registry.
   // start and edit make the tree's nodes first. If one cannot be made (its constructor throws,
   // or a manifest written by hand is not its class) they throw, and nothing has changed.
-  bool start(Tree tree, bool replace = false);
-  // A live edit: the running mission goes on as `tree`, from the next tick. A node keeps its
-  // state when its id (not 0), type and port bindings are unchanged, and so are its children up
-  // to the last one it ever ticked, so a child can come or go behind the running one. Every
-  // other node is new: if it was running, it and all below it are stopped with the reason Edited.
+  // `from` is where the mission picks up: what has finished stays finished and what had not starts
+  // again, each node with its State as saved. Throws std::invalid_argument, and nothing has
+  // changed, if it is the progress of another tree.
+  bool start(Tree tree, bool replace = false, const Progress& from = {});
+  // How far the running mission has come, or how far the last one had when it failed. Empty after
+  // a success or a stop, and while there was no mission. A node whose State cannot be saved is a
+  // fault, and picks up from the State's initial values.
+  Progress progress();
+  // A live edit: the running mission goes on as `tree`, from the next tick. A node whose id (not 0)
+  // and type are in both trees goes on, with its State, its result and its running children. If it
+  // is a running action whose ports changed, it is stopped with the reason Edited and starts again
+  // with the State it had. A node that is gone is stopped the same way, with all below it.
   // False, and nothing changes, unless a mission is running and `tree` declares the same keys.
   bool edit(Tree tree);
   // The operator's stop: ends whatever is running and goes idle. No fallback follows.
@@ -101,15 +121,17 @@ class Engine final : public Ingest {
   class Context;
   struct Live {
     std::unique_ptr<Node> node;
-    std::optional<Status> status;
-    // The tick number it was last ticked in. A node an edit made new keeps it from the node that
-    // had its id.
-    std::uint64_t ticked = 0;
+    std::optional<Status> status = std::nullopt;  // as the last event told
+    std::optional<Status> result = std::nullopt;  // how it ended in its parent's present run
+    std::uint64_t ticked = 0;                     // the tick number it was last ticked in
+    bool begun = false;  // it, or a node below it, may hold progress that forget would clear
   };
 
+  static Live make(const Tree::Node& node);
   static std::vector<Live> make(const Tree& tree);
+  static void restore(const Tree& tree, std::vector<Live>& live, const Progress& from);
   void load(Tree tree, std::vector<Live> live, bool fallback);
-  [[nodiscard]] bool survives(std::size_t index, const Tree& tree, std::size_t place) const;
+  void forget(std::size_t index);
   Status tick_node(std::size_t index);
   void halt(std::size_t index, StopReason why);
   void set_status(std::size_t index, std::optional<Status> status);
@@ -123,6 +145,7 @@ class Engine final : public Ingest {
   std::vector<Live> live_;  // parallel to tree_.nodes
   bool active_ = false;
   bool recovering_ = false;  // tree_ is the fallback
+  Progress left_;            // of the last mission, if it failed
   Tree fallback_;
   double time_limit_ = std::numeric_limits<double>::infinity();
   std::optional<double> started_;  // the time of the running tree's first tick

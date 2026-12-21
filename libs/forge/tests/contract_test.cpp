@@ -32,6 +32,10 @@ struct FakeContext : TickContext {
   void fault(std::string_view what) override { faults.emplace_back(what); }
   [[nodiscard]] std::size_t child_count() const override { return 0; }
   Status tick_child(std::size_t /*index*/) override { return Status::Failure; }
+  [[nodiscard]] std::optional<Status> child_result(std::size_t /*index*/) const override {
+    return std::nullopt;
+  }
+  void clear_child_results() override {}
 };
 
 std::string_view not_negative(const Value& value) {
@@ -76,6 +80,35 @@ TEST(Action, StartsTicksAndStopsOnceWhenItCompletes) {
   EXPECT_EQ(action.tick(ctx), Status::Success);
   EXPECT_EQ(ctx.ports[place(action, "left")], Value{std::int64_t{0}});
   EXPECT_EQ(action.stops, std::vector{StopReason::Completed});
+}
+
+TEST(State, IsClearedSavedAndRestoredInThePlaceItWasDeclared) {
+  struct Survey : Condition {
+    State<int> line{this, 1};
+    State<std::vector<bool>> seen{this};
+    State<std::optional<double>> depth{this, {}, Lasts::Mission};
+    bool evaluate(TickContext& /*ctx*/) override { return true; }
+  };
+  Survey flown;
+  EXPECT_EQ(*flown.line, 1);
+  *flown.line += 6;
+  flown.seen->push_back(true);
+  *flown.depth = 2.5;
+  ASSERT_EQ(flown.states().size(), 3);
+  EXPECT_EQ(flown.states().at(0)->lasts(), Lasts::Run);
+  EXPECT_EQ(flown.states().at(2)->lasts(), Lasts::Mission);
+
+  Survey next;
+  for (std::size_t state = 0; state < 3; ++state) {
+    next.states().at(state)->restore(flown.states().at(state)->save());
+  }
+  EXPECT_EQ(*next.line, 7);
+  EXPECT_EQ(*next.seen, std::vector{true});
+  EXPECT_EQ(*next.depth, 2.5);
+  EXPECT_THROW(next.states().at(0)->restore(Value{"seven"}), std::invalid_argument);
+
+  next.states().at(0)->clear();
+  EXPECT_EQ(*next.line, 1);  // as declared, not zero
 }
 
 TEST(Action, StopsOnceWithTheReasonWhenPreemptedAndRestartsAfter) {

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -164,6 +165,43 @@ struct BrakesOnStop : Action {
   }
   void on_stop(TickContext& ctx, StopReason /*why*/) override { speed.set(ctx, 0); }
 };
+// Flies `lines` lines, one a tick, and reports each. The line it is on is its progress.
+struct Lines : Action {
+  In<int> lines{this, "lines", ""};
+  State<int> line{this, 1};
+  Status on_start(TickContext& ctx) override {
+    ctx.fault("start");
+    return on_tick(ctx);
+  }
+  Status on_tick(TickContext& ctx) override {
+    ctx.fault("line " + std::to_string(*line));
+    return ++*line > lines(ctx) ? Status::Success : Status::Running;
+  }
+};
+// Raises its flag, which is a key of the mission.
+struct Raise : Condition {
+  Out<bool> flag{this, "flag", ""};
+  bool evaluate(TickContext& ctx) override {
+    flag.set(ctx, true);
+    ctx.fault("raised");
+    return true;
+  }
+};
+// Runs its child twice in one tick.
+struct Twice : Decorator {
+  Status tick(TickContext& ctx) override {
+    ctx.tick_child(0);
+    return ctx.tick_child(0);
+  }
+};
+// Runs for ever. Its State holds what no value can.
+struct Unsaved : Action {
+  State<std::uint64_t> big{this, 7};
+  Status on_tick(TickContext& /*ctx*/) override {
+    *big = std::numeric_limits<std::uint64_t>::max();
+    return Status::Running;
+  }
+};
 
 Registry make_registry(Platform& platform) {
   Registry registry;
@@ -186,6 +224,10 @@ Registry make_registry(Platform& platform) {
   registry.add<Clumsy>("Clumsy", "");
   registry.add<BrakesOnStop>("BrakesOnStop", "");
   registry.add<Survey>("Survey", "");
+  registry.add<Lines>("Lines", "");
+  registry.add<Raise>("Raise", "");
+  registry.add<Twice>("Twice", "");
+  registry.add<Unsaved>("Unsaved", "");
   return registry;
 }
 
@@ -655,7 +697,8 @@ TEST_F(EngineTest, AChildAddedBehindTheRunningOneLeavesItsParentWhereItIs) {
   EXPECT_FALSE(faulted("stop 3"));
   EXPECT_NEAR(platform.pos, 3, 0.15);
 
-  // A child added before the running one makes its parent new, so it starts from its first child.
+  // A child added before the running one is next: the running one gives way to it, and the leg
+  // that had finished is not flown again.
   start(legs({4, 5}));
   while (platform.pos < 4.5) {
     tick();
@@ -664,11 +707,12 @@ TEST_F(EngineTest, AChildAddedBehindTheRunningOneLeavesItsParentWhereItIs) {
   detour.children.insert(detour.children.begin(), named(9, go_to(3.5)));
   EXPECT_TRUE(engine.edit(compiled(detour)));
   tick();
-  EXPECT_TRUE(faulted("stop 3"));
+  EXPECT_TRUE(faulted("stop 1"));  // StopReason::Preempted
   EXPECT_EQ(platform.speed, -1.0);
+  EXPECT_EQ(run(), Status::Success);
+  EXPECT_NEAR(platform.pos, 5, 0.15);
 
-  // A removed node is stopped, with everything below it. It had a status, so its parent is new
-  // too, and starts the leg again.
+  // A removed node is stopped, with everything below it. The other child never notices.
   NodeDef both = legs({9}, "Parallel");
   both.children.push_back(named(7, node("Sequence", {}, {named(8, fixed("running"))})));
   start(both);
@@ -677,11 +721,10 @@ TEST_F(EngineTest, AChildAddedBehindTheRunningOneLeavesItsParentWhereItIs) {
   EXPECT_TRUE(engine.edit(compiled(legs({9}, "Parallel"))));
   tick();
   EXPECT_TRUE(faulted("fixed stopped"));
-  EXPECT_TRUE(faulted("stop 3"));
+  EXPECT_FALSE(faulted("stop 3"));
   EXPECT_EQ(platform.speed, 1.0);
 
-  // A finished child the Parallel has counted stays counted when an edit makes it new, so a
-  // second edit that replaces it makes the Parallel new, and the replacement is ticked.
+  // A finished child stays finished when its ports change. One put in its place has not run.
   both = legs({9}, "Parallel");
   both.children.push_back(named(3, fixed("success")));
   start(both);
@@ -691,6 +734,182 @@ TEST_F(EngineTest, AChildAddedBehindTheRunningOneLeavesItsParentWhereItIs) {
   both.children.back() = named(8, fixed("failure"));
   EXPECT_TRUE(engine.edit(compiled(both)));
   EXPECT_EQ(run(), Status::Failure);
+}
+
+TEST_F(EngineTest, ALiveEditKeepsWhatHasFinishedAndTheStateOfAnActionItStartsAgain) {
+  const auto survey = [](double leg, int lines) {
+    return named(
+        1, node("Sequence", {},
+                {named(2, go_to(leg)), named(3, node("Lines", {{"lines", std::int64_t{lines}}}))}));
+  };
+  start(survey(0, 9));
+  tick();
+  tick();
+  events.clear();
+  EXPECT_TRUE(engine.edit(compiled(survey(7, 9))));  // the leg that has been flown
+  EXPECT_TRUE(engine.edit(compiled(survey(7, 4))));  // the action that runs
+  EXPECT_EQ(run(), Status::Success);
+  // It is started again, as it may have read its ports in on_start, and goes on at its line.
+  EXPECT_EQ(faults(), (std::vector<std::string>{"2 start", "2 line 3", "2 line 4"}));
+  EXPECT_NEAR(platform.pos, 0, 0.01);
+}
+
+// A mission fails or is interrupted on one engine and picks up on a second, with new nodes and
+// another clock, as after a restart.
+struct ResumeTest : EngineTest {
+  void resume(const NodeDef& root, std::map<std::string, Type, std::less<>> keys = {}) {
+    const Progress left = engine.progress();
+    events.clear();
+    EXPECT_TRUE(second.start(compiled(root, std::move(keys)), false, left));
+    EXPECT_EQ(second.progress(), left);  // it can be saved again before the first tick
+  }
+  // Ticks the second engine until the root stops running, at most `limit` times.
+  std::optional<Status> run_second(int limit = 100) {
+    std::optional<Status> result = Status::Running;
+    for (; limit > 0 && result == Status::Running; --limit) {
+      result = second.tick(clock += FakeIo::kPeriod);
+    }
+    return result;
+  }
+  // Fails when nav.pos goes silent. Under it: a step that raises a flag, then `lines` lines beside
+  // a step that ends at once, then a step that needs the flag.
+  static NodeDef guarded(bool resumes = true) {
+    return node(
+        "Sequence", {{"memory", false}},
+        {node("Sees", {{"pos", Ref{"nav.pos"}}}),
+         node("Sequence", {{"resume", resumes}},
+              {node("Raise", {{"flag", Ref{"up"}}}),
+               node("Parallel", {}, {node("Raise"), node("Lines", {{"lines", std::int64_t{9}}})}),
+               node("IsTrue", {{"flag", Ref{"up"}}})})});
+  }
+
+  std::map<std::string, Type, std::less<>> up = {{"up", Type::Bool}};
+  Engine second{registry, [this](double /*now*/, const std::vector<Event>& batch) {
+                  events.insert(events.end(), batch.begin(), batch.end());
+                }};
+  double clock = 0;
+};
+
+TEST_F(ResumeTest, AFailedMissionGoesOnWithNewNodesAndRepeatsNothingThatHadFinished) {
+  engine.set_fallback(compiled(fixed("running")));
+  start(guarded(), up);
+  run(2);
+  platform.silent = true;
+  EXPECT_EQ(run(), Status::Failure);
+  EXPECT_EQ(faults(), (std::vector<std::string>{"3 raised", "5 raised", "6 start", "6 line 1",
+                                                "6 line 2", "6 line 3", "6 line 4", "6 line 5"}));
+  tick();  // the fallback tree flies, and the progress is still the mission's
+  platform.silent = false;
+  resume(guarded(), up);
+  EXPECT_EQ(run_second(), Status::Success);  // the flag, a key of the mission, is still up
+  EXPECT_EQ(faults(),
+            (std::vector<std::string>{"6 start", "6 line 6", "6 line 7", "6 line 8", "6 line 9"}));
+  // Clients see the finished steps as finished, not as never run.
+  const auto statuses = seen<StatusChanged>();
+  ASSERT_GE(statuses.size(), 2);
+  EXPECT_EQ(statuses.at(0).node, 3);
+  EXPECT_EQ(statuses.at(0).status, Status::Success);
+  EXPECT_EQ(statuses.at(1).node, 5);
+  EXPECT_TRUE(second.progress().nodes.empty());  // nothing is left of a success
+}
+
+TEST_F(ResumeTest, ASequenceThatDoesNotResumeRepeatsItsStepsAndKeepsTheInterruptedOne) {
+  start(guarded(false), up);
+  run(3);  // interrupted, as by a crash: the progress of a mission that runs
+  resume(guarded(false), up);
+  EXPECT_EQ(run_second(1), Status::Running);
+  EXPECT_EQ(faults(), (std::vector<std::string>{"3 raised", "6 start", "6 line 4"}));
+  EXPECT_EQ(run_second(), Status::Success);
+}
+
+TEST_F(ResumeTest, AMissionThatFailsAgainBeforeItReachesItsPlaceStillHasIt) {
+  start(guarded(), up);
+  run(3);
+  platform.silent = true;
+  EXPECT_EQ(run(), Status::Failure);
+  const Progress left = engine.progress();
+  start(guarded(), up);
+  engine.stop();
+  EXPECT_TRUE(engine.progress().nodes.empty());  // the operator's stop leaves nothing
+  EXPECT_TRUE(engine.start(compiled(guarded(), up), false, left));
+  EXPECT_EQ(tick(), Status::Failure);  // the platform is still silent
+  EXPECT_EQ(engine.progress(), left);
+}
+
+TEST_F(ResumeTest, AFailedStepRunsAgainAndAFallbackTriesAllItsChildrenAgain) {
+  const NodeDef failing =
+      node("Sequence", {}, {node("Raise"), node("Fallback", {}, {node("Count"), node("Count")})});
+  start(failing);
+  EXPECT_EQ(tick(), Status::Failure);
+  resume(failing);
+  EXPECT_EQ(run_second(1), Status::Failure);
+  EXPECT_EQ(faults(), (std::vector<std::string>{"3 tick 1", "4 tick 1"}));
+}
+
+TEST_F(ResumeTest, AMissionPastItsTimeLimitKeepsItsPlace) {
+  engine.set_time_limit(0.25);
+  const NodeDef root = node("Lines", {{"lines", std::int64_t{9}}});
+  start(root);
+  EXPECT_EQ(run(), Status::Failure);
+  resume(root);
+  EXPECT_EQ(run_second(1), Status::Running);
+  EXPECT_EQ(faults(), (std::vector<std::string>{"0 start", "0 line 4"}));
+}
+
+TEST_F(ResumeTest, RefusesTheProgressOfAnotherTreeAndStopsNothing) {
+  start(guarded(), up);
+  tick();
+  Progress left = engine.progress();
+  EXPECT_THROW(engine.start(compiled(fixed("success")), true, left), std::invalid_argument);
+  left.nodes.back().states.emplace_back(1.0);  // a state the node does not have
+  EXPECT_THROW(engine.start(compiled(guarded(), up), true, left), std::invalid_argument);
+  left = engine.progress();
+  left.nodes.at(6).states.at(0) = Value{"two"};
+  EXPECT_THROW(engine.start(compiled(guarded(), up), true, left), std::invalid_argument);
+  left = engine.progress();
+  left.keys["up"] = Value{"yes"};
+  EXPECT_THROW(engine.start(compiled(guarded(), up), true, left), std::invalid_argument);
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(faults().back(), "6 line 2");
+}
+
+TEST_F(EngineTest, EachRunOfANodeStartsWithItsStateAsDeclared) {
+  // Preempted on its second line, then run again.
+  start(node(
+      "Parallel", {},
+      {fixed("running"), node("Fallback", {{"memory", false}},
+                              {node("Sequence", {{"memory", false}},
+                                    {node("Sees", {{"pos", Ref{"nav.pos"}}}), fixed("running")}),
+                               node("Lines", {{"lines", std::int64_t{9}}})})}));
+  events.clear();
+  platform.silent = true;
+  for (int limit = 20; limit > 0 && !faulted("line 2"); --limit) {
+    tick();
+  }
+  engine.push("nav.pos", 0.0);
+  tick();  // it sees again, so the lines are preempted, for as long as the sample is fresh
+  events.clear();
+  for (int limit = 20; limit > 0 && !faulted("line"); --limit) {
+    tick();
+  }
+  EXPECT_TRUE(faulted("line 1"));
+
+  // Run twice in one tick.
+  engine.stop();
+  tick();
+  events.clear();
+  start(node("Twice", {}, {node("Sequence", {}, {node("Raise"), node("Count")})}));
+  tick();
+  EXPECT_EQ(faults(), (std::vector<std::string>{"2 raised", "3 tick 1", "2 raised", "3 tick 2"}));
+}
+
+TEST_F(EngineTest, AStateThatNoValueCanHoldIsAFaultWhenItIsSaved) {
+  start(node("Unsaved"));
+  tick();
+  const Progress left = engine.progress();
+  EXPECT_EQ(left.nodes.at(0).states, List{std::int64_t{7}});
+  tick();
+  EXPECT_TRUE(faulted("a State cannot be saved: holds an int too large"));
 }
 
 TEST_F(EngineTest, CompilerRefusesAnIdUsedTwiceAndATreeTooDeep) {
