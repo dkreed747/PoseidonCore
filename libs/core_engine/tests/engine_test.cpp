@@ -16,6 +16,13 @@
 #include <variant>
 #include <vector>
 
+namespace survey {
+struct Plan {
+  std::uint8_t passes = 1;
+};
+POSEIDON_STRUCT(Plan, "survey.Plan", passes)
+}  // namespace survey
+
 namespace {
 using namespace poseidon;
 
@@ -78,6 +85,12 @@ struct Sees : Condition {
   In<std::optional<double>> pos{this, "pos", "metres"};
   bool evaluate(TickContext& ctx) override { return pos(ctx).has_value(); }
 };
+// Reads integers narrower than the 64 bits a value holds.
+struct Survey : Condition {
+  In<int> lines{this, "lines", ""};
+  In<survey::Plan> plan{this, "plan", "", survey::Plan{}};
+  bool evaluate(TickContext& ctx) override { return lines(ctx) > plan(ctx).passes; }
+};
 // Returns what its `says` port says: success, failure, running or throw.
 struct Fixed : Node {
   static constexpr Kind kKind = Kind::Action;
@@ -110,6 +123,7 @@ Registry make_registry(Platform& platform) {
   registry.add<IsTrue>("IsTrue", "");
   registry.add<Fixed>("Fixed", "");
   registry.add<Sees>("Sees", "");
+  registry.add<Survey>("Survey", "");
   return registry;
 }
 
@@ -299,6 +313,21 @@ TEST_F(EngineTest, APortsCheckRefusesALiteralAtCompileAndAKeysValueAtTheTick) {
   engine.push("nav.pos", 5000.0);  // a navigation fix gone wild
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("input port 'pos' must be within a kilometre"));
+}
+
+TEST_F(EngineTest, AnIntTooLargeForItsPortOrFieldIsRefusedAtCompile) {
+  const NodeDef large = node(
+      "Survey", {{"lines", std::int64_t{99999999999}}, {"plan", Record{{"passes", Value{256}}}}});
+  const auto refused = compile({.name = "large", .keys = {}, .root = large}, registry);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(
+      refused.error(),
+      (std::vector<std::string>{
+          "node 0 (Survey): port 'lines' holds 99999999999, not an int from -2147483648 to "
+          "2147483647",
+          "node 0 (Survey): port 'plan' field 'passes' holds 256, not an int from 0 to 255"}));
+  start(node("Survey", {{"lines", 256}, {"plan", Record{{"passes", Value{255}}}}}));
+  EXPECT_EQ(tick(), Status::Success);
 }
 
 TEST_F(EngineTest, AnOptionalInputReadsNothingWhenUnboundOrItsKeyHasNoValue) {

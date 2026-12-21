@@ -26,6 +26,12 @@ file(WRITE ${cli}/saving.yaml
 # A second library, whose only mission flies for minutes: library ID 1, which was DriftFor's.
 file(WRITE ${cli}/trees/few/slow.yaml
   "poseidon: 1\ntree: slow\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0, depth: 0 } } }\n")
+# A third, for a Core whose one plugin has a port narrower than a value: an int too large for it.
+add_library(count_plugin MODULE tests/count_plugin.cpp)
+target_link_libraries(count_plugin PRIVATE Poseidon::forge)
+set_target_properties(count_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${cli}/count/plugins)
+file(WRITE ${cli}/count/large.yaml
+  "poseidon: 1\ntree: large\nroot: { type: Count, ports: { n: 99999999999 } }\n")
 # Two more Cores with one name, peers that connect to the first.
 set(twin 6b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
 set(other 7b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
@@ -43,5 +49,5 @@ target_compile_definitions(cli_tests PRIVATE CORE="$<TARGET_FILE:poseidon-core>"
   POSEIDON="$<TARGET_FILE:poseidon>" CLI_DIR="${cli}" PLUGINS="${PROJECT_BINARY_DIR}/plugins"
   TWIN="${twin}" OTHER="${other}")
 target_link_libraries(cli_tests PRIVATE GTest::gtest_main)
-add_dependencies(cli_tests poseidon poseidon-core)
+add_dependencies(cli_tests poseidon poseidon-core count_plugin)
 gtest_discover_tests(cli_tests PROPERTIES RESOURCE_LOCK cli_port)

@@ -498,9 +498,10 @@ void print(const Catalog& catalog, const msg::NodeDefinition& node, int depth) {
           return coerce(read, wanted);
         });
       });
-      shown = type && !value && port.literal().has_string_value()
-                  ? std::format("{} (is no {})", port.literal().string_value(), type_name(*type))
-                  : value.transform(poseidon::to_text).value_or("?");
+      shown =
+          type && !value && port.literal().has_string_value()
+              ? std::format("{} (does not fit {})", port.literal().string_value(), type_name(*type))
+              : value.transform(poseidon::to_text).value_or("?");
     }
     std::cout << std::format(" {}={}", port.port(), shown);
   }

@@ -20,8 +20,8 @@ namespace {
 
 // A Core for as long as this lives: the shell prints its process ID and becomes the Core.
 struct Core {
-  Core(const std::string& platform, const char* zenoh) {
-    setenv("POSEIDON_PLUGINS", PLUGINS, 1);
+  Core(const std::string& platform, const char* zenoh, const char* plugins = PLUGINS) {
+    setenv("POSEIDON_PLUGINS", plugins, 1);
     setenv("ZENOH_CONFIG", zenoh, 1);
     out = popen(("echo $$; exec " CORE " " CLI_DIR "/" + platform).c_str(), "r");
     setenv("ZENOH_CONFIG", CLI_DIR "/client.json5", 1);  // from here on, for the client
@@ -198,7 +198,7 @@ TEST_F(CliTest, ListsTheTypesAndWritesAStructAsAMissionFileWould) {
 // `tree` shows the file the operator must mend, and `set` mends it.
 TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
   EXPECT_EQ(done("tree slip"),
-            "slip revision 1\n1 MoveToWaypoint sped=? speed=\"fast\" (is no float)\n");
+            "slip revision 1\n1 MoveToWaypoint sped=? speed=\"fast\" (does not fit float)\n");
   EXPECT_EQ(poseidon("set slip 1 sped speed")
                 .second.find("poseidon: refused, validation failed: "
                              "node 1 (MoveToWaypoint): port 'target'"),
@@ -236,6 +236,22 @@ TEST_F(CliTest, KeepsEveryRevisionOfAMissionAndStartsAnyOfThem) {
   EXPECT_EQ(done("set " + old + " 1 speed=2"), "hop is at revision 2\n");
   EXPECT_EQ(poseidon("start " + old).second.find("poseidon: " + old + " was edited"), 0);
   EXPECT_EQ(done("start hop"), "hop started\n");
+}
+
+// `Count` is the only node of a test plugin, and its port `n` is a C++ int.
+TEST_F(CliTest, PrintsAnIntTooLargeForItsPortAndSaysTheRange) {
+  await("state", "idle");  // a Core that is not up yet does not end cleanly
+  core.reset();
+  setenv("POSEIDON_TREES", CLI_DIR "/count", 1);
+  core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5", CLI_DIR "/count/plugins");
+  EXPECT_EQ(await("tree large", "large"),
+            "large revision 1\n1 Count n=99999999999 (does not fit int)\n");
+  const std::string refused =
+      "poseidon: refused, validation failed: node 1 (Count): port 'n' holds 99999999999, not an "
+      "int from -2147483648 to 2147483647";
+  EXPECT_TRUE(poseidon("start large").second.starts_with(refused));
+  EXPECT_TRUE(poseidon("set large 1 n=99999999999").second.starts_with(refused));
+  EXPECT_EQ(done("set large 1 n=3"), "large is at revision 2\n");
 }
 
 TEST_F(CliTest, SaysWhatItCannotDo) {
