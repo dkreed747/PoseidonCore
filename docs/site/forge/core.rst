@@ -41,6 +41,8 @@ Types
 
 .. doxygenfunction:: poseidon::described
 
+.. doxygenfunction:: poseidon::fnv1a
+
 From C++ and back
 -----------------
 
