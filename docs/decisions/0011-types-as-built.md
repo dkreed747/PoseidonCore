@@ -5,7 +5,7 @@ Dec 16, 2026 · @Devon Reed · status: built. Agents made these calls while prot
 ```mermaid
 flowchart LR
   plain["Plain C++<br/>struct, enum, vector, optional"] -->|"Convert&lt;T&gt;"| value["Value<br/>fields by name"]
-  plain -->|"type_of&lt;T&gt;()"| type["Type<br/>kind, name, fields, defaults"]
+  plain -->|"type_of&lt;T&gt;()"| type["Type<br/>kind, name, fields with defaults"]
   file["A file or a client<br/>any field order, fields left out"] -->|"coerce(value, type)"| value
   type --> table["Registry::types()<br/>one description per name"]
   table -->|"catalog/types, hash"| client["Client"]
@@ -17,7 +17,7 @@ flowchart LR
 | --- | --- | --- |
 | 1 | In memory a struct value is its fields by name and an enum value its symbol | A value prints without its type, and a file's map reads into one before any type is known |
 | 2 | `Value` has ten shapes, `Type` says which a port takes, and `coerce` is the only place the two meet. It returns the value or the reason: `field 'route[2].north' holds a string, not the float wanted` | YAML, the wire and the blackboard call it at every edge, so all three refuse in the same words |
-| 3 | `Type` is a value compared field by field. The registry keeps one per name and refuses a second description at load | Two plugins that disagree on a type are caught before either runs |
+| 3 | `Type` is a value compared field by field. A struct's holds one `FieldSpec` per field, its name, type and default together, so the three cannot get out of step. The registry keeps one per name and refuses a second description at load | Two plugins that disagree on a type are caught before either runs |
 | 4 | A plain value converts to `Value` by its description. Back is `from_value<T>`. An int that does not fit throws | `{"target", Waypoint{...}}` in a test or a default reads as what it is |
 | 5 | `POSEIDON_STRUCT` takes member names and binds each by name. A field left out, or one Poseidon cannot carry, stops the build with a sentence | A list bound by position would swap two doubles in silence |
 | 6 | A struct or enum name is identifiers joined by dots | `list<nav.Point>` must not be a struct's name |
