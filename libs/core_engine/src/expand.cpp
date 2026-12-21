@@ -131,7 +131,7 @@ class Expander {
     for (const Port& port : interface) {
       scope.emplace(port.name, bind(port, call, where));
     }
-    const std::string prefix = std::format("{}#{}.", call.type, ++used_);
+    const std::string prefix = std::format("{}#{}.", tree_name(call.type), ++used_);
     for (const auto& [key, type] : subtree.keys) {
       if (!scope.emplace(key, Ref{prefix + key}).second ||
           !made_.keys.emplace(prefix + key, type).second) {
@@ -157,6 +157,11 @@ class Expander {
 };
 
 }  // namespace
+
+std::string Revision::key() const {
+  return hash == 0 ? name : std::format("{}@{:016x}", name, hash);
+}
+std::string_view tree_name(std::string_view key) { return key.substr(0, key.find('@')); }
 
 std::map<std::string, Type, std::less<>> world_keys(const Registry& registry) {
   std::map<std::string, Type, std::less<>> world;

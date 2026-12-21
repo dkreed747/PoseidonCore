@@ -135,7 +135,8 @@ message PortSpec {
   string description = 8;
 }
 
-// library/list: the saved trees. A library ID holds until the Core restarts.
+// library/list: the saved trees in name order, every revision of a name, newest first. A library ID
+// is one revision's, and holds until the Core restarts. A hash holds for good, on every Core.
 message ListSavedTreesRequest {
   RequestHeader header = 1;
 }
@@ -148,7 +149,11 @@ message SavedTree {
   uint32 library_id = 1;
   string name = 2;
   TreeKind kind = 3;
-  uint32 revision = 4;
+  uint32 revision = 4;  // counts the edits since boot, from 1: at 1 it is what was saved
+  // Of the tree as it was saved, its subtrees pinned by their own hashes. 0: it is not saved,
+  // as it or a subtree it uses does not compile by itself. A person sees the first six of its 16
+  // hex digits: `patrol@3fa9c2`.
+  fixed64 hash = 5;
 }
 message ListSavedTreesReply {
   ReplyHeader header = 1;

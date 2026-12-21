@@ -18,6 +18,13 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A typed id, time or duration after a round trip | `to_yaml` writes it as text, and it reads back as a string until compile | Tags in the file: `!duration 90s` |
 | The CLI links `core_yaml` and yaml-cpp | No second literal parser | A client free of the Core's libraries |
 
+## The mission library
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| Hash of a mission | 64 bits, FNV-1a, as for a type. Good against accidents only: someone who may save can make two missions with one hash | SHA-256, 32 bytes wherever a mission is named. To decide before a hash is signed (#56) or a peer starts by one: changing it renames every saved revision |
+| Names of saved trees | 1 to 64 letters, digits, `_` and `-`. A file with another name is reported and left out | Any text, with a rule to write it as a file name |
+
 ## Types
 
 | Question | Taken | The other way |
