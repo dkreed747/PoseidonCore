@@ -144,3 +144,34 @@ foreach(named_test IN LISTS named_tests)
     message(SEND_ERROR "docs/semantics.md names ${named_test}, which is no test")
   endif()
 endforeach()
+
+# Forge and the Core know no domain, in what they say either: a comment, a string or a test there
+# uses made-up names, `example.Point`. The domains are what links_plugin has besides Forge. The
+# names of one are its package's, `uuv`, and each key and type its headers spell,
+# `"nav.position"`. The apps' own tests fly the real plugins, so they may name them.
+set(domains ${links_plugin})
+list(REMOVE_ITEM domains Poseidon::forge)
+list(TRANSFORM domains REPLACE "^Poseidon::" "")
+set(domain_names ${domains})
+foreach(domain IN LISTS domains)
+  file(GLOB_RECURSE domain_headers CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/plugins/${domain}/include/*)
+  foreach(header IN LISTS domain_headers)
+    file(READ ${header} header)
+    string(REGEX MATCHALL "\"[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+\"" spelled "${header}")
+    string(REPLACE "\"" "" spelled "${spelled}")
+    list(APPEND domain_names ${spelled})
+  endforeach()
+endforeach()
+list(REMOVE_DUPLICATES domain_names)
+list(JOIN domain_names "|" domain_names)
+string(REPLACE "." "\\." domain_names "${domain_names}")
+file(GLOB_RECURSE core_files RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS
+  ${PROJECT_SOURCE_DIR}/libs/* ${PROJECT_SOURCE_DIR}/apps/*/src/*)
+foreach(core_file IN LISTS core_files)
+  file(STRINGS ${PROJECT_SOURCE_DIR}/${core_file} named
+    REGEX "(^|[^A-Za-z0-9_])(${domain_names})([^A-Za-z0-9_]|$)")
+  if(named MATCHES "(^|[^A-Za-z0-9_])(${domain_names})([^A-Za-z0-9_]|$)")
+    message(SEND_ERROR "${core_file} says ${CMAKE_MATCH_2}, a name of a domain. "
+      "Use a made-up name, as example.Point")
+  endif()
+endforeach()

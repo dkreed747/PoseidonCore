@@ -9,11 +9,11 @@
 
 namespace survey {
 struct Point {
-  double north = 0;
-  double east = 0;
-  double depth = 0;
+  double x = 0;
+  double y = 0;
+  double z = 0;
 };
-POSEIDON_STRUCT(Point, "survey.Point", north, east, depth)
+POSEIDON_STRUCT(Point, "survey.Point", x, y, z)
 enum class Gait : std::uint8_t { Transit, Survey };
 POSEIDON_ENUM(Gait, "survey.Gait", Transit, Survey)
 struct Plan {
@@ -43,7 +43,7 @@ std::expected<Value, std::string> received(const msg::Value& sent, const Type& t
 TEST(Wire, EveryShapeOfValueCrossesAndReadsBackTheSame) {
   survey::Plan plan;
   plan.route = {survey::Point{}, survey::Point{}};
-  plan.route.at(1).depth = 5;
+  plan.route.at(1).z = 5;
   plan.gait = survey::Gait::Transit;
   plan.start = Time{std::chrono::seconds{1'797'000'000}};
   plan.owner.bytes.fill(7);
@@ -82,7 +82,7 @@ TEST(Wire, EveryShapeOfValueCrossesAndReadsBackTheSame) {
 TEST(Wire, AFieldLeftOffOrSentAsNothingTakesItsDefault) {
   msg::Value sent;
   msg::ValueList& fields = *sent.mutable_struct_value();
-  // route: one point, of which only north is sent, and as an int.
+  // route: one point, of which only x is sent, and as an int.
   fields.add_items()
       ->mutable_list_value()
       ->add_items()
@@ -95,7 +95,7 @@ TEST(Wire, AFieldLeftOffOrSentAsNothingTakesItsDefault) {
   fields.add_items();  // laps: nothing, though its default is 2
   survey::Plan plan;
   plan.route = {survey::Point{}};
-  plan.route.at(0).north = 60;
+  plan.route.at(0).x = 60;
   plan.dwell = Duration{5};
   plan.laps = std::nullopt;
   EXPECT_EQ(received(sent, type_of<survey::Plan>()), Value{plan});
@@ -121,7 +121,7 @@ TEST(Wire, AValueOfAnotherShapeIsRefusedInWords) {
   fields.add_items()->set_float_value(1);
   fields.add_items()->set_bool_value(true);
   EXPECT_EQ(refusal(sent, type_of<survey::Point>()),
-            "field 'east' holds a bool, not the float wanted");
+            "field 'y' holds a bool, not the float wanted");
   EXPECT_EQ(refusal(sent, Type::Float), "holds a struct, not the float wanted");
   fields.add_items();
   fields.add_items();
