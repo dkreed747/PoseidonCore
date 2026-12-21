@@ -13,6 +13,7 @@ DOXYGEN = ROOT / "build" / "doxygen"
 project = "Poseidon"
 release = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 extensions = ["breathe", "sphinx_copybutton"]
+smartquotes = False  # a quote in a comment is code to paste
 nitpicky = True  # a dead :cpp:class: is a warning too
 nitpick_ignore_regex = [
     ("cpp:identifier", ".*"),  # but not std:: in a signature

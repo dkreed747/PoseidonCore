@@ -1,7 +1,7 @@
 Your first plugin
 =================
 
-``plugins/example`` is a whole plugin. Copy the folder to start your own. Everything below is a part
+``plugins/example`` is a whole plugin. Everything below is a part
 of a file in it, and CI builds, tests and flies them all. The C++ parts, one after the other, are the
 whole of ``src/example.cpp``, which begins:
 
@@ -94,3 +94,16 @@ Fly the mission in the built-in simulator, as fast as the machine can. It prints
    :language: sh
    :start-after: # docs: fly
    :end-before: # docs: end fly
+
+Start your own
+--------------
+
+Copy the folder, then rename what names the example. The Core refuses to start when two plugins
+register one name.
+
+- In ``CMakeLists.txt``, ``poseidon_example``: the project, the target and so the ``.so``.
+- In the source, the node names in ``POSEIDON_PLUGIN`` and the type name ``example.Band``.
+- In ``fly.sh`` and ``mission.yaml``, the paths and node types that you changed.
+
+Or take ``libposeidon_example.so`` out of ``deploy/plugins/`` when you load a copy that keeps the
+names.

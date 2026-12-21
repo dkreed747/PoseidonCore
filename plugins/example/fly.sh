@@ -10,7 +10,7 @@ docker build -f docker/Dockerfile --target workbench -t poseidon-workbench .
 # docs: end images
 
 # docs: build
-docker run --rm -v "$PWD:/src" -w /src poseidon-workbench sh -c '
+docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src poseidon-workbench sh -c '
   cmake -S plugins/example -B build/plugin -G Ninja && cmake --build build/plugin'
 # docs: end build
 
