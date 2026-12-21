@@ -65,8 +65,4 @@ Ports as data
 
 .. doxygenfunction:: poseidon::out
 
-.. doxygenfunction:: poseidon::binds
-
 .. doxygenfunction:: poseidon::unmet
-
-.. doxygenfunction:: poseidon::may_be_unbound

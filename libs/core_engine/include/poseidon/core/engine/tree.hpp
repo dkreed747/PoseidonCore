@@ -60,6 +60,12 @@ std::string_view tree_name(std::string_view key);
 // a database) is the caller's business.
 using Library = std::map<std::string, TreeDef, std::less<>>;
 
+// What a port takes, for a node's port and a subtree's interface port alike. The binding, with a
+// literal in the port's type, or why the port refuses it, in words that follow the port's name.
+// `key` is the type of the key a Ref names, null when nothing declares that key.
+std::expected<Binding, std::string> fit_binding(const Port& port, const Binding& binding,
+                                                const Type* key);
+
 // The mission with every node whose type names a saved subtree replaced by that subtree's nodes,
 // or every reason it cannot be. The result is an ordinary mission for compile. Inside a subtree a
 // `$name` is one of its interface ports, one of its own keys or a world key. Each use gets its
