@@ -123,9 +123,9 @@ struct Type {
   };
   using enum Kind;  // so Type::Float is a kind, and converts to the type
 
-  // A scalar is its kind, an optional or a list its kind and what it wraps: {Type::List,
-  // Type::Int}. NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
-  Type(Kind kind);
+  // A scalar is its kind.
+  Type(Kind kind);  // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
+  // An optional or a list is its kind and what it wraps: `{Type::List, Type::Int}`.
   Type(Kind kind, Type item);
   static Type structure(std::string name, std::vector<FieldSpec> fields);
   static Type enumeration(std::string name, std::vector<std::string> symbols);
@@ -201,7 +201,8 @@ POSEIDON_FORGE_EXPORT std::string_view malformed(const Type& type);
 // "field 'at.x' holds a string, not the float wanted". An int fits a float, and an int type only
 // within its range. A struct's fields may come in any order and one left out takes the type's
 // default, and an id, a time or a duration may come as its text. The result is in the type's own
-// form, which is what the blackboard holds and a node reads. Nothing fits a list of no type.
+// form, which is what the blackboard holds and a node reads. Nothing fits a list
+// or an optional of no type.
 POSEIDON_FORGE_EXPORT std::expected<Value, std::string> coerce(const Value& value,
                                                                const Type& type);
 

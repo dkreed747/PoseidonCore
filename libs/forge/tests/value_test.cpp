@@ -173,6 +173,7 @@ TEST(Type, AMalformedOneSaysWhy) {
   EXPECT_NE(with({{"", Type::Float, 0.0}}), "");
   EXPECT_NE(with({{"north", Type::Float, 0.0}, {"north", Type::Float, 0.0}}), "");
   EXPECT_NE(with({{"north", Type::List, List{}}}), "");
+  EXPECT_NE(with({{"gait", Type::enumeration("nav.Gait", {"Walk", "Walk"}), "Walk"}}), "");
   EXPECT_NE(with({{"north", Type::Float, {}}}), "") << "no default";
   EXPECT_NE(with({{"north", Type::Float, 1}}), "") << "an int";
   EXPECT_NE(with({{"to", type_of<Point>(), Record{}}}), "");
@@ -187,8 +188,21 @@ TEST(Type, AMalformedOneSaysWhy) {
   both.item = {Type::Int};
   EXPECT_NE(malformed(both), "");
   EXPECT_NE(malformed(Type::List), "");
+  Type two{Type::List, Type::Int};
+  two.item.emplace_back(Type::Int);
+  EXPECT_NE(malformed(two), "");
   EXPECT_NE(malformed({Type::List, {Type::Optional, Type::List}}), "");
   EXPECT_NE(malformed({Type::Optional, {Type::Optional, Type::Int}}), "");
+}
+
+TEST(Type, IsTheSameOnlyWhenEveryPartIs) {
+  const Type point = Type::structure("nav.Point", {{"north", Type::Float, 0.0}});
+  EXPECT_NE(point, Type::structure("nav.Spot", {{"north", Type::Float, 0.0}}));
+  EXPECT_NE(point, Type::structure("nav.Point", {{"east", Type::Float, 0.0}}));
+  const Type maybe = Type::structure("nav.Lap", {{"best", {Type::Optional, Type::Int}, {}}});
+  EXPECT_NE(maybe, Type::structure("nav.Lap", {{"best", {Type::Optional, Type::Float}, {}}}));
+  EXPECT_NE(Type::enumeration("nav.Gait", {"Walk"}), Type::enumeration("nav.Gait", {"Run"}));
+  EXPECT_NE(type_of<std::vector<int>>(), type_of<std::vector<double>>());
 }
 
 TEST(Type, AStructThatHoldsItselfHasNone) {
