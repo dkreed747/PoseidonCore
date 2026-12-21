@@ -26,7 +26,7 @@ namespace {
 namespace msg = triton::v1;
 using Queryable = zenoh::Queryable<zenoh::channels::FifoHandler<zenoh::Query>>;
 
-constexpr std::uint32_t kSchemaRevision = 6;  // 6: library/save and library/get
+constexpr std::uint32_t kSchemaRevision = 6;  // 6: library/save, library/get, SHA-256
 constexpr double kSummaryPeriod = 1.0;        // seconds
 constexpr std::size_t kWaitingRequests = 16;  // per operation. Zenoh holds the rest back
 constexpr int kMaxOps = 256;  // in one edit, each of which walks the tree on the tick thread
@@ -420,7 +420,7 @@ struct Api::State {
   void get_file(Engine& /*engine*/, const msg::GetSavedTreeRequest& request,
                 msg::GetSavedTreeReply& reply) {
     const auto found = std::ranges::find(saved, request.hash(), &Revision::hash);
-    if (request.hash() == 0 || found == saved.end()) {
+    if (request.hash().empty() || found == saved.end()) {
       refuse(reply, msg::RESULT_CODE_NOT_FOUND, "no saved tree has that hash");
     } else {
       reply.set_file(missions->file(*found));

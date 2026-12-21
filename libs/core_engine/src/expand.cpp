@@ -158,8 +158,13 @@ class Expander {
 
 }  // namespace
 
-std::string Revision::key() const {
-  return hash == 0 ? name : std::format("{}@{:016x}", name, hash);
+std::string Revision::key() const { return hash.empty() ? name : name + "@" + hex(hash); }
+std::string hex(std::string_view bytes) {
+  std::string text;
+  for (const char byte : bytes) {
+    text += std::format("{:02x}", static_cast<unsigned char>(byte));
+  }
+  return text;
 }
 std::string_view tree_name(std::string_view key) { return key.substr(0, key.find('@')); }
 

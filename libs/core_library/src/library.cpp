@@ -1,5 +1,7 @@
 #include "poseidon/core/library.hpp"
 
+#include <openssl/sha.h>
+
 #include <algorithm>
 #include <exception>
 #include <format>
@@ -15,7 +17,14 @@ namespace poseidon {
 namespace {
 
 // What names a mission file, here and in the store.
-std::uint64_t hash_of(const std::string& file) { return fnv1a(file); }
+std::string hash_of(const std::string& file) {
+  std::string hash(SHA256_DIGEST_LENGTH, '\0');
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): OpenSSL's bytes are unsigned
+  const auto* bytes = reinterpret_cast<const unsigned char*>(file.data());
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+  SHA256(bytes, file.size(), reinterpret_cast<unsigned char*>(hash.data()));
+  return hash;
+}
 
 // Gives the keys and ports of a subtree names that no world key has, as a use of it does.
 void rename(NodeDef& node, const TreeDef& tree, const std::vector<Port>& ports) {
@@ -78,7 +87,7 @@ std::string misnamed(const std::string& name, const Registry& registry) {
 
 MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, Store* store)
     : registry_{&registry}, store_{store} {
-  std::map<std::string, std::uint64_t> over;
+  std::map<std::string, std::string> over;
   if (store_ != nullptr) {
     try {
       over = read_store();
@@ -88,7 +97,7 @@ MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, S
   }
   std::set<std::string> seen;
   for (const auto& [name, def] : files) {
-    const std::uint64_t hash = by_hand_[name] = hash_of(to_yaml(def));
+    const std::string& hash = by_hand_[name] = hash_of(to_yaml(def));
     if (const auto saved = over.find(name); saved != over.end() && saved->second == hash) {
       seen.insert(name);
       report_.push_back(std::format("'{}' stays {}, saved over its file. Change the file to fly it",
@@ -101,8 +110,8 @@ MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, S
 }
 
 // Returns the hash of the hand-written file that the newest of each name was saved over.
-std::map<std::string, std::uint64_t> MissionLibrary::read_store() {
-  std::map<std::string, std::uint64_t> newest;
+std::map<std::string, std::string> MissionLibrary::read_store() {
+  std::map<std::string, std::string> newest;
   for (const auto& [revision, text, over] : store_->read()) {
     std::string refused = misnamed(revision.name, *registry_);
     if (hash_of(text) != revision.hash) {
@@ -137,24 +146,24 @@ void MissionLibrary::take(const Library& files, const std::string& name,
     }
   }
   const auto known = hashes_.find(name);
-  const std::uint64_t before = known == hashes_.end() ? 0 : known->second.front();
+  const std::string before = known == hashes_.end() ? "" : known->second.front();
   const auto tree = canonical(def);
   if (!tree) {
     report_.push_back("the file of '" + name + "' is not saved: " + tree.error().front());
-    add({.def = def, .file = "", .revision = {.name = name}});
+    add({.def = def, .file = "", .revision = {.name = name, .hash = {}}});
     return;
   }
   if (before == tree->revision.hash) {
     return;
   }
-  if (before != 0) {
+  if (!before.empty()) {
     report_.push_back(std::format("'{}' is {} now, as its file is. It was {}", name,
                                   tree->revision.key(),
                                   Revision{.name = name, .hash = before}.key()));
   }
   try {
     if (store_ != nullptr) {
-      store_->put({.revision = tree->revision, .text = tree->file});
+      store_->put({.revision = tree->revision, .text = tree->file, .over = {}});
     }
   } catch (const std::exception& error) {  // no reason not to fly it
     report_.push_back(tree->revision.key() + " is lost at the next start: " + error.what());
@@ -164,7 +173,7 @@ void MissionLibrary::take(const Library& files, const std::string& name,
 
 void MissionLibrary::add(const Saved& saved) {
   const Revision& revision = saved.revision;
-  std::vector<std::uint64_t>& hashes = hashes_[revision.name];
+  std::vector<std::string>& hashes = hashes_[revision.name];
   std::erase(hashes, revision.hash);
   hashes.insert(hashes.begin(), revision.hash);
   trees_.insert_or_assign(revision.key(), saved.def);
@@ -180,7 +189,7 @@ std::expected<std::string, std::string> MissionLibrary::resolve(const std::strin
     return Revision{.name = type, .hash = known->second.front()}.key();
   }
   std::vector<std::string> fit;
-  for (const std::uint64_t hash : known->second) {
+  for (const std::string& hash : known->second) {
     if (const std::string key = Revision{.name = known->first, .hash = hash}.key();
         key.starts_with(type)) {
       fit.push_back(key);
@@ -269,7 +278,7 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(std::stri
     const auto file = by_hand_.find(tree->revision.name);
     store_->put({.revision = tree->revision,
                  .text = tree->file,
-                 .over = file == by_hand_.end() ? 0 : file->second});
+                 .over = file == by_hand_.end() ? "" : file->second});
   }
   add(*tree);
   return tree->revision;
@@ -278,7 +287,7 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(std::stri
 std::vector<Revision> MissionLibrary::list() const {
   std::vector<Revision> all;
   for (const auto& [name, hashes] : hashes_) {
-    for (const std::uint64_t hash : hashes) {
+    for (const std::string& hash : hashes) {
       all.push_back({.name = name, .hash = hash});
     }
   }

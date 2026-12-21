@@ -42,7 +42,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | Forge | `libs/forge` | The plugin contracts: `Node`, `Action`, `Condition`, `Io`, `Port`, `Registry`, the type system | The standard library only |
 | Engine | `libs/core_engine` | The blackboard, `expand` (subtrees), `compile`, the tick, the fallback tree, the time limit, live edits, the plugin loader | Forge |
-| Library | `libs/core_library` | A revision and its hash, `save` (pins subtrees, compiles), the store interface and the folder behind it | Engine, YAML |
+| Library | `libs/core_library` | A revision and its hash, `save` (pins subtrees, compiles), the store interface and the folder behind it | Engine, YAML, OpenSSL |
 | YAML | `libs/core_yaml` | `from_yaml`, `to_yaml`, the platform file. Strings in and out, no files | Engine, yaml-cpp |
 | Triton | `libs/triton` | The API's messages, one `.proto` file, and a Forge type or value as its message and back | Protobuf, Forge |
 | API | `libs/core_api` | The Zenoh session, the operations, the summary and events, who holds control, the reply cache | Library, Triton, Zenoh |

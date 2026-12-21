@@ -30,27 +30,35 @@ void sync(const std::filesystem::path& path) {
   }
 }
 
+// The bytes that `hex` wrote.
+std::string from_hex(const std::string& text) {
+  std::string bytes;
+  for (std::size_t at = 0; at < text.size(); at += 2) {
+    bytes += static_cast<char>(std::stoi(text.substr(at, 2), nullptr, 16));
+  }
+  return bytes;
+}
+
 }  // namespace
 
 struct FolderStore::File {
   std::filesystem::path path;
   Revision revision;
   std::uint64_t place = 0;
-  std::uint64_t over = 0;
+  std::string over;
 };
 
 std::vector<FolderStore::File> FolderStore::files() const {
   static const std::regex kName{
-      R"(([A-Za-z0-9_-]+)\.([0-9]{1,18})\.([0-9a-f]{16})(\.[0-9a-f]{16})?\.yaml)"};
+      R"(([A-Za-z0-9_-]+)\.([0-9]{1,18})\.([0-9a-f]{64})(?:\.([0-9a-f]{64}))?\.yaml)"};
   std::vector<File> found;
   for (const auto& entry : std::filesystem::directory_iterator{folder_}) {
     const std::string name = entry.path().filename().string();
     if (std::smatch part; std::regex_match(name, part, kName)) {
-      found.push_back(
-          {.path = entry.path(),
-           .revision = {.name = part[1], .hash = std::stoull(part[3], nullptr, 16)},
-           .place = std::stoull(part[2]),
-           .over = part[4].matched ? std::stoull(part[4].str().substr(1), nullptr, 16) : 0});
+      found.push_back({.path = entry.path(),
+                       .revision = {.name = part[1], .hash = from_hex(part[3])},
+                       .place = std::stoull(part[2]),
+                       .over = from_hex(part[4])});
     }
   }
   std::ranges::sort(found, {}, &File::place);
@@ -71,8 +79,8 @@ void FolderStore::put(const Kept& kept) {
   // What was there is replaced and not trusted, so a save mends a damaged file.
   const std::filesystem::path draft = folder_ / "saving.new";
   const std::filesystem::path path =
-      folder_ / std::format("{}.{}.{:016x}{}.yaml", revision.name, place, revision.hash,
-                            over == 0 ? "" : std::format(".{:016x}", over));
+      folder_ / std::format("{}.{}.{}{}.yaml", revision.name, place, hex(revision.hash),
+                            over.empty() ? "" : "." + hex(over));
   if (!(std::ofstream{draft} << text).flush()) {
     throw std::runtime_error("cannot write " + draft.string());
   }

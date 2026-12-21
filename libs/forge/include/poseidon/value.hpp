@@ -214,9 +214,6 @@ POSEIDON_FORGE_EXPORT std::expected<Value, std::string> coerce(const Value& valu
 // writes it (1e+06, not 1000000.0), and a string escapes only " \ and line ends and tabs.
 POSEIDON_FORGE_EXPORT std::string to_text(const Value& value);
 
-// FNV-1a, 64 bits: the hash under every identity here. Good against accidents, not against a
-// forger.
-POSEIDON_FORGE_EXPORT std::uint64_t fnv1a(std::string_view text);
 // A type's identity beside its name: a hash of its whole description, which is its name, its
 // fields or symbols in order, their types and their defaults, and the same of every struct and
 // enum inside it. Two plugins, or two Cores, mean the same type when name and hash agree. It is

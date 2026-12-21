@@ -22,8 +22,8 @@ class Store {
  public:
   struct Kept {
     Revision revision;
-    std::string text;        // from `read`, empty: it is there, and cannot be read
-    std::uint64_t over = 0;  // the hash of the hand-written file it was saved over, if any
+    std::string text;  // from `read`, empty: it is there, and cannot be read
+    std::string over;  // the hash of the hand-written file it was saved over, if any
   };
   Store() = default;
   Store(const Store&) = delete;
@@ -57,8 +57,8 @@ class FolderStore : public Store {
 // revision's key, and a node type's would hide that node.
 std::string misnamed(const std::string& name, const Registry& registry);
 
-// The saved trees of a Core. A revision's hash is of its mission file as `save` writes it: 64 bits,
-// FNV-1a. So a file proves its own hash, on any Core and whatever its plugins. Only what compiled
+// The saved trees of a Core. A revision's hash is of its mission file as `save` writes it: SHA-256.
+// So a file proves its own hash, on any Core and whatever its plugins. Only what compiled
 // has a hash, but the store may have it from a Core with other plugins: a start compiles it again.
 class MissionLibrary {
  public:
@@ -103,17 +103,17 @@ class MissionLibrary {
   };
   [[nodiscard]] std::expected<Saved, std::vector<std::string>> canonical(TreeDef& def) const;
   [[nodiscard]] std::expected<std::string, std::string> resolve(const std::string& type) const;
-  std::map<std::string, std::uint64_t> read_store();
+  std::map<std::string, std::string> read_store();
   void take(const Library& files, const std::string& name, std::set<std::string>& seen);
   void add(const Saved& saved);
 
   const Registry* registry_;
   Store* store_;
   Library trees_;
-  std::map<std::string, std::string> files_;      // by key
-  std::map<std::string, std::uint64_t> by_hand_;  // the hash of each hand-written file, by name
-  // By name, newest first. A 0 is the hand-written file, if it does not compile.
-  std::map<std::string, std::vector<std::uint64_t>, std::less<>> hashes_;
+  std::map<std::string, std::string> files_;    // by key
+  std::map<std::string, std::string> by_hand_;  // the hash of each hand-written file, by name
+  // By name, newest first. An empty one is the hand-written file, if it does not compile.
+  std::map<std::string, std::vector<std::string>, std::less<>> hashes_;
   std::vector<std::string> report_;
 };
 

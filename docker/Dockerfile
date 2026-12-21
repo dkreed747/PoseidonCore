@@ -11,7 +11,7 @@ ARG ZENOH
 ARG RUFF
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates clang clang-format clang-tidy cmake curl gdb git libclang-rt-dev \
-        libgtest-dev libprotobuf-dev libyaml-cpp-dev llvm ninja-build protobuf-compiler \
+        libgtest-dev libprotobuf-dev libssl-dev libyaml-cpp-dev llvm ninja-build protobuf-compiler \
         shellcheck unzip \
     && rm -rf /var/lib/apt/lists/*
 # A new ZENOH or RUFF needs four new sums, one per file and machine: `curl -fsSL <url> | sha256sum`
@@ -47,7 +47,7 @@ RUN cmake --preset release && cmake --build --preset release \
 # Core, Forge and the prebuilt plugins. Extra plugins are mounted, see deploy/compose.yaml.
 FROM ubuntu:${UBUNTU} AS runtime
 COPY --from=toolchain /usr/local/lib/libzenohc.so /usr/local/lib/
-RUN apt-get update && apt-get install -y --no-install-recommends libprotobuf32t64 libyaml-cpp0.8 \
+RUN apt-get update && apt-get install -y --no-install-recommends libprotobuf32t64 libssl3t64 libyaml-cpp0.8 \
     && rm -rf /var/lib/apt/lists/* && ldconfig
 COPY --from=build /opt/poseidon /opt/poseidon
 ENV PATH=/opt/poseidon/bin:$PATH

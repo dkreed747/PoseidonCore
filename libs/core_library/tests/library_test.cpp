@@ -82,7 +82,7 @@ TEST_F(LibraryTest, ARevisionIsTheHashOfItsWholeFile) {
       "  { type: GoTo, ports: { to: { north: 5 }, speed: $speed, dwell: 60s } },\n"
       "  { type: GoTo, ports: { to: {} } }] }\n";
   const Revision tour = library.save(whole).value();
-  EXPECT_EQ(tour.key(), "Tour@0fb73e563bfdf2a1");
+  EXPECT_EQ(tour.key(), "Tour@ec3947a7e98a0116b91fcb058acd6f06a3f17668231c8381bdcaea3d8e6739cb");
   EXPECT_EQ(library.file(tour), to_yaml(*library.find("Tour")));
   const auto with = [&](const std::string& part, const std::string& other) {
     std::string text = whole;
@@ -202,11 +202,12 @@ TEST_F(LibraryTest, LeavesOutWhatTheStoreCannotGiveBackUntilItIsSavedAgain) {
   const Revision slow = library.save(leg("1")).value();
   const Revision fast = library.save(leg("3")).value();
   const auto path = [&](int place, const Revision& leg) {
-    return folder / std::format("Leg.{}.{:016x}.yaml", place, leg.hash);
+    return folder / std::format("Leg.{}.{}.yaml", place, hex(leg.hash));
   };
   std::ofstream{path(1, slow)} << "";
   std::ofstream{path(2, fast)} << leg("9");
-  ASSERT_TRUE(std::filesystem::create_directory(path(3, {.name = "Leg", .hash = 7})));
+  ASSERT_TRUE(
+      std::filesystem::create_directory(path(3, {.name = "Leg", .hash = std::string(32, '7')})));
   std::ofstream{folder / "notes.yaml"} << "not a revision";
   MissionLibrary next{registry, {}, &store};
   EXPECT_TRUE(next.list().empty());
@@ -311,7 +312,7 @@ TEST_F(LibraryTest, ANameMeansItsFileWhileThereIsOne) {
                                           old[1].key(), changed.list()[2].key()));
   // One that does not compile does not fly what was saved before it.
   const MissionLibrary slip{registry, files({mission("Atrip", "type: Nowhere")}), &store};
-  EXPECT_EQ(slip.list()[0], (Revision{.name = "Atrip"}));
+  EXPECT_EQ(slip.list()[0], (Revision{.name = "Atrip", .hash = {}}));
   EXPECT_EQ(slip.list()[1], old[0]);
   EXPECT_EQ(slip.find("Atrip")->root.type, "Nowhere");
 }
@@ -354,18 +355,21 @@ TEST_F(LibraryTest, WhatIsSavedOverAFileStaysTheNewestUntilTheFileChanges) {
 TEST_F(LibraryTest, ListsAFileThatDoesNotCompileWithoutAHash) {
   MissionLibrary library{registry,
                          files({mission("slip", "type: Nowhere"), mission("user", "type: slip")})};
-  EXPECT_EQ(library.list(), (std::vector<Revision>{{.name = "slip"}, {.name = "user"}}));
+  EXPECT_EQ(library.list(),
+            (std::vector<Revision>{{.name = "slip", .hash = {}}, {.name = "user", .hash = {}}}));
   EXPECT_EQ(library.report().size(), 2);
   // `Odd` is refused by itself, for its key, but works in a mission: that must not get a hash.
   const std::string odd =
       "poseidon: 1\ntree: Odd\nkind: subtree\nblackboard: { 'a#b': test.Spot }\n"
       "root: { type: GoTo, ports: { to: {} } }\n";
   MissionLibrary uses{registry, files({odd})};
-  EXPECT_EQ(uses.list(), (std::vector<Revision>{{.name = "Odd"}}));
+  EXPECT_EQ(uses.list(), (std::vector<Revision>{{.name = "Odd", .hash = {}}}));
   EXPECT_EQ(refusal(uses, mission("trip", "type: Odd")), "it uses 'Odd', which is not saved");
   const Revision mended = library.save(mission("slip", "type: GoTo, ports: { to: {} }")).value();
   // A running mission may be the unsaved one, with edits, so it stays until the Core restarts.
-  EXPECT_EQ(library.list(), (std::vector<Revision>{mended, {.name = "slip"}, {.name = "user"}}));
+  EXPECT_EQ(
+      library.list(),
+      (std::vector<Revision>{mended, {.name = "slip", .hash = {}}, {.name = "user", .hash = {}}}));
   EXPECT_EQ(library.find("slip")->root.type, "GoTo");
 }
 }  // namespace

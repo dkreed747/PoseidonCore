@@ -856,7 +856,7 @@ struct SaveTest : RestartTest {
                          [&name](const msg::SavedTree& tree) { return tree.name() == name; });
     return found;
   }
-  msg::GetSavedTreeReply get(std::uint64_t hash) {
+  msg::GetSavedTreeReply get(const std::string& hash) {
     msg::GetSavedTreeRequest request;
     request.set_hash(hash);
     return ask<msg::GetSavedTreeReply>("library/get", request);
@@ -898,8 +898,8 @@ TEST_F(SaveTest, KeepsNothingOfWhatItRefuses) {
             msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_EQ(save(file + std::string(65536, '#')).header().code(),
             msg::RESULT_CODE_INVALID_ARGUMENT);
-  EXPECT_EQ(get(0).header().code(), msg::RESULT_CODE_NOT_FOUND);
-  EXPECT_EQ(get(1).header().code(), msg::RESULT_CODE_NOT_FOUND);
+  EXPECT_EQ(get("").header().code(), msg::RESULT_CODE_NOT_FOUND);
+  EXPECT_EQ(get("no hash").header().code(), msg::RESULT_CODE_NOT_FOUND);
   std::filesystem::remove_all(API_DIR "/state/library");
   std::ofstream{API_DIR "/state/library"} << "no folder";
   EXPECT_EQ(save(file).header().code(), msg::RESULT_CODE_INTERNAL);

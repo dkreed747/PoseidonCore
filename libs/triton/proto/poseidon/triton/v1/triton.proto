@@ -150,10 +150,11 @@ message SavedTree {
   string name = 2;
   TreeKind kind = 3;
   uint32 revision = 4;  // counts the edits since boot, from 1: at 1 it is what was saved
-  // Of the tree as it was saved, its subtrees pinned by their own hashes. 0: it is not saved,
-  // as it or a subtree it uses does not compile by itself. A person sees the first six of its 16
-  // hex digits: `patrol@3fa9c2`.
-  fixed64 hash = 5;
+  reserved 5;           // the hash in 64 bits
+  // SHA-256, 32 bytes, of the file library/get gives, its subtrees pinned by their own hashes.
+  // Empty: it is not saved, as it or a subtree it uses does not compile by itself. A person sees
+  // the first six of its 64 hex digits: `patrol@3fa9c2`.
+  bytes hash = 6;
 }
 message ListSavedTreesReply {
   ReplyHeader header = 1;
@@ -179,7 +180,7 @@ message SaveTreeReply {
 // and holds the subtrees it is pinned to, gives it the same hash.
 message GetSavedTreeRequest {
   RequestHeader header = 1;
-  fixed64 hash = 2;
+  bytes hash = 2;
 }
 message GetSavedTreeReply {
   ReplyHeader header = 1;

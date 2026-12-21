@@ -393,7 +393,7 @@ int save(Cli& cli, Args args) {
 
 int get_file(Cli& cli, Args args) {
   const msg::SavedTree tree = cli.saved(args[0]);
-  if (tree.hash() == 0) {
+  if (tree.hash().empty()) {
     throw std::runtime_error("'" + args[0] + "' does not compile, so it was never saved");
   }
   msg::GetSavedTreeRequest request;
