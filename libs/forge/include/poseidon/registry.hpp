@@ -22,7 +22,7 @@
 namespace poseidon {
 
 // Bumped on any change that breaks a built plugin. The Core refuses a plugin built for another.
-inline constexpr int kForgeAbi = 9;  // 9: an int type carries its range
+inline constexpr int kForgeAbi = 10;  // 10: a struct's type has one entry per field
 
 struct NodeManifest {
   std::string name;  // the `type:` in a tree

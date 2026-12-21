@@ -81,7 +81,7 @@ inline Port out(std::string name, Type type, std::string description, Binding fa
 inline bool binds(const Port& port, const Type& key) {
   return port.type == key ||
          (port.type.kind == Type::Optional && port.direction == Port::Direction::In &&
-          port.type.args.front() == key);
+          port.type.item.front() == key);
 }
 // What the port's check says of a value of the port's type: words that follow "must be", or
 // nothing. The Core asks through this, so a check never sees an empty optional and one that

@@ -101,6 +101,8 @@ struct Field {
   bool operator==(const Field&) const = default;
 };
 
+struct FieldSpec;
+
 // What a port or a key takes. Compared by value: two structs are the same type when their names,
 // field names, field types and field defaults all match. An int is an int whatever its range, so
 // an `In<int>` binds to any int key.
@@ -113,36 +115,56 @@ struct Type {
     Id,        // a UUID
     Time,      // wall time
     Duration,  // a length of time
-    Optional,  // of args[0]: that, or nothing
-    List,      // of args[0]
-    Struct,    // `name`, with fields `names` of types `args`
-    Enum,      // `name`, one of `names`
+    Optional,  // of `item`: that, or nothing
+    List,      // of `item`
+    Struct,    // `name`, with `fields`
+    Enum,      // `name`, one of `symbols`
     // A new kind goes here, at the end: the scalars' numbers are their places in Value.
   };
   using enum Kind;  // so Type::Float is a kind, and converts to the type
 
-  // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
-  Type(Kind kind, std::vector<Type> args = {}, std::string name = {},
-       std::vector<std::string> names = {}, std::vector<Value> defaults = {})
-      : kind{kind},
-        args{std::move(args)},
-        name{std::move(name)},
-        names{std::move(names)},
-        defaults(std::move(defaults)) {}  // not braces: a list is itself a Value
+  // A scalar is its kind.
+  Type(Kind kind);  // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
+  // An optional or a list is its kind and what it wraps: `{Type::List, Type::Int}`.
+  Type(Kind kind, Type item);
+  static Type structure(std::string name, std::vector<FieldSpec> fields);
+  static Type enumeration(std::string name, std::vector<std::string> symbols);
 
   Kind kind;
-  std::vector<Type> args;
-  std::string name;  // of a struct or enum, as `namespace.Name`
-  std::vector<std::string> names;
-  // Of a struct: what each field is in a value that leaves it out, in the field's own form. From
-  // the C++ struct, they are what `T{}` holds.
-  std::vector<Value> defaults;
+  std::vector<Type> item;            // of an optional or a list: the one type it wraps
+  std::string name;                  // of a struct or enum, as `namespace.Name`
+  std::vector<FieldSpec> fields;     // of a struct, in order
+  std::vector<std::string> symbols;  // of an enum, in order
   // Of an int: what its C++ integer holds, which is what coerce lets through.
   std::int64_t least = std::numeric_limits<std::int64_t>::min();
   std::int64_t most = std::numeric_limits<std::int64_t>::max();
-  // Defaults are compared as text, so a field that defaults to NaN is still the same type.
   POSEIDON_FORGE_EXPORT bool operator==(const Type& other) const;
 };
+// One field of a struct's type.
+struct FieldSpec {
+  std::string name;
+  Type type;
+  // What the field is in a value that leaves it out, in the field's own form. From the C++ struct,
+  // it is what `T{}` holds.
+  Value fallback;
+  // Fallbacks are compared as text, so a field that defaults to NaN is still the same field.
+  POSEIDON_FORGE_EXPORT bool operator==(const FieldSpec& other) const;
+};
+// Defined here, where a struct's field is a complete type.
+inline Type::Type(Kind kind) : kind{kind} {}
+inline Type::Type(Kind kind, Type item) : kind{kind} { this->item.push_back(std::move(item)); }
+inline Type Type::structure(std::string name, std::vector<FieldSpec> fields) {
+  Type type = Struct;
+  type.name = std::move(name);
+  type.fields = std::move(fields);
+  return type;
+}
+inline Type Type::enumeration(std::string name, std::vector<std::string> symbols) {
+  Type type = Enum;
+  type.name = std::move(name);
+  type.symbols = std::move(symbols);
+  return type;
+}
 
 // coerce relies on a scalar's alternative being its kind's number plus one.
 static_assert(
@@ -179,7 +201,8 @@ POSEIDON_FORGE_EXPORT std::string_view malformed(const Type& type);
 // "field 'at.x' holds a string, not the float wanted". An int fits a float, and an int type only
 // within its range. A struct's fields may come in any order and one left out takes the type's
 // default, and an id, a time or a duration may come as its text. The result is in the type's own
-// form, which is what the blackboard holds and a node reads. Nothing fits a malformed type.
+// form, which is what the blackboard holds and a node reads. Nothing fits a list
+// or an optional of no type.
 POSEIDON_FORGE_EXPORT std::expected<Value, std::string> coerce(const Value& value,
                                                                const Type& type);
 
@@ -292,7 +315,7 @@ struct Convert<float> {
 };
 template <Plain T>
 struct Convert<std::optional<T>> {
-  static Type type() { return {Type::Optional, {type_of<T>()}}; }
+  static Type type() { return {Type::Optional, type_of<T>()}; }
   static Value to(const std::optional<T>& plain) { return plain ? Value{*plain} : Value{}; }
   static std::optional<T> from(const Value& value) {
     return value.index() == 0 ? std::nullopt : std::optional{from_value<T>(value)};
@@ -300,7 +323,7 @@ struct Convert<std::optional<T>> {
 };
 template <Plain T>
 struct Convert<std::vector<T>> {
-  static Type type() { return {Type::List, {type_of<T>()}}; }
+  static Type type() { return {Type::List, type_of<T>()}; }
   static Value to(const std::vector<T>& plain) { return List(plain.begin(), plain.end()); }
   static std::vector<T> from(const Value& value) {
     std::vector<T> plain;
@@ -371,7 +394,7 @@ struct Convert<T> {
     return kNames;
   }
   static Type type() {
-    return {Type::Enum, {}, std::string{poseidon_describe(none).name}, names()};
+    return Type::enumeration(std::string{poseidon_describe(none).name}, names());
   }
   static Value to(T plain) {
     const auto& values = poseidon_describe(none).members;
@@ -472,25 +495,22 @@ struct Convert<T> {
                   "defaults. Give it a constructor that takes no arguments.");
     const std::string name{poseidon_describe(none).name};
     const T made{};  // its fields are the defaults. What its constructor throws is not ours to word
-    std::vector<Value> defaults;
+    Value carried;
     try {
-      Value carried = to(made);
-      for (Field& field : std::get<Record>(carried)) {
-        defaults.push_back(std::move(field.value));
-      }
+      carried = to(made);
     } catch (const std::exception& error) {
       throw std::logic_error(name + ": the default of " + error.what() +
                              ". Give the field a default that its type can carry");
     }
-    return std::apply(
-        [&](auto... member) {
-          return Type{Type::Struct,
-                      {type_of<std::remove_cvref_t<decltype(std::declval<T>().*member)>>()...},
-                      name,
-                      names(),
-                      std::move(defaults)};
-        },
-        poseidon_describe(none).members);
+    std::vector<FieldSpec> fields;
+    const auto add = [&](auto member) {
+      Field& field = std::get<Record>(carried)[fields.size()];
+      fields.push_back({.name = std::move(field.name),
+                        .type = type_of<std::remove_cvref_t<decltype(made.*member)>>(),
+                        .fallback = std::move(field.value)});
+    };
+    std::apply([&](auto... member) { (add(member), ...); }, poseidon_describe(none).members);
+    return Type::structure(name, std::move(fields));
   }
   static constexpr const T* none = nullptr;
 };
