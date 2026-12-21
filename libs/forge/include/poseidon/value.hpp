@@ -35,7 +35,8 @@
 // - The struct is default-constructible, with public fields that are not const. A base class's
 //   fields are listed like its own.
 // - A field is bool, an integer, float or double, std::string, Id, Time, Duration, a struct or
-//   enum with its own line, or a std::optional or std::vector of those.
+//   enum with its own line, or a std::optional or std::vector of those. A mission that writes an
+//   integer too large for the C++ one is refused when it compiles.
 // - A value from a file or a client may leave fields out. Each takes its C++ default, as in
 //   `Waypoint{.at = ...}`: radius is 5 and note is empty. The defaults are part of the type, so
 //   an enum field's default is a value its line lists: `Gait gait = Gait::Walk;`.

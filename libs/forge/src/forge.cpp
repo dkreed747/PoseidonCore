@@ -613,10 +613,20 @@ Fitted coerce(const Value& value, const Type& type) {
 }
 
 namespace {
+// The type as a file names it: an int in it, however deep, has all 64 bits. Plugins that share a
+// struct's name may differ in an int's width, and which loaded first must not matter.
+Type unranged(Type type) {
+  const Type whole = Type::Int;
+  type.least = whole.least;
+  type.most = whole.most;
+  std::ranges::transform(type.args, type.args.begin(), unranged);
+  return type;
+}
+
 // Adds the structs and enums a type uses. One name is one description, whoever declares it.
 void learn(TypeTable& types, const Type& type) {
   if (!type.name.empty()) {
-    const Type& known = types.emplace(type.name, type).first->second;
+    const Type& known = types.emplace(type.name, unranged(type)).first->second;
     require(known == type, std::format("type '{}' is already registered by another plugin as {}, "
                                        "not {}",
                                        type.name, described(known), described(type)));

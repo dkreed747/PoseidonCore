@@ -488,6 +488,24 @@ TEST(Type, ADefaultMayBeNotANumberOrAnything) {
   }
 }
 
+// Two plugins' views of one struct, which differ in an int's width.
+namespace narrow {
+struct Lap {
+  std::uint8_t count = 1;
+};
+POSEIDON_STRUCT(Lap, "nav.Lap", count)
+struct Laps {
+  std::vector<Lap> each;
+};
+POSEIDON_STRUCT(Laps, "nav.Laps", each)
+}  // namespace narrow
+namespace wide {
+struct Lap {
+  int count = 1;
+};
+POSEIDON_STRUCT(Lap, "nav.Lap", count)
+}  // namespace wide
+
 Port takes(Type type) { return in("point", std::move(type), ""); }
 NodeManifest node(std::string name, Type type) {
   return {.name = std::move(name),
@@ -495,6 +513,19 @@ NodeManifest node(std::string name, Type type) {
           .description = "",
           .ports = {takes(std::move(type))},
           .make = [] { return std::unique_ptr<Node>{}; }};
+}
+
+TEST(Registry, KeepsNoIntRangeSoLoadOrderDoesNotMatter) {
+  Registry registry;
+  registry.add(node("Narrow", type_of<narrow::Laps>()));
+  registry.add(node("Wide", type_of<wide::Lap>()));
+  const Value lap = Record{{"count", Value{300}}};
+  const Value laps = Record{{"each", List{lap}}};
+  EXPECT_EQ(coerce(lap, registry.types().at("nav.Lap")), lap);
+  EXPECT_EQ(coerce(laps, registry.types().at("nav.Laps")), laps);
+  // Each node's port still refuses what its own integer cannot hold.
+  EXPECT_FALSE(coerce(laps, registry.nodes().at(0).ports.at(0).type));
+  EXPECT_TRUE(coerce(lap, registry.nodes().at(1).ports.at(0).type));
 }
 
 TEST(Registry, KeepsOneDescriptionPerTypeName) {
