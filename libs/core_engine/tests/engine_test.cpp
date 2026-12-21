@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <format>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -510,6 +511,54 @@ TEST_F(EngineTest, ACommandWrittenInOnStopFailsWhicheverNodeWritesSecond) {
   tick();
   EXPECT_EQ(faults(), std::vector<std::string>{"0 " + twice});
   EXPECT_EQ(platform.speed, 3.0);
+}
+
+// A use of a subtree that shows a node's own ports takes and refuses what the node does, in the
+// same words.
+TEST_F(EngineTest, ASubtreesPortTakesWhatANodesPortTakes) {
+  const auto refusals = [this](const std::string& type, const auto& ports) {
+    const std::map<std::string, Type, std::less<>> keys{{"flag", Type::Bool}};
+    TreeDef use{.name = "Use",
+                .keys = {},
+                .root = node(type),
+                .interface = registry.find_node(type)->ports};
+    for (const Port& port : *use.interface) {
+      use.root.ports.emplace(port.name, Ref{port.name});
+    }
+    const auto tree = compile({.name = "test", .keys = keys, .root = node(type, ports)}, registry);
+    const auto whole = expand({.name = "test", .keys = keys, .root = node("Use", ports)},
+                              {{"Use", use}}, registry);
+    return std::pair{tree ? "" : tree.error().front(), whole ? "" : whole.error().front()};
+  };
+  struct Case {
+    std::string type;
+    std::map<std::string, Binding, std::less<>> ports;
+    std::string refusal;
+  };
+  for (const auto& [type, ports, refusal] : std::vector<Case>{
+           {"GoTo", {}, "port 'target' is required"},
+           {"GoTo", {{"target", "north"}}, "port 'target' holds \"north\", not the float wanted"},
+           {"GoTo", {{"target", 2000}}, "port 'target' must be within a kilometre"},
+           {"GoTo", {{"target", Ref{"flag"}}}, "port 'target' is a float but key 'flag' is a bool"},
+           {"GoTo",
+            {{"target", 5}, {"arrived", true}},
+            "port 'arrived' is an output and cannot take a literal"},
+           {"Sees",
+            {{"pos", Ref{"flag"}}},
+            "port 'pos' is a optional<float> but key 'flag' is a bool"}}) {
+    EXPECT_EQ(refusals(type, ports), (std::pair{std::format("node 0 ({}): {}", type, refusal),
+                                                std::format("node 0 (Use): {}", refusal)}));
+  }
+  for (const auto& [type, ports, refusal] :
+       std::vector<Case>{{"GoTo", {{"target", 5}, {"arrived", Ref{"flag"}}}, ""},
+                         {"GoTo", {{"target", 5}, {"speed", Unbound{}}}, ""},
+                         {"Sees", {}, ""},
+                         {"Sees", {{"pos", Ref{"example.pos"}}}, ""}}) {
+    EXPECT_EQ(refusals(type, ports), (std::pair{refusal, refusal}));
+  }
+  // An optional output may write nothing, which a key of its item cannot hold.
+  const Type flag = Type::Bool;
+  EXPECT_FALSE(fit_binding(out("maybe", type_of<std::optional<bool>>(), ""), Ref{"flag"}, &flag));
 }
 
 // One check, asked twice: of a literal before the tree exists, of a key's value at the read.

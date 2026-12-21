@@ -169,11 +169,6 @@ TEST(Ports, AreTheNodesManifest) {
                 out("left", Type::Int, "ticks left", Ref{"mission.left"}),
                 in("boom", type_of<std::optional<bool>>(), "throws once set"),
             }));
-  EXPECT_TRUE(may_be_unbound(manifest.ports.at(2)));
-  EXPECT_FALSE(may_be_unbound(manifest.ports.at(0)));
-  EXPECT_TRUE(binds(manifest.ports.at(2), Type::Bool));
-  EXPECT_FALSE(binds(manifest.ports.at(2), Type::Int));
-  EXPECT_FALSE(binds(out("maybe", type_of<std::optional<bool>>(), ""), Type::Bool));
 }
 
 TEST(Ports, ARequiredInputWithNoValueFailsTheNodeByName) {
