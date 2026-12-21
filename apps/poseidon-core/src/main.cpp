@@ -60,8 +60,9 @@ T checked(std::expected<T, std::vector<std::string>> result, const std::string& 
 
 // The trees someone put in the directory by hand: those of its .yaml files, by name. An entry that
 // cannot be read or is not a tree is reported, and still takes its name, or its file's if it has
-// none: a start of that name must not fly an older revision. A tree with the name of a node type or
-// of an earlier tree, or with a name the library cannot save, is reported and left out.
+// none, unless another file is a tree of that name: a start of it must not fly an older revision. A
+// tree with the name of a node type or of an earlier tree, or with a name the library cannot save,
+// is reported and left out.
 Library load_library(const std::filesystem::path& trees, const Registry& registry) {
   Library library;
   for (const auto& file : std::set<std::filesystem::path>{
@@ -84,8 +85,13 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
       tree.refused = error.what();
     }
     std::string refused = misnamed(tree.name, registry);
-    if (refused.empty() && !library.emplace(tree.name, tree).second) {
-      refused = "a second '" + tree.name + "'";
+    if (refused.empty()) {
+      const auto [first, added] = library.emplace(tree.name, tree);
+      if (!added && first->second.refused && !tree.refused) {
+        first->second = tree;  // a broken copy beside it must not take its name
+      } else if (!added) {
+        refused = "a second '" + tree.name + "'";
+      }
     }
     if (tree.refused || !refused.empty()) {
       std::cerr << "tree refused: " << file.string() << ": " << tree.refused.value_or(refused)

@@ -102,7 +102,7 @@ MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, S
     }
   }
   for (const auto& [name, def] : files) {
-    by_hand_[name] = hash_of(to_yaml(def));
+    by_hand_[name] = hash_of(to_yaml(def) + def.refused.value_or(""));
   }
   std::set<std::string> seen;
   for (const auto& entry : files) {
@@ -145,7 +145,7 @@ void MissionLibrary::take(const Library& files, const std::string& name,
   }
   const auto known = hashes_.find(name);
   const std::string before = known == hashes_.end() ? "" : known->second.front();
-  const auto tree = canonical(def, std::numeric_limits<std::size_t>::max());
+  const auto tree = canonical(def, kMaxText);
   if (const auto over = over_.find(name);
       over != over_.end() && over->second == by_hand_.at(name)) {
     if (!tree || tree->revision.hash != before) {
@@ -215,6 +215,11 @@ const TreeDef* MissionLibrary::find(const std::string& type) const {
 }
 
 std::vector<std::string> MissionLibrary::pin(NodeDef& node) const {
+  std::size_t room = std::numeric_limits<std::size_t>::max();
+  return pin(node, room);
+}
+
+std::vector<std::string> MissionLibrary::pin(NodeDef& node, std::size_t& room) const {
   std::vector<std::string> errors;
   const std::vector<Port>* ports = nullptr;
   if (const NodeManifest* manifest = registry_->find_node(node.type)) {
@@ -234,14 +239,16 @@ std::vector<std::string> MissionLibrary::pin(NodeDef& node) const {
     if (literal == nullptr || ports == nullptr) {
       continue;
     }
-    if (const auto port = std::ranges::find(*ports, name, &Port::name); port != ports->end()) {
+    if (const auto port = std::ranges::find(*ports, name, &Port::name);
+        port != ports->end() && room > 0) {
       if (auto typed = coerce(*literal, port->type)) {  // else the compiler says why not
         binding = *std::move(typed);
+        room -= std::min(room, size_of(binding));
       }
     }
   }
   for (NodeDef& child : node.children) {
-    std::ranges::move(pin(child), std::back_inserter(errors));
+    std::ranges::move(pin(child, room), std::back_inserter(errors));
   }
   return errors;
 }
@@ -256,13 +263,19 @@ std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::c
   if (std::string refused = misnamed(def.name, *registry_); !refused.empty()) {
     return std::unexpected{std::vector{std::move(refused)}};
   }
-  if (auto errors = pin(def.root); !errors.empty()) {
+  // A struct written `{}` gets all its fields, so the size is watched while they are filled in. A
+  // value is at least two bytes of the file, a number and a comma.
+  std::size_t room = 8 * most;
+  for (const Port& port : def.interface.value_or(std::vector<Port>{})) {
+    room -= std::min(room, size_of(port.fallback));
+  }
+  if (auto errors = pin(def.root, room); !errors.empty()) {
     return std::unexpected{std::move(errors)};
   }
-  std::string file = to_yaml(def);
-  if (file.size() > most) {
-    return std::unexpected{std::vector{std::format(
-        "the file is larger than {} bytes with its aliases and pins written out", most)}};
+  std::string file = room == 0 ? "" : to_yaml(def);
+  if (room == 0 || file.size() > most) {
+    return std::unexpected{std::vector{
+        std::format("the file is more than {} bytes with its aliases and pins written out", most)}};
   }
   auto read = from_yaml(file, registry_->types());
   if (!read) {
@@ -276,11 +289,7 @@ std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::c
 }
 
 std::expected<Revision, std::vector<std::string>> MissionLibrary::save(std::string_view file) {
-  if (file.size() > kMaxFile) {
-    return std::unexpected{
-        std::vector{std::format("a file to save is at most {} bytes", kMaxFile)}};
-  }
-  auto def = from_yaml(file, registry_->types());
+  auto def = from_yaml(file, registry_->types(), kMaxFile);
   if (!def) {
     return std::unexpected{std::move(def.error())};
   }

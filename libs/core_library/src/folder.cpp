@@ -15,11 +15,10 @@
 #include <vector>
 
 #include "poseidon/core/library.hpp"
+#include "poseidon/core/yaml.hpp"
 
 namespace poseidon {
 namespace {
-
-constexpr std::uintmax_t kMaxFile = 1U << 20U;  // bytes: from_yaml reads no more
 
 // Returns once the file, or the names in the folder, are on the disk.
 void sync(const std::filesystem::path& path) {
@@ -116,7 +115,7 @@ std::vector<Store::Kept> FolderStore::read() const {
   for (const File& file : files()) {
     std::ostringstream text;
     if (std::filesystem::is_regular_file(file.path) &&  // to open a pipe would wait for ever
-        std::filesystem::file_size(file.path) <= kMaxFile) {
+        std::filesystem::file_size(file.path) <= kMaxText) {
       text << std::ifstream{file.path}.rdbuf();
     }
     all.push_back({.revision = file.revision, .text = text.str(), .over = file.over});

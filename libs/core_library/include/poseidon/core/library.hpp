@@ -97,6 +97,8 @@ class MissionLibrary {
   [[nodiscard]] const std::vector<std::string>& report() const { return report_; }
 
  private:
+  // `room` is how many bytes of literals it may still write. At 0 it leaves the rest as they are.
+  std::vector<std::string> pin(NodeDef& node, std::size_t& room) const;
   struct Saved {
     TreeDef def;
     std::string file;

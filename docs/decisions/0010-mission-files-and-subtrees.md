@@ -28,7 +28,7 @@ flowchart LR
 | 11 | A field the reader does not know, or a repeated one, is an error | `port:` for `ports:` would drop the bindings in silence. yaml-cpp kept the first or the last, depending on the call |
 | 12 | The writer quotes every string and gives every float a `.` or an exponent. The round-trip tests compare definitions with `==` | A literal comes back with the type it left with |
 | 13 | A reader error names the node by the compiler's ID, its type and the line | Reader and compiler errors point at the same node |
-| 14 | A file is one document, at most 1 MiB, 10 000 nodes, 100 levels and a million values, counted through aliases. A value over 100 deep or a type name over 16 wrappers is refused. Expansion has the same node and depth caps | A 600 byte file of nested aliases is refused in milliseconds, and a file cannot run the stack out |
+| 14 | A file is one document, at most 1 MiB, 10 000 nodes and 100 levels, counted through aliases. A value over 100 deep or a type name over 16 wrappers is refused. Expansion has the same node and depth caps | A 600 byte file of nested aliases is refused in milliseconds, and a file cannot run the stack out |
 
 ## Subtrees and the library
 

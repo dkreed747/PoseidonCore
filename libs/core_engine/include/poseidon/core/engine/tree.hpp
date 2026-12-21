@@ -66,6 +66,9 @@ using Library = std::map<std::string, TreeDef, std::less<>>;
 std::expected<Binding, std::string> fit_binding(const Port& port, const Binding& binding,
                                                 const Type* key);
 
+// About what a binding takes in memory: 16 bytes for each value in it, and its text.
+std::size_t size_of(const Binding& binding);
+
 // The mission with every node whose type names a saved subtree replaced by that subtree's nodes,
 // or every reason it cannot be. The result is an ordinary mission for compile. Inside a subtree a
 // `$name` is one of its interface ports, one of its own keys or a world key. Each use gets its

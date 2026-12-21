@@ -326,6 +326,17 @@ TEST_F(CliTest, StartsNoOlderRevisionOfAFileThatIsNoTree) {
   EXPECT_EQ(refused.find("poseidon: refused, validation failed: "), 0) << refused;
   EXPECT_NE(refused.find("roots"), std::string::npos) << refused;
   EXPECT_EQ(poseidon("get hop").first, 1);
+  // Another typo is a change of the file too, so it is not what a client saved over the first.
+  std::ofstream{trees + "/save.txt"} << "poseidon: 1\ntree: hop\nroot" + root;
+  EXPECT_EQ(done("save " + trees + "/save.txt"), old + " is saved\n");
+  EXPECT_EQ(poseidon("get hop").first, 0);
+  serve("north.yaml", "poseidon: 1\ntree: hop\nrooot" + root);
+  EXPECT_EQ(poseidon("start hop").first, 1);
+  // A broken copy, first in the folder, does not take the name of a file that is a tree.
+  std::ofstream{trees + "/a-copy.yaml"} << "poseidon: 1\ntree: hop\nroots" + root;
+  serve("north.yaml", "poseidon: 1\ntree: hop\nroot" + root);
+  EXPECT_EQ(poseidon("get hop").first, 0);
+  std::filesystem::remove(trees + "/a-copy.yaml");
   // With no name to read, it is the file's.
   serve("hop.yaml", "tree: { hop");
   EXPECT_EQ(poseidon("start hop").first, 1);

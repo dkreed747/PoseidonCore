@@ -13,6 +13,21 @@ namespace {
 constexpr std::size_t kMaxSize = 4U << 20U;  // bytes, about, of all keys and bindings
 constexpr std::size_t kEntry = 16;           // of one that is empty
 
+std::size_t size_of(const Value& value);
+std::size_t size_of(const Type& type) {
+  std::size_t size = kEntry + type.name.size();
+  for (const Type& item : type.item) {
+    size += size_of(item);
+  }
+  for (const FieldSpec& field : type.fields) {
+    size += field.name.size() + size_of(field.type) + size_of(field.fallback);
+  }
+  for (const std::string& symbol : type.symbols) {
+    size += kEntry + symbol.size();
+  }
+  return size;
+}
+
 std::size_t size_of(const Value& value) {
   std::size_t size = kEntry;
   if (const auto* text = std::get_if<std::string>(&value)) {
@@ -66,9 +81,8 @@ class Expander {
 
   // Room for one more key or port. Every use of a subtree copies all of its, so a few lines can
   // ask for more than there is memory.
-  void spend(const std::string& name, const Binding& binding) {
-    const auto* literal = std::get_if<Value>(&binding);
-    size_ += name.size() + (literal == nullptr ? kEntry : size_of(*literal));
+  void spend(const std::string& name, std::size_t size) {
+    size_ += name.size() + size;
     if (size_ > kMaxSize) {
       throw std::length_error("the mission's keys and ports take more than 4 MiB");
     }
@@ -93,7 +107,7 @@ class Expander {
                                       uses_.empty() ? "the mission" : "subtree " + uses_.back()));
       }
       const Binding& bound = outer == scope.end() ? binding : outer->second;
-      spend(port, bound);
+      spend(port, size_of(bound));
       made.ports.emplace(port, bound);
     }
     if (const auto saved = library_->find(def.type); saved != library_->end()) {
@@ -127,7 +141,7 @@ class Expander {
   Binding bind(const Port& port, const NodeDef& call, const std::string& where) {
     const auto bound = call.ports.find(port.name);
     const Binding& binding = bound == call.ports.end() ? port.fallback : bound->second;
-    spend(port.name, binding);
+    spend(port.name, size_of(binding));
     const Type* type = nullptr;
     if (const auto* ref = std::get_if<Ref>(&binding)) {
       const auto& keys = world_.contains(ref->key) ? world_ : made_.keys;
@@ -166,7 +180,7 @@ class Expander {
     }
     const std::string prefix = std::format("{}#{}.", tree_name(call.type), ++used_);
     for (const auto& [key, type] : subtree.keys) {
-      spend(key, Unbound{});
+      spend(key, size_of(type));
       if (!scope.emplace(key, Ref{prefix + key}).second ||
           !made_.keys.emplace(prefix + key, type).second) {
         errors_.push_back(
@@ -192,6 +206,11 @@ class Expander {
 };
 
 }  // namespace
+
+std::size_t size_of(const Binding& binding) {
+  const auto* literal = std::get_if<Value>(&binding);
+  return literal == nullptr ? kEntry : size_of(*literal);
+}
 
 std::string Revision::key() const { return hash.empty() ? name : name + "@" + hex(hash); }
 std::string hex(std::string_view bytes) {

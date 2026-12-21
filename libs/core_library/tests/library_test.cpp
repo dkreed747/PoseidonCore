@@ -211,8 +211,18 @@ TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
   const std::string head = "poseidon: 1\ntree: trip\nroot:\n  type: Sequence\n  children:\n";
   EXPECT_TRUE(refusal(library, head + repeat("    - &n { type: GoTo, ports: { to: {} } }\n", 1) +
                                    repeat("    - *n\n", 5000))
-                  .contains("larger than 65536 bytes with its aliases"));
-  EXPECT_TRUE(refusal(library, std::string(65537, '#')).contains("at most 65536 bytes"));
+                  .contains("more than 65536 bytes with its aliases"));
+  EXPECT_TRUE(refusal(library, std::string(65537, '#')).contains("larger than 65536 bytes"));
+
+  // A `{}` gets every field of its struct, here in 200 lists of 200.
+  EXPECT_EQ(refusal(library,
+                    "poseidon: 1\ntree: Spots\nkind: subtree\n"
+                    "interface: { inputs: { all: { type: list<test.Spot>, default: [] } } }\n"
+                    "root: { type: GoTo, ports: { to: {} } }\n"),
+            "saved");
+  EXPECT_TRUE(refusal(library, head + "    - &n { type: Spots, ports: { all: [" +
+                                   repeat("{}, ", 200) + "] } }\n" + repeat("    - *n\n", 200))
+                  .contains("more than 65536 bytes with its aliases"));
 
   // Every use of a subtree has keys of its own.
   std::string many = "poseidon: 1\ntree: Many\nkind: subtree\nblackboard:\n";
@@ -222,6 +232,15 @@ TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
   EXPECT_EQ(refusal(library, many + "root: { type: GoTo, ports: { to: {} } }\n"), "saved");
   EXPECT_EQ(refusal(library, head + repeat("    - { type: Many }\n", 20)), "saved");
   EXPECT_TRUE(refusal(library, head + repeat("    - { type: Many }\n", 400))
+                  .contains("keys and ports take more than 4 MiB"));
+  // Few keys, each of a large type.
+  const std::string lists = repeat("list<", 15) + "test.Spot" + repeat(">", 15);
+  std::string deep = "poseidon: 1\ntree: Deep\nkind: subtree\nblackboard:\n";
+  for (int key = 0; key < 100; ++key) {
+    deep += std::format("  k{}: {}\n", key, lists);
+  }
+  EXPECT_EQ(refusal(library, deep + "root: { type: GoTo, ports: { to: {} } }\n"), "saved");
+  EXPECT_TRUE(refusal(library, head + repeat("    - { type: Deep }\n", 400))
                   .contains("keys and ports take more than 4 MiB"));
 }
 

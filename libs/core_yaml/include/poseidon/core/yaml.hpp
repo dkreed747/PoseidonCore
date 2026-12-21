@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <expected>
 #include <map>
 #include <string>
@@ -56,13 +57,15 @@ namespace poseidon {
 //
 // A file is one document of at most 1 MiB, 10 000 nodes and 100 levels, counted after its
 // aliases are followed.
+inline constexpr std::size_t kMaxText = 1U << 20U;  // bytes
 
 // The definition, or every reason the text is not one. An error under `root` names its node by
 // the id the compiler gives it (depth-first from 0), its type and its line. `types` is the
 // registry's: without it a file can name no struct or enum. A literal is held as written, and
-// compile holds it to its port's type.
+// compile holds it to its port's type. `most` is the bytes it may have, if fewer than kMaxText.
 std::expected<TreeDef, std::vector<std::string>> from_yaml(std::string_view text,
-                                                           const TypeTable& types = {});
+                                                           const TypeTable& types = {},
+                                                           std::size_t most = kMaxText);
 
 // The name after `tree:` in a text that from_yaml refuses, or nothing if that cannot be read
 // either.
