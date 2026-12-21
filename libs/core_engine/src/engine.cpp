@@ -52,7 +52,8 @@ class Engine::Context final : public TickContext {
   }
   [[nodiscard]] std::size_t child_count() const override { return node_->children.size(); }
   Status tick_child(std::size_t index) override {
-    return engine_->tick_node(node_->children.at(index));
+    last_ = node_->children.at(index);
+    return engine_->tick_node(last_);
   }
   [[nodiscard]] std::optional<Status> child_result(std::size_t index) const override {
     return engine_->live_.at(node_->children.at(index)).result;
@@ -62,6 +63,8 @@ class Engine::Context final : public TickContext {
       engine_->live_.at(child).result.reset();
     }
   }
+  // The child it ticked last, or the root, which is nobody's child.
+  [[nodiscard]] std::size_t last() const { return last_; }
   // Stops this node. A throw from stop is a fault, like any other.
   void stop(StopReason why) {
     try {
@@ -75,6 +78,7 @@ class Engine::Context final : public TickContext {
   Engine* engine_;
   std::size_t index_;
   const Tree::Node* node_;
+  std::size_t last_ = 0;
 };
 
 Engine::Engine(const Registry& registry, EventSink sink,
@@ -167,8 +171,7 @@ Progress Engine::progress() {
         saved.states.push_back(state->save());
       } catch (...) {  // such as an enum value its line leaves out
         events_.emplace_back(Fault{.node = index, .what = "a State cannot be saved: " + what()});
-        state->clear();
-        saved.states.push_back(state->save());
+        saved.states.push_back(state->initial());
       }
     }
   }
@@ -344,13 +347,16 @@ Status Engine::tick_node(std::size_t index) {
       halt(child, StopReason::Preempted);
     }
     // A run that has ended is forgotten, so the next starts afresh. But a node that failed may
-    // have failed the mission, and what it had not finished is where the mission picks up. That
-    // is kept until the parent of one that failed goes on without it.
+    // have failed the mission, and what it had not finished is where the mission picks up: the
+    // children stopped with it, and the one it failed on. That is kept until its own parent goes
+    // on without it.
     if (status == Status::Failure && below.result == Status::Failure) {
       below.result.reset();
     }
-    if (ran && below.status != Status::Running &&
-        (status != Status::Failure || below.status == Status::Success)) {
+    const bool unfinished =
+        status == Status::Failure &&
+        (!below.status || (below.status == Status::Failure && child == ctx.last()));
+    if (ran && below.status != Status::Running && !unfinished) {
       forget(child);
     }
   }

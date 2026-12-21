@@ -109,7 +109,7 @@ class TickContext {
   virtual Status tick_child(std::size_t index) = 0;
   // How the child ended in this run of the node, Success or Failure. Nothing while it runs, or
   // if it has not run. The
-  // Core keeps it through a live edit that moves the child, and when a mission resumes, so a
+  // Core keeps it when a live edit adds or removes children, and when a mission resumes, so a
   // composite asks here which child is next instead of counting.
   [[nodiscard]] virtual std::optional<Status> child_result(std::size_t index) const = 0;
   // Takes every child_result back, so that children that have ended run again. One that was
@@ -153,7 +153,8 @@ class AnyState : Fixed {
  public:
   [[nodiscard]] Lasts lasts() const { return lasts_; }
   virtual void clear() = 0;
-  [[nodiscard]] virtual Value save() const = 0;
+  [[nodiscard]] virtual Value save() const = 0;  // throws on what no value can hold
+  [[nodiscard]] virtual Value initial() const = 0;
   virtual void restore(const Value& saved) = 0;  // throws on a value of another type
 
  protected:
@@ -308,6 +309,12 @@ class State final : public detail::AnyState {
   explicit State(Node* node, T initial = T{}, Lasts lasts = Lasts::Run)
       : AnyState{lasts}, value_{initial}, initial_{std::move(initial)} {
     static_assert(Plain<T>, POSEIDON_NOT_PLAIN);
+    try {
+      static_cast<void>(
+          Value{value_});  // refused with the plugin, not found out when a mission fails
+    } catch (const std::exception& error) {
+      throw std::invalid_argument(std::string{"a State's initial value "} + error.what());
+    }
     node->states_.push_back(this);
   }
   T& operator*() { return value_; }
@@ -318,6 +325,7 @@ class State final : public detail::AnyState {
  private:
   void clear() override { value_ = initial_; }
   [[nodiscard]] Value save() const override { return Value{value_}; }
+  [[nodiscard]] Value initial() const override { return Value{initial_}; }
   void restore(const Value& saved) override { value_ = from_value<T>(saved); }
 
   T value_;

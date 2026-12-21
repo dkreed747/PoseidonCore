@@ -111,6 +111,15 @@ TEST(State, IsClearedSavedAndRestoredInThePlaceItWasDeclared) {
   EXPECT_EQ(*next.line, 1);  // as declared, not zero
 }
 
+TEST(State, IsRefusedWithAnInitialValueThatNoValueCanHold) {
+  struct Huge : Condition {
+    State<std::uint64_t> size{this, std::numeric_limits<std::uint64_t>::max()};
+    bool evaluate(TickContext& /*ctx*/) override { return true; }
+  };
+  Registry registry;
+  EXPECT_THROW(registry.add<Huge>("Huge", ""), std::invalid_argument);
+}
+
 TEST(Action, StopsOnceWithTheReasonWhenPreemptedAndRestartsAfter) {
   FakeContext ctx;
   Countdown action;

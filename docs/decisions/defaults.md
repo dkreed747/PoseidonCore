@@ -32,6 +32,8 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A running action's `State` when an edit changes its ports | Kept, so a survey goes on at its line when only its speed changed. The author checks the line still exists | Cleared, so a survey starts at line 1 for any edit |
 | Steps to run again after a recovery | `repeat_on_resume: true` on the `Sequence` or `Fallback` around them. The default goes past them | A mark on each step |
 | A `Fallback`, `Retry` or `Timeout` that gave up and failed the mission | Has all its tries or time again when the mission resumes | Fails at once, until the mission's own tries are spent |
+| A `OneShot` whose child failed, and so failed the mission | Fails again at once each time the mission resumes: once means never twice, for a payload that may have dropped. A `Fallback` around it goes on without it | A failed child runs again when the mission resumes |
+| A child that a `Fallback` gave up on | Starts afresh when the mission resumes. Only the last one, on which the `Fallback` failed, goes on where it was | All go on where they were |
 
 ## Types
 

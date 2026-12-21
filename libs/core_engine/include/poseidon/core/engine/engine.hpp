@@ -91,7 +91,8 @@ class Engine final : public Ingest {
   // A live edit: the running mission goes on as `tree`, from the next tick. A node whose id (not 0)
   // and type are in both trees goes on, with its State, its result and its running children. If it
   // is a running action whose ports changed, it is stopped with the reason Edited and starts again
-  // with the State it had. A node that is gone is stopped the same way, with all below it.
+  // with the State it had. A node that is gone is stopped the same way, with all below it. An edit
+  // does not move a node to another parent: it is removed, and another is inserted with a new id.
   // False, and nothing changes, unless a mission is running and `tree` declares the same keys.
   bool edit(Tree tree);
   // The operator's stop: ends whatever is running and goes idle. No fallback follows.

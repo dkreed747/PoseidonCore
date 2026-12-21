@@ -57,11 +57,12 @@ where it was, with new node objects.
 
 | Rule | Detail | Test |
 | --- | --- | --- |
-| A node starts with its `State` as declared | Each run, also after it was preempted. Declared `Lasts::Mission`, it is never cleared | `EngineTest.EachRunOfANodeStartsWithItsStateAsDeclared` |
+| A node starts with its `State` as declared | Each run, also after it was preempted. After an edit of its ports or a resume, the next run has the `State` as it was, also when its parent runs another child first. Declared `Lasts::Mission`, it is never cleared | `EngineTest.EachRunOfANodeStartsWithItsStateAsDeclared`, `ResumeTest.ARestoredChildThatIsPassedOverStartsAfreshInTheNextRunOfItsParent` |
 | A mission that resumes repeats nothing that had finished | A finished child is not ticked. An unfinished one starts, an action by `on_start`, with the `State` it had. The mission's own keys have their values | `ResumeTest.AFailedMissionGoesOnWithNewNodesAndRepeatsNothingThatHadFinished` |
 | A `Sequence` or `Fallback` with `repeat_on_resume: true` runs its finished children again | For a step such as "sonar on", see below. The interrupted child still goes on from its `State` | `ResumeTest.ASequenceThatRepeatsOnResumeRunsItsFinishedStepsAndKeepsTheInterruptedOne` |
-| A node that gave up has its tries back | `Fallback`, `Retry`, `Timeout` | `ResumeTest.AFailedStepRunsAgainAndAFallbackTriesAllItsChildrenAgain`, `StandardPlugin.RetryAndRepeatGoOnCountingWhenTheMissionResumes` |
+| A node that gave up has its tries back | `Fallback`, `Retry`, `Timeout`. A child that a `Fallback` had gone past starts afresh, and the last one goes on where it was. A `OneShot` whose child failed has no second try | `ResumeTest.AFallbackThatFailedStartsAllButItsLastChildAfresh`, `StandardPlugin.RetryAndRepeatGoOnCountingWhenTheMissionResumes` |
 | `Timeout` counts the time its child ran, not the time between | | `StandardPlugin.TimeoutHasTheTimeItHadLeftWhenTheMissionResumes` |
+| A `State` whose first value cannot be saved is refused with its plugin | Such as an enum value that its line leaves out. A later one is a fault when it is saved, the initial value is saved in its place, and the node flies on with its own | `State.IsRefusedWithAnInitialValueThatNoValueCanHold`, `EngineTest.AStateThatNoValueCanHoldIsAFaultWhenItIsSaved` |
 | `OneShot` runs its child once a mission, however often that resumes | Interrupted midway, the child runs again | `StandardPlugin.OneShotDoesNotRunItsChildAgainWhenTheMissionResumes` |
 
 A finished check, such as "GPS fixed", is not asked again either. Repeat it on resume, or put it in a

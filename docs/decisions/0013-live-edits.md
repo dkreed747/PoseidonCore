@@ -18,10 +18,10 @@ Leg 2 runs the whole time and is never stopped.
 | 3 | The Api keeps a draft per mission, made at its first get, edit or start: subtrees expanded, every node numbered. A start flies the draft | A live edit is an edit that happens to find its mission running |
 | 4 | A node ID lives in the draft (`NodeDef::id`), counts up from 1 and is never reused | IDs hold across edits and starts, until the Core restarts |
 | 5 | An inserted node that names a saved subtree is expanded on the way in, and the reply's `assigned` lists every node it became | `tree/edit` and the engine did not change |
-| 6 | `engine.edit(tree)` keeps every node whose ID and type are in both trees: object, `State`, result, running children. Only a node that was not there is made | The Core holds how each child ended (`ctx.child_result`), so no composite counts its place and any child can come, go or move |
+| 6 | `engine.edit(tree)` keeps every node whose ID and type are in both trees: object, `State`, result, running children. Only a node that was not there is made | The Core holds how each child ended (`ctx.child_result`), so no composite counts its place and a child can come or go anywhere. No op moves a node to another parent (#127) |
 | 6a | A decorator or composite whose ports change runs on and reads the new values in its next tick. A running action is stopped with `Edited` and starts again, with the `State` it had | An action may have read its ports in `on_start`. Clearing its `State` would throw away 57 surveyed lines for a change of speed |
 | 6b | `set` on a node that has finished changes what its next run does, and the reply is still `live`. It is not run again | The leg is flown. To fly it again, insert one |
-| 6c | A child inserted before the running one is next, and the running one is preempted | The order of a `Sequence` is the tree's |
+| 6c | A child inserted before the running one is next, and the running one is preempted, which clears its `State` | The order of a `Sequence` is the tree's |
 | 7 | A node that is gone, and all below it, is stopped with `StopReason::Edited`, by the engine's own `halt` | One stop path |
 | 8 | The engine reports an `Edited` event after the stops. Events before it use the old tree's indexes, after it the new tree's | The rule `Started` follows. The Api swaps its index-to-ID table on it |
 | 9 | On the wire a live edit is `MissionChanged` RUNNING with cause `EDITED`, the new revision and the client. It voids nothing | A watcher knows to call `tree/get`. Kept IDs still mean what they meant |
