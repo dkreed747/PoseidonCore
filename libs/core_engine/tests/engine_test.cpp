@@ -110,9 +110,10 @@ struct Group : Composite {
 };
 // Reports the time it sees in its tick and in its stop.
 struct Clock : Action {
+  In<bool> runs{this, "runs", ""};
   Status on_tick(TickContext& ctx) override {
     ctx.fault(std::to_string(ctx.now()));
-    return Status::Success;
+    return runs(ctx) ? Status::Running : Status::Success;
   }
   void on_stop(TickContext& ctx, StopReason /*why*/) override {
     ctx.fault(std::to_string(ctx.now()));
@@ -136,10 +137,18 @@ struct Clumsy : Action {
     throw std::runtime_error("dropped it");
   }
 };
-// Succeeds at once and breaks the rule: its on_stop writes a command key.
+// Drives until it is stopped, or succeeds at once. Breaks the rule: its on_stop writes a command
+// key.
 struct BrakesOnStop : Action {
   Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
-  Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
+  In<bool> runs{this, "runs", ""};
+  Status on_tick(TickContext& ctx) override {
+    if (!runs(ctx)) {
+      return Status::Success;
+    }
+    speed.set(ctx, 3);
+    return Status::Running;
+  }
   void on_stop(TickContext& ctx, StopReason /*why*/) override { speed.set(ctx, 0); }
 };
 
@@ -351,10 +360,13 @@ TEST_F(EngineTest, FaultsFailTheNodeNotTheEngine) {
 }
 
 TEST_F(EngineTest, EveryNodeSeesTheTicksOneTime) {
-  start(node("Parallel", {}, {node("Clock"), node("Clock")}));
-  EXPECT_EQ(engine.tick(7.5), Status::Success);
+  // The first Clock is stopped by the engine, the second ends by itself.
+  start(
+      node("Parallel", {},
+           {node("Clock", {{"runs", true}}), node("Clock", {{"runs", false}}), fixed("failure")}));
+  EXPECT_EQ(engine.tick(7.5), Status::Failure);
   EXPECT_EQ(faults(),
-            (std::vector<std::string>{"1 7.500000", "1 7.500000", "2 7.500000", "2 7.500000"}));
+            (std::vector<std::string>{"1 7.500000", "2 7.500000", "2 7.500000", "1 7.500000"}));
 }
 
 TEST_F(EngineTest, ChildrenStopBeforeTheirParentUnlessItThrew) {
@@ -377,7 +389,7 @@ TEST_F(EngineTest, AThrowFromAStopIsAFaultAndTheStopCounts) {
   tick();
   engine.stop();
   tick();
-  tick();
+  tick();  // no second stop: the first one counted
   EXPECT_EQ(faults(), (std::vector<std::string>{"1 dropped it", "2 fixed stopped"}));
   // An action that ends by itself runs its on_stop inside its tick, so the throw fails it.
   events.clear();
@@ -407,13 +419,31 @@ TEST_F(EngineTest, ANodeObjectLivesForOneRunOfItsTree) {
   }
 }
 
-// Why the rule is there: the write in on_stop is the key's one write this tick.
-TEST_F(EngineTest, ACommandWrittenInOnStopFailsTheNodeThatTakesOver) {
-  start(node("Sequence", {}, {node("BrakesOnStop"), go_to(5)}));
+// Why the rule is there: a key takes one write a tick, so the second of two writers fails.
+TEST_F(EngineTest, ACommandWrittenInOnStopFailsWhicheverNodeWritesSecond) {
+  const std::string twice = "command key 'cmd.speed' was written twice in one tick";
+  // It ended by itself, so its write came first and the next child's fails.
+  start(node("Sequence", {}, {node("BrakesOnStop", {{"runs", false}}), go_to(5)}));
   EXPECT_EQ(tick(), Status::Failure);
-  EXPECT_EQ(faults(), (std::vector<std::string>{
-                          "2 stop 0", "2 command key 'cmd.speed' was written twice in one tick"}));
+  EXPECT_EQ(faults(), (std::vector<std::string>{"2 stop 0", "2 " + twice}));  // Completed
   EXPECT_EQ(platform.speed, 0.0);
+  // It is preempted by a child that has written, so its own write fails and that child drives on.
+  start(node("Fallback", {{"memory", false}}, {go_to(5), node("BrakesOnStop", {{"runs", true}})}));
+  engine.push("nav.pos", 5000.0);  // fails the GoTo for one tick
+  tick();
+  EXPECT_EQ(platform.speed, 3.0);
+  events.clear();
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(faults(), std::vector<std::string>{"2 " + twice});
+  EXPECT_EQ(platform.speed, 1.0);
+  // The operator stops it after a tick it wrote in: its brake is lost and the old command holds.
+  start(node("BrakesOnStop", {{"runs", true}}));
+  tick();
+  events.clear();
+  engine.stop();
+  tick();
+  EXPECT_EQ(faults(), std::vector<std::string>{"0 " + twice});
+  EXPECT_EQ(platform.speed, 3.0);
 }
 
 // One check, asked twice: of a literal before the tree exists, of a key's value at the read.

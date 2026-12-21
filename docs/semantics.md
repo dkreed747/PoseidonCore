@@ -74,9 +74,11 @@ Without memory, a child that already finished is ticked again from its start.
 - A command key takes one write a tick. A second write throws, which fails the node that made it:
   two children of a `Parallel` cannot both write one setpoint.
   `EngineTest.FaultsFailTheNodeNotTheEngine`
-- So `on_stop` must not write command keys. The engine does not refuse it: the write is the key's
-  one write of the tick, so the node that takes over fails when it writes.
-  `EngineTest.ACommandWrittenInOnStopFailsTheNodeThatTakesOver`
+- So `on_stop` must not write command keys. The engine does not refuse it, and the second of two
+  writes in a tick fails. After a write by the node itself or by the one that preempts it, that is
+  the write in `on_stop`: a brake there is lost. Otherwise it goes through, and a node that takes
+  over and writes in the same tick fails. To stop the platform, write nothing: the key decays to
+  its failsafe. `EngineTest.ACommandWrittenInOnStopFailsWhicheverNodeWritesSecond`
 
 ## A mission's life
 
