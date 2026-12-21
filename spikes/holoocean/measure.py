@@ -26,7 +26,7 @@ TICKS = 30  # per second of the world, as in bridge.py
 SOUND = 1500.0  # m/s, what a delay is compared with
 DEEP = 10.0  # metres, where the torpedo runs
 CORES = 3  # the target has none
-LIMIT = 480  # seconds, the longest a case may take
+LIMIT = 600  # seconds, the longest a case may take
 WINDOWS = sys.platform == "win32"
 
 LOADS = ["load-4-window", "load-4-headless", "load-8-window"]
@@ -137,11 +137,16 @@ def summary(states):
 
 
 def glide(pilot, seconds):
-    """No thrust: where it is and how fast, every five seconds."""
-    states = pilot.fly(seconds, lambda body, last: pilot.idle())
-    return [{"after": (i + 1) / TICKS, "z": round(s.z, 2), "speed": round(s.speed, 2),
-             "pitch": round(s.pitch, 1)}
-            for i, s in enumerate(states) if (i + 1) % (5 * TICKS) == 0]
+    """No thrust: where it is and how fast."""
+    return samples(pilot.fly(seconds, lambda body, last: pilot.idle()))
+
+
+def samples(states):
+    """The state at every second."""
+    return [{"after": (i + 1) // TICKS, "z": round(s.z, 2), "speed": round(s.speed, 2),
+             "pitch": round(s.pitch, 1), "roll": round(s.roll, 1), "yaw": round(s.yaw, 1),
+             "vx": round(s.vx, 2), "vy": round(s.vy, 2)}
+            for i, s in enumerate(states) if (i + 1) % TICKS == 0]
 
 
 def attempt(save, key, trial):
@@ -192,8 +197,6 @@ def measure_torpedo(save, quick):
 
         attempt(save, "no_thrust_from_rest", at_rest)
         fins = attempt(save, "fins", lambda: fins_of(pilot, quick))
-        if "failed" in fins:
-            return
 
         def steer(thrust, rudder=None):
             """Holds depth, and the heading unless the rudder is given."""
@@ -223,6 +226,21 @@ def measure_torpedo(save, quick):
             return glide(pilot, 10 if quick else 60)
 
         attempt(save, "no_thrust_from_speed", from_speed)
+
+        # As strong as the bridge asks for. It starts at rest and points along x. With no thrust
+        # the fins are centred, at 50 they hold depth and heading.
+        for side, current in (("ahead", [-2.5, 0, 0]), ("abeam", [0, 2.5, 0])):
+            for thrust in (0, 50):
+                def drift(current=current, thrust=thrust):
+                    pilot.place(-DEEP)
+                    env.set_ocean_currents("uuv", current)
+                    try:
+                        hold = steer(thrust) if thrust else lambda body, last: pilot.idle()
+                        return samples(pilot.fly(5 if quick else 20, hold))
+                    finally:
+                        env.set_ocean_currents("uuv", [0, 0, 0])
+
+                attempt(save, f"current from {side}, thrust {thrust}", drift)
 
 
 def measure_vessel(save, quick):
@@ -454,7 +472,8 @@ def report(versions, results):
                          f"{r.get('ticks_per_second', 'failed')} | "
                          f"{r.get('slow_ticks_percent', '-')} % | {r.get('slowest_tick_ms', '-')} ms"
                          f" | {r.get('cores_flying', '-')} | {r.get('gpu', '-')} |")
-    if all(29 < r.get("ticks_per_second", 30) < 31 for n, r in results.items() if n in LOADS):
+    rates = [r["ticks_per_second"] for r in results.values() if "ticks_per_second" in r]
+    if rates and all(29 < rate < 31 for rate in rates):
         lines += ["", "These sit at 30: HoloOcean may still hold its rate, so they show no margin."]
 
     for name in ("torpedo", "vessel"):
@@ -475,7 +494,12 @@ def report(versions, results):
         for key, r in glides.items():
             if isinstance(r, list):
                 lines += ["", f"{key.replace('_', ' ')}, as seconds: z, speed, pitch. " + "; ".join(
-                    f"{s['after']:.0f}: {s['z']}, {s['speed']}, {s['pitch']}" for s in r)]
+                    f"{s['after']}: {s['z']}, {s['speed']}, {s['pitch']}" for s in r if s["after"] % 5 == 0)]
+        for key, r in results.get(name, {}).items():
+            if key.startswith("current ") and isinstance(r, list):
+                lines += ["", f"{key}, as seconds: speed along x, along y, heading, pitch, z. "
+                          + "; ".join(f"{s['after']}: {s['vx']}, {s['vy']}, {s['yaw']}, "
+                                      f"{s['pitch']}, {s['z']}" for s in r if s["after"] % 5 == 0)]
 
     lines += ["", "**Acoustic beacons**, in ticks of 1/30 s after the message was sent", ""]
     for key, r in results.get("beacons", {}).items():
