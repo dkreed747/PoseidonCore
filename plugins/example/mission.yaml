@@ -1,0 +1,13 @@
+# Drives to a waypoint while the battery is above its reserve and the speed is inside its band.
+poseidon: 1
+tree: example
+root:
+  type: Sequence
+  ports: { memory: false }  # ask the conditions again every tick
+  children:
+    - type: AtLeast
+      ports: { value: $engineering.battery, limit: 0.3 }
+    - type: Within
+      ports: { value: $nav.speed, band: { low: 0, high: 3 } }
+    - type: MoveToWaypoint
+      ports: { target: { north: 30, east: 20, depth: 5 }, speed: 1.5 }
