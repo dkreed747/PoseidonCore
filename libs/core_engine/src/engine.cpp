@@ -27,23 +27,23 @@ class Engine::Context final : public TickContext {
   Context(Engine& engine, std::size_t index)
       : engine_{&engine}, index_{index}, node_{&engine.tree_.nodes.at(index)} {}
 
-  [[nodiscard]] const Value* input(std::size_t port) const override {
+  [[nodiscard]] const Stored* input(std::size_t port) const override {
     const Tree::Bound& bound = node_->ports.at(port);
     const auto* slot = std::get_if<std::size_t>(&bound);
     if (slot == nullptr) {
-      return std::get_if<Value>(&bound);  // a literal, which the compiler has checked
+      return std::get_if<Stored>(&bound);  // a literal, which the compiler has checked
     }
-    const Value* value = engine_->board_.read(*slot);
+    const Stored* stored = engine_->board_.read(*slot);
     const Port& spec = node_->manifest->ports.at(port);
-    if (const std::string_view wanted = value != nullptr ? unmet(spec, *value) : "";
+    if (const std::string_view wanted = stored != nullptr ? unmet(spec, stored->value()) : "";
         !wanted.empty()) {
       throw std::runtime_error(std::format("input port '{}' must be {}", spec.name, wanted));
     }
-    return value;
+    return stored;
   }
   void output(std::size_t port, Value value) override {
     if (const auto* slot = std::get_if<std::size_t>(&node_->ports.at(port))) {
-      engine_->write(*slot, value);
+      engine_->write(*slot, std::move(value));
     }
   }
   [[nodiscard]] double now() const override { return engine_->board_.now(); }
@@ -201,13 +201,13 @@ std::optional<Status> Engine::tick(double now) {
     const std::scoped_lock lock{mutex_};
     inbox.swap(inbox_);
   }
-  for (const auto& [key, value] : inbox) {
+  for (auto& [key, value] : inbox) {
     try {
       const std::optional<std::size_t> slot = board_.find(key);
       if (!slot || board_.slot(*slot).role != Slot::Role::Telemetry) {
         throw std::runtime_error("'" + key + "' is not a telemetry key");
       }
-      write(*slot, value);
+      write(*slot, std::move(value));
     } catch (const std::exception& error) {
       events_.emplace_back(Fault{.node = {}, .what = error.what()});
     }
@@ -282,9 +282,10 @@ void Engine::set_status(std::size_t index, std::optional<Status> status) {
   }
 }
 
-void Engine::write(std::size_t slot, const Value& value) {
+void Engine::write(std::size_t slot, Value value) {
+  const std::shared_ptr<const Stored> stored = board_.write(slot, std::move(value));
   events_.emplace_back(
-      KeyWritten{.key = board_.slot(slot).key.name, .value = board_.write(slot, value)});
+      KeyWritten{.key = board_.slot(slot).key.name, .value = {stored, &stored->value()}});
 }
 
 }  // namespace poseidon

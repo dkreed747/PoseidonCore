@@ -21,6 +21,8 @@ What a node is given
 
 .. doxygenclass:: poseidon::TickContext
 
+.. doxygenclass:: poseidon::Stored
+
 .. doxygenenum:: poseidon::Status
 
 .. doxygenenum:: poseidon::StopReason

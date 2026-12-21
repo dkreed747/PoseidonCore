@@ -97,7 +97,7 @@ class Compiler {
         return Unbound{};
       }
       if (typed && input) {
-        return *std::move(typed);
+        return Stored{*std::move(typed)};
       }
       errors_.push_back(where +
                         (input ? typed.error_or("") : "is an output and cannot take a literal"));
