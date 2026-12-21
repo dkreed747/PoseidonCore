@@ -291,12 +291,45 @@ TEST_F(CliTest, SavesAMissionAndStartsIt) {
             0);
   EXPECT_EQ(done("start hop"), "hop started\n");
 
+  EXPECT_TRUE(done("set hop 1 speed=2").starts_with("hop is at revision 2"));
+  EXPECT_NE(done("save " + file).find("it is flying with edits"), std::string::npos);
+  EXPECT_EQ(done("get hop").find(text + "poseidon: this file is without the edits"), 0);
+  EXPECT_EQ(poseidon("save " CLI_DIR).second, "poseidon: cannot read " CLI_DIR "\n");
   EXPECT_EQ(poseidon("save " CLI_DIR "/nowhere.yaml").second,
             "poseidon: cannot read " CLI_DIR "/nowhere.yaml\n");
   EXPECT_EQ(poseidon("save " CLI_DIR "/trees/slip.yaml")
                 .second.find("poseidon: refused, validation failed: "),
             0);
   EXPECT_EQ(poseidon("get slip").first, 1);
+}
+
+// A typo in a hand-written file must not fly the version before it, whatever it leaves readable.
+TEST_F(CliTest, StartsNoOlderRevisionOfAFileThatIsNoTree) {
+  await("state", "idle");
+  const std::string trees = CLI_DIR "/trees/typo";
+  std::filesystem::remove_all(CLI_DIR "/state/library");
+  std::filesystem::remove_all(trees);
+  std::filesystem::create_directory(trees);
+  setenv("POSEIDON_TREES", trees.c_str(), 1);
+  const auto serve = [&](const std::string& file, const std::string& text) {
+    std::filesystem::remove(trees + "/north.yaml");
+    std::ofstream{trees + "/" + file} << text;
+    core.reset();
+    core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+    await("state", "idle");
+  };
+  const std::string root = ": { type: MoveToWaypoint, ports: { target: { north: 4 } } }\n";
+  serve("north.yaml", "poseidon: 1\ntree: hop\nroot" + root);
+  const std::string old = done("trees").substr(12, 10);
+  serve("north.yaml", "poseidon: 1\ntree: hop\nroots" + root);
+  const std::string refused = poseidon("start hop").second;
+  EXPECT_EQ(refused.find("poseidon: refused, validation failed: "), 0) << refused;
+  EXPECT_NE(refused.find("roots"), std::string::npos) << refused;
+  EXPECT_EQ(poseidon("get hop").first, 1);
+  // With no name to read, it is the file's.
+  serve("hop.yaml", "tree: { hop");
+  EXPECT_EQ(poseidon("start hop").first, 1);
+  EXPECT_EQ(done("start " + old), old + " started\n");
 }
 
 TEST_F(CliTest, SaysWhatItCannotDo) {

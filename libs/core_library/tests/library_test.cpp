@@ -1,6 +1,7 @@
 #include "poseidon/core/library.hpp"
 
 #include <gtest/gtest.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <chrono>
@@ -182,6 +183,7 @@ TEST_F(LibraryTest, WhatIsSavedOutlivesTheCore) {
     EXPECT_TRUE(library.save(mission("trip", kUse)));
     EXPECT_TRUE(library.save(leg("3")));
     EXPECT_TRUE(library.save(leg("1")));  // the older one again: moved, not kept twice
+    EXPECT_EQ(std::ranges::distance(std::filesystem::directory_iterator{folder}), 3);
     all = library.list();
     ASSERT_EQ(all.size(), 3);
   }
@@ -196,6 +198,33 @@ TEST_F(LibraryTest, WhatIsSavedOutlivesTheCore) {
   EXPECT_EQ((MissionLibrary{registry, {}, &store}.list()), next.list());
 }
 
+// What a client could send. The tick thread does the work, and each start does it again.
+TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
+  MissionLibrary library{registry, {}};
+  const auto repeat = [](const std::string& text, int times) {
+    std::string all;
+    for (int time = 0; time < times; ++time) {
+      all += text;
+    }
+    return all;
+  };
+  const std::string head = "poseidon: 1\ntree: trip\nroot:\n  type: Sequence\n  children:\n";
+  EXPECT_TRUE(refusal(library, head + repeat("    - &n { type: GoTo, ports: { to: {} } }\n", 1) +
+                                   repeat("    - *n\n", 5000))
+                  .contains("larger than 65536 bytes with its aliases"));
+  EXPECT_TRUE(refusal(library, std::string(65537, '#')).contains("at most 65536 bytes"));
+
+  // Every use of a subtree has keys of its own.
+  std::string many = "poseidon: 1\ntree: Many\nkind: subtree\nblackboard:\n";
+  for (int key = 0; key < 4000; ++key) {
+    many += std::format("  k{}: int\n", key);
+  }
+  EXPECT_EQ(refusal(library, many + "root: { type: GoTo, ports: { to: {} } }\n"), "saved");
+  EXPECT_EQ(refusal(library, head + repeat("    - { type: Many }\n", 20)), "saved");
+  EXPECT_TRUE(refusal(library, head + repeat("    - { type: Many }\n", 400))
+                  .contains("keys and ports take more than 4 MiB"));
+}
+
 // The store may hold anything after a crash, or once someone has edited it.
 TEST_F(LibraryTest, LeavesOutWhatTheStoreCannotGiveBackUntilItIsSavedAgain) {
   FolderStore store{folder};
@@ -205,15 +234,22 @@ TEST_F(LibraryTest, LeavesOutWhatTheStoreCannotGiveBackUntilItIsSavedAgain) {
   const auto path = [&](int place, const Revision& leg) {
     return folder / std::format("Leg.{}.{}.yaml", place, hex(leg.hash));
   };
-  std::ofstream{path(1, slow)} << "";
   std::ofstream{path(2, fast)} << leg("9");
   ASSERT_TRUE(
       std::filesystem::create_directory(path(3, {.name = "Leg", .hash = std::string(32, '7')})));
   std::ofstream{folder / "notes.yaml"} << "not a revision";
+  std::filesystem::copy(path(1, slow), folder / ("Arm.1." + hex(slow.hash) + ".yaml"));
+  ASSERT_EQ(mkfifo((folder / ("Arm.2." + hex(fast.hash) + ".yaml")).c_str(), 0600), 0);
+  std::ofstream{path(1, slow)} << "";
   MissionLibrary next{registry, {}, &store};
   EXPECT_TRUE(next.list().empty());
-  ASSERT_EQ(next.report().size(), 3);
-  EXPECT_TRUE(next.report()[0].starts_with(slow.key() + " is left out"));
+  const auto told = [&next](const std::string& what) {
+    return std::ranges::any_of(next.report(),
+                               [&what](const auto& line) { return line.contains(what); });
+  };
+  EXPECT_EQ(next.report().size(), 5);
+  EXPECT_TRUE(told(slow.key() + " is left out"));
+  EXPECT_TRUE(told("its file is of 'Leg'"));
 
   EXPECT_EQ(next.save(leg("1")), slow);
   EXPECT_EQ(next.save(leg("3")), fast);
@@ -336,7 +372,7 @@ TEST_F(LibraryTest, WhatIsSavedOverAFileStaysTheNewestUntilTheFileChanges) {
   const MissionLibrary next{registry, put_there, &store};
   EXPECT_EQ(next.list(), (std::vector{trip, by_hand, fast, slow, slip}));
   ASSERT_EQ(next.report().size(), 3);
-  EXPECT_EQ(next.report()[0],
+  EXPECT_EQ(next.report()[1],
             "'Atrip' stays " + trip.key() + ", saved over its file. Change the file to fly it");
 
   // The file of Leg changes, and is flown again. Atrip's did not, so what was saved over it stays.
@@ -347,6 +383,10 @@ TEST_F(LibraryTest, WhatIsSavedOverAFileStaysTheNewestUntilTheFileChanges) {
   // Put back, it is flown again too, though it was once saved over.
   EXPECT_EQ((MissionLibrary{registry, put_there, &store}.find("Leg")->root.ports.at("speed")),
             Binding{Value{1.0}});
+  // Saved over itself, the file is what flies, and there is nothing to report.
+  EXPECT_TRUE(after.save(leg("5")));
+  EXPECT_TRUE(std::ranges::none_of(MissionLibrary{registry, files({leg("5")}), &store}.report(),
+                                   [](const auto& line) { return line.contains("Leg"); }));
   // Saving the very revision the file made is saving over it as well.
   EXPECT_EQ(after.save(leg("1")), slow);
   EXPECT_EQ((MissionLibrary{registry, changed, &store}.find("Leg")->root.ports.at("speed")),

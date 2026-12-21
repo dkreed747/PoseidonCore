@@ -41,5 +41,5 @@ flowchart LR
 | 19 | An interface default is a literal, inputs only. `expand` checks a `$key` against the interface port it is bound to | A world key is reached by leaving the inner port unbound. The error names the use, not a node inside |
 | 20 | No `requires` list | The compiler already rejects a tree whose nodes need a key nothing provides |
 | 21 | `Library` is a map of name to `TreeDef`. The hand-written files come from `$POSEIDON_TREES`, else `/var/lib/poseidon/trees`, and what is saved from the store (ADR 0005, rows 11 to 21) | Format, storage and expansion do not know each other. A database is another `Store` (#57) |
-| 22 | A library entry that cannot be read, is no tree or has a node type's name is reported and left out. A `$POSEIDON_TREES` that is no directory stops the Core | One bad file must not stop boot. A wrong path is a mistake to fix on the bench |
+| 22 | A library entry that cannot be read or is no tree is reported, and a start of its name says why (ADR 0005, row 17). One with a node type's name is left out. A `$POSEIDON_TREES` that is no directory stops the Core | One bad file must not stop boot. A wrong path is a mistake to fix on the bench |
 | 23 | The headless Core writes the mission as flown beside the track (`track.csv.yaml`) | Track IDs count nodes after expansion |

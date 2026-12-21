@@ -81,7 +81,7 @@ struct ApiTest : testing::Test {
   }
   // The Core's summary once it answers and `met` holds for it, asked for fifteen seconds at most.
   msg::Summary state_where(const std::function<bool(const msg::Summary&)>& met) {
-    const zenoh::KeyExpr last{kPrefix + "execution/state"};  // the last operation it declares
+    const zenoh::KeyExpr last{kPrefix + "execution/state"};
     msg::GetMissionStateRequest request;
     request.mutable_header()->set_client_id(client);
     request.mutable_header()->set_request_id(std::string(16, 's'));
@@ -896,8 +896,6 @@ TEST_F(SaveTest, KeepsNothingOfWhatItRefuses) {
   const std::string file = get(revisions("route").at(0).hash()).file();
   EXPECT_EQ(save("poseidon: 1\ntree: route\nroot: { type: Nowhere }\n").header().code(),
             msg::RESULT_CODE_VALIDATION_FAILED);
-  EXPECT_EQ(save(file + std::string(65536, '#')).header().code(),
-            msg::RESULT_CODE_INVALID_ARGUMENT);
   EXPECT_EQ(get("").header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(get("no hash").header().code(), msg::RESULT_CODE_NOT_FOUND);
   std::filesystem::remove_all(API_DIR "/state/library");
@@ -908,6 +906,18 @@ TEST_F(SaveTest, KeepsNothingOfWhatItRefuses) {
   control(kOther);
   client = kClient;
   EXPECT_EQ(save(file).header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+}
+
+// Its library ID is the same, but a start must fly what was saved.
+TEST_F(SaveTest, DropsTheEditsOfTheRevisionItSavesUnlessTheyFly) {
+  const msg::SavedTree route = revisions("route").at(0);
+  const std::string file = get(route.hash()).file();
+  const msg::EditOp slower = set(3, speed(0.5));
+  EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
+  EXPECT_EQ(save(file).tree().revision(), 1);
+  EXPECT_EQ(start(route.library_id()).revision(), 1);
+  EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
+  EXPECT_EQ(save(file).tree().revision(), 2);
 }
 
 // A library ID holds until the Core restarts, also of a mission with no hash: an edit may have

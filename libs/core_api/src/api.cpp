@@ -30,7 +30,6 @@ constexpr std::uint32_t kSchemaRevision = 6;  // 6: library/save, library/get, S
 constexpr double kSummaryPeriod = 1.0;        // seconds
 constexpr std::size_t kWaitingRequests = 16;  // per operation. Zenoh holds the rest back
 constexpr int kMaxOps = 256;  // in one edit, each of which walks the tree on the tick thread
-constexpr std::size_t kMaxFile = 65536;  // bytes in one save, which the tick thread compiles
 constexpr std::size_t kRemembered = 64;  // replies to commands, for the client that asks again
 
 // The 16 bytes of a UUID written as text.
@@ -432,13 +431,15 @@ struct Api::State {
              "this Core has no folder to save in: its platform file has no core setting 'state'");
       return;
     }
-    if (request.file().size() > kMaxFile) {
-      refuse(reply, msg::RESULT_CODE_INVALID_ARGUMENT, "a file to save is at most 64 KiB");
-      return;
-    }
     worked = true;
     try {
       if (const auto tree = missions->save(request.file())) {
+        // It starts as it was saved, without the edits made here. A flying one keeps them, and its
+        // revision in the reply says so.
+        if (const std::uint32_t known = library_id(*tree);
+            summary.state() != msg::MISSION_STATE_RUNNING || summary.library_id() != known) {
+          drafts.erase(known);
+        }
         show(*reply.mutable_tree(), *tree);
       } else {
         invalid(reply, tree.error());

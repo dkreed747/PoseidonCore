@@ -11,12 +11,15 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "poseidon/core/library.hpp"
 
 namespace poseidon {
 namespace {
+
+constexpr std::uintmax_t kMaxFile = 1U << 20U;  // bytes: from_yaml reads no more
 
 // Returns once the file, or the names in the folder, are on the disk.
 void sync(const std::filesystem::path& path) {
@@ -67,7 +70,9 @@ std::vector<FolderStore::File> FolderStore::files() const {
 
 void FolderStore::put(const Kept& kept) {
   const auto& [revision, text, over] = kept;
-  std::filesystem::create_directories(folder_);
+  if (std::filesystem::create_directories(folder_)) {
+    sync(std::filesystem::absolute(folder_).parent_path());
+  }
   const std::vector<File> before = files();
   std::uint64_t place = 1;
   for (const File& file : before) {
@@ -85,11 +90,20 @@ void FolderStore::put(const Kept& kept) {
     throw std::runtime_error("cannot write " + draft.string());
   }
   sync(draft);
+  const bool known = std::filesystem::exists(path);
   std::filesystem::rename(draft, path);
-  sync(folder_);
+  std::error_code ignored;
+  try {
+    sync(folder_);
+  } catch (const std::exception&) {  // what is refused must not be the newest at the next start
+    if (!known) {
+      std::filesystem::remove(path, ignored);
+    }
+    throw;
+  }
   for (const File& file : before) {
     if (file.revision == revision && file.path != path) {
-      std::filesystem::remove(file.path);
+      std::filesystem::remove(file.path, ignored);  // one that stays is only the older place
     }
   }
 }
@@ -101,7 +115,10 @@ std::vector<Store::Kept> FolderStore::read() const {
   }
   for (const File& file : files()) {
     std::ostringstream text;
-    text << std::ifstream{file.path}.rdbuf();
+    if (std::filesystem::is_regular_file(file.path) &&  // to open a pipe would wait for ever
+        std::filesystem::file_size(file.path) <= kMaxFile) {
+      text << std::ifstream{file.path}.rdbuf();
+    }
     all.push_back({.revision = file.revision, .text = text.str(), .over = file.over});
   }
   return all;

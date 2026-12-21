@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -71,8 +72,8 @@ class MissionLibrary {
   MissionLibrary(const Registry& registry, const Library& files, Store* store = nullptr);
 
   // Saves a mission file, or says every reason it cannot be. The tree is pinned: see pin. Then it
-  // must compile, and is the newest of its name. Throws what the store throws, and then this
-  // library is as it was.
+  // must compile, in at most 64 KiB, and is the newest of its name. Throws what the store throws,
+  // and then this library is as it was.
   std::expected<Revision, std::vector<std::string>> save(std::string_view file);
   // Whether there is a store, so that what is saved outlives the Core.
   [[nodiscard]] bool keeps() const { return store_ != nullptr; }
@@ -101,9 +102,10 @@ class MissionLibrary {
     std::string file;
     Revision revision;
   };
-  [[nodiscard]] std::expected<Saved, std::vector<std::string>> canonical(TreeDef& def) const;
+  [[nodiscard]] std::expected<Saved, std::vector<std::string>> canonical(TreeDef& def,
+                                                                         std::size_t most) const;
   [[nodiscard]] std::expected<std::string, std::string> resolve(const std::string& type) const;
-  std::map<std::string, std::string> read_store();
+  void read_store();
   void take(const Library& files, const std::string& name, std::set<std::string>& seen);
   void add(const Saved& saved);
 
@@ -112,6 +114,7 @@ class MissionLibrary {
   Library trees_;
   std::map<std::string, std::string> files_;    // by key
   std::map<std::string, std::string> by_hand_;  // the hash of each hand-written file, by name
+  std::map<std::string, std::string> over_;     // the hash of the file the newest was saved over
   // By name, newest first. An empty one is the hand-written file, if it does not compile.
   std::map<std::string, std::vector<std::string>, std::less<>> hashes_;
   std::vector<std::string> report_;

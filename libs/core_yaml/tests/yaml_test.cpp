@@ -381,6 +381,26 @@ TEST(Yaml, AFileThatWouldCostTooMuchIsRefused) {
   ASSERT_FALSE(values.has_value());
   EXPECT_TRUE(any_has(values.error(), "more than 1000000 values"));
 
+  // And with text: a long string in the ports of 100 nodes, a long type, a long name in 100 errors.
+  const std::string lengthy(30'000, 'x');
+  const auto refused = [](const std::string& start, const std::string& again) {
+    std::string file = "poseidon: 1\ntree: long\n" + start;
+    for (int time = 0; time < 100; ++time) {
+      file += again;
+    }
+    return from_yaml(file).error();
+  };
+  const std::string root = "root:\n  type: Sequence\n  children:\n";
+  EXPECT_TRUE(any_has(
+      refused(root + "    - &n { type: GoTo, ports: { p: " + lengthy + " } }\n", "    - *n\n"),
+      "more than 1048576 bytes of text"));
+  EXPECT_TRUE(
+      any_has(refused(root + "    - { type: " + lengthy + " }\n", ""), "longer than 200 bytes"));
+  EXPECT_TRUE(
+      any_has(refused("kind: subtree\ninterface:\n  inputs:\n    ? " + lengthy + "\n    :\n",
+                      "      f: 1\n"),
+              "more than 1048576 bytes of text"));
+
   EXPECT_TRUE(any_has(from_yaml(std::string(2'000'000, '#')).error(), "larger than"));
   const auto second = from_yaml(std::string{kSurvey} + "---\ntree: ignored\n");
   ASSERT_FALSE(second.has_value());

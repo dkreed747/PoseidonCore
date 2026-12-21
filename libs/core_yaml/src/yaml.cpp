@@ -19,16 +19,24 @@ namespace {
 constexpr int kFormat = 1;
 constexpr std::size_t kMaxText = 1U << 20U;  // bytes
 constexpr std::size_t kMaxValues = 100 * kMaxNodes;
+constexpr std::size_t kMaxType = 200;  // bytes: every error at a node repeats its type
 
-// What reading one text may cost. Every value read is spent from it, so a small file whose
-// aliases repeat it many times over is refused instead of read for minutes.
+// What reading one text may cost. Every value read and every byte kept of it is spent from it, so
+// a small file whose aliases repeat them many times over is refused instead of read for minutes.
 struct Budget {
   std::size_t left = kMaxValues;
+  std::size_t bytes = kMaxText;  // so a text without aliases never runs out
   void spend(std::size_t values) {
     if (values > left) {
       throw std::length_error(std::format("the file has more than {} values", kMaxValues));
     }
     left -= values;
+  }
+  void keep(std::size_t text) {
+    if (text > bytes) {
+      throw std::length_error(std::format("the file has more than {} bytes of text", kMaxText));
+    }
+    bytes -= text;
   }
 };
 
@@ -170,6 +178,7 @@ Value scalar(const YAML::Node& yaml) {
 Literal items(const YAML::Node& yaml, Budget& budget, std::size_t depth) {
   List list;
   for (const YAML::Node& item : yaml) {
+    budget.keep(item.Scalar().size());
     Literal value = literal(item, budget, depth);
     if (!value) {
       return value;
@@ -181,6 +190,7 @@ Literal items(const YAML::Node& yaml, Budget& budget, std::size_t depth) {
 Literal fields(const YAML::Node& yaml, Budget& budget, std::size_t depth) {
   Record record;
   for (const auto& entry : yaml) {
+    budget.keep(entry.first.Scalar().size() + entry.second.Scalar().size());
     Literal value = literal(entry.second, budget, depth);
     if (!entry.first.IsScalar()) {
       return std::unexpected{"has a field whose name is not a word"};
@@ -251,6 +261,7 @@ class Parser {
 
  private:
   void fail(const YAML::Node& yaml, const std::string& what) {
+    said_.keep(what.size());
     const int line = yaml.Mark().line + 1;  // 0 for an empty file
     errors_.push_back(line > 0 ? std::format("line {}: {}", line, what) : what);
   }
@@ -264,6 +275,7 @@ class Parser {
     budget_.spend(yaml.size());
     std::set<std::string, std::less<>> seen;
     for (const auto& entry : yaml) {
+      budget_.keep(entry.first.Scalar().size() + entry.second.Scalar().size());
       const auto field = entry.first.as<std::string>("");
       if (seen.insert(field).second) {
         visit(field, entry.second);
@@ -397,6 +409,9 @@ class Parser {
       throw std::length_error(std::format(
           "the file has more than {} nodes, or is more than {} deep", kMaxNodes, kMaxDepth));
     }
+    if (def.type.size() > kMaxType) {
+      throw std::length_error(std::format("a node's type is longer than {} bytes", kMaxType));
+    }
     const std::string where = std::format("node {} ({}): ", count_++, def.type);
     each(yaml, where, [&](const std::string& field, const YAML::Node& value) {
       if (field == "ports") {
@@ -424,6 +439,7 @@ class Parser {
   const TypeTable* types_;
   std::vector<std::string> errors_;
   Budget budget_;
+  Budget said_;            // the errors, of which each may repeat a long name
   std::size_t count_ = 0;  // nodes seen, so each gets the id the compiler will give it
 };
 
@@ -432,6 +448,15 @@ class Parser {
 std::expected<TreeDef, std::vector<std::string>> from_yaml(std::string_view text,
                                                            const TypeTable& types) {
   return Parser{types}.parse(text);
+}
+
+std::string name_from_yaml(std::string_view text) {
+  try {
+    const YAML::Node file = document(text);
+    return file.IsMap() ? file["tree"].as<std::string>("") : "";
+  } catch (const std::exception&) {  // from_yaml has said what is wrong
+    return "";
+  }
 }
 
 std::expected<Binding, std::string> binding_from_yaml(std::string_view text) {

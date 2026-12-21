@@ -162,14 +162,16 @@ message ListSavedTreesReply {
 }
 
 // library/save: keeps a mission file as the newest revision of the name in it, with a library ID of
-// its own: what flies, and what was edited, stays as it was. A node that names a subtree is pinned
-// to that subtree's newest revision. The file must compile against this Core's catalog, or
-// VALIDATION_FAILED says why and nothing is kept. To save an older revision makes it the newest
-// again. What is saved is the newest after a restart too, unless the hand-written file of that name
-// has changed. NOT_WRITABLE: this Core has no folder to keep it in.
+// its own: what flies stays as it was. If that very revision was edited here, the edits are
+// dropped, unless it is flying: then they stay, and `tree.revision` is above 1. A node that names a
+// subtree is pinned to that subtree's newest revision. The file must compile against this Core's
+// catalog, or VALIDATION_FAILED says why and nothing is kept. To save an older revision makes it
+// the newest again. What is saved is the newest after a restart too, unless the hand-written file
+// of that name has changed. NOT_WRITABLE: this Core has no folder to keep it in.
 message SaveTreeRequest {
   RequestHeader header = 1;
-  string file = 2;  // the text of a mission file, as yaml.hpp describes it. At most 64 KiB
+  string file = 2;  // the text of a mission file, as yaml.hpp describes it. At most 64 KiB,
+                    // also with its aliases and pins written out
 }
 message SaveTreeReply {
   ReplyHeader header = 1;

@@ -31,6 +31,8 @@ struct TreeDef {
   NodeDef root;
   // Set on a subtree: the ports it shows the tree that uses it. A mission has none.
   std::optional<std::vector<Port>> interface = std::nullopt;
+  // Set when its file is no tree: why. The name is taken all the same, and expand refuses it.
+  std::optional<std::string> refused = std::nullopt;
   bool operator==(const TreeDef&) const = default;
 };
 

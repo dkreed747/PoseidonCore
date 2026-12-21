@@ -64,6 +64,10 @@ namespace poseidon {
 std::expected<TreeDef, std::vector<std::string>> from_yaml(std::string_view text,
                                                            const TypeTable& types = {});
 
+// The name after `tree:` in a text that from_yaml refuses, or nothing if that cannot be read
+// either.
+std::string name_from_yaml(std::string_view text);
+
 // from_yaml(to_yaml(def), types) is def, but for an id, a time or a duration, which come back as
 // their text until compile reads them.
 std::string to_yaml(const TreeDef& def);

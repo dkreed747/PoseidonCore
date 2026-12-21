@@ -28,7 +28,7 @@ services:
       # The tree library: drop a saved mission or subtree in deploy/trees/ as a .yaml file, or
       # set TREES to your own directory.
       - ${TREES:-./trees}:/var/lib/poseidon/trees:ro
-      # The record of the mission in flight, which must outlive the container.
+      # Every saved mission, and the record of the one in flight. `down -v` deletes them.
       - state:/var/lib/poseidon/state
 
   # The second Core. Clients reach it through the first, so it needs no port of its own.
