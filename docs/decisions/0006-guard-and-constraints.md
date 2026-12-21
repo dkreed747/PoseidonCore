@@ -1,51 +1,65 @@
-# ADR 0006: Constraints are conditions in a guard tree, their data is keys
+# ADR 0006: A constraint is a value with its own check, the set of them is the guard
 
-Dec 15, 2026 · @Devon Reed · status: proposed, calls marked **D** made by Devon on decision cards, the rest are defaults open to veto
+Dec 21, 2026 · @Devon Reed · status: proposed, calls marked **D** made by Devon in the design review (#111), the rest are defaults open to veto
 
-Replaces the `PlatformReady` guard that missions add themselves. Folds in the frontseat and backseat model.
+Replaces the Dec 15 version: a hand-built guard tree over `constraints.*` keys. Nothing tied a
+fence to the condition that enforced it, and nothing could ask "do all constraints hold?".
+Folds in the frontseat and backseat model.
 
 ```mermaid
 flowchart LR
-  sup["Supervisor"] -->|"sets"| keys["constraints.* keys<br/>read-only, typed"]
-  sup -->|"sets"| guard["Guard tree<br/>conditions only"]
-  keys --> guard
-  keys -->|"any behavior may bind"| mission["Mission tree"]
-  guard -->|"clear"| mission
-  guard -->|"breach"| fb["Fallback tree"]
+  plugin["Plugin: a kind<br/>value type + check"] --> set
+  sup["Supervisor"] -->|"adds, removes, flags"| set["Constraint set<br/>named instances"]
+  set -->|"every tick, before the trees"| core["Core runs each check"]
+  core --> keys["Read-only keys<br/>value, holds, list per kind"]
+  keys -->|"any node may bind"| mission["Mission tree"]
+  keys --> fb["Fallback tree"]
+  core -->|"breach the mission does not handle"| fb
   mission --> out["Outputs"] --> platform["Platform: keeps the last word"]
 ```
 
 | # | Call | Decision |
 | --- | --- | --- |
-| 1 | Where constraints are enforced | **D** A separate tree the Core ticks before the mission, every tick. A breach is a fault that names the condition and flies the fallback |
-| 2 | Who sets it | **D** A supervisor (ADR 0003). A mission and its live edits cannot touch it |
-| 3 | Extensible | **D** A constraint is an ordinary `Condition` from any plugin. No fifth plugin kind |
-| 4 | Behaviors read constraints | **D** Constraint data lives in a read-only `constraints` scope. The guard and any behavior bind to the same key, so obstacle avoidance plans around the fence the guard enforces |
-| 5 | Standard types | A constraints profile in Forge beside the platform profile: `Area` (keep-in, keep-out), depth band, time limit, energy reserve. Standard conditions in `plugins/standard` |
-| 6 | `PlatformReady` | Leaves `plugins/behaviors`. The platform's plugin supplies its own readiness condition, and the deployment puts it in the guard |
-| 7 | `max_seconds` | Becomes a time limit in the guard |
-| 8 | Guard while idle or in the fallback | Ticked always. A breach during the fallback is reported and changes nothing: the fallback is already the safe action |
-| 9 | Nodes allowed | Conditions and composites. No actions, so the guard never writes a command |
-| 10 | Storage | A saved tree like any other (ADR 0005), named in the platform file or set over the API. Survives a restart |
+| 1 | What a constraint is | **D** A named instance of a kind. A kind is a value type plus its check, declared by a plugin. The check is an ordinary `Condition`. No fifth plugin kind |
+| 2 | Where it is enforced | **D** No guard tree. The Core runs the check of every instance in the set, every tick, knowing nothing of the kind |
+| 3 | Who sets it | **D** A supervisor (ADR 0003). A mission and its live edits cannot change the set |
+| 4 | Breach | **D** Instant failure unless the supervisor flags the instance `mission may handle`. A flagged instance still fails the mission unless the mission tree reads it as a condition |
+| 5 | Response | **D** A breach is a fault that names the instance and flies the one fallback tree. The fallback reads the same keys, so it can surface for one breach and return home for another |
+| 6 | Behaviors read constraints | **D** Read-only keys: one per instance by name, and one list per kind. Avoidance binds the list and so sees a fence added mid-mission. A survey binds its own box |
+| 7 | Where kinds live | **D** In the domain, not Forge (#90). `plugins/uuv`: `uuv.Geofence` (area or volume, keep-in or keep-out), depth band, energy reserve. `plugins/standard`: time limit |
+| 8 | Declaring a kind | A `Condition` whose manifest marks one input port as the constraint value. Its other ports bind world keys, such as `$nav.position` |
+| 9 | Keys | `constraints.<name>` the value, `constraints.<name>.holds` a bool the Core writes, `constraints.<kind>` the list. A tree reads `holds` with a standard condition, so the check runs once a tick |
+| 10 | Check cannot run | A stale or unset input counts as a breach |
+| 11 | Mission takes one over | Decided when the mission compiles: the tree binds `holds` of a flagged instance. The start reply lists what the mission took over. An unknown name fails the compile |
+| 12 | Idle and fallback | Checked always. A breach during the fallback is reported and changes nothing: the fallback is already the safe action |
+| 13 | `PlatformReady`, `max_seconds` | Leave `plugins/behaviors` and the mission. The platform's plugin supplies a readiness kind, the deployment adds the instance. `max_seconds` becomes a time limit instance |
+| 14 | Storage | The set lives in the state folder and survives a restart. The platform file seeds it, the API changes it |
+
+## Two fences
+
+A handled constraint is only handled while the branch that reads it is ticked. Pair it with a
+second instance that is instant failure: an inner fence the mission steers by, an outer fence the
+Core enforces.
 
 ## The platform still decides
 
-- The platform may ignore setpoints at any time and enforces its own limits. The guard is what the autonomy side promises on top.
+- The platform may ignore setpoints at any time and enforces its own limits. The set is what the autonomy side promises on top.
 - A stop is taken from anyone (ADR 0003).
 
 ## Seam kept, not built
 
-A limiter stage between the tree and the outputs that clamps a command instead of vetoing the mission (slow down near a fence). Build it when a mission needs it.
+A limiter stage between the tree and the outputs that clamps a command instead of failing the mission (#55).
 
 ## Multi-agent
 
 - A constraint key can be shared as a team topic, so a peer avoids this vehicle's fence.
-- Delegating to an agent or a peer Core is bounded by the same guard: it holds control, not the guard.
+- Delegating to an agent or a peer Core is bounded by the same set.
 
 ## Contract changes
 
-Triton: `guard/set`, `constraints/set`, cause `GUARD` on `MissionChanged`. Platform file: `guard:`.
+Triton: `constraints/set`, `constraints/remove`, cause `CONSTRAINT` on `MissionChanged` (was `GUARD`). No `guard/set`. Platform file: `constraints:`. Forge: the port mark of row 8.
 
 ## Revisit when
 
-- Guards need different responses per breach (surface against return home).
+- A guard-level rule spans two constraints (depth band holds or the vehicle is surfaced) and does not fit inside one kind's check.
+- Two breaches at once need an order the fallback tree cannot express.

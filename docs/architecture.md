@@ -88,7 +88,7 @@ are not in the repository yet.
 | `Parallel` succeeds on all, any or a subset | On all | Nothing has needed the others |
 | A live edit keeps a node whose chain of parents is unchanged | It keeps a node whose ID, type and bindings are unchanged and whose already ticked children are the same | A child can come or go behind the running one |
 | Write-conflict mode is a setting | A second write to a command key in a tick is always refused | One rule to learn |
-| A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it goes to the platform's plugin and the guard tree (ADR 0006) |
+| A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it becomes a constraint kind in the platform's plugin (ADR 0006) |
 | Typed ports from a closed type system | The value form, type descriptions with defaults and a hash, typed port members, every type in a file, on the wire and in the CLI. A position is a `uuv.Point` | Decided: ADR 0004, build order 3 |
 | An authority model with roles | One holder of control, taken by any client | Decided: ADR 0003 |
 | Saving trees, revisions that identify content | Trees are files put in the folder by hand. Edits and revisions last until the Core restarts | Decided: ADR 0005 |
@@ -103,18 +103,18 @@ needs Devon's approval.
 flowchart LR
   t["1 Values and types"] --> p["2 Typed port members"] --> w["3 Types in YAML and Triton"]
   w --> l["4 Library: hash, save, node paths"] --> a["5 Mission arguments and result"]
-  a --> th["6 API thread"] --> au["7 Authority"] --> g["8 Guard tree and constraints"]
+  a --> th["6 API thread"] --> au["7 Authority"] --> g["8 Constraints"]
   g --> sm["9 State machine, recovery, resume"]
 ```
 
 | # | PR | ADR | Why here |
 | --- | --- | --- | --- |
 | 1 to 3 | Types. **Built**, but for `set`, `map` (#40) and `expected` (#39, with 5) | 0004 | Every later contract carries typed values |
-| 4, 5 | Mission identity | 0005 | Resume, the guard tree and peer tasking name a mission by hash |
+| 4, 5 | Mission identity | 0005 | Resume and peer tasking name a mission by hash |
 | 6 | API thread | 0008 | Save compiles and writes to disk, which the tick must not pay for |
-| 7 | Authority | 0003 | The guard needs a supervisor |
-| 8 | Guard and constraints | 0006 | Removes `PlatformReady` and `max_seconds` from where they are |
-| 9 | State machine | 0007 | Needs the guard (clear to return) and the saved mission as flown |
+| 7 | Authority | 0003 | Constraints need a supervisor |
+| 8 | Constraints | 0006 | Removes `PlatformReady` and `max_seconds` from where they are |
+| 9 | State machine | 0007 | Needs the constraints (all hold to return) and the saved mission as flown |
 
 ## Not built
 

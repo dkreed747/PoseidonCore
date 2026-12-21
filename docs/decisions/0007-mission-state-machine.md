@@ -9,14 +9,14 @@ stateDiagram-v2
   [*] --> Idle
   Idle --> Mission: start
   Mission --> Idle: succeeds, or stop
-  Mission --> Recovery: fails, guard breach, or a restart found it flying
-  Recovery --> Mission: fallback succeeds, guard clear, tries left
+  Mission --> Recovery: fails, constraint breach, or a restart found it flying
+  Recovery --> Mission: fallback succeeds, constraints hold, tries left
   Recovery --> Idle: fallback fails, tries spent, or stop
 ```
 
 | # | Call | Decision |
 | --- | --- | --- |
-| 1 | After the fallback | **D** If it succeeds and the guard is clear, the mission starts again. A bounded number of times, then idle |
+| 1 | After the fallback | **D** If it succeeds and every constraint holds, the mission starts again. A bounded number of times, then idle |
 | 2 | Restart | **D** The same path: a Core that finds a mission was flying enters Recovery |
 | 3 | Owner | One unit in `core_engine` owns the state. The API, `main.cpp` and the engine ask it |
 | 4 | "Starts again" | From the root, with new node objects and the same arguments |
@@ -33,7 +33,7 @@ stateDiagram-v2
 
 ## Contract changes
 
-Triton: state `RECOVERING`, causes `GUARD`, `RESTART`, `RESUMED`. YAML: `kept:` on a key.
+Triton: state `RECOVERING`, causes `CONSTRAINT`, `RESTART`, `RESUMED`. YAML: `kept:` on a key.
 
 ## Revisit when
 
