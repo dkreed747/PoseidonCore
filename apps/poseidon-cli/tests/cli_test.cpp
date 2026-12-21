@@ -7,9 +7,11 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <future>
 #include <memory>
+#include <regex>
 #include <string>
 #include <thread>
 #include <utility>
@@ -92,9 +94,9 @@ TEST_F(CliTest, ListsTheCoreItsNodesAndItsTrees) {
   EXPECT_NE(nodes.find("action MoveToWaypoint  "), std::string::npos);
   EXPECT_NE(nodes.find("\n  input target uuv.Point  "), std::string::npos);
   EXPECT_NE(nodes.find("subtree LoiterFor"), std::string::npos);
-  EXPECT_EQ(done("trees"),
-            "1  subtree  DriftFor\n2  subtree  LoiterFor\n3  mission  demo\n"
-            "4  mission  hop\n5  mission  slip\n");
+  EXPECT_EQ(std::regex_replace(done("trees"), std::regex{"@[0-9a-f]{6}\n"}, "@\n"),
+            "1  subtree  DriftFor@\n2  subtree  LoiterFor@\n3  mission  demo@\n"
+            "4  mission  hop@\n5  mission  slip\n");
   EXPECT_EQ(done("--core auv1 state"), "idle, 0 faults\n");
 }
 
@@ -207,6 +209,33 @@ TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
   EXPECT_EQ(done("tree slip"),
             "slip revision 3\n1 MoveToWaypoint speed=$nav.speed target={north: 4.0, east: 0.0, "
             "depth: 0.0}\n");
+}
+
+// A changed file is a new revision after a restart. The newest goes by its name, an older one by
+// its hash.
+TEST_F(CliTest, KeepsEveryRevisionOfAMissionAndStartsAnyOfThem) {
+  await("state", "idle");
+  std::filesystem::remove_all(CLI_DIR "/state/library");
+  for (const char* trees : {CLI_DIR "/trees", CLI_DIR "/trees/again"}) {
+    core.reset();
+    setenv("POSEIDON_TREES", trees, 1);
+    core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+    await("state", "idle");
+  }
+  const std::string trees = done("trees");
+  std::smatch lines;
+  ASSERT_TRUE(std::regex_search(
+      trees, lines, std::regex{"\n4  mission  hop@.{6}\n5  mission  (hop@[0-9a-f]{6})\n"}))
+      << trees;
+  EXPECT_NE(done("tree hop").find("north: 9.0"), std::string::npos);
+  const std::string old = lines[1];
+  EXPECT_NE(done("tree " + old).find("north: 4.0"), std::string::npos);
+  EXPECT_EQ(done("start " + old + " --watch").find(old + " started\n"), 0);
+  EXPECT_EQ(done("state"), old + " succeeded, 0 faults\n");  // not the newest, so by its hash
+  // A hash names what was saved. Edited, it is that no more.
+  EXPECT_EQ(done("set " + old + " 1 speed=2"), "hop is at revision 2\n");
+  EXPECT_EQ(poseidon("start " + old).second.find("poseidon: " + old + " was edited"), 0);
+  EXPECT_EQ(done("start hop"), "hop started\n");
 }
 
 TEST_F(CliTest, SaysWhatItCannotDo) {

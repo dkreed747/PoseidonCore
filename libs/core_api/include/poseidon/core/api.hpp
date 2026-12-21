@@ -7,6 +7,7 @@
 
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/tree.hpp"
+#include "poseidon/core/library.hpp"
 #include "poseidon/node.hpp"
 #include "poseidon/registry.hpp"
 
@@ -28,7 +29,7 @@ class Api {
   // Opens the Zenoh session, with the configuration file $ZENOH_CONFIG names if it is set. The
   // registry and the library must outlive the Api. `fallback` is the engine's fallback tree.
   // Throws std::invalid_argument on an id that is not a UUID, and what Zenoh throws.
-  Api(const Registry& registry, const Library& library, const Identity& identity,
+  Api(const Registry& registry, const MissionLibrary& library, const Identity& identity,
       const Tree& fallback);
   Api(const Api&) = delete;
   Api& operator=(const Api&) = delete;

@@ -1,6 +1,6 @@
 # ADR 0005: A mission is a hash, a typed signature and a path per node
 
-Dec 15, 2026 · @Devon Reed · status: proposed, calls marked **D** made by Devon on decision cards, the rest are defaults open to veto
+Dec 15, 2026 · @Devon Reed · status: accepted Dec 16 with PR 24. Calls marked **D** were made by Devon on decision cards, the rest were defaults Devon let stand
 
 Closes R7, R8 and R14. Replaces "files put in the folder by hand" and the in-memory revision counter.
 
@@ -25,6 +25,23 @@ flowchart LR
 | 8 | Live edit | Makes a new revision, unsaved, written to the state folder. So a restart can resume what was flying, and `save` can keep it |
 | 9 | Store | An interface of four calls: put, get by hash, list names, history of a name. A folder first. A database is another implementation |
 | 10 | Delete | Removes a name. A revision something pins stays |
+
+## As built
+
+Hash, store and save are built, and the Core saves the hand-written files with them. `library/save`
+and `library/get` come next (#30), then the rest. Every start compiles, so the catalog's hash of
+row 7 is not recorded: nothing would read it.
+
+| # | Decision | Why |
+| --- | --- | --- |
+| 11 | A pin is part of the node's type: `type: LoiterFor@3fa9c2e1b0d4c7a8`. A bare name means the newest, and `save` pins it | No new field in the file, and `expand` finds a revision as it finds a name |
+| 12 | The canonical form is the file as it reads back after each literal was put in its port's type: `2` for a float is `2.0`, `60s` is `1min`, a struct has every field | One mission, however it was typed. The hash then needs no catalog, so any Core can check it |
+| 13 | The hash covers the name and the descriptions: all that the file says but its comments | A hash gives back one file. Under another name it is another mission |
+| 14 | A subtree is compiled at save with its ports as keys | Its mistakes show where it is saved, not in the first mission that uses it |
+| 15 | The store keeps text under a name and a hash. In the folder a file is `<name>.<n>.<hash>.yaml`, and the highest n is the newest | Order without a clock, which a vehicle may not have set |
+| 16 | A stored file whose hash is not that of its name is reported and left out | A changed file is another revision. Save it as one |
+| 17 | The hand-written files are saved at start, unless the library has them. One that does not compile is listed without a hash | They are drafts someone put there. `poseidon tree` still shows what is wrong with one |
+| 18 | The fallback tree uses the hand-written subtrees only | A client that saves a subtree must not change what flies when a mission fails |
 
 ## Multi-agent
 

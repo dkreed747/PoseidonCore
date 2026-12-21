@@ -796,6 +796,7 @@ struct RestartTest : ApiTest {
   // The site with nothing on record from the test before.
   static Site fresh(const std::string& platform) {
     std::filesystem::remove(kRecord);
+    std::filesystem::remove_all(API_DIR "/state/library");
     return {.dir = API_DIR, .plugins = PLUGINS, .platform = platform};
   }
   // Kills the Core mid-flight, as a crash or the watchdog does, and starts it again. Returns its

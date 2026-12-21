@@ -1,6 +1,6 @@
 # ADR 0003: Authority: named principals, a lease, succession and rank
 
-Dec 15, 2026 · @Devon Reed · status: proposed, calls marked **D** made by Devon on decision cards, the rest are defaults open to veto
+Dec 15, 2026 · @Devon Reed · status: accepted Dec 16 with PR 24. Calls marked **D** were made by Devon on decision cards, the rest were defaults Devon let stand
 
 Replaces "one holder, taken by any client" (log: Station handoff).
 

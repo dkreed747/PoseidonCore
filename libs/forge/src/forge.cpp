@@ -215,7 +215,6 @@ std::string described(const Type& type) {
   return out;
 }
 
-namespace {
 std::uint64_t fnv1a(std::string_view text) {
   constexpr std::uint64_t kBasis = 14695981039346656037U;
   constexpr std::uint64_t kPrime = 1099511628211U;
@@ -225,7 +224,6 @@ std::uint64_t fnv1a(std::string_view text) {
   }
   return hash;
 }
-}  // namespace
 
 std::uint64_t type_hash(const Type& type) { return fnv1a(described(type)); }
 

@@ -131,7 +131,8 @@ class Expander {
     for (const Port& port : interface) {
       scope.emplace(port.name, bind(port, call, where));
     }
-    const std::string prefix = std::format("{}#{}.", call.type, ++used_);
+    const std::string prefix =
+        std::format("{}#{}.", call.type.substr(0, call.type.find('@')), ++used_);
     for (const auto& [key, type] : subtree.keys) {
       if (!scope.emplace(key, Ref{prefix + key}).second ||
           !made_.keys.emplace(prefix + key, type).second) {

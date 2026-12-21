@@ -1,6 +1,6 @@
 # ADR 0006: A constraint is a condition with a setting, the supervisor's list is the guard
 
-Dec 21, 2026 · @Devon Reed · status: proposed, calls marked **D** made by Devon in the design review (#111), the rest are defaults open to veto
+Dec 21, 2026 · @Devon Reed · status: accepted Dec 21 with PR 142. Calls marked **D** were made by Devon in the design review (#111), the rest were defaults Devon let stand
 
 Replaces the Dec 15 version: a hand-built guard tree over `constraints.*` keys. Nothing tied a
 fence to the condition that enforced it, and nothing could ask "do all constraints hold?".

@@ -12,14 +12,17 @@ namespace {
 
 class Compiler {
  public:
-  Compiler(const TreeDef& def, const Registry& registry) : registry_{&registry}, board_{registry} {
+  Compiler(const TreeDef& def, const Registry& registry,
+           const std::set<std::string, std::less<>>& given)
+      : registry_{&registry}, board_{registry} {
     tree_.keys = def.keys;
     if (!board_.open(def.keys)) {
       errors_.emplace_back("a private key has the name of a world key");
     }
     add(def.root, 1);
     for (const std::size_t key : read_) {
-      if (board_.slot(key).role == Slot::Role::Private && !written_.contains(key)) {
+      if (board_.slot(key).role == Slot::Role::Private && !written_.contains(key) &&
+          !given.contains(board_.slot(key).key.name)) {
         errors_.push_back("key '" + board_.slot(key).key.name + "' is read but never written");
       }
     }
@@ -126,9 +129,9 @@ class Compiler {
 
 }  // namespace
 
-std::expected<Tree, std::vector<std::string>> compile(const TreeDef& def,
-                                                      const Registry& registry) {
-  return Compiler{def, registry}.result();
+std::expected<Tree, std::vector<std::string>> compile(
+    const TreeDef& def, const Registry& registry, const std::set<std::string, std::less<>>& given) {
+  return Compiler{def, registry, given}.result();
 }
 
 }  // namespace poseidon

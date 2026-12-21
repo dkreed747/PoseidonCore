@@ -1,6 +1,6 @@
 # ADR 0007: One mission state machine, and failure leads back to the mission
 
-Dec 15, 2026 · @Devon Reed · status: proposed, calls marked **D** made by Devon on decision cards, the rest are defaults open to veto
+Dec 15, 2026 · @Devon Reed · status: accepted Dec 16 with PR 24. Calls marked **D** were made by Devon on decision cards, the rest were defaults Devon let stand
 
 Closes C1. Replaces "nothing follows the fallback tree" and the restart code in `main.cpp`.
 

@@ -26,7 +26,7 @@ namespace {
 namespace msg = triton::v1;
 using Queryable = zenoh::Queryable<zenoh::channels::FifoHandler<zenoh::Query>>;
 
-constexpr std::uint32_t kSchemaRevision = 4;  // 4: catalog/types and every shape of value
+constexpr std::uint32_t kSchemaRevision = 5;  // 5: the hash of a saved tree
 constexpr double kSummaryPeriod = 1.0;        // seconds
 constexpr std::size_t kWaitingRequests = 16;  // per operation. Zenoh holds the rest back
 constexpr int kMaxOps = 256;  // in one edit, each of which walks the tree on the tick thread
@@ -246,10 +246,12 @@ struct Api::State {
   // Whose request an operation takes: anyone's, even without a header, there being always a way
   // to stop the robot. A client's, named in the header. Or only the holder of control's.
   enum class From : std::uint8_t { Anyone, Client, Holder };
-  State(const Registry& nodes, const Library& trees, const Identity& identity, const Tree& fallback)
+  State(const Registry& nodes, const MissionLibrary& missions, const Identity& identity,
+        const Tree& fallback)
       : registry{&nodes},
-        library{&trees},
-        ports{.registry = &nodes, .library = &trees},
+        library{&missions.trees()},
+        ports{.registry = &nodes, .library = library},
+        saved{missions.list()},
         shapes{std::vector<Shown>{}, shape_of(fallback)},
         prefix{"poseidon/" + identity.id + "/v1/"},
         session{open()},
@@ -270,9 +272,6 @@ struct Api::State {
     summary.set_boot(whoami.boot());
     summary.set_state(msg::MISSION_STATE_IDLE);
     batch.set_boot(whoami.boot());
-    for (const auto& entry : trees) {  // a library ID is the tree's place in name order, from 1
-      saved.push_back(&entry);
-    }
     // serve answers in this order, and a command that applies holds the rest for a tick. So a
     // stop is first: no queue of edits makes it wait. Then control, to take it from their sender.
     add("execution/stop", &State::stop, From::Anyone);
@@ -362,6 +361,7 @@ struct Api::State {
                 msg::GetIdentityReply& reply) {
     reply = whoami;
   }
+  // NOLINTNEXTLINE(readability-make-member-function-const): the shape of every operation
   void list_nodes(Engine& /*engine*/, const msg::ListNodesRequest& /*request*/,
                   msg::ListNodesReply& reply) {
     static constexpr std::array kKinds{msg::NODE_KIND_ACTION, msg::NODE_KIND_CONDITION,
@@ -372,9 +372,9 @@ struct Api::State {
       describe(listed, node.name, kKinds.at(std::to_underlying(node.kind)), node.ports);
       listed.set_description(node.description);
     }
-    for (const auto* tree : saved) {
-      if (tree->second.interface) {
-        describe(*reply.add_nodes(), tree->first, msg::NODE_KIND_SUBTREE, *tree->second.interface);
+    for (const auto& [name, tree] : *library) {
+      if (tree.interface && !name.contains('@')) {  // the newest of each name
+        describe(*reply.add_nodes(), name, msg::NODE_KIND_SUBTREE, *tree.interface);
       }
     }
   }
@@ -388,11 +388,13 @@ struct Api::State {
   }
   void list_trees(Engine& /*engine*/, const msg::ListSavedTreesRequest& /*request*/,
                   msg::ListSavedTreesReply& reply) {
-    for (const auto* tree : saved) {
+    for (const Revision& tree : saved) {
       msg::SavedTree& listed = *reply.add_trees();
       listed.set_library_id(static_cast<std::uint32_t>(reply.trees_size()));
-      listed.set_name(tree->first);
-      listed.set_kind(tree->second.interface ? msg::TREE_KIND_SUBTREE : msg::TREE_KIND_MISSION);
+      listed.set_name(tree.name);
+      listed.set_hash(tree.hash);
+      const bool subtree = library->at(tree.key()).interface.has_value();
+      listed.set_kind(subtree ? msg::TREE_KIND_SUBTREE : msg::TREE_KIND_MISSION);
       const auto draft = drafts.find(listed.library_id());
       listed.set_revision(draft == drafts.end() ? 1 : draft->second.revision);
     }
@@ -402,7 +404,8 @@ struct Api::State {
   // says why, if no mission has that ID or its subtrees do not expand.
   template <class Reply>
   Draft* draft(std::uint32_t wanted, Reply& reply) {
-    const TreeDef* mission = wanted - 1 < saved.size() ? &saved[wanted - 1]->second : nullptr;
+    const TreeDef* mission =
+        wanted - 1 < saved.size() ? &library->at(saved[wanted - 1].key()) : nullptr;
     if (mission == nullptr) {
       refuse(reply, msg::RESULT_CODE_NOT_FOUND, "no saved tree has that library ID");
     } else if (mission->interface) {
@@ -704,9 +707,9 @@ struct Api::State {
   const Registry* registry;
   const Library* library;
   Ports ports;
-  std::vector<const Library::value_type*> saved;  // by library ID - 1
-  std::map<std::uint32_t, Draft> drafts;          // by library ID: the missions used since boot
-  std::array<std::vector<Shown>, 2> shapes;       // of the mission, of the fallback tree
+  std::vector<Revision> saved;               // by library ID - 1
+  std::map<std::uint32_t, Draft> drafts;     // by library ID: the missions used since boot
+  std::array<std::vector<Shown>, 2> shapes;  // of the mission, of the fallback tree
   std::vector<Shown> edited;  // of the mission once the engine reports the edit it has taken
   msg::GetIdentityReply whoami;
   msg::Summary summary;         // also the Api's own record of the mission
@@ -728,7 +731,7 @@ struct Api::State {
   std::vector<std::pair<Queryable, std::function<void(Engine&, zenoh::Query&)>>> operations;
 };
 
-Api::Api(const Registry& registry, const Library& library, const Identity& identity,
+Api::Api(const Registry& registry, const MissionLibrary& library, const Identity& identity,
          const Tree& fallback)
     : state_{std::make_unique<State>(registry, library, identity, fallback)} {}
 
@@ -736,7 +739,7 @@ Api::~Api() = default;
 
 std::string Api::mission() const {
   const std::uint32_t started = state_->summary.library_id();
-  return started == 0 ? "" : state_->saved.at(started - 1)->first;
+  return started == 0 ? "" : state_->saved.at(started - 1).name;
 }
 
 void Api::serve(Engine& engine) {
