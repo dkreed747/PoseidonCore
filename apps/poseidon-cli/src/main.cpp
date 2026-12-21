@@ -17,7 +17,6 @@
 #include <optional>
 #include <ranges>
 #include <regex>
-#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -442,7 +441,7 @@ std::expected<Value, std::string> value(const msg::PortBinding& bound, const Typ
     return std::unexpected{"is bound to $" + bound.key()};
   }
   if (!bound.has_literal()) {
-    return std::unexpected{"is at its default, which the catalog does not have"};
+    return std::unexpected{"is not set on this node"};
   }
   return poseidon::triton::from_wire(bound.literal(), type)
       .and_then([&](const Value& read) { return coerce(read, type); })
@@ -480,6 +479,23 @@ Value merged(const Value& written, const Value& now) {
   return whole;
 }
 
+// A struct written in part, with the other fields as the port `bound` has them. Throws if it has
+// none.
+Value completed(const Value& written, const msg::PortBinding& bound, const Type& type) {
+  const auto held = value(bound, type);
+  if (held) {
+    return merged(written, *held);
+  }
+  const Type& whole = type.kind == Type::Optional ? type.item.front() : type;
+  std::string fields;
+  for (const poseidon::FieldSpec& field : whole.fields) {
+    fields += (fields.empty() ? "" : ", ") + field.name;
+  }
+  throw std::runtime_error(
+      std::format("port '{}' {}, so there are no other fields to keep. Write every field of {}: {}",
+                  bound.port(), held.error(), whole.name, fields));
+}
+
 // port=value binds a port of a `node` type as a mission file would: to a literal, `{x: 10}`
 // or `[1, 2.5]` or `90s`, which is also how `tree` prints it, to a blackboard key by `$key`,
 // or, by `~` or the port alone, back to its default. `$$text` is the string `$text`.
@@ -492,12 +508,16 @@ msg::PortBinding binding(const Catalog& catalog, const std::string& node, std::s
   const std::size_t equals = written.find('=');
   binding.set_port(std::string{written.substr(0, equals)});
   const auto type = catalog.type(node, binding.port());
-  msg::PortBinding bound;  // what the port is bound to now
+  msg::PortBinding bound = binding;  // to what it is now, if it is set
+  bool set = false;
   if (now != nullptr) {
     const auto found = std::ranges::find(now->ports(), binding.port(), &msg::PortBinding::port);
-    bound = found != now->ports().end() ? *found : bound;
+    if (found != now->ports().end()) {
+      bound = *found;
+      set = true;
+    }
   }
-  if (equals == std::string_view::npos && (type || !bound.port().empty())) {
+  if (equals == std::string_view::npos && (type || set)) {
     return binding;
   }
   if (!type) {
@@ -520,18 +540,24 @@ msg::PortBinding binding(const Catalog& catalog, const std::string& node, std::s
       throw refusal(wanted.error());
     }
     if (now != nullptr && in_part(*literal, *type)) {
-      const auto held = value(bound, *type);
-      if (!held) {
-        throw std::runtime_error(std::format(
-            "port '{}' {}, so there is no value to change a part of. Write every field of {}: "
-            "`poseidon types` lists them",
-            binding.port(), held.error(), type_name(*type)));
-      }
-      wanted = coerce(merged(*literal, *held), *type);
+      wanted = coerce(completed(*literal, bound, *type), *type);
     }
     poseidon::triton::to_wire(wanted.value(), *type, *binding.mutable_literal());
   }
   return binding;
+}
+// The same for all that one command writes. Throws too if a port is given twice.
+std::vector<msg::PortBinding> bindings(const Catalog& catalog, const std::string& node,
+                                       Args written, const msg::NodeDefinition* now = nullptr) {
+  std::vector<msg::PortBinding> all;
+  for (const std::string& each : written) {
+    msg::PortBinding next = binding(catalog, node, each, now);
+    if (std::ranges::contains(all, next.port(), &msg::PortBinding::port)) {
+      throw std::runtime_error("port '" + next.port() + "' is given twice");
+    }
+    all.push_back(std::move(next));
+  }
+  return all;
 }
 std::uint32_t node_id(const std::string& written) {
   const auto node = number<std::uint32_t>(written);
@@ -625,14 +651,10 @@ int set(Cli& cli, Args args) {
                                ". `poseidon tree` has them");
     }
     msg::EditTreeRequest request;
-    std::set<std::string> ports;
-    for (const std::string& written : args.subspan(2)) {
+    for (msg::PortBinding& port : bindings(catalog, node->type(), args.subspan(2), node)) {
       msg::SetPort& set = *request.add_ops()->mutable_set();
       set.set_node(wanted);
-      *set.mutable_binding() = binding(catalog, node->type(), written, node);
-      if (!ports.insert(set.binding().port()).second) {
-        throw std::runtime_error("port '" + set.binding().port() + "' is given twice");
-      }
+      *set.mutable_binding() = std::move(port);
     }
     return request;
   });
@@ -655,8 +677,8 @@ int insert(Cli& cli, Args args) {
   insert.set_position(position.value_or(UINT32_MAX));
   insert.mutable_node()->set_type(args[3]);
   const Catalog catalog{cli};
-  for (const std::string& written : args.subspan(4)) {
-    *insert.mutable_node()->add_ports() = binding(catalog, args[3], written);
+  for (msg::PortBinding& port : bindings(catalog, args[3], args.subspan(4))) {
+    *insert.mutable_node()->add_ports() = std::move(port);
   }
   const auto reply =
       edit(cli, args[0], [&](const msg::TreeDefinition& /*tree*/) { return request; });

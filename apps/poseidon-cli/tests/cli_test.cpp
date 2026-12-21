@@ -256,11 +256,14 @@ TEST_F(CliTest, SetsOnlyTheFieldsNamed) {
   // A string that starts with $ is printed as it is written.
   await("tree signs",
         "signs revision 1\n1 Post sign={text: \"$$5\", at: {x: 2.0, y: 3.0}, next: ~}\n");
-  const std::array<std::pair<const char*, const char*>, 6> edits{{
+  const std::array<std::pair<const char*, const char*>, 7> edits{{
       {"{at: {y: 4}}", "{text: \"$$5\", at: {x: 2.0, y: 4.0}, next: ~}"},
       // There is no `next` yet, so what it leaves out is the type's default.
       {"{next: {x: 7}}", "{text: \"$$5\", at: {x: 2.0, y: 4.0}, next: {x: 7.0, y: 0.0}}"},
       {"{next: {y: 8}}", "{text: \"$$5\", at: {x: 2.0, y: 4.0}, next: {x: 7.0, y: 8.0}}"},
+      // Every field written, but for one of the struct in the optional.
+      {"{text: \"$$5\", at: {x: 2, y: 4}, next: {y: 9}}",
+       "{text: \"$$5\", at: {x: 2.0, y: 4.0}, next: {x: 7.0, y: 9.0}}"},
       {"{text: \"$$x\", next: ~}", "{text: \"$$x\", at: {x: 2.0, y: 4.0}, next: ~}"},
       {"{}", "{text: \"$$x\", at: {x: 2.0, y: 4.0}, next: ~}"},
       {"{text: go, at: {x: 5, y: 6}, next: ~}", "{text: \"go\", at: {x: 5.0, y: 6.0}, next: ~}"},
@@ -275,12 +278,12 @@ TEST_F(CliTest, SetsOnlyTheFieldsNamed) {
   done("set signs 1 'sign={text: a}' & " POSEIDON " set signs 1 'sign={at: {x: 1}}' & " POSEIDON
        " set signs 1 'sign={at: {y: 2}}'; wait");
   EXPECT_EQ(done("tree signs"),
-            "signs revision 10\n1 Post sign={text: \"a\", at: {x: 1.0, y: 2.0}, next: ~}\n");
+            "signs revision 11\n1 Post sign={text: \"a\", at: {x: 1.0, y: 2.0}, next: ~}\n");
   // A field left out would be a guess where the node holds no value of its own.
   EXPECT_TRUE(done("set signs 1 sign").ends_with("\n1 Post\n"));
   const std::string why =
-      "poseidon: port 'sign' is at its default, which the catalog does not have, so there is no "
-      "value to change a part of. Write every field of sign.Sign: `poseidon types` lists them\n";
+      "poseidon: port 'sign' is not set on this node, so there are no other fields to keep. Write "
+      "every field of sign.Sign: text, at, next\n";
   EXPECT_EQ(poseidon("set signs 1 'sign={text: go}'"), std::pair(1, why));
   EXPECT_EQ(poseidon("set signs 1 'sign={text: go, at: {x: 5}, next: ~}'"), std::pair(1, why));
   EXPECT_TRUE(done("set signs 1 'sign={text: go, at: {x: 5, y: 6}, next: ~}'")
@@ -314,7 +317,7 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
                            "binds ports"),
               std::string::npos);
   }
-  const std::array<std::pair<const char*, const char*>, 22> refused{{
+  const std::array<std::pair<const char*, const char*>, 25> refused{{
       {"set hop 1 speed=-3",
        "poseidon: refused, validation failed: node 1 (MoveToWaypoint): port "
        "'speed' must be a number above zero"},
@@ -331,6 +334,16 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
       {"set hop 1 target={north: 60}", "poseidon: port 'target' is no value: "},
       {"set hop 1 'target={north: 1}' 'target={east: 2}'",
        "poseidon: port 'target' is given twice"},
+      {"insert demo 3 end MoveToWaypoint 'target={north: 1}' 'target={east: 2}'",
+       "poseidon: port 'target' is given twice"},
+      {"set slip 1 'target={north: 4}'",
+       "poseidon: port 'target' is not set on this node, so there are no other fields to keep. "
+       "Write every field of uuv.Point: north, east, depth\n"},
+      {"set demo 4 'target=$nav.position' && " POSEIDON " set demo 4 'target={north: 4}'",
+       "demo is at revision 2\n4 MoveToWaypoint speed=1.5 target=$nav.position\nposeidon: port "
+       "'target' is "
+       "bound to $nav.position, so there are no other fields to keep. Write every field of "
+       "uuv.Point: north, east, depth\n"},
       {"set hop 1 'target={north: 1, up: 2}'",
        "poseidon: port 'target' holds a field 'up', not one of uuv.Point: north, east, depth"},
       {"set hop 9 speed=2", "poseidon: 'hop' has no node 9. `poseidon tree` has them"},
