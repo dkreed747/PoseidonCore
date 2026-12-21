@@ -212,6 +212,21 @@ class Watchdog {
   std::jthread thread_;  // last, so it stops before what it reads
 };
 
+// The folder for what must outlive the Core, which the core setting `state` names, or nothing.
+// `path` is the configuration file: a relative folder is beside it.
+std::optional<std::filesystem::path> state_folder(const Config& config, const std::string& path) {
+  const auto state = config.core.find("state");
+  if (state == config.core.end()) {
+    return std::nullopt;
+  }
+  std::filesystem::path folder =
+      std::filesystem::path{path}.replace_filename(setting<std::string>(*state, Type::String));
+  if (!std::filesystem::is_directory(folder)) {
+    throw std::runtime_error("core setting 'state' is not a directory: " + folder.string());
+  }
+  return folder;
+}
+
 // The starts in a row that may find a record and fly the fallback tree. The next stays idle.
 constexpr int kMostRestarts = 3;
 // A Core that has ticked this often since its start stayed up: the count begins again.
@@ -223,9 +238,9 @@ constexpr std::int64_t kSteadyTicks = 100;
 // stay up, so a tree that ends the Core every time is not flown forever.
 class Record {
  public:
-  // Reads what the last run left. `path` is the configuration file: a relative `state` folder is
-  // beside it. Without the setting nothing is kept. `restart` is what a start does that finds a
-  // record: `fallback`, the default, flies the fallback tree if there is one, `idle` waits.
+  // Reads what the last run left. Without a `state` folder nothing is kept. `restart` is what a
+  // start does that finds a record: `fallback`, the default, flies the fallback tree if there is
+  // one, `idle` waits.
   Record(const Config& config, const std::string& path) {
     if (const auto policy = config.core.find("restart"); policy != config.core.end()) {
       const auto chosen = setting<std::string>(*policy, Type::String);
@@ -234,13 +249,8 @@ class Record {
       }
       idle_ = chosen == "idle";
     }
-    if (const auto state = config.core.find("state"); state != config.core.end()) {
-      const std::filesystem::path folder =
-          std::filesystem::path{path}.replace_filename(setting<std::string>(*state, Type::String));
-      if (!std::filesystem::is_directory(folder)) {
-        throw std::runtime_error("core setting 'state' is not a directory: " + folder.string());
-      }
-      file_ = folder / "interrupted";
+    if (const auto folder = state_folder(config, path)) {
+      file_ = *folder / "interrupted";
       // A record that cannot be read, or whose count the Core never writes, is still a record:
       // something was flying.
       if (std::ifstream left{file_}; left) {
@@ -490,9 +500,13 @@ void serve(const Registry& loaded, const Library& library, const std::string& pa
       registry,
       [&happened](double /*now*/, const std::vector<Event>& events) { happened = events; },
       config.ios};
-  // The fallback tree uses the hand-written subtrees only.
+  // The fallback tree uses the hand-written subtrees only, not what was saved.
   const Tree fallback = configure(engine, config, registry, library, path);
-  const MissionLibrary missions{registry, library};
+  std::optional<FolderStore> store;
+  if (const auto folder = state_folder(config, path)) {
+    store.emplace(*folder / "library");
+  }
+  const MissionLibrary missions{registry, library, store ? &*store : nullptr};
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
   }

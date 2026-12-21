@@ -28,9 +28,9 @@ flowchart LR
 
 ## As built
 
-Hash, pins and save are built, and the Core saves the hand-written files with them, in memory. Next
-is the store on disk, then `library/save` and `library/get` (#30), then the rest. Every start
-compiles, so the catalog's hash of row 7 is not recorded: nothing would read it.
+Hash, store and save are built, and the Core saves the hand-written files with them. `library/save`
+and `library/get` come next (#30), then the rest. Every start compiles, so the catalog's hash of
+row 7 is not recorded: nothing would read it.
 
 | # | Decision | Why |
 | --- | --- | --- |
@@ -38,8 +38,10 @@ compiles, so the catalog's hash of row 7 is not recorded: nothing would read it.
 | 12 | The canonical form is the file `save` writes, and the hash is of that text. Each literal is in its port's type: `2` for a float is `2.0`, `60s` is `1min`, a struct has every field | One mission, however it was typed. A file proves its own hash, whatever plugins a Core has, and a new field of the format is in the hash the day it is in the file. The price: a writer that lays out YAML another way gives the same mission another hash, so a test holds one hash fixed |
 | 13 | The hash covers the name and the descriptions: all that the file says but its comments | A hash gives back one file. Under another name it is another mission |
 | 14 | A subtree is compiled at save with its ports as keys | Its mistakes show where it is saved, not in the first mission that uses it |
-| 15 | A hand-written file that does not compile is listed under its name without a hash | It is a draft someone put there. A start says what is wrong with it, and so does the Core's log |
-| 16 | The fallback tree and a headless run use the hand-written subtrees only, by bare name | A subtree a client saves must not change what flies when a mission fails |
+| 15 | The store keeps text under a name and a hash, in two calls and not the four of row 9: put, and read all, once at start. In the folder a file is `<name>.<n>.<hash>.yaml`, and the highest n is the newest | Order without a clock, which a vehicle may not have set. The library holds every tree in memory, so nothing asks for one |
+| 16 | A stored file that cannot be read, or whose hash is not that of its name, is reported and left out. So is the whole store if it cannot be read, and the Core flies the hand-written files | A changed file is another revision. And after a crash in flight the fallback tree must fly, whatever the disk does |
+| 17 | While a hand-written file is there, its name means that file. At start it is saved, or made the newest again, and the Core's log says what it replaced. One that does not compile is listed under its name without a hash | Putting a mission back in git must put it back on the vehicle, and a typo must not fly the version before it. The older ones start by `name@hash` |
+| 18 | The fallback tree and a headless run use the hand-written subtrees only, by bare name | A client that saves a subtree must not change what flies when a mission fails |
 
 ## Multi-agent
 
