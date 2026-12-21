@@ -18,7 +18,7 @@ flowchart LR
 | 1 | **D** Forge and the Core know no domain. The keys and `Point` are `plugins/uuv/include/uuv/platform.hpp`, target `Poseidon::uuv`, header-only, installed beside the SDK as `PoseidonUuv` | The engine and the API never read them |
 | 2 | **D** The domain stays in `plugins/uuv`, not a top-level `domains/`. A plugin may link a header-only domain over Forge | The one way two plugins share a header without Forge holding it |
 | 3 | **D** A type is named for its domain, a key for its service: the type `uuv.Point`, the key `nav.position`. C++ has `uuv::Point` | One name to grep, the same in C++, a mission file and the API |
-| 4 | **D** Comments in Forge and the Core use made-up names: `example.Point`, `example.position` | They know no domain in what they say either. #110 has their tests |
+| 4 | **D** Comments in Forge and the Core use made-up names: `example.Point`, `example.position` | They know no domain in what they say either. The configure refuses a name of the domain there, in the tests too |
 | 5 | Keys come by service: `nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`, each with `.telemetry` and `.commands`, and `platform()` for all | A small Io declares its part |
 | 6 | A point is a struct, `{north, east, depth}`, and a list is refused | A field has a name, so `[east, north]` cannot be written by mistake. #112 splits it |
 | 7 | The frontseat's last word is one telemetry bool, `autopilot.engaged` | The tree can react to an override. Nothing lets it refuse one |
