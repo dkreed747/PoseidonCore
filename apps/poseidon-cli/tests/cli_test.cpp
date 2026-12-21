@@ -7,6 +7,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <future>
 #include <memory>
@@ -210,17 +211,30 @@ TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
             "depth: 0.0}\n");
 }
 
-// A hash names what was saved. Edited, it is that no more.
-TEST_F(CliTest, StartsOneRevisionOfAMission) {
+// A changed file is a new revision after a restart. The newest goes by its name, an older one by
+// its hash.
+TEST_F(CliTest, KeepsEveryRevisionOfAMissionAndStartsAnyOfThem) {
   await("state", "idle");
+  std::filesystem::remove_all(CLI_DIR "/state/library");
+  for (const char* trees : {CLI_DIR "/trees", CLI_DIR "/trees/again"}) {
+    core.reset();
+    setenv("POSEIDON_TREES", trees, 1);
+    core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+    await("state", "idle");
+  }
   const std::string trees = done("trees");
-  std::smatch line;
-  ASSERT_TRUE(std::regex_search(trees, line, std::regex{"mission  (hop@[0-9a-f]{6})\n"})) << trees;
-  const std::string hop = line[1];
-  EXPECT_EQ(done("tree " + hop), done("tree hop"));
-  EXPECT_EQ(done("start " + hop + " --watch").find(hop + " started\n"), 0);
-  EXPECT_EQ(done("set " + hop + " 1 speed=2"), "hop is at revision 2\n");
-  EXPECT_EQ(poseidon("start " + hop).second.find("poseidon: " + hop + " was edited"), 0);
+  std::smatch lines;
+  ASSERT_TRUE(std::regex_search(
+      trees, lines, std::regex{"\n4  mission  hop@.{6}\n5  mission  (hop@[0-9a-f]{6})\n"}))
+      << trees;
+  EXPECT_NE(done("tree hop").find("north: 9.0"), std::string::npos);
+  const std::string old = lines[1];
+  EXPECT_NE(done("tree " + old).find("north: 4.0"), std::string::npos);
+  EXPECT_EQ(done("start " + old + " --watch").find(old + " started\n"), 0);
+  EXPECT_EQ(done("state"), old + " succeeded, 0 faults\n");  // not the newest, so by its hash
+  // A hash names what was saved. Edited, it is that no more.
+  EXPECT_EQ(done("set " + old + " 1 speed=2"), "hop is at revision 2\n");
+  EXPECT_EQ(poseidon("start " + old).second.find("poseidon: " + old + " was edited"), 0);
   EXPECT_EQ(done("start hop"), "hop started\n");
 }
 

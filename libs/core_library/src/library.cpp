@@ -73,11 +73,38 @@ std::string misnamed(const std::string& name, const Registry& registry) {
   return registry.find_node(name) != nullptr ? "'" + name + "' is the name of a node type" : "";
 }
 
-MissionLibrary::MissionLibrary(const Registry& registry, const Library& files)
-    : registry_{&registry} {
+MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, Store* store)
+    : registry_{&registry}, store_{store} {
+  if (store_ != nullptr) {
+    try {
+      read_store();
+    } catch (const std::exception& error) {  // the files are still there to fly
+      report_.push_back(std::string{"what was saved cannot be read: "} + error.what());
+    }
+  }
   std::set<std::string> seen;
   for (const auto& entry : files) {
     take(files, entry.first, seen);
+  }
+}
+
+void MissionLibrary::read_store() {
+  for (const auto& [revision, text] : store_->read()) {
+    std::string refused = misnamed(revision.name, *registry_);
+    if (fnv1a(text) != revision.hash) {
+      refused = "its file cannot be read, or was changed after the save";
+    }
+    const auto def = from_yaml(text, registry_->types());
+    if (refused.empty() && !def) {
+      refused = def.error().front();
+    } else if (refused.empty() && def->name != revision.name) {
+      refused = "its file is of '" + def->name + "'";
+    }
+    if (refused.empty()) {
+      add({.def = *def, .file = text, .revision = revision});
+    } else {
+      report_.push_back(revision.key() + " is left out: " + refused);
+    }
   }
 }
 
@@ -93,11 +120,28 @@ void MissionLibrary::take(const Library& files, const std::string& name,
       take(files, entry.first, seen);
     }
   }
+  const auto known = hashes_.find(name);
+  const std::uint64_t before = known == hashes_.end() ? 0 : known->second.front();
   const auto tree = canonical(def);
   if (!tree) {
     report_.push_back("the file of '" + name + "' is not saved: " + tree.error().front());
     add({.def = def, .file = "", .revision = {.name = name}});
     return;
+  }
+  if (before == tree->revision.hash) {
+    return;
+  }
+  if (before != 0) {
+    report_.push_back(std::format("'{}' is {} now, as its file is. It was {}", name,
+                                  tree->revision.key(),
+                                  Revision{.name = name, .hash = before}.key()));
+  }
+  try {
+    if (store_ != nullptr) {
+      store_->put(tree->revision, tree->file);
+    }
+  } catch (const std::exception& error) {  // no reason not to fly it
+    report_.push_back(tree->revision.key() + " is lost at the next start: " + error.what());
   }
   add(*tree);
 }
@@ -207,6 +251,9 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(std::stri
   if (const auto same = files_.find(tree->revision.key());
       same != files_.end() && same->second != tree->file) {
     return std::unexpected{std::vector{"another tree has the hash of " + tree->revision.key()}};
+  }
+  if (store_ != nullptr) {
+    store_->put(tree->revision, tree->file);
   }
   add(*tree);
   return tree->revision;

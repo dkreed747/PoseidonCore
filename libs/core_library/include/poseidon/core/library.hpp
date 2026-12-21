@@ -2,11 +2,13 @@
 
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "poseidon/core/engine/tree.hpp"
@@ -14,21 +16,61 @@
 
 namespace poseidon {
 
+// Where revisions are kept: a folder, a database. It knows no trees, only text under a revision.
+// Both calls throw std::runtime_error if they cannot be done.
+class Store {
+ public:
+  struct Kept {
+    Revision revision;
+    std::string text;  // empty: it is there, and cannot be read
+  };
+  Store() = default;
+  Store(const Store&) = delete;
+  Store& operator=(const Store&) = delete;
+  Store(Store&&) = delete;
+  Store& operator=(Store&&) = delete;
+  virtual ~Store() = default;
+  // Keeps the text, and makes it the newest of its name, also if it was there already. Once it
+  // returns, the text outlives a power cut.
+  virtual void put(const Revision& revision, std::string_view text) = 0;
+  // All there is. Of one name, an older revision comes before a newer.
+  [[nodiscard]] virtual std::vector<Kept> read() const = 0;
+};
+
+// A folder of mission files named `<name>.<n>.<hash>.yaml`. The highest <n> of a name is its newest
+// revision, so the order needs no clock and outlives a copy of the folder. The first `put` makes
+// the folder.
+class FolderStore : public Store {
+ public:
+  explicit FolderStore(std::filesystem::path folder) : folder_{std::move(folder)} {}
+  void put(const Revision& revision, std::string_view text) override;
+  [[nodiscard]] std::vector<Kept> read() const override;
+
+ private:
+  struct File;
+  [[nodiscard]] std::vector<File> files() const;  // the highest <n> last
+  std::filesystem::path folder_;
+};
+
 // Why no tree can be saved under this name, or nothing. The name is part of a file's name and of a
 // revision's key, and a node type's would hide that node.
 std::string misnamed(const std::string& name, const Registry& registry);
 
-// The saved trees of a Core, in memory. A revision's hash is of its mission file as `save` writes
-// it: 64 bits, FNV-1a. So a file proves its own hash, on any Core and whatever its plugins. Only
-// what compiled against this Core's catalog has a hash.
+// The saved trees of a Core. A revision's hash is of its mission file as `save` writes it: 64 bits,
+// FNV-1a. So a file proves its own hash, on any Core and whatever its plugins. Only what compiled
+// has a hash, but the store may have it from a Core with other plugins: a start compiles it again.
 class MissionLibrary {
  public:
-  // Saves each of `files`, the trees someone put in a folder by hand. One that does not compile is
-  // listed without a hash, so a start by its name says why. The registry must outlive the library.
-  MissionLibrary(const Registry& registry, const Library& files);
+  // Reads the store, then saves each of `files`, the trees someone put in a folder by hand. While
+  // a file is there, its name means that file: it is the newest again, whatever was saved since.
+  // One that does not compile is listed without a hash, so a start by its name says why. A store
+  // that cannot be read or written stops nothing: see report. Without a store the trees last as
+  // long as this. The registry and the store must outlive it.
+  MissionLibrary(const Registry& registry, const Library& files, Store* store = nullptr);
 
   // Saves a mission file, or says every reason it cannot be. The tree is pinned: see pin. Then it
-  // must compile, and is the newest of its name.
+  // must compile, and is the newest of its name. Throws what the store throws, and then nothing
+  // has changed.
   std::expected<Revision, std::vector<std::string>> save(std::string_view file);
   // Makes each node that names a subtree name one revision of it: the newest for a bare name, and
   // the one it fits for the first digits of a hash. Writes each literal as its port's type has it,
@@ -46,7 +88,7 @@ class MissionLibrary {
   [[nodiscard]] const TreeDef* find(const std::string& type) const;
   // The mission file of a revision that `save` returned, byte for byte what its hash is of.
   [[nodiscard]] const std::string& file(const Revision& revision) const;
-  // Why the constructor did not save a file, a line for each it did not.
+  // What the constructor left out, could not do, or did in place of what was the newest.
   [[nodiscard]] const std::vector<std::string>& report() const { return report_; }
 
  private:
@@ -57,10 +99,12 @@ class MissionLibrary {
   };
   [[nodiscard]] std::expected<Saved, std::vector<std::string>> canonical(TreeDef& def) const;
   [[nodiscard]] std::expected<std::string, std::string> resolve(const std::string& type) const;
+  void read_store();
   void take(const Library& files, const std::string& name, std::set<std::string>& seen);
   void add(const Saved& saved);
 
   const Registry* registry_;
+  Store* store_;
   Library trees_;
   std::map<std::string, std::string> files_;  // by key
   // By name, newest first. A 0 is the file that does not compile.

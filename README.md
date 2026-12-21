@@ -76,12 +76,14 @@ The image ships Core with the prebuilt plugins. To add a plugin, put its `.so` i
 every `.so` in the plugin directory and below it, and refuses to start if any plugin is refused.
 `POSEIDON_PLUGINS` points it at another directory.
 
-A saved tree is a mission or a subtree, and each content it has had is a revision, `demo@3fa9c2`.
+A saved tree is a mission or a subtree, and every content it ever had is a revision, `demo@3fa9c2`.
 To add one, put its `.yaml` in `deploy/trees/`, mounted at `/var/lib/poseidon/trees`. The Core saves
-what is there when it starts. Edits (`set`, `insert`, `remove`) last until the Core restarts. A
-mission uses a saved subtree as a node, by its name, or by `name@hash`, as `trees` prints it, for
-one revision. A headless run and the fallback tree know names only. `POSEIDON_TREES` points Core at
-another directory. The file format is in `libs/core_yaml/include/poseidon/core/yaml.hpp`.
+what is new there when it starts, in `library/` of the platform file's `state` folder. While a file
+is there, its name means that file, so an older one put back is the newest again. Edits (`set`,
+`insert`, `remove`) last until the Core restarts. A mission uses a saved subtree as a node, by its
+name, or by `name@hash`, as `trees` prints it, for one revision. A headless run and the fallback
+tree know names only. `POSEIDON_TREES` points Core at another directory. The file format is in
+`libs/core_yaml/include/poseidon/core/yaml.hpp`.
 
 | Command | Does |
 | --- | --- |
@@ -168,7 +170,7 @@ has how every type is written.
 | `libs/forge/` | `libposeidon_forge.so`, the only thing a plugin links |
 | `apps/poseidon-core/` | The runtime executable |
 | `libs/core_engine/` | The engine and the plugin loader |
-| `libs/core_library/` | The mission library: revisions, pins and `save` |
+| `libs/core_library/` | The mission library: revisions, pins, `save` and the folder that keeps them |
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
 | `plugins/example/` | The smallest plugin, to copy. Not in the image |
 | `plugins/sim/` | The simulated vehicle, prebuilt into the image. See `docs/platform.md` |
