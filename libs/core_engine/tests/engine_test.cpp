@@ -107,6 +107,63 @@ struct Fixed : Node {
   }
   void stop(TickContext& ctx, StopReason /*why*/) override { ctx.fault("fixed stopped"); }
 };
+// Ticks every child, then runs on or throws. Reports its stop.
+struct Group : Composite {
+  In<bool> throws{this, "throws", "", false};
+  Status tick(TickContext& ctx) override {
+    for (std::size_t child = 0; child < ctx.child_count(); ++child) {
+      ctx.tick_child(child);
+    }
+    if (throws(ctx)) {
+      throw std::runtime_error("boom");
+    }
+    return Status::Running;
+  }
+  void stop(TickContext& ctx, StopReason /*why*/) override { ctx.fault("group stopped"); }
+};
+// Reports the time it sees in its tick and in its stop.
+struct Clock : Action {
+  In<bool> runs{this, "runs", ""};
+  Status on_tick(TickContext& ctx) override {
+    ctx.fault(std::to_string(ctx.now()));
+    return runs(ctx) ? Status::Running : Status::Success;
+  }
+  void on_stop(TickContext& ctx, StopReason /*why*/) override {
+    ctx.fault(std::to_string(ctx.now()));
+  }
+};
+// Fails, and reports how often this object has been ticked.
+struct Count : Action {
+  int ticks = 0;
+  Status on_tick(TickContext& ctx) override {
+    ctx.fault("tick " + std::to_string(++ticks));
+    return Status::Failure;
+  }
+};
+// Runs until it is stopped, or succeeds at once. Throws from its on_stop.
+struct Clumsy : Action {
+  In<bool> runs{this, "runs", ""};
+  Status on_tick(TickContext& ctx) override {
+    return runs(ctx) ? Status::Running : Status::Success;
+  }
+  void on_stop(TickContext& /*ctx*/, StopReason /*why*/) override {
+    throw std::runtime_error("dropped it");
+  }
+};
+// Drives until it is stopped, or succeeds at once. Breaks the rule: its on_stop writes a command
+// key.
+struct BrakesOnStop : Action {
+  Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
+  In<bool> runs{this, "runs", ""};
+  Status on_tick(TickContext& ctx) override {
+    if (!runs(ctx)) {
+      return Status::Success;
+    }
+    speed.set(ctx, 3);
+    return Status::Running;
+  }
+  void on_stop(TickContext& ctx, StopReason /*why*/) override { speed.set(ctx, 0); }
+};
 
 Registry make_registry(Platform& platform) {
   Registry registry;
@@ -123,6 +180,11 @@ Registry make_registry(Platform& platform) {
   registry.add<IsTrue>("IsTrue", "");
   registry.add<Fixed>("Fixed", "");
   registry.add<Sees>("Sees", "");
+  registry.add<Group>("Group", "");
+  registry.add<Clock>("Clock", "");
+  registry.add<Count>("Count", "");
+  registry.add<Clumsy>("Clumsy", "");
+  registry.add<BrakesOnStop>("BrakesOnStop", "");
   registry.add<Survey>("Survey", "");
   return registry;
 }
@@ -183,6 +245,15 @@ struct EngineTest : testing::Test {
   [[nodiscard]] bool faulted(std::string_view what) const {
     return std::ranges::any_of(seen<Fault>(),
                                [what](const Fault& fault) { return fault.what.contains(what); });
+  }
+
+  // Every node's faults in order, each after the node's index: "2 boom".
+  [[nodiscard]] std::vector<std::string> faults() const {
+    std::vector<std::string> found;
+    for (const Fault& fault : seen<Fault>()) {
+      found.push_back((fault.node ? std::to_string(*fault.node) : "engine") + " " + fault.what);
+    }
+    return found;
   }
 
   Platform platform;
@@ -301,6 +372,93 @@ TEST_F(EngineTest, FaultsFailTheNodeNotTheEngine) {
   start(node("Parallel", {}, {go_to(5), go_to(-5)}));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("written twice"));
+}
+
+TEST_F(EngineTest, EveryNodeSeesTheTicksOneTime) {
+  // The first Clock is stopped by the engine, the second ends by itself.
+  start(
+      node("Parallel", {},
+           {node("Clock", {{"runs", true}}), node("Clock", {{"runs", false}}), fixed("failure")}));
+  EXPECT_EQ(engine.tick(7.5), Status::Failure);
+  EXPECT_EQ(faults(),
+            (std::vector<std::string>{"1 7.500000", "2 7.500000", "2 7.500000", "1 7.500000"}));
+}
+
+TEST_F(EngineTest, ChildrenStopBeforeTheirParentUnlessItThrew) {
+  const std::vector<NodeDef> children{node("Group", {}, {fixed("running")}), fixed("running")};
+  start(node("Group", {}, children));
+  tick();
+  engine.stop();
+  tick();
+  EXPECT_EQ(faults(), (std::vector<std::string>{"2 fixed stopped", "1 group stopped",
+                                                "3 fixed stopped", "0 group stopped"}));
+  events.clear();
+  start(node("Group", {{"throws", true}}, children));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(faults(), (std::vector<std::string>{"0 boom", "0 group stopped", "2 fixed stopped",
+                                                "1 group stopped", "3 fixed stopped"}));
+}
+
+TEST_F(EngineTest, AThrowFromAStopIsAFaultAndTheStopCounts) {
+  start(node("Parallel", {}, {node("Clumsy", {{"runs", true}}), fixed("running")}));
+  tick();
+  engine.stop();
+  tick();
+  tick();  // no second stop: the first one counted
+  EXPECT_EQ(faults(), (std::vector<std::string>{"1 dropped it", "2 fixed stopped"}));
+  // An action that ends by itself runs its on_stop inside its tick, so the throw fails it.
+  events.clear();
+  start(node("Clumsy", {{"runs", false}}));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(faults(), std::vector<std::string>{"0 dropped it"});
+}
+
+TEST_F(EngineTest, ANodeObjectLivesForOneRunOfItsTree) {
+  const NodeDef again = node("Fallback", {{"memory", false}}, {node("Count"), fixed("running")});
+  start(again);
+  tick();
+  tick();  // Count starts anew, in the same object
+  EXPECT_EQ(faults(), (std::vector<std::string>{"1 tick 1", "1 tick 2"}));
+  start(again);
+  events.clear();
+  tick();
+  EXPECT_TRUE(faulted("tick 1"));
+  // The fallback tree is compiled once and flown twice.
+  engine.set_fallback(compiled(node("Count")));
+  for (int flight = 0; flight < 2; ++flight) {
+    start(fixed("failure"));
+    tick();
+    events.clear();
+    EXPECT_EQ(tick(), Status::Failure);
+    EXPECT_EQ(faults(), std::vector<std::string>{"0 tick 1"});
+  }
+}
+
+// Why the rule is there: a key takes one write a tick, so the second of two writers fails.
+TEST_F(EngineTest, ACommandWrittenInOnStopFailsWhicheverNodeWritesSecond) {
+  const std::string twice = "command key 'cmd.speed' was written twice in one tick";
+  // It ended by itself, so its write came first and the next child's fails.
+  start(node("Sequence", {}, {node("BrakesOnStop", {{"runs", false}}), go_to(5)}));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(faults(), (std::vector<std::string>{"2 stop 0", "2 " + twice}));  // Completed
+  EXPECT_EQ(platform.speed, 0.0);
+  // It is preempted by a child that has written, so its own write fails and that child drives on.
+  start(node("Fallback", {{"memory", false}}, {go_to(5), node("BrakesOnStop", {{"runs", true}})}));
+  engine.push("nav.pos", 5000.0);  // fails the GoTo for one tick
+  tick();
+  EXPECT_EQ(platform.speed, 3.0);
+  events.clear();
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(faults(), std::vector<std::string>{"2 " + twice});
+  EXPECT_EQ(platform.speed, 1.0);
+  // The operator stops it after a tick it wrote in: its brake is lost and the old command holds.
+  start(node("BrakesOnStop", {{"runs", true}}));
+  tick();
+  events.clear();
+  engine.stop();
+  tick();
+  EXPECT_EQ(faults(), std::vector<std::string>{"0 " + twice});
+  EXPECT_EQ(platform.speed, 3.0);
 }
 
 // One check, asked twice: of a literal before the tree exists, of a key's value at the read.
