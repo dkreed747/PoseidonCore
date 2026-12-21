@@ -321,6 +321,18 @@ TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {
   EXPECT_EQ(done("--core auv1 state"), "idle, 0 faults\n");
 }
 
+TEST_F(CliTest, ReachesEachCoreWhenTheOtherIsDown) {
+  const Core second{"twin.yaml", CLI_DIR "/second.json5"};
+  setenv("ZENOH_CONFIG", CLI_DIR "/both.json5", 1);
+  await("--core auv1 state", "idle");
+  await("--core auv2 state", "idle");
+
+  core.reset();
+  EXPECT_EQ(done("--core auv2 start hop"), "hop started\n");
+  await("--core auv2 state", "hop succeeded");
+  EXPECT_TRUE(poseidon("--core auv1 state").second.starts_with("poseidon: no Core is 'auv1'"));
+}
+
 TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
   auto watcher = std::async(std::launch::async, poseidon, "watch & sleep 10; kill $!; wait $!");
   std::this_thread::sleep_for(std::chrono::seconds{2});  // the watcher has seen a summary
@@ -345,7 +357,7 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
 
 TEST(Cli, SaysThatNoCoreAnswers) {
   setenv("POSEIDON_STATION", CLI_DIR "/station-a", 1);
-  setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);  // a peer of nobody: it opens, and is alone
+  setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);  // a router of nobody: it opens, and is alone
   EXPECT_EQ(CliTest::poseidon("trees").second, "poseidon: no Core answers\n");
   setenv("ZENOH_CONFIG", CLI_DIR "/client.json5", 1);  // a client of a Core that is not there
   EXPECT_EQ(CliTest::poseidon("trees").second,

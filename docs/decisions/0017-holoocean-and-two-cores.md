@@ -15,5 +15,8 @@ Picture, steps and wire: `plugins/holoocean/README.md`.
 | 7 | The adapter waits up to 2 s for the platform before it lets the Core start | After a restart the fallback tree flew at once, found no telemetry and failed | Waiting in the Core, the right place, for every Io (#70) |
 | 8 | The CLI's compose service does not depend on the Core's | `run` replaced a flying Core when `PLATFORM` was not set the same | `--no-deps` in every command |
 | 9 | `--profile team` starts a second Core as a second service in the one compose file | One network, one CLI. `up` alone is unchanged | A compose project per Core: the Cores could not reach each other later |
-| 10 | The second Core connects to the first over Zenoh, and clients reach it through the first | No port of its own, no list of Cores in the client's file. With the first Core down, no client reaches the second (#105) | A Zenoh router: another container |
-| 11 | Each Core has a fallback tree with its own home | Both would come home to one point | One file: a fallback tree takes no arguments yet (#31) |
+| 10 | **D** Every Core has its own Zenoh router. Cores that share a machine may share one | Two vehicles at sea cannot depend on each other to be reached (#105) | The second Core behind the first: with the first down, no client reached the second |
+| 11 | The router is the Core's own session, `mode: "router"` in `core.json5`. The compose file gives co-located Cores one each too | No extra part, and no hop where a stalled client could block the Core. Zenoh lets any session be a router | `zenohd` beside each Core: another container to run and watch |
+| 12 | A client is a Zenoh peer with one endpoint per Core in `client.json5` | A session in client mode connects to one endpoint only. With a listed Core down, a command takes 0.5 s longer | Scouting: multicast does not cross every network, and a Core nobody listed would answer |
+| 13 | The routers are not linked | No coordination yet. Linking them is the Team milestone's (#50) | |
+| 14 | Each Core has a fallback tree with its own home | Both would come home to one point | One file: a fallback tree takes no arguments yet (#31) |

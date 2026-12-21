@@ -75,8 +75,19 @@ A station is the client ID the CLI wrote at its first run, to the file `POSEIDON
 
 For two Cores, each with a vehicle of its own, start them with
 `docker compose -f deploy/compose.yaml --profile team up`. Commands then begin with `--core auv1` or
-`--core auv2`. Stop them with `--profile team down`: a plain `down` leaves the second one flying, out
-of reach. They cannot see each other yet: that is the Team milestone (ADR 0002).
+`--core auv2`. Stop them with `--profile team down`: a plain `down` leaves the second one flying.
+They cannot see each other yet: that is the Team milestone (ADR 0002).
+
+```mermaid
+flowchart LR
+  cli["poseidon<br/>client.json5: one endpoint per Core"]
+  cli -->|"poseidon-core:7447"| a["Core auv1<br/>its own router"]
+  cli -->|"second-core:7447"| b["Core auv2<br/>its own router"]
+```
+
+Every Core is its own Zenoh router, so each is reached when the other is down. From outside the
+containers they are ports 7447 and 7448 of this machine. A new Core needs its endpoint in
+`deploy/config/client.json5`, or the CLI does not find it.
 
 The image ships Core with the prebuilt plugins. To add a plugin, put its `.so` in
 `deploy/plugins/`, which is mounted at `/opt/poseidon/lib/poseidon/plugins/extra`. Core loads

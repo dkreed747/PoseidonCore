@@ -1,1 +1,9 @@
-{ mode: "client", scouting: { multicast: { enabled: false } }, connect: { endpoints: ["tcp/poseidon-core:7447"] } }
+// One endpoint per Core. A peer connects to all of them, where a client stops at the first that
+// answers. A command waits for them up to `delay` ms, so a Core that is down costs that much, and
+// one that takes longer to connect is missed: raise it on a slow network.
+{
+  mode: "peer",
+  scouting: { delay: 500, multicast: { enabled: false }, gossip: { autoconnect: [] } },
+  listen: { endpoints: [] },
+  connect: { endpoints: ["tcp/poseidon-core:7447", "tcp/second-core:7447"] },
+}
