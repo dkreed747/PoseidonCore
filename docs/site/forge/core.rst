@@ -23,6 +23,8 @@ Types
 
 .. doxygenstruct:: poseidon::Type
 
+.. doxygenstruct:: poseidon::FieldSpec
+
 .. doxygentypedef:: poseidon::TypeTable
 
 .. doxygenfunction:: poseidon::type_name
