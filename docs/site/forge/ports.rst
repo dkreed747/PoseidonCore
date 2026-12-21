@@ -10,3 +10,10 @@ A node reads and writes only through its ports, which are members of its class.
 .. doxygenstruct:: poseidon::Ref
 
 .. doxygentypedef:: poseidon::Check
+
+What a node remembers
+---------------------
+
+.. doxygenclass:: poseidon::State
+
+.. doxygenenum:: poseidon::Lasts

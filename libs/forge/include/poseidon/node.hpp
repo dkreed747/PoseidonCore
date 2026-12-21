@@ -298,11 +298,11 @@ class State final : public detail::AnyState {
   T* operator->() { return &value_; }
   const T* operator->() const { return &value_; }
 
+ private:
   void clear() override { value_ = initial_; }
   [[nodiscard]] Value save() const override { return Value{value_}; }
   void restore(const Value& saved) override { value_ = from_value<T>(saved); }
 
- private:
   T value_;
   T initial_;
 };

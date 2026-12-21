@@ -771,12 +771,12 @@ struct ResumeTest : EngineTest {
     }
     return result;
   }
-  // Fails when nav.pos goes silent. Under it: a step that raises a flag, then `lines` lines beside
+  // Fails when example.pos goes silent. Under it: a step that raises a flag, then `lines` lines beside
   // a step that ends at once, then a step that needs the flag.
   static NodeDef guarded(bool resumes = true) {
     return node(
         "Sequence", {{"memory", false}},
-        {node("Sees", {{"pos", Ref{"nav.pos"}}}),
+        {node("Sees", {{"pos", Ref{"example.pos"}}}),
          node("Sequence", {{"resume", resumes}},
               {node("Raise", {{"flag", Ref{"up"}}}),
                node("Parallel", {}, {node("Raise"), node("Lines", {{"lines", std::int64_t{9}}})}),
@@ -879,14 +879,14 @@ TEST_F(EngineTest, EachRunOfANodeStartsWithItsStateAsDeclared) {
       "Parallel", {},
       {fixed("running"), node("Fallback", {{"memory", false}},
                               {node("Sequence", {{"memory", false}},
-                                    {node("Sees", {{"pos", Ref{"nav.pos"}}}), fixed("running")}),
+                                    {node("Sees", {{"pos", Ref{"example.pos"}}}), fixed("running")}),
                                node("Lines", {{"lines", std::int64_t{9}}})})}));
   events.clear();
   platform.silent = true;
   for (int limit = 20; limit > 0 && !faulted("line 2"); --limit) {
     tick();
   }
-  engine.push("nav.pos", 0.0);
+  engine.push("example.pos", 0.0);
   tick();  // it sees again, so the lines are preempted, for as long as the sample is fresh
   events.clear();
   for (int limit = 20; limit > 0 && !faulted("line"); --limit) {
