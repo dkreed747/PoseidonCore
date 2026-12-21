@@ -771,8 +771,8 @@ struct ResumeTest : EngineTest {
     }
     return result;
   }
-  // Fails when example.pos goes silent. Under it: a step that raises a flag, then `lines` lines beside
-  // a step that ends at once, then a step that needs the flag.
+  // Fails when example.pos goes silent. Under it: a step that raises a flag, then `lines` lines
+  // beside a step that ends at once, then a step that needs the flag.
   static NodeDef guarded(bool resumes = true) {
     return node(
         "Sequence", {{"memory", false}},
@@ -875,12 +875,12 @@ TEST_F(ResumeTest, RefusesTheProgressOfAnotherTreeAndStopsNothing) {
 
 TEST_F(EngineTest, EachRunOfANodeStartsWithItsStateAsDeclared) {
   // Preempted on its second line, then run again.
-  start(node(
-      "Parallel", {},
-      {fixed("running"), node("Fallback", {{"memory", false}},
-                              {node("Sequence", {{"memory", false}},
-                                    {node("Sees", {{"pos", Ref{"example.pos"}}}), fixed("running")}),
-                               node("Lines", {{"lines", std::int64_t{9}}})})}));
+  start(node("Parallel", {},
+             {fixed("running"),
+              node("Fallback", {{"memory", false}},
+                   {node("Sequence", {{"memory", false}},
+                         {node("Sees", {{"pos", Ref{"example.pos"}}}), fixed("running")}),
+                    node("Lines", {{"lines", std::int64_t{9}}})})}));
   events.clear();
   platform.silent = true;
   for (int limit = 20; limit > 0 && !faulted("line 2"); --limit) {
