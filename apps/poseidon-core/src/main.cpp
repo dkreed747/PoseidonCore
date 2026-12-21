@@ -324,16 +324,22 @@ std::vector<std::string> track_columns(const Registry& registry, const std::stri
   if (found == nullptr) {
     throw std::runtime_error("core setting 'track': no Io declares telemetry key '" + key + "'");
   }
-  const bool fields = found->type.kind == Type::Struct;
   const auto number = [](const Type& cell) {
     return cell.kind == Type::Int || cell.kind == Type::Float;
   };
-  if (!(fields ? std::ranges::all_of(found->type.args, number) : number(found->type))) {
+  const std::vector<FieldSpec>& fields = found->type.fields;
+  if (fields.empty() ? !number(found->type)
+                     : !std::ranges::all_of(fields, number, &FieldSpec::type)) {
     throw std::runtime_error(
         std::format("core setting 'track': key '{}' is a {}, not a number or a struct of numbers",
                     key, type_name(found->type)));
   }
-  return fields ? found->type.names : std::vector{key};
+  if (fields.empty()) {
+    return {key};
+  }
+  std::vector<std::string> columns;
+  std::ranges::transform(fields, std::back_inserter(columns), &FieldSpec::name);
+  return columns;
 }
 
 // The track: a row per tick with the time, the value of one telemetry key, and the id and type of
