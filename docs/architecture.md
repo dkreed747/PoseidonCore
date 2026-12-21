@@ -2,7 +2,7 @@
 
 What is in this repository today and how the parts meet. `docs/semantics.md` has the rules the
 engine keeps, `docs/platform.md` the platform profile and the simulator, and `docs/decisions/` every decision
-with its reason. ADRs 0003 to 0008 are decided and being built: see Build order. ADRs 0009 to 0018
+with its reason. ADRs 0003 to 0008 are accepted and being built: see Build order. ADRs 0009 to 0018
 are what the prototype built, and `docs/decisions/defaults.md` the calls Devon has yet to confirm.
 
 **The idea in one line:** clients talk to trees, the Core runs the trees, plugins tell the Core
@@ -18,6 +18,7 @@ flowchart LR
     api["core_api<br/>Triton over Zenoh"]
     engine["core_engine<br/>blackboard, compiler, tick"]
     yaml["core_yaml<br/>mission and platform files"]
+    library["core_library<br/>revisions, save"]
   end
   subgraph plugins["Plugins, loaded at start"]
     nodes["Nodes<br/>standard, behaviors"]
@@ -25,6 +26,7 @@ flowchart LR
   end
   cli --> api
   other --> api
+  library -->|"revisions"| api
   api -->|"start, stop, edit"| engine
   engine -->|"events"| api
   yaml -->|"TreeDef"| engine
@@ -40,11 +42,12 @@ flowchart LR
 | --- | --- | --- | --- |
 | Forge | `libs/forge` | The plugin contracts: `Node`, `Action`, `Condition`, `Io`, `Port`, `Registry`, the type system | The standard library only |
 | Engine | `libs/core_engine` | The blackboard, `expand` (subtrees), `compile`, the tick, the fallback tree, the time limit, live edits, the plugin loader | Forge |
+| Library | `libs/core_library` | A revision and its hash, `save` (pins subtrees, compiles) | Engine, YAML |
 | YAML | `libs/core_yaml` | `from_yaml`, `to_yaml`, the platform file. Strings in and out, no files | Engine, yaml-cpp |
 | Triton | `libs/triton` | The API's messages, one `.proto` file, and a Forge type or value as its message and back | Protobuf, Forge |
-| API | `libs/core_api` | The Zenoh session, the operations, the summary and events, who holds control, the reply cache | Engine, Triton, Zenoh |
+| API | `libs/core_api` | The Zenoh session, the operations, the summary and events, who holds control, the reply cache | Library, Triton, Zenoh |
 | Client | `libs/triton_zenoh` | Discovery, request headers, timeouts and retries for a client | Triton, Zenoh |
-| Core | `apps/poseidon-core` | Startup, the configuration file, the tree library folder, the serve loop and its clock, the watchdog, the restart record | API, YAML |
+| Core | `apps/poseidon-core` | Startup, the configuration file, the folder of hand-written trees, the serve loop and its clock, the watchdog, the restart record | API, Library, YAML |
 | CLI | `apps/poseidon-cli` | `poseidon`, every operation as a command | Client, Triton, YAML |
 | Plugins | `plugins/*` | `standard` (decorators), `behaviors`, `sim`, `holoocean`, `example`, and the `uuv` domain header they share | Forge, or a domain header over it |
 
@@ -52,10 +55,11 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  load["Load plugins<br/>a refusal stops the Core"] --> lib["Read the tree library<br/>a bad file is left out"]
+  load["Load plugins<br/>a refusal stops the Core"] --> lib["Read the folder of trees<br/>a bad file is left out"]
   lib --> conf["Read the platform file<br/>Io settings and core:"]
   conf --> make["Make the engine, the Ios the<br/>file names, the fallback tree"]
-  make --> zenoh["Open Zenoh,<br/>declare the API"]
+  make --> save["Save the trees<br/>in the library"]
+  save --> zenoh["Open Zenoh,<br/>declare the API"]
   zenoh --> rec["Apply the restart policy"]
   rec --> tick["Tick at 10 Hz"]
 ```
@@ -81,7 +85,7 @@ that matter to someone who read them.
 | Design | Built | Why |
 | --- | --- | --- |
 | An executor with its own thread and tick source | `Engine::tick(now)`, called by a loop in `main.cpp` | Time is passed in, so a headless flight is repeatable and as fast as the machine |
-| A `core_model` library and a tree store | `TreeDef` in the engine, a `Library` map filled from a folder | Less to keep. A database would replace twenty lines |
+| A `core_model` library and a tree store | `TreeDef` in the engine, and a library of revisions, in memory until the store is built | The store comes next (ADR 0005) |
 | Subtree expansion inside the compiler | `expand` runs before `compile` | The compiler, the engine and node IDs did not change |
 | A configuration component, settings over the API | The platform file's `core:` map, read at start | No client has needed to change a setting live |
 | The Core waits for the platform to report its identity | `id` and `name` in the platform file | No platform reports one yet |
@@ -92,7 +96,7 @@ that matter to someone who read them.
 | A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it becomes a constraint from the platform's plugin (ADR 0006) |
 | Typed ports from a closed type system | The value form, type descriptions with defaults and a hash, typed port members, every type in a file, on the wire and in the CLI. A position is a `uuv.Point` | Decided: ADR 0004, build order 3 |
 | An authority model with roles | One holder of control, taken by any client | Decided: ADR 0003 |
-| Saving trees, revisions that identify content | Trees are files put in the folder by hand. Edits and revisions last until the Core restarts | Decided: ADR 0005 |
+| Saving trees, revisions that identify content | The files in the folder are saved under their hash, in memory. No save over the API yet. Edits have a count, not a hash, and last until the Core restarts | Decided: ADR 0005 |
 | Restart: resume, fallback or idle | Fallback or idle | Decided: ADR 0007 |
 
 ## Build order
@@ -111,7 +115,7 @@ flowchart LR
 | # | PR | ADR | Why here |
 | --- | --- | --- | --- |
 | 1 to 3 | Types. **Built**, but for `set`, `map` (#40) and `expected` (#39, with 5) | 0004 | Every later contract carries typed values |
-| 4, 5 | Mission identity | 0005 | Resume and peer tasking name a mission by hash |
+| 4, 5 | Mission identity. **Built**: hash, pins. Next: the store, save over the API, then node paths | 0005 | Resume and peer tasking name a mission by hash |
 | 6 | API thread | 0008 | Save compiles and writes to disk, which the tick must not pay for |
 | 7 | Authority | 0003 | Constraints need a supervisor |
 | 8 | Constraints | 0006 | Removes `PlatformReady` and `max_seconds` from where they are |

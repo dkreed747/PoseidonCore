@@ -44,7 +44,9 @@ namespace poseidon {
 // `namespace.Name` of a struct or enum that a plugin declares.
 //
 // A subtree is the same file with a kind and an interface. Another tree uses it as a node, by
-// its name, and binds its ports. Inside it, `$speed` is the port.
+// its name, or by `Leg@3fa9c2` for one saved revision of it, and binds its ports. Inside it,
+// `$speed` is the port. Only a served Core has revisions: a headless run and the fallback tree
+// use bare names.
 //
 //   tree: Leg
 //   kind: subtree              # or mission, which is what a file without `kind` is
