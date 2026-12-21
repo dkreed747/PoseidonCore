@@ -1,8 +1,8 @@
 # Semantics: what the engine promises a node
 
 The rules a plugin writer can rely on, as the code keeps them today. A rule names the test that
-holds it, and the configure refuses a name that is no test (`cmake/rules.cmake`). A rule with no
-name has no test yet: #101. Where a rule is a choice, `docs/decisions/` has the reason.
+holds it, and the configure refuses a name that is no test (`cmake/rules.cmake`). Where a rule is
+a choice, `docs/decisions/` has the reason.
 
 ## A tick
 
@@ -17,6 +17,7 @@ flowchart LR
   `EngineThreads.LatchesTelemetryPushedFromAnotherThread`
 - A node sees one time for the whole tick, `ctx.now()`. Served, it is the steady clock at the
   tick's start. Headless, it is the tick's number times 0.1 s.
+  `EngineTest.EveryNodeSeesTheTicksOneTime`
 - The served Core ticks ten times a second. A tick that runs over its period skips the ticks it
   ran over and raises a fault. A tick that never returns ends the process (`watchdog_seconds`).
   `HungTest.ReportsATickThatOverrunsAndFliesOn`, `HungTest.EndsTheCoreWhoseTickHangs`
@@ -37,12 +38,12 @@ stateDiagram-v2
 | --- | --- | --- |
 | `stop` is called once on a node that last returned Running and will not be ticked again | Otherwise only on a node whose `tick` threw, see below | `EngineTest.MissionDrivesThePlatformThenCommandsDecayToTheFailsafe` |
 | A parent that ends, or does not tick a running child this tick, has that child stopped for it | The engine does it, reason `Preempted`. A decorator or composite cannot forget | `EngineTest.ParallelFailsFastAndTheEngineStopsItsRunningChildren` |
-| Children stop before their parent | Depth first. The exception: a parent that throws is stopped first, then its running children | |
+| Children stop before their parent | Depth first. The exception: a parent that throws is stopped first, then its running children | `EngineTest.ChildrenStopBeforeTheirParentUnlessItThrew` |
 | A throw from `tick` is a Failure and a fault that names the node | The node is stopped, reason `Completed`, also if it never returned Running | `EngineTest.FaultsFailTheNodeNotTheEngine` |
-| A throw from `stop` is a fault. The stop still counts | | |
+| A throw from `stop` is a fault. The stop still counts | An `Action` that ends by itself runs `on_stop` inside its tick, so a throw there also turns its Success into a Failure | `EngineTest.AThrowFromAStopIsAFaultAndTheStopCounts` |
 | For an `Action`, every `on_start` is followed by exactly one `on_stop` | Also when it returns Success or Failure by itself, reason `Completed` | `EngineTest.MissionDrivesThePlatformThenCommandsDecayToTheFailsafe` |
 | A `Condition` never returns Running | It answers within the tick | None needed: `evaluate` returns a `bool` |
-| A node object lives for one run of its tree | A new mission, the fallback tree or a restart makes new objects | |
+| A node object lives for one run of its tree | A new mission, the fallback tree or a restart makes new objects. Within a run, a node that starts again is the same object, so `on_start` resets its members | `EngineTest.ANodeObjectLivesForOneRunOfItsTree` |
 
 Stop reasons: `Completed` (it ended by itself), `Preempted` (its parent moved on),
 `MissionStopped` (the operator's stop, the time limit, a new mission, shutdown), `Edited` (a live
@@ -73,7 +74,11 @@ Without memory, a child that already finished is ticked again from its start.
 - A command key takes one write a tick. A second write throws, which fails the node that made it:
   two children of a `Parallel` cannot both write one setpoint.
   `EngineTest.FaultsFailTheNodeNotTheEngine`
-- So `on_stop` must not write command keys.
+- So `on_stop` must not write command keys. The engine does not refuse it, and the second of two
+  writes in a tick fails. After a write by the node itself or by the one that preempts it, that is
+  the write in `on_stop`: a brake there is lost. Otherwise it goes through, and a node that takes
+  over and writes in the same tick fails. To stop the platform, write nothing: the key decays to
+  its failsafe. `EngineTest.ACommandWrittenInOnStopFailsWhicheverNodeWritesSecond`
 
 ## A mission's life
 
@@ -112,4 +117,5 @@ running, it and all below it are stopped with `Edited`.
 | --- | --- |
 | A bound on how long one node may run | The watchdog bounds the whole tick |
 | That samples pushed together are latched together | Each key is latched alone |
+| That a node is destroyed when its run ends | It is kept until the next tree starts. Release things in `on_stop` |
 | State across a restart | The Core knows only that a mission was interrupted |
