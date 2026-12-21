@@ -252,13 +252,13 @@ class BridgeTest(unittest.TestCase):
         self.assertLess(speed, 0.05)
 
     def test_the_battery_drains_by_its_size_and_its_loads(self):
-        still, driven = "0 0 5 0", "0 1 5 1"
+        still, driven = "0 0 5 0", "0 2 5 1"  # at 2 m/s propulsion draws 8 times its watts
         loads = {"hotel_w": 36, "payload_w": 72, "propulsion_w": 108}
         for settings, command, drained in (
-                ({}, still, 20 / 500), ({}, driven, 150 / 500),  # the simulator's defaults
+                ({}, still, 20 / 500), ({}, driven, 850 / 500),  # the simulator's defaults
                 ({"battery_wh": 100}, still, 20 / 100),
                 ({"battery_wh": 100, **loads}, still, 36 / 100),
-                ({"battery_wh": 1000, **loads}, driven, 216 / 1000)):
+                ({"battery_wh": 1000, **loads}, driven, 972 / 1000)):
             with self.subTest(settings, command=command):
                 flight = self.fly(world_of(auv0={"start": [0, 0, 5], **settings}))
                 flight.commands["auv0"] = command
