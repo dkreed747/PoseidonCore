@@ -17,7 +17,7 @@ Its ports are members. A tick reads one by calling it.
 .. literalinclude:: ../../plugins/example/src/example.cpp
    :language: cpp
    :start-after: // docs: condition
-   :end-before: // docs: end
+   :end-before: // docs: end condition
 
 See :cpp:class:`poseidon::Condition` and :cpp:class:`poseidon::In`.
 
@@ -30,7 +30,7 @@ and an output is written with ``set``.
 .. literalinclude:: ../../plugins/example/src/example.cpp
    :language: cpp
    :start-after: // docs: struct
-   :end-before: // docs: end
+   :end-before: // docs: end struct
 
 See :doc:`forge/types` and :cpp:class:`poseidon::Out`.
 
@@ -42,7 +42,7 @@ The name given here is the ``type:`` that a mission writes.
 .. literalinclude:: ../../plugins/example/src/example.cpp
    :language: cpp
    :start-after: // docs: register
-   :end-before: // docs: end
+   :end-before: // docs: end register
 
 The build file
 --------------
@@ -52,7 +52,7 @@ The build file
 .. literalinclude:: ../../plugins/example/CMakeLists.txt
    :language: cmake
    :start-after: # docs: build
-   :end-before: # docs: end
+   :end-before: # docs: end build
 
 A mission that uses it
 ----------------------
@@ -71,21 +71,21 @@ the image that plugins are built in:
 .. literalinclude:: ../../plugins/example/fly.sh
    :language: sh
    :start-after: # docs: images
-   :end-before: # docs: end
+   :end-before: # docs: end images
 
 Build the plugin:
 
 .. literalinclude:: ../../plugins/example/fly.sh
    :language: sh
    :start-after: # docs: build
-   :end-before: # docs: end
+   :end-before: # docs: end build
 
 Put it where the Core looks for plugins, and see that the Core lists its nodes:
 
 .. literalinclude:: ../../plugins/example/fly.sh
    :language: sh
    :start-after: # docs: load
-   :end-before: # docs: end
+   :end-before: # docs: end load
 
 Fly the mission in the built-in simulator, as fast as the machine can. It prints
 ``mission succeeded``:
@@ -93,4 +93,4 @@ Fly the mission in the built-in simulator, as fast as the machine can. It prints
 .. literalinclude:: ../../plugins/example/fly.sh
    :language: sh
    :start-after: # docs: fly
-   :end-before: # docs: end
+   :end-before: # docs: end fly

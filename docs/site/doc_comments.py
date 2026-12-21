@@ -27,7 +27,7 @@ def above(comment):
 
 
 def declares_nothing(line):
-    return re.match(r"\s*(static_assert|using enum)\b", line)
+    return re.match(r"\s*(static_assert\b|using enum\b|inline \w+::\w+\()", line)
 
 
 def convert(lines):

@@ -39,21 +39,18 @@ subprocess.run(
 
 
 def every_name_has_a_page(_app, env):
-    """A name that Forge gains and no page shows is a warning, which fails the build."""
-    shown = {entry[0] for entry in env.get_domain("cpp").get_objects()}
+    """A name that Forge gains and no page shows is a warning, which fails the build.
+
+    Compared by Doxygen's id, which Breathe leaves as a label, so an overload counts by itself.
+    """
+    shown = env.get_domain("std").anonlabels
     for compound in ET.parse(DOXYGEN / "xml" / "index.xml").getroot():
-        name = compound.findtext("name")
-        names = {
-            "namespace": [
-                f"{name}::{member.findtext('name')}"
-                for member in compound.iter("member")
-                if member.get("kind") != "enumvalue"
-            ],
-            "file": [],
-            "dir": [],
-        }.get(compound.get("kind"), [name])
-        for missing in sorted(set(names) - shown):
-            logging.getLogger(__name__).warning("no page of docs/site/forge shows %s", missing)
+        # A class shows its own members. A namespace's names, and a file's macros, are each asked.
+        holder = compound.get("kind") in ("namespace", "file", "dir")
+        for entry in compound.iter("member") if holder else [compound]:
+            if entry.get("kind") != "enumvalue" and entry.get("refid") not in shown:
+                name = f"{compound.findtext('name')}: {entry.findtext('name')}"
+                logging.getLogger(__name__).warning("no page of docs/site/forge shows %s", name)
 
 
 def setup(app):

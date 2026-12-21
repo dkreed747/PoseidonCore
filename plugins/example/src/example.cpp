@@ -16,7 +16,7 @@ class AtLeast : public poseidon::Condition {
   In<double> value_{this, "value", "The value to check."};
   In<double> limit_{this, "limit", "The smallest passing value."};
 };
-// docs: end
+// docs: end condition
 
 // docs: struct
 // A port carries a struct of your own once one line gives it a Poseidon name.
@@ -41,7 +41,7 @@ class Within : public poseidon::Condition {
   In<Band> band_{this, "band", "Where it must stay.", Band{.low = 0, .high = 1}};  // a default
   Out<double> margin_{this, "margin", "How far inside the band. Negative outside it."};
 };
-// docs: end
+// docs: end struct
 
 // docs: register
 }  // namespace
@@ -50,4 +50,4 @@ POSEIDON_PLUGIN(registry) {
   registry.add<AtLeast>("AtLeast", "Succeeds while value is at least limit.");
   registry.add<Within>("Within", "Succeeds while value is inside band.");
 }
-// docs: end
+// docs: end register

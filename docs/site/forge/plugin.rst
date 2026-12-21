@@ -6,7 +6,7 @@ A plugin is a shared library with one entry point, which names what it adds to t
 .. literalinclude:: ../../../plugins/example/src/example.cpp
    :language: cpp
    :start-at: POSEIDON_PLUGIN
-   :end-before: // docs: end
+   :end-before: // docs: end register
 
 .. doxygendefine:: POSEIDON_PLUGIN
 

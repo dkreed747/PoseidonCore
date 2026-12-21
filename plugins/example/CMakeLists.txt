@@ -10,7 +10,7 @@ endif()
 
 add_library(poseidon_example MODULE src/example.cpp)
 target_link_libraries(poseidon_example PRIVATE Poseidon::forge)
-# docs: end
+# docs: end build
 
 if(TARGET Poseidon::core_engine)  # in-tree only: the test runs the plugin in the real engine
   add_executable(example_tests tests/example_test.cpp)

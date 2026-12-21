@@ -6,7 +6,7 @@ A node is a class derived from one of these four. The base says how many childre
 .. literalinclude:: ../../../plugins/example/src/example.cpp
    :language: cpp
    :start-after: // docs: condition
-   :end-before: // docs: end
+   :end-before: // docs: end condition
 
 .. doxygenclass:: poseidon::Action
 

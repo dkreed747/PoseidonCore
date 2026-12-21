@@ -17,7 +17,7 @@ Dec 15, 2026 · @Devon Reed · status: built. Agents made these calls while prot
 | 11 | The plot is a Python script in a `demo` image stage. It reads the mission too. The demo folder is mounted, and CI builds the image with the others | matplotlib adds 490 MB the runtime image should not carry. Edit the mission, run again, no rebuild |
 | 12 | The picture is committed as `docs/demo-track.png` | The README shows it. The simulator is deterministic, so CI's artifact is the same picture |
 | 13 | The docs site is Sphinx in a `docs` image stage of its own, from Ubuntu's packages | No other image grows, and one command builds the site. Sphinx is Devon's pick (**D**) |
-| 14 | Doxygen and Breathe read the reference from Forge's plain `//` comments, through a filter (`docs/site/doc_comments.py`). A Forge name on no page fails the build | The headers stay as they are, and stay the only copy |
-| 15 | A page holds no code of its own: it shows marked parts (`docs: <name>` to `docs: end`) of files that CI builds and runs | An example cannot go stale |
+| 14 | Doxygen and Breathe read the reference from Forge's plain `//` comments, through a filter (`docs/site/doc_comments.py`). A Forge name, macro or overload on no page fails the build | The headers stay as they are, and stay the only copy |
+| 15 | A page holds no code of its own: it shows marked parts (`docs: <name>` to `docs: end <name>`) of files that CI builds and runs | An example cannot go stale |
 
 What it leaves out: #130.

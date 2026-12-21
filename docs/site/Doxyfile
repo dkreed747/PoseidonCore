@@ -4,7 +4,8 @@ INPUT                = ../../libs/forge/include
 FILE_PATTERNS        = *.hpp
 RECURSIVE            = YES
 FILTER_PATTERNS      = *.hpp="python3 doc_comments.py"
-EXCLUDE_SYMBOLS      = poseidon::detail poseidon::detail::*
+EXCLUDE_SYMBOLS      = poseidon::detail poseidon::detail::* POSEIDON_NOT_PLAIN \
+                       POSEIDON_PARENS POSEIDON_EXPAND* POSEIDON_EACH* POSEIDON_PLUGIN_EXPORT
 # POSEIDON_FORGE_EXPORT comes from a header that the build writes.
 MACRO_EXPANSION      = YES
 EXPAND_ONLY_PREDEF   = YES
