@@ -53,6 +53,17 @@ struct Fix : Point {
   bool operator==(const Fix&) const = default;
 };
 POSEIDON_STRUCT(Fix, "nav.Fix", north, east, depth, error)
+// A base class with no fields adds none, wherever it stands among the others.
+struct Tag {};
+struct Mark {};
+struct Buoy : Tag, Point, Mark {
+  double radius = 1;
+};
+POSEIDON_STRUCT(Buoy, "nav.Buoy", north, east, depth, radius)
+struct Beacon : Buoy {
+  std::string label;
+};
+static_assert(poseidon::detail::fields<Beacon>() == 5);  // so a line that leaves one out is refused
 
 struct Forest {
   Tree oak;
@@ -243,6 +254,11 @@ TEST(Value, AStructCarriesItsBaseClassesFields) {
   EXPECT_EQ(names_of(type_of<nav::Fix>()),
             (std::vector<std::string>{"north", "east", "depth", "error"}));
   EXPECT_EQ(from_value<nav::Fix>(Value{fix}), fix);
+  EXPECT_EQ(names_of(type_of<nav::Buoy>()),
+            (std::vector<std::string>{"north", "east", "depth", "radius"}));
+  nav::Buoy buoy;
+  buoy.east = 2;
+  EXPECT_EQ(from_value<nav::Buoy>(Value{buoy}).east, 2);
 }
 
 TEST(Value, ADescribedTypeIsHeldAsDescribedWhateverElseItConvertsTo) {
