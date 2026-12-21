@@ -1,8 +1,9 @@
 """Measures what HoloOcean can do on this machine, for issue #169. Without Poseidon in the world:
-four Cores fly their built-in simulator beside it, only as the load they will be.
+three Cores fly their built-in simulator beside it, only as the load they will be. The demo is four
+vehicles: two scouts and a target on the surface, and a torpedo. Eight show the room above that.
 
     python measure.py --quick     every case in miniature, about 3 minutes: do the calls work?
-    python measure.py             all of it, about 20 minutes
+    python measure.py             all of it, about 15 minutes
 
 Run it from the repository root with HoloOcean's Python and HOLODECKPATH set. Every case is a
 process of its own with a time limit, and its results are on disk as soon as they are known, so
@@ -24,13 +25,13 @@ import traceback
 TICKS = 30  # per second of the world, as in bridge.py
 SOUND = 1500.0  # m/s, what a delay is compared with
 DEEP = 10.0  # metres, where the torpedo runs
-CORES = 4
+CORES = 3  # the target has none
 LIMIT = 480  # seconds, the longest a case may take
 WINDOWS = sys.platform == "win32"
 
-LOADS = [f"load-{count}-{view}" for count in (2, 4, 6, 8) for view in ("headless", "window")]
+LOADS = ["load-4-window", "load-4-headless", "load-8-window"]
 CASES = [*LOADS, "torpedo", "vessel", "beacons"]
-QUICK = ["load-2-window", "torpedo", "vessel", "beacons"]
+QUICK = ["load-4-window", "torpedo", "vessel", "beacons"]
 
 
 # ---- One case, in a process of its own -----------------------------------------------------------
