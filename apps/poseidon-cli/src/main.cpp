@@ -27,6 +27,7 @@
 #include <variant>
 #include <vector>
 
+#include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/yaml.hpp"
 #include "poseidon/triton/client.hpp"
 #include "poseidon/triton/values.hpp"
@@ -95,6 +96,15 @@ Client station() {
   return client;
 }
 
+// A saved tree as a node names it, by its whole hash, or by its name alone if it has none.
+std::string key(const msg::SavedTree& tree) {
+  return poseidon::Revision{.name = tree.name(), .hash = tree.hash()}.key();
+}
+// The same for a person: six digits of the hash.
+std::string shown(const msg::SavedTree& tree) {
+  return key(tree).substr(0, tree.name().size() + 7);
+}
+
 // What a command works with: the session, and the Core that --core chose.
 struct Cli {
   // The key prefix of the Core the commands go to: the one --core names, by name or by ID, or
@@ -138,24 +148,39 @@ struct Cli {
     }
     return reply;
   }
-  // The saved trees' names, by library ID.
+  // The saved trees in name order, the revisions of a name newest first.
+  std::vector<msg::SavedTree> library() {
+    const auto reply = call<msg::ListSavedTreesReply, msg::ListSavedTreesRequest>("library/list");
+    return {reply.trees().begin(), reply.trees().end()};
+  }
+  // The saved trees' names, by library ID. A revision that is not its name's newest has its hash.
   std::map<std::uint32_t, std::string> names() {
     std::map<std::uint32_t, std::string> names;
-    const auto reply = call<msg::ListSavedTreesReply, msg::ListSavedTreesRequest>("library/list");
-    for (const msg::SavedTree& tree : reply.trees()) {
-      names[tree.library_id()] = tree.name();
+    std::string last;
+    for (const msg::SavedTree& tree : library()) {
+      names[tree.library_id()] = tree.name() == last ? shown(tree) : tree.name();
+      last = tree.name();
     }
     return names;
   }
 
-  // The library ID of a saved tree, named by its name or by that ID.
-  std::uint32_t saved(const std::string& tree) {
-    for (const auto& [library_id, name] : names()) {
-      if (name == tree || std::to_string(library_id) == tree) {
-        return library_id;
-      }
+  // A saved tree, named by its name, which is the newest revision, by name@hash, of which the first
+  // digits do, or by its library ID.
+  msg::SavedTree saved(const std::string& tree) {
+    const std::vector<msg::SavedTree> all = library();
+    const bool exact = poseidon::tree_name(tree) != tree;
+    const auto named = [&](const msg::SavedTree& one) {
+      return one.name() == tree || std::to_string(one.library_id()) == tree ||
+             (exact && key(one).starts_with(tree));
+    };
+    const auto found = std::ranges::find_if(all, named);
+    if (found == all.end()) {
+      throw std::runtime_error("no saved tree is '" + tree + "'. `poseidon trees` lists them");
     }
-    throw std::runtime_error("no saved tree is '" + tree + "'. `poseidon trees` lists them");
+    if (exact && std::ranges::count_if(all, named) > 1) {
+      throw std::runtime_error("several revisions are '" + tree + "'. Give more of the hash");
+    }
+    return *found;
   }
   // A client, as an operator knows it.
   [[nodiscard]] std::string who(const std::string& client_id) const {
@@ -290,10 +315,12 @@ struct Catalog {
             cli.call<msg::ListTypesReply, msg::ListTypesRequest>("catalog/types").types())},
         nodes{cli.call<msg::ListNodesReply, msg::ListNodesRequest>("catalog/nodes")} {}
 
-  // The type of a port of a node type, or why a value for it cannot be read or written.
+  // The type of a port of a node type, or why a value for it cannot be read or written. The
+  // catalog has the newest revision of a subtree, whichever one `node` names.
   [[nodiscard]] std::expected<Type, std::string> type(const std::string& node,
                                                       const std::string& port) const {
-    const auto made = std::ranges::find(nodes.nodes(), node, &msg::NodeManifest::type);
+    const auto made =
+        std::ranges::find(nodes.nodes(), poseidon::tree_name(node), &msg::NodeManifest::type);
     if (made == nodes.nodes().end()) {
       return std::unexpected{"no node type '" + node + "'. `poseidon nodes` lists them"};
     }
@@ -345,16 +372,21 @@ int types(Cli& cli, Args /*args*/) {
 }
 
 int trees(Cli& cli, Args /*args*/) {
-  const auto reply = cli.call<msg::ListSavedTreesReply, msg::ListSavedTreesRequest>("library/list");
-  for (const msg::SavedTree& tree : reply.trees()) {
-    std::cout << std::format("{}  {}  {}\n", tree.library_id(), word(tree.kind()), tree.name());
+  for (const msg::SavedTree& tree : cli.library()) {
+    std::cout << std::format("{}  {}  {}\n", tree.library_id(), word(tree.kind()), shown(tree));
   }
   return 0;
 }
 
 int start(Cli& cli, Args args) {
   msg::StartMissionRequest request;
-  request.set_library_id(cli.saved(args[0]));
+  const msg::SavedTree tree = cli.saved(args[0]);
+  if (poseidon::tree_name(args[0]) != args[0] &&
+      tree.revision() != 1) {  // a hash names what was saved, and no other
+    throw std::runtime_error(shown(tree) + " was edited since. `start " +
+                             std::to_string(tree.library_id()) + "` flies it with the edits");
+  }
+  request.set_library_id(tree.library_id());
   // Subscribed before the start, so that not one event of the mission is missed.
   const Client::Feed feed = cli.client.subscribe(cli.core() + "status/*");
   const auto reply = cli.call<msg::StartMissionReply, msg::StartMissionRequest>("execution/start",
@@ -452,7 +484,7 @@ std::uint32_t node_id(const std::string& written) {
 
 msg::TreeDefinition get(Cli& cli, const std::string& name) {
   msg::GetTreeRequest request;
-  request.set_library_id(cli.saved(name));
+  request.set_library_id(cli.saved(name).library_id());
   return cli.call<msg::GetTreeReply, msg::GetTreeRequest>("tree/get", request).tree();
 }
 
@@ -593,9 +625,10 @@ constexpr std::array kCommands{
     Command{"nodes", nodes, "lists the node types a tree can use, with their ports"},
     Command{"types", types,
             "lists the structs and enums a port takes, with their fields and defaults"},
-    Command{"trees", trees, "lists the saved trees: library ID, kind, name"},
+    Command{"trees", trees,
+            "lists the saved trees, newest revision first: library ID, kind, name@hash"},
     Command{"start <tree> [--watch]", start,
-            "starts a saved mission, by name or library ID. --watch follows it to its end"},
+            "starts a saved mission, by name, name@hash or ID. --watch follows it to its end"},
     Command{"stop", stop, "stops the mission, or the fallback tree. The operator's stop"},
     Command{"state", state, "prints the state of the mission"},
     Command{"watch", watch, "follows the summary and the change events until killed"},

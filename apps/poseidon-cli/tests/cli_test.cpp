@@ -10,6 +10,7 @@
 #include <fstream>
 #include <future>
 #include <memory>
+#include <regex>
 #include <string>
 #include <thread>
 #include <utility>
@@ -92,9 +93,9 @@ TEST_F(CliTest, ListsTheCoreItsNodesAndItsTrees) {
   EXPECT_NE(nodes.find("action MoveToWaypoint  "), std::string::npos);
   EXPECT_NE(nodes.find("\n  input target uuv.Point  "), std::string::npos);
   EXPECT_NE(nodes.find("subtree LoiterFor"), std::string::npos);
-  EXPECT_EQ(done("trees"),
-            "1  subtree  DriftFor\n2  subtree  LoiterFor\n3  mission  demo\n"
-            "4  mission  hop\n5  mission  slip\n");
+  EXPECT_EQ(std::regex_replace(done("trees"), std::regex{"@[0-9a-f]{6}\n"}, "@\n"),
+            "1  subtree  DriftFor@\n2  subtree  LoiterFor@\n3  mission  demo@\n"
+            "4  mission  hop@\n5  mission  slip\n");
   EXPECT_EQ(done("--core auv1 state"), "idle, 0 faults\n");
 }
 
@@ -209,6 +210,20 @@ TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
             "depth: 0.0}\n");
 }
 
+// A hash names what was saved. Edited, it is that no more.
+TEST_F(CliTest, StartsOneRevisionOfAMission) {
+  await("state", "idle");
+  const std::string trees = done("trees");
+  std::smatch line;
+  ASSERT_TRUE(std::regex_search(trees, line, std::regex{"mission  (hop@[0-9a-f]{6})\n"})) << trees;
+  const std::string hop = line[1];
+  EXPECT_EQ(done("tree " + hop), done("tree hop"));
+  EXPECT_EQ(done("start " + hop + " --watch").find(hop + " started\n"), 0);
+  EXPECT_EQ(done("set " + hop + " 1 speed=2"), "hop is at revision 2\n");
+  EXPECT_EQ(poseidon("start " + hop).second.find("poseidon: " + hop + " was edited"), 0);
+  EXPECT_EQ(done("start hop"), "hop started\n");
+}
+
 // `Count` is the only node of a test plugin, and its port `n` is a C++ int.
 TEST_F(CliTest, PrintsAnIntTooLargeForItsPortAndSaysTheRange) {
   await("state", "idle");  // a Core that is not up yet does not end cleanly
@@ -223,6 +238,20 @@ TEST_F(CliTest, PrintsAnIntTooLargeForItsPortAndSaysTheRange) {
   EXPECT_TRUE(poseidon("start large").second.starts_with(refused));
   EXPECT_TRUE(poseidon("set large 1 n=99999999999").second.starts_with(refused));
   EXPECT_EQ(done("set large 1 n=3"), "large is at revision 2\n");
+}
+
+// By the text `trees` prints, as in a mission file.
+TEST_F(CliTest, InsertsOneRevisionOfASubtree) {
+  await("state", "idle");
+  const std::string trees = done("trees");
+  std::smatch line;
+  ASSERT_TRUE(std::regex_search(trees, line, std::regex{"LoiterFor@[0-9a-f]{6}"})) << trees;
+  const std::string ports = " 'center={north: 2}' seconds=1";
+  EXPECT_TRUE(done("insert demo 1 end " + line.str() + ports).starts_with("demo is at revision 2"));
+  EXPECT_NE(done("tree demo").find("Loiter center={north: 2.0,"), std::string::npos);
+  EXPECT_NE(poseidon("insert demo 1 end LoiterFor@00000000" + ports)
+                .second.find("no revision 'LoiterFor@00000000' is saved here"),
+            std::string::npos);
 }
 
 TEST_F(CliTest, SaysWhatItCannotDo) {

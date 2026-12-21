@@ -1,5 +1,6 @@
 add_executable(poseidon-core src/main.cpp)
-target_link_libraries(poseidon-core PRIVATE Poseidon::core_api Poseidon::core_yaml)
+target_link_libraries(poseidon-core PRIVATE Poseidon::core_api Poseidon::core_library
+  Poseidon::core_yaml)
 install(TARGETS poseidon-core)
 add_test(NAME poseidon_core_runs COMMAND poseidon-core)
 set_tests_properties(poseidon_core_runs PROPERTIES

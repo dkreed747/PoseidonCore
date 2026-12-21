@@ -28,6 +28,7 @@
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/loader.hpp"
 #include "poseidon/core/engine/tree.hpp"
+#include "poseidon/core/library.hpp"
 #include "poseidon/core/yaml.hpp"
 #include "poseidon/version.hpp"
 
@@ -57,9 +58,9 @@ T checked(std::expected<T, std::vector<std::string>> result, const std::string& 
   return *std::move(result);
 }
 
-// The tree library: the trees in the directory's .yaml files, by name. The one place that knows
-// saved trees are files. An entry that cannot be read or is not a tree is reported and left out,
-// and so is a tree with the name of a node type or of an earlier tree.
+// The trees someone put in the directory by hand: those of its .yaml files, by name. An entry that
+// cannot be read or is not a tree is reported and left out, and so is a tree with the name of a
+// node type or of an earlier tree, or with a name the library cannot save.
 Library load_library(const std::filesystem::path& trees, const Registry& registry) {
   Library library;
   for (const auto& file : std::set<std::filesystem::path>{
@@ -72,9 +73,8 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
       const auto tree = from_yaml(slurp(file.string()), registry.types());
       if (!tree) {
         refused = tree.error().front();
-      } else if (registry.find_node(tree->name) != nullptr) {
-        refused = "'" + tree->name + "' is the name of a node type";
-      } else if (!library.emplace(tree->name, *tree).second) {
+      } else if (refused = misnamed(tree->name, registry);
+                 refused.empty() && !library.emplace(tree->name, *tree).second) {
         refused = "a second '" + tree->name + "'";
       }
     } catch (const std::exception& error) {
@@ -490,7 +490,13 @@ void serve(const Registry& loaded, const Library& library, const std::string& pa
       registry,
       [&happened](double /*now*/, const std::vector<Event>& events) { happened = events; },
       config.ios};
-  Api api{registry, library, identity, configure(engine, config, registry, library, path)};
+  // The fallback tree uses the hand-written subtrees only.
+  const Tree fallback = configure(engine, config, registry, library, path);
+  const MissionLibrary missions{registry, library};
+  for (const std::string& line : missions.report()) {
+    std::cerr << "library: " << line << '\n';
+  }
+  Api api{registry, missions, identity, fallback};
   Record record{config, path};
   watchdog.beat();  // from here a start that hangs, in a fallback node's constructor, is ended
   recover(engine, record);
