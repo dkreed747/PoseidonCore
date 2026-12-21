@@ -123,5 +123,5 @@ flowchart LR
 
 ## Not built
 
-Multi-agent (ADR 0002), the types `set`, `map` (#40) and `expected` (#39), and build order 4 to 9.
+Multi-agent (ADR 0002, with links and the mesh in 0019 and the API over them in 0020), the types `set`, `map` (#40) and `expected` (#39), and build order 4 to 9.
 The HoloOcean adapter was built ahead of its place, after build order 3: `plugins/holoocean`.

@@ -2,7 +2,8 @@
 
 Dec 14, 2026 · @Devon Reed · status: accepted
 
-Supersedes the "distributed blackboard" line in the architecture doc.
+Supersedes the "distributed blackboard" line in the architecture doc. ADR 0019 replaces Q5 and
+puts links and forwarding in the Core. ADR 0020 has the API over them.
 
 ## Decision
 
@@ -19,7 +20,7 @@ flowchart LR
     ownB["Owned instance"]
     api["Client API + authority"]
   end
-  ownA -->|"team topic, if subscribed"| link["Link layer: routes, picks bearer"]
+  ownA -->|"team topic, if subscribed"| link["Links and routes (ADR 0019)"]
   ownB --> link --> repA
   task -->|"StartMission(args), adopt"| api
 ```
@@ -30,7 +31,7 @@ flowchart LR
 | Q2 | Who writes shared data | One owner per instance. Peers hold read-only, aged replicas |
 | Q3 | Many sources, one port | Keyed instances, as in DDS: source participant + instance key. A collection port delivers every instance in reach, tagged with source and age. Source filter on the binding. A node picks one if needed |
 | Q4 | What a peer is | A participant: `poseidon/<participant_id>/v1/`, with a `kind` and capabilities. Non-Core participants serve a minimum subset |
-| Q5 | Multi-hop | The Core builds the participant graph from beacons and never forwards. Routing is the transport's job |
+| Q5 | Multi-hop | The Core builds the participant graph from beacons and passes values on, below the tree (ADR 0019) |
 | Q6 | What a link exposes | Capacity only: throughput, latency, reliability, last heard. Never the bearer |
 | Q7 | State or messages | Topics carry state only. Commanding a peer is a client API call under the peer's authority |
 | Q8 | Behavior commands a peer | Writes a typed request key. The tasking component calls the API and reports status as keys |
@@ -42,7 +43,7 @@ flowchart LR
 - Peer data reaches nodes only through ports. No peer API on `TickContext`.
 - Demand is per loaded mission (and its fallback), never per ticked node. Unsubscribed topics are not sent.
 - Source filters are Zenoh key expressions, so routers drop unwanted traffic.
-- Each topic declares priority, max rate and max size. The link layer maps those to bearers.
+- Each topic declares priority, max rate and max size. The Core picks the link (ADR 0019).
 - Staleness is the expiry, for replicas and for store-and-forward. Instance count is capped (R15).
 - Fusing duplicates (two peers see one contact) is domain logic, not Core.
 
@@ -74,14 +75,14 @@ Need-to-know: relays see every packet, so it needs payload encryption to an audi
 | 1 | `vehicle_id` becomes `participant_id`. Identity gains `kind` | ICD, glossary, identity profile |
 | 2 | New terms | Glossary |
 | 3 | Reserve `team/**`, `StartMission` arguments, Core principals with a delegation chain | ICD |
-| 4 | Ports-only, never-forward and state-only rules | Architecture |
+| 4 | Ports-only and state-only rules | Architecture |
 | 5 | Design every type kind. Implement `optional`, `id`, `time` in v1 | X1, WP2 |
 | 6 | Port API leaves room for collection ports and binding filters | X1, WP3 |
 | 7 | Slots carry an origin. The R10 mailbox keys on key, source, instance | R4, R10, WP5, WP8 |
 | 8 | Compose and the sim vehicle run several Cores | WP1, WP9 |
 | 9 | Reserve a `core_team` library | Repository layout |
 
-**Team milestone, later:** beacon, peers and graph keys, topic sharing, demand-driven subscriptions, tasking component, standard team actions, mission parameters, need-to-know. The link layer is its own subproject.
+**Team milestone, later:** beacon, peers and graph keys, topic sharing, demand-driven subscriptions, tasking component, standard team actions, mission parameters, need-to-know.
 
 ## Alternatives kept open
 
@@ -90,7 +91,6 @@ Need-to-know: relays see every packet, so it needs payload encryption to an audi
 | Merged keys, CRDT-style | Can be layered on single-owner later |
 | Single-value binding with a pick policy | A selector node covers it |
 | Message topics, delivered once | Puts delivery state in the tick and lets publishers bypass authority |
-| Core relay routing | The transport already routes |
 | Tree-only, per-project plugins | No interop between Cores |
 
 ## Revisit when
