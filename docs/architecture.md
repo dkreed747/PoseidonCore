@@ -45,7 +45,7 @@ flowchart LR
 | Library | `libs/core_library` | A revision and its hash, `save` (pins subtrees, compiles), the store interface and the folder behind it | Engine, YAML, OpenSSL |
 | YAML | `libs/core_yaml` | `from_yaml`, `to_yaml`, the platform file. Strings in and out, no files | Engine, yaml-cpp |
 | Triton | `libs/triton` | The API's messages, one `.proto` file, and a Forge type or value as its message and back | Protobuf, Forge |
-| API | `libs/core_api` | The Zenoh session, the operations, the summary and events, who holds control, the reply cache | Library, Triton, Zenoh |
+| API | `libs/core_api` | The Zenoh session, the operations, the summary and events, who holds control, the reply cache | Library, YAML, Triton, Zenoh |
 | Client | `libs/triton_zenoh` | Discovery, request headers, timeouts and retries for a client | Triton, Zenoh |
 | Core | `apps/poseidon-core` | Startup, the configuration file, the folder of hand-written trees, the serve loop and its clock, the watchdog, the restart record | API, Library, YAML |
 | CLI | `apps/poseidon-cli` | `poseidon`, every operation as a command | Client, Triton, YAML |
