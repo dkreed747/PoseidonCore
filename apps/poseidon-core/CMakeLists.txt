@@ -206,7 +206,7 @@ file(WRITE ${hung}/trees/crawl.yaml
   "poseidon: 1\ntree: crawl\nroot: { type: Sequence, children: [{ type: Slow }] }\n")
 file(WRITE ${hung}/trees/sneak.yaml "poseidon: 1\ntree: sneak\nroot: { type: Mislabelled }\n")
 file(WRITE ${hung}/platform.yaml
-  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, watchdog_seconds: 1 }\n")
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, watchdog_seconds: 2 }\n")
 file(COPY ${api}/core.json5 DESTINATION ${hung})
 # The shell is there to see the signal: CTest fails a test that dies of one, whatever it printed.
 add_test(NAME poseidon_core_ends_a_hung_flight COMMAND sh -c

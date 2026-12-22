@@ -50,9 +50,9 @@ sequenceDiagram
 | 16 | A station is a client ID, and nothing is signed | Control here stops accidents between honest stations, not an attacker (#56) |
 | 17 | Anyone can take control at any time | A holder out of reach must not strand the vehicle. Devon: not a good default, hence ADR 0003 |
 | 18 | Nobody holds control after boot, and then every client commands | One station needs no ceremony |
-| 19 | **D** `execution/stop` is never refused. It needs no header: an empty payload stops | There is always a way to stop the robot. One that comes late through other robots: ADR 0020 row 25 |
-| 20 | The check is one line in the request pipeline, on the operations marked `guarded`: `tree/edit`, `library/save` and `execution/start` | An operation added later is guarded by a flag, not by remembering to check |
+| 19 | **D** `execution/stop` is never refused. It needs no header: an empty payload stops, and so does one too large or unreadable | There is always a way to stop the robot. One that comes late through other robots: ADR 0020 row 25 |
+| 20 | The check is one line in the request pipeline, on the operations declared for the holder: `tree/edit`, `library/save` and `execution/start` | An operation added later is guarded by how it is declared, not by remembering to check |
 | 21 | A change of control is a `ControlChanged` event, and `execution/state` names the holder. The summary does not | The summary goes out every second on the weakest link, and a client ID is 16 bytes |
 | 22 | `tree/edit` names the revision it was made against, `base_revision`, a field of `EditTreeRequest`. Any other gets `STALE_REVISION` with the latest, and changes nothing | Two clients cannot overwrite each other |
-| 23 | The Core remembers its last 64 replies to `tree/edit`, `library/save` and `execution/start`, by client ID, request ID and key | A retry after a lost reply got `STALE_REVISION`, read again and applied the edit twice. #58 has its bounds |
+| 23 | The Core remembers its last replies to `tree/edit`, `library/save`, `execution/start` and `authority/control` that were no refusal, by client ID, request ID and key: 64 and 1 MiB at most. Not to `execution/stop`: to stop again is the safe side | A retry after a lost reply got `STALE_REVISION`, read again and applied the edit twice |
 | 24 | The test is two processes: `api_tests` spawns the Core and is its client, on `tcp/127.0.0.1:17447` with scouting off | The real binary and the real transport, with no container |

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
-#include <deque>
+#include <format>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -11,8 +11,10 @@
 #include <variant>
 #include <zenoh.hxx>
 
+#include "poseidon/core/api/call.hpp"
 #include "poseidon/core/api/catalog.hpp"
 #include "poseidon/core/api/flight.hpp"
+#include "poseidon/core/api/replies.hpp"
 #include "poseidon/core/api/reply.hpp"
 #include "poseidon/core/api/trees.hpp"
 #include "poseidon/triton/v1/triton.pb.h"
@@ -26,19 +28,22 @@ using Queryable = zenoh::Queryable<zenoh::channels::FifoHandler<zenoh::Query>>;
 
 constexpr double kSummaryPeriod = 1.0;        // seconds
 constexpr std::size_t kWaitingRequests = 16;  // per operation. Zenoh holds the rest back
-constexpr std::size_t kRemembered = 64;       // replies to commands, for the client that asks again
-
-zenoh::Encoding encoding(const google::protobuf::Message& message) {
-  return zenoh::Encoding{"application/protobuf;" + message.GetTypeName()};
-}
 
 // The Zenoh session, configured by the file $ZENOH_CONFIG names if it is set. Zenoh logs its
 // errors, or what $RUST_LOG asks for.
-zenoh::Session open() {
+zenoh::Session open(double watchdog_seconds) {
   zenoh::init_log_from_env_or("error");
-  return zenoh::Session::open(std::getenv("ZENOH_CONFIG") != nullptr
-                                  ? zenoh::Config::from_env()
-                                  : zenoh::Config::create_default());
+  zenoh::Config config = std::getenv("ZENOH_CONFIG") != nullptr ? zenoh::Config::from_env()
+                                                                : zenoh::Config::create_default();
+  // A client that has stopped reading blocks whoever replies to it once megabytes wait. Zenoh then
+  // closes its link, by default after 5 s. That must come before the watchdog ends the Core. A
+  // client on a slow link needs the time: it reads too, only not fast enough.
+  const double wait = std::min(watchdog_seconds / 2, 5.0);
+  config.insert_json5("transport/link/tx/queue/congestion_control/block/wait_before_close",
+                      std::format("{:.0f}", wait * 1e6));  // microseconds
+  // What Zenoh takes in before an operation's own limit is looked at. By default it is 1 GiB.
+  config.insert_json5("transport/link/rx/max_message_size", "16777216");
+  return zenoh::Session::open(std::move(config));
 }
 
 zenoh::Session::QueryableOptions complete() {
@@ -54,14 +59,14 @@ struct Api::State {
   // to stop the robot. A client's, named in the header. Or only the holder of control's.
   enum class From : std::uint8_t { Anyone, Client, Holder };
   State(const Registry& nodes, MissionLibrary& library, const Identity& identity,
-        const Tree& fallback)
+        const Tree& fallback, double watchdog_seconds)
       : registry{&nodes},
         missions{&library},
         catalog{nodes, library, identity},
         trees{nodes, library},
         flight{catalog.boot(), fallback},
         prefix{"poseidon/" + identity.id + "/v1/"},
-        session{open()},
+        session{open(watchdog_seconds)},
         summaries{
             publisher("status/summary", msg::Summary{}, zenoh::Priority::Z_PRIORITY_DATA_HIGH)},
         events{
@@ -69,22 +74,18 @@ struct Api::State {
         alive{session.liveliness_declare_token(zenoh::KeyExpr{prefix + "alive"})} {
     // serve answers in this order, and a command that applies holds the rest for a tick. So a
     // stop is first: no queue of edits makes it wait. Then control, to take it from their sender.
-    add("execution/stop", &State::stop, From::Anyone);
-    add("authority/control", &State::control);
-    read<msg::GetIdentityRequest, msg::GetIdentityReply>("catalog/identity", catalog,
-                                                         &api::Catalog::identity);
-    read<msg::ListNodesRequest, msg::ListNodesReply>("catalog/nodes", catalog,
-                                                     &api::Catalog::nodes);
-    read<msg::ListTypesRequest, msg::ListTypesReply>("catalog/types", catalog,
-                                                     &api::Catalog::types);
-    read<msg::ListSavedTreesRequest, msg::ListSavedTreesReply>("library/list", trees,
-                                                               &api::Trees::list);
-    read<msg::GetSavedTreeRequest, msg::GetSavedTreeReply>("library/get", trees, &api::Trees::file);
-    read<msg::GetTreeRequest, msg::GetTreeReply>("tree/get", trees, &api::Trees::get);
-    add("tree/edit", &State::edit, From::Holder);
-    add("execution/start", &State::start, From::Holder);
-    add("execution/state", &State::state);
-    add("library/save", &State::save, From::Holder);  // the slow one, so nothing waits behind it
+    add(&State::stop, From::Anyone);
+    add(&State::control, From::Client, true);
+    read<msg::GetIdentityRequest, msg::GetIdentityReply>(catalog, &api::Catalog::identity);
+    read<msg::ListNodesRequest, msg::ListNodesReply>(catalog, &api::Catalog::nodes);
+    read<msg::ListTypesRequest, msg::ListTypesReply>(catalog, &api::Catalog::types);
+    read<msg::ListSavedTreesRequest, msg::ListSavedTreesReply>(trees, &api::Trees::list);
+    read<msg::GetSavedTreeRequest, msg::GetSavedTreeReply>(trees, &api::Trees::file);
+    read<msg::GetTreeRequest, msg::GetTreeReply>(trees, &api::Trees::get);
+    add(&State::edit, From::Holder, true);
+    add(&State::start, From::Holder, true);
+    add(&State::state);
+    add(&State::save, From::Holder, true);  // the slow one, so nothing waits behind it
   }
 
   [[nodiscard]] zenoh::Publisher publisher(const std::string& suffix,
@@ -92,88 +93,67 @@ struct Api::State {
                                            zenoh::Priority priority) const {
     zenoh::Session::PublisherOptions options;
     options.priority = priority;
-    options.encoding = encoding(message);
+    options.encoding = api::encoding(message);
     return session.declare_publisher(zenoh::KeyExpr{prefix + suffix}, std::move(options));
   }
 
   // An operation that a member of this answers.
   template <class Request, class Reply>
-  void add(const std::string& suffix, void (State::*handle)(Engine&, const Request&, Reply&),
-           From from = From::Client) {
-    add<Request, Reply>(
-        suffix,
-        [this, handle](Engine& engine, const Request& request, Reply& reply) {
-          (this->*handle)(engine, request, reply);
-        },
-        from);
+  void add(void (State::*handle)(Engine&, const Request&, Reply&), From from = From::Client,
+           bool kept = false) {
+    add<Request, Reply>([this, handle](Engine& engine, const Request& request,
+                                       Reply& reply) { (this->*handle)(engine, request, reply); },
+                        from, kept);
   }
   // One that a subject answers by itself, without the engine.
   template <class Request, class Reply, class Subject, class Handle>
-  void read(const std::string& suffix, Subject& subject, Handle handle) {
-    add<Request, Reply>(
-        suffix, [&subject, handle](Engine& /*engine*/, const Request& request, Reply& reply) {
-          (subject.*handle)(request, reply);
-        });
+  void read(Subject& subject, Handle handle) {
+    add<Request, Reply>([&subject, handle](Engine& /*engine*/, const Request& request,
+                                           Reply& reply) { (subject.*handle)(request, reply); });
   }
-  // Declares one operation. A payload that is not its request gets an error reply, and a request
-  // without the two IDs gets INVALID_ARGUMENT, unless the operation is for anyone. An operation
-  // for the holder is refused to every other client while one holds control. Everything else
-  // gets what `handle` fills in. A start or an edit sent again under its request ID gets its first
-  // reply again. The reply is on the operation's own key, so that a query with a wildcard, which
-  // several Cores and several operations answer, gets every answer under its own name.
+  // Declares the operation of that request, whose label in triton.proto has its key and the size it
+  // takes. A payload that is not its request gets an error reply, and a request without the two
+  // IDs gets INVALID_ARGUMENT, unless the operation is for anyone. An operation for the holder is
+  // refused to every other client while one holds control. Everything else gets what `handle`
+  // fills in. If its replies are `kept`, a client that got none sends its request again, under the
+  // same request ID: it then gets the reply the first got, and nothing is done twice.
   template <class Request, class Reply>
-  void add(const std::string& suffix, std::function<void(Engine&, const Request&, Reply&)> handle,
-           From from = From::Client) {
+  void add(std::function<void(Engine&, const Request&, Reply&)> handle, From from = From::Client,
+           bool kept = false) {
+    const std::string key = prefix + api::Call<Request, Reply>::label().key();
     operations.emplace_back(
-        session.declare_queryable(zenoh::KeyExpr{prefix + suffix},
+        session.declare_queryable(zenoh::KeyExpr{key},
                                   zenoh::channels::FifoChannel{kWaitingRequests}, complete()),
-        [this, handle = std::move(handle), from, key = prefix + suffix](Engine& engine,
-                                                                        zenoh::Query& query) {
-          Request request;
-          Reply reply;
-          const auto payload = query.get_payload();
-          if (!request.ParseFromString(payload ? payload->get().as_string() : std::string{})) {
-            zenoh::Query::ReplyErrOptions plain;
-            plain.encoding = zenoh::Encoding{"text/plain"};
-            query.reply_err("the payload is not a " + request.GetTypeName(), std::move(plain));
+        [this, handle = std::move(handle), from, kept, key](Engine& engine,
+                                                            const zenoh::Query& query) {
+          api::Call<Request, Reply> call{query.clone(), key};
+          if (from == From::Anyone) {
+            call.read_or_clear();
+          } else if (!call.fits() || !call.read()) {
             return;
           }
-          if (from != From::Anyone && (request.header().client_id().size() != 16 ||
-                                       request.header().request_id().size() != 16)) {
-            refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
+          const msg::RequestHeader& header = call.request.header();
+          msg::ReplyHeader& said = *call.reply.mutable_header();
+          if (from != From::Anyone &&
+              (header.client_id().size() != 16 || header.request_id().size() != 16)) {
+            refuse(said, msg::RESULT_CODE_INVALID_ARGUMENT,
                    "the header needs a client_id and a request_id");
-          } else if (from != From::Holder) {
-            handle(engine, request, reply);
-          } else if (!again(request.header(), key, reply)) {
-            if (!holder.empty() && holder != request.header().client_id()) {
-              refuse(*reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED,
+          } else {
+            const std::string asked = header.client_id() + header.request_id() + key;
+            if (const std::string* before = kept ? replies.find(asked) : nullptr) {
+              call.reply.ParseFromString(*before);
+            } else if (from == From::Holder && !holder.empty() && holder != header.client_id()) {
+              refuse(said, msg::RESULT_CODE_PERMISSION_DENIED,
                      "another client holds control of this Core");
             } else {
-              handle(engine, request, reply);
+              handle(engine, call.request, call.reply);
+              if (kept && said.code() == msg::RESULT_CODE_OK) {  // a refusal left all as it was
+                replies.keep(asked, call.reply.SerializeAsString());
+              }
             }
-            answered.back().second = reply.SerializeAsString();
           }
-          zenoh::Query::ReplyOptions sent;
-          sent.encoding = encoding(reply);
-          query.reply(zenoh::KeyExpr{key}, reply.SerializeAsString(), std::move(sent));
+          call.send();
         });
-  }
-
-  // A client that got no reply sends its command again, under the same request ID. True if this
-  // is such a request: the reply is then the one the first got, and nothing is done twice.
-  // False: the request is new, and the last of `answered` waits for its reply.
-  bool again(const msg::RequestHeader& header, const std::string& key,
-             google::protobuf::Message& reply) {
-    std::string asked = header.client_id() + header.request_id() + key;
-    const auto found = std::ranges::find(answered, asked, &decltype(answered)::value_type::first);
-    if (found != answered.end()) {
-      return reply.ParseFromString(found->second);
-    }
-    if (answered.size() == kRemembered) {
-      answered.pop_front();
-    }
-    answered.emplace_back(std::move(asked), std::string{});
-    return false;
   }
 
   // A running mission takes the edit first, or nothing changes.
@@ -276,8 +256,7 @@ struct Api::State {
   api::Flight flight;
   msg::Summary published;  // the last one sent
   std::string holder;      // the client that holds control. Empty: nobody, so anyone commands
-  // The last starts and edits, each as client ID + request ID + key, and the reply it got.
-  std::deque<std::pair<std::string, std::string>> answered;
+  api::Replies replies;    // by client ID + request ID + key
   // A file was compiled and perhaps written since the last tick. The next save waits for the tick:
   // several in one could take all the time the watchdog gives it.
   bool worked = false;
@@ -287,12 +266,12 @@ struct Api::State {
   zenoh::Publisher summaries;
   zenoh::Publisher events;
   zenoh::LivelinessToken alive;
-  std::vector<std::pair<Queryable, std::function<void(Engine&, zenoh::Query&)>>> operations;
+  std::vector<std::pair<Queryable, std::function<void(Engine&, const zenoh::Query&)>>> operations;
 };
 
 Api::Api(const Registry& registry, MissionLibrary& library, const Identity& identity,
-         const Tree& fallback)
-    : state_{std::make_unique<State>(registry, library, identity, fallback)} {}
+         const Tree& fallback, double watchdog_seconds)
+    : state_{std::make_unique<State>(registry, library, identity, fallback, watchdog_seconds)} {}
 
 Api::~Api() = default;
 

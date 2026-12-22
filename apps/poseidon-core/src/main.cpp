@@ -221,13 +221,15 @@ class Watchdog {
   // `config` may set the limit, in seconds without a tick, as the core setting `watchdog_seconds`.
   explicit Watchdog(const Config& config) {
     const auto found = config.core.find("watchdog_seconds");
-    const double limit = found == config.core.end() ? 2.0 : setting<double>(*found, Type::Float);
-    const bool fits = limit >= kLeast && limit <= kMost;  // false for NaN
+    limit_ = found == config.core.end() ? 2.0 : setting<double>(*found, Type::Float);
+    const bool fits = limit_ >= kLeast && limit_ <= kMost;  // false for NaN
     if (!fits) {
       throw std::runtime_error("core setting 'watchdog_seconds' must be from 0.5 to 3600");
     }
-    thread_ = std::jthread{[this, limit](const std::stop_token& stop) { watch(stop, limit); }};
+    thread_ = std::jthread{[this](const std::stop_token& stop) { watch(stop); }};
   }
+  // In seconds.
+  [[nodiscard]] double limit() const { return limit_; }
   // Call once a tick.
   void beat() { ++beats_; }
 
@@ -235,24 +237,25 @@ class Watchdog {
   static constexpr double kLeast = 5 * kTickSeconds;  // a look must span several ticks
   static constexpr double kMost = 3600;
 
-  void watch(const std::stop_token& stop, double limit) const {
+  void watch(const std::stop_token& stop) const {
     std::mutex mutex;
     std::condition_variable_any ended;
     std::unique_lock lock{mutex};
     std::uint64_t seen = 0;
     int missed = 0;
-    while (!ended.wait_for(lock, stop, std::chrono::duration<double>{limit / 2},
+    while (!ended.wait_for(lock, stop, std::chrono::duration<double>{limit_ / 2},
                            [&stop] { return stop.stop_requested(); })) {
       missed = seen != 0 && beats_ == seen ? missed + 1 : 0;
       seen = beats_;
       if (missed == 2) {
-        std::cerr << "poseidon-core: no tick for " << limit
+        std::cerr << "poseidon-core: no tick for " << limit_
                   << " s, the tick thread has hung. Aborting\n";
         std::abort();
       }
     }
   }
 
+  double limit_ = 0;
   std::atomic<std::uint64_t> beats_{0};
   std::jthread thread_;  // last, so it stops before what it reads
 };
@@ -578,7 +581,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
   }
-  Api api{registry, missions, identity, fallback};
+  Api api{registry, missions, identity, fallback, watchdog.limit()};
   Record record{config, path};
   watchdog.beat();  // from here a start that hangs, in a fallback node's constructor, is ended
   recover(engine, record);

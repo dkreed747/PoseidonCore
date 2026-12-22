@@ -68,7 +68,8 @@ struct CliTest : testing::Test {
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a command, then what it prints
   static std::string await(const std::string& arguments, const std::string& start) {
     std::string printed;
-    for (int tries = 0; tries < 100 && !printed.starts_with(start); ++tries) {
+    const auto late = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+    while (!printed.starts_with(start) && std::chrono::steady_clock::now() < late) {
       printed = poseidon(arguments).second;
     }
     EXPECT_TRUE(printed.starts_with(start)) << printed;
