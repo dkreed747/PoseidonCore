@@ -220,17 +220,23 @@ Registry chosen(const Registry& loaded, const Config& config) {
   return named;
 }
 
+struct Fallback {
+  TreeDef def;  // expanded
+  Tree tree;    // without a node if there is none
+};
+
 // Gives the engine the Core's settings that are its own, and returns the fallback tree, empty if
 // there is none. `path` is the configuration file: the fallback is a mission file beside it.
-Tree configure(Engine& engine, const Config& config, const Registry& registry,
-               const Library& library, const std::string& path) {
-  Tree fallback;
+Fallback configure(Engine& engine, const Config& config, const Registry& registry,
+                   const Library& library, const std::string& path) {
+  Fallback fallback;
   for (const auto& entry : config.core) {
     if (entry.first == "fallback") {
       const std::string file =
           std::filesystem::path{path}.replace_filename(setting<std::string>(entry, Type::String));
-      fallback = checked(compile(whole(registry, library, file), registry), file);
-      engine.set_fallback(fallback);
+      fallback.def = whole(registry, library, file);
+      fallback.tree = checked(compile(fallback.def, registry), file);
+      engine.set_fallback(fallback.tree);
     } else if (entry.first == "max_seconds") {
       engine.set_time_limit(setting<double>(entry, Type::Float));
     }
@@ -445,11 +451,11 @@ void add_columns(const Type& type, const std::string& name, std::vector<std::str
   }
 }
 
-// The track: a row per tick with the time, the values of telemetry keys, and the id and type of the
-// behavior (the leaf node) that was running. The fallback tree's ids go on from the
-// mission's. The core setting `track` lists the keys. A key without a value, or with one past its
-// max age, which no node could read either, has empty cells. Without the setting there is no such
-// column.
+// The track: a row per tick with the time, the values of telemetry keys, and the behavior
+// (the node without children) that started running last: whether it is of the `mission` or of the
+// `fallback` tree, its path and its type. The core setting `track` lists the keys. A key without a
+// value, or with one past its max age, which no node could read either, has empty cells. Without
+// the setting there is no such column.
 struct Recorder {
   // The file is made by open, so that a setting that is refused leaves no file. The registry must
   // outlive the recorder.
@@ -471,31 +477,30 @@ struct Recorder {
     for (const std::string& column : columns) {
       track << ',' << column;
     }
-    track << ",node,behavior\n";
+    track << ",tree,node,behavior\n";
   }
   // Call for the mission, then for the fallback tree.
-  void add(const Tree& tree) {
-    mission_nodes = leaves.size();
-    leaves.reserve(leaves.size() + tree.nodes.size());
-    for (const Tree::Node& node : tree.nodes) {
-      leaves.push_back(node.children.empty() ? node.manifest->name : "");
+  void add(const Tree& tree) { trees.push_back(tree); }
+  void note(double now, const KeyWritten& written) {
+    for (Tracked& tracked : keys) {
+      if (tracked.key->name == written.key) {
+        tracked.value = written.value;
+        tracked.written = now;
+      }
     }
   }
   void record(double now, const std::vector<Event>& events) {
     for (const Event& event : events) {
       if (const auto* written = std::get_if<KeyWritten>(&event)) {
-        for (Tracked& tracked : keys) {
-          if (tracked.key->name == written->key) {
-            tracked.value = written->value;
-            tracked.written = now;
-          }
-        }
+        note(now, *written);
       } else if (const auto* changed = std::get_if<StatusChanged>(&event)) {
-        if (changed->status == Status::Running && !leaves[first + changed->node].empty()) {
-          behavior = first + changed->node;
+        const Tree::Node& node = trees[fallback ? 1 : 0].nodes[changed->node];
+        if (changed->status == Status::Running && node.children.empty()) {
+          behavior =
+              std::format("{},{},{}", fallback ? "fallback" : "mission", node.path, node.type);
         }
       } else if (const auto* moved = std::get_if<PhaseChanged>(&event)) {
-        first = moved->to == Phase::Recovery ? mission_nodes : 0;
+        fallback = moved->to == Phase::Recovery;
       } else {
         std::cerr << "fault at " << now << " s: " << std::get<Fault>(event).what << '\n';
       }
@@ -508,7 +513,7 @@ struct Recorder {
         track << std::string(tracked.cells, ',');
       }
     }
-    track << ',' << behavior << ',' << leaves[behavior] << '\n';
+    track << ',' << behavior << '\n';
   }
 
   // Call at the end: names each key whose columns are empty all the way down.
@@ -543,17 +548,16 @@ struct Recorder {
   std::ofstream track;
   std::vector<Tracked> keys;
   std::vector<std::string> columns;  // the keys', in order
-  std::vector<std::string> leaves;   // by track id. Empty for a node with children
-  std::size_t mission_nodes = 0;
-  std::size_t first = 0;     // the track id of the running tree's root
-  std::size_t behavior = 0;  // the track id of the leaf that started running last
+  std::vector<Tree> trees;           // the mission, and the fallback tree
+  bool fallback = false;             // it is the one that flies
+  std::string behavior = ",,";       // the last three columns
 };
 
 // Flies one mission to its end, and the fallback tree after it if it fails. Time is the tick
 // count, not the wall clock, so a simulated mission runs as fast as the machine allows. The core
 // setting `real_time` flies it by the clock, as a served Core does: an Io with a thread of its own
-// can then keep up. Beside the track goes the mission as flown, its subtrees expanded: the tree the
-// track's ids count in.
+// can then keep up. Beside the track goes a record of what was flown, for whoever looks up a node
+// of the track: the mission, then the fallback tree, with the nodes of each subtree below its use.
 bool fly(const Registry& loaded, const Library& library, const Config& config,
          const std::span<char*> paths) {
   const std::string flown = std::string{paths[1]} + ".yaml";
@@ -576,7 +580,6 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
   const auto paced = config.core.find("real_time");
   const bool real_time = paced != config.core.end() && setting<bool>(*paced, Type::Bool);
   Recorder recorder{config, registry};
-  std::ofstream{flown} << to_yaml(mission);
   recorder.open(paths[1]);
   recorder.add(tree);
   Watchdog watchdog{config};
@@ -584,7 +587,16 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
       registry,
       [&recorder](double now, const std::vector<Event>& events) { recorder.record(now, events); },
       config.ios};
-  recorder.add(configure(engine, config, registry, library, platform));
+  const Fallback fallback = configure(engine, config, registry, library, platform);
+  recorder.add(fallback.tree);
+  std::ofstream record{flown};
+  record << "# What was flown, with the nodes of each subtree below the node that uses it, and "
+            "paths for\n"
+            "# ids. It is no mission file. To fly it again, fly the mission's own.\n"
+         << to_yaml(mission);
+  if (!fallback.tree.nodes.empty()) {
+    record << "---\n" << to_yaml(fallback.def);
+  }
 
   engine.start(std::move(tree));
   bool succeeded = false;
@@ -641,7 +653,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
       [&happened](double /*now*/, const std::vector<Event>& events) { happened = events; },
       config.ios};
   // The fallback tree uses the hand-written subtrees only, not what was saved.
-  const Tree fallback = configure(engine, config, registry, library, path);
+  const Tree fallback = configure(engine, config, registry, library, path).tree;
   const auto folder = state_folder(config, path);
   std::optional<FolderStore> store;
   if (folder) {
@@ -742,7 +754,7 @@ int main(int argc, char** argv) {
       std::cout << "node " << node.name << '\n';
     }
     for (const auto& [name, tree] : library) {
-      std::cout << (tree.interface ? "subtree " : "mission ") << name << '\n';
+      std::cout << (tree.interface.empty() ? "mission " : "subtree ") << name << '\n';
     }
     for (const IoManifest& platform : registry.ios()) {
       std::cout << "io " << platform.name << '\n';

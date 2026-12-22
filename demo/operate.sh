@@ -36,7 +36,7 @@ poseidon save /dev/stdin < "$POSEIDON/demo/guide/refused.yaml"
 # docs: end refused
 then exit 1; fi 2> refusal.txt
 cat refusal.txt
-grep "node 3 (MoveToWaypoint): no port 'dept'" refusal.txt
+grep "node 4 (MoveToWaypoint): no port 'dept'" refusal.txt
 
 # What the reader changes in an editor.
 change() { sed "$1" first.yaml > changed.yaml && mv changed.yaml first.yaml; }

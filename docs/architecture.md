@@ -94,11 +94,11 @@ that matter to someone who read them.
 | --- | --- | --- |
 | An executor with its own thread and tick source | `Engine::tick(now)`, called by a loop in `main.cpp` | Time is passed in, so a headless flight is repeatable and as fast as the machine |
 | A `core_model` library and a tree store | `TreeDef` in the engine, a `Store` of three calls that keeps text under a revision | The store knows no trees, so a database is one more class |
-| Subtree expansion inside the compiler | `expand` runs before `compile` | The compiler, the engine and node IDs did not change |
+| Subtree expansion inside the compiler | `expand` runs before `compile` | The compiler sees one tree, in which a use is a node with one child |
 | A configuration component, settings over the API | The platform file's `core:` map, read at start | No client has needed to change a setting live |
 | The Core waits for the platform to report its identity | `id` and `name` in the platform file | No platform reports one yet |
 | `Parallel` succeeds on all, any or a subset | On all, or on as many as `successes` says. `failures` ends it on so many failures | Decided: any and some. That it is a count is a default |
-| A live edit keeps a node whose chain of parents is unchanged | It keeps every node whose ID and type are still there | The Core holds each node's progress |
+| A live edit keeps a node whose chain of parents is unchanged | It keeps every node whose path and type are still there | The Core holds each node's progress |
 | Write-conflict mode is a setting | A second write to a command key in a tick is refused, unless the first writer has ended and the next step takes over (ADR 0009, row 10b) | One rule to learn |
 | A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it becomes a constraint from the platform's plugin (ADR 0006) |
 | Typed ports from a closed type system | The value form, type descriptions with defaults and a hash, typed port members, every type in a file, on the wire and in the CLI. A position is a `marine.LocalPosition2D` | Decided: ADR 0004, build order 3 |
@@ -122,7 +122,7 @@ flowchart LR
 | # | PR | ADR | Why here |
 | --- | --- | --- | --- |
 | 1 to 3 | Types. **Built**, but for `set`, `map` (#40) and `expected` (#39, with 5) | 0004 | Every later contract carries typed values |
-| 4, 5 | Mission identity. **Built**: hash, store, save over the API. Next: node paths | 0005 | Resume and peer tasking name a mission by hash |
+| 4, 5 | Mission identity. **Built**: hash, store, save over the API, node paths. Next: arguments and result (#31) | 0005 | Resume and peer tasking name a mission by hash |
 | 6 | API thread. **Built** | 0008 | Save compiles and writes to disk, which the tick must not pay for |
 | 7 | Authority | 0003 | Constraints need a supervisor |
 | 8 | Constraints | 0006 | Removes `PlatformReady` and `max_seconds` from where they are |

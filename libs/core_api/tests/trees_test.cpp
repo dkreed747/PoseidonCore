@@ -25,6 +25,9 @@ constexpr const char* kMissionFull =
     "a mission has at most 10000 nodes, 100 levels and 4 MiB of port bindings, subtrees written "
     "out";
 
+constexpr const char* kWholeFull =
+    "the keys, ports and paths take more than 4 MiB with subtrees written out\n";
+
 struct Leg : Action {
   Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
 };
@@ -83,7 +86,7 @@ struct TreesTest : testing::Test {
   // Saves the subtree `Chorus`: 21 nodes that take 1.2 MB, from a file of 60 KB.
   void save_chorus() {
     std::string file =
-        "tree: Chorus\nkind: subtree\ninterface: { inputs: { text: { type: string, "
+        "tree: Chorus\ninterface: { inputs: { text: { type: string, "
         "default: " +
         std::string(60'000, 'a') + " } } }\nroot:\n  type: Sequence\n  children:\n";
     for (int part = 0; part < 20; ++part) {
@@ -92,17 +95,17 @@ struct TreesTest : testing::Test {
     save(file, 0);
   }
   // An edit of the revision there is now: takes these nodes out, then adds `type` so many times.
-  std::optional<api::Trees::Edit> change(const std::vector<std::uint32_t>& out, int times,
+  std::optional<api::Trees::Edit> change(const std::vector<std::string>& out, int times,
                                          const std::string& type) {
     msg::EditTreeRequest request;
     request.set_library_id(mission);
     request.set_base_revision(revision());
-    for (const std::uint32_t node : out) {
+    for (const std::string& node : out) {
       request.add_ops()->mutable_remove()->set_node(node);
     }
     for (; times > 0; --times) {
       msg::InsertNode& insert = *request.add_ops()->mutable_insert();
-      insert.set_parent(1);
+      insert.set_parent("1");
       insert.mutable_node()->set_type(type);
     }
     EXPECT_LT(request.ByteSizeLong(), 2048);
@@ -110,11 +113,11 @@ struct TreesTest : testing::Test {
     return trees.edit(request, reply, flown);
   }
   // An edit of the revision there is now, that adds one leg for each parent.
-  std::optional<api::Trees::Edit> add_legs(const std::vector<std::uint32_t>& parents) {
+  std::optional<api::Trees::Edit> add_legs(const std::vector<std::string>& parents) {
     msg::EditTreeRequest request;
     request.set_library_id(mission);
     request.set_base_revision(revision());
-    for (const std::uint32_t parent : parents) {
+    for (const std::string& parent : parents) {
       msg::InsertNode& insert = *request.add_ops()->mutable_insert();
       insert.set_parent(parent);
       insert.mutable_node()->set_type("Leg");
@@ -147,14 +150,14 @@ struct TreesTest : testing::Test {
     return deleted;
   }
   void edit_it() {
-    if (const auto edit = add_legs({1})) {
+    if (const auto edit = add_legs({"1"})) {
       trees.keep(mission, edit->draft);
     }
   }
 };
 
 TEST_F(TreesTest, ChangesADraftOnlyWhenTheEditIsKept) {
-  const auto edit = add_legs({1});
+  const auto edit = add_legs({"1"});
   if (!edit) {
     FAIL() << reply.header().message();
   }
@@ -167,12 +170,12 @@ TEST_F(TreesTest, ChangesADraftOnlyWhenTheEditIsKept) {
 }
 
 TEST_F(TreesTest, AppliesAllOpsOfAnEditOrNone) {
-  EXPECT_FALSE(add_legs({1, 9}));
-  EXPECT_EQ(reply.header().message(), "insert: no such parent");
+  EXPECT_FALSE(add_legs({"1", "9"}));
+  EXPECT_EQ(reply.header().message(), "insert: no such node");
   EXPECT_EQ(reply.assigned_size(), 0);
-  const auto edit = add_legs({1});
+  const auto edit = add_legs({"1"});
   ASSERT_TRUE(edit);
-  EXPECT_EQ(reply.assigned(0), 3);  // the refused edit used up no ID
+  EXPECT_EQ(reply.assigned(0), "3");  // the refused edit used up no ID
 }
 
 // Each insert alone is allowed, and the tree stays small. The work of all of them is what counts.
@@ -182,12 +185,12 @@ TEST_F(TreesTest, RefusesAnEditThatAddsTooManyNodesThoughItTakesThemAwayAgain) {
   request.set_base_revision(1);
   for (int times = 0; times < 2; ++times) {
     msg::InsertNode& insert = *request.add_ops()->mutable_insert();
-    insert.set_parent(1);
+    insert.set_parent("1");
     insert.mutable_node()->set_type("Sequence");
     for (int leg = 0; leg < 6000; ++leg) {
       insert.mutable_node()->add_children()->set_type("Leg");
     }
-    request.add_ops()->mutable_remove()->set_node(3);  // the Sequence of the first insert
+    request.add_ops()->mutable_remove()->set_node("3");  // the Sequence of the first insert
   }
   EXPECT_FALSE(trees.edit(request, reply, flown));
   EXPECT_EQ(reply.header().message(), kEditFull);
@@ -195,7 +198,7 @@ TEST_F(TreesTest, RefusesAnEditThatAddsTooManyNodesThoughItTakesThemAwayAgain) {
 
 TEST_F(TreesTest, RefusesTheEditThatMakesAMissionTooLargeAndStillTakesOneThatDoesNot) {
   save_chorus();
-  std::vector<std::uint32_t> added;
+  std::vector<std::string> added;
   for (int times = 0; times < 3; ++times) {
     const auto edit = change({}, 1, "Chorus");
     if (!edit) {
@@ -206,8 +209,8 @@ TEST_F(TreesTest, RefusesTheEditThatMakesAMissionTooLargeAndStillTakesOneThatDoe
   }
   const std::string before = now().SerializeAsString();
   EXPECT_FALSE(change({}, 1, "Chorus"));
-  EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
-  EXPECT_EQ(reply.header().message(), kMissionFull);
+  EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_EQ(reply.header().message(), kWholeFull);
   EXPECT_EQ(reply.assigned_size(), 0);
   EXPECT_EQ(reply.revision(), 4);
   EXPECT_EQ(now().SerializeAsString(), before);
@@ -216,15 +219,81 @@ TEST_F(TreesTest, RefusesTheEditThatMakesAMissionTooLargeAndStillTakesOneThatDoe
   EXPECT_TRUE(change({added[0]}, 0, ""));
 }
 
-// The request is small, and what it names is not: 100 times 1.2 MB. The op that passes the limit is
-// refused, not the edit once all of it is in memory.
-TEST_F(TreesTest, RefusesASmallEditAtTheInsertWhoseSubtreesAreTooLarge) {
+// The request is small, and what it names is not: 100 times 1.2 MB. It is refused at the limit, not
+// once all of it is in memory.
+TEST_F(TreesTest, RefusesASmallEditWhoseSubtreesAreTooLarge) {
   save_chorus();
   EXPECT_FALSE(change({}, 100, "Chorus"));
-  EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
-  EXPECT_EQ(reply.header().message(), kEditFull);
+  EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_EQ(reply.header().message(), kWholeFull);
   EXPECT_EQ(reply.assigned_size(), 0);
   EXPECT_EQ(revision(), 1);
+}
+
+// The mission names the subtree by its hash, so an edit changes only what the mission says of it.
+TEST_F(TreesTest, EditsASubtreeThroughTheNodeThatUsesIt) {
+  save(
+      "tree: Echo\ninterface: { inputs: { text: string } }\n"
+      "root: { type: Sequence, children: [{ type: Say, ports: { text: $text } }] }\n",
+      0);
+  mission = save(
+      "tree: song\nroot: { type: Sequence, children: [{ type: Echo, ports: { text: la } "
+      "}] }\n",
+      0);
+  const auto set = [this](const std::string& node, const std::string& text) {
+    msg::EditTreeRequest request;
+    request.set_library_id(mission);
+    request.set_base_revision(revision());
+    msg::SetPort& change = *request.add_ops()->mutable_set();
+    change.set_node(node);
+    change.mutable_binding()->set_port("text");
+    change.mutable_binding()->mutable_literal()->set_string_value(text);
+    reply.Clear();
+    return trees.edit(request, reply, flown);
+  };
+  const auto edit = set("2", "lo");
+  if (!edit) {
+    FAIL() << reply.header().message();
+  }
+  trees.keep(mission, edit->draft);
+  const msg::NodeDefinition echo = now().root().children(0);
+  EXPECT_EQ(echo.path(), "2");
+  EXPECT_EQ(echo.ports(0).literal().string_value(), "lo");
+  const msg::NodeDefinition& say = echo.children(0).children(0);
+  EXPECT_EQ(say.path(), "2/2");
+  EXPECT_EQ(say.ports(0).literal().string_value(), "lo");
+
+  EXPECT_FALSE(set("2/2", "ho"));
+  EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_EQ(
+      reply.header().message(),
+      "set: node 2/2 is inside Echo, which stays as it was saved. Name node 2, which uses it");
+  EXPECT_FALSE(set("1/2", "ho"));  // node 1 is a Sequence
+  EXPECT_EQ(reply.header().message(), "set: no such node");
+  EXPECT_FALSE(set("7/2", "ho"));
+  EXPECT_EQ(reply.header().message(), "set: no such node");
+  EXPECT_FALSE(add_legs({"2/1"}));
+  EXPECT_TRUE(reply.header().message().starts_with("insert: node 2/1 is inside Echo,"));
+  EXPECT_FALSE(change({"2/2"}, 0, ""));
+  EXPECT_TRUE(reply.header().message().starts_with("remove: node 2/2 is inside Echo,"));
+  EXPECT_FALSE(change({"1"}, 0, ""));
+  EXPECT_EQ(reply.header().message(), "remove: the root stays");
+  EXPECT_EQ(revision(), 2);
+}
+
+// A running mission takes no new keys, and keeps those it has.
+TEST_F(TreesTest, TakesASubtreeWithKeysAwayAndNoneIn) {
+  save("tree: Note\nblackboard: { text: string }\nroot: { type: Leg }\n", 0);
+  mission =
+      save("tree: song\nroot: { type: Sequence, children: [{ type: Note }, { type: Leg }] }\n", 0);
+  EXPECT_FALSE(change({}, 1, "Note"));
+  EXPECT_EQ(reply.header().message(),
+            "insert: a subtree with keys of its own cannot be inserted yet");
+  const auto edit = change({"2"}, 0, "");
+  if (!edit) {
+    FAIL() << reply.header().message();
+  }
+  EXPECT_TRUE(edit->tree.keys.contains("Note#2.text"));
 }
 
 TEST_F(TreesTest, CountsWhatAnEditSets) {
@@ -232,7 +301,7 @@ TEST_F(TreesTest, CountsWhatAnEditSets) {
   request.set_library_id(mission);
   request.set_base_revision(1);
   msg::SetPort& set = *request.add_ops()->mutable_set();
-  set.set_node(2);
+  set.set_node("2");
   set.mutable_binding()->set_port("text");
   set.mutable_binding()->set_key(std::string(kMaxSize, 'k'));
   EXPECT_FALSE(trees.edit(request, reply, flown));
@@ -250,7 +319,7 @@ TEST_F(TreesTest, CountsTheFieldsThatALiteralLeavesOut) {
   request.set_library_id(mission);
   request.set_base_revision(2);
   msg::SetPort& set = *request.add_ops()->mutable_set();
-  set.set_node(3);
+  set.set_node("3");
   set.mutable_binding()->set_port("spots");
   msg::ValueList& spots = *set.mutable_binding()->mutable_literal()->mutable_list_value();
   for (int spot = 0; spot < 100'000; ++spot) {
@@ -266,7 +335,7 @@ TEST_F(TreesTest, RefusesANodeWhoseTypeIsTooLongToRepeat) {
 }
 
 TEST_F(TreesTest, DropsTheEditsOfAMissionSavedAgainUnlessItFlies) {
-  const auto edit = add_legs({1});
+  const auto edit = add_legs({"1"});
   if (!edit) {
     FAIL() << reply.header().message();
   }
@@ -280,7 +349,7 @@ TEST_F(TreesTest, DropsTheEditsOfAMissionSavedAgainUnlessItFlies) {
 // Two clients edit while nobody is in control. One read revision 3 before the save dropped it.
 TEST_F(TreesTest, GivesNoRevisionTwiceSoAnEditOfDroppedOnesIsStale) {
   const auto add_leg = [this] {
-    if (const auto edit = add_legs({1})) {
+    if (const auto edit = add_legs({"1"})) {
       trees.keep(mission, edit->draft);
     }
   };
@@ -297,7 +366,7 @@ TEST_F(TreesTest, GivesNoRevisionTwiceSoAnEditOfDroppedOnesIsStale) {
     msg::EditTreeRequest request;
     request.set_library_id(mission);
     request.set_base_revision(old);
-    request.add_ops()->mutable_remove()->set_node(3);
+    request.add_ops()->mutable_remove()->set_node("3");
     reply.Clear();
     EXPECT_FALSE(trees.edit(request, reply, flown));
     EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_STALE_REVISION);
@@ -318,7 +387,7 @@ TEST_F(TreesTest, KeepsTheEditsOfSoManyMissionsAndRefusesAnotherOne) {
   }
   const auto edit_one = [&](std::size_t number) {
     mission = missions[number];
-    const auto edit = add_legs({1});
+    const auto edit = add_legs({"1"});
     if (edit) {
       trees.keep(mission, edit->draft);
     }
@@ -338,7 +407,7 @@ TEST_F(TreesTest, KeepsTheEditsOfSoManyMissionsAndRefusesAnotherOne) {
   for (std::size_t number = 0; number < api::kMaxEdited; ++number) {
     mission = missions[number];
     EXPECT_EQ(revision(), 2);
-    EXPECT_EQ(now().root().children(0).id(), 3);
+    EXPECT_EQ(now().root().children(0).path(), "3");
     EXPECT_TRUE(edit_one(number));
   }
   // Each that flies takes edits all the same, one flight after another, and to an end.
@@ -389,9 +458,9 @@ TEST_F(TreesTest, DeletesANameWithItsEditsButNotWhileItFlies) {
 }
 
 TEST_F(TreesTest, SaysWhichRevisionStaysAndWhatIsPinnedToIt) {
-  save("tree: Two\nkind: subtree\nroot: { type: Sequence, children: [{ type: Leg }] }\n", 0);
+  save("tree: Two\nroot: { type: Sequence, children: [{ type: Leg }] }\n", 0);
   const std::uint32_t user = save("tree: trip\nroot: { type: Two }\n", 0);
-  save("tree: Two\nkind: subtree\nroot: { type: Leg }\n", 0);
+  save("tree: Two\nroot: { type: Leg }\n", 0);
   const auto deleted = erase("Two");
   ASSERT_EQ(deleted.deleted_size(), 1);
   EXPECT_TRUE(deleted.deleted(0).newest());
@@ -401,6 +470,27 @@ TEST_F(TreesTest, SaysWhichRevisionStaysAndWhatIsPinnedToIt) {
   EXPECT_EQ(deleted.kept(0).pinned_by().name(), "trip");
   mission = user;
   EXPECT_EQ(now().root().children_size(), 1);
+}
+
+// Only the edits name it: no saved tree is pinned to it.
+TEST_F(TreesTest, ASubtreeThatEditsUseOutlivesItsNameAndAFullLibrary) {
+  save("tree: Two\nroot: { type: Sequence, children: [{ type: Leg }] }\n", 0);
+  if (const auto edit = change({}, 1, "Two")) {
+    trees.keep(mission, edit->draft);
+  }
+
+  const auto deleted = erase("Two");
+  EXPECT_EQ(deleted.deleted_size(), 0);
+  ASSERT_EQ(deleted.kept_size(), 1);
+  EXPECT_EQ(deleted.kept(0).pinned_by().name(), "route");
+  EXPECT_EQ(deleted.kept(0).pinned_by().revision(), 2);
+  for (int number = 0; number < 300; ++number) {
+    save(std::format("tree: other\nroot: {{ type: Say, ports: {{ text: \"{}\" }} }}\n", number), 0);
+  }
+  EXPECT_TRUE(add_legs({"1"})) << reply.header().message();
+
+  save(0);  // drops the edits, so nothing needs it
+  EXPECT_EQ(erase("Two").deleted_size(), 1);
 }
 
 // The library keeps 256. What flies and what has edits is not what makes room.
