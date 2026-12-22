@@ -99,16 +99,18 @@ set_tests_properties(poseidon_core_refuses_the_plugin_folder_misspelt PROPERTIES
   PASS_REGULAR_EXPRESSION "unknown core setting 'plugin'")
 
 # The catalog lists the tree library, and leaves out what is not a tree: a folder, a file that is
-# no tree, a tree with a node type's name. None of them stops the Core.
+# no tree, a tree with a node type's name. Of two files with one tree's name it takes the first, and
+# names both. None of them stops the Core.
 set(library ${CMAKE_CURRENT_BINARY_DIR}/library)
 file(COPY ${demo}/mission.yaml ${demo}/platform.yaml DESTINATION ${library})
 file(MAKE_DIRECTORY ${library}/folder.yaml)
+file(WRITE ${library}/second.yaml "poseidon: 1\ntree: demo\nroot: { type: Sequence }\n")
 file(WRITE ${library}/sequence.yaml "poseidon: 1\ntree: Sequence\nroot: { type: Sequence }\n")
 add_test(NAME poseidon_core_lists_the_library COMMAND poseidon-core)
 set_tests_properties(poseidon_core_lists_the_library PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_standard>;POSEIDON_TREES=${library}"
   PASS_REGULAR_EXPRESSION
-  "refused: [^\n]*folder.yaml.*refused: [^\n]*platform.yaml.*refused: [^\n]*node type.*mission demo")
+  "refused: [^\n]*folder.yaml.*refused: [^\n]*platform.yaml.*/second.yaml: a second 'demo'. The one in mission.yaml is used\n.*refused: [^\n]*node type.*mission demo")
 add_test(NAME poseidon_core_refuses_a_missing_library COMMAND poseidon-core)
 set_tests_properties(poseidon_core_refuses_a_missing_library PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_standard>;POSEIDON_TREES=${library}/none"
@@ -195,6 +197,15 @@ set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallb
 file(MAKE_DIRECTORY ${api}/state)
 file(WRITE ${api}/restart.yaml "core: { ${named}, state: state }\n")
 file(WRITE ${api}/idle.yaml "core: { ${named}, state: state, restart: idle }\n")
+# A platform file saved as Latin-1: no client could read this Core's name, so it does not start.
+string(ASCII 228 umlaut)
+file(WRITE ${api}/latin1.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: sp${umlaut}htrupp }\n")
+add_test(NAME poseidon_core_refuses_a_name_no_client_can_read COMMAND sh -c
+  "timeout 10 $<TARGET_FILE:poseidon-core> ${api}/latin1.yaml 2>&1; echo exit $?")
+set_tests_properties(poseidon_core_refuses_a_name_no_client_can_read PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${api}/trees"
+  PASS_REGULAR_EXPRESSION "the Core's name must be UTF-8 text of 1 to 64 bytes.*exit 1")
 set(zenoh "scouting: { multicast: { enabled: false } }")
 file(WRITE ${api}/core.json5
   "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
@@ -262,6 +273,20 @@ set_tests_properties(poseidon_core_runs_the_io_named_sim PROPERTIES
   PASS_REGULAR_EXPRESSION "io twin is loaded but does not run.*mission succeeded")
 set_tests_properties(poseidon_core_runs_the_io_named_twin PROPERTIES
   PASS_REGULAR_EXPRESSION "io sim is loaded but does not run.*mission succeeded")
+
+# An Io with a thread of its own, as the plugin guide advises for a slow device, flown headless. Its
+# device keeps its own time, so the flight must too. At the end the device hears that nobody commands.
+set(beat ${CMAKE_CURRENT_BINARY_DIR}/beat)
+add_library(beat_plugin MODULE tests/beat_plugin.cpp)
+target_link_libraries(beat_plugin PRIVATE Poseidon::forge)
+set_target_properties(beat_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${beat}/plugins)
+file(WRITE ${beat}/listen.yaml "poseidon: 1\ntree: listen\nroot: { type: Listen }\n")
+file(WRITE ${beat}/platform.yaml "device: {}\ncore: { real_time: true, track: [example.beat] }\n")
+add_test(NAME poseidon_core_flies_in_real_time
+  COMMAND poseidon-core ${beat}/listen.yaml beat.csv ${beat}/platform.yaml)
+set_tests_properties(poseidon_core_flies_in_real_time PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${beat}/plugins"
+  PASS_REGULAR_EXPRESSION "lamp on\n.*mission succeeded after [.0-9]+ s\n.*lamp off")
 
 # The track's key is a core setting. One that is no telemetry key, or is text, is refused.
 file(WRITE ${twin}/untracked.yaml "sim: {}\ncore: { track: [nav.where] }\n")

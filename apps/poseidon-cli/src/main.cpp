@@ -143,7 +143,7 @@ struct Cli {
       }
     }
     if (names.empty()) {
-      throw std::runtime_error("no Core answers");
+      throw std::runtime_error(poseidon::triton::no_core_answers());
     }
     if (matches == 0) {
       throw std::runtime_error("no Core is '" + wanted + "'. There is" + names);
