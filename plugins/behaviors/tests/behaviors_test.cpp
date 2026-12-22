@@ -254,7 +254,7 @@ TEST_F(Behaviors, APlaceWithoutADepthNeverCompiles) {
     const auto tree = compile({.name = "flat", .keys = {}, .root = node}, registry);
     ASSERT_FALSE(tree.has_value()) << type;
     EXPECT_EQ(tree.error(),
-              std::vector<std::string>{"node 0 (" + type + "): port 'depth' is required"});
+              std::vector<std::string>{"node 1 (" + type + "): port 'depth' is required"});
   }
 }
 
@@ -465,7 +465,7 @@ TEST_F(SurfaceBehaviors, RefuseADepthInsteadOfIgnoringIt) {
   const auto tree = compile({.name = "deep", .keys = {}, .root = node}, registry);
   ASSERT_FALSE(tree.has_value());
   EXPECT_EQ(tree.error(),
-            std::vector<std::string>{"node 0 (MoveToWaypoint): port 'depth' must be left out: a "
+            std::vector<std::string>{"node 1 (MoveToWaypoint): port 'depth' must be left out: a "
                                      "surface vehicle has no depth"});
   // A key's value is seen only as the behavior reads it.
   start("MoveToWaypoint",
@@ -487,7 +487,7 @@ TEST_F(NoDepthSensor, TheUnderwaterBehaviorsNeverCompile) {
                        .children = {}};
     const auto tree = compile({.name = "blind", .keys = {}, .root = node}, registry);
     ASSERT_FALSE(tree.has_value()) << type;
-    const std::string where = "node 0 (" + type + "): port ";
+    const std::string where = "node 1 (" + type + "): port ";
     EXPECT_EQ(tree.error(),
               (std::vector<std::string>{
                   where + "'vehicle_depth' needs key 'nav.depth', which nothing declares",
