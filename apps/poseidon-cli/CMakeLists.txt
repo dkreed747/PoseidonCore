@@ -25,7 +25,7 @@ file(WRITE ${cli}/saving.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, state: state }\n")
 # A second library, whose only mission flies for minutes: library ID 1, which was DriftFor's.
 file(WRITE ${cli}/trees/few/slow.yaml
-  "poseidon: 1\ntree: slow\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: slow\nrole: scout\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
 # A third, for a Core whose one plugin has a port narrower than a value, an int too large for it,
 # and a port with structs inside a struct.
 add_library(count_plugin MODULE tests/count_plugin.cpp)
@@ -38,7 +38,7 @@ file(WRITE ${cli}/count/signs.yaml
 # Two more Cores with one name, which share the first one's router.
 set(twin 6b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
 set(other 7b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
-file(WRITE ${cli}/twin.yaml "core: { id: ${twin}, name: auv2, kind: scout }\n")
+file(WRITE ${cli}/twin.yaml "core: { id: ${twin}, name: auv2 }\n")
 file(WRITE ${cli}/other.yaml "core: { id: ${other}, name: auv2 }\n")
 set(zenoh "scouting: { multicast: { enabled: false } }")
 # What deploy/ ships, on local ports: two Cores, each its own router, and the client of a team.
@@ -58,7 +58,9 @@ file(WRITE ${cli}/peer.json5 "{ mode: 'peer', ${zenoh},
   listen: { endpoints: ['tcp/127.0.0.1:0'] }, connect: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
 file(WRITE ${cli}/client.json5
   "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
-# A client that loses every batch of events, and one whose question for the state is lost.
+file(WRITE ${cli}/ipv6.json5
+  "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/[::1]:17448'] } }\n")
+# Clients that lose every batch of events, the question for the state, and the stop.
 function(losing file message flow key)
   file(WRITE ${cli}/${file}.json5 "{ mode: 'client', ${zenoh},
     connect: { endpoints: ['tcp/127.0.0.1:17448'] },
@@ -69,6 +71,7 @@ function(losing file message flow key)
 endfunction()
 losing(lossy put ingress status/events)
 losing(stateless query egress execution/state)
+losing(stopless query egress execution/stop)
 add_executable(cli_tests tests/cli_test.cpp)
 target_compile_definitions(cli_tests PRIVATE CORE="$<TARGET_FILE:poseidon-core>"
   POSEIDON="$<TARGET_FILE:poseidon>" CLI_DIR="${cli}" PLUGINS="${PROJECT_BINARY_DIR}/plugins"

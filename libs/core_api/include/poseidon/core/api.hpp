@@ -16,8 +16,7 @@ namespace poseidon {
 // Who this Core is on the network.
 struct Identity {
   std::string id;    // a UUID as text, 8-4-4-4-12 lowercase hexadecimal digits
-  std::string name;  // 1 to 64 letters, digits, '_' and '-', and so is the kind
-  std::string kind;  // what sort of participant, in its owner's words. Empty: not said
+  std::string name;  // UTF-8 text of 1 to 64 bytes, without control characters
 };
 
 // The Core's API on Zenoh, under poseidon/<id>/v1: the catalog, the mission library, reading
@@ -36,7 +35,7 @@ class Api {
   // the least when it has nothing to do.
   // It calls `recorded` before it answers a start or a stop. That returns once the restart record
   // says what the last tick left flying, or has failed to.
-  // Throws std::invalid_argument on an id that is not a UUID or a bad name or kind, and what Zenoh
+  // Throws std::invalid_argument on an id or a name that Identity does not allow, and what Zenoh
   // throws.
   Api(const Registry& registry, MissionLibrary& library, const Identity& identity,
       const Tree& fallback, double watchdog_seconds, std::function<void()> beat,

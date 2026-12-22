@@ -7,7 +7,6 @@
 #include <format>
 #include <iterator>
 #include <limits>
-#include <regex>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -86,11 +85,6 @@ bool names(const NodeDef& node, const std::string& tree) {
 }
 
 }  // namespace
-
-bool is_name(const std::string& text) {
-  static const std::regex kName{"[A-Za-z0-9_-]{1,64}"};
-  return std::regex_match(text, kName);
-}
 
 std::string misnamed(const std::string& name, const Registry& registry) {
   if (!is_name(name)) {

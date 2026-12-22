@@ -10,6 +10,8 @@ A mission is one file. This one drives to two points, three metres down:
 - ``poseidon: 1`` is the version of the file format, and ``tree`` the mission's name.
 - ``root`` is the one node at the top. A node has a ``type``, its ``ports``, which are what it is told,
   and its ``children``.
+- ``role: scout``, beside ``tree``, is what a robot that flies this mission is to its team. A mission
+  without one gives none. ``poseidon state`` prints it.
 - A ``Sequence`` runs its children in order. ``MoveToWaypoint`` drives, and is done when it is there.
 
 Fly it

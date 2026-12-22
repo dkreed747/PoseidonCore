@@ -110,6 +110,31 @@ TEST(Yaml, AMissionFileBecomesADefinition) {
   EXPECT_TRUE(std::holds_alternative<Unbound>(second.at("done")));
 }
 
+TEST(Yaml, AMissionGivesARoleAndASubtreeDoesNot) {
+  const auto read = [](const std::string& fields) {
+    return from_yaml("poseidon: 1\ntree: search\n" + fields + "\nroot: { type: Sequence }\n");
+  };
+  const auto def = read("role: scout");
+  ASSERT_TRUE(def.has_value());
+  EXPECT_EQ(def->role, "scout");
+  EXPECT_TRUE(from_yaml(to_yaml(*def)) == def) << to_yaml(*def);
+  EXPECT_EQ(read("")->role, std::nullopt);
+  EXPECT_EQ(compile(*expand(*def, {}, make_registry()), make_registry())->role, "scout");
+
+  const std::string refused =
+      "line 3: the file has a bad 'role': it is 1 to 64 letters, digits, '_' and '-'";
+  for (const std::string& bad :
+       {std::string{"a b"}, std::string{"''"}, std::string{}, std::string{"~"},
+        std::string{"[scout]"}, std::string{"sp\xe4her"}, std::string(65, 'x')}) {
+    const auto none = read("role: " + bad);
+    ASSERT_FALSE(none.has_value()) << bad;
+    EXPECT_EQ(none.error(), std::vector{refused}) << bad;
+  }
+  EXPECT_EQ(read("role: scout\nkind: subtree").error(),
+            std::vector<std::string>{
+                "line 1: the file is a subtree with a 'role', which only a mission gives"});
+}
+
 TEST(Yaml, AMissionRoundTripsAndStillCompiles) {
   const auto def = from_yaml(kSurvey);
   ASSERT_TRUE(def.has_value());

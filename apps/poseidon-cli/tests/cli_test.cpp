@@ -12,6 +12,7 @@
 #include <future>
 #include <memory>
 #include <regex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -19,6 +20,15 @@
 #include "poseidon/triton/client.hpp"
 
 namespace {
+
+// What a stop says when nobody answered for two seconds, and what it adds when it never got to
+// the point of sending.
+constexpr const char* kWaiting =
+    "poseidon: the stop is not confirmed yet. Still trying. The platform's own stop works without "
+    "the Core\n";
+constexpr const char* kNotSent =
+    "poseidon: no stop was sent. The robot may still be flying. If you cannot reach it, stop it at "
+    "its platform\n";
 
 // A Core for as long as this lives: the shell prints its process ID and becomes the Core.
 struct Core {
@@ -531,11 +541,6 @@ TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {
       EXPECT_NE(printed.find(each), std::string::npos) << printed;  // in the order they answer
     }
   }
-  // Only the first twin's file gives it a kind.
-  const std::string listed = done("cores");
-  EXPECT_TRUE(std::regex_search(listed, std::regex{TWIN_A "  core [0-9.]+  kind scout\n"}))
-      << listed;
-  EXPECT_TRUE(std::regex_search(listed, std::regex{TWIN_B "  core [0-9.]+\n"})) << listed;
   EXPECT_EQ(done("--core " TWIN_A " start hop"), "auv2: hop started\n");
   await("--core " TWIN_A " state", "hop succeeded");
   EXPECT_EQ(done("--core " TWIN_B " state"), "idle, 0 faults\n");  // the twin flew, nobody else
@@ -580,10 +585,72 @@ TEST_F(CliTest, ReachesEachCoreWhenTheOtherIsDown) {
   // The one that answers is not the one there is: this stop may be meant for the other.
   const auto [code, printed] = poseidon("stop");
   EXPECT_EQ(code, 1);
-  EXPECT_EQ(
-      printed,
-      "poseidon: $ZENOH_CONFIG lists several Cores. Choose one with --core. Only auv2 (" TWIN_A
-      ") answers\n");
+  EXPECT_TRUE(printed.ends_with(
+      std::string{
+          "poseidon: $ZENOH_CONFIG lists several Cores. Choose one with --core. Only auv2 (" TWIN_A
+          ") answers\n"} +
+      kNotSent))
+      << printed;
+}
+
+// The Core is there, but the stop never gets to it.
+TEST_F(CliTest, SaysThatItKeepsTryingAStopThatGetsNoAnswer) {
+  await("state", "idle");
+  setenv("ZENOH_CONFIG", CLI_DIR "/stopless.json5", 1);
+  const auto [code, printed] = poseidon("--core auv1 stop");
+  EXPECT_EQ(code, 1);
+  EXPECT_TRUE(printed.starts_with(std::string{kWaiting} + "poseidon: auv1: no Core answers on "))
+      << printed;
+  EXPECT_TRUE(
+      printed.ends_with("\nposeidon: the stop is not confirmed. The robot may still be flying: "
+                        "`poseidon --core auv1 watch` shows it. If that gets no answer, stop it at "
+                        "its platform\n"))
+      << printed;
+}
+
+TEST_F(CliTest, StopsARobotThatWakesWhileTheStopIsTried) {
+  await("state", "idle");
+  done("start demo");
+  kill(core->pid, SIGSTOP);
+  auto stop = std::async(std::launch::async, poseidon, "stop");
+  std::this_thread::sleep_for(std::chrono::seconds{4});
+  kill(core->pid, SIGCONT);
+  EXPECT_EQ(stop.get(), std::pair(0, std::string{kWaiting} + "auv1: stopped\n"));
+  await("state", "demo stopped");
+}
+
+TEST_F(CliTest, HoldsOnToARequestWhileTheLinkIsGone) {
+  namespace msg = poseidon::triton::v1;
+  await("state", "idle");
+  const poseidon::triton::Client client{""};
+  const std::string key = poseidon::triton::key_prefix(client.cores().at(0)) + "execution/stop";
+  const auto send = [&](bool hold_on) {
+    return client.call<msg::StopMissionReply>(key, msg::StopMissionRequest{},
+                                              poseidon::triton::kCommand, hold_on);
+  };
+  core.reset();
+  EXPECT_THROW(static_cast<void>(send(false)), std::runtime_error);
+  auto held = std::async(std::launch::async, send, true);
+  std::this_thread::sleep_for(std::chrono::seconds{3});
+  core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5");
+  EXPECT_EQ(held.get().header().code(), msg::RESULT_CODE_OK);
+}
+
+// The client of one robot, and that one frozen: its port still takes a connection.
+TEST_F(CliTest, SaysSoonThatAStopIsNotConfirmed) {
+  await("state", "idle");
+  kill(core->pid, SIGSTOP);
+  const auto asked = std::chrono::steady_clock::now();
+  const auto [code, printed] = poseidon("stop");
+  const auto took = std::chrono::steady_clock::now() - asked;
+  kill(core->pid, SIGCONT);
+  EXPECT_EQ(code, 1);
+  EXPECT_EQ(printed, std::string{kWaiting} +
+                         "poseidon: no Core answers at tcp/127.0.0.1:17448. It may have ended: its "
+                         "log says why\n" +
+                         kNotSent);
+  EXPECT_LT(took, std::chrono::seconds{15});
+  await("state", "idle");  // awake again before it is told to end
 }
 
 TEST_F(CliTest, WaitsForTheCoreItNames) {
@@ -617,14 +684,30 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
   EXPECT_EQ(code, 1);
   EXPECT_EQ(printed, "auv1: slow is already running\nposeidon: auv1: the Core went silent\n");
   await("state", "slow running");  // awake again: ThreadSanitizer loses a SIGTERM sent too early
+  EXPECT_TRUE(done("state").ends_with("\nits role is scout\n"));
 }
 
 TEST(Cli, SaysThatNoCoreAnswers) {
   setenv("POSEIDON_STATION", CLI_DIR "/station-a", 1);
   setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);  // a router of nobody: it opens, and is alone
-  EXPECT_EQ(CliTest::poseidon("trees").second, "poseidon: no Core answers\n");
+  EXPECT_EQ(CliTest::poseidon("trees").second,
+            "poseidon: no Core answers. It may have ended: its log says why\n");
   setenv("ZENOH_CONFIG", CLI_DIR "/client.json5", 1);  // a client of a Core that is not there
   EXPECT_EQ(CliTest::poseidon("trees").second,
-            "poseidon: cannot reach Zenoh. $ZENOH_CONFIG names its configuration file\n");
+            "poseidon: no Core answers at tcp/127.0.0.1:17448. It may have ended: its log says "
+            "why\n");
+  setenv("ZENOH_CONFIG", CLI_DIR "/team.json5", 1);  // it opens, with nobody there
+  EXPECT_EQ(CliTest::poseidon("trees").second,
+            "poseidon: no Core answers at tcp/127.0.0.1:17448,tcp/127.0.0.1:17449. It may have "
+            "ended: its log says why\n");
+  setenv("ZENOH_CONFIG", CLI_DIR "/ipv6.json5", 1);
+  EXPECT_EQ(poseidon::triton::no_core_answers(),
+            "no Core answers at tcp/[::1]:17448. It may have ended: its log says why");
+  for (const char* bad : {CLI_DIR "/nowhere.json5", CLI_DIR "/trees/hop.yaml"}) {
+    setenv("ZENOH_CONFIG", bad, 1);
+    EXPECT_EQ(CliTest::poseidon("trees").second,
+              std::string{"poseidon: $ZENOH_CONFIG names '"} + bad +
+                  "', which is missing or not a valid Zenoh configuration\n");
+  }
 }
 }  // namespace

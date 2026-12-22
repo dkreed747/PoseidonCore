@@ -296,7 +296,6 @@ TEST_F(ApiTest, ListsWhoItIsAndWhatItCanDo) {
   EXPECT_EQ(identity.participant_id().size(), 16);
   EXPECT_EQ(identity.participant_id().substr(0, 2), "\x0d\x9e");
   EXPECT_EQ(identity.participant_name(), "auv1");
-  EXPECT_EQ(identity.kind(), "scout");
   EXPECT_GT(identity.boot(), 0);
 
   const auto catalog = ask<msg::ListNodesReply>("catalog/nodes");
@@ -419,6 +418,7 @@ TEST_F(ApiTest, ReportsAFailedMissionAndTheFallbackTree) {
   const msg::Summary recovering =
       summary_where([](const msg::Summary& last) { return last.fallback_active(); });
   EXPECT_EQ(recovering.state(), msg::MISSION_STATE_FAILED);
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").role(), "homing");
   // The fallback tree does not block a start, and a stop ends it.
   const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
@@ -433,6 +433,7 @@ TEST_F(ApiTest, ChangesAWaypointOfARunningMissionAndTheRestFliesOn) {
   EXPECT_EQ(tree(route), (std::pair{1U, std::vector<std::uint32_t>{2, 3}}));
   EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").role(), "scout");
 
   msg::EditOp nearer;  // the leg ahead, while the first one is flown
   nearer.mutable_set()->set_node(3);

@@ -1,7 +1,9 @@
 #include "poseidon/core/api/catalog.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <regex>
 #include <stdexcept>
@@ -14,7 +16,8 @@
 
 namespace poseidon::api {
 namespace {
-constexpr std::uint32_t kSchemaRevision = 8;  // 8: kind in catalog/identity
+constexpr std::size_t kMaxName = 64;          // bytes
+constexpr std::uint32_t kSchemaRevision = 8;  // 8: the role in execution/state
 
 // The 16 bytes of a UUID written as text.
 std::string uuid_bytes(const std::string& text) {
@@ -29,9 +32,15 @@ std::string uuid_bytes(const std::string& text) {
   return bytes;
 }
 
-std::invalid_argument misnamed_core(const std::string& setting) {
-  return std::invalid_argument{"the Core's " + setting +
-                               " must be 1 to 64 letters, digits, '_' and '-'"};
+// Whether every client can read this name and print it on one line. Protobuf's own reader is asked
+// about the encoding: it refuses a reply with a string that is not UTF-8, so no client would find
+// this Core, not even to stop it.
+bool readable(const std::string& name) {
+  const auto control = [](unsigned char byte) { return byte < 0x20 || byte == 0x7f; };
+  msg::GetIdentityReply reply;
+  reply.set_participant_name(name);
+  return !name.empty() && name.size() <= kMaxName && std::ranges::none_of(name, control) &&
+         reply.ParseFromString(reply.SerializeAsString());
 }
 
 void describe(msg::NodeManifest& node, const std::string& type, msg::NodeKind kind,
@@ -51,17 +60,12 @@ void describe(msg::NodeManifest& node, const std::string& type, msg::NodeKind ki
 
 Catalog::Catalog(const Registry& registry, const MissionLibrary& library, const Identity& identity)
     : registry_{&registry}, library_{&library} {
-  // A string that is not UTF-8 would hide the Core from every client, and a slow link has no room
-  // for a long one.
-  if (!is_name(identity.name)) {
-    throw misnamed_core("name");
-  }
-  if (!identity.kind.empty() && !is_name(identity.kind)) {
-    throw misnamed_core("kind");
+  if (!readable(identity.name)) {
+    throw std::invalid_argument("the Core's name must be UTF-8 text of 1 to " +
+                                std::to_string(kMaxName) + " bytes, without control characters");
   }
   whoami_.set_participant_id(uuid_bytes(identity.id));
   whoami_.set_participant_name(identity.name);
-  whoami_.set_kind(identity.kind);
   whoami_.set_core_version(std::string{version()});
   whoami_.set_schema_revision(kSchemaRevision);
   whoami_.set_forge_abi_version(kForgeAbi);

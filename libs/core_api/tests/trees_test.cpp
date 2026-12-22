@@ -2,7 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <string>
 #include <vector>
@@ -97,7 +99,7 @@ struct TreesTest : testing::Test {
     }
     EXPECT_LT(request.ByteSizeLong(), 2048);
     reply.Clear();
-    return trees.edit(request, reply);
+    return trees.edit(request, reply, flown);
   }
   // An edit of the revision there is now, that adds one leg for each parent.
   std::optional<api::Trees::Edit> add_legs(const std::vector<std::uint32_t>& parents) {
@@ -110,22 +112,23 @@ struct TreesTest : testing::Test {
       insert.mutable_node()->set_type("Leg");
     }
     reply.Clear();
-    return trees.edit(request, reply);
+    return trees.edit(request, reply, flown);
   }
-  msg::TreeDefinition now() {
+  [[nodiscard]] msg::TreeDefinition now() const {
     msg::GetTreeRequest request;
     request.set_library_id(mission);
     msg::GetTreeReply got;
     trees.get(request, got);
     return got.tree();
   }
-  std::uint32_t revision() { return now().revision(); }
+  [[nodiscard]] std::uint32_t revision() const { return now().revision(); }
 
   Registry registry = nodes();
   MemoryStore store;
   MissionLibrary library{registry, {}, &store};
   api::Trees trees{registry, library};
   std::uint32_t mission = 0;
+  std::uint32_t flown = 0;  // the library ID of the mission that flies, for an edit
   msg::EditTreeReply reply;
 };
 
@@ -165,7 +168,7 @@ TEST_F(TreesTest, RefusesAnEditThatAddsTooManyNodesThoughItTakesThemAwayAgain) {
     }
     request.add_ops()->mutable_remove()->set_node(3);  // the Sequence of the first insert
   }
-  EXPECT_FALSE(trees.edit(request, reply));
+  EXPECT_FALSE(trees.edit(request, reply, flown));
   EXPECT_EQ(reply.header().message(), kEditFull);
 }
 
@@ -211,7 +214,7 @@ TEST_F(TreesTest, CountsWhatAnEditSets) {
   set.set_node(2);
   set.mutable_binding()->set_port("text");
   set.mutable_binding()->set_key(std::string(kMaxSize, 'k'));
-  EXPECT_FALSE(trees.edit(request, reply));
+  EXPECT_FALSE(trees.edit(request, reply, flown));
   EXPECT_EQ(reply.header().message(), kMissionFull);
 }
 
@@ -232,7 +235,7 @@ TEST_F(TreesTest, CountsTheFieldsThatALiteralLeavesOut) {
   for (int spot = 0; spot < 100'000; ++spot) {
     spots.add_items()->mutable_struct_value();
   }
-  EXPECT_FALSE(trees.edit(request, reply));
+  EXPECT_FALSE(trees.edit(request, reply, flown));
   EXPECT_EQ(reply.header().message(), kMissionFull);
 }
 
@@ -275,10 +278,63 @@ TEST_F(TreesTest, GivesNoRevisionTwiceSoAnEditOfDroppedOnesIsStale) {
     request.set_base_revision(old);
     request.add_ops()->mutable_remove()->set_node(3);
     reply.Clear();
-    EXPECT_FALSE(trees.edit(request, reply));
+    EXPECT_FALSE(trees.edit(request, reply, flown));
     EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_STALE_REVISION);
     EXPECT_EQ(reply.revision(), 5);
   }
+}
+
+TEST_F(TreesTest, KeepsTheEditsOfSoManyMissionsAndRefusesAnotherOne) {
+  std::vector<std::uint32_t> missions;
+  const auto route = [](std::size_t number) {
+    return std::format("tree: route{}\nroot: {{ type: Sequence, children: [{{ type: Leg }}] }}\n",
+                       number);
+  };
+  for (std::size_t number = 0; number <= api::kMaxEditedFlying; ++number) {
+    missions.push_back(save(route(number), 0));
+    mission = missions.back();
+    EXPECT_EQ(now().root().children_size(), 1);  // read, which takes none of the places
+  }
+  const auto edit_one = [&](std::size_t number) {
+    mission = missions[number];
+    const auto edit = add_legs({1});
+    if (edit) {
+      trees.keep(mission, edit->draft);
+    }
+    return edit.has_value();
+  };
+  for (std::size_t number = 0; number < api::kMaxEdited; ++number) {
+    EXPECT_TRUE(edit_one(number)) << reply.header().message();
+  }
+  EXPECT_FALSE(edit_one(api::kMaxEdited));
+  EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_TRUE(reply.header().message().starts_with(
+      "this Core keeps the edits of at most 16 missions, and has those of route0@"))
+      << reply.header().message();
+  EXPECT_EQ(revision(), 1);  // it still reads, and starts, as it was saved
+
+  // All the edits are there, with their node IDs, and each mission takes more.
+  for (std::size_t number = 0; number < api::kMaxEdited; ++number) {
+    mission = missions[number];
+    EXPECT_EQ(revision(), 2);
+    EXPECT_EQ(now().root().children(0).id(), 3);
+    EXPECT_TRUE(edit_one(number));
+  }
+  // Each that flies takes edits all the same, one flight after another, and to an end.
+  for (std::size_t number = api::kMaxEdited; number < api::kMaxEditedFlying; ++number) {
+    flown = missions[number];
+    EXPECT_TRUE(edit_one(number)) << reply.header().message();
+    EXPECT_TRUE(edit_one(number)) << reply.header().message();
+    EXPECT_FALSE(edit_one(api::kMaxEditedFlying));  // on the ground
+  }
+  flown = missions[api::kMaxEditedFlying];
+  EXPECT_FALSE(edit_one(api::kMaxEditedFlying));
+  EXPECT_TRUE(reply.header().message().starts_with("this Core keeps the edits of at most 32"));
+  flown = 0;
+  for (std::size_t number = 0; number <= api::kMaxEdited; ++number) {
+    save(route(number), 0);  // drops its edits, and so makes room
+  }
+  EXPECT_TRUE(edit_one(api::kMaxEdited)) << reply.header().message();
 }
 
 }  // namespace

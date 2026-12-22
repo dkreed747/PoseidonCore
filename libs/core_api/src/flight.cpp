@@ -6,20 +6,19 @@
 
 namespace poseidon::api {
 
-Flight::Flight(std::uint32_t boot, const Tree& fallback)
-    : shapes_{std::vector<Shown>{}, shape_of(fallback)} {
+Flight::Flight(std::uint32_t boot, const Tree& fallback) : shapes_{Shape{}, shape_of(fallback)} {
   summary_.set_boot(boot);
   summary_.set_state(msg::MISSION_STATE_IDLE);
   batch_.set_boot(boot);
 }
 
 // A tree whose nodes have no IDs, the fallback tree, shows them as their index plus one.
-std::vector<Flight::Shown> Flight::shape_of(const Tree& tree) {
-  std::vector<Shown> shape;
-  shape.reserve(tree.nodes.size());
+Flight::Shape Flight::shape_of(const Tree& tree) {
+  Shape shape{.role = tree.role, .nodes = {}};
+  shape.nodes.reserve(tree.nodes.size());
   for (const Tree::Node& node : tree.nodes) {
-    const auto place = static_cast<std::uint32_t>(shape.size() + 1);
-    shape.push_back({.id = node.id != 0 ? node.id : place, .leaf = node.children.empty()});
+    const auto place = static_cast<std::uint32_t>(shape.nodes.size() + 1);
+    shape.nodes.push_back({.id = node.id != 0 ? node.id : place, .leaf = node.children.empty()});
   }
   return shape;
 }
@@ -57,7 +56,7 @@ Taken Flight::start(Engine& engine, Start& wanted) {
   if (now != 0) {
     return {.code = msg::RESULT_CODE_BUSY, .why = "another mission is running", .running = now};
   }
-  std::vector<Shown> shape = shape_of(wanted.tree);
+  Shape shape = shape_of(wanted.tree);
   try {
     engine.start(std::move(wanted.tree));
   } catch (const std::exception& error) {  // a node that cannot be made: nothing changed
@@ -73,7 +72,7 @@ Taken Flight::edit(Engine& engine, Edit& wanted) {
   if (flying(engine) != wanted.library_id) {
     return {};
   }
-  std::vector<Shown> shape = shape_of(wanted.tree);
+  Shape shape = shape_of(wanted.tree);
   try {
     if (!engine.edit(std::move(wanted.tree))) {  // no op changes a key: a bug in the Core
       return {.code = msg::RESULT_CODE_INTERNAL,
@@ -109,6 +108,11 @@ msg::ChangeEventBatch Flight::record(const std::vector<Event>& events) {
 
 void Flight::show(msg::GetMissionStateReply& reply) const {
   *reply.mutable_summary() = summary_;
+  if (summary_.fallback_active()) {
+    reply.set_role(shapes_[1].role);
+  } else if (summary_.state() == msg::MISSION_STATE_RUNNING) {
+    reply.set_role(shapes_[0].role);
+  }
   for (const auto& [node, status] : statuses_) {
     msg::NodeStatusChanged& known = *reply.add_nodes();
     known.set_node(node);
@@ -152,7 +156,7 @@ void Flight::note(const PhaseChanged& changed) {
 
 // How the events show the node at that index of the tree being ticked.
 const Flight::Shown& Flight::shown(std::size_t index) const {
-  return shapes_.at(summary_.fallback_active() ? 1 : 0).at(index);
+  return shapes_.at(summary_.fallback_active() ? 1 : 0).nodes.at(index);
 }
 
 // One thing the engine did, as change events.
@@ -179,7 +183,7 @@ void Flight::note(const Event& event) {
   } else if (std::holds_alternative<Edited>(event)) {
     shapes_[0] = std::move(edited_);  // the events before it named the nodes as they were
     std::set<std::uint32_t> left;
-    for (const Shown& node : shapes_[0]) {
+    for (const Shown& node : shapes_[0].nodes) {
       left.insert(node.id);
     }
     std::erase_if(statuses_, [&left](const auto& known) { return !left.contains(known.first); });

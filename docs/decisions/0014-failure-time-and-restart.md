@@ -46,7 +46,7 @@ flowchart LR
 | 13 | It is made before the engine, starts counting at the first tick, and guards the headless flight too | A slow start is no hang. A node whose stop blocks at shutdown is. A hung flight in CI fails in seconds |
 | 13a | Told to end, the Core stops the mission under the tick's limit. Then it closes the API, waits for the disk and destroys each `Io`, for five times `watchdog_seconds` at most: longer than that, it says so and aborts | The vehicle is safe by then, so a slow save is worth the wait. A Core that never finishes closing must still end |
 | 14 | A tick that runs past its period skips the ticks it ran over, and raises a fault, `the tick overran its period: N skipped` | Catching up sends a burst of commands built from one stale reading |
-| 15 | A served tick's time is the steady clock's at its start. The headless flight counts ticks | An age, a Timeout and the time limit count seconds whatever the ticks did. A flight with no clock repeats |
+| 15 | A served tick's time is the steady clock's at its start. The headless flight counts ticks, unless the core setting `real_time` gives it the same clock: an Io with a thread keeps the time of its device | An age, a Timeout and the time limit count seconds whatever the ticks did. A flight with no clock repeats |
 
 ## Restart
 

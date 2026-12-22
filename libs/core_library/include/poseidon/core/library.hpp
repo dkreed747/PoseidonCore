@@ -54,9 +54,6 @@ class FolderStore : public Store {
   std::filesystem::path folder_;
 };
 
-// Whether this can name a tree, a robot or a kind of robot: 1 to 64 letters, digits, '_' and '-'.
-bool is_name(const std::string& text);
-
 // Why no tree can be saved under this name, or nothing. The name is part of a file's name and of a
 // revision's key, and a node type's would hide that node.
 std::string misnamed(const std::string& name, const Registry& registry);

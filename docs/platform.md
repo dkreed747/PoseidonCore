@@ -235,6 +235,11 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   names each key that had none in the whole flight. Without `track` the
   track has the time and the running behavior only, the Core says so, and `demo/plot.py` has no
   position to draw. A Core that serves the API ignores it.
+- `real_time: true` under `core:` has `poseidon-core <mission.yaml> <track.csv> <platform.yaml>`
+  tick ten times a second by the clock, as a Core that serves the API always does. Set it when an Io
+  has a thread of its own, such as one for a real device: without it the ticks run as fast as the
+  machine, and what the device said is past its max age at once. Nobody can stop such a flight but by
+  ending the process, so it is for the bench and for CI, not for the water.
 - `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends itself:
   2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A client
   that stops reading its replies loses its link after half of it, 5 s at most, so more seconds help

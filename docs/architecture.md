@@ -90,7 +90,7 @@ that matter to someone who read them.
 | A `core_model` library and a tree store | `TreeDef` in the engine, a `Store` of two calls that keeps text under a revision | The store knows no trees, so a database is one more class |
 | Subtree expansion inside the compiler | `expand` runs before `compile` | The compiler, the engine and node IDs did not change |
 | A configuration component, settings over the API | The platform file's `core:` map, read at start | No client has needed to change a setting live |
-| The Core waits for the platform to report its identity | `id`, `name` and `kind` in the platform file | No platform reports one yet |
+| The Core waits for the platform to report its identity | `id` and `name` in the platform file | No platform reports one yet |
 | `Parallel` succeeds on all, any or a subset | On all, or on as many as `successes` says. `failures` ends it on so many failures | Decided: any and some. That it is a count is a default |
 | A live edit keeps a node whose chain of parents is unchanged | It keeps every node whose ID and type are still there | The Core holds each node's progress |
 | Write-conflict mode is a setting | A second write to a command key in a tick is refused, unless the first writer has ended and the next step takes over (ADR 0009, row 10b) | One rule to learn |

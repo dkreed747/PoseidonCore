@@ -35,12 +35,17 @@ struct TreeDef {
   std::string name;
   std::map<std::string, Type, std::less<>> keys;  // the tree's private blackboard keys
   NodeDef root;
+  // Set on a mission that gives one: what a robot that flies it is to its team, such as "scout".
+  std::optional<std::string> role = std::nullopt;
   // Set on a subtree: the ports it shows the tree that uses it. A mission has none.
   std::optional<std::vector<Port>> interface = std::nullopt;
   // Set when its file is no tree. The name is taken all the same, and expand refuses it.
   std::optional<Refused> refused = std::nullopt;
   bool operator==(const TreeDef&) const = default;
 };
+
+// Whether this can be the name of a tree or a role: 1 to 64 letters, digits, '_' and '-'.
+bool is_name(const std::string& text);
 
 // The most nodes one tree may hold and the most levels it may have, as text and once its
 // subtrees are expanded.
@@ -114,7 +119,8 @@ struct Tree {
     std::vector<std::size_t> children;
     std::uint32_t id = 0;
   };
-  std::string name;  // its definition's
+  std::string name;  // its definition's, and so is the role
+  std::string role;
   std::map<std::string, Type, std::less<>> keys;
   std::vector<Node> nodes;
 };
