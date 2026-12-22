@@ -108,16 +108,25 @@ TEST(Track, RefusesATargetThatCannotBe) {
 
 TEST(Detector, SeesTheTargetWithinItsRangeOnly) {
   sim::Detector detector{{.center = kCenter, .speed = 0}, 100};
-  const auto before = std::chrono::system_clock::now();
   const Contact near = sighting(detector, 3, marine::to_geo(kCenter, {.north = 99, .east = 0}));
   EXPECT_EQ(near.id, 1);
   EXPECT_EQ(near.position, kCenter);
-  EXPECT_GE(near.seen, before);
-  EXPECT_LE(near.seen, std::chrono::system_clock::now());
   EXPECT_FALSE(detector.look(4, marine::to_geo(kCenter, {.north = 0, .east = 101})).has_value());
   const Contact again = sighting(detector, 5, kCenter);
-  EXPECT_EQ(again.id, 1);
-  EXPECT_EQ(again.seen - near.seen, std::chrono::seconds{2});
+  EXPECT_EQ(again, near);
+}
+
+TEST(Detector, ReportsTheCourseAndTheSpeedOfTheTarget) {
+  const Target target{.center = kCenter, .speed = 1.5, .seed = 3};
+  sim::Detector detector{target, kEverywhere};
+  Track track{target};
+  for (int now = 0; now < 100; now += 5) {
+    const Contact contact = sighting(detector, now, kCenter);
+    const Track::Point there = track.at(now);
+    EXPECT_EQ(contact.position, there.position);
+    EXPECT_EQ(contact.course, there.course);
+    EXPECT_EQ(contact.speed, 1.5);
+  }
 }
 
 // Two Cores of one world: each has a clock of its own, that began when it did, and its own origin.
@@ -125,13 +134,14 @@ TEST(Detector, TwoCoresStartedApartSeeOneTargetWhenItsStartIsAWallTime) {
   const Target target{.center = kCenter, .speed = 2, .starts = ago(std::chrono::hours{1})};
   sim::Detector first{target, kEverywhere};
   sim::Detector second{target, kEverywhere};
+  const auto before = std::chrono::steady_clock::now();
   const Contact one = sighting(first, 1000, kCenter);
   const Contact two = sighting(second, 0.1, marine::to_geo(kCenter, {.north = 500, .east = 0}));
   // They looked a moment apart, and it moved no more than that.
-  const double apart = std::chrono::duration<double>{two.seen - one.seen}.count();
-  EXPECT_LT(apart, 5);
-  EXPECT_LE(metres(one.position, two.position), (2 * apart) + 1e-6);
-  EXPECT_GT(metres(one.position, kCenter), 1e-3);  // an hour on its way
+  const std::chrono::duration<double> apart = std::chrono::steady_clock::now() - before;
+  EXPECT_LE(metres(one.position, two.position), (2 * apart.count()) + 1e-3);
+  // An hour on its way, not at its start.
+  EXPECT_LE(metres(one.position, Track{target}.at(3600).position), (2 * apart.count()) + 1);
 }
 
 // What a mission sees of the detector: a contact, or nothing.
@@ -154,12 +164,12 @@ struct Cruise : poseidon::Action {
 };
 
 TEST(Detector, AMissionSeesTheTargetInRangeAndDropsItAfterItLeaves) {
-  // The scout starts 150 m south of the target's center and passes it.
+  // The scout starts 150 m south of the target, which lies still, and passes it.
   const auto platform = poseidon::io_settings_from_yaml(R"(
 sim:
   geo_origin: { latitude: 59.99, longitude: 5 }
   start: { north: 964, east: 0 }
-  target: { center: { latitude: 60, longitude: 5 }, radius: 20, speed: 0.5, seed: 3 }
+  target: { center: { latitude: 60, longitude: 5 }, speed: 0 }
   detector_range: 50
 )");
   ASSERT_TRUE(platform.has_value()) << platform.error().front();
@@ -169,7 +179,7 @@ sim:
   registry.add<Lookout>("Lookout", "");
   registry.add<Cruise>("Cruise", "");
   LocalPosition2D scout;
-  std::vector<double> range;  // from the scout to the target's center, a tick each
+  std::vector<double> range;  // from the scout to the target, a tick each
   const GeoPosition2D origin{.latitude = 59.99, .longitude = 5};
   const auto sink = [&](double /*now*/, const std::vector<poseidon::Event>& events) {
     for (const poseidon::Event& event : events) {
@@ -197,22 +207,22 @@ sim:
   }
 
   ASSERT_EQ(Lookout::seen.size(), range.size());
-  // The target is within 20 m of its center. A contact out of sight lasts its age, 1 s, or 2 m.
-  int reports = 0;
+  int in_range = 0;
+  int last_in_range = 0;
+  int kept = 0;  // ticks that still have the contact once it is out of range
   for (std::size_t tick = 0; tick < range.size(); ++tick) {
-    const auto& contact = Lookout::seen[tick];
-    if (range[tick] < 27) {
-      EXPECT_TRUE(contact.has_value()) << tick;
-    } else if (range[tick] > 73) {
-      EXPECT_FALSE(contact.has_value()) << tick;
+    const bool seen = Lookout::seen[tick].has_value();
+    if (range[tick] < 50) {
+      ++in_range;
+      EXPECT_TRUE(seen) << tick;
+    } else if (in_range == 0) {
+      EXPECT_FALSE(seen) << tick;
+    } else if (seen) {
+      EXPECT_EQ(++kept, static_cast<int>(tick) - last_in_range) << "seen again";
     }
-    if (contact) {
-      ++reports;
-      EXPECT_LE(metres(contact->position, kCenter), 20.001);
-    }
+    last_in_range = range[tick] < 50 ? static_cast<int>(tick) : last_in_range;
   }
-  EXPECT_GT(reports, 0);
-  EXPECT_FALSE(Lookout::seen.front().has_value());
-  EXPECT_FALSE(Lookout::seen.back().has_value());
+  EXPECT_NEAR(in_range, 500, 2);  // 100 m at 2 m/s, 10 ticks a second
+  EXPECT_NEAR(kept, marine::kMaxAge * 10, 1);
 }
 }  // namespace

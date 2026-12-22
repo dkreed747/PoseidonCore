@@ -11,6 +11,7 @@
 
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/loader.hpp"
+#include "poseidon/core/yaml.hpp"
 #include "poseidon/registry.hpp"
 #include "sim/target.hpp"
 #include "uuv/platform.hpp"
@@ -250,6 +251,8 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
                std::invalid_argument);
   EXPECT_THROW(make({{"detector_range", 100.0}}), std::invalid_argument);  // no geo_origin
   EXPECT_THROW(make({{"target", 5.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"target", sim::Target{.center = GeoPosition2D{}, .speed = nan}}}),
+               std::invalid_argument);
 }
 
 // The same source built as a surface vehicle.
@@ -292,6 +295,22 @@ TEST_F(SurfaceSimTest, TheOperatorsStopHaltsItWhateverIsCommanded) {
   run(5);
   EXPECT_EQ(world.at<double>("nav.speed"), 0);
   EXPECT_FALSE(world.at<bool>("autopilot.engaged"));
+}
+
+TEST_F(SimTest, SeesTheTargetFromBelow) {
+  const auto platform = poseidon::io_settings_from_yaml(R"(
+sim:
+  geo_origin: { latitude: 60, longitude: 5 }
+  depth: 100
+  detector_range: 50
+  target: { center: { latitude: 60, longitude: 5 }, starts: 2200-01-01T00:00:00Z }
+)");
+  ASSERT_TRUE(platform.has_value()) << platform.error().front();
+  make(platform->at("sim"));
+  EXPECT_EQ(world.depth(), 100);
+  const auto contact = world.at<marine::Contact>("detector.contact");
+  EXPECT_EQ(contact.position, (GeoPosition2D{.latitude = 60, .longitude = 5}));
+  EXPECT_EQ(contact.speed, 0);  // it has not set out
 }
 
 // Writes its two setpoints every tick, for as long as the mission runs.

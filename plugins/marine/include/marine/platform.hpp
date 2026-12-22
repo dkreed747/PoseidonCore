@@ -63,7 +63,10 @@ inline GeoPosition2D to_geo(const GeoPosition2D& origin, const LocalPosition2D& 
   return {.latitude = origin.latitude + (local.north / degree.north),
           .longitude = std::remainder(origin.longitude + (local.east / degree.east), 360)};
 }
-// The way back, in the same flat frame: what another vehicle reported, in this one's frame.
+// The way back, in the same flat frame: metres north and east from `origin` to `place`. A behavior
+// is not told its frame's origin and needs none. It measures from where the vehicle is, and adds
+// that to `nav.position`:
+//   const LocalPosition2D way = to_local(geo_position(ctx), contact.position);
 inline LocalPosition2D to_local(const GeoPosition2D& origin, const GeoPosition2D& place) {
   const LocalPosition2D degree = metres_per_degree(origin);
   return {.north = (place.latitude - origin.latitude) * degree.north,
@@ -71,18 +74,18 @@ inline LocalPosition2D to_local(const GeoPosition2D& origin, const GeoPosition2D
 }
 
 // Another vessel, as a detector reports it. Its position is a geo position, so that a vehicle with
-// another local origin can use the report.
+// another local origin can use the report. It holds no time: its age is that of the key, as for any
+// telemetry, and two robots' clocks need not agree.
 struct Contact {
   // The reporter's own number for it, the same while it keeps sight of it. Two reporters may
   // number one vessel differently: whether two contacts are one is for the reader to say.
-  std::int64_t id = 0;
+  std::int32_t id = 0;
   GeoPosition2D position;
-  double course = 0;    // the way it moves, degrees true
-  double speed = 0;     // over ground, m/s
-  poseidon::Time seen;  // when it was there, by the reporter's wall clock
+  double course = 0;  // the way it moves, degrees true
+  double speed = 0;   // over ground, m/s
   bool operator==(const Contact&) const = default;
 };
-POSEIDON_STRUCT(Contact, "marine.Contact", id, position, course, speed, seen)
+POSEIDON_STRUCT(Contact, "marine.Contact", id, position, course, speed)
 
 // How long a key of the domain stays in force, in seconds. A setpoint the tree stops writing
 // holds that long, then becomes its failsafe.

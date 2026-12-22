@@ -36,7 +36,7 @@ positive down.
 | --- | --- | --- |
 | `marine.LocalPosition2D` | `north`, `east` | Metres from the origin of the platform's local frame. What behaviors steer by |
 | `marine.GeoPosition2D` | `latitude`, `longitude` | Degrees, WGS 84. What vehicles with different origins agree on |
-| `marine.Contact` | `id`, `position`, `course`, `speed`, `seen` | Another vessel, as a detector reports it: the reporter's own number for it, a `marine.GeoPosition2D`, degrees true, m/s, and the wall time it was there |
+| `marine.Contact` | `id`, `position`, `course`, `speed` | Another vessel, as a detector reports it: the reporter's own number for it, a `marine.GeoPosition2D`, degrees true and m/s. Its age is the key's |
 
 ```cpp
 #include "uuv/platform.hpp"                 // CMake: find_package(PoseidonUuv REQUIRED), then
@@ -75,8 +75,8 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 - Every key ages out after 1 s. Silent telemetry reads as unset. A setpoint nobody rewrites
   becomes its failsafe.
 - The platform's Io sets the origin of the local frame and reports both positions.
-  `marine::to_geo(origin, position)` converts, `marine::to_local(origin, place)` is the way back, and the `geo_origin` setting of `sim` and `holoocean`
-  is that origin. Without it they report no `nav.geo_position`, and a node that reads it fails.
+  `marine::to_geo(origin, position)` converts, `marine::to_local(origin, place)` is the way back,
+  and the `geo_origin` setting of `sim` and `holoocean` is that origin. Without it they report no `nav.geo_position`, and a node that reads it fails.
 - The platform keeps the last word. It may ignore setpoints at any time and says so with
   `autopilot.engaged`. The Core cannot refuse.
 - There is always a way to stop the robot: the operator stops it at the platform, not through the
@@ -119,8 +119,9 @@ POSEIDON_PLUGINS=build/dev/surface POSEIDON_TREES=demo/trees \
 ## The simulator
 
 `plugins/sim` is the Io named `sim`: a kinematic vehicle with rate limits, an ocean current and a
-battery, underwater or on the surface. It has no clock and no thread. Each `send` advances it to the
-tick's time, so the same ticks always give the same track, however fast they are run. The track does
+battery, underwater or on the surface. It has no thread. Each `send` advances it to the
+tick's time, so the same ticks always give the same track, however fast they are run. Only a target
+with a `starts` has it read the wall clock. The track does
 depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 
 | Setting | Default | |
@@ -187,8 +188,20 @@ sim:
 - **Two Cores see one target** when both files have the same `target` with a `starts`. Each Core starts
   at a time of its own, so without `starts` each has its target somewhere else. `starts` goes by the
   computers' clocks, may be up to a year ago, and before it the target waits at its start.
-- Without `starts` a headless flight repeats exactly, but for a contact's `seen`, which is wall time.
-  A flight with it does not repeat.
+  Restart the Cores after their computer has slept: a Core's own clock may have stopped meanwhile.
+- Without `starts` a headless flight repeats exactly. With it, it does not.
+
+A contact is a place on the Earth, and behaviors steer by local positions. A behavior measures the way
+from where the vehicle is, and never needs the origin of its frame:
+
+```cpp
+In<marine::LocalPosition2D> position{this, "position", "", Ref{"nav.position"}};
+In<marine::GeoPosition2D> geo_position{this, "geo_position", "", Ref{"nav.geo_position"}};
+
+const marine::LocalPosition2D here = position(ctx);
+const marine::LocalPosition2D way = marine::to_local(geo_position(ctx), contact.position);
+const marine::LocalPosition2D there{.north = here.north + way.north, .east = here.east + way.east};
+```
 
 ## Plugging in another platform
 

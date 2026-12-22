@@ -58,6 +58,16 @@ TEST(ToLocal, IsTheWayBackFromToGeo) {
   EXPECT_NEAR(back.east, local.east, 1e-6);
 }
 
+// As a behavior does it, which knows where it is in both frames and not the origin of its own.
+TEST(ToLocal, FromWhereTheVehicleIsAReportedPlaceIsInTheVehiclesFrame) {
+  const GeoPosition2D origin{.latitude = 60, .longitude = 5};
+  const LocalPosition2D here{.north = 3000, .east = 4000};
+  const LocalPosition2D there{.north = 3600, .east = 4800};
+  const LocalPosition2D way = to_local(to_geo(origin, here), to_geo(origin, there));
+  EXPECT_NEAR(here.north + way.north, there.north, 1);
+  EXPECT_NEAR(here.east + way.east, there.east, 1);
+}
+
 TEST(ToGeo, AnOriginIsAPlaceWithAnEast) {
   EXPECT_TRUE(is_origin({.latitude = -89.9, .longitude = 180}));
   EXPECT_FALSE(is_origin({.latitude = 90, .longitude = 0}));

@@ -121,8 +121,8 @@ double approach(double value, double target, double step) {
 double wrapped(double degrees) { return degrees - (360 * std::floor(degrees / 360)); }
 
 // A kinematic vehicle: it follows the setpoints at limited rates, is carried by the current and
-// drains a battery. It has no clock and no thread. Each send advances it to the tick's time, so
-// the same ticks always give the same track.
+// drains a battery. It has no thread. Each send advances it to the tick's time, so the same
+// ticks always give the same track. Only a target with a `starts` has it read the wall clock.
 class Sim final : public poseidon::Io {
  public:
   Sim(poseidon::Ingest& ingest, const poseidon::Settings& settings)
@@ -133,12 +133,13 @@ class Sim final : public poseidon::Io {
         geo_origin_{from_value<std::optional<GeoPosition2D>>(set_.at("geo_origin"))},
         heading_{wrapped(num("heading"))},
         battery_{num("battery")} {
-    const auto target = from_value<std::optional<sim::Target>>(set_.at("target"));
-    if (target) {
-      detector_.emplace(*target, num("detector_range"));
-    }
-    if (num("detector_range") > 0 && !geo_origin_) {
+    const double range = num("detector_range");
+    if (range > 0 && !geo_origin_) {
       throw std::invalid_argument("sim: setting 'detector_range' needs 'geo_origin'");
+    }
+    const auto target = from_value<std::optional<sim::Target>>(set_.at("target"));
+    if (target && range > 0) {
+      detector_.emplace(*target, range);
     }
     move(0);
   }

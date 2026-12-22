@@ -85,20 +85,15 @@ Detector::Detector(const Target& target, double range)
     : track_{target}, starts_{target.starts}, range_{range} {}
 
 std::optional<marine::Contact> Detector::look(double now, const marine::GeoPosition2D& here) {
-  const auto since_zero = std::chrono::duration_cast<poseidon::Duration>(Seconds{now});
-  if (!zero_) {
-    zero_ = wall_clock() - since_zero;
+  if (!set_out_) {
+    set_out_ = starts_ ? now - Seconds{wall_clock() - *starts_}.count() : 0;
   }
-  const poseidon::Time seen = *zero_ + since_zero;
-  const Track::Point target = track_.at(starts_ ? Seconds{seen - *starts_}.count() : now);
+  const Track::Point target = track_.at(now - *set_out_);
   if (from_center(marine::to_local(here, target.position)) >= range_) {
     return std::nullopt;
   }
-  return marine::Contact{.id = 1,
-                         .position = target.position,
-                         .course = target.course,
-                         .speed = target.speed,
-                         .seen = seen};
+  return marine::Contact{
+      .id = 1, .position = target.position, .course = target.course, .speed = target.speed};
 }
 
 }  // namespace sim

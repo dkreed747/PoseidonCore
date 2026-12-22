@@ -56,14 +56,15 @@ class Detector {
  public:
   Detector(const Target& target, double range);
 
-  // What it sees from `here` at `now`, a tick's time. The first look sets its wall clock.
+  // What it sees from `here` at `now`, a tick's time. For a target with a `starts` the first look
+  // reads the wall clock, once.
   std::optional<marine::Contact> look(double now, const marine::GeoPosition2D& here);
 
  private:
   Track track_;
   std::optional<poseidon::Time> starts_;
   double range_;
-  std::optional<poseidon::Time> zero_;  // the wall time at which the ticks' time was 0
+  std::optional<double> set_out_;  // when the target did, on the ticks' clock
 };
 
 }  // namespace sim
