@@ -193,8 +193,9 @@ flowchart LR
 - A stop is taken from any client, always.
   `ApiTest.HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops`
 - The time limit and a restart are held by `EngineTest.AMissionPastItsTimeLimitIsStoppedAndHasFailed`,
-  `RestartTest.FliesTheFallbackTreeAfterARestartInterruptsAMission` and
-  `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`.
+  `RestartTest.FliesTheFallbackTreeAfterARestartInterruptsAMission`,
+  `RestartTest.StaysIdleWhenTheCoreKeepsRestarting` and
+  `RestartTest.StaysIdleWhenItCannotCountTheRestart`.
 
 ## A live edit
 

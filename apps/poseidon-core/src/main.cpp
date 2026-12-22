@@ -379,7 +379,8 @@ void recover(Engine& engine, RestartRecord& record, bool wait,
     // ends the Core must still run out of restarts.
     record.keep(left, 0);
     if (record.settle(patience) && record.take_failure()) {
-      idle = "the restart record cannot be written, so nothing would count the restarts";
+      idle =
+          "the restarts cannot be counted, as the 'state' folder cannot be written: check its disk";
     } else {  // on file, or on its way to a slow disk, which must not keep the vehicle from flying
       try {
         idle = engine.fall_back(left.name, left.restarts) ? "" : "there is no fallback tree";

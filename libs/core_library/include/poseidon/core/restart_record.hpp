@@ -40,7 +40,8 @@ class RestartRecord {
   // is the Core's, in seconds.
   void keep(Mission flying, double uptime);
   // Returns once what was kept before is on the disk, or has failed to be. One that takes longer
-  // than this counts as failed, and still goes on: then it returns false.
+  // than this counts as failed, and still goes on. Returns whether the try ended in time, well or
+  // not.
   bool settle(std::chrono::duration<double> patience);
   // Whether a write has failed since the last call of this.
   bool take_failure() { return failed_.exchange(false); }

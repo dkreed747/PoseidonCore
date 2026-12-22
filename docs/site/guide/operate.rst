@@ -157,8 +157,8 @@ Start ``first`` again and change it, but in no file. Then kill the Core, as a po
    :start-after: # docs: kill
    :end-before: # docs: end kill
 
-A Core that crashes by itself is started again by Docker, five times at most. Give it a few seconds, and
-look:
+A Core that crashes by itself is started again by Docker, every time, until you stop it. Give it a few
+seconds, and look:
 
 .. literalinclude:: ../../../demo/operate.sh
    :language: sh
@@ -179,7 +179,8 @@ The mission that flew                        Failed. Start it again, from its be
 ===========================================  ===================================================
 
 A start is taken while the fallback tree flies, and ends it. After three restarts in a row that each
-interrupt a flight, the next one leaves the Core idle, until you start a mission.
+interrupt a flight, the next one leaves the Core idle, until you start a mission. So does the first one
+if the disk refuses the Core's count of them. The log says which it was.
 
 When you are done, stop the Core. That ends a mission too, without the fallback tree. What you saved is
 there the next time:
@@ -196,7 +197,8 @@ When it does not work
 It says                                Do
 =====================================  =================================================================
 ``cannot read first.yaml``             Hand the file over: ``save /dev/stdin < first.yaml``
-``no Core answers at ...``             Start the Core. If it has ended, its log says why
+``no Core answers at ...``             Start the Core. If it cannot start, Docker keeps trying, and its
+                                       log says why
 ``no saved tree is 'first'``           Save it. ``poseidon trees`` lists what is there
 ``busy: another mission is running``   Stop that one first
 ``permission denied``                  Another operator holds control. Take it with ``poseidon take``,
