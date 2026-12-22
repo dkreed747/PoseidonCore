@@ -31,6 +31,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | How a `Parallel` is told "any" or "some" | A count: `successes: 1` is any, `successes: 2` is two, left out is all | A mode by name, or a list of the children that must succeed |
 | A `successes` above the number of children that comes from a key, which the compiler cannot see | The node fails at that tick, with a fault that has both numbers | Read as all |
 | Two children end in one tick, and the first decides it | The rest are not ticked in that tick | Every child is ticked, then the results are counted |
+| How a `Parallel` is told to end on a failure | A count, `failures`, beside `successes`. One it cannot reach changes nothing | A child marked as the one that ends it |
 
 ## Progress
 
@@ -85,8 +86,10 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A command written in the last tick of a mission | Sent once, in that tick | Never sent, as nothing flies after it. A drop as the last step of a mission would be lost |
 | What a failed mission commanded, when the fallback tree takes over | Holds for up to 1 s, until the fallback tree writes its own | Released, so a vehicle brakes for a tick before it turns home |
 | An upper limit on speed | None in the Core: `speed=1e3` is accepted and the simulator clamps to its `max_speed` | A limit on `autopilot.speed`, with the constraints (#111) |
-| Track cells | Int and float only. A bool, a string or a nested struct is refused at startup | Write any value as text and leave CSV quoting to the reader |
+| Track cells | Int, float and bool, which is 0 or 1. A string or a nested struct is refused at startup | Write any value as text and leave CSV quoting to the reader |
 | Track without the `track` setting | Time and behavior only, and the Core says so | Refuse to fly |
+| A payload that fails on a survey leg | The leg fails, and so the mission: `failures: 1`. A `Retry` around `RunPayload` tries the payload again first | The leg goes on without it, and a fault says so |
+| How long a payload may be off | 5 s, the port `within` of `RunPayload` | Each Io says how long its payload takes |
 | A behavior's `depth` left out, underwater | Refused: `port 'depth' is required`. A dive or a surfacing is always written | 0, the surface, which brings a submerged vehicle up without a word, or the depth it has, which needs state in each behavior |
 | How a Core is told it drives a surface vehicle | By its plugin directory: `POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface` | A setting in the platform file that names the directory, so that one file says which vehicle this is. The Core would read the file before it loads plugins |
 | `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |

@@ -81,6 +81,21 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
 - A mission reacts with the `PlatformReady` guard: it fails once the platform has taken control
   or the battery is down to the mission's `reserve`, and the Core flies the fallback tree.
 - A platform must also make itself safe when the Core goes silent. A dead Core calls no Io.
+- `RunPayload` holds the payload on for as long as it runs, and never finishes. So it goes in a
+  `Parallel` that ends with the behavior that drives, whether that succeeds or fails, as on the
+  demo's survey leg:
+
+  ```yaml
+  type: Parallel
+  ports: { successes: 1, failures: 1 }
+  children:
+    - type: RunPayload  # first: a track and `poseidon state` name the one that started last
+    - type: MoveToWaypoint
+      ports: { target: { north: 15, east: 73 }, depth: 5 }
+  ```
+
+  It fails, with a fault, once the payload has been off, or silent, for `within` seconds (5 if
+  left out), and the leg fails with it. To try the payload again first, put a `Retry` around it.
 
 ### What an Io must do while nobody commands
 
@@ -121,6 +136,7 @@ POSEIDON_PLUGINS=build/dev/surface POSEIDON_TREES=demo/trees \
   build/dev/apps/poseidon-core/poseidon-core demo/surface.yaml track.csv demo/surface-platform.yaml
 ```
 
+- `RunPayload` and the decorators know no depth, so one build of them is in both directories.
 - One saved subtree serves both: its `depth` input is an `optional<float>` that it passes on. An
   underwater vehicle still refuses the mission that leaves it out, at the behavior that needs it.
 - The fallback tree leaves `depth` out too, or the Core does not start:
@@ -164,9 +180,10 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   beside it, that takes over when the mission fails. `max_seconds` is the longest a mission may
   run.
 - `track` under `core:` lists the telemetry keys that `poseidon-core <mission.yaml> <track.csv>`
-  records every tick: `track: [nav.position, nav.depth]`. A key is a number, or a struct of numbers
-  with a column per field: `nav.position.north`. Without it the track has the time and the running behavior only, the Core
-  says so, and `demo/plot.py` has no position to draw. A Core that serves the API ignores it.
+  records every tick: `track: [nav.position, nav.depth]`. A key is a number, a bool,
+  written 0 or 1, or a struct of them with a column per field: `nav.position.north`. Without it the
+  track has the time and the running behavior only, the Core says so, and `demo/plot.py` has no
+  position to draw. A Core that serves the API ignores it.
 - `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends
   itself: 2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A node or an output that blocks would otherwise leave a Core that answers
   nobody, a stop included.

@@ -179,9 +179,9 @@ set_tests_properties(poseidon_core_runs_the_io_named_sim PROPERTIES
 set_tests_properties(poseidon_core_runs_the_io_named_twin PROPERTIES
   PASS_REGULAR_EXPRESSION "io sim is loaded but does not run.*mission succeeded")
 
-# The track's key is a core setting. One that is no telemetry key, or not numbers, is refused.
+# The track's key is a core setting. One that is no telemetry key, or is text, is refused.
 file(WRITE ${twin}/untracked.yaml "sim: {}\ncore: { track: [nav.where] }\n")
-file(WRITE ${twin}/unplottable.yaml "sim: {}\ncore: { track: [nav.speed, autopilot.engaged] }\n")
+file(WRITE ${twin}/unplottable.yaml "twin: {}\ncore: { track: [nav.speed, twin.label] }\n")
 foreach(named untracked unplottable)
   add_test(NAME poseidon_core_refuses_the_track_key_${named}
     COMMAND poseidon-core ${twin}/ready.yaml ${named}.csv ${twin}/${named}.yaml)
@@ -191,7 +191,7 @@ endforeach()
 set_tests_properties(poseidon_core_refuses_the_track_key_untracked PROPERTIES
   PASS_REGULAR_EXPRESSION "core setting 'track': no Io declares telemetry key 'nav.where'")
 set_tests_properties(poseidon_core_refuses_the_track_key_unplottable PROPERTIES
-  PASS_REGULAR_EXPRESSION "core setting 'track': key 'autopilot.engaged' is a bool, not a number")
+  PASS_REGULAR_EXPRESSION "core setting 'track': key 'twin.label' is a string, not a number")
 # A flight refused for its track key has written no file.
 add_test(NAME poseidon_core_leaves_no_file_of_a_refused_track COMMAND sh -c
   "$<TARGET_FILE:poseidon-core> ${twin}/ready.yaml none.csv ${twin}/untracked.yaml; test $? -eq 1 && test ! -e none.csv && test ! -e none.csv.yaml")

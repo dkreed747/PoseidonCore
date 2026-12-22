@@ -11,8 +11,12 @@ root:
       ports: { reserve: 0.3 }
     - type: Sequence
       children:
-        - type: MoveToWaypoint
-          ports: { target: { north: 60, east: 40 }, speed: 1.5 }
+        - type: Parallel  # a survey leg, as in mission.yaml
+          ports: { successes: 1, failures: 1 }
+          children:
+            - type: RunPayload
+            - type: MoveToWaypoint
+              ports: { target: { north: 60, east: 40 }, speed: 1.5 }
         - type: DriftFor
           ports: { center: { north: 60, east: 40 }, radius: 10, seconds: 240 }
         - type: LoiterFor
