@@ -141,7 +141,7 @@ TEST_F(SimTest, BelowItsSlowestSteeringSpeedItNeitherTurnsNorDivesButComesUp) {
   run(10);
   EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 90);
   EXPECT_DOUBLE_EQ(world.depth(), 5);
-  world.commanded = {{"autopilot.speed", 0.0}, {"autopilot.depth", 0.0}};  // the failsafes
+  world.commanded = {};
   run(15);
   EXPECT_DOUBLE_EQ(world.depth(), 0);
 }
@@ -157,11 +157,11 @@ TEST_F(SimTest, ASetpointThatIsNotANumberCountsAsNotCommanded) {
   run(3);
   EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 30);  // held
   EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 0);     // stopped
-  EXPECT_DOUBLE_EQ(world.depth(), 5);                     // held
+  EXPECT_NEAR(world.depth(), 2, 1e-9);                    // six seconds on its way up
   EXPECT_TRUE(std::isfinite(world.position().north) && std::isfinite(world.position().east));
 }
 
-TEST_F(SimTest, DivesAndLosesItsRadioThenSurfacesWhenTheSetpointIsGone) {
+TEST_F(SimTest, DivesAndLosesItsRadioThenSurfacesWithThePayloadOffWhenNobodyCommands) {
   make();
   world.commanded = {{"autopilot.depth", 10.0}, {"payload.enable", true}};
   run(30);
@@ -169,10 +169,22 @@ TEST_F(SimTest, DivesAndLosesItsRadioThenSurfacesWhenTheSetpointIsGone) {
   EXPECT_FALSE(world.at<bool>("comms.connected"));
   EXPECT_TRUE(world.at<bool>("payload.active"));
 
-  world.commanded = {{"autopilot.depth", 0.0}};  // what the failsafe reads as
+  world.commanded = {};
   run(30);
   EXPECT_DOUBLE_EQ(world.depth(), 0);
   EXPECT_TRUE(world.at<bool>("comms.connected"));
+  EXPECT_FALSE(world.at<bool>("payload.active"));
+}
+
+TEST_F(SimTest, EachCommandThatNobodyHoldsIsSafeOnItsOwn) {
+  make({{"depth", 5.0}});
+  world.commanded = {{"autopilot.speed", 1.0}, {"autopilot.depth", 5.0}, {"payload.enable", true}};
+  run(5);
+  world.commanded = {{"autopilot.heading", 90.0}, {"autopilot.depth", 5.0}};
+  run(9);
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 90);  // turned on the spot
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 0);
+  EXPECT_DOUBLE_EQ(world.depth(), 5);
   EXPECT_FALSE(world.at<bool>("payload.active"));
 }
 
@@ -312,7 +324,7 @@ struct Cruise : poseidon::Action {
   }
 };
 
-TEST_F(SimTest, UnderTheEngineItStopsAndSurfacesOnceTheSetpointsAgeOut) {
+TEST_F(SimTest, UnderTheEngineAStopSlowsItInTheNextTickThenItIsStillAndOnTheSurface) {
   registry.add<Cruise>("Cruise", "");
   LocalPosition2D position;
   double depth = 0;
@@ -347,10 +359,10 @@ TEST_F(SimTest, UnderTheEngineItStopsAndSurfacesOnceTheSetpointsAgeOut) {
   EXPECT_DOUBLE_EQ(speed, 1);
 
   engine.stop();
-  fly(marine::kMaxAge - 0.2);
-  EXPECT_DOUBLE_EQ(speed, 1);  // the last setpoints are still in force
-  EXPECT_DOUBLE_EQ(depth, 5);
-  fly(15);  // then the failsafes: stop and surface
+  fly(0.2);  // the first of the two ticks sends, and the second latches what the vehicle did
+  EXPECT_LT(speed, 1);
+  EXPECT_LT(depth, 5);
+  fly(15);
   EXPECT_DOUBLE_EQ(speed, 0);
   EXPECT_DOUBLE_EQ(depth, 0);
 }

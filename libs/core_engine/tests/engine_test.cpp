@@ -78,7 +78,7 @@ struct GoTo : Action {
     speed.set(ctx, target(ctx) > pos(ctx) ? 1.0 : -1.0);
     return Status::Running;
   }
-  void on_stop(TickContext& ctx, StopReason why) override {
+  void on_stop(ReadContext& ctx, StopReason why) override {
     ctx.fault("stop " + std::to_string(std::to_underlying(why)));
   }
 };
@@ -113,7 +113,7 @@ struct Fixed : Node {
     }
     return said == "success" ? Status::Success : Status::Failure;
   }
-  void stop(TickContext& ctx, StopReason /*why*/) override { ctx.fault("fixed stopped"); }
+  void stop(ReadContext& ctx, StopReason /*why*/) override { ctx.fault("fixed stopped"); }
 };
 // Ticks every child, then runs on or throws. Reports its stop.
 struct Group : Composite {
@@ -127,7 +127,7 @@ struct Group : Composite {
     }
     return Status::Running;
   }
-  void stop(TickContext& ctx, StopReason /*why*/) override { ctx.fault("group stopped"); }
+  void stop(ReadContext& ctx, StopReason /*why*/) override { ctx.fault("group stopped"); }
 };
 // Reports the time it sees in its tick and in its stop.
 struct Clock : Action {
@@ -136,7 +136,7 @@ struct Clock : Action {
     ctx.fault(std::to_string(ctx.now()));
     return runs(ctx) ? Status::Running : Status::Success;
   }
-  void on_stop(TickContext& ctx, StopReason /*why*/) override {
+  void on_stop(ReadContext& ctx, StopReason /*why*/) override {
     ctx.fault(std::to_string(ctx.now()));
   }
 };
@@ -148,29 +148,32 @@ struct Count : Action {
     return Status::Failure;
   }
 };
-// Runs until it is stopped, or succeeds at once. Throws from its on_stop.
+// Runs until it is stopped, or ends at once, by a throw if it `breaks`. Throws from its on_stop.
 struct Clumsy : Action {
   In<bool> runs{this, "runs", ""};
+  In<bool> breaks{this, "breaks", "", false};
   Status on_tick(TickContext& ctx) override {
+    if (breaks(ctx)) {
+      throw std::runtime_error("the real reason");
+    }
     return runs(ctx) ? Status::Running : Status::Success;
   }
-  void on_stop(TickContext& /*ctx*/, StopReason /*why*/) override {
+  void on_stop(ReadContext& /*ctx*/, StopReason /*why*/) override {
     throw std::runtime_error("dropped it");
   }
 };
-// Drives until it is stopped, or succeeds at once. Breaks the rule: its on_stop writes a command
-// key.
-struct BrakesOnStop : Action {
+// Drives until it is stopped, or for one tick. Its on_stop says what was commanded then.
+struct Drive : Action {
   Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
+  In<double> commanded{this, "commanded", "m/s", Ref{"cmd.speed"}};
   In<bool> runs{this, "runs", ""};
   Status on_tick(TickContext& ctx) override {
-    if (!runs(ctx)) {
-      return Status::Success;
-    }
     speed.set(ctx, 3);
-    return Status::Running;
+    return runs(ctx) ? Status::Running : Status::Success;
   }
-  void on_stop(TickContext& ctx, StopReason /*why*/) override { speed.set(ctx, 0); }
+  void on_stop(ReadContext& ctx, StopReason /*why*/) override {
+    ctx.fault(std::format("stopped at {:.1f}", commanded(ctx)));
+  }
 };
 // Flies `lines` lines, one a tick, and reports each. The line it is on is its progress.
 struct Lines : Action {
@@ -221,14 +224,13 @@ struct Unsaved : Action {
 Registry make_registry(Platform& platform) {
   Registry registry;
   add_composites(registry);
-  registry.add(
-      IoManifest{.name = "fake",
-                 .description = "",
-                 .telemetry = {telemetry("example.pos", Type::Float, "metres", 0.25)},
-                 .commands = {command("cmd.speed", Type::Float, "m/s", 0.25, std::int64_t{0})},
-                 .make = [&platform](Ingest& ingest, const Settings& /*settings*/) {
-                   return std::make_unique<FakeIo>(ingest, platform);
-                 }});
+  registry.add(IoManifest{.name = "fake",
+                          .description = "",
+                          .telemetry = {telemetry("example.pos", Type::Float, "metres", 0.25)},
+                          .commands = {command("cmd.speed", Type::Float, "m/s", 0.25)},
+                          .make = [&platform](Ingest& ingest, const Settings& /*settings*/) {
+                            return std::make_unique<FakeIo>(ingest, platform);
+                          }});
   registry.add<GoTo>("GoTo", "");
   registry.add<IsTrue>("IsTrue", "");
   registry.add<Fixed>("Fixed", "");
@@ -237,7 +239,7 @@ Registry make_registry(Platform& platform) {
   registry.add<Clock>("Clock", "");
   registry.add<Count>("Count", "");
   registry.add<Clumsy>("Clumsy", "");
-  registry.add<BrakesOnStop>("BrakesOnStop", "");
+  registry.add<Drive>("Drive", "");
   registry.add<Survey>("Survey", "");
   registry.add<Lines>("Lines", "");
   registry.add<Raise>("Raise", "");
@@ -367,15 +369,13 @@ TEST_F(EngineTest, CompilerFlattensDepthFirstAndResolvesPorts) {
   EXPECT_TRUE(std::holds_alternative<std::size_t>(tree->nodes[2].ports[1]));  // example.pos default
 }
 
-TEST_F(EngineTest, MissionDrivesThePlatformThenCommandsDecayToTheFailsafe) {
+TEST_F(EngineTest, AMissionDrivesThePlatformAndThenNobodyCommandsIt) {
   start(node("Sequence", {}, {go_to(1), go_to(0.5)}));
   EXPECT_EQ(run(), Status::Success);
   EXPECT_NEAR(platform.pos, 0.5, 0.11);
+  EXPECT_EQ(platform.speed, -1.0);  // the tick it ends in still sends
   EXPECT_EQ(tick(), std::nullopt);  // idle
-  EXPECT_EQ(platform.speed, -1.0);  // within max_age_s the last command holds
-  tick();
-  tick();
-  EXPECT_EQ(platform.speed, 0.0);  // then the failsafe
+  EXPECT_EQ(platform.speed, std::nullopt);
   EXPECT_FALSE(seen<KeyWritten>().empty());
   EXPECT_EQ(seen<Fault>().size(), 2);  // each GoTo reported its stop, nothing else
 }
@@ -566,31 +566,144 @@ TEST_F(EngineTest, ANodeObjectLivesForOneRunOfItsTree) {
   }
 }
 
-// Why the rule is there: a key takes one write a tick, so the second of two writers fails.
-TEST_F(EngineTest, ACommandWrittenInOnStopFailsWhicheverNodeWritesSecond) {
-  const std::string twice = "command key 'cmd.speed' was written twice in one tick";
-  // It ended by itself, so its write came first and the next child's fails.
-  start(node("Sequence", {}, {node("BrakesOnStop", {{"runs", false}}), go_to(5)}));
+// The reason first, then what the clean-up ran into because of it.
+TEST_F(EngineTest, AThrowFromATickIsReportedBeforeTheThrowFromItsStop) {
+  start(node("Clumsy", {{"runs", true}, {"breaks", true}}));
   EXPECT_EQ(tick(), Status::Failure);
-  EXPECT_EQ(faults(), (std::vector<std::string>{"2 stop 0", "2 " + twice}));  // Completed
-  EXPECT_EQ(platform.speed, 0.0);
-  // It is preempted by a child that has written, so its own write fails and that child drives on.
-  start(node("Fallback", {{"memory", false}}, {go_to(5), node("BrakesOnStop", {{"runs", true}})}));
-  engine.push("example.pos", 5000.0);  // fails the GoTo for one tick
+  tick();  // no second stop
+  EXPECT_EQ(faults(), (std::vector<std::string>{"0 the real reason", "0 dropped it"}));
+}
+
+TEST_F(EngineTest, AStopBetweenTwoTicksReleasesEveryCommandBeforeTheNextSend) {
+  start(node("Drive", {{"runs", true}}));
   tick();
   EXPECT_EQ(platform.speed, 3.0);
-  events.clear();
-  EXPECT_EQ(tick(), Status::Running);
-  EXPECT_EQ(faults(), std::vector<std::string>{"2 " + twice});
-  EXPECT_EQ(platform.speed, 1.0);
-  // The operator stops it after a tick it wrote in: its brake is lost and the old command holds.
-  start(node("BrakesOnStop", {{"runs", true}}));
-  tick();
-  events.clear();
   engine.stop();
   tick();
-  EXPECT_EQ(faults(), std::vector<std::string>{"0 " + twice});
+  EXPECT_EQ(platform.speed, std::nullopt);
+  EXPECT_EQ(faults(), std::vector<std::string>{"0 stopped at 3.0"});  // on_stop still reads it
+
+  // Also when another mission starts before that tick: it has not commanded anything.
+  start(node("Drive", {{"runs", true}}));
+  tick();
+  start(fixed("running"));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.speed, std::nullopt);
+}
+
+TEST_F(EngineTest, AStopLeavesTheTelemetry) {
+  platform.silent = true;  // so that only its first report can be read
+  start(node("Drive", {{"runs", true}}));
+  tick();
+  engine.stop();
+  start(node("Sees", {{"pos", Ref{"example.pos"}}}));
+  EXPECT_EQ(tick(), Status::Success);
+}
+
+TEST_F(EngineTest, WhatATreeCommandsInItsLastTickIsSentOnce) {
+  start(node("Drive", {{"runs", false}}));
+  EXPECT_EQ(tick(), Status::Success);
   EXPECT_EQ(platform.speed, 3.0);
+  tick();
+  EXPECT_EQ(platform.speed, std::nullopt);
+}
+
+TEST_F(EngineTest, ACommandThatAFlyingTreeStopsWritingIsReleasedAfterItsMaxAge) {
+  start(node("Sequence", {}, {node("Drive", {{"runs", false}}), fixed("running")}));
+  for (int held = 0; held < 3; ++held) {  // 0.25 s
+    tick();
+    EXPECT_EQ(platform.speed, 3.0);
+  }
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.speed, std::nullopt);
+
+  // The fallback tree is one that flies: it takes over a vehicle that is still under way.
+  engine.set_fallback(compiled(fixed("running")));
+  start(node("Sequence", {}, {node("Drive", {{"runs", false}}), fixed("failure")}));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.speed, 3.0);
+}
+
+TEST_F(EngineTest, AnEngineThatEndsTellsEveryIoThatNobodyCommands) {
+  const auto end_after_a_tick = [this](bool runs) {
+    Engine brief{registry};
+    brief.start(compiled(node("Drive", {{"runs", runs}})));
+    brief.tick(0.1);
+    EXPECT_EQ(platform.speed, 3.0);
+  };
+  end_after_a_tick(true);  // the Core is told to end while a mission flies
+  EXPECT_EQ(platform.speed, std::nullopt);
+  end_after_a_tick(false);  // a headless flight ends with its mission
+  EXPECT_EQ(platform.speed, std::nullopt);
+}
+
+// docs: safe
+// Decides what is safe while nobody commands the thruster: it stops.
+class Thruster : public Io {
+ public:
+  explicit Thruster(double& force) : force_{&force} {}
+  void send(const Commands& commands) override {
+    *force_ = commands.value_or("example.force", 0.0);
+  }
+
+ private:
+  double* force_;
+};
+// docs: end safe
+
+TEST(Engine, AnIoThatThrowsWhileMakingItselfSafeIsAFaultAndTheNextIoIsStillSafe) {
+  struct Winch : Io {
+    void send(const Commands& commands) override {
+      if (commands.get("example.winch") == nullptr) {
+        throw std::runtime_error("the winch is jammed");
+      }
+    }
+  };
+  struct Work : Action {
+    Out<double> winch{this, "winch", "", Ref{"example.winch"}};
+    Out<double> force{this, "force", "", Ref{"example.force"}};
+    Status on_tick(TickContext& ctx) override {
+      winch.set(ctx, 1);
+      force.set(ctx, 2);
+      return Status::Running;
+    }
+  };
+  double force = 0;
+  Registry registry;
+  registry.add<Work>("Work", "");
+  registry.add(IoManifest{.name = "winch",
+                          .description = "",
+                          .telemetry = {},
+                          .commands = {command("example.winch", Type::Float, "", 1)},
+                          .make = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
+                            return std::make_unique<Winch>();
+                          }});
+  registry.add(IoManifest{.name = "thruster",
+                          .description = "",
+                          .telemetry = {},
+                          .commands = {command("example.force", Type::Float, "", 1)},
+                          .make = [&force](Ingest& /*ingest*/, const Settings& /*settings*/) {
+                            return std::make_unique<Thruster>(force);
+                          }});
+  auto tree = compile({.name = "test", .keys = {}, .root = node("Work")}, registry);
+  ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
+  std::vector<std::string> faults;
+  Engine engine{registry, [&faults](double /*now*/, const std::vector<Event>& events) {
+                  for (const Event& event : events) {
+                    if (const auto* fault = std::get_if<Fault>(&event)) {
+                      faults.push_back(fault->what);
+                    }
+                  }
+                }};
+  engine.start(*std::move(tree));
+  engine.tick(0.1);
+  EXPECT_EQ(force, 2);
+  EXPECT_EQ(faults, std::vector<std::string>{});
+  engine.stop();
+  engine.tick(0.2);
+  EXPECT_EQ(force, 0);
+  EXPECT_EQ(faults, std::vector<std::string>{"the winch is jammed"});
 }
 
 // A use of a subtree that shows a node's own ports takes and refuses what the node does, in the
@@ -769,10 +882,7 @@ TEST_F(EngineTest, NoFallbackFollowsASuccessAStopOrAFailedFallback) {
   tick();
   engine.stop();  // the operator's stop ends in idle
   EXPECT_EQ(tick(), std::nullopt);
-  EXPECT_EQ(platform.speed, 1.0);  // held for the grace period, then the failsafe
-  tick();
-  tick();
-  EXPECT_EQ(platform.speed, 0.0);
+  EXPECT_EQ(platform.speed, std::nullopt);
   start(fixed("failure"));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_EQ(tick(), Status::Failure);  // the fallback tree fails too
@@ -1292,9 +1402,7 @@ TEST(Engine, ALentValueStaysAsItIsUntilTheTickEnds) {
     Status on_tick(TickContext& ctx) override {
       to.set(ctx, route(ctx));
       label.set(ctx, name(ctx));
-      if (name(ctx) == "new") {
-        sent.set(ctx, route(ctx));
-      }
+      sent.set(ctx, route(ctx));
       return Status::Success;
     }
   };
@@ -1312,12 +1420,12 @@ TEST(Engine, ALentValueStaysAsItIsUntilTheTickEnds) {
         return Status::Running;
       }
       const Route& held = route(ctx);
-      const Route& failsafe = command(ctx);
+      const Route& commanded = command(ctx);
       const std::string& label = name(ctx);
       const Route& bound = literal(ctx);
       ctx.tick_child(0);
       EXPECT_EQ(held.legs, std::vector{1.0});
-      EXPECT_EQ(failsafe.legs, std::vector{5.0});
+      EXPECT_EQ(commanded.legs, std::vector{1.0});
       EXPECT_EQ(label, "old");
       EXPECT_EQ(route(ctx).legs, std::vector{2.0});
       EXPECT_EQ(kept->legs, std::vector{1.0});
@@ -1332,14 +1440,13 @@ TEST(Engine, ALentValueStaysAsItIsUntilTheTickEnds) {
   add_composites(registry);
   registry.add<Write>("Write", "");
   registry.add<Hold>("Hold", "");
-  registry.add(IoManifest{
-      .name = "helm",
-      .description = "",
-      .telemetry = {},
-      .commands = {command("cmd.route", type_of<Route>(), "", 1, Value{Route{.legs = {5}}})},
-      .make = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
-        return std::make_unique<Io>();
-      }});
+  registry.add(IoManifest{.name = "helm",
+                          .description = "",
+                          .telemetry = {},
+                          .commands = {command("cmd.route", type_of<Route>(), "", 1)},
+                          .make = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
+                            return std::make_unique<Io>();
+                          }});
   const auto write = [](double leg, const char* name) {
     return node("Write", {{"route", Route{.legs = {leg}}}, {"name", name}});
   };
@@ -1360,8 +1467,8 @@ TEST(Engine, ALentValueStaysAsItIsUntilTheTickEnds) {
   engine.start(*std::move(tree));
   EXPECT_EQ(engine.tick(1), Status::Running);
   EXPECT_EQ(engine.tick(2), Status::Success);
-  EXPECT_EQ(written, (std::vector<Value>{Route{.legs = {1}}, "old", Route{.legs = {2}}, "new",
-                                         Route{.legs = {2}}}));
+  EXPECT_EQ(written, (std::vector<Value>{Route{.legs = {1}}, "old", Route{.legs = {1}},
+                                         Route{.legs = {2}}, "new", Route{.legs = {2}}}));
 }
 
 // A node that needs a heading from the platform and steers it, and one that needs nothing.
@@ -1395,7 +1502,7 @@ TEST(Unprovided, NamesEachKeyNoIoDeclaresAndTheNodePortsThatDefaultToIt) {
   registry.add(IoManifest{.name = "helm",
                           .description = "",
                           .telemetry = {},
-                          .commands = {command("helm.rudder", Type::Float, "degrees", 1, 0.0)},
+                          .commands = {command("helm.rudder", Type::Float, "degrees", 1)},
                           .make = none});
   EXPECT_EQ(unprovided(registry), std::vector<std::string>{});
 }

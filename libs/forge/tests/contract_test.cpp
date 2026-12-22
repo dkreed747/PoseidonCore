@@ -69,7 +69,7 @@ struct Countdown : Action {
     remaining.set(ctx, --left);
     return left > 0 ? Status::Running : Status::Success;
   }
-  void on_stop(TickContext& /*ctx*/, StopReason why) override { stops.push_back(why); }
+  void on_stop(ReadContext& /*ctx*/, StopReason why) override { stops.push_back(why); }
 };
 // Where a node's port is in a FakeContext.
 std::size_t place(const Node& node, std::string_view name) {
@@ -139,19 +139,39 @@ TEST(Action, StopsOnceWithTheReasonWhenPreemptedAndRestartsAfter) {
   EXPECT_EQ(action.left, 5);  // on_start ran again
 }
 
-TEST(Action, AThrowInStartOrTickStopsItOnceAndTheNextTickStartsAgain) {
+// A throw leaves the stop to the engine, which has the throw to report first.
+TEST(Action, AfterAThrowInStartOrTickItIsStoppedOnceAndTheNextTickStartsAgain) {
   FakeContext ctx;  // no `ticks` port, so on_start throws
   Countdown action;
   EXPECT_THROW(action.tick(ctx), std::runtime_error);
+  EXPECT_TRUE(action.stops.empty());
+  action.stop(ctx, StopReason::Completed);
   EXPECT_EQ(action.stops, std::vector{StopReason::Completed});
 
   ctx.output(place(action, "ticks"), std::int64_t{5});
   EXPECT_EQ(action.tick(ctx), Status::Running);  // on_start again, not on_tick
   ctx.output(place(action, "boom"), true);
   EXPECT_THROW(action.tick(ctx), std::runtime_error);
+  action.stop(ctx, StopReason::Completed);
   EXPECT_EQ(action.stops.size(), 2);
   action.stop(ctx, StopReason::Preempted);  // already stopped: no third on_stop
   EXPECT_EQ(action.stops.size(), 2);
+}
+
+template <class Context>
+concept Writes = requires(const Out<double>& port, Context& ctx) { port.set(ctx, 1.0); };
+template <class Context>
+concept Reads = requires(const In<double>& port, Context& ctx) {
+  port(ctx);
+  port.sample(ctx);
+};
+
+TEST(Action, AWriteInOnStopDoesNotCompile) {
+  static_assert(
+      std::same_as<decltype(&Action::on_stop), void (Action::*)(ReadContext&, StopReason)>);
+  static_assert(std::same_as<decltype(&Node::stop), void (Node::*)(ReadContext&, StopReason)>);
+  static_assert(Reads<ReadContext> && !Writes<ReadContext>);
+  static_assert(Reads<TickContext> && Writes<TickContext>);
 }
 
 TEST(Condition, MapsBoolToStatus) {
@@ -351,7 +371,7 @@ TEST(Registry, RejectsDuplicateAndUnusableIo) {
                       .commands = {std::move(cmd)},
                       .make = make};
   };
-  const Key speed = command("cmd.speed", Type::Float, "m/s", 2.0, Value{std::int64_t{0}});
+  const Key speed = command("cmd.speed", Type::Float, "m/s", 2.0);
   registry.add(sim("sim", speed));
   EXPECT_EQ(registry.ios().size(), 1);
   EXPECT_THROW(registry.add(sim("sim", speed)), std::invalid_argument);
@@ -361,11 +381,11 @@ TEST(Registry, RejectsDuplicateAndUnusableIo) {
   EXPECT_THROW(registry.add(std::move(unusable)), std::invalid_argument);
 
   const double nan = std::numeric_limits<double>::quiet_NaN();
-  for (const Key& bad :
-       {command("cmd.speed", Type::Float, "wrong failsafe type", 2.0, Value{true}),
-        command("cmd.speed", Type::Float, "negative age", -1.0, Value{0.0}),
-        command("cmd.speed", Type::Float, "no age", nan, Value{0.0}),
-        command("example.speed", Type::Float, "also telemetry", 2.0, Value{0.0})}) {
+  for (const Key& bad : {command("cmd.speed", Type::Float, "negative age", -1.0),
+                         command("cmd.speed", Type::Float, "no age", nan),
+                         command("cmd.speed", Type::Float, "never released",
+                                 std::numeric_limits<double>::infinity()),
+                         command("example.speed", Type::Float, "also telemetry", 2.0)}) {
     EXPECT_THROW(registry.add(sim("bad", bad)), std::invalid_argument) << bad.description;
   }
 }

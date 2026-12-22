@@ -23,7 +23,7 @@ class Linger : public poseidon::Action {
   poseidon::Status on_tick(poseidon::TickContext& /*ctx*/) override {
     return poseidon::Status::Running;
   }
-  void on_stop(poseidon::TickContext& /*ctx*/, poseidon::StopReason /*why*/) override { block(); }
+  void on_stop(poseidon::ReadContext& /*ctx*/, poseidon::StopReason /*why*/) override { block(); }
 };
 
 // An action whose every tick takes three and a half periods.

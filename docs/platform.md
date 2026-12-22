@@ -68,14 +68,14 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
 | `engineering.battery` | float | up | Charge left, 0 to 1 |
 | `payload.active` | bool | up | The payload is on |
 | `comms.connected` | bool | up | A link to an operator is up |
-| `autopilot.heading` | float | down | Failsafe: none, the platform holds its heading |
-| `autopilot.speed` | float | down | Through the water. Failsafe: 0 |
-| `autopilot.depth` | float | down | Failsafe: 0, the surface. UUV only |
-| `payload.enable` | bool | down | Failsafe: off |
+| `autopilot.heading` | float | down | Which way to point |
+| `autopilot.speed` | float | down | Through the water |
+| `autopilot.depth` | float | down | How deep to be. UUV only |
+| `payload.enable` | bool | down | Turn the payload on |
 
 - Every key ages out after 1 s, but for `autopilot.min_speed` and `autopilot.turn_rate`, which
-  describe the vehicle: an Io may push them once. Silent telemetry reads as unset. A setpoint nobody rewrites
-  becomes its failsafe.
+  describe the vehicle: an Io may push them once. Silent telemetry reads as unset. A setpoint
+  nobody rewrites is released: see below.
 - The platform's Io sets the origin of the local frame and reports both positions.
   `marine::to_geo(origin, position)` converts, and the `geo_origin` setting of `sim` and `holoocean`
   is that origin. Without it they report no `nav.geo_position`, and a node that reads it fails.
@@ -85,6 +85,7 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
   tree. The platform halts, reports `autopilot.engaged = false`, and no setpoint moves it.
 - A mission reacts with the `PlatformReady` guard: it fails once the platform has taken control
   or the battery is down to the mission's `reserve`, and the Core flies the fallback tree.
+- A platform must also make itself safe when the Core goes silent. A dead Core calls no Io.
 - `RunPayload` holds the payload on for as long as it runs, and never finishes. So it goes in a
   `Parallel` that ends with the behavior that drives, whether that succeeds or fails, as on the
   demo's survey leg:
@@ -100,8 +101,29 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
 
   It fails, with a fault, once the payload has been off, or silent, for `within` seconds (5 if
   left out), and the leg fails with it. To try the payload again first, put a `Retry` around it.
-- A platform must also make itself safe when the Core goes silent. The Core's failsafes do not run
-  if the Core is dead.
+
+### What an Io must do while nobody commands
+
+The Core tells an Io which of its commands somebody commands now, and no more. What is safe is the
+Io's to decide, because processing the commands is its job. Behaviors rely on one part of it: they
+stop writing, and the vehicle stops. So that part is a rule for every Io, and the rest each Io
+chooses and says in its own document.
+
+| Nobody commands | Every Io | `sim` and `holoocean` |
+| --- | --- | --- |
+| `autopilot.speed` | Stops the vehicle | Stop. It drifts with the water |
+| `payload.enable` | Turns the payload off | Off |
+| `autopilot.depth` | Goes to a depth that is safe | Surface |
+| `autopilot.heading` | Chooses | Hold the heading the vehicle has |
+
+- In `send`, `commands.value_or("autopilot.speed", 0.0)` is the setpoint, or 0 while nobody commands
+  it. `commands.get(key)` is null then, so it needs a test before each use.
+- Nobody commands a key 1 s after a flying tree last wrote it, and nobody commands any key from the
+  first tick after a stop, or after a tree that ended with none to follow it.
+- A Core that ends in order calls `send` once more, with nobody commanding. One that is killed cannot.
+- In both, each command is safe on its own. A heading without a speed turns a vehicle whose
+  `min_speed` is 0 on the spot, and a speed without a depth drives it at the surface.
+- In both, a setpoint that is not a finite number counts as not commanded.
 
 ## A surface vehicle
 
@@ -115,7 +137,7 @@ the same names: with depth, and without it. Each build is in a plugin directory 
 | In a build tree | `build/dev/plugins` | `build/dev/surface` |
 | Keys of `sim` | `uuv::platform()` | `marine::platform()`: no `nav.depth`, no `autopilot.depth` |
 | A behavior's `depth` | Required | Left out. A depth is refused: `port 'depth' must be left out: a surface vehicle has no depth` |
-| Failsafe, flat battery, operator's stop | Stop and surface | Stop |
+| Nobody commands, flat battery, operator's stop | Stop and surface | Stop |
 
 ```sh
 POSEIDON_PLUGINS=build/dev/surface POSEIDON_TREES=demo/trees \
@@ -223,6 +245,8 @@ each declare a service. An Io is an input, an output or both.
   `nav.geo_position` without an origin and a `nav.current` it cannot tell), for now, with a bound on the wait. A
   restarted Core flies the fallback tree from its first tick, and a key without a value fails it.
   The Core should do this waiting, for every Io and for the keys the fallback tree reads: #70.
+- **Do what is safe for a command that nobody commands**, in `send`: see "What an Io must do while
+  nobody commands". A throw there is a fault, and the other Ios still have their `send`.
 - **Report a turn that the vehicle always makes.** `autopilot.turn_rate` is what it reaches at
   `autopilot.min_speed`, loaded and to both sides, rounded down. Too low only costs time. Too high,
   and the vehicle can circle a waypoint forever, without a fault.

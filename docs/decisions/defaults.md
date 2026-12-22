@@ -66,7 +66,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | --- | --- | --- |
 | Unbound or never written | A fourth field on a sample, `bound`: both have no value, no age and no tick | A key's name on the sample, or a question of its own to the port |
 | The age of what nobody wrote | Infinity, so `age < 2` is false | An optional, whose `nullopt < 2` is true in C++ |
-| A command at its failsafe | Reads as never written: infinite age, tick 0 | The age and tick of the setpoint that expired, beside a value they are not about |
+| A command key that a node reads after it was released | Nothing. By age it still has the age and tick of its last write, like telemetry. After a stop it counts as never written | What the platform does instead, which only its Io knows |
 | A literal | Age 0, tick 1: always fresh, and new once | Never written, so a node that waits for a new value never takes it |
 | `sample` on a port that needs a value | A null `value`, no fault | Throws, as a plain read does |
 
@@ -91,7 +91,11 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| Who owns the 1 s age and the failsafes of a command | The domain (`marine::kMaxAge`). Behaviors rely on "stop writing and the vehicle stops" | Each Io chooses, and behaviors cannot rely on it |
+| Who owns the 1 s age of a command | The domain (`marine::kMaxAge`) | Each Io chooses, and a behavior does not know how often it must write |
+| What `sim` and `holoocean` do when only some of their commands are commanded | Each is safe on its own: a heading without a speed turns a vehicle that can turn on the spot, a speed without a depth drives at the surface | One command missing makes the whole vehicle stop |
+| A setpoint that is not a number | Counts as not commanded, so a depth of `nan` surfaces. Both Ios | Hold the depth the vehicle has |
+| A command written in the last tick of a mission | Sent once, in that tick | Never sent, as nothing flies after it. A drop as the last step of a mission would be lost |
+| What a failed mission commanded, when the fallback tree takes over | Holds for up to 1 s, until the fallback tree writes its own | Released, so a vehicle brakes for a tick before it turns home |
 | An upper limit on speed | None in the Core: `speed=1e3` is accepted and the simulator clamps to its `max_speed` | A limit on `autopilot.speed`, with the constraints (#111) |
 | Track cells | Int, float and bool, which is 0 or 1. A string or a nested struct is refused at startup | Write any value as text and leave CSV quoting to the reader |
 | Track without the `track` setting | Time and behavior only, and the Core says so | Refuse to fly |

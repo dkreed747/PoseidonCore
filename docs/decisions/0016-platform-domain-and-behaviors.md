@@ -44,7 +44,7 @@ flowchart LR
 | 14 | The simulator steps inside `send`, to the tick's time. No thread, no clock | Deterministic at any speed |
 | 15 | The simulator's override is a flat battery: stop, surface, disengage | A real reason for the platform to take over, with no test-only side channel |
 | 16 | An area is a center and a radius | Enough for Drift. A polygon waits for the constraints design (#111) |
-| 17 | No behavior writes on stop or on success | The last setpoints hold for 1 s, then the failsafes. The next node writes within that second |
+| 17 | No behavior writes on stop or on success | The last setpoints hold for 1 s while a tree flies, and the next node writes within that second. Without one the Io stops the vehicle (ADR 0009, row 6a) |
 | 18 | A behavior's inputs are checked by its ports: a point in real numbers, a depth of 0 or more, a radius and a speed above zero | No setpoint is built from a NaN, and a typo in a sign does not read as "surface" |
 | 19 | Over the target but not at its depth, MoveToWaypoint commands speed 0 and waits. A vehicle that needs way on circles through the target | Diving is slower than driving, and not every vehicle dives at rest |
 | 20 | Drift drives toward a point half the radius up-current of the center, and stops within half the radius of it | It starts its propeller less often than when it stopped down-current of the center. It saves no energy: the time spent driving is current over speed wherever it turns round |
