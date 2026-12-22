@@ -2,9 +2,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -53,7 +55,13 @@ Registry nodes() {
 }
 
 struct MemoryStore : Store {
-  void put(const Kept& next) override { kept.push_back(next); }
+  void put(const Kept& next) override {
+    remove([&next](const Revision& tree) { return tree == next.revision; });
+    kept.push_back(next);
+  }
+  void remove(const std::function<bool(const Revision&)>& gone) override {
+    std::erase_if(kept, [&gone](const Kept& one) { return gone(one.revision); });
+  }
   [[nodiscard]] std::vector<Kept> read() const override { return kept; }
   std::vector<Kept> kept;
 };
@@ -130,6 +138,19 @@ struct TreesTest : testing::Test {
   std::uint32_t mission = 0;
   std::uint32_t flown = 0;  // the library ID of the mission that flies, for an edit
   msg::EditTreeReply reply;
+
+  msg::DeleteTreeReply erase(const std::string& name, std::uint32_t flying = 0) {
+    msg::DeleteTreeRequest request;
+    request.set_name(name);
+    msg::DeleteTreeReply deleted;
+    trees.erase(request, deleted, flying);
+    return deleted;
+  }
+  void edit_it() {
+    if (const auto edit = add_legs({1})) {
+      trees.keep(mission, edit->draft);
+    }
+  }
 };
 
 TEST_F(TreesTest, ChangesADraftOnlyWhenTheEditIsKept) {
@@ -335,6 +356,83 @@ TEST_F(TreesTest, KeepsTheEditsOfSoManyMissionsAndRefusesAnotherOne) {
     save(route(number), 0);  // drops its edits, and so makes room
   }
   EXPECT_TRUE(edit_one(api::kMaxEdited)) << reply.header().message();
+}
+
+TEST_F(TreesTest, DeletesANameWithItsEditsButNotWhileItFlies) {
+  edit_it();
+  EXPECT_EQ(erase("route", mission).header().code(), msg::RESULT_CODE_BUSY);
+  EXPECT_EQ(revision(), 2);
+
+  const auto deleted = erase("route");
+  EXPECT_EQ(deleted.header().code(), msg::RESULT_CODE_OK);
+  ASSERT_EQ(deleted.deleted_size(), 1);
+  EXPECT_EQ(deleted.deleted(0).revision(), 2);
+  EXPECT_EQ(deleted.kept_size(), 0);
+  EXPECT_EQ(erase("route").header().message(),
+            "no saved tree has the name 'route'. A delete takes a bare name, and deletes all its "
+            "revisions");
+
+  // Its library ID and its hash are of nothing now.
+  msg::ReplyHeader refusal;
+  EXPECT_FALSE(trees.draft(mission, refusal));
+  EXPECT_EQ(refusal.code(), msg::RESULT_CODE_NOT_FOUND);
+  msg::GetSavedTreeRequest request;
+  request.set_hash(deleted.deleted(0).hash());
+  msg::GetSavedTreeReply got;
+  trees.file(request, got);
+  EXPECT_EQ(got.header().code(), msg::RESULT_CODE_NOT_FOUND);
+  // Saved again, it is the same revision under the same ID, without the edits.
+  const std::uint32_t before = mission;
+  save(0);
+  EXPECT_EQ(mission, before);
+  EXPECT_EQ(revision(), 1);
+}
+
+TEST_F(TreesTest, SaysWhichRevisionStaysAndWhatIsPinnedToIt) {
+  save("tree: Two\nkind: subtree\nroot: { type: Sequence, children: [{ type: Leg }] }\n", 0);
+  const std::uint32_t user = save("tree: trip\nroot: { type: Two }\n", 0);
+  save("tree: Two\nkind: subtree\nroot: { type: Leg }\n", 0);
+  const auto deleted = erase("Two");
+  ASSERT_EQ(deleted.deleted_size(), 1);
+  EXPECT_TRUE(deleted.deleted(0).newest());
+  ASSERT_EQ(deleted.kept_size(), 1);
+  EXPECT_EQ(deleted.kept(0).tree().name(), "Two");
+  EXPECT_FALSE(deleted.kept(0).tree().newest());
+  EXPECT_EQ(deleted.kept(0).pinned_by().name(), "trip");
+  mission = user;
+  EXPECT_EQ(now().root().children_size(), 1);
+}
+
+// The library keeps 256. What flies and what has edits is not what makes room.
+TEST_F(TreesTest, AFullLibraryKeepsWhatFliesAndWhatHasEdits) {
+  const std::uint32_t flying = mission;
+  const auto save_other = [this](int number, std::uint32_t flown) {
+    mission =
+        save(std::format("tree: route\nroot: {{ type: Say, ports: {{ text: \"{}\" }} }}\n", number),
+             flown);
+  };
+  save("tree: route\nroot: { type: Sequence, children: [{ type: Leg }, { type: Leg }] }\n", flying);
+  mission = 2;
+  edit_it();
+  ASSERT_EQ(revision(), 2);
+  save_other(0, flying);
+  const std::uint32_t third = mission;
+  for (int number = 1; number < 300; ++number) {
+    save_other(number, flying);
+  }
+  EXPECT_EQ(library.list().size(), kMaxKept);
+  msg::ReplyHeader refusal;
+  EXPECT_TRUE(trees.draft(flying, refusal));
+  EXPECT_TRUE(trees.draft(2, refusal));
+  EXPECT_FALSE(trees.draft(third, refusal));
+  // The save that needs the room says what went.
+  msg::SaveTreeRequest request;
+  request.set_file("poseidon: 1\ntree: route\nroot: { type: Leg }\n");
+  msg::SaveTreeReply saved;
+  trees.save(request, saved, flying);
+  ASSERT_EQ(saved.deleted_size(), 1);
+  EXPECT_GT(saved.deleted(0).library_id(), third);
+  EXPECT_FALSE(trees.draft(saved.deleted(0).library_id(), refusal));
 }
 
 }  // namespace

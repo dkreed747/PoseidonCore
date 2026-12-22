@@ -42,8 +42,8 @@ enum ResultCode {
   RESULT_CODE_VALIDATION_FAILED = 5;  // the mission does not compile. `message` lists why
   // Another mission is running. Or, from any operation but a stop, too many requests wait.
   RESULT_CODE_BUSY = 6;
-  RESULT_CODE_NOT_WRITABLE = 7;
-  RESULT_CODE_WRONG_KIND = 8;  // a subtree was started
+  RESULT_CODE_NOT_WRITABLE = 7;  // the library cannot be changed so. `message` says what to do
+  RESULT_CODE_WRONG_KIND = 8;    // a subtree was started
   RESULT_CODE_UNSUPPORTED = 9;
   RESULT_CODE_INTERNAL = 10;
   RESULT_CODE_PERMISSION_DENIED = 11;  // another client holds control of this Core
@@ -167,7 +167,9 @@ message PortSpec {
 }
 
 // library/list: the saved trees in name order, every revision of a name, newest first. A library ID
-// is one revision's, and holds until the Core restarts. A hash holds for good, on every Core.
+// is one revision's, and holds until the Core restarts. A hash holds for good, on every Core. A
+// Core keeps 256 revisions. The oldest that nothing needs goes when another is saved: never the
+// newest of a name, one that a saved tree is pinned to, the one that flies or one with edits.
 message ListSavedTreesRequest {
   option (operation) = {
     key: "library/list"
@@ -190,6 +192,10 @@ message SavedTree {
   // Empty: it is not saved, as it or a subtree it uses does not compile by itself. A person sees
   // the first six of its 64 hex digits: `patrol@3fa9c2`.
   bytes hash = 6;
+  // The bare name means this revision. No revision of a name is it once the name was deleted, or
+  // once its hand-written file was gone at a start: a node or a person then names the hash.
+  bool newest = 7;
+  bool by_hand = 8;  // this is what the hand-written file of the name holds
 }
 message ListSavedTreesReply {
   ReplyHeader header = 1;
@@ -202,7 +208,8 @@ message ListSavedTreesReply {
 // subtree is pinned to that subtree's newest revision. The file must compile against this Core's
 // catalog, or VALIDATION_FAILED says why and nothing is kept. To save an older revision makes it
 // the newest again. What is saved is the newest after a restart too, unless the hand-written file
-// of that name has changed. NOT_WRITABLE: this Core has no folder to keep it in.
+// of that name has changed. NOT_WRITABLE: this Core has no folder to keep it in, or its library is
+// full and needs every revision it has.
 message SaveTreeRequest {
   option (operation) = {
     key: "library/save"
@@ -215,6 +222,30 @@ message SaveTreeRequest {
 message SaveTreeReply {
   ReplyHeader header = 1;
   SavedTree tree = 2;
+  repeated SavedTree deleted = 3;  // the revision that made room, if the library was full
+}
+
+// library/delete: deletes a name with its revisions, and the edits made to them. A revision that a
+// tree of another name is pinned to stays, named by its hash, and the reply has one such tree. BUSY
+// while a revision of the name flies. NOT_WRITABLE while a hand-written file has the name, or
+// uses it, as the next start would bring the name back or miss it. A name whose file is gone since
+// can be deleted too.
+message DeleteTreeRequest {
+  option (operation) = {
+    key: "library/delete"
+    request_max: 256
+  };
+  RequestHeader header = 1;
+  string name = 2;
+}
+message PinnedTree {
+  SavedTree tree = 1;
+  SavedTree pinned_by = 2;
+}
+message DeleteTreeReply {
+  ReplyHeader header = 1;
+  repeated SavedTree deleted = 2;
+  repeated PinnedTree kept = 3;
 }
 
 // library/get: the mission file of a saved tree, as it was saved. Another Core that saves the text,
