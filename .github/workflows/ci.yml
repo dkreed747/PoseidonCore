@@ -61,6 +61,8 @@ jobs:
   sanitizers:
     name: Sanitizers (${{ matrix.preset }})
     runs-on: ubuntu-latest
+    # About 13 minutes when all is well. A hung test ends sooner: CMakePresets.json limits each.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
