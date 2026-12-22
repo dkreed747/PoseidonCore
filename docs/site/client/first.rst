@@ -8,9 +8,10 @@ its end, and stops it. CI follows this page, with the files in ``demo/client``.
 Serve a Core
 ------------
 
-You need Docker, Python 3.10 or newer and a clone of the repository. From its root, start a Core with
-one mission in its library, on port 7447. The first time takes several minutes, as it builds and tests
-the whole Core. The last command waits until the Core answers, and lists ``first``:
+.. include:: /clone.inc
+
+You also need Python 3.10 or newer. From the clone's root, start a Core with one mission in its library,
+on port 7447. The last command waits until the Core answers, and lists ``first``:
 
 .. literalinclude:: ../../../demo/client/run.sh
    :language: sh
