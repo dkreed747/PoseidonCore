@@ -50,6 +50,7 @@ class Vehicle:
     TURN_RATE: float  # degrees/s that it always reaches at MIN_SPEED, to both sides, rounded down
     DAMPING: float  # N per m/s: what HoloOcean holds the vehicle back with
     DRAG: float  # N per (m/s)^2: the same
+    SPEED_GAIN: float  # N of thrust per m/s too slow
     OFF: tuple  # the action that pushes nothing
 
     def pace(self, aim, _depth):
@@ -59,6 +60,12 @@ class Vehicle:
     def drive(self, state, aim, ahead, step):
         """HoloOcean's action toward `aim`, from `ahead`, the speed through the water now."""
         raise NotImplementedError
+
+    def surge(self, speed, ahead):
+        """The thrust, N, that keeps `speed` and makes up what `ahead` lacks of it. None at speed 0:
+        the vehicle drifts with the water."""
+        return (0.0 if speed == 0 else self.DAMPING * speed + self.DRAG * speed**2
+                + self.SPEED_GAIN * (speed - ahead))
 
     def __init__(self, current=(0.0, 0.0), battery=1.0, battery_wh=500.0, hotel_w=20.0,
                  payload_w=30.0, propulsion_w=100.0):
@@ -138,7 +145,7 @@ class HoveringAUV(Vehicle):
     DRAG = 2.0
     OFF = (0.0,) * 8
     MAX_THRUST = 77.5  # N, each thruster. HoloOcean clamps there
-    SPEED_GAIN = 150.0  # N of thrust per m/s too slow
+    SPEED_GAIN = 150.0
     TURN_LIMIT = 20.0  # degrees: a larger turn is made no harder than this one
     TURN_GAIN = 1.5  # N per degree still to turn
     TURN_DAMPING = 1.2  # N per degree/s already turning
@@ -147,13 +154,11 @@ class HoveringAUV(Vehicle):
     HEAVE_GAIN = 400.0  # N per m/s too slow in the dive
 
     def drive(self, state, aim, ahead, _step):
-        # Stopped, the level thrusters only turn it, and the vehicle drifts with the water.
-        surge = (0.0 if aim.speed == 0 else self.DAMPING * aim.speed + self.DRAG * aim.speed**2
-                 + self.SPEED_GAIN * (aim.speed - ahead))
         turn = clamp(math.remainder(aim.heading - state.heading, 360), self.TURN_LIMIT)
         yaw = self.TURN_GAIN * turn - self.TURN_DAMPING * state.turn_rate
         dive = clamp(self.DIVE_GAIN * (aim.depth - state.depth), self.DIVE_RATE)
-        return self.thrusters(surge, yaw, self.HEAVE_GAIN * (dive - state.v_down))
+        return self.thrusters(self.surge(aim.speed, ahead), yaw,
+                              self.HEAVE_GAIN * (dive - state.v_down))
 
     def thrusters(self, surge, yaw, heave):
         """Four up, then four level ones at 45 degrees, clockwise from the front right. Turning has
@@ -181,7 +186,7 @@ class TorpedoAUV(Vehicle):
     OFF = (0.0,) * 5
     MAX_THRUST = 100.0
     MAX_FIN = 25.0  # degrees. HoloOcean takes 45
-    SPEED_GAIN = 100.0  # thrust per m/s too slow
+    SPEED_GAIN = 100.0
     TURN_GAIN = 1.5  # degrees of rudder per degree still to turn
     TURN_DAMPING = 1.5  # degrees of rudder per degree/s already turning
     PITCH_LIMIT = 20.0  # degrees, the steepest dive or climb
@@ -205,8 +210,6 @@ class TorpedoAUV(Vehicle):
         self.pitch = state.pitch
         if aim.speed == 0:
             return list(self.OFF)
-        thrust = (self.DAMPING * aim.speed + self.DRAG * aim.speed**2
-                  + self.SPEED_GAIN * (aim.speed - ahead))
         turn = math.remainder(aim.heading - state.heading, 360)
         yaw = clamp(self.TURN_GAIN * turn - self.TURN_DAMPING * state.turn_rate, self.MAX_FIN)
         nose = clamp(self.PITCH_PER_METRE * (state.depth - aim.depth),
@@ -215,7 +218,35 @@ class TorpedoAUV(Vehicle):
                    self.MAX_FIN)
         # Left, top, right, bottom. The signs are a guess too: positive fins lift the nose and
         # turn clockwise.
-        return [up, yaw, up, yaw, clamp(thrust, self.MAX_THRUST)]
+        return [up, yaw, up, yaw, clamp(self.surge(aim.speed, ahead), self.MAX_THRUST)]
 
 
-KINDS = {kind.__name__: kind for kind in (HoveringAUV, TorpedoAUV)}
+class SurfaceVessel(Vehicle):
+    """Two propellers side by side at the stern, which turn it by pushing unequally, also on the
+    spot. It has no depth to fly to, so it ignores the one commanded.
+
+    Every number here is a guess that flies the stand-in of tests/bridge_test.py, until #169 has
+    measured HoloOcean's. So is that a propeller also pushes backward: without that it cannot turn
+    on the spot, and MIN_SPEED is not 0."""
+
+    MAX_SPEED = 2.0
+    MIN_SPEED = 0.0
+    TURN_RATE = 10.0
+    DAMPING = 200.0
+    DRAG = 2.0
+    OFF = (0.0,) * 2
+    MAX_THRUST = 1000.0  # N, each propeller
+    SPEED_GAIN = 400.0
+    TURN_LIMIT = 30.0  # degrees: a larger turn is made no harder than this one
+    TURN_GAIN = 4.0  # N on each side per degree still to turn
+    TURN_DAMPING = 3.5  # N on each side per degree/s already turning
+
+    def drive(self, state, aim, ahead, _step):
+        turn = clamp(math.remainder(aim.heading - state.heading, 360), self.TURN_LIMIT)
+        # Clockwise. It has priority over driving, so a fast vessel still steers.
+        yaw = clamp(self.TURN_GAIN * turn - self.TURN_DAMPING * state.turn_rate, self.MAX_THRUST)
+        drive = clamp(self.surge(aim.speed, ahead) / 2, self.MAX_THRUST - abs(yaw))
+        return [drive + yaw, drive - yaw]  # left, right
+
+
+KINDS = {kind.__name__: kind for kind in (HoveringAUV, TorpedoAUV, SurfaceVessel)}

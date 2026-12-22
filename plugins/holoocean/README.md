@@ -59,15 +59,21 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `port` | The UDP port. The bridge listens on this machine only |
 | `origin` | HoloOcean's `[x, y]` of the local frame's zero. HoloOcean's x is north |
 | `current` | The water's, `[north, east]` in m/s, at most 2. Optional, none by default. The demo's is set |
-| `vehicles` | By name: `start`, and if you like `kind`, below, `heading`, degrees true, and the battery's settings below |
+| `vehicles` | By name: `start`, on the surface for a `SurfaceVessel`, and if you like `kind`, below, `heading`, degrees true, and the battery's settings below |
 
 | `kind` | Can | Cannot |
 | --- | --- | --- |
 | `HoveringAUV`, the default | Stop, and turn and dive on the spot. At most 2 m/s | |
 | `TorpedoAUV` | Fly between 0.7 and 2 m/s. A lower speed above 0 is flown at 0.7 | Stop and hold. At speed 0 its propeller is off: it drifts, and neither turns nor dives |
+| `SurfaceVessel` | Stop, and turn on the spot. At most 2 m/s | Dive. A commanded depth is ignored |
 
-`torpedo.json` is `world.json` with a torpedo. It has flown only on the tests' stand-in ocean: its
-speeds, its gains and the signs of its fins are guesses until HoloOcean's torpedo is measured (#169).
+`torpedo.json` is `world.json` with a torpedo, and `surface.json` with a surface vessel. Both have
+flown only on the tests' stand-in ocean: their speeds, their gains, the signs of the torpedo's fins
+and that the vessel's propellers push backward are guesses until HoloOcean's are measured (#169).
+
+The adapter still tells the Core of a surface vessel's depth, near 0, and takes one, like an
+underwater vehicle's. So fly it with the underwater plugins and `depth: 0` in the mission, not with
+`demo/surface.yaml`, until there is a surface build of the adapter (#104).
 
 A vehicle's battery takes the simulator's settings, with the same names and defaults, such as
 `"auv1": { "start": [0, 0, 1], "battery_wh": 1000, "payload_w": 60 }`:
@@ -82,7 +88,7 @@ A vehicle's battery takes the simulator's settings, with the same names and defa
 
 `bridge/vehicle.py` is what a real vehicle's frontseat would be. It has the last word:
 
-- It turns heading, speed and depth into the thrust and the fins of HoloOcean's vehicle.
+- It turns heading, speed and depth into the thrusters and fins of HoloOcean's vehicle.
 - No word from the Core for 1 s: it stops, surfaces and turns the payload off. It follows again
   when the Core is back.
 - A flat battery: the same, and `autopilot.engaged` is false for good.

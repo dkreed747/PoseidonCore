@@ -12,11 +12,11 @@ import socket
 import sys
 import threading
 
-from vehicle import KINDS, Setpoints, State
+from vehicle import KINDS, Setpoints, State, SurfaceVessel
 
 TICKS = 30  # per second, of the world and of the autopilots
 MAX_CURRENT = 2.0  # m/s
-KIND = "HoveringAUV"  # when a world file does not say. A torpedo has not flown in HoloOcean
+KIND = "HoveringAUV"  # when a world file does not say. Only this one has flown in HoloOcean
 LOADS = ("hotel_w", "payload_w", "propulsion_w")
 BATTERY = ("battery", "battery_wh", *LOADS)  # a vehicle's settings, named as in the simulator
 
@@ -105,6 +105,8 @@ def check(world):
              f"{name} needs 'start': [north, east, depth]")
         need(settings.get("kind", KIND) in (*KINDS,),
              f"{name}: 'kind' must be {' or '.join(KINDS)}")
+        need(settings.get("kind") != SurfaceVessel.__name__ or settings["start"][2] == 0,
+             f"{name}: a SurfaceVessel starts at depth 0")
         for key, value in settings.items():
             need(key in ("start", "kind", "heading", *BATTERY), f"{name} has an unknown '{key}'")
             need(key in ("start", "kind") or numbers([value], 1),
@@ -125,7 +127,7 @@ def state_of(dynamics, origin):
 
 
 def scenario_of(world):
-    """The HoloOcean scenario for a world file: an agent per vehicle, on its thrusters and fins."""
+    """The HoloOcean scenario for a world file: an agent per vehicle, on its thrusters or fins."""
     origin = world["origin"]
     return {
         "name": "poseidon",

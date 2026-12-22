@@ -24,15 +24,22 @@ root:
 """
 
 
+def shipped(file, start):
+    """The world of a shipped file, with its auv1 at `start` and pointing north."""
+    world = json.loads((pathlib.Path(bridge.__file__).parent / file).read_text())
+    return {**bridge_test.world_of(auv1={**world["vehicles"]["auv1"], "start": start,
+                                         "heading": 0}), "current": world["current"]}
+
+
 class CoreTest(unittest.TestCase):
     def test_brings_the_vehicle_home_after_a_restart(self):
         self.comes_home(bridge_test.world_of(auv1={"start": [8, 0, 3]}))
 
     def test_a_torpedo_reaches_a_waypoint_behind_it_in_the_demos_current(self):
-        torpedo = json.loads((pathlib.Path(bridge.__file__).parent / "torpedo.json").read_text())
-        self.comes_home({**bridge_test.world_of(
-            auv1={**torpedo["vehicles"]["auv1"], "start": [20, 0, 3], "heading": 0}),
-            "current": torpedo["current"]})
+        self.comes_home(shipped("torpedo.json", start=[20, 0, 3]))
+
+    def test_a_surface_vessel_reaches_a_waypoint_behind_it_in_the_demos_current(self):
+        self.comes_home(shipped("surface.json", start=[20, 0, 0]))
 
     def comes_home(self, world):
         """Restarts a Core that was flying the world's auv1. Its fallback tree flies home."""
