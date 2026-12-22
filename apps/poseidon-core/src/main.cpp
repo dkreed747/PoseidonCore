@@ -196,12 +196,13 @@ Registry chosen(const Registry& loaded, const Config& config) {
   return named;
 }
 
-// Gives the engine the Core's settings that are its own, and returns the fallback tree, empty if
-// there is none. `path` is the configuration file: the fallback is a mission file beside it.
 struct Fallback {
   TreeDef def;  // expanded
   Tree tree;    // without a node if there is none
 };
+
+// Gives the engine the Core's settings that are its own, and returns the fallback tree, empty if
+// there is none. `path` is the configuration file: the fallback is a mission file beside it.
 Fallback configure(Engine& engine, const Config& config, const Registry& registry,
                    const Library& library, const std::string& path) {
   Fallback fallback;

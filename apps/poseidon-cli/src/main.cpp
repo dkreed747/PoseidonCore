@@ -845,8 +845,7 @@ int set(Cli& cli, Args args) {
     if (const std::string user = wanted.substr(0, wanted.find('/')); user != wanted) {
       throw std::runtime_error(std::format(
           "node {} is inside {}, which stays as it was saved. Set node {}, which uses it: "
-          "`poseidon "
-          "set {} {} <port=value>`",
+          "`poseidon set {} {} <port=value>`",
           wanted, poseidon::tree_name(find(tree.root(), user)->type()), user, args[0], user));
     }
     msg::EditTreeRequest request;
