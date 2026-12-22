@@ -65,6 +65,9 @@ Type                Ports, with their defaults            Does
                                                           left
 ==================  ====================================  ==========================================
 
+To hold a place at depth, take ``Loiter`` when the circle matters, and ``Drift`` when anywhere in the area
+will do.
+
 The nodes that decide what runs are on the next page. To list every node with all its ports, your
 plugins' too, ask a Core that is served:
 

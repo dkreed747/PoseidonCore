@@ -190,14 +190,16 @@ to turn, such as a torpedo, from what its platform reports. A mission says nothi
 | `MoveToWaypoint`, there but not yet at its depth | Circles through the target until it is. One that turns on the spot stops and waits |
 | `Drift` deeper than 1 m | Circles inside its area as slowly as it steers, because it floats up when it stops. Fails on an area smaller than its turning circle, as `Loiter` does |
 | `Drift` at the surface | Drives until it is up. Then its propeller is off, as on any vehicle. An area smaller than its turning circle it leaves by about the width of that circle |
-| `Loiter` on a circle tighter than its own | Fails: `a circle of 5 m is too tight: this vehicle needs 8.0 m to turn` |
+| `Loiter` on a circle tighter than its own | Fails: `a circle of 5 m is too tight: this vehicle needs 8.1 m to turn` |
 
 `MoveToWaypoint` is at its depth within its `radius` or 1 m, whichever is less.
 
 **To hold a place at depth**, use `Loiter` when the circle matters, and `Drift` when anywhere in the
 area will do: it rests there on a vehicle that can, and circles on one that cannot. A torpedo that
 stops comes up, and so does one whose mission ends. In a current of 0.27 m/s, one that steers at
-0.7 m/s and turns at 5 degrees/s needs a `radius` of 16 m to stay inside.
+0.7 m/s and turns at 5 degrees/s stays on a circle of 16 m once it is there. When it starts from the
+center, the first turn takes it up to 30 m out: give it an area of twice its circle where that
+matters.
 
 ## The simulator
 

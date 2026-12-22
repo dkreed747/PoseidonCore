@@ -211,14 +211,17 @@ class Pilot {
     double speed = 0;  // or as much slower as the turn needs
     bool clockwise = true;
   };
-  // Flies a circle, and comes to it from anywhere. Fails on one tighter than the vehicle can turn.
-  void circle(TickContext& ctx, const Circle& circle) {
+  // Fails the behavior if the vehicle cannot turn in a circle of that radius in still water.
+  void require_room(const TickContext& ctx, double radius) const {
     const double tightest = turning_circle(ctx, 0);
-    if (tightest > circle.radius) {
+    if (tightest > radius) {  // rounded up, so that the number it gives will do
       throw std::runtime_error(
-          std::format("a circle of {} m is too tight: this vehicle needs {:.1f} m to turn",
-                      circle.radius, tightest));
+          std::format("a circle of {} m is too tight: this vehicle needs {:.1f} m to turn", radius,
+                      std::ceil(tightest * 10) / 10));
     }
+  }
+  // Flies a circle that the vehicle has room for, and comes to it from anywhere.
+  void circle(TickContext& ctx, const Circle& circle) {
     const double speed = speed_on(ctx, circle);
     if (tightest_circle(ctx, speed) > circle.radius * (1 + 1e-9)) {
       warn(ctx,
@@ -384,13 +387,18 @@ class Drift : public poseidon::Action {
       pilot_.stop(ctx, leg);
     }
   }
-  // As slowly as the vehicle steers, unless it is outside or the current is faster than that. Half
-  // way out, or as much wider as it needs to turn.
+  // As slowly as the vehicle steers, unless the current is faster than that. Half way out, or as
+  // much wider as it needs to turn. From outside the area it first drives in.
   void circle(TickContext& ctx) {
     const LocalPosition2D center = center_(ctx);
     const double radius = radius_(ctx);
-    const bool slow = pilot_.leg_to(ctx, center).range <= radius && !pilot_.overpowered(ctx, 0);
-    const double speed = slow ? 0 : speed_(ctx);
+    pilot_.require_room(ctx, radius);
+    const Leg leg = pilot_.leg_to(ctx, center);
+    if (leg.range > radius) {
+      pilot_.drive(ctx, leg, {.speed = speed_(ctx), .radius = radius});
+      return;
+    }
+    const double speed = pilot_.overpowered(ctx, 0) ? speed_(ctx) : 0;
     pilot_.circle(ctx,
                   {.center = center,
                    .radius = std::clamp(pilot_.tightest_circle(ctx, speed), radius / 2, radius),
@@ -416,6 +424,7 @@ class Loiter : public poseidon::Action {
     if (pilot_.overpowered(ctx, speed_(ctx))) {
       pilot_.warn(ctx, "the current is too strong to hold the circle at this speed");
     }
+    pilot_.require_room(ctx, radius_(ctx));
     pilot_.circle(ctx, {.center = center_(ctx),
                         .radius = radius_(ctx),
                         .speed = speed_(ctx),

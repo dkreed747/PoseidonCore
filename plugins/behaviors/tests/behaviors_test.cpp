@@ -411,6 +411,22 @@ TEST_F(Behaviors, DriftUnderWaterDrivesToItsAreaAtItsSpeedAndCirclesThereSlowly)
   EXPECT_EQ(at<double>("autopilot.speed"), 0.7);
 }
 
+// Where the turn at `speed` is as wide as the area, it must not end up circling along the outside.
+TEST_F(Behaviors, DriftUnderWaterGetsInsideASmallAreaAtAHighSpeedAndSlowsDown) {
+  const LocalPosition2D center{.north = 100, .east = 0};
+  for (const auto& [radius, speed] : {std::pair{20.0, 2.0}, {16.0, 1.5}, {10.0, 1.0}}) {
+    start("Drift", {{"center", center}, {"depth", 5.0}, {"radius", radius}, {"speed", speed}},
+          torpedo(0));
+    run(300);
+    EXPECT_EQ(run(120,
+                  [&] {
+                    EXPECT_LT(range(center), radius);
+                    EXPECT_EQ(at<double>("autopilot.speed"), 0.7);
+                  }),
+              Status::Running);
+  }
+}
+
 TEST_F(Behaviors, DriftUnderWaterRefusesAnAreaTooSmallToCircleInAndDriftsThereAtTheSurface) {
   const std::map<std::string, Binding, std::less<>> area{{"center", LocalPosition2D{}},
                                                          {"radius", 5.0}};
@@ -419,7 +435,7 @@ TEST_F(Behaviors, DriftUnderWaterRefusesAnAreaTooSmallToCircleInAndDriftsThereAt
   start("Drift", deep, torpedo(0));
   EXPECT_EQ(run(1), Status::Failure);
   EXPECT_EQ(faults, std::vector<std::string>{
-                        "a circle of 5 m is too tight: this vehicle needs 8.0 m to turn"});
+                        "a circle of 5 m is too tight: this vehicle needs 8.1 m to turn"});
   auto surface = area;
   surface.emplace("depth", 1.0);  // near enough to the surface to rest there
   start("Drift", surface, torpedo(0));
@@ -501,7 +517,7 @@ TEST_F(Behaviors, LoiterFliesNoFasterThanItsCircleAllowsAndRefusesOneTooTight) {
   start("Loiter", {{"center", center}, {"depth", 0.0}, {"radius", 5.0}}, torpedo(0));
   EXPECT_EQ(run(1), Status::Failure);
   EXPECT_EQ(faults, std::vector<std::string>{
-                        "a circle of 5 m is too tight: this vehicle needs 8.0 m to turn"});
+                        "a circle of 5 m is too tight: this vehicle needs 8.1 m to turn"});
 }
 
 // The surface build of the behaviors, on the surface build of the simulator.
