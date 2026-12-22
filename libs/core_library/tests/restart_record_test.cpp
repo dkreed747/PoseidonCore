@@ -40,7 +40,7 @@ TEST_F(RestartRecordTest, SaysWhatFliesForAsLongAsItFlies) {
   record.keep({});
   record.settle();
   EXPECT_FALSE(std::filesystem::exists(file));
-  EXPECT_FALSE(record.failed());
+  EXPECT_FALSE(record.take_failure());
 }
 
 TEST_F(RestartRecordTest, WritesWhatWasKeptLastBeforeItEnds) {
@@ -66,15 +66,15 @@ TEST_F(RestartRecordTest, SaysOnceThatItCannotWrite) {
   std::filesystem::remove_all(folder);
   record.keep({.phase = Phase::Mission, .name = "route"});
   record.settle();
-  EXPECT_TRUE(record.failed());
-  EXPECT_FALSE(record.failed());
+  EXPECT_TRUE(record.take_failure());
+  EXPECT_FALSE(record.take_failure());
 }
 
 TEST_F(RestartRecordTest, KeepsNothingWithoutAFile) {
   RestartRecord record{{}};
   record.keep({.phase = Phase::Mission, .name = "route"});
   record.settle();
-  EXPECT_FALSE(record.failed());
+  EXPECT_FALSE(record.take_failure());
 }
 
 }  // namespace

@@ -36,8 +36,8 @@ class RestartRecord {
   void keep(const Mission& flying);
   // Returns once what was kept before is on the disk, or has failed to be.
   void settle();
-  // Whether a write has failed since the last call.
-  bool failed() { return failed_.exchange(false); }
+  // Whether a write has failed since the last call of this.
+  bool take_failure() { return failed_.exchange(false); }
 
  private:
   void work(const std::stop_token& ended);

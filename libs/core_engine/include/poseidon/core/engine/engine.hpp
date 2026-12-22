@@ -121,11 +121,12 @@ class Engine final : public Ingest {
   // fallback follows.
   void stop();
   // The tree kept ready to take over, one tick later, when a mission fails. It does not follow a
-  // success or a stop, and nothing follows it. An empty tree: none.
+  // success or a stop, and nothing follows it. An empty tree: none. While a mission runs its nodes
+  // are made here, and it throws as start does.
   void set_fallback(Tree tree);
   // Starts the fallback tree for a mission that a restart of the Core interrupted, for the
-  // `restarts`th time in a row. False, and nothing changes, if there is none, if it cannot be made,
-  // which is a fault, or if something is running.
+  // `restarts`th time in a row. False, and nothing changes, if there is none or something is
+  // running. Throws as start does if it cannot be made.
   bool fall_back(std::string mission, int restarts);
   // The longest a mission may run, in seconds, before it is stopped and has failed. The fallback
   // tree has no limit.
@@ -158,9 +159,9 @@ class Engine final : public Ingest {
   static Live make(const Tree::Node& node);
   static std::vector<Live> make(const Tree& tree);
   static void restore(const Tree& tree, std::vector<Live>& live, const Progress& from);
-  void make_fallback();  // unless its nodes are there
-  void load(Tree tree, std::vector<Live> live, Phase next, Cause why);
-  void enter(Phase next, Cause why);
+  static std::vector<Live> make_fallback(const Tree& tree);
+  void load(Tree tree, std::vector<Live> live, Mission next, Cause why);
+  void enter(Mission next, Cause why);
   void forget(std::size_t index);
   Status tick_node(std::size_t index);
   void halt(std::size_t index, StopReason why);
@@ -179,8 +180,8 @@ class Engine final : public Ingest {
   Tree tree_;
   std::vector<Live> live_;                         // parallel to tree_.nodes
   std::map<std::size_t, std::size_t> commanders_;  // of each command key, who wrote it this tick
-  Mission mission_;  // changed by enter alone, but for what a new one is called
-  Progress left_;    // of the last mission, if it failed
+  Mission mission_;                                // changed by enter alone
+  Progress left_;                                  // of the last mission, if it failed
   Tree fallback_;
   std::vector<Live> ready_;  // the fallback tree's nodes, made before a mission starts
   double time_limit_ = std::numeric_limits<double>::infinity();

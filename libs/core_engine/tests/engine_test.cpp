@@ -984,11 +984,69 @@ TEST_F(EngineTest, AMissionIsRefusedWhileItsFallbackTreeCannotBeMade) {
   EXPECT_THROW(start(go_to(5)), std::runtime_error);
   EXPECT_EQ(tick(), Status::Running);  // and what flew flies on
   engine.stop();
-  EXPECT_FALSE(engine.fall_back("lost", 1));
-  tick();
-  EXPECT_TRUE(faulted("the fallback tree cannot be made: no such device"));
+  try {
+    engine.fall_back("lost", 1);
+    ADD_FAILURE();
+  } catch (const std::runtime_error& error) {
+    EXPECT_STREQ(error.what(),
+                 "the fallback tree cannot be made: node type 'Fragile' cannot be made: no such "
+                 "device");
+  }
+  EXPECT_EQ(engine.mission(), Mission{});
   broken = false;
   EXPECT_TRUE(engine.fall_back("lost", 1));
+}
+
+// A new fallback tree is as ready as the one before it, or is not taken.
+TEST_F(EngineTest, AFallbackTreeSetInFlightIsMadeThere) {
+  engine.set_fallback(compiled(fixed("failure")));
+  start(node("Sequence", {}, {fixed("running")}));
+  tick();
+  engine.set_fallback(compiled(fixed("running")));
+  registry.add({.name = "Never",
+                .kind = Kind::Action,
+                .description = "",
+                .ports = {},
+                .make = []() -> std::unique_ptr<Node> { throw std::runtime_error("no"); }});
+  EXPECT_THROW(engine.set_fallback(compiled(node("Never"))), std::runtime_error);
+  engine.set_time_limit(0);
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(tick(), Status::Running);
+}
+
+// A device that one node at a time can hold, taken in a constructor: a stop frees it.
+TEST_F(EngineTest, TheNodesOfATreeAreGoneOnceTheEngineIsIdle) {
+  int held = 0;
+  struct Holder : Action {
+    explicit Holder(int& count) : held{&count} {
+      if (*held > 0) {
+        throw std::runtime_error("device busy");
+      }
+      ++*held;
+    }
+    Holder(const Holder&) = delete;
+    Holder& operator=(const Holder&) = delete;
+    Holder(Holder&&) = delete;
+    Holder& operator=(Holder&&) = delete;
+    ~Holder() override { --*held; }
+    Status on_tick(TickContext& /*ctx*/) override { return Status::Running; }
+    int* held;
+  };
+  registry.add(
+      {.name = "Holder", .kind = Kind::Action, .description = "", .ports = {}, .make = [&held] {
+         return std::make_unique<Holder>(held);
+       }});
+  engine.set_fallback(compiled(node("Holder")));
+  EXPECT_TRUE(engine.fall_back("lost", 1));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_THROW(start(go_to(5)), std::runtime_error);  // it flies on, and still holds the device
+  EXPECT_EQ(engine.mission().phase, Phase::Recovery);
+  engine.stop();
+  EXPECT_EQ(held, 0);
+  start(go_to(5));
+  EXPECT_EQ(engine.mission().phase, Phase::Mission);
+  engine.set_fallback({});  // its nodes go before the counter does
+  EXPECT_EQ(held, 0);
 }
 
 TEST_F(EngineTest, NoFallbackFollowsASuccessAStopOrAFailedFallback) {

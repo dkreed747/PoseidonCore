@@ -34,7 +34,7 @@ class Api {
   // The thread calls `beat` again and again for as long as it is not stuck, ten times a second at
   // the least when it has nothing to do.
   // It calls `recorded` before it answers a start or a stop. That returns once the restart record
-  // says what the last tick left flying.
+  // says what the last tick left flying, or has failed to.
   // Throws std::invalid_argument on an id that is not a UUID, and what Zenoh throws.
   Api(const Registry& registry, MissionLibrary& library, const Identity& identity,
       const Tree& fallback, double watchdog_seconds, std::function<void()> beat,

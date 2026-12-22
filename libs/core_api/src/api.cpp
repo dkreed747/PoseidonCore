@@ -156,12 +156,12 @@ struct ApiSide {
 
   ApiSide(const Registry& nodes, MissionLibrary& library, const api::Catalog& about,
           const zenoh::Session& network, std::string keys, std::shared_ptr<Exchange> meeting,
-          std::function<void()> beat, std::function<void()> settled)
+          std::function<void()> beat, std::function<void()> on_record)
       : registry{&nodes},
         catalog{&about},
         trees{nodes, library},
         exchange{std::move(meeting)},
-        recorded{std::move(settled)},
+        recorded{std::move(on_record)},
         prefix{std::move(keys)},
         session{&network} {
     declare_stop();

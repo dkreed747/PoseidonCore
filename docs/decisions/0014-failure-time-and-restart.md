@@ -61,8 +61,8 @@ flowchart LR
 | # | Decision | Why |
 | --- | --- | --- |
 | 16 | The record is one file, `interrupted` in the `state` folder: a count and the mission's name. Without `state` nothing is kept | The Core needs to know only that something flew, and what to call it |
-| 17 | It is there while the mission or the fallback tree after it flies. A thread of its own writes it, synced, and a start or a stop is answered once it is written | A slow disk does not hold up a tick. After the reply, a power cut finds what the client was told. The summary can be a disk write ahead of it |
-| 18 | A start that finds it raises a fault, `a restart of the Core interrupted mission 'X': ...` | The text goes out before a client can connect again, so in practice it is in the Core's log |
+| 17 | It is there while the mission or the fallback tree after it flies. A thread of its own writes it, synced, and a start or a stop is answered once it is written, or has failed to be, which is a fault | A slow disk does not hold up a tick. After the reply, and without that fault, a power cut finds what the client was told. The summary can be a disk write ahead of it |
+| 18 | A start that finds it raises a fault, `a restart of the Core interrupted mission 'X': ...` | The text goes out before a client can connect again, so in practice it is in the Core's log. It says why the Core stays idle, if it does, and what to do |
 | 19 | `restart: fallback` (the default) flies the fallback tree, `restart: idle` waits | The fallback tree if one is configured, otherwise idle |
 | 20 | The fourth start in a row that finds the record stays idle, however long the fallback tree flew each time. Only a new mission counts from 0 | A tree that ends the Core every time must not fly forever, also if that takes it minutes |
 | 21 | SIGINT and SIGTERM remove the record | The Core was told to end. Nothing was interrupted |

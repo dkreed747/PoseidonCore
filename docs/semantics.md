@@ -177,13 +177,15 @@ flowchart LR
   mission -->|"the same, and none is set"| idle
   fallback -->|"ends, or stop"| idle
   boot["Core starts on a record"] -->|"restart: fallback"| fallback
-  boot -->|"restart: idle, or<br/>restart 4 in a row"| idle
+  boot -->|"restart: idle, restart 4 in a row,<br/>or no fallback tree that can be made"| idle
 ```
 
 - A start is refused while a mission runs. The fallback tree never blocks a start.
   `EngineTest.StopAndReplaceStopRunningActions`, `EngineTest.AFailedMissionHandsOverToTheFallbackTree`
 - A mission is refused while its fallback tree cannot be made, so a handover never fails.
-  `EngineTest.AMissionIsRefusedWhileItsFallbackTreeCannotBeMade`
+  `EngineTest.AMissionIsRefusedWhileItsFallbackTreeCannotBeMade`. If what it needs is held by the
+  fallback tree that flies now, a stop frees it:
+  `EngineTest.TheNodesOfATreeAreGoneOnceTheEngineIsIdle`
 - Nothing follows the fallback tree. Idle means that nobody commands the platform.
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
 - A stop is taken from any client, always.
@@ -214,5 +216,5 @@ flowchart LR
 | That samples pushed together are latched together | Each key is latched alone |
 | That two running nodes which command one key in alternate ticks are refused | Only the writes of one tick are compared (#241) |
 | That a clash does not depend on the order of children, in a plugin's own composite that runs them together | While a child runs, siblings ticked after it cannot command its keys. Once it has ended, also in the tick of its write, they can. Under a `Parallel` the order does not matter |
-| That a node is destroyed when its run ends | It is kept until the next tree starts. Release things in `on_stop` |
+| That a node is destroyed when its run ends | It is kept until its tree has ended. Release things in `on_stop` |
 | Progress across a restart | The Core knows only that a mission was interrupted (#35) |

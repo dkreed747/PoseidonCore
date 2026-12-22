@@ -129,10 +129,12 @@ bool Engine::start(Tree tree, bool replace, const Progress& from) {
   if (!from.nodes.empty()) {
     restore(tree, live, from);
   }
-  make_fallback();
+  if (ready_.empty()) {
+    ready_ = make_fallback(fallback_);
+  }
   stop();
-  mission_.name = tree.name;
-  load(std::move(tree), std::move(live), Phase::Mission, Cause::Command);
+  Mission next{.phase = Phase::Mission, .name = tree.name};
+  load(std::move(tree), std::move(live), std::move(next), Cause::Command);
   for (const auto& [key, value] : from.keys) {
     if (const auto slot = board_.find(key)) {  // always: restore has looked
       write(*slot, value);
@@ -200,16 +202,18 @@ Progress Engine::progress() {
 }
 
 void Engine::set_fallback(Tree tree) {
+  // First: a tree that cannot be made changes nothing.
+  std::vector<Live> ready;
+  if (mission_.phase == Phase::Mission) {
+    ready = make_fallback(tree);
+  }
   fallback_ = std::move(tree);
-  ready_.clear();
+  ready_ = std::move(ready);
 }
 
-void Engine::make_fallback() {
-  if (!ready_.empty()) {
-    return;
-  }
+std::vector<Engine::Live> Engine::make_fallback(const Tree& tree) {
   try {
-    ready_ = make(fallback_);
+    return make(tree);
   } catch (...) {
     throw std::runtime_error("the fallback tree cannot be made: " + what());
   }
@@ -219,15 +223,9 @@ bool Engine::fall_back(std::string mission, int restarts) {
   if (active() || fallback_.nodes.empty()) {
     return false;
   }
-  try {
-    make_fallback();
-  } catch (const std::exception& error) {
-    fault(error.what());
-    return false;
-  }
-  mission_.name = std::move(mission);
-  mission_.restarts = restarts;
-  load(fallback_, std::exchange(ready_, {}), Phase::Recovery, Cause::Restart);
+  load(fallback_, make_fallback(fallback_),
+       {.phase = Phase::Recovery, .name = std::move(mission), .restarts = restarts},
+       Cause::Restart);
   return true;
 }
 
@@ -235,7 +233,13 @@ bool Engine::fall_back(std::string mission, int restarts) {
 // its class declares them, so a manifest written by hand that says otherwise is refused here,
 // before a tick reads one port for another.
 Engine::Live Engine::make(const Tree::Node& node) {
-  Live live{.node = node.manifest->make()};
+  Live live;
+  try {
+    live.node = node.manifest->make();
+  } catch (...) {
+    throw std::runtime_error(
+        std::format("node type '{}' cannot be made: {}", node.manifest->name, what()));
+  }
   if (live.node->ports() != node.manifest->ports) {
     throw std::logic_error(
         std::format("node type '{}': its manifest lists other ports than its class declares",
@@ -253,22 +257,22 @@ std::vector<Engine::Live> Engine::make(const Tree& tree) {
   return live;
 }
 
-void Engine::load(Tree tree, std::vector<Live> live, Phase next, Cause why) {
+void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why) {
   live_ = std::move(live);
   tree_ = std::move(tree);
   board_.open(tree_.keys);
   started_.reset();
-  enter(next, why);
+  enter(std::move(next), why);
   for (std::size_t index = 0; index < live_.size(); ++index) {
     set_status(index, live_.at(index).result);  // what a mission that resumes has done
   }
 }
 
-void Engine::enter(Phase next, Cause why) {
-  events_.emplace_back(PhaseChanged{.from = mission_.phase, .to = next, .cause = why});
-  mission_.phase = next;
-  if (next == Phase::Idle) {
-    mission_ = {};
+void Engine::enter(Mission next, Cause why) {
+  events_.emplace_back(PhaseChanged{.from = mission_.phase, .to = next.phase, .cause = why});
+  mission_ = std::move(next);
+  if (!active()) {
+    live_.clear();  // the nodes let go of what they hold, so that the next tree can have it
   }
 }
 
@@ -320,7 +324,7 @@ void Engine::stop() {
   if (active()) {
     halt(0, StopReason::MissionStopped);
     board_.release();
-    enter(Phase::Idle, Cause::Command);
+    enter({}, Cause::Command);
   }
 }
 
@@ -359,9 +363,11 @@ std::optional<Status> Engine::tick(double now) {
       left_ = progress();
     }
     if (result == Status::Failure && !recovering && !fallback_.nodes.empty()) {
-      load(fallback_, std::exchange(ready_, {}), Phase::Recovery, Cause::Failed);
+      Mission next = mission_;
+      next.phase = Phase::Recovery;
+      load(fallback_, std::exchange(ready_, {}), std::move(next), Cause::Failed);
     } else if (result != Status::Running) {
-      enter(Phase::Idle, result == Status::Success ? Cause::Completed : Cause::Failed);
+      enter({}, result == Status::Success ? Cause::Completed : Cause::Failed);
     }
   }
 

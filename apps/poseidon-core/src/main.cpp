@@ -313,20 +313,26 @@ void recover(Engine& engine, RestartRecord& record, bool wait) {
     return;
   }
   ++left.restarts;
-  std::string then = "the Core stays idle";
-  if (left.restarts > RestartRecord::kMostRestarts) {
-    then = std::format("that is restart {} in a row, so the Core stays idle", left.restarts);
-  } else if (!wait) {
+  std::string idle;  // why the Core stays idle, if it does
+  if (wait) {
+    idle = "the core setting 'restart' is idle";
+  } else if (left.restarts > RestartRecord::kMostRestarts) {
+    idle = std::format("that is restart {} in a row", left.restarts);
+  } else {
     // The count is on file before the fallback tree's nodes are made: a node whose constructor
     // ends the Core must still run out of restarts.
     record.keep(left);
     record.settle();
-    if (engine.fall_back(left.name, left.restarts)) {
-      then = "the fallback tree flies";
+    try {
+      idle = engine.fall_back(left.name, left.restarts) ? "" : "there is no fallback tree";
+    } catch (const std::exception& error) {
+      idle = error.what();
     }
   }
   const std::string what =
-      std::format("a restart of the Core interrupted mission '{}': {}", left.name, then);
+      std::format("a restart of the Core interrupted mission '{}': {}", left.name,
+                  idle.empty() ? "the fallback tree flies"
+                               : idle + ". The Core stays idle. Start a mission to fly again");
   std::cerr << what << '\n';
   engine.fault(what);
 }
@@ -583,8 +589,12 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
     now = std::chrono::duration<double>{Clock::now() - begin}.count();
     engine.tick(now);
     record.keep(engine.mission());
-    if (record.failed()) {
-      engine.fault("cannot write the restart record in the 'state' folder");
+    if (record.take_failure()) {
+      const std::string what =
+          "cannot write the restart record in the 'state' folder: a restart would not know what "
+          "flies now";
+      std::cerr << what << '\n';
+      engine.fault(what);
     }
     api.publish(now, happened);
     const auto current = static_cast<std::int64_t>((Clock::now() - begin) / period);

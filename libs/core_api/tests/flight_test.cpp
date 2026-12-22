@@ -187,7 +187,7 @@ TEST_F(FlightTest, StaysAsItWasWhenAMissionCannotBeMade) {
       engine, api::Start{.library_id = 6, .revision = 1, .tree = std::move(tree)}, "client");
   Leg::broken = false;
   EXPECT_EQ(refused.code, msg::RESULT_CODE_VALIDATION_FAILED);
-  EXPECT_EQ(refused.why, "no leg\n");
+  EXPECT_EQ(refused.why, "node type 'Leg' cannot be made: no leg\n");
   EXPECT_EQ(flight.summary().library_id(), 5);
   EXPECT_EQ(flight.summary().state(), msg::MISSION_STATE_SUCCEEDED);
 }
