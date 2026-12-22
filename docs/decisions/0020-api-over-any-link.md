@@ -43,8 +43,8 @@ message StopMissionRequest {
 
 | # | Call | Decision |
 | --- | --- | --- |
-| 16 | How urgent a command is | One number on every operation, `within_s`. A stop has the smallest. The mesh has no other notion of urgent |
-| 17 | Which way | The best one (ADR 0019). When three times the path's expected time is more than what is left of `within_s`, or there is no path, every link and path at once. Each robot on the way decides again with the time that is left |
+| 16 | How urgent a command is | **D** One number on every operation, `within_s`. A stop has the smallest. The mesh has no other notion of urgent |
+| 17 | Which way | **D** The best one (ADR 0019). When three times the path's expected time is more than what is left of `within_s`, or there is no path, every link and path at once. Each robot on the way decides again with the time that is left |
 | 18 | Which first | Commands before values, and among commands the one with the least time left |
 
 So a start and a stop follow one rule. The prototype sent a command to a UUV, 400 times for each
