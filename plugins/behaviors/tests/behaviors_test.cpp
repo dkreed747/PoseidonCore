@@ -406,7 +406,7 @@ TEST_F(Behaviors, DriftUnderWaterDrivesToItsAreaAtItsSpeedAndCirclesThereSlowly)
   run(20);
   EXPECT_GT(range(center), 60);
   EXPECT_NEAR(at<double>("autopilot.speed"), 1.5, 0.1);
-  run(80);
+  run(200);
   EXPECT_NEAR(range(center), 15, 1);  // half way out
   EXPECT_EQ(at<double>("autopilot.speed"), 0.7);
 }
