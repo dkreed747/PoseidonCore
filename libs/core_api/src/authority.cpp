@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <ranges>
 #include <utility>
 #include <variant>
 
@@ -43,6 +44,23 @@ bool is_name(std::string_view text) {
          text.find_first_not_of(kLetters) == std::string_view::npos;
 }
 
+// For whoever has not seen the format, after a refusal that names types.
+constexpr std::string_view kExample =
+    ". A principal is written `- { name: station-1, role: operator }`, under `principals:`. "
+    "Quote a name that is a number";
+
+Role role_in(const Roster& roster, std::string_view name) {
+  const auto found = roster.principals.find(name);
+  return found == roster.principals.end() ? Role::Observer : found->second;
+}
+// Whether this principal may take control from a holder that has gone silent.
+bool succeeds(const Roster& roster, std::string_view name) {
+  const Role role = role_in(roster, name);
+  return role == Role::Supervisor ||
+         (role == Role::Operator &&
+          (!roster.succession || std::ranges::contains(*roster.succession, name)));
+}
+
 // What is wrong with a file whose fields all have their types, or nothing. Fills in the roster.
 std::string fill(Roster& roster, File file) {
   if (std::clamp(file.lease_seconds, kLeastLease, kMostLease) != file.lease_seconds) {  // NaN too
@@ -64,12 +82,12 @@ std::string fill(Roster& roster, File file) {
     }
   }
   const auto commands = [&roster](const std::string& name) {
-    const auto found = roster.principals.find(name);
-    return found != roster.principals.end() && found->second >= Role::Operator;
+    return role_in(roster, name) >= Role::Operator;
   };
-  if (std::ranges::none_of(roster.principals,
-                           [&](const auto& each) { return commands(each.first); })) {
-    return "lists no operator and no supervisor, so nobody could command";
+  const auto names = std::views::keys(roster.principals);
+  const auto commanders = std::ranges::count_if(names, commands);
+  if (commanders == 0) {
+    return std::format("lists no operator and no supervisor, so nobody could command{}", kExample);
   }
   if (file.succession) {
     if (file.succession->empty()) {
@@ -84,23 +102,37 @@ std::string fill(Roster& roster, File file) {
     }
   }
   roster.succession = std::move(file.succession);
+  const auto follows = [&roster](const std::string& name) { return succeeds(roster, name); };
+  if (commanders > 1 && std::ranges::count_if(names, follows) == 1) {
+    return std::format(
+        "lets nobody take over from '{}' once it has gone silent: name another in the succession",
+        *std::ranges::find_if(names, follows));
+  }
   return {};
 }
 
 }  // namespace
 
 std::expected<Roster, std::string> roster_from_yaml(std::string_view text) {
-  const auto read = binding_from_yaml(text);
+  auto read = binding_from_yaml(text);
   if (!read) {
     return std::unexpected{read.error()};
   }
-  const auto* written = std::get_if<Value>(&*read);
+  auto* written = std::get_if<Value>(&*read);
   if (written == nullptr) {
-    return std::unexpected{"is not a map with the principals"};
+    return std::unexpected{std::format("is not a map with the principals{}", kExample)};
+  }
+  // `succession:` with nothing after it is an empty list. Read as left out, it would let anyone in.
+  if (auto* fields = std::get_if<Record>(written)) {
+    for (auto& [name, value] : *fields) {
+      if (name == "succession" && std::holds_alternative<std::monostate>(value)) {
+        value = List{};
+      }
+    }
   }
   const auto fitted = coerce(*written, type_of<File>());
   if (!fitted) {
-    return std::unexpected{fitted.error()};
+    return std::unexpected{std::format("{}{}", fitted.error(), kExample)};
   }
   Roster roster;
   if (std::string wrong = fill(roster, from_value<File>(*fitted)); !wrong.empty()) {
@@ -109,13 +141,8 @@ std::expected<Roster, std::string> roster_from_yaml(std::string_view text) {
   return roster;
 }
 
-Role Authority::role(std::string_view name) const {
-  const auto found = roster_.principals.find(name);
-  return found == roster_.principals.end() ? Role::Observer : found->second;
-}
-
 std::string Authority::barred(std::string_view name) const {
-  if (role(name) >= Role::Operator) {
+  if (role_in(roster_, name) >= Role::Operator) {
     return {};
   }
   if (roster_.principals.empty()) {
@@ -124,7 +151,9 @@ std::string Authority::barred(std::string_view name) const {
   if (name.empty()) {
     return "the request names no principal, so it may read and stop only";
   }
-  return std::format("'{}' is not listed as an operator here, so it may read and stop only", name);
+  // The name comes off the network: one that breaks the rules for names is not repeated.
+  return std::format("{} is not listed as an operator here, so it may read and stop only",
+                     is_name(name) ? std::format("'{}'", name) : "the principal of the request");
 }
 
 void Authority::heard(std::string_view name, Time now) {
@@ -151,35 +180,46 @@ std::string Authority::refused(std::string_view name) const {
 }
 
 std::string Authority::kept_from(std::string_view name, Time now) const {
-  if (holder_.empty() || holder_ == name || role(name) > role(holder_)) {
+  const Role holds = role_in(roster_, holder_);
+  if (holder_.empty() || holder_ == name || role_in(roster_, name) > holds) {
     return {};
   }
-  if (lease(now) != Lease::Lapsed) {
-    return std::format(
-        "'{}' holds control of this Core. It can pass it on, and a higher role can take it",
-        holder_);
+  const bool next = succeeds(roster_, name);
+  if (lease(now) == Lease::Lapsed) {
+    return next
+               ? std::string{}
+               : std::format("'{}' has gone silent, and '{}' is not in the succession of this Core",
+                             holder_, name);
   }
-  if (roster_.succession && !std::ranges::contains(*roster_.succession, name)) {
-    return std::format("'{}' has gone silent, and '{}' is not in the succession of this Core",
-                       holder_, name);
-  }
-  return {};
+  return std::format("'{}' holds control of this Core. It can pass it on{}{}", holder_,
+                     holds == Role::Operator ? ", or a supervisor can take it" : "",
+                     next ? std::format(", or '{}' can take it once '{}' has been silent for {} s",
+                                        name, holder_, roster_.lease_seconds)
+                          : "");
 }
 
 std::string Authority::hand(std::string_view from, std::string_view next, Time now) {
   std::string why = barred(from);
-  if (why.empty() && from == next) {
+  if (!why.empty()) {
+    return why;
+  }
+  if (next.empty() && holder_.empty()) {
+    return {};  // nobody has it, which is what was asked
+  }
+  if (from != next && from != holder_) {
+    return "only the holder passes control on or gives it up";
+  }
+  if (from == next) {
     why = kept_from(from, now);
-  } else if (why.empty() && holder_ != from && !(next.empty() && holder_.empty())) {
-    why = "only the holder passes control on or gives it up";
-  } else if (why.empty() && !next.empty()) {
+  } else if (!next.empty()) {
     why = barred(next);
   }
-  if (why.empty()) {
-    holder_ = next;
-    heard_ = now;
+  if (!why.empty()) {
+    return why;
   }
-  return why;
+  heard_ = holder_ == next ? std::max(heard_, now) : now;
+  holder_ = next;
+  return {};
 }
 
 }  // namespace poseidon

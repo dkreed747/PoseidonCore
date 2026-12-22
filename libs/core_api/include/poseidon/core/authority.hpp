@@ -19,14 +19,22 @@ enum class Role : std::uint8_t {
   Supervisor  // take control from an operator at any time
 };
 
-// Who may command this Core, as the authority file says.
+// Who may command this Core, as the authority file says. The shortest one:
+//
+//   principals:
+//     - { name: station-1, role: operator }
+//
+// And one with everything:
 //
 //   lease_seconds: 10            # control lapses after this long without a word from its holder
 //   principals:
 //     - { name: station-1, role: operator }
 //     - { name: station-2, role: operator }
 //     - { name: lead, role: supervisor }
-//   succession: [station-2]      # who may take control once it has lapsed. Left out: any operator
+//   succession: [station-2]      # the operators who may take lapsed control. Left out: all
+//
+// A supervisor may always take lapsed control. A file is refused if it leaves nobody to take over
+// from one of its principals, unless that is the only one that may command.
 //
 // A name is 1 to 64 letters, digits, `_` and `-`. Nothing proves it yet: a client that says it is
 // `lead` is taken for `lead`.
@@ -51,7 +59,9 @@ class Authority {
   // An empty roster, of a Core without an authority file, lets nobody command.
   explicit Authority(Roster roster) : roster_{std::move(roster)} {}
 
-  // Call for every request, before what it asks for: the holder is heard from.
+  // Call for every request, before what it asks for: the holder is heard from. All that arrived
+  // before a request for control must be heard before `hand`, also what still waits for its answer.
+  // Else control is taken from a holder that did speak in time.
   void heard(std::string_view name, Time now);
   // Why this principal may not start, edit or save now, or nothing if it may.
   [[nodiscard]] std::string refused(std::string_view name) const;
@@ -67,7 +77,6 @@ class Authority {
   }
 
  private:
-  [[nodiscard]] Role role(std::string_view name) const;
   // Why this principal may never hold control, or nothing.
   [[nodiscard]] std::string barred(std::string_view name) const;
   // Why it may not take control for itself now, or nothing.

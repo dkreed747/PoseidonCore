@@ -16,7 +16,7 @@ using poseidon::Roster;
 using poseidon::roster_from_yaml;
 
 constexpr const char* kFile = R"(
-lease_seconds: 10
+lease_seconds: 20
 principals:
   - { name: station-1, role: operator }
   - { name: station-2, role: operator }
@@ -54,7 +54,7 @@ struct AuthorityTest : testing::Test {
 
 TEST(Roster, ReadsTheAuthorityFile) {
   const Roster read = roster(kFile);
-  EXPECT_EQ(read.lease_seconds, 10);
+  EXPECT_EQ(read.lease_seconds, 20);
   EXPECT_EQ(read.principals.size(), 6);
   EXPECT_EQ(read.principals.at("station-1"), Role::Operator);
   EXPECT_EQ(read.principals.at("lead"), Role::Supervisor);
@@ -68,28 +68,48 @@ TEST(Roster, ReadsTheAuthorityFile) {
 
 TEST(Roster, SaysWhatIsWrongWithAFile) {
   for (const auto& [text, why] : std::vector<std::pair<std::string, std::string>>{
-           {"", "is not a map"},
+           {"", "is not a map with the principals. A principal is written `- { name: station-1"},
            {"[", "is no value"},
            {"- a", "holds a list"},
            {"lease_seconds: 5", "lists no operator"},
+           {"principals:",
+            "holds nothing, not the list<authority.Principal> wanted. A principal is"},
+           {"principals: [a]", "A principal is written"},
            {"principals: [{ name: a, role: observer }]", "lists no operator"},
            {"principals: [{ name: a, role: admin }]", "gives 'a' the role 'admin'"},
            {"principals: [{ name: a }]", "gives 'a' the role ''"},
            {"principals: [{ name: a b, role: operator }]", "names a principal 'a b'"},
            {"principals: [{ role: operator }]", "names a principal ''"},
            {"principals: [{ name: 1, role: operator }]", "'principals[0].name' holds an int"},
+           {"principals: [{ name: 1, role: operator }]", "Quote a name that is a number"},
+           {"principals: [{ name: a.b, role: operator }]", "names a principal 'a.b'"},
+           {"principals: [{ name: é, role: operator }]", "names a principal 'é'"},
            {"principals: [{ name: a, rol: operator }]", "holds a field 'rol'"},
            {"principals: [{ name: a, role: operator }, { name: a, role: observer }]",
             "lists 'a' twice"},
            {with("sucession: [a]"), "holds a field 'sucession'"},
            {with("succession: []"), "has an empty succession"},
+           {with("succession:"), "has an empty succession"},
+           {with("succession: ~"), "has an empty succession"},
            {with("succession: [b]"), "has 'b' in the succession"},
            {with("lease_seconds: 2.9"), "needs a lease_seconds from 3 to 3600"},
+           {with("lease_seconds: 3601"), "needs a lease_seconds from 3 to 3600"},
            {with("lease_seconds: .nan"), "needs a lease_seconds from 3 to 3600"}}) {
     EXPECT_NE(refusal(text).find(why), std::string::npos) << text << ": " << refusal(text);
   }
   EXPECT_EQ(refusal("principals: [{ name: " + std::string(64, 'a') + ", role: operator }]"), "");
   EXPECT_NE(refusal("principals: [{ name: " + std::string(65, 'a') + ", role: operator }]"), "");
+}
+
+// Its only successor may be the holder that goes silent.
+TEST(Roster, RefusesAFileThatLeavesNobodyToTakeOver) {
+  const std::string two = "principals: [{ name: a, role: operator }, { name: b, role: operator }";
+  const std::string lead = ", { name: lead, role: supervisor }";
+  EXPECT_NE(refusal(two + "]\nsuccession: [b]").find("take over from 'b'"), std::string::npos);
+  EXPECT_NE(refusal(two + lead + "]\nsuccession: [lead]").find("from 'lead'"), std::string::npos);
+  EXPECT_EQ(refusal(two + "]\nsuccession: [a, b]"), "");
+  EXPECT_EQ(refusal(two + lead + "]\nsuccession: [b]"), "");
+  EXPECT_EQ(refusal(with("succession: [a]")), "");  // nobody else may command at all
 }
 
 TEST_F(AuthorityTest, NobodyCommandsBeforeTakingControl) {
@@ -109,6 +129,11 @@ TEST_F(AuthorityTest, WhoIsNoOperatorOnlyReads) {
     EXPECT_FALSE(commands(name)) << name;
     EXPECT_EQ(authority.holder(), "") << name;
   }
+  // What came off the network and is no name is not said back.
+  EXPECT_EQ(
+      take("a\nb"),
+      "the principal of the request is not listed as an operator here, so it may read and stop "
+      "only");
   ASSERT_EQ(take("station-1"), "");
   EXPECT_NE(pass("station-1", "screen"), "");
   EXPECT_NE(pass("station-1", "stranger"), "");
@@ -124,20 +149,25 @@ TEST_F(AuthorityTest, WithoutAFileNobodyCommands) {
 
 TEST_F(AuthorityTest, OnlyAHigherRoleTakesControlFromAHolderThatIsHeard) {
   ASSERT_EQ(take("station-1"), "");
-  now += 10s;  // to the last moment of the lease
-  EXPECT_NE(take("station-2"), "");
-  EXPECT_NE(take("station-3"), "");
+  now += 20s;  // to the last moment of the lease
+  EXPECT_EQ(
+      take("station-2"),
+      "'station-1' holds control of this Core. It can pass it on, or a supervisor can take it, "
+      "or 'station-2' can take it once 'station-1' has been silent for 20 s");
+  EXPECT_EQ(
+      take("station-3"),
+      "'station-1' holds control of this Core. It can pass it on, or a supervisor can take it");
   EXPECT_EQ(authority.holder(), "station-1");
   EXPECT_EQ(take("lead"), "");
   EXPECT_FALSE(commands("station-1"));
-  EXPECT_NE(take("station-1"), "");
+  EXPECT_EQ(take("station-1"), "'lead' holds control of this Core. It can pass it on");
   EXPECT_NE(take("second-lead"), "");
   EXPECT_EQ(authority.holder(), "lead");
 }
 
 TEST_F(AuthorityTest, ASuccessorTakesALapsedLease) {
   ASSERT_EQ(take("station-1"), "");
-  now += 10s + 1ms;
+  now += 20s + 1ms;
   EXPECT_EQ(authority.lease(now), Authority::Lease::Lapsed);
   EXPECT_NE(take("station-3"), "");  // an operator, but not in the succession
   EXPECT_EQ(authority.holder(), "station-1");
@@ -146,23 +176,40 @@ TEST_F(AuthorityTest, ASuccessorTakesALapsedLease) {
   EXPECT_FALSE(commands("station-1"));
 }
 
+TEST_F(AuthorityTest, ASupervisorTakesALapsedLeaseWhateverTheSuccession) {
+  ASSERT_EQ(take("lead"), "");
+  now += 21s;
+  EXPECT_NE(take("station-3"), "");
+  EXPECT_EQ(take("second-lead"), "");
+}
+
+TEST_F(AuthorityTest, TheHolderTakesAgainAndNeverShortensItsLease) {
+  ASSERT_EQ(take("station-1"), "");
+  now += 10s;
+  EXPECT_EQ(take("station-1"), "");  // as a client that repeats itself
+  EXPECT_EQ(authority.hand("station-1", "station-1", now - 8s), "");  // answered out of order
+  now += 19s;
+  EXPECT_EQ(authority.lease(now), Authority::Lease::Held);
+  EXPECT_NE(take("station-2"), "");
+}
+
 TEST_F(AuthorityTest, WithoutASuccessionAnyOperatorTakesALapsedLease) {
   Roster open = roster(kFile);
   open.succession.reset();
   authority = Authority{std::move(open)};
   ASSERT_EQ(take("lead"), "");
   EXPECT_NE(take("station-3"), "");
-  now += 11s;
+  now += 21s;
   EXPECT_NE(take("screen"), "");
   EXPECT_EQ(take("station-3"), "");
 }
 
 TEST_F(AuthorityTest, AnyRequestOfTheHolderRenewsTheLeaseAlsoALapsedOne) {
   ASSERT_EQ(take("station-1"), "");
-  now += 9s;
+  now += 19s;
   authority.heard("station-1", now);
   authority.heard("station-1", now - 5s);  // one that waited longer sets nothing back
-  now += 9s;
+  now += 19s;
   authority.heard("station-2", now);  // somebody else's
   EXPECT_EQ(authority.lease(now), Authority::Lease::Held);
   now += 2s;
@@ -181,10 +228,10 @@ TEST_F(AuthorityTest, OnlyTheHolderPassesControlOnOrGivesItUp) {
   EXPECT_NE(pass("", ""), "");
   EXPECT_EQ(authority.holder(), "station-1");
 
-  now += 9s;
+  now += 19s;
   EXPECT_EQ(pass("station-1", "station-3"), "");
   EXPECT_TRUE(commands("station-3"));
-  now += 9s;
+  now += 19s;
   EXPECT_EQ(authority.lease(now), Authority::Lease::Held);  // a lease of its own
   EXPECT_EQ(pass("station-3", ""), "");
   EXPECT_EQ(authority.lease(now), Authority::Lease::Unheld);

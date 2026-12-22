@@ -1,5 +1,5 @@
 # The API server: Triton requests over Zenoh, answered on a thread of its own. The Core's only user
-# of Zenoh. Others include `api.hpp`. The headers in `api/` are its parts.
+# of Zenoh. Others include `api.hpp` and `authority.hpp`. The headers in `api/` are its parts.
 find_package(zenohc REQUIRED)
 find_package(zenohcxx REQUIRED)
 add_library(core_api STATIC src/api.cpp src/authority.cpp src/catalog.cpp src/exchange.cpp

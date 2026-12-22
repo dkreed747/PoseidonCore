@@ -84,7 +84,8 @@ ADR 0003 has the rules. It leaves these open. Asked on Dec 22.
 | Question | Taken | The other way |
 | --- | --- | --- |
 | Nobody holds control, as after a restart | An operator takes control before it commands, and the refusal says so | The first command takes control, or every operator commands until one takes it |
-| The holder has gone silent | Any operator may take control. A `succession` in the file narrows that to those it names. A higher role may at any time | Only those the file names, and a file that names no successor and no supervisor is refused |
+| The holder has gone silent | Any operator may take control. A `succession` in the file narrows the operators to those it names. A supervisor always may, also after another supervisor | Only those the file names, and a file that names no successor and no supervisor is refused |
+| A file that leaves nobody to take over from one of its principals | Refused, unless that is the only one that may command. Else a silent holder locks everyone out until a restart | Taken as written |
 | The silent holder comes back, and nobody took control | It has control as before: any request of its own renews the lease (ADR 0020 row 13) | It takes control again, so the CLI, which ends after each command, would ask every 10 s |
 | Who saves a mission | The holder of control, as for an edit | Any operator, at any time |
 | The length of a lease | 3 s to 1 h, 10 s if left out. A client renews with each summary, one a second | No limits |
