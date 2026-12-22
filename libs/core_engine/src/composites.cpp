@@ -54,9 +54,9 @@ class Parallel : public Composite {
   Status tick(TickContext& ctx) override {
     const auto children = static_cast<std::int64_t>(ctx.child_count());
     const std::int64_t needed = successes_(ctx).value_or(children);
-    if (needed > children) {
+    if (needed > children) {  // from a key: the compiler refuses such a literal
       throw std::runtime_error(
-          std::format("needs {} successes and has {} children", needed, children));
+          std::format("port 'successes' is {}, with {} children", needed, children));
     }
     std::int64_t succeeded = 0;
     std::int64_t failed = 0;

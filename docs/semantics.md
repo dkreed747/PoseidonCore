@@ -90,6 +90,21 @@ or recover by itself (#35).
 
 Without memory, a child that already finished is ticked again from its start.
 
+Drive to a waypoint, or until the battery is down to half, whichever comes first:
+
+```yaml
+type: Parallel
+ports: { successes: 1 }
+children:
+  - type: MoveToWaypoint
+    ports: { target: { north: 500 } }
+  - type: Retry
+    ports: { times: 100000 }
+    children:
+      - type: Within
+        ports: { value: $engineering.battery, band: { low: 0, high: 0.5 } }
+```
+
 What `successes` does to a `Parallel` of three children:
 
 | `successes` | Succeeds with | Fails with |
@@ -97,9 +112,14 @@ What `successes` does to a `Parallel` of three children:
 | Left out | The third success | The first failure |
 | `2` | The second success | The second failure |
 | `1` | The first success | The third failure |
-| `4` | Never | Its first tick, with a fault that says so. `EngineTest.ParallelRefusesACountItsChildrenCannotReach` |
+| `4` | Never: the mission or the live edit is refused | From a key, its next tick, with a fault that says so |
 
-The children after the one that decides it are not ticked, and those still running are stopped.
+- `EngineTest.ACountThatAParallelCannotReachIsRefusedAtCompileAndFromAKeyAtTheTick`,
+  `ApiTest.RefusesALiveEditThatLeavesAParallelTooFewChildrenAndTheMissionFliesOn`
+- The children after the one that decides it are not ticked, and those still running are stopped.
+- A child that fails on a second write to a command key counts as a failure like any other. So two
+  children that both drive, under `successes: 1`, fly only the first: that is no race between two
+  routes.
 
 ## Ports and keys
 

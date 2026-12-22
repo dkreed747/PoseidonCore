@@ -66,6 +66,7 @@ class Compiler {
         node.ports.push_back(bind(port, bound == def.ports.end() ? port.fallback : bound->second,
                                   where + "port '" + port.name + "' "));
       }
+      reachable(def, where);
     }
     for (const NodeDef& child : def.children) {
       node.children.push_back(add(child, depth + 1));
@@ -85,6 +86,20 @@ class Compiler {
           std::format("the tree has more than {} nodes or {} levels", kMaxNodes, kMaxDepth));
     }
     return room;
+  }
+
+  // A Parallel cannot wait for more successes than it has children. No port's check sees both.
+  void reachable(const NodeDef& def, const std::string& where) {
+    const auto bound = def.ports.find("successes");
+    if (def.type != "Parallel" || bound == def.ports.end()) {
+      return;
+    }
+    const auto* literal = std::get_if<Value>(&bound->second);
+    const auto* needed = literal == nullptr ? nullptr : std::get_if<std::int64_t>(literal);
+    if (needed != nullptr && std::cmp_greater(*needed, def.children.size())) {
+      errors_.push_back(std::format("{}port 'successes' is {}, with {} children", where, *needed,
+                                    def.children.size()));
+    }
   }
 
   Tree::Bound bind(const Port& port, const Binding& binding, const std::string& where) {

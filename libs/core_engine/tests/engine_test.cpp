@@ -449,14 +449,33 @@ TEST_F(EngineTest, ParallelSucceedsOnAsManyChildrenAsItIsToldAndStopsTheRest) {
                                                 "5 tick 1", "2 fixed stopped"}));
 }
 
-TEST_F(EngineTest, ParallelRefusesACountItsChildrenCannotReach) {
-  const auto needs = [](std::int64_t successes) {
-    return node("Parallel", {{"successes", successes}}, {node("Raise"), node("Raise")});
+TEST_F(EngineTest, ACountThatAParallelCannotReachIsRefusedAtCompileAndFromAKeyAtTheTick) {
+  const auto needs = [](Binding successes, std::vector<NodeDef> children) {
+    return named(1, node("Parallel", {{"successes", std::move(successes)}}, std::move(children)));
   };
-  EXPECT_FALSE(compile({.name = "none", .keys = {}, .root = needs(0)}, registry));
-  start(needs(3));
+  const auto refusal = [this](NodeDef root) {
+    const auto tree = compile({.name = "bad", .keys = {}, .root = std::move(root)}, registry);
+    return tree ? std::vector<std::string>{} : tree.error();
+  };
+  const NodeDef one = named(2, fixed("running"));
+  const NodeDef two = named(3, fixed("running"));
+  EXPECT_EQ(refusal(needs(std::int64_t{0}, {one, two})).size(), 1);
+  EXPECT_EQ(refusal(needs(std::int64_t{2}, {one, two})).size(), 0);
+  EXPECT_EQ(refusal(needs(std::int64_t{3}, {one, two})),
+            std::vector<std::string>{"node 1 (Parallel): port 'successes' is 3, with 2 children"});
+  EXPECT_EQ(refusal(needs(std::int64_t{2}, {one})),
+            std::vector<std::string>{"node 1 (Parallel): port 'successes' is 2, with 1 children"});
+
+  const auto tree = compile(
+      {.name = "key", .keys = {{"count", Type::Int}}, .root = needs(Ref{"count"}, {one, two})},
+      registry, {"count"});
+  ASSERT_TRUE(tree.has_value());
+  Progress given;
+  given.keys["count"] = Value{std::int64_t{3}};
+  given.nodes.resize(tree->nodes.size());
+  EXPECT_TRUE(engine.start(*tree, false, given));
   EXPECT_EQ(tick(), Status::Failure);
-  EXPECT_EQ(faults(), (std::vector<std::string>{"0 needs 3 successes and has 2 children"}));
+  EXPECT_EQ(faults(), std::vector<std::string>{"0 port 'successes' is 3, with 2 children"});
 }
 
 TEST_F(EngineTest, FaultsFailTheNodeNotTheEngine) {

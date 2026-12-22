@@ -29,7 +29,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | Question | Taken | The other way |
 | --- | --- | --- |
 | How a `Parallel` is told "any" or "some" | A count: `successes: 1` is any, `successes: 2` is two, left out is all | A mode by name, or a list of the children that must succeed |
-| `successes` above the number of children | The node fails at its first tick, with a fault that has both numbers. So does a live edit that leaves too few children | Refused at compile, for which a check must see the node's children. Or read as all |
+| A `successes` above the number of children that comes from a key, which the compiler cannot see | The node fails at that tick, with a fault that has both numbers | Read as all |
 | Two children end in one tick, and the first decides it | The rest are not ticked in that tick | Every child is ticked, then the results are counted |
 
 ## Progress
