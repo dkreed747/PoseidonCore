@@ -34,16 +34,19 @@ RestartRecord::RestartRecord(std::filesystem::path file) : file_{std::move(file)
   thread_ = std::jthread{[this](const std::stop_token& ended) { work(ended); }};
 }
 
-void RestartRecord::keep(const Mission& flying) {
+void RestartRecord::keep(Mission flying, double uptime) {
   if (file_.empty()) {
     return;
+  }
+  if (uptime > kSteadySeconds) {
+    flying.restarts = 0;
   }
   {
     const std::scoped_lock lock{mutex_};
     if (flying.name == kept_.name && flying.restarts == kept_.restarts) {
       return;
     }
-    kept_ = flying;
+    kept_ = std::move(flying);
     ++asked_;
   }
   changed_.notify_all();
