@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR ends the PR's older run. On main a started run finishes, so frequent merges
+# cannot keep main without a result, and only the newest merge waits behind it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   # Every lint and C++ step runs in the toolchain image, the same one the Core dev container uses.
   TOOLCHAIN: docker run --rm -v ${{ github.workspace }}:/src -w /src poseidon-toolchain

@@ -10,17 +10,30 @@ namespace {
 using poseidon::In;
 using poseidon::Ref;
 
+// An end of a band, and what to say of one that cannot be meant.
+struct End {
+  double depth;
+  std::string_view unreal;
+  std::string_view above;
+};
+
 std::string_view band(const poseidon::Value& value) {
   const auto [shallowest, deepest] = from_value<uuv::DepthBand>(value);
   if (!shallowest && !deepest) {
     return "a band with a shallowest or a deepest depth";
   }
-  for (const double end : {shallowest.value_or(0), deepest.value_or(0)}) {
-    if (!std::isfinite(end)) {
-      return "a band in real numbers";
+  for (const End& end :
+       {End{.depth = shallowest.value_or(0),
+            .unreal = "a band whose 'shallowest' is a real number",
+            .above = "a band whose 'shallowest' is 0 or more: depth is positive down"},
+        End{.depth = deepest.value_or(0),
+            .unreal = "a band whose 'deepest' is a real number",
+            .above = "a band whose 'deepest' is 0 or more: depth is positive down"}}) {
+    if (!std::isfinite(end.depth)) {
+      return end.unreal;
     }
-    if (end < 0) {
-      return "a band at or below the surface: depth is positive down";
+    if (end.depth < 0) {
+      return end.above;
     }
   }
   return !shallowest || !deepest || *shallowest < *deepest

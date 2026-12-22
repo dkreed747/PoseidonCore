@@ -53,7 +53,7 @@ Tree route(const Registry& registry, const std::vector<std::uint32_t>& legs) {
   return compile(def, registry).value();
 }
 
-using Statuses = std::map<std::uint32_t, msg::NodeStatus>;
+using Statuses = std::map<std::string, msg::NodeStatus>;
 constexpr auto kRunning = msg::NODE_STATUS_RUNNING;
 constexpr auto kSuccess = msg::NODE_STATUS_SUCCESS;
 
@@ -62,7 +62,7 @@ struct FlightTest : testing::Test {
   FlightTest() {
     Leg::next = Status::Running;
     Leg::faulty = false;
-    engine.set_fallback(route(registry, {2}));
+    engine.set_fallback(route(registry, {7}));
   }
   api::Taken start(std::uint32_t library_id) {
     return flight.apply(
@@ -95,7 +95,7 @@ struct FlightTest : testing::Test {
   std::vector<Event> happened;
   Engine engine{registry,
                 [this](double /*now*/, const std::vector<Event>& events) { happened = events; }};
-  api::Flight flight{7, route(registry, {2})};
+  api::Flight flight{7, route(registry, {7})};
   double now = 0;
 };
 
@@ -105,21 +105,21 @@ TEST_F(FlightTest, TellsALateClientEachNodesLastStatus) {
   const auto first = tick();
   EXPECT_EQ(first.first_sequence(), 1);
   EXPECT_EQ(flight.summary().latest_sequence(), first.events_size());
-  EXPECT_EQ(told(), (Statuses{{1, kRunning}, {2, kRunning}}));  // node 3 has yet to run
+  EXPECT_EQ(told(), (Statuses{{"1", kRunning}, {"2", kRunning}}));  // node 3 has yet to run
   EXPECT_EQ(tick().events_size(), 0);
-  EXPECT_EQ(told(), (Statuses{{1, kRunning}, {2, kRunning}}));
+  EXPECT_EQ(told(), (Statuses{{"1", kRunning}, {"2", kRunning}}));
 
   // An edit that takes the running leg away takes its status away too.
   EXPECT_EQ(edit(5, {3, 4}).effect, msg::OUTCOME_APPLIED);
   tick();
-  EXPECT_EQ(told(), (Statuses{{1, kRunning}, {3, kRunning}}));
+  EXPECT_EQ(told(), (Statuses{{"1", kRunning}, {"3", kRunning}}));
   tick(Status::Success);
-  EXPECT_EQ(told(), (Statuses{{1, kSuccess}, {3, kSuccess}, {4, kSuccess}}));  // how it ended
+  EXPECT_EQ(told(), (Statuses{{"1", kSuccess}, {"3", kSuccess}, {"4", kSuccess}}));  // how it ended
   EXPECT_EQ(flight.summary().state(), msg::MISSION_STATE_SUCCEEDED);
 
   EXPECT_EQ(start(5).effect, msg::OUTCOME_APPLIED);
   tick();
-  EXPECT_EQ(told(), (Statuses{{1, kRunning}, {2, kRunning}}));  // nothing of the flight before
+  EXPECT_EQ(told(), (Statuses{{"1", kRunning}, {"2", kRunning}}));  // nothing of the flight before
 }
 
 TEST_F(FlightTest, TellsOfTheFallbackTreeOnceItHasTakenOver) {
@@ -129,7 +129,13 @@ TEST_F(FlightTest, TellsOfTheFallbackTreeOnceItHasTakenOver) {
   EXPECT_TRUE(flight.summary().fallback_active());
   EXPECT_EQ(told(), Statuses{});  // it is loaded, and its first tick is the next
   tick();
-  EXPECT_EQ(told(), (Statuses{{1, kRunning}, {2, kRunning}}));
+  EXPECT_EQ(told(), (Statuses{{"1", kRunning}, {"7", kRunning}}));
+  tick(Status::Success);  // it has ended, and the nodes are still its own
+  EXPECT_FALSE(flight.summary().fallback_active());
+  EXPECT_EQ(told(), (Statuses{{"1", kSuccess}, {"7", kSuccess}}));
+  msg::GetMissionStateReply reply;
+  flight.show(reply);
+  EXPECT_TRUE(reply.nodes_of_fallback());
 }
 
 TEST_F(FlightTest, StartsOneMissionAndTakesAnEditOnlyForTheOneThatFlies) {
@@ -155,26 +161,47 @@ TEST_F(FlightTest, StartsOneMissionAndTakesAnEditOnlyForTheOneThatFlies) {
 TEST_F(FlightTest, NamesTheNodesAsTheEditedTreeHasThem) {
   start(5);
   tick();
-  EXPECT_EQ(flight.summary().active_node(), 2);
+  EXPECT_EQ(flight.summary().active_node(), "2");
   EXPECT_EQ(edit(5, {4, 2, 3}).effect, msg::OUTCOME_APPLIED);
   EXPECT_TRUE(flight.changed());
   Leg::faulty = true;
-  std::uint32_t faulty = 0;
+  std::string faulty;
   const auto batch = tick();
   for (const msg::ChangeEvent& event : batch.events()) {
     faulty = event.has_fault() ? event.fault().node() : faulty;
   }
-  EXPECT_EQ(faulty, 4);
-  EXPECT_EQ(flight.summary().active_node(), 4);
+  EXPECT_EQ(faulty, "4");
+  EXPECT_EQ(flight.summary().active_node(), "4");
+}
+
+// The leg is node 1 of a subtree, which node 8 of the mission uses.
+TEST_F(FlightTest, TellsOfASubtreeAsANodeAndNamesThePathToAFaultInIt) {
+  TreeDef def;
+  def.name = "route";
+  def.root = {.type = "Hop",
+              .ports = {},
+              .children = {{.type = "Leg", .ports = {}, .children = {}, .id = 1}},
+              .id = 8,
+              .subtree = true};
+  Leg::faulty = true;
+  flight.apply(engine,
+               api::Start{.library_id = 5, .revision = 1, .tree = compile(def, registry).value()},
+               "client");
+  const auto batch = tick();
+  EXPECT_EQ(told(), (Statuses{{"8", kRunning}, {"8/1", kRunning}}));
+  EXPECT_EQ(flight.summary().active_node(), "8/1");
+  EXPECT_TRUE(std::ranges::any_of(batch.events(), [](const msg::ChangeEvent& event) {
+    return event.has_fault() && event.fault().node() == "8/1";
+  }));
 }
 
 TEST_F(FlightTest, NamesNoNodeThatAnEditTookAway) {
   start(5);
   tick();
-  EXPECT_EQ(flight.summary().active_node(), 2);
+  EXPECT_EQ(flight.summary().active_node(), "2");
   edit(5, {3});
   tick(Status::Success);  // leg 3 ends in its first tick, so it is never the active one
-  EXPECT_EQ(flight.summary().active_node(), 0);
+  EXPECT_EQ(flight.summary().active_node(), "");
 }
 
 TEST_F(FlightTest, StaysAsItWasWhenAMissionCannotBeMade) {
@@ -202,7 +229,7 @@ TEST_F(FlightTest, NumbersItsEventsAndNamesTheClientThatStopsTheMission) {
   EXPECT_EQ(last.first_sequence(), first.events_size() + 1);
   const msg::MissionChanged& ended = last.events(last.events_size() - 1).mission();
   EXPECT_EQ(ended.state(), msg::MISSION_STATE_STOPPED);
-  EXPECT_EQ(ended.client_id(), "another");
+  EXPECT_EQ(ended.principal(), "another");
   EXPECT_EQ(flight.apply(engine, api::Stop{}, "another").effect, msg::OUTCOME_NO_EFFECT);
 }
 

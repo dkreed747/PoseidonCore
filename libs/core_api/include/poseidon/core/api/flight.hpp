@@ -3,7 +3,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <string>
 #include <variant>
 #include <vector>
@@ -29,7 +28,7 @@ struct Edit {
   Tree tree;
 };
 struct Stop {};
-// Control went to this client. The engine does not care, and the events say it in their order.
+// Control went to this principal. The engine does not care, and the events say it in their order.
 struct Handoff {
   std::string holder;
 };
@@ -55,8 +54,8 @@ class Flight {
   // `fallback` is the engine's fallback tree.
   Flight(std::uint32_t boot, const Tree& fallback);
 
-  // Applies one command of that client.
-  Taken apply(Engine& engine, Command command, const std::string& client);
+  // Applies one command of that principal.
+  Taken apply(Engine& engine, Command command, const std::string& principal);
   // A command has changed the mission since the last tick. The commands behind it wait for the
   // tick, so that one tick's events never mix two of them.
   [[nodiscard]] bool changed() const { return changed_; }
@@ -71,8 +70,9 @@ class Flight {
  private:
   // How the events show each node of a tree, by its index in the engine.
   struct Shown {
-    std::uint32_t id;  // on the wire. Never 0, which means "no node"
-    bool leaf;         // a behavior: a node without children
+    std::string path;
+    bool leaf;                                              // a behavior: a node without children
+    msg::NodeStatus status = msg::NODE_STATUS_UNSPECIFIED;  // as the events told it, if they did
   };
   static std::vector<Shown> shape_of(const Tree& tree);
   Taken start(Engine& engine, Start& wanted);
@@ -83,14 +83,13 @@ class Flight {
   void note(const Event& event);
   void note(const PhaseChanged& changed);
   void note(msg::MissionState state, msg::MissionCause cause);
-  [[nodiscard]] const Shown& shown(std::size_t index) const;
 
   std::array<std::vector<Shown>, 2> shapes_;  // of the mission, of the fallback tree
   std::vector<Shown> edited_;  // of the mission once the engine reports the edit it has taken
-  std::map<std::uint32_t, msg::NodeStatus> statuses_;  // by node ID, as the events told them
+  std::size_t told_ = 0;       // which of shapes_ the events are of
   msg::Summary summary_;
   msg::ChangeEventBatch batch_;  // the events since the last tick
-  std::string commander_;        // the client whose command last changed the mission
+  std::string commander_;        // the principal whose command last changed the mission
   bool changed_ = false;
 };
 

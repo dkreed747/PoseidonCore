@@ -26,6 +26,7 @@
 #include "poseidon/core/api/replies.hpp"
 #include "poseidon/core/api/reply.hpp"
 #include "poseidon/core/api/trees.hpp"
+#include "poseidon/triton/principal.hpp"
 #include "poseidon/triton/v1/triton.pb.h"
 
 namespace poseidon {
@@ -84,9 +85,7 @@ struct TickSide {
       : flight{boot, fallback},
         exchange{std::move(meeting)},
         summaries{publisher(session, prefix + "status/summary", msg::Summary{})},
-        events{publisher(session, prefix + "status/events", msg::ChangeEventBatch{})} {
-    exchange->publish({}, snapshot());
-  }
+        events{publisher(session, prefix + "status/events", msg::ChangeEventBatch{})} {}
 
   // Both have one priority, so that Zenoh keeps the order: a summary comes after what it sums up.
   static zenoh::Publisher publisher(const zenoh::Session& session, const std::string& key,
@@ -96,15 +95,18 @@ struct TickSide {
     return session.declare_publisher(zenoh::KeyExpr{key}, std::move(options));
   }
 
-  void apply(Engine& engine) {
+  bool apply(Engine& engine) {
+    bool stopped = false;
     while (!flight.changed()) {
       auto order = exchange->take();
       if (!order) {
         break;
       }
-      order->taken = flight.apply(engine, std::move(order->command), order->client);
+      stopped = stopped || std::holds_alternative<api::Stop>(order->command);
+      order->taken = flight.apply(engine, std::move(order->command), order->principal);
       taken.push_back(*std::move(order));
     }
+    return stopped;
   }
 
   [[nodiscard]] std::shared_ptr<const msg::GetMissionStateReply> snapshot() const {
@@ -128,7 +130,7 @@ struct TickSide {
     }
     // Not every order that changes the mission makes an event: a stop just before the fallback
     // tree's first tick makes none.
-    const bool changed = batch.events_size() > 0 || !taken.empty();
+    const bool changed = batch.events_size() > 0 || !taken.empty() || !exchange->snapshot();
     exchange->publish(std::exchange(taken, {}), changed ? snapshot() : nullptr);
   }
 
@@ -256,9 +258,13 @@ struct ApiSide {
       Stop call{query.clone(), key};
       call.read_or_clear();
       const std::size_t bytes = call.bytes();
-      std::string client = call.request.header().client_id();
+      // Whoever it says it is, it stops. The event repeats no name that is not one.
+      std::string principal = call.request.header().principal();
+      if (!triton::is_principal(principal)) {
+        principal.clear();
+      }
       exchange->stop({.command = api::Stop{},
-                      .client = std::move(client),
+                      .principal = std::move(principal),
                       .finish =
                           [call = std::move(call), recorded](const api::Taken& taken) mutable {
                             recorded();
@@ -278,29 +284,32 @@ struct ApiSide {
     catalog->identity({}, known);
     listen(key, [known = std::move(known), key](const zenoh::Query& query) {
       Identity call{query.clone(), key};
-      if (call.fits() && call.read() && named(call)) {
+      if (call.fits() && call.read() && has_id(call)) {
         call.reply = known;
         call.send();
       }
     });
   }
 
-  // Whether the header has the two IDs. If not, says so to the client.
-  static bool named(auto& call) {
-    const msg::RequestHeader& header = call.request.header();
-    if (header.client_id().size() == 16 && header.request_id().size() == 16) {
+  static bool nobody_or_principal(const std::string& name) {
+    return name.empty() || triton::is_principal(name);
+  }
+
+  // Whether the header has a request ID. If not, says so to the client.
+  static bool has_id(auto& call) {
+    if (call.request.header().request_id().size() == 16) {
       return true;
     }
-    call.refuse(msg::RESULT_CODE_INVALID_ARGUMENT, "the header needs a client_id and a request_id");
+    call.refuse(msg::RESULT_CODE_INVALID_ARGUMENT, "the header needs a request_id of 16 bytes");
     return false;
   }
 
-  // An operation that needs no tick, for any client that names itself.
+  // An operation that needs no tick, for every client.
   template <class Request, class Reply, class Subject, class Handle>
   void read(Subject& subject, Handle handle) {
     declare<Request, Reply>(Exchange::Turn::Any, [&subject, handle](api::Call<Request, Reply> call,
                                                                     std::uint64_t /*stops*/) {
-      if (named(call)) {
+      if (has_id(call)) {
         (subject.*handle)(call.request, call.reply);
         call.send();
       }
@@ -316,19 +325,24 @@ struct ApiSide {
                From from = From::Holder, Exchange::Turn turn = Exchange::Turn::Command) {
     declare<Request, Reply>(
         turn, [this, handle, from](api::Call<Request, Reply> call, std::uint64_t stops) {
-          if (!named(call)) {
+          if (!has_id(call)) {
             return;
           }
-          const std::string client = call.request.header().client_id();
-          std::string asked = client + call.request.header().request_id() + call.key;
+          const std::string principal = call.request.header().principal();
+          if (!nobody_or_principal(principal)) {
+            call.refuse(msg::RESULT_CODE_INVALID_ARGUMENT,
+                        std::format("the principal's name must be {}", triton::kPrincipalRule));
+            return;
+          }
+          std::string asked = principal + call.request.header().request_id() + call.key;
           if (const std::string* before = replies.find(asked)) {
             call.reply.ParseFromString(*before);
             call.send();
             return;
           }
-          if (from == From::Holder && !holder.empty() && holder != client) {
+          if (from == From::Holder && !holder.empty() && holder != principal) {
             call.refuse(msg::RESULT_CODE_PERMISSION_DENIED,
-                        "another client holds control of this Core");
+                        "another principal holds control of this Core");
             return;
           }
           auto step = (this->*handle)(call.request, call.reply);
@@ -337,7 +351,7 @@ struct ApiSide {
             return;
           }
           exchange->send({.command = std::move(step->command),
-                          .client = client,
+                          .principal = principal,
                           .stops = stops,
                           .finish =
                               [this, then = std::move(step->then), asked = std::move(asked),
@@ -397,7 +411,7 @@ struct ApiSide {
       return std::nullopt;
     }
     reply.set_revision(mission->revision);
-    auto tree = compile(mission->def, *registry);
+    auto tree = compile(mission->whole, *registry);
     if (!tree) {
       invalid(*reply.mutable_header(), tree.error());
       return std::nullopt;
@@ -430,21 +444,21 @@ struct ApiSide {
     return std::nullopt;
   }
 
-  // Control goes to the client the request names. Any client takes it for itself, which is also
-  // how a station takes over from one that is out of reach. Only the holder passes it on.
+  // Control goes to the principal the request names. Whoever has a name takes it for itself, which
+  // is also how a station takes over from one that is out of reach. Only the holder passes it on.
   std::optional<Step<msg::SetControlReply>> control(const msg::SetControlRequest& request,
                                                     msg::SetControlReply& reply) {
-    const std::string& sender = request.header().client_id();
-    if (!request.holder().empty() && request.holder().size() != sender.size()) {
+    const std::string& sender = request.header().principal();
+    if (!nobody_or_principal(request.holder())) {
       refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
-             "holder is a client ID or empty");
-    } else if (request.holder() != sender && holder != sender) {
+             std::format("the holder's name must be {}", triton::kPrincipalRule));
+    } else if (sender.empty() || (holder != sender && request.holder() != sender)) {
       refuse(*reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED,
              "only the holder passes control on or gives it up");
     } else if (request.holder() != holder) {
       holder = request.holder();
       exchange->send(
-          {.command = api::Handoff{holder}, .client = sender, .finish = {}, .taken = {}});
+          {.command = api::Handoff{holder}, .principal = sender, .finish = {}, .taken = {}});
     }
     reply.set_holder(holder);
     return std::nullopt;  // the reply need not wait for the event
@@ -458,8 +472,8 @@ struct ApiSide {
   const Registry* registry;
   const api::Catalog* catalog;
   api::Trees trees;
-  std::string holder;    // the client that holds control. Empty: nobody, so anyone commands
-  api::Replies replies;  // by client ID + request ID + key
+  std::string holder;    // the principal that holds control. Empty: nobody, so anyone commands
+  api::Replies replies;  // by principal + request ID + key
   // Shared with the callbacks, one of which may still run when its queryable is gone.
   std::shared_ptr<Exchange> exchange;
   std::function<void()> recorded;
@@ -499,7 +513,7 @@ Api::Api(const Registry& registry, MissionLibrary& library, const Identity& iden
 
 Api::~Api() = default;
 
-void Api::apply(Engine& engine) { state_->tick.apply(engine); }
+bool Api::apply(Engine& engine) { return state_->tick.apply(engine); }
 
 void Api::publish(double now, const std::vector<Event>& events) {
   TickSide& tick = state_->tick;

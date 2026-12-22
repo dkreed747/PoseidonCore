@@ -195,11 +195,12 @@ flowchart LR
 - The time limit and a restart are held by `EngineTest.AMissionPastItsTimeLimitIsStoppedAndHasFailed`,
   `RestartTest.FliesTheFallbackTreeAfterARestartInterruptsAMission`,
   `RestartTest.StaysIdleWhenTheCoreKeepsRestarting` and
-  `RestartTest.StaysIdleWhenItCannotCountTheRestart`.
+  `RestartTest.StaysIdleWhenItCannotCountTheRestart`. On a slow disk
+  `RestartTest.FliesTheFallbackTreeOnceASlowDiskHasTheCount` and the two tests after it.
 
 ## A live edit
 
-- A node whose ID and type are still in the tree goes on, with its `State`, how it ended and its
+- A node whose path and type are still in the tree goes on, with its `State`, how it ended and its
   running children. `EngineTest.ALiveEditKeepsTheStateOfEveryNodeItDoesNotTouch`
 - A decorator or composite reads a changed port in its next tick, and nothing under it stops.
   `StandardPlugin.ALiveEditOfADecoratorsSettingLeavesItsChildRunning`

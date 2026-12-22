@@ -2,7 +2,6 @@
 plot.py <flown.yaml> <track.csv> <picture.png> [<platform.yaml>]"""
 import csv
 import math
-import os
 import sys
 
 import matplotlib
@@ -17,7 +16,7 @@ PAYLOAD = {"color": "#8a63d2", "alpha": 0.25, "linewidth": 0}
 
 mission_path, track_path, picture_path, *platform_path = sys.argv[1:]
 with open(mission_path) as file:
-    mission = yaml.safe_load(file)
+    flown = list(yaml.safe_load_all(file))  # the mission, then the fallback tree if there is one
 with open(track_path, newline="") as file:
     rows = list(csv.DictReader(file))
 if not rows:
@@ -36,26 +35,20 @@ behaviors = list(dict.fromkeys(row["behavior"] for row in rows))
 
 
 def flat(node):
-    """The mission's nodes by id, which is depth-first order. Without the ports that are bound to a
-    key, whose value the mission does not say."""
+    """A node and all below it. Without the ports that are bound to a key, whose value the file does
+    not say."""
     node["ports"] = {name: value for name, value in node.get("ports", {}).items()
                      if not str(value).startswith("$")}
     return [node] + [each for child in node.get("children", []) for each in flat(child)]
 
 
-nodes = flat(mission["root"])
-if platform_path:  # the fallback tree's ids go on from the mission's
-    with open(platform_path[0]) as file:
-        fallback = yaml.safe_load(file).get("core", {}).get("fallback")
-    if fallback:
-        with open(os.path.join(os.path.dirname(platform_path[0]), fallback)) as file:
-            home = flat(yaml.safe_load(file)["root"])
-        # A subtree in it was flown as the nodes it stands for, which the file does not have. Then
-        # the ids are not the file's, and its targets are not drawn.
-        flown = {int(row["node"]): row["behavior"] for row in rows if row["behavior"]}
-        if all(node < len(nodes + home) and (nodes + home)[node]["type"] == name
-               for node, name in flown.items()):
-            nodes += home
+def leg(row):
+    """The behavior that a row is of."""
+    return row["tree"], row["node"]
+
+
+nodes = {(name, str(node["id"])): node for name, tree in zip(("mission", "fallback"), flown)
+         for node in flat(tree["root"])}
 plt.rcParams.update({"font.size": 10, "text.color": INK, "axes.labelcolor": MUTED,
                      "axes.edgecolor": GRID, "xtick.color": MUTED, "ytick.color": MUTED})
 heights = [4, 1.4, 1] if depth else [4, 1.4]
@@ -70,10 +63,10 @@ def at(point):
 
 
 # What the mission asked for: each node's target point, or its area.
-for node in nodes:
+for node in nodes.values():
     ports = node["ports"]
     point = at(ports.get("target") or ports.get("center"))
-    if point:
+    if point and not node.get("children"):  # of a subtree the behavior in it, not its use too
         chart.plot(point[1], point[0], marker="+", color=MUTED, markersize=9, linestyle="none")
         area = "radius" in ports and "center" in ports
         if area:
@@ -96,10 +89,9 @@ for axes in timelines:
 # the last point of the one before.
 start = 0
 for end in range(1, len(rows) + 1):
-    if end == len(rows) or rows[end]["node"] != rows[start]["node"]:
+    if end == len(rows) or leg(rows[end]) != leg(rows[start]):
         name = rows[start]["behavior"]
-        node = int(rows[start]["node"])
-        ports = nodes[node]["ports"] if node < len(nodes) else {}
+        ports = nodes[leg(rows[start])]["ports"]
         style = {"color": COLORS[behaviors.index(name) % len(COLORS)], "linewidth": 2,
                  "solid_capstyle": "round", "zorder": 10 - start / len(rows)}
         span = slice(max(start - 1, 0), end)
@@ -124,7 +116,7 @@ for label, index, marker, side in (("start", 0, "o", "left"), ("end", -1, "s", "
 
 chart.set_aspect("equal", adjustable="datalim")
 chart.set(xlabel="East (m)", ylabel="North (m)")
-chart.set_title(f"Mission \"{mission['tree']}\": {time[-1]:.0f} s in the simulator",
+chart.set_title(f"Mission \"{flown[0]['tree']}\": {time[-1]:.0f} s in the simulator",
                 loc="left", fontweight="bold")
 handles, labels = chart.get_legend_handles_labels()
 unique = dict(zip(labels, handles))

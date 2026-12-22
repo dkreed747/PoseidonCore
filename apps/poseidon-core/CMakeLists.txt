@@ -1,6 +1,6 @@
 add_executable(poseidon-core src/main.cpp)
 target_link_libraries(poseidon-core PRIVATE Poseidon::core_api Poseidon::core_library
-  Poseidon::core_yaml)
+  Poseidon::core_team Poseidon::core_yaml)
 install(TARGETS poseidon-core)
 add_test(NAME poseidon_core_runs COMMAND poseidon-core)
 set_tests_properties(poseidon_core_runs PROPERTIES
@@ -73,7 +73,7 @@ add_test(NAME poseidon_core_names_a_track_key_without_a_value COMMAND sh -c
   "$<TARGET_FILE:poseidon-core> ${sighting}/mission.yaml nowhere.csv ${sighting}/nowhere.yaml 2>&1 | grep '^warning: the track' && tail -n 1 nowhere.csv")
 set_tests_properties(poseidon_core_names_a_track_key_without_a_value PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
-  "^warning: the track has nothing for 'nav.geo_position': it never had a value\n[0-9.]+,7[0-9.]+,[-0-9.e]+,,,0,MoveToWaypoint\n$")
+  "^warning: the track has nothing for 'nav.geo_position': it never had a value\n[0-9.]+,7[0-9.]+,[-0-9.e]+,,,mission,1,MoveToWaypoint\n$")
 
 # The surface vehicle's shipped configuration, whose fallback tree must fit its plugins too. The
 # slash at the end of the variable changes nothing.
@@ -135,18 +135,16 @@ set_tests_properties(poseidon_core_keeps_the_mission_file poseidon_core_keeps_th
 
 # A position was one type with its depth, uuv.Point. A file that says so is told the types there are.
 file(WRITE ${library}/old.yaml
-  "poseidon: 1\ntree: old\nkind: subtree\ninterface: { inputs: { home: uuv.Point } }\nroot: { type: PlatformReady }\n")
+  "poseidon: 1\ntree: old\ninterface: { inputs: { home: uuv.Point } }\nroot: { type: PlatformReady }\n")
 add_test(NAME poseidon_core_names_the_position_types COMMAND poseidon-core ${library}/old.yaml old.csv)
 set_tests_properties(poseidon_core_names_the_position_types PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
   "'uuv.Point' is not: .*marine.GeoPosition2D, marine.LocalPosition2D")
 
-# What the demo flight recorded, held against the mission as flown, its subtrees expanded.
+# What the demo flight recorded, held against the trees as flown.
 add_executable(demo_tests tests/demo_test.cpp)
 target_compile_definitions(demo_tests PRIVATE
-  MISSION="${CMAKE_CURRENT_BINARY_DIR}/track.csv.yaml" TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv"
-  FALLBACK="${demo}/fallback.yaml" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv"
-  SURFACE_MISSION="${CMAKE_CURRENT_BINARY_DIR}/surface.csv.yaml"
+  TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv"
   SURFACE_TRACK="${CMAKE_CURRENT_BINARY_DIR}/surface.csv"
   SIGHTING_TRACK="${CMAKE_CURRENT_BINARY_DIR}/sighting.csv")
 target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
@@ -154,7 +152,7 @@ gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
 # The missions of the docs site's guide, flown as it tells a reader to, and guide_tests on their
 # tracks. The two that are refused say what the guide shows, word for word.
-foreach(mission first keys guard try survey patrol until areas)
+foreach(mission first keys guard band try survey patrol until areas)
   add_test(NAME poseidon_core_flies_the_guides_${mission}
     COMMAND poseidon-core guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_${mission}.csv
     platform.yaml WORKING_DIRECTORY ${demo})
@@ -221,6 +219,26 @@ file(WRITE ${api}/core.json5
 file(WRITE ${api}/client.json5
   "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
 
+# A robot with links has a number, a served Core opens them, and a headless flight leaves them
+# closed, of any type.
+set(laser "links: { rf: { type: laser } }\n")
+file(WRITE ${api}/unnumbered.yaml "core: { ${named} }\n${laser}")
+file(WRITE ${api}/number_255.yaml "core: { ${named}, number: 255 }\n${laser}")
+file(WRITE ${api}/laser.yaml "core: { ${named}, number: 254 }\n${laser}")
+set(refused unnumbered number_255 laser)
+set(why "need the core setting 'number'" "need the core setting 'number'" "link 'rf': needs a 'type'")
+foreach(file words IN ZIP_LISTS refused why)
+  add_test(NAME poseidon_core_refuses_links_${file} COMMAND poseidon-core ${api}/${file}.yaml)
+  set_tests_properties(poseidon_core_refuses_links_${file} PROPERTIES
+    RESOURCE_LOCK api_port PASS_REGULAR_EXPRESSION "${words}"
+    ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;ZENOH_CONFIG=${api}/core.json5")
+endforeach()
+add_test(NAME poseidon_core_leaves_links_closed_in_a_headless_flight
+  COMMAND poseidon-core ${api}/trees/hop.yaml closed.csv ${api}/unnumbered.yaml)
+set_tests_properties(poseidon_core_leaves_links_closed_in_a_headless_flight PROPERTIES
+  PASS_REGULAR_EXPRESSION "stay closed.*mission succeeded"
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
+
 # A Core whose one plugin has an action that never returns from a tick, one that never returns
 # from its stop, and one that is only slow. The watchdog must end the first two, flying headless
 # and serving, and the third must be reported and fly on.
@@ -253,7 +271,13 @@ file(WRITE ${hung}/loop.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: unmakeable.yaml, state: . }\n")
 add_test(NAME poseidon_core_runs_out_of_restarts COMMAND sh -c
   "echo '0 route' > ${hung}/interrupted; for n in 1 2 3; do $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; test $? -eq 134 || exit 1; done; timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; test $? -eq 124")
-set_tests_properties(poseidon_core_runs_out_of_restarts PROPERTIES TIMEOUT 60 RESOURCE_LOCK api_port
+# The same tree on a disk that hangs, which is a pipe that nobody reads: the count never gets there, so
+# the tree is not made, and the Core waits and serves until it is killed. GNU's timeout then says 137,
+# and Ubuntu's 124.
+add_test(NAME poseidon_core_counts_before_it_flies COMMAND sh -c
+  "echo '0 route' > ${hung}/interrupted; rm -f ${hung}/saving.new; mkfifo ${hung}/saving.new; timeout -s KILL 4 $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; ended=$?; rm ${hung}/saving.new; test $ended -eq 124 -o $ended -eq 137")
+set_tests_properties(poseidon_core_runs_out_of_restarts poseidon_core_counts_before_it_flies
+  PROPERTIES TIMEOUT 60 RESOURCE_LOCK api_port
   ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins;POSEIDON_TREES=${hung}/trees;ZENOH_CONFIG=${hung}/core.json5")
 
 # Two platform adapters mounted at once: the simulator and a twin that declares the same keys.
