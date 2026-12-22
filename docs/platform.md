@@ -104,6 +104,10 @@ POSEIDON_PLUGINS=build/dev/surface POSEIDON_TREES=demo/trees \
 
 - One saved subtree serves both: its `depth` input is an `optional<float>` that it passes on. An
   underwater vehicle still refuses the mission that leaves it out, at the behavior that needs it.
+- The fallback tree leaves `depth` out too, or the Core does not start:
+  `deploy/config/surface-fallback.yaml`.
+- `port 'depth' is required` for a surface mission means that the underwater plugins are loaded. The
+  Core prints the plugin directory as it starts.
 - A plugin of your own that a surface vehicle needs goes in or below the surface directory. Never
   load both directories: the second behavior of a name is refused, and the Core does not start.
 - To build your own behavior for both, see `Depth` in `plugins/behaviors/src/behaviors.cpp` and the
@@ -112,9 +116,9 @@ POSEIDON_PLUGINS=build/dev/surface POSEIDON_TREES=demo/trees \
 ## The simulator
 
 `plugins/sim` is the Io named `sim`: a kinematic vehicle with rate limits, an ocean current and a
-battery, underwater or on the surface. It has no clock and no thread. Each `send` advances it to the tick's time, so the same
-ticks always give the same track, however fast they are run. The track does depend on the tick
-period: 10 Hz and 20 Hz runs differ slightly.
+battery, underwater or on the surface. It has no clock and no thread. Each `send` advances it to the
+tick's time, so the same ticks always give the same track, however fast they are run. The track does
+depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 
 | Setting | Default | |
 | --- | --- | --- |

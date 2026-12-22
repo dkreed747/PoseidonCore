@@ -74,7 +74,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | Track cells | Int and float only. A bool, a string or a nested struct is refused at startup | Write any value as text and leave CSV quoting to the reader |
 | Track without the `track` setting | Time and behavior only, and the Core says so | Refuse to fly |
 | A behavior's `depth` left out, underwater | Refused: `port 'depth' is required`. A dive or a surfacing is always written | 0, the surface, which brings a submerged vehicle up without a word, or the depth it has, which needs state in each behavior |
-| How a Core is told it drives a surface vehicle | By its plugin directory: `POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface` | A setting in the platform file, for which the Core would have to know two builds of one node |
+| How a Core is told it drives a surface vehicle | By its plugin directory: `POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface` | A setting in the platform file that names the directory, so that one file says which vehicle this is. The Core would read the file before it loads plugins |
 | `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |
 | Local to geo | A flat frame on the WGS 84 ellipsoid: about 9 m off at 10 km from an origin at 45 degrees | A geodesy library in the toolchain image, once a mission is longer |
 | The simulator's `current` | `[north, east]`, a list of two | A velocity type, when a second thing needs one |

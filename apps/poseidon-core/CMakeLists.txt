@@ -40,7 +40,15 @@ add_test(NAME poseidon_core_refuses_a_mission_without_a_depth
 set_tests_properties(poseidon_core_refuses_a_mission_without_a_depth PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
   PASS_REGULAR_EXPRESSION
-  "MoveToWaypoint.: port 'depth' is required.*Drift.: port 'depth' is required.*Loiter.: port 'depth' is required")
+  "plugins from [^\n]*/plugins\n.*MoveToWaypoint.: port 'depth' is required.*Drift.: port 'depth' is required.*Loiter.: port 'depth' is required")
+
+# The surface vehicle's shipped configuration, whose fallback tree must fit its plugins too.
+add_test(NAME poseidon_core_takes_the_surface_configuration
+  COMMAND poseidon-core ${demo}/surface.yaml shipped.csv
+  ${PROJECT_SOURCE_DIR}/deploy/config/surface.yaml)
+set_tests_properties(poseidon_core_takes_the_surface_configuration PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/surface;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION "mission succeeded")
 
 # The catalog lists the tree library, and leaves out what is not a tree: a folder, a file that is
 # no tree, a tree with a node type's name. None of them stops the Core.
