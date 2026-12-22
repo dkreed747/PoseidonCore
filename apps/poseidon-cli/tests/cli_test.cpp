@@ -699,11 +699,14 @@ TEST(Cli, SaysThatNoCoreAnswers) {
   EXPECT_EQ(CliTest::poseidon("trees").second,
             "poseidon: no Core answers at tcp/127.0.0.1:17448,tcp/127.0.0.1:17449. It may have "
             "ended: its log says why\n");
+  setenv("ZENOH_CONFIG", CLI_DIR "/ipv6.json5", 1);
+  EXPECT_EQ(poseidon::triton::no_core_answers(),
+            "no Core answers at tcp/[::1]:17448. It may have ended: its log says why");
   for (const char* bad : {CLI_DIR "/nowhere.json5", CLI_DIR "/trees/hop.yaml"}) {
     setenv("ZENOH_CONFIG", bad, 1);
     EXPECT_EQ(CliTest::poseidon("trees").second,
               std::string{"poseidon: $ZENOH_CONFIG names '"} + bad +
-                  "', which is not a Zenoh configuration file\n");
+                  "', which is missing or not a valid Zenoh configuration\n");
   }
 }
 }  // namespace

@@ -82,10 +82,13 @@ std::string no_core_answers() {
   if (const char* file = std::getenv("ZENOH_CONFIG"); file != nullptr) {
     try {
       where = zenoh::Config::from_env().get("connect/endpoints");  // a JSON list of strings
-      std::erase_if(where, [](char letter) { return std::string_view{"[]\""}.contains(letter); });
+      std::erase(where, '"');
+      if (where.starts_with('[')) {  // the list's own brackets, not those of tcp/[::1]:7447
+        where = where.substr(1, where.size() - 2);
+      }
     } catch (const zenoh::ZException&) {
-      throw std::runtime_error(
-          std::format("$ZENOH_CONFIG names '{}', which is not a Zenoh configuration file", file));
+      throw std::runtime_error(std::format(
+          "$ZENOH_CONFIG names '{}', which is missing or not a valid Zenoh configuration", file));
     }
   }
   return std::format("no Core answers{}{}. It may have ended: its log says why",
