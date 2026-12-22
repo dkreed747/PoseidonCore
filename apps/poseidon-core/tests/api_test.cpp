@@ -789,6 +789,21 @@ TEST_F(HungTest, RefusesAMissionWithANodeThatIsNotWhatItsManifestSays) {
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
 }
 
+// The compiler takes the edit, and the running mission does not. Then the draft must not have it
+// either, or the client reads a tree that nobody flies.
+TEST_F(HungTest, LeavesTheDraftAsItWasWhenTheRunningMissionRefusesAnEdit) {
+  const std::uint32_t crawl = library_id("crawl");
+  ASSERT_EQ(start(crawl).outcome(), msg::OUTCOME_APPLIED);
+  const auto before = tree(crawl);
+  msg::EditOp change;
+  change.mutable_insert()->set_parent(1);
+  change.mutable_insert()->mutable_node()->set_type("Mislabelled");
+  EXPECT_EQ(edit(crawl, {change}, 1).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_EQ(tree(crawl), before);
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+}
+
 // A Core without a `state` folder has nowhere to keep a tree.
 TEST_F(ApiTest, RefusesToSaveWithoutAFolder) {
   const auto refused = ask<msg::SaveTreeReply, msg::SaveTreeRequest>("library/save");
@@ -918,6 +933,8 @@ TEST_F(SaveTest, DropsTheEditsOfTheRevisionItSavesUnlessTheyFly) {
   EXPECT_EQ(start(route.library_id()).revision(), 1);
   EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
   EXPECT_EQ(save(file).tree().revision(), 2);
+  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(save(file).tree().revision(), 1);
 }
 
 // A library ID holds until the Core restarts, also of a mission with no hash: an edit may have
