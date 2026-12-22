@@ -294,10 +294,8 @@ std::optional<std::filesystem::path> state_folder(const Config& config, const st
 // not to fly the fallback tree.
 bool waits(const Config& config) {
   const auto policy = config.core.find("restart");
-  if (policy == config.core.end()) {
-    return false;
-  }
-  const auto chosen = setting<std::string>(*policy, Type::String);
+  const auto chosen =
+      policy == config.core.end() ? "fallback" : setting<std::string>(*policy, Type::String);
   if (chosen != "fallback" && chosen != "idle") {
     throw std::runtime_error("core setting 'restart' must be fallback or idle");
   }
@@ -307,7 +305,8 @@ bool waits(const Config& config) {
 // The restart policy. If the last run of the Core ended with a mission or the fallback tree
 // flying, says so as a fault and flies the fallback tree, unless the Core is to wait or has
 // restarted too often.
-void recover(Engine& engine, RestartRecord& record, bool wait) {
+void recover(Engine& engine, RestartRecord& record, bool wait,
+             std::chrono::duration<double> patience) {
   Mission left = record.found();
   if (left.name.empty()) {
     return;
@@ -322,7 +321,7 @@ void recover(Engine& engine, RestartRecord& record, bool wait) {
     // The count is on file before the fallback tree's nodes are made: a node whose constructor
     // ends the Core must still run out of restarts.
     record.keep(left);
-    record.settle();
+    record.settle(patience);
     try {
       idle = engine.fall_back(left.name, left.restarts) ? "" : "there is no fallback tree";
     } catch (const std::exception& error) {
@@ -562,15 +561,18 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
   }
+  // How long a slow disk may hold up the fallback tree after a restart, and a client's reply: less
+  // than the watchdog waits, and less than the 2 s of a client.
+  const std::chrono::duration<double> patience{std::min(watchdog.limit() / 2, 1.0)};
   Api api{registry,
           missions,
           identity,
           fallback,
           watchdog.limit(),
           [&watchdog] { watchdog.beat_api(); },
-          [&record] { record.settle(); }};
+          [&record, patience] { record.settle(patience); }};
   watchdog.beat();  // from here a start that hangs, in a fallback node's constructor, is ended
-  recover(engine, record, wait);
+  recover(engine, record, wait, patience);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
@@ -591,7 +593,8 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
     record.keep(engine.mission());
     if (record.take_failure()) {
       const std::string what =
-          "cannot write the restart record in the 'state' folder: a restart would not know what "
+          "cannot write the restart record in the 'state' folder in time: a restart would not know "
+          "what "
           "flies now";
       std::cerr << what << '\n';
       engine.fault(what);

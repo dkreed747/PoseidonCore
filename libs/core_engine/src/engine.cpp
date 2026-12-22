@@ -121,7 +121,7 @@ void Engine::push(std::string_view key, Value value) {
 }
 
 bool Engine::start(Tree tree, bool replace, const Progress& from) {
-  if (mission_.phase == Phase::Mission && !replace) {
+  if (tree.nodes.empty() || (mission_.phase == Phase::Mission && !replace)) {
     return false;
   }
   // First: a tree that cannot be made, or not from there, stops nothing.

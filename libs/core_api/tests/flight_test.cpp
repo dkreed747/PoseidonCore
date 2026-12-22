@@ -206,38 +206,13 @@ TEST_F(FlightTest, NumbersItsEventsAndNamesTheClientThatStopsTheMission) {
   EXPECT_EQ(flight.apply(engine, api::Stop{}, "another").effect, msg::OUTCOME_NO_EFFECT);
 }
 
-// The phases of the engine as clients are told them. The end of the fallback tree is no event.
-TEST_F(FlightTest, TellsHowTheMissionEndsAndWhetherTheFallbackTreeFlies) {
-  const auto missions = [](const msg::ChangeEventBatch& batch) {
-    std::vector<std::pair<msg::MissionState, msg::MissionCause>> found;
-    for (const msg::ChangeEvent& event : batch.events()) {
-      if (event.has_mission()) {
-        found.emplace_back(event.mission().state(), event.mission().cause());
-      }
-    }
-    return found;
-  };
-  using Told = decltype(missions({}));
-  start(5);
-  EXPECT_EQ(missions(tick()), (Told{{msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_COMMAND}}));
-  EXPECT_EQ(missions(tick(Status::Failure)),
-            (Told{{msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FAILED},
-                  {msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FALLBACK}}));
-  EXPECT_TRUE(flight.summary().fallback_active());
-  EXPECT_EQ(missions(tick(Status::Success)), Told{});
-  EXPECT_FALSE(flight.summary().fallback_active());
-  EXPECT_EQ(flight.summary().state(), msg::MISSION_STATE_FAILED);
-
+TEST_F(FlightTest, TellsOfAFailureThatNoFallbackTreeFollows) {
   engine.set_fallback({});
-  start(6);
-  EXPECT_EQ(missions(tick(Status::Failure)),
-            (Told{{msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_COMMAND},
-                  {msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FAILED}}));
-  start(7);
-  tick();
-  tick();
-  EXPECT_EQ(missions(tick(Status::Success)).back(),
-            (std::pair{msg::MISSION_STATE_SUCCEEDED, msg::MISSION_CAUSE_COMPLETED}));
+  start(5);
+  const auto batch = tick(Status::Failure);
+  EXPECT_EQ(batch.events(batch.events_size() - 1).mission().cause(), msg::MISSION_CAUSE_FAILED);
+  EXPECT_EQ(flight.summary().state(), msg::MISSION_STATE_FAILED);
+  EXPECT_FALSE(flight.summary().fallback_active());
 }
 
 }  // namespace

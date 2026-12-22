@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
@@ -34,8 +35,9 @@ class RestartRecord {
   [[nodiscard]] const Mission& found() const { return found_; }
   // Makes the file say this, or removes it when nothing flies. Does not wait for the disk.
   void keep(const Mission& flying);
-  // Returns once what was kept before is on the disk, or has failed to be.
-  void settle();
+  // Returns once what was kept before is on the disk, or has failed to be. One that takes longer
+  // than this counts as failed, and still goes on.
+  void settle(std::chrono::duration<double> patience);
   // Whether a write has failed since the last call of this.
   bool take_failure() { return failed_.exchange(false); }
 

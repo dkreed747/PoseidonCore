@@ -98,10 +98,10 @@ class Engine final : public Ingest {
 
   // Starts a mission. The start policy: while another mission is running the start is refused
   // (false), unless `replace` says to stop that one first. The fallback tree never blocks a
-  // start. The tree must have been compiled against this engine's registry.
-  // start and edit make the tree's nodes first, and start those of the fallback tree too, so that
-  // a handover has nothing left that can fail. If one cannot be made (its constructor throws, or a
-  // manifest written by hand is not its class) they throw, and nothing has changed.
+  // start. The tree must have been compiled against this engine's registry. An empty one is
+  // refused. start and edit make the tree's nodes first, and start those of the fallback tree too,
+  // so that a handover has nothing left that can fail. If one cannot be made (its constructor
+  // throws, or a manifest written by hand is not its class) they throw, and nothing has changed.
   // `from` is where the mission picks up: what has finished stays finished and what had not starts
   // again, each node with its State as saved. Throws std::invalid_argument, and nothing has
   // changed, if it is the progress of another tree.

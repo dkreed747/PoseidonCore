@@ -1,5 +1,6 @@
 #include "poseidon/core/restart_record.hpp"
 
+#include <chrono>
 #include <exception>
 #include <filesystem>
 #include <format>
@@ -48,9 +49,11 @@ void RestartRecord::keep(const Mission& flying) {
   changed_.notify_all();
 }
 
-void RestartRecord::settle() {
+void RestartRecord::settle(std::chrono::duration<double> patience) {
   std::unique_lock lock{mutex_};
-  changed_.wait(lock, [this, last = asked_] { return written_ >= last; });
+  if (!changed_.wait_for(lock, patience, [this, last = asked_] { return written_ >= last; })) {
+    failed_ = true;
+  }
 }
 
 void RestartRecord::work(const std::stop_token& ended) {

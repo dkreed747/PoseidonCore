@@ -48,9 +48,8 @@ inline std::uint32_t running(const msg::Summary& now) {
   return now.state() == msg::MISSION_STATE_RUNNING ? now.library_id() : 0;
 }
 
-// The mission as clients see it: applies their commands to the engine, which says how the mission
-// stands, and turns what the engine did into the change events and the summary. Belongs to the tick
-// thread, and knows no network.
+// The mission as clients see it: applies their commands to the engine, and turns what the engine
+// did into the change events and the summary. Belongs to the tick thread, and knows no network.
 class Flight {
  public:
   // `fallback` is the engine's fallback tree.

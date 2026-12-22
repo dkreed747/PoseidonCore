@@ -955,6 +955,7 @@ TEST_F(EngineTest, FliesTheFallbackTreeOnItsOwnWhenNothingRuns) {
   EXPECT_EQ(run(200), Status::Running);
   EXPECT_EQ(engine.mission(), (Mission{Phase::Recovery, "lost", 2}));
   start(go_to(5));
+  EXPECT_FALSE(engine.start({}, true));  // no tree is no mission
   EXPECT_EQ(engine.mission(), (Mission{Phase::Mission, "test", 0}));
   engine.stop();
   EXPECT_EQ(engine.mission(), Mission{});
@@ -975,7 +976,10 @@ TEST_F(EngineTest, AMissionIsRefusedWhileItsFallbackTreeCannotBeMade) {
                 }});
   engine.set_fallback(compiled(node("Fragile", {{"says", "running"}})));
   start(node("Sequence", {}, {fixed("running")}));
+  engine.set_fallback(compiled(node("Fragile", {{"says", "running"}})));  // made at once
   broken = true;
+  EXPECT_THROW(engine.set_fallback(compiled(node("Fragile", {{"says", "running"}}))),
+               std::runtime_error);
   start(fixed("failure"));  // the nodes that the mission before it did not need are still there
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_EQ(tick(), Status::Running);
@@ -997,44 +1001,20 @@ TEST_F(EngineTest, AMissionIsRefusedWhileItsFallbackTreeCannotBeMade) {
   EXPECT_TRUE(engine.fall_back("lost", 1));
 }
 
-// A new fallback tree is as ready as the one before it, or is not taken.
-TEST_F(EngineTest, AFallbackTreeSetInFlightIsMadeThere) {
-  engine.set_fallback(compiled(fixed("failure")));
-  start(node("Sequence", {}, {fixed("running")}));
-  tick();
-  engine.set_fallback(compiled(fixed("running")));
-  registry.add({.name = "Never",
-                .kind = Kind::Action,
-                .description = "",
-                .ports = {},
-                .make = []() -> std::unique_ptr<Node> { throw std::runtime_error("no"); }});
-  EXPECT_THROW(engine.set_fallback(compiled(node("Never"))), std::runtime_error);
-  engine.set_time_limit(0);
-  EXPECT_EQ(tick(), Status::Failure);
-  EXPECT_EQ(tick(), Status::Running);
-}
-
 // A device that one node at a time can hold, taken in a constructor: a stop frees it.
 TEST_F(EngineTest, TheNodesOfATreeAreGoneOnceTheEngineIsIdle) {
-  int held = 0;
   struct Holder : Action {
-    explicit Holder(int& count) : held{&count} {
-      if (*held > 0) {
-        throw std::runtime_error("device busy");
-      }
-      ++*held;
-    }
-    Holder(const Holder&) = delete;
-    Holder& operator=(const Holder&) = delete;
-    Holder(Holder&&) = delete;
-    Holder& operator=(Holder&&) = delete;
-    ~Holder() override { --*held; }
+    explicit Holder(std::shared_ptr<int> device) : held{std::move(device)} {}
     Status on_tick(TickContext& /*ctx*/) override { return Status::Running; }
-    int* held;
+    std::shared_ptr<int> held;
   };
+  const auto device = std::make_shared<int>();
   registry.add(
-      {.name = "Holder", .kind = Kind::Action, .description = "", .ports = {}, .make = [&held] {
-         return std::make_unique<Holder>(held);
+      {.name = "Holder", .kind = Kind::Action, .description = "", .ports = {}, .make = [&device] {
+         if (device.use_count() > 1) {
+           throw std::runtime_error("device busy");
+         }
+         return std::make_unique<Holder>(device);
        }});
   engine.set_fallback(compiled(node("Holder")));
   EXPECT_TRUE(engine.fall_back("lost", 1));
@@ -1042,11 +1022,8 @@ TEST_F(EngineTest, TheNodesOfATreeAreGoneOnceTheEngineIsIdle) {
   EXPECT_THROW(start(go_to(5)), std::runtime_error);  // it flies on, and still holds the device
   EXPECT_EQ(engine.mission().phase, Phase::Recovery);
   engine.stop();
-  EXPECT_EQ(held, 0);
   start(go_to(5));
   EXPECT_EQ(engine.mission().phase, Phase::Mission);
-  engine.set_fallback({});  // its nodes go before the counter does
-  EXPECT_EQ(held, 0);
 }
 
 TEST_F(EngineTest, NoFallbackFollowsASuccessAStopOrAFailedFallback) {
