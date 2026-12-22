@@ -1,0 +1,19 @@
+# Drives a square, while the platform is ready and over 30 % of the battery is left.
+poseidon: 1
+tree: guard
+root:
+  type: Sequence
+  ports: { memory: false }  # ask the first child again in every tick
+  children:
+    - type: PlatformReady
+      ports: { reserve: 0.3 }
+    - type: Sequence        # the steps, with memory: one that is done stays done
+      children:
+        - type: MoveToWaypoint
+          ports: { target: { north: 40, east: 0 }, depth: 3, speed: 1.5 }
+        - type: MoveToWaypoint
+          ports: { target: { north: 40, east: 40 }, depth: 3, speed: 1.5 }
+        - type: MoveToWaypoint
+          ports: { target: { north: 0, east: 40 }, depth: 3, speed: 1.5 }
+        - type: MoveToWaypoint
+          ports: { target: { north: 0, east: 0 }, depth: 0, speed: 1.5 }

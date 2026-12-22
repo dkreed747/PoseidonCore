@@ -1,0 +1,11 @@
+# Refused as it is read: these mistakes are in how the file is written.
+poseidon: 1
+tree: unread
+root:
+  type: Sequence
+  children:
+    - type: MoveToWaypoint
+      port: { target: { north: 40 }, depth: 3 }
+    - type: MoveToWaypoint
+      ports: { target: { north: $nav.depth }, depth: 3 }
+    - ports: { depth: 3 }

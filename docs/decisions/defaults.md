@@ -21,7 +21,11 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| Hash of a mission | 64 bits, FNV-1a, as for a type. Good against accidents only: someone who may save can make two missions with one hash | SHA-256, 32 bytes wherever a mission is named. To decide before a hash is signed (#56) or a peer starts by one: changing it renames every saved revision |
+| Where revisions are kept | `library/` in the `state` folder. Without `state` the files are in memory only, and a client's save is refused | A setting and a volume of its own |
+| A hand-written file against what a client saved over it | What was saved is the newest until the file changes, and the log says so at every start | The file wins at every start, which undoes the save |
+| A file that did not change, but uses a subtree a client saved since | Saved again at the next start with the new subtree, as its bare name means the newest | The mission keeps the subtree it had |
+| Size of a save | 64 KiB of text, for the tick thread compiles it, and as much with its aliases and pins written out, for every start reads it. A hand-written file may be 1 MiB | 1 MiB for both, once the API has a thread (#32) |
+| Size of a mission with its subtrees written out | About 4 MiB of keys and port bindings, beside the 10,000 nodes | Nodes only: a few lines then take gigabytes |
 | Names of saved trees | 1 to 64 letters, digits, `_` and `-`. A file with another name is reported and left out | Any text, with a rule to write it as a file name |
 
 ## Control nodes
@@ -91,7 +95,6 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | What `sim` and `holoocean` do when only some of their commands are commanded | Each is safe on its own: a heading without a speed turns a vehicle that can turn on the spot, a speed without a depth drives at the surface | One command missing makes the whole vehicle stop |
 | A setpoint that is not a number | Counts as not commanded, so a depth of `nan` surfaces. Both Ios | Hold the depth the vehicle has |
 | A command written in the last tick of a mission | Sent once, in that tick | Never sent, as nothing flies after it. A drop as the last step of a mission would be lost |
-| What a failed mission commanded, when the fallback tree takes over | Holds for up to 1 s, until the fallback tree writes its own | Released, so a vehicle brakes for a tick before it turns home |
 | An upper limit on speed | None in the Core: `speed=1e3` is accepted and the simulator clamps to its `max_speed` | A limit on `autopilot.speed`, with the constraints (#111) |
 | Track cells | Int, float and bool, which is 0 or 1. A string or a nested struct is refused at startup | Write any value as text and leave CSV quoting to the reader |
 | Track without the `track` setting | Time and behavior only, and the Core says so | Refuse to fly |

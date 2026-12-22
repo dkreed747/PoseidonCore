@@ -1,0 +1,19 @@
+# Refused before it flies: it reads well, but the nodes do not take what it says.
+poseidon: 1
+tree: refused
+root:
+  type: Sequence
+  children:
+    - type: MoveToWayPoint
+    - type: MoveToWaypoint
+      ports: { target: { north: 40, west: 20 }, depth: 3 }
+    - type: MoveToWaypoint
+      ports: { target: { north: 40 }, dept: 3 }
+    - type: MoveToWaypoint
+      ports: { target: { north: 40 }, depth: 3m, speed: 0 }
+    - type: MoveToWaypoint
+      ports: { target: { north: 40 }, depth: $nav.dept }
+    - type: MoveToWaypoint
+      ports: { target: $nav.depth, depth: 3 }
+    - type: Timeout
+      ports: { seconds: 60 }

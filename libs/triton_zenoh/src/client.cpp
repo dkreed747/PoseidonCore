@@ -1,5 +1,6 @@
 #include "poseidon/triton/client.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdlib>
 #include <format>
@@ -125,12 +126,19 @@ std::string Client::ask(const std::string& key, const std::string& payload,
   throw std::runtime_error("no Core answers on " + key);
 }
 
-std::vector<v1::GetIdentityReply> Client::cores() const {
+std::vector<v1::GetIdentityReply> Client::cores(const std::string& wanted) const {
   v1::GetIdentityRequest request;
   *request.mutable_header() = header();
   std::vector<v1::GetIdentityReply> found;
+  const auto here = [&found, &wanted] {
+    return std::ranges::any_of(found, [&wanted](const v1::GetIdentityReply& core) {
+      return wanted.empty() || wanted == core.participant_name() ||
+             wanted == uuid_text(core.participant_id());
+    });
+  };
   const auto until = std::chrono::steady_clock::now() + kEdit;
-  while (found.empty() && std::chrono::steady_clock::now() < until) {
+  while (!here() && std::chrono::steady_clock::now() < until) {
+    found.clear();
     for (const Answer& answer :
          get("poseidon/*/v1/catalog/identity", request.SerializeAsString(), kEdit, true)) {
       v1::GetIdentityReply core;
@@ -139,7 +147,7 @@ std::vector<v1::GetIdentityReply> Client::cores() const {
         found.push_back(core);
       }
     }
-    if (found.empty()) {
+    if (!here()) {
       std::this_thread::sleep_for(100ms);  // a Core that just started has yet to declare its keys
     }
   }
