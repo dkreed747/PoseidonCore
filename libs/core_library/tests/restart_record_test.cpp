@@ -55,6 +55,18 @@ TEST_F(RestartRecordTest, WritesWhatWasKeptLastBeforeItEnds) {
   EXPECT_EQ(found().restarts, RestartRecord::kMostRestarts);
 }
 
+// A crash loop with minutes between its restarts still runs out of them.
+TEST_F(RestartRecordTest, CountsFromZeroOnceTheCoreHasBeenUpForAnHour) {
+  const Mission third{.phase = Phase::Recovery, .name = "hold", .restarts = 3};
+  RestartRecord record{file};
+  record.keep(third, 3600);
+  record.settle(1min);
+  EXPECT_EQ(text(), "3 hold\n");
+  record.keep(third, 3600.1);
+  record.settle(1min);
+  EXPECT_EQ(text(), "0 hold\n");
+}
+
 // Something was flying, whatever the file says. A count the Core never writes is no count.
 TEST_F(RestartRecordTest, TakesADamagedFileForAnUnknownMission) {
   for (const char* damaged : {"", "route", "2", "-1 route", "4 route", "99999999999 route"}) {

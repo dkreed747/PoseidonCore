@@ -20,6 +20,9 @@ class RestartRecord {
  public:
   // The starts in a row that may find a mission and fly the fallback tree. The next stays idle.
   static constexpr int kMostRestarts = 3;
+  // A Core up for longer than this, in seconds, stayed up: the count begins again. So a long hold
+  // outlives a few unrelated restarts, and a tree that ends the Core sooner runs out of them.
+  static constexpr double kSteadySeconds = 3600;
 
   // Reads what the last run left there. An empty path: nothing is kept.
   explicit RestartRecord(std::filesystem::path file);
@@ -33,8 +36,9 @@ class RestartRecord {
   // The mission that was flying when the last run ended, by its name and its restarts. No name:
   // none was. A file that cannot be read is a mission too, "unknown": something was flying.
   [[nodiscard]] const Mission& found() const { return found_; }
-  // Makes the file say this, or removes it when nothing flies. Does not wait for the disk.
-  void keep(const Mission& flying);
+  // Makes the file say this, or removes it when nothing flies. Does not wait for the disk. `uptime`
+  // is the Core's, in seconds.
+  void keep(Mission flying, double uptime = 0);
   // Returns once what was kept before is on the disk, or has failed to be. One that takes longer
   // than this counts as failed, and still goes on.
   void settle(std::chrono::duration<double> patience);

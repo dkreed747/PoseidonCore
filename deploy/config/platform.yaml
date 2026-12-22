@@ -5,8 +5,8 @@
 #   max_seconds   the longest a mission may run before it is stopped and has failed
 #   state         the folder for the record of the mission in flight. A Core that restarts
 #                 mid-mission finds it, reports it and flies the fallback tree, for three
-#                 restarts in a row. Then it stays idle until someone starts a mission. Its
-#                 `library/` keeps every saved revision of a mission
+#                 restarts in a row, each within an hour of the last. Then it stays idle until
+#                 someone starts a mission. Its `library/` keeps every saved revision of a mission
 #   restart       `idle` makes such a Core wait for a command instead
 #   plugins       the folder of plugins to load, by its name beside the default one, `plugins`.
 #                 `surface` has a surface vehicle's: see surface.yaml

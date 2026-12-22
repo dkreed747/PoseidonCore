@@ -299,8 +299,6 @@ class Watchdog {
 class FlightClock {
  public:
   explicit FlightClock(bool real_time) : real_time_{real_time} {}
-  // Which tick was waited for last.
-  [[nodiscard]] std::int64_t tick() const { return tick_; }
   // In seconds. In real time a node sees the time its tick really began, so an age or a Timeout
   // counts seconds, not ticks.
   [[nodiscard]] double now() const {
@@ -358,9 +356,6 @@ bool waits(const Config& config) {
   }
   return chosen == "idle";
 }
-
-// A Core that has ticked this often since its start stayed up: the count of restarts begins again.
-constexpr std::int64_t kSteadyTicks = 100;
 
 // The restart policy. If the last run of the Core ended with a mission or the fallback tree
 // flying, says so as a fault and flies the fallback tree, unless the Core is to wait or has
@@ -652,11 +647,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
     api.apply(engine);
     now = clock.now();
     engine.tick(now);
-    Mission flying = engine.mission();
-    if (clock.tick() > kSteadyTicks) {
-      flying.restarts = 0;
-    }
-    record.keep(flying);
+    record.keep(engine.mission(), now);
     if (record.take_failure()) {
       const std::string what =
           "cannot write the restart record in the 'state' folder in time: a restart would not "
