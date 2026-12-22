@@ -1,0 +1,11 @@
+// The client of several Cores, one endpoint each. A Zenoh client stops at the first endpoint that
+// answers, so this is a peer, which connects to all of them. The CLI then wants --core.
+{
+  mode: "peer",
+  scouting: { multicast: { enabled: false }, gossip: { autoconnect: [] } },
+  listen: { endpoints: [] },
+  connect: { endpoints: ["tcp/poseidon-core:7447", "tcp/second-core:7447"] },
+  // How long, in ms, a command waits for a Core that is out of reach or frozen, before it goes on
+  // to the others. Less loses a Core on a slow link.
+  transport: { unicast: { open_timeout: 2000 } },
+}
