@@ -73,7 +73,7 @@ def at(point):
 for node in nodes:
     ports = node["ports"]
     point = at(ports.get("target") or ports.get("center"))
-    if point:
+    if point and not node.get("children"):  # of a subtree the behavior in it, not its use too
         chart.plot(point[1], point[0], marker="+", color=MUTED, markersize=9, linestyle="none")
         area = "radius" in ports and "center" in ports
         if area:

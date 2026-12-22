@@ -28,8 +28,8 @@ flowchart LR
 
 ## As built
 
-Hash, store, `library/save` and `library/get` are built. Node IDs and paths come next (#30), then the
-rest. Every start compiles, so the catalog's hash of row 7 is not recorded: nothing would read it.
+Hash, store, `library/save`, `library/get`, node IDs and paths are built. The rest comes next. The
+revision of a live edit (row 8) is not kept yet. Every start compiles, so the catalog's hash of row 7 is not recorded: nothing would read it.
 
 | # | Decision | Why |
 | --- | --- | --- |
@@ -44,6 +44,10 @@ rest. Every start compiles, so the catalog's hash of row 7 is not recorded: noth
 | 19 | A mission that a client saves does not touch what flies: it is a new revision with a library ID of its own. If it is a revision that was edited since the start, the edits are dropped, unless it is flying: then they stay, and the reply says so | A start must fly what was saved. A save is not an edit. `tree/edit` changes what flies |
 | 20 | The fallback tree and a headless run use the hand-written subtrees only, by bare name | A client that saves a subtree must not change what flies when a mission fails |
 | 21 | The hash is SHA-256, 32 bytes, from OpenSSL. **D** Dec 21. On the wire it is `bytes`, in a file and a file's name 64 hex digits | Tasking a peer and signing name a mission by it, so nobody may be able to make two missions with one hash. OpenSSL is what signing will need too. A type's hash stays 64 bits: it guards against accidents |
+| 22 | An `id` is a whole number from 1 to 1,000,000,000. A node without one gets the next above the largest in its file, depth first, when the file is read, and `save` writes it in. An ID used twice is refused | A file typed by hand counts 1, 2, 3 and needs no IDs. What an edit adds counts on from there, so no ID comes back as another node |
+| 23 | A path is a string, `8/3`: the ID of the node that uses the subtree, then that of the node in the subtree's file. It is the same on the wire, in an error and in the CLI. Empty is no node | One name for a node wherever it is met. A list of numbers has to be joined to be read, and compares worse |
+| 24 | A tree with an `interface` is called a subtree and cannot start until a start carries arguments (#31). Every saved tree can be a node. An old file's `kind:` is read and says nothing | Nothing a client saved is lost, and the file says one thing once |
+| 25 | IDs are in the canonical form, so the hash of each hand-written file changed with them. At the first start after the update such a file counts as changed: it is the newest again, what a client had saved over it starts by `name@hash`, and the log says so | Once, and nothing is lost. To leave the IDs out of the hash would give two files one hash |
 
 ## Multi-agent
 
@@ -56,4 +60,5 @@ Triton: `library/save`, `library/get`, hash in place of library ID and revision,
 
 ## Revisit when
 
-- Hand-written files with no IDs or pins become a burden: today the Core assigns both at save.
+- Hand-written files with no IDs or pins become a burden: today the Core assigns both at save. A node
+  put in front of the others then takes their numbers, until the file has IDs.

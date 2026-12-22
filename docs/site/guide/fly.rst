@@ -41,8 +41,8 @@ Serve it
 --------
 
 Start the Core, and start the mission from the command line as an operator does. ``--watch`` follows it
-to its end, which takes about 30 seconds. It gives nodes by number, and ``poseidon tree winch`` prints
-which is which:
+to its end, which takes about 30 seconds. It names each node by its number and its type, as
+``poseidon tree winch`` does:
 
 .. literalinclude:: ../../../plugins/example/fly.sh
    :language: sh

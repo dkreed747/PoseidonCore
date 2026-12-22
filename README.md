@@ -73,9 +73,9 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `get <tree>` | Prints the mission file of a saved tree, to edit and save again. Its subtrees are pinned, `LoiterFor@4c48...`: take the `@` and the hash off to use the newest. Edits by `set`, `insert` and `remove` are not in it |
 | `start <tree> [--watch]` | Starts a saved mission, by name, which is its newest revision, by `name@hash`, of which the first digits do, or by library ID, which holds only until the Core restarts. `--watch` follows it to its end and exits 0 only if it succeeded |
 | `stop` | Ends the mission, or the fallback tree. It is no emergency stop: that is the platform's |
-| `state`, `watch` | Print the mission's state and who holds control once, or follow the summary and every change event |
-| `tree <mission>` | Prints a saved mission as the Core starts it: its revision, and every node with its ID and the ports it binds |
-| `set <mission> <node> <port=value>...` | Binds ports of a node. A value is written as in a mission file, and as `tree` prints it: `speed=2`, `'target={north: 30, east: 20}'` for a struct, `dwell=90s`. `'target=$nav.position'` binds a blackboard key (quoted, for the shell), `speed` alone or `'speed=~'` its default, and `'label=$$text'` is the string `$text`, quoted because a shell reads `$$` as its own process ID. Only the fields of a struct you name change: `'target={north: 70}'` keeps east as it is. A port on a key, or not set on the node, has no other fields to keep, so there a struct is written whole. A list is always written whole, and a field left out of one of its structs takes the type's default. Prints the node as `tree` does. A value that is not of the port's type, or a port the node lacks, is refused before anything is sent. `tree` shows a file's binding to a port its node lacks as `?`, and a value that does not fit with `(does not fit float)` after it. Live if the mission is running. A value the port does not take, `speed=-3`, is refused with the reason and changes nothing |
+| `state`, `watch` | Print the mission's state and who holds control once, or follow the summary and every change event. A node goes by its path and its type, `10/3 LoiterFor/Loiter`: node 3 of the subtree that node 10 uses |
+| `tree <mission>` | Prints a saved mission as the Core starts it: its revision, and every node with its path and the ports it binds. Below a node that uses a subtree are the subtree's own |
+| `set <mission> <node> <port=value>...` | Binds ports of a node. A value is written as in a mission file, and as `tree` prints it: `speed=2`, `'target={north: 30, east: 20}'` for a struct, `dwell=90s`. `'target=$nav.position'` binds a blackboard key (quoted, for the shell), `speed` alone or `'speed=~'` its default, and `'label=$$text'` is the string `$text`, quoted because a shell reads `$$` as its own process ID. Only the fields of a struct you name change: `'target={north: 70}'` keeps east as it is. A port on a key, or not set on the node, has no other fields to keep, so there a struct is written whole. A list is always written whole, and a field left out of one of its structs takes the type's default. Prints the node as `tree` does. A value that is not of the port's type, or a port the node lacks, is refused before anything is sent. `tree` shows a file's binding to a port its node lacks as `?`, and a value that does not fit with `(does not fit float)` after it. Live if the mission is running. A value the port does not take, `speed=-3`, is refused with the reason and changes nothing. A node inside a subtree is set through the node that uses it, and the refusal has the command |
 | `insert <mission> <parent> <position> <type> [port=value]...` | Adds a node, or a saved subtree by its name, among a parent's children, counted from 0. `end` puts it last. A struct's fields left out take the type's defaults, as in a mission file: `poseidon types` lists them. Prints what it added |
 | `remove <mission> <node>` | Removes a node with everything below it |
 | `take`, `pass <station>`, `release` | Take control for this station, pass it to another by its ID, or give it up. While a station holds control no other starts or edits. Every station stops, always |
@@ -132,7 +132,8 @@ leave `depth` out (`docs/platform.md`):
 PLATFORM=surface.yaml docker compose -f deploy/compose.yaml up --build
 ```
 
-A saved tree is a mission or a subtree, and every content it ever had is a revision, `demo@3fa9c2`.
+Every content a saved tree ever had is a revision, `demo@3fa9c2`. A tree with an `interface` is a
+subtree: it needs values from the node that uses it, so it cannot start by itself.
 Add one with `poseidon save`, or put its `.yaml` in `deploy/trees/`, mounted at
 `/var/lib/poseidon/trees`: the Core saves the files there when it starts. Revisions are kept in
 `library/` of the platform file's `state` folder. While a file is in `deploy/trees/`, its name means
@@ -140,7 +141,7 @@ that file, so an older one put back is the newest again. A file that is refused 
 holds its name too: a start says what is wrong, and older revisions start by `name@hash`. A file
 whose `tree:` cannot be read has the name of the file. What you `save` over it stays the newest
 until the file changes. Edits (`set`, `insert`, `remove`) last until the Core restarts. A mission
-uses a saved subtree as a node, by its name, or by `name@hash`, as `trees` prints it, for one
+uses any saved tree as a node, by its name, or by `name@hash`, as `trees` prints it, for one
 revision. A headless run and the fallback tree know names only, and only the files. `POSEIDON_TREES`
 points Core at another directory. The file format is in
 `libs/core_yaml/include/poseidon/core/yaml.hpp`.
@@ -149,7 +150,7 @@ points Core at another directory. The file format is in
 | --- | --- |
 | `poseidon-core` | Prints the catalog of nodes, saved trees and platform I/O |
 | `poseidon-core <platform.yaml>` | Serves the API on Zenoh until stopped: a client lists the catalog and the saved trees, starts and stops a mission, and follows the summary and the change events. The file names the Core, `core: { id: <uuid>, name: auv1 }`. `ZENOH_CONFIG` names a Zenoh configuration file. Keys and messages are in `triton.proto` |
-| `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end, then the fallback tree if it failed, and records the track: the time, the keys the platform file lists with `core: { track: [nav.position, nav.depth] }`, and the running behavior. With no `track` there is no position in it. Beside it goes the mission as flown, subtrees expanded (`track.csv.yaml`). Exits 0 if the mission succeeded |
+| `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end, then the fallback tree if it failed, and records the track: the time, the keys the platform file lists with `core: { track: [nav.position, nav.depth] }`, and the running behavior. With no `track` there is no position in it. Beside it goes the mission as flown, with the nodes of each subtree below the node that uses it (`track.csv.yaml`). Exits 0 if the mission succeeded |
 
 ## Write a plugin
 

@@ -18,7 +18,7 @@ How it is written
 .. literalinclude:: ../../../demo/guide/unread.txt
    :language: none
 
-Nodes are counted from the top of the file, and the root is node 0. Here it is ``ports`` with an ``s``, a
+Each line of the answer begins with the line of the file. Here it is ``ports`` with an ``s``, a
 key that must be a whole port, and a node that does not say what it is.
 
 What the nodes take
@@ -47,8 +47,8 @@ It says                                 Do
                                         none
 ======================================  ============================================================
 
-In these, a subtree counts as the nodes that it stands for. When a number does not lead you to the node,
-the type does.
+Nodes are counted from the top of the file, and the root is node 1. A node with an ``id`` goes by that. Node
+``8/3`` is node 3 in the file of the subtree that node 8 uses.
 
 Others you may meet
 -------------------
@@ -63,7 +63,6 @@ It says                                         Do
 ``a second 'Leg'``                              Two files in ``demo/trees/`` have this ``tree`` name. The one
                                                 that is first by file name counts, so a mission may be
                                                 refused for ports that you did not write
-``is a saved mission, not a subtree``           Its file needs ``kind: subtree``
 ``which subtree Leg does not have``             A ``$name`` inside the subtree is not one of its inputs
 ==============================================  ====================================================
 
@@ -89,5 +88,5 @@ It says                                         Do
 
 Without a fault, a node has just said no: a check that did not hold, or a ``Timeout``. The Core does not
 say which. Take the time that ``mission failed after`` prints, and find its row in
-``demo/out/track.csv``. It names the behavior that was running, and its number, counted in
-``demo/out/track.csv.yaml`` with the root as node 0. What said no is a check beside it or a node above it.
+``demo/out/track.csv``. It names the behavior that was running, and its place, counted in
+``demo/out/track.csv.yaml`` from the root, which is 0. What said no is a check beside it or a node above it.
