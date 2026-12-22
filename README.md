@@ -29,8 +29,8 @@ MISSION=surface.yaml PLATFORM=surface-platform.yaml \
 ```
 
 `demo/live.sh` is `demo/mission.yaml` live: it serves the Core, then flies it from the `poseidon`
-CLI as two operators do. Station A moves a waypoint while the vehicle drives to it. Station B
-takes control, A's next edit is refused, and A's stop still stops.
+CLI as two operators do. One moves a waypoint while the vehicle drives to it. The other
+takes control, the first one's next edit is refused, and its stop still stops.
 
 ## Develop
 
@@ -80,14 +80,13 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `set <mission> <node> <port=value>...` | Binds ports of a node. A value is written as in a mission file, and as `tree` prints it: `speed=2`, `'target={north: 30, east: 20}'` for a struct, `dwell=90s`. `'target=$nav.position'` binds a blackboard key (quoted, for the shell), `speed` alone or `'speed=~'` its default, and `'label=$$text'` is the string `$text`, quoted because a shell reads `$$` as its own process ID. Only the fields of a struct you name change: `'target={north: 70}'` keeps east as it is. A port on a key, or not set on the node, has no other fields to keep, so there a struct is written whole. A list is always written whole, and a field left out of one of its structs takes the type's default. Prints the node as `tree` does. A value that is not of the port's type, or a port the node lacks, is refused before anything is sent. `tree` shows a file's binding to a port its node lacks as `?`, and a value that does not fit with `(does not fit float)` after it. Live if the mission is running. A value the port does not take, `speed=-3`, is refused with the reason and changes nothing |
 | `insert <mission> <parent> <position> <type> [port=value]...` | Adds a node, or a saved subtree by its name, among a parent's children, counted from 0. `end` puts it last. A struct's fields left out take the type's defaults, as in a mission file: `poseidon types` lists them. Prints what it added |
 | `remove <mission> <node>` | Removes a node with everything below it |
-| `take`, `pass <station>`, `release` | Take control for this station, pass it to another by its ID, or give it up. While a station holds control no other starts or edits. Every station stops, always |
+| `take`, `pass <name>`, `release` | Take control, pass it on by name, or give it up. While somebody holds control nobody else starts, edits or saves. Everyone stops, always |
 
 A command that changes something names the Core it did it to: `auv1: stopped`. A refusal or a missing
 answer names it too, whatever the command: `poseidon: auv1: refused, busy: ...`.
 
-A station is the client ID the CLI wrote at its first run, to the file `POSEIDON_STATION` names or
-`~/.config/poseidon/station`. `take` prints it. In compose it is kept in the `stations` volume, and
-`STATION=b` in front of a command is a second station.
+Who you are is a name: `--as lead` in front of a command, or `POSEIDON_AS`. In compose you are
+`station-1`, and `AS=station-2` in front of the whole command makes you another.
 
 For two Cores, each with a vehicle of its own:
 

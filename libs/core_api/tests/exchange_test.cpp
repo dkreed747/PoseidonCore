@@ -34,7 +34,7 @@ struct ExchangeTest : testing::Test {
   }
   Order order(const std::string& name, Command command, std::uint64_t stops = 0) {
     return {.command = std::move(command),
-            .client = name,
+            .principal = name,
             .stops = stops,
             .finish =
                 [this, name](const Taken& outcome) {
@@ -51,16 +51,16 @@ struct ExchangeTest : testing::Test {
     }
     return said;
   }
-  // What the tick takes until there is nothing, by client. It hands all of it back.
+  // What the tick takes until there is nothing, by who gave it. It hands all of it back.
   std::vector<std::string> tick() {
-    std::vector<std::string> clients;
+    std::vector<std::string> givers;
     std::vector<Order> taken;
     while (auto next = exchange.take()) {
-      clients.push_back(next->client);
+      givers.push_back(next->principal);
       taken.push_back(*std::move(next));
     }
     exchange.publish(std::move(taken), nullptr);
-    return clients;
+    return givers;
   }
   using Names = std::vector<std::string>;
 
@@ -79,7 +79,7 @@ TEST_F(ExchangeTest, AReadNeverWaitsForTheTickAndACommandWaitsForTheOneBefore) {
   EXPECT_EQ(tick(), Names{"start"});
   EXPECT_EQ(work(), (Names{"start", "edit"}));
   // One nobody waits for, a change of control, holds up nothing.
-  exchange.send({.command = Handoff{}, .client = "handoff", .finish = {}, .taken = {}});
+  exchange.send({.command = Handoff{}, .principal = "handoff", .finish = {}, .taken = {}});
   EXPECT_TRUE(ask("edit", Turn::Command));
   EXPECT_EQ(work(), Names{"edit"});
   EXPECT_EQ(tick(), Names{"handoff"});

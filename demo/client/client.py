@@ -3,11 +3,11 @@
 import queue
 import sys
 import uuid
-from pathlib import Path
 
 import zenoh
 from poseidon.triton.v1 import triton_pb2 as triton
 
+NAME = "station-1"  # who asks
 RUNNING = triton.MISSION_STATE_RUNNING
 
 
@@ -23,18 +23,10 @@ def connect():
         sys.exit(f"no Core on this machine: {error}")
 
 
-def client_id():
-    """This client's UUID, made on the first run and kept in a file."""
-    file = Path("client-id")
-    if not file.exists():
-        file.write_text(str(uuid.uuid4()))
-    return uuid.UUID(file.read_text()).bytes
-
-
 def ask(session, core, request, reply):
     """Sends a request to a Core and returns its reply, read into `reply`."""
     operation = request.DESCRIPTOR.GetOptions().Extensions[triton.operation]
-    request.header.client_id = client_id()
+    request.header.principal = NAME
     request.header.request_id = uuid.uuid4().bytes
     for timeout in (2, 4, 8):  # seconds. Every try sends the same request ID
         for answer in session.get(

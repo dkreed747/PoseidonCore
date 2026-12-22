@@ -202,7 +202,7 @@ TEST_F(FlightTest, NumbersItsEventsAndNamesTheClientThatStopsTheMission) {
   EXPECT_EQ(last.first_sequence(), first.events_size() + 1);
   const msg::MissionChanged& ended = last.events(last.events_size() - 1).mission();
   EXPECT_EQ(ended.state(), msg::MISSION_STATE_STOPPED);
-  EXPECT_EQ(ended.client_id(), "another");
+  EXPECT_EQ(ended.principal(), "another");
   EXPECT_EQ(flight.apply(engine, api::Stop{}, "another").effect, msg::OUTCOME_NO_EFFECT);
 }
 

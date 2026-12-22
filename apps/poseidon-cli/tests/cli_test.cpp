@@ -88,16 +88,13 @@ struct CliTest : testing::Test {
     return printed;
   }
 
-  // The same from a second station: another file holds another client ID.
+  // The same from a second station.
   static std::pair<int, std::string> other(const std::string& arguments) {
-    setenv("POSEIDON_STATION", CLI_DIR "/station-b", 1);
-    auto result = poseidon(arguments);
-    setenv("POSEIDON_STATION", CLI_DIR "/station-a", 1);
-    return result;
+    return poseidon("--as station-b " + arguments);
   }
 
   int library = setenv("POSEIDON_TREES", CLI_DIR "/trees", 1);  // before the Core starts
-  int station = setenv("POSEIDON_STATION", CLI_DIR "/station-a", 1);
+  int station = setenv("POSEIDON_AS", "station-a", 1);
   std::unique_ptr<Core> core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5");
 };
 
@@ -191,8 +188,7 @@ TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
 TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
   EXPECT_EQ(done("tree hop"),
             "hop revision 1\n1 MoveToWaypoint depth=0.0 target={north: 4.0, east: 0.0}\n");
-  const std::string mine = "auv1: control is with this station, ";
-  const std::string here = done("take").substr(mine.size(), 36);  // this station's ID
+  EXPECT_EQ(done("take"), "auv1: control is with station-a\n");
   EXPECT_EQ(done("start demo"), "auv1: demo started\n");
   EXPECT_EQ(done("set demo 4 'target={north: 30, east: 20}' speed=2"),
             "auv1: demo is at revision 2, live\n"
@@ -217,29 +213,23 @@ TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
             "auv1: demo is at revision 5, live\n"
             "4 MoveToWaypoint depth=5.0 target={north: 70.0, east: 20.0}\n");
 
-  // A second station takes control. The first has kept its ID, and is refused all but a stop.
-  const std::string there = other("take").second.substr(mine.size(), 36);
-  EXPECT_NE(here, there);
+  // A second station takes control. The first is then refused all but a stop.
+  EXPECT_EQ(other("take").second, "auv1: control is with station-b\n");
   const auto [refused, why] = poseidon("set demo 4 speed=1");
   EXPECT_EQ(refused, 1);
   EXPECT_TRUE(why.starts_with("poseidon: auv1: refused, permission denied: ")) << why;
-  EXPECT_EQ(poseidon("pass " + there).first, 1);  // only the holder passes control on
-  EXPECT_TRUE(done("state").ends_with("\ncontrol is with station " + there + "\n"));
+  EXPECT_EQ(poseidon("pass station-c").first, 1);  // only the holder passes control on
+  EXPECT_TRUE(done("state").ends_with("\ncontrol is with station-b\n"));
   EXPECT_EQ(done("stop"), "auv1: stopped\n");
-  EXPECT_EQ(other("pass " + here).second, "auv1: control is with station " + here + "\n");
-  EXPECT_EQ(done("take"), mine + here + "\n");
+  EXPECT_EQ(other("pass station-a").second, "auv1: control is with station-a\n");
   EXPECT_EQ(done("release"), "auv1: control is with nobody\n");
   EXPECT_EQ(other("start hop").second, "auv1: hop started\n");
 
-  // A station file that holds no ID is no reason not to stop: the station gets a new one.
-  for (const char* bad : {"garbage", "5B0C7A2E-91D3-4F6A-8E24-3C1D9F7B6A50"}) {
-    std::ofstream{CLI_DIR "/station-b"} << bad;
-    const auto [code, printed] = other("stop");
-    EXPECT_EQ(code, 0);
-    EXPECT_TRUE(printed.starts_with("poseidon: \"" CLI_DIR "/station-b\" holds no station ID"))
-        << printed;
-    EXPECT_NE(other("take").second.substr(mine.size(), 36), there);
-  }
+  // Who has no name stops too, and cannot take control.
+  unsetenv("POSEIDON_AS");
+  EXPECT_EQ(poseidon("stop").first, 0);
+  EXPECT_EQ(poseidon("take").second,
+            "poseidon: take control as whom? Name yourself with --as or $POSEIDON_AS\n");
 }
 
 // `Within` is the example plugin's node, with a port of its struct `example.Band{low, high}`.
@@ -570,7 +560,7 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
       {"insert hop 1 edn Loiter", "poseidon: 'edn' is not a position"},
       {"tree nowhere", "poseidon: auv1: no saved tree is 'nowhere'"},
       {"remove hop one", "poseidon: 'one' is not a node ID"},
-      {"pass me", "poseidon: not a lowercase UUID: 'me'"},
+      {"pass me", "poseidon: auv1: refused, permission denied: only the holder"},
       {"start nowhere", "poseidon: auv1: no saved tree is 'nowhere'"},
       {"start LoiterFor", "poseidon: auv1: refused, wrong kind: 'LoiterFor' is a subtree"},
       {"--core auv2 trees", "poseidon: no Core is 'auv2'. There is auv1 (5b0c7a2e-"},
@@ -742,7 +732,7 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
 }
 
 TEST(Cli, SaysThatNoCoreAnswers) {
-  setenv("POSEIDON_STATION", CLI_DIR "/station-a", 1);
+  setenv("POSEIDON_AS", "station-a", 1);
   setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);  // a router of nobody: it opens, and is alone
   EXPECT_EQ(CliTest::poseidon("trees").second,
             "poseidon: no Core answers. It may have ended: its log says why\n");

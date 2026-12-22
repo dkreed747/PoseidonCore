@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <exception>
 #include <format>
-#include <fstream>
 #include <iostream>
 #include <iterator>
 #include <random>
@@ -21,6 +20,8 @@
 namespace triton = poseidon::triton::v1;
 using namespace std::chrono_literals;
 using Feed = zenoh::Subscriber<zenoh::channels::FifoHandler<zenoh::Sample>>;
+
+const std::string kName = "station-1";  // who asks
 
 // Opens a Zenoh session to the Core that deploy/compose.yaml serves.
 zenoh::Session connect() {
@@ -43,16 +44,6 @@ std::string new_id() {
   return bytes;
 }
 
-// This client's ID, made on the first run and kept in a file.
-std::string client_id() {
-  std::string bytes(16, '\0');
-  if (!std::ifstream{"client-id", std::ios::binary}.read(bytes.data(), 16)) {
-    bytes = new_id();
-    std::ofstream{"client-id", std::ios::binary} << bytes;
-  }
-  return bytes;
-}
-
 // The message that a payload holds.
 template <class Message>
 Message read_as(const zenoh::Bytes& payload) {
@@ -68,7 +59,7 @@ template <class Reply, class Request>
 Reply ask(const zenoh::Session& session, const std::string& core, Request request) {
   const std::string& operation =
       Request::descriptor()->options().GetExtension(triton::operation).key();
-  request.mutable_header()->set_client_id(client_id());
+  request.mutable_header()->set_principal(kName);
   request.mutable_header()->set_request_id(new_id());
   for (const auto timeout : {2s, 4s, 8s}) {  // every try sends the same request ID
     zenoh::Session::GetOptions options;
