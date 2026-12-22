@@ -53,11 +53,11 @@ stateDiagram-v2
 | A parent that ends, or does not tick a running child this tick, has that child stopped for it | The engine does it, reason `Preempted`. A decorator or composite cannot forget | `EngineTest.ParallelFailsFastAndTheEngineStopsItsRunningChildren`, `EngineTest.SequenceWithoutMemoryRechecksFromTheFirstChild` |
 | Children stop before their parent | Depth first. The exception: a parent that throws is stopped first, then its running children | `EngineTest.ChildrenStopBeforeTheirParentUnlessItThrew` |
 | A throw from `tick` is a Failure and a fault that names the node | The node is stopped, reason `Completed`, also if it never returned Running. If that throws too, both are faults, the one from `tick` first | `EngineTest.FaultsFailTheNodeNotTheEngine`, `EngineTest.AThrowFromATickIsReportedBeforeTheThrowFromItsStop`, `StandardPlugin.ANodeHearsWhyItIsStopped` |
-| A throw from `stop` is a fault. The stop still counts | An `Action` that ends by itself runs `on_stop` inside its tick, so a throw there also turns its Success into a Failure | `EngineTest.AThrowFromAStopIsAFaultAndTheStopCounts` |
+| A throw from `stop` is a fault. The stop still counts | An `Action` that ends by itself runs `on_stop` inside its tick, so a throw there also turns its Success into a Failure | `EngineTest.AThrowFromAStopIsAFaultAndTheStopCounts`, `StandardPlugin.AStopThatThrewIsNotRepeatedWhileTheTreeFlies` |
 | For an `Action`, every `on_start` is followed by exactly one `on_stop` | Also when it returns Success or Failure by itself, reason `Completed` | `Action.StartsTicksAndStopsOnceWhenItCompletes`, `Action.StopsOnceWithTheReasonWhenPreemptedAndRestartsAfter` |
 | A `stop` or `on_stop` reads ports and cannot write one | It is given a `ReadContext`, and `set` needs a `TickContext`. So a write there does not compile | `Action.AWriteInOnStopDoesNotCompile` |
 | A `Condition` never returns Running | It answers within the tick | None needed: `evaluate` returns a `bool` |
-| A node object lives for one run of its tree | A new mission, the fallback tree or a restart makes new objects. The fallback tree's are made before the mission starts, beside the mission's own, so take a device in `on_start` and not in the constructor. Within a run, a node that starts again is the same object, so `on_start` resets its plain members | `EngineTest.ANodeObjectLivesForOneRunOfItsTree`, `EngineTest.AMissionIsRefusedWhileItsFallbackTreeCannotBeMade` |
+| A node object lives for one run of its tree | A new mission, the fallback tree or a restart makes new objects. The fallback tree's are made before the mission starts, beside the mission's own, so take a device in `on_start` and not in the constructor. Within a run, a node that starts again is the same object, so `on_start` resets its plain members | `EngineTest.ANodeObjectLivesForOneRunOfItsTree`, `StandardPlugin.AMissionThatReplacesItselfStartsWithItsStateAsDeclared`, `EngineTest.AMissionIsRefusedWhileItsFallbackTreeCannotBeMade` |
 
 Stop reasons: `Completed` (it ended by itself), `Preempted` (its parent moved on),
 `MissionStopped` (the operator's stop, the time limit, a new mission, shutdown), `Edited` (a live
@@ -75,11 +75,11 @@ where it was, with new node objects.
 | Rule | Detail | Test |
 | --- | --- | --- |
 | A node starts with its `State` as declared | Each run, also after it was preempted. After an edit of its ports or a resume, the next run has the `State` as it was, also when its parent runs another child first. Declared `Lasts::Mission`, it is never cleared | `EngineTest.EachRunOfANodeStartsWithItsStateAsDeclared`, `ResumeTest.ARestoredChildThatIsPassedOverStartsAfreshInTheNextRunOfItsParent`, `StandardPlugin.AnEditedActionKeepsItsStateWhileItsParentRunsAnotherChildFirst`, `StandardPlugin.OneShotRunsItsChildOnceAndKeepsTheResult` |
-| A mission that resumes repeats nothing that had finished | A finished child is not ticked. An unfinished one starts, an action by `on_start`, with the `State` it had. The mission's own keys have their values | `ResumeTest.AFailedMissionGoesOnWithNewNodesAndRepeatsNothingThatHadFinished` |
-| A `Sequence` or `Fallback` with `repeat_on_resume: true` runs its finished children again | For a step such as "sonar on", see below. The interrupted child still goes on from its `State` | `ResumeTest.ASequenceThatRepeatsOnResumeRunsItsFinishedStepsAndKeepsTheInterruptedOne` |
+| A mission that resumes repeats nothing that had finished | A finished child is not ticked. An unfinished one starts, an action by `on_start`, with the `State` it had. The mission's own keys have their values | `ResumeTest.AFailedMissionGoesOnWithNewNodesAndRepeatsNothingThatHadFinished`, `StandardPlugin.AMissionPastItsTimeLimitResumesWithWhatHadFinishedAndTheTimeItRan` |
+| A `Sequence` or `Fallback` with `repeat_on_resume: true` runs its finished children again | For a step such as "sonar on", see below. The interrupted child still goes on from its `State` | `ResumeTest.ASequenceThatRepeatsOnResumeRunsItsFinishedStepsAndKeepsTheInterruptedOne`, `StandardPlugin.AFallbackThatRepeatsOnResumeRunsItsFailedChildrenAgain` |
 | A node that gave up has its tries back | `Fallback`, `Retry`, `Timeout`. A child that a `Fallback` had gone past starts afresh, and the last one goes on where it was. A `OneShot` whose child failed has no second try | `ResumeTest.AFallbackThatFailedStartsAllButItsLastChildAfresh`, `StandardPlugin.RetryAndRepeatGoOnCountingWhenTheMissionResumes`, `StandardPlugin.TimeoutHasTheTimeItHadLeftWhenTheMissionResumes`, `StandardPlugin.AOneShotWhoseChildFailedHasNoSecondTryWhenTheMissionResumes` |
 | A `Parallel` counts the children that had ended, successes and failures | Interrupted, it runs only the others. One that gave up also runs its failed children again: the last to fail goes on where it was, the others start afresh | `ResumeTest.AParallelCountsTheChildrenThatHadEndedBeforeTheInterruption`, `ResumeTest.AParallelThatFailedTriesItsFailedChildrenAgainAndKeepsTheRest` |
-| `Timeout` counts the time its child ran, not the time between | | `StandardPlugin.TimeoutHasTheTimeItHadLeftWhenTheMissionResumes` |
+| `Timeout` counts the time its child ran, not the time between | | `StandardPlugin.TimeoutHasTheTimeItHadLeftWhenTheMissionResumes`, `StandardPlugin.AMissionPastItsTimeLimitResumesWithWhatHadFinishedAndTheTimeItRan` |
 | A `State` whose first value cannot be saved is refused with its plugin | Such as an enum value that its line leaves out. A later one is a fault when it is saved, the initial value is saved in its place, and the node flies on with its own | `State.IsRefusedWithAnInitialValueThatNoValueCanHold`, `EngineTest.AStateThatNoValueCanHoldIsAFaultWhenItIsSaved` |
 | `OneShot` runs its child once a mission, however often that resumes | Interrupted midway, the child runs again | `StandardPlugin.OneShotDoesNotRunItsChildAgainWhenTheMissionResumes`, `StandardPlugin.OneShotRunsItsChildOnceAndKeepsTheResult` |
 
@@ -166,7 +166,8 @@ What `successes` does to a `Parallel` of three children:
 - A stop releases every command at once: the next `send` finds only what a mission started since has
   written. `EngineTest.AStopBetweenTwoTicksReleasesEveryCommandBeforeTheNextSend`
 - When a tree ends and none follows, what it wrote in its last tick is still sent in that tick. The
-  next `send` finds nothing. `EngineTest.WhatATreeCommandsInItsLastTickIsSentOnce`
+  next `send` finds nothing. `EngineTest.WhatATreeCommandsInItsLastTickIsSentOnce`,
+  `Freshness.WhatATreeCommandsInTheTickItFailsInIsSentOnce`
 - An engine that ends stops its tree and sends once more, so every Io hears that nobody commands.
   `EngineTest.AnEngineThatEndsTellsEveryIoThatNobodyCommands`
 - What the platform does with a command that nobody commands is its Io's to decide. An Io that throws
@@ -185,7 +186,8 @@ What `successes` does to a `Parallel` of three children:
   `EngineTest.TwoChildrenOfAParallelClashOverACommandInEitherOrder`,
   `EngineTest.ANodeThatRunsOnKeepsItsCommandUnderAnyComposite`,
   `EngineTest.ANodeCommandsAKeyOnceATickHoweverOftenItIsRun`,
-  `EngineTest.ARefusedCommandNamesBothNodes`
+  `EngineTest.ARefusedCommandNamesBothNodes`,
+  `Freshness.ANodeCannotCommandWhatTheOneAboveItCommands`
 
 ## A mission's life
 
@@ -219,14 +221,15 @@ flowchart LR
 ## A live edit
 
 - A node whose ID and type are still in the tree goes on, with its `State`, how it ended and its
-  running children. `EngineTest.ALiveEditKeepsTheStateOfEveryNodeItDoesNotTouch`
+  running children. `EngineTest.ALiveEditKeepsTheStateOfEveryNodeItDoesNotTouch`,
+  `StandardPlugin.ALiveEditThatMovesAndChangesAFinishedActionIsForItsNextRun`
 - A decorator or composite reads a changed port in its next tick, and nothing under it stops.
   `StandardPlugin.ALiveEditOfADecoratorsSettingLeavesItsChildRunning`,
   `StandardPlugin.ADecoratorOrCompositeReadsAPortThatALiveEditChangedInItsNextTick`
 - A running action whose port changed is stopped with `Edited` and starts again with the `State` it
   had. One that has finished stays finished: the value is for its next run.
   `EngineTest.ALiveEditKeepsWhatHasFinishedAndTheStateOfAnActionItStartsAgain`,
-  `StandardPlugin.ALiveEditOfAFinishedActionIsForItsNextRun`
+  `StandardPlugin.ALiveEditThatMovesAndChangesAFinishedActionIsForItsNextRun`
 - A child can come or go anywhere. One added before the running child is next. One removed is
   stopped with `Edited`, with all below it.
   `EngineTest.AChildAddedBehindTheRunningOneLeavesItsParentWhereItIs`,

@@ -258,9 +258,8 @@ set_tests_properties(poseidon_core_runs_out_of_restarts PROPERTIES TIMEOUT 60 RE
 
 # A restart that interrupted a mission, with no fallback tree, or with one that cannot be made: the
 # Core says why it stays idle, and serves.
-file(WRITE ${hung}/sneak.yaml "poseidon: 1\ntree: sneak\nroot: { type: Mislabelled }\n")
 file(WRITE ${hung}/unready.yaml
-  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: sneak.yaml, state: . }\n")
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: trees/sneak.yaml, state: . }\n")
 file(WRITE ${hung}/bare.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, state: . }\n")
 foreach(named unready bare)
