@@ -17,14 +17,20 @@
 namespace {
 using namespace poseidon;
 
-// The smallest TickContext: ports are a map by place, and there are no children.
+// The smallest TickContext: ports are a map by place, and there are no children. A port that is set
+// reads as a literal, unless `keys` says what its key and the last write to it are.
 struct FakeContext : TickContext {
   std::map<std::size_t, Stored> ports;
+  std::map<std::size_t, Reading> keys;
   std::vector<std::string> faults;
 
-  [[nodiscard]] const Stored* input(std::size_t port) const override {
-    const auto found = ports.find(port);
-    return found == ports.end() ? nullptr : &found->second;
+  [[nodiscard]] Reading input(std::size_t port) const override {
+    const auto key = keys.find(port);
+    Reading reading = key == keys.end() ? Reading{} : key->second;
+    if (const auto found = ports.find(port); found != ports.end()) {
+      reading.stored = &found->second;
+    }
+    return reading;
   }
   void output(std::size_t port, Value value) override {
     ports.insert_or_assign(port, Stored{std::move(value)});
@@ -183,6 +189,59 @@ TEST(Ports, ARequiredInputWithNoValueFailsTheNodeByName) {
   }
 }
 
+TEST(Ports, ASampleTellsStaleFromUnsetFromUnboundAndNewFromSeen) {
+  struct Reader : Condition {
+    In<std::optional<double>> range{this, "range", "metres"};
+    In<double> needed{this, "needed", "metres"};
+    bool evaluate(TickContext& /*ctx*/) override { return true; }
+  };
+  const Reader node;
+  const std::size_t range = place(node, "range");
+  FakeContext ctx;
+  const Sample<std::optional<double>> unbound = node.range.sample(ctx);
+  EXPECT_EQ(unbound.value, nullptr);
+  EXPECT_FALSE(unbound.bound);
+
+  const Key key = telemetry("example.range", Type::Float, "metres", 0.5);
+  ctx.keys[range] = {.key = &key};
+  const auto unset = node.range.sample(ctx);
+  EXPECT_EQ(unset.value, nullptr);
+  EXPECT_TRUE(unset.bound);
+  EXPECT_FALSE(unset.age < 1e9);
+  EXPECT_EQ(unset.tick, 0);
+
+  ctx.output(range, 12.5);
+  ctx.keys[range] = {.age = 0.25, .tick = 7, .key = &key};
+  const auto fresh = node.range.sample(ctx);
+  static_assert(std::same_as<decltype(fresh.value), const double*>);
+  ASSERT_NE(fresh.value, nullptr);
+  EXPECT_EQ(*fresh.value, 12.5);
+  EXPECT_EQ(fresh.value, node.range.sample(ctx).value);  // converted once
+  EXPECT_EQ(fresh.age, 0.25);
+  EXPECT_EQ(fresh.tick, 7);
+
+  ctx.ports.clear();
+  ctx.keys[range].age = 0.75;
+  const auto stale = node.range.sample(ctx);
+  EXPECT_EQ(stale.value, nullptr);
+  EXPECT_EQ(stale.age, 0.75);
+  EXPECT_EQ(stale.tick, 7);
+
+  // A port that needs a value answers a sample too, and points to its own type.
+  EXPECT_EQ(node.needed.sample(ctx).value, nullptr);
+  ctx.output(place(node, "needed"), 3.0);
+  const double* needed = node.needed.sample(ctx).value;
+  ASSERT_NE(needed, nullptr);
+  EXPECT_EQ(*needed, 3.0);
+  // With no key it is a literal: always fresh, and new to a node that starts from tick 0.
+  EXPECT_EQ(node.needed.sample(ctx).age, 0);
+  EXPECT_EQ(node.needed.sample(ctx).tick, 1);
+  EXPECT_TRUE(node.needed.sample(ctx).bound);
+  // A value of another type is refused like in a plain read.
+  ctx.output(range, "far");
+  EXPECT_THROW(static_cast<void>(node.range.sample(ctx)), std::runtime_error);
+}
+
 // Counts the times it is made from nothing, which is what a conversion does first.
 struct Track {
   static inline int made = 0;
@@ -212,7 +271,7 @@ TEST(Ports, AReadLendsOneConversionToEveryReader) {
   EXPECT_EQ(lent.points, sent.points);
   EXPECT_EQ(Track::made, 1);
   // A value a Value holds as it is needs no conversion at all.
-  EXPECT_EQ(&one.name(ctx), std::get_if<std::string>(&ctx.input(place(one, "name"))->value()));
+  EXPECT_EQ(&one.name(ctx), std::get_if<std::string>(&ctx.ports.at(place(one, "name")).value()));
   EXPECT_EQ(one.maybe(ctx).has_value(), false);
   EXPECT_EQ(&one.maybe(ctx), &other.maybe(ctx));
 }

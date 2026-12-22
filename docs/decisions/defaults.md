@@ -31,6 +31,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | How a `Parallel` is told "any" or "some" | A count: `successes: 1` is any, `successes: 2` is two, left out is all | A mode by name, or a list of the children that must succeed |
 | A `successes` above the number of children that comes from a key, which the compiler cannot see | The node fails at that tick, with a fault that has both numbers | Read as all |
 | Two children end in one tick, and the first decides it | The rest are not ticked in that tick | Every child is ticked, then the results are counted |
+| How a `Parallel` is told to end on a failure | A count, `failures`, beside `successes`. One it cannot reach changes nothing | A child marked as the one that ends it |
 
 ## Progress
 
@@ -55,6 +56,16 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A check | A function over `Value`, compared by pointer, asked before any node exists | Over `T`, or declarative min and max the catalog can show (#117) |
 | `registry.add<T>` makes one `T` at load | Yes. A constructor with side effects keeps a manifest by hand | A static port list beside the class, written twice |
 
+## How fresh a value is
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| Unbound or never written | A fourth field on a sample, `bound`: both have no value, no age and no tick | A key's name on the sample, or a question of its own to the port |
+| The age of what nobody wrote | Infinity, so `age < 2` is false | An optional, whose `nullopt < 2` is true in C++ |
+| A command at its failsafe | Reads as never written: infinite age, tick 0 | The age and tick of the setpoint that expired, beside a value they are not about |
+| A literal | Age 0, tick 1: always fresh, and new once | Never written, so a node that waits for a new value never takes it |
+| `sample` on a port that needs a value | A null `value`, no fault | Throws, as a plain read does |
+
 ## The wire
 
 | Question | Taken | The other way |
@@ -71,17 +82,25 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | --- | --- | --- |
 | Who owns the 1 s age and the failsafes of a command | The domain (`marine::kMaxAge`). Behaviors rely on "stop writing and the vehicle stops" | Each Io chooses, and behaviors cannot rely on it |
 | An upper limit on speed | None in the Core: `speed=1e3` is accepted and the simulator clamps to its `max_speed` | A limit on `autopilot.speed`, with the constraints (#111) |
-| Track cells | Int and float only. A bool, a string or a nested struct is refused at startup | Write any value as text and leave CSV quoting to the reader |
+| Track cells | Int, float and bool, which is 0 or 1. A string or a nested struct is refused at startup | Write any value as text and leave CSV quoting to the reader |
 | Track without the `track` setting | Time and behavior only, and the Core says so | Refuse to fly |
+| A payload that fails on a survey leg | The leg fails, and so the mission: `failures: 1`. A `Retry` around `RunPayload` tries the payload again first | The leg goes on without it, and a fault says so |
+| How long a payload may be off | 5 s, the port `within` of `RunPayload` | Each Io says how long its payload takes |
 | A behavior's `depth` left out, underwater | Refused: `port 'depth' is required`. A dive or a surfacing is always written | 0, the surface, which brings a submerged vehicle up without a word, or the depth it has, which needs state in each behavior |
 | How a Core is told it drives a surface vehicle | By its plugin directory: `POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface` | A setting in the platform file that names the directory, so that one file says which vehicle this is. The Core would read the file before it loads plugins |
 | `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |
 | Local to geo | A flat frame on the WGS 84 ellipsoid: about 9 m off at 10 km from an origin at 45 degrees | A geodesy library in the toolchain image, once a mission is longer |
-| The simulator's `current` | `[north, east]`, a list of two | A velocity type, when a second thing needs one |
 | Noise on a detector's report | None, and no setting for it. A behavior that needs noise to be proven is the time to add it | A setting, metres of error drawn from the target's seed |
 | How many contacts a detector reports | One, the nearest: `detector.contact` is a `marine.Contact`, which a port takes as it is | A list of all in sight, which every reader has to pick from |
 | A contact's `id` | A number of the reporter's own, 32 bits. Two scouts may number one ship differently, and the reader decides whether two reports are one | A UUID: 16 bytes, more than half of a 32-byte acoustic frame, and two scouts still cannot agree on it |
 | When a contact was seen | Not in `marine.Contact`, though #170 lists it. The key has an age, and a link's frame carries it. A node may not read a wall clock to compare with, two robots' clocks can disagree, and with it a contact would not fit a 32-byte acoustic frame | A `seen` in wall time |
 | A contact's course and speed | Always there. A detector that does not know them must report 0 | Optional, so a vessel seen once does not read as lying still, and every reader handles their absence |
 | The simulated target's clock | The computers' wall clock when the target has a `starts`, else the Core's own time | Wall time always, and then no flight repeats |
+| The simulator's `current` | `[north, east]`, a list of two | A `marine.Velocity2D`, the type of `nav.current`, which changes every platform file |
+| A current too strong for a behavior's speed | One fault in a run, and the behavior drives on into it: a tide turns, and the fallback tree would meet the same current | It fails at once |
+| A turn by a vehicle that can turn on the spot | It swings round without stopping, as wide as its speed makes it: 9 m at 1.5 m/s and 10 degrees/s. It slows down only for a near point | It stops and turns on the spot, which stays on the line and spends the time standing |
+| How near a depth counts as there | Within 1 m, or `radius` if that is less. No port for it | A `depth_tolerance` port |
+| A `Loiter` circle tighter than the vehicle can turn | It fails, with a fault that has both numbers | It flies the tightest circle it can |
+| `Drift` on a vehicle that must move to turn | Its propeller stops inside the area, so it cannot hold a depth against its own buoyancy. It drives again once 1 m off | It never stops, and flies a circle |
+| A platform that does not know the current | Leaves `nav.current` out, and behaviors take still water without a word | Every platform must report one, 0 if it cannot tell |
 | The HoloOcean bridge's JSON | `"start": [north, east, depth]` stays a list: the bridge is Python and reads no Forge type | A second reader of type descriptions for one field |

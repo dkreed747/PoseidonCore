@@ -3,6 +3,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -16,6 +17,8 @@
 #include "poseidon/value.hpp"
 
 namespace poseidon {
+
+struct Key;  // io.hpp
 
 enum class Status : std::uint8_t { Success, Failure, Running };
 enum class StopReason : std::uint8_t { Completed, Preempted, MissionStopped, Edited };
@@ -124,6 +127,22 @@ class Stored {
   mutable std::vector<std::pair<const void*, std::shared_ptr<const void>>> plain_;
 };
 
+// What a port holds now, as the Core or a test's fake tells it. A node sees it as a value or as a
+// Sample.
+struct Reading {
+  const Stored* stored = nullptr;  // null: unbound, never written, or too old
+  // Of the last write to the key, also when that value is now too old. These stay as they are for a
+  // key never written, for a failsafe, which nobody wrote, and for a literal.
+  double age = std::numeric_limits<double>::infinity();
+  std::uint64_t tick = 0;
+  const Key* key = nullptr;  // null: the port is unbound or a literal
+};
+
+namespace detail {
+// Why a port that needs a value has none, with the key it is bound to and how old that is.
+POSEIDON_FORGE_EXPORT std::string no_value(const Port& port, const Reading& reading);
+}  // namespace detail
+
 // Everything a node can reach: its own ports, the time, its children. The engine implements it
 // over the real blackboard and a test implements it over a fake.
 class TickContext {
@@ -155,10 +174,10 @@ class TickContext {
   friend class Out;
   // A port by its place among the node's ports. In and Out, below, are the only callers, so a
   // node reaches only the ports it declared, each in its own direction.
-  // Null when the port is unbound or its key has no value. Throws if the key's value is not what
-  // the port's check takes, which fails the node with a fault. What it returns stays as it is
-  // until the tick ends, also when the key is written again.
-  [[nodiscard]] virtual const Stored* input(std::size_t port) const = 0;
+  // Throws if the key's value is not what the port's check takes, which fails the node with a
+  // fault. The value it lends stays as it is until the tick ends, also when the key is written
+  // again.
+  [[nodiscard]] virtual Reading input(std::size_t port) const = 0;
   virtual void output(std::size_t port, Value value) = 0;
 };
 
@@ -238,7 +257,31 @@ template <class T>
 inline constexpr bool kIsOptional = false;
 template <class T>
 inline constexpr bool kIsOptional<std::optional<T>> = true;
+template <class T>
+struct ItemOf {
+  using type = T;
+};
+template <class T>
+struct ItemOf<std::optional<T>> {
+  using type = T;
+};
 }  // namespace detail
+
+// A port's value with how fresh it is, from `In<T>::sample`. For an In<std::optional<U>>, `value`
+// points to the U.
+template <class T>
+struct Sample {
+  // Null when there is none. Good until the tick ends, like any read.
+  const typename detail::ItemOf<T>::type* value = nullptr;
+  // Seconds since the last write, on the Core's clock. A value past its key's max age is null and
+  // still has its age, so test `value` first: `value != nullptr && age < 2`. Infinity when nobody
+  // wrote it. A literal's is 0.
+  double age = std::numeric_limits<double>::infinity();
+  // The number of the tick of the last write, from 1. 0 when nobody wrote it. A literal's is 1.
+  std::uint64_t tick = 0;
+  // The port is bound, to a key or a literal.
+  bool bound = false;
+};
 
 // An input port, as a member of its node:
 //   In<Waypoint> target{this, "target", "Where to go"};                  // required
@@ -273,21 +316,56 @@ class In : detail::Fixed {
   //   const Contacts& now = contacts(ctx);  // for this tick
   //   *last_ = contacts(ctx);               // a State<Contacts>: a copy, to keep
   [[nodiscard]] const T& operator()(const TickContext& ctx) const {
-    if (const Stored* stored = ctx.input(index_)) {
-      try {
-        return stored->as<T>();
-      } catch (const std::exception& error) {
-        throw std::runtime_error("input port '" + node_->ports_[index_].name + "' " + error.what());
-      }
+    const Reading now = ctx.input(index_);
+    if (now.stored != nullptr) {
+      return plain(*now.stored);
     }
     if constexpr (detail::kIsOptional<T>) {
       return detail::kNothing<T>;
     } else {
-      throw std::runtime_error("input port '" + node_->ports_[index_].name + "' has no value");
+      throw std::runtime_error(detail::no_value(node_->ports_[index_], now));
     }
   }
 
+  // The value now with how fresh it is. No value is an answer here, so it does not throw for any
+  // T. A value that the port's check refuses still does. To act on each new value once, keep the
+  // tick of the last one in a plain member that on_start sets to 0. Each run then takes the value
+  // it finds on the key once. Not in a State: ticks count from 1 again after a restart.
+  // Only an action has on_start, which also runs when a live edit changes its ports. In any other
+  // node the first look after such an edit may take a new value for the last one.
+  //   const auto fix = fix_.sample(ctx);
+  //   if (fix.value != nullptr && fix.tick != last_) {
+  //     last_ = fix.tick;
+  //     filter_.add(*fix.value);
+  //   }
+  [[nodiscard]] Sample<T> sample(const TickContext& ctx) const {
+    const Reading now = ctx.input(index_);
+    Sample<T> sample{
+        .value = nullptr, .age = now.age, .tick = now.tick, .bound = now.key != nullptr};
+    if (now.stored != nullptr) {
+      if (now.key == nullptr) {  // a literal: always fresh, and new once
+        sample.age = 0;
+        sample.tick = 1;
+        sample.bound = true;
+      }
+      const T& value = plain(*now.stored);
+      if constexpr (detail::kIsOptional<T>) {
+        sample.value = value ? &*value : nullptr;
+      } else {
+        sample.value = &value;
+      }
+    }
+    return sample;
+  }
+
  private:
+  [[nodiscard]] const T& plain(const Stored& stored) const {
+    try {
+      return stored.as<T>();
+    } catch (const std::exception& error) {
+      throw std::runtime_error("input port '" + node_->ports_[index_].name + "' " + error.what());
+    }
+  }
   In(Node* node, Port port) : node_{node}, index_{node->declare(std::move(port))} {}
   const Node* node_;
   std::size_t index_;

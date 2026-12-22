@@ -1,5 +1,5 @@
-# The demo: drive to a waypoint, drift there for four minutes, then surface on the way to a
-# second waypoint and loiter beside it.
+# The demo: drive to a waypoint, drift there for four minutes, then survey the leg to a second
+# waypoint with the payload on, surface and loiter beside it.
 # DriftFor and LoiterFor are saved subtrees from the tree library, trees/.
 # PlatformReady guards all of it: asked every tick, it fails the mission the moment the platform
 # takes control or the battery is down to its reserve. The Core then flies the fallback tree.
@@ -17,7 +17,11 @@ root:
           ports: { target: { north: 60, east: 40 }, depth: 5, speed: 1.5 }
         - type: DriftFor
           ports: { center: { north: 60, east: 40 }, depth: 5, radius: 10, seconds: 240 }
-        - type: MoveToWaypoint
-          ports: { target: { north: 15, east: 73 }, depth: 0, speed: 1.5 }
+        - type: Parallel  # the survey leg, which ends with the first child that ends
+          ports: { successes: 1, failures: 1 }
+          children:
+            - type: RunPayload
+            - type: MoveToWaypoint
+              ports: { target: { north: 15, east: 73 }, depth: 5, speed: 1.5 }
         - type: LoiterFor
           ports: { center: { north: 15, east: 85 }, depth: 0, radius: 12, seconds: 420 }

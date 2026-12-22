@@ -1,7 +1,7 @@
 # Poseidon Core
 
 A behavior-tree robot autonomy runtime. So far: the plugin contracts in Forge, the engine, the
-plugin loader, YAML missions, a simulated vehicle, three behaviors, an API on Zenoh and the
+plugin loader, YAML missions, a simulated vehicle, four behaviors, an API on Zenoh and the
 `poseidon` command-line client. `docs/architecture.md` is the system as built, `docs/semantics.md`
 what the engine promises a node, and `docs/decisions/` every decision with its reason.
 
@@ -17,7 +17,7 @@ subtrees from `demo/trees/`, mounted as the tree library. Edit any of them and r
 `PLATFORM=fault.yaml` in front injects a fault: the mission fails and `demo/fallback.yaml`
 brings the vehicle home.
 
-![The demo track: a waypoint, a drift area and a loiter circle](docs/demo-track.png)
+![The demo track: a waypoint, a drift area, a survey leg with the payload on and a loiter circle](docs/demo-track.png)
 
 `demo/live.sh` is the same mission live: it serves the Core, then flies it from the `poseidon`
 CLI as two operators do. Station A moves a waypoint while the vehicle drives to it. Station B
@@ -149,6 +149,8 @@ POSEIDON_PLUGIN(registry) {
 | Pick the kind of node | Derive from `Action` (`on_tick`, and `on_start` and `on_stop` when it has something to set up or put back), `Condition` (`evaluate`), `Decorator` or `Composite` (`tick`, with `ctx.tick_child`) |
 | Declare a port | An `In<T>` or `Out<T>` member, given `this`, a name and a description. The catalog is read off the members, in the order they are declared |
 | Make an input optional | `In<std::optional<T>>`. A tree may leave it unbound, and it reads `std::nullopt` |
+| Know how fresh an input is | `const auto fix = fix_.sample(ctx)`: `fix.value` points to the value or is null, `fix.age` is in seconds, and when `fix.tick` differs from the last one this run saw, the value is new. "How fresh a value is" on the docs site has each case |
+| Read every sample, not only the latest | The Io declares the key as a list and pushes once per tick. "Every sample" on the docs site has the code |
 | Give a default | A fourth argument: a `T` (`In<double> speed_{this, "speed", "m/s", 1.0}`), or a key (`poseidon::Ref{"nav.speed"}`). An `Out` takes only a key |
 | Refuse a bad value | A check as the last argument: `In<double> radius_{this, "radius", "metres", above_zero}`. The Core asks it before the node reads, and never of an empty optional |
 | Carry your own type | A plain struct or enum, then `POSEIDON_STRUCT` or `POSEIDON_ENUM`. A field a mission leaves out takes its C++ default (`double high = 0;`), also when the port has a default of its own: a literal replaces the port's default whole. The rules are at the top of `value.hpp` |
@@ -191,7 +193,7 @@ has how every type is written.
 | `plugins/holoocean/` | A vehicle in HoloOcean: the platform adapter and the bridge beside the simulator. Not in the image |
 | `plugins/marine/` | The marine domain: the header of keys and types that the plugins of every vehicle at sea share. Not loaded by the Core |
 | `plugins/uuv/` | The UUV domain: the marine one and depth. Not loaded by the Core |
-| `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter and the PlatformReady guard, built for an underwater and for a surface vehicle, prebuilt into the image |
+| `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter, RunPayload and the PlatformReady guard, built for an underwater and for a surface vehicle, prebuilt into the image |
 | `libs/core_yaml/` | Mission and platform files |
 | `libs/triton/` | The API's messages, one `.proto` file |
 | `libs/core_api/` | The API server: Triton over Zenoh, answered on the tick thread |
