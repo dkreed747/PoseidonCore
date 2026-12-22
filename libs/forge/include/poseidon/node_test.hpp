@@ -137,7 +137,8 @@ class NodeTest : TickContext {
   }
   // Stops the node if it is Running, as its parent does when it turns to another child, 0.1 seconds
   // after the last tick. The next tick starts a new run. But after StopReason::Edited, which is how
-  // the Core stops an action to change its ports, it goes on with its State.
+  // the Core stops an action to change its ports, it goes on with its State. And after a `resume`,
+  // which makes this the stop of a node whose mission failed around it.
   void stop(StopReason why = StopReason::Preempted) {
     if (std::exchange(running_, false)) {
       fresh_ = why != StopReason::Edited;
@@ -147,10 +148,12 @@ class NodeTest : TickContext {
   }
 
   // Resumes the node's mission, as after a restart of the Core: a new T takes the old one's place,
-  // with its State. The next tick goes on from there, also if the node had failed or was stopped.
-  // If it had succeeded, that tick starts a new run, as under `repeat_on_resume`.
-  // A node that is Running gets no on_stop, as when the Core dies. For a mission that failed around
-  // it, call `stop` first. The clock is another one, and an input that has a value has it anew.
+  // with its State, and the next tick goes on from there. What came before says how it ended:
+  // - Running: the Core died, so there was no on_stop.
+  // - A stop, or a Failure: the mission failed, around this node or by it. Had its parent gone on
+  //   without it instead, the Core would start it afresh, which is a `tick` with no resume.
+  // - A Success: the next tick starts a new run, as under `repeat_on_resume`.
+  // The clock is another one, and an input that has a value has it anew.
   void resume() {
     List saved;
     for (const detail::AnyState* state : node_->states()) {
@@ -172,7 +175,7 @@ class NodeTest : TickContext {
     now_ = kResumed;
     tick_ = kFirstTick;
     for (Input& input : inputs_) {
-      input.tick = input.stored && input.tick != 0 ? tick_ + 1 : 0;
+      input.tick = input.stored ? tick_ + 1 : 0;
     }
   }
 
@@ -350,8 +353,8 @@ class NodeTest : TickContext {
   std::vector<Child> children_;
   std::vector<std::string> faults_;
   // A mission starts long after its Core did, so a node that takes the clock to start at 0 fails.
-  // After a resume the clock is behind, and ticks have the numbers they had, so one that keeps
-  // either in a State fails too.
+  // After a resume the clock is behind, so one that keeps a time in a State fails too. Ticks count
+  // from the same number again, so one that keeps a tick there can take a new value for an old one.
   static constexpr double kStarted = 1000;
   static constexpr double kResumed = 700;
   static constexpr std::uint64_t kFirstTick = 10000;

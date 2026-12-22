@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -136,6 +137,34 @@ TEST_F(NodeTestOfDrive, AResumedNodeGoesOnWithItsStateHoweverItWasInterrupted) {
   node.set("battery", 1.0);
   node.tick();
   EXPECT_EQ(node.get<int>("gone"), 4);
+}
+
+TEST_F(NodeTestOfDrive, AStopBeforeTheFirstTickOfAResumedNodeStopsNothing) {
+  node.set("battery", 1.0);
+  node.set("distance", 9.0);
+  node.tick();
+  node.resume();
+  node.stop();  // the new node has not run
+  node.tick();
+  EXPECT_EQ(node.get<int>("gone"), 2);
+}
+
+// Succeeds if the device was free when it was made.
+struct Holds : Condition {
+  inline static std::weak_ptr<int> in_use;
+  bool was_free = in_use.expired();
+  std::shared_ptr<int> device = std::make_shared<int>();
+  bool evaluate(TickContext& /*ctx*/) override {
+    in_use = device;
+    return was_free;
+  }
+};
+
+TEST(NodeTest, TheOldNodeLetsGoOfItsDeviceBeforeTheResumedOneIsMade) {
+  NodeTest<Holds> node;
+  EXPECT_EQ(node.tick(), Status::Success);
+  node.resume();
+  EXPECT_EQ(node.tick(), Status::Success);
 }
 
 TEST_F(NodeTestOfDrive, AResumedNodeThatHadSucceededStartsANewRun) {
