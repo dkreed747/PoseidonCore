@@ -314,7 +314,8 @@ void recover(Engine& engine, Record& record) {
 }
 
 // The columns of the track that hold the value of the telemetry key `key`: `key`, or `key.field`
-// for each field of a struct. A cell is a number, so that the file stays one any CSV reader takes.
+// for each field of a struct. A cell is a number, a bool's 0 or 1, so that the file stays one any
+// CSV reader takes.
 std::vector<std::string> track_columns(const Registry& registry, const std::string& key) {
   const Key* found = nullptr;
   for (const IoManifest& platform : registry.ios()) {
@@ -326,14 +327,14 @@ std::vector<std::string> track_columns(const Registry& registry, const std::stri
     throw std::runtime_error("core setting 'track': no Io declares telemetry key '" + key + "'");
   }
   const auto number = [](const Type& cell) {
-    return cell.kind == Type::Int || cell.kind == Type::Float;
+    return cell.kind == Type::Int || cell.kind == Type::Float || cell.kind == Type::Bool;
   };
   const std::vector<FieldSpec>& fields = found->type.fields;
   if (fields.empty() ? !number(found->type)
                      : !std::ranges::all_of(fields, number, &FieldSpec::type)) {
-    throw std::runtime_error(
-        std::format("core setting 'track': key '{}' is a {}, not a number or a struct of numbers",
-                    key, type_name(found->type)));
+    throw std::runtime_error(std::format(
+        "core setting 'track': key '{}' is a {}, not a number, a bool or a struct of them", key,
+        type_name(found->type)));
   }
   if (fields.empty()) {
     return {key};
@@ -398,13 +399,18 @@ struct Recorder {
       const Value& value = values.at(key);
       if (const auto* fields = std::get_if<poseidon::Record>(&value)) {
         for (const Field& field : *fields) {
-          track << ',' << to_text(field.value);
+          write(field.value);
         }
       } else {
-        track << ',' << to_text(value);
+        write(value);
       }
     }
     track << ',' << behavior << ',' << leaves[behavior] << '\n';
+  }
+
+  void write(const Value& cell) {
+    const bool* flag = std::get_if<bool>(&cell);
+    track << ',' << (flag != nullptr ? std::string{*flag ? "1" : "0"} : to_text(cell));
   }
 
   std::ofstream track;

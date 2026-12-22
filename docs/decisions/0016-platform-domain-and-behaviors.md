@@ -51,5 +51,7 @@ flowchart LR
 | 21 | Speed is full only dead ahead and tapers to zero at 45 degrees off the bearing | At full speed a slow-turning vehicle circles a nearby point forever |
 | 22 | Loiter steers by range alone: tangent on the circle, leaning in or out in proportion off it | One line, no state, and it brings the vehicle to the circle |
 | 23 | The setpoint outputs are ports (`heading_setpoint`, ...) defaulting to the domain's keys | An input and an output cannot share the name `speed` |
+| 24 | `RunPayload` is a plugin of its own beside the others, over `Poseidon::marine` | A surface vehicle has a payload and no depth |
+| 25 | `RunPayload` fails when the payload has been off for `within` seconds at any time, not only at its start | A payload that dies half way through a survey is as missing as one that never came on |
 
 What the behaviors leave out: #134.

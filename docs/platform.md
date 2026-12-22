@@ -80,6 +80,10 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
   tree. The platform halts, reports `autopilot.engaged = false`, and no setpoint moves it.
 - A mission reacts with the `PlatformReady` guard: it fails once the platform has taken control
   or the battery is down to the mission's `reserve`, and the Core flies the fallback tree.
+- `RunPayload` holds the payload on while it runs. Put it in a `Parallel` with `successes: 1`,
+  before the behavior that drives: a track and `poseidon state` name the one that started last.
+  `demo/mission.yaml` does so on its survey leg. It fails, with a fault, once `payload.active` has
+  been false for `within` seconds (5 if left out). The leg then goes on without the payload.
 - A platform must also make itself safe when the Core goes silent. The Core's failsafes do not run
   if the Core is dead.
 
@@ -115,9 +119,9 @@ period: 10 Hz and 20 Hz runs differ slightly.
   beside it, that takes over when the mission fails. `max_seconds` is the longest a mission may
   run.
 - `track` under `core:` lists the telemetry keys that `poseidon-core <mission.yaml> <track.csv>`
-  records every tick: `track: [nav.position, nav.depth]`. A key is a number, or a struct of numbers
-  with a column per field: `nav.position.north`. Without it the track has the time and the running behavior only, the Core
-  says so, and `demo/plot.py` has no position to draw. A Core that serves the API ignores it.
+  records every tick: `track: [nav.position, nav.depth]`. A key is a number, a bool,
+  written 0 or 1, or a struct of them with a column per field: `nav.position.north`. Without it the
+  track has the time and the running behavior only, the Core says so, and `demo/plot.py` has no position to draw. A Core that serves the API ignores it.
 - `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends
   itself: 2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A node or an output that blocks would otherwise leave a Core that answers
   nobody, a stop included.

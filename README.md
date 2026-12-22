@@ -1,7 +1,7 @@
 # Poseidon Core
 
 A behavior-tree robot autonomy runtime. So far: the plugin contracts in Forge, the engine, the
-plugin loader, YAML missions, a simulated vehicle, three behaviors, an API on Zenoh and the
+plugin loader, YAML missions, a simulated vehicle, four behaviors, an API on Zenoh and the
 `poseidon` command-line client. `docs/architecture.md` is the system as built, `docs/semantics.md`
 what the engine promises a node, and `docs/decisions/` every decision with its reason.
 
@@ -17,7 +17,7 @@ subtrees from `demo/trees/`, mounted as the tree library. Edit any of them and r
 `PLATFORM=fault.yaml` in front injects a fault: the mission fails and `demo/fallback.yaml`
 brings the vehicle home.
 
-![The demo track: a waypoint, a drift area and a loiter circle](docs/demo-track.png)
+![The demo track: a waypoint, a drift area, a survey leg with the payload on and a loiter circle](docs/demo-track.png)
 
 `demo/live.sh` is the same mission live: it serves the Core, then flies it from the `poseidon`
 CLI as two operators do. Station A moves a waypoint while the vehicle drives to it. Station B
@@ -183,7 +183,7 @@ has how every type is written.
 | `plugins/holoocean/` | A vehicle in HoloOcean: the platform adapter and the bridge beside the simulator. Not in the image |
 | `plugins/marine/` | The marine domain: the header of keys and types that the plugins of every vehicle at sea share. Not loaded by the Core |
 | `plugins/uuv/` | The UUV domain: the marine one and depth. Not loaded by the Core |
-| `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter and the PlatformReady guard, prebuilt into the image |
+| `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter, RunPayload and the PlatformReady guard, prebuilt into the image |
 | `libs/core_yaml/` | Mission and platform files |
 | `libs/triton/` | The API's messages, one `.proto` file |
 | `libs/core_api/` | The API server: Triton over Zenoh, answered on the tick thread |

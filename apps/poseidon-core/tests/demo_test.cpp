@@ -49,14 +49,17 @@ struct Flight {
     std::ifstream track{track_path};
     std::string line;
     std::getline(track, line);
-    EXPECT_EQ(line, "time,nav.position.north,nav.position.east,nav.depth,node,behavior");
+    EXPECT_EQ(line,
+              "time,nav.position.north,nav.position.east,nav.depth,payload.active,node,behavior");
     while (std::getline(track, line)) {
       std::ranges::replace(line, ',', ' ');
       std::istringstream row{line};
       double north = 0;
       double east = 0;
       double depth = 0;
-      EXPECT_TRUE(row >> seconds >> north >> east >> depth >> last) << line;
+      bool payload = false;
+      EXPECT_TRUE(row >> seconds >> north >> east >> depth >> payload >> last) << line;
+      rows.push_back({.seconds = seconds, .node = last, .payload = payload});
       const NodeDef& behavior = *nodes.at(last);
       const auto point =
           port<LocalPosition2D>(behavior, behavior.ports.contains("target") ? "target" : "center",
@@ -67,6 +70,12 @@ struct Flight {
   std::list<TreeDef> trees;  // a list: the nodes point into them
   std::vector<const NodeDef*> nodes;
   std::map<std::size_t, std::vector<double>> ranges;
+  struct Row {
+    double seconds;
+    std::size_t node;
+    bool payload;  // it was on
+  };
+  std::vector<Row> rows;
   double seconds = 0;    // the time of the last row
   std::size_t last = 0;  // the track id of the last row
 };
@@ -75,7 +84,7 @@ struct Flight {
 // merely ended.
 TEST(Demo, EveryBehaviorDidWhatTheMissionAsked) {
   const Flight flight{TRACK, {MISSION}};
-  const auto& [trees, nodes, ranges, seconds, last] = flight;
+  const auto& [trees, nodes, ranges, rows, seconds, last] = flight;
 
   std::map<std::string, int, std::less<>> flown;
   for (const auto& [node, range] : ranges) {
@@ -101,6 +110,27 @@ TEST(Demo, EveryBehaviorDidWhatTheMissionAsked) {
   }
   EXPECT_EQ(flown, (std::map<std::string, int, std::less<>>{
                        {"Drift", 1}, {"Loiter", 1}, {"MoveToWaypoint", 2}}));
+}
+
+// The survey leg is the one flown beside a RunPayload. The payload is on from its second tick, and
+// off again once the command it left has aged out.
+TEST(Demo, ThePayloadIsOnDuringTheSurveyLegAndOffEverywhereElse) {
+  const Flight flight{TRACK, {MISSION}};
+  bool surveying = false;
+  double changed = -marine::kMaxAge;  // when the leg began or ended. Before the start: long ago
+  int surveyed = 0;
+  for (const auto& [seconds, node, payload] : flight.rows) {
+    if (surveying != (flight.nodes.at(node - 1)->type == "RunPayload")) {
+      surveying = !surveying;
+      changed = seconds;
+    }
+    if (seconds - changed > (surveying ? 0 : marine::kMaxAge) + 0.15) {
+      EXPECT_EQ(payload, surveying) << "at " << seconds << " s, in node " << node;
+    }
+    surveyed += static_cast<int>(surveying && payload);
+  }
+  EXPECT_GT(surveyed, 300);  // ticks: 50 m at 1.5 m/s
+  EXPECT_FALSE(surveying) << "the leg never ended";
 }
 
 // The track poseidon_core_flies_the_fallback recorded, with a battery too small for the mission:
