@@ -17,14 +17,18 @@ constexpr int kRetries = 3;
 
 zenoh::Session open() {
   zenoh::init_log_from_env_or("off");  // a failed try is not worth a line. $RUST_LOG shows them
-  for (int tries = 0;; ++tries) {
+  // By the clock: a try takes no time when the port is closed, and Zenoh's open_timeout when a
+  // frozen Core holds it open.
+  const auto until = std::chrono::steady_clock::now() + 10s;
+  for (;;) {
     try {
       return zenoh::Session::open(std::getenv("ZENOH_CONFIG") != nullptr
                                       ? zenoh::Config::from_env()
                                       : zenoh::Config::create_default());
     } catch (const zenoh::ZException&) {
-      if (tries == 100) {
-        throw std::runtime_error("cannot reach Zenoh. $ZENOH_CONFIG names its configuration file");
+      if (std::chrono::steady_clock::now() >= until) {
+        throw std::runtime_error(
+            "cannot reach Zenoh: nothing answered. $ZENOH_CONFIG names its configuration file");
       }
       std::this_thread::sleep_for(100ms);
     }

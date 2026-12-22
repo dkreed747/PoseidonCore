@@ -534,15 +534,9 @@ int start(Cli& cli, Args args) {
 }
 
 int stop(Cli& cli, Args /*args*/) {
-  static_cast<void>(cli.core());  // throws if there is none, and then nothing was sent
-  try {
-    const auto reply =
-        cli.call<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop", {}, kCommand);
-    cli.say() << (reply.outcome() == msg::OUTCOME_APPLIED ? "stopped\n" : "nothing is running\n");
-  } catch (const std::runtime_error& error) {  // a Core whose API hangs stops, and cannot say so
-    throw std::runtime_error(std::string{error.what()} +
-                             ". It may have stopped all the same: 'poseidon watch' shows it");
-  }
+  const auto reply =
+      cli.call<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop", {}, kCommand);
+  cli.say() << (reply.outcome() == msg::OUTCOME_APPLIED ? "stopped\n" : "nothing is running\n");
   return 0;
 }
 
@@ -939,6 +933,10 @@ int main(int argc, char** argv) {
   } catch (const std::exception& error) {
     const bool chosen = cli && !cli->name.empty();
     std::cerr << "poseidon: " << (chosen ? cli->name + ": " : "") << error.what() << '\n';
+    if (command->run == stop) {  // a Core whose API hangs stops, and cannot say so
+      std::cerr << "poseidon: the stop is not confirmed. The robot may still be flying: "
+                   "`poseidon watch` shows it. If that gets no answer, stop it at its platform\n";
+    }
     return 1;
   }
 }

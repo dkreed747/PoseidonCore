@@ -20,6 +20,11 @@
 
 namespace {
 
+// What a stop adds to any error.
+constexpr const char* kUnconfirmed =
+    "poseidon: the stop is not confirmed. The robot may still be flying: `poseidon watch` shows "
+    "it. If that gets no answer, stop it at its platform\n";
+
 // A Core for as long as this lives: the shell prints its process ID and becomes the Core.
 struct Core {
   Core(const std::string& platform, const char* zenoh, const char* plugins = PLUGINS) {
@@ -577,8 +582,27 @@ TEST_F(CliTest, ReachesEachCoreWhenTheOtherIsDown) {
   EXPECT_EQ(code, 1);
   EXPECT_EQ(
       printed,
-      "poseidon: $ZENOH_CONFIG lists several Cores. Choose one with --core. Only auv2 (" TWIN_A
-      ") answers\n");
+      std::string{
+          "poseidon: $ZENOH_CONFIG lists several Cores. Choose one with --core. Only auv2 (" TWIN_A
+          ") answers\n"} +
+          kUnconfirmed);
+}
+
+// The client of one robot, and that one frozen: its port still takes a connection.
+TEST_F(CliTest, SaysSoonThatAStopIsNotConfirmed) {
+  await("state", "idle");
+  kill(core->pid, SIGSTOP);
+  const auto asked = std::chrono::steady_clock::now();
+  const auto [code, printed] = poseidon("stop");
+  const auto took = std::chrono::steady_clock::now() - asked;
+  kill(core->pid, SIGCONT);
+  EXPECT_EQ(code, 1);
+  EXPECT_EQ(printed,
+            std::string{"poseidon: cannot reach Zenoh: nothing answered. $ZENOH_CONFIG names its "
+                        "configuration file\n"} +
+                kUnconfirmed);
+  EXPECT_LT(took, std::chrono::seconds{15});
+  await("state", "idle");  // awake again before it is told to end
 }
 
 TEST_F(CliTest, WaitsForTheCoreItNames) {
@@ -620,6 +644,7 @@ TEST(Cli, SaysThatNoCoreAnswers) {
   EXPECT_EQ(CliTest::poseidon("trees").second, "poseidon: no Core answers\n");
   setenv("ZENOH_CONFIG", CLI_DIR "/client.json5", 1);  // a client of a Core that is not there
   EXPECT_EQ(CliTest::poseidon("trees").second,
-            "poseidon: cannot reach Zenoh. $ZENOH_CONFIG names its configuration file\n");
+            "poseidon: cannot reach Zenoh: nothing answered. $ZENOH_CONFIG names its configuration "
+            "file\n");
 }
 }  // namespace

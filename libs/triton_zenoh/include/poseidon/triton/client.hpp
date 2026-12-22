@@ -37,8 +37,9 @@ class Client {
   using Feed = zenoh::Subscriber<zenoh::channels::FifoHandler<zenoh::Sample>>;
 
   // Opens the Zenoh session, configured by the file $ZENOH_CONFIG names if it is set. Tries for
-  // ten seconds, since the Core may still be starting, then throws std::runtime_error. The
-  // client ID is 16 bytes a caller kept from an earlier Client, or new and random.
+  // ten seconds, since the Core may still be starting, and then throws std::runtime_error once the
+  // try it is in has ended, at most Zenoh's open_timeout later. The client ID is 16 bytes a caller
+  // kept from an earlier Client, or new and random.
   explicit Client(std::string client_id = {});
   [[nodiscard]] const std::string& id() const { return id_; }
   [[nodiscard]] const zenoh::Session& session() const { return session_; }
