@@ -152,6 +152,17 @@ TEST_F(PayloadTest, IsOnForTheLegItRunsBesideAndGoesOffAfterIt) {
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
 
+TEST_F(PayloadTest, StaysOnFromOneLegToTheNext) {
+  start({.type = "Sequence", .ports = {}, .children = {beside_a_leg(2), beside_a_leg(2)}},
+        {.takes = 1});
+  EXPECT_EQ(run(2), Status::Running);
+  while (run(0.1) == Status::Running) {
+    EXPECT_TRUE(seen.at("payload.active")) << ticks;
+  }
+  EXPECT_NEAR(ticks * 0.1, 6.1, 0.15);  // two legs of three seconds
+  EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
 TEST_F(PayloadTest, FailsWhenThePayloadDoesNotComeOnInTime) {
   start(run_payload(2), {.takes = 3});
   EXPECT_EQ(run(1.9), Status::Running);

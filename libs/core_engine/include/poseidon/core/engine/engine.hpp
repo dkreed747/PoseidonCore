@@ -140,6 +140,11 @@ class Engine final : public Ingest {
   Status tick_node(std::size_t index);
   void halt(std::size_t index, StopReason why);
   void set_status(std::size_t index, std::optional<Status> status);
+  // A node is about to write a command key. Throws std::runtime_error if that is a second write in
+  // this tick and not a handover from a node that has ended.
+  void claim(std::size_t slot, std::size_t node);
+  // The lowest node that has both in or below it.
+  [[nodiscard]] std::size_t common(std::size_t one, std::size_t other) const;
   void write(std::size_t slot, Value value);
 
   Blackboard board_;
@@ -147,7 +152,8 @@ class Engine final : public Ingest {
   std::mutex mutex_;
   std::map<std::string, Value, std::less<>> inbox_;  // guarded by mutex_
   Tree tree_;
-  std::vector<Live> live_;  // parallel to tree_.nodes
+  std::vector<Live> live_;                         // parallel to tree_.nodes
+  std::map<std::size_t, std::size_t> commanders_;  // of each command key, who wrote it this tick
   bool active_ = false;
   bool recovering_ = false;  // tree_ is the fallback
   Progress left_;            // of the last mission, if it failed
