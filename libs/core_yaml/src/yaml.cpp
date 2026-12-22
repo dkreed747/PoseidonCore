@@ -118,6 +118,9 @@ void emit(YAML::Emitter& out, const Port& port) {
 
 void emit(YAML::Emitter& out, const NodeDef& node) {
   out << YAML::BeginMap << YAML::Key << "type" << YAML::Value << node.type;
+  if (node.id != 0) {
+    out << YAML::Key << "id" << YAML::Value << node.id;
+  }
   if (!node.ports.empty()) {
     out << YAML::Key << "ports" << YAML::Value << YAML::Flow << YAML::BeginMap;
     for (const auto& [name, binding] : node.ports) {
@@ -282,8 +285,6 @@ class Parser {
 
   TreeDef file(const YAML::Node& yaml) {
     TreeDef def;
-    std::vector<Port> ports;
-    bool subtree = false;
     const std::string where = "the file ";
     each(yaml, where, [&](const std::string& field, const YAML::Node& value) {
       if (field == "poseidon") {
@@ -294,9 +295,9 @@ class Parser {
         def.name = value.Scalar();
       } else if (field == "kind" && value.IsScalar() &&
                  (value.Scalar() == "subtree" || value.Scalar() == "mission")) {
-        subtree = value.Scalar() == "subtree";
+        // Files had it until node ids came. It says no more than the interface does.
       } else if (field == "interface") {
-        ports = interface(value);
+        def.interface = interface(value);
       } else if (field == "blackboard") {
         each(value, "blackboard ", [&](const std::string& key, const YAML::Node& type) {
           if (const auto known = type_from_name(type.as<std::string>(""), *types_)) {
@@ -316,11 +317,7 @@ class Parser {
         fail(yaml, where + "has no '" + field + "'");
       }
     }
-    if (subtree) {
-      def.interface = std::move(ports);
-    } else if (!ports.empty()) {
-      fail(yaml, where + "has an interface, which takes 'kind: subtree'");
-    }
+    number(def.root);
     return def;
   }
 
@@ -407,7 +404,8 @@ class Parser {
     if (def.type.size() > kMaxType) {
       throw std::length_error(std::format("a node's type is longer than {} bytes", kMaxType));
     }
-    const std::string where = std::format("node {} ({}): ", count_++, def.type);
+    ++count_;
+    const std::string where = std::format("node ({}): ", def.type);
     each(yaml, where, [&](const std::string& field, const YAML::Node& value) {
       if (field == "ports") {
         each(value, where + "ports ", [&](const std::string& port, const YAML::Node& bound) {
@@ -420,6 +418,11 @@ class Parser {
       } else if (field == "children" && value.IsSequence()) {
         for (const YAML::Node& child : value) {
           def.children.push_back(node(child, depth + 1));
+        }
+      } else if (field == "id") {
+        def.id = value.as<std::uint32_t>(0);
+        if (def.id == 0 || def.id > kMaxId) {
+          fail(value, std::format("{}its id is not a whole number from 1 to {}", where, kMaxId));
         }
       } else if (field != "type" || def.type.empty()) {
         fail(value, where + "has a bad field '" + field + "'");
@@ -435,7 +438,7 @@ class Parser {
   std::vector<std::string> errors_;
   Budget budget_;
   Budget said_;            // the errors, of which each may repeat a long name
-  std::size_t count_ = 0;  // nodes seen, so each gets the id the compiler will give it
+  std::size_t count_ = 0;  // nodes seen
 };
 
 }  // namespace
@@ -508,13 +511,12 @@ std::string to_yaml(const TreeDef& def) {
   YAML::Emitter out;
   out << YAML::BeginMap << YAML::Key << "poseidon" << YAML::Value << kFormat;
   out << YAML::Key << "tree" << YAML::Value << def.name;
-  if (def.interface) {
-    out << YAML::Key << "kind" << YAML::Value << "subtree";
+  if (!def.interface.empty()) {
     out << YAML::Key << "interface" << YAML::Value << YAML::BeginMap;
     for (const Port::Direction side : {Port::Direction::In, Port::Direction::Out}) {
       out << YAML::Key << (side == Port::Direction::In ? "inputs" : "outputs");
       out << YAML::Value << YAML::BeginMap;
-      for (const Port& port : *def.interface) {
+      for (const Port& port : def.interface) {
         if (port.direction == side) {
           emit(out, port);
         }

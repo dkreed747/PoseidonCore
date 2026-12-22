@@ -22,7 +22,12 @@ namespace poseidon {
 //     ports: { memory: false }
 //     children:
 //       - type: GoTo
+//         id: 4
 //         ports: { target: { x: 10, y: 5 }, speed: $cruise, note: "$$5 a leg", done: ~ }
+//
+// An `id` names the node for good, in an edit, an event or an error, wherever the node is moved to.
+// It is a whole number from 1 that no other node of the file has. Leave it out of a node you write:
+// the node gets the next one, and `library/save` writes it in.
 //
 // A port value is a literal, a `$key` reference, or `~` for unbound. A string that starts with
 // `$$` is the literal that starts with `$`. Quote a string that reads as a number or a bool. A
@@ -44,13 +49,12 @@ namespace poseidon {
 // A type is named bool, int, float, string, id, time, duration, optional<T>, list<T>, or by the
 // `namespace.Name` of a struct or enum that a plugin declares.
 //
-// A subtree is the same file with a kind and an interface. Another tree uses it as a node, by
-// its name, or by `Leg@3fa9c2` for one saved revision of it, and binds its ports. Inside it,
-// `$speed` is the port. Only a served Core has revisions: a headless run and the fallback tree
-// use bare names.
+// Any tree can be a node of another one, by its name, or by `Leg@3fa9c2` for one saved revision of
+// it. One with an interface is a subtree: whoever uses it binds its ports, and inside it `$speed`
+// is the port. It cannot start by itself. Only a served Core has revisions: a headless run and the
+// fallback tree use bare names.
 //
 //   tree: Leg
-//   kind: subtree              # or mission, which is what a file without `kind` is
 //   interface:
 //     inputs:  { target: example.Point, speed: { type: float, default: 1.5, description: "m/s" } }
 //     outputs: { done: bool }
@@ -60,7 +64,7 @@ namespace poseidon {
 inline constexpr std::size_t kMaxText = 1U << 20U;  // bytes
 
 // The definition, or every reason the text is not one. An error under `root` names its node by
-// the id the compiler gives it (depth-first from 0), its type and its line. `types` is the
+// its type and its line. Every node of the definition has an id. `types` is the
 // registry's: without it a file can name no struct or enum. A literal is held as written, and
 // compile holds it to its port's type. `most` is the bytes it may have, if fewer than kMaxText.
 std::expected<TreeDef, std::vector<std::string>> from_yaml(std::string_view text,

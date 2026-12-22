@@ -53,13 +53,13 @@ void rename(NodeDef& node, const TreeDef& tree, const std::vector<Port>& ports) 
 std::vector<std::string> wrong(const TreeDef& def, const Library& trees, const Registry& registry) {
   TreeDef alone{.name = def.name, .keys = def.keys, .root = def.root};
   std::set<std::string, std::less<>> given;
-  if (def.interface) {
-    rename(alone.root, def, *def.interface);
+  if (!def.interface.empty()) {
+    rename(alone.root, def, def.interface);
     alone.keys.clear();
     for (const auto& [key, type] : def.keys) {
       alone.keys.emplace(def.name + ":" + key, type);
     }
-    for (const Port& port : *def.interface) {
+    for (const Port& port : def.interface) {
       const std::string key = def.name + ":" + port.name;
       const bool input = port.direction == Port::Direction::In;
       const bool optional = input && port.type.kind == Type::Optional;
@@ -232,8 +232,7 @@ std::vector<std::string> MissionLibrary::pin(NodeDef& node, std::size_t& room) c
       errors.push_back("it uses '" + *key + "', which is not saved");
     }
     node.type = *std::move(key);
-    const auto& interface = trees_.at(node.type).interface;
-    ports = interface ? &*interface : nullptr;
+    ports = &trees_.at(node.type).interface;
   } else if (tree_name(node.type) != node.type) {  // else the compiler says it is no node type
     errors.push_back(key.error());
   }
@@ -269,7 +268,7 @@ std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::c
   // A struct written `{}` gets all its fields, so the size is watched while they are filled in. A
   // value is at least two bytes of the file, a number and a comma.
   std::size_t room = 8 * most;
-  for (const Port& port : def.interface.value_or(std::vector<Port>{})) {
+  for (const Port& port : def.interface) {
     room -= std::min(room, size_of(port.fallback));
   }
   if (auto errors = pin(def.root, room); !errors.empty()) {

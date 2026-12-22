@@ -41,7 +41,7 @@ std::string mission(std::string_view name, std::string_view root) {
 // A subtree `Leg` that drives at that speed.
 std::string leg(std::string_view speed) {
   return std::format(
-      "poseidon: 1\ntree: Leg\nkind: subtree\ninterface: {{ inputs: {{ to: test.Spot }} }}\n"
+      "poseidon: 1\ntree: Leg\ninterface: {{ inputs: {{ to: test.Spot }} }}\n"
       "root: {{ type: GoTo, ports: {{ to: $to, speed: {} }} }}\n",
       speed);
 }
@@ -76,14 +76,14 @@ struct LibraryTest : testing::Test {
 TEST_F(LibraryTest, ARevisionIsTheHashOfItsWholeFile) {
   MissionLibrary library{registry, {}};
   const std::string whole =
-      "poseidon: 1\ntree: Tour\nkind: subtree\nblackboard: { mark: test.Spot }\n"
+      "poseidon: 1\ntree: Tour\nblackboard: { mark: test.Spot }\n"
       "interface: { inputs: { speed: { type: float, default: 2, description: metres }, spare: int "
       "} }\n"
       "root: { type: Sequence, children: [\n"
       "  { type: GoTo, ports: { to: { x: 5 }, speed: $speed, dwell: 60s } },\n"
       "  { type: GoTo, ports: { to: {} } }] }\n";
   const Revision tour = library.save(whole).value();
-  EXPECT_EQ(tour.key(), "Tour@b40e917703382cb58f37bf94ee4df6cfad2c56de5792a9de88bf0fc475020774");
+  EXPECT_EQ(tour.key(), "Tour@55ec9e088aa3674a60564a74d2b70ce413a2d5e8e2b09896ac93cb93602e9451");
   EXPECT_EQ(library.file(tour), to_yaml(*library.find("Tour")));
   const auto with = [&](const std::string& part, const std::string& other) {
     std::string text = whole;
@@ -94,6 +94,7 @@ TEST_F(LibraryTest, ARevisionIsTheHashOfItsWholeFile) {
   EXPECT_EQ(with("60s", "1min"), tour);
   EXPECT_EQ(with("{ x: 5 }", "{ y: 0, x: 5.0 }"), tour);
   EXPECT_EQ(with("default: 2", "default: 2.0"), tour);
+  EXPECT_EQ(with("{ type: Sequence", "{ type: Sequence, id: 1"), tour);  // as it would be given
   // Another tree, whichever part of it differs.
   const std::vector<std::pair<std::string, std::string>> parts{
       {"Tour", "Tours"},
@@ -104,6 +105,7 @@ TEST_F(LibraryTest, ARevisionIsTheHashOfItsWholeFile) {
       {"default: 2", "default: 3"},
       {"metres", "m/s"},
       {"Sequence", "Fallback"},
+      {"{ type: Sequence", "{ type: Sequence, id: 9"},
       {"x: 5", "x: 6"},
       {"dwell: 60s", "dwell: 61s"},
       {", dwell: 60s", ""},
@@ -124,7 +126,7 @@ TEST_F(LibraryTest, AMissionKeepsTheSubtreeItWasSavedWith) {
   const Revision fast = library.save(leg("3")).value();
   const auto flown = [&](const std::string& tree) {
     const TreeDef whole = expand(*library.find(tree), library.trees(), registry).value();
-    return std::get<Value>(whole.root.ports.at("speed"));
+    return std::get<Value>(whole.root.children.at(0).ports.at("speed"));
   };
   EXPECT_EQ(flown("trip"), Value{1.0});
   // Saved again, the same text means the newer subtree, and that is another revision.
@@ -163,7 +165,7 @@ TEST_F(LibraryTest, SavesNothingThatDoesNotCompile) {
       {mission("hop@1", "type: GoTo, ports: { to: {} }"), "is no name for a tree"},
       {mission("GoTo", "type: GoTo, ports: { to: {} }"), "is the name of a node type"},
       {leg("$pace"), "needs key 'pace'"},  // a subtree is held to it before a mission uses it
-      {"poseidon: 1\ntree: Leg\nkind: subtree\nblackboard: { to: int }\ninterface: { inputs: { to: "
+      {"poseidon: 1\ntree: Leg\nblackboard: { to: int }\ninterface: { inputs: { to: "
        "test.Spot } }\nroot: { type: GoTo, ports: { to: $to } }\n",
        "key 'to' is also a port"},
   };
@@ -216,7 +218,7 @@ TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
 
   // A `{}` gets every field of its struct, here in 200 lists of 200.
   EXPECT_EQ(refusal(library,
-                    "poseidon: 1\ntree: Spots\nkind: subtree\n"
+                    "poseidon: 1\ntree: Spots\n"
                     "interface: { inputs: { all: { type: list<test.Spot>, default: [] } } }\n"
                     "root: { type: GoTo, ports: { to: {} } }\n"),
             "saved");
@@ -225,7 +227,7 @@ TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
                   .contains("more than 65536 bytes with its aliases"));
 
   // Every use of a subtree has keys of its own.
-  std::string many = "poseidon: 1\ntree: Many\nkind: subtree\nblackboard:\n";
+  std::string many = "poseidon: 1\ntree: Many\nblackboard:\n";
   for (int key = 0; key < 4000; ++key) {
     many += std::format("  k{}: int\n", key);
   }
@@ -235,20 +237,19 @@ TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
                   .contains("keys and ports take more than 4 MiB"));
   // One key with a long name, at each of 500 ports.
   const std::string key(10'000, 'k');
-  EXPECT_EQ(
-      refusal(library,
-              "poseidon: 1\ntree: Pace\nkind: subtree\ninterface: { inputs: { pace: float } }\n"
-              "root:\n  type: Sequence\n  children:\n"
-              "    - &n { type: GoTo, ports: { to: {}, speed: $pace } }\n" +
-                  repeat("    - *n\n", 499)),
-      "saved");
+  EXPECT_EQ(refusal(library,
+                    "poseidon: 1\ntree: Pace\ninterface: { inputs: { pace: float } }\n"
+                    "root:\n  type: Sequence\n  children:\n"
+                    "    - &n { type: GoTo, ports: { to: {}, speed: $pace } }\n" +
+                        repeat("    - *n\n", 499)),
+            "saved");
   EXPECT_TRUE(refusal(library, "poseidon: 1\ntree: trip\nblackboard:\n  ? " + key +
                                    "\n  : float\nroot: { type: Pace, ports: { pace: $" + key +
                                    " } }\n")
                   .contains("keys and ports take more than 4 MiB"));
   // Few keys, each of a large type.
   const std::string lists = repeat("list<", 15) + "test.Spot" + repeat(">", 15);
-  std::string deep = "poseidon: 1\ntree: Deep\nkind: subtree\nblackboard:\n";
+  std::string deep = "poseidon: 1\ntree: Deep\nblackboard:\n";
   for (int key = 0; key < 100; ++key) {
     deep += std::format("  k{}: {}\n", key, lists);
   }
@@ -316,13 +317,12 @@ struct GoTo : Action {
 TEST_F(LibraryTest, ReadsWhatWasSavedWithOtherPlugins) {
   FolderStore store{folder};
   MissionLibrary library{registry, {}, &store};
-  const Revision stay =
-      library
-          .save(
-              "poseidon: 1\ntree: Stay\nkind: subtree\ninterface: { inputs: { at: { type: "
-              "test.Spot, default: { x: 1 } } } }\n"
-              "root: { type: GoTo, ports: { to: $at } }\n")
-          .value();
+  const Revision stay = library
+                            .save(
+                                "poseidon: 1\ntree: Stay\ninterface: { inputs: { at: { type: "
+                                "test.Spot, default: { x: 1 } } } }\n"
+                                "root: { type: GoTo, ports: { to: $at } }\n")
+                            .value();
   EXPECT_TRUE(library.save(leg("1")));
   Registry other;
   add_composites(other);
@@ -345,7 +345,7 @@ TEST_F(LibraryTest, SavesASubtreeWithAPortNamedAsAWorldKey) {
                           .make = [](Ingest&, const Settings&) { return std::unique_ptr<Io>{}; }});
   MissionLibrary library{registry, {}};
   EXPECT_EQ(refusal(library,
-                    "poseidon: 1\ntree: Go\nkind: subtree\ninterface: { inputs: { "
+                    "poseidon: 1\ntree: Go\ninterface: { inputs: { "
                     "example.spot: test.Spot } }\n"
                     "root: { type: GoTo, ports: { to: $example.spot } }\n"),
             "saved");
@@ -358,7 +358,8 @@ TEST_F(LibraryTest, SavesASubtreeThatPassesAnOptionalInputToAPortThatNeedsAValue
   file.replace(file.find("to: test.Spot"), 13, "to: optional<test.Spot>");
   ASSERT_EQ(refusal(library, file), "saved");
   EXPECT_EQ(refusal(library, mission("trip", kUse)), "saved");
-  EXPECT_EQ(refusal(library, mission("trip", "type: Leg")), "node 0 (GoTo): port 'to' is required");
+  EXPECT_EQ(refusal(library, mission("trip", "type: Leg")),
+            "node 1/1 (GoTo): port 'to' is required");
 }
 
 // The files are named so that the mission comes before the subtree it uses.
@@ -464,7 +465,7 @@ TEST_F(LibraryTest, ListsAFileThatDoesNotCompileWithoutAHash) {
   EXPECT_EQ(library.report().size(), 2);
   // `Odd` is refused by itself, for its key, but works in a mission: that must not get a hash.
   const std::string odd =
-      "poseidon: 1\ntree: Odd\nkind: subtree\nblackboard: { 'a#b': test.Spot }\n"
+      "poseidon: 1\ntree: Odd\nblackboard: { 'a#b': test.Spot }\n"
       "root: { type: GoTo, ports: { to: {} } }\n";
   MissionLibrary uses{registry, files({odd})};
   EXPECT_EQ(uses.list(), (std::vector<Revision>{{.name = "Odd", .hash = {}}}));
