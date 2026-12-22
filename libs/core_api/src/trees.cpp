@@ -173,8 +173,9 @@ std::set<std::string> Trees::held(std::uint32_t flying) const {
 void Trees::erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& reply,
                   std::uint32_t flying) {
   const std::string& name = request.name();
-  // A file is the longer way round, so it is said before anybody stops a mission for nothing.
-  if (flying != 0 && saved_[flying - 1].tree.name == name && library_->kept_by_file(name).empty()) {
+  // What takes a new start of the Core is the longer way round, so it is said before anybody stops
+  // a mission for nothing.
+  if (flying != 0 && saved_[flying - 1].tree.name == name && library_->undeletable(name).empty()) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_BUSY,
            "'" + name + "' is flying: stop it first");
     return;

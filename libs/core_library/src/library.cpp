@@ -108,6 +108,7 @@ MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, S
     try {
       read_store();
     } catch (const std::exception& error) {  // the files are still there to fly
+      unread_ = true;
       report_.push_back(std::string{"what was saved cannot be read: "} + error.what());
     }
   }
@@ -434,7 +435,7 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(
   add(*tree);
   std::ranges::for_each(gone, [this](const Revision& old) { drop(old); });
   try {
-    if (store_ != nullptr && !gone.empty()) {
+    if (store_ != nullptr && !gone.empty() && !unread_) {  // else a tree unseen may need it
       store_->remove([&gone](const Revision& tree) { return tree == gone.front(); });
     }
   } catch (const std::exception&) {  // NOLINT(bugprone-empty-catch): the next start tries again
@@ -442,7 +443,11 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(
   return tree->revision;
 }
 
-std::string MissionLibrary::kept_by_file(const std::string& name) const {
+std::string MissionLibrary::undeletable(const std::string& name) const {
+  if (unread_) {
+    return "this Core could not read the library when it started, so it cannot tell what a saved "
+           "mission needs. Start it again first: its log says if that still fails";
+  }
   if (by_hand_.contains(name)) {
     return std::format(
         "'{}' has a hand-written file, which would bring it back at the next start. Take the file "
@@ -460,7 +465,7 @@ std::string MissionLibrary::kept_by_file(const std::string& name) const {
 
 MissionLibrary::Deleted MissionLibrary::remove(const std::string& name) {
   Deleted deleted;
-  if (const std::string why = kept_by_file(name); !why.empty()) {
+  if (const std::string why = undeletable(name); !why.empty()) {
     throw NotNow{why};
   }
   std::vector<Revision> all = list();
@@ -482,8 +487,12 @@ MissionLibrary::Deleted MissionLibrary::remove(const std::string& name) {
   for (const auto& [key, user] : pins) {
     if (tree_name(key) == name && !files_.contains(key) &&
         (user.name != name || deleted.pinned.contains(user.key()))) {
-      throw NotNow{std::format("{} is pinned to {}, which this Core cannot read. Delete '{}' first",
-                               user.key(), key, user.name)};
+      Revision needs = user;  // a revision of this very name stays for the tree that needs it
+      while (needs.name == name) {
+        needs = deleted.pinned.at(needs.key());
+      }
+      throw NotNow{std::format("{} needs {}, which this Core cannot read. Delete '{}' first",
+                               needs.key(), key, needs.name)};
     }
   }
   std::ranges::copy_if(all, std::back_inserter(deleted.gone), [&deleted](const Revision& tree) {
