@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -51,6 +52,9 @@ class Trees {
   // `flying` is the library ID of the running mission, or 0. Any other starts as it was saved,
   // without the edits made here. A flying one keeps them, and its revision in the reply says so.
   void save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply, std::uint32_t flying);
+  // Deletes a name and its revisions, with the edits made here. Not while one of them flies.
+  void erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& reply,
+             std::uint32_t flying);
   void get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) const;
   // Every op on a copy, then the compiler. Nothing, and the reply is complete, if there is
   // nothing to keep.
@@ -67,6 +71,10 @@ class Trees {
   // The ID of a revision, given at its first use.
   std::uint32_t library_id(const Revision& tree);
   void show(msg::SavedTree& listed, const Revision& tree);
+  // Every saved tree as it is shown now, by key: for what a change is about to delete.
+  std::map<std::string, msg::SavedTree> known();
+  // The keys of the revisions whose loss would lose what flies, or an edit.
+  [[nodiscard]] std::set<std::string> held(std::uint32_t flying) const;
   // The missions that have edits, as a person names them.
   [[nodiscard]] std::string edited() const;
   [[nodiscard]] std::string inlined(NodeDef& node) const;

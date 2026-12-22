@@ -119,13 +119,16 @@ TEST(Yaml, AMissionGivesARoleAndASubtreeDoesNot) {
   EXPECT_EQ(def->role, "scout");
   EXPECT_TRUE(from_yaml(to_yaml(*def)) == def) << to_yaml(*def);
   EXPECT_EQ(read("")->role, std::nullopt);
-  EXPECT_EQ(compile(*expand(*def, {}, make_registry()), make_registry())->role, "scout");
+  const Registry registry = make_registry();
+  TreeDef flown = from_yaml(kSurvey).value();
+  flown.role = "scout";
+  EXPECT_EQ(compile(expand(flown, {}, registry).value(), registry).value().role, "scout");
 
   const std::string refused =
       "line 3: the file has a bad 'role': it is 1 to 64 letters, digits, '_' and '-'";
   for (const std::string& bad :
-       {std::string{"a b"}, std::string{"''"}, std::string{}, std::string{"~"},
-        std::string{"[scout]"}, std::string{"sp\xe4her"}, std::string(65, 'x')}) {
+       {std::string{"a b"}, std::string{"''"}, std::string{"~"}, std::string{"[scout]"},
+        std::string{"sp\xe4her"}, std::string(65, 'x')}) {
     const auto none = read("role: " + bad);
     ASSERT_FALSE(none.has_value()) << bad;
     EXPECT_EQ(none.error(), std::vector{refused}) << bad;

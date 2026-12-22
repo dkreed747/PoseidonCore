@@ -257,12 +257,14 @@ std::string detail::out_of_range(std::int64_t held, const Type& type) {
 }
 
 std::string detail::in_field(std::string_view name, std::string_view what) {
-  constexpr std::string_view kInner = "field '";
-  if (!what.starts_with(kInner)) {
-    return std::format("field '{}' {}", name, what);
+  // The innermost one says whether the whole path names a field or an item.
+  for (const std::string_view inner : {"field '", "item '"}) {
+    if (what.starts_with(inner)) {
+      what.remove_prefix(inner.size());
+      return std::format("{}{}{}{}", inner, name, what.starts_with('[') ? "" : ".", what);
+    }
   }
-  what.remove_prefix(kInner.size());
-  return std::format("field '{}{}{}", name, what.starts_with('[') ? "" : ".", what);
+  return std::format("{} '{}' {}", name.starts_with('[') ? "item" : "field", name, what);
 }
 
 namespace {
@@ -638,19 +640,52 @@ Type unranged(Type type) {
   return type;
 }
 
-// Adds the structs and enums a type uses. One name is one description, whoever declares it.
-void learn(TypeTable& types, const Type& type) {
-  if (!type.name.empty()) {
-    const Type& known = types.emplace(type.name, unranged(type)).first->second;
-    require(known == type, std::format("type '{}' is already registered by another plugin as {}, "
-                                       "not {}",
-                                       type.name, described(known), described(type)));
+// A struct's fields or an enum's symbols, each as a refusal shows it.
+std::vector<std::string> parts(const Type& type) {
+  std::vector<std::string> shown = type.symbols;
+  for (const FieldSpec& field : type.fields) {
+    shown.push_back(
+        std::format("{}: {} = {}", field.name, type_name(field.type), to_text(field.fallback)));
   }
+  return shown;
+}
+
+// Where two types of one name first differ: "field 3 is 'down: float = 0.0', not 'depth: ...'".
+std::string difference(const Type& known, const Type& type) {
+  if (known.kind != type.kind) {
+    return known.kind == Type::Struct ? "it is a struct, not an enum"
+                                      : "it is an enum, not a struct";
+  }
+  const std::vector<std::string> before = parts(known);
+  const std::vector<std::string> now = parts(type);
+  const auto place =
+      static_cast<std::size_t>(std::ranges::mismatch(before, now).in1 - before.begin());
+  const std::string which =
+      std::format("{} {}", type.kind == Type::Struct ? "field" : "symbol", place + 1);
+  if (place == before.size()) {
+    return std::format("there is no {}, and this one has '{}'", which, now[place]);
+  }
+  if (place == now.size()) {
+    return std::format("{} is '{}', and this one has no {}", which, before[place], which);
+  }
+  return std::format("{} is '{}', not '{}'", which, before[place], now[place]);
+}
+
+// Adds the structs and enums a type uses. One name is one description, whoever declares it. The
+// inner ones go first, so a clash is told of the type that has it and not of one around it.
+void learn(TypeTable& types, const Type& type) {
   for (const Type& item : type.item) {
     learn(types, item);
   }
   for (const FieldSpec& field : type.fields) {
     learn(types, field.type);
+  }
+  if (!type.name.empty()) {
+    const Type& known = types.emplace(type.name, unranged(type)).first->second;
+    if (known != type) {
+      throw std::invalid_argument(std::format("type '{}' is already registered, where {}",
+                                              type.name, difference(known, type)));
+    }
   }
 }
 }  // namespace

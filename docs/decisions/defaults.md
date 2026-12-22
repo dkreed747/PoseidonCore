@@ -27,6 +27,10 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A file that did not change, but uses a subtree a client saved since | Saved again at the next start with the new subtree, as its bare name means the newest | The mission keeps the subtree it had |
 | Size of a save | 64 KiB of text, and as much with its aliases and pins written out, for every start reads it. A hand-written file may be 1 MiB | 1 MiB for both, which compiles for a second and more |
 | Size of a mission with its subtrees written out | 10,000 nodes, 100 levels and about 4 MiB of keys and port bindings, when it is loaded and after each op of an edit. One edit adds at most as much. An edit does not count the keys, for it adds none, so a mission that loads can be edited | Nodes only: a few lines then take gigabytes |
+| What a delete removes | A name with its revisions and their edits, but for a revision another tree is pinned to. It is refused while one of them flies, and while a hand-written file has the name or uses it | One revision by its hash, or a delete that takes the hand-written file too |
+| A hand-written file that is gone at a start | Its bare name means nothing and nothing is erased: the revisions start by `name@hash`, and the name is back with the file. The log says so at every start | The revisions go with the file, which on a folder that was not mounted loses what clients saved |
+| Revisions that are kept | 256 over all names. The oldest that nothing needs goes when another is saved, whose reply names it, and a save is refused if all are needed | A limit for each name, which does not bound the disk |
+| What `poseidon trees` lists | The newest of each name, how many older ones it has, and how many revisions have no name. `--all` lists every revision, and says which is the newest, the hand-written file's and edited | Every revision always |
 | Missions with edits that are kept at once | 16, each of which may take several MiB, and up to 32 with those that were edited in flight, so the mission that flies takes an edit however many were edited on the ground. An edit of one more is refused, and the refusal names the 16 and how to drop the edits of one. A mission that was only read is not kept: it is made again when asked for | A limit in bytes over all of them, which a person cannot foresee |
 | Names of saved trees | 1 to 64 letters, digits, `_` and `-`. A file with another name is reported and left out | Any text, with a rule to write it as a file name |
 
@@ -79,6 +83,19 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A port that is a key by default, not set by the test | No value, so a node that needs it fails with a fault, as in the Core. A test of `MoveToWaypoint` sets the position and the heading too, not the target alone | 0, so a test sets less and a node that forgot its telemetry passes |
 | `get` on an output that the last tick did not write | Throws, and `wrote` asks. To stop a vehicle a node stops writing, so a test must see that | The last value ever written |
 
+## Authority
+
+ADR 0003 has the rules. It leaves these open. Asked on Dec 22.
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| Nobody holds control, as after a restart | An operator takes control before it commands, and the refusal says so | The first command takes control, or every operator commands until one takes it |
+| The holder has gone silent | Any operator may take control. A `succession` in the file narrows the operators to those it names. A supervisor always may, also after another supervisor | Only those the file names, and a file that names no successor and no supervisor is refused |
+| A file that leaves nobody to take over from one of its principals | Refused, unless that is the only one that may command. Else a silent holder locks everyone out until a restart | Taken as written |
+| The silent holder comes back, and nobody took control | It has control as before: any request of its own renews the lease (ADR 0020 row 13) | It takes control again, so the CLI, which ends after each command, would ask every 10 s |
+| Who saves a mission | The holder of control, as for an edit | Any operator, at any time |
+| The length of a lease | 3 s to 1 h, 10 s if left out. A client renews with each summary, one a second | No limits |
+
 ## The wire
 
 | Question | Taken | The other way |
@@ -113,6 +130,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A payload that fails on a survey leg | The leg fails, and so the mission: `failures: 1`. A `Retry` around `RunPayload` tries the payload again first | The leg goes on without it, and a fault says so |
 | How long a payload may be off | 5 s, the port `within` of `RunPayload` | Each Io says how long its payload takes |
 | A behavior's `depth` left out, underwater | Refused: `port 'depth' is required`. A dive or a surfacing is always written | 0, the surface, which brings a submerged vehicle up without a word, or the depth it has, which needs state in each behavior |
+| Which of two plugins that clash on a name is refused | The second in path order, the plugin folder's own files before those in folders below it, so a mounted plugin is blamed and not a shipped one. The Core does not start either way, and names both files | Refuse both, though most often only one has to change |
 | What `plugins` in the platform file may be | The name of a directory beside the default one, so one file serves the image and a build tree | A path, which loads libraries from anywhere and differs between the two |
 | `plugins` in the platform file and `POSEIDON_PLUGINS` both given | The variable says where the default directory is, the file which one beside it is loaded. The Core prints it | Refuse to start when they differ |
 | `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |
@@ -131,3 +149,9 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | `Drift` on a vehicle that must move to turn | Its propeller stops inside the area, so it cannot hold a depth against its own buoyancy. It drives again once 1 m off | It never stops, and flies a circle |
 | A platform that does not know the current | Leaves `nav.current` out, and behaviors take still water without a word | Every platform must report one, 0 if it cannot tell |
 | The HoloOcean bridge's JSON | `"start": [north, east, depth]` stays a list: the bridge is Python and reads no Forge type | A second reader of type descriptions for one field |
+
+## Links
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| A Core with links and no `state` folder | Will not start, once values travel (#50): without a count of its starts its newest values can be taken for old | Take the run number from the clock, which a robot without one gets wrong |

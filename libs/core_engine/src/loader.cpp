@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <exception>
 #include <format>
+#include <map>
+#include <optional>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -36,6 +38,31 @@ void load(const std::filesystem::path& path, Registry& registry) {
   add(registry);
 }
 
+// Who registered each name first. A name is spelled as Forge's refusal of a second one opens:
+// "node 'Inverter'". Forge does not know which library calls it, and the loader does.
+using Owners = std::map<std::string, std::string>;
+
+// Gives `who` every name in the registry that has no owner yet.
+void claim(Owners& owners, const Registry& registry, const std::string& who) {
+  for (const NodeManifest& node : registry.nodes()) {
+    owners.emplace(std::format("node '{}'", node.name), who);
+  }
+  for (const IoManifest& device : registry.ios()) {
+    owners.emplace(std::format("io '{}'", device.name), who);
+  }
+  for (const auto& [name, type] : registry.types()) {
+    owners.emplace(std::format("type '{}'", name), who);
+  }
+}
+
+// The refusal, and for a name already registered, who has it.
+std::string with_owner(const std::string& refusal, const Owners& owners) {
+  const auto owner = owners.find(refusal.substr(0, refusal.find(" is already registered")));
+  return owner == owners.end()
+             ? refusal
+             : std::format("{}. It was registered first by {}", refusal, owner->second);
+}
+
 }  // namespace
 
 std::vector<std::string> load_plugins(const std::filesystem::path& directory, Registry& registry) {
@@ -58,13 +85,20 @@ std::vector<std::string> load_plugins(const std::filesystem::path& directory, Re
   std::ranges::sort(libraries, {}, [&directory](const std::filesystem::path& library) {
     return std::pair{library.parent_path() != directory, library};
   });
+  Owners owners;
+  claim(owners, registry, "the Core");
   for (const std::filesystem::path& library : libraries) {
+    std::optional<std::string> refusal;
     try {
       load(library, registry);
     } catch (const std::exception& error) {
-      errors.push_back(std::format("{}: {}", library.string(), error.what()));
+      refusal = error.what();
     } catch (...) {  // a plugin may throw anything
-      errors.push_back(std::format("{}: unknown exception", library.string()));
+      refusal = "unknown exception";
+    }
+    claim(owners, registry, library.string());  // also what it added before it threw
+    if (refusal) {
+      errors.push_back(std::format("{}: {}", library.string(), with_owner(*refusal, owners)));
     }
   }
   return errors;

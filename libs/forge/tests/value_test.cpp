@@ -292,7 +292,7 @@ TEST(Value, ARefusalSaysWhatWasHeldAndWhatWasWanted) {
   EXPECT_EQ(refusal<double>(Value{}), "holds nothing, not the float wanted");
   EXPECT_EQ(refusal<Point>(Value{Floats{1, 2, 3}}), "holds a list, not the example.Point wanted");
   EXPECT_EQ(refusal<std::vector<Point>>(Value{List{Point{}, Record{{"x", 1.0}}}}),
-            "field '[1]' does not hold a example.Point");
+            "item '[1]' does not hold a example.Point");
   EXPECT_EQ(refusal<Waypoint>(Value{Record{{"at", 1.0}}}), "does not hold a example.Waypoint");
 }
 
@@ -357,7 +357,7 @@ TEST(Coerce, AnIntFitsOnlyWhatItsCppIntegerHolds) {
   EXPECT_EQ(refusal(Value{256}, type_of<std::optional<std::uint8_t>>()),
             "holds 256, not an int from 0 to 255");
   EXPECT_EQ(refusal(Value{List{1, 256}}, type_of<std::vector<std::uint8_t>>()),
-            "field '[1]' holds 256, not an int from 0 to 255");
+            "item '[1]' holds 256, not an int from 0 to 255");
   // The range is no part of what a type is: an int port of any width reads any int key.
   EXPECT_EQ(byte, Type{Type::Int});
   EXPECT_EQ(type_hash(byte), type_hash(Type::Int));
@@ -437,7 +437,7 @@ TEST(Coerce, ARefusalNamesTheFieldAndWhatItHeld) {
   EXPECT_EQ(refusal(Value{List{Point{}, Record{{"y", "far"}}}}, type_of<std::vector<Point>>()),
             "field '[1].y' holds \"far\", not the float wanted");
   EXPECT_EQ(refusal(Value{Record{{"notes", List{"dock", 2}}}}, type_of<Waypoint>()),
-            "field 'notes[1]' holds an int, not the string wanted");
+            "item 'notes[1]' holds an int, not the string wanted");
 }
 
 TEST(Text, WritesAValueOnOneLineAsAFileWould) {
@@ -612,19 +612,42 @@ TEST(Registry, KeepsOneDescriptionPerTypeName) {
   // Another plugin's example.Point with other fields is refused, and leaves nothing behind.
   const Type flat =
       Type::structure("example.Point", {{"x", Type::Float, 0.0}, {"y", Type::Float, 0.0}});
-  try {
-    registry.add(node("Flat", flat));
-    FAIL();
-  } catch (const std::invalid_argument& error) {
-    EXPECT_STREQ(error.what(),
-                 "type 'example.Point' is already registered by another plugin as "
-                 "example.Point{x:float=0.0,y:float=0.0,z:float=0.0}, not "
-                 "example.Point{x:float=0.0,y:float=0.0}");
-  }
-  // The same fields with another default are another type too.
-  Type shifted = type_of<Point>();
-  shifted.fields.at(2).fallback = 10.0;
-  EXPECT_THROW(registry.add(node("Shifted", shifted)), std::invalid_argument);
+  const auto refusal = [&registry](const Type& type) -> std::string {
+    try {
+      registry.add(node("Other", type));
+    } catch (const std::invalid_argument& error) {
+      return error.what();
+    }
+    return "taken";
+  };
+  const std::string clash = "type 'example.Point' is already registered, where ";
+  EXPECT_EQ(refusal(flat), clash + "field 3 is 'z: float = 0.0', and this one has no field 3");
+  // Another name, another type, another default or one field more is another type too.
+  const auto with_z = [](const char* name, const Type& type, Value fallback) {
+    Type point = type_of<Point>();
+    point.fields.at(2) = {.name = name, .type = type, .fallback = std::move(fallback)};
+    return point;
+  };
+  EXPECT_EQ(refusal(with_z("depth", Type::Float, 0.0)),
+            clash + "field 3 is 'z: float = 0.0', not 'depth: float = 0.0'");
+  EXPECT_EQ(refusal(with_z("z", Type::Int, 0)),
+            clash + "field 3 is 'z: float = 0.0', not 'z: int = 0'");
+  EXPECT_EQ(refusal(with_z("z", Type::Float, 10.0)),
+            clash + "field 3 is 'z: float = 0.0', not 'z: float = 10.0'");
+  Type more = type_of<Point>();
+  more.fields.push_back({.name = "error", .type = Type::Float, .fallback = 0.0});
+  EXPECT_EQ(refusal(more), clash + "there is no field 4, and this one has 'error: float = 0.0'");
+  EXPECT_EQ(refusal(Type::enumeration("example.Point", {"North"})),
+            clash + "it is a struct, not an enum");
+  EXPECT_EQ(refusal(Type::enumeration("example.Gait", {"Transit", "Hover"})),
+            "type 'example.Gait' is already registered, where symbol 2 is 'Survey', not 'Hover'");
+  EXPECT_EQ(refusal(Type::enumeration("example.Gait", {"Transit"})),
+            "type 'example.Gait' is already registered, where symbol 2 is 'Survey', and this one "
+            "has no symbol 2");
+  // Of two types that differ, the inner one is told.
+  EXPECT_EQ(refusal(Type::structure("example.Waypoint",
+                                    {{"at", flat, Value{Record{{"x", 0.0}, {"y", 0.0}}}}})),
+            clash + "field 3 is 'z: float = 0.0', and this one has no field 3");
   EXPECT_THROW(registry.add(node("Flat", {Type::List, {Type::Optional, flat}})),
                std::invalid_argument);
   EXPECT_EQ(registry.find_node("Flat"), nullptr);
