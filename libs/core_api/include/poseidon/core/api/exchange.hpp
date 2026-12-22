@@ -21,7 +21,7 @@ namespace poseidon::api {
 // A command on its way to the tick and back.
 struct Order {
   Command command;
-  std::string client;
+  std::string principal;    // who gave it
   std::uint64_t stops = 0;  // that had arrived when the request did
   // Answers the client. Called on the API thread, once the tick that took the order has ended.
   // Empty: nobody waits for it.

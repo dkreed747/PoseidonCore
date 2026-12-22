@@ -2,7 +2,7 @@ Core auv1, version 0.1.0
 OUTCOME_APPLIED
 status: NODE_STATUS_RUNNING node: "1"
 status: NODE_STATUS_RUNNING node: "2"
-1 mission { state: MISSION_STATE_RUNNING library_id: 1 revision: 1 cause: MISSION_CAUSE_COMMAND client_id: "..." }
+1 mission { state: MISSION_STATE_RUNNING library_id: 1 revision: 1 cause: MISSION_CAUSE_COMMAND principal: "my-client" }
 4 node_status { status: NODE_STATUS_SUCCESS node: "2" }
 5 node_status { status: NODE_STATUS_RUNNING node: "3" }
 6 node_status { status: NODE_STATUS_SUCCESS node: "3" }
