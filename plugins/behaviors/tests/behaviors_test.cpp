@@ -208,7 +208,20 @@ TEST_F(Behaviors, ABadLiteralNeverCompilesAndABadKeyValueFailsTheBehaviorBeforeA
   const std::vector<std::tuple<std::string, Ports, std::string>> bad{
       {"MoveToWaypoint",
        {{"target", LocalPosition2D{.north = 1, .east = nan}}, {"depth", 0.0}},
-       "a point in real numbers"},
+       "a point whose 'east' is a real number"},
+      {"Drift",
+       {{"center", LocalPosition2D{.north = nan, .east = 1}}, {"depth", 0.0}, {"radius", 5.0}},
+       "a point whose 'north' is a real number"},
+      {"Loiter",
+       {{"center", LocalPosition2D{}},
+        {"depth", 0.0},
+        {"current", marine::Velocity2D{.north = nan, .east = 0}}},
+       "a current whose 'north' is a real number"},
+      {"Loiter",
+       {{"center", LocalPosition2D{}},
+        {"depth", 0.0},
+        {"current", marine::Velocity2D{.north = 0, .east = nan}}},
+       "a current whose 'east' is a real number"},
       {"MoveToWaypoint",
        {{"target", LocalPosition2D{.north = 9, .east = 9}}, {"depth", -1.0}},
        "at or below the surface"},
@@ -254,7 +267,7 @@ TEST_F(Behaviors, APlaceWithoutADepthNeverCompiles) {
     const auto tree = compile({.name = "flat", .keys = {}, .root = node}, registry);
     ASSERT_FALSE(tree.has_value()) << type;
     EXPECT_EQ(tree.error(),
-              std::vector<std::string>{"node 0 (" + type + "): port 'depth' is required"});
+              std::vector<std::string>{"node 1 (" + type + "): port 'depth' is required"});
   }
 }
 
@@ -383,6 +396,23 @@ TEST_F(Behaviors, DriftDivesAndComesBackOnAVehicleThatMustMoveToTurn) {
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
 
+TEST_F(Behaviors, LoiterHoldsAPlaceUnderWaterOnAVehicleThatFloatsUpWhenItStops) {
+  const LocalPosition2D center{.north = 20, .east = 0};
+  for (const double current : {0.0, 0.27}) {  // the demo's is 0.27
+    Settings ocean = torpedo(current);
+    ocean.emplace("rise_rate", 0.15);
+    start("Loiter", {{"center", center}, {"depth", 5.0}, {"radius", 16.0}}, ocean);
+    run(60);  // the dive
+    EXPECT_EQ(run(600,
+                  [&] {
+                    EXPECT_NEAR(at<double>("nav.depth"), 5, 1);
+                    EXPECT_LT(range(center), 16.5);
+                  }),
+              Status::Running);
+    EXPECT_EQ(faults, std::vector<std::string>{});
+  }
+}
+
 TEST_F(Behaviors, DriftDivesAtRestOnAVehicleThatCan) {
   start("Drift", {{"center", LocalPosition2D{}}, {"depth", 5.0}, {"radius", 20.0}});
   EXPECT_EQ(run(15, [&] { EXPECT_EQ(at<double>("autopilot.speed"), 0); }), Status::Running);
@@ -433,10 +463,13 @@ TEST_F(Behaviors, LoiterFliesNoFasterThanItsCircleAllowsAndRefusesOneTooTight) {
   EXPECT_EQ(run(5, [&] { EXPECT_NEAR(range(center), 10, 0.5); }), Status::Running);
   EXPECT_NEAR(std::remainder(at<double>("nav.heading") - heading, 360), -25, 1);
 
-  start("Loiter", {{"center", center}, {"depth", 0.0}, {"radius", 5.0}}, torpedo(0));
+  start("Loiter", {{"center", center}, {"depth", 0.0}, {"radius", 8.0}}, torpedo(0));
   EXPECT_EQ(run(1), Status::Failure);
   EXPECT_EQ(faults, std::vector<std::string>{
-                        "a circle of 5 m is too tight: this vehicle needs 8.0 m to turn"});
+                        "a radius of 8 m is too tight: this vehicle needs at least 8.1 m to turn"});
+  // The radius it names does fit.
+  start("Loiter", {{"center", center}, {"depth", 0.0}, {"radius", 8.1}}, torpedo(0));
+  EXPECT_EQ(run(1), Status::Running);
 }
 
 // The surface build of the behaviors, on the surface build of the simulator.
@@ -465,7 +498,7 @@ TEST_F(SurfaceBehaviors, RefuseADepthInsteadOfIgnoringIt) {
   const auto tree = compile({.name = "deep", .keys = {}, .root = node}, registry);
   ASSERT_FALSE(tree.has_value());
   EXPECT_EQ(tree.error(),
-            std::vector<std::string>{"node 0 (MoveToWaypoint): port 'depth' must be left out: a "
+            std::vector<std::string>{"node 1 (MoveToWaypoint): port 'depth' must be left out: a "
                                      "surface vehicle has no depth"});
   // A key's value is seen only as the behavior reads it.
   start("MoveToWaypoint",
@@ -487,7 +520,7 @@ TEST_F(NoDepthSensor, TheUnderwaterBehaviorsNeverCompile) {
                        .children = {}};
     const auto tree = compile({.name = "blind", .keys = {}, .root = node}, registry);
     ASSERT_FALSE(tree.has_value()) << type;
-    const std::string where = "node 0 (" + type + "): port ";
+    const std::string where = "node 1 (" + type + "): port ";
     EXPECT_EQ(tree.error(),
               (std::vector<std::string>{
                   where + "'vehicle_depth' needs key 'nav.depth', which nothing declares",

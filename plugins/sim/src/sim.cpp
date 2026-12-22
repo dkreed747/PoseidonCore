@@ -50,6 +50,7 @@ poseidon::Settings defaults() {
   if (kDives) {
     all.emplace("depth", 0.0);      // how deep it is at first, metres
     all.emplace("dive_rate", 0.5);  // m/s
+    all.emplace("rise_rate", 0.0);  // m/s: how fast it floats up while slower than min_speed
   }
   return all;
 }
@@ -181,7 +182,10 @@ class Sim final : public poseidon::Io {
     }
     if (kDives) {
       const double depth = std::max(engaged_ ? wanted("autopilot.depth", 0) : 0, 0.0);
-      if (steers || depth < depth_) {  // it floats, so it always comes up
+      const double rise = num("rise_rate");
+      if (!steers && rise > 0) {  // lighter than water, whatever depth it is told
+        depth_ = approach(depth_, 0, rise * step);
+      } else if (steers || depth < depth_) {  // told to, it always comes up
         depth_ = approach(depth_, depth, num("dive_rate") * step);
       }
     }

@@ -44,7 +44,7 @@ runs a Core of its own without a mission.
 | 6 | Zenoh | The one built-in link. Clients keep using it. A value passed on to it is published under its source's key |
 
 A link is made from its entry in the platform file, as an `Io` is, and gets a `Mesh` where an `Io`
-gets an `Ingest`:
+gets an `Ingest`. The sketch as built, with its promises, is `libs/forge/include/poseidon/link.hpp`:
 
 ```cpp
 struct Capacity {
@@ -96,10 +96,10 @@ class Link {
 | 25 | Out of range | **D** Normal. A peer that goes silent stays in the list with its age. It raises no fault and fails no mission. What the robot then does is up to the mission's author: some robots do not care about peers, a swarm may work to keep them. An author who wants a silent peer to fail the mission marks the condition as a constraint (ADR 0006) |
 | 26 | Last known position | An ordinary shared topic, since the Core knows no positions. A value past its age still reads as unset, unless the binding asks for the last known one. Then it comes with its age |
 | 27 | Branching on a peer | `PeerReachable`, a condition in `plugins/standard`: a peer by name or by role (ADR 0021), with a setting for "heard directly" |
-| 28 | Two peers share one key | **D** A binding reads the newest, that of the one peer it names, or the newest from a role (ADR 0021). A collection port reads all (ADR 0002 Q3) |
+| 28 | Two peers share one key | **D** A binding reads the newest, that of the one peer it names, or the newest from a role (ADR 0021 row 7). A collection port reads the latest of every peer, each with its role (ADR 0002 Q3) |
 
 Going to a peer is `MoveToWaypoint` with its target bound to that peer's last known position. Robots
-share geographic positions, and a behavior takes one as it is (ADR 0021). `Rendezvous` is a saved subtree that ships with Poseidon:
+share geographic positions, and a behavior will take one as it is (ADR 0021, #317). `Rendezvous` is a saved subtree that ships with Poseidon:
 go to an agreed point or to where a peer was last, and loiter until the peer is heard directly.
 
 ## The frame

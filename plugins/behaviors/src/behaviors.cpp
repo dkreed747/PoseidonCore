@@ -38,7 +38,10 @@ std::string_view above_zero(const Value& value) {
 }
 std::string_view point(const Value& value) {
   const auto given = from_value<LocalPosition2D>(value);
-  return std::isfinite(given.north) && std::isfinite(given.east) ? "" : "a point in real numbers";
+  if (!std::isfinite(given.north)) {
+    return "a point whose 'north' is a real number";
+  }
+  return std::isfinite(given.east) ? "" : "a point whose 'east' is a real number";
 }
 std::string_view not_negative(const Value& value) {
   const double number = std::get<double>(value);
@@ -46,7 +49,10 @@ std::string_view not_negative(const Value& value) {
 }
 std::string_view flow(const Value& value) {
   const auto given = from_value<std::optional<Velocity2D>>(value).value_or(Velocity2D{});
-  return std::isfinite(given.north) && std::isfinite(given.east) ? "" : "in real numbers";
+  if (!std::isfinite(given.north)) {
+    return "a current whose 'north' is a real number";
+  }
+  return std::isfinite(given.east) ? "" : "a current whose 'east' is a real number";
 }
 // A share of the battery.
 std::string_view fraction(const Value& value) {
@@ -361,8 +367,10 @@ class Loiter : public poseidon::Action {
     const double radius = radius_(ctx);
     const double tightest = pilot_.turning_circle(ctx, 0);
     if (tightest > radius) {
-      throw std::runtime_error(std::format(
-          "a circle of {} m is too tight: this vehicle needs {:.1f} m to turn", radius, tightest));
+      // The next tenth above, so that the radius it names is one that fits.
+      throw std::runtime_error(
+          std::format("a radius of {} m is too tight: this vehicle needs at least {:.1f} m to turn",
+                      radius, (std::floor(tightest * 10) + 1) / 10));
     }
     const auto [speed, fits] = pilot_.circling(ctx, {.radius = radius, .speed = speed_(ctx)});
     // By the speed asked for: one slowed down for a small circle is not the current's fault.

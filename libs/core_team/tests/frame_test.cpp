@@ -328,6 +328,14 @@ TEST(Newest, GoesByTheNumbersWhenBothAreOlderThanAnAgeCanSay) {
   EXPECT_FALSE(newer(old, later));
 }
 
+// A day and more of values, one a second, is past half a turn of the numbers: the age tells.
+TEST(Newest, GoesByAgeWhenOnlyOneIsOlderThanAnAgeCanSay) {
+  const Copy old{.age = 2 * 86'400, .hops = kHops, .run = 1, .sequence = 100};
+  const Copy later{.age = 3600, .hops = kHops, .run = 1, .sequence = 40'000};
+  EXPECT_TRUE(newer(later, old));
+  EXPECT_FALSE(newer(old, later));
+}
+
 TEST(Newest, ACopySeenAlreadyIsNotNewer) {
   const Copy seen{.age = 10, .hops = kHops, .run = 1, .sequence = 5};
   EXPECT_FALSE(newer(seen, seen));

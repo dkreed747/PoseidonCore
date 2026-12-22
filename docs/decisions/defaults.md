@@ -26,7 +26,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A hand-written file against what a client saved over it | What was saved is the newest until the file changes, and the log says so at every start | The file wins at every start, which undoes the save |
 | A file that did not change, but uses a subtree a client saved since | Saved again at the next start with the new subtree, as its bare name means the newest | The mission keeps the subtree it had |
 | Size of a save | 64 KiB of text, and as much with its aliases and pins written out, for every start reads it. A hand-written file may be 1 MiB | 1 MiB for both, which compiles for a second and more |
-| Size of a mission with its subtrees written out | 10,000 nodes, 100 levels and about 4 MiB of keys and port bindings, when it is loaded and after each op of an edit. One edit adds at most as much. An edit does not count the keys, for it adds none, so a mission that loads can be edited | Nodes only: a few lines then take gigabytes |
+| Size of a mission with its subtrees written out | 10,000 nodes, 100 levels and about 4 MiB of keys, port bindings and node paths, when it is loaded and after an edit. One edit adds at most as much | Nodes only: a few lines then take gigabytes |
 | What a delete removes | A name with its revisions and their edits, but for a revision another tree is pinned to. It is refused while one of them flies, and while a hand-written file has the name or uses it | One revision by its hash, or a delete that takes the hand-written file too |
 | A hand-written file that is gone at a start | Its bare name means nothing and nothing is erased: the revisions start by `name@hash`, and the name is back with the file. The log says so at every start | The revisions go with the file, which on a folder that was not mounted loses what clients saved |
 | Revisions that are kept | 256 over all names. The oldest that nothing needs goes when another is saved, whose reply names it, and a save is refused if all are needed | A limit for each name, which does not bound the disk |
@@ -113,7 +113,7 @@ ADR 0003 has the rules. It leaves these open. Asked on Dec 22.
 | Patience with the API thread | Five times `watchdog_seconds`: a slow disk must not end a flight that can still be stopped | The same as the tick, or no limit |
 | Patience with a Core that closes | The same five times, 10 s by default, once the vehicle is told that nobody commands. `docker stop` waits 10 s too, unless told otherwise, and then kills | The save is given up at once |
 | A robot's `name` | UTF-8 text of 1 to 64 bytes without control characters, so `AUV 1` is a name. The Core refuses any other at the start | The rule of tree names, which needs no quotes after `--core` and refuses `AUV 1` |
-| The role while the fallback tree flies | The fallback tree's own `role`, or none. That robot no longer does its mission's job | The failed mission's, so that a peer still finds the scout that is on its way home |
+| A fallback tree with a `role` of its own | The robot has that role while it flies | None, whatever the tree says: ADR 0021 row 5 drops the mission's role, and this one could go too |
 | What a `role` may be | 1 to 64 letters, digits, `_` and `-`, as a tree's name, so it can stand inside a key | Any text |
 | Whose `role` counts | That of the tree that was started. A tree used as a node adds none | A subtree with a `role` is refused |
 | The reply cache | 64 replies and 1 MiB, the oldest goes first, no expiry by age. No refusal is in it, so none pushes a reply out | 256 replies for 10 minutes |
@@ -155,7 +155,6 @@ ADR 0003 has the rules. It leaves these open. Asked on Dec 22.
 | A turn by a vehicle that can turn on the spot | It swings round without stopping, as wide as its speed makes it: 9 m at 1.5 m/s and 10 degrees/s. It slows down only for a near point | It stops and turns on the spot, which stays on the line and spends the time standing |
 | How near a depth counts as there | Within 1 m, or `radius` if that is less. No port for it | A `depth_tolerance` port |
 | A `Loiter` circle tighter than the vehicle can turn | It fails, with a fault that has both numbers | It flies the tightest circle it can |
-| `Drift` on a vehicle that must move to turn | Its propeller stops inside the area, so it cannot hold a depth against its own buoyancy. It drives again once 1 m off | It never stops, and flies a circle |
 | A platform that does not know the current | Leaves `nav.current` out, and behaviors take still water without a word | Every platform must report one, 0 if it cannot tell |
 | The HoloOcean bridge's JSON | `"start": [north, east, depth]` stays a list: the bridge is Python and reads no Forge type | A second reader of type descriptions for one field |
 
@@ -163,4 +162,6 @@ ADR 0003 has the rules. It leaves these open. Asked on Dec 22.
 
 | Question | Taken | The other way |
 | --- | --- | --- |
+| Where a robot's links stand in the platform file | Under `links`, by name, each with its `type` | At the top beside the Ios, where a link and an Io could have one name |
+| Links in a headless flight | Stay closed, and the Core says so. Such a flight mostly runs as fast as the machine can, and with `real_time` it is for the bench | Open when `real_time` is set |
 | A Core with links and no `state` folder | Will not start, once values travel (#50): without a count of its starts its newest values can be taken for old | Take the run number from the clock, which a robot without one gets wrong |

@@ -3,7 +3,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <string>
 #include <variant>
 #include <vector>
@@ -72,8 +71,9 @@ class Flight {
  private:
   // How the events show each node of a tree, by its index in the engine.
   struct Shown {
-    std::uint32_t id;  // on the wire. Never 0, which means "no node"
-    bool leaf;         // a behavior: a node without children
+    std::string path;
+    bool leaf;                                              // a behavior: a node without children
+    msg::NodeStatus status = msg::NODE_STATUS_UNSPECIFIED;  // as the events told it, if they did
   };
   struct Shape {
     std::string role;
@@ -88,11 +88,10 @@ class Flight {
   void note(const Event& event);
   void note(const PhaseChanged& changed);
   void note(msg::MissionState state, msg::MissionCause cause);
-  [[nodiscard]] const Shown& shown(std::size_t index) const;
 
   std::array<Shape, 2> shapes_;  // of the mission, of the fallback tree
   Shape edited_;                 // of the mission once the engine reports the edit it has taken
-  std::map<std::uint32_t, msg::NodeStatus> statuses_;  // by node ID, as the events told them
+  std::size_t told_ = 0;         // which of shapes_ the events are of
   msg::Summary summary_;
   msg::ChangeEventBatch batch_;  // the events since the last tick
   std::string commander_;        // the client whose command last changed the mission

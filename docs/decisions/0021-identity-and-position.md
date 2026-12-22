@@ -25,11 +25,12 @@ flowchart LR
 | 2 | What is it called? | Its platform file says so (ADR 0012 row 14). For an operator, and a mission that means one robot |
 | 3 | What is it? | **D** Its platform plugin says so, as a marine type in an ordinary shared key, never the Core. Built with its first reader |
 | 4 | What can it do? | **D** The Core works it out from what the robot shares and which missions it accepts. No list by hand. Nothing to build before tasking (#52) |
-| 5 | No mission | No role. While the fallback tree flies: `defaults.md`. A peer that goes silent keeps the last one it was heard with |
+| 5 | No mission, or the fallback tree flies | **D** The mission's role is dropped: a role announces that the robot takes part, and it no longer does. A fallback tree may give a role of its own (`defaults.md`) |
+| 5a | A peer that goes silent | It keeps the last role it was heard with |
 | 6 | A role that nobody has | Logged, with the roles that were heard, so a misspelled one is not silent |
-| 7 | Reading a key of several peers | A binding may name a role, beside "the newest" and "one peer". With two chasers, the newest position may be the wrong robot's |
+| 7 | Reading a key of several peers | **D** A binding may name a role, beside "the newest" and "one peer": with two chasers, the newest position may be the wrong robot's. A mission can also read the latest of every robot, each with its role, because the freshest is not the only good one. That is the collection port of ADR 0002 (Q3) |
 
-Served today: the role in the mission file and in `execution/state`. Rows 5 to 7 come with the peers
+Served today: the role in the mission file and in `execution/state`. Rows 5a to 7 come with the peers
 (#50, #49, #192). A role gives no rights: who may command is ADR 0003, where a principal's role is
 another thing.
 
@@ -37,7 +38,7 @@ another thing.
 
 | # | Question | Decision |
 | --- | --- | --- |
-| 8 | A place in a mission | **D** Latitude and longitude in degrees, or metres from the robot's zero. A behavior takes either directly: most missions are planned in degrees, and some behaviors are local by nature. So there is no node that converts, `ToLocal`, which the page had |
+| 8 | A place in a mission | **D** Latitude and longitude in degrees, or metres from the robot's zero: most missions are planned in degrees, and some behaviors are local by nature. A behavior takes what it needs, so `ToLocal`, the converting node that the page had, is not built. One behavior for both, or two simple ones, a global and a local, to which Devon leans: #317 settles it |
 | 9 | How deep | **D** A mission gives a depth or a height above the seabed, both in metres. The height is a key of its own, `nav.altitude`. `nav.depth` stays, and a contact has no depth yet |
 | 10 | Headings and yaw | **D** Radians, clockwise from true north, in missions, keys and plugins. The keys get new names, so that an older plugin is refused and not misread |
 | 11 | The yaw of a waypoint | **D** The way the vehicle faces on arrival. It drives there as it likes and then turns. One that cannot turn on the spot refuses a yaw, until it can line up on the way |

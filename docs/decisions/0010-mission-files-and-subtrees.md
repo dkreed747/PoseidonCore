@@ -17,7 +17,7 @@ flowchart LR
 | --- | --- | --- |
 | 1 | `from_yaml(text)` and `to_yaml(def)` work on strings | The same two calls serve a file, a database row and an API upload |
 | 2 | `libs/core_yaml` is the only user of yaml-cpp | The engine stays free of third-party code |
-| 3 | The file is `TreeDef` and nothing more: `poseidon`, `tree`, `role` (ADR 0021), `kind`, `interface`, `blackboard`, `root`. A node is `type`, `ports`, `children` | One shape to learn, and the compiler is the only judge of meaning |
+| 3 | The file is `TreeDef` and nothing more: `poseidon`, `tree`, `role` (ADR 0021), `interface`, `blackboard`, `root`. A node is `type`, `id`, `ports`, `children` | One shape to learn, and the compiler is the only judge of meaning |
 | 4 | A port value is a literal, `$key`, or `~` for unbound. `$$` starts a literal `$` | `~` lets a tree discard an output whose default is a key |
 | 5 | A plain scalar is the first of bool, int, float, string that reads it. Quoted is a string. Only `true` and `false` are bools | YAML 1.2, so `on`, `yes` and `no` stay strings |
 | 6 | A whole number is decimal: `010` is ten and `0x10` is no number | yaml-cpp read `[010, 020, 5]` as (8, 16, 5) |
@@ -27,16 +27,16 @@ flowchart LR
 | 10 | `~` inside a list or a map is nothing, for an optional. A `$key` there is refused | A key binds a whole port (#118) |
 | 11 | A field the reader does not know, or a repeated one, is an error | `port:` for `ports:` would drop the bindings in silence. yaml-cpp kept the first or the last, depending on the call |
 | 12 | The writer quotes every string and gives every float a `.` or an exponent. The round-trip tests compare definitions with `==` | A literal comes back with the type it left with |
-| 13 | A reader error names the node by the compiler's ID, its type and the line | Reader and compiler errors point at the same node |
+| 13 | A reader error names the line and the node's type | The node may have no ID yet, and the line is where to look |
 | 14 | A file is one document, at most 1 MiB, 10 000 nodes and 100 levels, counted through aliases. A value over 100 deep or a type name over 16 wrappers is refused. Expansion has the same node and depth caps | A 600 byte file of nested aliases is refused in milliseconds, and a file cannot run the stack out |
 
 ## Subtrees and the library
 
 | # | Decision | Why |
 | --- | --- | --- |
-| 15 | `expand(mission, library, registry)` inlines every subtree before `compile` | The compiler and the engine did not change, and every binding is checked again against the real nodes |
+| 15 | `expand(mission, library, registry)` puts the nodes of each subtree below the node that uses it, before `compile`. That node runs its one child and ends as it does (#163) | A person sees the subtree by its name, with a status. Every binding is checked again against the real nodes |
 | 16 | A subtree's interface is a list of Forge `Port`s on `TreeDef` | A subtree binds and lists like a node |
-| 17 | Each use gets its own copy of the subtree's keys, named `LoiterFor#2.leg`. A mission cannot write a `#` in a key | One private scope in the blackboard. Two uses cannot see each other, nor the mission either |
+| 17 | Each use gets its own copy of the subtree's keys, named `LoiterFor#8.leg` after the path of the use. A mission cannot write a `#` in a key | One private scope in the blackboard. Two uses cannot see each other, nor the mission either |
 | 18 | Inside a subtree a `$name` is a port, one of its keys or a world key | A subtree must not reach the keys of the mission that uses it |
 | 19 | An interface default is a literal, inputs only. `expand` holds a use's bindings to its interface ports, and `compile` a node's to its own, both through `fit_binding` | A world key is reached by leaving the inner port unbound. The error names the use, not a node inside, but for row 19a. One rule, so the two cannot disagree |
 | 19a | A subtree may pass an optional input to a port that needs a value. It is saved, and a use that leaves the input out is refused, by an error that names the node inside | One subtree serves nodes that need the value and nodes that have none, such as a behavior's depth on two kinds of vehicle |
@@ -44,4 +44,4 @@ flowchart LR
 | 20 | No `requires` list | The compiler already rejects a tree whose nodes need a key nothing provides |
 | 21 | `Library` is a map of name to `TreeDef`. The hand-written files come from `$POSEIDON_TREES`, else `/var/lib/poseidon/trees`, and what is saved from the store (ADR 0005, rows 11 to 21) | Format, storage and expansion do not know each other. A database is another `Store` (#57) |
 | 22 | A library entry that cannot be read or is no tree is reported, and a start of its name says why (ADR 0005, row 17). One with a node type's name is left out. Of two files with one tree's name the first by file name is used, and the report names both. A `$POSEIDON_TREES` that is no directory stops the Core | One bad file must not stop boot. A wrong path is a mistake to fix on the bench |
-| 23 | The headless Core writes the mission as flown beside the track (`track.csv.yaml`) | Track IDs count nodes after expansion |
+| 23 | The headless Core writes the trees as flown beside the track (`track.csv.yaml`), with a path as each node's `id`. The track names a node by the same path. The reader refuses the file | One name for a node in the track, the file and an error. The mission's own file flies again |
