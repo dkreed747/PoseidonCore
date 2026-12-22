@@ -22,11 +22,13 @@ with open(track_path, newline="") as file:
     rows = list(csv.DictReader(file))
 if not rows:
     sys.exit(f"{track_path} has no track")
-COLUMNS = ("time", "nav.position.north", "nav.position.east", "nav.depth")
+COLUMNS = ("time", "nav.position.north", "nav.position.east")
 if any(name not in rows[0] for name in COLUMNS):
-    sys.exit(f"{track_path} has no position or no depth: the platform file needs "
-             "core: { track: [nav.position, nav.depth] }")
-time, north, east, depth = ([float(row[name]) for row in rows] for name in COLUMNS)
+    sys.exit(f"{track_path} has no position: the platform file needs "
+             "core: { track: [nav.position] }, and nav.depth in the list for the depth chart")
+time, north, east = ([float(row[name]) for row in rows] for name in COLUMNS)
+# A surface vehicle has none, and its picture no depth chart.
+depth = [float(row["nav.depth"]) for row in rows] if "nav.depth" in rows[0] else None
 behaviors = list(dict.fromkeys(row["behavior"] for row in rows))
 
 
@@ -44,8 +46,11 @@ if platform_path:  # the fallback tree's ids go on from the mission's
             nodes += flat(yaml.safe_load(file)["root"])
 plt.rcParams.update({"font.size": 10, "text.color": INK, "axes.labelcolor": MUTED,
                      "axes.edgecolor": GRID, "xtick.color": MUTED, "ytick.color": MUTED})
-fig, (chart, ranges, profile) = plt.subplots(
-    3, 1, figsize=(8, 12), height_ratios=[4, 1.4, 1], layout="constrained")
+heights = [4, 1.4, 1] if depth else [4, 1.4]
+fig, (chart, *timelines) = plt.subplots(
+    len(heights), 1, figsize=(8, 1.875 * sum(heights)), height_ratios=heights,
+    layout="constrained")
+ranges = timelines[0]
 
 # A local position of a mission file as (north, east). A field left out is 0.
 def at(point):
@@ -72,7 +77,7 @@ on = [row.get("payload.active") == "1" for row in rows]
 if any(on):
     chart.plot([x if lit else math.nan for x, lit in zip(east, on)], north, label="payload on",
                **PAYLOAD | {"linewidth": 12})
-for axes in (ranges, profile):
+for axes in timelines:
     axes.fill_between(time, 0, 1, where=on, transform=axes.get_xaxis_transform(), **PAYLOAD)
 
 # One line per stretch of one behavior, an earlier stretch drawn over a later one. Each starts on
@@ -86,7 +91,8 @@ for end in range(1, len(rows) + 1):
                  "solid_capstyle": "round", "zorder": 10 - start / len(rows)}
         span = slice(max(start - 1, 0), end)
         chart.plot(east[span], north[span], label=name, **style)
-        profile.plot(time[span], depth[span], **style)
+        if depth:
+            timelines[1].plot(time[span], depth[span], **style)
         point = at(ports.get("target") or ports.get("center"))
         if point:
             away = [math.hypot(north[row] - point[0], east[row] - point[1])
@@ -109,7 +115,7 @@ chart.set_title(f"Mission \"{mission['tree']}\": {time[-1]:.0f} s in the simulat
                 loc="left", fontweight="bold")
 handles, labels = chart.get_legend_handles_labels()
 unique = dict(zip(labels, handles))
-chart.legend(unique.values(), unique.keys(), frameon=False, loc="upper right")
+chart.legend(unique.values(), unique.keys(), frameon=False, loc="best")
 if platform_path:  # the ocean current, as an arrow in the corner
     with open(platform_path[0]) as file:
         current = yaml.safe_load(file).get("sim", {}).get("current", [0, 0])
@@ -121,11 +127,13 @@ if platform_path:  # the ocean current, as an arrow in the corner
         chart.annotate(f"current {speed:.2f} m/s", (0.13, 0.9), xycoords="axes fraction",
                        va="center", color=MUTED)
 ranges.set(ylabel="From the behavior's\ntarget or center (m)", ylim=(0, 30))
-ranges.sharex(profile)
-ranges.tick_params(labelbottom=False)
-profile.invert_yaxis()
-profile.set(xlabel="Time (s)", ylabel="Depth (m)")
-for axes in (chart, ranges, profile):
+if depth:
+    ranges.sharex(timelines[1])
+    ranges.tick_params(labelbottom=False)
+    timelines[1].invert_yaxis()
+    timelines[1].set(ylabel="Depth (m)")
+timelines[-1].set(xlabel="Time (s)")
+for axes in (chart, *timelines):
     axes.grid(color=GRID, linewidth=0.8)
     axes.set_axisbelow(True)
     axes.spines[["top", "right"]].set_visible(False)
