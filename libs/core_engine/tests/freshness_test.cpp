@@ -147,7 +147,7 @@ struct Freshness : testing::Test {
         .name = "sonar",
         .description = "",
         .telemetry = {telemetry("example.fix", Type::Float, "", 1.5), Sonar::pings_key()},
-        .commands = {command("example.speed", Type::Float, "", 1.5, 0.0)},
+        .commands = {command("example.speed", Type::Float, "", 1.5)},
         .make =
             [this](Ingest& ingest, const Settings& /*settings*/) {
               auto made = std::make_unique<Sonar>(ingest);
@@ -217,23 +217,25 @@ TEST_F(Freshness, ASampleSaysHowOldAValueIsAndTellsStaleFromUnset) {
   EXPECT_EQ(tick(), "7 age 0.0 tick 6");
 }
 
-TEST_F(Freshness, ALiteralIsAlwaysFreshAndAFailsafeWasNeverWritten) {
+TEST_F(Freshness, ALiteralIsAlwaysFreshAndAnUnsetCommandWasNeverWritten) {
   start("Look", {{"at", 7.0}});
   EXPECT_EQ(tick(), "7 age 0.0 tick 1");
   EXPECT_EQ(tick(), "7 age 0.0 tick 1");
   start("Look", {});
   EXPECT_EQ(tick(), "- age inf tick 0 unbound");
   start("Look", {{"at", Ref{"example.speed"}}});
-  EXPECT_EQ(tick(), "0 age inf tick 0");
+  EXPECT_EQ(tick(), "- age inf tick 0");
 }
 
-TEST_F(Freshness, AFailsafeHasNoAgeAlsoAfterACommandThatExpired) {
+TEST_F(Freshness, ACommandReadsLikeAnyKeyUntilAStopReleasesIt) {
   start("Sequence", {},
         {{.type = "Command", .ports = {}, .children = {}},
          {.type = "Look", .ports = {{"at", Ref{"example.speed"}}}, .children = {}}});
   EXPECT_EQ(tick(), "3 age 0.0 tick 2");
   EXPECT_EQ(tick(), "3 age 1.0 tick 2");
-  EXPECT_EQ(tick(), "0 age inf tick 0");
+  EXPECT_EQ(tick(), "- age 2.0 tick 2");
+  start("Look", {{"at", Ref{"example.speed"}}});  // the mission before it was stopped
+  EXPECT_EQ(tick(), "- age inf tick 0");
 }
 
 TEST_F(Freshness, AKeyWrittenBeforeTheFirstTickIsNotTakenForUnset) {

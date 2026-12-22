@@ -7,17 +7,11 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <vector>
 
 namespace {
 using namespace poseidon;
 using Faults = std::vector<std::string>;
-
-// What on_stop gets: a TickContext, and a ReadContext once #222 is merged. Then write that instead.
-template <class Context>
-Context* given(void (Action::*)(Context&, StopReason));
-using StopContext = std::remove_pointer_t<decltype(given(&Action::on_stop))>;
 
 std::string_view above_zero(const Value& value) {
   return std::get<double>(value) > 0 ? "" : "above zero";
@@ -47,7 +41,7 @@ struct Drive : Action {
     gone.set(ctx, ++*metres);
     return *metres < distance(ctx) ? Status::Running : Status::Success;
   }
-  void on_stop(StopContext& ctx, StopReason why) override {
+  void on_stop(ReadContext& ctx, StopReason why) override {
     stops.push_back(why);
     if (const auto charge = battery.sample(ctx); charge.value != nullptr && *charge.value > 1) {
       throw std::runtime_error("on_stop threw");
@@ -223,7 +217,7 @@ struct Keeper : Action {
     lent = &name(ctx);
     return Status::Running;
   }
-  void on_stop(StopContext& ctx, StopReason /*why*/) override {
+  void on_stop(ReadContext& ctx, StopReason /*why*/) override {
     later = ctx.now() - ticked;
     moved = lent != &name(ctx);
   }

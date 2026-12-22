@@ -69,6 +69,8 @@ class Engine final : public Ingest {
   Engine& operator=(const Engine&) = delete;
   Engine(Engine&&) = delete;
   Engine& operator=(Engine&&) = delete;
+  // Stops what is running and sends once more, so the last thing every Io hears is that nobody
+  // commands.
   ~Engine() override;
 
   // Telemetry from any thread. The latest sample per key is latched at the next tick, where a
@@ -95,7 +97,8 @@ class Engine final : public Ingest {
   // does not move a node to another parent: it is removed, and another is inserted with a new id.
   // False, and nothing changes, unless a mission is running and `tree` declares the same keys.
   bool edit(Tree tree);
-  // The operator's stop: ends whatever is running and goes idle. No fallback follows.
+  // The operator's stop: ends whatever is running, releases every command and goes idle. No
+  // fallback follows.
   void stop();
   // The tree kept ready to take over, one tick later, when a mission fails. It does not follow a
   // success or a stop, and nothing follows it. An empty tree: none.
@@ -115,7 +118,7 @@ class Engine final : public Ingest {
   // One cycle: latch telemetry, tick the tree, send commands, emit events. The caller owns the
   // clock and the wait between ticks. Returns the status of the root it ticked, or nothing when
   // idle. A mission ends when its root stops running. If it failed, the fallback tree is ticked
-  // from the next tick. Otherwise the engine is idle and commands decay to their failsafes.
+  // from the next tick. Otherwise the engine is idle, and the next send finds nothing commanded.
   std::optional<Status> tick(double now);
 
  private:
@@ -128,6 +131,7 @@ class Engine final : public Ingest {
     bool begun = false;  // it, or a node below it, may hold progress that forget would clear
   };
 
+  void send();  // to every Io. A throw is a fault, and the others still have theirs
   static Live make(const Tree::Node& node);
   static std::vector<Live> make(const Tree& tree);
   static void restore(const Tree& tree, std::vector<Live>& live, const Progress& from);
@@ -136,6 +140,11 @@ class Engine final : public Ingest {
   Status tick_node(std::size_t index);
   void halt(std::size_t index, StopReason why);
   void set_status(std::size_t index, std::optional<Status> status);
+  // A node is about to write a command key. Throws std::runtime_error if that is a second write in
+  // this tick and not a handover from a node that has ended.
+  void claim(std::size_t slot, std::size_t node);
+  // The lowest node that has both in or below it.
+  [[nodiscard]] std::size_t common(std::size_t one, std::size_t other) const;
   void write(std::size_t slot, Value value);
 
   Blackboard board_;
@@ -143,7 +152,8 @@ class Engine final : public Ingest {
   std::mutex mutex_;
   std::map<std::string, Value, std::less<>> inbox_;  // guarded by mutex_
   Tree tree_;
-  std::vector<Live> live_;  // parallel to tree_.nodes
+  std::vector<Live> live_;                         // parallel to tree_.nodes
+  std::map<std::size_t, std::size_t> commanders_;  // of each command key, who wrote it this tick
   bool active_ = false;
   bool recovering_ = false;  // tree_ is the fallback
   Progress left_;            // of the last mission, if it failed

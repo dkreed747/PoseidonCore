@@ -36,6 +36,7 @@ positive down.
 | --- | --- | --- |
 | `marine.LocalPosition2D` | `north`, `east` | Metres from the origin of the platform's local frame. What behaviors steer by |
 | `marine.GeoPosition2D` | `latitude`, `longitude` | Degrees, WGS 84. What vehicles with different origins agree on |
+| `marine.Contact` | `id`, `position`, `course`, `speed` | Another vessel, as a detector reports it: the reporter's own number for it, a `marine.GeoPosition2D`, degrees true and m/s. Its age is the key's |
 | `marine.Velocity2D` | `north`, `east` | m/s over the ground |
 
 ```cpp
@@ -51,8 +52,9 @@ In<double> vehicle_depth{this, "vehicle_depth", "", Ref{"nav.depth"}};
 A plugin for a surface vehicle includes `marine/platform.hpp`, links `Poseidon::marine`
 (`find_package(PoseidonMarine)`) and takes `marine::platform()`, which has no depth.
 
-Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`, and
-`uuv::depth()`. Each has `.telemetry` and `.commands`.
+Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`,
+`detector()` and `uuv::depth()`. `platform()` has all but `detector()`, as not every vehicle can see others: an Io
+that does adds it, `marine::platform() + marine::detector()`. Each has `.telemetry` and `.commands`.
 
 | Key | Type | Direction | Meaning |
 | --- | --- | --- | --- |
@@ -68,23 +70,25 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
 | `engineering.battery` | float | up | Charge left, 0 to 1 |
 | `payload.active` | bool | up | The payload is on |
 | `comms.connected` | bool | up | A link to an operator is up |
-| `autopilot.heading` | float | down | Failsafe: none, the platform holds its heading |
-| `autopilot.speed` | float | down | Through the water. Failsafe: 0 |
-| `autopilot.depth` | float | down | Failsafe: 0, the surface. UUV only |
-| `payload.enable` | bool | down | Failsafe: off |
+| `detector.contact` | marine.Contact | up | The nearest vessel in sight. Only from an Io with a detector |
+| `autopilot.heading` | float | down | Which way to point |
+| `autopilot.speed` | float | down | Through the water |
+| `autopilot.depth` | float | down | How deep to be. UUV only |
+| `payload.enable` | bool | down | Turn the payload on |
 
 - Every key ages out after 1 s, but for `autopilot.min_speed` and `autopilot.turn_rate`, which
-  describe the vehicle: an Io may push them once. Silent telemetry reads as unset. A setpoint nobody rewrites
-  becomes its failsafe.
+  describe the vehicle: an Io may push them once. Silent telemetry reads as unset. A setpoint
+  nobody rewrites is released: see below.
 - The platform's Io sets the origin of the local frame and reports both positions.
-  `marine::to_geo(origin, position)` converts, and the `geo_origin` setting of `sim` and `holoocean`
-  is that origin. Without it they report no `nav.geo_position`, and a node that reads it fails.
+  `marine::to_geo(origin, position)` converts, `marine::to_local(origin, place)` is the way back,
+  and the `geo_origin` setting of `sim` and `holoocean` is that origin. Without it they report no `nav.geo_position`, and a node that reads it fails.
 - The platform keeps the last word. It may ignore setpoints at any time and says so with
   `autopilot.engaged`. The Core cannot refuse.
 - There is always a way to stop the robot: the operator stops it at the platform, not through the
   tree. The platform halts, reports `autopilot.engaged = false`, and no setpoint moves it.
 - A mission reacts with the `PlatformReady` guard: it fails once the platform has taken control
   or the battery is down to the mission's `reserve`, and the Core flies the fallback tree.
+- A platform must also make itself safe when the Core goes silent. A dead Core calls no Io.
 - `RunPayload` holds the payload on for as long as it runs, and never finishes. So it goes in a
   `Parallel` that ends with the behavior that drives, whether that succeeds or fails, as on the
   demo's survey leg:
@@ -100,14 +104,39 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
 
   It fails, with a fault, once the payload has been off, or silent, for `within` seconds (5 if
   left out), and the leg fails with it. To try the payload again first, put a `Retry` around it.
-- A platform must also make itself safe when the Core goes silent. The Core's failsafes do not run
-  if the Core is dead.
+
+### What an Io must do while nobody commands
+
+The Core tells an Io which of its commands somebody commands now, and no more. What is safe is the
+Io's to decide, because processing the commands is its job. Behaviors rely on one part of it: they
+stop writing, and the vehicle stops. So that part is a rule for every Io, and the rest each Io
+chooses and says in its own document.
+
+| Nobody commands | Every Io | `sim` and `holoocean` |
+| --- | --- | --- |
+| `autopilot.speed` | Stops the vehicle | Stop. It drifts with the water |
+| `payload.enable` | Turns the payload off | Off |
+| `autopilot.depth` | Goes to a depth that is safe | Surface |
+| `autopilot.heading` | Chooses | Hold the heading the vehicle has |
+
+- In `send`, `commands.value_or("autopilot.speed", 0.0)` is the setpoint, or 0 while nobody commands
+  it. `commands.get(key)` is null then, so it needs a test before each use.
+- Nobody commands a key 1 s after a flying tree last wrote it, and nobody commands any key from the
+  first tick after a stop, or after a tree that ended with none to follow it.
+- A Core that ends in order calls `send` once more, with nobody commanding. One that is killed cannot.
+- In both, each command is safe on its own. A heading without a speed turns a vehicle whose
+  `min_speed` is 0 on the spot, and a speed without a depth drives it at the surface.
+- In both, a setpoint that is not a finite number counts as not commanded.
 
 ## A surface vehicle
 
 `MoveToWaypoint`, `Drift`, `Loiter` and the simulator are each built twice from one source, under
 the same names: with depth, and without it. Each build is in a plugin directory of its own, and
-`POSEIDON_PLUGINS` picks the vehicle:
+the platform file names the one this vehicle needs:
+
+```yaml
+core: { plugins: surface }   # left out: the default directory, an underwater vehicle's
+```
 
 | | Underwater | Surface |
 | --- | --- | --- |
@@ -115,20 +144,25 @@ the same names: with depth, and without it. Each build is in a plugin directory 
 | In a build tree | `build/dev/plugins` | `build/dev/surface` |
 | Keys of `sim` | `uuv::platform()` | `marine::platform()`: no `nav.depth`, no `autopilot.depth` |
 | A behavior's `depth` | Required | Left out. A depth is refused: `port 'depth' must be left out: a surface vehicle has no depth` |
-| Failsafe, flat battery, operator's stop | Stop and surface | Stop |
+| Nobody commands, flat battery, operator's stop | Stop and surface | Stop |
 
 ```sh
-POSEIDON_PLUGINS=build/dev/surface POSEIDON_TREES=demo/trees \
+POSEIDON_PLUGINS=build/dev/plugins POSEIDON_TREES=demo/trees \
   build/dev/apps/poseidon-core/poseidon-core demo/surface.yaml track.csv demo/surface-platform.yaml
 ```
 
+- The name is of a directory beside the default one: `lib/poseidon/plugins` of the installed Core, or
+  the one in `POSEIDON_PLUGINS`, which a build tree needs for any vehicle. Where both are given, the
+  platform file has the last word. A path is refused, and so is a directory that is not there.
+- A directory for a vehicle of your own: mount it at `/opt/poseidon/lib/poseidon/<name>`, with every
+  plugin the vehicle needs in it. Nothing is loaded from the default one then.
 - `RunPayload` and the decorators know no depth, so one build of them is in both directories.
 - One saved subtree serves both: its `depth` input is an `optional<float>` that it passes on. An
   underwater vehicle still refuses the mission that leaves it out, at the behavior that needs it.
 - The fallback tree leaves `depth` out too, or the Core does not start:
   `deploy/config/surface-fallback.yaml`.
-- `port 'depth' is required` for a surface mission means that the underwater plugins are loaded. The
-  Core prints the plugin directory as it starts.
+- `port 'depth' is required` for a surface mission means that the underwater plugins are loaded:
+  the platform file lacks `plugins: surface`. The Core prints the plugin directory as it starts.
 - A plugin of your own that a surface vehicle needs goes in or below the surface directory. Never
   load both directories: the second behavior of a name is refused, and the Core does not start.
 - To build your own behavior for both, see `Depth` in `plugins/behaviors/src/behaviors.cpp` and the
@@ -162,8 +196,9 @@ to turn, such as a torpedo, from what its platform reports. A mission says nothi
 ## The simulator
 
 `plugins/sim` is the Io named `sim`: a kinematic vehicle with rate limits, an ocean current and a
-battery, underwater or on the surface. It has no clock and no thread. Each `send` advances it to the
-tick's time, so the same ticks always give the same track, however fast they are run. The track does
+battery, underwater or on the surface. It has no thread. Each `send` advances it to the
+tick's time, so the same ticks always give the same track, however fast they are run. Only a target
+with a `starts` has it read the wall clock. The track does
 depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 
 | Setting | Default | |
@@ -178,6 +213,8 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 | `battery`, `battery_wh` | 1, 500 | Starting charge, capacity |
 | `hotel_w`, `payload_w`, `propulsion_w` | 20, 30, 100 | Watts. Propulsion is at 1 m/s and grows with speed cubed |
 | `stop_at` | 0 | Seconds: when the operator stops the vehicle. 0 is never |
+| `target` | none | A vessel that no Core drives: see "A target to detect" |
+| `detector_range` | 0 | Metres: how near the target must be for the vehicle to see it. 0 is no detector. Needs `geo_origin` |
 
 - Settings come from a platform file, one map per Io name: `sim: { current: [-0.1, 0.25] }`.
   `poseidon-core <mission.yaml> <track.csv> <platform.yaml>` reads it. See `demo/platform.yaml`.
@@ -207,6 +244,44 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 - An unknown setting, a value of the wrong shape, a negative depth, rate, power or capacity, a
   `turn_rate` of 0, a `min_speed` above `max_speed`, or a `battery` outside 0 to 1 fails at startup.
 
+### A target to detect
+
+```yaml
+sim:
+  geo_origin: { latitude: 60, longitude: 5 }     # this vehicle's own
+  detector_range: 150
+  target:                                        # the same in the file of every Core
+    center: { latitude: 60.002, longitude: 5 }   # of the area it wanders about. Required
+    radius: 100                                  # of the area, metres
+    start: { north: 0, east: 0 }                 # metres from the center
+    speed: 0.5                                   # m/s
+    seed: 1                                      # another seed, another track
+    starts: 2026-12-31T20:00:00Z                 # when it sets out. Left out: when the Core does
+```
+
+- The target holds its speed and turns every 10 s: up to 45 degrees at random, or to the center where
+  it would leave its area. It is no Core and answers nobody.
+- While it is nearer than `detector_range`, over the ground and whatever the vehicle's depth, each tick
+  reports it on `detector.contact`, as it is and without noise. Out of range the report ages out in 1 s.
+  Read it with an `In<std::optional<marine::Contact>>`, which is empty then.
+- **Two Cores see one target** when both files have the same `target` with a `starts`. Each Core starts
+  at a time of its own, so without `starts` each has its target somewhere else. `starts` goes by the
+  computers' clocks, may be up to a year ago, and before it the target waits at its start.
+  Restart the Cores after their computer has slept: a Core's own clock may have stopped meanwhile.
+- Without `starts` a headless flight repeats exactly. With it, it does not.
+
+A contact is a place on the Earth, and behaviors steer by local positions. A behavior measures the way
+from where the vehicle is, and never needs the origin of its frame:
+
+```cpp
+In<marine::LocalPosition2D> position{this, "position", "", Ref{"nav.position"}};
+In<marine::GeoPosition2D> geo_position{this, "geo_position", "", Ref{"nav.geo_position"}};
+
+const marine::LocalPosition2D here = position(ctx);
+const marine::LocalPosition2D way = marine::to_local(geo_position(ctx), contact.position);
+const marine::LocalPosition2D there{.north = here.north + way.north, .east = here.east + way.east};
+```
+
 ## Plugging in another platform
 
 A platform is the Ios that run: one that declares `uuv::platform()` or `marine::platform()`, or several small ones that
@@ -223,6 +298,8 @@ each declare a service. An Io is an input, an output or both.
   `nav.geo_position` without an origin and a `nav.current` it cannot tell), for now, with a bound on the wait. A
   restarted Core flies the fallback tree from its first tick, and a key without a value fails it.
   The Core should do this waiting, for every Io and for the keys the fallback tree reads: #70.
+- **Do what is safe for a command that nobody commands**, in `send`: see "What an Io must do while
+  nobody commands". A throw there is a fault, and the other Ios still have their `send`.
 - **Report a turn that the vehicle always makes.** `autopilot.turn_rate` is what it reaches at
   `autopilot.min_speed`, loaded and to both sides, rounded down. Too low only costs time. Too high,
   and the vehicle can circle a waypoint forever, without a fault.

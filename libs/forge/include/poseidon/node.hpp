@@ -132,7 +132,7 @@ class Stored {
 struct Reading {
   const Stored* stored = nullptr;  // null: unbound, never written, or too old
   // Of the last write to the key, also when that value is now too old. These stay as they are for a
-  // key never written, for a failsafe, which nobody wrote, and for a literal.
+  // key never written, for a command after its tree has ended, and for a literal.
   double age = std::numeric_limits<double>::infinity();
   std::uint64_t tick = 0;
   const Key* key = nullptr;  // null: the port is unbound or a literal
@@ -143,17 +143,32 @@ namespace detail {
 POSEIDON_FORGE_EXPORT std::string no_value(const Port& port, const Reading& reading);
 }  // namespace detail
 
-// Everything a node can reach: its own ports, the time, its children. The engine implements it
-// over the real blackboard and a test implements it over a fake.
-class TickContext {
+// What a node can reach at any time, also while it is stopped: its input ports and the time. A
+// helper that only reads takes this one, so that on_stop can call it too.
+class ReadContext {
  public:
-  virtual ~TickContext() = default;
+  virtual ~ReadContext() = default;
 
   // Seconds on the Core's clock. A node never reads the wall clock or assumes a tick period.
   [[nodiscard]] virtual double now() const = 0;
   // Reports a problem to clients without failing the node. To fail, throw or return Failure.
   virtual void fault(std::string_view what) = 0;
 
+ private:
+  template <class T>
+  friend class In;
+  // A port by its place among the node's ports. In and Out, below, are the only callers of this and
+  // of output, so a node reaches only the ports it declared, each in its own direction.
+  // Throws if the key's value is not what the port's check takes, which fails the node with a
+  // fault. The value it lends stays as it is until the tick ends, also when the key is written
+  // again.
+  [[nodiscard]] virtual Reading input(std::size_t port) const = 0;
+};
+
+// Everything a node can reach in its tick: its own ports, the time, its children. The engine
+// implements it over the real blackboard and a test implements it over a fake.
+class TickContext : public ReadContext {
+ public:
   // Children, for decorators (exactly one) and composites. A child left Running that its parent
   // does not tick again is stopped by the engine, so a node never stops a child itself.
   [[nodiscard]] virtual std::size_t child_count() const = 0;
@@ -169,15 +184,7 @@ class TickContext {
 
  private:
   template <class T>
-  friend class In;
-  template <class T>
   friend class Out;
-  // A port by its place among the node's ports. In and Out, below, are the only callers, so a
-  // node reaches only the ports it declared, each in its own direction.
-  // Throws if the key's value is not what the port's check takes, which fails the node with a
-  // fault. The value it lends stays as it is until the tick ends, also when the key is written
-  // again.
-  [[nodiscard]] virtual Reading input(std::size_t port) const = 0;
   virtual void output(std::size_t port, Value value) = 0;
 };
 
@@ -229,8 +236,9 @@ class Node {
   Node& operator=(Node&&) = delete;
   virtual ~Node() = default;
   virtual Status tick(TickContext& ctx) = 0;
-  // Called once when a node that last returned Running will not be ticked again.
-  virtual void stop(TickContext& /*ctx*/, StopReason /*why*/) {}
+  // Called once when a node that last returned Running will not be ticked again, and when tick
+  // threw. It reads ports and writes none: to stop the platform, a node stops writing.
+  virtual void stop(ReadContext& /*ctx*/, StopReason /*why*/) {}
 
   // The node's In and Out members, in the order they are declared. This is its manifest.
   [[nodiscard]] const std::vector<Port>& ports() const { return ports_; }
@@ -315,7 +323,7 @@ class In : detail::Fixed {
   // a std::string_view into it is no copy.
   //   const Contacts& now = contacts(ctx);  // for this tick
   //   *last_ = contacts(ctx);               // a State<Contacts>: a copy, to keep
-  [[nodiscard]] const T& operator()(const TickContext& ctx) const {
+  [[nodiscard]] const T& operator()(const ReadContext& ctx) const {
     const Reading now = ctx.input(index_);
     if (now.stored != nullptr) {
       return plain(*now.stored);
@@ -338,7 +346,7 @@ class In : detail::Fixed {
   //     last_ = fix.tick;
   //     filter_.add(*fix.value);
   //   }
-  [[nodiscard]] Sample<T> sample(const TickContext& ctx) const {
+  [[nodiscard]] Sample<T> sample(const ReadContext& ctx) const {
     const Reading now = ctx.input(index_);
     Sample<T> sample{
         .value = nullptr, .age = now.age, .tick = now.tick, .bound = now.key != nullptr};
@@ -383,6 +391,7 @@ class Out : detail::Fixed {
   Out(Node* node, const std::string& name, const std::string& description, const Key& key)
       : index_{node->declare(out(name, type_of<T>(), description, key))} {}
 
+  // Not in on_stop, whose ReadContext does not fit here: stop writing, and the Io makes it safe.
   void set(TickContext& ctx, const T& value) const { ctx.output(index_, value); }
 
  private:
@@ -449,28 +458,26 @@ class State final : public detail::AnyState {
 
 // Work over time. Every on_start is followed by exactly one on_stop, with the reason. An action
 // with nothing to set up overrides on_tick alone: its first tick is like the rest.
+// on_stop puts back what is the action's own, such as a device it opened. It cannot write a port.
+// To stop the vehicle it does nothing: a command that is no longer written is released, and the Io
+// makes it safe.
 class Action : public Node {
  public:
   static constexpr Kind kKind = Kind::Action;
   virtual Status on_start(TickContext& ctx) { return on_tick(ctx); }
   virtual Status on_tick(TickContext& ctx) = 0;
-  virtual void on_stop(TickContext& /*ctx*/, StopReason /*why*/) {}
+  virtual void on_stop(ReadContext& /*ctx*/, StopReason /*why*/) {}
 
   Status tick(TickContext& ctx) final {
     const bool resuming = std::exchange(running_, true);
-    Status status = Status::Failure;
-    try {
-      status = resuming ? on_tick(ctx) : on_start(ctx);
-    } catch (...) {
-      stop(ctx, StopReason::Completed);  // a throw ends the action like a failure does
-      throw;
-    }
+    // A throw goes to the engine, which reports it and then calls stop.
+    const Status status = resuming ? on_tick(ctx) : on_start(ctx);
     if (status != Status::Running) {
       stop(ctx, StopReason::Completed);
     }
     return status;
   }
-  void stop(TickContext& ctx, StopReason why) final {
+  void stop(ReadContext& ctx, StopReason why) final {
     if (running_) {
       running_ = false;
       on_stop(ctx, why);

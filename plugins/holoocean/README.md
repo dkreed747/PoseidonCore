@@ -90,8 +90,12 @@ replaces a lost one, and either half can restart at any time.
 
 | | Fields | When |
 | --- | --- | --- |
-| Core to bridge | vehicle, heading, speed, depth, payload `0` or `1`. `nan` is not commanded | Every tick |
+| Core to bridge | vehicle, heading, speed, depth, payload `0` or `1` | Every tick |
 | Bridge to Core | north, east, depth, heading, speed, engaged, battery, payload, connected | Every tick of the world, 30 Hz |
+
+While nobody commands, the adapter sends what is safe: `auv1 nan 0 0 0`. That is stop, surface and
+payload off, and `nan` holds the heading. Each field is so on its own, and a setpoint that is not a
+number counts as not commanded.
 
 The bridge does not say how its vehicle turns, nor the current (#221). So the Io reports the
 `HoveringAUV`'s `autopilot.min_speed` and `autopilot.turn_rate` itself, and no `nav.current`.

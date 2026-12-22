@@ -32,13 +32,13 @@ struct DepthSensor : Io {
   const double* depth_;
 };
 
-// An output only: it moves the vehicle toward the depth setpoint.
+// An output only: it moves the vehicle toward the depth setpoint, or to the surface without one.
 struct Autopilot : Io {
   explicit Autopilot(double& depth) : depth_{&depth} {}
   void send(const Commands& commands) override {
-    if (const Value* setpoint = commands.get("autopilot.depth"); setpoint != nullptr) {
-      *depth_ += std::clamp(std::get<double>(*setpoint) - *depth_, -kDiveRate, kDiveRate);
-    }
+    const Value* setpoint = commands.get("autopilot.depth");
+    const double wanted = setpoint != nullptr ? std::get<double>(*setpoint) : 0;
+    *depth_ += std::clamp(wanted - *depth_, -kDiveRate, kDiveRate);
   }
   double* depth_;
 };

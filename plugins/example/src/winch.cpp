@@ -147,12 +147,11 @@ POSEIDON_PLUGIN(registry) {
   registry.add(poseidon::IoManifest{
       .name = "winch",
       .description = "A winch with a sensor on its cable.",
-      // A value holds for 2 s and a command for 1 s. The command has no failsafe: WinchIo stops
-      // the winch itself.
+      // A value holds for 2 s and a command for 1 s.
       .telemetry = {poseidon::telemetry("winch.cable", poseidon::Type::Float,
                                         "How much cable is out, metres", 2)},
       .commands = {poseidon::command("winch.speed", poseidon::Type::Float,
-                                     "m/s, positive winds the cable out", 1, std::nullopt)},
+                                     "m/s, positive winds the cable out", 1)},
       .make = [](poseidon::Ingest& ingest, const poseidon::Settings& settings) {
         return std::make_unique<WinchIo>(ingest, settings);
       }});

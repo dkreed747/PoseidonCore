@@ -138,7 +138,7 @@ class NodeTest : TickContext {
     }
   }
 
-  // Whether the node wrote an output port in the last tick, or in a stop since.
+  // Whether the node wrote an output port in the last tick. False after a stop, which cannot write.
   [[nodiscard]] bool wrote(std::string_view port) const {
     return outputs_.contains(place(port, Port::Direction::Out));
   }
@@ -299,7 +299,7 @@ class NodeTest : TickContext {
     return reading;
   }
   void output(std::size_t port, Value value) override {
-    // An output that is a key by default is a command, and the Core takes one write of it a tick.
+    // An output that is a key by default is a command, and a node may write it once a tick.
     if (const auto* key = std::get_if<Ref>(&node_.ports().at(port).fallback);
         key != nullptr && !commands_.insert(key->key).second) {
       throw std::runtime_error("command key '" + key->key + "' was written twice in one tick");

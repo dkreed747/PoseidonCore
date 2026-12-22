@@ -11,7 +11,9 @@
 
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/loader.hpp"
+#include "poseidon/core/yaml.hpp"
 #include "poseidon/registry.hpp"
+#include "sim/target.hpp"
 #include "uuv/platform.hpp"
 
 extern "C" void poseidon_register(poseidon::Registry& registry);
@@ -74,8 +76,11 @@ TEST_F(SimTest, ReportsEveryProfileKeyFromTheStart) {
                               {"depth", 7},
                               {"heading", 45},
                               {"geo_origin", GeoPosition2D{.latitude = 60, .longitude = 5}}});
-  ASSERT_EQ(world.seen.size(), manifest.telemetry.size());
   for (const poseidon::Key& key : manifest.telemetry) {
+    if (key.name == "detector.contact") {  // nothing is in sight
+      EXPECT_FALSE(world.seen.contains(key.name));
+      continue;
+    }
     ASSERT_TRUE(world.seen.contains(key.name)) << key.name;
     EXPECT_EQ(poseidon::coerce(world.seen.at(key.name), key.type), world.seen.at(key.name))
         << key.name;
@@ -141,7 +146,7 @@ TEST_F(SimTest, BelowItsSlowestSteeringSpeedItNeitherTurnsNorDivesButComesUp) {
   run(10);
   EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 90);
   EXPECT_DOUBLE_EQ(world.depth(), 5);
-  world.commanded = {{"autopilot.speed", 0.0}, {"autopilot.depth", 0.0}};  // the failsafes
+  world.commanded = {};
   run(15);
   EXPECT_DOUBLE_EQ(world.depth(), 0);
 }
@@ -157,11 +162,11 @@ TEST_F(SimTest, ASetpointThatIsNotANumberCountsAsNotCommanded) {
   run(3);
   EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 30);  // held
   EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 0);     // stopped
-  EXPECT_DOUBLE_EQ(world.depth(), 5);                     // held
+  EXPECT_NEAR(world.depth(), 2, 1e-9);                    // six seconds on its way up
   EXPECT_TRUE(std::isfinite(world.position().north) && std::isfinite(world.position().east));
 }
 
-TEST_F(SimTest, DivesAndLosesItsRadioThenSurfacesWhenTheSetpointIsGone) {
+TEST_F(SimTest, DivesAndLosesItsRadioThenSurfacesWithThePayloadOffWhenNobodyCommands) {
   make();
   world.commanded = {{"autopilot.depth", 10.0}, {"payload.enable", true}};
   run(30);
@@ -169,10 +174,22 @@ TEST_F(SimTest, DivesAndLosesItsRadioThenSurfacesWhenTheSetpointIsGone) {
   EXPECT_FALSE(world.at<bool>("comms.connected"));
   EXPECT_TRUE(world.at<bool>("payload.active"));
 
-  world.commanded = {{"autopilot.depth", 0.0}};  // what the failsafe reads as
+  world.commanded = {};
   run(30);
   EXPECT_DOUBLE_EQ(world.depth(), 0);
   EXPECT_TRUE(world.at<bool>("comms.connected"));
+  EXPECT_FALSE(world.at<bool>("payload.active"));
+}
+
+TEST_F(SimTest, EachCommandThatNobodyHoldsIsSafeOnItsOwn) {
+  make({{"depth", 5.0}});
+  world.commanded = {{"autopilot.speed", 1.0}, {"autopilot.depth", 5.0}, {"payload.enable", true}};
+  run(5);
+  world.commanded = {{"autopilot.heading", 90.0}, {"autopilot.depth", 5.0}};
+  run(9);
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 90);  // turned on the spot
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 0);
+  EXPECT_DOUBLE_EQ(world.depth(), 5);
   EXPECT_FALSE(world.at<bool>("payload.active"));
 }
 
@@ -267,6 +284,11 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
   EXPECT_THROW(make({{"current", Floats{nan, 0}}}), std::invalid_argument);
   EXPECT_THROW(make({{"geo_origin", GeoPosition2D{.latitude = 90, .longitude = 0}}}),
                std::invalid_argument);
+  EXPECT_THROW(make({{"detector_range", 100.0}}), std::invalid_argument);  // no geo_origin
+  EXPECT_THROW(make({{"target", 5.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"target", sim::Target{}}}), std::invalid_argument);  // no center
+  EXPECT_THROW(make({{"target", sim::Target{.center = GeoPosition2D{}, .speed = nan}}}),
+               std::invalid_argument);
 }
 
 // The same source built as a surface vehicle.
@@ -281,6 +303,7 @@ TEST_F(SurfaceSimTest, HasTheKeysOfTheMarineDomainAndNoDepth) {
   const poseidon::IoManifest& manifest = registry.ios().front();
   EXPECT_EQ(manifest.name, "sim");
   EXPECT_EQ(manifest.commands.size(), marine::platform().commands.size());
+  EXPECT_EQ(manifest.telemetry.size(), (marine::platform() + marine::detector()).telemetry.size());
   make({{"geo_origin", GeoPosition2D{.latitude = 60, .longitude = 5}}});
   EXPECT_EQ(world.seen.size(), marine::platform().telemetry.size());
   for (const poseidon::Key& key : marine::platform().telemetry) {
@@ -291,6 +314,15 @@ TEST_F(SurfaceSimTest, HasTheKeysOfTheMarineDomainAndNoDepth) {
   EXPECT_THROW(make({{"dive_rate", 1.0}}), std::invalid_argument);
 }
 
+TEST_F(SurfaceSimTest, ReportsTheTargetInRange) {
+  const GeoPosition2D here{.latitude = 60, .longitude = 5};
+  make({{"geo_origin", here}, {"target", sim::Target{.center = here}}, {"detector_range", 50.0}});
+  run(1);
+  const auto contact = world.at<marine::Contact>("detector.contact");
+  EXPECT_NE(contact.position, here);
+  EXPECT_EQ(contact.speed, 0.5);
+}
+
 TEST_F(SurfaceSimTest, TheOperatorsStopHaltsItWhateverIsCommanded) {
   make({{"stop_at", 5.0}});
   world.commanded = {{"autopilot.speed", 1.0}};
@@ -299,6 +331,22 @@ TEST_F(SurfaceSimTest, TheOperatorsStopHaltsItWhateverIsCommanded) {
   run(5);
   EXPECT_EQ(world.at<double>("nav.speed"), 0);
   EXPECT_FALSE(world.at<bool>("autopilot.engaged"));
+}
+
+TEST_F(SimTest, SeesTheTargetFromBelow) {
+  const auto platform = poseidon::io_settings_from_yaml(R"(
+sim:
+  geo_origin: { latitude: 60, longitude: 5 }
+  depth: 100
+  detector_range: 50
+  target: { center: { latitude: 60, longitude: 5 }, starts: 2200-01-01T00:00:00Z }
+)");
+  ASSERT_TRUE(platform.has_value()) << platform.error().front();
+  make(platform->at("sim"));
+  EXPECT_EQ(world.depth(), 100);
+  const auto contact = world.at<marine::Contact>("detector.contact");
+  EXPECT_EQ(contact.position, (GeoPosition2D{.latitude = 60, .longitude = 5}));
+  EXPECT_EQ(contact.speed, 0);  // it has not set out
 }
 
 // Writes its two setpoints every tick, for as long as the mission runs.
@@ -312,7 +360,7 @@ struct Cruise : poseidon::Action {
   }
 };
 
-TEST_F(SimTest, UnderTheEngineItStopsAndSurfacesOnceTheSetpointsAgeOut) {
+TEST_F(SimTest, UnderTheEngineAStopSlowsItInTheNextTickThenItIsStillAndOnTheSurface) {
   registry.add<Cruise>("Cruise", "");
   LocalPosition2D position;
   double depth = 0;
@@ -347,10 +395,10 @@ TEST_F(SimTest, UnderTheEngineItStopsAndSurfacesOnceTheSetpointsAgeOut) {
   EXPECT_DOUBLE_EQ(speed, 1);
 
   engine.stop();
-  fly(marine::kMaxAge - 0.2);
-  EXPECT_DOUBLE_EQ(speed, 1);  // the last setpoints are still in force
-  EXPECT_DOUBLE_EQ(depth, 5);
-  fly(15);  // then the failsafes: stop and surface
+  fly(0.2);  // the first of the two ticks sends, and the second latches what the vehicle did
+  EXPECT_LT(speed, 1);
+  EXPECT_LT(depth, 5);
+  fly(15);
   EXPECT_DOUBLE_EQ(speed, 0);
   EXPECT_DOUBLE_EQ(depth, 0);
 }

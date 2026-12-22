@@ -24,10 +24,10 @@ When                             An ``Io``
 ===============================  ================================================================
 It is made                       Pushes every key once before its constructor returns, and refuses
                                  a setting it cannot use. A throw stops the Core with your words
-Nobody commands a key            Makes the device safe. For a key without a failsafe, as here,
-                                 ``get`` gives null before the first write, and once the last is
-                                 older than the key's max age. With one, it gives the failsafe. You
-                                 decide what is safe, and write it down: behaviors only stop writing
+Nobody commands a key            Makes the device safe. ``get`` gives null before the first write,
+                                 once the last is older than the key's max age, and once no tree
+                                 flies. You decide what is safe, and write it down: behaviors only
+                                 stop writing
 A command makes no sense         Limits it, or takes it as no command
 The device is silent             Pushes nothing. Never push the last value again: it would look new
 The device is slow               Never waits in ``send``, which holds up the whole Core. Give the

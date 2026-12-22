@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 #include <optional>
 #include <vector>
@@ -48,26 +49,55 @@ inline bool is_origin(const GeoPosition2D& place) {
   return std::abs(place.latitude) < 90 && std::abs(place.longitude) <= 180;
 }
 
-// Where a local position is on the Earth. `origin` is the local frame's zero, an is_origin place.
-// For the platform's Io, which is what knows it. The frame is flat: 10 km from an origin at 45
-// degrees the answer is about 9 m off, and the error grows with the square of the distance. Not for
-// an origin beside a pole, where it can pass the pole.
-inline GeoPosition2D to_geo(const GeoPosition2D& origin, const LocalPosition2D& local) {
+// How many metres north and east a degree of latitude and one of longitude are, beside `origin`.
+inline LocalPosition2D metres_per_degree(const GeoPosition2D& origin) {
   constexpr double kEquator = 6378137;                 // the Earth's radius there, metres
   constexpr double kEccentricity2 = 0.00669437999014;  // of the ellipsoid, squared
   constexpr double kDegrees = 180 / std::numbers::pi;
   const double latitude = origin.latitude / kDegrees;
   const double sine = std::sin(latitude);
   const double flat = 1 - (kEccentricity2 * sine * sine);
-  const double across = kEquator / std::sqrt(flat);                // radius of curvature, east
-  const double along = across * (1 - kEccentricity2) / flat;       // and north
-  const double east = local.east / (across * std::cos(latitude));  // radians
-  return {.latitude = origin.latitude + (local.north / along * kDegrees),
-          .longitude = std::remainder(origin.longitude + (east * kDegrees), 360)};
+  const double across = kEquator / std::sqrt(flat);           // radius of curvature, east
+  const double along = across * (1 - kEccentricity2) / flat;  // and north
+  return {.north = along / kDegrees, .east = across * std::cos(latitude) / kDegrees};
 }
 
-// How long a key of the domain stays in force, in seconds. A setpoint the tree stops writing
-// holds that long, then becomes its failsafe.
+// Where a local position is on the Earth. `origin` is the local frame's zero, an is_origin place.
+// For the platform's Io, which is what knows it. The frame is flat: 10 km from an origin at 45
+// degrees the answer is about 9 m off, and the error grows with the square of the distance. Not for
+// an origin beside a pole, where it can pass the pole.
+inline GeoPosition2D to_geo(const GeoPosition2D& origin, const LocalPosition2D& local) {
+  const LocalPosition2D degree = metres_per_degree(origin);
+  return {.latitude = origin.latitude + (local.north / degree.north),
+          .longitude = std::remainder(origin.longitude + (local.east / degree.east), 360)};
+}
+// The way back, in the same flat frame: metres north and east from `origin` to `place`. A behavior
+// is not told its frame's origin and needs none. It measures from where the vehicle is, and adds
+// that to `nav.position`:
+//   const LocalPosition2D way = to_local(geo_position(ctx), contact.position);
+inline LocalPosition2D to_local(const GeoPosition2D& origin, const GeoPosition2D& place) {
+  const LocalPosition2D degree = metres_per_degree(origin);
+  return {.north = (place.latitude - origin.latitude) * degree.north,
+          .east = std::remainder(place.longitude - origin.longitude, 360) * degree.east};
+}
+
+// Another vessel, as a detector reports it. Its position is a geo position, so that a vehicle with
+// another local origin can use the report. It holds no time: its age is that of the key, as for any
+// telemetry, and two robots' clocks need not agree.
+struct Contact {
+  // The reporter's own number for it, the same while it keeps sight of it. Two reporters may
+  // number one vessel differently: whether two contacts are one is for the reader to say.
+  std::int32_t id = 0;
+  GeoPosition2D position;
+  double course = 0;  // the way it moves, degrees true
+  double speed = 0;   // over ground, m/s
+  bool operator==(const Contact&) const = default;
+};
+POSEIDON_STRUCT(Contact, "marine.Contact", id, position, course, speed)
+
+// How long a key of the domain stays in force, in seconds. A setpoint that a flying tree stops
+// writing holds that long, then nobody commands it. The Io then does what is safe, and what that
+// has to be stands with each service's commands below. Behaviors rely on it.
 inline constexpr double kMaxAge = 1;
 
 // The keys of one service, or of several: what an IoManifest takes. An Io for two services
@@ -99,9 +129,9 @@ inline Keys nav() {
           .commands = {}};
 }
 
-// The failsafe is stop. Heading has none, so the platform holds the heading it has. `min_speed`
-// and `turn_rate` say what the vehicle can do: together they are the tightest circle it can fly.
-// They describe the vehicle, so they do not age: an Io may report them once.
+// While nobody commands a speed, an Io stops the vehicle. What it does without a heading is its
+// choice. `min_speed` and `turn_rate` say what the vehicle can do: together they are the tightest
+// circle it can fly. They describe the vehicle, so they do not age: an Io may report them once.
 inline Keys autopilot() {
   return {
       .telemetry =
@@ -114,10 +144,10 @@ inline Keys autopilot() {
                "The slowest it steers at, m/s through the water. 0: it turns on the spot"),
            poseidon::telemetry("autopilot.turn_rate", poseidon::Type::Float,
                                "How fast it always turns at that speed, degrees/s. Rounded down")},
-      .commands = {poseidon::command("autopilot.heading", poseidon::Type::Float, "Degrees true",
-                                     kMaxAge, std::nullopt),
-                   poseidon::command("autopilot.speed", poseidon::Type::Float,
-                                     "Speed through the water, m/s", kMaxAge, 0.0)}};
+      .commands = {
+          poseidon::command("autopilot.heading", poseidon::Type::Float, "Degrees true", kMaxAge),
+          poseidon::command("autopilot.speed", poseidon::Type::Float,
+                            "Speed through the water, m/s", kMaxAge)}};
 }
 
 inline Keys engineering() {
@@ -126,12 +156,12 @@ inline Keys engineering() {
           .commands = {}};
 }
 
-// The failsafe is payload off.
+// While nobody commands the payload, an Io turns it off.
 inline Keys payload() {
   return {.telemetry = {poseidon::telemetry("payload.active", poseidon::Type::Bool,
                                             "The payload is on", kMaxAge)},
           .commands = {poseidon::command("payload.enable", poseidon::Type::Bool,
-                                         "Turn the payload on", kMaxAge, false)}};
+                                         "Turn the payload on", kMaxAge)}};
 }
 
 inline Keys comms() {
@@ -140,7 +170,16 @@ inline Keys comms() {
           .commands = {}};
 }
 
-// Every service at once, for an Io that is the whole platform of a surface vehicle.
+// What sees other vessels. Not in platform(), as not every vehicle has one: an Io that does adds
+// it, `platform() + detector()`. It reports a contact again and again while it sees it, so one out
+// of sight ages out. With several in sight the key holds the nearest.
+inline Keys detector() {
+  return {.telemetry = {poseidon::telemetry("detector.contact", poseidon::type_of<Contact>(),
+                                            "The nearest vessel in sight", kMaxAge)},
+          .commands = {}};
+}
+
+// Every service that every vehicle has, for an Io that is the whole platform of a surface vehicle.
 inline Keys platform() { return nav() + autopilot() + engineering() + payload() + comms(); }
 
 }  // namespace marine

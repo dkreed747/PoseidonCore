@@ -11,10 +11,7 @@ Blackboard::Blackboard(const Registry& registry) {
       if (!index_.emplace(key.name, slots_.size()).second) {
         throw std::invalid_argument("world key '" + key.name + "' is declared twice");
       }
-      Slot& slot = slots_.emplace_back(key, role);
-      if (key.failsafe) {
-        slot.failsafe.emplace(coerce(*key.failsafe, key.type).value());  // the registry checked it
-      }
+      slots_.emplace_back(key, role);
     }
   };
   for (const IoManifest& manifest : registry.ios()) {
@@ -52,16 +49,23 @@ Reading Blackboard::read(std::size_t index) const {
     last.tick = slot.tick;
     if (last.age <= slot.key.max_age_s) {
       last.stored = slot.value.get();
-      return last;
     }
   }
-  return slot.failsafe ? Reading{.stored = &*slot.failsafe, .key = &slot.key} : last;
+  return last;
 }
 
 const Value* Blackboard::get(std::string_view key) const {
   const std::optional<std::size_t> index = find(key);
   const Stored* stored = index ? read(*index).stored : nullptr;
   return stored != nullptr ? &stored->value() : nullptr;
+}
+
+void Blackboard::release() {
+  for (Slot& slot : slots_) {
+    if (slot.role == Slot::Role::Command) {
+      slot.value.reset();
+    }
+  }
 }
 
 void Blackboard::advance(double now) {
@@ -85,9 +89,6 @@ std::shared_ptr<const Stored> Blackboard::write(std::size_t index, Value value,
   auto typed = coerce(std::move(value), slot.key.type);
   if (!typed) {
     throw std::runtime_error("key '" + slot.key.name + "' " + typed.error());
-  }
-  if (slot.role == Slot::Role::Command && slot.value && slot.tick == tick_) {
-    throw std::runtime_error("command key '" + slot.key.name + "' was written twice in one tick");
   }
   if (slot.value) {
     replaced_.push_back(std::move(slot.value));

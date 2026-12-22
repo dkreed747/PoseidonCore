@@ -23,7 +23,6 @@ A surface vehicle flies `demo/surface.yaml`. Its picture has no depth chart:
 
 ```sh
 MISSION=surface.yaml PLATFORM=surface-platform.yaml \
-  POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface \
   docker compose -f demo/compose.yaml up --build
 ```
 
@@ -71,7 +70,7 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `save <file>` | Saves a mission file as the newest revision of its tree. It must compile. A subtree it names without a hash is pinned to the revision that is the newest now, and one written `name@hash` stays that one. In compose: `run --rm -T poseidon save /dev/stdin < demo.yaml` |
 | `get <tree>` | Prints the mission file of a saved tree, to edit and save again. Its subtrees are pinned, `LoiterFor@4c48...`: take the `@` and the hash off to use the newest. Edits by `set`, `insert` and `remove` are not in it |
 | `start <tree> [--watch]` | Starts a saved mission, by name, which is its newest revision, by `name@hash`, of which the first digits do, or by library ID, which holds only until the Core restarts. `--watch` follows it to its end and exits 0 only if it succeeded |
-| `stop` | The operator's stop: ends the mission, or the fallback tree |
+| `stop` | Ends the mission, or the fallback tree. It is no emergency stop: that is the platform's |
 | `state`, `watch` | Print the mission's state and who holds control once, or follow the summary and every change event |
 | `tree <mission>` | Prints a saved mission as the Core starts it: its revision, and every node with its ID and the ports it binds |
 | `set <mission> <node> <port=value>...` | Binds ports of a node. A value is written as in a mission file, and as `tree` prints it: `speed=2`, `'target={north: 30, east: 20}'` for a struct, `dwell=90s`. `'target=$nav.position'` binds a blackboard key (quoted, for the shell), `speed` alone or `'speed=~'` its default, and `'label=$$text'` is the string `$text`, quoted because a shell reads `$$` as its own process ID. Only the fields of a struct you name change: `'target={north: 70}'` keeps east as it is. A port on a key, or not set on the node, has no other fields to keep, so there a struct is written whole. A list is always written whole, and a field left out of one of its structs takes the type's default. Prints the node as `tree` does. A value that is not of the port's type, or a port the node lacks, is refused before anything is sent. `tree` shows a file's binding to a port its node lacks as `?`, and a value that does not fit with `(does not fit float)` after it. Live if the mission is running. A value the port does not take, `speed=-3`, is refused with the reason and changes nothing |
@@ -117,14 +116,15 @@ network only ([SECURITY.md](SECURITY.md)). To keep them on this machine, write
 The image ships Core with the prebuilt plugins. To add a plugin, put its `.so` in
 `deploy/plugins/`, which is mounted at `/opt/poseidon/lib/poseidon/plugins/extra`. Core loads
 every `.so` in the plugin directory and below it, and refuses to start if any plugin is refused.
-`POSEIDON_PLUGINS` points it at another directory, and the Core prints the one it loaded.
+`core: { plugins: <name> }` in the platform file picks another directory beside that one, and the
+Core prints the one it loaded.
 
-A surface vehicle has no depth, and its own plugin directory, with `deploy/plugins/` mounted there
-too. Its missions and its fallback tree leave `depth` out (`docs/platform.md`):
+A surface vehicle has no depth, and its own plugin directory, `surface`, with `deploy/plugins/`
+mounted there too. Its platform file names that directory, and its missions and its fallback tree
+leave `depth` out (`docs/platform.md`):
 
 ```sh
-PLATFORM=surface.yaml POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface \
-  docker compose -f deploy/compose.yaml up --build
+PLATFORM=surface.yaml docker compose -f deploy/compose.yaml up --build
 ```
 
 A saved tree is a mission or a subtree, and every content it ever had is a revision, `demo@3fa9c2`.

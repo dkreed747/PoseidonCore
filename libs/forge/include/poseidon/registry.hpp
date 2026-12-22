@@ -22,7 +22,7 @@
 namespace poseidon {
 
 // Bumped on any change that breaks a built plugin. The Core refuses a plugin built for another.
-inline constexpr int kForgeAbi = 13;  // 13: a port read tells how fresh the value is
+inline constexpr int kForgeAbi = 14;  // 14: a stop cannot write, and the Io makes a command safe
 
 struct NodeManifest {
   std::string name;  // the `type:` in a tree
