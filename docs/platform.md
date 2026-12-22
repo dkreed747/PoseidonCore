@@ -80,10 +80,21 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
   tree. The platform halts, reports `autopilot.engaged = false`, and no setpoint moves it.
 - A mission reacts with the `PlatformReady` guard: it fails once the platform has taken control
   or the battery is down to the mission's `reserve`, and the Core flies the fallback tree.
-- `RunPayload` holds the payload on while it runs. Put it in a `Parallel` with `successes: 1`,
-  before the behavior that drives: a track and `poseidon state` name the one that started last.
-  `demo/mission.yaml` does so on its survey leg. It fails, with a fault, once `payload.active` has
-  been false for `within` seconds (5 if left out). The leg then goes on without the payload.
+- `RunPayload` holds the payload on for as long as it runs, and never finishes. So it goes in a
+  `Parallel` with `successes: 1`, which ends with the behavior that drives, as on the demo's survey
+  leg:
+
+  ```yaml
+  type: Parallel
+  ports: { successes: 1 }
+  children:
+    - type: RunPayload  # first: a track and `poseidon state` name the one that started last
+    - type: MoveToWaypoint
+      ports: { target: { north: 15, east: 73 }, depth: 5 }
+  ```
+
+  It fails, with a fault, once the payload has been off, or silent, for `within` seconds (5 if
+  left out). The leg then goes on without it.
 - A platform must also make itself safe when the Core goes silent. The Core's failsafes do not run
   if the Core is dead.
 
@@ -121,7 +132,8 @@ period: 10 Hz and 20 Hz runs differ slightly.
 - `track` under `core:` lists the telemetry keys that `poseidon-core <mission.yaml> <track.csv>`
   records every tick: `track: [nav.position, nav.depth]`. A key is a number, a bool,
   written 0 or 1, or a struct of them with a column per field: `nav.position.north`. Without it the
-  track has the time and the running behavior only, the Core says so, and `demo/plot.py` has no position to draw. A Core that serves the API ignores it.
+  track has the time and the running behavior only, the Core says so, and `demo/plot.py` has no
+  position to draw. A Core that serves the API ignores it.
 - `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends
   itself: 2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A node or an output that blocks would otherwise leave a Core that answers
   nobody, a stop included.

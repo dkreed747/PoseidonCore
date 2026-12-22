@@ -19,13 +19,15 @@ extern "C" void poseidon_register(poseidon::Registry& registry);
 namespace {
 using namespace poseidon;
 
-// A payload that takes `takes` seconds to come on, and breaks at `breaks`.
+// A payload that takes `takes` seconds to come on, and breaks at `breaks`. A silent one reports
+// only while it is on.
 struct Payload : Io {
   Payload(Ingest& target, const Settings& settings)
       : ingest{&target},
         takes{std::get<double>(settings.at("takes"))},
-        breaks{std::get<double>(settings.at("breaks"))} {
-    ingest->push("payload.active", false);
+        breaks{std::get<double>(settings.at("breaks"))},
+        silent{std::get<bool>(settings.at("silent"))} {
+    report(false);
   }
   void send(const Commands& commands) override {
     const Value* enable = commands.get("payload.enable");
@@ -34,12 +36,17 @@ struct Payload : Io {
     } else if (!since) {
       since = commands.now();
     }
-    ingest->push("payload.active",
-                 since && commands.now() - *since >= takes && commands.now() < breaks);
+    report(since && commands.now() - *since >= takes && commands.now() < breaks);
+  }
+  void report(bool active) const {
+    if (active || !silent) {
+      ingest->push("payload.active", active);
+    }
   }
   Ingest* ingest;
   double takes;
   double breaks;
+  bool silent;
   std::optional<double> since;  // when it was told to come on
 };
 
@@ -73,7 +80,7 @@ struct PayloadTest : testing::Test {
                               return std::make_unique<Payload>(ingest, settings);
                             }});
   }
-  void start(NodeDef root, double takes, double breaks = kNever) {
+  void start(NodeDef root, double takes, double breaks = kNever, bool silent = false) {
     engine = std::make_unique<Engine>(
         registry,
         [this](double /*now*/, const std::vector<Event>& events) {
@@ -86,7 +93,7 @@ struct PayloadTest : testing::Test {
           }
         },
         std::map<std::string, Settings, std::less<>>{
-            {"payload", {{"takes", takes}, {"breaks", breaks}}}});
+            {"payload", {{"takes", takes}, {"breaks", breaks}, {"silent", silent}}}});
     auto tree = compile({.name = "test", .keys = {}, .root = std::move(root)}, registry);
     ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
     engine->start(*std::move(tree));
@@ -137,7 +144,7 @@ TEST_F(PayloadTest, FailsWhenThePayloadDoesNotComeOnInTime) {
   EXPECT_EQ(run(1.9), Status::Running);
   EXPECT_EQ(run(1), Status::Failure);
   EXPECT_NEAR(ticks * 0.1, 2.1, 0.15);
-  EXPECT_EQ(faults, std::vector<std::string>{"the payload was not on for 2 s"});
+  EXPECT_EQ(faults, std::vector<std::string>{"the payload has been off for 2 s"});
 }
 
 TEST_F(PayloadTest, FailsWhenThePayloadGoesOffAndStaysOff) {
@@ -145,13 +152,21 @@ TEST_F(PayloadTest, FailsWhenThePayloadGoesOffAndStaysOff) {
   EXPECT_EQ(run(11.5), Status::Running);
   EXPECT_EQ(run(5), Status::Failure);
   EXPECT_NEAR(ticks * 0.1, 12, 0.25);
-  EXPECT_EQ(faults, std::vector<std::string>{"the payload was not on for 2 s"});
+  EXPECT_EQ(faults, std::vector<std::string>{"the payload has been off for 2 s"});
+}
+
+TEST_F(PayloadTest, APayloadThatReportsNothingIsOff) {
+  start(run_payload(2), 1, 5, true);
+  EXPECT_EQ(run(7.5), Status::Running);  // no word for the first second, nor from the fifth on
+  EXPECT_EQ(run(5), Status::Failure);
+  EXPECT_NEAR(ticks * 0.1, 5 + marine::kMaxAge + 2, 0.25);  // the last word held for its age
+  EXPECT_EQ(faults, std::vector<std::string>{"the payload has been off for 2 s"});
 }
 
 TEST_F(PayloadTest, ALegGoesOnWithoutAPayloadThatFailedAndTheFaultSaysSo) {
   start(beside_a_leg(1), kNever);
   EXPECT_EQ(run(5), Status::Success);
-  EXPECT_EQ(faults, std::vector<std::string>{"the payload was not on for 1 s"});
+  EXPECT_EQ(faults, std::vector<std::string>{"the payload has been off for 1 s"});
 }
 
 TEST_F(PayloadTest, ATimeThatIsNoneIsRefused) {
