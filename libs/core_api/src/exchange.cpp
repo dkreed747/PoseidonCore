@@ -26,9 +26,19 @@ bool Exchange::receive(Request request) {
 }
 
 void Exchange::stop(Order order) {
+  // Goes after the lock: to drop a query can take as long as a reply on a link that is stuck.
+  std::move_only_function<void(const Taken&)> untold;
   const std::scoped_lock lock{mutex_};
   if (closed_) {
     return;
+  }
+  std::size_t bytes = order.bytes;
+  for (const std::deque<Order>* waits : {&urgent_, &done_}) {
+    bytes = std::transform_reduce(waits->begin(), waits->end(), bytes, std::plus{},
+                                  [](const Order& other) { return other.bytes; });
+  }
+  if (urgent_.size() + done_.size() >= kMaxReplies || bytes > kMaxBytes) {
+    untold.swap(order.finish);
   }
   ++stops_;
   urgent_.push_back(std::move(order));
@@ -49,7 +59,9 @@ std::optional<Exchange::Work> Exchange::next(const std::stop_token& ended,
   if (ended.stop_requested()) {
     return std::nullopt;
   }
-  if (!done_.empty()) {
+  // In turns, so that a flood of stops does not keep the requests waiting.
+  finished_ = !done_.empty() && (!finished_ || chosen == waiting_.end());
+  if (finished_) {
     Order order = std::move(done_.front());
     done_.pop_front();
     pending_ = pending_ && std::holds_alternative<Stop>(order.command);
@@ -65,6 +77,9 @@ std::optional<Exchange::Work> Exchange::next(const std::stop_token& ended,
 
 void Exchange::send(Order order) {
   const std::scoped_lock lock{mutex_};
+  if (closed_) {
+    return;
+  }
   pending_ = pending_ || order.finish;
   orders_.push_back(std::move(order));
 }
@@ -97,6 +112,9 @@ void Exchange::publish(std::vector<Order> taken,
                        std::shared_ptr<const msg::GetMissionStateReply> snapshot) {
   {
     const std::scoped_lock lock{mutex_};
+    if (closed_) {
+      return;
+    }
     if (snapshot) {
       snapshot_.swap(snapshot);  // the old one is freed after the lock
     }
@@ -110,12 +128,17 @@ void Exchange::publish(std::vector<Order> taken,
 }
 
 void Exchange::close() {
+  // All of it goes after the lock, as what a stop leaves behind does.
+  std::deque<Request> requests;
+  std::deque<Order> urgent;
+  std::deque<Order> orders;
+  std::deque<Order> done;
   const std::scoped_lock lock{mutex_};
   closed_ = true;
-  waiting_.clear();
-  urgent_.clear();
-  orders_.clear();
-  done_.clear();
+  waiting_.swap(requests);
+  urgent_.swap(urgent);
+  orders_.swap(orders);
+  done_.swap(done);
 }
 
 }  // namespace poseidon::api

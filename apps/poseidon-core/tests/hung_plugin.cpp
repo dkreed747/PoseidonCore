@@ -1,6 +1,10 @@
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
+#include <fstream>
+#include <string_view>
 #include <thread>
+#include <variant>
 
 #include "poseidon/registry.hpp"
 
@@ -33,6 +37,21 @@ class Slow : public poseidon::Action {
     std::this_thread::sleep_for(std::chrono::milliseconds{350});
     return poseidon::Status::Running;
   }
+  void on_stop(poseidon::ReadContext& /*ctx*/, poseidon::StopReason /*why*/) override {
+    std::ofstream{"stopped"} << "a test looks for this file";
+  }
+
+ private:
+  // A port whose check takes as many milliseconds as its value, and never returns for 13. The Core
+  // asks it on the API's thread.
+  poseidon::In<int> trap_{
+      this, "trap", "", 0, [](const poseidon::Value& value) {
+        if (value == poseidon::Value{13}) {
+          block();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{std::get<std::int64_t>(value)});
+        return std::string_view{};
+      }};
 };
 
 // A node that cannot even be made: its constructor ends the process.

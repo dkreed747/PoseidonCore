@@ -100,6 +100,10 @@ std::vector<Answer> Client::get(const std::string& key, const std::string& paylo
   for (auto got = replies.recv(); std::holds_alternative<zenoh::Reply>(got); got = replies.recv()) {
     const auto& reply = std::get<zenoh::Reply>(got);
     const bool sent = reply.is_ok();
+    // The Core's own errors are plain text. Any other is Zenoh's, that time is up: no answer.
+    if (!sent && reply.get_err().get_encoding().as_string() != "text/plain") {
+      continue;
+    }
     answers.push_back(
         {.ok = sent,
          .payload =

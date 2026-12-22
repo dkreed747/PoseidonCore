@@ -27,6 +27,7 @@ struct Order {
   // Empty: nobody waits for it.
   std::move_only_function<void(const Taken&)> finish;
   Taken taken;
+  std::size_t bytes = 0;  // of a stop, held until it is answered
 };
 
 // Where the three kinds of threads meet: Zenoh's bring requests, the API thread answers them, and
@@ -50,11 +51,15 @@ class Exchange {
     std::uint64_t stops = 0;
   };
   static constexpr std::size_t kMaxWaiting = 16;               // requests, per operation
-  static constexpr std::size_t kMaxBytes = 8UL * 1024 * 1024;  // waiting, for one more command
+  static constexpr std::size_t kMaxReplies = 64;               // to stops, waiting to be sent
+  static constexpr std::size_t kMaxBytes = 8UL * 1024 * 1024;  // waiting, for one more command, or
+                                                               // for the reply to one more stop
 
   // Zenoh's threads. False, and the request is dropped, if it finds no room.
   [[nodiscard]] bool receive(Request request);
   // A stop goes straight to the tick, ahead of every order, also while the API thread is busy.
+  // A stop is never refused. While too many or too large ones wait for their reply, one more still
+  // stops, untold.
   void stop(Order order);
 
   // The API thread. The next thing to do: finish an order, or answer a request. Nothing if none
@@ -72,7 +77,7 @@ class Exchange {
   // nothing has changed.
   void publish(std::vector<Order> taken, std::shared_ptr<const msg::GetMissionStateReply> snapshot);
 
-  // Drops all that waits, and takes no more requests.
+  // Drops all that waits, and takes no more of anything.
   void close();
 
  private:
@@ -84,7 +89,8 @@ class Exchange {
   std::deque<Order> done_;
   std::shared_ptr<const msg::GetMissionStateReply> snapshot_;
   std::uint64_t stops_ = 0;
-  bool pending_ = false;  // a command is with the tick, or its outcome waits in `done_`
+  bool pending_ = false;   // a command is with the tick, or its outcome waits in `done_`
+  bool finished_ = false;  // the last work was to finish an order, so a request is next
   bool closed_ = false;
 };
 

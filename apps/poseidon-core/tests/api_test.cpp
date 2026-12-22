@@ -125,6 +125,24 @@ struct ApiTest : testing::Test {
     replied_on = answers[0].key;
     return reply;
   }
+  // Sends a request as it is. Its reply is read later: an empty one, if it never comes.
+  [[nodiscard]] auto send(const std::string& operation,
+                          const google::protobuf::Message& request) const {
+    zenoh::Session::GetOptions options;
+    options.payload = request.SerializeAsString();
+    return api.session().get(zenoh::KeyExpr{kPrefix + operation}, "",
+                             zenoh::channels::FifoChannel{1}, std::move(options));
+  }
+  template <class Reply>
+  static Reply received(const zenoh::channels::FifoHandler<zenoh::Reply>& replies) {
+    const auto got = replies.recv();
+    const auto* answer = std::get_if<zenoh::Reply>(&got);
+    Reply reply;
+    if (answer != nullptr && answer->is_ok()) {
+      reply.ParseFromString(answer->get_ok().get_payload().as_string());
+    }
+    return reply;
+  }
   msg::StartMissionReply start(std::uint32_t library_id) {
     msg::StartMissionRequest request;
     request.set_library_id(library_id);
@@ -834,15 +852,127 @@ TEST_F(ApiTest, StopsWhateverTheRequestCarries) {
 // A Core whose only plugin has an action that never returns from its tick, and one that never
 // returns from its stop.
 struct HungTest : ApiTest {
-  HungTest() : ApiTest{{.dir = HUNG_DIR, .plugins = HUNG_DIR "/plugins"}} {}
+  explicit HungTest(const std::string& platform = "platform.yaml")
+      : ApiTest{{.dir = HUNG_DIR, .plugins = HUNG_DIR "/plugins", .platform = platform}} {}
+  // An edit of the slow mission that holds the API's thread this long, in milliseconds. 13: for
+  // ever.
+  msg::EditTreeRequest trap(std::int64_t value) {
+    msg::EditTreeRequest request;
+    request.mutable_header()->set_client_id(client);
+    request.mutable_header()->set_request_id(std::string(16, 'h'));
+    request.set_library_id(library_id("slow"));
+    request.set_base_revision(1);
+    msg::PortBinding binding;
+    binding.set_port("trap");
+    binding.mutable_literal()->set_int_value(value);
+    *request.add_ops() = set(1, binding);
+    return request;
+  }
+  // The slow mission flies, and the API's thread hangs.
+  void fly_and_hang() {
+    EXPECT_EQ(start(library_id("slow")).outcome(), msg::OUTCOME_APPLIED);
+    EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+    EXPECT_FALSE(query<msg::EditTreeReply>(zenoh::KeyExpr{kPrefix + "tree/edit"},
+                                           trap(13).SerializeAsString()));
+  }
+};
+struct SlowSaveTest : HungTest {
+  SlowSaveTest() : HungTest{"keeps.yaml"} {}
 };
 
 // A hung tick answers nobody, a stop included. The watchdog ends the process, so that the
 // platform's command timeout and the container's restart policy can act.
+// A start is answered once its first tick has ended, so this one never is.
 TEST_F(HungTest, EndsTheCoreWhoseTickHangs) {
-  EXPECT_EQ(start(library_id("hang")).outcome(), msg::OUTCOME_APPLIED);
+  msg::StartMissionRequest request;
+  request.mutable_header()->set_client_id(client);
+  request.mutable_header()->set_request_id(std::string(16, 'h'));
+  request.set_library_id(library_id("hang"));
+  EXPECT_FALSE(query<msg::StartMissionReply>(zenoh::KeyExpr{kPrefix + "execution/start"},
+                                             request.SerializeAsString()));
   const int status = core.ended();
   EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << status;
+}
+
+// This file takes 0.4 s to compile, four periods. The tick does not wait for it.
+TEST_F(SlowSaveTest, KeepsTickingWhileASaveCompiles) {
+  std::uint32_t faults = 0;
+  std::uint32_t saves = 0;
+  // A tick that waits overruns every time. On a busy machine one may overrun by itself.
+  while (faults >= saves && saves < 5) {
+    msg::SaveTreeRequest request;
+    request.set_file(std::format(
+        "poseidon: 1\ntree: late{}\nroot: {{ type: Slow, ports: {{ trap: 400 }} }}\n", ++saves));
+    const auto began = std::chrono::steady_clock::now();
+    const auto saved = ask<msg::SaveTreeReply>("library/save", request);
+    EXPECT_GE(std::chrono::steady_clock::now() - began, 400ms);
+    EXPECT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
+    std::this_thread::sleep_for(200ms);  // a tick later, a tick that overran is a fault
+    faults = ask<msg::GetMissionStateReply>("execution/state").summary().fault_count();
+  }
+  EXPECT_LT(faults, saves);
+}
+
+// The mission flies, and the API's thread hangs in a plugin's check: a Core that ticks and cannot
+// be told anything but to stop. The same watchdog ends it.
+TEST_F(HungTest, EndsTheCoreWhoseApiHangs) {
+  fly_and_hang();
+  // The stop as every client sends it, once it has found the Core. Nobody is left to answer it.
+  const auto asked_at = std::chrono::steady_clock::now();
+  EXPECT_EQ(api.cores().size(), 1);
+  EXPECT_LT(std::chrono::steady_clock::now() - asked_at, 1s);
+  EXPECT_FALSE(query<msg::StopMissionReply>(zenoh::KeyExpr{kPrefix + "execution/stop"}, ""));
+  EXPECT_TRUE(refused_as.empty());  // and that is no error of the Core's
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_STOPPED);
+  const int status = core.ended();
+  EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << status;
+}
+
+// The same, and the Core is told to end. The mission stops first, whatever becomes of the API.
+TEST_F(HungTest, StopsTheMissionBeforeItWaitsForTheApi) {
+  std::filesystem::remove("stopped");
+  fly_and_hang();
+  kill(core.pid, SIGTERM);
+  EXPECT_NE(core.ended(), 0);
+  EXPECT_TRUE(std::filesystem::exists("stopped"));
+}
+
+// While the API's thread is busy, a start arrives and then a stop. The start never flies, not even
+// when it is sent again. Of the reads one too many is refused.
+TEST_F(HungTest, KeepsTheOrderOfWhatArrivesWhileTheApiIsBusy) {
+  msg::StartMissionRequest wanted;
+  wanted.mutable_header()->set_client_id(client);
+  wanted.mutable_header()->set_request_id(std::string(16, 'w'));
+  wanted.set_library_id(library_id("slow"));
+  msg::ListNodesRequest read;
+  *read.mutable_header() = wanted.header();
+  const auto held = send("tree/edit", trap(1000));
+  const auto overtaken = send("execution/start", wanted);
+  const auto stopped = send("execution/stop", msg::StopMissionRequest{});
+  std::vector<zenoh::channels::FifoHandler<zenoh::Reply>> reads;
+  reads.reserve(17);
+  for (int count = 0; count < 17; ++count) {
+    reads.push_back(send("catalog/nodes", read));
+  }
+  EXPECT_EQ(received<msg::StartMissionReply>(overtaken).header().code(), msg::RESULT_CODE_STOPPED);
+  EXPECT_EQ(received<msg::StopMissionReply>(stopped).outcome(), msg::OUTCOME_NO_EFFECT);
+  EXPECT_EQ(received<msg::StartMissionReply>(send("execution/start", wanted)).header().code(),
+            msg::RESULT_CODE_STOPPED);
+  EXPECT_EQ(received<msg::ListNodesReply>(reads.back()).header().code(), msg::RESULT_CODE_BUSY);
+  EXPECT_GT(received<msg::ListNodesReply>(reads.front()).nodes_size(), 0);
+}
+
+// Every tick of this mission takes 350 ms. A read is answered from the last one's snapshot.
+TEST_F(HungTest, AnswersReadsWhileATickIsSlow) {
+  EXPECT_EQ(start(library_id("slow")).outcome(), msg::OUTCOME_APPLIED);
+  const auto asked_at = std::chrono::steady_clock::now();
+  for (int reads = 0; reads < 20; ++reads) {
+    EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().state(),
+              msg::MISSION_STATE_RUNNING);
+  }
+  EXPECT_LT(std::chrono::steady_clock::now() - asked_at, 2s);  // one a tick would take 7 s
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
 }
 
 // A client whose link is up and which reads nothing: megabytes of replies to it wait, and the

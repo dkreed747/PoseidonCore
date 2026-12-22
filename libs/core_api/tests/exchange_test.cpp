@@ -146,17 +146,57 @@ TEST_F(ExchangeTest, RefusesARequestTooManyAndStillTakesOtherOperationsAndStops)
   EXPECT_TRUE(ask("edit", Turn::Command, 1));  // there is room again
 }
 
-TEST_F(ExchangeTest, DropsAllThatWaitsOnceClosed) {
+// To drop a query is to send on its link, so it must not happen while the tick could wait for it.
+TEST_F(ExchangeTest, DropsAllThatWaitsOnceClosedAndNotUnderItsLock) {
+  std::future<void> look;
+  bool unlocked = false;
+  std::shared_ptr<void> query{nullptr, [this, &look, &unlocked](std::nullptr_t) {
+                                look = std::async(std::launch::async,
+                                                  [this] { (void)exchange.snapshot(); });
+                                unlocked = look.wait_for(5s) == std::future_status::ready;
+                              }};
   exchange.send(order("done", Edit{}));
   tick();
   exchange.send(order("sent", Edit{}));
   exchange.stop(order("stop", Stop{}));
-  EXPECT_TRUE(ask("read", Turn::Any));
+  EXPECT_TRUE(exchange.receive({.answer = [held = std::move(query)](std::uint64_t) {}}));
   exchange.close();
-  exchange.stop(order("late", Stop{}));
+  EXPECT_TRUE(unlocked);
   EXPECT_EQ(work(), Names{});
-  EXPECT_EQ(tick(), Names{});
+
   EXPECT_FALSE(ask("late", Turn::Any));
+  exchange.stop(order("late", Stop{}));
+  exchange.send(order("late", Edit{}));
+  EXPECT_EQ(tick(), Names{});
+  std::vector<Order> taken;
+  taken.push_back(order("late", Edit{}));
+  exchange.publish(std::move(taken), nullptr);
+  EXPECT_EQ(work(), Names{});
+}
+
+// More stops than can be told of. The last still stops, and the reads get their turn.
+TEST_F(ExchangeTest, AFloodOfStopsAllStopAndHoldUpNoRead) {
+  for (std::size_t count = 0; count < Exchange::kMaxReplies + 1; ++count) {
+    exchange.stop(order("stop", Stop{}));
+  }
+  EXPECT_EQ(tick().size(), Exchange::kMaxReplies + 1);
+  EXPECT_TRUE(ask("read", Turn::Any));
+  const Names done = work();
+  EXPECT_EQ(done.size(), Exchange::kMaxReplies + 1);  // all but one stop, and the read
+  EXPECT_EQ(done.at(1), "read");
+  exchange.send(order("start", Start{}));
+  EXPECT_EQ(tick(), Names{});  // the stop nobody was told of counts too
+}
+
+// What its client sent is held until a stop is answered.
+TEST_F(ExchangeTest, StopsForAStopTooLargeToHoldAndLetsGoOfIt) {
+  for (const char* name : {"first", "second", "third"}) {
+    Order large = order(name, Stop{});
+    large.bytes = Exchange::kMaxBytes / 2;
+    exchange.stop(std::move(large));
+  }
+  EXPECT_EQ(tick(), (Names{"first", "second", "third"}));
+  EXPECT_EQ(work(), (Names{"first", "second"}));
 }
 
 TEST_F(ExchangeTest, AReplyComesAfterTheSnapshotOfItsTick) {

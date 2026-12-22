@@ -18,7 +18,7 @@
 namespace poseidon {
 namespace {
 
-// Bytes of a file that a client saves: it is compiled between two ticks, and at every start.
+// Bytes of a file that a client saves. Every start compiles it again.
 constexpr std::size_t kMaxFile = 65536;
 
 // What names a mission file, here and in the store.

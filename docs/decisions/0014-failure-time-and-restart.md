@@ -33,6 +33,7 @@ flowchart LR
 ```mermaid
 flowchart LR
   tick["Tick thread"] -->|"beat, once a tick"| dog["Watchdog thread"]
+  api["API thread"] -->|"beat, five times as long"| dog
   dog -->|"two looks, no beat"| abort["abort"]
   abort --> platform["Platform: command timeout"]
   abort --> restart["Container: restart"]
@@ -40,7 +41,7 @@ flowchart LR
 
 | # | Decision | Why |
 | --- | --- | --- |
-| 11 | A thread in `poseidon-core` aborts the process 1 to 1.5 times `watchdog_seconds` after the last tick. Default 2, from 0.5 to 3600, no off switch | The API runs on the tick thread, so a hung tick answers nothing. Only another thread can act, and all it can safely do is end the process |
+| 11 | A thread in `poseidon-core` aborts the process 1 to 1.5 times `watchdog_seconds` after the last tick. Default 2, from 0.5 to 3600, no off switch. It watches the API's thread too, for five times as long (ADR 0008) | A hung tick commands nothing and applies no stop. Only another thread can act, and all it can safely do is end the process |
 | 12 | It looks twice, half the limit apart, and needs both looks to find no beat | A suspended process wakes with its watchdog thread first |
 | 13 | It is made before the engine, starts counting at the first tick, and guards the headless flight too | A slow start is no hang. A node whose stop blocks at shutdown is. A hung flight in CI fails in seconds |
 | 14 | A tick that runs past its period skips the ticks it ran over, and raises a fault, `the tick overran its period: N skipped` | Catching up sends a burst of commands built from one stale reading |
