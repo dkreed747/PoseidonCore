@@ -8,7 +8,7 @@ Before you start
 ----------------
 
 You need Docker and a clone of the repository. From its root, build the Core's image, and the image
-that plugins are built in:
+that plugins are built in. The first time takes several minutes, as it builds and tests the whole Core:
 
 .. literalinclude:: ../../plugins/example/fly.sh
    :language: sh
@@ -133,8 +133,6 @@ Fly the mission in the built-in simulator, as fast as the machine can. It prints
    :start-after: # docs: fly
    :end-before: # docs: end fly
 
-Next: :doc:`guide/behavior`.
-
 Name it
 -------
 
@@ -145,3 +143,5 @@ beside this one, change:
 - In the source, the node names in ``POSEIDON_PLUGIN`` and the type name ``example.Band``.
 
 Or take ``libposeidon_example.so`` out of ``deploy/plugins/``.
+
+Next: :doc:`guide/behavior`.

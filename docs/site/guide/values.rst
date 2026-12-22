@@ -2,7 +2,7 @@ How long a value is good
 ========================
 
 A read gives the latest value, however old, until its key's max age has passed. When that is too long
-for you, ask for the age. In ``src/winch.cpp``, after the behavior:
+for you, ask for the age. In ``src/winch.cpp``, above the last line:
 
 .. literalinclude:: ../../../plugins/example/src/winch.cpp
    :language: cpp

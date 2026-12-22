@@ -49,16 +49,34 @@ Stop the Core:
    :start-after: # docs: down
    :end-before: # docs: end down
 
+The Core keeps the last platform file for as long as ``PLATFORM`` is set. To go back, ``unset PLATFORM``
+and delete the winch's files from the clone's ``deploy/plugins/``, ``deploy/config/`` and
+``deploy/trees/``.
+
+Change it
+---------
+
+**Stop the Core before you copy a plugin.** A new ``.so`` over one that is loaded kills the Core. So:
+build and test, stop the Core, run the ``cp`` lines above, start it again. A new or changed file in
+``deploy/trees/`` or ``deploy/config/`` also needs a restart.
+
 When it does not work
 ---------------------
 
-==================================================  =============================================
-The Core says                                       Do
-==================================================  =============================================
-``warning: no Io declares 'winch.cable'``           Name the ``Io`` in the platform file, here
-                                                    ``winch: {}``
-``input port 'cable' has no value``                 The ``Io`` is silent, or did not push before its
-                                                    constructor returned
-``built for Forge ABI 12, this Core is 13``         Build both images again, then the plugin
-``node 'MoveCable' is already registered``          Two plugins in ``deploy/plugins/`` share it
-==================================================  =============================================
+A served Core says what is wrong in its log. A headless one prints it:
+
+.. literalinclude:: ../../../plugins/example/fly.sh
+   :language: sh
+   :start-after: # docs: logs
+   :end-before: # docs: end logs
+
+===================================================  ========================================================
+It says                                              Do
+===================================================  ========================================================
+``needs key 'winch.cable', which nothing declares``  Name the ``Io`` in the platform file: ``winch: {}``
+``warning: no Io declares 'nav.current'``            Nothing, unless your mission uses that key
+``input port 'cable' has no value``                  The ``Io`` is silent, or did not push when it was made
+``built for Forge ABI <n>, this Core is <m>``        Build both images again, then the plugin
+``node 'MoveCable' is already registered``           Two plugins in ``deploy/plugins/`` share it
+``no saved tree is 'winch'``                         Copy it to ``deploy/trees/``, and restart the Core
+===================================================  ========================================================

@@ -2,7 +2,8 @@ Progress that survives
 ======================
 
 An operator can edit a mission while it flies, and a mission can stop halfway. What must not be done
-twice goes in a ``State``, which the Core keeps for the node. In ``src/winch.cpp``, next:
+twice goes in a ``State``, which the Core keeps for the node. In ``src/winch.cpp``, above the last
+line:
 
 .. literalinclude:: ../../../plugins/example/src/winch.cpp
    :language: cpp

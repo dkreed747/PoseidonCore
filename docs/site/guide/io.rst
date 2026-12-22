@@ -2,7 +2,7 @@ A platform adapter
 ==================
 
 An ``Io`` joins the Core to a device or a vehicle. It pushes telemetry in and carries commands out. In
-``src/winch.cpp``, next:
+``src/winch.cpp``, above the last line:
 
 .. literalinclude:: ../../../plugins/example/src/winch.cpp
    :language: cpp
@@ -36,8 +36,21 @@ The Core dies                    Cannot help. The device, or its controller, mus
                                  it hears nothing
 ===============================  ================================================================
 
-"Every sample" in :doc:`../forge/io` shows an ``Io`` with a thread, and what to do when nodes need each
-sample and not only the latest.
+When nodes need each sample and not only the latest, see "Every sample" in :doc:`../forge/io`. Its
+``heard`` is what a thread of the device would call, under a lock.
+
+A struct on a key
+-----------------
+
+The winch's keys hold a number. For a struct ``T`` with its ``POSEIDON_STRUCT`` line:
+
+======================  ====================================================================
+In                      Write
+======================  ====================================================================
+The key's declaration   ``poseidon::type_of<T>()`` in place of ``poseidon::Type::Float``
+A push                  ``ingest_->push("winch.state", T{...})``
+``send``                ``poseidon::from_value<T>(*value)``, once ``value`` is not null
+======================  ====================================================================
 
 Test it
 -------

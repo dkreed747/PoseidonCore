@@ -60,6 +60,10 @@ docker compose -f "$POSEIDON/deploy/compose.yaml" up --detach poseidon-core
 docker compose -f "$POSEIDON/deploy/compose.yaml" run --rm poseidon start winch --watch
 # docs: end serve
 
+# docs: logs
+docker compose -f "$POSEIDON/deploy/compose.yaml" logs poseidon-core
+# docs: end logs
+
 # docs: down
 docker compose -f "$POSEIDON/deploy/compose.yaml" down
 # docs: end down
