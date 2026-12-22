@@ -153,9 +153,10 @@ What `successes` does to a `Parallel` of three children:
 - A value that fails the port's check fails the node with a fault. A literal is checked when the
   mission is compiled or edited, before it flies.
   `EngineTest.APortsCheckRefusesALiteralAtCompileAndAKeysValueAtTheTick`
-- One node at a time commands a key. In the tick in which it ends or is stopped, the next step may
-  write the key too, and the Io gets the last value. So two survey legs in a row fly.
-  `EngineTest.ACommandPassesToTheNextNodeInTheTickInWhichItsWriterEnds`
+- In one tick, one running node commands a key. If it ends or is stopped in that tick, the next step
+  may write the key too, and the Io gets the last value. So two survey legs in a row fly.
+  `EngineTest.ACommandPassesToTheNextNodeInTheTickInWhichItsWriterEnds`,
+  `EngineTest.ANodeThatTookACommandOverKeepsItWhileItRuns`
 - Any other second write in a tick throws, which fails the node that made it. Two children of a
   `Parallel` cannot both write one setpoint, whichever comes first and also if one of them has ended.
   `EngineTest.TwoChildrenOfAParallelClashOverACommandInEitherOrder`,
@@ -205,5 +206,6 @@ flowchart LR
 | --- | --- |
 | A bound on how long one node may run | The watchdog bounds the whole tick |
 | That samples pushed together are latched together | Each key is latched alone |
+| That two running nodes which command one key in alternate ticks are refused | Only the writes of one tick are compared (#241) |
 | That a node is destroyed when its run ends | It is kept until the next tree starts. Release things in `on_stop` |
 | Progress across a restart | The Core knows only that a mission was interrupted (#35) |

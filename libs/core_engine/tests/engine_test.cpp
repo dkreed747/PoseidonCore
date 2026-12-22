@@ -539,6 +539,7 @@ TEST_F(EngineTest, TwoChildrenOfAParallelClashOverACommandInEitherOrder) {
   for (const auto& [one, other] : std::vector<std::pair<NodeDef, NodeDef>>{{go_to(5), go_to(-5)},
                                                                            {once, go_to(5)},
                                                                            {deep, go_to(5)},
+                                                                           {once, deep},
                                                                            {once, once},
                                                                            {go_to(5), again}}) {
     for (const auto& children : {std::vector{one, other}, std::vector{other, one}}) {
@@ -548,6 +549,14 @@ TEST_F(EngineTest, TwoChildrenOfAParallelClashOverACommandInEitherOrder) {
       EXPECT_TRUE(faulted("written twice"));
     }
   }
+}
+
+TEST_F(EngineTest, ANodeThatTookACommandOverKeepsItWhileItRuns) {
+  const NodeDef once = node("Drive", {{"runs", false}});
+  start(node("Sequence", {}, {once, node("Group", {}, {go_to(5), go_to(-5)})}));
+  tick();
+  EXPECT_TRUE(faulted("written twice"));
+  EXPECT_EQ(platform.speed, 1.0);
 }
 
 // Group stands for a plugin's own composite that runs children together.
