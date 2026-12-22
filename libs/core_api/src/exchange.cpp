@@ -51,7 +51,7 @@ std::optional<Exchange::Work> Exchange::next(const std::stop_token& ended,
   ready_.wait_for(lock, ended, patience, [this, &chosen] {
     chosen = waiting_.end();  // again: a request that came moves it
     if (!snapshot_) {
-      return !done_.empty();
+      return false;
     }
     chosen = std::ranges::find(waiting_, Turn::First, &Request::turn);
     if (chosen == waiting_.end()) {

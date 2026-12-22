@@ -39,7 +39,7 @@ class Exchange {
   // Which requests go first, and which wait.
   enum class Turn : std::uint8_t {
     First,   // ahead of all others
-    Any,     // as they arrive. A read: it never waits for the tick
+    Any,     // as they arrive. A read: it never waits for the tick, but for the first
     Command  // as they arrive, and not while an order waits for the tick
   };
   struct Request {
