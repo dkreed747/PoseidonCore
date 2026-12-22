@@ -19,6 +19,8 @@ Manifests
 
 .. doxygenstruct:: poseidon::IoManifest
 
+.. doxygenstruct:: poseidon::LinkManifest
+
 .. doxygenfunction:: poseidon::manifest
 
 .. doxygenfunction:: poseidon::make

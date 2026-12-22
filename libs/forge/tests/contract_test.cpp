@@ -389,4 +389,19 @@ TEST(Registry, RejectsDuplicateAndUnusableIo) {
     EXPECT_THROW(registry.add(sim("bad", bad)), std::invalid_argument) << bad.description;
   }
 }
+
+TEST(Registry, RejectsDuplicateAndUnusableLinks) {
+  Registry registry;
+  const auto none = [](Mesh& /*mesh*/, const Settings& /*settings*/) {
+    return std::unique_ptr<Link>{};
+  };
+  registry.add(LinkManifest{.name = "radio", .description = "", .make = none});
+  EXPECT_EQ(registry.links().size(), 1);
+  for (const LinkManifest& bad :
+       {LinkManifest{.name = "radio", .description = "a second", .make = none},
+        LinkManifest{.name = "", .description = "no name", .make = none},
+        LinkManifest{.name = "modem", .description = "no factory", .make = nullptr}}) {
+    EXPECT_THROW(registry.add(bad), std::invalid_argument) << bad.description;
+  }
+}
 }  // namespace

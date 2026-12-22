@@ -33,6 +33,7 @@
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/library.hpp"
 #include "poseidon/core/restart_record.hpp"
+#include "poseidon/core/team/team.hpp"
 #include "poseidon/core/yaml.hpp"
 #include "poseidon/version.hpp"
 
@@ -125,16 +126,19 @@ T setting(const Settings::value_type& entry, const Type& type) {
 }
 
 // Every setting the `core` map may hold.
-constexpr std::array<std::string_view, 10> kCoreSettings{
-    "id",    "name",    "fallback", "max_seconds", "watchdog_seconds",
-    "state", "restart", "track",    "plugins",     "real_time"};
+constexpr std::array<std::string_view, 11> kCoreSettings{
+    "id",    "name",    "fallback",  "max_seconds", "watchdog_seconds", "state", "restart",
+    "track", "plugins", "real_time", "number"};
 
-// The configuration file: the settings of each Io under its name, and the Core's under `core`.
+// The configuration file: the settings of each Io under its name, the Core's under `core`, and
+// those of each link, by the name the file gives it, under `links`.
 struct Config {
   explicit Config(const std::string& path)
       : ios{path.empty() ? IoSettings{} : checked(io_settings_from_yaml(slurp(path)), path)},
-        core{std::exchange(ios["core"], {})} {
+        core{std::exchange(ios["core"], {})},
+        links{std::exchange(ios["links"], {})} {
     ios.erase("core");
+    ios.erase("links");
     for (const auto& entry : core) {
       if (!std::ranges::contains(kCoreSettings, entry.first)) {
         throw std::runtime_error("unknown core setting '" + entry.first + "'");
@@ -143,7 +147,24 @@ struct Config {
   }
   IoSettings ios;
   Settings core;
+  Settings links;
 };
+
+// The links of the platform file, which speak from now on.
+Team team(const Registry& registry, const Config& config) {
+  std::int64_t number = 0;
+  if (const auto found = config.core.find("number"); found != config.core.end()) {
+    number = setting<std::int64_t>(*found, Type::Int);
+  }
+  constexpr std::int64_t kMost = 254;
+  const std::int64_t least = config.links.empty() ? 0 : 1;
+  if (number < least || number > kMost) {
+    throw std::runtime_error(
+        "links need the core setting 'number', from 1 to 254 and another one for each robot");
+  }
+  return {registry, config.links, static_cast<std::uint8_t>(number),
+          [](const std::string& line) { std::cerr << line + '\n'; }};
+}
 
 // The folder whose plugins this Core loads: $POSEIDON_PLUGINS, or lib/poseidon/plugins beside the
 // installed bin/. The core setting `plugins` names another folder beside that one, so the platform
@@ -191,6 +212,9 @@ Registry chosen(const Registry& loaded, const Config& config) {
       std::cerr << "io " << platform.name
                 << " is loaded but does not run: the platform file names others\n";
     }
+  }
+  for (const LinkManifest& link : loaded.links()) {
+    named.add(link);
   }
   warn_unprovided(named);
   return named;
@@ -546,6 +570,10 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
     }
   }
   const std::string platform = paths.size() > 2 ? paths[2] : "";
+  if (!config.links.empty()) {
+    std::cerr << "the links of the platform file stay closed: only a Core that serves the API "
+                 "opens them\n";
+  }
   const Registry registry = chosen(loaded, config);
   const TreeDef mission = whole(registry, library, paths[0]);
   Tree tree = checked(compile(mission, registry), paths[0]);
@@ -639,6 +667,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
           watchdog.limit(),
           [&watchdog] { watchdog.beat_api(); },
           [&record, patience] { record.settle(patience); }};
+  const Team links = team(registry, config);
   watchdog.beat();  // from here a start that hangs, in a fallback node's constructor, is ended
   recover(engine, record, wait, patience);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
@@ -723,6 +752,9 @@ int main(int argc, char** argv) {
     }
     for (const IoManifest& platform : registry.ios()) {
       std::cout << "io " << platform.name << '\n';
+    }
+    for (const LinkManifest& link : registry.links()) {
+      std::cout << "link " << link.name << '\n';
     }
     return 0;
   } catch (const std::exception& error) {

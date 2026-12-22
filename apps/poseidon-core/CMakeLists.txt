@@ -1,6 +1,6 @@
 add_executable(poseidon-core src/main.cpp)
 target_link_libraries(poseidon-core PRIVATE Poseidon::core_api Poseidon::core_library
-  Poseidon::core_yaml)
+  Poseidon::core_team Poseidon::core_yaml)
 install(TARGETS poseidon-core)
 add_test(NAME poseidon_core_runs COMMAND poseidon-core)
 set_tests_properties(poseidon_core_runs PROPERTIES
@@ -211,6 +211,19 @@ file(WRITE ${api}/core.json5
   "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
 file(WRITE ${api}/client.json5
   "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
+
+# A robot with links has a number, and a headless flight leaves them closed, of any type.
+file(WRITE ${api}/unnumbered.yaml "core: { ${named} }\nlinks: { rf: { type: laser } }\n")
+add_test(NAME poseidon_core_refuses_links_without_a_number
+  COMMAND poseidon-core ${api}/unnumbered.yaml)
+set_tests_properties(poseidon_core_refuses_links_without_a_number PROPERTIES
+  RESOURCE_LOCK api_port PASS_REGULAR_EXPRESSION "links need the core setting 'number'"
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;ZENOH_CONFIG=${api}/core.json5")
+add_test(NAME poseidon_core_leaves_links_closed_in_a_headless_flight
+  COMMAND poseidon-core ${api}/trees/hop.yaml closed.csv ${api}/unnumbered.yaml)
+set_tests_properties(poseidon_core_leaves_links_closed_in_a_headless_flight PROPERTIES
+  PASS_REGULAR_EXPRESSION "stay closed.*mission succeeded"
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
 
 # A Core whose one plugin has an action that never returns from a tick, one that never returns
 # from its stop, and one that is only slow. The watchdog must end the first two, flying headless

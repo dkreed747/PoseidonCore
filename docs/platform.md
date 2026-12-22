@@ -300,6 +300,23 @@ const marine::LocalPosition2D way = marine::to_local(geo_position(ctx), contact.
 const marine::LocalPosition2D there{.north = here.north + way.north, .east = here.east + way.east};
 ```
 
+### Links to other robots
+
+`links` in the platform file names the ways to other robots, any number of them, each with a `type`
+from a plugin and that link's own settings. Trees never see them.
+
+```yaml
+core: { number: 2 }   # with its id and name. From 1 to 254, another one for each robot
+links:
+  rf: { type: modem, every: 0.5 }
+```
+
+- The Core says whom it hears: `link rf: hears robot 3`. That is all links do so far: beacons (#50) and
+  shared topics (#171) come next.
+- Links open in a Core that serves the API only. A headless flight leaves them closed, with
+  `real_time` too.
+- To write one: `docs/site/guide/link.rst`.
+
 ## Plugging in another platform
 
 A platform is the Ios that run: one that declares `uuv::platform()` or `marine::platform()`, or several small ones that
