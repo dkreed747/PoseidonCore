@@ -45,7 +45,7 @@ message StopMissionRequest {
 | --- | --- | --- |
 | 16 | How urgent a command is | **D** One number on every operation, `within_s`. A stop has the smallest. The mesh has no other notion of urgent |
 | 17 | Which way | **D** The best one (ADR 0019), and every link and path at once when that may be too late. A default: it may be when three times the path's expected time is more than the time left, or there is no path. Each robot on the way decides again with the time that is left |
-| 18 | Which first, and how many | The command with the smallest `within_s`, and among equals the newest. So a fresh stop goes before one that has waited for a robot out of reach. On a slow link commands come before values, but not in two turns in a row while a value waits. A robot holds one stop for each target (row 23) and at most 16 other commands, and refuses more |
+| 18 | Which first, and how many | The command with the smallest `within_s`, and among equals the newest. So a fresh stop goes before one that has waited for a robot out of reach. On a slow link commands come before values, but not in two turns in a row while a value waits. A robot sends one stop for each target (row 23). It holds at most 16 other commands and refuses more |
 | 19 | A lost frame | Each robot that holds a command repeats it once a turn, until it sees the reply or the time is over |
 
 So a start and a stop follow one rule. The prototype sent a command to a UUV, 400 times for each
@@ -67,9 +67,9 @@ The first three rows are with 10% of the frames lost. The order in row 18 was no
 | 20 | What it is | **D** The end of a mission, not an emergency stop. The Core ticks too slowly for that. Emergency stopping is the platform's full responsibility (`docs/platform.md`), and the CLI and the docs never promise it |
 | 21 | From whom | Anyone, always (ADR 0003) |
 | 22 | Its exceptions, all of them | It is always offered, whatever the path. It is never too old, never dropped for having no path, and wins a doubt about the order (row 11). In all else it is a command with a small `within_s` |
-| 23 | Until when | **D** Until the robot confirms it or the operator calls it off. The operator sees "not confirmed". A robot keeps only the newest stop for each target, and the reply to that one confirms the older ones it replaced. While nobody has a path to the robot, repeats thin out to one turn in eight |
-| 24 | Calling it off | By who gave it, or who holds control. One from an operator who is not listed (number 0) only by who holds control, since all of those share the number. That goes every way as a command of its own, and each robot that holds the stop drops it. One out of reach may still deliver it, and the CLI says so |
-| 25 | A stop that arrives late | **D** A start given later wins over an older stop: that mission goes on, and the reply says so. Anything else the stop ends, a fallback too. ADR 0012 row 19 stands: a stop given directly has no age and always works. Whoever starts a mission on a robot sees the stops that wait for it |
+| 23 | Until when | **D** Until the robot confirms it or the operator calls it off. The operator sees "not confirmed". For each target a robot sends only the newest stop it holds, and the reply to that one confirms the older ones. It keeps one older stop for each operator, unsent, in case the newest is called off. While nobody has a path to the robot, repeats thin out to one turn in eight |
+| 24 | Calling it off | By who gave it, or who holds control. One from an operator who is not listed (number 0) only by who holds control, since all of those share the number. That goes every way as a command of its own, and each robot that holds the stop drops it and does not take it again. If it holds an older one from somebody else, it sends that one from then on. So nobody loses their stop by another's call. One out of reach may still deliver it, and the CLI says so |
+| 25 | A stop that arrives late | **D** A start given later wins over an older stop: that mission goes on, its fallback included, and the reply says so. Anything else the stop ends, also a fallback that no later start led to. ADR 0012 row 19 stands: a stop given directly has no age and always works. Whoever starts a mission on a robot sees the stops that wait for it |
 
 ### Two commands that waited
 
