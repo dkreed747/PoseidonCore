@@ -28,7 +28,7 @@ flowchart LR
 | 11 | A field the reader does not know, or a repeated one, is an error | `port:` for `ports:` would drop the bindings in silence. yaml-cpp kept the first or the last, depending on the call |
 | 12 | The writer quotes every string and gives every float a `.` or an exponent. The round-trip tests compare definitions with `==` | A literal comes back with the type it left with |
 | 13 | A reader error names the node by the compiler's ID, its type and the line | Reader and compiler errors point at the same node |
-| 14 | A file is one document, at most 1 MiB, 10 000 nodes, 100 levels and a million values, counted through aliases. A value over 100 deep or a type name over 16 wrappers is refused. Expansion has the same node and depth caps | A 600 byte file of nested aliases is refused in milliseconds, and a file cannot run the stack out |
+| 14 | A file is one document, at most 1 MiB, 10 000 nodes and 100 levels, counted through aliases. A value over 100 deep or a type name over 16 wrappers is refused. Expansion has the same node and depth caps | A 600 byte file of nested aliases is refused in milliseconds, and a file cannot run the stack out |
 
 ## Subtrees and the library
 
@@ -41,6 +41,6 @@ flowchart LR
 | 19 | An interface default is a literal, inputs only. `expand` holds a use's bindings to its interface ports, and `compile` a node's to its own, both through `fit_binding` | A world key is reached by leaving the inner port unbound. The error names the use, not a node inside, but for row 19a. One rule, so the two cannot disagree |
 | 19a | A subtree may pass an optional input to a port that needs a value. It is saved, and a use that leaves the input out is refused, by an error that names the node inside | One subtree serves nodes that need the value and nodes that have none, such as a behavior's depth on two kinds of vehicle |
 | 20 | No `requires` list | The compiler already rejects a tree whose nodes need a key nothing provides |
-| 21 | `Library` is a map of name to `TreeDef`. The hand-written files come from `$POSEIDON_TREES`, else `/var/lib/poseidon/trees`, and are saved from there (ADR 0005, rows 11 to 16) | Format, storage and expansion do not know each other. A database keeps text, not trees (#57) |
-| 22 | A library entry that cannot be read, is no tree or has a node type's name is reported and left out. A `$POSEIDON_TREES` that is no directory stops the Core | One bad file must not stop boot. A wrong path is a mistake to fix on the bench |
+| 21 | `Library` is a map of name to `TreeDef`. The hand-written files come from `$POSEIDON_TREES`, else `/var/lib/poseidon/trees`, and what is saved from the store (ADR 0005, rows 11 to 21) | Format, storage and expansion do not know each other. A database is another `Store` (#57) |
+| 22 | A library entry that cannot be read or is no tree is reported, and a start of its name says why (ADR 0005, row 17). One with a node type's name is left out. A `$POSEIDON_TREES` that is no directory stops the Core | One bad file must not stop boot. A wrong path is a mistake to fix on the bench |
 | 23 | The headless Core writes the mission as flown beside the track (`track.csv.yaml`) | Track IDs count nodes after expansion |

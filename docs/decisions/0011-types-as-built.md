@@ -64,7 +64,7 @@ flowchart LR
 | # | Decision | Why |
 | --- | --- | --- |
 | 26 | **D** A port read lends a `const T&`, good until the tick ends. A node that wants the value longer copies it | A value is converted once per write and plugin, however many nodes read it. The compiler does not catch a node that keeps the reference. AddressSanitizer does for a key, as a debug build moves every value between ticks, but not for a literal |
-| 27 | A write makes one `Stored`, which the slot, its events and every reader share. One that is overwritten is kept until the next tick starts | Nothing changes under a reader, so nobody needs a copy. A literal and a failsafe are a `Stored` too, so they are lent by the same rule |
+| 27 | A write makes one `Stored`, which the slot, its events and every reader share. One that is overwritten is kept until the next tick starts | Nothing changes under a reader, so nobody needs a copy. A literal is a `Stored` too, so it is lent by the same rule |
 | 28 | The conversions sit in the `Stored`, each under an address inside the plugin that made it | No C++ layout crosses a `.so`: two plugins may lay out one type differently |
 | 29 | `coerce` takes its value by value and fits it in place | One function says what fits. A second, quicker check beside it could come to disagree |
 | 30 | Bulk stays in the plugin: past about 100,000 numbers, an image, a grid or raw sonar, publish what was found in it | A number in a list takes 40 bytes, and each is checked at every write |

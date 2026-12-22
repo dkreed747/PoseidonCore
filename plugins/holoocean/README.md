@@ -32,9 +32,9 @@ On Windows with Docker Desktop, from the repository root in Git Bash. Linux is n
 
 For two vehicles in one world, give step 2 `two.json` in place of `world.json`, and step 5
 `PLATFORM=holoocean.yaml SECOND=holoocean-second.yaml docker compose -f deploy/compose.yaml --profile team up`.
-Commands then name a Core: `poseidon --core auv2 start demo`. Stop both with `--profile team down`: a
-plain `down` leaves the second one flying, out of reach. Nothing keeps the two apart: send
-them to different places.
+Commands then reach both with `CLIENT=team.json5` in front, and name a Core:
+`poseidon --core auv2 start demo`. Stop both with `--profile team down`: a plain `down` leaves the
+second one flying. Nothing keeps the two apart: send them to different places.
 
 To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second.
 It does not say which behavior ran, so `demo/plot.py` cannot draw it.
@@ -90,8 +90,12 @@ replaces a lost one, and either half can restart at any time.
 
 | | Fields | When |
 | --- | --- | --- |
-| Core to bridge | vehicle, heading, speed, depth, payload `0` or `1`. `nan` is not commanded | Every tick |
+| Core to bridge | vehicle, heading, speed, depth, payload `0` or `1` | Every tick |
 | Bridge to Core | north, east, depth, heading, speed, engaged, battery, payload, connected | Every tick of the world, 30 Hz |
+
+While nobody commands, the adapter sends what is safe: `auv1 nan 0 0 0`. That is stop, surface and
+payload off, and `nan` holds the heading. Each field is so on its own, and a setpoint that is not a
+number counts as not commanded.
 
 The bridge does not say how its vehicle turns, nor the current (#221). So the Io reports the
 `HoveringAUV`'s `autopilot.min_speed` and `autopilot.turn_rate` itself, and no `nav.current`.

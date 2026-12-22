@@ -95,8 +95,9 @@ struct Contact {
 };
 POSEIDON_STRUCT(Contact, "marine.Contact", id, position, course, speed)
 
-// How long a key of the domain stays in force, in seconds. A setpoint the tree stops writing
-// holds that long, then becomes its failsafe.
+// How long a key of the domain stays in force, in seconds. A setpoint that a flying tree stops
+// writing holds that long, then nobody commands it. The Io then does what is safe, and what that
+// has to be stands with each service's commands below. Behaviors rely on it.
 inline constexpr double kMaxAge = 1;
 
 // The keys of one service, or of several: what an IoManifest takes. An Io for two services
@@ -128,9 +129,9 @@ inline Keys nav() {
           .commands = {}};
 }
 
-// The failsafe is stop. Heading has none, so the platform holds the heading it has. `min_speed`
-// and `turn_rate` say what the vehicle can do: together they are the tightest circle it can fly.
-// They describe the vehicle, so they do not age: an Io may report them once.
+// While nobody commands a speed, an Io stops the vehicle. What it does without a heading is its
+// choice. `min_speed` and `turn_rate` say what the vehicle can do: together they are the tightest
+// circle it can fly. They describe the vehicle, so they do not age: an Io may report them once.
 inline Keys autopilot() {
   return {
       .telemetry =
@@ -143,10 +144,10 @@ inline Keys autopilot() {
                "The slowest it steers at, m/s through the water. 0: it turns on the spot"),
            poseidon::telemetry("autopilot.turn_rate", poseidon::Type::Float,
                                "How fast it always turns at that speed, degrees/s. Rounded down")},
-      .commands = {poseidon::command("autopilot.heading", poseidon::Type::Float, "Degrees true",
-                                     kMaxAge, std::nullopt),
-                   poseidon::command("autopilot.speed", poseidon::Type::Float,
-                                     "Speed through the water, m/s", kMaxAge, 0.0)}};
+      .commands = {
+          poseidon::command("autopilot.heading", poseidon::Type::Float, "Degrees true", kMaxAge),
+          poseidon::command("autopilot.speed", poseidon::Type::Float,
+                            "Speed through the water, m/s", kMaxAge)}};
 }
 
 inline Keys engineering() {
@@ -155,12 +156,12 @@ inline Keys engineering() {
           .commands = {}};
 }
 
-// The failsafe is payload off.
+// While nobody commands the payload, an Io turns it off.
 inline Keys payload() {
   return {.telemetry = {poseidon::telemetry("payload.active", poseidon::Type::Bool,
                                             "The payload is on", kMaxAge)},
           .commands = {poseidon::command("payload.enable", poseidon::Type::Bool,
-                                         "Turn the payload on", kMaxAge, false)}};
+                                         "Turn the payload on", kMaxAge)}};
 }
 
 inline Keys comms() {

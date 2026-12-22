@@ -10,6 +10,40 @@
 namespace poseidon {
 namespace {
 
+constexpr std::size_t kMaxSize = 4U << 20U;  // bytes, about, of all keys and bindings
+constexpr std::size_t kEntry = 16;           // of one that is empty
+
+std::size_t size_of(const Value& value);
+std::size_t size_of(const Type& type) {
+  std::size_t size = kEntry + type.name.size();
+  for (const Type& item : type.item) {
+    size += size_of(item);
+  }
+  for (const FieldSpec& field : type.fields) {
+    size += field.name.size() + size_of(field.type) + size_of(field.fallback);
+  }
+  for (const std::string& symbol : type.symbols) {
+    size += kEntry + symbol.size();
+  }
+  return size;
+}
+
+std::size_t size_of(const Value& value) {
+  std::size_t size = kEntry;
+  if (const auto* text = std::get_if<std::string>(&value)) {
+    size += text->size();
+  } else if (const auto* list = std::get_if<List>(&value)) {
+    for (const Value& item : *list) {
+      size += size_of(item);
+    }
+  } else if (const auto* record = std::get_if<Record>(&value)) {
+    for (const Field& field : *record) {
+      size += field.name.size() + size_of(field.value);
+    }
+  }
+  return size;
+}
+
 class Expander {
  public:
   Expander(const Library& library, const Registry& registry)
@@ -18,6 +52,9 @@ class Expander {
   std::expected<TreeDef, std::vector<std::string>> run(const TreeDef& mission) {
     made_.name = mission.name;
     made_.keys = mission.keys;
+    if (mission.refused) {
+      return std::unexpected{std::vector{*mission.refused}};
+    }
     if (mission.interface) {
       errors_.push_back("tree '" + mission.name + "' is a subtree, and only a mission can start");
     }
@@ -42,6 +79,15 @@ class Expander {
   // port, or that use's copy of a private key.
   using Scope = std::map<std::string, Binding, std::less<>>;
 
+  // Room for one more key or port. Every use of a subtree copies all of its, so a few lines can
+  // ask for more than there is memory.
+  void spend(const std::string& name, std::size_t size) {
+    size_ += name.size() + size;
+    if (size_ > kMaxSize) {
+      throw std::length_error("the mission's keys and ports take more than 4 MiB");
+    }
+  }
+
   // The node as the mission sees it. `where` names it by the id the compiler will give it.
   NodeDef node(const NodeDef& def, const Scope& scope, std::size_t depth) {
     if (++visits_ > kMaxNodes || depth > kMaxDepth) {  // a refused use is a visit too
@@ -60,9 +106,15 @@ class Expander {
                                       port, ref->key,
                                       uses_.empty() ? "the mission" : "subtree " + uses_.back()));
       }
-      made.ports.emplace(port, outer == scope.end() ? binding : outer->second);
+      const Binding& bound = outer == scope.end() ? binding : outer->second;
+      spend(port, size_of(bound));
+      made.ports.emplace(port, bound);
     }
     if (const auto saved = library_->find(def.type); saved != library_->end()) {
+      if (saved->second.refused) {
+        errors_.push_back(where + "its file is no tree: " + *saved->second.refused);
+        return made;
+      }
       made.children = def.children;
       return use(saved->second, made, where, depth);
     }
@@ -89,6 +141,7 @@ class Expander {
   Binding bind(const Port& port, const NodeDef& call, const std::string& where) {
     const auto bound = call.ports.find(port.name);
     const Binding& binding = bound == call.ports.end() ? port.fallback : bound->second;
+    spend(port.name, size_of(binding));
     const Type* type = nullptr;
     if (const auto* ref = std::get_if<Ref>(&binding)) {
       const auto& keys = world_.contains(ref->key) ? world_ : made_.keys;
@@ -127,6 +180,7 @@ class Expander {
     }
     const std::string prefix = std::format("{}#{}.", tree_name(call.type), ++used_);
     for (const auto& [key, type] : subtree.keys) {
+      spend(key, size_of(type));
       if (!scope.emplace(key, Ref{prefix + key}).second ||
           !made_.keys.emplace(prefix + key, type).second) {
         errors_.push_back(
@@ -145,6 +199,7 @@ class Expander {
   TreeDef made_;
   std::vector<std::string> errors_;
   std::vector<std::string> uses_;  // the subtrees being expanded, outermost first
+  std::size_t size_ = 0;           // of the keys and ports made
   std::size_t visits_ = 0;         // nodes and uses looked at
   std::size_t count_ = 0;          // nodes made
   std::size_t used_ = 0;           // subtrees used
@@ -152,8 +207,23 @@ class Expander {
 
 }  // namespace
 
-std::string Revision::key() const {
-  return hash == 0 ? name : std::format("{}@{:016x}", name, hash);
+std::size_t size_of(const Binding& binding) {
+  if (const auto* ref = std::get_if<Ref>(&binding)) {
+    return kEntry + ref->key.size();
+  }
+  const auto* literal = std::get_if<Value>(&binding);
+  return literal == nullptr ? kEntry : size_of(*literal);
+}
+
+std::string Revision::key() const { return hash.empty() ? name : name + "@" + hex(hash); }
+std::string hex(std::string_view bytes) {
+  constexpr std::string_view kDigits = "0123456789abcdef";
+  std::string text;
+  for (const char byte : bytes) {
+    const auto value = static_cast<unsigned char>(byte);
+    text += {kDigits.at(value / 16U), kDigits.at(value % 16U)};
+  }
+  return text;
 }
 std::string_view tree_name(std::string_view key) { return key.substr(0, key.find('@')); }
 

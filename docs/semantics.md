@@ -36,12 +36,13 @@ stateDiagram-v2
 
 | Rule | Detail | Test |
 | --- | --- | --- |
-| `stop` is called once on a node that last returned Running and will not be ticked again | Otherwise only on a node whose `tick` threw, see below | `EngineTest.MissionDrivesThePlatformThenCommandsDecayToTheFailsafe` |
+| `stop` is called once on a node that last returned Running and will not be ticked again | Otherwise only on a node whose `tick` threw, see below | `EngineTest.AMissionDrivesThePlatformAndThenNobodyCommandsIt` |
 | A parent that ends, or does not tick a running child this tick, has that child stopped for it | The engine does it, reason `Preempted`. A decorator or composite cannot forget | `EngineTest.ParallelFailsFastAndTheEngineStopsItsRunningChildren` |
 | Children stop before their parent | Depth first. The exception: a parent that throws is stopped first, then its running children | `EngineTest.ChildrenStopBeforeTheirParentUnlessItThrew` |
-| A throw from `tick` is a Failure and a fault that names the node | The node is stopped, reason `Completed`, also if it never returned Running | `EngineTest.FaultsFailTheNodeNotTheEngine` |
+| A throw from `tick` is a Failure and a fault that names the node | The node is stopped, reason `Completed`, also if it never returned Running. If that throws too, both are faults, the one from `tick` first | `EngineTest.FaultsFailTheNodeNotTheEngine`, `EngineTest.AThrowFromATickIsReportedBeforeTheThrowFromItsStop` |
 | A throw from `stop` is a fault. The stop still counts | An `Action` that ends by itself runs `on_stop` inside its tick, so a throw there also turns its Success into a Failure | `EngineTest.AThrowFromAStopIsAFaultAndTheStopCounts` |
-| For an `Action`, every `on_start` is followed by exactly one `on_stop` | Also when it returns Success or Failure by itself, reason `Completed` | `EngineTest.MissionDrivesThePlatformThenCommandsDecayToTheFailsafe` |
+| For an `Action`, every `on_start` is followed by exactly one `on_stop` | Also when it returns Success or Failure by itself, reason `Completed` | `EngineTest.AMissionDrivesThePlatformAndThenNobodyCommandsIt` |
+| A `stop` or `on_stop` reads ports and cannot write one | It is given a `ReadContext`, and `set` needs a `TickContext`. So a write there does not compile | `Action.AWriteInOnStopDoesNotCompile` |
 | A `Condition` never returns Running | It answers within the tick | None needed: `evaluate` returns a `bool` |
 | A node object lives for one run of its tree | A new mission, the fallback tree or a restart makes new objects. Within a run, a node that starts again is the same object, so `on_start` resets its plain members | `EngineTest.ANodeObjectLivesForOneRunOfItsTree` |
 
@@ -131,25 +132,30 @@ What `successes` does to a `Parallel` of three children:
   the port needs a value, the node fails with a fault that names the key and its age.
   `EngineTest.StaleTelemetryReadsAsUnsetAndBadSamplesAreFaults`
 - `port.sample(ctx)` tells the two apart, and gives a value's age and the tick it was written in.
-  A failsafe has neither, as nobody wrote it. A key that a resumed mission gets back counts as
-  written when the mission resumes. `Freshness.*`
+  A command counts as never written once the tree that wrote it has ended, unless the fallback
+  tree follows. A key that a resumed mission gets back counts as written when the mission resumes.
+  `Freshness.*`
 - A read lends the value until the tick ends. It stays as it was read, even when its key is written
   again in the same tick. A node that wants it in a later tick keeps a copy.
   `Engine.ALentValueStaysAsItIsUntilTheTickEnds`
-- A command key older than its `max_age_s` reads as its failsafe. So when nothing writes a
-  setpoint any more, the platform gets the failsafe.
-  `EngineTest.MissionDrivesThePlatformThenCommandsDecayToTheFailsafe`
+- To stop the platform, a node stops writing. While a tree flies, the fallback tree too, a command
+  that nothing writes is released once it is older than its `max_age_s`. An Io and a node then both
+  find no value. `EngineTest.ACommandThatAFlyingTreeStopsWritingIsReleasedAfterItsMaxAge`
+- A stop releases every command at once: the next `send` finds only what a mission started since has
+  written. `EngineTest.AStopBetweenTwoTicksReleasesEveryCommandBeforeTheNextSend`
+- When a tree ends and none follows, what it wrote in its last tick is still sent in that tick. The
+  next `send` finds nothing. `EngineTest.WhatATreeCommandsInItsLastTickIsSentOnce`
+- An engine that ends stops its tree and sends once more, so every Io hears that nobody commands.
+  `EngineTest.AnEngineThatEndsTellsEveryIoThatNobodyCommands`
+- What the platform does with a command that nobody commands is its Io's to decide. An Io that throws
+  is a fault, and the others still have their `send`.
+  `Engine.AnIoThatThrowsWhileMakingItselfSafeIsAFaultAndTheNextIoIsStillSafe`
 - A value that fails the port's check fails the node with a fault. A literal is checked when the
   mission is compiled or edited, before it flies.
   `EngineTest.APortsCheckRefusesALiteralAtCompileAndAKeysValueAtTheTick`
 - A command key takes one write a tick. A second write throws, which fails the node that made it:
   two children of a `Parallel` cannot both write one setpoint.
   `EngineTest.FaultsFailTheNodeNotTheEngine`
-- So `on_stop` must not write command keys. The engine does not refuse it, and the second of two
-  writes in a tick fails. After a write by the node itself or by the one that preempts it, that is
-  the write in `on_stop`: a brake there is lost. Otherwise it goes through, and a node that takes
-  over and writes in the same tick fails. To stop the platform, write nothing: the key decays to
-  its failsafe. `EngineTest.ACommandWrittenInOnStopFailsWhicheverNodeWritesSecond`
 
 ## A mission's life
 
@@ -166,7 +172,7 @@ flowchart LR
 
 - A start is refused while a mission runs. The fallback tree never blocks a start.
   `EngineTest.StopAndReplaceStopRunningActions`, `EngineTest.AFailedMissionHandsOverToTheFallbackTree`
-- Nothing follows the fallback tree. Idle means the command keys decay to their failsafes.
+- Nothing follows the fallback tree. Idle means that nobody commands the platform.
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
 - A stop is taken from any client, always.
   `ApiTest.HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops`

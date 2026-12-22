@@ -31,7 +31,7 @@ struct Scripted : Node {
     flag.set(ctx, script->flag);
     return script->says;
   }
-  void stop(TickContext& /*ctx*/, StopReason /*why*/) override { ++script->stops; }
+  void stop(ReadContext& /*ctx*/, StopReason /*why*/) override { ++script->stops; }
   Script* script;
   Out<bool> flag{this, "flag", ""};
 };

@@ -11,8 +11,8 @@
 #include "poseidon/registry.hpp"
 
 // Three ways to move a vehicle, written against the marine domain's keys, so they run on the
-// simulator, HoloOcean and hardware alike. None writes a setpoint when it stops: the domain's
-// failsafes are the stop.
+// simulator, HoloOcean and hardware alike. None writes a setpoint when it stops: an Io
+// stops the vehicle that nobody commands.
 // Built twice: for an underwater vehicle, and with POSEIDON_SURFACE for one that has no depth.
 // `Depth` is the whole difference.
 namespace {
@@ -365,8 +365,13 @@ class Loiter : public poseidon::Action {
           "a circle of {} m is too tight: this vehicle needs {:.1f} m to turn", radius, tightest));
     }
     const auto [speed, fits] = pilot_.circling(ctx, {.radius = radius, .speed = speed_(ctx)});
-    if (!fits || pilot_.overpowered(ctx, speed)) {
+    // By the speed asked for: one slowed down for a small circle is not the current's fault.
+    if (pilot_.overpowered(ctx, speed_(ctx))) {
       pilot_.warn(ctx, "the current is too strong to hold the circle at this speed");
+    } else if (!fits) {
+      pilot_.warn(
+          ctx,
+          "the vehicle cannot turn tight enough for this circle in this current: make it wider");
     }
     const Leg leg = pilot_.leg_to(ctx, center_(ctx));
     // On the circle it flies the tangent. Off it, it leans in or out, in proportion, up to

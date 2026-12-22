@@ -61,8 +61,9 @@ class Client {
     }
     return reply;
   }
-  // Every Core that answers, found by its identity. Waits up to the edit timeout for the first.
-  [[nodiscard]] std::vector<v1::GetIdentityReply> cores() const;
+  // Every Core that answers, found by its identity. Asks again, up to the edit timeout, until one
+  // does, or until the one `wanted` names does, by its name or ID: it may be slow to connect.
+  [[nodiscard]] std::vector<v1::GetIdentityReply> cores(const std::string& wanted = {}) const;
   // What is published on a key, from now on. status/* of a Core is its summary and its events.
   [[nodiscard]] Feed subscribe(const std::string& key) const;
 

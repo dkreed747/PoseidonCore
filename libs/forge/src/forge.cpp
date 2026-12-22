@@ -101,11 +101,11 @@ void check(const IoManifest& manifest) {
       require(names.insert(key.name).second, where + " is declared twice");
       require(malformed(key.type).empty(), where + ": " + std::string{malformed(key.type)});
       require(key.max_age_s >= 0, where + " needs a max age of zero or more");  // false for NaN
-      if (key.failsafe) {
-        const auto fitted = coerce(*key.failsafe, key.type);
-        require(fitted.has_value(), where + ": failsafe " + fitted.error_or(""));
-      }
     }
+  }
+  for (const Key& key : manifest.commands) {
+    require(std::isfinite(key.max_age_s),
+            manifest.name + ": command '" + key.name + "' needs a max age, in seconds");
   }
 }
 }  // namespace
@@ -220,6 +220,7 @@ std::string described(const Type& type) {
   return out;
 }
 
+namespace {
 std::uint64_t fnv1a(std::string_view text) {
   constexpr std::uint64_t kBasis = 14695981039346656037U;
   constexpr std::uint64_t kPrime = 1099511628211U;
@@ -229,6 +230,7 @@ std::uint64_t fnv1a(std::string_view text) {
   }
   return hash;
 }
+}  // namespace
 
 std::uint64_t type_hash(const Type& type) { return fnv1a(described(type)); }
 
