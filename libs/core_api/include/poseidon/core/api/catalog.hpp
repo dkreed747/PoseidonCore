@@ -14,7 +14,7 @@ namespace msg = triton::v1;
 class Catalog {
  public:
   // The registry and the library must outlive this. Throws std::invalid_argument on an id that is
-  // not a UUID.
+  // not a UUID, or a bad name or kind.
   Catalog(const Registry& registry, const MissionLibrary& library, const Identity& identity);
   void identity(const msg::GetIdentityRequest& request, msg::GetIdentityReply& reply) const;
   void nodes(const msg::ListNodesRequest& request, msg::ListNodesReply& reply) const;

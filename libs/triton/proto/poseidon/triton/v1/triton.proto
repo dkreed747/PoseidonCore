@@ -14,7 +14,7 @@ import "google/protobuf/descriptor.proto";
 
 // The label on every request: the key of its operation, and what the Core takes.
 message Operation {
-  // Under poseidon/<id>/v1/. Never one in team/: those keys are kept for the values that
+  // Under poseidon/<id>/v1/. Never team or one in team/: those keys are kept for the values that
   // participants share with each other (ADR 0019).
   string key = 1;
   // In bytes, with its attachment and parameters. A larger request gets INVALID_ARGUMENT and is not
@@ -67,10 +67,10 @@ message GetIdentityRequest {
 }
 message GetIdentityReply {
   ReplyHeader header = 1;
-  bytes participant_id = 2;  // a UUID, 16 bytes
-  string participant_name = 3;
+  bytes participant_id = 2;     // a UUID, 16 bytes
+  string participant_name = 3;  // 1 to 64 letters, digits, '_' and '-'
   // What sort of participant it is, such as "scout": any word its owner chose, the same on all of
-  // that sort. Empty if its owner gave none.
+  // that sort. Like a name, 1 to 64 letters, digits, '_' and '-'. Empty if its owner gave none.
   string kind = 4;
   string core_version = 5;
   uint32 schema_revision = 6;  // counts the additions to v1

@@ -195,6 +195,21 @@ set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallb
 file(MAKE_DIRECTORY ${api}/state)
 file(WRITE ${api}/restart.yaml "core: { ${named}, state: state }\n")
 file(WRITE ${api}/idle.yaml "core: { ${named}, state: state, restart: idle }\n")
+# A name or a kind that no client could read, or that is too long, is refused at the start.
+string(ASCII 228 latin1)  # a letter in Latin-1, and no UTF-8
+string(REPEAT x 65 long)
+set(id "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41")
+file(WRITE ${api}/bad_name.yaml "core: { ${id}, name: sp${latin1}her }\n")
+file(WRITE ${api}/long_name.yaml "core: { ${id}, name: ${long} }\n")
+file(WRITE ${api}/bad_kind.yaml "core: { ${id}, name: auv1, kind: sp${latin1}her }\n")
+file(WRITE ${api}/long_kind.yaml "core: { ${id}, name: auv1, kind: ${long} }\n")
+foreach(bad bad_name long_name bad_kind long_kind)
+  string(REGEX REPLACE ".*_" "" word ${bad})
+  add_test(NAME poseidon_core_refuses_a_${bad} COMMAND poseidon-core ${api}/${bad}.yaml)
+  set_tests_properties(poseidon_core_refuses_a_${bad} PROPERTIES TIMEOUT 30
+    ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${api}/trees"
+    PASS_REGULAR_EXPRESSION "the Core's ${word} must be 1 to 64 letters")
+endforeach()
 set(zenoh "scouting: { multicast: { enabled: false } }")
 file(WRITE ${api}/core.json5
   "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")

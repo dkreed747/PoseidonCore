@@ -87,9 +87,13 @@ bool names(const NodeDef& node, const std::string& tree) {
 
 }  // namespace
 
-std::string misnamed(const std::string& name, const Registry& registry) {
+bool is_name(const std::string& text) {
   static const std::regex kName{"[A-Za-z0-9_-]{1,64}"};
-  if (!std::regex_match(name, kName)) {
+  return std::regex_match(text, kName);
+}
+
+std::string misnamed(const std::string& name, const Registry& registry) {
+  if (!is_name(name)) {
     return "'" + name + "' is no name for a tree: 1 to 64 letters, digits, '_' and '-' are";
   }
   return registry.find_node(name) != nullptr ? "'" + name + "' is the name of a node type" : "";

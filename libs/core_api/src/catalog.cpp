@@ -29,6 +29,11 @@ std::string uuid_bytes(const std::string& text) {
   return bytes;
 }
 
+std::invalid_argument misnamed_core(const std::string& setting) {
+  return std::invalid_argument{"the Core's " + setting +
+                               " must be 1 to 64 letters, digits, '_' and '-'"};
+}
+
 void describe(msg::NodeManifest& node, const std::string& type, msg::NodeKind kind,
               const std::vector<Port>& ports) {
   node.set_type(type);
@@ -46,6 +51,14 @@ void describe(msg::NodeManifest& node, const std::string& type, msg::NodeKind ki
 
 Catalog::Catalog(const Registry& registry, const MissionLibrary& library, const Identity& identity)
     : registry_{&registry}, library_{&library} {
+  // A string that is not UTF-8 would hide the Core from every client, and a slow link has no room
+  // for a long one.
+  if (!is_name(identity.name)) {
+    throw misnamed_core("name");
+  }
+  if (!identity.kind.empty() && !is_name(identity.kind)) {
+    throw misnamed_core("kind");
+  }
   whoami_.set_participant_id(uuid_bytes(identity.id));
   whoami_.set_participant_name(identity.name);
   whoami_.set_kind(identity.kind);
