@@ -29,8 +29,10 @@ An input                                               Is
 =====================================================  =============================================
 ``seconds: float``                                     Required
 ``radius: { type: float, default: 10 }``               10 when a mission leaves it out
-``depth: { type: optional<float> }``                   Nothing when a mission leaves it out. Here it
-                                                       lets a surface vehicle use the subtree
+``depth: { type: optional<float> }``                   Left out inside too when a mission leaves it out:
+                                                       the port that takes it has its own default, or
+                                                       is refused if it is required. Here it lets a
+                                                       surface vehicle use the subtree
 =====================================================  =============================================
 
 The type is the one that the port inside has: :doc:`ports` has those of the keys, and

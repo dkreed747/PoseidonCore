@@ -72,8 +72,9 @@ std::size_t size_of(const Binding& binding);
 
 // The mission with every node whose type names a saved subtree replaced by that subtree's nodes,
 // or every reason it cannot be. The result is an ordinary mission for compile. Inside a subtree a
-// `$name` is one of its interface ports, one of its own keys or a world key. Each use gets its
-// own copy of the subtree's keys, named `<subtree>#<use>.<key>`, without the hash.
+// `$name` is one of its interface ports, one of its own keys or a world key. An input without a
+// default that the use leaves out leaves out the input it is passed to. Each use gets its own copy
+// of the subtree's keys, named `<subtree>#<use>.<key>`, without the hash.
 std::expected<TreeDef, std::vector<std::string>> expand(const TreeDef& mission,
                                                         const Library& library,
                                                         const Registry& registry);
