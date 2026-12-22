@@ -230,9 +230,8 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   run.
 - `track` under `core:` lists the telemetry keys that `poseidon-core <mission.yaml> <track.csv>`
   records every tick: `track: [nav.position, nav.depth]`. A key is a number, a bool,
-  written 0 or 1, or a struct of them with a column per field, at any depth: `nav.position.north`,
-  `detector.contact.position.latitude`. Its cells are empty while it has no value or one past its max
-  age, so a contact's are filled only while it is in sight. Without `track` the
+  written 0 or 1, or a struct of them with a column per field, at any depth: `nav.position.north`.
+  A key's cells are empty while it has no value or one past its max age. Without `track` the
   track has the time and the running behavior only, the Core says so, and `demo/plot.py` has no
   position to draw. A Core that serves the API ignores it.
 - `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends
@@ -266,6 +265,10 @@ sim:
 - While it is nearer than `detector_range`, over the ground and whatever the vehicle's depth, each tick
   reports it on `detector.contact`, as it is and without noise. Out of range the report ages out in 1 s.
   Read it with an `In<std::optional<marine::Contact>>`, which is empty then.
+- To see what the vehicle reported, list it in the track:
+  `core: { track: [nav.position, nav.geo_position, detector.contact] }`. Its cells are filled from the
+  first report until 1 s after the last. `nav.geo_position` is where the vehicle is in the contact's own
+  terms, latitude and longitude.
 - **Two Cores see one target** when both files have the same `target` with a `starts`. Each Core starts
   at a time of its own, so without `starts` each has its target somewhere else. `starts` goes by the
   computers' clocks, may be up to a year ago, and before it the target waits at its start.

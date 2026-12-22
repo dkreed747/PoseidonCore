@@ -408,8 +408,9 @@ struct Recorder {
     if (const auto named = config.core.find("track"); named != config.core.end()) {
       for (const Value& name : setting<List>(*named, type_of<std::vector<std::string>>())) {
         const Key& key = tracked_key(registry, std::get<std::string>(name));
+        const std::size_t before = columns.size();
         add_columns(key.type, key.name, columns);
-        keys.push_back({.key = &key});
+        keys.push_back({.key = &key, .cells = columns.size() - before});
       }
     } else {
       std::cerr << "the track has no position: no core setting 'track' lists its keys\n";
@@ -452,31 +453,30 @@ struct Recorder {
     }
     track << now;
     for (const Tracked& tracked : keys) {
-      const bool fresh = now - tracked.written <= tracked.key->max_age_s;
-      write(tracked.key->type, fresh ? tracked.value.get() : nullptr);
+      if (tracked.value && now - tracked.written <= tracked.key->max_age_s) {
+        write(*tracked.value);
+      } else {
+        track << std::string(tracked.cells, ',');
+      }
     }
     track << ',' << behavior << ',' << leaves[behavior] << '\n';
   }
 
-  // The cells of a value, or as many empty ones for null.
   // NOLINTNEXTLINE(misc-no-recursion): as deep as the type
-  void write(const Type& type, const Value* value) {
-    if (type.kind == Type::Struct) {
-      for (std::size_t field = 0; field < type.fields.size(); ++field) {
-        write(type.fields[field].type,
-              value != nullptr ? &std::get<poseidon::Record>(*value)[field].value : nullptr);
+  void write(const Value& value) {
+    if (const auto* fields = std::get_if<poseidon::Record>(&value)) {
+      for (const Field& field : *fields) {
+        write(field.value);
       }
       return;
     }
-    track << ',';
-    if (value != nullptr) {
-      const bool* flag = std::get_if<bool>(value);
-      track << (flag != nullptr ? std::string{*flag ? "1" : "0"} : to_text(*value));
-    }
+    const bool* flag = std::get_if<bool>(&value);
+    track << ',' << (flag != nullptr ? std::string{*flag ? "1" : "0"} : to_text(value));
   }
 
   struct Tracked {
     const Key* key;
+    std::size_t cells;                             // how many columns it has
     std::shared_ptr<const Value> value = nullptr;  // the latest. Null: it never had one
     double written = 0;
   };
