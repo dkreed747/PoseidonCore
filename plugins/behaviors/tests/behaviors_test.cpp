@@ -80,9 +80,11 @@ struct Behaviors : testing::Test {
   int ticks = 0;
 };
 
-// A torpedo: below 0.7 m/s it neither turns nor dives, and its tightest circle is 8 m.
+// A torpedo: below 0.7 m/s it neither turns nor dives but floats up, and its tightest circle is 8
+// m.
 Settings torpedo(double current) {
-  return {{"min_speed", 0.7}, {"turn_rate", 5.0}, {"current", Floats{0, current}}};
+  return {
+      {"min_speed", 0.7}, {"turn_rate", 5.0}, {"rise_rate", 0.15}, {"current", Floats{0, current}}};
 }
 
 TEST_F(Behaviors, MoveToWaypointArrivesAcrossACurrentAndAtDepth) {
@@ -363,11 +365,73 @@ TEST_F(Behaviors, MoveToWaypointReachesEveryPointAroundAVehicleThatMustMoveToTur
   }
 }
 
-TEST_F(Behaviors, DriftDivesAndComesBackOnAVehicleThatMustMoveToTurn) {
+TEST_F(Behaviors, DriftAndLoiterHoldAPlaceUnderWaterOnAVehicleThatFloatsUp) {
+  const LocalPosition2D center{.north = 20, .east = 0};
+  for (const char* type : {"Drift", "Loiter"}) {
+    for (const double current : {0.0, 0.27}) {  // the demo's is 0.27
+      start(type, {{"center", center}, {"depth", 5.0}, {"radius", 16.0}}, torpedo(current));
+      run(60);  // the dive
+      double farthest = 0;
+      double off = 0;
+      double fastest = 0;
+      EXPECT_EQ(run(600,
+                    [&] {
+                      farthest = std::max(farthest, range(center));
+                      off = std::max(off, std::abs(at<double>("nav.depth") - 5));
+                      fastest = std::max(fastest, at<double>("autopilot.speed"));
+                      EXPECT_GE(at<double>("autopilot.speed"), 0.7);
+                    }),
+                Status::Running);
+      EXPECT_LT(off, 1) << type << " in " << current << " m/s";
+      EXPECT_LT(farthest, 16.2) << type << " in " << current << " m/s";
+      EXPECT_EQ(fastest, 0.7) << type << " in " << current << " m/s";
+      EXPECT_EQ(faults, std::vector<std::string>{});
+    }
+  }
+}
+
+TEST_F(Behaviors, DriftUnderWaterComesBackAtItsSpeedFromACurrentFasterThanTheSlowestItSteersAt) {
   const LocalPosition2D center{.north = 0, .east = 0};
-  start("Drift", {{"center", center}, {"depth", 5.0}, {"radius", 20.0}}, torpedo(0.3));
+  start("Drift", {{"center", center}, {"depth", 5.0}, {"radius", 60.0}, {"speed", 2}},
+        torpedo(0.8));
+  run(120);
+  EXPECT_EQ(run(900, [&] { EXPECT_LT(range(center), 60); }), Status::Running);
+  EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
+TEST_F(Behaviors, DriftUnderWaterDrivesToItsAreaAtItsSpeedAndCirclesThereSlowly) {
+  const LocalPosition2D center{.north = 100, .east = 0};
+  start("Drift", {{"center", center}, {"depth", 5.0}, {"radius", 30.0}, {"speed", 1.5}},
+        torpedo(0));
+  run(20);
+  EXPECT_GT(range(center), 60);
+  EXPECT_NEAR(at<double>("autopilot.speed"), 1.5, 0.1);
+  run(80);
+  EXPECT_LT(range(center), 30);
+  EXPECT_EQ(at<double>("autopilot.speed"), 0.7);
+}
+
+TEST_F(Behaviors, DriftUnderWaterRefusesAnAreaTooSmallToCircleInAndDriftsThereAtTheSurface) {
+  const std::map<std::string, Binding, std::less<>> area{{"center", LocalPosition2D{}},
+                                                         {"radius", 5.0}};
+  auto deep = area;
+  deep.emplace("depth", 5.0);
+  start("Drift", deep, torpedo(0));
+  EXPECT_EQ(run(1), Status::Failure);
+  EXPECT_EQ(faults, std::vector<std::string>{
+                        "a circle of 5 m is too tight: this vehicle needs 8.0 m to turn"});
+  auto surface = area;
+  surface.emplace("depth", 1.0);  // near enough to the surface to rest there
+  start("Drift", surface, torpedo(0));
+  EXPECT_EQ(run(60, [&] { EXPECT_EQ(at<double>("autopilot.speed"), 0); }), Status::Running);
+}
+
+TEST_F(Behaviors, DriftAtTheSurfaceComesUpAndRestsOnAVehicleThatMustMoveToTurn) {
+  const LocalPosition2D center{.north = 0, .east = 0};
+  Settings ocean = torpedo(0.3);
+  ocean.emplace("depth", 5.0);
+  start("Drift", {{"center", center}, {"depth", 0.0}, {"radius", 20.0}}, ocean);
   run(60);
-  EXPECT_NEAR(at<double>("nav.depth"), 5, 1);  // which it cannot reach with its propeller off
   double farthest = 0;
   int stopped = 0;
   EXPECT_EQ(run(900,
@@ -376,6 +440,7 @@ TEST_F(Behaviors, DriftDivesAndComesBackOnAVehicleThatMustMoveToTurn) {
                   const auto speed = at<double>("autopilot.speed");
                   EXPECT_TRUE(speed == 0 || speed >= 0.7) << speed;
                   stopped += static_cast<int>(speed == 0);
+                  EXPECT_LT(at<double>("nav.depth"), 1);
                 }),
             Status::Running);
   EXPECT_LT(farthest, 20 + 16);  // the edge and, facing away from the center, a turn

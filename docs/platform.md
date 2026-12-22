@@ -63,7 +63,7 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
 | `nav.speed` | float | up | Speed over ground |
 | `nav.current` | marine.Velocity2D | up | How the water moves. A platform that cannot tell leaves it out |
 | `autopilot.engaged` | bool | up | The platform is following the setpoints |
-| `autopilot.min_speed` | float | up | The slowest the vehicle steers at, m/s through the water. 0: it turns on the spot |
+| `autopilot.min_speed` | float | up | The slowest the vehicle steers at, m/s through the water. 0: it turns on the spot. Above 0: behaviors take it that it floats up when it stops |
 | `autopilot.turn_rate` | float | up | How fast it turns at that speed, degrees/s |
 | `engineering.battery` | float | up | Charge left, 0 to 1 |
 | `payload.active` | bool | up | The payload is on |
@@ -185,10 +185,16 @@ to turn, such as a torpedo, from what its platform reports. A mission says nothi
 | On a vehicle that must move to turn | |
 | --- | --- |
 | `MoveToWaypoint`, there but not yet at its depth | Circles through the target until it is. One that turns on the spot stops and waits |
-| `Drift` | Also drives until it is at its depth. Then its propeller is off, as on any vehicle. An area smaller than its turning circle it leaves by about the width of that circle |
+| `Drift` deeper than 1 m | Circles inside its area as slowly as it steers, because it floats up when it stops. Fails on an area smaller than its turning circle, as `Loiter` does |
+| `Drift` at the surface | Drives until it is up. Then its propeller is off, as on any vehicle. An area smaller than its turning circle it leaves by about the width of that circle |
 | `Loiter` on a circle tighter than its own | Fails: `a circle of 5 m is too tight: this vehicle needs 8.0 m to turn` |
 
 `MoveToWaypoint` is at its depth within its `radius` or 1 m, whichever is less.
+
+**To hold a place at depth**, use `Loiter` when the circle matters, and `Drift` when anywhere in the
+area will do: it rests there on a vehicle that can, and circles on one that cannot. A torpedo that
+stops comes up, and so does one whose mission ends. In a current of 0.27 m/s, one that steers at
+0.7 m/s and turns at 5 degrees/s needs a `radius` of 16 m to stay inside.
 
 ## The simulator
 
@@ -206,6 +212,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 | `max_speed`, `acceleration` | 2, 0.5 | m/s, m/s² |
 | `min_speed` | 0 | m/s through the water. Slower than this the vehicle neither turns nor dives, but it floats up when told to. A torpedo: 0.7 |
 | `turn_rate`, `dive_rate` | 10, 0.5 | degrees/s, m/s. `dive_rate` is underwater only |
+| `rise_rate` | 0 | m/s. How fast it floats up while it is slower than `min_speed`, whatever depth it is told. A torpedo: 0.15. Underwater only |
 | `battery`, `battery_wh` | 1, 500 | Starting charge, capacity |
 | `hotel_w`, `payload_w`, `propulsion_w` | 20, 30, 100 | Watts. Propulsion is at 1 m/s and grows with speed cubed |
 | `stop_at` | 0 | Seconds: when the operator stops the vehicle. 0 is never |

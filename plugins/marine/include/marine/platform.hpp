@@ -102,7 +102,8 @@ inline Keys nav() {
 
 // While nobody commands a speed, an Io stops the vehicle. What it does without a heading is its
 // choice. `min_speed` and `turn_rate` say what the vehicle can do: together they are the tightest
-// circle it can fly. They describe the vehicle, so they do not age: an Io may report them once.
+// circle it can fly. Behaviors also take it that a vehicle with a `min_speed` above 0 floats up
+// when it stops. They describe the vehicle, so they do not age: an Io may report them once.
 inline Keys autopilot() {
   return {
       .telemetry =

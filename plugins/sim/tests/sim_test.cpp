@@ -146,6 +146,19 @@ TEST_F(SimTest, BelowItsSlowestSteeringSpeedItNeitherTurnsNorDivesButComesUp) {
   EXPECT_DOUBLE_EQ(world.depth(), 0);
 }
 
+TEST_F(SimTest, WithARiseRateItFloatsUpWhileItIsTooSlowToDive) {
+  make({{"min_speed", 0.7}, {"rise_rate", 0.1}, {"depth", 3.0}});
+  world.commanded = {{"autopilot.speed", 0.6}, {"autopilot.depth", 3.0}};
+  run(10);
+  EXPECT_NEAR(world.depth(), 2, 1e-9);
+  world.commanded["autopilot.speed"] = 0.7;
+  run(10);
+  EXPECT_NEAR(world.depth(), 3, 1e-9);
+  world.commanded = {};
+  run(60);
+  EXPECT_EQ(world.depth(), 0);  // and no higher
+}
+
 TEST_F(SimTest, ASetpointThatIsNotANumberCountsAsNotCommanded) {
   make({{"depth", 5.0}});
   world.commanded = {{"autopilot.heading", 90.0}, {"autopilot.speed", 1.0}};
@@ -265,8 +278,8 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
   }
   EXPECT_THROW(make({{"current", Floats{0.5}}}), std::invalid_argument);
   for (const char* rate :
-       {"depth", "max_speed", "min_speed", "acceleration", "turn_rate", "dive_rate", "battery",
-        "battery_wh", "hotel_w", "payload_w", "propulsion_w"}) {
+       {"depth", "max_speed", "min_speed", "acceleration", "turn_rate", "dive_rate", "rise_rate",
+        "battery", "battery_wh", "hotel_w", "payload_w", "propulsion_w"}) {
     EXPECT_THROW(make({{rate, -1.0}}), std::invalid_argument) << rate;
   }
   EXPECT_THROW(make({{"battery", 5.0}}), std::invalid_argument);

@@ -80,7 +80,7 @@ It says                                         Do
                                                 Often a ``Drift`` or ``Loiter`` has no ``Timeout``, steps
                                                 are right under ``memory: false`` and begin again, or a
                                                 target is too far
-``the vehicle cannot turn tight enough``        A warning. Give ``Loiter`` a larger ``radius``
+``the vehicle cannot turn tight enough``        A warning. Give ``Loiter`` or ``Drift`` a larger ``radius``
 ``the current is too strong``                   A warning. Give the behavior more ``speed``
 ==============================================  ====================================================
 

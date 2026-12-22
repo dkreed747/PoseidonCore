@@ -52,7 +52,9 @@ Type                Ports, with their defaults            Does
 ``MoveToWaypoint``  ``target``, ``depth``, ``speed`` 1,   Drives there. Succeeds within ``radius``
                     ``radius`` 2
 ``Drift``           ``center``, ``radius``, ``depth``,    Drifts in the area, and drives back when the
-                    ``speed`` 1                           current has carried it out. Never ends
+                    ``speed`` 1                           current has carried it out. Under water, a
+                                                          torpedo circles in it, because it floats up
+                                                          when it stops. Never ends
 ``Loiter``          ``center``, ``depth``, ``radius``     Circles the point. Never ends
                     10, ``speed`` 0.5, ``clockwise``
                     true
