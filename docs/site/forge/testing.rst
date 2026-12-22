@@ -89,11 +89,32 @@ standard plugin's ``Timeout``:
    :start-after: // docs: decorator
    :end-before: // docs: end decorator
 
+A mission that resumes
+----------------------
+
+A mission that failed or was interrupted resumes with a new node object, which gets the ``State`` of
+the old one. ``resume`` does that to the node. This is the ``Soak`` of :doc:`../guide/progress`:
+
+.. literalinclude:: ../../../plugins/example/tests/winch_test.cpp
+   :language: cpp
+   :start-after: // docs: resume
+   :end-before: // docs: end resume
+
+The test fails if ``Soak`` sets ``soaked_`` in ``on_start``, or keeps its progress in a plain member or
+as a ``ctx.now()``. Write one like it for each node that has a ``State``.
+
+=================================  ==================================================================
+Before ``resume``                  What the next ``tick`` does
+=================================  ==================================================================
+The node is ``Running``            Goes on from its ``State``. There was no ``on_stop``, as in a crash
+``stop``, or it ended ``Failure``  Goes on from its ``State``, as ``on_stop`` or the failure left it
+It ended ``Success``               Starts a new run
+=================================  ==================================================================
+
 What it does not test
 ---------------------
 
-A mission file, two nodes together, or a mission that resumes after a failure. For those, fly a
-mission: see :doc:`../first-plugin`. An ``Io`` has a test of its own: see :doc:`../guide/io`.
+A mission file or two nodes together. For those, fly a mission: see :doc:`../first-plugin`. An ``Io`` has a test of its own: see :doc:`../guide/io`.
 
 Reference
 ---------

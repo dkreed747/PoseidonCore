@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -24,6 +25,7 @@ struct Drive : Action {
   In<std::optional<double>> limit{this, "limit", "m/s"};
   Out<double> speed{this, "speed", "m/s", Ref{"example.speed"}};
   Out<int> gone{this, "gone", "metres so far"};
+  Out<int> started{this, "runs", "how often it has started"};
   State<int> metres{this};
   State<int> runs{this, 0, Lasts::Mission};
   inline static std::vector<StopReason> stops;
@@ -39,6 +41,7 @@ struct Drive : Action {
     }
     speed.set(ctx, limit(ctx).value_or(1));
     gone.set(ctx, ++*metres);
+    started.set(ctx, *runs);
     return *metres < distance(ctx) ? Status::Running : Status::Success;
   }
   void on_stop(ReadContext& ctx, StopReason why) override {
@@ -108,6 +111,43 @@ TEST_F(NodeTestOfDrive, AfterAnEditItGoesOnWithItsState) {
   EXPECT_EQ(node.get<int>("gone"), 2);
 }
 
+TEST_F(NodeTestOfDrive, AResumedNodeGoesOnWithItsStateHoweverItWasInterrupted) {
+  node.set("battery", 1.0);
+  node.set("distance", 9.0);
+  node.tick();
+  node.resume();  // while Running
+  EXPECT_FALSE(node.wrote("gone"));
+  EXPECT_TRUE(Drive::stops.empty());
+  node.tick();
+  EXPECT_EQ(node.get<int>("gone"), 2);
+  EXPECT_EQ(node.get<int>("runs"), 2);  // on_start ran, in a new object
+  node.stop();
+  node.resume();
+  node.tick();
+  EXPECT_EQ(node.get<int>("gone"), 3);
+  node.expire("battery");
+  EXPECT_EQ(node.tick(), Status::Failure);
+  node.resume();
+  node.resume();  // before a tick, it changes nothing
+  EXPECT_EQ(node.tick(), Status::Failure);
+  EXPECT_EQ(node.faults().back(),  // no longer an age: nobody wrote it since the restart
+            "input port 'battery' has no value: key 'example.battery' was never written");
+  node.resume();
+  node.set("battery", 1.0);
+  node.tick();
+  EXPECT_EQ(node.get<int>("gone"), 4);
+}
+
+TEST_F(NodeTestOfDrive, AResumedNodeThatHadSucceededStartsANewRun) {
+  node.set("battery", 1.0);
+  node.tick();
+  EXPECT_EQ(node.tick(), Status::Success);
+  node.resume();
+  node.tick();
+  EXPECT_EQ(node.get<int>("gone"), 1);
+  EXPECT_EQ(node.get<int>("runs"), 2);  // which lasts the mission
+}
+
 TEST_F(NodeTestOfDrive, AThrowFromAStopIsAFault) {
   node.set("battery", 2.0);
   node.tick();
@@ -129,7 +169,7 @@ TEST_F(NodeTestOfDrive, AMistakeInTheTestThrowsAndSaysWhatTheNodeHas) {
   EXPECT_EQ(said([&] { node.set("speed", 1.0); }),
             "the node has no input port 'speed', only: distance, battery, limit");
   EXPECT_EQ(said([&] { static_cast<void>(node.wrote("battery")); }),
-            "the node has no output port 'battery', only: speed, gone");
+            "the node has no output port 'battery', only: speed, gone, runs");
   EXPECT_EQ(said([&] { node.set("battery", "full"); }),
             "input port 'battery' holds \"full\", not the float wanted");
   node.set("battery", 1.0);
@@ -170,6 +210,62 @@ TEST(NodeTest, AValueAgesUntilItIsSetAgainAndExpireTakesItAway) {
   node.expire("fix");
   EXPECT_EQ(node.tick(3), Status::Failure);
   EXPECT_DOUBLE_EQ(node.get<double>("age"), 6);
+}
+
+TEST(NodeTest, AResumeHasAnotherClockAndItsValuesAnew) {
+  // Wrong on purpose: neither a time nor a tick means anything after a restart.
+  struct Keeps : Action {
+    In<double> fix{this, "fix", "", Ref{"example.fix"}};
+    Out<double> since{this, "since", ""};
+    Out<double> age{this, "age", ""};
+    Out<bool> news{this, "news", ""};
+    State<double> started{this};
+    State<std::uint64_t> last{this};
+    Status on_tick(TickContext& ctx) override {
+      const auto now = fix.sample(ctx);
+      if (*started == 0) {
+        *started = ctx.now();
+      }
+      since.set(ctx, ctx.now() - *started);
+      age.set(ctx, now.age);
+      news.set(ctx, now.tick != *last);
+      *last = now.tick;
+      return Status::Running;
+    }
+  };
+  NodeTest<Keeps> node;
+  node.set("fix", 5.0);
+  node.tick();
+  EXPECT_TRUE(node.get<bool>("news"));
+  node.tick(5);
+  EXPECT_DOUBLE_EQ(node.get<double>("age"), 5);
+  node.resume();
+  node.tick(5);
+  EXPECT_LT(node.get<double>("since"), 0);
+  EXPECT_DOUBLE_EQ(node.get<double>("age"), 0);
+  EXPECT_FALSE(node.get<bool>("news"));  // it takes the new value for the one it had
+}
+
+enum class Gear : std::uint8_t { Low, High, Broken };
+POSEIDON_ENUM(Gear, "example.Gear", Low, High)
+
+TEST(NodeTest, AStateThatCannotBeSavedIsAFaultAndResumesAsDeclared) {
+  struct Shift : Action {
+    Out<bool> high{this, "high", ""};
+    State<Gear> gear{this, Gear::High};
+    Status on_tick(TickContext& ctx) override {
+      high.set(ctx, *gear == Gear::High);
+      *gear = Gear::Broken;
+      return Status::Running;
+    }
+  };
+  NodeTest<Shift> node;
+  node.tick();
+  node.resume();
+  ASSERT_EQ(node.faults().size(), 1);
+  EXPECT_TRUE(node.faults().front().starts_with("a State cannot be saved: "));
+  node.tick();
+  EXPECT_TRUE(node.get<bool>("high"));
 }
 
 TEST(NodeTest, ACommandIsWrittenOnceInATick) {
@@ -311,6 +407,42 @@ TEST(NodeTest, AChildsResultIsKeptForTheRunOfItsParent) {
   EXPECT_EQ(node.child_ticks(2), 1);
   EXPECT_EQ(node.tick(), Status::Success);  // a new run, so every child runs again
   EXPECT_EQ(node.child_ticks(0), 2);
+}
+
+TEST(NodeTest, AResumedParentKeepsItsChildrensResultsAndRunsFailedOnesAgainIfItFailed) {
+  // Fails once a child has, when all have ended.
+  struct Every : Composite {
+    Status tick(TickContext& ctx) override {
+      bool running = false;
+      bool failed = false;
+      for (std::size_t child = 0; child < ctx.child_count(); ++child) {
+        const auto ended = ctx.child_result(child);
+        const Status status = ended ? *ended : ctx.tick_child(child);
+        running = running || status == Status::Running;
+        failed = failed || status == Status::Failure;
+      }
+      if (running) {
+        return Status::Running;
+      }
+      return failed ? Status::Failure : Status::Success;
+    }
+  };
+  NodeTest<Every> node;
+  node.children({Status::Success, Status::Failure, Status::Running});
+  EXPECT_EQ(node.tick(), Status::Running);
+  node.resume();
+  EXPECT_EQ(node.tick(), Status::Running);
+  EXPECT_EQ(node.child_ticks(0), 1);
+  EXPECT_EQ(node.child_ticks(1), 1);
+  EXPECT_EQ(node.child_ticks(2), 2);
+  node.children({Status::Success, Status::Failure, Status::Success});
+  EXPECT_EQ(node.tick(), Status::Failure);
+  node.resume();
+  node.children({Status::Success, Status::Success, Status::Success});
+  EXPECT_EQ(node.tick(), Status::Success);
+  EXPECT_EQ(node.child_ticks(0), 1);
+  EXPECT_EQ(node.child_ticks(1), 2);
+  EXPECT_EQ(node.child_ticks(2), 3);
 }
 
 TEST(NodeTest, ANodeTheCoreWouldRefuseAtLoadIsRefused) {
