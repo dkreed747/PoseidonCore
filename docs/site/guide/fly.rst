@@ -91,6 +91,9 @@ It says                                              Do
                                                      Read its log with the command above
 ``built for Forge ABI <n>, this Core is <m>``        The plugin and the Core are of two versions. Build both
                                                      images again, then the plugin
-``node 'MoveCable' is already registered``           Two plugins in ``deploy/plugins/`` share it
+``node 'MoveCable' is already registered``           Another plugin has that name, and the line says which.
+                                                     Rename yours
+``type 'winch.Cable' is already registered, where``  Another plugin describes it differently. The line names
+                                                     the field and that plugin. Share one header
 ``no saved tree is 'winch'``                         Copy it to ``deploy/trees/``, and restart the Core
 ===================================================  ==========================================================
