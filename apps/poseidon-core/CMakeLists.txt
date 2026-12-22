@@ -33,6 +33,15 @@ set_tests_properties(poseidon_core_flies_the_fallback PROPERTIES FIXTURES_SETUP 
 set_tests_properties(poseidon_core_refuses_a_bad_mission PROPERTIES
   PASS_REGULAR_EXPRESSION "has no 'root'")
 
+# The same mission on a torpedo: it steers only under way, and floats up when it stops.
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/torpedo-platform.yaml
+  "sim: { current: [-0.1, 0.25], min_speed: 0.7, turn_rate: 5, rise_rate: 0.15 }\n")
+add_test(NAME poseidon_core_flies_a_torpedo
+  COMMAND poseidon-core ${demo}/mission.yaml torpedo.csv torpedo-platform.yaml)
+set_tests_properties(poseidon_core_flies_a_torpedo PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION "mission succeeded")
+
 # A mission without a depth, flown on the same subtrees and with the same environment. The platform
 # file alone makes it a surface vehicle: it names the folder beside `plugins`. An underwater one
 # refuses the mission, at the behavior and inside the subtree.

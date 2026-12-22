@@ -383,6 +383,23 @@ TEST_F(Behaviors, DriftDivesAndComesBackOnAVehicleThatMustMoveToTurn) {
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
 
+TEST_F(Behaviors, LoiterHoldsAPlaceUnderWaterOnAVehicleThatFloatsUpWhenItStops) {
+  const LocalPosition2D center{.north = 20, .east = 0};
+  for (const double current : {0.0, 0.27}) {  // the demo's is 0.27
+    Settings ocean = torpedo(current);
+    ocean.emplace("rise_rate", 0.15);
+    start("Loiter", {{"center", center}, {"depth", 5.0}, {"radius", 16.0}}, ocean);
+    run(60);  // the dive
+    EXPECT_EQ(run(600,
+                  [&] {
+                    EXPECT_NEAR(at<double>("nav.depth"), 5, 1);
+                    EXPECT_LT(range(center), 16.5);
+                  }),
+              Status::Running);
+    EXPECT_EQ(faults, std::vector<std::string>{});
+  }
+}
+
 TEST_F(Behaviors, DriftDivesAtRestOnAVehicleThatCan) {
   start("Drift", {{"center", LocalPosition2D{}}, {"depth", 5.0}, {"radius", 20.0}});
   EXPECT_EQ(run(15, [&] { EXPECT_EQ(at<double>("autopilot.speed"), 0); }), Status::Running);
