@@ -16,6 +16,9 @@
 #include "poseidon/core/disk.hpp"
 
 namespace poseidon {
+namespace {
+constexpr std::chrono::seconds kRetry{1};
+}  // namespace
 
 RestartRecord::RestartRecord(std::filesystem::path file) : file_{std::move(file)} {
   if (file_.empty()) {
@@ -60,16 +63,27 @@ void RestartRecord::settle(std::chrono::duration<double> patience) {
 }
 
 void RestartRecord::work(const std::stop_token& ended) {
+  const auto waits = [this] { return written_ != asked_; };
+  bool failed = false;  // the last write
   std::unique_lock lock{mutex_};
-  // Told to end, it still writes what waits.
-  while (changed_.wait(lock, ended, [this] { return written_ != asked_; })) {
+  while (true) {
+    const bool asked =
+        failed ? changed_.wait_for(lock, ended, kRetry, waits) : changed_.wait(lock, ended, waits);
+    // Told to end, it still writes what waits, once.
+    if (!asked && ended.stop_requested()) {
+      return;
+    }
     const Mission flying = kept_;
     const std::uint64_t now = asked_;
     lock.unlock();
     try {
       write(flying);
+      failed = false;
     } catch (const std::exception&) {
-      failed_ = true;
+      failed = true;
+      if (asked) {
+        failed_ = true;
+      }
     }
     lock.lock();
     written_ = now;

@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 
 namespace {
 using namespace poseidon;
@@ -81,6 +82,24 @@ TEST_F(RestartRecordTest, SaysOnceThatItCannotWrite) {
   record.keep({.phase = Phase::Mission, .name = "route"}, 0);
   record.settle(1min);
   EXPECT_TRUE(record.take_failure());
+  EXPECT_FALSE(record.take_failure());
+}
+
+// The mission flies on, so a restart must know of it as soon as the disk works again.
+TEST_F(RestartRecordTest, TriesAWriteThatFailedAgainUntilItSucceeds) {
+  RestartRecord record{file};
+  const std::filesystem::path in_the_way = folder / "saving.new";
+  std::filesystem::create_directory(in_the_way);
+  record.keep({.phase = Phase::Mission, .name = "route"}, 0);
+  record.settle(1min);
+  EXPECT_TRUE(record.take_failure());
+  std::this_thread::sleep_for(1500ms);  // it fails once more
+  EXPECT_FALSE(record.take_failure());
+  std::filesystem::remove(in_the_way);
+  for (int tries = 0; tries < 1000 && text().empty(); ++tries) {
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_EQ(text(), "0 route\n");
   EXPECT_FALSE(record.take_failure());
 }
 

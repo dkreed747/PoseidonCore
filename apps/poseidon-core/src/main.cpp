@@ -651,8 +651,8 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
     record.keep(engine.mission(), now);
     if (record.take_failure()) {
       const std::string what =
-          "cannot write the restart record in the 'state' folder in time: a restart would not "
-          "know what flies now";
+          "cannot write the restart record in the 'state' folder in time. The Core keeps trying: "
+          "until it is written, a restart would not know what flies now";
       std::cerr << what << '\n';
       engine.fault(what);
     }
