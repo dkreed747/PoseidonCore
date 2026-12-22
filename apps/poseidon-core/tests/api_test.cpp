@@ -1300,8 +1300,8 @@ TEST_F(SaveTest, DropsTheEditsOfTheRevisionItSavesUnlessTheyFly) {
   EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
   EXPECT_EQ(save(file).tree().revision(), 1);
   EXPECT_EQ(start(route.library_id()).revision(), 1);
-  EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
-  EXPECT_EQ(save(file).tree().revision(), 2);
+  EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 3);  // 2 was the dropped one
+  EXPECT_EQ(save(file).tree().revision(), 3);
   ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(save(file).tree().revision(), 1);
 }
@@ -1318,6 +1318,38 @@ TEST_F(SaveTest, KeepsTheIdOfAMissionThatDidNotCompile) {
   EXPECT_EQ(revisions("broken")[0].library_id(), saved.tree().library_id());
   EXPECT_EQ(revisions("broken")[1].library_id(), broken);
   EXPECT_EQ(start(broken).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+}
+
+// The typo is the first error of both files, and the second is still another file.
+TEST_F(SaveTest, RefusesAFileThatChangedAndIsBrokenAsBefore) {
+  const std::string path = API_DIR "/trees/slip.yaml";
+  const auto write = [&path](std::string_view north) {
+    std::ofstream{path} << "poseidon: 1\ntree: slip\nroots: { type: MoveToWaypoint, ports: { "
+                           "target: { north: "
+                        << north << " }, depth: 0 } }\n";
+  };
+  const auto again = [this] {
+    Core& running = next_core ? *next_core : core;
+    kill(running.pid, SIGTERM);
+    EXPECT_EQ(running.ended(), 0);
+    next_core = std::make_unique<Core>(site);
+    state_where([](const msg::Summary& /*any*/) { return true; });
+  };
+  write("5");
+  again();
+  EXPECT_EQ(start(library_id("slip")).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  const auto saved = save(
+      "poseidon: 1\ntree: slip\nroot: { type: MoveToWaypoint, ports: { target: { north: 5 }, "
+      "depth: 0 } }\n");
+  EXPECT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
+  again();
+  EXPECT_EQ(revisions("slip").at(0).hash(), saved.tree().hash());
+  write("6");
+  again();
+  std::filesystem::remove(path);
+  const auto refused = start(library_id("slip"));
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_TRUE(refused.header().message().contains("roots")) << refused.header().message();
 }
 
 // A fallback tree that ends the Core every time is flown three times, not forever.

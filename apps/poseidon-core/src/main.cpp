@@ -74,18 +74,19 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
       continue;
     }
     TreeDef tree{.name = file.stem().string(), .keys = {}, .root = {}};
+    std::string text;
     try {
-      const std::string text = slurp(file.string());
+      text = slurp(file.string());
       if (auto read = from_yaml(text, registry.types())) {
         tree = *std::move(read);
       } else {
-        tree.refused = read.error().front();
+        tree.refused = Refused{.why = read.error().front(), .text = text};
         if (std::string name = name_from_yaml(text); !name.empty()) {
           tree.name = std::move(name);
         }
       }
     } catch (const std::exception& error) {
-      tree.refused = error.what();
+      tree.refused = Refused{.why = error.what(), .text = text};
     }
     std::string refused = misnamed(tree.name, registry);
     if (refused.empty()) {
@@ -97,8 +98,8 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
       }
     }
     if (tree.refused || !refused.empty()) {
-      std::cerr << "tree refused: " << file.string() << ": " << tree.refused.value_or(refused)
-                << '\n';
+      std::cerr << "tree refused: " << file.string() << ": "
+                << (tree.refused ? tree.refused->why : refused) << '\n';
     }
   }
   return library;

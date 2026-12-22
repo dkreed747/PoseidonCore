@@ -86,7 +86,7 @@ std::uint32_t Trees::library_id(const Revision& tree) {
   const auto [known, added] =
       ids_.try_emplace(tree.key(), static_cast<std::uint32_t>(saved_.size() + 1));
   if (added) {
-    saved_.push_back(tree);
+    saved_.push_back({.tree = tree});
   }
   return known->second;
 }
@@ -108,11 +108,12 @@ void Trees::list(const msg::ListSavedTreesRequest& /*request*/, msg::ListSavedTr
 }
 
 void Trees::file(const msg::GetSavedTreeRequest& request, msg::GetSavedTreeReply& reply) const {
-  const auto found = std::ranges::find(saved_, request.hash(), &Revision::hash);
+  const auto found = std::ranges::find(
+      saved_, request.hash(), [](const Saved& saved) -> const auto& { return saved.tree.hash; });
   if (request.hash().empty() || found == saved_.end()) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_FOUND, "no saved tree has that hash");
   } else {
-    reply.set_file(library_->file(*found));
+    reply.set_file(library_->file(found->tree));
   }
 }
 
@@ -139,7 +140,7 @@ void Trees::save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply,
 
 const Draft* Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusal) {
   const TreeDef* mission =
-      wanted - 1 < saved_.size() ? &library_->trees().at(saved_[wanted - 1].key()) : nullptr;
+      wanted - 1 < saved_.size() ? &library_->trees().at(saved_[wanted - 1].tree.key()) : nullptr;
   if (mission == nullptr) {
     refuse(refusal, msg::RESULT_CODE_NOT_FOUND, "no saved tree has that library ID");
   } else if (mission->interface) {
@@ -206,8 +207,13 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
     reply.clear_assigned();
     return std::nullopt;
   }
-  ++next.revision;
+  next.revision = saved_[request.library_id() - 1].last + 1;
   return Edit{.draft = std::move(next), .tree = *std::move(tree)};
+}
+
+void Trees::keep(std::uint32_t library_id, Draft draft) {
+  saved_[library_id - 1].last = draft.revision;
+  drafts_[library_id] = std::move(draft);
 }
 
 // Puts the nodes of each saved subtree the node names in the place of its name, as the mission
