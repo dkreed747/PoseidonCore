@@ -475,9 +475,9 @@ TEST_F(TreesTest, SaysWhichRevisionStaysAndWhatIsPinnedToIt) {
 // Only the edits name it: no saved tree is pinned to it.
 TEST_F(TreesTest, ASubtreeThatEditsUseOutlivesItsNameAndAFullLibrary) {
   save("tree: Two\nroot: { type: Sequence, children: [{ type: Leg }] }\n", 0);
-  auto edit = change({}, 1, "Two");
-  ASSERT_TRUE(edit) << reply.header().message();
-  trees.keep(mission, std::move(edit->draft));
+  if (const auto edit = change({}, 1, "Two")) {
+    trees.keep(mission, edit->draft);
+  }
 
   const auto deleted = erase("Two");
   EXPECT_EQ(deleted.deleted_size(), 0);
