@@ -11,7 +11,7 @@ set(cli ${CMAKE_CURRENT_BINARY_DIR}/cli)
 file(COPY ${demo}/trees DESTINATION ${cli})
 file(COPY_FILE ${demo}/mission.yaml ${cli}/trees/demo.yaml)
 file(WRITE ${cli}/trees/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: { north: 4, east: 0, depth: 0 } } }\n")
+  "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: { north: 4, east: 0 }, depth: 0 } }\n")
 # A mission with what a hand slips in: a port its node lacks, and a value that is no number.
 file(WRITE ${cli}/trees/slip.yaml
   "poseidon: 1\ntree: slip\nroot: { type: MoveToWaypoint, ports: { sped: 2, speed: fast } }\n")
@@ -19,13 +19,16 @@ file(WRITE ${cli}/platform.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1 }\n")
 # A second library, whose only mission flies for minutes: library ID 1, which was DriftFor's.
 file(WRITE ${cli}/trees/few/slow.yaml
-  "poseidon: 1\ntree: slow\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0, depth: 0 } } }\n")
-# A third, for a Core whose one plugin has a port narrower than a value: an int too large for it.
+  "poseidon: 1\ntree: slow\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
+# A third, for a Core whose one plugin has a port narrower than a value, an int too large for it,
+# and a port with structs inside a struct.
 add_library(count_plugin MODULE tests/count_plugin.cpp)
 target_link_libraries(count_plugin PRIVATE Poseidon::forge)
 set_target_properties(count_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${cli}/count/plugins)
 file(WRITE ${cli}/count/large.yaml
   "poseidon: 1\ntree: large\nroot: { type: Count, ports: { n: 99999999999 } }\n")
+file(WRITE ${cli}/count/signs.yaml
+  "poseidon: 1\ntree: signs\nroot: { type: Post, ports: { sign: { text: $$5, at: { x: 2, y: 3 } } } }\n")
 # Two more Cores with one name, which share the first one's router.
 set(twin 6b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
 set(other 7b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)

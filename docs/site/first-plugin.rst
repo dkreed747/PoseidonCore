@@ -25,7 +25,8 @@ A type of your own
 ------------------
 
 A port carries any plain struct or enum, once one line gives it a name. An input can have a default,
-and an output is written with ``set``.
+and an output is written with ``set``. A read lends the value until the tick ends, so take it as a
+``const Band&``. To keep it for a later tick, copy it into a :cpp:class:`poseidon::State`.
 
 .. literalinclude:: ../../plugins/example/src/example.cpp
    :language: cpp
@@ -103,6 +104,7 @@ register one name.
 
 - In ``CMakeLists.txt``, ``poseidon_example``: the project, the target and so the ``.so``.
 - In the source, the node names in ``POSEIDON_PLUGIN`` and the type name ``example.Band``.
+- In ``tests/``, the node names, and the source file that ``node_test.cpp`` includes.
 - In ``fly.sh`` and ``mission.yaml``, the paths and node types that you changed.
 
 Or take ``libposeidon_example.so`` out of ``deploy/plugins/`` when you load a copy that keeps the

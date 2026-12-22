@@ -46,8 +46,10 @@ Serve the Core, as in step 5: `poseidon-core <mission> <track>` does not run by 
 ## Settings
 
 The Io's are in the platform file, all optional: `vehicle`, the one this Core drives (`auv1`),
-and the bridge's `host` (`host.docker.internal`, the machine outside the container) and UDP
-`port` (7500).
+the bridge's `host` (`host.docker.internal`, the machine outside the container) and UDP
+`port` (7500), and `geo_origin`, where on the Earth the local frame's zero is, such as
+`{ latitude: 43.07, longitude: -70.71 }`. Without it there is no `nav.geo_position`. Give every Core
+in one world the same one.
 
 The world's are in the bridge's JSON file. Positions there are lists, `[north, east, depth]`: the bridge is Python and reads no Forge type.
 
@@ -57,7 +59,16 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `port` | The UDP port. The bridge listens on this machine only |
 | `origin` | HoloOcean's `[x, y]` of the local frame's zero. HoloOcean's x is north |
 | `current` | The water's, `[north, east]` in m/s, at most 2. Optional, none by default. The demo's is set |
-| `vehicles` | By name: `start`, and if you like `heading`, degrees true, and `battery`, the starting charge, 0 to 1 |
+| `vehicles` | By name: `start`, and if you like `heading`, degrees true, and the battery's settings below |
+
+A vehicle's battery takes the simulator's settings, with the same names and defaults, such as
+`"auv1": { "start": [0, 0, 1], "battery_wh": 1000, "payload_w": 60 }`:
+
+| Setting | Default | |
+| --- | --- | --- |
+| `battery`, `battery_wh` | 1, 500 | Starting charge, 0 to 1, and capacity |
+| `hotel_w`, `payload_w` | 20, 30 | Watts, drawn all the time and while the payload is on |
+| `propulsion_w` | 100 | Watts at 1 m/s. Grows with the commanded speed cubed |
 
 ## The platform below the Core
 
@@ -81,6 +92,9 @@ replaces a lost one, and either half can restart at any time.
 | --- | --- | --- |
 | Core to bridge | vehicle, heading, speed, depth, payload `0` or `1`. `nan` is not commanded | Every tick |
 | Bridge to Core | north, east, depth, heading, speed, engaged, battery, payload, connected | Every tick of the world, 30 Hz |
+
+The bridge does not say how its vehicle turns, nor the current (#221). So the Io reports the
+`HoveringAUV`'s `autopilot.min_speed` and `autopilot.turn_rate` itself, and no `nav.current`.
 
 HoloOcean has no battery or radio: the bridge stands in with the simulator's. Its own current hardly
 moves a vehicle, so the bridge asks it for a stronger one: `felt()` in `bridge/vehicle.py`.

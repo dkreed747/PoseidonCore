@@ -1,6 +1,6 @@
 # ADR 0011: Types as built: what ADR 0004 left to the build
 
-Dec 16, 2026 · @Devon Reed · status: built. Agents made these calls while prototyping and Devon has not reviewed them, but for those marked **D**, which are his
+Dec 16, 2026 · @Devon Reed · status: built. Agents made these calls while prototyping and Devon has not reviewed them, but for those marked **D**, which are his. Rows 26 to 32 are of Dec 21, 2026
 
 ```mermaid
 flowchart LR
@@ -51,9 +51,44 @@ flowchart LR
 | 24 | `tree/get` sends a literal as its port holds it: every field, defaults filled | A client needs no defaults to show a value |
 | 25 | `catalog/types` lists structs and enums in name order, each with its hash. Identity carries the hash of the table | A client that kept the catalog asks only for identity (#116) |
 
-## Cost
+## Large values
 
-`clang++ -O2`, a `Waypoint` of a `Point` and a float. A tick is 100 ms, so nothing is cached.
+```mermaid
+flowchart LR
+  io["Io or Out"] -->|"moved in, fitted in place"| stored["Stored<br/>one value, never changed"]
+  stored --> events["Events share it"]
+  stored -->|"a plugin's first read converts"| plain["const T"]
+  plain -->|"lent until the tick ends"| nodes["Every node of that plugin"]
+```
+
+| # | Decision | Why |
+| --- | --- | --- |
+| 26 | **D** A port read lends a `const T&`, good until the tick ends. A node that wants the value longer copies it | A value is converted once per write and plugin, however many nodes read it. The compiler does not catch a node that keeps the reference. AddressSanitizer does for a key, as a debug build moves every value between ticks, but not for a literal |
+| 27 | A write makes one `Stored`, which the slot, its events and every reader share. One that is overwritten is kept until the next tick starts | Nothing changes under a reader, so nobody needs a copy. A literal and a failsafe are a `Stored` too, so they are lent by the same rule |
+| 28 | The conversions sit in the `Stored`, each under an address inside the plugin that made it | No C++ layout crosses a `.so`: two plugins may lay out one type differently |
+| 29 | `coerce` takes its value by value and fits it in place | One function says what fits. A second, quicker check beside it could come to disagree |
+| 30 | Bulk stays in the plugin: past about 100,000 numbers, an image, a grid or raw sonar, publish what was found in it | A number in a list takes 40 bytes, and each is checked at every write |
+
+A tick that writes 1,000 contacts (9 numbers each, in 3 structs), `clang++ -O2`. The fastest of four
+runs, before and after in turn, on a shared cloud machine, so read the ratios:
+
+| Readers | Before, ms | After, ms |
+| --- | --- | --- |
+| 0 | 0.76 | 0.16 |
+| 10 | 1.6 | 0.26 |
+| 100 | 9.7 | 0.41 |
+
+## How fresh a value is
+
+| # | Decision | Why |
+| --- | --- | --- |
+| 31 | **D** `port.sample(ctx)` gives `value`, a `const T*`, with its `age` and `tick`. "New since I last read it" is `tick != last_` in the node | The slot had both already. The Core keeps nothing per reader |
+| 32 | **D** The blackboard keeps no history. An Io whose readers need every sample pushes a list once per tick | One value per key, the latest, is the whole rule. `send` runs once after every tick, so a batch is neither lost nor repeated |
+
+## Cost of a small value
+
+Measured before rows 26 to 30, with a conversion at every read. `clang++ -O2`, a `Waypoint` of a
+`Point` and a float.
 
 | ns | |
 | --- | --- |

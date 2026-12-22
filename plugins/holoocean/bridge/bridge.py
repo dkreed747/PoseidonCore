@@ -15,6 +15,8 @@ import threading
 from vehicle import MAX_SPEED, Setpoints, State, Vehicle, felt
 
 TICKS = 30  # per second, of the world and of the autopilots
+LOADS = ("hotel_w", "payload_w", "propulsion_w")
+BATTERY = ("battery", "battery_wh", *LOADS)  # a vehicle's settings, named as in the simulator
 
 
 class Link:
@@ -98,9 +100,12 @@ def check(world):
         need(isinstance(settings, dict) and numbers(settings.get("start"), 3),
              f"{name} needs 'start': [north, east, depth]")
         for key, value in settings.items():
-            need(key in ("start", "heading", "battery"), f"{name} has an unknown '{key}'")
+            need(key in ("start", "heading", *BATTERY), f"{name} has an unknown '{key}'")
             need(key == "start" or numbers([value], 1), f"{name}: '{key}' must be a number")
         need(0 <= settings.get("battery", 1) <= 1, f"{name}: 'battery' must be 0 to 1")
+        need(settings.get("battery_wh", 1) > 0, f"{name}: 'battery_wh' must be more than 0")
+        for load in LOADS:
+            need(settings.get(load, 0) >= 0, f"{name}: '{load}' must not be negative")
 
 
 def state_of(dynamics, origin):
@@ -175,7 +180,8 @@ def run(env, world, link, track=None):
 
 def vehicles_of(world):
     """The platform of each vehicle in a world file."""
-    return {name: Vehicle(each.get("battery", 1.0), world.get("current", (0, 0)))
+    return {name: Vehicle(world.get("current", (0, 0)),
+                          **{key: each[key] for key in BATTERY if key in each})
             for name, each in world["vehicles"].items()}
 
 

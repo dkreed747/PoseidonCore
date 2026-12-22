@@ -25,9 +25,10 @@
 extern "C" void poseidon_register(poseidon::Registry& registry);
 
 namespace {
+using marine::GeoPosition2D;
+using marine::LocalPosition2D;
 using poseidon::Settings;
 using poseidon::Value;
-using uuv::Point;
 using Floats = std::vector<double>;
 
 // The engine as the adapter sees it. Telemetry arrives on the adapter's own thread.
@@ -121,7 +122,13 @@ struct HoloOceanTest : testing::Test {
 // A tree that flies from the first tick, as the fallback tree does after a restart, needs it.
 TEST_F(HoloOceanTest, HasHeardThePlatformBeforeTheFirstTick) {
   const auto adapter = meet(bridge.settings());
-  EXPECT_EQ(world.wait(0).size(), registry.ios().front().telemetry.size());
+  const auto heard = world.wait(0);
+  // Every key but the current, which the bridge does not tell, and the one that needs an origin,
+  // when none was given.
+  EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 2);
+  EXPECT_EQ(heard.at("autopilot.min_speed"), Value{0.0});
+  EXPECT_EQ(heard.at("autopilot.turn_rate"), Value{20.0});
+  EXPECT_FALSE(heard.contains("nav.geo_position") || heard.contains("nav.current"));
 }
 
 TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
@@ -144,21 +151,28 @@ TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
 }
 
 TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
-  const auto adapter = meet(bridge.settings());
+  Settings settings = bridge.settings();
+  settings["geo_origin"] = GeoPosition2D{.latitude = 60, .longitude = 5};
+  const auto adapter = meet(settings);
   world.forget();
   for (const std::string_view bad : {"", "1 2 3", "1 2 nan 90 1 1 0.5 0 1", "1 2 3 90 1 7 1 0 1"}) {
     bridge.reply(bad);
   }
   bridge.reply("1.5 -2 3 90 0.75 1 0.5 0 1");
-  const std::size_t keys = registry.ios().front().telemetry.size();
-  EXPECT_EQ(world.wait(keys), (std::map<std::string, Value, std::less<>>{
-                                  {"nav.position", Point{.north = 1.5, .east = -2, .depth = 3}},
-                                  {"nav.heading", 90.0},
-                                  {"nav.speed", 0.75},
-                                  {"autopilot.engaged", true},
-                                  {"engineering.battery", 0.5},
-                                  {"payload.active", false},
-                                  {"comms.connected", true}}));
+  // But nav.current, and the two that describe the vehicle, which came once, at the start.
+  const std::size_t keys = registry.ios().front().telemetry.size() - 3;
+  EXPECT_EQ(world.wait(keys),
+            (std::map<std::string, Value, std::less<>>{
+                {"nav.position", LocalPosition2D{.north = 1.5, .east = -2}},
+                {"nav.geo_position",
+                 marine::to_geo({.latitude = 60, .longitude = 5}, {.north = 1.5, .east = -2})},
+                {"nav.depth", 3.0},
+                {"nav.heading", 90.0},
+                {"nav.speed", 0.75},
+                {"autopilot.engaged", true},
+                {"engineering.battery", 0.5},
+                {"payload.active", false},
+                {"comms.connected", true}}));
 }
 
 TEST_F(HoloOceanTest, OutlivesABridgeThatIsNotThere) {
@@ -182,7 +196,8 @@ TEST_F(HoloOceanTest, RefusesSettingsItDoesNotKnow) {
   for (const Settings& bad :
        {Settings{{"hots", "127.0.0.1"}}, Settings{{"port", std::int64_t{0}}},
         Settings{{"port", std::int64_t{65536}}}, Settings{{"port", "7500"}}, Settings{{"host", ""}},
-        Settings{{"vehicle", "auv 0"}}, Settings{{"vehicle", 1.0}}}) {
+        Settings{{"vehicle", "auv 0"}}, Settings{{"vehicle", 1.0}}, Settings{{"geo_origin", 60.0}},
+        Settings{{"geo_origin", GeoPosition2D{.latitude = 90, .longitude = 0}}}}) {
     EXPECT_THROW(make(bad), std::invalid_argument);
   }
 }

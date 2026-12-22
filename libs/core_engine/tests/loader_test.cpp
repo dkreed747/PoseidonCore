@@ -5,8 +5,13 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
+
+#include "poseidon/core/engine/engine.hpp"
+#include "poseidon/core/engine/tree.hpp"
 
 namespace {
 using namespace poseidon;
@@ -61,5 +66,30 @@ TEST_F(LoaderTest, RefusesWhatIsNotAPluginForThisCore) {
     EXPECT_TRUE(text.contains(expected)) << expected << " not in " << text;
   }
   EXPECT_EQ(load_plugins(dir / "missing", registry).size(), 1);
+}
+
+// Each reads the one stored value as its own struct, whichever plugin read it before.
+TEST_F(LoaderTest, PluginsThatLayOutOneTypeDifferentlyEachReadItRight) {
+  ASSERT_EQ(load_plugins(LAYOUT_PLUGINS, registry), std::vector<std::string>{});
+  add_composites(registry);
+  registry.add(IoManifest{
+      .name = "sonar",
+      .description = "",
+      .telemetry = {telemetry("sonar.contact", registry.types().at("example.Contact"), "")},
+      .commands = {},
+      .make = [](Ingest& ingest, const Settings& /*settings*/) {
+        ingest.push("sonar.contact", Record{{"range", 2.5}, {"id", 7}});
+        return std::make_unique<Io>();
+      }});
+  NodeDef root{.type = "Sequence", .ports = {}, .children = {}};
+  for (const char* type : {"ReadsNarrow", "ReadsWide", "ReadsNarrow", "ReadsWide"}) {
+    root.children.push_back(
+        {.type = type, .ports = {{"contact", Ref{"sonar.contact"}}}, .children = {}});
+  }
+  auto tree = compile({.name = "test", .keys = {}, .root = std::move(root)}, registry);
+  ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
+  Engine engine{registry};
+  engine.start(*std::move(tree));
+  EXPECT_EQ(engine.tick(1), Status::Success);
 }
 }  // namespace

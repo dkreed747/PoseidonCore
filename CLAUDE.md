@@ -8,7 +8,7 @@
 - Package shape: `libs|apps|plugins/<name>/{CMakeLists.txt,include/,src/,tests/}`. Headers only
   in `include/`, tests use GoogleTest and register with CTest.
 - Dependencies: a plugin links only `Poseidon::forge`, or a header-only domain such as
-  `Poseidon::uuv` over it. Forge links nothing but the standard library. Forge and the Core
+  `Poseidon::marine` over it. Forge links nothing but the standard library. Forge and the Core
   (`libs/`, `apps/*/src`) know no domain: no vehicle's keys or types. Third-party libraries are
   installed in the toolchain image and found with `find_package`. Never fetch or vendor.
 - The configure checks package shape and dependencies, that `README.md` and

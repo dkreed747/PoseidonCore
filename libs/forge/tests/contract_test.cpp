@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "poseidon/registry.hpp"
@@ -16,22 +17,32 @@
 namespace {
 using namespace poseidon;
 
-// The smallest TickContext: ports are a map by place, and there are no children.
+// The smallest TickContext: ports are a map by place, and there are no children. A port that is set
+// reads as a literal, unless `keys` says what its key and the last write to it are.
 struct FakeContext : TickContext {
-  std::map<std::size_t, Value> ports;
+  std::map<std::size_t, Stored> ports;
+  std::map<std::size_t, Reading> keys;
   std::vector<std::string> faults;
 
-  [[nodiscard]] const Value* input(std::size_t port) const override {
-    const auto found = ports.find(port);
-    return found == ports.end() ? nullptr : &found->second;
+  [[nodiscard]] Reading input(std::size_t port) const override {
+    const auto key = keys.find(port);
+    Reading reading = key == keys.end() ? Reading{} : key->second;
+    if (const auto found = ports.find(port); found != ports.end()) {
+      reading.stored = &found->second;
+    }
+    return reading;
   }
   void output(std::size_t port, Value value) override {
-    ports.insert_or_assign(port, std::move(value));
+    ports.insert_or_assign(port, Stored{std::move(value)});
   }
   [[nodiscard]] double now() const override { return 0; }
   void fault(std::string_view what) override { faults.emplace_back(what); }
   [[nodiscard]] std::size_t child_count() const override { return 0; }
   Status tick_child(std::size_t /*index*/) override { return Status::Failure; }
+  [[nodiscard]] std::optional<Status> child_result(std::size_t /*index*/) const override {
+    return std::nullopt;
+  }
+  void clear_child_results() override {}
 };
 
 std::string_view not_negative(const Value& value) {
@@ -69,19 +80,57 @@ std::size_t place(const Node& node, std::string_view name) {
 TEST(Action, StartsTicksAndStopsOnceWhenItCompletes) {
   FakeContext ctx;
   Countdown action;
-  ctx.ports[place(action, "ticks")] = std::int64_t{2};
+  ctx.output(place(action, "ticks"), std::int64_t{2});
   EXPECT_EQ(action.tick(ctx), Status::Running);
   EXPECT_EQ(action.tick(ctx), Status::Running);
   EXPECT_TRUE(action.stops.empty());
   EXPECT_EQ(action.tick(ctx), Status::Success);
-  EXPECT_EQ(ctx.ports[place(action, "left")], Value{std::int64_t{0}});
+  EXPECT_EQ(ctx.ports.at(place(action, "left")).value(), Value{std::int64_t{0}});
   EXPECT_EQ(action.stops, std::vector{StopReason::Completed});
+}
+
+TEST(State, IsClearedSavedAndRestoredInThePlaceItWasDeclared) {
+  struct Survey : Condition {
+    State<int> line{this, 1};
+    State<std::vector<bool>> seen{this};
+    State<std::optional<double>> depth{this, {}, Lasts::Mission};
+    bool evaluate(TickContext& /*ctx*/) override { return true; }
+  };
+  Survey flown;
+  EXPECT_EQ(*flown.line, 1);
+  *flown.line += 6;
+  flown.seen->push_back(true);
+  *flown.depth = 2.5;
+  ASSERT_EQ(flown.states().size(), 3);
+  EXPECT_EQ(flown.states().at(0)->lasts(), Lasts::Run);
+  EXPECT_EQ(flown.states().at(2)->lasts(), Lasts::Mission);
+
+  Survey next;
+  for (std::size_t state = 0; state < 3; ++state) {
+    next.states().at(state)->restore(flown.states().at(state)->save());
+  }
+  EXPECT_EQ(*next.line, 7);
+  EXPECT_EQ(*next.seen, std::vector{true});
+  EXPECT_EQ(*next.depth, 2.5);
+  EXPECT_THROW(next.states().at(0)->restore(Value{"seven"}), std::invalid_argument);
+
+  next.states().at(0)->clear();
+  EXPECT_EQ(*next.line, 1);  // as declared, not zero
+}
+
+TEST(State, IsRefusedWithAnInitialValueThatNoValueCanHold) {
+  struct Huge : Condition {
+    State<std::uint64_t> size{this, std::numeric_limits<std::uint64_t>::max()};
+    bool evaluate(TickContext& /*ctx*/) override { return true; }
+  };
+  Registry registry;
+  EXPECT_THROW(registry.add<Huge>("Huge", ""), std::invalid_argument);
 }
 
 TEST(Action, StopsOnceWithTheReasonWhenPreemptedAndRestartsAfter) {
   FakeContext ctx;
   Countdown action;
-  ctx.ports[place(action, "ticks")] = std::int64_t{5};
+  ctx.output(place(action, "ticks"), std::int64_t{5});
   action.tick(ctx);
   action.stop(ctx, StopReason::Preempted);
   action.stop(ctx, StopReason::Preempted);  // not running: no second on_stop
@@ -96,9 +145,9 @@ TEST(Action, AThrowInStartOrTickStopsItOnceAndTheNextTickStartsAgain) {
   EXPECT_THROW(action.tick(ctx), std::runtime_error);
   EXPECT_EQ(action.stops, std::vector{StopReason::Completed});
 
-  ctx.ports[place(action, "ticks")] = std::int64_t{5};
+  ctx.output(place(action, "ticks"), std::int64_t{5});
   EXPECT_EQ(action.tick(ctx), Status::Running);  // on_start again, not on_tick
-  ctx.ports[place(action, "boom")] = true;
+  ctx.output(place(action, "boom"), true);
   EXPECT_THROW(action.tick(ctx), std::runtime_error);
   EXPECT_EQ(action.stops.size(), 2);
   action.stop(ctx, StopReason::Preempted);  // already stopped: no third on_stop
@@ -113,7 +162,7 @@ TEST(Condition, MapsBoolToStatus) {
   FakeContext ctx;
   IsSet condition;
   EXPECT_EQ(condition.tick(ctx), Status::Failure);
-  ctx.ports[place(condition, "flag")] = true;
+  ctx.output(place(condition, "flag"), true);
   EXPECT_EQ(condition.tick(ctx), Status::Success);
 }
 
@@ -138,6 +187,93 @@ TEST(Ports, ARequiredInputWithNoValueFailsTheNodeByName) {
   } catch (const std::runtime_error& error) {
     EXPECT_STREQ(error.what(), "input port 'ticks' has no value");
   }
+}
+
+TEST(Ports, ASampleTellsStaleFromUnsetFromUnboundAndNewFromSeen) {
+  struct Reader : Condition {
+    In<std::optional<double>> range{this, "range", "metres"};
+    In<double> needed{this, "needed", "metres"};
+    bool evaluate(TickContext& /*ctx*/) override { return true; }
+  };
+  const Reader node;
+  const std::size_t range = place(node, "range");
+  FakeContext ctx;
+  const Sample<std::optional<double>> unbound = node.range.sample(ctx);
+  EXPECT_EQ(unbound.value, nullptr);
+  EXPECT_FALSE(unbound.bound);
+
+  const Key key = telemetry("example.range", Type::Float, "metres", 0.5);
+  ctx.keys[range] = {.key = &key};
+  const auto unset = node.range.sample(ctx);
+  EXPECT_EQ(unset.value, nullptr);
+  EXPECT_TRUE(unset.bound);
+  EXPECT_FALSE(unset.age < 1e9);
+  EXPECT_EQ(unset.tick, 0);
+
+  ctx.output(range, 12.5);
+  ctx.keys[range] = {.age = 0.25, .tick = 7, .key = &key};
+  const auto fresh = node.range.sample(ctx);
+  static_assert(std::same_as<decltype(fresh.value), const double*>);
+  ASSERT_NE(fresh.value, nullptr);
+  EXPECT_EQ(*fresh.value, 12.5);
+  EXPECT_EQ(fresh.value, node.range.sample(ctx).value);  // converted once
+  EXPECT_EQ(fresh.age, 0.25);
+  EXPECT_EQ(fresh.tick, 7);
+
+  ctx.ports.clear();
+  ctx.keys[range].age = 0.75;
+  const auto stale = node.range.sample(ctx);
+  EXPECT_EQ(stale.value, nullptr);
+  EXPECT_EQ(stale.age, 0.75);
+  EXPECT_EQ(stale.tick, 7);
+
+  // A port that needs a value answers a sample too, and points to its own type.
+  EXPECT_EQ(node.needed.sample(ctx).value, nullptr);
+  ctx.output(place(node, "needed"), 3.0);
+  const double* needed = node.needed.sample(ctx).value;
+  ASSERT_NE(needed, nullptr);
+  EXPECT_EQ(*needed, 3.0);
+  // With no key it is a literal: always fresh, and new to a node that starts from tick 0.
+  EXPECT_EQ(node.needed.sample(ctx).age, 0);
+  EXPECT_EQ(node.needed.sample(ctx).tick, 1);
+  EXPECT_TRUE(node.needed.sample(ctx).bound);
+  // A value of another type is refused like in a plain read.
+  ctx.output(range, "far");
+  EXPECT_THROW(static_cast<void>(node.range.sample(ctx)), std::runtime_error);
+}
+
+// Counts the times it is made from nothing, which is what a conversion does first.
+struct Track {
+  static inline int made = 0;
+  Track() { ++made; }
+  std::vector<double> points;
+};
+POSEIDON_STRUCT(Track, "example.Track", points)
+
+TEST(Ports, AReadLendsOneConversionToEveryReader) {
+  struct Reader : Condition {
+    In<Track> track{this, "track", ""};
+    In<std::string> name{this, "name", ""};
+    In<std::optional<Track>> maybe{this, "maybe", ""};
+    bool evaluate(TickContext& /*ctx*/) override { return true; }
+  };
+  const Reader one;
+  const Reader other;
+  FakeContext ctx;
+  Track sent;
+  sent.points = {1, 2};
+  ctx.output(place(one, "track"), sent);
+  ctx.output(place(one, "name"), "north");
+  Track::made = 0;
+  const Track& lent = one.track(ctx);
+  EXPECT_EQ(&one.track(ctx), &lent);
+  EXPECT_EQ(&other.track(ctx), &lent);
+  EXPECT_EQ(lent.points, sent.points);
+  EXPECT_EQ(Track::made, 1);
+  // A value a Value holds as it is needs no conversion at all.
+  EXPECT_EQ(&one.name(ctx), std::get_if<std::string>(&ctx.ports.at(place(one, "name")).value()));
+  EXPECT_EQ(one.maybe(ctx).has_value(), false);
+  EXPECT_EQ(&one.maybe(ctx), &other.maybe(ctx));
 }
 
 NodeManifest countdown(const std::string& name, Value ticks) {

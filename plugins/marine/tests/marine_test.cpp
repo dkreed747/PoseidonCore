@@ -1,0 +1,60 @@
+#include <gtest/gtest.h>
+
+#include <memory>
+#include <string>
+#include <utility>
+
+#include "marine/platform.hpp"
+#include "poseidon/core/engine/engine.hpp"
+#include "poseidon/registry.hpp"
+
+namespace {
+using namespace marine;
+
+TEST(Domain, ASurfacePlatformHasNoKeyTwiceAndNoDepth) {
+  poseidon::Registry registry;
+  registry.add(poseidon::IoManifest{
+      .name = "whole",
+      .description = "",
+      .telemetry = platform().telemetry,
+      .commands = platform().commands,
+      .make = [](poseidon::Ingest& /*ingest*/, const poseidon::Settings& /*settings*/) {
+        return std::make_unique<poseidon::Io>();
+      }});
+  EXPECT_NO_THROW(poseidon::Engine{registry});
+  for (const auto& [key, type] : poseidon::world_keys(registry)) {
+    EXPECT_FALSE(key.contains("depth")) << key;
+  }
+}
+
+TEST(Domain, AnIoForTwoServicesAddsThem) {
+  const Keys both = nav() + payload();
+  EXPECT_EQ(both.telemetry.size(), nav().telemetry.size() + 1);
+  EXPECT_EQ(both.commands.size(), 1);
+}
+
+// The lengths of a degree on the WGS 84 ellipsoid, from its published tables.
+TEST(ToGeo, ADegreeIsAsLongAsOnTheEllipsoid) {
+  const GeoPosition2D equator = to_geo({}, {.north = 110574.3, .east = 111319.5});
+  EXPECT_NEAR(equator.latitude, 1, 1e-5);
+  EXPECT_NEAR(equator.longitude, 1, 1e-5);
+  const GeoPosition2D south =
+      to_geo({.latitude = -45, .longitude = 10}, {.north = -111131.8, .east = -78846.8});
+  EXPECT_NEAR(south.latitude, -46, 1e-5);
+  EXPECT_NEAR(south.longitude, 9, 1e-5);
+}
+
+TEST(ToGeo, LongitudeGoesOnAcrossTheDateLine) {
+  const GeoPosition2D place =
+      to_geo({.latitude = 0, .longitude = 179.5}, {.north = 0, .east = 111319.5});
+  EXPECT_NEAR(place.longitude, -179.5, 1e-5);
+}
+
+TEST(ToGeo, AnOriginIsAPlaceWithAnEast) {
+  EXPECT_TRUE(is_origin({.latitude = -89.9, .longitude = 180}));
+  EXPECT_FALSE(is_origin({.latitude = 90, .longitude = 0}));
+  EXPECT_FALSE(is_origin({.latitude = 0, .longitude = -180.1}));
+  EXPECT_FALSE(is_origin({.latitude = std::nan(""), .longitude = 0}));
+}
+
+}  // namespace

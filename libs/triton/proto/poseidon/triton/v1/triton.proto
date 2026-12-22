@@ -220,10 +220,10 @@ message GetTreeReply {
 // tree/edit: changes a saved mission, for as long as the Core is up. The ops, at most 256, apply
 // in order and all or none: the result must compile, or VALIDATION_FAILED says why and nothing
 // changes. So replacing a node is a remove and an insert in one request. If the mission is running
-// the edit is live: it takes effect before the next tick. A node keeps its state if the edit leaves
-// it, its bindings and the children it has ticked alone, so a child can be added or removed behind
-// the running one. Any other node the edit touches starts fresh, and if it was running it is
-// stopped with everything below it.
+// the edit is live: it takes effect before the next tick. A node that is still in the tree goes on
+// where it was. An action that runs is stopped and started again when one of its ports is set, and
+// one that has finished stays finished: the new value is for its next run. A child inserted before
+// the running one is next. A node that is removed is stopped, with everything below it.
 //
 // An edit names the revision it was made against. If the mission has moved on, STALE_REVISION
 // comes back with the latest `revision` and nothing changes: read the mission again. So two

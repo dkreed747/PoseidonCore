@@ -6,9 +6,10 @@
 # executable that links GoogleTest, needs none. A row is named for its target: the CLI's is
 # links_poseidon.
 #
-# A domain is header-only, over Forge. A plugin may link Forge through one.
-set(links_uuv Poseidon::forge)
-set(links_plugin Poseidon::forge Poseidon::uuv)
+# A domain is header-only, over Forge or over a wider domain. A plugin may link Forge through one.
+set(links_marine Poseidon::forge)
+set(links_uuv Poseidon::marine)
+set(links_plugin Poseidon::forge Poseidon::marine Poseidon::uuv)
 set(links_forge "")
 set(links_core_engine Poseidon::forge ${CMAKE_DL_LIBS})
 set(links_core_yaml Poseidon::core_engine yaml-cpp::yaml-cpp)

@@ -39,6 +39,6 @@ What the engine promises a node is `docs/semantics.md`. This is why.
 | 19 | Retry and Repeat are one class, as are Inverter and the two Force nodes | Each pair differs by one status |
 | 20 | Retry and Repeat run the child again on the next tick. `times` counts runs: `Retry times: 3` is three in all | A child that fails at once cannot spin inside a tick. One meaning for both |
 | 21 | Guard fails while its condition is false | A Fallback can then pick the alternative |
-| 22 | OneShot remembers for the rest of the mission. Stopped midway, it runs again | The node lives as long as the mission |
+| 22 | OneShot remembers for the rest of the mission. Stopped midway, it runs again | Its result is a `State` that lasts the mission |
 | 23 | `plugins/example` is the template to copy, the plugin CI mounts and the second plugin in the loader tests | A copy of the standard plugin is refused for its duplicate names |
-| 24 | A plugin's tests load the built plugin into the real engine | Timeout and Guard only mean something with the engine stopping the child. #42 is a harness for an author |
+| 24 | A plugin's tests load the built plugin into the real engine | Timeout and Guard only mean something with the engine stopping the child. An author without a Core has `NodeTest` for one node |

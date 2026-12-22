@@ -7,7 +7,6 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| A struct written in part by `set`: `set demo 4 'target={north: 70}'` | The fields left out take the type's defaults, as in a file: east and depth go to 0. The help says so (#115) | Merge into what the node has now, which a file cannot mean |
 | A point's field left out | 0, the type's default: `target: {}` is the origin and passes "is required" | Refuse a point not written in full, which needs a "required" marker |
 | A string that reads as a number | Quoted, as in a file: `label='"5"'`. The refusal says so | Guess from the port's type |
 | `nan` and `inf` | `.nan` and `.inf`, as YAML has them. `nan` is a string | Read both spellings |
@@ -25,6 +24,25 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | Hash of a mission | 64 bits, FNV-1a, as for a type. Good against accidents only: someone who may save can make two missions with one hash | SHA-256, 32 bytes wherever a mission is named. To decide before a hash is signed (#56) or a peer starts by one: changing it renames every saved revision |
 | Names of saved trees | 1 to 64 letters, digits, `_` and `-`. A file with another name is reported and left out | Any text, with a rule to write it as a file name |
 
+## Control nodes
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| How a `Parallel` is told "any" or "some" | A count: `successes: 1` is any, `successes: 2` is two, left out is all | A mode by name, or a list of the children that must succeed |
+| A `successes` above the number of children that comes from a key, which the compiler cannot see | The node fails at that tick, with a fault that has both numbers | Read as all |
+| Two children end in one tick, and the first decides it | The rest are not ticked in that tick | Every child is ticked, then the results are counted |
+| How a `Parallel` is told to end on a failure | A count, `failures`, beside `successes`. One it cannot reach changes nothing | A child marked as the one that ends it |
+
+## Progress
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| A running action's `State` when an edit changes its ports | Kept, so a survey goes on at its line when only its speed changed. The author checks the line still exists | Cleared, so a survey starts at line 1 for any edit |
+| Steps to run again after a recovery | `repeat_on_resume: true` on the `Sequence` or `Fallback` around them. The default goes past them | A mark on each step |
+| A `Fallback`, `Retry` or `Timeout` that gave up and failed the mission | Has all its tries or time again when the mission resumes | Fails at once, until the mission's own tries are spent |
+| A `OneShot` whose child failed, and so failed the mission | Fails again at once each time the mission resumes: once means never twice, for a payload that may have dropped. A `Fallback` around it goes on without it | A failed child runs again when the mission resumes |
+| A child that a `Fallback` gave up on | Starts afresh when the mission resumes. Only the last one, on which the `Fallback` failed, goes on where it was | All go on where they were |
+
 ## Types
 
 | Question | Taken | The other way |
@@ -37,6 +55,23 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | An optional field with a C++ default: `std::optional<double> error = 0.5` | Left out it is 0.5, written `~` it is nothing | Left out is always nothing |
 | A check | A function over `Value`, compared by pointer, asked before any node exists | Over `T`, or declarative min and max the catalog can show (#117) |
 | `registry.add<T>` makes one `T` at load | Yes. A constructor with side effects keeps a manifest by hand | A static port list beside the class, written twice |
+
+## How fresh a value is
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| Unbound or never written | A fourth field on a sample, `bound`: both have no value, no age and no tick | A key's name on the sample, or a question of its own to the port |
+| The age of what nobody wrote | Infinity, so `age < 2` is false | An optional, whose `nullopt < 2` is true in C++ |
+| A command at its failsafe | Reads as never written: infinite age, tick 0 | The age and tick of the setpoint that expired, beside a value they are not about |
+| A literal | Age 0, tick 1: always fresh, and new once | Never written, so a node that waits for a new value never takes it |
+| `sample` on a port that needs a value | A null `value`, no fault | Throws, as a plain read does |
+
+## Testing a node
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| A port that is a key by default, not set by the test | No value, so a node that needs it fails with a fault, as in the Core. A test of `MoveToWaypoint` sets the position and the heading too, not the target alone | 0, so a test sets less and a node that forgot its telemetry passes |
+| `get` on an output that the last tick did not write | Throws, and `wrote` asks. To stop a vehicle a node stops writing, so a test must see that | The last value ever written |
 
 ## The wire
 
@@ -52,9 +87,21 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| Who owns the 1 s age and the failsafes of a command | The domain (`uuv::kMaxAge`). Behaviors rely on "stop writing and the vehicle stops" | Each Io chooses, and behaviors cannot rely on it |
+| Who owns the 1 s age and the failsafes of a command | The domain (`marine::kMaxAge`). Behaviors rely on "stop writing and the vehicle stops" | Each Io chooses, and behaviors cannot rely on it |
 | An upper limit on speed | None in the Core: `speed=1e3` is accepted and the simulator clamps to its `max_speed` | A limit on `autopilot.speed`, with the constraints (#111) |
-| Track cells | Int and float only. A bool, a string or a nested struct is refused at startup | Write any value as text and leave CSV quoting to the reader |
+| Track cells | Int, float and bool, which is 0 or 1. A string or a nested struct is refused at startup | Write any value as text and leave CSV quoting to the reader |
 | Track without the `track` setting | Time and behavior only, and the Core says so | Refuse to fly |
-| The simulator's `current` | `[north, east]`, a list of two | A velocity type, when a second thing needs one |
+| A payload that fails on a survey leg | The leg fails, and so the mission: `failures: 1`. A `Retry` around `RunPayload` tries the payload again first | The leg goes on without it, and a fault says so |
+| How long a payload may be off | 5 s, the port `within` of `RunPayload` | Each Io says how long its payload takes |
+| A behavior's `depth` left out, underwater | Refused: `port 'depth' is required`. A dive or a surfacing is always written | 0, the surface, which brings a submerged vehicle up without a word, or the depth it has, which needs state in each behavior |
+| How a Core is told it drives a surface vehicle | By its plugin directory: `POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface` | A setting in the platform file that names the directory, so that one file says which vehicle this is. The Core would read the file before it loads plugins |
+| `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |
+| Local to geo | A flat frame on the WGS 84 ellipsoid: about 9 m off at 10 km from an origin at 45 degrees | A geodesy library in the toolchain image, once a mission is longer |
+| The simulator's `current` | `[north, east]`, a list of two | A `marine.Velocity2D`, the type of `nav.current`, which changes every platform file |
+| A current too strong for a behavior's speed | One fault in a run, and the behavior drives on into it: a tide turns, and the fallback tree would meet the same current | It fails at once |
+| A turn by a vehicle that can turn on the spot | It swings round without stopping, as wide as its speed makes it: 9 m at 1.5 m/s and 10 degrees/s. It slows down only for a near point | It stops and turns on the spot, which stays on the line and spends the time standing |
+| How near a depth counts as there | Within 1 m, or `radius` if that is less. No port for it | A `depth_tolerance` port |
+| A `Loiter` circle tighter than the vehicle can turn | It fails, with a fault that has both numbers | It flies the tightest circle it can |
+| `Drift` on a vehicle that must move to turn | Its propeller stops inside the area, so it cannot hold a depth against its own buoyancy. It drives again once 1 m off | It never stops, and flies a circle |
+| A platform that does not know the current | Leaves `nav.current` out, and behaviors take still water without a word | Every platform must report one, 0 if it cannot tell |
 | The HoloOcean bridge's JSON | `"start": [north, east, depth]` stays a list: the bridge is Python and reads no Forge type | A second reader of type descriptions for one field |
