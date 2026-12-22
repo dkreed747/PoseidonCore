@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "poseidon/core/engine/engine.hpp"
+#include "poseidon/core/engine/loader.hpp"
 #include "poseidon/registry.hpp"
 #include "uuv/platform.hpp"
 
@@ -125,6 +126,26 @@ TEST_F(SimTest, TurnsTheShortWayAtALimitedRate) {
   EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 20);
 }
 
+TEST_F(SimTest, BelowItsSlowestSteeringSpeedItNeitherTurnsNorDivesButComesUp) {
+  make({{"min_speed", 0.7}, {"depth", 2.0}, {"current", Floats{0.1, -0.2}}});
+  EXPECT_EQ(world.at<double>("autopilot.min_speed"), 0.7);
+  EXPECT_EQ(world.at<double>("autopilot.turn_rate"), 10);
+  EXPECT_EQ(world.at<marine::Velocity2D>("nav.current"),
+            (marine::Velocity2D{.north = 0.1, .east = -0.2}));
+  world.commanded = {
+      {"autopilot.heading", 90.0}, {"autopilot.speed", 0.6}, {"autopilot.depth", 5.0}};
+  run(10);
+  EXPECT_EQ(world.at<double>("nav.heading"), 0);
+  EXPECT_EQ(world.depth(), 2);
+  world.commanded["autopilot.speed"] = 0.7;
+  run(10);
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 90);
+  EXPECT_DOUBLE_EQ(world.depth(), 5);
+  world.commanded = {{"autopilot.speed", 0.0}, {"autopilot.depth", 0.0}};  // the failsafes
+  run(15);
+  EXPECT_DOUBLE_EQ(world.depth(), 0);
+}
+
 TEST_F(SimTest, ASetpointThatIsNotANumberCountsAsNotCommanded) {
   make({{"depth", 5.0}});
   world.commanded = {{"autopilot.heading", 90.0}, {"autopilot.speed", 1.0}};
@@ -231,18 +252,53 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
                  "its fields are north, east");
   }
   EXPECT_THROW(make({{"current", Floats{0.5}}}), std::invalid_argument);
-  for (const char* rate : {"depth", "max_speed", "acceleration", "turn_rate", "dive_rate",
-                           "battery", "battery_wh", "hotel_w", "payload_w", "propulsion_w"}) {
+  for (const char* rate :
+       {"depth", "max_speed", "min_speed", "acceleration", "turn_rate", "dive_rate", "battery",
+        "battery_wh", "hotel_w", "payload_w", "propulsion_w"}) {
     EXPECT_THROW(make({{rate, -1.0}}), std::invalid_argument) << rate;
   }
   EXPECT_THROW(make({{"battery", 5.0}}), std::invalid_argument);
   EXPECT_THROW(make({{"battery_wh", 0.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"turn_rate", 0.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"min_speed", 3.0}}), std::invalid_argument);  // above max_speed
   const double nan = std::numeric_limits<double>::quiet_NaN();
   EXPECT_THROW(make({{"heading", nan}}), std::invalid_argument);
   EXPECT_THROW(make({{"start", LocalPosition2D{.north = 0, .east = nan}}}), std::invalid_argument);
   EXPECT_THROW(make({{"current", Floats{nan, 0}}}), std::invalid_argument);
   EXPECT_THROW(make({{"geo_origin", GeoPosition2D{.latitude = 90, .longitude = 0}}}),
                std::invalid_argument);
+}
+
+// The same source built as a surface vehicle.
+struct SurfaceSimTest : SimTest {
+  SurfaceSimTest() {
+    registry = {};
+    EXPECT_EQ(poseidon::load_plugins(SURFACE_DIR, registry), std::vector<std::string>{});
+  }
+};
+
+TEST_F(SurfaceSimTest, HasTheKeysOfTheMarineDomainAndNoDepth) {
+  const poseidon::IoManifest& manifest = registry.ios().front();
+  EXPECT_EQ(manifest.name, "sim");
+  EXPECT_EQ(manifest.commands.size(), marine::platform().commands.size());
+  make({{"geo_origin", GeoPosition2D{.latitude = 60, .longitude = 5}}});
+  EXPECT_EQ(world.seen.size(), marine::platform().telemetry.size());
+  for (const poseidon::Key& key : marine::platform().telemetry) {
+    EXPECT_TRUE(world.seen.contains(key.name)) << key.name;
+  }
+  EXPECT_TRUE(world.at<bool>("comms.connected"));
+  EXPECT_THROW(make({{"depth", 0.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"dive_rate", 1.0}}), std::invalid_argument);
+}
+
+TEST_F(SurfaceSimTest, TheOperatorsStopHaltsItWhateverIsCommanded) {
+  make({{"stop_at", 5.0}});
+  world.commanded = {{"autopilot.speed", 1.0}};
+  run(4.9);
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 1);
+  run(5);
+  EXPECT_EQ(world.at<double>("nav.speed"), 0);
+  EXPECT_FALSE(world.at<bool>("autopilot.engaged"));
 }
 
 // Writes its two setpoints every tick, for as long as the mission runs.

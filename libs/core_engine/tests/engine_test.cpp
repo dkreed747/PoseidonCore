@@ -449,6 +449,23 @@ TEST_F(EngineTest, ParallelSucceedsOnAsManyChildrenAsItIsToldAndStopsTheRest) {
                                                 "5 tick 1", "2 fixed stopped"}));
 }
 
+TEST_F(EngineTest, AParallelFailsWithAsManyFailuresAsItIsToldAndStopsTheRest) {
+  const auto ends = [this](std::int64_t failures, std::vector<NodeDef> children) {
+    events.clear();
+    start(node("Parallel", {{"successes", std::int64_t{1}}, {"failures", failures}},
+               std::move(children)));
+    return tick();
+  };
+  EXPECT_EQ(ends(1, {fixed("running"), fixed("failure"), lines(1)}), Status::Failure);
+  EXPECT_EQ(faults(), std::vector<std::string>{"1 fixed stopped"});
+  EXPECT_EQ(ends(1, {fixed("running"), fixed("success")}), Status::Success);
+  EXPECT_EQ(ends(2, {fixed("running"), fixed("failure")}), Status::Running);
+  EXPECT_EQ(tick(), Status::Running);  // the same failure is not counted twice
+  EXPECT_EQ(ends(2, {fixed("failure"), fixed("running"), fixed("failure")}), Status::Failure);
+  // A count it cannot reach changes nothing: it still fails when too few can succeed.
+  EXPECT_EQ(ends(9, {fixed("failure"), fixed("failure")}), Status::Failure);
+}
+
 TEST_F(EngineTest, ACountThatAParallelCannotReachIsRefusedAtCompileAndFromAKeyAtTheTick) {
   const auto needs = [](Binding successes, std::vector<NodeDef> children) {
     return named(1, node("Parallel", {{"successes", std::move(successes)}}, std::move(children)));
@@ -1241,13 +1258,27 @@ TEST(Blackboard, InADebugBuildAValueIsLentFromANewPlaceEachTick) {
   Blackboard board{registry};
   board.advance(1);
   board.write(0, 2.5);
-  const Stored* lent = board.read(0);
-  EXPECT_EQ(board.read(0), lent);
+  const Stored* lent = board.read(0).stored;
+  EXPECT_EQ(board.read(0).stored, lent);
   board.advance(2);
-  EXPECT_NE(board.read(0), lent);
-  EXPECT_EQ(board.read(0)->value(), Value{2.5});
+  EXPECT_NE(board.read(0).stored, lent);
+  EXPECT_EQ(board.read(0).stored->value(), Value{2.5});
 }
 #endif
+
+TEST(Blackboard, ASlotRecordsTheSourceOfItsLastWrite) {
+  Blackboard board{Registry{}};
+  ASSERT_TRUE(board.open({{"speed", Type::Float}}));
+  const std::size_t speed = 0;  // the only key
+  const Id peer{.bytes = {7}};
+  board.write(speed, 1.0, peer);
+  board.advance(1);
+  EXPECT_EQ(board.slot(speed).source, peer);
+  EXPECT_THROW(board.write(speed, "fast"), std::runtime_error);
+  EXPECT_EQ(board.slot(speed).source, peer);  // a refused write leaves the value and its source
+  board.write(speed, 2.0);
+  EXPECT_EQ(board.slot(speed).source, std::nullopt);  // this participant's own
+}
 
 // AddressSanitizer watches the references in the asan preset.
 TEST(Engine, ALentValueStaysAsItIsUntilTheTickEnds) {

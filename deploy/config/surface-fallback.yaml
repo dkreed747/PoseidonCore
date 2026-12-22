@@ -1,0 +1,6 @@
+# fallback.yaml for a surface vehicle: come home, with no depth to say.
+poseidon: 1
+tree: come-home
+root:
+  type: MoveToWaypoint
+  ports: { target: { north: 0, east: 0 } }

@@ -1,17 +1,23 @@
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <numbers>
+#include <optional>
+#include <stdexcept>
 #include <string_view>
 #include <vector>
 
+#include "marine/platform.hpp"
 #include "poseidon/registry.hpp"
-#include "uuv/platform.hpp"
 
-// Three ways to move a vehicle, written against the marine domain's keys and the UUV's depth, so
-// they run on the simulator, HoloOcean and hardware alike. None writes a setpoint when it stops:
-// the domain's failsafes are the stop.
+// Three ways to move a vehicle, written against the marine domain's keys, so they run on the
+// simulator, HoloOcean and hardware alike. None writes a setpoint when it stops: the domain's
+// failsafes are the stop.
+// Built twice: for an underwater vehicle, and with POSEIDON_SURFACE for one that has no depth.
+// `Depth` is the whole difference.
 namespace {
 using marine::LocalPosition2D;
+using marine::Velocity2D;
 using poseidon::In;
 using poseidon::Out;
 using poseidon::Ref;
@@ -34,10 +40,13 @@ std::string_view point(const Value& value) {
   const auto given = from_value<LocalPosition2D>(value);
   return std::isfinite(given.north) && std::isfinite(given.east) ? "" : "a point in real numbers";
 }
-// A depth the vehicle can be sent to.
-std::string_view below(const Value& value) {
+std::string_view not_negative(const Value& value) {
   const double number = std::get<double>(value);
-  return std::isfinite(number) && number >= 0 ? "" : "at or below the surface";
+  return std::isfinite(number) && number >= 0 ? "" : "zero or more";
+}
+std::string_view flow(const Value& value) {
+  const auto given = from_value<std::optional<Velocity2D>>(value).value_or(Velocity2D{});
+  return std::isfinite(given.north) && std::isfinite(given.east) ? "" : "in real numbers";
 }
 // A share of the battery.
 std::string_view fraction(const Value& value) {
@@ -50,115 +59,336 @@ struct Leg {
   double range;    // over the ground, metres
   double bearing;  // degrees true
   double climb;    // depth still to change, metres, never negative
-  double depth;    // to be at
 };
 
-// The ports the three behaviors share, as a member of each: where the vehicle is and points, and
-// the autopilot it steers. A tree can rebind them, for example to hold a point relative to a peer.
+// How to end a leg.
+struct Arrival {
+  double speed;   // m/s. 0 is as slow as the vehicle can go
+  double radius;  // how near counts as there, metres
+};
+
+#ifdef POSEIDON_SURFACE
+std::string_view left_out(const Value& /*value*/) {
+  return "left out: a surface vehicle has no depth";
+}
+// The port is there so that a subtree can pass on a depth it was not given, and one saved subtree
+// serves both kinds of vehicle.
+class Depth {
+ public:
+  explicit Depth(poseidon::Node* node)
+      : depth_{node, "depth", "Leave it out: a surface vehicle has no depth", left_out} {}
+  // Reads the port, so that a key bound to it is refused like a number is.
+  [[nodiscard]] double climb(const TickContext& ctx) const { return depth_(ctx).value_or(0); }
+  void hold(TickContext& /*ctx*/) const {}
+
+ private:
+  In<std::optional<double>> depth_;
+};
+#else
+// A depth the vehicle can be sent to.
+std::string_view below(const Value& value) {
+  const double number = std::get<double>(value);
+  return std::isfinite(number) && number >= 0 ? "" : "at or below the surface";
+}
+// The depth to be at, the vehicle's own, and the setpoint.
+class Depth {
+ public:
+  explicit Depth(poseidon::Node* node)
+      : depth_{node, "depth", "How deep to be, metres. 0 is the surface", below},
+        vehicle_depth_{node, "vehicle_depth", "How deep the vehicle is, metres", Ref{"nav.depth"},
+                       real},
+        depth_setpoint_{node, "depth_setpoint", "Metres", Ref{"autopilot.depth"}} {}
+  // Metres still to change, never negative.
+  [[nodiscard]] double climb(const TickContext& ctx) const {
+    return std::abs(depth_(ctx) - vehicle_depth_(ctx));
+  }
+  void hold(TickContext& ctx) const { depth_setpoint_.set(ctx, depth_(ctx)); }
+
+ private:
+  In<double> depth_;
+  In<double> vehicle_depth_;
+  Out<double> depth_setpoint_;
+};
+#endif
+
+constexpr double kDegrees = 180 / std::numbers::pi;
+
+// The ports the three behaviors share, as a member of each: the depth, where the vehicle is and
+// points, how it turns, the current, and the autopilot it steers. A tree can rebind them, for
+// example to hold a point relative to a peer.
 class Pilot {
  public:
   explicit Pilot(poseidon::Node* node)
-      : position_{node, "position", "Where the vehicle is, metres north and east",
+      : depth_{node},
+        position_{node, "position", "Where the vehicle is, metres north and east",
                   Ref{"nav.position"}, point},
-        vehicle_depth_{node, "vehicle_depth", "How deep the vehicle is, metres", Ref{"nav.depth"},
-                       real},
         heading_{node, "heading", "Degrees true", Ref{"nav.heading"}, real},
+        min_speed_{node, "min_speed", "The slowest the vehicle steers at, m/s",
+                   Ref{"autopilot.min_speed"}, not_negative},
+        turn_rate_{node, "turn_rate", "How fast it turns, degrees/s", Ref{"autopilot.turn_rate"},
+                   above_zero},
+        current_{node, "current", "How the water moves, m/s. Not known: taken as still",
+                 Ref{"nav.current"}, flow},
         heading_setpoint_{node, "heading_setpoint", "Degrees true", Ref{"autopilot.heading"}},
         speed_setpoint_{node, "speed_setpoint", "m/s", Ref{"autopilot.speed"}},
-        depth_setpoint_{node, "depth_setpoint", "Metres", Ref{"autopilot.depth"}} {}
+        warned_{node} {}
 
-  [[nodiscard]] Leg leg_to(const TickContext& ctx, const LocalPosition2D& there,
-                           double depth) const {
+  [[nodiscard]] Leg leg_to(const TickContext& ctx, const LocalPosition2D& there) const {
     const LocalPosition2D here = position_(ctx);
     const double north = there.north - here.north;
     const double east = there.east - here.east;
     return {.range = std::hypot(north, east),
-            .bearing = std::atan2(east, north) * 180 / std::numbers::pi,
-            .climb = std::abs(depth - vehicle_depth_(ctx)),
-            .depth = depth};
+            .bearing = std::atan2(east, north) * kDegrees,
+            .climb = depth_.climb(ctx)};
   }
-  // Commands the autopilot along the leg's bearing, at the leg's depth. Full speed only dead
-  // ahead: it tapers to a turn on the spot from 45 degrees off, so a vehicle that turns slowly
-  // cannot circle a point it is close to.
-  void steer(TickContext& ctx, const Leg& leg, double speed) const {
-    const double off = std::abs(std::remainder(leg.bearing - heading_(ctx), 360));
-    heading_setpoint_.set(ctx, leg.bearing - (360 * std::floor(leg.bearing / 360)));
-    speed_setpoint_.set(ctx, speed * std::max(0.0, 1 - (off / 45)));
-    depth_setpoint_.set(ctx, leg.depth);
+  [[nodiscard]] Velocity2D current(const TickContext& ctx) const {
+    return current_(ctx).value_or(Velocity2D{});
+  }
+  // False for a vehicle that loses its rudder and its fins when it stops.
+  [[nodiscard]] bool steers_at_rest(const TickContext& ctx) const { return min_speed_(ctx) == 0; }
+  // The radius in metres of the circle the vehicle flies when it turns as it can, at a speed. At
+  // speed 0, its tightest.
+  [[nodiscard]] double turning_circle(const TickContext& ctx, double speed) const {
+    return std::max(speed, min_speed_(ctx)) / (turn_rate_(ctx) / kDegrees);
+  }
+
+  // Metres a second made good along the leg at a speed through the water. Not above 0 when the
+  // current is the stronger, or sets the vehicle off the leg faster than it can go.
+  [[nodiscard]] double headway(const TickContext& ctx, const Leg& leg, double speed) const {
+    speed = std::max(speed, min_speed_(ctx));
+    const Set set = set_on(ctx, leg.bearing);
+    return std::abs(set.across) < speed
+               ? set.along + std::sqrt((speed * speed) - (set.across * set.across))
+               : 0;
+  }
+
+  struct Circle {
+    double radius;
+    double speed;  // the one asked for
+  };
+  // How to fly a circle: the speed, the one asked for or as much slower as the turn needs, and
+  // whether the vehicle then stays on it. The turn is the sharpest where the current is astern:
+  // there the course turns at (speed + current) / radius, and the heading, crabbed, (speed +
+  // current) / speed times as fast.
+  struct Circling {
+    double speed;
+    bool fits;
+  };
+  [[nodiscard]] Circling circling(const TickContext& ctx, const Circle& circle) const {
+    const Velocity2D water = current(ctx);
+    const double flow = std::hypot(water.north, water.east);
+    const double turn =
+        turn_rate_(ctx) / kDegrees * circle.radius;  // m/s, the fastest in still water
+    const double half = (turn / 2) - flow;
+    const double root = (half * half) - (flow * flow);
+    const bool any = half >= flow;  // else no speed fits
+    const double speed =
+        std::max(std::min(circle.speed, any ? half + std::sqrt(root) : turn), min_speed_(ctx));
+    const double needed = (speed + flow) * (speed + flow) / speed;
+    return {.speed = speed, .fits = needed <= turn * (1 + 1e-9)};
+  }
+  // Whether the current is as strong as the vehicle at that speed, so that it cannot hold a place.
+  [[nodiscard]] bool overpowered(const TickContext& ctx, double speed) const {
+    const Velocity2D water = current(ctx);
+    return std::hypot(water.north, water.east) >= std::max(speed, min_speed_(ctx));
+  }
+  // Tells the operator, once in a run, that the current wins. The behavior drives on all the same:
+  // a tide turns, and heading into it loses the least.
+  void warn(TickContext& ctx, std::string_view what) {
+    if (!*warned_) {
+      ctx.fault(what);
+    }
+    *warned_ = true;
+  }
+
+  // Stops, facing along the leg if the vehicle can turn on the spot.
+  void stop(TickContext& ctx, const Leg& leg) const {
+    command(ctx, {.heading = leg.bearing, .speed = 0});
+  }
+
+  // Makes good a course over the ground, in degrees true: heads up-current of it by as much as the
+  // current sets the vehicle off it. A current across it that is faster than `speed` it cannot
+  // beat, and heads straight into. Until it points there it goes only as fast as it gains way in
+  // that direction, so it does not run far off while it turns.
+  void follow(TickContext& ctx, double course, double speed) const {
+    speed = std::max(speed, min_speed_(ctx));
+    const double heading = crabbed(ctx, course, speed);
+    const double gain = std::max(0.0, std::cos((heading - heading_(ctx)) / kDegrees));
+    command(ctx, {.heading = heading, .speed = std::max(speed * gain, min_speed_(ctx))});
+  }
+
+  // Drives to the leg's end, as much slower than told as it takes to turn onto it: a vehicle that
+  // is too fast circles a point beside it forever. One that cannot go slow enough first opens the
+  // distance, straight ahead, until the end is outside its turning circle. Then it turns, and
+  // passes the end within the radius.
+  void drive(TickContext& ctx, const Leg& leg, const Arrival& arrival) const {
+    double speed = std::max(arrival.speed, min_speed_(ctx));
+    double heading = speed > 0 ? crabbed(ctx, leg.bearing, speed) : leg.bearing;
+    const double now = heading_(ctx);
+    const double off = std::abs(std::remainder(heading - now, 360)) / kDegrees;
+    // An arc that leaves along the bow and ends at the leg's end has a radius of
+    // range / (2 sin off). Past 90 degrees the vehicle turns as for 90, to stay near.
+    const double across = off < std::numbers::pi / 2 ? std::sin(off) : 1;
+    const double needed = 2 * across * turning_circle(ctx, speed);  // the range for this speed
+    if (needed > leg.range) {
+      speed *= leg.range / needed;
+    }
+    if (speed < min_speed_(ctx)) {
+      speed = min_speed_(ctx);
+      const double circle = turning_circle(ctx, speed);
+      // From the middle of the turning circle to the leg's end.
+      const double ahead = leg.range * std::cos(off);
+      const double middle = std::hypot(ahead, circle - (leg.range * std::sin(off)));
+      // How near the turn must pass. Less strict once the end is ahead, so that a turn begun is
+      // carried through.
+      const double miss = ahead > 0 ? 0.75 * arrival.radius : 0;
+      heading = middle < circle - miss ? now : heading;
+    }
+    command(ctx, {.heading = heading, .speed = speed});
   }
 
  private:
+  // The current as a course meets it, m/s: along it, and across it to the right.
+  struct Set {
+    double along;
+    double across;
+  };
+  [[nodiscard]] Set set_on(const TickContext& ctx, double course) const {
+    const Velocity2D water = current(ctx);
+    const double way = course / kDegrees;
+    return {.along = (water.north * std::cos(way)) + (water.east * std::sin(way)),
+            .across = (water.east * std::cos(way)) - (water.north * std::sin(way))};
+  }
+  // The heading that makes good a course.
+  [[nodiscard]] double crabbed(const TickContext& ctx, double course, double speed) const {
+    const double sine = std::clamp(set_on(ctx, course).across / speed, -1.0, 1.0);
+    return course - (std::asin(sine) * kDegrees);
+  }
+  struct Setpoints {
+    double heading;
+    double speed;
+  };
+  void command(TickContext& ctx, const Setpoints& wanted) const {
+    heading_setpoint_.set(ctx, wanted.heading - (360 * std::floor(wanted.heading / 360)));
+    speed_setpoint_.set(ctx, wanted.speed);
+    depth_.hold(ctx);
+  }
+
+  Depth depth_;
   In<LocalPosition2D> position_;
-  In<double> vehicle_depth_;
   In<double> heading_;
+  In<double> min_speed_;
+  In<double> turn_rate_;
+  In<std::optional<Velocity2D>> current_;
   Out<double> heading_setpoint_;
   Out<double> speed_setpoint_;
-  Out<double> depth_setpoint_;
+  State<bool> warned_;
 };
 
-// Drives at the target and succeeds within `radius` of it, over the ground and in depth. Over the
-// target but not yet at its depth, it stops and waits for the dive.
+// Metres off its depth at which a vehicle is still at it.
+constexpr double kAtDepth = 1;
+
+// Drives at the target and succeeds within `radius` of it over the ground, and in depth within
+// `radius` or 1 m, whichever is less. Over the target but not yet at its depth, it stops and waits
+// for the dive, or circles if it needs way on to dive.
 class MoveToWaypoint : public poseidon::Action {
  public:
   Status on_tick(TickContext& ctx) override {
-    const Leg leg = pilot_.leg_to(ctx, target_(ctx), depth_(ctx));
+    const Leg leg = pilot_.leg_to(ctx, target_(ctx));
     const double radius = radius_(ctx);
-    if (leg.range <= radius && leg.climb <= radius) {
+    if (leg.range <= radius && leg.climb <= std::min(radius, kAtDepth)) {
       return Status::Success;
     }
-    pilot_.steer(ctx, leg, leg.range > radius ? speed_(ctx) : 0);
+    if (leg.range > radius && pilot_.headway(ctx, leg, speed_(ctx)) <= 0) {
+      pilot_.warn(ctx, "the current is too strong to reach the target at this speed");
+    }
+    pilot_.drive(ctx, leg, {.speed = leg.range > radius ? speed_(ctx) : 0, .radius = radius});
     return Status::Running;
   }
 
  private:
   In<LocalPosition2D> target_{this, "target", "Where to go, metres north and east", point};
-  In<double> depth_{this, "depth", "How deep to go, metres. 0 is the surface", below};
-  In<double> radius_{this, "radius", "How close counts as there, metres", 2.0, above_zero};
-  In<double> speed_{this, "speed", "m/s", 1.0, above_zero};
+  In<double> radius_{this, "radius", "How close counts as there, metres. In depth, 1 at most", 2.0,
+                     above_zero};
+  In<double> speed_{this, "speed", "m/s. Never below the vehicle's slowest", 1.0, above_zero};
   Pilot pilot_{this};
 };
 
 // Costs nothing while the vehicle is inside the area. Once the current has carried it out, drives
-// back to half the radius and lets go again. Never finishes: bound it with a Timeout.
+// toward a point half way up-current of the center and lets go within half the radius of it, so
+// that it coasts and drifts over the center. A vehicle that needs way on to dive also drives until
+// it is at its depth. Never finishes: bound it with a Timeout.
 class Drift : public poseidon::Action {
  public:
   Status on_tick(TickContext& ctx) override {
-    const Leg leg = pilot_.leg_to(ctx, center_(ctx), depth_(ctx));
+    const LocalPosition2D center = center_(ctx);
     const double radius = radius_(ctx);
-    *returning_ = leg.range > (*returning_ ? radius / 2 : radius);
-    pilot_.steer(ctx, leg, *returning_ ? speed_(ctx) : 0);
+    const Velocity2D water = pilot_.current(ctx);
+    const double strength = std::hypot(water.north, water.east);
+    const double ahead = strength > 0 ? radius / 2 / strength : 0;
+    const Leg leg = pilot_.leg_to(ctx, {.north = center.north - (water.north * ahead),
+                                        .east = center.east - (water.east * ahead)});
+    const double close = radius / 2;
+    const bool dive = !pilot_.steers_at_rest(ctx) && leg.climb > kAtDepth;
+    *returning_ =
+        dive || (*returning_ ? leg.range > close : pilot_.leg_to(ctx, center).range > radius);
+    if (pilot_.overpowered(ctx, speed_(ctx))) {
+      pilot_.warn(ctx, "the current is too strong to come back to the area at this speed");
+    }
+    if (*returning_) {
+      pilot_.drive(ctx, leg, {.speed = speed_(ctx), .radius = close});
+    } else {
+      pilot_.stop(ctx, leg);
+    }
     return Status::Running;
   }
 
  private:
   In<LocalPosition2D> center_{this, "center", "The middle of the area, metres north and east",
                               point};
-  In<double> depth_{this, "depth", "How deep to be, metres. 0 is the surface", below};
   In<double> radius_{this, "radius", "The area's radius, metres", above_zero};
-  In<double> speed_{this, "speed", "For the drive back, m/s", 1.0, above_zero};
+  In<double> speed_{this, "speed", "For the drive back, m/s. Never below the vehicle's slowest",
+                    1.0, above_zero};
   Pilot pilot_{this};
   State<bool> returning_{this};
 };
 
-// Circles the center clockwise, slowly, which is the cheap way to hold a position while keeping
-// steerage. Never finishes: bound it with a Timeout.
+// Circles the center slowly, which is the cheap way to hold a position while keeping steerage.
+// Fails on a circle tighter than the vehicle can turn. Never finishes: bound it with a Timeout.
 class Loiter : public poseidon::Action {
  public:
   Status on_tick(TickContext& ctx) override {
-    Leg leg = pilot_.leg_to(ctx, center_(ctx), depth_(ctx));
+    const double radius = radius_(ctx);
+    const double tightest = pilot_.turning_circle(ctx, 0);
+    if (tightest > radius) {
+      throw std::runtime_error(std::format(
+          "a circle of {} m is too tight: this vehicle needs {:.1f} m to turn", radius, tightest));
+    }
+    const auto [speed, fits] = pilot_.circling(ctx, {.radius = radius, .speed = speed_(ctx)});
+    // By the speed asked for: one slowed down for a small circle is not the current's fault.
+    if (pilot_.overpowered(ctx, speed_(ctx))) {
+      pilot_.warn(ctx, "the current is too strong to hold the circle at this speed");
+    } else if (!fits) {
+      pilot_.warn(
+          ctx,
+          "the vehicle cannot turn tight enough for this circle in this current: make it wider");
+    }
+    const Leg leg = pilot_.leg_to(ctx, center_(ctx));
     // On the circle it flies the tangent. Off it, it leans in or out, in proportion, up to
     // straight at the center from two radii away and straight away from it at the center.
-    leg.bearing += (std::clamp(leg.range / radius_(ctx), 0.0, 2.0) - 2) * 90;
-    pilot_.steer(ctx, leg, speed_(ctx));
+    const double lean = (2 - std::clamp(leg.range / radius, 0.0, 2.0)) * 90;
+    pilot_.follow(ctx, leg.bearing + (clockwise_(ctx) ? -lean : lean), speed);
     return Status::Running;
   }
 
  private:
   In<LocalPosition2D> center_{this, "center", "The middle of the area, metres north and east",
                               point};
-  In<double> depth_{this, "depth", "How deep to be, metres. 0 is the surface", below};
   In<double> radius_{this, "radius", "The circle's radius, metres", 10.0, above_zero};
-  In<double> speed_{this, "speed", "m/s", 0.5, above_zero};
+  In<double> speed_{this, "speed",
+                    "m/s. Slower if the vehicle cannot turn that tight, never below its slowest",
+                    0.5, above_zero};
+  In<bool> clockwise_{this, "clockwise", "Which way round", true};
   Pilot pilot_{this};
 };
 

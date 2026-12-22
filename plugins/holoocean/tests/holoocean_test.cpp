@@ -123,9 +123,12 @@ struct HoloOceanTest : testing::Test {
 TEST_F(HoloOceanTest, HasHeardThePlatformBeforeTheFirstTick) {
   const auto adapter = meet(bridge.settings());
   const auto heard = world.wait(0);
-  // Every key but the one that needs an origin, and none was given.
-  EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 1);
-  EXPECT_FALSE(heard.contains("nav.geo_position"));
+  // Every key but the current, which the bridge does not tell, and the one that needs an origin,
+  // when none was given.
+  EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 2);
+  EXPECT_EQ(heard.at("autopilot.min_speed"), Value{0.0});
+  EXPECT_EQ(heard.at("autopilot.turn_rate"), Value{20.0});
+  EXPECT_FALSE(heard.contains("nav.geo_position") || heard.contains("nav.current"));
 }
 
 TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
@@ -156,7 +159,8 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
     bridge.reply(bad);
   }
   bridge.reply("1.5 -2 3 90 0.75 1 0.5 0 1");
-  const std::size_t keys = registry.ios().front().telemetry.size();
+  // But nav.current, and the two that describe the vehicle, which came once, at the start.
+  const std::size_t keys = registry.ios().front().telemetry.size() - 3;
   EXPECT_EQ(world.wait(keys),
             (std::map<std::string, Value, std::less<>>{
                 {"nav.position", LocalPosition2D{.north = 1.5, .east = -2}},

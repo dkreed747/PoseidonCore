@@ -28,6 +28,28 @@ set_tests_properties(poseidon_core_flies_the_fallback PROPERTIES FIXTURES_SETUP 
 set_tests_properties(poseidon_core_refuses_a_bad_mission PROPERTIES
   PASS_REGULAR_EXPRESSION "has no 'root'")
 
+# A mission without a depth, flown as a surface vehicle on the same subtrees. An underwater one
+# refuses it, at the behavior and inside the subtree.
+add_test(NAME poseidon_core_flies_a_surface_vehicle
+  COMMAND poseidon-core ${demo}/surface.yaml surface.csv ${demo}/surface-platform.yaml)
+set_tests_properties(poseidon_core_flies_a_surface_vehicle PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/surface;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION "mission succeeded" FIXTURES_SETUP demo_track)
+add_test(NAME poseidon_core_refuses_a_mission_without_a_depth
+  COMMAND poseidon-core ${demo}/surface.yaml refused.csv ${demo}/surface-platform.yaml)
+set_tests_properties(poseidon_core_refuses_a_mission_without_a_depth PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION
+  "plugins from [^\n]*/plugins\n.*MoveToWaypoint.: port 'depth' is required.*Drift.: port 'depth' is required.*Loiter.: port 'depth' is required")
+
+# The surface vehicle's shipped configuration, whose fallback tree must fit its plugins too.
+add_test(NAME poseidon_core_takes_the_surface_configuration
+  COMMAND poseidon-core ${demo}/surface.yaml shipped.csv
+  ${PROJECT_SOURCE_DIR}/deploy/config/surface.yaml)
+set_tests_properties(poseidon_core_takes_the_surface_configuration PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/surface;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION "mission succeeded")
+
 # The catalog lists the tree library, and leaves out what is not a tree: a folder, a file that is
 # no tree, a tree with a node type's name. None of them stops the Core.
 set(library ${CMAKE_CURRENT_BINARY_DIR}/library)
@@ -64,9 +86,41 @@ set_tests_properties(poseidon_core_names_the_position_types PROPERTIES
 add_executable(demo_tests tests/demo_test.cpp)
 target_compile_definitions(demo_tests PRIVATE
   MISSION="${CMAKE_CURRENT_BINARY_DIR}/track.csv.yaml" TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv"
-  FALLBACK="${demo}/fallback.yaml" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv")
+  FALLBACK="${demo}/fallback.yaml" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv"
+  SURFACE_MISSION="${CMAKE_CURRENT_BINARY_DIR}/surface.csv.yaml"
+  SURFACE_TRACK="${CMAKE_CURRENT_BINARY_DIR}/surface.csv")
 target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
+
+# The missions of the docs site's guide, flown as it tells a reader to, and guide_tests on their
+# tracks. The two that are refused say what the guide shows, word for word.
+foreach(mission first keys guard try survey patrol until areas)
+  add_test(NAME poseidon_core_flies_the_guides_${mission}
+    COMMAND poseidon-core guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_${mission}.csv
+    platform.yaml WORKING_DIRECTORY ${demo})
+  set_tests_properties(poseidon_core_flies_the_guides_${mission} PROPERTIES
+    PASS_REGULAR_EXPRESSION "mission succeeded")
+  list(APPEND guide_flights poseidon_core_flies_the_guides_${mission})
+endforeach()
+add_test(NAME poseidon_core_flies_the_guides_fallback
+  COMMAND poseidon-core guide/guard.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_fault.csv fault.yaml
+  WORKING_DIRECTORY ${demo})
+set_tests_properties(poseidon_core_flies_the_guides_fallback PROPERTIES
+  PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s\nfallback succeeded")
+list(APPEND guide_flights poseidon_core_flies_the_guides_fallback)
+foreach(mission unread refused)
+  add_test(NAME poseidon_core_answers_the_guides_${mission} COMMAND sh -c
+    "$<TARGET_FILE:poseidon-core> guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/no.csv platform.yaml 2>&1 | sed -n '/is not valid/,$p' | diff guide/${mission}.txt -"
+    WORKING_DIRECTORY ${demo})
+  list(APPEND guide_refusals poseidon_core_answers_the_guides_${mission})
+endforeach()
+set_tests_properties(${guide_flights} PROPERTIES FIXTURES_SETUP guide_tracks)
+set_tests_properties(${guide_flights} ${guide_refusals} PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees")
+add_executable(guide_tests tests/guide_test.cpp)
+target_compile_definitions(guide_tests PRIVATE TRACKS="${CMAKE_CURRENT_BINARY_DIR}/guide_")
+target_link_libraries(guide_tests PRIVATE GTest::gtest_main)
+gtest_discover_tests(guide_tests PROPERTIES FIXTURES_REQUIRED guide_tracks)
 
 # The API, from a second process: api_tests starts the Core as a child and is its client over
 # Zenoh, on a local port with discovery off. The saved trees are the demo's and four small
@@ -94,7 +148,7 @@ file(WRITE ${api}/restart.yaml "core: { ${named}, state: state }\n")
 file(WRITE ${api}/idle.yaml "core: { ${named}, state: state, restart: idle }\n")
 set(zenoh "scouting: { multicast: { enabled: false } }")
 file(WRITE ${api}/core.json5
-  "{ mode: 'peer', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
+  "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
 file(WRITE ${api}/client.json5
   "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
 
@@ -155,9 +209,9 @@ set_tests_properties(poseidon_core_runs_the_io_named_sim PROPERTIES
 set_tests_properties(poseidon_core_runs_the_io_named_twin PROPERTIES
   PASS_REGULAR_EXPRESSION "io sim is loaded but does not run.*mission succeeded")
 
-# The track's key is a core setting. One that is no telemetry key, or not numbers, is refused.
+# The track's key is a core setting. One that is no telemetry key, or is text, is refused.
 file(WRITE ${twin}/untracked.yaml "sim: {}\ncore: { track: [nav.where] }\n")
-file(WRITE ${twin}/unplottable.yaml "sim: {}\ncore: { track: [nav.speed, autopilot.engaged] }\n")
+file(WRITE ${twin}/unplottable.yaml "twin: {}\ncore: { track: [nav.speed, twin.label] }\n")
 foreach(named untracked unplottable)
   add_test(NAME poseidon_core_refuses_the_track_key_${named}
     COMMAND poseidon-core ${twin}/ready.yaml ${named}.csv ${twin}/${named}.yaml)
@@ -167,7 +221,7 @@ endforeach()
 set_tests_properties(poseidon_core_refuses_the_track_key_untracked PROPERTIES
   PASS_REGULAR_EXPRESSION "core setting 'track': no Io declares telemetry key 'nav.where'")
 set_tests_properties(poseidon_core_refuses_the_track_key_unplottable PROPERTIES
-  PASS_REGULAR_EXPRESSION "core setting 'track': key 'autopilot.engaged' is a bool, not a number")
+  PASS_REGULAR_EXPRESSION "core setting 'track': key 'twin.label' is a string, not a number")
 # A flight refused for its track key has written no file.
 add_test(NAME poseidon_core_leaves_no_file_of_a_refused_track COMMAND sh -c
   "$<TARGET_FILE:poseidon-core> ${twin}/ready.yaml none.csv ${twin}/untracked.yaml; test $? -eq 1 && test ! -e none.csv && test ! -e none.csv.yaml")

@@ -86,7 +86,7 @@ or recover by itself (#35).
 | --- | --- | --- | --- |
 | `Sequence` | Ticks children in order until one does not succeed | `true` (default): resumes at the running child. `false`: starts from the first child every tick, so an earlier condition is checked again and can preempt | `EngineTest.SequenceWithoutMemoryRechecksFromTheFirstChild` |
 | `Fallback` | Ticks children in order until one does not fail | The same | `EngineTest.FallbackWithoutMemoryPreemptsWhenAnEarlierChildSucceeds` |
-| `Parallel` | Ticks every child that has not ended. Succeeds when all have succeeded, or as many as `successes` says. Fails as soon as too few still can | None | `EngineTest.ParallelFailsFastAndTheEngineStopsItsRunningChildren`, `EngineTest.ParallelSucceedsOnAsManyChildrenAsItIsToldAndStopsTheRest` |
+| `Parallel` | Ticks every child that has not ended. Succeeds when all have succeeded, or as many as `successes` says. Fails as soon as `failures` children have, or too few can still succeed | None | `EngineTest.ParallelFailsFastAndTheEngineStopsItsRunningChildren`, `EngineTest.ParallelSucceedsOnAsManyChildrenAsItIsToldAndStopsTheRest`, `EngineTest.AParallelFailsWithAsManyFailuresAsItIsToldAndStopsTheRest` |
 
 Without memory, a child that already finished is ticked again from its start.
 
@@ -94,7 +94,7 @@ Drive to a waypoint, or until the battery is down to half, whichever comes first
 
 ```yaml
 type: Parallel
-ports: { successes: 1 }
+ports: { successes: 1, failures: 1 }
 children:
   - type: MoveToWaypoint
     ports: { target: { north: 500 } }
@@ -114,6 +114,8 @@ What `successes` does to a `Parallel` of three children:
 | `1` | The first success | The third failure |
 | `4` | Never: the mission or the live edit is refused | From a key, its next tick, with a fault that says so |
 
+- `failures` ends it sooner. Set it to 1 beside `successes: 1` when a child never ends by itself:
+  without it a drive that fails leaves the vehicle adrift until the other child fails too.
 - `EngineTest.ACountThatAParallelCannotReachIsRefusedAtCompileAndFromAKeyAtTheTick`,
   `ApiTest.RefusesALiveEditThatLeavesAParallelTooFewChildrenAndTheMissionFliesOn`
 - The children after the one that decides it are not ticked, and those still running are stopped.
@@ -125,8 +127,12 @@ What `successes` does to a `Parallel` of three children:
 
 - A node reaches only its own ports. A port is bound to a literal, a mission key, or a world key
   that an Io declares. `EngineTest.CompilerReportsEveryMistake`
-- `ctx.input` returns null for a key never written, and for telemetry older than its `max_age_s`.
+- A port reads nothing from a key never written, and from telemetry older than its `max_age_s`. If
+  the port needs a value, the node fails with a fault that names the key and its age.
   `EngineTest.StaleTelemetryReadsAsUnsetAndBadSamplesAreFaults`
+- `port.sample(ctx)` tells the two apart, and gives a value's age and the tick it was written in.
+  A failsafe has neither, as nobody wrote it. A key that a resumed mission gets back counts as
+  written when the mission resumes. `Freshness.*`
 - A read lends the value until the tick ends. It stays as it was read, even when its key is written
   again in the same tick. A node that wants it in a later tick keeps a copy.
   `Engine.ALentValueStaysAsItIsUntilTheTickEnds`

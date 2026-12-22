@@ -8,6 +8,7 @@
 #include <iterator>
 #include <list>
 #include <map>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -49,14 +50,22 @@ struct Flight {
     std::ifstream track{track_path};
     std::string line;
     std::getline(track, line);
-    EXPECT_EQ(line, "time,nav.position.north,nav.position.east,nav.depth,node,behavior");
+    const bool dives = line.contains("nav.depth");
+    EXPECT_EQ(line, std::string{"time,nav.position.north,nav.position.east,"} +
+                        (dives ? "nav.depth," : "") + "payload.active,node,behavior");
     while (std::getline(track, line)) {
       std::ranges::replace(line, ',', ' ');
       std::istringstream row{line};
       double north = 0;
       double east = 0;
       double depth = 0;
-      EXPECT_TRUE(row >> seconds >> north >> east >> depth >> last) << line;
+      row >> seconds >> north >> east;
+      if (dives) {
+        row >> depth;
+      }
+      bool payload = false;
+      EXPECT_TRUE(row >> payload >> last) << line;
+      rows.push_back({.seconds = seconds, .node = last, .payload = payload});
       const NodeDef& behavior = *nodes.at(last);
       const auto point =
           port<LocalPosition2D>(behavior, behavior.ports.contains("target") ? "target" : "center",
@@ -67,15 +76,19 @@ struct Flight {
   std::list<TreeDef> trees;  // a list: the nodes point into them
   std::vector<const NodeDef*> nodes;
   std::map<std::size_t, std::vector<double>> ranges;
+  struct Row {
+    double seconds;
+    std::size_t node;
+    bool payload;  // it was on
+  };
+  std::vector<Row> rows;
   double seconds = 0;    // the time of the last row
   std::size_t last = 0;  // the track id of the last row
 };
 
-// The track poseidon_core_flies_the_demo recorded: every behavior must have done its job, not
-// merely ended.
-TEST(Demo, EveryBehaviorDidWhatTheMissionAsked) {
-  const Flight flight{TRACK, {MISSION}};
-  const auto& [trees, nodes, ranges, seconds, last] = flight;
+// Every behavior must have done its job, not merely ended. `count` is how many of each flew.
+void did_its_job(const Flight& flight, const std::map<std::string, int, std::less<>>& count) {
+  const auto& [trees, nodes, ranges, rows, seconds, last] = flight;
 
   std::map<std::string, int, std::less<>> flown;
   for (const auto& [node, range] : ranges) {
@@ -92,15 +105,50 @@ TEST(Demo, EveryBehaviorDidWhatTheMissionAsked) {
       EXPECT_LT(range.back(), radius);
     } else if (behavior.type == "Loiter") {
       const auto radius = port<double>(behavior, "radius", Type::Float);
-      const double mean =
-          std::ranges::fold_left(range, 0.0, std::plus{}) / static_cast<double>(range.size());
-      EXPECT_NEAR(mean, radius, 2) << "it did not hold its circle";
-      EXPECT_LT(furthest, radius + 5);
-      EXPECT_GT(std::ranges::min(range), radius - 6);
+      // It starts wherever the behavior before it ended. The second half is flown on the circle.
+      const auto half = static_cast<std::ptrdiff_t>(range.size() / 2);
+      const auto [nearest, widest] = std::ranges::minmax(range | std::views::drop(half));
+      EXPECT_NEAR(nearest, radius, 0.5) << "it did not hold its circle";
+      EXPECT_NEAR(widest, radius, 0.5) << "it did not hold its circle";
     }
   }
-  EXPECT_EQ(flown, (std::map<std::string, int, std::less<>>{
-                       {"Drift", 1}, {"Loiter", 1}, {"MoveToWaypoint", 2}}));
+  EXPECT_EQ(flown, count);
+}
+
+// The track poseidon_core_flies_the_demo recorded.
+TEST(Demo, EveryBehaviorDidWhatTheMissionAsked) {
+  did_its_job(Flight{TRACK, {MISSION}}, {{"Drift", 1}, {"Loiter", 1}, {"MoveToWaypoint", 2}});
+}
+
+// The track poseidon_core_flies_a_surface_vehicle recorded.
+TEST(Demo, EveryBehaviorDidTheSameOnASurfaceVehicle) {
+  did_its_job(Flight{SURFACE_TRACK, {SURFACE_MISSION}},
+              {{"Drift", 1}, {"Loiter", 1}, {"MoveToWaypoint", 1}});
+}
+
+// The survey leg is the one flown beside a RunPayload. The payload is on from its second tick, and
+// off again once the command it left has aged out.
+void surveyed_its_leg(const Flight& flight) {
+  bool surveying = false;
+  double changed = -marine::kMaxAge;  // when the leg began or ended. Before the start: long ago
+  int surveyed = 0;
+  for (const auto& [seconds, node, payload] : flight.rows) {
+    if (surveying != (flight.nodes.at(node - 1)->type == "RunPayload")) {
+      surveying = !surveying;
+      changed = seconds;
+    }
+    if (seconds - changed > (surveying ? 0 : marine::kMaxAge) + 0.15) {
+      EXPECT_EQ(payload, surveying) << "at " << seconds << " s, in node " << node;
+    }
+    surveyed += static_cast<int>(surveying && payload);
+  }
+  EXPECT_GT(surveyed, 300);  // ticks: 50 m at 1.5 m/s
+  EXPECT_FALSE(surveying) << "the leg never ended";
+}
+
+TEST(Demo, ThePayloadIsOnDuringTheSurveyLegAndOffEverywhereElse) {
+  surveyed_its_leg(Flight{TRACK, {MISSION}});
+  surveyed_its_leg(Flight{SURFACE_TRACK, {SURFACE_MISSION}});
 }
 
 // The track poseidon_core_flies_the_fallback recorded, with a battery too small for the mission:

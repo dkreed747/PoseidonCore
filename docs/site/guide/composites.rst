@@ -1,0 +1,105 @@
+Order, choice and time
+======================
+
+Ten times a second, the Core asks the tree what to do. Each node answers that it is still **running**,
+that it has **succeeded** or that it has **failed**. A node with children makes its answer from theirs.
+
+=================================================  =================================================
+You want                                           Use
+=================================================  =================================================
+One step after the other                           ``Sequence``
+To stop when something is no longer true           ``Sequence`` with ``memory: false``
+Another way when the first one fails               ``Fallback``
+Two things at once                                 ``Parallel``
+To do one thing until another is so                ``Parallel`` with ``successes: 1, failures: 1``
+A time limit, a repeat, a turned answer            A decorator
+=================================================  =================================================
+
+``Sequence``
+------------
+
+It succeeds when all its children have, and fails with the first that fails.
+
+.. literalinclude:: ../../../demo/guide/guard.yaml
+   :language: yaml
+   :caption: demo/guide/guard.yaml
+
+- By default it goes on at the child that is running, and does not ask those before it again.
+- With ``memory: false`` it begins at its first child in every tick, so a check in front of a drive holds
+  all the way. When the check fails, the drive is stopped in the same tick.
+- A step that is done would then be done again. **So give the steps a Sequence of their own**, as here.
+
+``Fallback``
+------------
+
+It succeeds with the first child that does, and fails when all have failed.
+
+.. literalinclude:: ../../../demo/guide/try.yaml
+   :language: yaml
+   :caption: demo/guide/try.yaml
+
+It takes ``memory`` too. With ``false`` it tries the first child again in every tick, and goes back to it
+as soon as that no longer fails.
+
+``Parallel``
+------------
+
+It runs all its children in every tick.
+
+.. literalinclude:: ../../../demo/guide/survey.yaml
+   :language: yaml
+   :caption: demo/guide/survey.yaml
+
+=====================================  =============================  ==============================
+Ports                                  Succeeds                       Fails
+=====================================  =============================  ==============================
+None                                   When all have succeeded        With the first failure
+``successes: 1``                       With the first success         When all have failed
+``successes: 1, failures: 1``          With the first success         With the first failure
+=====================================  =============================  ==============================
+
+Take the last one beside a behavior that never ends.
+
+**One command, one node.** Two nodes that give the vehicle the same command in one tick fail, with
+``was written twice in one tick``:
+
+- Only one child of a ``Parallel`` may drive.
+- Two of these ``Parallel`` nodes in a row fail where they meet, as each has a ``RunPayload``. So have one,
+  beside a ``Sequence`` of all the legs, as here.
+
+Decorators
+----------
+
+A decorator has one child and changes what comes of it.
+
+================  ===============  ===============================================================
+Type              Ports            Use it to
+================  ===============  ===============================================================
+``Timeout``       ``seconds``      Fail a child that takes too long. ``Drift`` and ``Loiter`` need one,
+                                   or a ``Parallel``, to end
+``ForceSuccess``                   Go on, however the child ended
+``ForceFailure``                   Do something and still fail, so that a ``Fallback`` goes on to its
+                                   next child
+``Inverter``                       Turn a check round
+``Repeat``        ``times``        Run a child that succeeds again
+``Retry``         ``times``        Run a child that fails again, one tick later. Around a check, it waits
+                                   until that holds
+``OneShot``                        Run a child once in a mission, however often it is asked
+``Guard``         ``condition``    Run the child only while a ``bool`` key is true
+================  ===============  ===============================================================
+
+Twice there and back, with a stop on the first lap:
+
+.. literalinclude:: ../../../demo/guide/patrol.yaml
+   :language: yaml
+   :caption: demo/guide/patrol.yaml
+
+One thing until another is so:
+
+.. literalinclude:: ../../../demo/guide/until.yaml
+   :language: yaml
+   :caption: demo/guide/until.yaml
+
+``PlatformReady`` also says no once the platform has taken control, and that ends this mission too.
+
+Next: :doc:`subtrees`.

@@ -1,0 +1,23 @@
+# The demo for a surface vehicle: a mission without a depth in it, on the same behaviors and the
+# same saved subtrees. An underwater vehicle refuses it. Fly it with the surface vehicle's plugins:
+# POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface.
+poseidon: 1
+tree: surface-demo
+root:
+  type: Sequence
+  ports: { memory: false }
+  children:
+    - type: PlatformReady
+      ports: { reserve: 0.3 }
+    - type: Sequence
+      children:
+        - type: Parallel  # a survey leg, as in mission.yaml
+          ports: { successes: 1, failures: 1 }
+          children:
+            - type: RunPayload
+            - type: MoveToWaypoint
+              ports: { target: { north: 60, east: 40 }, speed: 1.5 }
+        - type: DriftFor
+          ports: { center: { north: 60, east: 40 }, radius: 10, seconds: 240 }
+        - type: LoiterFor
+          ports: { center: { north: 60, east: 52 }, radius: 12, seconds: 420 }

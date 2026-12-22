@@ -12,6 +12,8 @@ Values
 
 .. doxygenclass:: poseidon::Stored
 
+.. doxygenstruct:: poseidon::Reading
+
 .. doxygentypedef:: poseidon::List
 
 .. doxygentypedef:: poseidon::Record
@@ -42,8 +44,6 @@ Types
 .. doxygenfunction:: poseidon::type_hash(const TypeTable&)
 
 .. doxygenfunction:: poseidon::described
-
-.. doxygenfunction:: poseidon::fnv1a
 
 From C++ and back
 -----------------

@@ -78,7 +78,7 @@ Need-to-know: relays see every packet, so it needs payload encryption to an audi
 | 4 | Ports-only and state-only rules | Architecture |
 | 5 | Design every type kind. Implement `optional`, `id`, `time` in v1 | X1, WP2 |
 | 6 | Port API leaves room for collection ports and binding filters | X1, WP3 |
-| 7 | Slots carry an origin. The R10 mailbox keys on key, source, instance | R4, R10, WP5, WP8 |
+| 7 | Slots carry an origin: the ID of the participant the value came from, or none for this one, so a Core without an ID (headless) needs none. The R10 mailbox keys on key, source, instance, once a second source can write | R4, R10, WP5, WP8 |
 | 8 | Compose and the sim vehicle run several Cores | WP1, WP9 |
 | 9 | Reserve a `core_team` library | Repository layout |
 

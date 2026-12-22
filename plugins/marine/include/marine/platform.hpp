@@ -34,6 +34,14 @@ struct GeoPosition2D {
 };
 POSEIDON_STRUCT(GeoPosition2D, "marine.GeoPosition2D", latitude, longitude)
 
+// A movement over the ground, in m/s.
+struct Velocity2D {
+  double north = 0;
+  double east = 0;
+  bool operator==(const Velocity2D&) const = default;
+};
+POSEIDON_STRUCT(Velocity2D, "marine.Velocity2D", north, east)
+
 // Whether a local frame can have its origin there: a place on the Earth, off the poles, where no
 // direction is east.
 inline bool is_origin(const GeoPosition2D& place) {
@@ -75,7 +83,8 @@ inline Keys operator+(Keys sum, const Keys& more) {
 }
 
 // The platform's Io sets the origin of the local frame and reports both positions. Behaviors use
-// the local one.
+// the local one. One that cannot tell the current leaves it out, and behaviors then take still
+// water.
 inline Keys nav() {
   return {.telemetry = {poseidon::telemetry("nav.position", poseidon::type_of<LocalPosition2D>(),
                                             "Where the vehicle is, metres north and east", kMaxAge),
@@ -84,16 +93,27 @@ inline Keys nav() {
                         poseidon::telemetry("nav.heading", poseidon::Type::Float, "Degrees true",
                                             kMaxAge),
                         poseidon::telemetry("nav.speed", poseidon::Type::Float,
-                                            "Speed over ground, m/s", kMaxAge)},
+                                            "Speed over ground, m/s", kMaxAge),
+                        poseidon::telemetry("nav.current", poseidon::type_of<Velocity2D>(),
+                                            "How the water moves, m/s north and east", kMaxAge)},
           .commands = {}};
 }
 
-// The failsafe is stop. Heading has none, so the platform holds the heading it has.
+// The failsafe is stop. Heading has none, so the platform holds the heading it has. `min_speed`
+// and `turn_rate` say what the vehicle can do: together they are the tightest circle it can fly.
+// They describe the vehicle, so they do not age: an Io may report them once.
 inline Keys autopilot() {
   return {
-      .telemetry = {poseidon::telemetry(
-          "autopilot.engaged", poseidon::Type::Bool,
-          "The platform is following the setpoints. False: it took control or stopped", kMaxAge)},
+      .telemetry =
+          {poseidon::telemetry(
+               "autopilot.engaged", poseidon::Type::Bool,
+               "The platform is following the setpoints. False: it took control or stopped",
+               kMaxAge),
+           poseidon::telemetry(
+               "autopilot.min_speed", poseidon::Type::Float,
+               "The slowest it steers at, m/s through the water. 0: it turns on the spot"),
+           poseidon::telemetry("autopilot.turn_rate", poseidon::Type::Float,
+                               "How fast it always turns at that speed, degrees/s. Rounded down")},
       .commands = {poseidon::command("autopilot.heading", poseidon::Type::Float, "Degrees true",
                                      kMaxAge, std::nullopt),
                    poseidon::command("autopilot.speed", poseidon::Type::Float,

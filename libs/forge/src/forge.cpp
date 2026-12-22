@@ -220,6 +220,7 @@ std::string described(const Type& type) {
   return out;
 }
 
+namespace {
 std::uint64_t fnv1a(std::string_view text) {
   constexpr std::uint64_t kBasis = 14695981039346656037U;
   constexpr std::uint64_t kPrime = 1099511628211U;
@@ -229,6 +230,7 @@ std::uint64_t fnv1a(std::string_view text) {
   }
   return hash;
 }
+}  // namespace
 
 std::uint64_t type_hash(const Type& type) { return fnv1a(described(type)); }
 
@@ -688,6 +690,17 @@ std::string_view unmet(const Port& port, const Value& value) {
   } catch (const std::exception&) {
     return "a value its check can read: the check threw";
   }
+}
+
+std::string detail::no_value(const Port& port, const Reading& reading) {
+  std::string why = std::format("input port '{}' has no value", port.name);
+  if (reading.key != nullptr) {
+    why += std::format(": key '{}' ", reading.key->name);
+    why += reading.tick == 0 ? "was never written"
+                             : std::format("was written {:.2f} s ago and is good for {} s",
+                                           reading.age, reading.key->max_age_s);
+  }
+  return why;
 }
 
 const NodeManifest* Registry::find_node(std::string_view name) const {

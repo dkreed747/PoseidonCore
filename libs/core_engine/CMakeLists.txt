@@ -23,7 +23,8 @@ foreach(layout narrow_plugin wide_plugin)
   set_target_properties(${layout} PROPERTIES LIBRARY_OUTPUT_DIRECTORY layout)
 endforeach()
 
-add_executable(core_engine_tests tests/engine_test.cpp tests/loader_test.cpp)
+add_executable(core_engine_tests tests/engine_test.cpp tests/freshness_test.cpp
+  tests/loader_test.cpp)
 target_compile_definitions(core_engine_tests PRIVATE
   STANDARD_PLUGIN="$<TARGET_FILE:poseidon_standard>" EXAMPLE_PLUGIN="$<TARGET_FILE:poseidon_example>"
   BAD_PLUGINS="$<TARGET_FILE_DIR:stale_plugin>" LAYOUT_PLUGINS="$<TARGET_FILE_DIR:wide_plugin>"

@@ -44,17 +44,23 @@ std::optional<std::size_t> Blackboard::find(std::string_view name) const {
   return found == index_.end() ? std::nullopt : std::optional{found->second};
 }
 
-const Stored* Blackboard::read(std::size_t index) const {
+Reading Blackboard::read(std::size_t index) const {
   const Slot& slot = slots_.at(index);
-  if (slot.value && now_ - slot.written <= slot.key.max_age_s) {
-    return slot.value.get();
+  Reading last{.key = &slot.key};
+  if (slot.value) {
+    last.age = now_ - slot.written;
+    last.tick = slot.tick;
+    if (last.age <= slot.key.max_age_s) {
+      last.stored = slot.value.get();
+      return last;
+    }
   }
-  return slot.failsafe ? &*slot.failsafe : nullptr;
+  return slot.failsafe ? Reading{.stored = &*slot.failsafe, .key = &slot.key} : last;
 }
 
 const Value* Blackboard::get(std::string_view key) const {
   const std::optional<std::size_t> index = find(key);
-  const Stored* stored = index ? read(*index) : nullptr;
+  const Stored* stored = index ? read(*index).stored : nullptr;
   return stored != nullptr ? &stored->value() : nullptr;
 }
 
@@ -73,7 +79,8 @@ void Blackboard::advance(double now) {
 #endif
 }
 
-std::shared_ptr<const Stored> Blackboard::write(std::size_t index, Value value) {
+std::shared_ptr<const Stored> Blackboard::write(std::size_t index, Value value,
+                                                std::optional<Id> source) {
   Slot& slot = slots_.at(index);
   auto typed = coerce(std::move(value), slot.key.type);
   if (!typed) {
@@ -88,6 +95,7 @@ std::shared_ptr<const Stored> Blackboard::write(std::size_t index, Value value) 
   slot.value = std::make_shared<const Stored>(*std::move(typed));
   slot.written = now_;
   slot.tick = tick_;
+  slot.source = source;
   return slot.value;
 }
 
