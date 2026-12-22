@@ -6,7 +6,7 @@
 #                 mid-mission finds it, reports it and flies the fallback tree. Its `library/`
 #                 keeps every saved revision of a mission
 #   restart       `idle` makes such a Core wait for a command instead
-#   track         the telemetry key a headless flight records, see docs/platform.md
+#   track         the telemetry keys a headless flight records, a list, see docs/platform.md
 core:
   id: 7c3e1a52-4b8d-4f0e-9a61-d2f5c8b7e394
   name: auv1

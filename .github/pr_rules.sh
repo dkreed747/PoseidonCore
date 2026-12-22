@@ -18,10 +18,10 @@ merge=$(jq '[.[] | select(. == "needs-human-approval" or . == "fine-to-merge")] 
 if [ "$merge" != 1 ]; then
   no "$merge merge labels. A PR carries one of needs-human-approval and fine-to-merge"
 fi
-# The contracts: the Forge ABI, the Triton wire, the mission file format, the uuv domain's keys
+# The contracts: the Forge ABI, the Triton wire, the mission file format, the domains' keys
 # and types, and the rules themselves, here and in cmake/rules.cmake. A file moved away counts
 # under its old name.
-contracts='^(libs/forge/include/|libs/triton/proto/|libs/core_yaml/include/poseidon/core/yaml\.hpp$|plugins/uuv/include/|\.github/|cmake/rules\.cmake$)'
+contracts='^(libs/forge/include/|libs/triton/proto/|libs/core_yaml/include/poseidon/core/yaml\.hpp$|plugins/(marine|uuv)/include/|\.github/|cmake/rules\.cmake$)'
 files=$(gh api "$LISTING" --paginate --jq '.[] | .filename, (.previous_filename // empty)') ||
   { no "Could not list the PR's files"; exit 1; }
 touched=$(grep -E "$contracts" <<<"$files" | paste -sd ' ' || true)
