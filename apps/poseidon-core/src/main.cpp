@@ -302,6 +302,9 @@ bool waits(const Config& config) {
   return chosen == "idle";
 }
 
+// A Core that has ticked this often since its start stayed up: the count of restarts begins again.
+constexpr std::int64_t kSteadyTicks = 100;
+
 // The restart policy. If the last run of the Core ended with a mission or the fallback tree
 // flying, says so as a fault and flies the fallback tree, unless the Core is to wait or has
 // restarted too often.
@@ -590,12 +593,15 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
     api.apply(engine);
     now = std::chrono::duration<double>{Clock::now() - begin}.count();
     engine.tick(now);
-    record.keep(engine.mission());
+    Mission flying = engine.mission();
+    if (due > kSteadyTicks) {
+      flying.restarts = 0;
+    }
+    record.keep(flying);
     if (record.take_failure()) {
       const std::string what =
-          "cannot write the restart record in the 'state' folder in time: a restart would not know "
-          "what "
-          "flies now";
+          "cannot write the restart record in the 'state' folder in time: a restart would not "
+          "know what flies now";
       std::cerr << what << '\n';
       engine.fault(what);
     }

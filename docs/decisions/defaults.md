@@ -46,7 +46,6 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A `Fallback`, `Retry` or `Timeout` that gave up and failed the mission | Has all its tries or time again when the mission resumes | Fails at once, until the mission's own tries are spent |
 | A `OneShot` whose child failed, and so failed the mission | Fails again at once each time the mission resumes: once means never twice, for a payload that may have dropped. A `Fallback` around it goes on without it | A failed child runs again when the mission resumes |
 | A child that a `Fallback` gave up on | Starts afresh when the mission resumes. Only the last one, on which the `Fallback` failed, goes on where it was | All go on where they were |
-| Restarts that count towards the three that fly the fallback tree | All since the last start of a mission, however far apart. So a fallback tree that holds a place for days ends in idle at the fourth restart | The fallback tree flying for some time starts the count again, and one that ends the Core later than that flies forever |
 
 ## Types
 

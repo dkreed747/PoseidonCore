@@ -45,6 +45,16 @@ TEST_F(RestartRecordTest, SaysWhatFliesForAsLongAsItFlies) {
   EXPECT_FALSE(record.take_failure());
 }
 
+TEST_F(RestartRecordTest, WritesWhatWasKeptLastBeforeItEnds) {
+  {
+    RestartRecord record{file};
+    for (int restarts = 0; restarts <= RestartRecord::kMostRestarts; ++restarts) {
+      record.keep({.phase = Phase::Recovery, .name = "route", .restarts = restarts});
+    }
+  }
+  EXPECT_EQ(found().restarts, RestartRecord::kMostRestarts);
+}
+
 // Something was flying, whatever the file says. A count the Core never writes is no count.
 TEST_F(RestartRecordTest, TakesADamagedFileForAnUnknownMission) {
   for (const char* damaged : {"", "route", "2", "-1 route", "4 route", "99999999999 route"}) {
