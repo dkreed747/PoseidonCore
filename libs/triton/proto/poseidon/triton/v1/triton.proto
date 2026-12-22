@@ -309,6 +309,12 @@ message GetTreeReply {
 // A literal that its port's type cannot read, a list for a struct or a field too many, is
 // INVALID_ARGUMENT, and `message` starts with the op: `set: port 'at' ...`. One that reads but
 // does not fit, or fails the port's check, is the compiler's VALIDATION_FAILED: `node 4 (Fly):`.
+//
+// A mission has at most 10,000 nodes, 100 levels and about 4 MiB of port bindings, with its
+// subtrees written out. One edit adds at most as much, also if a later op takes it away. Past
+// either is INVALID_ARGUMENT and changes nothing: `an edit adds at most ...` asks for more edits
+// with fewer inserts, `a mission has at most ...` for a mission with less in it.
+// The type of an inserted node has at most 200 bytes.
 message SetPort {
   uint32 node = 1;
   PortBinding binding = 2;

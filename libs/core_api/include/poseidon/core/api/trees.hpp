@@ -23,6 +23,8 @@ struct Draft {
   std::uint32_t next_id = 1;
 };
 
+struct Room;  // what an edit may still add
+
 // library/* and tree/*: the saved trees, and the draft of each mission that a client has read,
 // edited or started since boot. A library ID names one revision until the Core restarts: its place
 // in the library's list then, from 1, and the next number for what is saved later.
@@ -58,7 +60,7 @@ class Trees {
   std::uint32_t library_id(const Revision& tree);
   void show(msg::SavedTree& listed, const Revision& tree);
   [[nodiscard]] std::string inlined(NodeDef& node) const;
-  std::string apply(Draft& next, const msg::EditOp& change, std::size_t& room,
+  std::string apply(Draft& next, const msg::EditOp& change, Room& room,
                     msg::EditTreeReply& reply) const;
 
   const Registry* registry_;

@@ -518,7 +518,7 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   deeper[1].mutable_insert()->set_parent(65);  // its deepest Sequence
   const auto deep = edit(route, deeper, 2);
   EXPECT_EQ(deep.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
-  EXPECT_NE(deep.header().message().find("too deep"), std::string::npos);
+  EXPECT_NE(deep.header().message().find("100 levels"), std::string::npos);
   EXPECT_EQ(edit(route, {}, 2).revision(), 2);  // nothing to do is no new revision
   EXPECT_EQ(edit(99, {}, 1).header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(edit(library_id("LoiterFor"), {}, 1).header().code(), msg::RESULT_CODE_WRONG_KIND);
@@ -1208,6 +1208,37 @@ TEST_F(SaveTest, SavesAMissionAsTheNewestRevisionAndKeepsItOverARestart) {
   ASSERT_EQ(revisions("route").size(), 2);
   EXPECT_EQ(revisions("route")[0].hash(), saved.tree().hash());
   EXPECT_EQ(get(saved.tree().hash()).file(), file);
+}
+
+// The size of an edit is what its subtrees come to: here 40 nodes that each name a long key.
+TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
+  std::string wide =
+      "poseidon: 1\ntree: Wide\nkind: subtree\ninterface: { inputs: { pace: float } }\n"
+      "root:\n  type: Sequence\n  children:\n";
+  for (int leg = 0; leg < 40; ++leg) {
+    wide += "    - { type: MoveToWaypoint, ports: { target: {}, depth: 0, speed: $pace } }\n";
+  }
+  const auto saved = save(wide);
+  ASSERT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
+  fly();
+  const std::uint32_t route = library_id("route");
+  const auto before = tree(route);
+  msg::EditOp insert;
+  insert.mutable_insert()->set_parent(1);
+  insert.mutable_insert()->mutable_node()->set_type("Wide");
+  msg::PortBinding& pace = *insert.mutable_insert()->mutable_node()->add_ports();
+  pace.set_port("pace");
+  pace.set_key(std::string(60'000, 'k'));
+  const auto refused = edit(route, {insert, insert}, 1);
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_EQ(refused.header().message(),
+            "insert: an edit adds at most 10000 nodes, 100 levels and 4 MiB of port bindings, "
+            "subtrees written out");
+  EXPECT_FALSE(refused.live());
+  EXPECT_EQ(refused.revision(), 1);
+  EXPECT_EQ(tree(route), before);
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().state(),
+            msg::MISSION_STATE_RUNNING);
 }
 
 TEST_F(SaveTest, KeepsNothingOfWhatItRefuses) {

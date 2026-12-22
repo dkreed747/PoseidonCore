@@ -11,8 +11,7 @@
 namespace poseidon {
 namespace {
 
-constexpr std::size_t kMaxSize = 4U << 20U;  // bytes, about, of all keys and bindings
-constexpr std::size_t kEntry = 16;           // of one that is empty
+constexpr std::size_t kEntry = 16;  // bytes, about, of a value that is empty
 
 std::size_t size_of(const Value& value);
 std::size_t size_of(const Type& type) {
@@ -85,7 +84,7 @@ class Expander {
   void spend(const std::string& name, std::size_t size) {
     size_ += name.size() + size;
     if (size_ > kMaxSize) {
-      throw std::length_error("the mission's keys and ports take more than 4 MiB");
+      throw std::length_error("the keys and ports take more than 4 MiB with subtrees written out");
     }
   }
 
@@ -236,6 +235,14 @@ std::size_t size_of(const Binding& binding) {
   }
   const auto* literal = std::get_if<Value>(&binding);
   return literal == nullptr ? kEntry : size_of(*literal);
+}
+
+std::size_t size_of(const std::map<std::string, Binding, std::less<>>& ports) {
+  std::size_t size = 0;
+  for (const auto& [port, binding] : ports) {
+    size += port.size() + size_of(binding);
+  }
+  return size;
 }
 
 std::string Revision::key() const { return hash.empty() ? name : name + "@" + hex(hash); }
