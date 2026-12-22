@@ -67,9 +67,6 @@ struct Arrival {
   double radius;  // how near counts as there, metres
 };
 
-// Metres off its depth at which a vehicle is still at it.
-constexpr double kAtDepth = 1;
-
 #ifdef POSEIDON_SURFACE
 std::string_view left_out(const Value& /*value*/) {
   return "left out: a surface vehicle has no depth";
@@ -82,7 +79,6 @@ class Depth {
       : depth_{node, "depth", "Leave it out: a surface vehicle has no depth", left_out} {}
   // Reads the port, so that a key bound to it is refused like a number is.
   [[nodiscard]] double climb(const TickContext& ctx) const { return depth_(ctx).value_or(0); }
-  [[nodiscard]] bool under_water(const TickContext& ctx) const { return climb(ctx) > 0; }
   void hold(TickContext& /*ctx*/) const {}
 
  private:
@@ -106,8 +102,6 @@ class Depth {
   [[nodiscard]] double climb(const TickContext& ctx) const {
     return std::abs(depth_(ctx) - vehicle_depth_(ctx));
   }
-  // Whether a vehicle at the surface is not at this depth.
-  [[nodiscard]] bool under_water(const TickContext& ctx) const { return depth_(ctx) > kAtDepth; }
   void hold(TickContext& ctx) const { depth_setpoint_.set(ctx, depth_(ctx)); }
 
  private:
@@ -150,18 +144,8 @@ class Pilot {
   [[nodiscard]] Velocity2D current(const TickContext& ctx) const {
     return current_(ctx).value_or(Velocity2D{});
   }
-  // Of the current, m/s.
-  [[nodiscard]] double strength(const TickContext& ctx) const {
-    const Velocity2D water = current(ctx);
-    return std::hypot(water.north, water.east);
-  }
   // False for a vehicle that loses its rudder and its fins when it stops.
   [[nodiscard]] bool steers_at_rest(const TickContext& ctx) const { return min_speed_(ctx) == 0; }
-  // Whether the vehicle is at its depth with its propeller off. One that steers only under way is
-  // taken to float up when it stops.
-  [[nodiscard]] bool rests(const TickContext& ctx) const {
-    return steers_at_rest(ctx) || !depth_.under_water(ctx);
-  }
   // The radius in metres of the circle the vehicle flies when it turns as it can, at a speed. At
   // speed 0, its tightest.
   [[nodiscard]] double turning_circle(const TickContext& ctx, double speed) const {
@@ -178,18 +162,35 @@ class Pilot {
                : 0;
   }
 
-  // The radius in metres of the tightest circle over the ground that the vehicle stays on at a
-  // speed in this current. The turn is the sharpest where the current is astern: there the course
-  // turns at (speed + current) / radius, and the heading, crabbed, (speed + current) / speed times
-  // as fast.
-  [[nodiscard]] double tightest_circle(const TickContext& ctx, double speed) const {
-    speed = std::max(speed, min_speed_(ctx));
-    const double fastest = speed + strength(ctx);
-    return fastest * fastest / speed / (turn_rate_(ctx) / kDegrees);
+  struct Circle {
+    double radius;
+    double speed;  // the one asked for
+  };
+  // How to fly a circle: the speed, the one asked for or as much slower as the turn needs, and
+  // whether the vehicle then stays on it. The turn is the sharpest where the current is astern:
+  // there the course turns at (speed + current) / radius, and the heading, crabbed, (speed +
+  // current) / speed times as fast.
+  struct Circling {
+    double speed;
+    bool fits;
+  };
+  [[nodiscard]] Circling circling(const TickContext& ctx, const Circle& circle) const {
+    const Velocity2D water = current(ctx);
+    const double flow = std::hypot(water.north, water.east);
+    const double turn =
+        turn_rate_(ctx) / kDegrees * circle.radius;  // m/s, the fastest in still water
+    const double half = (turn / 2) - flow;
+    const double root = (half * half) - (flow * flow);
+    const bool any = half >= flow;  // else no speed fits
+    const double speed =
+        std::max(std::min(circle.speed, any ? half + std::sqrt(root) : turn), min_speed_(ctx));
+    const double needed = (speed + flow) * (speed + flow) / speed;
+    return {.speed = speed, .fits = needed <= turn * (1 + 1e-9)};
   }
   // Whether the current is as strong as the vehicle at that speed, so that it cannot hold a place.
   [[nodiscard]] bool overpowered(const TickContext& ctx, double speed) const {
-    return strength(ctx) >= std::max(speed, min_speed_(ctx));
+    const Velocity2D water = current(ctx);
+    return std::hypot(water.north, water.east) >= std::max(speed, min_speed_(ctx));
   }
   // Tells the operator, once in a run, that the current wins. The behavior drives on all the same:
   // a tide turns, and heading into it loses the least.
@@ -203,35 +204,6 @@ class Pilot {
   // Stops, facing along the leg if the vehicle can turn on the spot.
   void stop(TickContext& ctx, const Leg& leg) const {
     command(ctx, {.heading = leg.bearing, .speed = 0});
-  }
-
-  struct Circle {
-    LocalPosition2D center;
-    double radius = 0;
-    double speed = 0;  // or as much slower as the turn needs
-    bool clockwise = true;
-  };
-  // Fails the behavior if the vehicle cannot turn in a circle of that radius in still water.
-  void require_room(const TickContext& ctx, double radius) const {
-    const double tightest = turning_circle(ctx, 0);
-    if (tightest > radius) {  // rounded up, so that the number it gives will do
-      throw std::runtime_error(
-          std::format("a circle of {} m is too tight: this vehicle needs {:.1f} m to turn", radius,
-                      std::ceil(tightest * 10) / 10));
-    }
-  }
-  // Flies a circle that the vehicle has room for, and comes to it from anywhere.
-  void circle(TickContext& ctx, const Circle& circle) {
-    const double speed = speed_on(ctx, circle);
-    if (tightest_circle(ctx, speed) > circle.radius * (1 + 1e-9)) {
-      warn(ctx,
-           "the vehicle cannot turn tight enough for this circle in this current: make it wider");
-    }
-    const Leg leg = leg_to(ctx, circle.center);
-    // On the circle it flies the tangent. Off it, it leans in or out, in proportion, up to
-    // straight at the center from two radii away and straight away from it at the center.
-    const double lean = (2 - std::clamp(leg.range / circle.radius, 0.0, 2.0)) * 90;
-    follow(ctx, leg.bearing + (circle.clockwise ? -lean : lean), speed);
   }
 
   // Makes good a course over the ground, in degrees true: heads up-current of it by as much as the
@@ -276,16 +248,6 @@ class Pilot {
   }
 
  private:
-  // The circle's speed, or the fastest below it whose tightest circle is no wider than this one.
-  [[nodiscard]] double speed_on(const TickContext& ctx, const Circle& circle) const {
-    const double flow = strength(ctx);
-    const double turn =
-        turn_rate_(ctx) / kDegrees * circle.radius;  // m/s, the fastest in still water
-    const double half = (turn / 2) - flow;
-    const double root = (half * half) - (flow * flow);
-    const bool any = half >= flow;  // else no speed fits
-    return std::max(std::min(circle.speed, any ? half + std::sqrt(root) : turn), min_speed_(ctx));
-  }
   // The current as a course meets it, m/s: along it, and across it to the right.
   struct Set {
     double along;
@@ -323,6 +285,9 @@ class Pilot {
   State<bool> warned_;
 };
 
+// Metres off its depth at which a vehicle is still at it.
+constexpr double kAtDepth = 1;
+
 // Drives at the target and succeeds within `radius` of it over the ground, and in depth within
 // `radius` or 1 m, whichever is less. Over the target but not yet at its depth, it stops and waits
 // for the dive, or circles if it needs way on to dive.
@@ -351,29 +316,15 @@ class MoveToWaypoint : public poseidon::Action {
 
 // Costs nothing while the vehicle is inside the area. Once the current has carried it out, drives
 // toward a point half way up-current of the center and lets go within half the radius of it, so
-// that it coasts and drifts over the center. A vehicle that floats up when it stops circles inside
-// the area instead, or at the surface drives until it is up. Never finishes: bound it with a
-// Timeout.
+// that it coasts and drifts over the center. A vehicle that needs way on to dive also drives until
+// it is at its depth. Never finishes: bound it with a Timeout.
 class Drift : public poseidon::Action {
  public:
   Status on_tick(TickContext& ctx) override {
-    if (pilot_.overpowered(ctx, speed_(ctx))) {
-      pilot_.warn(ctx, "the current is too strong to come back to the area at this speed");
-    }
-    if (pilot_.rests(ctx)) {
-      drift(ctx);
-    } else {
-      circle(ctx);
-    }
-    return Status::Running;
-  }
-
- private:
-  void drift(TickContext& ctx) {
     const LocalPosition2D center = center_(ctx);
     const double radius = radius_(ctx);
     const Velocity2D water = pilot_.current(ctx);
-    const double strength = pilot_.strength(ctx);
+    const double strength = std::hypot(water.north, water.east);
     const double ahead = strength > 0 ? radius / 2 / strength : 0;
     const Leg leg = pilot_.leg_to(ctx, {.north = center.north - (water.north * ahead),
                                         .east = center.east - (water.east * ahead)});
@@ -381,32 +332,18 @@ class Drift : public poseidon::Action {
     const bool dive = !pilot_.steers_at_rest(ctx) && leg.climb > kAtDepth;
     *returning_ =
         dive || (*returning_ ? leg.range > close : pilot_.leg_to(ctx, center).range > radius);
+    if (pilot_.overpowered(ctx, speed_(ctx))) {
+      pilot_.warn(ctx, "the current is too strong to come back to the area at this speed");
+    }
     if (*returning_) {
       pilot_.drive(ctx, leg, {.speed = speed_(ctx), .radius = close});
     } else {
       pilot_.stop(ctx, leg);
     }
-  }
-  // As slowly as the vehicle steers, unless the current is faster than that. Half way out, or as
-  // much wider as it needs to turn. From far outside it first drives near. It does
-  // not drive all the way: its turn onto the circle would take it out of a small area again.
-  void circle(TickContext& ctx) {
-    const LocalPosition2D center = center_(ctx);
-    const double radius = radius_(ctx);
-    pilot_.require_room(ctx, radius);
-    const Leg leg = pilot_.leg_to(ctx, center);
-    if (leg.range > 2 * radius) {
-      pilot_.drive(ctx, leg, {.speed = speed_(ctx), .radius = radius});
-      return;
-    }
-    const double speed = pilot_.overpowered(ctx, 0) ? speed_(ctx) : 0;
-    pilot_.circle(ctx,
-                  {.center = center,
-                   .radius = std::clamp(pilot_.tightest_circle(ctx, speed), radius / 2, radius),
-                   .speed = speed,
-                   .clockwise = true});
+    return Status::Running;
   }
 
+ private:
   In<LocalPosition2D> center_{this, "center", "The middle of the area, metres north and east",
                               point};
   In<double> radius_{this, "radius", "The area's radius, metres", above_zero};
@@ -421,15 +358,26 @@ class Drift : public poseidon::Action {
 class Loiter : public poseidon::Action {
  public:
   Status on_tick(TickContext& ctx) override {
+    const double radius = radius_(ctx);
+    const double tightest = pilot_.turning_circle(ctx, 0);
+    if (tightest > radius) {
+      throw std::runtime_error(std::format(
+          "a circle of {} m is too tight: this vehicle needs {:.1f} m to turn", radius, tightest));
+    }
+    const auto [speed, fits] = pilot_.circling(ctx, {.radius = radius, .speed = speed_(ctx)});
     // By the speed asked for: one slowed down for a small circle is not the current's fault.
     if (pilot_.overpowered(ctx, speed_(ctx))) {
       pilot_.warn(ctx, "the current is too strong to hold the circle at this speed");
+    } else if (!fits) {
+      pilot_.warn(
+          ctx,
+          "the vehicle cannot turn tight enough for this circle in this current: make it wider");
     }
-    pilot_.require_room(ctx, radius_(ctx));
-    pilot_.circle(ctx, {.center = center_(ctx),
-                        .radius = radius_(ctx),
-                        .speed = speed_(ctx),
-                        .clockwise = clockwise_(ctx)});
+    const Leg leg = pilot_.leg_to(ctx, center_(ctx));
+    // On the circle it flies the tangent. Off it, it leans in or out, in proportion, up to
+    // straight at the center from two radii away and straight away from it at the center.
+    const double lean = (2 - std::clamp(leg.range / radius, 0.0, 2.0)) * 90;
+    pilot_.follow(ctx, leg.bearing + (clockwise_(ctx) ? -lean : lean), speed);
     return Status::Running;
   }
 
@@ -462,10 +410,7 @@ class PlatformReady : public poseidon::Condition {
 POSEIDON_PLUGIN(registry) {
   registry.add<MoveToWaypoint>("MoveToWaypoint",
                                "Drives to a point and succeeds within radius of it.");
-  registry.add<Drift>(
-      "Drift",
-      "Drifts inside an area and drives back in when carried out of it. Under water, a "
-      "vehicle that floats up when it stops circles there.");
+  registry.add<Drift>("Drift", "Drifts inside an area and drives back in when carried out of it.");
   registry.add<Loiter>("Loiter", "Circles a point slowly to hold position at low power.");
   registry.add<PlatformReady>(
       "PlatformReady",

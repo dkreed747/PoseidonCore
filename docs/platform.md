@@ -65,7 +65,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 | `nav.speed` | float | up | Speed over ground |
 | `nav.current` | marine.Velocity2D | up | How the water moves. A platform that cannot tell leaves it out |
 | `autopilot.engaged` | bool | up | The platform is following the setpoints |
-| `autopilot.min_speed` | float | up | The slowest the vehicle steers at, m/s through the water. 0: it turns on the spot. Above 0: behaviors take it that it floats up when it stops |
+| `autopilot.min_speed` | float | up | The slowest the vehicle steers at, m/s through the water. 0: it turns on the spot |
 | `autopilot.turn_rate` | float | up | How fast it turns at that speed, degrees/s |
 | `engineering.battery` | float | up | Charge left, 0 to 1 |
 | `payload.active` | bool | up | The payload is on |
@@ -188,18 +188,14 @@ to turn, such as a torpedo, from what its platform reports. A mission says nothi
 | On a vehicle that must move to turn | |
 | --- | --- |
 | `MoveToWaypoint`, there but not yet at its depth | Circles through the target until it is. One that turns on the spot stops and waits |
-| `Drift` deeper than 1 m | Circles inside its area as slowly as it steers, because it floats up when it stops. Fails on an area smaller than its turning circle, as `Loiter` does |
-| `Drift` at the surface | Drives until it is up. Then its propeller is off, as on any vehicle. An area smaller than its turning circle it leaves by about the width of that circle |
-| `Loiter` on a circle tighter than its own | Fails: `a circle of 5 m is too tight: this vehicle needs 8.1 m to turn` |
+| `Drift` | Also drives until it is at its depth. Then its propeller is off, as on any vehicle. An area smaller than its turning circle it leaves by about the width of that circle |
+| `Loiter` on a circle tighter than its own | Fails: `a circle of 5 m is too tight: this vehicle needs 8.0 m to turn` |
 
 `MoveToWaypoint` is at its depth within its `radius` or 1 m, whichever is less.
 
-**To hold a place at depth**, use `Loiter` when the circle matters, and `Drift` when anywhere in the
-area will do: it rests there on a vehicle that can, and circles on one that cannot. A torpedo that
-stops comes up, and so does one whose mission ends. In a current of 0.27 m/s, one that steers at
-0.7 m/s and turns at 5 degrees/s stays on a circle of 16 m once it is there. When it starts from the
-center, the first turn takes it up to 30 m out: give it an area of twice its circle where that
-matters.
+**To hold a place at depth on a torpedo, use `Loiter`.** A torpedo is slightly buoyant, so it comes up
+when it stops. `Drift` lets it rise and drives it down again, over and over. `Loiter` keeps it
+moving. When it starts from the center, the first turn may take it out past its circle.
 
 ## The simulator
 

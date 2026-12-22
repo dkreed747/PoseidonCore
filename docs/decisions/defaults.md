@@ -126,8 +126,5 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A turn by a vehicle that can turn on the spot | It swings round without stopping, as wide as its speed makes it: 9 m at 1.5 m/s and 10 degrees/s. It slows down only for a near point | It stops and turns on the spot, which stays on the line and spends the time standing |
 | How near a depth counts as there | Within 1 m, or `radius` if that is less. No port for it | A `depth_tolerance` port |
 | A `Loiter` circle tighter than the vehicle can turn | It fails, with a fault that has both numbers | It flies the tightest circle it can |
-| `Drift` under water on a vehicle that must move to turn | It never stops, and circles slowly inside its area. At the surface, to 1 m deep, its propeller stops | Its propeller stops there too. It floats up, and drives down again once 1 m off |
-| How a vehicle says that it floats up when it stops | By `autopilot.min_speed` above 0. No key of its own | A key for its buoyancy, once a vehicle steers only under way and yet holds its depth at rest |
-| An area of `Drift` under water that is smaller than the vehicle's turning circle | It fails, with a fault that has both numbers. One too small only for the current is a warning, as a tide turns | A warning for both |
 | A platform that does not know the current | Leaves `nav.current` out, and behaviors take still water without a word | Every platform must report one, 0 if it cannot tell |
 | The HoloOcean bridge's JSON | `"start": [north, east, depth]` stays a list: the bridge is Python and reads no Forge type | A second reader of type descriptions for one field |

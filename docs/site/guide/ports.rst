@@ -54,9 +54,7 @@ Type                Ports, with their defaults            Does
 ``MoveToWaypoint``  ``target``, ``depth``, ``speed`` 1,   Drives there. Succeeds within ``radius``
                     ``radius`` 2
 ``Drift``           ``center``, ``radius``, ``depth``,    Drifts in the area, and drives back when the
-                    ``speed`` 1                           current has carried it out. Under water, a
-                                                          torpedo circles in it, because it floats up
-                                                          when it stops. Never ends
+                    ``speed`` 1                           current has carried it out. Never ends
 ``Loiter``          ``center``, ``depth``, ``radius``     Circles the point. Never ends
                     10, ``speed`` 0.5, ``clockwise``
                     true
@@ -67,8 +65,8 @@ Type                Ports, with their defaults            Does
                                                           left
 ==================  ====================================  ==========================================
 
-To hold a place at depth, take ``Loiter`` when the circle matters, and ``Drift`` when anywhere in the area
-will do.
+To hold a place under water with a torpedo, take ``Loiter``. Under ``Drift`` it floats up when it stops, and
+dives again.
 
 The nodes that decide what runs are on the next page. To list every node with all its ports, your
 plugins' too, ask a Core that is served:
