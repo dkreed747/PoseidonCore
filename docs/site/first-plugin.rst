@@ -104,6 +104,7 @@ register one name.
 
 - In ``CMakeLists.txt``, ``poseidon_example``: the project, the target and so the ``.so``.
 - In the source, the node names in ``POSEIDON_PLUGIN`` and the type name ``example.Band``.
+- In ``tests/``, the node names, and the source file that ``node_test.cpp`` includes.
 - In ``fly.sh`` and ``mission.yaml``, the paths and node types that you changed.
 
 Or take ``libposeidon_example.so`` out of ``deploy/plugins/`` when you load a copy that keeps the
