@@ -12,7 +12,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -367,49 +367,50 @@ void recover(Engine& engine, Record& record) {
   }
 }
 
-// The columns of the track that hold the value of the telemetry key `key`: `key`, or `key.field`
-// for each field of a struct. A cell is a number, a bool's 0 or 1, so that the file stays one any
-// CSV reader takes.
-std::vector<std::string> track_columns(const Registry& registry, const std::string& key) {
-  const Key* found = nullptr;
+// The telemetry key `name`, which the core setting `track` lists.
+const Key& tracked_key(const Registry& registry, const std::string& name) {
   for (const IoManifest& platform : registry.ios()) {
-    for (const Key& declared : platform.telemetry) {
-      found = declared.name == key ? &declared : found;
+    const auto found = std::ranges::find(platform.telemetry, name, &Key::name);
+    if (found != platform.telemetry.end()) {
+      return *found;
     }
   }
-  if (found == nullptr) {
-    throw std::runtime_error("core setting 'track': no Io declares telemetry key '" + key + "'");
+  throw std::runtime_error("core setting 'track': no Io declares telemetry key '" + name + "'");
+}
+
+// Adds the track's columns for a value of this type: `name`, or `name.field` for each field of a
+// struct, at any depth. A cell is a number, a bool's 0 or 1, so that the file stays one any CSV
+// reader takes.
+// NOLINTNEXTLINE(misc-no-recursion): as deep as the type
+void add_columns(const Type& type, const std::string& name, std::vector<std::string>& columns) {
+  if (type.kind == Type::Struct) {
+    for (const FieldSpec& field : type.fields) {
+      add_columns(field.type, name + "." + field.name, columns);
+    }
+  } else if (type.kind == Type::Int || type.kind == Type::Float || type.kind == Type::Bool) {
+    columns.push_back(name);
+  } else {
+    throw std::runtime_error(
+        std::format("core setting 'track': '{}' is a {}, not a number, a bool or a struct of them",
+                    name, type_name(type)));
   }
-  const auto number = [](const Type& cell) {
-    return cell.kind == Type::Int || cell.kind == Type::Float || cell.kind == Type::Bool;
-  };
-  const std::vector<FieldSpec>& fields = found->type.fields;
-  if (fields.empty() ? !number(found->type)
-                     : !std::ranges::all_of(fields, number, &FieldSpec::type)) {
-    throw std::runtime_error(std::format(
-        "core setting 'track': key '{}' is a {}, not a number, a bool or a struct of them", key,
-        type_name(found->type)));
-  }
-  if (fields.empty()) {
-    return {key};
-  }
-  std::vector<std::string> columns;
-  std::ranges::transform(fields, std::back_inserter(columns),
-                         [&key](const FieldSpec& field) { return key + "." + field.name; });
-  return columns;
 }
 
 // The track: a row per tick with the time, the values of telemetry keys, and the id and type of the
 // behavior (the leaf node) that was running. The fallback tree's ids go on from the
-// mission's. The core setting `track` lists the keys. Rows begin when each has a value.
-// Without the setting there is no such column, and a row for every tick.
+// mission's. The core setting `track` lists the keys. A key without a value, or with one past its
+// max age, which no node could read either, has empty cells. Without the setting there is no such
+// column.
 struct Recorder {
-  // The file is made by open, so that a setting that is refused leaves no file.
+  // The file is made by open, so that a setting that is refused leaves no file. The registry must
+  // outlive the recorder.
   Recorder(const Config& config, const Registry& registry) {
     if (const auto named = config.core.find("track"); named != config.core.end()) {
-      for (const Value& key : setting<List>(*named, type_of<std::vector<std::string>>())) {
-        keys.push_back(std::get<std::string>(key));
-        columns.append_range(track_columns(registry, keys.back()));
+      for (const Value& name : setting<List>(*named, type_of<std::vector<std::string>>())) {
+        const Key& key = tracked_key(registry, std::get<std::string>(name));
+        const std::size_t before = columns.size();
+        add_columns(key.type, key.name, columns);
+        keys.push_back({.key = &key, .cells = columns.size() - before});
       }
     } else {
       std::cerr << "the track has no position: no core setting 'track' lists its keys\n";
@@ -434,7 +435,12 @@ struct Recorder {
   void record(double now, const std::vector<Event>& events) {
     for (const Event& event : events) {
       if (const auto* written = std::get_if<KeyWritten>(&event)) {
-        values.insert_or_assign(written->key, *written->value);
+        for (Tracked& tracked : keys) {
+          if (tracked.key->name == written->key) {
+            tracked.value = written->value;
+            tracked.written = now;
+          }
+        }
       } else if (const auto* changed = std::get_if<StatusChanged>(&event)) {
         if (changed->status == Status::Running && !leaves[first + changed->node].empty()) {
           behavior = first + changed->node;
@@ -445,33 +451,40 @@ struct Recorder {
         std::cerr << "fault at " << now << " s: " << std::get<Fault>(event).what << '\n';
       }
     }
-    if (!std::ranges::all_of(keys, [this](const auto& key) { return values.contains(key); })) {
-      return;
-    }
     track << now;
-    for (const std::string& key : keys) {
-      const Value& value = values.at(key);
-      if (const auto* fields = std::get_if<poseidon::Record>(&value)) {
-        for (const Field& field : *fields) {
-          write(field.value);
-        }
+    for (const Tracked& tracked : keys) {
+      if (tracked.value && now - tracked.written <= tracked.key->max_age_s) {
+        write(*tracked.value);
       } else {
-        write(value);
+        track << std::string(tracked.cells, ',');
       }
     }
     track << ',' << behavior << ',' << leaves[behavior] << '\n';
   }
 
-  void write(const Value& cell) {
-    const bool* flag = std::get_if<bool>(&cell);
-    track << ',' << (flag != nullptr ? std::string{*flag ? "1" : "0"} : to_text(cell));
+  // NOLINTNEXTLINE(misc-no-recursion): as deep as the type
+  void write(const Value& value) {
+    if (const auto* fields = std::get_if<poseidon::Record>(&value)) {
+      for (const Field& field : *fields) {
+        write(field.value);
+      }
+      return;
+    }
+    const bool* flag = std::get_if<bool>(&value);
+    track << ',' << (flag != nullptr ? std::string{*flag ? "1" : "0"} : to_text(value));
   }
 
+  struct Tracked {
+    const Key* key;
+    std::size_t cells;                             // how many columns it has
+    std::shared_ptr<const Value> value = nullptr;  // the latest. Null: it never had one
+    double written = 0;
+  };
+
   std::ofstream track;
-  std::vector<std::string> keys;
-  std::vector<std::string> columns;                  // the keys', in order
-  std::map<std::string, Value, std::less<>> values;  // the latest of every key written
-  std::vector<std::string> leaves;                   // by track id. Empty for a node with children
+  std::vector<Tracked> keys;
+  std::vector<std::string> columns;  // the keys', in order
+  std::vector<std::string> leaves;   // by track id. Empty for a node with children
   std::size_t mission_nodes = 0;
   std::size_t first = 0;     // the track id of the running tree's root
   std::size_t behavior = 0;  // the track id of the leaf that started running last

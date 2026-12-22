@@ -26,9 +26,12 @@ COLUMNS = ("time", "nav.position.north", "nav.position.east")
 if any(name not in rows[0] for name in COLUMNS):
     sys.exit(f"{track_path} has no position: the platform file needs "
              "core: { track: [nav.position] }, and nav.depth in the list for the depth chart")
+rows = [row for row in rows if row["nav.position.north"]]  # a key without a value has empty cells
+if not rows:
+    sys.exit(f"{track_path} has no position: nav.position never had a value")
 time, north, east = ([float(row[name]) for row in rows] for name in COLUMNS)
 # A surface vehicle has none, and its picture no depth chart.
-depth = [float(row["nav.depth"]) for row in rows] if "nav.depth" in rows[0] else None
+depth = [float(row["nav.depth"] or "nan") for row in rows] if "nav.depth" in rows[0] else None
 behaviors = list(dict.fromkeys(row["behavior"] for row in rows))
 
 
