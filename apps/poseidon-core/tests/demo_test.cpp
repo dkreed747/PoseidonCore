@@ -162,4 +162,46 @@ TEST(Demo, AFaultHandsOverToTheFallbackTreeWhichBringsTheVehicleHome) {
   EXPECT_LT(flight.ranges.size(), 5) << "the mission was not cut short";
 }
 
+// The track poseidon_core_flies_past_a_target recorded. The target lies 30 m north and 10 m east of
+// the start and is seen within 20 m. A report ages out, so the last one stays a while longer.
+TEST(Demo, TheTrackHasAContactOnlyWhileItIsInSight) {
+  std::ifstream track{SIGHTING_TRACK};
+  std::string line;
+  std::getline(track, line);
+  EXPECT_EQ(line,
+            "time,nav.position.north,nav.position.east,detector.contact.id,"
+            "detector.contact.position.latitude,detector.contact.position.longitude,"
+            "detector.contact.course,detector.contact.speed,node,behavior");
+  double seen = -2 * marine::kMaxAge;  // when it was last in range. Before the start: long ago
+  int with = 0;
+  int before = 0;
+  int after = 0;
+  while (std::getline(track, line)) {
+    std::vector<std::string> cells;
+    for (const auto cell : line | std::views::split(',')) {
+      cells.emplace_back(cell.begin(), cell.end());
+    }
+    ASSERT_EQ(cells.size(), 10) << line;
+    const double seconds = std::stod(cells[0]);
+    const double range = std::hypot(std::stod(cells[1]) - 30, std::stod(cells[2]) - 10);
+    if (range < 20) {
+      seen = seconds;
+    }
+    const auto contact = cells | std::views::drop(3) | std::views::take(5);
+    if (std::ranges::all_of(contact, &std::string::empty)) {
+      EXPECT_GE(range, 19.5) << line;  // the report of one tick is in the next one's row
+      ++(with == 0 ? before : after);
+    } else {
+      EXPECT_LE(seconds - seen, marine::kMaxAge + 0.15) << line;
+      EXPECT_EQ(cells[3], "1");
+      EXPECT_NEAR(std::stod(cells[4]), 60.00027, 1e-5);
+      EXPECT_NEAR(std::stod(cells[5]), 5.00018, 1e-5);
+      ++with;
+    }
+  }
+  EXPECT_GT(before, 50);
+  EXPECT_GT(with, 200);
+  EXPECT_GT(after, 50);
+}
+
 }  // namespace

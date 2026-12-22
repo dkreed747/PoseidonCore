@@ -10,11 +10,28 @@
 syntax = "proto3";
 package poseidon.triton.v1;
 
+import "google/protobuf/descriptor.proto";
+
+// The label on every request: the key of its operation, and what the Core takes.
+message Operation {
+  string key = 1;  // under poseidon/<id>/v1/
+  // In bytes, with its attachment and parameters. A larger request gets INVALID_ARGUMENT and is not
+  // read, except that a stop stops all the same. A message over 16 MiB gets no answer at all: Zenoh
+  // drops it.
+  uint32 request_max = 2;
+  reserved 3, 4;  // what the operation needs of a slow link (#131)
+}
+extend google.protobuf.MessageOptions {
+  Operation operation = 50000;
+}
+
 message RequestHeader {
-  bytes client_id = 1;   // a UUID, 16 bytes, chosen once per installation
-  bytes request_id = 2;  // a UUID, 16 bytes, the same on every retry of one request
-  reserved 3;            // base_revision: it is a field of EditTreeRequest
-  reserved 4 to 7;       // the signed principal
+  bytes client_id = 1;  // a UUID, 16 bytes, chosen once per installation
+  // A UUID, 16 bytes: the same on every retry of one request, and a new one for every new request.
+  // All but a stop are done once: one that comes again under its ID gets the first's reply.
+  bytes request_id = 2;
+  reserved 3;       // base_revision: it is a field of EditTreeRequest
+  reserved 4 to 7;  // the signed principal
 }
 enum ResultCode {
   RESULT_CODE_OK = 0;  // done, or already in that state
@@ -23,13 +40,15 @@ enum ResultCode {
   RESULT_CODE_ALREADY_EXISTS = 3;
   RESULT_CODE_STALE_REVISION = 4;     // the edit was made against another revision than the latest
   RESULT_CODE_VALIDATION_FAILED = 5;  // the mission does not compile. `message` lists why
-  RESULT_CODE_BUSY = 6;               // another mission is running
+  // Another mission is running. Or, from any operation but a stop, too many requests wait.
+  RESULT_CODE_BUSY = 6;
   RESULT_CODE_NOT_WRITABLE = 7;
   RESULT_CODE_WRONG_KIND = 8;  // a subtree was started
   RESULT_CODE_UNSUPPORTED = 9;
   RESULT_CODE_INTERNAL = 10;
   RESULT_CODE_PERMISSION_DENIED = 11;  // another client holds control of this Core
   RESULT_CODE_PROPOSAL_PENDING = 12;
+  RESULT_CODE_STOPPED = 13;  // a stop came after this start, which then started nothing
 }
 message ReplyHeader {
   ResultCode code = 1;
@@ -38,6 +57,10 @@ message ReplyHeader {
 
 // catalog/identity
 message GetIdentityRequest {
+  option (operation) = {
+    key: "catalog/identity"
+    request_max: 256
+  };
   RequestHeader header = 1;
 }
 message GetIdentityReply {
@@ -54,6 +77,10 @@ message GetIdentityReply {
 
 // catalog/nodes: every node type a tree can use, saved subtrees included.
 message ListNodesRequest {
+  option (operation) = {
+    key: "catalog/nodes"
+    request_max: 256
+  };
   RequestHeader header = 1;
 }
 message ListNodesReply {
@@ -106,6 +133,10 @@ message TypeRef {
 // catalog/types: every struct and enum a port or a key uses, in name order. A value on the wire
 // carries no field names and no symbols, so a client reads and writes one with these.
 message ListTypesRequest {
+  option (operation) = {
+    key: "catalog/types"
+    request_max: 256
+  };
   RequestHeader header = 1;
 }
 message FieldSpec {
@@ -138,6 +169,10 @@ message PortSpec {
 // library/list: the saved trees in name order, every revision of a name, newest first. A library ID
 // is one revision's, and holds until the Core restarts. A hash holds for good, on every Core.
 message ListSavedTreesRequest {
+  option (operation) = {
+    key: "library/list"
+    request_max: 256
+  };
   RequestHeader header = 1;
 }
 enum TreeKind {
@@ -169,6 +204,10 @@ message ListSavedTreesReply {
 // the newest again. What is saved is the newest after a restart too, unless the hand-written file
 // of that name has changed. NOT_WRITABLE: this Core has no folder to keep it in.
 message SaveTreeRequest {
+  option (operation) = {
+    key: "library/save"
+    request_max: 65600
+  };
   RequestHeader header = 1;
   string file = 2;  // the text of a mission file, as yaml.hpp describes it. At most 64 KiB,
                     // also with its aliases and pins written out
@@ -181,6 +220,10 @@ message SaveTreeReply {
 // library/get: the mission file of a saved tree, as it was saved. Another Core that saves the text,
 // and holds the subtrees it is pinned to, gives it the same hash.
 message GetSavedTreeRequest {
+  option (operation) = {
+    key: "library/get"
+    request_max: 256
+  };
   RequestHeader header = 1;
   bytes hash = 2;
 }
@@ -238,6 +281,10 @@ message TreeDefinition {
   NodeDefinition root = 8;
 }
 message GetTreeRequest {
+  option (operation) = {
+    key: "tree/get"
+    request_max: 256
+  };
   RequestHeader header = 1;
   uint32 library_id = 2;
 }
@@ -257,11 +304,17 @@ message GetTreeReply {
 // An edit names the revision it was made against. If the mission has moved on, STALE_REVISION
 // comes back with the latest `revision` and nothing changes: read the mission again. So two
 // clients never overwrite each other, and an edit sent twice is applied once. A client whose
-// reply was lost gets STALE_REVISION for its retry, and finds its edit in tree/get.
+// reply was lost sends the same request again, under the same request ID, and gets that reply.
 //
 // A literal that its port's type cannot read, a list for a struct or a field too many, is
 // INVALID_ARGUMENT, and `message` starts with the op: `set: port 'at' ...`. One that reads but
 // does not fit, or fails the port's check, is the compiler's VALIDATION_FAILED: `node 4 (Fly):`.
+//
+// A mission has at most 10,000 nodes, 100 levels and about 4 MiB of port bindings, with its
+// subtrees written out. One edit adds at most as much, also if a later op takes it away. Past
+// either is INVALID_ARGUMENT and changes nothing: `an edit adds at most ...` asks for more edits
+// with fewer inserts, `a mission has at most ...` for a mission with less in it.
+// The type of an inserted node has at most 200 bytes.
 message SetPort {
   uint32 node = 1;
   PortBinding binding = 2;
@@ -283,6 +336,10 @@ message EditOp {
   }
 }
 message EditTreeRequest {
+  option (operation) = {
+    key: "tree/edit"
+    request_max: 1048576
+  };
   RequestHeader header = 1;
   uint32 library_id = 2;
   repeated EditOp ops = 3;
@@ -298,13 +355,16 @@ message EditTreeReply {
   bool live = 4;  // the mission is running and has taken the edit
 }
 
-// authority/control: one client at a time holds control of a Core, and no other may start or
-// edit: it gets PERMISSION_DENIED. A stop is taken from every client, always, and before any
-// request that waits. It needs no header, so an empty payload on execution/stop stops. After
-// boot nobody holds control, and then any client may command. Any client may take control for
-// itself, also from a holder that is out of reach. Only the holder passes it to another or gives it
-// up.
+// authority/control: one client at a time holds control of a Core, and no other may start or edit:
+// it gets PERMISSION_DENIED. A stop is taken from every client, always, and before any request that
+// waits. After boot nobody holds control, and then any client may command. Any client may take
+// control for itself, also from a holder that is out of reach. Only the holder passes it to another
+// or gives it up.
 message SetControlRequest {
+  option (operation) = {
+    key: "authority/control"
+    request_max: 256
+  };
   RequestHeader header = 1;
   bytes holder = 2;  // the client to hold control from now on: a client ID. Empty: nobody
 }
@@ -314,6 +374,15 @@ message SetControlReply {
 }
 
 // execution/start, execution/stop, execution/state
+//
+// A start, a stop and a live edit are answered once the tick that took them has ended, so what a
+// client reads next is at least as new. A start and a stop also wait until the restart record is on
+// disk, or has failed to be, which is a fault. A stop may work and its answer not come, if the Core
+// or its disk is busy or the stops are many: MissionChanged STOPPED, or the summary, confirms it.
+//
+// BUSY without an `active_library_id` means that too many requests wait: ask again. STOPPED means
+// that a stop came after the start. The same request ID gets it again, so a new start needs a new
+// one.
 enum Outcome {
   OUTCOME_UNSPECIFIED = 0;
   OUTCOME_APPLIED = 1;    // the command changed the mission state
@@ -321,6 +390,10 @@ enum Outcome {
   OUTCOME_REPLACED = 3;   // the running mission was stopped and this one started
 }
 message StartMissionRequest {
+  option (operation) = {
+    key: "execution/start"
+    request_max: 256
+  };
   RequestHeader header = 1;
   uint32 library_id = 2;
   reserved 3;  // the mission's typed arguments
@@ -329,9 +402,15 @@ message StartMissionReply {
   ReplyHeader header = 1;
   Outcome outcome = 2;
   uint32 revision = 3;
-  uint32 active_library_id = 4;  // with BUSY: the mission that is running
+  uint32 active_library_id = 4;  // with BUSY: the mission that is running, or 0
 }
+// A stop needs no header: an empty payload stops, and so does one that is too large or no request
+// at all. Every one stops what flies, also one that comes a second time.
 message StopMissionRequest {
+  option (operation) = {
+    key: "execution/stop"
+    request_max: 256
+  };
   RequestHeader header = 1;
 }
 message StopMissionReply {
@@ -339,12 +418,23 @@ message StopMissionReply {
   Outcome outcome = 2;
 }
 message GetMissionStateRequest {
+  option (operation) = {
+    key: "execution/state"
+    request_max: 256
+  };
   RequestHeader header = 1;
 }
+// All a client needs that joins late or has missed events. It subscribes to status/events first and
+// then asks. The reply is the mission as every event up to summary.latest_sequence left it, so in
+// the batches up to that number the client skips the node statuses. Their faults and causes are in
+// no reply: it reads those.
 message GetMissionStateReply {
   ReplyHeader header = 1;
   Summary summary = 2;
   bytes controller = 3;  // the client that holds control. Empty: nobody
+  // The last status of each node that has had one, in the tree that flies or flew last: with FAILED
+  // the fallback tree, if the Core has one.
+  repeated NodeStatusChanged nodes = 4;
 }
 
 // status/summary: published every second, and at once when `state` or `fallback_active` changes.
@@ -369,8 +459,10 @@ message Summary {
 }
 
 // status/events: one batch per tick that has events. The event at position i has sequence number
-// first_sequence + i. A batch can be lost. A reader that sees a gap in the numbers, or another
-// `boot`, voids every node status it holds, and knows the mission again from the next summary.
+// first_sequence + i. A batch can be lost, and it can be long until the next. So a summary shows a
+// loss too: by a `latest_sequence` ahead of the last event read, as a batch does by a
+// `first_sequence` that is not the next. After a loss, or with another `boot`, a reader voids every
+// node status it holds and asks execution/state again.
 message ChangeEventBatch {
   uint32 boot = 1;
   uint64 tick = 2;

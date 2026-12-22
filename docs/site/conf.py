@@ -2,12 +2,16 @@
 
 import re
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from sphinx.util import logging
 
 HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE))
+from triton_reference import reference
+
 ROOT = HERE.parents[1]
 DOXYGEN = ROOT / "build" / "doxygen"
 
@@ -49,6 +53,11 @@ subprocess.run(
     text=True,
     cwd=HERE,
     check=True,
+)
+
+# docs/site/client/reference.rst includes it.
+(ROOT / "build" / "triton.rst").write_text(
+    reference(ROOT / "libs" / "triton" / "proto", ROOT / "build" / "triton"), encoding="utf-8"
 )
 
 

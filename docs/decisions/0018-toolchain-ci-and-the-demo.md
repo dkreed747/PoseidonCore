@@ -10,7 +10,7 @@ Dec 15, 2026 · @Devon Reed · status: built. Agents made these calls while prot
 | 4 | One preset, `asan`, carries AddressSanitizer and UndefinedBehaviorSanitizer, in a CI job of its own. A `tsan` preset and job beside it | They run together. In line a second build would double the wait |
 | 5 | A finding aborts: the test preset sets `abort_on_error=1`, and an undefined-behavior finding ends the process | A sanitizer exits 1 by default, which a test of a refusal expects. A process that dies of a signal fails either way |
 | 6 | The whole suite runs under both, the two-process tests too | The Core that `api_tests` and `cli_tests` spawn is the instrumented one |
-| 7 | `tsan.supp` silences Zenoh inside `libzenohc.so` with `called_from_lib` and `thread`, never `race` | Zenoh ships prebuilt, so the sanitizer sees half its locking. `race:` would hide a race in Poseidon code on a Zenoh thread. A closure made on one thread and called by Zenoh on another still reports a false race: the Core has none yet |
+| 7 | `tsan.supp` silences Zenoh inside `libzenohc.so` with `called_from_lib` and `thread`, never `race` | Zenoh ships prebuilt, so the sanitizer sees half its locking. `race:` would hide a race in Poseidon code on a Zenoh thread. A closure made on one thread and called by Zenoh on another would report a false race: `hand_over` in `api.cpp` takes a lock at each step, which the sanitizer sees |
 | 8 | `poseidon-core <mission> <track.csv> [<platform>]` flies one mission headless, as fast as the machine, and exits with its result | The smallest Core that runs a saved mission, and CI's flight |
 | 9 | The track is CSV written by the event sink: time, the tracked key, the ID and type of the running leaf | The sink already sees all three |
 | 10 | `demo_tests` holds the recorded track against the mission file: waypoints reached, Drift carried out and driven back, Loiter near its circle | "Mission succeeded" is also what a Timeout over a broken behavior prints |
@@ -19,5 +19,8 @@ Dec 15, 2026 · @Devon Reed · status: built. Agents made these calls while prot
 | 13 | The docs site is Sphinx in a `docs` image stage of its own, from Ubuntu's packages | No other image grows, and one command builds the site. Sphinx is Devon's pick (**D**) |
 | 14 | Doxygen and Breathe read the reference from Forge's plain `//` comments, through a filter (`docs/site/doc_comments.py`). A Forge name, macro or overload on no page fails the build | The headers stay as they are, and stay the only copy |
 | 15 | A page holds no code of its own: it shows marked parts (`docs: <name>` to `docs: end <name>`) of files that CI builds and runs | An example cannot go stale |
+| 16 | The published images carry the license texts of `libzenohc.so`, read at image build from the sources that Zenoh's lock file names. The workbench has no ruff | Zenoh's archive has no license text, and about 300 Rust crates are compiled into the library. Ruff's archive has none either, and a plugin does not need ruff |
+| 17 | The API reference is made from `triton.proto` as `protoc` describes it, by `docs/site/triton_reference.py`. An operation that no comment introduces by its key fails the build. A message without a comment shows as such | The file stays as it is, and stays the only copy. Doxygen reads no `.proto` |
+| 18 | The Python client of the docs site is run by `demo/client/run.sh`, which installs Zenoh and `protoc` with pip, at pinned versions, in a virtual environment. `demo/live.sh` runs it in CI | CI does what the reader does, and no image grows |
 
 What it leaves out: #130.

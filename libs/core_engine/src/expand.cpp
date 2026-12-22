@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <format>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -10,8 +11,7 @@
 namespace poseidon {
 namespace {
 
-constexpr std::size_t kMaxSize = 4U << 20U;  // bytes, about, of all keys and bindings
-constexpr std::size_t kEntry = 16;           // of one that is empty
+constexpr std::size_t kEntry = 16;  // bytes, about, of a value that is empty
 
 std::size_t size_of(const Value& value);
 std::size_t size_of(const Type& type) {
@@ -76,16 +76,29 @@ class Expander {
 
  private:
   // What a `$name` written inside one use of a subtree is outside it: the binding of an interface
-  // port, or that use's copy of a private key.
-  using Scope = std::map<std::string, Binding, std::less<>>;
+  // port, or that use's copy of a private key. Nothing is an input that the use left out.
+  using Scope = std::map<std::string, std::optional<Binding>, std::less<>>;
 
   // Room for one more key or port. Every use of a subtree copies all of its, so a few lines can
   // ask for more than there is memory.
   void spend(const std::string& name, std::size_t size) {
     size_ += name.size() + size;
     if (size_ > kMaxSize) {
-      throw std::length_error("the mission's keys and ports take more than 4 MiB");
+      throw std::length_error("the keys and ports take more than 4 MiB with subtrees written out");
     }
+  }
+
+  // Whether the type or subtree that the node names has an input of this name.
+  [[nodiscard]] bool has_input(const NodeDef& node, const std::string& name) const {
+    const auto among = [&name](const std::vector<Port>& ports) {
+      const auto port = std::ranges::find(ports, name, &Port::name);
+      return port != ports.end() && port->direction == Port::Direction::In;
+    };
+    if (const NodeManifest* manifest = registry_->find_node(node.type); manifest != nullptr) {
+      return among(manifest->ports);
+    }
+    const auto saved = library_->find(node.type);
+    return saved != library_->end() && saved->second.interface && among(*saved->second.interface);
   }
 
   // The node as the mission sees it. `where` names it by the id the compiler will give it.
@@ -106,9 +119,14 @@ class Expander {
                                       port, ref->key,
                                       uses_.empty() ? "the mission" : "subtree " + uses_.back()));
       }
-      const Binding& bound = outer == scope.end() ? binding : outer->second;
+      const bool left_out = outer != scope.end() && !outer->second;
+      if (left_out && has_input(def, port)) {
+        continue;  // left out here too, so this port's own default counts
+      }
+      // An output is discarded instead: its default can be a key, which nobody asked to write.
+      Binding bound = outer == scope.end() ? binding : outer->second.value_or(Unbound{});
       spend(port, size_of(bound));
-      made.ports.emplace(port, bound);
+      made.ports.emplace(port, std::move(bound));
     }
     if (const auto saved = library_->find(def.type); saved != library_->end()) {
       if (saved->second.refused) {
@@ -176,7 +194,11 @@ class Expander {
       }
     }
     for (const Port& port : interface) {
-      scope.emplace(port.name, bind(port, call, where));
+      Binding bound = bind(port, call, where);
+      const bool left_out = port.direction == Port::Direction::In &&
+                            !call.ports.contains(port.name) &&
+                            std::holds_alternative<Unbound>(port.fallback);
+      scope.emplace(port.name, left_out ? std::nullopt : std::optional{std::move(bound)});
     }
     const std::string prefix = std::format("{}#{}.", tree_name(call.type), ++used_);
     for (const auto& [key, type] : subtree.keys) {
@@ -213,6 +235,14 @@ std::size_t size_of(const Binding& binding) {
   }
   const auto* literal = std::get_if<Value>(&binding);
   return literal == nullptr ? kEntry : size_of(*literal);
+}
+
+std::size_t size_of(const std::map<std::string, Binding, std::less<>>& ports) {
+  std::size_t size = 0;
+  for (const auto& [port, binding] : ports) {
+    size += port.size() + size_of(binding);
+  }
+  return size;
 }
 
 std::string Revision::key() const { return hash.empty() ? name : name + "@" + hex(hash); }

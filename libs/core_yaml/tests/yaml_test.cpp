@@ -7,9 +7,12 @@
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <variant>
 #include <vector>
 
 // A plugin's types, to write in a file.
@@ -596,6 +599,72 @@ root:
   const auto started = expand(*from_yaml(kLeg), library, make_registry());
   ASSERT_FALSE(started.has_value());
   EXPECT_TRUE(any_has(started.error(), "only a mission can start"));
+}
+
+// The value of a use's input, two subtrees down: what the use says, or else the default of the port
+// that takes it in the end. `~` still says nothing, and an output is never written unasked.
+TEST(Subtree, AnInputLeftOutLeavesThePortItIsPassedToLeftOut) {
+  const Library library = library_of({R"(poseidon: 1
+tree: Go
+kind: subtree
+interface: { inputs: { speed: optional<float>, target: optional<list<float>>, end: optional<bool> } }
+root: { type: Dash, ports: { speed: $speed, target: $target, end: $end } }
+)",
+                                      R"(poseidon: 1
+tree: Trip
+kind: subtree
+interface: { inputs: { speed: optional<float> } }
+root: { type: Go, ports: { speed: $speed, target: [1, 2, 3] } }
+)",
+                                      R"(poseidon: 1
+tree: Typo
+kind: subtree
+interface: { inputs: { speed: optional<float> } }
+root: { type: Go, ports: { target: [1, 2, 3], sped: $speed } }
+)",
+                                      R"(poseidon: 1
+tree: Back
+kind: subtree
+interface: { outputs: { speed: float } }
+root: { type: Dash, ports: { target: [1, 2, 3], speed: $speed } }
+)"});
+  Registry registry = make_registry();
+  registry.add(
+      NodeManifest{.name = "Dash",
+                   .kind = Kind::Action,
+                   .description = "",
+                   .ports = {in("target", type_of<Floats>(), ""), in("speed", Type::Float, "", 1.0),
+                             out("end", Type::Bool, "", Ref{"example.end"})},
+                   .make = make<GoTo>});
+  registry.add(IoManifest{.name = "Lamp",
+                          .description = "",
+                          .telemetry = {},
+                          .commands = {{"example.end", Type::Bool, "", 1.0}},
+                          .make = [](Ingest&, const Settings&) { return std::unique_ptr<Io>{}; }});
+  const auto flown = [&](const std::string& root) {
+    const auto def = from_yaml("poseidon: 1\ntree: test\nroot: " + root);
+    auto whole = expand(*def, library, registry);
+    return whole ? compile(*whole, registry) : std::unexpected{std::move(whole.error())};
+  };
+  const auto speed = [&](const std::string& root) {
+    const auto tree = flown(root);
+    EXPECT_TRUE(tree.has_value()) << root << ": " << tree.error().front();
+    return tree ? std::get<Stored>(tree->nodes.at(0).ports.at(1)).value() : Value{};
+  };
+  EXPECT_EQ(speed("{ type: Trip }"), Value{1.0});
+  EXPECT_EQ(speed("{ type: Trip, ports: { speed: 3 } }"), Value{3.0});
+
+  const auto left_out = flown("{ type: Trip }");
+  ASSERT_TRUE(left_out.has_value());
+  EXPECT_TRUE(std::holds_alternative<Unbound>(left_out->nodes.at(0).ports.at(2)));
+
+  using Errors = std::vector<std::string>;
+  EXPECT_EQ(flown("{ type: Trip, ports: { speed: ~ } }").error(),
+            Errors{"node 0 (Dash): port 'speed' is required"});
+  EXPECT_EQ(flown("{ type: Go }").error(), Errors{"node 0 (Dash): port 'target' is required"});
+  EXPECT_EQ(flown("{ type: Typo }").error(), Errors{"node 0 (Go): no port 'sped'"});
+  // An output that nobody takes holds nothing, for a node inside that reads it too.
+  EXPECT_EQ(flown("{ type: Back }").error(), Errors{"node 0 (Dash): port 'speed' is required"});
 }
 
 // Fourteen subtrees, each using the next twice, is 2^14 nodes from a handful of small files.

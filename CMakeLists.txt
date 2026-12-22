@@ -15,6 +15,8 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 find_package(GTest REQUIRED)
 enable_testing()
 
+install(FILES LICENSE DESTINATION share/doc/poseidon)
+
 add_subdirectory(libs/forge)
 add_subdirectory(libs/core_engine)
 add_subdirectory(libs/core_yaml)

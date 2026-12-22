@@ -106,16 +106,16 @@ std::string shown(const msg::SavedTree& tree) {
   return key(tree).substr(0, tree.name().size() + 7);
 }
 
-// Whether the client's Zenoh file lists more than one endpoint, so more than one Core. Any form
-// but a plain list counts as several.
-bool lists_several() {
+// How many endpoints the client's Zenoh file lists, one for each Core. Nothing if they are in any
+// form but a plain list.
+std::optional<std::size_t> listed() {
   if (std::getenv("ZENOH_CONFIG") == nullptr) {
-    return false;
+    return 0;
   }
   const auto read = poseidon::binding_from_yaml(zenoh::Config::from_env().get("connect/endpoints"));
   const auto* value = read ? std::get_if<poseidon::Value>(&*read) : nullptr;
   const auto* list = value != nullptr ? std::get_if<poseidon::List>(value) : nullptr;
-  return list == nullptr || list->size() > 1;
+  return list != nullptr ? std::optional{list->size()} : std::nullopt;
 }
 
 // What a command works with: the session, and the Core that --core chose.
@@ -128,13 +128,14 @@ struct Cli {
       return prefix;
     }
     std::string names;
+    msg::GetIdentityReply chosen;
     int matches = 0;
     for (const msg::GetIdentityReply& found : client.cores(wanted)) {
-      const std::string name = found.participant_name();
+      const std::string& called = found.participant_name();
       const std::string uuid = uuid_text(found.participant_id());
-      names += std::format(" {} ({})", name, uuid);
-      if (wanted.empty() || wanted == name || wanted == uuid) {
-        prefix = poseidon::triton::key_prefix(found);
+      names += std::format(" {} ({})", called, uuid);
+      if (wanted.empty() || wanted == called || wanted == uuid) {
+        chosen = found;
         ++matches;
       }
     }
@@ -148,12 +149,17 @@ struct Cli {
       throw std::runtime_error(
           "several Cores answer. Choose one with --core, by ID if two share a name:" + names);
     }
-    if (wanted.empty() && lists_several()) {
+    if (wanted.empty() && listed().value_or(2) > 1) {
       throw std::runtime_error("$ZENOH_CONFIG lists several Cores. Choose one with --core. Only" +
                                names + " answers");
     }
+    name = chosen.participant_name();
+    prefix = poseidon::triton::key_prefix(chosen);
     return prefix;
   }
+
+  // Where a command says what it did, after the name of the Core it did it to.
+  [[nodiscard]] std::ostream& say() const { return std::cout << name << ": "; }
 
   // One operation on that Core. Throws what the Core refuses.
   template <class Reply, class Request>
@@ -213,6 +219,7 @@ struct Cli {
   msg::ResultCode allowed = msg::RESULT_CODE_OK;  // a refusal `call` hands back to its caller
   std::string wanted;                             // --core
   std::string prefix;
+  std::string name;  // of the Core with that prefix. Empty until one is chosen
 };
 
 // The state of the mission in one line.
@@ -225,18 +232,23 @@ std::string line(const msg::Summary& summary, const std::map<std::uint32_t, std:
       summary.fault_count());
 }
 
-// How long `follow` goes on: for ever, or to the end of a mission yet to start, or of one flying.
+// How long a watcher goes on: for ever, or to the end of a mission yet to start, or of one flying.
 enum class Until : std::uint8_t { Killed, Started, Ended };
 
-// Prints a batch of change events. Returns the state the awaited mission ended in, if it did.
+void print(const msg::NodeStatusChanged& node) {
+  std::cout << std::format("node {} {}\n", node.node(), word(node.status()));
+}
+// Prints a batch of change events, but not the node statuses of an `old` one: newer ones are known.
+// Returns the state the awaited mission ended in, if it did.
 std::optional<msg::MissionState> print(const msg::ChangeEventBatch& batch,
                                        const std::map<std::uint32_t, std::string>& names,
-                                       Until& until) {
+                                       Until& until, bool old) {
   std::optional<msg::MissionState> ended;
   for (const msg::ChangeEvent& event : batch.events()) {
     if (event.has_node_status()) {
-      std::cout << std::format("node {} {}\n", event.node_status().node(),
-                               word(event.node_status().status()));
+      if (!old) {
+        print(event.node_status());
+      }
     } else if (event.has_fault()) {
       std::cout << std::format("fault at node {}: {}\n", event.fault().node(),
                                event.fault().description());
@@ -274,47 +286,105 @@ zenoh::Sample next(const Client::Feed& feed, bool to_the_end) {
   }
 }
 
-// Prints what the feed of status/* brings. Forever: a line per change event, and a line per
-// summary that says something new. Or to the end of a mission: the events, then 0 if it
-// succeeded.
-int follow(Cli& cli, const Client::Feed& feed, Until until) {
-  const bool to_the_end = until != Until::Killed;
-  std::map<std::uint32_t, std::string> names = cli.names();
-  std::string last;            // the summary printed last, without its sequence number
-  std::uint64_t sequence = 0;  // of the last event received
-  std::uint32_t boot = 0;      // of the Core that sent it
-  for (;;) {
-    const zenoh::Sample sample = next(feed, to_the_end);
-    const std::string payload = sample.get_payload().as_string();
-    msg::Summary summary;
-    msg::ChangeEventBatch batch;
-    const bool events = sample.get_keyexpr().as_string_view().ends_with("events");
-    if (events ? !batch.ParseFromString(payload) : !summary.ParseFromString(payload)) {
-      continue;
+msg::GetMissionStateReply mission(Cli& cli) {
+  return cli.call<msg::GetMissionStateReply, msg::GetMissionStateRequest>("execution/state", {},
+                                                                          kCommand);
+}
+
+// Prints the state of the mission and who holds control.
+msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::string>& names) {
+  auto reply = mission(cli);
+  std::cout << line(reply.summary(), names) << '\n';
+  if (!reply.controller().empty()) {
+    std::cout << "control is with " << cli.who(reply.controller()) << '\n';
+  }
+  return reply;
+}
+
+// What a client knows of the mission, and prints of what the feed of status/* brings. Every message
+// says which events came before it: when it is more than are known, this asks how the mission
+// stands.
+struct Watcher {
+  // Prints how the mission stands now, and goes on from there.
+  void catch_up() {
+    try {
+      names = cli->names();  // library IDs are new with every boot
+      msg::GetMissionStateReply now = report(*cli, names);
+      std::ranges::for_each(now.nodes(), [](const msg::NodeStatusChanged& node) { print(node); });
+      seen = now.summary();
+      if (until != Until::Killed && seen.state() != msg::MISSION_STATE_RUNNING) {
+        ended = seen.state();
+      } else if (until == Until::Started) {
+        until = Until::Ended;
+      }
+      now.mutable_summary()->clear_latest_sequence();
+      last = now.summary().SerializeAsString();
+      behind = false;
+    } catch (const std::runtime_error& error) {  // no reason to leave a mission that flies
+      std::cout << "asking again how the mission stands: " << error.what() << '\n';
     }
-    if (boot != 0 && boot != batch.boot() + summary.boot()) {  // one of the two is empty
+  }
+
+  // Asks if the message shows a new boot, or events up to `before` that were not seen.
+  void check(const auto& message, std::uint64_t before) {
+    if (seen.boot() != 0 && seen.boot() != message.boot()) {
       std::cout << "the Core restarted\n";
-      sequence = 0;
-      names = cli.names();  // library IDs are new with every boot
+      seen.Clear();
+      behind = true;
+    } else if (!behind && before > seen.latest_sequence()) {
+      std::cout << "events were missed\n";
+      behind = true;
     }
-    boot = batch.boot() + summary.boot();
-    if (events && sequence != 0 && batch.first_sequence() != sequence + 1) {
-      std::cout << "events were missed: node statuses are unknown until they change\n";
+    if (behind) {
+      catch_up();
     }
-    if (events) {
-      sequence = batch.first_sequence() + static_cast<std::uint64_t>(batch.events_size()) - 1;
+  }
+
+  void take(const msg::ChangeEventBatch& batch) {
+    const std::uint64_t before = batch.first_sequence() - 1;
+    check(batch, before);
+    const bool old = before < seen.latest_sequence();
+    if (const auto end = print(batch, names, until, old); !ended) {
+      ended = end;
     }
+    seen.set_latest_sequence(std::max(seen.latest_sequence(), before + batch.events_size()));
+  }
+
+  void take(msg::Summary summary) {
+    check(summary, summary.latest_sequence());
     summary.clear_latest_sequence();
-    if (!events && !to_the_end && summary.SerializeAsString() != last) {
+    if (until == Until::Killed && summary.SerializeAsString() != last) {
       std::cout << "summary: " << line(summary, names) << '\n';
       last = summary.SerializeAsString();
     }
-    const std::optional<msg::MissionState> ended = print(batch, names, until);
+  }
+
+  Cli* cli = nullptr;
+  Until until = Until::Killed;
+  std::map<std::uint32_t, std::string> names;  // of the saved trees
+  msg::Summary seen;                           // as of the last event that counts as read
+  bool behind = false;                         // on events that only the Core can make up for
+  std::string last;  // the summary printed last, without its sequence number
+  std::optional<msg::MissionState> ended;
+};
+
+// Prints what the feed brings, for ever or to the end of a mission. Then 0 if it succeeded.
+int follow(const Client::Feed& feed, Watcher watcher) {
+  while (!watcher.ended) {
     std::cout << std::flush;
-    if (ended) {
-      return ended == msg::MISSION_STATE_SUCCEEDED ? 0 : 1;
+    const zenoh::Sample sample = next(feed, watcher.until != Until::Killed);
+    const std::string payload = sample.get_payload().as_string();
+    msg::Summary summary;
+    msg::ChangeEventBatch batch;
+    if (!sample.get_keyexpr().as_string_view().ends_with("events")) {
+      if (summary.ParseFromString(payload)) {
+        watcher.take(std::move(summary));
+      }
+    } else if (batch.ParseFromString(payload) && batch.events_size() > 0) {
+      watcher.take(batch);
     }
   }
+  return watcher.ended == msg::MISSION_STATE_SUCCEEDED ? 0 : 1;
 }
 
 int cores(Cli& cli, Args /*args*/) {
@@ -322,6 +392,12 @@ int cores(Cli& cli, Args /*args*/) {
   for (const msg::GetIdentityReply& core : found) {
     std::cout << std::format("{}  {}  core {}\n", core.participant_name(),
                              uuid_text(core.participant_id()), core.core_version());
+  }
+  if (const auto all = listed(); all && found.size() < *all) {
+    std::cerr << std::format(
+        "poseidon: Cores that answered: {} of the {} $ZENOH_CONFIG lists. A command waits longer "
+        "for the one that --core names\n",
+        found.size(), *all);
   }
   return found.empty() ? 1 : 0;
 }
@@ -405,7 +481,7 @@ int save(Cli& cli, Args args) {
   msg::SaveTreeRequest request;
   request.set_file(std::string{std::istreambuf_iterator<char>{file}, {}});
   const auto reply = cli.call<msg::SaveTreeReply, msg::SaveTreeRequest>("library/save", request);
-  std::cout << shown(reply.tree()) << " is saved\n";
+  cli.say() << shown(reply.tree()) << " is saved\n";
   if (reply.tree().revision() > 1) {
     std::cerr << "poseidon: it is flying with edits, and a start flies them again. Once it has "
                  "ended, save the file again to drop them\n";
@@ -442,35 +518,46 @@ int start(Cli& cli, Args args) {
   request.set_library_id(tree.library_id());
   // Subscribed before the start, so that not one event of the mission is missed.
   const Client::Feed feed = cli.client.subscribe(cli.core() + "status/*");
+  const bool watched = args.size() > 1;
+  Watcher watcher;
+  watcher.cli = &cli;
+  if (watched) {
+    watcher.names = cli.names();
+    watcher.seen = mission(cli).summary();
+  }
   const auto reply = cli.call<msg::StartMissionReply, msg::StartMissionRequest>("execution/start",
                                                                                 request, kCommand);
   const bool flying = reply.outcome() == msg::OUTCOME_NO_EFFECT;
-  std::cout << args[0] << (flying ? " is already running\n" : " started\n") << std::flush;
-  return args.size() > 1 ? follow(cli, feed, flying ? Until::Ended : Until::Started) : 0;
+  cli.say() << args[0] << (flying ? " is already running\n" : " started\n") << std::flush;
+  watcher.until = flying ? Until::Ended : Until::Started;
+  return watched ? follow(feed, std::move(watcher)) : 0;
 }
 
 int stop(Cli& cli, Args /*args*/) {
-  const auto reply =
-      cli.call<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop", {}, kCommand);
-  std::cout << (reply.outcome() == msg::OUTCOME_APPLIED ? "stopped\n" : "nothing was running\n");
-  return 0;
-}
-
-int state(Cli& cli, Args /*args*/) {
-  const std::map<std::uint32_t, std::string> names = cli.names();
-  const auto reply = cli.call<msg::GetMissionStateReply, msg::GetMissionStateRequest>(
-      "execution/state", {}, kCommand);
-  std::cout << line(reply.summary(), names) << '\n';
-  if (!reply.controller().empty()) {
-    std::cout << "control is with " << cli.who(reply.controller()) << '\n';
+  static_cast<void>(cli.core());  // throws if there is none, and then nothing was sent
+  try {
+    const auto reply =
+        cli.call<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop", {}, kCommand);
+    cli.say() << (reply.outcome() == msg::OUTCOME_APPLIED ? "stopped\n" : "nothing is running\n");
+  } catch (const std::runtime_error& error) {  // a Core whose API hangs stops, and cannot say so
+    throw std::runtime_error(std::string{error.what()} +
+                             ". It may have stopped all the same: 'poseidon watch' shows it");
   }
   return 0;
 }
 
-int watch(Cli& cli, Args args) {
+int state(Cli& cli, Args /*args*/) {
+  report(cli, cli.names());
+  return 0;
+}
+
+int watch(Cli& cli, Args /*args*/) {
   const Client::Feed feed = cli.client.subscribe(cli.core() + "status/*");
-  state(cli, args);
-  return follow(cli, feed, Until::Killed);
+  Watcher watcher;
+  watcher.cli = &cli;
+  watcher.behind = true;
+  watcher.catch_up();
+  return follow(feed, std::move(watcher));
 }
 
 // What to write instead, for the slips a shell and YAML invite. Empty for any other mistake.
@@ -684,7 +771,7 @@ msg::EditTreeReply edit(Cli& cli, const std::string& name, const OpsFor& ops_for
     if (reply.header().code() != msg::RESULT_CODE_OK) {
       continue;
     }
-    std::cout << std::format("{} is at revision {}{}", tree.name(), reply.revision(),
+    cli.say() << std::format("{} is at revision {}{}", tree.name(), reply.revision(),
                              reply.live() ? ", live" : "");
     for (const std::uint32_t node : reply.assigned()) {
       std::cout << ", new node " << node;
@@ -755,7 +842,7 @@ int control(Cli& cli, const std::string& holder) {
   request.set_holder(holder);
   const auto reply = cli.call<msg::SetControlReply, msg::SetControlRequest>("authority/control",
                                                                             request, kCommand);
-  std::cout << "control is with " << cli.who(reply.holder()) << '\n';
+  cli.say() << "control is with " << cli.who(reply.holder()) << '\n';
   return 0;
 }
 int take(Cli& cli, Args /*args*/) { return control(cli, cli.client.id()); }
@@ -845,12 +932,13 @@ int main(int argc, char** argv) {
     }
     return help ? 0 : 2;
   }
+  std::optional<Cli> cli;
   try {
-    Cli cli;
-    cli.wanted = wanted;
-    return command->run(cli, std::span{args}.subspan(1));
+    cli.emplace().wanted = wanted;
+    return command->run(*cli, std::span{args}.subspan(1));
   } catch (const std::exception& error) {
-    std::cerr << "poseidon: " << error.what() << '\n';
+    const bool chosen = cli && !cli->name.empty();
+    std::cerr << "poseidon: " << (chosen ? cli->name + ": " : "") << error.what() << '\n';
     return 1;
   }
 }

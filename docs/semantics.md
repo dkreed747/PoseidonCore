@@ -12,7 +12,9 @@ flowchart LR
   tree --> out["3. Every Io sends<br/>the command keys"] --> events["4. Hand the tick's<br/>events to the sink"]
 ```
 
-- One thread runs all four steps. A node, an Io's `send` and the API's requests never overlap.
+- One thread runs all four steps, applies what a client commands between two ticks, and makes the
+  nodes. So a node and an Io's `send` never overlap. A port's check is asked on the API's thread
+  too, for a literal, while nodes tick: it must not touch anything they share.
 - `Engine::push` is the only call another thread may make. The latest sample per key wins.
   `EngineThreads.LatchesTelemetryPushedFromAnotherThread`
 - A node sees one time for the whole tick, `ctx.now()`. Served, it is the steady clock at the
@@ -44,7 +46,7 @@ stateDiagram-v2
 | For an `Action`, every `on_start` is followed by exactly one `on_stop` | Also when it returns Success or Failure by itself, reason `Completed` | `EngineTest.AMissionDrivesThePlatformAndThenNobodyCommandsIt` |
 | A `stop` or `on_stop` reads ports and cannot write one | It is given a `ReadContext`, and `set` needs a `TickContext`. So a write there does not compile | `Action.AWriteInOnStopDoesNotCompile` |
 | A `Condition` never returns Running | It answers within the tick | None needed: `evaluate` returns a `bool` |
-| A node object lives for one run of its tree | A new mission, the fallback tree or a restart makes new objects. Within a run, a node that starts again is the same object, so `on_start` resets its plain members | `EngineTest.ANodeObjectLivesForOneRunOfItsTree` |
+| A node object lives for one run of its tree | A new mission, the fallback tree or a restart makes new objects. The fallback tree's are made before the mission starts, beside the mission's own, so take a device in `on_start` and not in the constructor. Within a run, a node that starts again is the same object, so `on_start` resets its plain members | `EngineTest.ANodeObjectLivesForOneRunOfItsTree` |
 
 Stop reasons: `Completed` (it ended by itself), `Preempted` (its parent moved on),
 `MissionStopped` (the operator's stop, the time limit, a new mission, shutdown), `Edited` (a live
@@ -175,11 +177,15 @@ flowchart LR
   mission -->|"the same, and none is set"| idle
   fallback -->|"ends, or stop"| idle
   boot["Core starts on a record"] -->|"restart: fallback"| fallback
-  boot -->|"restart: idle, or<br/>restart 4 in a row"| idle
+  boot -->|"restart: idle, restart 4 in a row,<br/>or no fallback tree that can be made"| idle
 ```
 
 - A start is refused while a mission runs. The fallback tree never blocks a start.
   `EngineTest.StopAndReplaceStopRunningActions`, `EngineTest.AFailedMissionHandsOverToTheFallbackTree`
+- A mission is refused while its fallback tree cannot be made, so a handover never fails.
+  `EngineTest.AMissionIsRefusedWhileItsFallbackTreeCannotBeMade`. If what it needs is held by the
+  fallback tree that flies now, a stop frees it:
+  `EngineTest.TheNodesOfATreeAreGoneOnceTheEngineIsIdle`
 - Nothing follows the fallback tree. Idle means that nobody commands the platform.
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
 - A stop is taken from any client, always.
@@ -210,5 +216,5 @@ flowchart LR
 | That samples pushed together are latched together | Each key is latched alone |
 | That two running nodes which command one key in alternate ticks are refused | Only the writes of one tick are compared (#241) |
 | That a clash does not depend on the order of children, in a plugin's own composite that runs them together | While a child runs, siblings ticked after it cannot command its keys. Once it has ended, also in the tick of its write, they can. Under a `Parallel` the order does not matter |
-| That a node is destroyed when its run ends | It is kept until the next tree starts. Release things in `on_stop` |
+| That a node is destroyed when its run ends | It is kept until its tree has ended. Release things in `on_stop` |
 | Progress across a restart | The Core knows only that a mission was interrupted (#35) |
