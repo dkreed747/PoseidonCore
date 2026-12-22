@@ -19,7 +19,7 @@ file(WRITE ${cli}/platform.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1 }\n")
 # The same Core with a folder for its library, and a mission file that has changed since.
 file(WRITE ${cli}/trees/again/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: { north: 9, east: 0, depth: 0 } } }\n")
+  "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: { north: 9, east: 0 }, depth: 0 } }\n")
 file(MAKE_DIRECTORY ${cli}/state)
 file(WRITE ${cli}/saving.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, state: state }\n")

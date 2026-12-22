@@ -369,7 +369,8 @@ TEST_F(CliTest, StartsNoOlderRevisionOfAFileThatIsNoTree) {
     core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
     await("state", "idle");
   };
-  const std::string root = ": { type: MoveToWaypoint, ports: { target: { north: 4 } } }\n";
+  const std::string root =
+      ": { type: MoveToWaypoint, ports: { target: { north: 4 }, depth: 0 } }\n";
   serve("north.yaml", "poseidon: 1\ntree: hop\nroot" + root);
   const std::string old = done("trees").substr(12, 10);
   serve("north.yaml", "poseidon: 1\ntree: hop\nroots" + root);

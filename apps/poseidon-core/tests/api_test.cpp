@@ -971,8 +971,8 @@ TEST_F(SaveTest, DropsTheEditsOfTheRevisionItSavesUnlessTheyFly) {
 TEST_F(SaveTest, KeepsTheIdOfAMissionThatDidNotCompile) {
   const std::uint32_t broken = library_id("broken");
   const auto saved = save(
-      "poseidon: 1\ntree: broken\nroot: { type: MoveToWaypoint, ports: { target: { north: 5 } } "
-      "}\n");
+      "poseidon: 1\ntree: broken\nroot: { type: MoveToWaypoint, ports: { target: { north: 5 }, "
+      "depth: 0 } }\n");
   ASSERT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
   ASSERT_EQ(revisions("broken").size(), 2);
   EXPECT_EQ(revisions("broken")[0].library_id(), saved.tree().library_id());
