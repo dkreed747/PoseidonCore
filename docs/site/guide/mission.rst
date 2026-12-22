@@ -1,0 +1,68 @@
+A first mission
+===============
+
+A mission is one file. This one drives to two points, three metres down:
+
+.. literalinclude:: ../../../demo/guide/first.yaml
+   :language: yaml
+   :caption: demo/guide/first.yaml
+
+- ``poseidon: 1`` is the version of the file format, and ``tree`` the mission's name.
+- ``root`` is the one node at the top. A node has a ``type``, its ``ports``, which are what it is told,
+  and its ``children``.
+- A ``Sequence`` runs its children in order. ``MoveToWaypoint`` drives, and is done when it is there.
+
+Fly it
+------
+
+You need Docker and a clone of the repository. In its root, build the demo's image. The first time takes
+several minutes, as it builds and tests the whole Core:
+
+.. code-block:: sh
+
+   export DEMO_UID=$(id -u)  # so that the results are yours. Set it again in a new terminal
+   docker compose -f demo/compose.yaml build
+
+Every mission of this guide is in ``demo/guide/``. Fly the first one, in a simulator, as fast as the
+machine can:
+
+.. code-block:: sh
+
+   MISSION=guide/first.yaml docker compose -f demo/compose.yaml run --rm demo
+
+It prints ``mission succeeded``, and draws the track in ``demo/out/track.png``. A ``+`` is a point that
+the mission names, or the fallback tree, which is what brings the vehicle home when a mission fails:
+
+.. image:: first-track.png
+   :width: 480
+   :alt: The track of the first mission: north to the first point, round, and south to the second
+
+Fly your own
+------------
+
+Copy a mission, change a number in it, and fly it. The image stays as it is: only a new version of the
+Core needs another build.
+
+.. code-block:: sh
+
+   cp demo/guide/first.yaml demo/mine.yaml
+   MISSION=mine.yaml docker compose -f demo/compose.yaml run --rm demo
+
+==============================  ====================================================================
+In front of the command         Says
+==============================  ====================================================================
+``MISSION=mine.yaml``           Which mission, from ``demo/``
+``PLATFORM=fault.yaml``         Which platform file, from ``demo/``: the simulator's ocean and battery,
+                                and the fallback tree. Left out, it is ``platform.yaml``
+==============================  ====================================================================
+
+For a vehicle on the surface, leave every ``depth`` out of the mission, and fly it with the plugins of
+such a vehicle:
+
+.. code-block:: sh
+
+   MISSION=surface.yaml PLATFORM=surface-platform.yaml \
+     POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface \
+     docker compose -f demo/compose.yaml run --rm demo
+
+Next: :doc:`ports`.

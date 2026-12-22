@@ -150,14 +150,43 @@ message SavedTree {
   string name = 2;
   TreeKind kind = 3;
   uint32 revision = 4;  // counts the edits since boot, from 1: at 1 it is what was saved
-  // Of the tree as it was saved, its subtrees pinned by their own hashes. 0: it is not saved,
-  // as it or a subtree it uses does not compile by itself. A person sees the first six of its 16
-  // hex digits: `patrol@3fa9c2`.
-  fixed64 hash = 5;
+  reserved 5;           // the hash in 64 bits
+  // SHA-256, 32 bytes, of the file library/get gives, its subtrees pinned by their own hashes.
+  // Empty: it is not saved, as it or a subtree it uses does not compile by itself. A person sees
+  // the first six of its 64 hex digits: `patrol@3fa9c2`.
+  bytes hash = 6;
 }
 message ListSavedTreesReply {
   ReplyHeader header = 1;
   repeated SavedTree trees = 2;
+}
+
+// library/save: keeps a mission file as the newest revision of the name in it, with a library ID of
+// its own: what flies stays as it was. If that very revision was edited here, the edits are
+// dropped, unless it is flying: then they stay, and `tree.revision` is above 1. A node that names a
+// subtree is pinned to that subtree's newest revision. The file must compile against this Core's
+// catalog, or VALIDATION_FAILED says why and nothing is kept. To save an older revision makes it
+// the newest again. What is saved is the newest after a restart too, unless the hand-written file
+// of that name has changed. NOT_WRITABLE: this Core has no folder to keep it in.
+message SaveTreeRequest {
+  RequestHeader header = 1;
+  string file = 2;  // the text of a mission file, as yaml.hpp describes it. At most 64 KiB,
+                    // also with its aliases and pins written out
+}
+message SaveTreeReply {
+  ReplyHeader header = 1;
+  SavedTree tree = 2;
+}
+
+// library/get: the mission file of a saved tree, as it was saved. Another Core that saves the text,
+// and holds the subtrees it is pinned to, gives it the same hash.
+message GetSavedTreeRequest {
+  RequestHeader header = 1;
+  bytes hash = 2;
+}
+message GetSavedTreeReply {
+  ReplyHeader header = 1;
+  string file = 2;
 }
 
 // A value, read by the type of the port or field it is for. None of `kind` set is nothing: an

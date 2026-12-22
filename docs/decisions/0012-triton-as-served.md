@@ -35,9 +35,9 @@ sequenceDiagram
 | --- | --- | --- |
 | 7 | The Api has no thread. Each operation is a Zenoh queryable with a 16-deep queue, and `api.serve(engine)` empties them before each tick | No mutex, and a handler may call the engine. A reply waits at most one tick |
 | 8 | After a start, a stop or a live edit is applied, the requests behind it wait for the next tick. `MissionChanged` is written where the engine's `Started` event sits | One tick's events then belong to one command: the old tree's last statuses before it, the new tree's first after |
-| 9 | `serve` answers stops first, then control, then the rest | With edits ahead of it, a stop waited a tick per edit: 4 s behind 40 |
+| 9 | `serve` answers stops first, then control, then the rest. `library/save` is last, one a tick, of at most 64 KiB | With edits ahead of it, a stop waited a tick per edit: 4 s behind 40. A save compiles and writes to disk on the tick thread, until #32, and a large one makes the tick overrun |
 | 10 | The Api's record of the mission is the `Summary` message it publishes | One struct is the state, the reply to `execution/state` and the publication |
-| 11 | A library ID is the tree's place in name order, counted from 1 when the Core starts | The library is a folder read at startup, so nothing shifts while it runs |
+| 11 | A library ID is the tree's place in name order when the Core starts, counted from 1. What is saved later gets the next number | Nothing shifts while the Core runs |
 | 12 | Start policy: refuse while busy. The same mission again is `NO_EFFECT`. The fallback tree does not block a start, and a stop ends it | The engine can replace, and nothing asks for it yet |
 | 13 | `boot` is the Unix time the Core started | It differs after a restart with no file to keep. It goes backwards if the clock does |
 | 14 | Identity is `core: { id, name }` in the platform file, and the Core will not serve without it. Zenoh is configured by the file `$ZENOH_CONFIG` names | No platform reports an identity yet. Endpoints, mode and scouting are a deployment's business |
@@ -51,8 +51,8 @@ sequenceDiagram
 | 17 | Anyone can take control at any time | A holder out of reach must not strand the vehicle. Devon: not a good default, hence ADR 0003 |
 | 18 | Nobody holds control after boot, and then every client commands | One station needs no ceremony |
 | 19 | **D** `execution/stop` is never refused. It needs no header: an empty payload stops | There is always a way to stop the robot |
-| 20 | The check is one line in the request pipeline, on the operations marked `guarded`: `tree/edit` and `execution/start` | An operation added later is guarded by a flag, not by remembering to check |
+| 20 | The check is one line in the request pipeline, on the operations marked `guarded`: `tree/edit`, `library/save` and `execution/start` | An operation added later is guarded by a flag, not by remembering to check |
 | 21 | A change of control is a `ControlChanged` event, and `execution/state` names the holder. The summary does not | The summary goes out every second on the weakest link, and a client ID is 16 bytes |
 | 22 | `tree/edit` names the revision it was made against, `base_revision`, a field of `EditTreeRequest`. Any other gets `STALE_REVISION` with the latest, and changes nothing | Two clients cannot overwrite each other |
-| 23 | The Core remembers its last 64 replies to `tree/edit` and `execution/start`, by client ID, request ID and key | A retry after a lost reply got `STALE_REVISION`, read again and applied the edit twice. #58 has its bounds |
+| 23 | The Core remembers its last 64 replies to `tree/edit`, `library/save` and `execution/start`, by client ID, request ID and key | A retry after a lost reply got `STALE_REVISION`, read again and applied the edit twice. #58 has its bounds |
 | 24 | The test is two processes: `api_tests` spawns the Core and is its client, on `tcp/127.0.0.1:17447` with scouting off | The real binary and the real transport, with no container |

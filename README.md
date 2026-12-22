@@ -19,7 +19,15 @@ brings the vehicle home.
 
 ![The demo track: a waypoint, a drift area, a survey leg with the payload on and a loiter circle](docs/demo-track.png)
 
-`demo/live.sh` is the same mission live: it serves the Core, then flies it from the `poseidon`
+A surface vehicle flies `demo/surface.yaml`. Its picture has no depth chart:
+
+```sh
+MISSION=surface.yaml PLATFORM=surface-platform.yaml \
+  POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface \
+  docker compose -f demo/compose.yaml up --build
+```
+
+`demo/live.sh` is `demo/mission.yaml` live: it serves the Core, then flies it from the `poseidon`
 CLI as two operators do. Station A moves a waypoint while the vehicle drives to it. Station B
 takes control, A's next edit is refused, and A's stop still stops.
 
@@ -60,7 +68,9 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | --- | --- |
 | `cores` | Lists every Core that answers. `--core <name or id>` in front of a command picks one. With one Core it is not needed |
 | `nodes`, `types`, `trees` | List the node types with their ports, the structs and enums a port can take with their fields and defaults, and the saved trees, every revision of a name, newest first |
-| `start <tree> [--watch]` | Starts a saved mission, by name, which is its newest revision, by `name@hash`, of which the first digits do, or by library ID. `--watch` follows it to its end and exits 0 only if it succeeded |
+| `save <file>` | Saves a mission file as the newest revision of its tree. It must compile. A subtree it names without a hash is pinned to the revision that is the newest now, and one written `name@hash` stays that one. In compose: `run --rm -T poseidon save /dev/stdin < demo.yaml` |
+| `get <tree>` | Prints the mission file of a saved tree, to edit and save again. Its subtrees are pinned, `LoiterFor@4c48...`: take the `@` and the hash off to use the newest. Edits by `set`, `insert` and `remove` are not in it |
+| `start <tree> [--watch]` | Starts a saved mission, by name, which is its newest revision, by `name@hash`, of which the first digits do, or by library ID, which holds only until the Core restarts. `--watch` follows it to its end and exits 0 only if it succeeded |
 | `stop` | The operator's stop: ends the mission, or the fallback tree |
 | `state`, `watch` | Print the mission's state and who holds control once, or follow the summary and every change event |
 | `tree <mission>` | Prints a saved mission as the Core starts it: its revision, and every node with its ID and the ports it binds |
@@ -73,10 +83,36 @@ A station is the client ID the CLI wrote at its first run, to the file `POSEIDON
 `~/.config/poseidon/station`. `take` prints it. In compose it is kept in the `stations` volume, and
 `STATION=b` in front of a command is a second station.
 
-For two Cores, each with a vehicle of its own, start them with
-`docker compose -f deploy/compose.yaml --profile team up`. Commands then begin with `--core auv1` or
-`--core auv2`. Stop them with `--profile team down`: a plain `down` leaves the second one flying, out
-of reach. They cannot see each other yet: that is the Team milestone (ADR 0002).
+For two Cores, each with a vehicle of its own:
+
+```sh
+docker compose -f deploy/compose.yaml --profile team up --build
+export CLIENT=team.json5    # in a second terminal: the CLI reaches every Core of the team
+docker compose -f deploy/compose.yaml run --rm poseidon --core auv2 trees
+```
+
+```mermaid
+flowchart LR
+  cli["poseidon<br/>team.json5: one endpoint per Core"]
+  cli -->|"poseidon-core:7447"| a["Core auv1<br/>its own router"]
+  cli -->|"second-core:7447"| b["Core auv2<br/>its own router"]
+```
+
+Every Core is its own Zenoh router, so each is reached when the other is down. A new Core needs its
+endpoint in `deploy/config/team.json5`, or the CLI does not find it. Without `CLIENT` the CLI knows
+the first Core only. Stop both with `--profile team down`: a plain `down` leaves the second one
+flying. They cannot see each other yet: that is the Team milestone (ADR 0002).
+
+| With `team.json5`, when | You see |
+| --- | --- |
+| A command has no `--core` | It is refused, also when only one Core answers: a stop meant for one robot never stops another |
+| The robot you name is down | `no Core is 'auv2'`, after 5 s, which is how long the CLI waits for a slow link |
+| Another robot is out of reach or frozen | Each command to yours takes about 2 s longer |
+
+From outside the containers they are ports 7447 and 7448, open on every network interface of this
+machine and without authentication: whoever reaches a port can command that Core. Use a trusted
+network only ([SECURITY.md](SECURITY.md)). To keep them on this machine, write
+`127.0.0.1:7447:7447` and `127.0.0.1:7448:7447` in `deploy/compose.yaml`.
 
 The image ships Core with the prebuilt plugins. To add a plugin, put its `.so` in
 `deploy/plugins/`, which is mounted at `/opt/poseidon/lib/poseidon/plugins/extra`. Core loads
@@ -91,12 +127,18 @@ PLATFORM=surface.yaml POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface \
   docker compose -f deploy/compose.yaml up --build
 ```
 
-A saved tree is a mission or a subtree, and each content it has had is a revision, `demo@3fa9c2`.
-To add one, put its `.yaml` in `deploy/trees/`, mounted at `/var/lib/poseidon/trees`. The Core saves
-what is there when it starts. Edits (`set`, `insert`, `remove`) last until the Core restarts. A
-mission uses a saved subtree as a node, by its name, or by `name@hash`, as `trees` prints it, for
-one revision. A headless run and the fallback tree know names only. `POSEIDON_TREES` points Core at
-another directory. The file format is in `libs/core_yaml/include/poseidon/core/yaml.hpp`.
+A saved tree is a mission or a subtree, and every content it ever had is a revision, `demo@3fa9c2`.
+Add one with `poseidon save`, or put its `.yaml` in `deploy/trees/`, mounted at
+`/var/lib/poseidon/trees`: the Core saves the files there when it starts. Revisions are kept in
+`library/` of the platform file's `state` folder. While a file is in `deploy/trees/`, its name means
+that file, so an older one put back is the newest again. A file that is refused or does not compile
+holds its name too: a start says what is wrong, and older revisions start by `name@hash`. A file
+whose `tree:` cannot be read has the name of the file. What you `save` over it stays the newest
+until the file changes. Edits (`set`, `insert`, `remove`) last until the Core restarts. A mission
+uses a saved subtree as a node, by its name, or by `name@hash`, as `trees` prints it, for one
+revision. A headless run and the fallback tree know names only, and only the files. `POSEIDON_TREES`
+points Core at another directory. The file format is in
+`libs/core_yaml/include/poseidon/core/yaml.hpp`.
 
 | Command | Does |
 | --- | --- |
@@ -107,42 +149,8 @@ another directory. The file format is in `libs/core_yaml/include/poseidon/core/y
 ## Write a plugin
 
 A plugin is a shared library that registers node classes and platform I/O in one
-`POSEIDON_PLUGIN` block. It links only Forge.
-
-```cpp
-#include "poseidon/registry.hpp"
-
-namespace {
-using poseidon::In;
-using poseidon::Out;
-
-struct Band {
-  double low = 0;
-  double high = 0;
-};
-POSEIDON_STRUCT(Band, "example.Band", low, high)  // the one line that makes a struct a port type
-
-// Succeeds while `value` is inside `band`, and says by how much.
-class Within : public poseidon::Condition {
- public:
-  bool evaluate(poseidon::TickContext& ctx) override {
-    const Band band = band_(ctx);                                 // read a port
-    const double value = value_(ctx);
-    margin_.set(ctx, std::min(value - band.low, band.high - value));  // write one
-    return band.low <= value && value <= band.high;
-  }
-
- private:
-  In<double> value_{this, "value", "The value to check."};        // required
-  In<Band> band_{this, "band", "Where it must stay.", Band{.low = 0, .high = 1}};  // has a default
-  Out<double> margin_{this, "margin", "How far inside the band. Negative outside it."};
-};
-}  // namespace
-
-POSEIDON_PLUGIN(registry) {
-  registry.add<Within>("Within", "Succeeds while value is inside band.");
-}
-```
+`POSEIDON_PLUGIN` block. It links only Forge. The docs site's guide goes from an empty folder to a
+tested plugin in a running Core, `docs/site/first-plugin.rst`. In short:
 
 | To | Write |
 | --- | --- |
@@ -156,7 +164,7 @@ POSEIDON_PLUGIN(registry) {
 | Carry your own type | A plain struct or enum, then `POSEIDON_STRUCT` or `POSEIDON_ENUM`. A field a mission leaves out takes its C++ default (`double high = 0;`), also when the port has a default of its own: a literal replaces the port's default whole. The rules are at the top of `value.hpp` |
 | Remember what is done | A `State<T>` member: `State<int> line_{this};`, then `++*line_`. The Core clears it for each run, and keeps it when a mission is edited or picks up after a failure. Anything else goes in a plain member that `on_start` sets |
 | Share ports between nodes | A plain class with a `Node*` constructor that holds the ports, kept as a member. See `Pilot` in `plugins/behaviors` |
-| Test a node | In this repo, run it in the engine: `plugins/example/tests`. A test harness for a plugin built on its own is issue #42 |
+| Test a node | `NodeTest<AtLeast> node;`, from `poseidon/node_test.hpp`, sets its inputs, ticks it and reads its outputs without a Core: `plugins/example/tests/node_test.cpp`. "Testing a node" on the docs site has more |
 
 A check is a function over the port's `Value` that returns words to follow "must be", or nothing
 when the value is fine:
@@ -168,14 +176,14 @@ std::string_view above_zero(const poseidon::Value& value) {
 ```
 
 The contracts are four headers in `libs/forge/include/poseidon/`: `value.hpp`, `node.hpp`,
-`io.hpp` and `registry.hpp`. Forge knows no vehicle: the keys and types a vehicle's Ios and behaviors share are a domain header, such as `plugins/marine/include/marine/platform.hpp` with `marine::LocalPosition2D` (link `Poseidon::marine`, see `docs/platform.md`). In the Poseidon Plugins container, copy `plugins/example/` and build
+`io.hpp` and `registry.hpp`. `node_test.hpp` beside them is for tests. Forge knows no vehicle: the keys and types a vehicle's Ios and behaviors share are a domain header, such as `plugins/marine/include/marine/platform.hpp` with `marine::LocalPosition2D` (link `Poseidon::marine`, see `docs/platform.md`). In the Poseidon Plugins container, copy `plugins/example/` and build
 it on its own:
 
 ```sh
 cmake -S . -B build -G Ninja && cmake --build build
 ```
 
-In a mission file `band` is a map, and a field left out takes its C++ default:
+In a mission file a struct is a map, and a field left out takes its C++ default:
 `ports: { value: $depth, band: { high: 20 } }`. `libs/core_yaml/include/poseidon/core/yaml.hpp`
 has how every type is written.
 
@@ -186,9 +194,9 @@ has how every type is written.
 | `libs/forge/` | `libposeidon_forge.so`, the only thing a plugin links |
 | `apps/poseidon-core/` | The runtime executable |
 | `libs/core_engine/` | The engine and the plugin loader |
-| `libs/core_library/` | The mission library: revisions, pins and `save` |
+| `libs/core_library/` | The mission library: revisions, pins, `save` and the folder that keeps them |
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
-| `plugins/example/` | The smallest plugin, to copy. Not in the image |
+| `plugins/example/` | The plugins of the docs site's guide, to copy: the smallest one, and a winch with its own Io. Not in the image |
 | `plugins/sim/` | The simulated vehicle, underwater or on the surface, prebuilt into the image. See `docs/platform.md` |
 | `plugins/holoocean/` | A vehicle in HoloOcean: the platform adapter and the bridge beside the simulator. Not in the image |
 | `plugins/marine/` | The marine domain: the header of keys and types that the plugins of every vehicle at sea share. Not loaded by the Core |
@@ -199,7 +207,7 @@ has how every type is written.
 | `libs/core_api/` | The API server: Triton over Zenoh, answered on the tick thread |
 | `libs/triton_zenoh/` | The client's half of the API: discovery, request headers, timeouts, retries |
 | `apps/poseidon-cli/` | `poseidon`, the command-line client |
-| `demo/` | The demo mission, one for a surface vehicle, their subtrees, its fallback tree, its ocean, the plot script and the compose file that runs them |
+| `demo/` | The demo mission, one for a surface vehicle, their subtrees, its fallback tree, its ocean, the missions of the docs site's guide, the plot script and the compose file that runs them |
 | `docs/site/` | The docs site: Sphinx pages, and the Forge reference read from the headers |
 | `docker/Dockerfile` | Stages `toolchain`, `build`, `runtime`, `demo`, `workbench`, `docs` |
 | `deploy/compose.yaml` | Serves the `runtime` image with the plugin and tree library mounts, and runs the CLI against it |

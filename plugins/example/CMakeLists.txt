@@ -1,5 +1,5 @@
-# The smallest plugin. Builds in-tree and, unchanged, out of tree against the installed SDK.
-# Copy this directory to start a plugin.
+# The plugins of the docs site's guide: the smallest one, and a winch. Builds in-tree and,
+# unchanged, out of tree against the installed SDK. Copy this directory to start a plugin.
 # docs: build
 cmake_minimum_required(VERSION 3.28)
 project(poseidon_example LANGUAGES CXX)
@@ -12,11 +12,27 @@ add_library(poseidon_example MODULE src/example.cpp)
 target_link_libraries(poseidon_example PRIVATE Poseidon::forge)
 # docs: end build
 
+# docs: test
+find_package(GTest REQUIRED)
+enable_testing()
+add_executable(${PROJECT_NAME}_node_tests tests/node_test.cpp)
+target_link_libraries(${PROJECT_NAME}_node_tests PRIVATE Poseidon::forge GTest::gtest_main)
+gtest_discover_tests(${PROJECT_NAME}_node_tests)
+# docs: end test
+
+# docs: winch
+add_library(poseidon_winch MODULE src/winch.cpp)
+target_link_libraries(poseidon_winch PRIVATE Poseidon::forge)
+add_executable(${PROJECT_NAME}_winch_tests tests/winch_test.cpp)
+target_link_libraries(${PROJECT_NAME}_winch_tests PRIVATE Poseidon::forge GTest::gtest_main)
+gtest_discover_tests(${PROJECT_NAME}_winch_tests)
+# docs: end winch
+
 if(TARGET Poseidon::core_engine)  # in-tree only: the test runs the plugin in the real engine
-  add_executable(example_tests tests/example_test.cpp)
-  target_compile_definitions(example_tests PRIVATE
+  add_executable(${PROJECT_NAME}_tests tests/example_test.cpp)
+  target_compile_definitions(${PROJECT_NAME}_tests PRIVATE
     PLUGIN_DIR="$<TARGET_FILE_DIR:poseidon_example>")
-  target_link_libraries(example_tests PRIVATE Poseidon::core_engine GTest::gtest_main)
-  add_dependencies(example_tests poseidon_example)
-  gtest_discover_tests(example_tests)
+  target_link_libraries(${PROJECT_NAME}_tests PRIVATE Poseidon::core_engine GTest::gtest_main)
+  add_dependencies(${PROJECT_NAME}_tests poseidon_example)
+  gtest_discover_tests(${PROJECT_NAME}_tests)
 endif()

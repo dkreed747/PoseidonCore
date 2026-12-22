@@ -38,6 +38,9 @@ if(TARGET poseidon_sim)  # in-tree only: the tests fly the simulator under the r
   add_dependencies(behaviors_tests poseidon_behaviors poseidon_behaviors_surface poseidon_sim
     poseidon_sim_surface)
   gtest_discover_tests(behaviors_tests)
+  add_executable(behaviors_node_tests tests/move_to_waypoint_test.cpp)
+  target_link_libraries(behaviors_node_tests PRIVATE Poseidon::uuv GTest::gtest_main)
+  gtest_discover_tests(behaviors_node_tests)
   # The plugin's source is compiled into the test, so the test calls its registration directly.
   add_executable(payload_tests tests/payload_test.cpp src/payload.cpp)
   target_link_libraries(payload_tests PRIVATE Poseidon::marine Poseidon::core_engine GTest::gtest_main)

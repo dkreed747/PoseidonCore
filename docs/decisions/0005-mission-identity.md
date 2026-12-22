@@ -28,18 +28,22 @@ flowchart LR
 
 ## As built
 
-Hash, pins and save are built, and the Core saves the hand-written files with them, in memory. Next
-is the store on disk, then `library/save` and `library/get` (#30), then the rest. Every start
-compiles, so the catalog's hash of row 7 is not recorded: nothing would read it.
+Hash, store, `library/save` and `library/get` are built. Node IDs and paths come next (#30), then the
+rest. Every start compiles, so the catalog's hash of row 7 is not recorded: nothing would read it.
 
 | # | Decision | Why |
 | --- | --- | --- |
-| 11 | A pin is part of the node's type: `type: LoiterFor@3fa9c2e1b0d4c7a8`. A bare name means the newest, and `save` pins it | No new field in the file, and `expand` finds a revision as it finds a name. The first digits of a hash do, as in the CLI |
+| 11 | A pin is part of the node's type: `type: LoiterFor@3fa9c2...`. A bare name means the newest, and `save` pins it | No new field in the file, and `expand` finds a revision as it finds a name. The first digits of a hash do, as in the CLI |
 | 12 | The canonical form is the file `save` writes, and the hash is of that text. Each literal is in its port's type: `2` for a float is `2.0`, `60s` is `1min`, a struct has every field | One mission, however it was typed. A file proves its own hash, whatever plugins a Core has, and a new field of the format is in the hash the day it is in the file. The price: a writer that lays out YAML another way gives the same mission another hash, so a test holds one hash fixed |
 | 13 | The hash covers the name and the descriptions: all that the file says but its comments | A hash gives back one file. Under another name it is another mission |
 | 14 | A subtree is compiled at save with its ports as keys | Its mistakes show where it is saved, not in the first mission that uses it |
-| 15 | A hand-written file that does not compile is listed under its name without a hash | It is a draft someone put there. A start says what is wrong with it, and so does the Core's log |
-| 16 | The fallback tree and a headless run use the hand-written subtrees only, by bare name | A subtree a client saves must not change what flies when a mission fails |
+| 15 | The store keeps text under a name and a hash, in two calls and not the four of row 9: put, and read all, once at start. In the folder a file is `<name>.<n>.<hash>.yaml`, and the highest n is the newest | Order without a clock, which a vehicle may not have set. The library holds every tree in memory, so nothing asks for one |
+| 16 | A stored file that cannot be read, or whose hash is not that of its name, is reported and left out. So is the whole store if it cannot be read, and the Core flies the hand-written files | A changed file is another revision. And after a crash in flight the fallback tree must fly, whatever the disk does |
+| 17 | While a hand-written file is there, its name means that file. At start it is saved, or made the newest again, and the Core's log says what it replaced. One that is no tree or does not compile is listed under its name without a hash, unless another file there is a tree of that name. If not even its `tree:` can be read, the name is the file's own | Putting a mission back in git must put it back on the vehicle, and a typo must not fly the version before it. The older ones start by `name@hash` |
+| 18 | What a client saves over a hand-written file stays the newest until the file changes. The store keeps the hash of that file with the revision, in the folder as `<name>.<n>.<hash>.<over>.yaml` | An old file nobody touched must not undo a save, and a changed file is someone's wish. One write holds both, so no crash parts them. The log says which file is not flown |
+| 19 | A mission that a client saves does not touch what flies: it is a new revision with a library ID of its own. If it is a revision that was edited since the start, the edits are dropped, unless it is flying: then they stay, and the reply says so | A start must fly what was saved. A save is not an edit. `tree/edit` changes what flies |
+| 20 | The fallback tree and a headless run use the hand-written subtrees only, by bare name | A client that saves a subtree must not change what flies when a mission fails |
+| 21 | The hash is SHA-256, 32 bytes, from OpenSSL. **D** Dec 21. On the wire it is `bytes`, in a file and a file's name 64 hex digits | Tasking a peer and signing name a mission by it, so nobody may be able to make two missions with one hash. OpenSSL is what signing will need too. A type's hash stays 64 bits: it guards against accidents |
 
 ## Multi-agent
 

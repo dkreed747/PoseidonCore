@@ -7,6 +7,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <future>
 #include <memory>
@@ -218,17 +219,30 @@ TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
       "east: 0.0}\n");
 }
 
-// A hash names what was saved. Edited, it is that no more.
-TEST_F(CliTest, StartsOneRevisionOfAMission) {
+// A changed file is a new revision after a restart. The newest goes by its name, an older one by
+// its hash.
+TEST_F(CliTest, KeepsEveryRevisionOfAMissionAndStartsAnyOfThem) {
   await("state", "idle");
+  std::filesystem::remove_all(CLI_DIR "/state/library");
+  for (const char* trees : {CLI_DIR "/trees", CLI_DIR "/trees/again"}) {
+    core.reset();
+    setenv("POSEIDON_TREES", trees, 1);
+    core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+    await("state", "idle");
+  }
   const std::string trees = done("trees");
-  std::smatch line;
-  ASSERT_TRUE(std::regex_search(trees, line, std::regex{"mission  (hop@[0-9a-f]{6})\n"})) << trees;
-  const std::string hop = line[1];
-  EXPECT_EQ(done("tree " + hop), done("tree hop"));
-  EXPECT_EQ(done("start " + hop + " --watch").find(hop + " started\n"), 0);
-  EXPECT_TRUE(done("set " + hop + " 1 speed=2").starts_with("hop is at revision 2\n"));
-  EXPECT_EQ(poseidon("start " + hop).second.find("poseidon: " + hop + " was edited"), 0);
+  std::smatch lines;
+  ASSERT_TRUE(std::regex_search(
+      trees, lines, std::regex{"\n4  mission  hop@.{6}\n5  mission  (hop@[0-9a-f]{6})\n"}))
+      << trees;
+  EXPECT_NE(done("tree hop").find("north: 9.0"), std::string::npos);
+  const std::string old = lines[1];
+  EXPECT_NE(done("tree " + old).find("north: 4.0"), std::string::npos);
+  EXPECT_EQ(done("start " + old + " --watch").find(old + " started\n"), 0);
+  EXPECT_EQ(done("state"), old + " succeeded, 0 faults\n");  // not the newest, so by its hash
+  // A hash names what was saved. Edited, it is that no more.
+  EXPECT_TRUE(done("set " + old + " 1 speed=2").starts_with("hop is at revision 2\n"));
+  EXPECT_EQ(poseidon("start " + old).second.find("poseidon: " + old + " was edited"), 0);
   EXPECT_EQ(done("start hop"), "hop started\n");
 }
 
@@ -303,6 +317,82 @@ TEST_F(CliTest, InsertsOneRevisionOfASubtree) {
   EXPECT_NE(poseidon("insert demo 1 end LoiterFor@00000000" + ports)
                 .second.find("no revision 'LoiterFor@00000000' is saved here"),
             std::string::npos);
+}
+
+// get, change, save, start, and the newest is still that after a restart.
+TEST_F(CliTest, SavesAMissionAndStartsIt) {
+  const std::string file = CLI_DIR "/hop-again.yaml";
+  EXPECT_EQ(
+      poseidon("save " CLI_DIR "/trees/hop.yaml").second.find("poseidon: refused, not writable"),
+      0);
+  std::filesystem::remove_all(CLI_DIR "/state/library");
+  core.reset();
+  core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+  std::string text = await("get hop", "poseidon: 1\ntree: hop\n");
+  text.replace(text.find("4.0"), 3, "9.0");
+  std::ofstream{file} << text;
+  const std::string saved = done("save " + file);
+  ASSERT_TRUE(std::regex_match(saved, std::regex{"hop@[0-9a-f]{6} is saved\n"})) << saved;
+  core.reset();
+  core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+  EXPECT_EQ(await("get hop", "poseidon: 1\ntree: hop\n"), text);
+  EXPECT_EQ(done("get " + saved.substr(0, 10)), text);
+  EXPECT_EQ(poseidon("get hop@")
+                .second.find("poseidon: several revisions are 'hop@': " + saved.substr(0, 10)),
+            0);
+  EXPECT_EQ(done("start hop"), "hop started\n");
+
+  EXPECT_TRUE(done("set hop 1 speed=2").starts_with("hop is at revision 2"));
+  EXPECT_NE(done("save " + file).find("it is flying with edits"), std::string::npos);
+  EXPECT_EQ(done("get hop").find(text + "poseidon: this file is without the edits"), 0);
+  EXPECT_EQ(poseidon("save " CLI_DIR).second, "poseidon: cannot read " CLI_DIR "\n");
+  EXPECT_EQ(poseidon("save " CLI_DIR "/nowhere.yaml").second,
+            "poseidon: cannot read " CLI_DIR "/nowhere.yaml\n");
+  EXPECT_EQ(poseidon("save " CLI_DIR "/trees/slip.yaml")
+                .second.find("poseidon: refused, validation failed: "),
+            0);
+  EXPECT_EQ(poseidon("get slip").first, 1);
+}
+
+// A typo in a hand-written file must not fly the version before it, whatever it leaves readable.
+TEST_F(CliTest, StartsNoOlderRevisionOfAFileThatIsNoTree) {
+  await("state", "idle");
+  const std::string trees = CLI_DIR "/trees/typo";
+  std::filesystem::remove_all(CLI_DIR "/state/library");
+  std::filesystem::remove_all(trees);
+  std::filesystem::create_directory(trees);
+  setenv("POSEIDON_TREES", trees.c_str(), 1);
+  const auto serve = [&](const std::string& file, const std::string& text) {
+    std::filesystem::remove(trees + "/north.yaml");
+    std::ofstream{trees + "/" + file} << text;
+    core.reset();
+    core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+    await("state", "idle");
+  };
+  const std::string root =
+      ": { type: MoveToWaypoint, ports: { target: { north: 4 }, depth: 0 } }\n";
+  serve("north.yaml", "poseidon: 1\ntree: hop\nroot" + root);
+  const std::string old = done("trees").substr(12, 10);
+  serve("north.yaml", "poseidon: 1\ntree: hop\nroots" + root);
+  const std::string refused = poseidon("start hop").second;
+  EXPECT_EQ(refused.find("poseidon: refused, validation failed: "), 0) << refused;
+  EXPECT_NE(refused.find("roots"), std::string::npos) << refused;
+  EXPECT_EQ(poseidon("get hop").first, 1);
+  // Another typo is a change of the file too, so it is not what a client saved over the first.
+  std::ofstream{trees + "/save.txt"} << "poseidon: 1\ntree: hop\nroot" + root;
+  EXPECT_EQ(done("save " + trees + "/save.txt"), old + " is saved\n");
+  EXPECT_EQ(poseidon("get hop").first, 0);
+  serve("north.yaml", "poseidon: 1\ntree: hop\nrooot" + root);
+  EXPECT_EQ(poseidon("start hop").first, 1);
+  // A broken copy, first in the folder, does not take the name of a file that is a tree.
+  std::ofstream{trees + "/a-copy.yaml"} << "poseidon: 1\ntree: hop\nroots" + root;
+  serve("north.yaml", "poseidon: 1\ntree: hop\nroot" + root);
+  EXPECT_EQ(poseidon("get hop").first, 0);
+  std::filesystem::remove(trees + "/a-copy.yaml");
+  // With no name to read, it is the file's.
+  serve("hop.yaml", "tree: { hop");
+  EXPECT_EQ(poseidon("start hop").first, 1);
+  EXPECT_EQ(done("start " + old), old + " started\n");
 }
 
 TEST_F(CliTest, SaysWhatItCannotDo) {
@@ -389,6 +479,40 @@ TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {
   EXPECT_EQ(done("--core auv1 state"), "idle, 0 faults\n");
 }
 
+// The files deploy/ ships for a team: each Core its own router, and a client that lists both.
+TEST_F(CliTest, ReachesEachCoreWhenTheOtherIsDown) {
+  const Core second{"twin.yaml", CLI_DIR "/second.json5"};
+  setenv("ZENOH_CONFIG", CLI_DIR "/team.json5", 1);
+  await("--core auv1 state", "idle");
+  await("--core auv2 state", "idle");
+
+  kill(core->pid, SIGSTOP);  // out of reach, as a robot is that answers nothing
+  const auto asked = std::chrono::steady_clock::now();
+  EXPECT_EQ(done("--core auv2 state"), "idle, 0 faults\n");
+  EXPECT_LT(std::chrono::steady_clock::now() - asked, std::chrono::seconds{7});
+  kill(core->pid, SIGCONT);
+
+  core.reset();
+  EXPECT_EQ(done("--core auv2 start hop"), "hop started\n");
+  await("--core auv2 state", "hop succeeded");
+  EXPECT_TRUE(poseidon("--core auv1 state").second.starts_with("poseidon: no Core is 'auv1'"));
+  // The one that answers is not the one there is: this stop may be meant for the other.
+  const auto [code, printed] = poseidon("stop");
+  EXPECT_EQ(code, 1);
+  EXPECT_EQ(printed,
+            "poseidon: $ZENOH_CONFIG lists several Cores. Choose one with --core. Only auv2 (" TWIN
+            ") answers\n");
+}
+
+TEST_F(CliTest, WaitsForTheCoreItNames) {
+  await("state", "idle");
+  setenv("ZENOH_CONFIG", CLI_DIR "/team.json5", 1);
+  auto late = std::async(std::launch::async, poseidon, "--core auv2 state");
+  std::this_thread::sleep_for(std::chrono::seconds{2});  // auv1 has answered, and is not it
+  const Core second{"twin.yaml", CLI_DIR "/second.json5"};
+  EXPECT_EQ(late.get().second, "idle, 0 faults\n");
+}
+
 TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
   auto watcher = std::async(std::launch::async, poseidon, "watch & sleep 10; kill $!; wait $!");
   std::this_thread::sleep_for(std::chrono::seconds{2});  // the watcher has seen a summary
@@ -413,7 +537,7 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
 
 TEST(Cli, SaysThatNoCoreAnswers) {
   setenv("POSEIDON_STATION", CLI_DIR "/station-a", 1);
-  setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);  // a peer of nobody: it opens, and is alone
+  setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);  // a router of nobody: it opens, and is alone
   EXPECT_EQ(CliTest::poseidon("trees").second, "poseidon: no Core answers\n");
   setenv("ZENOH_CONFIG", CLI_DIR "/client.json5", 1);  // a client of a Core that is not there
   EXPECT_EQ(CliTest::poseidon("trees").second,

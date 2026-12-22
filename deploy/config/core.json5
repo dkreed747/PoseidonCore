@@ -1,1 +1,3 @@
-{ mode: "peer", scouting: { multicast: { enabled: false } }, listen: { endpoints: ["tcp/0.0.0.0:7447"] } }
+// Every Core's Zenoh session is a router of its own, so clients reach it whatever other Core is
+// down. Routers do not find each other: Cores are not linked yet (ADR 0002).
+{ mode: "router", scouting: { multicast: { enabled: false } }, listen: { endpoints: ["tcp/0.0.0.0:7447"] } }
