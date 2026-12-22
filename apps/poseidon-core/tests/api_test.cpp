@@ -1194,7 +1194,20 @@ TEST_F(RestartTest, FliesTheFallbackTreeAndAnswersAStopWhileTheDiskHangs) {
   std::filesystem::remove(draft);
 }
 
-// Nor does a library that cannot be read or written keep the fallback tree from flying.
+// A disk that refuses the count would let a fallback tree that ends the Core fly forever. A folder
+// in place of the file it writes first is such a disk.
+TEST_F(RestartTest, StaysIdleWhenItCannotCountTheRestart) {
+  fly();
+  const std::string draft = API_DIR "/state/saving.new";
+  std::filesystem::create_directory(draft);
+  const msg::Summary back = restart(core);
+  std::filesystem::remove(draft);
+  EXPECT_EQ(back.fault_count(), 1);
+  EXPECT_FALSE(back.fallback_active());
+  EXPECT_EQ(back.state(), msg::MISSION_STATE_IDLE);
+}
+
+// A library that cannot be read or written does not keep the fallback tree from flying.
 TEST_F(RestartTest, FliesTheFallbackTreeWithoutTheLibrary) {
   fly();
   std::filesystem::remove_all(API_DIR "/state/library");

@@ -256,7 +256,8 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   names the mission in its log, and flies the fallback tree, or waits with `restart: idle`. It does
   so for three restarts in a row. At the fourth it stays idle, and the log says so. To go on from
   there, start a mission. The count begins again with a new mission, and once the Core has been up
-  for an hour. Time switched off does not count.
+  for an hour. Time switched off does not count. Where the count cannot be written, as on a card
+  that has become read-only, it stays idle at the first restart.
   Without `state` the Core starts idle and remembers nothing.
 - A mission is refused while its fallback tree cannot be made, such as when a device that one of its
   nodes opens is missing. The refusal says which node and why.

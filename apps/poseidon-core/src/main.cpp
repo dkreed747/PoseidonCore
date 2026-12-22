@@ -358,8 +358,9 @@ bool waits(const Config& config) {
 }
 
 // The restart policy. If the last run of the Core ended with a mission or the fallback tree
-// flying, says so as a fault and flies the fallback tree, unless the Core is to wait or has
-// restarted too often.
+// flying, says so as a fault and flies the fallback tree, unless the Core is to wait, has
+// restarted too often, or cannot count its restarts. Nothing else limits them: the container's
+// restart policy has no end.
 void recover(Engine& engine, RestartRecord& record, bool wait,
              std::chrono::duration<double> patience) {
   Mission left = record.found();
@@ -377,11 +378,14 @@ void recover(Engine& engine, RestartRecord& record, bool wait,
     // The count is on file before the fallback tree's nodes are made: a node whose constructor
     // ends the Core must still run out of restarts.
     record.keep(left, 0);
-    record.settle(patience);
-    try {
-      idle = engine.fall_back(left.name, left.restarts) ? "" : "there is no fallback tree";
-    } catch (const std::exception& error) {
-      idle = error.what();
+    if (record.settle(patience) && record.take_failure()) {
+      idle = "the restart record cannot be written, so nothing would count the restarts";
+    } else {  // on file, or on its way to a slow disk, which must not keep the vehicle from flying
+      try {
+        idle = engine.fall_back(left.name, left.restarts) ? "" : "there is no fallback tree";
+      } catch (const std::exception& error) {
+        idle = error.what();
+      }
     }
   }
   const std::string what =
