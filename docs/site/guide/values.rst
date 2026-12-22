@@ -34,7 +34,7 @@ When the mission resumes                 A copy in a ``State``: see :doc:`progre
 
 Never keep a reference, a pointer, a ``std::span`` or a ``std::string_view`` to it. The compiler does
 not catch that. A test under AddressSanitizer in a debug build does, if the port is bound to a key and
-not to a literal.
+not to a value.
 
 What to keep off the blackboard
 -------------------------------

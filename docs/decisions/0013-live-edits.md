@@ -23,8 +23,8 @@ Leg 2 runs the whole time and is never stopped.
 | 6b | `set` on a node that has finished changes what its next run does, and the reply is still `live`. It is not run again | The leg is flown. To fly it again, insert one |
 | 6c | A child inserted before the running one is next, and the running one is preempted, which clears its `State` | The order of a `Sequence` is the tree's |
 | 7 | A node that is gone, and all below it, is stopped with `StopReason::Edited`, by the engine's own `halt` | One stop path |
-| 8 | The engine reports an `Edited` event after the stops. Events before it use the old tree's indexes, after it the new tree's | The rule `Started` follows. The Api swaps its index-to-ID table on it |
+| 8 | The engine reports an `Edited` event after the stops. Events before it use the old tree's indexes, after it the new tree's | The rule `PhaseChanged` follows. The Api swaps its index-to-ID table on it |
 | 9 | On the wire a live edit is `MissionChanged` RUNNING with cause `EDITED`, the new revision and the client. It voids nothing | A watcher knows to call `tree/get`. Kept IDs still mean what they meant |
-| 10 | An edit has at most 256 ops. The compiler refuses an ID used twice and a tree over `kMaxNodes` or `kMaxDepth`, and an insert past them is refused on the spot | Every op walks the draft on the tick thread, and edits do not pass the YAML reader's limits |
+| 10 | An edit has at most 256 ops. What its inserts add, subtrees written out, has the limits of a mission: `kMaxNodes`, `kMaxDepth` and `kMaxSize`, also if a later op removes it. The mission has them after every op. The compiler refuses an ID used twice | A small insert can name a large subtree, every op walks the draft while other requests wait, and edits do not pass the YAML reader's limits |
 
 What it leaves out: #127.

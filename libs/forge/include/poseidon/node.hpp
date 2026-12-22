@@ -42,6 +42,7 @@ using Binding = std::variant<Unbound, Value, Ref>;
 //   std::string_view above_zero(const Value& value) {
 //     return std::get<double>(value) > 0 ? "" : "above zero";
 //   }
+// It may be asked on another thread while nodes tick, so it must share nothing with them.
 using Check = std::string_view (*)(const Value&);
 
 // A port as the catalog, the compiler and a subtree's interface see it. A node declares its own

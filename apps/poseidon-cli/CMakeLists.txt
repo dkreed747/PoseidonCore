@@ -8,7 +8,7 @@ install(TARGETS poseidon)
 # local port with discovery off. The saved trees are the demo's and a mission that ends in seconds.
 set(demo ${PROJECT_SOURCE_DIR}/demo)
 set(cli ${CMAKE_CURRENT_BINARY_DIR}/cli)
-file(COPY ${demo}/trees DESTINATION ${cli})
+file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${cli}/trees)
 file(COPY_FILE ${demo}/mission.yaml ${cli}/trees/demo.yaml)
 file(WRITE ${cli}/trees/hop.yaml
   "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: { north: 4, east: 0 }, depth: 0 } }\n")
@@ -58,10 +58,24 @@ file(WRITE ${cli}/peer.json5 "{ mode: 'peer', ${zenoh},
   listen: { endpoints: ['tcp/127.0.0.1:0'] }, connect: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
 file(WRITE ${cli}/client.json5
   "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
+file(WRITE ${cli}/ipv6.json5
+  "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/[::1]:17448'] } }\n")
+# Clients that lose every batch of events, the question for the state, and the stop.
+function(losing file message flow key)
+  file(WRITE ${cli}/${file}.json5 "{ mode: 'client', ${zenoh},
+    connect: { endpoints: ['tcp/127.0.0.1:17448'] },
+    access_control: { enabled: true, default_permission: 'allow',
+      rules: [{ id: 'lost', messages: ['${message}'], flows: ['${flow}'], permission: 'deny',
+                key_exprs: ['**/${key}'] }],
+      subjects: [{ id: 'all' }], policies: [{ rules: ['lost'], subjects: ['all'] }] } }\n")
+endfunction()
+losing(lossy put ingress status/events)
+losing(stateless query egress execution/state)
+losing(stopless query egress execution/stop)
 add_executable(cli_tests tests/cli_test.cpp)
 target_compile_definitions(cli_tests PRIVATE CORE="$<TARGET_FILE:poseidon-core>"
   POSEIDON="$<TARGET_FILE:poseidon>" CLI_DIR="${cli}" PLUGINS="${PROJECT_BINARY_DIR}/plugins"
-  TWIN="${twin}" OTHER="${other}")
-target_link_libraries(cli_tests PRIVATE GTest::gtest_main)
+  TWIN_A="${twin}" TWIN_B="${other}")
+target_link_libraries(cli_tests PRIVATE Poseidon::triton_zenoh GTest::gtest_main)
 add_dependencies(cli_tests poseidon poseidon-core count_plugin)
 gtest_discover_tests(cli_tests PROPERTIES RESOURCE_LOCK cli_port)

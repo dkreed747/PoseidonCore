@@ -30,6 +30,11 @@ std::string uuid_bytes(const std::string& text);
 // The key every operation of that Core starts with: poseidon/<id>/v1/
 std::string key_prefix(const v1::GetIdentityReply& core);
 
+// What to tell an operator when no Core answers: where this client looks for one, by the file
+// $ZENOH_CONFIG names, and where to read more. Throws std::runtime_error if that file is no
+// configuration.
+std::string no_core_answers();
+
 // A client of the Triton API on Zenoh. Write operation keys out whole: a wildcard reaches every
 // operation it matches, start and stop among them.
 class Client {
@@ -37,8 +42,9 @@ class Client {
   using Feed = zenoh::Subscriber<zenoh::channels::FifoHandler<zenoh::Sample>>;
 
   // Opens the Zenoh session, configured by the file $ZENOH_CONFIG names if it is set. Tries for
-  // ten seconds, since the Core may still be starting, then throws std::runtime_error. The
-  // client ID is 16 bytes a caller kept from an earlier Client, or new and random.
+  // ten seconds, since the Core may still be starting, and then throws std::runtime_error once the
+  // try it is in has ended, at most Zenoh's open_timeout later. The client ID is 16 bytes a caller
+  // kept from an earlier Client, or new and random.
   explicit Client(std::string client_id = {});
   [[nodiscard]] const std::string& id() const { return id_; }
   [[nodiscard]] const zenoh::Session& session() const { return session_; }
@@ -51,12 +57,14 @@ class Client {
                                         bool everyone = false) const;
   // One request to one Core, on the operation's key. Sets the header. Without an answer it tries
   // three more times, same request ID, double the timeout. Throws std::runtime_error at the end.
+  // With no link a try ends at once, and so do they all. `hold_on` keeps sending for as long as the
+  // tries would take, so that a link that comes back still carries the request.
   template <class Reply, class Request>
   [[nodiscard]] Reply call(const std::string& key, Request request,
-                           std::chrono::milliseconds timeout) const {
+                           std::chrono::milliseconds timeout, bool hold_on = false) const {
     *request.mutable_header() = header();
     Reply reply;
-    if (!reply.ParseFromString(ask(key, request.SerializeAsString(), timeout))) {
+    if (!reply.ParseFromString(ask(key, request.SerializeAsString(), timeout, hold_on))) {
       throw std::runtime_error("the answer on " + key + " is not a " + reply.GetTypeName());
     }
     return reply;
@@ -69,7 +77,7 @@ class Client {
 
  private:
   [[nodiscard]] std::string ask(const std::string& key, const std::string& payload,
-                                std::chrono::milliseconds timeout) const;
+                                std::chrono::milliseconds timeout, bool hold_on) const;
 
   zenoh::Session session_;
   std::string id_;

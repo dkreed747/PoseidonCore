@@ -2,20 +2,20 @@
 
 Dec 15, 2026 · @Devon Reed · status: built. Agents made these calls while prototyping and Devon has not reviewed them, but for those marked **D**, which are his
 
-ADR 0008 replaces rows 7 and 8, ADR 0003 rows 15 to 18, and ADR 0005 row 11, when they are built.
+ADR 0008 replaced row 7. ADR 0003 replaces rows 15 to 18, and ADR 0005 row 11, when they are built.
 
 ```mermaid
 sequenceDiagram
   participant CL as Client process
-  participant A as Api, on the tick thread
-  participant E as Engine
+  participant A as API thread
+  participant T as Tick thread
   CL->>A: execution/start, library ID 5
-  Note over A: waits in a queue until the next tick
-  A->>E: serve: compile, engine.start
+  A->>T: compiled, an order for the next tick
+  Note over T: engine.start, then the tick
+  T->>CL: status/events: MissionChanged RUNNING, then the new tree's node statuses
+  T->>CL: status/summary, at once and then every second
+  T->>A: the outcome and the new snapshot
   A-->>CL: OK, APPLIED
-  E->>A: tick, then its events
-  A->>CL: status/events: MissionChanged RUNNING, then the new tree's node statuses
-  A->>CL: status/summary, at once and then every second
 ```
 
 ## The messages
@@ -33,9 +33,9 @@ sequenceDiagram
 
 | # | Decision | Why |
 | --- | --- | --- |
-| 7 | The Api has no thread. Each operation is a Zenoh queryable with a 16-deep queue, and `api.serve(engine)` empties them before each tick | No mutex, and a handler may call the engine. A reply waits at most one tick |
-| 8 | After a start, a stop or a live edit is applied, the requests behind it wait for the next tick. `MissionChanged` is written where the engine's `Started` event sits | One tick's events then belong to one command: the old tree's last statuses before it, the new tree's first after |
-| 9 | `serve` answers stops first, then control, then the rest. `library/save` is last, one a tick, of at most 64 KiB | With edits ahead of it, a stop waited a tick per edit: 4 s behind 40. A save compiles and writes to disk on the tick thread, until #32, and a large one makes the tick overrun |
+| 7 | ADR 0008: the Api has a thread, and what a request asks of the engine is an order that `api.apply(engine)` takes before a tick | A compile or a disk write cost the tick its period |
+| 8 | A tick takes one start, stop or live edit. `MissionChanged` is written where the engine's `PhaseChanged` event sits | One tick's events then belong to one command: the old tree's last statuses before it, the new tree's first after |
+| 9 | Stops go first, then control, then the rest as they arrive. A read passes a command that waits for the tick | With edits ahead of it, a stop waited a tick per edit: 4 s behind 40 |
 | 10 | The Api's record of the mission is the `Summary` message it publishes | One struct is the state, the reply to `execution/state` and the publication |
 | 11 | A library ID is the tree's place in name order when the Core starts, counted from 1. What is saved later gets the next number | Nothing shifts while the Core runs |
 | 12 | Start policy: refuse while busy. The same mission again is `NO_EFFECT`. The fallback tree does not block a start, and a stop ends it | The engine can replace, and nothing asks for it yet |
@@ -50,9 +50,9 @@ sequenceDiagram
 | 16 | A station is a client ID, and nothing is signed | Control here stops accidents between honest stations, not an attacker (#56) |
 | 17 | Anyone can take control at any time | A holder out of reach must not strand the vehicle. Devon: not a good default, hence ADR 0003 |
 | 18 | Nobody holds control after boot, and then every client commands | One station needs no ceremony |
-| 19 | **D** `execution/stop` is never refused. It needs no header: an empty payload stops | There is always a way to stop the robot. One that comes late through other robots: ADR 0020 row 25 |
-| 20 | The check is one line in the request pipeline, on the operations marked `guarded`: `tree/edit`, `library/save` and `execution/start` | An operation added later is guarded by a flag, not by remembering to check |
-| 21 | A change of control is a `ControlChanged` event, and `execution/state` names the holder. The summary does not | The summary goes out every second on the weakest link, and a client ID is 16 bytes |
-| 22 | `tree/edit` names the revision it was made against, `base_revision`, a field of `EditTreeRequest`. Any other gets `STALE_REVISION` with the latest, and changes nothing | Two clients cannot overwrite each other |
-| 23 | The Core remembers its last 64 replies to `tree/edit`, `library/save` and `execution/start`, by client ID, request ID and key | A retry after a lost reply got `STALE_REVISION`, read again and applied the edit twice. #58 has its bounds |
+| 19 | **D** `execution/stop` is never refused. It needs no header: an empty payload stops, and so does one too large or unreadable | There is always a way to stop the robot. One that comes late through other robots: ADR 0020 row 25 |
+| 20 | The check is one line in the request pipeline, on the operations declared as a command: `tree/edit`, `library/save` and `execution/start` | An operation added later is guarded by how it is declared, not by remembering to check |
+| 21 | A change of control is a `ControlChanged` event, and `execution/state` names the holder and has the last status of every node. The summary has neither | The summary goes out every second on the weakest link, and a client ID is 16 bytes. A client that joins late or missed events asks once and goes on from `latest_sequence` |
+| 22 | `tree/edit` names the revision it was made against, `base_revision`, a field of `EditTreeRequest`. Any other gets `STALE_REVISION` with the latest, and changes nothing | Two clients cannot overwrite each other. A number is given once: when a save drops edits, the mission is at 1 again, and its next edit gets the number after the last one ever given |
+| 23 | The Core remembers its last replies to `tree/edit`, `library/save`, `execution/start` and `authority/control` that were no refusal, by client ID, request ID and key: 64 and 1 MiB at most. Not to `execution/stop`: to stop again is the safe side | A retry after a lost reply got `STALE_REVISION`, read again and applied the edit twice |
 | 24 | The test is two processes: `api_tests` spawns the Core and is its client, on `tcp/127.0.0.1:17447` with scouting off | The real binary and the real transport, with no container |

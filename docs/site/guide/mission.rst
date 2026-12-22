@@ -15,8 +15,9 @@ A mission is one file. This one drives to two points, three metres down:
 Fly it
 ------
 
-You need Docker and a clone of the repository. In its root, build the demo's image. The first time takes
-several minutes, as it builds and tests the whole Core:
+.. include:: /clone.inc
+
+In the clone's root, build the demo's image:
 
 .. code-block:: sh
 

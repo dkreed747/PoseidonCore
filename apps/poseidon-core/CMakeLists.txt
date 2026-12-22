@@ -44,6 +44,28 @@ set_tests_properties(poseidon_core_refuses_a_mission_without_a_depth PROPERTIES
   PASS_REGULAR_EXPRESSION
   "plugins from [^\n]*/plugins\n.*MoveToWaypoint.: port 'depth' is required.*Drift.: port 'depth' is required.*Loiter.: port 'depth' is required")
 
+# A flight past a target that lies still, 30 m up the leg and 10 m to the side. The vehicle sees it
+# within 20 m, so the track has its contact for the middle of the flight.
+set(sighting ${CMAKE_CURRENT_BINARY_DIR}/sighting)
+file(WRITE ${sighting}/mission.yaml
+  "poseidon: 1\ntree: pass\nroot: { type: MoveToWaypoint, ports: { target: { north: 80, east: 0 }, depth: 0 } }\n")
+file(WRITE ${sighting}/platform.yaml
+  "core: { track: [nav.position, detector.contact] }\nsim: { geo_origin: { latitude: 60, longitude: 5 }, detector_range: 20, target: { center: { latitude: 60, longitude: 5 }, radius: 40, start: { north: 30, east: 10 }, speed: 0 } }\n")
+add_test(NAME poseidon_core_flies_past_a_target
+  COMMAND poseidon-core ${sighting}/mission.yaml sighting.csv ${sighting}/platform.yaml)
+set_tests_properties(poseidon_core_flies_past_a_target PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+  PASS_REGULAR_EXPRESSION "mission succeeded" FIXTURES_SETUP demo_track)
+
+# Without a `geo_origin` the simulator never reports the geo position it declares. The flight says so
+# of that key alone, and still records the other.
+file(WRITE ${sighting}/nowhere.yaml "core: { track: [nav.position, nav.geo_position] }\nsim: {}\n")
+add_test(NAME poseidon_core_names_a_track_key_without_a_value COMMAND sh -c
+  "$<TARGET_FILE:poseidon-core> ${sighting}/mission.yaml nowhere.csv ${sighting}/nowhere.yaml 2>&1 | grep '^warning: the track' && tail -n 1 nowhere.csv")
+set_tests_properties(poseidon_core_names_a_track_key_without_a_value PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
+  "^warning: the track has nothing for 'nav.geo_position': it never had a value\n[0-9.]+,7[0-9.]+,[-0-9.e]+,,,0,MoveToWaypoint\n$")
+
 # The surface vehicle's shipped configuration, whose fallback tree must fit its plugins too. The
 # slash at the end of the variable changes nothing.
 add_test(NAME poseidon_core_takes_the_surface_configuration
@@ -77,16 +99,18 @@ set_tests_properties(poseidon_core_refuses_the_plugin_folder_misspelt PROPERTIES
   PASS_REGULAR_EXPRESSION "unknown core setting 'plugin'")
 
 # The catalog lists the tree library, and leaves out what is not a tree: a folder, a file that is
-# no tree, a tree with a node type's name. None of them stops the Core.
+# no tree, a tree with a node type's name. Of two files with one tree's name it takes the first, and
+# names both. None of them stops the Core.
 set(library ${CMAKE_CURRENT_BINARY_DIR}/library)
 file(COPY ${demo}/mission.yaml ${demo}/platform.yaml DESTINATION ${library})
 file(MAKE_DIRECTORY ${library}/folder.yaml)
+file(WRITE ${library}/second.yaml "poseidon: 1\ntree: demo\nroot: { type: Sequence }\n")
 file(WRITE ${library}/sequence.yaml "poseidon: 1\ntree: Sequence\nroot: { type: Sequence }\n")
 add_test(NAME poseidon_core_lists_the_library COMMAND poseidon-core)
 set_tests_properties(poseidon_core_lists_the_library PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_standard>;POSEIDON_TREES=${library}"
   PASS_REGULAR_EXPRESSION
-  "refused: [^\n]*folder.yaml.*refused: [^\n]*platform.yaml.*refused: [^\n]*node type.*mission demo")
+  "refused: [^\n]*folder.yaml.*refused: [^\n]*platform.yaml.*/second.yaml: a second 'demo'. The one in mission.yaml is used\n.*refused: [^\n]*node type.*mission demo")
 add_test(NAME poseidon_core_refuses_a_missing_library COMMAND poseidon-core)
 set_tests_properties(poseidon_core_refuses_a_missing_library PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_standard>;POSEIDON_TREES=${library}/none"
@@ -114,7 +138,8 @@ target_compile_definitions(demo_tests PRIVATE
   MISSION="${CMAKE_CURRENT_BINARY_DIR}/track.csv.yaml" TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv"
   FALLBACK="${demo}/fallback.yaml" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv"
   SURFACE_MISSION="${CMAKE_CURRENT_BINARY_DIR}/surface.csv.yaml"
-  SURFACE_TRACK="${CMAKE_CURRENT_BINARY_DIR}/surface.csv")
+  SURFACE_TRACK="${CMAKE_CURRENT_BINARY_DIR}/surface.csv"
+  SIGHTING_TRACK="${CMAKE_CURRENT_BINARY_DIR}/sighting.csv")
 target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
@@ -153,8 +178,8 @@ gtest_discover_tests(guide_tests PROPERTIES FIXTURES_REQUIRED guide_tracks)
 # missions: one that ends in seconds, one with a leg to edit, one that fails at once, one that
 # does not compile.
 set(api ${CMAKE_CURRENT_BINARY_DIR}/api)
-file(COPY ${demo}/trees ${demo}/mission.yaml DESTINATION ${api})
-file(RENAME ${api}/mission.yaml ${api}/trees/demo.yaml)
+file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${api}/trees)
+file(COPY_FILE ${demo}/mission.yaml ${api}/trees/demo.yaml)
 file(WRITE ${api}/trees/hop.yaml
   "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: { north: 2, east: 0 }, depth: 0 } }] }\n")
 file(WRITE ${api}/trees/route.yaml
@@ -172,6 +197,15 @@ set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallb
 file(MAKE_DIRECTORY ${api}/state)
 file(WRITE ${api}/restart.yaml "core: { ${named}, state: state }\n")
 file(WRITE ${api}/idle.yaml "core: { ${named}, state: state, restart: idle }\n")
+# A platform file saved as Latin-1: no client could read this Core's name, so it does not start.
+string(ASCII 228 umlaut)
+file(WRITE ${api}/latin1.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: sp${umlaut}htrupp }\n")
+add_test(NAME poseidon_core_refuses_a_name_no_client_can_read COMMAND sh -c
+  "timeout 10 $<TARGET_FILE:poseidon-core> ${api}/latin1.yaml 2>&1; echo exit $?")
+set_tests_properties(poseidon_core_refuses_a_name_no_client_can_read PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${api}/trees"
+  PASS_REGULAR_EXPRESSION "the Core's name must be UTF-8 text of 1 to 64 bytes.*exit 1")
 set(zenoh "scouting: { multicast: { enabled: false } }")
 file(WRITE ${api}/core.json5
   "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
@@ -192,7 +226,10 @@ file(WRITE ${hung}/trees/crawl.yaml
   "poseidon: 1\ntree: crawl\nroot: { type: Sequence, children: [{ type: Slow }] }\n")
 file(WRITE ${hung}/trees/sneak.yaml "poseidon: 1\ntree: sneak\nroot: { type: Mislabelled }\n")
 file(WRITE ${hung}/platform.yaml
-  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, watchdog_seconds: 1 }\n")
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, watchdog_seconds: 2 }\n")
+file(MAKE_DIRECTORY ${hung}/kept)
+file(WRITE ${hung}/keeps.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, state: kept }\n")
 file(COPY ${api}/core.json5 DESTINATION ${hung})
 # The shell is there to see the signal: CTest fails a test that dies of one, whatever it printed.
 add_test(NAME poseidon_core_ends_a_hung_flight COMMAND sh -c
@@ -237,6 +274,20 @@ set_tests_properties(poseidon_core_runs_the_io_named_sim PROPERTIES
 set_tests_properties(poseidon_core_runs_the_io_named_twin PROPERTIES
   PASS_REGULAR_EXPRESSION "io sim is loaded but does not run.*mission succeeded")
 
+# An Io with a thread of its own, as the plugin guide advises for a slow device, flown headless. Its
+# device keeps its own time, so the flight must too. At the end the device hears that nobody commands.
+set(beat ${CMAKE_CURRENT_BINARY_DIR}/beat)
+add_library(beat_plugin MODULE tests/beat_plugin.cpp)
+target_link_libraries(beat_plugin PRIVATE Poseidon::forge)
+set_target_properties(beat_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${beat}/plugins)
+file(WRITE ${beat}/listen.yaml "poseidon: 1\ntree: listen\nroot: { type: Listen }\n")
+file(WRITE ${beat}/platform.yaml "device: {}\ncore: { real_time: true, track: [example.beat] }\n")
+add_test(NAME poseidon_core_flies_in_real_time
+  COMMAND poseidon-core ${beat}/listen.yaml beat.csv ${beat}/platform.yaml)
+set_tests_properties(poseidon_core_flies_in_real_time PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${beat}/plugins"
+  PASS_REGULAR_EXPRESSION "lamp on\n.*mission succeeded after [.0-9]+ s\n.*lamp off")
+
 # The track's key is a core setting. One that is no telemetry key, or is text, is refused.
 file(WRITE ${twin}/untracked.yaml "sim: {}\ncore: { track: [nav.where] }\n")
 file(WRITE ${twin}/unplottable.yaml "twin: {}\ncore: { track: [nav.speed, twin.label] }\n")
@@ -249,7 +300,7 @@ endforeach()
 set_tests_properties(poseidon_core_refuses_the_track_key_untracked PROPERTIES
   PASS_REGULAR_EXPRESSION "core setting 'track': no Io declares telemetry key 'nav.where'")
 set_tests_properties(poseidon_core_refuses_the_track_key_unplottable PROPERTIES
-  PASS_REGULAR_EXPRESSION "core setting 'track': key 'twin.label' is a string, not a number")
+  PASS_REGULAR_EXPRESSION "core setting 'track': 'twin.label' is a string, not a number")
 # A flight refused for its track key has written no file.
 add_test(NAME poseidon_core_leaves_no_file_of_a_refused_track COMMAND sh -c
   "$<TARGET_FILE:poseidon-core> ${twin}/ready.yaml none.csv ${twin}/untracked.yaml; test $? -eq 1 && test ! -e none.csv && test ! -e none.csv.yaml")

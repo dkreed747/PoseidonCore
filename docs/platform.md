@@ -36,6 +36,7 @@ positive down.
 | --- | --- | --- |
 | `marine.LocalPosition2D` | `north`, `east` | Metres from the origin of the platform's local frame. What behaviors steer by |
 | `marine.GeoPosition2D` | `latitude`, `longitude` | Degrees, WGS 84. What vehicles with different origins agree on |
+| `marine.Contact` | `id`, `position`, `course`, `speed` | Another vessel, as a detector reports it: the reporter's own number for it, a `marine.GeoPosition2D`, degrees true and m/s. Its age is the key's |
 | `marine.Velocity2D` | `north`, `east` | m/s over the ground |
 
 ```cpp
@@ -51,8 +52,9 @@ In<double> vehicle_depth{this, "vehicle_depth", "", Ref{"nav.depth"}};
 A plugin for a surface vehicle includes `marine/platform.hpp`, links `Poseidon::marine`
 (`find_package(PoseidonMarine)`) and takes `marine::platform()`, which has no depth.
 
-Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`, and
-`uuv::depth()`. Each has `.telemetry` and `.commands`.
+Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`,
+`detector()` and `uuv::depth()`. `platform()` has all but `detector()`, as not every vehicle can see others: an Io
+that does adds it, `marine::platform() + marine::detector()`. Each has `.telemetry` and `.commands`.
 
 | Key | Type | Direction | Meaning |
 | --- | --- | --- | --- |
@@ -68,6 +70,7 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
 | `engineering.battery` | float | up | Charge left, 0 to 1 |
 | `payload.active` | bool | up | The payload is on |
 | `comms.connected` | bool | up | A link to an operator is up |
+| `detector.contact` | marine.Contact | up | The nearest vessel in sight. Only from an Io with a detector |
 | `autopilot.heading` | float | down | Which way to point |
 | `autopilot.speed` | float | down | Through the water |
 | `autopilot.depth` | float | down | How deep to be. UUV only |
@@ -77,8 +80,8 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
   describe the vehicle: an Io may push them once. Silent telemetry reads as unset. A setpoint
   nobody rewrites is released: see below.
 - The platform's Io sets the origin of the local frame and reports both positions.
-  `marine::to_geo(origin, position)` converts, and the `geo_origin` setting of `sim` and `holoocean`
-  is that origin. Without it they report no `nav.geo_position`, and a node that reads it fails.
+  `marine::to_geo(origin, position)` converts, `marine::to_local(origin, place)` is the way back,
+  and the `geo_origin` setting of `sim` and `holoocean` is that origin. Without it they report no `nav.geo_position`, and a node that reads it fails.
 - The platform keeps the last word. It may ignore setpoints at any time and says so with
   `autopilot.engaged`. The Core cannot refuse.
 - There is always a way to stop the robot: the operator stops it at the platform, not through the
@@ -193,8 +196,9 @@ to turn, such as a torpedo, from what its platform reports. A mission says nothi
 ## The simulator
 
 `plugins/sim` is the Io named `sim`: a kinematic vehicle with rate limits, an ocean current and a
-battery, underwater or on the surface. It has no clock and no thread. Each `send` advances it to the
-tick's time, so the same ticks always give the same track, however fast they are run. The track does
+battery, underwater or on the surface. It has no thread. Each `send` advances it to the
+tick's time, so the same ticks always give the same track, however fast they are run. Only a target
+with a `starts` has it read the wall clock. The track does
 depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 
 | Setting | Default | |
@@ -209,6 +213,8 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 | `battery`, `battery_wh` | 1, 500 | Starting charge, capacity |
 | `hotel_w`, `payload_w`, `propulsion_w` | 20, 30, 100 | Watts. Propulsion is at 1 m/s and grows with speed cubed |
 | `stop_at` | 0 | Seconds: when the operator stops the vehicle. 0 is never |
+| `target` | none | A vessel that no Core drives: see "A target to detect" |
+| `detector_range` | 0 | Metres: how near the target must be for the vehicle to see it. 0 is no detector. Needs `geo_origin` |
 
 - Settings come from a platform file, one map per Io name: `sim: { current: [-0.1, 0.25] }`.
   `poseidon-core <mission.yaml> <track.csv> <platform.yaml>` reads it. See `demo/platform.yaml`.
@@ -224,19 +230,75 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   run.
 - `track` under `core:` lists the telemetry keys that `poseidon-core <mission.yaml> <track.csv>`
   records every tick: `track: [nav.position, nav.depth]`. A key is a number, a bool,
-  written 0 or 1, or a struct of them with a column per field: `nav.position.north`. Without it the
+  written 0 or 1, or a struct of them with a column per field, at any depth: `nav.position.north`.
+  A key's cells are empty while it has no value or one past its max age, and the Core
+  names each key that had none in the whole flight. Without `track` the
   track has the time and the running behavior only, the Core says so, and `demo/plot.py` has no
   position to draw. A Core that serves the API ignores it.
-- `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends
-  itself: 2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A node or an output that blocks would otherwise leave a Core that answers
-  nobody, a stop included.
+- `real_time: true` under `core:` has `poseidon-core <mission.yaml> <track.csv> <platform.yaml>`
+  tick ten times a second by the clock, as a Core that serves the API always does. Set it when an Io
+  has a thread of its own, such as one for a real device: without it the ticks run as fast as the
+  machine, and what the device said is past its max age at once. Nobody can stop such a flight but by
+  ending the process, so it is for the bench and for CI, not for the water.
+- `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends itself:
+  2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A client
+  that stops reading its replies loses its link after half of it, 5 s at most, so more seconds help
+  a client on a slow link. The thread that answers clients has five times as long, and
+  so has a Core that was told to end and waits for a save or an Io. A node or an output that blocks
+  would otherwise leave a Core that answers nobody, a stop included.
 - `state` under `core:` is a folder, beside the file unless absolute, where the Core records the
   mission in flight. A Core that starts and finds the record was interrupted: it raises a fault,
-  names the mission in its log, and flies the fallback tree, or waits with `restart: idle`. Without `state` it starts idle and
-  remembers nothing.
+  names the mission in its log, and flies the fallback tree, or waits with `restart: idle`. It does
+  so for three restarts in a row. At the fourth it stays idle, and the log says so. To go on from
+  there, start a mission. A new mission begins the count again, and so do 10 s without a restart.
+  Without `state` the Core starts idle and remembers nothing.
+- A mission is refused while its fallback tree cannot be made, such as when a device that one of its
+  nodes opens is missing. The refusal says which node and why.
 - `comms.connected` is true within 1 m of the surface, so always on a surface vehicle.
 - An unknown setting, a value of the wrong shape, a negative depth, rate, power or capacity, a
   `turn_rate` of 0, a `min_speed` above `max_speed`, or a `battery` outside 0 to 1 fails at startup.
+
+### A target to detect
+
+```yaml
+sim:
+  geo_origin: { latitude: 60, longitude: 5 }     # this vehicle's own
+  detector_range: 150
+  target:                                        # the same in the file of every Core
+    center: { latitude: 60.002, longitude: 5 }   # of the area it wanders about. Required
+    radius: 100                                  # of the area, metres
+    start: { north: 0, east: 0 }                 # metres from the center
+    speed: 0.5                                   # m/s
+    seed: 1                                      # another seed, another track
+    starts: 2026-12-31T20:00:00Z                 # when it sets out. Left out: when the Core does
+```
+
+- The target holds its speed and turns every 10 s: up to 45 degrees at random, or to the center where
+  it would leave its area. It is no Core and answers nobody.
+- While it is nearer than `detector_range`, over the ground and whatever the vehicle's depth, each tick
+  reports it on `detector.contact`, as it is and without noise. Out of range the report ages out in 1 s.
+  Read it with an `In<std::optional<marine::Contact>>`, which is empty then.
+- To see what the vehicle reported, list it in the track:
+  `core: { track: [nav.position, nav.geo_position, detector.contact] }`. The contact's cells are filled from the
+  first report until 1 s after the last. `nav.geo_position` is where the vehicle is in the contact's own
+  terms, latitude and longitude.
+- **Two Cores see one target** when both files have the same `target` with a `starts`. Each Core starts
+  at a time of its own, so without `starts` each has its target somewhere else. `starts` goes by the
+  computers' clocks, may be up to a year ago, and before it the target waits at its start.
+  Restart the Cores after their computer has slept: a Core's own clock may have stopped meanwhile.
+- Without `starts` a headless flight repeats exactly. With it, it does not.
+
+A contact is a place on the Earth, and behaviors steer by local positions. A behavior measures the way
+from where the vehicle is, and never needs the origin of its frame:
+
+```cpp
+In<marine::LocalPosition2D> position{this, "position", "", Ref{"nav.position"}};
+In<marine::GeoPosition2D> geo_position{this, "geo_position", "", Ref{"nav.geo_position"}};
+
+const marine::LocalPosition2D here = position(ctx);
+const marine::LocalPosition2D way = marine::to_local(geo_position(ctx), contact.position);
+const marine::LocalPosition2D there{.north = here.north + way.north, .east = here.east + way.east};
+```
 
 ## Plugging in another platform
 

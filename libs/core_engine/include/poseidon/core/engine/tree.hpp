@@ -25,14 +25,20 @@ struct NodeDef {
   std::uint32_t id = 0;
   bool operator==(const NodeDef&) const = default;
 };
+// A file that is no tree: why, and the text it has, so that a change to it can be seen.
+struct Refused {
+  std::string why;
+  std::string text;
+  bool operator==(const Refused&) const = default;
+};
 struct TreeDef {
   std::string name;
   std::map<std::string, Type, std::less<>> keys;  // the tree's private blackboard keys
   NodeDef root;
   // Set on a subtree: the ports it shows the tree that uses it. A mission has none.
   std::optional<std::vector<Port>> interface = std::nullopt;
-  // Set when its file is no tree: why. The name is taken all the same, and expand refuses it.
-  std::optional<std::string> refused = std::nullopt;
+  // Set when its file is no tree. The name is taken all the same, and expand refuses it.
+  std::optional<Refused> refused = std::nullopt;
   bool operator==(const TreeDef&) const = default;
 };
 
@@ -40,6 +46,12 @@ struct TreeDef {
 // subtrees are expanded.
 inline constexpr std::size_t kMaxNodes = 10'000;
 inline constexpr std::size_t kMaxDepth = 100;
+// The most bytes of a node's type as a client or a file writes it: every error at a node repeats
+// it.
+inline constexpr std::size_t kMaxType = 200;
+// The most bytes, as size_of counts them, of a mission's keys and bindings, once its subtrees
+// are expanded.
+inline constexpr std::size_t kMaxSize = 4U << 20U;
 
 // One saved content of a tree. It never changes, so two Cores that hold the same hash hold the same
 // tree, down to every subtree in it.
@@ -69,10 +81,13 @@ std::expected<Binding, std::string> fit_binding(const Port& port, const Binding&
 // About what a binding takes in memory: 16 bytes for each value in it, and its text
 // or its key's name.
 std::size_t size_of(const Binding& binding);
+// Of a node's ports, with their names.
+std::size_t size_of(const std::map<std::string, Binding, std::less<>>& ports);
 
 // The mission with every node whose type names a saved subtree replaced by that subtree's nodes,
 // or every reason it cannot be. The result is an ordinary mission for compile. Inside a subtree a
-// `$name` is one of its interface ports, one of its own keys or a world key. Each use gets its
+// `$name` is one of its interface ports, one of its own keys or a world key. When a use leaves
+// out an input that has no default, the input it is passed to is left out too. Each use gets its
 // own copy of the subtree's keys, named `<subtree>#<use>.<key>`, without the hash.
 std::expected<TreeDef, std::vector<std::string>> expand(const TreeDef& mission,
                                                         const Library& library,
@@ -99,6 +114,7 @@ struct Tree {
     std::vector<std::size_t> children;
     std::uint32_t id = 0;
   };
+  std::string name;  // its definition's
   std::map<std::string, Type, std::less<>> keys;
   std::vector<Node> nodes;
 };

@@ -17,6 +17,8 @@ A port is given             It reads
                             with the vehicle
 Nothing: it is left out     Its default. A port without one is required, and the Core says so before it
                             flies, but for an optional port, which then reads nothing
+``speed: ~``                Nothing, even where the port has a default. In a mission file, a port that
+                            needs a value is then refused, and an output is discarded
 ==========================  ========================================================================
 
 How a value is written
@@ -68,9 +70,12 @@ plugins' too, ask a Core that is served:
 
 .. code-block:: sh
 
-   docker compose -f deploy/compose.yaml up --build --detach poseidon-core
+   docker compose -f deploy/compose.yaml up --detach poseidon-core
    docker compose -f deploy/compose.yaml run --rm poseidon nodes
    docker compose -f deploy/compose.yaml down
+
+It prints no defaults. A port that you leave out and that has none is refused, by name, before the
+mission flies. Most of a behavior's other ports read a key of the platform by themselves.
 
 The keys of the platform
 ------------------------
@@ -94,8 +99,9 @@ name few.
 Keys of your own
 ----------------
 
-With plugins, one node's output can be another's input. Declare a key for it beside ``root``, with its
-type, as in ``blackboard: { found: int }``, and bind both ports to ``$found``. The nodes above need none.
+All keys together are the *blackboard*. With plugins, one node's output can be another's input. Declare
+a key for it beside ``root``, with its type, as in ``blackboard: { found: int }``, and bind both ports to
+``$found``. The nodes above need none.
 
 When a key has no value
 -----------------------
