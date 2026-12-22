@@ -87,7 +87,7 @@ that matter to someone who read them.
 | Design | Built | Why |
 | --- | --- | --- |
 | An executor with its own thread and tick source | `Engine::tick(now)`, called by a loop in `main.cpp` | Time is passed in, so a headless flight is repeatable and as fast as the machine |
-| A `core_model` library and a tree store | `TreeDef` in the engine, a `Store` of two calls that keeps text under a revision | The store knows no trees, so a database is one more class |
+| A `core_model` library and a tree store | `TreeDef` in the engine, a `Store` of three calls that keeps text under a revision | The store knows no trees, so a database is one more class |
 | Subtree expansion inside the compiler | `expand` runs before `compile` | The compiler, the engine and node IDs did not change |
 | A configuration component, settings over the API | The platform file's `core:` map, read at start | No client has needed to change a setting live |
 | The Core waits for the platform to report its identity | `id` and `name` in the platform file | No platform reports one yet |
