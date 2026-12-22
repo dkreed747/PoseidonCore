@@ -59,7 +59,7 @@ poseidon start first --watch
 tries=0
 until grep 'mission first running' flight.txt; do
   tries=$((tries + 1))
-  [ $tries -lt 20 ]  # or it ends here
+  [ $tries -lt 20 ] || { cat flight.txt; exit 1; }
   sleep 1
 done
 
@@ -71,7 +71,7 @@ poseidon set first 2 'target={north: 10}'
 cat edit.txt
 grep ', live' edit.txt
 grep -F 'speed=1.0 target={north: 10.0, east: 20.0}' edit.txt  # the rest stayed
-wait $!  # it succeeded
+wait $! || { cat flight.txt; exit 1; }  # it succeeded
 cat flight.txt
 grep edited flight.txt
 
