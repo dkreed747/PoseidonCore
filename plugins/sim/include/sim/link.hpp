@@ -5,7 +5,7 @@
 
 namespace sim {
 
-// Adds the link `sim`, a simulated radio or sound modem: see "The simulated link" in
+// Adds the link `sim`, a simulated radio or sound modem: see "Links to other robots" in
 // docs/platform.md.
 void add_link(poseidon::Registry& registry);
 

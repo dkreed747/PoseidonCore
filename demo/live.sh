@@ -53,6 +53,7 @@ until $poseidon cores | grep '^auv2 '; do
   sleep 1
 done
 $poseidon --core auv2 start hop --watch
+$compose logs second-core | grep 'link rf: hears robot 1'  # over a simulated radio
 $poseidon --core auv1 state | grep 'demo stopped'
 $compose kill poseidon-core    # the first one is gone, and the second still takes commands
 $poseidon --core auv2 start hop --watch

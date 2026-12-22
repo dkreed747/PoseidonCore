@@ -24,6 +24,7 @@
 #include <stdexcept>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -34,14 +35,12 @@ namespace {
 using Clock = std::chrono::steady_clock;  // one for all processes of a machine, so turns agree
 using Seconds = std::chrono::duration<double>;
 
-// What a frame carries in front of itself, from one simulated link to another: where it was sent.
-struct Place {
-  double latitude = std::numeric_limits<double>::quiet_NaN();  // not known
-  double longitude = std::numeric_limits<double>::quiet_NaN();
-};
+// Where this vehicle is. A frame carries it in front of itself, from one simulated link to another.
+using Place = marine::GeoPosition2D;
+constexpr double kUnknown = std::numeric_limits<double>::quiet_NaN();
 struct Here {
   std::mutex mutex;
-  Place place;
+  Place place{.latitude = kUnknown, .longitude = kUnknown};
 };
 Here& here() {
   static Here one;
@@ -75,23 +74,29 @@ Settings checked(const poseidon::Settings& given) {
     throw std::invalid_argument(fitted.error());
   }
   auto set = poseidon::from_value<Settings>(*fitted);
-  const auto within = [](double value, double least, double most) {
-    return value >= least && value <= most;  // false for NaN
+  if (!std::filesystem::path{set.medium}.is_absolute()) {
+    throw std::invalid_argument(
+        "needs a 'medium', the whole path of a folder that the links that hear it share");
+  }
+  const auto hold = [](std::string_view name, double value, double least, double most) {
+    if (std::isnan(value) || value < least || value > most) {
+      throw std::invalid_argument(
+          std::format("'{}' is {}, not from {} to {}", name, value, least, most));
+    }
   };
   constexpr double kHour = 3600;
-  if (set.medium.empty()) {
-    throw std::invalid_argument("needs a 'medium', a folder that the links that hear it share");
-  }
-  if (set.frame < 32 || set.frame > 65'536 || !within(set.rate, 1, 1e12) ||
-      !within(set.delay, 0, kHour) || !within(set.loss, 0, 1) || !within(set.range, 0, 1e9) ||
-      !within(set.every, 0.001, kHour) || set.turns < 1 || set.turns > 254 || set.turn < 1 ||
-      set.turn > set.turns) {
-    throw std::invalid_argument(
-        "has a setting out of range. frame: 32 to 65536, rate: from 1, delay: 0 to 3600, loss: 0 "
-        "to 1, range: from 0, turns: 1 to 254, turn: 1 to turns, every: 0.001 to 3600");
-  }
+  hold("frame", static_cast<double>(set.frame), 32, 65'536);
+  hold("rate", set.rate, 1, 1e12);
+  hold("delay", set.delay, 0, kHour);
+  hold("loss", set.loss, 0, 1);
+  hold("range", set.range, 0, 1e9);
+  hold("turns", static_cast<double>(set.turns), 1, 254);
+  hold("turn", static_cast<double>(set.turn), 1, static_cast<double>(set.turns));
+  hold("every", set.every, 0.001, kHour);
   return set;
 }
+
+constexpr std::string_view kEnding = ".link";  // of the name of a link's socket
 
 // The address of a socket file. A path has little room there, so say so rather than cut it.
 sockaddr_un address(const std::filesystem::path& file) {
@@ -119,7 +124,7 @@ class Radio final : public poseidon::Link {
       : mesh_{&mesh},
         set_{set},
         air_{(static_cast<double>(set.frame) * 8 / set.rate) + set.delay},
-        turn_{std::max(set.every, static_cast<double>(set.turns) * air_)},
+        cycle_{std::max(set.every, static_cast<double>(set.turns) * air_)},
         socket_{socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0)} {
     try {
       open();
@@ -143,20 +148,26 @@ class Radio final : public poseidon::Link {
   }
 
   [[nodiscard]] poseidon::Capacity capacity() const override {
-    return {.frame = static_cast<std::size_t>(set_.frame), .turn_s = turn_, .air_s = air_};
+    return {.frame = static_cast<std::size_t>(set_.frame), .turn_s = cycle_, .air_s = air_};
   }
 
  private:
   void open() {
     std::filesystem::create_directories(set_.medium);
     std::random_device random;  // not a process id: two containers may share the folder
-    file_ = std::filesystem::path{set_.medium} / std::format("{:08x}{:08x}", random(), random());
-    const sockaddr_un mine = address(file_);
+    const std::filesystem::path making =
+        std::filesystem::path{set_.medium} / std::format("{:08x}{:08x}", random(), random());
+    file_ = making.string() + std::string{kEnding};
+    static_cast<void>(address(file_));  // whether it has room
+    const sockaddr_un mine = address(making);
     constexpr timeval kWait{.tv_sec = 0, .tv_usec = 100'000};  // then looks if it should end
     if (socket_ < 0 || bind(socket_, plain(mine), sizeof mine) != 0 ||
         setsockopt(socket_, SOL_SOCKET, SO_RCVTIMEO, &kWait, sizeof kWait) != 0) {
       throw std::system_error(errno, std::generic_category(), "cannot join " + set_.medium);
     }
+    // Named as a link's only now. A socket refuses frames while it is bound, and another link would
+    // take it for a dead one and remove it.
+    std::filesystem::rename(making, file_);
   }
 
   // Its turns come round with the machine's clock, so links that never spoke agree on them.
@@ -170,12 +181,16 @@ class Radio final : public poseidon::Link {
       return !stop.stop_requested();
     };
     const double offset =
-        turn_ * static_cast<double>(set_.turn - 1) / static_cast<double>(set_.turns);
+        cycle_ * static_cast<double>(set_.turn - 1) / static_cast<double>(set_.turns);
     double turn = 0;
     while (true) {
+      // The next turn, also if the last frame took a moment of it: without a pause between two, it
+      // always does. Later than half its part of the cycle, it is missed.
       const double now = Seconds{Clock::now().time_since_epoch()}.count();
-      turn = std::max(turn + 1, std::ceil((now - offset) / turn_));
-      const double begins = offset + (turn * turn_);
+      const double due = (now - offset) / cycle_;
+      const double late = 0.5 / static_cast<double>(set_.turns);
+      turn = due < turn + 1 + late ? turn + 1 : std::ceil(due);
+      const double begins = offset + (turn * cycle_);
       if (!wait_until(begins)) {
         return;
       }
@@ -196,9 +211,9 @@ class Radio final : public poseidon::Link {
     for (std::filesystem::directory_iterator each{set_.medium, failed};
          !failed && each != std::filesystem::directory_iterator{}; each.increment(failed)) {
       std::error_code gone;
-      if (each->path() == file_ || !each->is_socket(gone) ||
-          each->path().native().size() != file_.native().size()) {  // not a link's
-        continue;
+      if (each->path() == file_ || each->path().extension() != kEnding ||
+          each->symlink_status(gone).type() != std::filesystem::file_type::socket) {
+        continue;  // its own, or not a link's
       }
       const sockaddr_un other = address(each->path());
       // One that does not keep up misses it, as on the air.
@@ -214,8 +229,10 @@ class Radio final : public poseidon::Link {
     std::uniform_real_distribution<double> chance;  // from 0, below 1
     std::vector<std::byte> bytes(sizeof(Place) + static_cast<std::size_t>(set_.frame));
     while (!stop.stop_requested()) {
-      const ssize_t size = recv(socket_, bytes.data(), bytes.size(), 0);
-      if (std::cmp_less(size, sizeof(Place)) || chance(random) < set_.loss) {
+      const ssize_t size = recv(socket_, bytes.data(), bytes.size(), MSG_TRUNC);
+      // One larger than this link carries would come cut, so it is not heard.
+      if (std::cmp_less(size, sizeof(Place)) || std::cmp_greater(size, bytes.size()) ||
+          chance(random) < set_.loss) {
         continue;
       }
       Place from;
@@ -228,16 +245,14 @@ class Radio final : public poseidon::Link {
 
   // Heard also when either does not know where it is.
   [[nodiscard]] bool in_range(const Place& from) const {
-    const Place mine = place_now();
-    const auto way = marine::to_local({.latitude = mine.latitude, .longitude = mine.longitude},
-                                      {.latitude = from.latitude, .longitude = from.longitude});
+    const auto way = marine::to_local(place_now(), from);
     return set_.range == 0 || !(std::hypot(way.north, way.east) > set_.range);
   }
 
   poseidon::Mesh* mesh_;
   Settings set_;
   double air_;
-  double turn_;
+  double cycle_;
   std::filesystem::path file_;  // its socket's
   int socket_;
   std::jthread speaks_;
@@ -256,7 +271,7 @@ void add_link(poseidon::Registry& registry) {
 
 void vehicle_is_at(const marine::GeoPosition2D& place) {
   const std::scoped_lock lock{here().mutex};
-  here().place = {.latitude = place.latitude, .longitude = place.longitude};
+  here().place = place;
 }
 
 }  // namespace sim

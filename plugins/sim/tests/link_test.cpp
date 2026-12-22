@@ -71,6 +71,16 @@ bool soon(const std::function<bool()>& met) {
   return met();
 }
 
+// A socket whose program is gone.
+void leave_socket(const std::string& path) {
+  sockaddr_un address{.sun_family = AF_UNIX, .sun_path = {}};
+  std::ranges::copy(path, std::begin(address.sun_path));
+  const int killed = socket(AF_UNIX, SOCK_DGRAM, 0);
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): how sockets take an address.
+  ASSERT_EQ(bind(killed, reinterpret_cast<const sockaddr*>(&address), sizeof address), 0);
+  close(killed);
+}
+
 struct LinkTest : testing::Test {
   LinkTest() {
     std::filesystem::remove_all(medium);
@@ -101,6 +111,13 @@ TEST_F(LinkTest, CarriesFramesBothWaysAndNoMoreBytesThanItsRate) {
   const double took = Seconds{one.asked.back() - one.asked.front()}.count();
   EXPECT_LE(static_cast<double>(one.asked.size() - 1) * 100, (took * 1000) + 100);
   EXPECT_EQ(std::ranges::count(one.heard, one.name, &Robot::Heard::from), 0);  // not itself
+  // And no fewer: it misses no turn, but for those a busy machine takes.
+  std::vector<double> apart;
+  for (std::size_t each = 1; each < one.asked.size(); ++each) {
+    apart.push_back(Seconds{one.asked[each] - one.asked[each - 1]}.count());
+  }
+  std::ranges::sort(apart);
+  EXPECT_NEAR(apart[apart.size() / 2], first->capacity().turn_s, 0.02);
 }
 
 TEST_F(LinkTest, AFrameArrivesAfterItsTimeOnTheWay) {
@@ -137,23 +154,30 @@ TEST_F(LinkTest, LosesWhatItIsToldTo) {
   EXPECT_TRUE(one.all().empty());  // the loss is the hearer's
 }
 
+TEST_F(LinkTest, DoesNotHearAFrameLargerThanItsOwn) {
+  Robot small{std::byte{3}, 32};
+  const auto first = join(one);
+  const auto second = join(two);
+  const auto third = join(small);
+  ASSERT_TRUE(soon([this] { return two.from(one.name) >= 5; }));
+  EXPECT_TRUE(small.all().empty());  // it keeps any of 32 bytes, so a cut one too
+}
+
 TEST_F(LinkTest, AnotherLinkMayBeKilledAndComeBack) {
   const auto first = join(one);
-  const std::string stranger = medium + "/a-file-of-yours!";  // as long as a link's name
-  std::ofstream{stranger} << "keep";
-  const std::string left = medium + "/0123456789abcdef";  // what a killed Core leaves
-  sockaddr_un address{.sun_family = AF_UNIX, .sun_path = {}};
-  std::ranges::copy(left, std::begin(address.sun_path));
-  const int killed = socket(AF_UNIX, SOCK_DGRAM, 0);
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): how sockets take an address.
-  ASSERT_EQ(bind(killed, reinterpret_cast<const sockaddr*>(&address), sizeof address), 0);
-  close(killed);
+  const std::string file = medium + "/yours.link";
+  std::ofstream{file} << "keep";
+  const std::string stranger = medium + "/my-daemon-socket";  // dead, but not a link's
+  leave_socket(stranger);
+  const std::string left = medium + "/0123456789abcdef.link";  // what a killed Core leaves
+  leave_socket(left);
   EXPECT_TRUE(soon([&] { return !std::filesystem::exists(left); }));
   for (int visit = 0; visit < 2; ++visit) {
     const auto before = one.from(two.name);
     const auto second = join(two);
     EXPECT_TRUE(soon([&] { return one.from(two.name) > before; }));
   }
+  EXPECT_TRUE(std::filesystem::exists(file));
   EXPECT_TRUE(std::filesystem::exists(stranger));
   const auto asked = one.from(two.name);
   std::this_thread::sleep_for(100ms);
@@ -188,8 +212,14 @@ TEST_F(LinkTest, RefusesASettingItCannotUse) {
   for (const Settings& bad :
        {Settings{{"rate", 0}}, Settings{{"loss", 1.5}}, Settings{{"turn", 2}},
         Settings{{"delay", -1}}, Settings{{"rang", 5}}, Settings{{"medium", ""}},
-        Settings{{"medium", medium + std::string(100, 'x')}}}) {
+        Settings{{"medium", "~/rf"}}, Settings{{"medium", medium + std::string(100, 'x')}}}) {
     EXPECT_THROW(join(one, bad), std::invalid_argument) << bad.begin()->first;
+  }
+  try {
+    join(one, {{"turns", 2}, {"turn", 3}});
+    ADD_FAILURE() << "not refused";
+  } catch (const std::invalid_argument& error) {
+    EXPECT_EQ(std::string_view{error.what()}, "'turn' is 3, not from 1 to 2");
   }
 }
 }  // namespace

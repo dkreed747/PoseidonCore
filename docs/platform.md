@@ -324,12 +324,12 @@ links:
 
 | Setting | Default | |
 | --- | --- | --- |
-| `medium` | Required | A folder that the Cores share, made if it is not there. Containers mount one volume. Its path has at most 90 characters |
+| `medium` | Required | The whole path of a folder that the Cores share, made if it is not there. At most 85 characters. Who can write in it can speak as any robot, so give it a folder of its own that only the user of the Cores can write in |
 | `frame`, `rate` | 1400, 1e6 | The largest frame, bytes, and bit/s. Every frame takes as long as the largest |
-| `delay` | 0 | Seconds on the way |
+| `delay` | 0 | Seconds on the way. The next frame waits for it too, as it does where robots take turns |
 | `loss` | 0 | The share of frames that this robot misses, 0 to 1 |
 | `range` | 0 | Metres over the ground beyond which this robot hears nobody. 0 is no limit |
-| `turns`, `turn` | 1, 1 | How many robots take turns, and which one this is. Give all of a medium the same `turns`, `frame`, `rate` and `delay` |
+| `turns`, `turn` | 1, 1 | How many robots take turns, and which one this is. Give all of a medium the same `turns`, `frame`, `rate`, `delay` and `every` |
 | `every` | 0.5 | The least time between two of its frames, seconds |
 
 - The Core says whom it hears: `link rf: hears robot 3`. That is all links do so far: beacons (#50) and
@@ -338,6 +338,8 @@ links:
   `real_time` too.
 - For `range`, give every `sim` its `geo_origin`, or none of them. Beside another platform Io the link
   does not know where the vehicle is, and hears everybody.
+- Containers share a volume: `deploy/compose.yaml` mounts one at `/var/lib/poseidon/links`, a folder of
+  the image that its user can write in.
 - Robots that do not take turns never disturb each other, however many speak at once.
 
 To write one: `docs/site/guide/link.rst`.

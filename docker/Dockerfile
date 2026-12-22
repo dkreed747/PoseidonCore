@@ -89,8 +89,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends libprotobuf32t6
     && rm -rf /var/lib/apt/lists/* && ldconfig
 COPY --from=build /opt/poseidon /opt/poseidon
 ENV PATH=/opt/poseidon/bin:$PATH
-# Where the Core keeps the saved missions and its restart record. deploy/compose.yaml mounts a volume here.
-RUN install -d -o ubuntu /var/lib/poseidon/state
+# Where the Core keeps the saved missions and its restart record, and where simulated links meet.
+# deploy/compose.yaml mounts a volume at each.
+RUN install -d -o ubuntu /var/lib/poseidon/state /var/lib/poseidon/links
 USER ubuntu
 # Where the CLI keeps its station's ID. deploy/compose.yaml mounts a volume here.
 RUN mkdir -p /home/ubuntu/.config/poseidon
