@@ -1,9 +1,9 @@
 # Run from the repository root: docker compose -f deploy/compose.yaml up --build
 # Serves the Core's API on Zenoh, port 7447. Talk to it with the CLI, from a second terminal:
 #   docker compose -f deploy/compose.yaml run --rm poseidon trees
-# `--profile team` before `up` adds a second Core, with a vehicle of its own. The CLI then wants
-# to know which one: poseidon --core auv2 trees. Stop both with `--profile team down`: a plain
-# `down` leaves the second one flying, out of reach.
+# `--profile team` before `up` adds a second Core, with a vehicle of its own. CLIENT=team.json5 in
+# front of a CLI command then reaches both, and it wants to know which one: poseidon --core auv2
+# trees. Stop both with `--profile team down`: a plain `down` leaves the second one flying.
 services:
   poseidon-core: &core
     image: poseidon-core
@@ -35,14 +35,16 @@ services:
       # The record of the mission in flight, which must outlive the container.
       - state:/var/lib/poseidon/state
 
-  # The second Core. Clients reach it through the first, so it needs no port of its own.
+  # The second Core, with a router and a port of its own. One more is one more service like this,
+  # with its own platform file, port and state volume, and its endpoint in config/team.json5.
   second-core:
     <<: *core
     profiles: [team]
     command: ["/etc/poseidon/${SECOND:-second.yaml}"]
+    # Its own, so that POSEIDON_PLUGINS for a first Core on the surface does not reach this one.
     environment:
-      ZENOH_CONFIG: /etc/poseidon/second.json5
-    ports: []
+      ZENOH_CONFIG: /etc/poseidon/core.json5
+    ports: ["7448:7447"]
     volumes:
       - ./config:/etc/poseidon:ro
       - ./plugins:/opt/poseidon/lib/poseidon/plugins/extra:ro
@@ -57,7 +59,8 @@ services:
     profiles: [cli]
     entrypoint: poseidon
     environment:
-      ZENOH_CONFIG: /etc/poseidon/client.json5
+      # The Cores it reaches: the first one, or with CLIENT=team.json5 every one listed there.
+      ZENOH_CONFIG: /etc/poseidon/${CLIENT:-client.json5}
       # The file that holds this station's ID. A second station on this machine names another.
       POSEIDON_STATION: /home/ubuntu/.config/poseidon/${STATION:-station}
     volumes:

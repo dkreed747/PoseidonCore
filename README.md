@@ -81,10 +81,36 @@ A station is the client ID the CLI wrote at its first run, to the file `POSEIDON
 `~/.config/poseidon/station`. `take` prints it. In compose it is kept in the `stations` volume, and
 `STATION=b` in front of a command is a second station.
 
-For two Cores, each with a vehicle of its own, start them with
-`docker compose -f deploy/compose.yaml --profile team up`. Commands then begin with `--core auv1` or
-`--core auv2`. Stop them with `--profile team down`: a plain `down` leaves the second one flying, out
-of reach. They cannot see each other yet: that is the Team milestone (ADR 0002).
+For two Cores, each with a vehicle of its own:
+
+```sh
+docker compose -f deploy/compose.yaml --profile team up --build
+export CLIENT=team.json5    # in a second terminal: the CLI reaches every Core of the team
+docker compose -f deploy/compose.yaml run --rm poseidon --core auv2 trees
+```
+
+```mermaid
+flowchart LR
+  cli["poseidon<br/>team.json5: one endpoint per Core"]
+  cli -->|"poseidon-core:7447"| a["Core auv1<br/>its own router"]
+  cli -->|"second-core:7447"| b["Core auv2<br/>its own router"]
+```
+
+Every Core is its own Zenoh router, so each is reached when the other is down. A new Core needs its
+endpoint in `deploy/config/team.json5`, or the CLI does not find it. Without `CLIENT` the CLI knows
+the first Core only. Stop both with `--profile team down`: a plain `down` leaves the second one
+flying. They cannot see each other yet: that is the Team milestone (ADR 0002).
+
+| With `team.json5`, when | You see |
+| --- | --- |
+| A command has no `--core` | It is refused, also when only one Core answers: a stop meant for one robot never stops another |
+| The robot you name is down | `no Core is 'auv2'`, after 5 s, which is how long the CLI waits for a slow link |
+| Another robot is out of reach or frozen | Each command to yours takes about 2 s longer |
+
+From outside the containers they are ports 7447 and 7448, open on every network interface of this
+machine and without authentication: whoever reaches a port can command that Core. Use a trusted
+network only ([SECURITY.md](SECURITY.md)). To keep them on this machine, write
+`127.0.0.1:7447:7447` and `127.0.0.1:7448:7447` in `deploy/compose.yaml`.
 
 The image ships Core with the prebuilt plugins. To add a plugin, put its `.so` in
 `deploy/plugins/`, which is mounted at `/opt/poseidon/lib/poseidon/plugins/extra`. Core loads

@@ -389,6 +389,40 @@ TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {
   EXPECT_EQ(done("--core auv1 state"), "idle, 0 faults\n");
 }
 
+// The files deploy/ ships for a team: each Core its own router, and a client that lists both.
+TEST_F(CliTest, ReachesEachCoreWhenTheOtherIsDown) {
+  const Core second{"twin.yaml", CLI_DIR "/second.json5"};
+  setenv("ZENOH_CONFIG", CLI_DIR "/team.json5", 1);
+  await("--core auv1 state", "idle");
+  await("--core auv2 state", "idle");
+
+  kill(core->pid, SIGSTOP);  // out of reach, as a robot is that answers nothing
+  const auto asked = std::chrono::steady_clock::now();
+  EXPECT_EQ(done("--core auv2 state"), "idle, 0 faults\n");
+  EXPECT_LT(std::chrono::steady_clock::now() - asked, std::chrono::seconds{7});
+  kill(core->pid, SIGCONT);
+
+  core.reset();
+  EXPECT_EQ(done("--core auv2 start hop"), "hop started\n");
+  await("--core auv2 state", "hop succeeded");
+  EXPECT_TRUE(poseidon("--core auv1 state").second.starts_with("poseidon: no Core is 'auv1'"));
+  // The one that answers is not the one there is: this stop may be meant for the other.
+  const auto [code, printed] = poseidon("stop");
+  EXPECT_EQ(code, 1);
+  EXPECT_EQ(printed,
+            "poseidon: $ZENOH_CONFIG lists several Cores. Choose one with --core. Only auv2 (" TWIN
+            ") answers\n");
+}
+
+TEST_F(CliTest, WaitsForTheCoreItNames) {
+  await("state", "idle");
+  setenv("ZENOH_CONFIG", CLI_DIR "/team.json5", 1);
+  auto late = std::async(std::launch::async, poseidon, "--core auv2 state");
+  std::this_thread::sleep_for(std::chrono::seconds{2});  // auv1 has answered, and is not it
+  const Core second{"twin.yaml", CLI_DIR "/second.json5"};
+  EXPECT_EQ(late.get().second, "idle, 0 faults\n");
+}
+
 TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
   auto watcher = std::async(std::launch::async, poseidon, "watch & sleep 10; kill $!; wait $!");
   std::this_thread::sleep_for(std::chrono::seconds{2});  // the watcher has seen a summary
@@ -413,7 +447,7 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
 
 TEST(Cli, SaysThatNoCoreAnswers) {
   setenv("POSEIDON_STATION", CLI_DIR "/station-a", 1);
-  setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);  // a peer of nobody: it opens, and is alone
+  setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);  // a router of nobody: it opens, and is alone
   EXPECT_EQ(CliTest::poseidon("trees").second, "poseidon: no Core answers\n");
   setenv("ZENOH_CONFIG", CLI_DIR "/client.json5", 1);  // a client of a Core that is not there
   EXPECT_EQ(CliTest::poseidon("trees").second,

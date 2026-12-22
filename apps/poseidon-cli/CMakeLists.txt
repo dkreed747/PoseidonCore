@@ -29,14 +29,25 @@ file(WRITE ${cli}/count/large.yaml
   "poseidon: 1\ntree: large\nroot: { type: Count, ports: { n: 99999999999 } }\n")
 file(WRITE ${cli}/count/signs.yaml
   "poseidon: 1\ntree: signs\nroot: { type: Post, ports: { sign: { text: $$5, at: { x: 2, y: 3 } } } }\n")
-# Two more Cores with one name, peers that connect to the first.
+# Two more Cores with one name, which share the first one's router.
 set(twin 6b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
 set(other 7b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
 file(WRITE ${cli}/twin.yaml "core: { id: ${twin}, name: auv2 }\n")
 file(WRITE ${cli}/other.yaml "core: { id: ${other}, name: auv2 }\n")
 set(zenoh "scouting: { multicast: { enabled: false } }")
-file(WRITE ${cli}/core.json5
-  "{ mode: 'peer', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
+# What deploy/ ships, on local ports: two Cores, each its own router, and the client of a team.
+set(shipped ${PROJECT_SOURCE_DIR}/deploy/config)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  ${shipped}/core.json5 ${shipped}/team.json5)
+file(READ ${shipped}/core.json5 core)
+file(READ ${shipped}/team.json5 team)
+string(REPLACE "0.0.0.0:7447" "127.0.0.1:17448" first "${core}")
+string(REPLACE "0.0.0.0:7447" "127.0.0.1:17449" second "${core}")
+string(REPLACE "poseidon-core:7447" "127.0.0.1:17448" team "${team}")
+string(REPLACE "second-core:7447" "127.0.0.1:17449" team "${team}")
+file(WRITE ${cli}/core.json5 "${first}")
+file(WRITE ${cli}/second.json5 "${second}")
+file(WRITE ${cli}/team.json5 "${team}")
 file(WRITE ${cli}/peer.json5 "{ mode: 'peer', ${zenoh},
   listen: { endpoints: ['tcp/127.0.0.1:0'] }, connect: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
 file(WRITE ${cli}/client.json5
