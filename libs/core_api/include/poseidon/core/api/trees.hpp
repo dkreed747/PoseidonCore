@@ -51,10 +51,6 @@ class Trees {
   // The draft of the mission with that library ID, made at its first use. Null, and the reply
   // says why, if no mission has that ID or its subtrees do not expand.
   const Draft* draft(std::uint32_t wanted, msg::ReplyHeader& refusal);
-  // The name of a listed tree.
-  [[nodiscard]] const std::string& name(std::uint32_t library_id) const {
-    return saved_.at(library_id - 1).name;
-  }
 
  private:
   // The ID of a revision, given at its first use.
