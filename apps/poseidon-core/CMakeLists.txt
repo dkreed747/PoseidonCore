@@ -9,8 +9,13 @@ add_test(NAME poseidon_core_refuses_a_bad_plugin COMMAND poseidon-core)
 set_tests_properties(poseidon_core_refuses_a_bad_plugin PROPERTIES WILL_FAIL TRUE
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:stale_plugin>")
 
-# The demo mission, flown against the simulator with every in-tree plugin loaded.
+# The rest flies missions of demo/, or serves them. The image build has none.
 set(demo ${PROJECT_SOURCE_DIR}/demo)
+if(NOT EXISTS ${demo})
+  return()
+endif()
+
+# The demo mission, flown against the simulator with every in-tree plugin loaded.
 add_test(NAME poseidon_core_flies_the_demo
   COMMAND poseidon-core ${demo}/mission.yaml track.csv ${demo}/platform.yaml)
 add_test(NAME poseidon_core_refuses_a_bad_mission

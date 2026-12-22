@@ -35,6 +35,13 @@ add_subdirectory(plugins/behaviors)
 add_subdirectory(apps/poseidon-core)
 add_subdirectory(apps/poseidon-cli)
 
+# The image build has only the sources: docker/Dockerfile. Its apps have no tests that need demo/
+# either.
+if(NOT EXISTS ${PROJECT_SOURCE_DIR}/demo)
+  message(STATUS "No demo/: without the tests that need it, and without cmake/rules.cmake")
+  return()
+endif()
+
 # A reader writes subtrees of their own in demo/trees/, and no test may take them in: the tests
 # number the saved trees. Configures a copy of the repository that has one.
 set(own ${PROJECT_BINARY_DIR}/own_subtree)
