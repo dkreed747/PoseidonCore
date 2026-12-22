@@ -56,3 +56,22 @@ sequenceDiagram
 | 22 | `tree/edit` names the revision it was made against, `base_revision`, a field of `EditTreeRequest`. Any other gets `STALE_REVISION` with the latest, and changes nothing | Two clients cannot overwrite each other. A number is given once: when a save drops edits, the mission is at 1 again, and its next edit gets the number after the last one ever given |
 | 23 | The Core remembers its last replies to `tree/edit`, `library/save`, `library/delete`, `execution/start` and `authority/control` that were no refusal, by principal, request ID and key: 64 and 1 MiB at most. Not to `execution/stop`: to stop again is the safe side | A retry after a lost reply got `STALE_REVISION`, read again and applied the edit twice |
 | 24 | The test is two processes: `api_tests` spawns the Core and is its client, on `tcp/127.0.0.1:17447` with scouting off | The real binary and the real transport, with no container |
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+Of the rows above, this is **D** too:
+
+- Row 23: 64 replies and 1 MiB, the oldest goes first, none goes by age, and a refusal is not kept.
+
+These are new, each one **D**:
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| S1 | Time and duration | Nanoseconds, `time_ns` and `duration_ns`, as `Value` holds them. A time is a 9 or 10 byte varint | Milliseconds, about 6 bytes, which rounds a typed value. Matters on an acoustic link |
+| S2 | Text forms | An enum, a time, a duration and an id also take a `string_value`, as a file writes them | The ordinal and the number only |
+| S3 | A struct field sent as nothing | Its default, unless it is an optional. Fields left off the end take their defaults | Refuse a short struct, so every client sends every field |
+| S4 | A literal for a port no node has | Held as nothing, and the compiler says "no port" or "unknown node type" | A refusal of its own at the API |
+| S5 | Size of a request | The most bytes are in a label on it in `triton.proto`: 1 MiB for an edit, 64 KiB of text for a save, 256 for the rest. The Core refuses a larger one unread | One limit for all |
+| S6 | A message larger than 16 MiB | Zenoh drops it, so its sender times out with no answer. Before, the Core held up to 1 GiB of it | An answer, and the memory |
+| S7 | A client that stops reading its replies | Its link is closed after half of `watchdog_seconds`, so 1 s by default, and 5 s at most, whatever the Zenoh configuration file says. A slow link pays for it: with 1 s, the 790 KB of a 9,000 node mission arrive at 4 Mbit/s and not at 2 | Zenoh's own 5 s, in which nobody else gets a reply and the watchdog ends the Core |
+| S8 | A robot's `name` | UTF-8 text of 1 to 64 bytes without control characters, so `AUV 1` is a name. The Core refuses any other at the start | The rule of tree names, which needs no quotes after `--core` and refuses `AUV 1` |

@@ -65,3 +65,24 @@ Triton: `library/save`, `library/get`, hash in place of library ID and revision,
 
 - Hand-written files with no IDs or pins become a burden: today the Core assigns both at save. A node
   put in front of the others then takes their numbers, until the file has IDs.
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+Of the rows above, this is **D** too:
+
+- Row 18: what a client saved over a hand-written file is the newest until the file changes. The log says so at every start, not once.
+- Row 22: a delete takes a name, with its revisions and their edits, but not a revision that another tree is pinned to. #295 added since: nor one that an edit of another tree is pinned to. Refused while one of them flies, and while a hand-written file has the name or uses it.
+- Row 23: the name of a hand-written file that is gone means nothing, and nothing is erased. The log says so at every start, not once.
+- Row 24: 256 revisions over all names. The oldest that nothing needs goes, the reply to the save names it, and a save is refused if all are needed.
+
+These are new, each one **D**:
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| S1 | Where revisions are kept | `library/` in the `state` folder. Without `state` the files are in memory only, and a client's save is refused | A setting and a volume of its own |
+| S2 | A file that did not change, but uses a subtree a client saved since | Saved again at the next start with the new subtree, as its bare name means the newest | The mission keeps the subtree it had |
+| S3 | Size of a save | 64 KiB of text, and as much with its aliases and pins written out, for every start reads it. A hand-written file may be 1 MiB | 1 MiB for both, which compiles for a second and more |
+| S4 | Size of a mission with its subtrees written out | 10,000 nodes, 100 levels and about 4 MiB of keys, port bindings and node paths, when it is loaded and after an edit. One edit adds at most as much. Changed by #295 after Devon confirmed it: until then node paths did not count, and an edit was checked after each op | Nodes only: a few lines then take gigabytes |
+| S5 | What `poseidon trees` lists | The newest of each name, how many older ones it has, and how many revisions have no name. `--all` lists every revision, and says which is the newest, the hand-written file's and edited | Every revision always |
+| S6 | Missions with edits that are kept at once | 16, each of which may take several MiB, and up to 32 with those that were edited in flight, so the mission that flies takes an edit however many were edited on the ground. An edit of one more is refused, and the refusal names the 16 and how to drop the edits of one. A mission that was only read is not kept: it is made again when asked for | A limit in bytes over all of them, which a person cannot foresee |
+| S7 | Names of saved trees | 1 to 64 letters, digits, `_` and `-`. A file with another name is reported and left out | Any text, with a rule to write it as a file name |
