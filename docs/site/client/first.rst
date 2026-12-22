@@ -97,7 +97,8 @@ How a request works
 - **The key** is ``poseidon/<Core's ID>/v1/<operation>``. Each request message carries the name of its
   operation, so the client writes none by hand. :doc:`reference` lists them.
 - **The header** is the same for every operation: :ref:`RequestHeader <triton-requestheader>`. The
-  ``principal`` says who asks, by name. Control of a Core is held under it.
+  ``principal`` says who asks, by name. Control of a Core is held under it, so give every client a name of
+  its own. Nothing proves a name: whoever reaches the Core can use any.
 - **The result code** is in every reply. All but ``RESULT_CODE_OK`` are refusals, and ``message`` says
   why: :ref:`ResultCode <triton-resultcode>`.
 - **A retry sends the same request ID.** If only the reply was lost, the Core sends that reply again

@@ -32,8 +32,9 @@ message RequestHeader {
   // reply. A count will not do, as two clients may ask in one name.
   bytes request_id = 2;
   reserved 3;  // base_revision: it is a field of EditTreeRequest
-  // Who asks, by name. Without one a client may do all but take control. Nothing proves it yet: a
-  // Core believes what it is told.
+  // Who asks, by name: 1 to 64 letters, digits, _ and -, and not "nobody". Without one a client may
+  // do all but take control. Who shares a name shares control. Nothing proves it yet: a Core
+  // believes what it is told. A stop is taken under any name.
   string principal = 4;
   reserved 5 to 7;  // the proof
 }
@@ -393,8 +394,8 @@ message EditTreeReply {
 // authority/control: one principal at a time holds control of a Core, and no other may start or
 // edit: it gets PERMISSION_DENIED. A stop is taken from every client, always, and before any
 // request that waits. After boot nobody holds control, and then any client may command. Any client
-// may take control for itself, also from a holder that is out of reach. Only the holder passes it
-// to another or gives it up.
+// with a name may take control for itself, also from a holder that is out of reach. Only the holder
+// passes it to another or gives it up.
 message SetControlRequest {
   option (operation) = {
     key: "authority/control"

@@ -232,6 +232,21 @@ TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
             "poseidon: take control as whom? Name yourself with --as or $POSEIDON_AS\n");
 }
 
+// The first is Latin-1, which no Core can read, and the second is more than it takes to ask who it
+// is.
+TEST_F(CliTest, StopsUnderANameThatIsNoneAndDoesNoMore) {
+  await("state", "idle");
+  const std::string why =
+      "poseidon: the name of --as or $POSEIDON_AS must be 1 to 64 letters, digits, _ and -, and "
+      "not "
+      "'nobody'\n";
+  for (const std::string& bad : {std::string{"st\xe9phane"}, std::string(300, 'x')}) {
+    done("start demo");
+    EXPECT_EQ(poseidon("--as " + bad + " take"), std::pair(1, why));
+    EXPECT_EQ(poseidon("--as " + bad + " stop"), std::pair(0, why + "auv1: stopped\n"));
+  }
+}
+
 // `Within` is the example plugin's node, with a port of its struct `example.Band{low, high}`.
 TEST_F(CliTest, ListsTheTypesAndWritesAStructAsAMissionFileWould) {
   EXPECT_NE(done("types").find("struct example.Band\n  low float = 0.0\n  high float = 0.0\n"),

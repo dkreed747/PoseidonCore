@@ -7,7 +7,7 @@ import uuid
 import zenoh
 from poseidon.triton.v1 import triton_pb2 as triton
 
-NAME = "station-1"  # who asks
+NAME = "my-client"  # who asks. Who shares a name shares control
 RUNNING = triton.MISSION_STATE_RUNNING
 
 

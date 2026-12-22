@@ -37,7 +37,7 @@ $poseidon tree demo
 # The waypoint it is driving to, moved as it drives.
 $poseidon set demo 4 'target={north: 30, east: 20}' | grep ', live'
 $poseidon tree demo | grep -F 'depth=5.0 speed=1.5 target={north: 30.0, east: 20.0}'
-AS=station-2 $poseidon take    # station-2 takes control from it
+POSEIDON_AS=station-2 $poseidon take # station-2 takes control from it
 $poseidon set demo 4 speed=1 2>&1 | grep 'permission denied' # so station-1 edits no more
 $poseidon state | grep 'control is with station-2'
 $poseidon stop | grep '^auv1: stopped' # and still stops: every station does, always

@@ -34,6 +34,7 @@
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/yaml.hpp"
 #include "poseidon/triton/client.hpp"
+#include "poseidon/triton/principal.hpp"
 #include "poseidon/triton/values.hpp"
 
 namespace {
@@ -861,7 +862,7 @@ int remove(Cli& cli, Args args) {
 }
 
 // Who asks, if no --as says so.
-std::string set_name() {
+std::string from_environment() {
   const char* name = std::getenv("POSEIDON_AS");
   return name != nullptr ? name : "";
 }
@@ -936,13 +937,20 @@ constexpr std::array kCommands{
 };
 
 // Runs a command, and prints why it was not done. Returns the exit code.
-int run(const Command& command, const std::string& principal, const std::string& wanted,
-        Args args) {
+int run(const Command& command, std::string principal, const std::string& wanted, Args args) {
+  if (!principal.empty() && !poseidon::triton::is_principal(principal)) {
+    std::cerr << "poseidon: the name of --as or $POSEIDON_AS must be "
+              << poseidon::triton::kPrincipalRule << '\n';
+    if (command.run != stop) {
+      return 1;
+    }
+    principal.clear();  // no name is a reason not to stop
+  }
   std::optional<Cli> cli;
   try {
-    cli.emplace(command.run == stop ? std::jthread{say_unconfirmed} : std::jthread{},
-                Client{principal})
-        .wanted = wanted;
+    // Before the client: the arguments of one call are made in any order.
+    std::jthread patience = command.run == stop ? std::jthread{say_unconfirmed} : std::jthread{};
+    cli.emplace(std::move(patience), Client{std::move(principal)}).wanted = wanted;
     return command.run(*cli, args);
   } catch (const std::exception& error) {
     if (cli) {
@@ -973,7 +981,7 @@ int main(int argc, char** argv) {
   const std::span<char*> words = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
   std::vector<std::string> args{words.begin(), words.end()};
   std::string wanted;
-  std::string principal = set_name();
+  std::string principal = from_environment();
   while (args.size() >= 2 && (args[0] == "--core" || args[0] == "--as")) {
     (args[0] == "--core" ? wanted : principal) = args[1];
     args.erase(args.begin(), args.begin() + 2);
@@ -991,7 +999,8 @@ int main(int argc, char** argv) {
                           });
   if (!fits) {
     std::ostream& out = help ? std::cout : std::cerr;
-    out << "usage: poseidon [--core <name|id>] [--as <name>] <command>\n";
+    out << "usage: poseidon [--core <name|id>] [--as <name>] <command>\n"
+           "--as says who commands, or else $POSEIDON_AS does\n";
     for (const Command& known : kCommands) {
       // A long usage has a line of its own.
       out << std::format(

@@ -732,6 +732,29 @@ TEST_F(ApiTest, ChangesControlOnceForARequestSentTwice) {
   }
 }
 
+// Every watcher sees a name, so it is a short word. And no name, good or bad, holds up a stop.
+TEST_F(ApiTest, TakesNoCommandUnderABadNameButAStop) {
+  const std::uint32_t route = library_id("route");
+  client = "";  // it cannot hand out control that nobody holds
+  EXPECT_EQ(control(kOther).header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+  client = kClient;
+  EXPECT_EQ(control("x\nauv1: stopped").header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  for (const std::string& bad : {std::string{"x\nauv1: stopped"}, std::string{"station 1"},
+                                 std::string{"nobody"}, std::string(65, 'x')}) {
+    client = bad;
+    EXPECT_EQ(control(bad).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT) << bad;
+    EXPECT_EQ(start(route).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT) << bad;
+  }
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").controller(), "");
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+  const msg::MissionChanged ended = watch();
+  EXPECT_EQ(ended.state(), msg::MISSION_STATE_STOPPED);
+  EXPECT_EQ(ended.principal(), "");
+}
+
 // Two stations, each with a name of its own, and one Core.
 TEST_F(ApiTest, HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops) {
   const std::uint32_t route = library_id("route");

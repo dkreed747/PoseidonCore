@@ -86,7 +86,9 @@ A command that changes something names the Core it did it to: `auv1: stopped`. A
 answer names it too, whatever the command: `poseidon: auv1: refused, busy: ...`.
 
 Who you are is a name: `--as lead` in front of a command, or `POSEIDON_AS`. In compose you are
-`station-1`, and `AS=station-2` in front of the whole command makes you another.
+`station-1`, and `POSEIDON_AS=station-2` in front of the whole command makes you another. Give every
+machine a name of its own: who shares a name shares control. A name is not proven: whoever reaches the
+Core can use any (#56).
 
 For two Cores, each with a vehicle of its own:
 

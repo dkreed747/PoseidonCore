@@ -21,7 +21,7 @@ namespace triton = poseidon::triton::v1;
 using namespace std::chrono_literals;
 using Feed = zenoh::Subscriber<zenoh::channels::FifoHandler<zenoh::Sample>>;
 
-const std::string kName = "station-1";  // who asks
+const std::string kName = "my-client";  // who asks. Who shares a name shares control
 
 // Opens a Zenoh session to the Core that deploy/compose.yaml serves.
 zenoh::Session connect() {

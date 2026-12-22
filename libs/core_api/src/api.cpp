@@ -26,6 +26,7 @@
 #include "poseidon/core/api/replies.hpp"
 #include "poseidon/core/api/reply.hpp"
 #include "poseidon/core/api/trees.hpp"
+#include "poseidon/triton/principal.hpp"
 #include "poseidon/triton/v1/triton.pb.h"
 
 namespace poseidon {
@@ -256,7 +257,11 @@ struct ApiSide {
       Stop call{query.clone(), key};
       call.read_or_clear();
       const std::size_t bytes = call.bytes();
+      // Whoever it says it is, it stops. The event repeats no name that is not one.
       std::string principal = call.request.header().principal();
+      if (!triton::is_principal(principal)) {
+        principal.clear();
+      }
       exchange->stop({.command = api::Stop{},
                       .principal = std::move(principal),
                       .finish =
@@ -278,15 +283,19 @@ struct ApiSide {
     catalog->identity({}, known);
     listen(key, [known = std::move(known), key](const zenoh::Query& query) {
       Identity call{query.clone(), key};
-      if (call.fits() && call.read() && named(call)) {
+      if (call.fits() && call.read() && has_id(call)) {
         call.reply = known;
         call.send();
       }
     });
   }
 
+  static bool nobody_or_principal(const std::string& name) {
+    return name.empty() || triton::is_principal(name);
+  }
+
   // Whether the header has a request ID. If not, says so to the client.
-  static bool named(auto& call) {
+  static bool has_id(auto& call) {
     if (call.request.header().request_id().size() == 16) {
       return true;
     }
@@ -299,7 +308,7 @@ struct ApiSide {
   void read(Subject& subject, Handle handle) {
     declare<Request, Reply>(Exchange::Turn::Any, [&subject, handle](api::Call<Request, Reply> call,
                                                                     std::uint64_t /*stops*/) {
-      if (named(call)) {
+      if (has_id(call)) {
         (subject.*handle)(call.request, call.reply);
         call.send();
       }
@@ -315,10 +324,15 @@ struct ApiSide {
                From from = From::Holder, Exchange::Turn turn = Exchange::Turn::Command) {
     declare<Request, Reply>(
         turn, [this, handle, from](api::Call<Request, Reply> call, std::uint64_t stops) {
-          if (!named(call)) {
+          if (!has_id(call)) {
             return;
           }
           const std::string principal = call.request.header().principal();
+          if (!nobody_or_principal(principal)) {
+            call.refuse(msg::RESULT_CODE_INVALID_ARGUMENT,
+                        std::format("the principal's name must be {}", triton::kPrincipalRule));
+            return;
+          }
           std::string asked = principal + call.request.header().request_id() + call.key;
           if (const std::string* before = replies.find(asked)) {
             call.reply.ParseFromString(*before);
@@ -434,7 +448,10 @@ struct ApiSide {
   std::optional<Step<msg::SetControlReply>> control(const msg::SetControlRequest& request,
                                                     msg::SetControlReply& reply) {
     const std::string& sender = request.header().principal();
-    if (holder != sender && (request.holder() != sender || sender.empty())) {
+    if (!nobody_or_principal(request.holder())) {
+      refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
+             std::format("the holder's name must be {}", triton::kPrincipalRule));
+    } else if (sender.empty() || (holder != sender && request.holder() != sender)) {
       refuse(*reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED,
              "only the holder passes control on or gives it up");
     } else if (request.holder() != holder) {
