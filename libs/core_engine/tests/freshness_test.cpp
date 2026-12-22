@@ -217,6 +217,13 @@ TEST_F(Freshness, ASampleSaysHowOldAValueIsAndTellsStaleFromUnset) {
   EXPECT_EQ(tick(), "7 age 0.0 tick 6");
 }
 
+TEST_F(Freshness, TheLastOfTwoSamplesInOneTickIsTheOneRead) {
+  start("Look", {{"at", Ref{"example.fix"}}});
+  engine->push("example.fix", 7.0);
+  engine->push("example.fix", 8.0);
+  EXPECT_EQ(tick(), "8 age 0.0 tick 2");
+}
+
 TEST_F(Freshness, ALiteralIsAlwaysFreshAndAnUnsetCommandWasNeverWritten) {
   start("Look", {{"at", 7.0}});
   EXPECT_EQ(tick(), "7 age 0.0 tick 1");

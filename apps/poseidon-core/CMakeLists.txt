@@ -256,6 +256,24 @@ add_test(NAME poseidon_core_runs_out_of_restarts COMMAND sh -c
 set_tests_properties(poseidon_core_runs_out_of_restarts PROPERTIES TIMEOUT 60 RESOURCE_LOCK api_port
   ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins;POSEIDON_TREES=${hung}/trees;ZENOH_CONFIG=${hung}/core.json5")
 
+# A restart that interrupted a mission, with no fallback tree, or with one that cannot be made: the
+# Core says why it stays idle, and serves.
+file(WRITE ${hung}/sneak.yaml "poseidon: 1\ntree: sneak\nroot: { type: Mislabelled }\n")
+file(WRITE ${hung}/unready.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: sneak.yaml, state: . }\n")
+file(WRITE ${hung}/bare.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, state: . }\n")
+foreach(named unready bare)
+  add_test(NAME poseidon_core_stays_idle_when_${named} COMMAND sh -c
+    "echo '0 route' > ${hung}/interrupted; timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/${named}.yaml 2>&1; echo exit $?")
+  set_tests_properties(poseidon_core_stays_idle_when_${named} PROPERTIES RESOURCE_LOCK api_port
+    ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins;POSEIDON_TREES=${hung}/trees;ZENOH_CONFIG=${hung}/core.json5")
+endforeach()
+set_tests_properties(poseidon_core_stays_idle_when_unready PROPERTIES PASS_REGULAR_EXPRESSION
+  "interrupted mission 'route': the fallback tree cannot be made: .* The Core stays idle.*serving.*exit 124")
+set_tests_properties(poseidon_core_stays_idle_when_bare PROPERTIES PASS_REGULAR_EXPRESSION
+  "interrupted mission 'route': there is no fallback tree. The Core stays idle.*serving.*exit 124")
+
 # Two platform adapters mounted at once: the simulator and a twin that declares the same keys.
 # The platform file names the one that runs. Naming none runs both, which cannot be.
 set(twin ${CMAKE_CURRENT_BINARY_DIR}/twin)
@@ -296,6 +314,20 @@ add_test(NAME poseidon_core_flies_in_real_time
 set_tests_properties(poseidon_core_flies_in_real_time PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${beat}/plugins"
   PASS_REGULAR_EXPRESSION "lamp on\n.*mission succeeded after [.0-9]+ s\n.*lamp off")
+
+# The time that nodes see, read off two tracks: the demo's, and that of a real-time flight whose
+# every tick overruns, until its time limit.
+file(WRITE ${hung}/paced.yaml "core: { real_time: true, max_seconds: 2 }\n")
+add_test(NAME poseidon_core_flies_slow_ticks
+  COMMAND poseidon-core trees/slow.yaml slow.csv paced.yaml WORKING_DIRECTORY ${hung})
+set_tests_properties(poseidon_core_flies_slow_ticks PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins"
+  PASS_REGULAR_EXPRESSION "mission failed after" FIXTURES_SETUP demo_track)
+add_executable(clock_tests tests/clock_test.cpp)
+target_compile_definitions(clock_tests PRIVATE
+  TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv" SLOW_TRACK="${hung}/slow.csv")
+target_link_libraries(clock_tests PRIVATE GTest::gtest_main)
+gtest_discover_tests(clock_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
 # The track's key is a core setting. One that is no telemetry key, or is text, is refused.
 file(WRITE ${twin}/untracked.yaml "sim: {}\ncore: { track: [nav.where] }\n")
