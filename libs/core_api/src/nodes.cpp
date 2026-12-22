@@ -41,10 +41,16 @@ std::expected<Binding, std::string> Nodes::read(const std::string& node,
   if (!value) {
     return std::unexpected{std::format("port '{}' {}", sent.port(), value.error())};
   }
-  return *std::move(value);
+  // As its port holds it, with every field: what it is counted as. One that does not fit is the
+  // compiler's to refuse.
+  auto whole = coerce(*value, *wanted);
+  return whole ? *std::move(whole) : *std::move(value);
 }
 
 std::expected<NodeDef, std::string> Nodes::read(const msg::NodeDefinition& sent) const {
+  if (sent.type().size() > kMaxType) {
+    return std::unexpected{std::format("a node's type is longer than {} bytes", kMaxType)};
+  }
   NodeDef node{.type = sent.type(), .ports = {}, .children = {}};
   for (const msg::PortBinding& port : sent.ports()) {
     auto binding = read(sent.type(), port);

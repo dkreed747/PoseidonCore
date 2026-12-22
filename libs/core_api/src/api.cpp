@@ -1,18 +1,29 @@
 #include "poseidon/core/api.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <deque>
+#include <exception>
+#include <format>
 #include <functional>
+#include <iostream>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <optional>
+#include <stop_token>
+#include <string>
+#include <thread>
 #include <utility>
-#include <variant>
 #include <zenoh.hxx>
 
+#include "poseidon/core/api/call.hpp"
 #include "poseidon/core/api/catalog.hpp"
+#include "poseidon/core/api/exchange.hpp"
 #include "poseidon/core/api/flight.hpp"
+#include "poseidon/core/api/replies.hpp"
 #include "poseidon/core/api/reply.hpp"
 #include "poseidon/core/api/trees.hpp"
 #include "poseidon/triton/v1/triton.pb.h"
@@ -20,25 +31,40 @@
 namespace poseidon {
 namespace {
 namespace msg = triton::v1;
+using api::Exchange;
 using api::invalid;
 using api::refuse;
-using Queryable = zenoh::Queryable<zenoh::channels::FifoHandler<zenoh::Query>>;
 
-constexpr double kSummaryPeriod = 1.0;        // seconds
-constexpr std::size_t kWaitingRequests = 16;  // per operation. Zenoh holds the rest back
-constexpr std::size_t kRemembered = 64;       // replies to commands, for the client that asks again
+constexpr double kSummaryPeriod = 1.0;               // seconds
+constexpr std::chrono::milliseconds kPatience{100};  // the API thread beats this often, or faster
 
-zenoh::Encoding encoding(const google::protobuf::Message& message) {
-  return zenoh::Encoding{"application/protobuf;" + message.GetTypeName()};
+// Zenoh makes sure that a callback is made before it is called, and dropped after. It does so in a
+// library that ThreadSanitizer cannot see into. This lock, taken at each of the three, it can see.
+// Recursive: a declaration that fails drops its callback at once.
+std::recursive_mutex& handover() {
+  static std::recursive_mutex lock;
+  return lock;
 }
+void hand_over() { const std::scoped_lock seen{handover()}; }
 
 // The Zenoh session, configured by the file $ZENOH_CONFIG names if it is set. Zenoh logs its
 // errors, or what $RUST_LOG asks for.
-zenoh::Session open() {
+zenoh::Session open(double watchdog_seconds) {
+  // A client that has stopped reading holds one of Zenoh's threads that receive, and one of those
+  // that send, until its link closes. By default there are two and one, and a stop would wait.
+  setenv("ZENOH_RUNTIME", "(rx: (worker_threads: 16), tx: (worker_threads: 16))", 0);
   zenoh::init_log_from_env_or("error");
-  return zenoh::Session::open(std::getenv("ZENOH_CONFIG") != nullptr
-                                  ? zenoh::Config::from_env()
-                                  : zenoh::Config::create_default());
+  zenoh::Config config = std::getenv("ZENOH_CONFIG") != nullptr ? zenoh::Config::from_env()
+                                                                : zenoh::Config::create_default();
+  // A client that has stopped reading blocks whoever replies to it once megabytes wait. Zenoh then
+  // closes its link, by default after 5 s. That must come before the watchdog ends the Core. A
+  // client on a slow link needs the time: it reads too, only not fast enough.
+  const double wait = std::min(watchdog_seconds / 2, 5.0);
+  config.insert_json5("transport/link/tx/queue/congestion_control/block/wait_before_close",
+                      std::format("{:.0f}", wait * 1e6));  // microseconds
+  // What Zenoh takes in before an operation's own limit is looked at. By default it is 1 GiB.
+  config.insert_json5("transport/link/rx/max_message_size", "16777216");
+  return zenoh::Session::open(std::move(config));
 }
 
 zenoh::Session::QueryableOptions complete() {
@@ -47,215 +73,48 @@ zenoh::Session::QueryableOptions complete() {
   return options;
 }
 
-}  // namespace
+// Three kinds of threads run this. Zenoh's receive requests and put them in the exchange. The API
+// thread answers them, and the tick thread applies orders and publishes. The two have a half each,
+// which the other cannot reach.
 
-struct Api::State {
-  // Whose request an operation takes: anyone's, even without a header, there being always a way
-  // to stop the robot. A client's, named in the header. Or only the holder of control's.
-  enum class From : std::uint8_t { Anyone, Client, Holder };
-  State(const Registry& nodes, MissionLibrary& library, const Identity& identity,
-        const Tree& fallback)
-      : registry{&nodes},
-        missions{&library},
-        catalog{nodes, library, identity},
-        trees{nodes, library},
-        flight{catalog.boot(), fallback},
-        prefix{"poseidon/" + identity.id + "/v1/"},
-        session{open()},
-        summaries{
-            publisher("status/summary", msg::Summary{}, zenoh::Priority::Z_PRIORITY_DATA_HIGH)},
-        events{
-            publisher("status/events", msg::ChangeEventBatch{}, zenoh::Priority::Z_PRIORITY_DATA)},
-        alive{session.liveliness_declare_token(zenoh::KeyExpr{prefix + "alive"})} {
-    // serve answers in this order, and a command that applies holds the rest for a tick. So a
-    // stop is first: no queue of edits makes it wait. Then control, to take it from their sender.
-    add("execution/stop", &State::stop, From::Anyone);
-    add("authority/control", &State::control);
-    read<msg::GetIdentityRequest, msg::GetIdentityReply>("catalog/identity", catalog,
-                                                         &api::Catalog::identity);
-    read<msg::ListNodesRequest, msg::ListNodesReply>("catalog/nodes", catalog,
-                                                     &api::Catalog::nodes);
-    read<msg::ListTypesRequest, msg::ListTypesReply>("catalog/types", catalog,
-                                                     &api::Catalog::types);
-    read<msg::ListSavedTreesRequest, msg::ListSavedTreesReply>("library/list", trees,
-                                                               &api::Trees::list);
-    read<msg::GetSavedTreeRequest, msg::GetSavedTreeReply>("library/get", trees, &api::Trees::file);
-    read<msg::GetTreeRequest, msg::GetTreeReply>("tree/get", trees, &api::Trees::get);
-    add("tree/edit", &State::edit, From::Holder);
-    add("execution/start", &State::start, From::Holder);
-    add("execution/state", &State::state);
-    add("library/save", &State::save, From::Holder);  // the slow one, so nothing waits behind it
+// The tick thread's half, with the flight.
+struct TickSide {
+  TickSide(std::uint32_t boot, const Tree& fallback, const zenoh::Session& session,
+           const std::string& prefix, std::shared_ptr<Exchange> meeting)
+      : flight{boot, fallback},
+        exchange{std::move(meeting)},
+        summaries{publisher(session, prefix + "status/summary", msg::Summary{})},
+        events{publisher(session, prefix + "status/events", msg::ChangeEventBatch{})} {
+    exchange->publish({}, snapshot());
   }
 
-  [[nodiscard]] zenoh::Publisher publisher(const std::string& suffix,
-                                           const google::protobuf::Message& message,
-                                           zenoh::Priority priority) const {
+  // Both have one priority, so that Zenoh keeps the order: a summary comes after what it sums up.
+  static zenoh::Publisher publisher(const zenoh::Session& session, const std::string& key,
+                                    const google::protobuf::Message& message) {
     zenoh::Session::PublisherOptions options;
-    options.priority = priority;
-    options.encoding = encoding(message);
-    return session.declare_publisher(zenoh::KeyExpr{prefix + suffix}, std::move(options));
+    options.encoding = api::encoding(message);
+    return session.declare_publisher(zenoh::KeyExpr{key}, std::move(options));
   }
 
-  // An operation that a member of this answers.
-  template <class Request, class Reply>
-  void add(const std::string& suffix, void (State::*handle)(Engine&, const Request&, Reply&),
-           From from = From::Client) {
-    add<Request, Reply>(
-        suffix,
-        [this, handle](Engine& engine, const Request& request, Reply& reply) {
-          (this->*handle)(engine, request, reply);
-        },
-        from);
-  }
-  // One that a subject answers by itself, without the engine.
-  template <class Request, class Reply, class Subject, class Handle>
-  void read(const std::string& suffix, Subject& subject, Handle handle) {
-    add<Request, Reply>(
-        suffix, [&subject, handle](Engine& /*engine*/, const Request& request, Reply& reply) {
-          (subject.*handle)(request, reply);
-        });
-  }
-  // Declares one operation. A payload that is not its request gets an error reply, and a request
-  // without the two IDs gets INVALID_ARGUMENT, unless the operation is for anyone. An operation
-  // for the holder is refused to every other client while one holds control. Everything else
-  // gets what `handle` fills in. A start or an edit sent again under its request ID gets its first
-  // reply again. The reply is on the operation's own key, so that a query with a wildcard, which
-  // several Cores and several operations answer, gets every answer under its own name.
-  template <class Request, class Reply>
-  void add(const std::string& suffix, std::function<void(Engine&, const Request&, Reply&)> handle,
-           From from = From::Client) {
-    operations.emplace_back(
-        session.declare_queryable(zenoh::KeyExpr{prefix + suffix},
-                                  zenoh::channels::FifoChannel{kWaitingRequests}, complete()),
-        [this, handle = std::move(handle), from, key = prefix + suffix](Engine& engine,
-                                                                        zenoh::Query& query) {
-          Request request;
-          Reply reply;
-          const auto payload = query.get_payload();
-          if (!request.ParseFromString(payload ? payload->get().as_string() : std::string{})) {
-            zenoh::Query::ReplyErrOptions plain;
-            plain.encoding = zenoh::Encoding{"text/plain"};
-            query.reply_err("the payload is not a " + request.GetTypeName(), std::move(plain));
-            return;
-          }
-          if (from != From::Anyone && (request.header().client_id().size() != 16 ||
-                                       request.header().request_id().size() != 16)) {
-            refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
-                   "the header needs a client_id and a request_id");
-          } else if (from != From::Holder) {
-            handle(engine, request, reply);
-          } else if (!again(request.header(), key, reply)) {
-            if (!holder.empty() && holder != request.header().client_id()) {
-              refuse(*reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED,
-                     "another client holds control of this Core");
-            } else {
-              handle(engine, request, reply);
-            }
-            answered.back().second = reply.SerializeAsString();
-          }
-          zenoh::Query::ReplyOptions sent;
-          sent.encoding = encoding(reply);
-          query.reply(zenoh::KeyExpr{key}, reply.SerializeAsString(), std::move(sent));
-        });
+  void apply(Engine& engine) {
+    while (!flight.changed()) {
+      auto order = exchange->take();
+      if (!order) {
+        break;
+      }
+      order->taken = flight.apply(engine, std::move(order->command), order->client);
+      taken.push_back(*std::move(order));
+    }
   }
 
-  // A client that got no reply sends its command again, under the same request ID. True if this
-  // is such a request: the reply is then the one the first got, and nothing is done twice.
-  // False: the request is new, and the last of `answered` waits for its reply.
-  bool again(const msg::RequestHeader& header, const std::string& key,
-             google::protobuf::Message& reply) {
-    std::string asked = header.client_id() + header.request_id() + key;
-    const auto found = std::ranges::find(answered, asked, &decltype(answered)::value_type::first);
-    if (found != answered.end()) {
-      return reply.ParseFromString(found->second);
-    }
-    if (answered.size() == kRemembered) {
-      answered.pop_front();
-    }
-    answered.emplace_back(std::move(asked), std::string{});
-    return false;
+  [[nodiscard]] std::shared_ptr<const msg::GetMissionStateReply> snapshot() const {
+    auto now = std::make_shared<msg::GetMissionStateReply>();
+    flight.show(*now);
+    return now;
   }
-
-  // A running mission takes the edit first, or nothing changes.
-  void edit(Engine& engine, const msg::EditTreeRequest& request, msg::EditTreeReply& reply) {
-    auto made = trees.edit(request, reply);
-    if (!made) {
-      return;
-    }
-    const api::Taken taken = flight.apply(engine,
-                                          api::Edit{.library_id = request.library_id(),
-                                                    .revision = made->draft.revision,
-                                                    .tree = std::move(made->tree)},
-                                          request.header().client_id());
-    if (taken.code != msg::RESULT_CODE_OK) {
-      refuse(*reply.mutable_header(), taken.code, taken.why);
-      reply.clear_assigned();
-      return;
-    }
-    reply.set_live(taken.effect == msg::OUTCOME_APPLIED);
-    reply.set_revision(made->draft.revision);
-    trees.keep(request.library_id(), std::move(made->draft));
-  }
-
-  void save(Engine& /*engine*/, const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply) {
-    worked = missions->keeps();
-    trees.save(request, reply, api::running(flight.summary()));
-  }
-
-  // Control goes to the client the request names. Any client takes it for itself, which is also
-  // how a station takes over from one that is out of reach. Only the holder passes it on.
-  void control(Engine& engine, const msg::SetControlRequest& request, msg::SetControlReply& reply) {
-    const std::string& sender = request.header().client_id();
-    if (!request.holder().empty() && request.holder().size() != sender.size()) {
-      refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
-             "holder is a client ID or empty");
-    } else if (request.holder() != sender && holder != sender) {
-      refuse(*reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED,
-             "only the holder passes control on or gives it up");
-    } else if (request.holder() != holder) {
-      holder = request.holder();
-      flight.apply(engine, api::Handoff{holder}, sender);
-    }
-    reply.set_holder(holder);
-  }
-
-  void start(Engine& engine, const msg::StartMissionRequest& request,
-             msg::StartMissionReply& reply) {
-    const api::Draft* mission = trees.draft(request.library_id(), *reply.mutable_header());
-    if (mission == nullptr) {
-      return;
-    }
-    reply.set_revision(mission->revision);
-    auto tree = compile(mission->def, *registry);
-    if (!tree) {
-      invalid(*reply.mutable_header(), tree.error());
-      return;
-    }
-    const api::Taken taken = flight.apply(engine,
-                                          api::Start{.library_id = request.library_id(),
-                                                     .revision = mission->revision,
-                                                     .name = mission->def.name,
-                                                     .tree = *std::move(tree)},
-                                          request.header().client_id());
-    if (taken.code != msg::RESULT_CODE_OK) {
-      refuse(*reply.mutable_header(), taken.code, taken.why);
-      reply.set_active_library_id(taken.running);
-      return;
-    }
-    reply.set_outcome(taken.effect);
-  }
-  void stop(Engine& engine, const msg::StopMissionRequest& request, msg::StopMissionReply& reply) {
-    reply.set_outcome(flight.apply(engine, api::Stop{}, request.header().client_id()).effect);
-  }
-  // NOLINTNEXTLINE(readability-make-member-function-const)
-  void state(Engine& /*engine*/, const msg::GetMissionStateRequest& /*request*/,
-             msg::GetMissionStateReply& reply) {
-    *reply.mutable_summary() = flight.summary();
-    reply.set_controller(holder);
-  }
-
-  // Sends the tick's change events if it has any, and the summary if it is due.
-  void send(double now, const msg::ChangeEventBatch& batch) {
+  // Sends the tick's change events if it has any, and the summary if it is due. Then the clients
+  // whose orders it took get their replies, so that what they read next is at least as new.
+  void publish(double now, const msg::ChangeEventBatch& batch) {
     if (batch.events_size() > 0) {
       events.put(batch.SerializeAsString());
     }
@@ -267,53 +126,377 @@ struct Api::State {
       published = summary;
       summarized = now;
     }
+    // Not every order that changes the mission makes an event: a stop just before the fallback
+    // tree's first tick makes none.
+    const bool changed = batch.events_size() > 0 || !taken.empty();
+    exchange->publish(std::exchange(taken, {}), changed ? snapshot() : nullptr);
+  }
+
+  api::Flight flight;
+  std::vector<api::Order> taken;  // since the last tick
+  msg::Summary published;         // the last one sent
+  double summarized = -std::numeric_limits<double>::infinity();
+  std::shared_ptr<Exchange> exchange;
+  zenoh::Publisher summaries;
+  zenoh::Publisher events;
+};
+
+// The API thread's half: the trees, who holds control and the replies it gave. What it knows of the
+// flight is the snapshot that the last tick left in the exchange.
+struct ApiSide {
+  template <class Reply>
+  using Then = std::move_only_function<void(const api::Taken&, Reply&)>;
+  // What a command still needs once its request is checked: the tick, and then what completes the
+  // reply.
+  template <class Reply>
+  struct Step {
+    api::Command command;
+    Then<Reply> then;
+  };
+
+  ApiSide(const Registry& nodes, MissionLibrary& library, const api::Catalog& about,
+          const zenoh::Session& network, std::string keys, std::shared_ptr<Exchange> meeting,
+          std::function<void()> beat, std::function<void()> on_record)
+      : registry{&nodes},
+        catalog{&about},
+        trees{nodes, library},
+        exchange{std::move(meeting)},
+        recorded{std::move(on_record)},
+        prefix{std::move(keys)},
+        session{&network} {
+    declare_stop();
+    declare_identity();
+    command(&ApiSide::control, From::Client, Exchange::Turn::First);
+    read<msg::ListNodesRequest, msg::ListNodesReply>(*catalog, &api::Catalog::nodes);
+    read<msg::ListTypesRequest, msg::ListTypesReply>(*catalog, &api::Catalog::types);
+    read<msg::ListSavedTreesRequest, msg::ListSavedTreesReply>(trees, &api::Trees::list);
+    read<msg::GetSavedTreeRequest, msg::GetSavedTreeReply>(trees, &api::Trees::file);
+    read<msg::GetTreeRequest, msg::GetTreeReply>(trees, &api::Trees::get);
+    command(&ApiSide::edit);
+    command(&ApiSide::start);
+    command(&ApiSide::save);
+    read<msg::GetMissionStateRequest, msg::GetMissionStateReply>(*this, &ApiSide::state);
+    thread = std::jthread{
+        [this, beat = std::move(beat)](const std::stop_token& ended) { answer(ended, beat); }};
+  }
+  ApiSide(const ApiSide&) = delete;
+  ApiSide& operator=(const ApiSide&) = delete;
+  ApiSide(ApiSide&&) = delete;
+  ApiSide& operator=(ApiSide&&) = delete;
+  ~ApiSide() {
+    thread.request_stop();
+    thread.join();
+    operations.clear();
+    exchange->close();  // a query must not outlive the session
+  }
+
+  // The API thread. A request that throws is answered with nothing, and the next one is served.
+  void answer(const std::stop_token& ended, const std::function<void()>& beat) {
+    while (!ended.stop_requested()) {
+      beat();
+      try {
+        if (auto work = exchange->next(ended, kPatience)) {
+          (*work)();
+        }
+      } catch (const std::exception& error) {
+        std::cerr << "api: a request failed: " << error.what() << '\n';
+      } catch (...) {
+        std::cerr << "api: a request failed\n";
+      }
+    }
+  }
+
+  // Declares an operation: Zenoh calls back on a thread of its own.
+  void listen(const std::string& key, auto callback) {
+    const std::scoped_lock making{handover()};
+    operations.push_back(session->declare_queryable(
+        zenoh::KeyExpr{key},
+        [callback = std::move(callback)](const zenoh::Query& query) {
+          hand_over();
+          callback(query);
+          hand_over();
+        },
+        [] { hand_over(); }, complete()));
+  }
+  // Declares the operation of that request, whose label in triton.proto has its key and the size it
+  // takes. `handle` gets a call whose request is read, on the API thread. A request too large, or
+  // one too many, is refused on Zenoh's thread, which must do no more than that: a stop may come
+  // behind on the same connection.
+  template <class Request, class Reply, class Handle>
+  void declare(Exchange::Turn turn, Handle handle) {
+    const std::string key = prefix + api::Call<Request, Reply>::label().key();
+    listen(key, [exchange = exchange, handle, turn, key,
+                 operation = operations.size()](const zenoh::Query& query) {
+      api::Call<Request, Reply> call{query.clone(), key};
+      if (!call.fits()) {
+        return;
+      }
+      const std::size_t bytes = call.bytes();
+      if (!exchange->receive(
+              {.operation = operation,
+               .bytes = bytes,
+               .turn = turn,
+               .answer = [handle, call = std::move(call)](std::uint64_t stops) mutable {
+                 if (call.read()) {
+                   handle(std::move(call), stops);
+                 }
+               }})) {
+        api::Call<Request, Reply>{query.clone(), key}.refuse(
+            msg::RESULT_CODE_BUSY, "too many requests wait for this Core: ask again");
+      }
+    });
+  }
+  // A stop needs neither the API thread nor a header: there is always a way to stop the robot. Only
+  // its reply does, which also says that a restart will not find the mission in flight.
+  void declare_stop() {
+    using Stop = api::Call<msg::StopMissionRequest, msg::StopMissionReply>;
+    const std::string key = prefix + Stop::label().key();
+    listen(key, [exchange = exchange, recorded = recorded, key](const zenoh::Query& query) {
+      Stop call{query.clone(), key};
+      call.read_or_clear();
+      const std::size_t bytes = call.bytes();
+      std::string client = call.request.header().client_id();
+      exchange->stop({.command = api::Stop{},
+                      .client = std::move(client),
+                      .finish =
+                          [call = std::move(call), recorded](const api::Taken& taken) mutable {
+                            recorded();
+                            call.reply.set_outcome(taken.effect);
+                            call.send();
+                          },
+                      .taken = {},
+                      .bytes = bytes});
+    });
+  }
+
+  // Answered on Zenoh's thread as well: a client asks this first, also one that wants to stop.
+  void declare_identity() {
+    using Identity = api::Call<msg::GetIdentityRequest, msg::GetIdentityReply>;
+    const std::string key = prefix + Identity::label().key();
+    msg::GetIdentityReply known;
+    catalog->identity({}, known);
+    listen(key, [known = std::move(known), key](const zenoh::Query& query) {
+      Identity call{query.clone(), key};
+      if (call.fits() && call.read() && named(call)) {
+        call.reply = known;
+        call.send();
+      }
+    });
+  }
+
+  // Whether the header has the two IDs. If not, says so to the client.
+  static bool named(auto& call) {
+    const msg::RequestHeader& header = call.request.header();
+    if (header.client_id().size() == 16 && header.request_id().size() == 16) {
+      return true;
+    }
+    call.refuse(msg::RESULT_CODE_INVALID_ARGUMENT, "the header needs a client_id and a request_id");
+    return false;
+  }
+
+  // An operation that needs no tick, for any client that names itself.
+  template <class Request, class Reply, class Subject, class Handle>
+  void read(Subject& subject, Handle handle) {
+    declare<Request, Reply>(Exchange::Turn::Any, [&subject, handle](api::Call<Request, Reply> call,
+                                                                    std::uint64_t /*stops*/) {
+      if (named(call)) {
+        (subject.*handle)(call.request, call.reply);
+        call.send();
+      }
+    });
+  }
+
+  // An operation that changes something. One for the holder of control is refused to every other
+  // client while one holds it. A client that got no reply sends its command again, under the same
+  // request ID: it then gets the reply the first got, and nothing is done twice.
+  enum class From : std::uint8_t { Client, Holder };
+  template <class Request, class Reply>
+  void command(std::optional<Step<Reply>> (ApiSide::*handle)(const Request&, Reply&),
+               From from = From::Holder, Exchange::Turn turn = Exchange::Turn::Command) {
+    declare<Request, Reply>(
+        turn, [this, handle, from](api::Call<Request, Reply> call, std::uint64_t stops) {
+          if (!named(call)) {
+            return;
+          }
+          const std::string client = call.request.header().client_id();
+          std::string asked = client + call.request.header().request_id() + call.key;
+          if (const std::string* before = replies.find(asked)) {
+            call.reply.ParseFromString(*before);
+            call.send();
+            return;
+          }
+          if (from == From::Holder && !holder.empty() && holder != client) {
+            call.refuse(msg::RESULT_CODE_PERMISSION_DENIED,
+                        "another client holds control of this Core");
+            return;
+          }
+          auto step = (this->*handle)(call.request, call.reply);
+          if (!step) {
+            conclude(std::move(asked), call);
+            return;
+          }
+          exchange->send({.command = std::move(step->command),
+                          .client = client,
+                          .stops = stops,
+                          .finish =
+                              [this, then = std::move(step->then), asked = std::move(asked),
+                               call = std::move(call)](const api::Taken& taken) mutable {
+                                then(taken, call.reply);
+                                conclude(std::move(asked), call);
+                              },
+                          .taken = {}});
+        });
+  }
+  // Sends the reply, and remembers it if doing the same again would do more. A refusal left all as
+  // it was, but for a start that a stop overtook: that one must not start on its second try.
+  void conclude(std::string asked, const auto& call) {
+    const msg::ResultCode code = call.reply.header().code();
+    if (code == msg::RESULT_CODE_OK || code == msg::RESULT_CODE_STOPPED) {
+      replies.keep(std::move(asked), call.reply.SerializeAsString());
+    }
+    call.send();
+  }
+
+  // A running mission takes the edit first, or nothing changes.
+  std::optional<Step<msg::EditTreeReply>> edit(const msg::EditTreeRequest& request,
+                                               msg::EditTreeReply& reply) {
+    // Only a start makes a mission run, and none is under way: no other command is.
+    const std::uint32_t flying = api::running(exchange->snapshot()->summary());
+    auto made = trees.edit(request, reply, flying);
+    if (!made) {
+      return std::nullopt;
+    }
+    const std::uint32_t mission = request.library_id();
+    api::Edit live{
+        .library_id = mission, .revision = made->draft.revision, .tree = std::move(made->tree)};
+    Then<msg::EditTreeReply> then = [this, mission, draft = std::move(made->draft)](
+                                        const api::Taken& taken,
+                                        msg::EditTreeReply& answer) mutable {
+      if (taken.code != msg::RESULT_CODE_OK) {
+        refuse(*answer.mutable_header(), taken.code, taken.why);
+        answer.clear_assigned();
+        return;
+      }
+      answer.set_live(taken.effect == msg::OUTCOME_APPLIED);
+      answer.set_revision(draft.revision);
+      trees.keep(mission, std::move(draft));
+    };
+    if (flying != mission) {
+      then({}, reply);
+      return std::nullopt;
+    }
+    return Step<msg::EditTreeReply>{.command = std::move(live), .then = std::move(then)};
+  }
+
+  // NOLINTNEXTLINE(readability-make-member-function-const): `command` takes one that may change it
+  std::optional<Step<msg::StartMissionReply>> start(const msg::StartMissionRequest& request,
+                                                    msg::StartMissionReply& reply) {
+    const auto mission = trees.draft(request.library_id(), *reply.mutable_header());
+    if (!mission) {
+      return std::nullopt;
+    }
+    reply.set_revision(mission->revision);
+    auto tree = compile(mission->def, *registry);
+    if (!tree) {
+      invalid(*reply.mutable_header(), tree.error());
+      return std::nullopt;
+    }
+    return Step<msg::StartMissionReply>{
+        .command = api::Start{.library_id = request.library_id(),
+                              .revision = mission->revision,
+                              .tree = *std::move(tree)},
+        .then = [this](const api::Taken& taken, msg::StartMissionReply& answer) {
+          recorded();
+          if (taken.code != msg::RESULT_CODE_OK) {
+            refuse(*answer.mutable_header(), taken.code, taken.why);
+            answer.set_active_library_id(taken.running);
+          } else {
+            answer.set_outcome(taken.effect);
+          }
+        }};
+  }
+
+  // Compiled, and synced to disk, here: the tick takes no part in it.
+  std::optional<Step<msg::SaveTreeReply>> save(const msg::SaveTreeRequest& request,
+                                               msg::SaveTreeReply& reply) {
+    trees.save(request, reply, api::running(exchange->snapshot()->summary()));
+    return std::nullopt;
+  }
+
+  // Control goes to the client the request names. Any client takes it for itself, which is also
+  // how a station takes over from one that is out of reach. Only the holder passes it on.
+  std::optional<Step<msg::SetControlReply>> control(const msg::SetControlRequest& request,
+                                                    msg::SetControlReply& reply) {
+    const std::string& sender = request.header().client_id();
+    if (!request.holder().empty() && request.holder().size() != sender.size()) {
+      refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
+             "holder is a client ID or empty");
+    } else if (request.holder() != sender && holder != sender) {
+      refuse(*reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED,
+             "only the holder passes control on or gives it up");
+    } else if (request.holder() != holder) {
+      holder = request.holder();
+      exchange->send(
+          {.command = api::Handoff{holder}, .client = sender, .finish = {}, .taken = {}});
+    }
+    reply.set_holder(holder);
+    return std::nullopt;  // the reply need not wait for the event
+  }
+
+  void state(const msg::GetMissionStateRequest& /*request*/, msg::GetMissionStateReply& reply) {
+    reply = *exchange->snapshot();
+    reply.set_controller(holder);
   }
 
   const Registry* registry;
-  const MissionLibrary* missions;
-  api::Catalog catalog;
+  const api::Catalog* catalog;
   api::Trees trees;
-  api::Flight flight;
-  msg::Summary published;  // the last one sent
-  std::string holder;      // the client that holds control. Empty: nobody, so anyone commands
-  // The last starts and edits, each as client ID + request ID + key, and the reply it got.
-  std::deque<std::pair<std::string, std::string>> answered;
-  // A file was compiled and perhaps written since the last tick. The next save waits for the tick:
-  // several in one could take all the time the watchdog gives it.
-  bool worked = false;
-  double summarized = -std::numeric_limits<double>::infinity();
+  std::string holder;    // the client that holds control. Empty: nobody, so anyone commands
+  api::Replies replies;  // by client ID + request ID + key
+  // Shared with the callbacks, one of which may still run when its queryable is gone.
+  std::shared_ptr<Exchange> exchange;
+  std::function<void()> recorded;
   std::string prefix;
+  const zenoh::Session* session;
+  std::vector<zenoh::Queryable<void>> operations;
+  std::jthread thread;
+};
+}  // namespace
+
+struct Api::State {
+  State(const Registry& registry, MissionLibrary& library, const Identity& identity,
+        const Tree& fallback, double watchdog_seconds, std::function<void()> beat,
+        std::function<void()> recorded)
+      : catalog{registry, library, identity},
+        prefix{"poseidon/" + identity.id + "/v1/"},
+        session{open(watchdog_seconds)},
+        tick{catalog.boot(), fallback, session, prefix, exchange},
+        api{registry, library,  catalog,         session,
+            prefix,   exchange, std::move(beat), std::move(recorded)},
+        alive{session.liveliness_declare_token(zenoh::KeyExpr{prefix + "alive"})} {}
+
+  api::Catalog catalog;
+  std::string prefix;
+  std::shared_ptr<Exchange> exchange = std::make_shared<Exchange>();
   zenoh::Session session;
-  zenoh::Publisher summaries;
-  zenoh::Publisher events;
+  TickSide tick;
+  ApiSide api;
   zenoh::LivelinessToken alive;
-  std::vector<std::pair<Queryable, std::function<void(Engine&, zenoh::Query&)>>> operations;
 };
 
 Api::Api(const Registry& registry, MissionLibrary& library, const Identity& identity,
-         const Tree& fallback)
-    : state_{std::make_unique<State>(registry, library, identity, fallback)} {}
+         const Tree& fallback, double watchdog_seconds, std::function<void()> beat,
+         std::function<void()> recorded)
+    : state_{std::make_unique<State>(registry, library, identity, fallback, watchdog_seconds,
+                                     std::move(beat), std::move(recorded))} {}
 
 Api::~Api() = default;
 
-std::string Api::mission() const { return state_->flight.mission(); }
+void Api::apply(Engine& engine) { state_->tick.apply(engine); }
 
-void Api::serve(Engine& engine) {
-  for (auto& [waiting, answer] : state_->operations) {
-    while (!state_->flight.changed() && !state_->worked) {
-      auto query = waiting.handler().try_recv();
-      if (!std::holds_alternative<zenoh::Query>(query)) {
-        break;
-      }
-      answer(engine, std::get<zenoh::Query>(query));
-    }
-  }
-}
-
-void Api::publish(double now, std::optional<Status> result, const std::vector<Event>& events,
-                  bool active) {
-  state_->worked = false;
-  state_->send(now, state_->flight.record(result, events, active));
+void Api::publish(double now, const std::vector<Event>& events) {
+  TickSide& tick = state_->tick;
+  tick.publish(now, tick.flight.record(events));
 }
 
 }  // namespace poseidon

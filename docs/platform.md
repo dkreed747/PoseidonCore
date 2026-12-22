@@ -239,16 +239,30 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   run.
 - `track` under `core:` lists the telemetry keys that `poseidon-core <mission.yaml> <track.csv>`
   records every tick: `track: [nav.position, nav.depth]`. A key is a number, a bool,
-  written 0 or 1, or a struct of them with a column per field: `nav.position.north`. Without it the
+  written 0 or 1, or a struct of them with a column per field, at any depth: `nav.position.north`.
+  A key's cells are empty while it has no value or one past its max age, and the Core
+  names each key that had none in the whole flight. Without `track` the
   track has the time and the running behavior only, the Core says so, and `demo/plot.py` has no
   position to draw. A Core that serves the API ignores it.
-- `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends
-  itself: 2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A node or an output that blocks would otherwise leave a Core that answers
-  nobody, a stop included.
+- `real_time: true` under `core:` has `poseidon-core <mission.yaml> <track.csv> <platform.yaml>`
+  tick ten times a second by the clock, as a Core that serves the API always does. Set it when an Io
+  has a thread of its own, such as one for a real device: without it the ticks run as fast as the
+  machine, and what the device said is past its max age at once. Nobody can stop such a flight but by
+  ending the process, so it is for the bench and for CI, not for the water.
+- `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends itself:
+  2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A client
+  that stops reading its replies loses its link after half of it, 5 s at most, so more seconds help
+  a client on a slow link. The thread that answers clients has five times as long, and
+  so has a Core that was told to end and waits for a save or an Io. A node or an output that blocks
+  would otherwise leave a Core that answers nobody, a stop included.
 - `state` under `core:` is a folder, beside the file unless absolute, where the Core records the
   mission in flight. A Core that starts and finds the record was interrupted: it raises a fault,
-  names the mission in its log, and flies the fallback tree, or waits with `restart: idle`. Without `state` it starts idle and
-  remembers nothing.
+  names the mission in its log, and flies the fallback tree, or waits with `restart: idle`. It does
+  so for three restarts in a row. At the fourth it stays idle, and the log says so. To go on from
+  there, start a mission. A new mission begins the count again, and so do 10 s without a restart.
+  Without `state` the Core starts idle and remembers nothing.
+- A mission is refused while its fallback tree cannot be made, such as when a device that one of its
+  nodes opens is missing. The refusal says which node and why.
 - `comms.connected` is true within 1 m of the surface, so always on a surface vehicle.
 - An unknown setting, a value of the wrong shape, a negative depth, rate, power or capacity, a
   `turn_rate` of 0, a `min_speed` above `max_speed`, or a `battery` outside 0 to 1 fails at startup.
@@ -273,6 +287,10 @@ sim:
 - While it is nearer than `detector_range`, over the ground and whatever the vehicle's depth, each tick
   reports it on `detector.contact`, as it is and without noise. Out of range the report ages out in 1 s.
   Read it with an `In<std::optional<marine::Contact>>`, which is empty then.
+- To see what the vehicle reported, list it in the track:
+  `core: { track: [nav.position, nav.geo_position, detector.contact] }`. The contact's cells are filled from the
+  first report until 1 s after the last. `nav.geo_position` is where the vehicle is in the contact's own
+  terms, latitude and longitude.
 - **Two Cores see one target** when both files have the same `target` with a `starts`. Each Core starts
   at a time of its own, so without `starts` each has its target somewhere else. `starts` goes by the
   computers' clocks, may be up to a year ago, and before it the target waits at its start.

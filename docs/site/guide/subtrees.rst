@@ -29,9 +29,14 @@ An input                                               Is
 =====================================================  =============================================
 ``seconds: float``                                     Required
 ``radius: { type: float, default: 10 }``               10 when a mission leaves it out
-``depth: { type: optional<float> }``                   Nothing when a mission leaves it out. Here it
-                                                       lets a surface vehicle use the subtree
+``depth: { type: optional<float> }``                   May be left out. The port inside is then left
+                                                       out too: it takes its default, reads nothing
+                                                       if it is optional, or is refused. Here it lets
+                                                       a surface vehicle use the subtree
 =====================================================  =============================================
+
+To give an optional input nothing, whatever the default of the port inside, a mission writes ``~``:
+:doc:`ports`.
 
 The type is the one that the port inside has: :doc:`ports` has those of the keys, and
 ``poseidon nodes`` prints every port's. A ``description`` is for whoever uses it.
