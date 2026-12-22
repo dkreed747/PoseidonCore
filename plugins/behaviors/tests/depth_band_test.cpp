@@ -51,14 +51,17 @@ TEST(InsideDepthBand, ADepthNobodyReportsIsABreach) {
 
 TEST(InsideDepthBand, ABandThatCannotBeMeantIsRefused) {
   const std::string upside_down = "a band whose shallowest depth is less than its deepest";
-  const std::string above = "a band at or below the surface: depth is positive down";
-  const std::string unreal = "a band in real numbers";
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double infinity = std::numeric_limits<double>::infinity();
   const std::vector<std::pair<DepthBand, std::string>> bad{
       {{.shallowest = 20, .deepest = 5}, upside_down},
       {{.shallowest = 5, .deepest = 5}, upside_down},
-      {{.shallowest = {}, .deepest = -20}, above},
-      {{.shallowest = std::numeric_limits<double>::quiet_NaN(), .deepest = {}}, unreal},
-      {{.shallowest = {}, .deepest = std::numeric_limits<double>::infinity()}, unreal},
+      {{.shallowest = -5, .deepest = 20},
+       "a band whose 'shallowest' is 0 or more: depth is positive down"},
+      {{.shallowest = {}, .deepest = -20},
+       "a band whose 'deepest' is 0 or more: depth is positive down"},
+      {{.shallowest = nan, .deepest = 20}, "a band whose 'shallowest' is a real number"},
+      {{.shallowest = 5, .deepest = infinity}, "a band whose 'deepest' is a real number"},
       {{}, "a band with a shallowest or a deepest depth"},
   };
   for (const auto& [band, why] : bad) {
