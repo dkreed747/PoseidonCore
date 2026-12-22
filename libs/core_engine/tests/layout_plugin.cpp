@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <memory>
 
 #include "poseidon/registry.hpp"
 
@@ -25,4 +26,16 @@ class Reads : public poseidon::Condition {
 };
 }  // namespace example
 
-POSEIDON_PLUGIN(registry) { registry.add<example::Reads>(NODE, ""); }
+POSEIDON_PLUGIN(registry) {
+#ifdef WITH_IO
+  registry.add(poseidon::IoManifest{
+      .name = "sonar",
+      .description = "",
+      .telemetry = {},
+      .commands = {},
+      .make = [](poseidon::Ingest& /*ingest*/, const poseidon::Settings& /*settings*/) {
+        return std::make_unique<poseidon::Io>();
+      }});
+#endif
+  registry.add<example::Reads>(NODE, "");
+}

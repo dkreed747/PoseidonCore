@@ -108,7 +108,7 @@ std::expected<Value, std::string> list_from(const v1::ValueList& sent, const Typ
   for (const v1::Value& item : sent.items()) {
     auto read = from_wire(item, item_of(type));
     if (!read) {
-      return read;
+      return std::unexpected{detail::in_field(std::format("[{}]", list.size()), read.error())};
     }
     list.push_back(*std::move(read));
   }
@@ -128,7 +128,7 @@ std::expected<Value, std::string> struct_from(const v1::ValueList& sent, const T
     }
     auto read = from_wire(item, field.type);
     if (!read) {
-      return std::unexpected{std::format("field '{}' {}", field.name, read.error())};
+      return std::unexpected{detail::in_field(field.name, read.error())};
     }
     record.push_back({.name = field.name, .value = *std::move(read)});
   }
