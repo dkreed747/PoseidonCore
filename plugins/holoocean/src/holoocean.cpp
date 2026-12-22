@@ -33,6 +33,9 @@ constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
 constexpr std::chrono::milliseconds kRetry{50};  // before a greeting that was refused goes again
 constexpr std::chrono::seconds kGreeting{2};     // the longest wait for the platform at the start
 constexpr std::chrono::seconds kLost{1};         // without telemetry before the adapter says so
+// What the bridge's HoveringAUV can do. It turns on the spot, at up to 24 degrees/s.
+constexpr double kMinSpeed = 0;
+constexpr double kTurnRate = 20;
 constexpr double kNone = std::numeric_limits<double>::quiet_NaN();  // not commanded
 
 struct Address {
@@ -197,6 +200,8 @@ class HoloOcean final : public poseidon::Io {
     ingest_->push("nav.heading", heading);
     ingest_->push("nav.speed", speed);
     ingest_->push("autopilot.engaged", engaged);
+    ingest_->push("autopilot.min_speed", kMinSpeed);
+    ingest_->push("autopilot.turn_rate", kTurnRate);
     ingest_->push("engineering.battery", battery);
     ingest_->push("payload.active", payload);
     ingest_->push("comms.connected", connected);

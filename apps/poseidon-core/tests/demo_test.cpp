@@ -8,6 +8,7 @@
 #include <iterator>
 #include <list>
 #include <map>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -96,11 +97,11 @@ void did_its_job(const Flight& flight, const std::map<std::string, int, std::les
       EXPECT_LT(range.back(), radius);
     } else if (behavior.type == "Loiter") {
       const auto radius = port<double>(behavior, "radius", Type::Float);
-      const double mean =
-          std::ranges::fold_left(range, 0.0, std::plus{}) / static_cast<double>(range.size());
-      EXPECT_NEAR(mean, radius, 2) << "it did not hold its circle";
-      EXPECT_LT(furthest, radius + 5);
-      EXPECT_GT(std::ranges::min(range), radius - 6);
+      // It starts wherever the behavior before it ended. The second half is flown on the circle.
+      const auto half = static_cast<std::ptrdiff_t>(range.size() / 2);
+      const auto [nearest, widest] = std::ranges::minmax(range | std::views::drop(half));
+      EXPECT_NEAR(nearest, radius, 0.5) << "it did not hold its circle";
+      EXPECT_NEAR(widest, radius, 0.5) << "it did not hold its circle";
     }
   }
   EXPECT_EQ(flown, count);

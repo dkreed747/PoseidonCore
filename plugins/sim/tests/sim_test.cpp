@@ -126,6 +126,26 @@ TEST_F(SimTest, TurnsTheShortWayAtALimitedRate) {
   EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 20);
 }
 
+TEST_F(SimTest, BelowItsSlowestSteeringSpeedItNeitherTurnsNorDivesButComesUp) {
+  make({{"min_speed", 0.7}, {"depth", 2.0}, {"current", Floats{0.1, -0.2}}});
+  EXPECT_EQ(world.at<double>("autopilot.min_speed"), 0.7);
+  EXPECT_EQ(world.at<double>("autopilot.turn_rate"), 10);
+  EXPECT_EQ(world.at<marine::Velocity2D>("nav.current"),
+            (marine::Velocity2D{.north = 0.1, .east = -0.2}));
+  world.commanded = {
+      {"autopilot.heading", 90.0}, {"autopilot.speed", 0.6}, {"autopilot.depth", 5.0}};
+  run(10);
+  EXPECT_EQ(world.at<double>("nav.heading"), 0);
+  EXPECT_EQ(world.depth(), 2);
+  world.commanded["autopilot.speed"] = 0.7;
+  run(10);
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 90);
+  EXPECT_DOUBLE_EQ(world.depth(), 5);
+  world.commanded = {{"autopilot.speed", 0.0}, {"autopilot.depth", 0.0}};  // the failsafes
+  run(15);
+  EXPECT_DOUBLE_EQ(world.depth(), 0);
+}
+
 TEST_F(SimTest, ASetpointThatIsNotANumberCountsAsNotCommanded) {
   make({{"depth", 5.0}});
   world.commanded = {{"autopilot.heading", 90.0}, {"autopilot.speed", 1.0}};
@@ -232,12 +252,15 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
                  "its fields are north, east");
   }
   EXPECT_THROW(make({{"current", Floats{0.5}}}), std::invalid_argument);
-  for (const char* rate : {"depth", "max_speed", "acceleration", "turn_rate", "dive_rate",
-                           "battery", "battery_wh", "hotel_w", "payload_w", "propulsion_w"}) {
+  for (const char* rate :
+       {"depth", "max_speed", "min_speed", "acceleration", "turn_rate", "dive_rate", "battery",
+        "battery_wh", "hotel_w", "payload_w", "propulsion_w"}) {
     EXPECT_THROW(make({{rate, -1.0}}), std::invalid_argument) << rate;
   }
   EXPECT_THROW(make({{"battery", 5.0}}), std::invalid_argument);
   EXPECT_THROW(make({{"battery_wh", 0.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"turn_rate", 0.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"min_speed", 3.0}}), std::invalid_argument);  // above max_speed
   const double nan = std::numeric_limits<double>::quiet_NaN();
   EXPECT_THROW(make({{"heading", nan}}), std::invalid_argument);
   EXPECT_THROW(make({{"start", LocalPosition2D{.north = 0, .east = nan}}}), std::invalid_argument);

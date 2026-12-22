@@ -34,6 +34,7 @@ poseidon::Settings defaults() {
       {"current", Floats{0, 0}},  // ocean current [north, east], m/s
       {"max_speed", 2.0},         // m/s through the water
       {"acceleration", 0.5},      // m/s^2
+      {"min_speed", 0.0},         // m/s: slower than this it neither turns nor dives
       {"turn_rate", 10.0},        // degrees/s
       {"battery", 1.0},           // starting charge, 0 to 1
       {"battery_wh", 500.0},      // capacity
@@ -97,10 +98,13 @@ poseidon::Settings merged(const poseidon::Settings& given) {
     const auto* number = std::get_if<double>(&*fitted);
     if (number != nullptr &&
         ((*number < 0 && name != "heading") || (*number > 1 && name == "battery") ||
-         (*number == 0 && name == "battery_wh"))) {
+         (*number == 0 && (name == "battery_wh" || name == "turn_rate")))) {
       throw std::invalid_argument("sim: setting '" + name + "' is out of range");
     }
     known->second = *std::move(fitted);
+  }
+  if (std::get<double>(all.at("min_speed")) > std::get<double>(all.at("max_speed"))) {
+    throw std::invalid_argument("sim: setting 'min_speed' is above 'max_speed'");
   }
   return all;
 }
@@ -149,12 +153,17 @@ class Sim final : public poseidon::Io {
     payload_ = engaged_ && payload != nullptr && std::get<bool>(*payload);
 
     speed_ = approach(speed_, std::clamp(speed, 0.0, num("max_speed")), num("acceleration") * step);
-    // The short way round, then back into [0, 360).
-    heading_ =
-        wrapped(approach(heading_, heading_ + std::remainder(turn, 360), num("turn_rate") * step));
+    // Rudder and fins work on the water that flows past them. The margin is for rounding.
+    const bool steers = speed_ > num("min_speed") - 1e-9;
+    if (steers) {  // the short way round, then back into [0, 360)
+      heading_ = wrapped(
+          approach(heading_, heading_ + std::remainder(turn, 360), num("turn_rate") * step));
+    }
     if (kDives) {
-      const double depth = engaged_ ? wanted("autopilot.depth", depth_) : 0;
-      depth_ = approach(depth_, std::max(depth, 0.0), num("dive_rate") * step);
+      const double depth = std::max(engaged_ ? wanted("autopilot.depth", depth_) : 0, 0.0);
+      if (steers || depth < depth_) {  // it floats, so it always comes up
+        depth_ = approach(depth_, depth, num("dive_rate") * step);
+      }
     }
     const double watts = num("hotel_w") + (payload_ ? num("payload_w") : 0) +
                          (num("propulsion_w") * speed_ * speed_ * speed_);
@@ -185,7 +194,10 @@ class Sim final : public poseidon::Io {
     }
     ingest_->push("nav.heading", heading_);
     ingest_->push("nav.speed", std::hypot(north, east));
+    ingest_->push("nav.current", marine::Velocity2D{.north = current[0], .east = current[1]});
     ingest_->push("autopilot.engaged", engaged_);
+    ingest_->push("autopilot.min_speed", num("min_speed"));
+    ingest_->push("autopilot.turn_rate", num("turn_rate"));
     ingest_->push("engineering.battery", battery_);
     ingest_->push("payload.active", payload_);
     ingest_->push("comms.connected", depth_ < 1);  // a radio: only at the surface

@@ -93,5 +93,8 @@ replaces a lost one, and either half can restart at any time.
 | Core to bridge | vehicle, heading, speed, depth, payload `0` or `1`. `nan` is not commanded | Every tick |
 | Bridge to Core | north, east, depth, heading, speed, engaged, battery, payload, connected | Every tick of the world, 30 Hz |
 
+The bridge does not say how its vehicle turns, nor the current (#221). So the Io reports the
+`HoveringAUV`'s `autopilot.min_speed` and `autopilot.turn_rate` itself, and no `nav.current`.
+
 HoloOcean has no battery or radio: the bridge stands in with the simulator's. Its own current hardly
 moves a vehicle, so the bridge asks it for a stronger one: `felt()` in `bridge/vehicle.py`.
