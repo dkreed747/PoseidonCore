@@ -136,13 +136,13 @@ class Sim final : public poseidon::Io {
   }
 
   void send(const poseidon::Commands& commands) override {
-    // A setpoint that is missing or not a number counts as not commanded.
+    // What is safe while nobody commands: stop, surface if it dives, hold the heading, payload off.
+    // Each command has its own, so a heading alone still turns a vehicle that can turn on the spot.
+    // A setpoint that is not a number counts as not commanded.
     const auto wanted = [&commands](std::string_view key, double otherwise) {
-      const Value* value = commands.get(key);
-      return value != nullptr && std::isfinite(std::get<double>(*value)) ? std::get<double>(*value)
-                                                                         : otherwise;
+      const double value = commands.value_or(key, otherwise);
+      return std::isfinite(value) ? value : otherwise;
     };
-    const Value* payload = commands.get("payload.enable");
     const double step = std::max(0.0, commands.now() - time_.value_or(commands.now()));
     time_ = commands.now();
 
@@ -152,7 +152,7 @@ class Sim final : public poseidon::Io {
     engaged_ = battery_ > 0 && (num("stop_at") == 0 || commands.now() < num("stop_at"));
     const double speed = engaged_ ? wanted("autopilot.speed", 0) : 0;
     const double turn = engaged_ ? wanted("autopilot.heading", heading_) - heading_ : 0;
-    payload_ = engaged_ && payload != nullptr && std::get<bool>(*payload);
+    payload_ = engaged_ && commands.value_or("payload.enable", false);
 
     speed_ = approach(speed_, std::clamp(speed, 0.0, num("max_speed")), num("acceleration") * step);
     // Rudder and fins work on the water that flows past them. The margin is for rounding.
@@ -162,7 +162,7 @@ class Sim final : public poseidon::Io {
           approach(heading_, heading_ + std::remainder(turn, 360), num("turn_rate") * step));
     }
     if (kDives) {
-      const double depth = std::max(engaged_ ? wanted("autopilot.depth", depth_) : 0, 0.0);
+      const double depth = std::max(engaged_ ? wanted("autopilot.depth", 0) : 0, 0.0);
       if (steers || depth < depth_) {  // it floats, so it always comes up
         depth_ = approach(depth_, depth, num("dive_rate") * step);
       }

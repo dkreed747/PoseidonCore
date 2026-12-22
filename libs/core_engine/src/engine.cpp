@@ -96,7 +96,20 @@ Engine::Engine(const Registry& registry, EventSink sink,
   }
 }
 
-Engine::~Engine() { stop(); }
+Engine::~Engine() {
+  stop();
+  send();
+}
+
+void Engine::send() {
+  for (const std::unique_ptr<Io>& output : ios_) {
+    try {
+      output->send(board_);
+    } catch (...) {
+      events_.emplace_back(Fault{.node = {}, .what = what()});
+    }
+  }
+}
 
 void Engine::push(std::string_view key, Value value) {
   const std::scoped_lock lock{mutex_};
@@ -270,6 +283,7 @@ void Engine::stop() {
   left_ = {};
   if (std::exchange(active_, false)) {
     halt(0, StopReason::MissionStopped);
+    board_.release();
   }
 }
 
@@ -311,18 +325,15 @@ std::optional<Status> Engine::tick(double now) {
     }
   }
 
-  for (const std::unique_ptr<Io>& output : ios_) {
-    try {
-      output->send(board_);
-    } catch (...) {
-      events_.emplace_back(Fault{.node = {}, .what = what()});
-    }
-  }
+  send();
 
   if (sink_) {
     sink_(now, events_);
   }
   events_.clear();
+  if (!active_) {
+    board_.release();  // what the last tick of a tree commanded was sent, and no more is
+  }
   return result;
 }
 

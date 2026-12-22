@@ -138,7 +138,7 @@ class NodeTest : TickContext {
     }
   }
 
-  // Whether the node wrote an output port in the last tick, or in a stop since.
+  // Whether the node wrote an output port in the last tick. False after a stop, which cannot write.
   [[nodiscard]] bool wrote(std::string_view port) const {
     return outputs_.contains(place(port, Port::Direction::Out));
   }

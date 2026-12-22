@@ -5,6 +5,7 @@
 
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <format>
 #include <iostream>
@@ -36,7 +37,15 @@ constexpr std::chrono::seconds kLost{1};         // without telemetry before the
 // What the bridge's HoveringAUV can do. It turns on the spot, at up to 24 degrees/s.
 constexpr double kMinSpeed = 0;
 constexpr double kTurnRate = 20;
-constexpr double kNone = std::numeric_limits<double>::quiet_NaN();  // not commanded
+
+// What the bridge is told to do. As made it is what is safe while nobody commands: stop, surface,
+// payload off, and hold the heading, which is what the bridge does with one that is no number.
+struct Setpoints {
+  double heading = std::numeric_limits<double>::quiet_NaN();
+  double speed = 0;
+  double depth = 0;
+  bool payload = false;
+};
 
 struct Address {
   std::string host = "host.docker.internal";  // the machine outside the Core's container
@@ -130,13 +139,13 @@ class HoloOcean final : public poseidon::Io {
     ingest_->push("autopilot.min_speed", kMinSpeed);
     ingest_->push("autopilot.turn_rate", kTurnRate);
     // The first tick must find the platform's keys: after a restart the fallback tree flies at
-    // once. The bridge answers whoever commands, so this commands nothing. The wait is longer than
+    // once. The bridge answers whoever commands, so this is what is safe. The wait is longer than
     // the bridge takes to let go of the Core that flew this vehicle before.
     const auto end = Clock::now() + kGreeting;
-    command(kNone, kNone, kNone, false);
+    command({});
     while (!publish(socket_.receive()) && Clock::now() < end) {
       std::this_thread::sleep_for(kRetry);
-      command(kNone, kNone, kNone, false);
+      command({});
     }
     listener_ = std::jthread{[this](const std::stop_token& stop) { listen(stop); }};
   }
@@ -144,18 +153,23 @@ class HoloOcean final : public poseidon::Io {
   // Sent every tick, also with nothing commanded: to the bridge it is the sign that the Core is
   // alive.
   void send(const poseidon::Commands& commands) override {
-    const auto wanted = [&commands](std::string_view key) {
-      const Value* value = commands.get(key);
-      return value != nullptr ? std::get<double>(*value) : kNone;
+    Setpoints wanted;
+    // A setpoint that is not a number counts as not commanded.
+    const auto take = [&commands](std::string_view key, double& setpoint) {
+      const double value = commands.value_or(key, setpoint);
+      setpoint = std::isfinite(value) ? value : setpoint;
     };
-    const Value* payload = commands.get("payload.enable");
-    command(wanted("autopilot.heading"), wanted("autopilot.speed"), wanted("autopilot.depth"),
-            payload != nullptr && std::get<bool>(*payload));
+    take("autopilot.heading", wanted.heading);
+    take("autopilot.speed", wanted.speed);
+    take("autopilot.depth", wanted.depth);
+    wanted.payload = commands.value_or("payload.enable", wanted.payload);
+    command(wanted);
   }
 
  private:
-  void command(double heading, double speed, double depth, bool payload) const {
-    socket_.send(std::format("{} {} {} {} {:d}", vehicle_, heading, speed, depth, payload));
+  void command(const Setpoints& wanted) const {
+    socket_.send(std::format("{} {} {} {} {:d}", vehicle_, wanted.heading, wanted.speed,
+                             wanted.depth, wanted.payload));
   }
 
   // Passes the telemetry on, and says when it stops and when it is back.

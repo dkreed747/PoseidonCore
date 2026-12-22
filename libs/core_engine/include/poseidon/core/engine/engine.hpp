@@ -69,6 +69,8 @@ class Engine final : public Ingest {
   Engine& operator=(const Engine&) = delete;
   Engine(Engine&&) = delete;
   Engine& operator=(Engine&&) = delete;
+  // Stops what is running and sends once more, so the last thing every Io hears is that nobody
+  // commands.
   ~Engine() override;
 
   // Telemetry from any thread. The latest sample per key is latched at the next tick, where a
@@ -95,7 +97,8 @@ class Engine final : public Ingest {
   // does not move a node to another parent: it is removed, and another is inserted with a new id.
   // False, and nothing changes, unless a mission is running and `tree` declares the same keys.
   bool edit(Tree tree);
-  // The operator's stop: ends whatever is running and goes idle. No fallback follows.
+  // The operator's stop: ends whatever is running, releases every command and goes idle. No
+  // fallback follows.
   void stop();
   // The tree kept ready to take over, one tick later, when a mission fails. It does not follow a
   // success or a stop, and nothing follows it. An empty tree: none.
@@ -115,7 +118,7 @@ class Engine final : public Ingest {
   // One cycle: latch telemetry, tick the tree, send commands, emit events. The caller owns the
   // clock and the wait between ticks. Returns the status of the root it ticked, or nothing when
   // idle. A mission ends when its root stops running. If it failed, the fallback tree is ticked
-  // from the next tick. Otherwise the engine is idle and commands decay to their failsafes.
+  // from the next tick. Otherwise the engine is idle, and the next send finds nothing commanded.
   std::optional<Status> tick(double now);
 
  private:
@@ -128,6 +131,7 @@ class Engine final : public Ingest {
     bool begun = false;  // it, or a node below it, may hold progress that forget would clear
   };
 
+  void send();  // to every Io. A throw is a fault, and the others still have theirs
   static Live make(const Tree::Node& node);
   static std::vector<Live> make(const Tree& tree);
   static void restore(const Tree& tree, std::vector<Live>& live, const Progress& from);

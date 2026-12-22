@@ -27,7 +27,7 @@ The port is                       ``value``  ``age``         ``tick``        ``b
 Bound to a key with a value       The value  Since written   When written    Yes
 Bound to a key that is too old    Null       Since written   When written    Yes
 Bound to a key never written      Null       Infinity        0               Yes
-Bound to a key at its failsafe    The value  Infinity        0               Yes
+A command, after its tree ended   Null       Infinity        0               Yes
 A literal, bound or the default   The value  0               1               Yes
 Left unbound                      Null       Infinity        0               No
 ================================  =========  ==============  ==============  =========

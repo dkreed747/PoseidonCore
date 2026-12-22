@@ -21,6 +21,10 @@ What a node is given
 
 .. doxygenclass:: poseidon::TickContext
 
+``on_stop`` gets the part of it that reads. A write there does not compile:
+
+.. doxygenclass:: poseidon::ReadContext
+
 .. doxygenenum:: poseidon::Status
 
 .. doxygenenum:: poseidon::StopReason

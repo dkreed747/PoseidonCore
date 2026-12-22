@@ -154,7 +154,7 @@ class BridgeTest(unittest.TestCase):
         north, east, depth, heading = flight.telemetry()[:4]
         self.assertAlmostEqual(north, 3, delta=0.1)
         self.assertAlmostEqual(east, 4, delta=0.1)
-        self.assertAlmostEqual(depth, 5, delta=0.1)  # held
+        self.assertLess(depth, 4)  # on its way up
         self.assertAlmostEqual(heading, 270, delta=1)
 
     def test_turns_the_short_way(self):
@@ -163,6 +163,23 @@ class BridgeTest(unittest.TestCase):
         flight.run(1.5)
         heading = flight.telemetry()[3]
         self.assertTrue(heading > 350 or heading < 21, heading)
+
+    def test_a_stop_in_mid_turn_holds_the_heading_the_vehicle_has(self):
+        for silent in (False, True):  # the Core says that nobody commands, or says nothing
+            with self.subTest(silent=silent):
+                flight = self.fly(world_of(auv0={"start": [0, 0, 5]}))
+                flight.commands["auv0"] = "177 0 5 0"
+                flight.run(3)
+                if silent:
+                    flight.commands.clear()
+                    flight.run(1)  # until the bridge takes it for silent
+                else:
+                    flight.commands["auv0"] = "nan 0 0 0"
+                yaw = flight.ocean.bodies["auv0"][3]
+                self.assertTrue(30 < -math.degrees(yaw) < 120, yaw)
+                flight.run(10)
+                held = flight.ocean.bodies["auv0"][3]
+                self.assertAlmostEqual(math.degrees(held), math.degrees(yaw), delta=5)
 
     def test_a_stopped_vehicle_drifts_with_the_current(self):
         flight = self.fly({**world_of(auv0={"start": [0, 0, 5]}), "current": [0, 0.3]})

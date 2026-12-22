@@ -7,7 +7,7 @@ ADR 0006 replaces rows 6 and 9, and ADR 0007 rows 1 to 3 and 16 to 21, when they
 ```mermaid
 flowchart LR
   mission["Mission"] -->|"root fails, or the time limit passes"| fallback["Fallback tree"]
-  mission -->|"succeeds, or stop()"| idle["Idle: failsafes"]
+  mission -->|"succeeds, or stop()"| idle["Idle: nobody commands"]
   fallback -->|"ends either way, or stop()"| idle
 ```
 
@@ -18,7 +18,7 @@ flowchart LR
 | # | Decision | Why |
 | --- | --- | --- |
 | 1 | `engine.set_fallback(tree)` keeps a compiled tree. A failed mission hands over to it on the next tick | No disk and no compile at the moment it is needed |
-| 2 | Nothing follows the fallback tree, a success or `engine.stop()` | The last rung is idle and the failsafes |
+| 2 | Nothing follows the fallback tree, a success or `engine.stop()` | The last rung is idle: nobody commands, and each Io does what is safe |
 | 3 | `engine.start(tree, replace)` returns false while a mission runs, unless `replace`. The fallback tree never blocks a start | The start policy is one argument. An operator's new mission is the way out of the fallback |
 | 4 | `engine.set_time_limit(seconds)` stops a mission that overstays, and it has failed. The fallback tree has no limit | A mission with no Timeout must still end. "Hold here until told" is a fair fallback |
 | 5 | A `Started` event marks each handover | Node indexes restart with every tree, so a recorder must know whose they are |

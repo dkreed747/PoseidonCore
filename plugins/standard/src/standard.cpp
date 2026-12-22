@@ -10,6 +10,7 @@
 
 namespace {
 using poseidon::In;
+using poseidon::ReadContext;
 using poseidon::State;
 using poseidon::Status;
 using poseidon::TickContext;
@@ -80,7 +81,7 @@ class Timeout : public poseidon::Decorator {
     }
     return status;
   }
-  void stop(TickContext& /*ctx*/, poseidon::StopReason /*why*/) override { started_.reset(); }
+  void stop(ReadContext& /*ctx*/, poseidon::StopReason /*why*/) override { started_.reset(); }
 
  private:
   In<double> seconds_{this, "seconds", "The longest the child may run, in seconds.", not_negative};
