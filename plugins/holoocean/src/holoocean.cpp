@@ -34,9 +34,6 @@ constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
 constexpr std::chrono::milliseconds kRetry{50};  // before a greeting that was refused goes again
 constexpr std::chrono::seconds kGreeting{2};     // the longest wait for the platform at the start
 constexpr std::chrono::seconds kLost{1};         // without telemetry before the adapter says so
-// What the bridge's HoveringAUV can do. It turns on the spot, at up to 24 degrees/s.
-constexpr double kMinSpeed = 0;
-constexpr double kTurnRate = 20;
 
 // What the bridge is told to do. As made it is what is safe while nobody commands: stop, surface,
 // payload off, and hold the heading, which is what the bridge does with one that is no number.
@@ -136,8 +133,6 @@ class HoloOcean final : public poseidon::Io {
         bridge_{std::format("{}:{}", address.host, address.port)},
         socket_{address} {
     std::cerr << std::format("holoocean: flying {} through the bridge at {}\n", vehicle_, bridge_);
-    ingest_->push("autopilot.min_speed", kMinSpeed);
-    ingest_->push("autopilot.turn_rate", kTurnRate);
     // The first tick must find the platform's keys: after a restart the fallback tree flies at
     // once. The bridge answers whoever commands, so this is what is safe. The wait is longer than
     // the bridge takes to let go of the Core that flew this vehicle before.
@@ -203,8 +198,11 @@ class HoloOcean final : public poseidon::Io {
     bool engaged = false;
     bool payload = false;
     bool connected = false;
+    double min_speed = 0;
+    double turn_rate = 0;
+    marine::Velocity2D current;
     text >> position.north >> position.east >> depth >> heading >> speed >> engaged >> battery >>
-        payload >> connected;
+        payload >> connected >> min_speed >> turn_rate >> current.north >> current.east;
     if (!text) {
       return false;
     }
@@ -219,6 +217,9 @@ class HoloOcean final : public poseidon::Io {
     ingest_->push("engineering.battery", battery);
     ingest_->push("payload.active", payload);
     ingest_->push("comms.connected", connected);
+    ingest_->push("autopilot.min_speed", min_speed);
+    ingest_->push("autopilot.turn_rate", turn_rate);
+    ingest_->push("nav.current", current);
     return true;
   }
 

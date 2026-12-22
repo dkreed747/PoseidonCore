@@ -82,6 +82,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | --- | --- | --- |
 | Who owns the 1 s age of a command | The domain (`marine::kMaxAge`) | Each Io chooses, and a behavior does not know how often it must write |
 | What `sim` and `holoocean` do when only some of their commands are commanded | Each is safe on its own: a heading without a speed turns a vehicle that can turn on the spot, a speed without a depth drives at the surface | One command missing makes the whole vehicle stop |
+| How a torpedo in HoloOcean makes itself safe: a stop, silence, a flat battery | It drives up at its slowest speed until its radio is out, then stops its propeller and drifts | The propeller stops at once, and it stays at the depth it has or sinks |
 | A setpoint that is not a number | Counts as not commanded, so a depth of `nan` surfaces. Both Ios | Hold the depth the vehicle has |
 | A command written in the last tick of a mission | Sent once, in that tick | Never sent, as nothing flies after it. A drop as the last step of a mission would be lost |
 | What a failed mission commanded, when the fallback tree takes over | Holds for up to 1 s, until the fallback tree writes its own | Released, so a vehicle brakes for a tick before it turns home |

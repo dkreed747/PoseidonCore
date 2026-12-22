@@ -59,7 +59,15 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `port` | The UDP port. The bridge listens on this machine only |
 | `origin` | HoloOcean's `[x, y]` of the local frame's zero. HoloOcean's x is north |
 | `current` | The water's, `[north, east]` in m/s, at most 2. Optional, none by default. The demo's is set |
-| `vehicles` | By name: `start`, and if you like `heading`, degrees true, and the battery's settings below |
+| `vehicles` | By name: `start`, and if you like `kind`, below, `heading`, degrees true, and the battery's settings below |
+
+| `kind` | Can | Cannot |
+| --- | --- | --- |
+| `HoveringAUV`, the default | Stop, and turn and dive on the spot. At most 2 m/s | |
+| `TorpedoAUV` | Fly between 0.7 and 2 m/s. A lower speed above 0 is flown at 0.7 | Stop and hold. At speed 0 its propeller is off: it drifts, and neither turns nor dives |
+
+`torpedo.json` is `world.json` with a torpedo. It has flown only on the tests' stand-in ocean: its
+speeds, its gains and the signs of its fins are guesses until HoloOcean's torpedo is measured (#169).
 
 A vehicle's battery takes the simulator's settings, with the same names and defaults, such as
 `"auv1": { "start": [0, 0, 1], "battery_wh": 1000, "payload_w": 60 }`:
@@ -74,13 +82,14 @@ A vehicle's battery takes the simulator's settings, with the same names and defa
 
 `bridge/vehicle.py` is what a real vehicle's frontseat would be. It has the last word:
 
-- It turns heading, speed and depth into the thrust of HoloOcean's `HoveringAUV`, at most 2 m/s.
+- It turns heading, speed and depth into the thrust and the fins of HoloOcean's vehicle.
 - No word from the Core for 1 s: it stops, surfaces and turns the payload off. It follows again
   when the Core is back.
 - A flat battery: the same, and `autopilot.engaged` is false for good.
 - The platform stop: type `stop` where the bridge runs, or `stop auv1` for one vehicle. The same as
   a flat battery: no Core can undo it, and only a new start of the bridge flies again.
   `poseidon stop` is milder: it ends the mission, and the Core takes the next one.
+- A torpedo cannot rise without way on, so it surfaces by driving up, and then stops.
 - A vehicle follows one Core. Another is ignored until the first has been silent for 1 s.
 
 ## The wire
@@ -91,14 +100,11 @@ replaces a lost one, and either half can restart at any time.
 | | Fields | When |
 | --- | --- | --- |
 | Core to bridge | vehicle, heading, speed, depth, payload `0` or `1` | Every tick |
-| Bridge to Core | north, east, depth, heading, speed, engaged, battery, payload, connected | Every tick of the world, 30 Hz |
+| Bridge to Core | north, east, depth, heading, speed, engaged, battery, payload, connected, slowest speed, turn rate, the current's north and east | Every tick of the world, 30 Hz |
 
 While nobody commands, the adapter sends what is safe: `auv1 nan 0 0 0`. That is stop, surface and
 payload off, and `nan` holds the heading. Each field is so on its own, and a setpoint that is not a
 number counts as not commanded.
 
-The bridge does not say how its vehicle turns, nor the current (#221). So the Io reports the
-`HoveringAUV`'s `autopilot.min_speed` and `autopilot.turn_rate` itself, and no `nav.current`.
-
 HoloOcean has no battery or radio: the bridge stands in with the simulator's. Its own current hardly
-moves a vehicle, so the bridge asks it for a stronger one: `felt()` in `bridge/vehicle.py`.
+moves a vehicle, so the bridge asks it for a stronger one: `Vehicle.felt()` in `bridge/vehicle.py`.

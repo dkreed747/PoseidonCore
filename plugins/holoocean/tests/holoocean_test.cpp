@@ -110,7 +110,7 @@ struct HoloOceanTest : testing::Test {
   std::unique_ptr<poseidon::Io> meet(const Settings& settings) {
     const std::jthread answer{[this] {
       greeting = bridge.receive();
-      bridge.reply("0 0 0 0 0 1 1 0 0");
+      bridge.reply("0 0 0 0 0 1 1 0 0 0.7 6 0 0");
     }};
     return make(settings);
   }
@@ -124,12 +124,9 @@ struct HoloOceanTest : testing::Test {
 TEST_F(HoloOceanTest, HasHeardThePlatformBeforeTheFirstTick) {
   const auto adapter = meet(bridge.settings());
   const auto heard = world.wait(0);
-  // Every key but the current, which the bridge does not tell, and the one that needs an origin,
-  // when none was given.
-  EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 2);
-  EXPECT_EQ(heard.at("autopilot.min_speed"), Value{0.0});
-  EXPECT_EQ(heard.at("autopilot.turn_rate"), Value{20.0});
-  EXPECT_FALSE(heard.contains("nav.geo_position") || heard.contains("nav.current"));
+  // Every key but the one that needs an origin, when none was given.
+  EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 1);
+  EXPECT_FALSE(heard.contains("nav.geo_position"));
 }
 
 TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
@@ -165,12 +162,13 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
   settings["geo_origin"] = GeoPosition2D{.latitude = 60, .longitude = 5};
   const auto adapter = meet(settings);
   world.forget();
-  for (const std::string_view bad : {"", "1 2 3", "1 2 nan 90 1 1 0.5 0 1", "1 2 3 90 1 7 1 0 1"}) {
+  for (const std::string_view bad :
+       {"", "1 2 3", "1 2 3 90 1 1 0.5 0 1", "1 2 nan 90 1 1 0.5 0 1 0.7 6 0 0",
+        "1 2 3 90 1 7 1 0 1 0.7 6 0 0"}) {
     bridge.reply(bad);
   }
-  bridge.reply("1.5 -2 3 90 0.75 1 0.5 0 1");
-  // But nav.current, and the two that describe the vehicle, which came once, at the start.
-  const std::size_t keys = registry.ios().front().telemetry.size() - 3;
+  bridge.reply("1.5 -2 3 90 0.75 1 0.5 0 1 0.7 6 -0.1 0.25");
+  const std::size_t keys = registry.ios().front().telemetry.size();
   EXPECT_EQ(world.wait(keys),
             (std::map<std::string, Value, std::less<>>{
                 {"nav.position", LocalPosition2D{.north = 1.5, .east = -2}},
@@ -182,7 +180,10 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
                 {"autopilot.engaged", true},
                 {"engineering.battery", 0.5},
                 {"payload.active", false},
-                {"comms.connected", true}}));
+                {"comms.connected", true},
+                {"autopilot.min_speed", 0.7},
+                {"autopilot.turn_rate", 6.0},
+                {"nav.current", marine::Velocity2D{.north = -0.1, .east = 0.25}}}));
 }
 
 TEST_F(HoloOceanTest, OutlivesABridgeThatIsNotThere) {
