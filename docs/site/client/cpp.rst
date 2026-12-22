@@ -9,9 +9,16 @@ and the functions have the same names here. CI follows this page, with the files
 Serve a Core
 ------------
 
-You need Docker and a clone of the repository. From its root, start a Core with two missions in its
-library, and build the workbench image, which has a compiler, Zenoh and Protobuf. The first time takes
-several minutes, as it builds and tests the whole Core:
+You need Docker and a clone of the repository:
+
+.. code-block:: sh
+
+   git clone https://github.com/dkreed747/PoseidonCore
+   cd PoseidonCore
+
+From its root, start a Core with two missions in its library, and build the workbench image, which has a
+compiler, Zenoh and Protobuf. The first time takes 10 to 15 minutes, as it builds and tests the whole
+Core:
 
 .. literalinclude:: ../../../demo/client/cpp/run.sh
    :language: sh
