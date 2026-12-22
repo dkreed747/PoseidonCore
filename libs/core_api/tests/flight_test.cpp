@@ -4,7 +4,6 @@
 
 #include <cstdint>
 #include <map>
-#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -66,12 +65,10 @@ struct FlightTest : testing::Test {
     engine.set_fallback(route(registry, {2}));
   }
   api::Taken start(std::uint32_t library_id) {
-    return flight.apply(engine,
-                        api::Start{.library_id = library_id,
-                                   .revision = 1,
-                                   .name = "route",
-                                   .tree = route(registry, {2, 3})},
-                        "client");
+    return flight.apply(
+        engine,
+        api::Start{.library_id = library_id, .revision = 1, .tree = route(registry, {2, 3})},
+        "client");
   }
   api::Taken edit(std::uint32_t library_id, const std::vector<std::uint32_t>& legs) {
     return flight.apply(
@@ -80,8 +77,8 @@ struct FlightTest : testing::Test {
   }
   msg::ChangeEventBatch tick(Status next = Status::Running) {
     Leg::next = next;
-    const std::optional<Status> result = engine.tick(++now);
-    return flight.record(result, std::exchange(happened, {}), engine.active());
+    engine.tick(++now);
+    return flight.record(std::exchange(happened, {}));
   }
   // What a client that asks only now is told of the nodes.
   [[nodiscard]] Statuses told() const {
@@ -187,11 +184,10 @@ TEST_F(FlightTest, StaysAsItWasWhenAMissionCannotBeMade) {
   Tree tree = route(registry, {2});
   Leg::broken = true;
   const api::Taken refused = flight.apply(
-      engine, api::Start{.library_id = 6, .revision = 1, .name = "other", .tree = std::move(tree)},
-      "client");
+      engine, api::Start{.library_id = 6, .revision = 1, .tree = std::move(tree)}, "client");
   Leg::broken = false;
   EXPECT_EQ(refused.code, msg::RESULT_CODE_VALIDATION_FAILED);
-  EXPECT_EQ(refused.why, "no leg\n");
+  EXPECT_EQ(refused.why, "node type 'Leg' cannot be made: no leg\n");
   EXPECT_EQ(flight.summary().library_id(), 5);
   EXPECT_EQ(flight.summary().state(), msg::MISSION_STATE_SUCCEEDED);
 }
@@ -208,6 +204,15 @@ TEST_F(FlightTest, NumbersItsEventsAndNamesTheClientThatStopsTheMission) {
   EXPECT_EQ(ended.state(), msg::MISSION_STATE_STOPPED);
   EXPECT_EQ(ended.client_id(), "another");
   EXPECT_EQ(flight.apply(engine, api::Stop{}, "another").effect, msg::OUTCOME_NO_EFFECT);
+}
+
+TEST_F(FlightTest, TellsOfAFailureThatNoFallbackTreeFollows) {
+  engine.set_fallback({});
+  start(5);
+  const auto batch = tick(Status::Failure);
+  EXPECT_EQ(batch.events(batch.events_size() - 1).mission().cause(), msg::MISSION_CAUSE_FAILED);
+  EXPECT_EQ(flight.summary().state(), msg::MISSION_STATE_FAILED);
+  EXPECT_FALSE(flight.summary().fallback_active());
 }
 
 }  // namespace

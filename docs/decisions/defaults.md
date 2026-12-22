@@ -15,6 +15,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | Time text | UTC only, RFC 3339 with `Z`, from 1677-09-21 to 2262-04-11 | Offsets such as `+01:00` |
 | File format number | Stays `poseidon: 1`, though `vec` stopped reading | `poseidon: 2`, which refuses every older file |
 | A typed id, time or duration after a round trip | `to_yaml` writes it as text, and it reads back as a string until compile | Tags in the file: `!duration 90s` |
+| Which commands name the Core they acted on | All that change something, `set`, `insert`, `remove` and `save` too. A script that matched `stopped` at the start of a line now meets `auv1: stopped` | Only `start`, `stop`, `take`, `pass` and `release`, as #233 lists |
 | The CLI links `core_yaml` and yaml-cpp | No second literal parser | A client free of the Core's libraries |
 
 ## The mission library

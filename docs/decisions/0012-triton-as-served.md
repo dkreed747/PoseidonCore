@@ -34,7 +34,7 @@ sequenceDiagram
 | # | Decision | Why |
 | --- | --- | --- |
 | 7 | ADR 0008: the Api has a thread, and what a request asks of the engine is an order that `api.apply(engine)` takes before a tick | A compile or a disk write cost the tick its period |
-| 8 | A tick takes one start, stop or live edit. `MissionChanged` is written where the engine's `Started` event sits | One tick's events then belong to one command: the old tree's last statuses before it, the new tree's first after |
+| 8 | A tick takes one start, stop or live edit. `MissionChanged` is written where the engine's `PhaseChanged` event sits | One tick's events then belong to one command: the old tree's last statuses before it, the new tree's first after |
 | 9 | Stops go first, then control, then the rest as they arrive. A read passes a command that waits for the tick | With edits ahead of it, a stop waited a tick per edit: 4 s behind 40 |
 | 10 | The Api's record of the mission is the `Summary` message it publishes | One struct is the state, the reply to `execution/state` and the publication |
 | 11 | A library ID is the tree's place in name order when the Core starts, counted from 1. What is saved later gets the next number | Nothing shifts while the Core runs |

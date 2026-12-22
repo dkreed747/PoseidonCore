@@ -1,6 +1,7 @@
 // A second process: this test starts the Core as a child, and is a client of its API on Zenoh.
 #include <gtest/gtest.h>
 #include <spawn.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -1143,7 +1144,7 @@ struct IdleRestartTest : RestartTest {
   IdleRestartTest() : RestartTest{"idle.yaml"} {}
 };
 
-// The Core has no memory of where the tree was. It knows from its record that a mission was
+// The Core does not say where the tree was. It knows from its record that a mission was
 // flying, says so, and flies the fallback tree. A stop ends that, and nothing is left on record.
 TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
   fly();
@@ -1156,6 +1157,40 @@ TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
   state_where([](const msg::Summary& last) { return !last.fallback_active(); });
   EXPECT_FALSE(std::filesystem::exists(kRecord));
+}
+
+// The start's reply comes once the mission is on record, with a count of its own: the restart was
+// another's. A Core that is told to end interrupts nothing.
+TEST_F(RestartTest, CountsTheRestartsOfEachMissionByItself) {
+  const auto recorded = [] {
+    std::string line;
+    std::getline(std::ifstream{kRecord}, line);
+    return line;
+  };
+  fly();
+  EXPECT_TRUE(restart(core).fallback_active());
+  EXPECT_EQ(recorded(), "1 route");
+  EXPECT_EQ(start(library_id("demo")).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(recorded(), "0 demo");
+  kill(next_core->pid, SIGTERM);
+  EXPECT_EQ(next_core->ended(), 0);
+  EXPECT_FALSE(std::filesystem::exists(kRecord));
+}
+
+// A pipe that nobody reads, in place of the file it writes first, is a disk that hangs.
+TEST_F(RestartTest, FliesTheFallbackTreeAndAnswersAStopWhileTheDiskHangs) {
+  fly();
+  const std::string draft = API_DIR "/state/saving.new";
+  mkfifo(draft.c_str(), S_IRUSR | S_IWUSR);
+  EXPECT_TRUE(restart(core).fallback_active());
+  const auto asked = std::chrono::steady_clock::now();
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_GT(std::chrono::steady_clock::now() - asked, 500ms);  // it waited for the record
+  const std::fstream freed{draft};
+  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_FALSE(std::filesystem::exists(kRecord));
+  std::filesystem::remove(draft);
 }
 
 // Nor does a library that cannot be read or written keep the fallback tree from flying.

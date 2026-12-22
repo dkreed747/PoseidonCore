@@ -156,11 +156,12 @@ struct ApiSide {
 
   ApiSide(const Registry& nodes, MissionLibrary& library, const api::Catalog& about,
           const zenoh::Session& network, std::string keys, std::shared_ptr<Exchange> meeting,
-          std::function<void()> beat)
+          std::function<void()> beat, std::function<void()> on_record)
       : registry{&nodes},
         catalog{&about},
         trees{nodes, library},
         exchange{std::move(meeting)},
+        recorded{std::move(on_record)},
         prefix{std::move(keys)},
         session{&network} {
     declare_stop();
@@ -245,11 +246,12 @@ struct ApiSide {
       }
     });
   }
-  // A stop needs neither the API thread nor a header: there is always a way to stop the robot.
+  // A stop needs neither the API thread nor a header: there is always a way to stop the robot. Only
+  // its reply does, which also says that a restart will not find the mission in flight.
   void declare_stop() {
     using Stop = api::Call<msg::StopMissionRequest, msg::StopMissionReply>;
     const std::string key = prefix + Stop::label().key();
-    listen(key, [exchange = exchange, key](const zenoh::Query& query) {
+    listen(key, [exchange = exchange, recorded = recorded, key](const zenoh::Query& query) {
       Stop call{query.clone(), key};
       call.read_or_clear();
       const std::size_t bytes = call.bytes();
@@ -257,7 +259,8 @@ struct ApiSide {
       exchange->stop({.command = api::Stop{},
                       .client = std::move(client),
                       .finish =
-                          [call = std::move(call)](const api::Taken& taken) mutable {
+                          [call = std::move(call), recorded](const api::Taken& taken) mutable {
+                            recorded();
                             call.reply.set_outcome(taken.effect);
                             call.send();
                           },
@@ -399,9 +402,9 @@ struct ApiSide {
     return Step<msg::StartMissionReply>{
         .command = api::Start{.library_id = request.library_id(),
                               .revision = mission->revision,
-                              .name = mission->def.name,
                               .tree = *std::move(tree)},
-        .then = [](const api::Taken& taken, msg::StartMissionReply& answer) {
+        .then = [this](const api::Taken& taken, msg::StartMissionReply& answer) {
+          recorded();
           if (taken.code != msg::RESULT_CODE_OK) {
             refuse(*answer.mutable_header(), taken.code, taken.why);
             answer.set_active_library_id(taken.running);
@@ -450,6 +453,7 @@ struct ApiSide {
   api::Replies replies;  // by client ID + request ID + key
   // Shared with the callbacks, one of which may still run when its queryable is gone.
   std::shared_ptr<Exchange> exchange;
+  std::function<void()> recorded;
   std::string prefix;
   const zenoh::Session* session;
   std::vector<zenoh::Queryable<void>> operations;
@@ -459,12 +463,14 @@ struct ApiSide {
 
 struct Api::State {
   State(const Registry& registry, MissionLibrary& library, const Identity& identity,
-        const Tree& fallback, double watchdog_seconds, std::function<void()> beat)
+        const Tree& fallback, double watchdog_seconds, std::function<void()> beat,
+        std::function<void()> recorded)
       : catalog{registry, library, identity},
         prefix{"poseidon/" + identity.id + "/v1/"},
         session{open(watchdog_seconds)},
         tick{catalog.boot(), fallback, session, prefix, exchange},
-        api{registry, library, catalog, session, prefix, exchange, std::move(beat)},
+        api{registry, library,  catalog,         session,
+            prefix,   exchange, std::move(beat), std::move(recorded)},
         alive{session.liveliness_declare_token(zenoh::KeyExpr{prefix + "alive"})} {}
 
   api::Catalog catalog;
@@ -477,20 +483,18 @@ struct Api::State {
 };
 
 Api::Api(const Registry& registry, MissionLibrary& library, const Identity& identity,
-         const Tree& fallback, double watchdog_seconds, std::function<void()> beat)
+         const Tree& fallback, double watchdog_seconds, std::function<void()> beat,
+         std::function<void()> recorded)
     : state_{std::make_unique<State>(registry, library, identity, fallback, watchdog_seconds,
-                                     std::move(beat))} {}
+                                     std::move(beat), std::move(recorded))} {}
 
 Api::~Api() = default;
 
-std::string Api::mission() const { return state_->tick.flight.mission(); }
-
 void Api::apply(Engine& engine) { state_->tick.apply(engine); }
 
-void Api::publish(double now, std::optional<Status> result, const std::vector<Event>& events,
-                  bool active) {
+void Api::publish(double now, const std::vector<Event>& events) {
   TickSide& tick = state_->tick;
-  tick.publish(now, tick.flight.record(result, events, active));
+  tick.publish(now, tick.flight.record(events));
 }
 
 }  // namespace poseidon

@@ -2,7 +2,6 @@
 
 #include <functional>
 #include <memory>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,9 +33,12 @@ class Api {
   // hold them up for half of that, and then loses its link.
   // The thread calls `beat` again and again for as long as it is not stuck, ten times a second at
   // the least when it has nothing to do.
+  // It calls `recorded` before it answers a start or a stop. That returns once the restart record
+  // says what the last tick left flying, or has failed to.
   // Throws std::invalid_argument on an id that is not a UUID, and what Zenoh throws.
   Api(const Registry& registry, MissionLibrary& library, const Identity& identity,
-      const Tree& fallback, double watchdog_seconds, std::function<void()> beat);
+      const Tree& fallback, double watchdog_seconds, std::function<void()> beat,
+      std::function<void()> recorded);
   Api(const Api&) = delete;
   Api& operator=(const Api&) = delete;
   Api(Api&&) = delete;
@@ -45,12 +47,9 @@ class Api {
 
   // Applies the commands that wait, a stop first. Call before each tick.
   void apply(Engine& engine);
-  // Answers those commands and publishes what the tick did: its result, the events its sink was
-  // given, and whether the engine is still active. Call after each tick.
-  void publish(double now, std::optional<Status> result, const std::vector<Event>& events,
-               bool active);
-  // The name of the mission last started, empty if none was since the Core started.
-  [[nodiscard]] std::string mission() const;
+  // Answers those commands and publishes what the tick did, by the events the engine's sink was
+  // given. Call after each tick, once the restart record has been told what flies.
+  void publish(double now, const std::vector<Event>& events);
 
  private:
   struct State;
