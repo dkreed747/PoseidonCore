@@ -39,7 +39,8 @@ class MoveToWaypoint : public Action {
 ## Costs
 
 - Every plugin is rewritten once. Four exist.
-- A struct read converts each tick. Measure it in the PR. If it shows, cache by the slot's write time.
+- A struct is converted when it is read. Measured in #89, and since #156 once per write and plugin,
+  not at every read: ADR 0011, rows 26 to 30.
 
 ## Contract changes
 

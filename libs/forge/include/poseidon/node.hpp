@@ -3,6 +3,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -81,6 +82,48 @@ inline Port out(std::string name, Type type, std::string description, Binding fa
 // throws is an answer, not a crash.
 POSEIDON_FORGE_EXPORT std::string_view unmet(const Port& port, const Value& value);
 
+namespace detail {
+// What tells one plugin's conversions from another's: an address inside its own library. Hidden,
+// or two libraries could share it, and one type may be laid out differently in each.
+template <class T>
+[[gnu::visibility("hidden")]] inline char tag = 0;  // NOLINT(*-avoid-non-const-global-variables)
+// What an optional port with no value lends. Hidden for the same reason.
+template <class T>
+[[gnu::visibility("hidden")]] constinit inline const T kNothing{};
+}  // namespace detail
+
+// A value as it was written or bound, which never changes, and the plain C++ values made from it.
+// Each plugin that reads it converts it once, however many nodes and reads there are. Only the
+// tick thread reads it.
+class Stored {
+ public:
+  explicit Stored(Value value) : value_{std::move(value)} {}
+  [[nodiscard]] const Value& value() const { return value_; }
+
+  // The plain C++ value, which lives as long as this does. Throws what from_value throws.
+  template <class T>
+  [[nodiscard]] const T& as() const {
+    if constexpr (detail::Shape<T>) {  // held as it is
+      if (const T* held = std::get_if<T>(&value_)) {
+        return *held;
+      }
+    }
+    for (const auto& [tag, plain] : plain_) {
+      if (tag == &detail::tag<T>) {
+        return *static_cast<const T*>(plain.get());
+      }
+    }
+    auto made = std::make_shared<const T>(from_value<T>(value_));
+    plain_.emplace_back(&detail::tag<T>, made);
+    return *made;
+  }
+  bool operator==(const Stored& other) const { return value_ == other.value_; }
+
+ private:
+  Value value_;
+  mutable std::vector<std::pair<const void*, std::shared_ptr<const void>>> plain_;
+};
+
 // Everything a node can reach: its own ports, the time, its children. The engine implements it
 // over the real blackboard and a test implements it over a fake.
 class TickContext {
@@ -113,8 +156,9 @@ class TickContext {
   // A port by its place among the node's ports. In and Out, below, are the only callers, so a
   // node reaches only the ports it declared, each in its own direction.
   // Null when the port is unbound or its key has no value. Throws if the key's value is not what
-  // the port's check takes, which fails the node with a fault.
-  [[nodiscard]] virtual const Value* input(std::size_t port) const = 0;
+  // the port's check takes, which fails the node with a fault. What it returns stays as it is
+  // until the tick ends, also when the key is written again.
+  [[nodiscard]] virtual const Stored* input(std::size_t port) const = 0;
   virtual void output(std::size_t port, Value value) = 0;
 };
 
@@ -223,17 +267,21 @@ class In : detail::Fixed {
 
   // The value now. Nothing, when T is an optional and the port is unbound or its key has no
   // value. Any other T throws then, which fails the node with a fault.
-  [[nodiscard]] T operator()(const TickContext& ctx) const {
-    const Value* value = ctx.input(index_);
-    if (value != nullptr) {
+  // The value is lent, not copied, and good until the tick ends, even if its key is written
+  // again before that. A node that wants it in a later tick keeps a copy. A pointer, a std::span or
+  // a std::string_view into it is no copy.
+  //   const Contacts& now = contacts(ctx);  // for this tick
+  //   *last_ = contacts(ctx);               // a State<Contacts>: a copy, to keep
+  [[nodiscard]] const T& operator()(const TickContext& ctx) const {
+    if (const Stored* stored = ctx.input(index_)) {
       try {
-        return from_value<T>(*value);
+        return stored->as<T>();
       } catch (const std::exception& error) {
         throw std::runtime_error("input port '" + node_->ports_[index_].name + "' " + error.what());
       }
     }
     if constexpr (detail::kIsOptional<T>) {
-      return std::nullopt;
+      return detail::kNothing<T>;
     } else {
       throw std::runtime_error("input port '" + node_->ports_[index_].name + "' has no value");
     }

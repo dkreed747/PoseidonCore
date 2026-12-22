@@ -95,6 +95,9 @@ Without memory, a child that already finished is ticked again from its start.
   that an Io declares. `EngineTest.CompilerReportsEveryMistake`
 - `ctx.input` returns null for a key never written, and for telemetry older than its `max_age_s`.
   `EngineTest.StaleTelemetryReadsAsUnsetAndBadSamplesAreFaults`
+- A read lends the value until the tick ends. It stays as it was read, even when its key is written
+  again in the same tick. A node that wants it in a later tick keeps a copy.
+  `Engine.ALentValueStaysAsItIsUntilTheTickEnds`
 - A command key older than its `max_age_s` reads as its failsafe. So when nothing writes a
   setpoint any more, the platform gets the failsafe.
   `EngineTest.MissionDrivesThePlatformThenCommandsDecayToTheFailsafe`

@@ -244,9 +244,9 @@ TEST_F(SimTest, UnderTheEngineItStopsAndSurfacesOnceTheSetpointsAgeOut) {
     for (const poseidon::Event& event : events) {
       const auto* written = std::get_if<poseidon::KeyWritten>(&event);
       if (written != nullptr && written->key == "nav.position") {
-        position = from_value<Point>(written->value);
+        position = from_value<Point>(*written->value);
       } else if (written != nullptr && written->key == "nav.speed") {
-        speed = std::get<double>(written->value);
+        speed = std::get<double>(*written->value);
       }
     }
   };
