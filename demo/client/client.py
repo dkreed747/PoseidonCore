@@ -15,6 +15,7 @@ def connect():
     """Opens a Zenoh session to the Core on this machine."""
     config = zenoh.Config()
     config.insert_json5("mode", '"client"')
+    config.insert_json5("scouting/multicast/enabled", "false")
     config.insert_json5("connect/endpoints", '["tcp/127.0.0.1:7447"]')
     try:
         return zenoh.open(config)

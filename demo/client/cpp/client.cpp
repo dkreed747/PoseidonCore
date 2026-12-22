@@ -26,6 +26,7 @@ using Feed = zenoh::Subscriber<zenoh::channels::FifoHandler<zenoh::Sample>>;
 zenoh::Session connect() {
   zenoh::Config config = zenoh::Config::create_default();
   config.insert_json5("mode", R"("client")");
+  config.insert_json5("scouting/multicast/enabled", "false");
   config.insert_json5("connect/endpoints", R"(["tcp/poseidon-core:7447"])");
   try {
     return zenoh::Session::open(std::move(config));
@@ -52,6 +53,16 @@ std::string client_id() {
   return bytes;
 }
 
+// The message that a payload holds.
+template <class Message>
+Message read_as(const zenoh::Bytes& payload) {
+  Message message;
+  if (!message.ParseFromString(payload.as_string())) {
+    throw std::runtime_error("the Core sent no " + std::string{Message::descriptor()->name()});
+  }
+  return message;
+}
+
 // Sends a request to a Core and returns its reply.
 template <class Reply, class Request>
 Reply ask(const zenoh::Session& session, const std::string& core, Request request) {
@@ -71,8 +82,7 @@ Reply ask(const zenoh::Session& session, const std::string& core, Request reques
       if (!answer.is_ok()) {
         continue;
       }
-      Reply reply;
-      reply.ParseFromString(answer.get_ok().get_payload().as_string());
+      const auto reply = read_as<Reply>(answer.get_ok().get_payload());
       if (reply.header().code() != triton::RESULT_CODE_OK) {
         throw std::runtime_error(std::format("{}: {}: {}", operation,
                                              triton::ResultCode_Name(reply.header().code()),
@@ -118,7 +128,8 @@ triton::Summary catch_up(const zenoh::Session& session, const std::string& core)
   return reply.summary();
 }
 
-// The next message that the Core publishes. It sends a summary every second.
+// The next message that the Core publishes. It sends a summary every second. Zenoh's own recv()
+// waits without a limit, so this asks again and again.
 zenoh::Sample next(const Feed& feed) {
   const auto silent = std::chrono::steady_clock::now() + 5s;
   while (std::chrono::steady_clock::now() < silent) {
@@ -140,15 +151,14 @@ triton::MissionState follow(const zenoh::Session& session, const std::string& co
       return now.state();
     }
     const zenoh::Sample sample = next(feed);
-    const std::string payload = sample.get_payload().as_string();
     triton::ChangeEventBatch batch;
     if (sample.get_keyexpr().as_string_view().ends_with("/summary")) {
-      triton::Summary summary;  // read as a batch without events
-      summary.ParseFromString(payload);
+      // Taken as a batch without events.
+      const auto summary = read_as<triton::Summary>(sample.get_payload());
       batch.set_boot(summary.boot());
       batch.set_first_sequence(summary.latest_sequence() + 1);
     } else {
-      batch.ParseFromString(payload);
+      batch = read_as<triton::ChangeEventBatch>(sample.get_payload());
     }
     if (batch.boot() != now.boot()) {
       throw std::runtime_error("the Core restarted");

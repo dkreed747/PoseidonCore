@@ -1,9 +1,10 @@
-A first client
-==============
+A first client in Python
+========================
 
 A Core is commanded over its API, called Triton: Protobuf messages, carried by `Zenoh
 <https://zenoh.io>`_. This client is one Python file. It lists the missions, starts one, follows it to
-its end, and stops it. CI follows this page, with the files in ``demo/client``.
+its end, and stops it. :doc:`cpp` is the same in C++. CI follows this page, with the files in
+``demo/client``.
 
 Serve a Core
 ------------
@@ -156,6 +157,8 @@ A client that joins late does the same, which is why ``follow`` begins with it.
 ``boot`` differs after a restart of the Core. Then the numbers begin again and the library IDs may have
 changed, so begin again too.
 
+.. _client-does-not-work:
+
 When it does not work
 ---------------------
 
@@ -174,4 +177,4 @@ It says                            Do
 ``No module named 'poseidon'``     Make the Python module, in the folder of ``client.py``
 =================================  ==============================================================
 
-Next: :doc:`cpp`, or the :doc:`reference`.
+Next: :doc:`reference`.

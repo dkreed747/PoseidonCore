@@ -1,9 +1,10 @@
-The same client in C++
-======================
+A first client in C++
+=====================
 
-The client of :doc:`first` once more, in C++. It uses the classes that Protobuf generates from Triton's
-messages, and Zenoh's C++ API. How a request, a stop, following and catching up work is on that page.
-CI follows this one, with the files in ``demo/client/cpp``.
+The client of :doc:`first` once more. It uses the classes that Protobuf generates from Triton's
+messages, and Zenoh's C++ API. That page explains how a request, a stop, following and catching up work,
+and the functions have the same names here. CI follows this page, with the files in
+``demo/client/cpp``.
 
 Serve a Core
 ------------
@@ -56,8 +57,8 @@ the Core. Set it again in a new terminal, in the same folder:
    :start-after: # docs: build
    :end-before: # docs: end build
 
-Without the image you need Protobuf, ``zenoh-c`` and ``zenoh-cpp`` on your machine, and in ``connect``
-the address ``tcp/127.0.0.1:7447``.
+Without the image you need a compiler with C++23, CMake, Ninja, Protobuf, ``zenoh-c`` and ``zenoh-cpp``
+on your machine, and in ``connect`` the address ``tcp/127.0.0.1:7447``.
 
 Fly a mission
 -------------
@@ -84,5 +85,12 @@ When you are done, stop the Core:
    :language: sh
    :start-after: # docs: down
    :end-before: # docs: end down
+
+When it does not work
+---------------------
+
+``no Core at poseidon-core:7447`` and Docker's ``network deploy_default not found`` both mean that the
+Core is not up: start it as above. The rest is in :ref:`the table of the Python client
+<client-does-not-work>`.
 
 Next: :doc:`reference`.
