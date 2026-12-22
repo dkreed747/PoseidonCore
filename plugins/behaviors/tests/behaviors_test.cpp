@@ -80,6 +80,11 @@ struct Behaviors : testing::Test {
   int ticks = 0;
 };
 
+// A torpedo: below 0.7 m/s it neither turns nor dives, and its tightest circle is 8 m.
+Settings torpedo(double current) {
+  return {{"min_speed", 0.7}, {"turn_rate", 5.0}, {"current", Floats{0, current}}};
+}
+
 TEST_F(Behaviors, MoveToWaypointArrivesAcrossACurrentAndAtDepth) {
   const LocalPosition2D target{.north = 50, .east = 30};
   start("MoveToWaypoint",
@@ -149,6 +154,7 @@ TEST_F(Behaviors, DriftSpendsNothingInsideTheAreaAndDrivesBackWhenCarriedOut) {
   EXPECT_NEAR(range(center), 19.5, 0.1);
 
   double farthest = 0;
+  double nearest = std::numeric_limits<double>::infinity();
   int returns = 0;
   bool returning = false;
   EXPECT_EQ(run(600,
@@ -157,15 +163,16 @@ TEST_F(Behaviors, DriftSpendsNothingInsideTheAreaAndDrivesBackWhenCarriedOut) {
                   const bool driving = at<double>("autopilot.speed") > 0;
                   if (driving) {
                     EXPECT_NEAR(at<double>("autopilot.heading"), 270, 1e-9);  // against the current
-                    // As far as 5 m from the point half way up-current of the center.
-                    EXPECT_GT(at<LocalPosition2D>("nav.position").east, -5 - 0.1);
+                    nearest = std::min(nearest, range(center));
                   }
                   returns += static_cast<int>(driving && !returning);
                   returning = driving;
                 }),
             Status::Running);
   EXPECT_LT(farthest, 21);  // it overshoots the edge while it gets under way
-  EXPECT_GE(returns, 5);    // about 50 s out, 50 s back
+  EXPECT_LT(nearest, 1);    // it aims up-current of the center, not at it
+  EXPECT_GE(returns, 6);    // about 40 s out, 40 s back
+  EXPECT_LE(returns, 8);
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
 
@@ -275,6 +282,34 @@ TEST_F(Behaviors, MoveToWaypointSaysOnceThatTheCurrentHoldsItAndDrivesOn) {
                         "the current is too strong to reach the target at this speed"});
 }
 
+TEST_F(Behaviors, MoveToWaypointWarnsAtOnceOfACurrentThatSetsItAsideAndOnlyOnce) {
+  const LocalPosition2D target{.north = 50, .east = 0};
+  const std::vector<std::string> warning{
+      "the current is too strong to reach the target at this speed"};
+  // Part of this one points at the target, but it carries the vehicle past.
+  start("MoveToWaypoint", {{"target", target}, {"depth", 0.0}}, {{"current", Floats{0.6, 1.04}}});
+  EXPECT_EQ(run(0.1), Status::Running);
+  EXPECT_EQ(faults, warning);
+  faults.clear();
+  // As fast as the vehicle, so that it is on the brink all the time.
+  start("MoveToWaypoint", {{"target", target}, {"depth", 0.0}}, {{"current", Floats{0, 1}}});
+  EXPECT_EQ(run(300), Status::Running);
+  EXPECT_EQ(faults, warning);
+}
+
+TEST_F(Behaviors, MoveToWaypointDoesNotWarnOfACurrentThatTheVehicleBeats) {
+  // The vehicle never goes slower than 0.7 m/s, whatever the mission asks for.
+  start("MoveToWaypoint",
+        {{"target", LocalPosition2D{.north = 0, .east = -30}}, {"depth", 0.0}, {"speed", 0.2}},
+        torpedo(0.3));
+  EXPECT_EQ(run(300), Status::Success);
+  // Over the target it waits for the dive, wherever the current sets it.
+  start("MoveToWaypoint", {{"target", LocalPosition2D{}}, {"depth", 10.0}, {"radius", 50.0}},
+        {{"current", Floats{0, 1.2}}});
+  EXPECT_EQ(run(5), Status::Running);
+  EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
 TEST_F(Behaviors, DriftAndLoiterSayOnceThatTheCurrentIsTooStrongToHoldAPlace) {
   const std::map<std::string, std::string> said{
       {"Drift", "the current is too strong to come back to the area at this speed"},
@@ -293,11 +328,9 @@ TEST_F(Behaviors, MoveToWaypointIsNotAtADepthForBeingNearItOverTheGround) {
   EXPECT_EQ(run(0.5), Status::Running);
   EXPECT_EQ(run(5), Status::Success);
   EXPECT_NEAR(at<double>("nav.depth"), 1.5, 1);
-}
-
-// A torpedo: below 0.7 m/s it neither turns nor dives, and its tightest circle is 8 m.
-Settings torpedo(double current) {
-  return {{"min_speed", 0.7}, {"turn_rate", 5.0}, {"current", Floats{0, current}}};
+  // A radius below 1 m counts in depth too.
+  start("MoveToWaypoint", {{"target", LocalPosition2D{}}, {"depth", 0.8}, {"radius", 0.5}});
+  EXPECT_EQ(run(0.1), Status::Running);
 }
 
 TEST_F(Behaviors, MoveToWaypointReachesEveryPointAroundAVehicleThatMustMoveToTurn) {
@@ -336,6 +369,38 @@ TEST_F(Behaviors, DriftDivesAndComesBackOnAVehicleThatMustMoveToTurn) {
   EXPECT_LT(farthest, 20 + 16);  // the edge and, facing away from the center, a turn
   EXPECT_GT(stopped, 9000 / 2);
   EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
+TEST_F(Behaviors, DriftDivesAtRestOnAVehicleThatCan) {
+  start("Drift", {{"center", LocalPosition2D{}}, {"depth", 5.0}, {"radius", 20.0}});
+  EXPECT_EQ(run(15, [&] { EXPECT_EQ(at<double>("autopilot.speed"), 0); }), Status::Running);
+  EXPECT_EQ(at<double>("nav.depth"), 5);
+}
+
+TEST_F(Behaviors, DriftHoldsASmallAreaAtSpeed) {
+  const LocalPosition2D center{.north = 0, .east = 0};
+  start("Drift", {{"center", center}, {"depth", 0.0}, {"radius", 2.0}, {"speed", 2}},
+        {{"current", Floats{0, 0.3}}});
+  EXPECT_EQ(run(300, [&] { EXPECT_LT(range(center), 2.5); }), Status::Running);
+}
+
+TEST_F(Behaviors, LoiterSlowsDownForACircleInACurrentAndWarnsOfOneItCannotHold) {
+  const LocalPosition2D center{.north = 0, .east = 0};
+  start("Loiter", {{"center", center}, {"depth", 0.0}, {"radius", 10.0}, {"speed", 2}},
+        {{"current", Floats{0, 0.3}}});
+  run(200);
+  EXPECT_EQ(run(200, [&] { EXPECT_NEAR(range(center), 10, 0.2); }), Status::Running);
+  EXPECT_EQ(faults, std::vector<std::string>{});
+  // Wide enough in still water, but the vehicle cannot turn as fast as this current asks.
+  start("Loiter", {{"center", center}, {"depth", 0.0}, {"radius", 10.0}}, torpedo(0.3));
+  EXPECT_EQ(run(100), Status::Running);
+  EXPECT_EQ(faults,
+            std::vector<std::string>{"the current is too strong to hold the circle at this speed"});
+}
+
+TEST_F(Behaviors, LoiterTurnsOnTheSpotBeforeItSetsOutTheWrongWay) {
+  start("Loiter", {{"center", LocalPosition2D{.north = -40, .east = 0}}, {"depth", 0.0}});
+  EXPECT_EQ(run(5, [&] { EXPECT_LT(at<double>("autopilot.speed"), 0.01); }), Status::Running);
 }
 
 TEST_F(Behaviors, LoiterFliesNoFasterThanItsCircleAllowsAndRefusesOneTooTight) {

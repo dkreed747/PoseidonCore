@@ -145,13 +145,16 @@ to turn, such as a torpedo, from what its platform reports. A mission says nothi
   first drives straight on until it is not.
 - **The current.** A behavior heads up-current of its course by as much as `nav.current` sets it off.
   Without that key it takes still water: tracks curve, and a `Loiter` circle sits down-current.
+- **A circle in a current.** Down-current the vehicle must turn faster, so `Loiter` slows down until
+  `(speed + current)² / speed` is at most turn rate (in radians/s) × radius. Where no speed will do,
+  it reports one fault and flies as near to the circle as it can.
 - **Too strong a current.** Each behavior reports one fault in a run and drives on into it. Give it
   a `Timeout`.
 
 | On a vehicle that must move to turn | |
 | --- | --- |
 | `MoveToWaypoint`, there but not yet at its depth | Circles through the target until it is. One that turns on the spot stops and waits |
-| `Drift` | Also drives until it is at its depth. Then its propeller is off, as on any vehicle. It can leave the area by about the width of its turning circle, as it may face away when it starts |
+| `Drift` | Also drives until it is at its depth. Then its propeller is off, as on any vehicle. An area smaller than its turning circle it leaves by about the width of that circle |
 | `Loiter` on a circle tighter than its own | Fails: `a circle of 5 m is too tight: this vehicle needs 8.0 m to turn` |
 
 `MoveToWaypoint` is at its depth within its `radius` or 1 m, whichever is less.

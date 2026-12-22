@@ -153,13 +153,40 @@ class Pilot {
   }
 
   // Metres a second made good along the leg at a speed through the water. Not above 0 when the
-  // current is the stronger.
+  // current is the stronger, or sets the vehicle off the leg faster than it can go.
   [[nodiscard]] double headway(const TickContext& ctx, const Leg& leg, double speed) const {
     speed = std::max(speed, min_speed_(ctx));
     const Set set = set_on(ctx, leg.bearing);
-    return set.along + std::sqrt(std::max(0.0, (speed * speed) - (set.across * set.across)));
+    return std::abs(set.across) < speed
+               ? set.along + std::sqrt((speed * speed) - (set.across * set.across))
+               : 0;
   }
 
+  struct Circle {
+    double radius;
+    double speed;  // the one asked for
+  };
+  // How to fly a circle: the speed, the one asked for or as much slower as the turn needs, and
+  // whether the vehicle then stays on it. The turn is the sharpest where the current is astern:
+  // there the course turns at (speed + current) / radius, and the heading, crabbed, (speed +
+  // current) / speed times as fast.
+  struct Circling {
+    double speed;
+    bool fits;
+  };
+  [[nodiscard]] Circling circling(const TickContext& ctx, const Circle& circle) const {
+    const Velocity2D water = current(ctx);
+    const double flow = std::hypot(water.north, water.east);
+    const double turn =
+        turn_rate_(ctx) / kDegrees * circle.radius;  // m/s, the fastest in still water
+    const double half = (turn / 2) - flow;
+    const double root = (half * half) - (flow * flow);
+    const bool any = half >= flow;  // else no speed fits
+    const double speed =
+        std::max(std::min(circle.speed, any ? half + std::sqrt(root) : turn), min_speed_(ctx));
+    const double needed = (speed + flow) * (speed + flow) / speed;
+    return {.speed = speed, .fits = needed <= turn * (1 + 1e-9)};
+  }
   // Whether the current is as strong as the vehicle at that speed, so that it cannot hold a place.
   [[nodiscard]] bool overpowered(const TickContext& ctx, double speed) const {
     const Velocity2D water = current(ctx);
@@ -288,8 +315,9 @@ class MoveToWaypoint : public poseidon::Action {
 };
 
 // Costs nothing while the vehicle is inside the area. Once the current has carried it out, drives
-// back to a point half way up-current of the center and lets go again. A vehicle that needs way on
-// to dive also drives until it is at its depth. Never finishes: bound it with a Timeout.
+// toward a point half way up-current of the center and lets go within half the radius of it, so
+// that it coasts and drifts over the center. A vehicle that needs way on to dive also drives until
+// it is at its depth. Never finishes: bound it with a Timeout.
 class Drift : public poseidon::Action {
  public:
   Status on_tick(TickContext& ctx) override {
@@ -300,7 +328,7 @@ class Drift : public poseidon::Action {
     const double ahead = strength > 0 ? radius / 2 / strength : 0;
     const Leg leg = pilot_.leg_to(ctx, {.north = center.north - (water.north * ahead),
                                         .east = center.east - (water.east * ahead)});
-    const double close = radius / 4;
+    const double close = radius / 2;
     const bool dive = !pilot_.steers_at_rest(ctx) && leg.climb > kAtDepth;
     *returning_ =
         dive || (*returning_ ? leg.range > close : pilot_.leg_to(ctx, center).range > radius);
@@ -336,9 +364,8 @@ class Loiter : public poseidon::Action {
       throw std::runtime_error(std::format(
           "a circle of {} m is too tight: this vehicle needs {:.1f} m to turn", radius, tightest));
     }
-    const double wanted = speed_(ctx);
-    const double speed = std::min(wanted, wanted * radius / pilot_.turning_circle(ctx, wanted));
-    if (pilot_.overpowered(ctx, speed)) {
+    const auto [speed, fits] = pilot_.circling(ctx, {.radius = radius, .speed = speed_(ctx)});
+    if (!fits || pilot_.overpowered(ctx, speed)) {
       pilot_.warn(ctx, "the current is too strong to hold the circle at this speed");
     }
     const Leg leg = pilot_.leg_to(ctx, center_(ctx));
