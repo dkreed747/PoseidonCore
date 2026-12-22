@@ -497,6 +497,8 @@ Api::Api(const Registry& registry, MissionLibrary& library, const Identity& iden
 
 Api::~Api() = default;
 
+void Api::restarted(std::string what) { state_->tick.flight.restarted(std::move(what)); }
+
 void Api::apply(Engine& engine) { state_->tick.apply(engine); }
 
 void Api::publish(double now, const std::vector<Event>& events) {

@@ -165,8 +165,8 @@ look:
    :start-after: # docs: after
    :end-before: # docs: end after
 
-The log says ``a restart of the Core interrupted mission 'first': the fallback tree flies``, and ``state``
-says ``failed``. The mission does not go on where it was: the Core flies the fallback tree, which brings
+``state`` says ``failed``, and under it ``a restart of the Core interrupted mission 'first': the fallback
+tree took over``, until you start a mission. The log has the same line. The mission does not go on where it was: the Core flies the fallback tree, which brings
 the vehicle home. Here that is over at once, because the simulated vehicle is a part of the Core and
 begins at home again.
 
@@ -179,7 +179,7 @@ The mission that flew                        Failed. Start it again, from its be
 ===========================================  ===================================================
 
 A start is taken while the fallback tree flies, and ends it. After three restarts in a row that each
-interrupt a flight, the next one leaves the Core idle, until you start a mission.
+interrupt a flight, the next one leaves the Core idle, until you start a mission. ``state`` says so.
 
 When you are done, stop the Core. That ends a mission too, without the fallback tree. What you saved is
 there the next time:

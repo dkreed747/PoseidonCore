@@ -46,6 +46,9 @@ class Api {
   Api& operator=(Api&&) = delete;
   ~Api();
 
+  // Tells every client that asks how the mission stands what a restart of the Core interrupted,
+  // until a mission starts. Call before the first `publish`.
+  void restarted(std::string what);
   // Applies the commands that wait, a stop first. Call before each tick.
   void apply(Engine& engine);
   // Answers those commands and publishes what the tick did, by the events the engine's sink was

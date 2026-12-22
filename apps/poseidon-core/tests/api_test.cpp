@@ -1138,6 +1138,9 @@ struct RestartTest : ApiTest {
     next_core = std::make_unique<Core>(site);
     return state_where([](const msg::Summary& last) { return last.fault_count() > 0; });
   }
+  std::string interrupted() {
+    return ask<msg::GetMissionStateReply>("execution/state").interrupted();
+  }
   void fly() {
     EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);
     EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
@@ -1431,7 +1434,25 @@ TEST_F(RestartTest, StaysIdleWhenTheCoreKeepsRestarting) {
   EXPECT_EQ(fourth.fault_count(), 1);
   EXPECT_FALSE(fourth.fallback_active());
   EXPECT_EQ(fourth.state(), msg::MISSION_STATE_IDLE);
-  EXPECT_FALSE(std::filesystem::exists(kRecord));
+  EXPECT_EQ(
+      interrupted(),
+      "a restart of the Core interrupted mission 'route': that is restart 4 in a row, with less "
+      "than an hour up between them. The Core stays idle. Start a mission to fly again");
+
+  // One more restart finds an idle Core, and it is idle for the same reason.
+  const msg::Summary fifth = restart(*next_core);
+  EXPECT_EQ(fifth.fault_count(), 1);
+  EXPECT_FALSE(fifth.fallback_active());
+  EXPECT_EQ(fifth.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_EQ(interrupted(),
+            "a restart of the Core interrupted mission 'route': an earlier restart left the Core "
+            "idle, and no mission has started since. The Core stays idle. Start a mission to fly "
+            "again");
+  EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);  // which counts from 0
+  EXPECT_EQ(interrupted(), "");
+  EXPECT_TRUE(restart(*next_core).fallback_active());
+  EXPECT_EQ(interrupted(),
+            "a restart of the Core interrupted mission 'route': the fallback tree took over");
 }
 
 // With `restart: idle` the Core reports the interrupted mission and waits for a command.
@@ -1441,5 +1462,6 @@ TEST_F(IdleRestartTest, WaitsForACommandAfterARestartWhenToldTo) {
   EXPECT_EQ(back.fault_count(), 1);
   EXPECT_FALSE(back.fallback_active());
   EXPECT_EQ(back.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_TRUE(interrupted().contains("the core setting 'restart' is idle")) << interrupted();
 }
 }  // namespace

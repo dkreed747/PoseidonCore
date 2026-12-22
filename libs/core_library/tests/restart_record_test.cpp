@@ -67,9 +67,18 @@ TEST_F(RestartRecordTest, CountsFromZeroOnceTheCoreHasBeenUpForAnHour) {
   EXPECT_EQ(text(), "0 hold\n");
 }
 
+// However long an idle Core is up, one more restart must not fly the fallback tree.
+TEST_F(RestartRecordTest, SaysThatARestartLeftTheCoreIdleForAsLongAsItIsUp) {
+  const Mission idle{.name = "hold", .restarts = RestartRecord::kLeftIdle};
+  RestartRecord record{file};
+  record.keep(idle, 3600.1);
+  record.settle(1min);
+  EXPECT_EQ(found(), idle);
+}
+
 // Something was flying, whatever the file says. A count the Core never writes is no count.
 TEST_F(RestartRecordTest, TakesADamagedFileForAnUnknownMission) {
-  for (const char* damaged : {"", "route", "2", "-1 route", "4 route", "99999999999 route"}) {
+  for (const char* damaged : {"", "route", "2", "-1 route", "5 route", "99999999999 route"}) {
     std::ofstream{file} << damaged;
     EXPECT_EQ(found(), Mission{.name = "unknown"}) << damaged;
   }

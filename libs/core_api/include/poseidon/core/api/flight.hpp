@@ -54,6 +54,9 @@ class Flight {
   // `fallback` is the engine's fallback tree.
   Flight(std::uint32_t boot, const Tree& fallback);
 
+  // What a restart of the Core interrupted and what came of it. `show` has it until a mission
+  // starts.
+  void restarted(std::string what);
   // Applies one command of that client.
   Taken apply(Engine& engine, Command command, const std::string& client);
   // A command has changed the mission since the last tick. The commands behind it wait for the
@@ -90,6 +93,7 @@ class Flight {
   msg::Summary summary_;
   msg::ChangeEventBatch batch_;  // the events since the last tick
   std::string commander_;        // the client whose command last changed the mission
+  std::string interrupted_;      // by a restart, and no mission has started since
   bool changed_ = false;
 };
 

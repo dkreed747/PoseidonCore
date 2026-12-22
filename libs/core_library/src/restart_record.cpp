@@ -26,7 +26,7 @@ RestartRecord::RestartRecord(std::filesystem::path file) : file_{std::move(file)
     std::ifstream left{file_};
     const bool read =
         static_cast<bool>(std::getline(left >> found_.restarts >> std::ws, found_.name));
-    if (!read || found_.restarts < 0 || found_.restarts > kMostRestarts) {
+    if (!read || found_.restarts < 0 || found_.restarts > kLeftIdle) {
       found_ = {.name = "unknown"};
     }
   }
@@ -38,7 +38,7 @@ void RestartRecord::keep(Mission flying, double uptime) {
   if (file_.empty()) {
     return;
   }
-  if (uptime > kSteadySeconds) {
+  if (uptime > kSteadySeconds && flying.restarts != kLeftIdle) {
     flying.restarts = 0;
   }
   {

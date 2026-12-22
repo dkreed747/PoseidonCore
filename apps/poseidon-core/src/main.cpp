@@ -388,18 +388,21 @@ bool waits(const Config& config) {
 }
 
 // The restart policy. If the last run of the Core ended with a mission or the fallback tree
-// flying, says so as a fault and flies the fallback tree, unless the Core is to wait or has
-// restarted too often.
-void recover(Engine& engine, RestartRecord& record, bool wait,
-             std::chrono::duration<double> patience) {
+// flying, says so as a fault and to clients, and flies the fallback tree, unless the Core is to
+// wait or has restarted too often. Returns what the record must say while the Core stays idle, if
+// it does.
+Mission recover(Engine& engine, Api& api, RestartRecord& record, bool wait,
+                std::chrono::duration<double> patience) {
   Mission left = record.found();
   if (left.name.empty()) {
-    return;
+    return {};
   }
   ++left.restarts;
   std::string idle;  // why the Core stays idle, if it does
   if (wait) {
     idle = "the core setting 'restart' is idle";
+  } else if (left.restarts > RestartRecord::kLeftIdle) {
+    idle = "an earlier restart left the Core idle, and no mission has started since";
   } else if (left.restarts > RestartRecord::kMostRestarts) {
     idle = std::format("that is restart {} in a row, with less than an hour up between them",
                        left.restarts);
@@ -416,10 +419,16 @@ void recover(Engine& engine, RestartRecord& record, bool wait,
   }
   const std::string what =
       std::format("a restart of the Core interrupted mission '{}': {}", left.name,
-                  idle.empty() ? "the fallback tree flies"
+                  idle.empty() ? "the fallback tree took over"
                                : idle + ". The Core stays idle. Start a mission to fly again");
   std::cerr << what << '\n';
   engine.fault(what);
+  api.restarted(what);
+  if (idle.empty()) {
+    return {};
+  }
+  left.restarts = RestartRecord::kLeftIdle;
+  return left;
 }
 
 // The telemetry key `name`, which the core setting `track` lists.
@@ -678,7 +687,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   watchdog.beat();  // from here a start that hangs, in a link or a fallback node, is ended
   const Team links = team(registry, config);
   watchdog.beat();
-  recover(engine, record, wait, patience);
+  Mission interrupted = recover(engine, api, record, wait, patience);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
@@ -688,9 +697,12 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
     clock.wait();
     watchdog.beat();
     api.apply(engine);
+    if (engine.active()) {
+      interrupted = {};
+    }
     now = clock.now();
     engine.tick(now);
-    record.keep(engine.mission(), now);
+    record.keep(interrupted.name.empty() ? engine.mission() : interrupted, now);
     if (record.take_failure()) {
       const std::string what =
           "cannot write the restart record in the 'state' folder in time: a restart would not "

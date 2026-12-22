@@ -194,7 +194,8 @@ flowchart LR
   `ApiTest.HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops`
 - The time limit and a restart are held by `EngineTest.AMissionPastItsTimeLimitIsStoppedAndHasFailed`,
   `RestartTest.FliesTheFallbackTreeAfterARestartInterruptsAMission` and
-  `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`.
+  `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`. The last one holds too that a Core which a
+  restart left idle is idle after one more, until a mission starts.
 
 ## A live edit
 

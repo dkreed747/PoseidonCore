@@ -20,6 +20,9 @@ class RestartRecord {
  public:
   // The starts in a row that may find a mission and fly the fallback tree. The next stays idle.
   static constexpr int kMostRestarts = 3;
+  // The count once a restart has left the Core idle. It stays on record until a mission starts, so
+  // that one more restart still finds what was interrupted, and flies nothing.
+  static constexpr int kLeftIdle = kMostRestarts + 1;
   // A Core up for longer than this, in seconds, stayed up: the count begins again. So a long hold
   // outlives a few unrelated restarts, and a tree that ends the Core sooner runs out of them.
   static constexpr double kSteadySeconds = 3600;

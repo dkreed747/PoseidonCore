@@ -785,6 +785,18 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
   await("state", "slow running");  // awake again: ThreadSanitizer loses a SIGTERM sent too early
 }
 
+TEST_F(CliTest, SaysWhyTheCoreStayedIdleAfterARestart) {
+  await("state", "idle");
+  core.reset();
+  std::ofstream{CLI_DIR "/state/interrupted"} << "3 slow\n";  // as the third restart leaves it
+  core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+  await("state",
+        "idle, 1 faults\na restart of the Core interrupted mission 'slow': that is restart 4 in a "
+        "row, with less than an hour up between them. The Core stays idle. ");
+  done("start hop");
+  EXPECT_EQ(done("state").find("interrupted"), std::string::npos);
+}
+
 TEST(Cli, SaysThatNoCoreAnswers) {
   setenv("POSEIDON_STATION", CLI_DIR "/station-a", 1);
   setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);  // a router of nobody: it opens, and is alone
