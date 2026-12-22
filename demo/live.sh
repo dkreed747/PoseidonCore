@@ -8,6 +8,8 @@ cd "$(dirname "$0")"
 # serves a Core of its own.
 client/run.sh
 client/cpp/run.sh
+# The same for the page on operating a mission.
+./operate.sh
 mkdir -p out/trees
 cp trees/*.yaml mission.yaml client/hop.yaml out/trees/
 export TREES="$PWD/out/trees"
@@ -21,6 +23,13 @@ $poseidon cores
 $poseidon nodes
 $poseidon trees
 $poseidon start hop --watch    # a short mission, followed to its end
+# Ctrl-C in its terminal ends a client that follows, and the mission flies on.
+$poseidon start demo --watch &
+sleep 5
+$compose kill --signal INT poseidon
+if wait $!; then exit 1; fi
+$poseidon state | grep 'demo running'
+$poseidon stop
 $poseidon take                 # station A holds control
 $poseidon start demo --watch & # the long one, followed until an operator stops it
 sleep 5

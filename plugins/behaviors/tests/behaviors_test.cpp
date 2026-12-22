@@ -383,6 +383,23 @@ TEST_F(Behaviors, DriftDivesAndComesBackOnAVehicleThatMustMoveToTurn) {
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
 
+TEST_F(Behaviors, LoiterHoldsAPlaceUnderWaterOnAVehicleThatFloatsUpWhenItStops) {
+  const LocalPosition2D center{.north = 20, .east = 0};
+  for (const double current : {0.0, 0.27}) {  // the demo's is 0.27
+    Settings ocean = torpedo(current);
+    ocean.emplace("rise_rate", 0.15);
+    start("Loiter", {{"center", center}, {"depth", 5.0}, {"radius", 16.0}}, ocean);
+    run(60);  // the dive
+    EXPECT_EQ(run(600,
+                  [&] {
+                    EXPECT_NEAR(at<double>("nav.depth"), 5, 1);
+                    EXPECT_LT(range(center), 16.5);
+                  }),
+              Status::Running);
+    EXPECT_EQ(faults, std::vector<std::string>{});
+  }
+}
+
 TEST_F(Behaviors, DriftDivesAtRestOnAVehicleThatCan) {
   start("Drift", {{"center", LocalPosition2D{}}, {"depth", 5.0}, {"radius", 20.0}});
   EXPECT_EQ(run(15, [&] { EXPECT_EQ(at<double>("autopilot.speed"), 0); }), Status::Running);
@@ -441,7 +458,7 @@ TEST_F(Behaviors, LoiterFliesNoFasterThanItsCircleAllowsAndRefusesOneTooTight) {
 
 // The surface build of the behaviors, on the surface build of the simulator.
 struct SurfaceBehaviors : Behaviors {
-  SurfaceBehaviors() : Behaviors{{SURFACE_SIM_DIR, SURFACE_PLUGIN_DIR}} {}
+  SurfaceBehaviors() : Behaviors{{SURFACE_SIM_DIR, SURFACE_PLUGIN_DIR, BATTERY_DIR}} {}
 };
 
 TEST_F(SurfaceBehaviors, FlyWithoutADepth) {
@@ -526,5 +543,56 @@ TEST_F(Behaviors, PlatformReadyFailsTheMissionAtTheBatteryReserve) {
   EXPECT_EQ(run(120), Status::Failure);
   EXPECT_NEAR(at<double>("engineering.battery"), 0.5, 0.01);
   EXPECT_TRUE(at<bool>("autopilot.engaged"));  // the vehicle can still be flown home
+}
+
+// A behavior under a guard, which is asked every tick.
+NodeDef under(NodeDef guard, NodeDef behavior) {
+  return {.type = "Sequence",
+          .ports = {{"memory", false}},
+          .children = {std::move(guard), std::move(behavior)}};
+}
+NodeDef inside(const uuv::DepthBand& band) {
+  return {.type = "InsideDepthBand", .ports = {{"band", band}}, .children = {}};
+}
+NodeDef dive_to(double depth) {
+  return {.type = "MoveToWaypoint",
+          .ports = {{"target", LocalPosition2D{}}, {"depth", depth}},
+          .children = {}};
+}
+
+TEST_F(Behaviors, InsideDepthBandFailsTheMissionAsItLeavesTheBand) {
+  start(under(inside({.shallowest = {}, .deepest = 4}), dive_to(10)));
+  EXPECT_EQ(run(7), Status::Running);  // at 0.5 m/s
+  EXPECT_EQ(run(60), Status::Failure);
+  EXPECT_NEAR(at<double>("nav.depth"), 4, 0.15);
+
+  start(under(inside({.shallowest = 3, .deepest = 9}), dive_to(0)), {{"depth", 8.0}});
+  EXPECT_EQ(run(9), Status::Running);
+  EXPECT_EQ(run(60), Status::Failure);
+  EXPECT_NEAR(at<double>("nav.depth"), 3, 0.15);
+
+  start(under(inside({.shallowest = 3, .deepest = 9}), dive_to(5)), {{"depth", 8.0}});
+  EXPECT_EQ(run(60), Status::Success);
+  EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
+// A surface vehicle has a battery too, and the same plugin.
+TEST_F(SurfaceBehaviors, BatteryAboveReserveFailsTheMissionAtTheReserve) {
+  start(under({.type = "BatteryAboveReserve", .ports = {{"reserve", 0.5}}, .children = {}},
+              {.type = "Loiter", .ports = {{"center", LocalPosition2D{}}}, .children = {}}),
+        {{"battery_wh", 1.0}});
+  EXPECT_EQ(run(30), Status::Running);
+  EXPECT_EQ(run(120), Status::Failure);
+  EXPECT_NEAR(at<double>("engineering.battery"), 0.5, 0.01);
+  EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
+// Unlike PlatformReady, it does not ask who is in control.
+TEST_F(Behaviors, BatteryAboveReserveHoldsWhenTheOperatorStopsTheVehicle) {
+  start(under({.type = "BatteryAboveReserve", .ports = {{"reserve", 0.5}}, .children = {}},
+              dive_to(10)),
+        {{"stop_at", 5.0}});
+  EXPECT_EQ(run(30), Status::Running);
+  EXPECT_FALSE(at<bool>("autopilot.engaged"));
 }
 }  // namespace

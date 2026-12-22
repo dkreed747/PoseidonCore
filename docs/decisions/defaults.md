@@ -82,6 +82,9 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | --- | --- | --- |
 | A port that is a key by default, not set by the test | No value, so a node that needs it fails with a fault, as in the Core. A test of `MoveToWaypoint` sets the position and the heading too, not the target alone | 0, so a test sets less and a node that forgot its telemetry passes |
 | `get` on an output that the last tick did not write | Throws, and `wrote` asks. To stop a vehicle a node stops writing, so a test must see that | The last value ever written |
+| `resume` on a node that is `Running` | No `on_stop`, as when the Core dies. For a mission that failed around the node, the test calls `stop` first | It stops the node, and a crash cannot be tested |
+| `resume` on a node that had succeeded | The next tick starts a new run, as under `repeat_on_resume` | It throws, as the Core does not tick a finished node again without that setting |
+| Inputs after `resume` | They keep their values, as if written again just before the next tick | None has a value, as in a Core that has just started, and each test sets them again |
 
 ## Authority
 
@@ -127,6 +130,11 @@ ADR 0003 has the rules. It leaves these open. Asked on Dec 22.
 | Track without the `track` setting | Time and behavior only, and the Core says so | Refuse to fly |
 | A payload that fails on a survey leg | The leg fails, and so the mission: `failures: 1`. A `Retry` around `RunPayload` tries the payload again first | The leg goes on without it, and a fault says so |
 | How long a payload may be off | 5 s, the port `within` of `RunPayload` | Each Io says how long its payload takes |
+| `BatteryAboveReserve` without a `reserve` | Refused | 0, as in `PlatformReady`: a guard that says nothing until the battery is flat |
+| A depth band with neither end | Refused | It always holds, and guards nothing |
+| A depth band with an end above the surface, such as `deepest: -20` | Refused, for depth is positive down | Taken, and the mission fails at once |
+| A depth band whose ends are equal | Refused, as one upside down is | Taken, and no vehicle holds it |
+| At an end of the depth band, and at the reserve | The band holds. The reserve is breached, as in `PlatformReady` | The vehicle must be deeper than `shallowest` and shallower than `deepest` |
 | A behavior's `depth` left out, underwater | Refused: `port 'depth' is required`. A dive or a surfacing is always written | 0, the surface, which brings a submerged vehicle up without a word, or the depth it has, which needs state in each behavior |
 | Which of two plugins that clash on a name is refused | The second in path order, the plugin folder's own files before those in folders below it, so a mounted plugin is blamed and not a shipped one. The Core does not start either way, and names both files | Refuse both, though most often only one has to change |
 | What `plugins` in the platform file may be | The name of a directory beside the default one, so one file serves the image and a build tree | A path, which loads libraries from anywhere and differs between the two |
@@ -144,7 +152,6 @@ ADR 0003 has the rules. It leaves these open. Asked on Dec 22.
 | A turn by a vehicle that can turn on the spot | It swings round without stopping, as wide as its speed makes it: 9 m at 1.5 m/s and 10 degrees/s. It slows down only for a near point | It stops and turns on the spot, which stays on the line and spends the time standing |
 | How near a depth counts as there | Within 1 m, or `radius` if that is less. No port for it | A `depth_tolerance` port |
 | A `Loiter` circle tighter than the vehicle can turn | It fails, with a fault that has both numbers | It flies the tightest circle it can |
-| `Drift` on a vehicle that must move to turn | Its propeller stops inside the area, so it cannot hold a depth against its own buoyancy. It drives again once 1 m off | It never stops, and flies a circle |
 | A platform that does not know the current | Leaves `nav.current` out, and behaviors take still water without a word | Every platform must report one, 0 if it cannot tell |
 | The HoloOcean bridge's JSON | `"start": [north, east, depth]` stays a list: the bridge is Python and reads no Forge type | A second reader of type descriptions for one field |
 
