@@ -100,6 +100,12 @@ struct Fix2d {
   std::optional<double> error = 0.5;
 };
 POSEIDON_STRUCT(Fix2d, "example.Fix2d", heading, at, error)
+// A field of one base class's type, which itself holds a field of the other's.
+struct Track : Fix2d, Point {
+  Fix2d from;
+};
+POSEIDON_STRUCT(Track, "example.Track", heading, at, error, x, y, z, from)
+static_assert(kListsEveryField<Track>);
 struct Stride {
   Gait gait = Gait::Hover;
 };

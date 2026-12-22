@@ -379,7 +379,8 @@ struct EmptyBase {
     requires(std::is_base_of_v<Base, T> && std::is_empty_v<Base>)
   operator Base() const;  // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
 };
-// `Of` is the struct being counted, and T is that struct or one of its base classes.
+// T is `Of` or one of its base classes, and is counted as it is inside `Of`: a field in it of the
+// type of any base class of `Of` is counted by its own fields too.
 template <class T, class Of = T, class... Given>
 constexpr std::size_t fields() {
   if constexpr (requires { T{Given{}..., AnyField<Of>{}}; }) {
@@ -396,8 +397,8 @@ template <class... Member>
 constexpr bool all_plain(const std::tuple<Member...>& /*members*/) {
   return (Plain<decltype(field_of(std::declval<Member>()))> && ...);
 }
-// What fields<T>() is when these are all of T's fields. One of a base class's type is counted there
-// as that type's own fields, as no value stands for a base class with fields.
+// How many of fields<T>() one field of T is. One of a base class's type is as many as that type
+// has, as no value stands for a base class with fields.
 template <class T, class Field>
 constexpr std::size_t counted_as() {
   if constexpr (std::is_base_of_v<Field, T>) {
@@ -406,6 +407,7 @@ constexpr std::size_t counted_as() {
     return 1;
   }
 }
+// What fields<T>() is when these are all of T's fields.
 template <class T, class... Member>
 constexpr std::size_t fields_listed(const std::tuple<Member...>& /*members*/) {
   return (std::size_t{0} + ... + counted_as<T, decltype(field_of(std::declval<Member>()))>());
