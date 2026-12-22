@@ -63,7 +63,8 @@ build and test, stop the Core, run the ``cp`` lines above, start it again. A new
 When it does not work
 ---------------------
 
-A served Core says what is wrong in its log. A headless one prints it:
+What goes wrong in flight is in what ``--watch`` prints. What a served Core refuses when it starts is in
+its log. A headless Core prints both.
 
 .. literalinclude:: ../../../plugins/example/fly.sh
    :language: sh
