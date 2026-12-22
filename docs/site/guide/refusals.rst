@@ -61,9 +61,9 @@ It says                                         Do
                                                 tabs, and line up what belongs together
 ``tree refused: ...``, above all else           A file in ``demo/trees/`` is not read, for the reason
                                                 given. A mission that uses it is then refused too
-``a second 'Leg'``                              Two files in ``demo/trees/`` have this ``tree`` name. The one
-                                                that is first by file name counts, so a mission may be
-                                                refused for ports that you did not write
+``a second 'Leg'``                              Two files in ``demo/trees/`` have this ``tree`` name. The line
+                                                names the one that counts, so a mission may be refused
+                                                for ports that you did not write
 ``which subtree Leg does not have``             A ``$name`` inside the subtree is not one of its inputs
 ==============================================  ====================================================
 

@@ -1,5 +1,6 @@
 # Its simulated ocean's current, and the Core's own settings:
-#   id, name      who this Core is on the network (uuidgen makes an id)
+#   id, name      who this Core is on the network (uuidgen makes an id). The name is
+#                 UTF-8 text of 1 to 64 bytes, and a space is fine: `AUV 1`
 #   fallback      the tree, beside this file, that takes over when a mission fails
 #   max_seconds   the longest a mission may run before it is stopped and has failed
 #   state         the folder for the record of the mission in flight. A Core that restarts

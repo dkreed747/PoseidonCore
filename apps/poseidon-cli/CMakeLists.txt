@@ -63,6 +63,8 @@ file(WRITE ${cli}/peer.json5 "{ mode: 'peer', ${zenoh},
   listen: { endpoints: ['tcp/127.0.0.1:0'] }, connect: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
 file(WRITE ${cli}/client.json5
   "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
+file(WRITE ${cli}/ipv6.json5
+  "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/[::1]:17448'] } }\n")
 # Clients that lose every batch of events, the question for the state, and the stop.
 function(losing file message flow key)
   file(WRITE ${cli}/${file}.json5 "{ mode: 'client', ${zenoh},

@@ -125,9 +125,9 @@ T setting(const Settings::value_type& entry, const Type& type) {
 }
 
 // Every setting the `core` map may hold.
-constexpr std::array<std::string_view, 9> kCoreSettings{
+constexpr std::array<std::string_view, 10> kCoreSettings{
     "id",    "name",    "fallback", "max_seconds", "watchdog_seconds",
-    "state", "restart", "track",    "plugins"};
+    "state", "restart", "track",    "plugins",     "real_time"};
 
 // The configuration file: the settings of each Io under its name, and the Core's under `core`.
 struct Config {
@@ -298,6 +298,44 @@ class Watchdog {
   std::atomic<std::uint64_t> api_{0};
   std::atomic<bool> closing_{false};
   std::jthread thread_;  // last, so it stops before what it reads
+};
+
+// The time of a flight, ten ticks a second. In real time a steady clock paces the ticks: tick n is
+// due n periods after this is made. If not, each is due at once, and the time is the tick count.
+class FlightClock {
+ public:
+  explicit FlightClock(bool real_time) : real_time_{real_time} {}
+  // Which tick was waited for last.
+  [[nodiscard]] std::int64_t tick() const { return tick_; }
+  // In seconds. In real time a node sees the time its tick really began, so an age or a Timeout
+  // counts seconds, not ticks.
+  [[nodiscard]] double now() const {
+    return real_time_ ? std::chrono::duration<double>{Clock::now() - begin_}.count()
+                      : static_cast<double>(tick_) * kTickSeconds;
+  }
+  // Returns when the next tick is due.
+  void wait() {
+    ++tick_;
+    if (real_time_) {
+      std::this_thread::sleep_until(begin_ + tick_ * kPeriod);
+    }
+  }
+  // Call after each tick. One that ran past its period is reported, and the ticks it ran over are
+  // skipped: catching up would send a burst of commands built from one stale reading.
+  void skip_missed(Engine& engine) {
+    const auto current = static_cast<std::int64_t>((Clock::now() - begin_) / kPeriod);
+    if (real_time_ && current > tick_) {
+      engine.fault(std::format("the tick overran its period: {} skipped", current - tick_));
+      tick_ = current;
+    }
+  }
+
+ private:
+  using Clock = std::chrono::steady_clock;
+  static constexpr std::chrono::duration<double> kPeriod{kTickSeconds};
+  bool real_time_;
+  Clock::time_point begin_ = Clock::now();
+  std::int64_t tick_ = 0;
 };
 
 // The folder for what must outlive the Core, which the core setting `state` names, or nothing.
@@ -496,9 +534,10 @@ struct Recorder {
 };
 
 // Flies one mission to its end, and the fallback tree after it if it fails. Time is the tick
-// count, not the wall clock, so a simulated mission runs as fast as the machine allows. Beside
-// the track goes a record of what was flown, for whoever looks up a node of the track: the
-// mission, then the fallback tree, with the nodes of each subtree below its use.
+// count, not the wall clock, so a simulated mission runs as fast as the machine allows. The core
+// setting `real_time` flies it by the clock, as a served Core does: an Io with a thread of its own
+// can then keep up. Beside the track goes a record of what was flown, for whoever looks up a node
+// of the track: the mission, then the fallback tree, with the nodes of each subtree below its use.
 bool fly(const Registry& loaded, const Library& library, const Config& config,
          const std::span<char*> paths) {
   const std::string flown = std::string{paths[1]} + ".yaml";
@@ -514,6 +553,8 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
   const Registry registry = chosen(loaded, config);
   const TreeDef mission = whole(registry, library, paths[0]);
   Tree tree = checked(compile(mission, registry), paths[0]);
+  const auto paced = config.core.find("real_time");
+  const bool real_time = paced != config.core.end() && setting<bool>(*paced, Type::Bool);
   Recorder recorder{config, registry};
   recorder.open(paths[1]);
   recorder.add(tree);
@@ -535,16 +576,20 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
 
   engine.start(std::move(tree));
   bool succeeded = false;
-  for (int ticks = 1; engine.active(); ++ticks) {
+  FlightClock clock{real_time};
+  while (engine.active()) {
+    clock.wait();
     watchdog.beat();
     const bool mission_flies = engine.mission().phase == Phase::Mission;
-    const std::optional<Status> status = engine.tick(ticks * kTickSeconds);
+    const double now = clock.now();
+    const std::optional<Status> status = engine.tick(now);
     if (status != Status::Running) {
       succeeded = mission_flies && status == Status::Success;
       std::cout << (mission_flies ? "mission" : "fallback")
-                << (status == Status::Success ? " succeeded" : " failed") << " after "
-                << ticks * kTickSeconds << " s\n";
+                << (status == Status::Success ? " succeeded" : " failed") << " after " << now
+                << " s\n";
     }
+    clock.skip_missed(engine);
   }
   if (!recorder.track.flush()) {
     throw std::runtime_error(std::string{"cannot write "} + paths[1]);
@@ -611,22 +656,16 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
-  // Tick `due` is due that many periods after the start. A node sees the time its tick really
-  // began, so an age or a Timeout counts seconds, not ticks. A tick that runs past its period
-  // is reported, and the ticks it ran over are skipped: catching up would send a burst of
-  // commands built from one stale reading.
-  using Clock = std::chrono::steady_clock;
-  const std::chrono::duration<double> period{kTickSeconds};
-  const auto begin = Clock::now();
+  FlightClock clock{/*real_time=*/true};
   double now = 0;
-  for (std::int64_t due = 1; !g_ended; ++due) {
-    std::this_thread::sleep_until(begin + due * period);
+  while (!g_ended) {
+    clock.wait();
     watchdog.beat();
     api.apply(engine);
-    now = std::chrono::duration<double>{Clock::now() - begin}.count();
+    now = clock.now();
     engine.tick(now);
     Mission flying = engine.mission();
-    if (due > kSteadyTicks) {
+    if (clock.tick() > kSteadyTicks) {
       flying.restarts = 0;
     }
     record.keep(flying);
@@ -638,11 +677,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
       engine.fault(what);
     }
     api.publish(now, happened);
-    const auto current = static_cast<std::int64_t>((Clock::now() - begin) / period);
-    if (current > due) {
-      engine.fault(std::format("the tick overran its period: {} skipped", current - due));
-      due = current;
-    }
+    clock.skip_missed(engine);
   }
   engine.stop();                  // the vehicle first: the API may still be busy with a slow save
   engine.tick(now);               // tells every Io that nobody commands any more

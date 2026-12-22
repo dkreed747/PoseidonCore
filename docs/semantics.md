@@ -18,10 +18,12 @@ flowchart LR
 - `Engine::push` is the only call another thread may make. The latest sample per key wins.
   `EngineThreads.LatchesTelemetryPushedFromAnotherThread`
 - A node sees one time for the whole tick, `ctx.now()`. Served, it is the steady clock at the
-  tick's start. Headless, it is the tick's number times 0.1 s.
+  tick's start. Headless, it is the tick's number times 0.1 s, unless the platform file says
+  `real_time`.
   `EngineTest.EveryNodeSeesTheTicksOneTime`
-- The served Core ticks ten times a second. A tick that runs over its period skips the ticks it
-  ran over and raises a fault. A tick that never returns ends the process (`watchdog_seconds`).
+- The served Core ticks ten times a second, and so does a headless one with `real_time`. A tick that
+  runs over its period skips the ticks it ran over and raises a fault. A tick that never returns ends
+  the process (`watchdog_seconds`).
   `HungTest.ReportsATickThatOverrunsAndFliesOn`, `HungTest.EndsTheCoreWhoseTickHangs`
 
 ## A node's life
