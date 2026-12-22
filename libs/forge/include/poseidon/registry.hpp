@@ -16,13 +16,14 @@
 
 #include "poseidon/export.hpp"
 #include "poseidon/io.hpp"
+#include "poseidon/link.hpp"
 #include "poseidon/node.hpp"
 #include "poseidon/value.hpp"
 
 namespace poseidon {
 
 // Bumped on any change that breaks a built plugin. The Core refuses a plugin built for another.
-inline constexpr int kForgeAbi = 14;  // 14: a stop cannot write, and the Io makes a command safe
+inline constexpr int kForgeAbi = 15;  // 15: links
 
 struct NodeManifest {
   std::string name;  // the `type:` in a tree
@@ -38,6 +39,15 @@ struct IoManifest {
   std::vector<Key> telemetry;
   std::vector<Key> commands;
   std::function<std::unique_ptr<Io>(Ingest&, const Settings&)> make;
+};
+
+// A kind of link. The platform file makes any number of it, each an entry with a name of its own:
+//   links: { rf: { type: <name>, <setting>: <value> } }
+struct LinkManifest {
+  std::string name;  // the `type:` of an entry
+  std::string description;
+  // Throws for a setting it cannot use, which stops the Core. `type` is not among the settings.
+  std::function<std::unique_ptr<Link>(Mesh&, const Settings&)> make;
 };
 
 // The factory for node class T, for NodeManifest::make.
@@ -72,7 +82,7 @@ NodeManifest manifest(const std::string& name, const std::string& description) {
 // Everything the Core can do, and the source of the catalog. Filled once at startup.
 class POSEIDON_FORGE_EXPORT Registry {
  public:
-  // Both throw std::invalid_argument on a duplicate name, a manifest that is not usable, or a
+  // Each throws std::invalid_argument on a duplicate name, a manifest that is not usable, or a
   // struct or enum that another manifest described differently under the same name.
   void add(NodeManifest manifest);
   // Node class T under the `type:` a tree names it by: registry.add<Within>("Within", "Checks").
@@ -81,10 +91,12 @@ class POSEIDON_FORGE_EXPORT Registry {
     add(manifest<T>(name, description));
   }
   void add(IoManifest manifest);
+  void add(LinkManifest manifest);
 
   [[nodiscard]] const NodeManifest* find_node(std::string_view name) const;
   [[nodiscard]] const std::vector<NodeManifest>& nodes() const { return nodes_; }
   [[nodiscard]] const std::vector<IoManifest>& ios() const { return ios_; }
+  [[nodiscard]] const std::vector<LinkManifest>& links() const { return links_; }
   // Every struct and enum a port or key uses, by name.
   [[nodiscard]] const TypeTable& types() const { return types_; }
 
@@ -92,6 +104,7 @@ class POSEIDON_FORGE_EXPORT Registry {
   TypeTable types_;
   std::vector<NodeManifest> nodes_;
   std::vector<IoManifest> ios_;
+  std::vector<LinkManifest> links_;
 };
 
 }  // namespace poseidon

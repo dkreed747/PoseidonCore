@@ -1,6 +1,6 @@
 add_executable(poseidon-core src/main.cpp)
 target_link_libraries(poseidon-core PRIVATE Poseidon::core_api Poseidon::core_library
-  Poseidon::core_yaml)
+  Poseidon::core_team Poseidon::core_yaml)
 install(TARGETS poseidon-core)
 add_test(NAME poseidon_core_runs COMMAND poseidon-core)
 set_tests_properties(poseidon_core_runs PROPERTIES
@@ -220,6 +220,26 @@ file(WRITE ${api}/core.json5
   "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
 file(WRITE ${api}/client.json5
   "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
+
+# A robot with links has a number, a served Core opens them, and a headless flight leaves them
+# closed, of any type.
+set(laser "links: { rf: { type: laser } }\n")
+file(WRITE ${api}/unnumbered.yaml "core: { ${named} }\n${laser}")
+file(WRITE ${api}/number_255.yaml "core: { ${named}, number: 255 }\n${laser}")
+file(WRITE ${api}/laser.yaml "core: { ${named}, number: 254 }\n${laser}")
+set(refused unnumbered number_255 laser)
+set(why "need the core setting 'number'" "need the core setting 'number'" "link 'rf': needs a 'type'")
+foreach(file words IN ZIP_LISTS refused why)
+  add_test(NAME poseidon_core_refuses_links_${file} COMMAND poseidon-core ${api}/${file}.yaml)
+  set_tests_properties(poseidon_core_refuses_links_${file} PROPERTIES
+    RESOURCE_LOCK api_port PASS_REGULAR_EXPRESSION "${words}"
+    ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;ZENOH_CONFIG=${api}/core.json5")
+endforeach()
+add_test(NAME poseidon_core_leaves_links_closed_in_a_headless_flight
+  COMMAND poseidon-core ${api}/trees/hop.yaml closed.csv ${api}/unnumbered.yaml)
+set_tests_properties(poseidon_core_leaves_links_closed_in_a_headless_flight PROPERTIES
+  PASS_REGULAR_EXPRESSION "stay closed.*mission succeeded"
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
 
 # A Core whose one plugin has an action that never returns from a tick, one that never returns
 # from its stop, and one that is only slow. The watchdog must end the first two, flying headless

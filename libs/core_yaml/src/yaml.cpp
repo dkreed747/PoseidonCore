@@ -480,7 +480,12 @@ std::expected<IoSettings, std::vector<std::string>> io_settings_from_yaml(std::s
     }
     for (const auto& platform : file) {
       const auto name = platform.first.as<std::string>("");
-      Settings& settings = all[name];
+      const auto [found, first] = all.try_emplace(name);
+      Settings& settings = found->second;
+      if (!first) {
+        fail(platform.second, "the file has '" + name + "' twice");
+        continue;
+      }
       if (!platform.second.IsMap()) {
         fail(platform.second, "'" + name + "' is not a map of settings");
         continue;
@@ -488,10 +493,10 @@ std::expected<IoSettings, std::vector<std::string>> io_settings_from_yaml(std::s
       for (const auto& entry : platform.second) {
         const auto setting = entry.first.as<std::string>("");
         const auto value = read(entry.second, budget);
-        if (value && std::holds_alternative<Value>(*value)) {
-          settings.emplace(setting, std::get<Value>(*value));
-        } else {
+        if (!value || !std::holds_alternative<Value>(*value)) {
           fail(entry.second, std::format("{} setting '{}' is not a value", name, setting));
+        } else if (!settings.emplace(setting, std::get<Value>(*value)).second) {
+          fail(entry.second, std::format("'{}' has '{}' twice", name, setting));
         }
       }
     }

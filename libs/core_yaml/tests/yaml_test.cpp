@@ -708,6 +708,10 @@ TEST(Yaml, APlatformFileBecomesSettingsPerIo) {
   EXPECT_EQ(bad.error(), (std::vector<std::string>{"line 1: sim setting 'current' is not a value",
                                                    "line 1: sim setting 'depth' is not a value",
                                                    "line 2: 'radio' is not a map of settings"}));
+  const auto twice = io_settings_from_yaml("sim: { rate: 1, rate: 2 }\nradio: {}\nradio: {}\n");
+  ASSERT_FALSE(twice.has_value());
+  EXPECT_EQ(twice.error(), (std::vector<std::string>{"line 1: 'sim' has 'rate' twice",
+                                                     "line 3: the file has 'radio' twice"}));
   EXPECT_FALSE(io_settings_from_yaml("- sim").has_value());
   EXPECT_FALSE(io_settings_from_yaml("sim: [").has_value());
 }

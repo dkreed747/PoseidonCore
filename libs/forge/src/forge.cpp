@@ -716,6 +716,13 @@ void Registry::add(IoManifest manifest) {
   types_ = std::move(types);
 }
 
+void Registry::add(LinkManifest manifest) {
+  require(!manifest.name.empty() && manifest.make, "link manifest needs a name and a factory");
+  require(!std::ranges::contains(links_, manifest.name, &LinkManifest::name),
+          "link '" + manifest.name + "' is already registered");
+  links_.push_back(std::move(manifest));
+}
+
 std::string_view unmet(const Port& port, const Value& value) {
   if (port.check == nullptr || value.index() == 0) {
     return "";
