@@ -92,8 +92,8 @@ standard plugin's ``Timeout``:
 What it does not test
 ---------------------
 
-A mission file, two nodes together, an ``Io``, or a mission that resumes after a failure. For those,
-fly a mission: see :doc:`../first-plugin`.
+A mission file, two nodes together, or a mission that resumes after a failure. For those, fly a
+mission: see :doc:`../first-plugin`. An ``Io`` has a test of its own: see :doc:`../guide/io`.
 
 Reference
 ---------

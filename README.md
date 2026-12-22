@@ -115,42 +115,8 @@ another directory. The file format is in `libs/core_yaml/include/poseidon/core/y
 ## Write a plugin
 
 A plugin is a shared library that registers node classes and platform I/O in one
-`POSEIDON_PLUGIN` block. It links only Forge.
-
-```cpp
-#include "poseidon/registry.hpp"
-
-namespace {
-using poseidon::In;
-using poseidon::Out;
-
-struct Band {
-  double low = 0;
-  double high = 0;
-};
-POSEIDON_STRUCT(Band, "example.Band", low, high)  // the one line that makes a struct a port type
-
-// Succeeds while `value` is inside `band`, and says by how much.
-class Within : public poseidon::Condition {
- public:
-  bool evaluate(poseidon::TickContext& ctx) override {
-    const Band band = band_(ctx);                                 // read a port
-    const double value = value_(ctx);
-    margin_.set(ctx, std::min(value - band.low, band.high - value));  // write one
-    return band.low <= value && value <= band.high;
-  }
-
- private:
-  In<double> value_{this, "value", "The value to check."};        // required
-  In<Band> band_{this, "band", "Where it must stay.", Band{.low = 0, .high = 1}};  // has a default
-  Out<double> margin_{this, "margin", "How far inside the band. Negative outside it."};
-};
-}  // namespace
-
-POSEIDON_PLUGIN(registry) {
-  registry.add<Within>("Within", "Succeeds while value is inside band.");
-}
-```
+`POSEIDON_PLUGIN` block. It links only Forge. The docs site's guide goes from an empty folder to a
+tested plugin in a running Core, `docs/site/first-plugin.rst`. In short:
 
 | To | Write |
 | --- | --- |
@@ -183,7 +149,7 @@ it on its own:
 cmake -S . -B build -G Ninja && cmake --build build
 ```
 
-In a mission file `band` is a map, and a field left out takes its C++ default:
+In a mission file a struct is a map, and a field left out takes its C++ default:
 `ports: { value: $depth, band: { high: 20 } }`. `libs/core_yaml/include/poseidon/core/yaml.hpp`
 has how every type is written.
 
@@ -196,7 +162,7 @@ has how every type is written.
 | `libs/core_engine/` | The engine and the plugin loader |
 | `libs/core_library/` | The mission library: revisions, pins and `save` |
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
-| `plugins/example/` | The smallest plugin, to copy. Not in the image |
+| `plugins/example/` | The plugins of the docs site's guide, to copy: the smallest one, and a winch with its own Io. Not in the image |
 | `plugins/sim/` | The simulated vehicle, underwater or on the surface, prebuilt into the image. See `docs/platform.md` |
 | `plugins/holoocean/` | A vehicle in HoloOcean: the platform adapter and the bridge beside the simulator. Not in the image |
 | `plugins/marine/` | The marine domain: the header of keys and types that the plugins of every vehicle at sea share. Not loaded by the Core |

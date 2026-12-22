@@ -1,31 +1,69 @@
 #!/bin/sh
-# Builds this plugin out of tree against the installed SDK, loads it into the Core and flies its
-# mission. The docs site shows the marked parts, and CI runs the file.
+# Follows the plugin guide of the docs site, from an empty folder to a plugin in a running Core. The
+# site shows the marked parts, and CI runs the file.
 set -eux
 cd "$(dirname "$0")/../.."
+example="$PWD/plugins/example"
 
 # docs: images
-docker compose -f deploy/compose.yaml build
+export POSEIDON="$PWD"  # the clone. Set it again in a new terminal
+docker compose -f "$POSEIDON/deploy/compose.yaml" build
 docker build -f docker/Dockerfile --target workbench -t poseidon-workbench .
 # docs: end images
 
+cd "$(mktemp -d)"
+# docs: folder
+mkdir -p my-plugin/src my-plugin/tests
+cd my-plugin
+# docs: end folder
+
+# What the reader pastes.
+cp "$example/CMakeLists.txt" "$example"/*.yaml .
+cp "$example"/src/*.cpp src/
+cp "$example/tests/node_test.cpp" "$example/tests/winch_test.cpp" tests/
+
 # docs: build
 docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src poseidon-workbench sh -c '
-  cmake -S plugins/example -B build/plugin -G Ninja && cmake --build build/plugin'
+  cmake -B build -G Ninja && cmake --build build'
 # docs: end build
 
 # docs: test
 docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src poseidon-workbench \
-  ctest --test-dir build/plugin --output-on-failure
+  ctest --test-dir build --output-on-failure
 # docs: end test
 
 # docs: load
-cp build/plugin/libposeidon_example.so deploy/plugins/
-docker compose -f deploy/compose.yaml run --rm --entrypoint poseidon-core poseidon-core |
-  grep -x 'node AtLeast'
+cp build/libposeidon_example.so "$POSEIDON/deploy/plugins/"
+docker compose -f "$POSEIDON/deploy/compose.yaml" run --rm --entrypoint poseidon-core \
+  poseidon-core | grep -x 'node AtLeast'
 # docs: end load
 
 # docs: fly
-docker compose -f deploy/compose.yaml run --rm -v "$PWD/plugins/example:/example:ro" \
-  --entrypoint poseidon-core poseidon-core /example/mission.yaml /tmp/track.csv
+docker compose -f "$POSEIDON/deploy/compose.yaml" run --rm -v "$PWD:/my-plugin:ro" \
+  --entrypoint poseidon-core poseidon-core /my-plugin/mission.yaml /tmp/track.csv
 # docs: end fly
+
+trap 'docker compose -f "$POSEIDON/deploy/compose.yaml" down
+  rm -f "$POSEIDON/deploy/trees/winch.yaml" "$POSEIDON/deploy/config/winch-platform.yaml"' EXIT
+# docs: winch
+cp build/libposeidon_winch.so "$POSEIDON/deploy/plugins/"
+cp winch-platform.yaml "$POSEIDON/deploy/config/"
+cp winch.yaml "$POSEIDON/deploy/trees/"
+docker compose -f "$POSEIDON/deploy/compose.yaml" run --rm --entrypoint poseidon-core \
+  poseidon-core /var/lib/poseidon/trees/winch.yaml /tmp/track.csv \
+  /etc/poseidon/winch-platform.yaml
+# docs: end winch
+
+# docs: serve
+export PLATFORM=winch-platform.yaml
+docker compose -f "$POSEIDON/deploy/compose.yaml" up --detach poseidon-core
+docker compose -f "$POSEIDON/deploy/compose.yaml" run --rm poseidon start winch --watch
+# docs: end serve
+
+# docs: logs
+docker compose -f "$POSEIDON/deploy/compose.yaml" logs poseidon-core
+# docs: end logs
+
+# docs: down
+docker compose -f "$POSEIDON/deploy/compose.yaml" down
+# docs: end down

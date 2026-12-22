@@ -1,0 +1,8 @@
+# The Ios that run, each with its settings, and the Core's own settings.
+sim: {}
+winch: { max_speed: 0.4 }
+core:
+  id: 2f6b1c9e-83d4-4a57-b0e2-6c1d9f7a5e38  # `uuidgen` makes one
+  name: auv1
+  fallback: fallback.yaml  # beside this file: flies when a mission fails
+  track: [nav.position, winch.cable]  # what a headless flight records
