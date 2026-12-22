@@ -15,6 +15,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | Time text | UTC only, RFC 3339 with `Z`, from 1677-09-21 to 2262-04-11 | Offsets such as `+01:00` |
 | File format number | Stays `poseidon: 1`, though `vec` stopped reading | `poseidon: 2`, which refuses every older file |
 | A typed id, time or duration after a round trip | `to_yaml` writes it as text, and it reads back as a string until compile | Tags in the file: `!duration 90s` |
+| Which commands name the Core they acted on | All that change something, `set`, `insert`, `remove` and `save` too. A script that matched `stopped` at the start of a line now meets `auv1: stopped` | Only `start`, `stop`, `take`, `pass` and `release`, as #233 lists |
 | The CLI links `core_yaml` and yaml-cpp | No second literal parser | A client free of the Core's libraries |
 
 ## The mission library
@@ -25,7 +26,8 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A hand-written file against what a client saved over it | What was saved is the newest until the file changes, and the log says so at every start | The file wins at every start, which undoes the save |
 | A file that did not change, but uses a subtree a client saved since | Saved again at the next start with the new subtree, as its bare name means the newest | The mission keeps the subtree it had |
 | Size of a save | 64 KiB of text, and as much with its aliases and pins written out, for every start reads it. A hand-written file may be 1 MiB | 1 MiB for both, which compiles for a second and more |
-| Size of a mission with its subtrees written out | About 4 MiB of keys and port bindings, beside the 10,000 nodes | Nodes only: a few lines then take gigabytes |
+| Size of a mission with its subtrees written out | 10,000 nodes, 100 levels and about 4 MiB of keys and port bindings, when it is loaded and after each op of an edit. One edit adds at most as much. An edit does not count the keys, for it adds none, so a mission that loads can be edited | Nodes only: a few lines then take gigabytes |
+| Missions with edits that are kept at once | 16, each of which may take several MiB, and up to 32 with those that were edited in flight, so the mission that flies takes an edit however many were edited on the ground. An edit of one more is refused, and the refusal names the 16 and how to drop the edits of one. A mission that was only read is not kept: it is made again when asked for | A limit in bytes over all of them, which a person cannot foresee |
 | Names of saved trees | 1 to 64 letters, digits, `_` and `-`. A file with another name is reported and left out | Any text, with a rule to write it as a file name |
 
 ## Control nodes
@@ -102,6 +104,8 @@ ADR 0003 has the rules. It leaves these open. Asked on Dec 22.
 | A message larger than 16 MiB | Zenoh drops it, so its sender times out with no answer. Before, the Core held up to 1 GiB of it | An answer, and the memory |
 | A client that stops reading its replies | Its link is closed after half of `watchdog_seconds`, so 1 s by default, and 5 s at most, whatever the Zenoh configuration file says. A slow link pays for it: with 1 s, the 790 KB of a 9,000 node mission arrive at 4 Mbit/s and not at 2 | Zenoh's own 5 s, in which nobody else gets a reply and the watchdog ends the Core |
 | Patience with the API thread | Five times `watchdog_seconds`: a slow disk must not end a flight that can still be stopped | The same as the tick, or no limit |
+| Patience with a Core that closes | The same five times, 10 s by default, once the vehicle is told that nobody commands. `docker stop` waits 10 s too, unless told otherwise, and then kills | The save is given up at once |
+| A robot's `name` | UTF-8 text of 1 to 64 bytes without control characters, so `AUV 1` is a name. The Core refuses any other at the start | The rule of tree names, which needs no quotes after `--core` and refuses `AUV 1` |
 | The reply cache | 64 replies and 1 MiB, the oldest goes first, no expiry by age. No refusal is in it, so none pushes a reply out | 256 replies for 10 minutes |
 
 ## The platform
@@ -113,6 +117,7 @@ ADR 0003 has the rules. It leaves these open. Asked on Dec 22.
 | A setpoint that is not a number | Counts as not commanded, so a depth of `nan` surfaces. Both Ios | Hold the depth the vehicle has |
 | A command written in the last tick of a mission | Sent once, in that tick | Never sent, as nothing flies after it. A drop as the last step of a mission would be lost |
 | An upper limit on speed | None in the Core: `speed=1e3` is accepted and the simulator clamps to its `max_speed` | A limit on `autopilot.speed`, with the constraints (#111) |
+| A headless flight for an `Io` with a thread | `core: { real_time: true }` in the platform file, beside the `Io` that needs it. | A flag on the command line, or an `Io` that says so of itself |
 | Track cells | Int, float and bool, which is 0 or 1, also inside nested structs. A string, a list or an optional is refused at startup | Write any value as text and leave CSV quoting to the reader |
 | A tracked key without a value, or past its max age | Empty cells, in a row for every tick: what a node could read then | Start the rows when every key has a value, and keep the last value for good |
 | Track without the `track` setting | Time and behavior only, and the Core says so | Refuse to fly |

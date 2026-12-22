@@ -19,7 +19,8 @@ class Nodes {
   // Both must outlive this.
   Nodes(const Registry& registry, const MissionLibrary& library)
       : registry_{&registry}, library_{&library} {}
-  // A binding from the wire, or why its literal is not of the shape the port takes. A literal
+  // A binding from the wire, or why its literal is not of the shape the port takes. A literal that
+  // fits is held as the port holds it, with every field, which is how its size counts. A literal
   // for a port that no node has cannot be read. It is held as nothing, and the compiler says
   // what is wrong: no such port, or no such node type.
   [[nodiscard]] std::expected<Binding, std::string> read(const std::string& node,

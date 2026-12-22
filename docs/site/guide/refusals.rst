@@ -60,6 +60,9 @@ It says                                         Do
                                                 tabs, and line up what belongs together
 ``tree refused: ...``, above all else           A file in ``demo/trees/`` is not read, for the reason
                                                 given. A mission that uses it is then refused too
+``a second 'Leg'``                              Two files in ``demo/trees/`` have this ``tree`` name. The line
+                                                names the one that counts, so a mission may be refused
+                                                for ports that you did not write
 ``is a saved mission, not a subtree``           Its file needs ``kind: subtree``
 ``which subtree Leg does not have``             A ``$name`` inside the subtree is not one of its inputs
 ==============================================  ====================================================
@@ -84,5 +87,7 @@ It says                                         Do
 ``the current is too strong``                   A warning. Give the behavior more ``speed``
 ==============================================  ====================================================
 
-Without a fault, a node has just said no: a check that did not hold, or a ``Timeout``. To see what ran
-then, take the time that ``mission failed after`` prints, and find its row in ``demo/out/track.csv``.
+Without a fault, a node has just said no: a check that did not hold, or a ``Timeout``. The Core does not
+say which. Take the time that ``mission failed after`` prints, and find its row in
+``demo/out/track.csv``. It names the behavior that was running, and its number, counted in
+``demo/out/track.csv.yaml`` with the root as node 0. What said no is a check beside it or a node above it.

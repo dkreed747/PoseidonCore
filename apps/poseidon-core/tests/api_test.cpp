@@ -1,6 +1,7 @@
 // A second process: this test starts the Core as a child, and is a client of its API on Zenoh.
 #include <gtest/gtest.h>
 #include <spawn.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -518,7 +519,7 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   deeper[1].mutable_insert()->set_parent(65);  // its deepest Sequence
   const auto deep = edit(route, deeper, 2);
   EXPECT_EQ(deep.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
-  EXPECT_NE(deep.header().message().find("too deep"), std::string::npos);
+  EXPECT_NE(deep.header().message().find("100 levels"), std::string::npos);
   EXPECT_EQ(edit(route, {}, 2).revision(), 2);  // nothing to do is no new revision
   EXPECT_EQ(edit(99, {}, 1).header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(edit(library_id("LoiterFor"), {}, 1).header().code(), msg::RESULT_CODE_WRONG_KIND);
@@ -977,7 +978,8 @@ TEST_F(HungTest, StopsTheMissionBeforeItWaitsForTheApi) {
   std::filesystem::remove("stopped");
   fly_and_hang();
   kill(core.pid, SIGTERM);
-  EXPECT_NE(core.ended(), 0);
+  const int status = core.ended();  // and a Core that never finishes closing is ended
+  EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << status;
   EXPECT_TRUE(std::filesystem::exists("stopped"));
 }
 
@@ -1143,7 +1145,7 @@ struct IdleRestartTest : RestartTest {
   IdleRestartTest() : RestartTest{"idle.yaml"} {}
 };
 
-// The Core has no memory of where the tree was. It knows from its record that a mission was
+// The Core does not say where the tree was. It knows from its record that a mission was
 // flying, says so, and flies the fallback tree. A stop ends that, and nothing is left on record.
 TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
   fly();
@@ -1156,6 +1158,40 @@ TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
   state_where([](const msg::Summary& last) { return !last.fallback_active(); });
   EXPECT_FALSE(std::filesystem::exists(kRecord));
+}
+
+// The start's reply comes once the mission is on record, with a count of its own: the restart was
+// another's. A Core that is told to end interrupts nothing.
+TEST_F(RestartTest, CountsTheRestartsOfEachMissionByItself) {
+  const auto recorded = [] {
+    std::string line;
+    std::getline(std::ifstream{kRecord}, line);
+    return line;
+  };
+  fly();
+  EXPECT_TRUE(restart(core).fallback_active());
+  EXPECT_EQ(recorded(), "1 route");
+  EXPECT_EQ(start(library_id("demo")).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(recorded(), "0 demo");
+  kill(next_core->pid, SIGTERM);
+  EXPECT_EQ(next_core->ended(), 0);
+  EXPECT_FALSE(std::filesystem::exists(kRecord));
+}
+
+// A pipe that nobody reads, in place of the file it writes first, is a disk that hangs.
+TEST_F(RestartTest, FliesTheFallbackTreeAndAnswersAStopWhileTheDiskHangs) {
+  fly();
+  const std::string draft = API_DIR "/state/saving.new";
+  mkfifo(draft.c_str(), S_IRUSR | S_IWUSR);
+  EXPECT_TRUE(restart(core).fallback_active());
+  const auto asked = std::chrono::steady_clock::now();
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_GT(std::chrono::steady_clock::now() - asked, 500ms);  // it waited for the record
+  const std::fstream freed{draft};
+  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_FALSE(std::filesystem::exists(kRecord));
+  std::filesystem::remove(draft);
 }
 
 // Nor does a library that cannot be read or written keep the fallback tree from flying.
@@ -1210,6 +1246,58 @@ TEST_F(SaveTest, SavesAMissionAsTheNewestRevisionAndKeepsItOverARestart) {
   EXPECT_EQ(get(saved.tree().hash()).file(), file);
 }
 
+// Told to end while the disk holds up a save for longer than a tick may take, the Core waits for
+// it. That is no hang.
+TEST_F(SaveTest, WaitsForASlowSaveWhenItIsToldToEnd) {
+  fly();
+  const std::string draft = API_DIR "/state/library/saving.new";
+  mkfifo(draft.c_str(), S_IRUSR | S_IWUSR);  // a disk that hangs
+  msg::SaveTreeRequest request;
+  request.mutable_header()->set_client_id(client);
+  request.mutable_header()->set_request_id(std::string(16, 'h'));
+  request.set_file("poseidon: 1\ntree: late\nroot: { type: PlatformReady }\n");
+  EXPECT_FALSE(query<msg::SaveTreeReply>(zenoh::KeyExpr{kPrefix + "library/save"},
+                                         request.SerializeAsString()));
+  kill(core.pid, SIGTERM);
+  std::this_thread::sleep_for(4s);  // the watchdog ends a Core that has not ticked for 3 s
+  EXPECT_EQ(waitpid(core.pid, nullptr, WNOHANG), 0);
+  EXPECT_FALSE(std::filesystem::exists(kRecord));  // the mission has ended all the same
+  const std::fstream freed{draft};
+  EXPECT_EQ(core.ended(), 0);
+  std::filesystem::remove(draft);
+}
+
+// The size of an edit is what its subtrees come to: here 40 nodes that each name a long key.
+TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
+  std::string wide =
+      "poseidon: 1\ntree: Wide\nkind: subtree\ninterface: { inputs: { pace: float } }\n"
+      "root:\n  type: Sequence\n  children:\n";
+  for (int leg = 0; leg < 40; ++leg) {
+    wide += "    - { type: MoveToWaypoint, ports: { target: {}, depth: 0, speed: $pace } }\n";
+  }
+  const auto saved = save(wide);
+  ASSERT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
+  fly();
+  const std::uint32_t route = library_id("route");
+  const auto before = tree(route);
+  msg::EditOp insert;
+  insert.mutable_insert()->set_parent(1);
+  insert.mutable_insert()->mutable_node()->set_type("Wide");
+  msg::PortBinding& pace = *insert.mutable_insert()->mutable_node()->add_ports();
+  pace.set_port("pace");
+  pace.set_key(std::string(60'000, 'k'));
+  const auto refused = edit(route, {insert, insert}, 1);
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_EQ(refused.header().message(),
+            "insert: an edit adds at most 10000 nodes, 100 levels and 4 MiB of port bindings, "
+            "subtrees written out");
+  EXPECT_FALSE(refused.live());
+  EXPECT_EQ(refused.revision(), 1);
+  EXPECT_EQ(tree(route), before);
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().state(),
+            msg::MISSION_STATE_RUNNING);
+}
+
 TEST_F(SaveTest, KeepsNothingOfWhatItRefuses) {
   const std::string file = get(revisions("route").at(0).hash()).file();
   EXPECT_EQ(save("poseidon: 1\ntree: route\nroot: { type: Nowhere }\n").header().code(),
@@ -1234,8 +1322,8 @@ TEST_F(SaveTest, DropsTheEditsOfTheRevisionItSavesUnlessTheyFly) {
   EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
   EXPECT_EQ(save(file).tree().revision(), 1);
   EXPECT_EQ(start(route.library_id()).revision(), 1);
-  EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
-  EXPECT_EQ(save(file).tree().revision(), 2);
+  EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 3);  // 2 was the dropped one
+  EXPECT_EQ(save(file).tree().revision(), 3);
   ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(save(file).tree().revision(), 1);
 }
@@ -1252,6 +1340,38 @@ TEST_F(SaveTest, KeepsTheIdOfAMissionThatDidNotCompile) {
   EXPECT_EQ(revisions("broken")[0].library_id(), saved.tree().library_id());
   EXPECT_EQ(revisions("broken")[1].library_id(), broken);
   EXPECT_EQ(start(broken).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+}
+
+// The typo is the first error of both files, and the second is still another file.
+TEST_F(SaveTest, RefusesAFileThatChangedAndIsBrokenAsBefore) {
+  const std::string path = API_DIR "/trees/slip.yaml";
+  const auto write = [&path](std::string_view north) {
+    std::ofstream{path} << "poseidon: 1\ntree: slip\nroots: { type: MoveToWaypoint, ports: { "
+                           "target: { north: "
+                        << north << " }, depth: 0 } }\n";
+  };
+  const auto again = [this] {
+    Core& running = next_core ? *next_core : core;
+    kill(running.pid, SIGTERM);
+    EXPECT_EQ(running.ended(), 0);
+    next_core = std::make_unique<Core>(site);
+    state_where([](const msg::Summary& /*any*/) { return true; });
+  };
+  write("5");
+  again();
+  EXPECT_EQ(start(library_id("slip")).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  const auto saved = save(
+      "poseidon: 1\ntree: slip\nroot: { type: MoveToWaypoint, ports: { target: { north: 5 }, "
+      "depth: 0 } }\n");
+  EXPECT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
+  again();
+  EXPECT_EQ(revisions("slip").at(0).hash(), saved.tree().hash());
+  write("6");
+  again();
+  std::filesystem::remove(path);
+  const auto refused = start(library_id("slip"));
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_TRUE(refused.header().message().contains("roots")) << refused.header().message();
 }
 
 // A fallback tree that ends the Core every time is flown three times, not forever.
