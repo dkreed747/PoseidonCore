@@ -17,4 +17,5 @@ and platform commands. You add your own as plugins, in C++, against one small li
    forge/types
    forge/io
    forge/plugin
+   forge/testing
    forge/core

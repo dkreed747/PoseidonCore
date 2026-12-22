@@ -156,7 +156,7 @@ POSEIDON_PLUGIN(registry) {
 | Carry your own type | A plain struct or enum, then `POSEIDON_STRUCT` or `POSEIDON_ENUM`. A field a mission leaves out takes its C++ default (`double high = 0;`), also when the port has a default of its own: a literal replaces the port's default whole. The rules are at the top of `value.hpp` |
 | Remember what is done | A `State<T>` member: `State<int> line_{this};`, then `++*line_`. The Core clears it for each run, and keeps it when a mission is edited or picks up after a failure. Anything else goes in a plain member that `on_start` sets |
 | Share ports between nodes | A plain class with a `Node*` constructor that holds the ports, kept as a member. See `Pilot` in `plugins/behaviors` |
-| Test a node | In this repo, run it in the engine: `plugins/example/tests`. A test harness for a plugin built on its own is issue #42 |
+| Test a node | `NodeTest<AtLeast> node;`, from `poseidon/node_test.hpp`, sets its inputs, ticks it and reads its outputs without a Core: `plugins/example/tests/node_test.cpp`. "Testing a node" on the docs site has more |
 
 A check is a function over the port's `Value` that returns words to follow "must be", or nothing
 when the value is fine:
@@ -168,7 +168,7 @@ std::string_view above_zero(const poseidon::Value& value) {
 ```
 
 The contracts are four headers in `libs/forge/include/poseidon/`: `value.hpp`, `node.hpp`,
-`io.hpp` and `registry.hpp`. Forge knows no vehicle: the keys and types a vehicle's Ios and behaviors share are a domain header, such as `plugins/marine/include/marine/platform.hpp` with `marine::LocalPosition2D` (link `Poseidon::marine`, see `docs/platform.md`). In the Poseidon Plugins container, copy `plugins/example/` and build
+`io.hpp` and `registry.hpp`. `node_test.hpp` beside them is for tests. Forge knows no vehicle: the keys and types a vehicle's Ios and behaviors share are a domain header, such as `plugins/marine/include/marine/platform.hpp` with `marine::LocalPosition2D` (link `Poseidon::marine`, see `docs/platform.md`). In the Poseidon Plugins container, copy `plugins/example/` and build
 it on its own:
 
 ```sh

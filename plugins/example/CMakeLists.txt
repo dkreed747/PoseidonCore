@@ -12,6 +12,14 @@ add_library(poseidon_example MODULE src/example.cpp)
 target_link_libraries(poseidon_example PRIVATE Poseidon::forge)
 # docs: end build
 
+# docs: test
+find_package(GTest REQUIRED)
+enable_testing()
+add_executable(example_node_tests tests/node_test.cpp)
+target_link_libraries(example_node_tests PRIVATE Poseidon::forge GTest::gtest_main)
+gtest_discover_tests(example_node_tests)
+# docs: end test
+
 if(TARGET Poseidon::core_engine)  # in-tree only: the test runs the plugin in the real engine
   add_executable(example_tests tests/example_test.cpp)
   target_compile_definitions(example_tests PRIVATE

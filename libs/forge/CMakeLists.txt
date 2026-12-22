@@ -18,6 +18,7 @@ install(DIRECTORY include/ ${CMAKE_CURRENT_BINARY_DIR}/include/ TYPE INCLUDE)
 install(EXPORT PoseidonForge NAMESPACE Poseidon:: FILE PoseidonForgeConfig.cmake
   DESTINATION lib/cmake/PoseidonForge)
 
-add_executable(forge_tests tests/version_test.cpp tests/contract_test.cpp tests/value_test.cpp)
+add_executable(forge_tests tests/version_test.cpp tests/contract_test.cpp tests/value_test.cpp
+  tests/node_test_test.cpp)
 target_link_libraries(forge_tests PRIVATE Poseidon::forge GTest::gtest_main)
 gtest_discover_tests(forge_tests)
