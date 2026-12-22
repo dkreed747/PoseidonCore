@@ -88,8 +88,8 @@ In a second terminal, start the mission. A bare name is the newest revision:
    :end-before: # docs: end start
 
 It prints each change, by the number of the node, and ends with the mission, which takes about a
-minute and a half. The command succeeds only if the mission does. Ctrl-C does not end it. Without
-``--watch``, ``start`` returns at once.
+minute and a half. The command succeeds only if the mission does. Without ``--watch``, ``start`` returns
+at once.
 
 Change a leg in flight
 ----------------------
