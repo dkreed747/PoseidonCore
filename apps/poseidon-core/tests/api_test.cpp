@@ -1194,6 +1194,26 @@ TEST_F(RestartTest, FliesTheFallbackTreeAndAnswersAStopWhileTheDiskHangs) {
   std::filesystem::remove(draft);
 }
 
+// Asked from the moment the Core can be reached. A disk that hangs holds up its first tick, so that
+// the client gets there before it.
+TEST_F(RestartTest, SaysThatAMissionWasInterruptedInTheFirstStateItGives) {
+  fly();
+  const std::string draft = API_DIR "/state/saving.new";
+  mkfifo(draft.c_str(), S_IRUSR | S_IWUSR);
+  kill(core.pid, SIGKILL);
+  core.ended();
+  next_core = std::make_unique<Core>(site);
+  const Client early;
+  const auto first = early.call<msg::GetMissionStateReply>(kPrefix + "execution/state",
+                                                           msg::GetMissionStateRequest{}, 2s, true);
+  EXPECT_EQ(first.summary().state(), msg::MISSION_STATE_FAILED);
+  EXPECT_EQ(first.summary().fault_count(), 1);
+  EXPECT_TRUE(first.summary().fallback_active());
+  const std::fstream freed{draft};
+  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  std::filesystem::remove(draft);
+}
+
 // Nor does a library that cannot be read or written keep the fallback tree from flying.
 TEST_F(RestartTest, FliesTheFallbackTreeWithoutTheLibrary) {
   fly();

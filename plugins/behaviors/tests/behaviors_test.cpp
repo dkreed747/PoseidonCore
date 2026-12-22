@@ -208,7 +208,20 @@ TEST_F(Behaviors, ABadLiteralNeverCompilesAndABadKeyValueFailsTheBehaviorBeforeA
   const std::vector<std::tuple<std::string, Ports, std::string>> bad{
       {"MoveToWaypoint",
        {{"target", LocalPosition2D{.north = 1, .east = nan}}, {"depth", 0.0}},
-       "a point in real numbers"},
+       "a point whose 'east' is a real number"},
+      {"Drift",
+       {{"center", LocalPosition2D{.north = nan, .east = 1}}, {"depth", 0.0}, {"radius", 5.0}},
+       "a point whose 'north' is a real number"},
+      {"Loiter",
+       {{"center", LocalPosition2D{}},
+        {"depth", 0.0},
+        {"current", marine::Velocity2D{.north = nan, .east = 0}}},
+       "a current whose 'north' is a real number"},
+      {"Loiter",
+       {{"center", LocalPosition2D{}},
+        {"depth", 0.0},
+        {"current", marine::Velocity2D{.north = 0, .east = nan}}},
+       "a current whose 'east' is a real number"},
       {"MoveToWaypoint",
        {{"target", LocalPosition2D{.north = 9, .east = 9}}, {"depth", -1.0}},
        "at or below the surface"},
@@ -450,10 +463,13 @@ TEST_F(Behaviors, LoiterFliesNoFasterThanItsCircleAllowsAndRefusesOneTooTight) {
   EXPECT_EQ(run(5, [&] { EXPECT_NEAR(range(center), 10, 0.5); }), Status::Running);
   EXPECT_NEAR(std::remainder(at<double>("nav.heading") - heading, 360), -25, 1);
 
-  start("Loiter", {{"center", center}, {"depth", 0.0}, {"radius", 5.0}}, torpedo(0));
+  start("Loiter", {{"center", center}, {"depth", 0.0}, {"radius", 8.0}}, torpedo(0));
   EXPECT_EQ(run(1), Status::Failure);
   EXPECT_EQ(faults, std::vector<std::string>{
-                        "a circle of 5 m is too tight: this vehicle needs 8.0 m to turn"});
+                        "a radius of 8 m is too tight: this vehicle needs at least 8.1 m to turn"});
+  // The radius it names does fit.
+  start("Loiter", {{"center", center}, {"depth", 0.0}, {"radius", 8.1}}, torpedo(0));
+  EXPECT_EQ(run(1), Status::Running);
 }
 
 // The surface build of the behaviors, on the surface build of the simulator.
