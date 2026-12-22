@@ -253,4 +253,32 @@ TEST_F(TreesTest, DropsTheEditsOfAMissionSavedAgainUnlessItFlies) {
   EXPECT_EQ(revision(), 1);
 }
 
+// Two clients edit while nobody is in control. One read revision 3 before the save dropped it.
+TEST_F(TreesTest, GivesNoRevisionTwiceSoAnEditOfDroppedOnesIsStale) {
+  const auto add_leg = [this] {
+    if (const auto edit = add_legs({1})) {
+      trees.keep(mission, edit->draft);
+    }
+  };
+  add_leg();
+  add_leg();
+  EXPECT_EQ(revision(), 3);
+  save(0);
+  add_leg();
+  EXPECT_EQ(revision(), 4);
+  add_leg();
+  EXPECT_EQ(revision(), 5);
+
+  for (const std::uint32_t old : {1, 2, 3}) {
+    msg::EditTreeRequest request;
+    request.set_library_id(mission);
+    request.set_base_revision(old);
+    request.add_ops()->mutable_remove()->set_node(3);
+    reply.Clear();
+    EXPECT_FALSE(trees.edit(request, reply));
+    EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_STALE_REVISION);
+    EXPECT_EQ(reply.revision(), 5);
+  }
+}
+
 }  // namespace
