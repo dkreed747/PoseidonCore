@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <concepts>
-#include <iterator>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -76,6 +76,22 @@ void fields(auto&& does, auto& whose) {
   }
 }
 
+bool is_robot(std::uint8_t number) { return number >= 1 && number <= 254; }
+bool is_robot_or_none(std::uint8_t number) { return number <= 254; }
+
+bool in_range(const ValueId& whose) { return is_robot(whose.source); }
+bool in_range(const CommandId& whose) {
+  return is_robot_or_none(whose.oper) && is_robot(whose.target);
+}
+bool in_range(const ReplyId& whose) {
+  return is_robot(whose.robot) && is_robot_or_none(whose.oper);
+}
+bool in_range(const Item& item) {
+  return item.hops >= 1 && item.hops <= kHops && is_robot_or_none(item.carrier) &&
+         (!item.part || item.part->number < item.part->of) &&
+         std::visit([](const auto& whose) { return in_range(whose); }, item.id);
+}
+
 // What follows an item's kind and length.
 Bytes body(const Item& item) {
   Writer out;
@@ -112,32 +128,44 @@ std::optional<Item> decode_item(unsigned kind, std::span<const std::byte> bytes)
   if ((kind & kPart) != 0) {
     Part& part = item.part.emplace();
     get(part.number, part.of);
-    if (part.number >= part.of) {
-      return std::nullopt;
-    }
   }
   const auto content = from.take(from.left());
   item.content.assign(content.begin(), content.end());
-  return from.good() ? std::optional{std::move(item)} : std::nullopt;
+  return from.good() && in_range(item) ? std::optional{std::move(item)} : std::nullopt;
 }
 }  // namespace
 
 std::uint8_t code_age(double seconds) {
+  if (std::isnan(seconds)) {
+    return 0;
+  }
   return static_cast<std::uint8_t>(
       std::lround(255 * std::log1p(std::clamp(seconds, 0.0, kDay)) / std::log1p(kDay)));
 }
 double age_of(std::uint8_t code) { return std::expm1(code * std::log1p(kDay) / 255); }
 
+std::uint8_t code_limit(double seconds) {
+  const bool endless = seconds == std::numeric_limits<double>::infinity();
+  return endless ? 0 : std::max<std::uint8_t>(code_age(seconds), 1);
+}
+double limit_of(std::uint8_t code) {
+  return code == 0 ? std::numeric_limits<double>::infinity() : age_of(code);
+}
+
 std::size_t size(const Item& item, bool last) { return body(item).size() + (last ? 1 : 2); }
 
 Bytes encode(const Frame& frame) {
+  if (!is_robot(frame.sender) ||
+      !std::ranges::all_of(frame.items, [](const Item& item) { return in_range(item); })) {
+    throw std::invalid_argument("a frame has a number out of its range");
+  }
   Writer out;
   out.put(kVersion, frame.sender, frame.count);
   for (const Item& item : frame.items) {
     const bool last = &item == &frame.items.back();
     const Bytes rest = body(item);
     out.put(static_cast<std::uint8_t>((last ? kLast : 0) | (item.part ? kPart : 0) |
-                                      (item.id.index() << kKindShift) | (item.hops & kHopsMask)));
+                                      (item.id.index() << kKindShift) | item.hops));
     if (!last) {
       if (rest.size() > kMostBeforeLast) {
         throw std::invalid_argument("a long item goes last in its frame, or in parts");
@@ -154,7 +182,7 @@ std::optional<Frame> decode(std::span<const std::byte> bytes) {
   std::uint8_t version = 0;
   Frame frame;
   from.get(version, frame.sender, frame.count);
-  if (!from.good() || version != kVersion || frame.sender == 0) {
+  if (!from.good() || version != kVersion || !is_robot(frame.sender)) {
     return std::nullopt;
   }
   bool last = from.left() == 0;
@@ -188,10 +216,12 @@ std::vector<Item> split(const Item& item, std::size_t room) {
   if (item.part || count == 0 || !std::in_range<std::uint16_t>(count)) {
     throw std::invalid_argument("the item does not fit, in parts either");
   }
+  // Evenly, so that parts of one item cut for two links fit together if there are as many.
+  const std::size_t even = (item.content.size() + count - 1) / count;
   std::vector<Item> parts;
   std::span<const std::byte> left{item.content};
   for (std::size_t number = 0; number < count; ++number) {
-    const auto content = left.first(std::min(each, left.size()));
+    const auto content = left.first(std::min(even, left.size()));
     left = left.subspan(content.size());
     part.part = {.number = static_cast<std::uint16_t>(number),
                  .of = static_cast<std::uint16_t>(count)};
@@ -201,8 +231,8 @@ std::vector<Item> split(const Item& item, std::size_t room) {
   return parts;
 }
 
-// Mission 1, holder 1, ID 3, who of the robots 1 to 16 it hears 2, then half a byte of cost for
-// each of those in order, the first in the high half. Then 2 for each other: number and cost.
+constexpr std::uint8_t kMostCost = 15;
+// The robots up to here are in the beacon's bits, and the others after them.
 constexpr std::uint8_t kInBits = 16;
 
 Bytes encode(const Beacon& beacon) {
@@ -213,9 +243,12 @@ Bytes encode(const Beacon& beacon) {
   std::vector<std::uint8_t> halves;
   Writer others;
   for (const auto& [robot, cost] : beacon.hears) {
-    if (robot >= 1 && robot <= kInBits) {
+    if (!is_robot(robot) || cost > kMostCost) {
+      throw std::invalid_argument("a beacon has a robot or a cost out of its range");
+    }
+    if (robot <= kInBits) {
       bits |= static_cast<std::uint16_t>(1U << (robot - 1U));
-      halves.push_back(cost & 0x0fU);
+      halves.push_back(cost);
     } else {
       others.put(robot, cost);
     }
@@ -252,19 +285,25 @@ std::optional<Beacon> decode_beacon(std::span<const std::byte> bytes) {
     std::uint8_t robot = 0;
     std::uint8_t cost = 0;
     from.get(robot, cost);
-    beacon.hears[robot] = cost;
+    if (robot <= kInBits || !is_robot(robot) || cost > kMostCost ||
+        !beacon.hears.emplace(robot, cost).second) {
+      return std::nullopt;
+    }
   }
   return from.good() ? std::optional{std::move(beacon)} : std::nullopt;
 }
 
 bool newer(const Copy& one, const Copy& other) {
-  // How far an age may be off: half a step for each hop, on top of what the hops before made of it,
-  // and half a second for a link that is not as fast as it says.
+  // How far an age may be off: half a step for each link it crossed, on top of what the links
+  // before made of it, and half a second for a link that is not as fast as it says.
   const auto doubt = [](const Copy& copy) {
     const double half_step = std::log1p(kDay) / 255 / 2;
-    return (std::expm1(copy.hops * half_step) * (1 + copy.age)) + 0.5;
+    const int crossed = kHops + 1 - copy.hops;
+    return (std::expm1(crossed * half_step) * (1 + copy.age)) + 0.5;
   };
-  if (std::abs(one.age - other.age) > doubt(one) + doubt(other)) {
+  // An age that has reached the most a byte holds only says "at least that".
+  const bool told = std::min(one.age, other.age) < age_of(255);
+  if (told && std::abs(one.age - other.age) > doubt(one) + doubt(other)) {
     return one.age < other.age;
   }
   // The shorter way round: a number that has turned over is still the newer one.

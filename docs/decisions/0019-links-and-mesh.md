@@ -79,7 +79,7 @@ class Link {
 | 13 | A lost link | Nothing heard for three of the peer's turns. Anything heard is a sign of life |
 | 14 | No path | **D** The Core keeps the newest copy of each value that a peer it knows of reads, and hands it on when it meets that peer, or one with a path to it. Copies use only room that nothing else wants, and their number is capped |
 | 15 | Expiry | **D** Decides what a plain binding reads and what is sent later, not what is kept. Replaces ADR 0002's rule for store-and-forward |
-| 16 | Newest | By age where that is clear. Where the rounding of the ages leaves a doubt, by sequence number within one run of the source, and between two runs the newer run, whose number is in the frame. So neither a robot that restarts nor one whose numbers turned over while it was away is ignored. A copy already seen is dropped, and hops are limited. The run number is the count of the Core's starts, kept in the state folder, so a Core with links needs one (#50). Clear means further apart than both ages may be off: 2.3% for each hop, plus half a second. The sequence counts the values a robot sends, not those it writes, so it turns over late |
+| 16 | Newest | By age where that is clear. Where the rounding of the ages leaves a doubt, by sequence number within one run of the source, and between two runs the newer run, whose number is in the frame. So neither a robot that restarts nor one whose numbers turned over while it was away is ignored. A copy already seen is dropped, and hops are limited. See "The frame" |
 | 17 | Age | A frame carries the value's age. Each hop adds its own wait and the link's delay, so no clocks need to agree |
 | 18 | A modem with a mesh of its own | Needs nothing special: it is a link that reaches more peers directly |
 | 19 | Lost frames | A value is sent again at growing intervals until a newer one replaces it, on fast links too |
@@ -120,7 +120,12 @@ top of `libs/core_team/include/poseidon/core/team/frame.hpp`:
 
 - **Length.** One bit of the kind marks the last item. Any other has its length in the byte after its kind, so a reader knows from the first byte which it is. That length is 255 at most: a longer item goes last, or in parts.
 - **Age.** One byte, up to a day: 255 × ln(1 + s) / ln(86401). A step is 4.6% of the age, rounded to the nearest, so 60 s is good to about 1.4 s. Each hop rounds again and adds as much.
-- **Too large.** An item is split. Each part repeats all but the content and adds 4: its number and how many there are.
+- **How long of use.** 0 is without end. Any limit, however short or already past, is at least 1, so a command that is too late never becomes one that lasts.
+- **Too large.** An item is split. Each part repeats all but the content and adds 4: its number and how many there are. All but the last hold the same, so parts cut for two links fit together if there are as many. A robot joins the parts before it passes the item on, and drops them if some never come.
+- **Hops.** How many links an item may still cross, with the one it is sent on: 8 from its source, and one less from each robot that passes it on.
+- **Run.** The count of the Core's starts, kept in the state folder (#50). So a Core with links needs a `state` folder, a default. If the folder is wiped the count begins again, and for a while a new value can lose a doubt to an old one.
+- **Sequence.** Each topic has its own. It counts the values of the topic that the robot sends, not those it writes, so it turns over late.
+- **Newest.** Two ages are clear when they are further apart than both may be off: 2.3% for each link crossed, plus half a second. When both are a day or more, all that a byte can say, the numbers decide.
 
 The Core's own data are values too, with fixed topic numbers, so they are repeated, passed on and
 replaced like any other:
@@ -185,8 +190,8 @@ Zenoh or separate Cores took part. Fresh: at most 60 s old, plus 3 s for each ro
 
 ## Revisit when
 
-- A topic is sent more often than once a second and its copies wait for most of a day: with half a turn
-  of the sequence between two, row 16 can take the older. The next fresh value puts it right. At ten
-  a second this begins with copies of about two hours.
+- A topic is sent once a second or more often, and copies of it wait for hours: with half a turn of the
+  sequence between two in doubt, row 16 can take the older. The next fresh value puts it right. With
+  every rounding the wrong way this begins at two hours for ten a second, and at 19 for one.
 - A slow link needs more than 16 robots: send what changed, or route by distance alone.
 - Robots in the middle may not be trusted with what they carry (#54).

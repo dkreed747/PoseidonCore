@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <limits>
 #include <random>
 #include <span>
 #include <stdexcept>
@@ -55,33 +56,24 @@ Beacon beacon(std::uint8_t neighbours) {
 
 // The bytes themselves: another Core, of another build, reads them.
 TEST(Frame, IsTheseBytes) {
-  EXPECT_EQ(encode(frame({value(bytes({0xee})), reply()})), bytes({1,
-                                                                   2,
-                                                                   255,  //
-                                                                   0x03,
-                                                                   8,
-                                                                   5,
-                                                                   90,
-                                                                   2,
-                                                                   7,
-                                                                   1,
-                                                                   2,
-                                                                   4,
-                                                                   0xee,  //
-                                                                   0x80 | 0x20 | kHops,
-                                                                   0,
-                                                                   0,
-                                                                   3,
-                                                                   1,
-                                                                   0xa1,
-                                                                   0xb2,
-                                                                   0xc3,
-                                                                   0xd4,
-                                                                   1}));
-  EXPECT_EQ(
-      encode(Beacon{
-          .mission = 2, .holder = 1, .id = 0xabcdef, .hears = {{1, 4}, {3, 15}, {16, 2}, {40, 6}}}),
-      bytes({2, 1, 0xab, 0xcd, 0xef, 0x80, 0x05, 0x4f, 0x20, 40, 6}));
+  Item part = value(bytes({0xee}));
+  part.part = {.number = 1, .of = 0x0203};
+  Item command = start();
+  command.content = bytes({0xdd});
+  const Frame all = frame({part, command, reply()});
+  // clang-format off
+  const Bytes sent = bytes({1, 2, 255,
+                            0x43, 12, 5, 90, 2, 7, 1, 2, 4, 0, 1, 2, 3, 0xee,
+                            0x18, 11, 0, 0, 1, 3, 0xa1, 0xb2, 0xc3, 0xd4, 9, 60, 0xdd,
+                            0xa8, 0, 0, 3, 1, 0xa1, 0xb2, 0xc3, 0xd4, 1});
+  // clang-format on
+  EXPECT_EQ(encode(all), sent);
+  EXPECT_EQ(decode(sent), all);
+  const Beacon heard{
+      .mission = 2, .holder = 1, .id = 0xabcdef, .hears = {{1, 4}, {3, 15}, {16, 2}, {40, 6}}};
+  const Bytes told = bytes({2, 1, 0xab, 0xcd, 0xef, 0x80, 0x05, 0x4f, 0x20, 40, 6});
+  EXPECT_EQ(encode(heard), told);
+  EXPECT_EQ(decode_beacon(told), heard);
 }
 
 TEST(Frame, AContactAStartAReplyAndABeaconWith15NeighboursEachFitIn32Bytes) {
@@ -123,6 +115,48 @@ TEST(Frame, IsNothingWhenItIsCutOrOfAnotherVersion) {
   EXPECT_FALSE(decode(bytes({1, 2, 9, 0xb0, 0, 0, 1, 1, 1, 1, 1})));  // a kind there is not
 }
 
+// Neither sent nor taken: the item, and the byte of its frame that says so.
+TEST(Frame, HasNoNumberOutOfItsRange) {
+  EXPECT_THROW(encode(Frame{.sender = 0, .count = 1, .items = {}}), std::invalid_argument);
+  EXPECT_THROW(encode(Frame{.sender = 255, .count = 1, .items = {}}), std::invalid_argument);
+  EXPECT_FALSE(decode(bytes({1, 0, 1})));
+  EXPECT_FALSE(decode(bytes({1, 255, 1})));
+  const auto refused = [](Item item, auto change, std::size_t place, int number) {
+    Bytes sent = encode(frame({item}));
+    sent.at(place) = static_cast<std::byte>(number);
+    EXPECT_FALSE(decode(sent)) << "byte " << place << " is " << number;
+    change(item);
+    EXPECT_THROW(encode(frame({item})), std::invalid_argument) << "byte " << place;
+  };
+  refused(value({}), [](Item& item) { item.hops = 0; }, 3, 0x80);
+  refused(value({}), [](Item& item) { item.hops = kHops + 1; }, 3, 0x89);
+  refused(value({}), [](Item& item) { item.carrier = 255; }, 4, 255);
+  refused(value({}), [](Item& item) { item.id = ValueId{.source = 0}; }, 6, 0);
+  refused(value({}), [](Item& item) { item.id = ValueId{.source = 255}; }, 6, 255);
+  refused(start(), [](Item& item) { item.id = CommandId{.oper = 255, .target = 3}; }, 6, 255);
+  refused(start(), [](Item& item) { item.id = CommandId{.oper = 1, .target = 0}; }, 7, 0);
+  refused(reply(), [](Item& item) { item.id = ReplyId{.robot = 0, .oper = 1}; }, 6, 0);
+  refused(reply(), [](Item& item) { item.id = ReplyId{.robot = 3, .oper = 255}; }, 7, 255);
+  Item part = value({});
+  part.part = {.number = 1, .of = 2};
+  refused(part, [](Item& item) { item.part = {.number = 2, .of = 2}; }, 12, 2);
+
+  for (const auto& [robot, cost] : {std::pair{0, 1}, {255, 1}, {2, 16}, {40, 16}}) {
+    EXPECT_THROW(encode(Beacon{.hears = {{robot, cost}}}), std::invalid_argument) << robot;
+  }
+  const Bytes none = encode(Beacon{});
+  for (const auto& more : {bytes({0, 1}), bytes({255, 1}), bytes({3, 1}), bytes({40, 16}),
+                           bytes({40, 1, 40, 2}), bytes({40})}) {
+    Bytes told = none;
+    told.insert(told.end(), more.begin(), more.end());
+    EXPECT_FALSE(decode_beacon(told));
+  }
+  const Bytes whole = encode(beacon(15));
+  for (std::size_t length = 0; length < whole.size(); ++length) {
+    EXPECT_FALSE(decode_beacon(std::span{whole}.first(length))) << length;
+  }
+}
+
 TEST(Frame, OfAnyBytesIsReadWithoutHarm) {
   std::mt19937 random{1};  // NOLINT(cert-msc32-c,cert-msc51-cpp): the same bytes each time
   for (int round = 0; round < 100'000; ++round) {
@@ -157,6 +191,19 @@ TEST(Frame, SplitsAnItemThatIsTooLarge) {
   EXPECT_EQ(joined, large.content);
   EXPECT_EQ(split(large, 200), std::vector{large});
   EXPECT_THROW(split(large, 12), std::invalid_argument);
+  EXPECT_EQ(split(parts[0], room), std::vector{parts[0]});  // a part that fits is itself
+  EXPECT_THROW(split(parts[0], room - 1), std::invalid_argument);
+  large.content.resize(65'535);
+  EXPECT_EQ(split(large, 13).size(), 65'535);  // a byte in each
+  large.content.resize(65'536);
+  EXPECT_THROW(split(large, 13), std::invalid_argument);
+}
+
+// A value may change to another link between two of its parts.
+TEST(Frame, PartsCutForTwoLinksAreTheSameIfThereAreAsMany) {
+  const Item large = value(Bytes(100));
+  EXPECT_EQ(split(large, 72), split(large, 62));
+  EXPECT_EQ(split(large, 72).front().content.size(), 50);
 }
 
 TEST(Age, IsGoodToHalfAStep) {
@@ -167,6 +214,16 @@ TEST(Age, IsGoodToHalfAStep) {
   for (int code = 0; code < 256; ++code) {
     EXPECT_EQ(code_age(age_of(static_cast<std::uint8_t>(code))), code);
   }
+}
+
+TEST(Limit, IsWithoutEndOnlyWhenItIsToldSo) {
+  const double endless = std::numeric_limits<double>::infinity();
+  EXPECT_EQ(code_limit(endless), 0);
+  EXPECT_EQ(limit_of(0), endless);
+  for (const double short_one : {0.01, 0.0, -5.0, -endless, std::nan("")}) {
+    EXPECT_EQ(code_limit(short_one), 1) << short_one;
+  }
+  EXPECT_NEAR(limit_of(code_limit(60)), 60, 1.4);
 }
 
 // ADR 0019 row 16, measured: the numbers are in the ADR. A source writes a topic at most once a
@@ -185,7 +242,10 @@ TEST(Newest, IsRightWhateverTheAgesTheRestartsAndTheNumbersThatTurnOver) {
     for (int hop = 0; hop < hops; ++hop) {  // a link may take a little less or more than it says
       age = std::max(age_of(code_age(age)) + between(-0.05, 0.05), 0.0) + wait;
     }
-    return Copy{.age = age, .hops = hops, .run = written_as.run, .sequence = written_as.sequence};
+    return Copy{.age = age,
+                .hops = static_cast<std::uint8_t>(kHops + 1 - hops),
+                .run = written_as.run,
+                .sequence = written_as.sequence};
   };
   int wrong = 0;
   int wrong_by_age = 0;
@@ -216,8 +276,60 @@ TEST(Newest, IsRightWhateverTheAgesTheRestartsAndTheNumbersThatTurnOver) {
   EXPECT_GT(wrong_by_number, kPairs / 100);
 }
 
+// The doubt itself: 2.3% of an age for each link, and half a second, of both copies together.
+TEST(Newest, GoesByTheNumbersUpToTheDoubtOfBothAgesAndByAgeBeyond) {
+  const Copy direct{.age = 1000, .hops = kHops, .run = 1, .sequence = 1};
+  Copy far{.age = 1200, .hops = 1, .run = 1, .sequence = 2};  // eight links: 235 s, and 23 s
+  EXPECT_TRUE(newer(far, direct));
+  far.age = 1300;
+  EXPECT_FALSE(newer(far, direct));
+  const Copy near{.age = 1040, .hops = kHops, .run = 1, .sequence = 2};  // one link: 24 s, and 23 s
+  EXPECT_TRUE(newer(near, direct));
+  const Copy fresh{.age = 0, .hops = kHops, .run = 1, .sequence = 1};
+  Copy aged{.age = 1.0, .hops = kHops, .run = 1, .sequence = 2};
+  EXPECT_TRUE(newer(aged, fresh));
+  aged.age = 1.2;
+  EXPECT_FALSE(newer(aged, fresh));
+}
+
+// Two copies cross eight links each. All ages of the later one are rounded up, all of the earlier
+// one down, so it looks younger by far.
+TEST(Newest, IsRightWhenEveryRoundingGoesTheWrongWay) {
+  const auto crossed = [](double past_the_step) {
+    double age = 0;
+    double truly = 0;
+    for (int code = 150; code < 150 + (3 * kHops); code += 3) {
+      const double sent = std::expm1((code + past_the_step) * std::log1p(86'400) / 255);
+      truly += sent - age;
+      age = age_of(code_age(sent));
+    }
+    return std::pair{age, truly};
+  };
+  const auto [high, late] = crossed(0.501);
+  const auto [low, early] = crossed(0.499);
+  const double wait = late + 1 - early;  // so that it was written one second before
+  EXPECT_GT(high, low + wait + 100);
+  const Copy later{.age = high, .hops = 1, .run = 1, .sequence = 2};
+  const Copy earlier{.age = low + wait, .hops = 1, .run = 1, .sequence = 1};
+  EXPECT_TRUE(newer(later, earlier));
+  EXPECT_FALSE(newer(earlier, later));
+}
+
+// An age stops at a day. One of five days, just handed on, then looks younger than one of 1.2 days
+// that waited here.
+TEST(Newest, GoesByTheNumbersWhenBothAreOlderThanAnAgeCanSay) {
+  const Copy old{.age = age_of(code_age(5 * 86'400)), .hops = 7, .run = 1, .sequence = 100};
+  Copy later{.age = 1.2 * 86'400, .hops = kHops, .run = 1, .sequence = 900};
+  EXPECT_TRUE(newer(later, old));
+  EXPECT_FALSE(newer(old, later));
+  later.run = 2;
+  later.sequence = 1;
+  EXPECT_TRUE(newer(later, old));
+  EXPECT_FALSE(newer(old, later));
+}
+
 TEST(Newest, ACopySeenAlreadyIsNotNewer) {
-  const Copy seen{.age = 10, .hops = 1, .run = 1, .sequence = 5};
+  const Copy seen{.age = 10, .hops = kHops, .run = 1, .sequence = 5};
   EXPECT_FALSE(newer(seen, seen));
 }
 }  // namespace
