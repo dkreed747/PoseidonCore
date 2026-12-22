@@ -19,8 +19,8 @@ struct Identity {
   std::string name;
 };
 
-// The Core's API on Zenoh, under poseidon/<id>/v1: the catalog, the saved trees, reading and
-// editing a mission, start, stop and state as queries, and the summary and the change events as
+// The Core's API on Zenoh, under poseidon/<id>/v1: the catalog, the mission library, reading
+// and editing a mission, start, stop and state as queries, and the summary and the change events as
 // publications. An edit of the running mission is live. One client at a time can hold control:
 // then only it starts and edits, and anyone stops. triton.proto has the keys. It has no thread:
 // requests wait until serve, so everything here runs on the tick thread.
@@ -29,7 +29,7 @@ class Api {
   // Opens the Zenoh session, with the configuration file $ZENOH_CONFIG names if it is set. The
   // registry and the library must outlive the Api. `fallback` is the engine's fallback tree.
   // Throws std::invalid_argument on an id that is not a UUID, and what Zenoh throws.
-  Api(const Registry& registry, const MissionLibrary& library, const Identity& identity,
+  Api(const Registry& registry, MissionLibrary& library, const Identity& identity,
       const Tree& fallback);
   Api(const Api&) = delete;
   Api& operator=(const Api&) = delete;

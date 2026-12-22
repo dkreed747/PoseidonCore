@@ -12,6 +12,7 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -194,8 +195,9 @@ struct Cli {
     if (found == all.end()) {
       throw std::runtime_error("no saved tree is '" + tree + "'. `poseidon trees` lists them");
     }
-    if (exact && std::ranges::count_if(all, named) > 1) {
-      throw std::runtime_error("several revisions are '" + tree + "'. Give more of the hash");
+    if (const auto next = std::find_if(found + 1, all.end(), named); exact && next != all.end()) {
+      throw std::runtime_error(
+          std::format("several revisions are '{}': {}, {}", tree, key(*found), key(*next)));
     }
     return *found;
   }
@@ -391,6 +393,40 @@ int types(Cli& cli, Args /*args*/) {
 int trees(Cli& cli, Args /*args*/) {
   for (const msg::SavedTree& tree : cli.library()) {
     std::cout << std::format("{}  {}  {}\n", tree.library_id(), word(tree.kind()), shown(tree));
+  }
+  return 0;
+}
+
+int save(Cli& cli, Args args) {
+  std::ifstream file{args[0]};
+  if (!file || std::filesystem::is_directory(args[0])) {
+    throw std::runtime_error("cannot read " + args[0]);
+  }
+  msg::SaveTreeRequest request;
+  request.set_file(std::string{std::istreambuf_iterator<char>{file}, {}});
+  const auto reply = cli.call<msg::SaveTreeReply, msg::SaveTreeRequest>("library/save", request);
+  std::cout << shown(reply.tree()) << " is saved\n";
+  if (reply.tree().revision() > 1) {
+    std::cerr << "poseidon: it is flying with edits, and a start flies them again. Once it has "
+                 "ended, save the file again to drop them\n";
+  }
+  return 0;
+}
+
+int get_file(Cli& cli, Args args) {
+  const msg::SavedTree tree = cli.saved(args[0]);
+  if (tree.hash().empty()) {
+    throw std::runtime_error("the file of '" + args[0] +
+                             "' does not compile, so it is not saved. " +
+                             "If older revisions are, `poseidon trees` has their name@hash");
+  }
+  msg::GetSavedTreeRequest request;
+  request.set_hash(tree.hash());
+  std::cout
+      << cli.call<msg::GetSavedTreeReply, msg::GetSavedTreeRequest>("library/get", request).file();
+  if (tree.revision() > 1) {
+    std::cerr << "poseidon: this file is without the edits made since the Core started. "
+                 "`poseidon tree` prints them\n";
   }
   return 0;
 }
@@ -747,7 +783,10 @@ constexpr std::array kCommands{
     Command{"types", types,
             "lists the structs and enums a port takes, with their fields and defaults"},
     Command{"trees", trees,
-            "lists the saved trees, newest revision first: library ID, kind, name@hash"},
+            "lists the saved trees, newest revision first: library ID, which holds until the\n"
+            "                          Core restarts, kind, name@hash"},
+    Command{"save <file>", save, "saves a mission file as the newest revision of its tree"},
+    Command{"get <tree>", get_file, "prints the mission file of a saved tree, as `save` takes it"},
     Command{"start <tree> [--watch]", start,
             "starts a saved mission, by name, name@hash or ID. --watch follows it to its end"},
     Command{"stop", stop, "stops the mission, or the fallback tree. The operator's stop"},

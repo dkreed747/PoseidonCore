@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
@@ -80,7 +81,7 @@ struct ApiTest : testing::Test {
   }
   // The Core's summary once it answers and `met` holds for it, asked for fifteen seconds at most.
   msg::Summary state_where(const std::function<bool(const msg::Summary&)>& met) {
-    const zenoh::KeyExpr last{kPrefix + "execution/state"};  // the last operation it declares
+    const zenoh::KeyExpr last{kPrefix + "execution/state"};
     msg::GetMissionStateRequest request;
     request.mutable_header()->set_client_id(client);
     request.mutable_header()->set_request_id(std::string(16, 's'));
@@ -834,6 +835,12 @@ TEST_F(HungTest, RefusesAMissionWithANodeThatIsNotWhatItsManifestSays) {
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
 }
 
+// A Core without a `state` folder has nowhere to keep a tree.
+TEST_F(ApiTest, RefusesToSaveWithoutAFolder) {
+  const auto refused = ask<msg::SaveTreeReply, msg::SaveTreeRequest>("library/save");
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_NOT_WRITABLE);
+}
+
 // A Core that keeps a record of the mission it flies, and is killed and started again.
 const std::string kRecord = API_DIR "/state/interrupted";
 struct RestartTest : ApiTest {
@@ -842,6 +849,7 @@ struct RestartTest : ApiTest {
   // The site with nothing on record from the test before.
   static Site fresh(const std::string& platform) {
     std::filesystem::remove(kRecord);
+    std::filesystem::remove_all(API_DIR "/state/library");
     return {.dir = API_DIR, .plugins = PLUGINS, .platform = platform};
   }
   // Kills the Core mid-flight, as a crash or the watchdog does, and starts it again. Returns its
@@ -876,6 +884,100 @@ TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
   state_where([](const msg::Summary& last) { return !last.fallback_active(); });
   EXPECT_FALSE(std::filesystem::exists(kRecord));
+}
+
+// Nor does a library that cannot be read or written keep the fallback tree from flying.
+TEST_F(RestartTest, FliesTheFallbackTreeWithoutTheLibrary) {
+  fly();
+  std::filesystem::remove_all(API_DIR "/state/library");
+  std::ofstream{API_DIR "/state/library"} << "no folder";
+  EXPECT_TRUE(restart(core).fallback_active());
+}
+
+struct SaveTest : RestartTest {
+  std::vector<msg::SavedTree> revisions(const std::string& name) {
+    std::vector<msg::SavedTree> found;
+    const auto listed = ask<msg::ListSavedTreesReply>("library/list");
+    std::ranges::copy_if(listed.trees(), std::back_inserter(found),
+                         [&name](const msg::SavedTree& tree) { return tree.name() == name; });
+    return found;
+  }
+  msg::GetSavedTreeReply get(const std::string& hash) {
+    msg::GetSavedTreeRequest request;
+    request.set_hash(hash);
+    return ask<msg::GetSavedTreeReply>("library/get", request);
+  }
+  msg::SaveTreeReply save(const std::string& file) {
+    msg::SaveTreeRequest request;
+    request.set_file(file);
+    return ask<msg::SaveTreeReply>("library/save", request);
+  }
+};
+
+// A saved mission is one more revision: the old one flies on. It is the newest after a restart too,
+// though the hand-written file it came from is still there.
+TEST_F(SaveTest, SavesAMissionAsTheNewestRevisionAndKeepsItOverARestart) {
+  fly();
+  const msg::SavedTree flying = revisions("route").at(0);
+  std::string file = get(flying.hash()).file();
+  EXPECT_EQ(save(file).tree().library_id(), flying.library_id());  // nothing new
+
+  file.replace(file.find("500"), 3, "400");
+  const auto saved = save(file);
+  ASSERT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
+  EXPECT_NE(saved.tree().library_id(), flying.library_id());
+  ASSERT_EQ(revisions("route").size(), 2);
+  EXPECT_EQ(revisions("route")[0].hash(), saved.tree().hash());
+  const auto state = ask<msg::GetMissionStateReply>("execution/state");
+  EXPECT_EQ(state.summary().state(), msg::MISSION_STATE_RUNNING);
+  EXPECT_EQ(state.summary().library_id(), flying.library_id());
+
+  restart(core);
+  ASSERT_EQ(revisions("route").size(), 2);
+  EXPECT_EQ(revisions("route")[0].hash(), saved.tree().hash());
+  EXPECT_EQ(get(saved.tree().hash()).file(), file);
+}
+
+TEST_F(SaveTest, KeepsNothingOfWhatItRefuses) {
+  const std::string file = get(revisions("route").at(0).hash()).file();
+  EXPECT_EQ(save("poseidon: 1\ntree: route\nroot: { type: Nowhere }\n").header().code(),
+            msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_EQ(get("").header().code(), msg::RESULT_CODE_NOT_FOUND);
+  EXPECT_EQ(get("no hash").header().code(), msg::RESULT_CODE_NOT_FOUND);
+  std::filesystem::remove_all(API_DIR "/state/library");
+  std::ofstream{API_DIR "/state/library"} << "no folder";
+  EXPECT_EQ(save(file).header().code(), msg::RESULT_CODE_INTERNAL);
+  EXPECT_EQ(revisions("route").size(), 1);
+  client = kOther;
+  control(kOther);
+  client = kClient;
+  EXPECT_EQ(save(file).header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+}
+
+// Its library ID is the same, but a start must fly what was saved.
+TEST_F(SaveTest, DropsTheEditsOfTheRevisionItSavesUnlessTheyFly) {
+  const msg::SavedTree route = revisions("route").at(0);
+  const std::string file = get(route.hash()).file();
+  const msg::EditOp slower = set(3, speed(0.5));
+  EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
+  EXPECT_EQ(save(file).tree().revision(), 1);
+  EXPECT_EQ(start(route.library_id()).revision(), 1);
+  EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
+  EXPECT_EQ(save(file).tree().revision(), 2);
+}
+
+// A library ID holds until the Core restarts, also of a mission with no hash: an edit may have
+// mended it, and it may be flying.
+TEST_F(SaveTest, KeepsTheIdOfAMissionThatDidNotCompile) {
+  const std::uint32_t broken = library_id("broken");
+  const auto saved = save(
+      "poseidon: 1\ntree: broken\nroot: { type: MoveToWaypoint, ports: { target: { north: 5 }, "
+      "depth: 0 } }\n");
+  ASSERT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
+  ASSERT_EQ(revisions("broken").size(), 2);
+  EXPECT_EQ(revisions("broken")[0].library_id(), saved.tree().library_id());
+  EXPECT_EQ(revisions("broken")[1].library_id(), broken);
+  EXPECT_EQ(start(broken).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
 }
 
 // A fallback tree that ends the Core every time is flown three times, not forever.
