@@ -106,16 +106,16 @@ std::string shown(const msg::SavedTree& tree) {
   return key(tree).substr(0, tree.name().size() + 7);
 }
 
-// Whether the client's Zenoh file lists more than one endpoint, so more than one Core. Any form
-// but a plain list counts as several.
-bool lists_several() {
+// How many endpoints the client's Zenoh file lists, one for each Core. Nothing if they are in any
+// form but a plain list.
+std::optional<std::size_t> listed() {
   if (std::getenv("ZENOH_CONFIG") == nullptr) {
-    return false;
+    return 0;
   }
   const auto read = poseidon::binding_from_yaml(zenoh::Config::from_env().get("connect/endpoints"));
   const auto* value = read ? std::get_if<poseidon::Value>(&*read) : nullptr;
   const auto* list = value != nullptr ? std::get_if<poseidon::List>(value) : nullptr;
-  return list == nullptr || list->size() > 1;
+  return list != nullptr ? std::optional{list->size()} : std::nullopt;
 }
 
 // What a command works with: the session, and the Core that --core chose.
@@ -130,10 +130,11 @@ struct Cli {
     std::string names;
     int matches = 0;
     for (const msg::GetIdentityReply& found : client.cores(wanted)) {
-      const std::string name = found.participant_name();
+      const std::string& called = found.participant_name();
       const std::string uuid = uuid_text(found.participant_id());
-      names += std::format(" {} ({})", name, uuid);
-      if (wanted.empty() || wanted == name || wanted == uuid) {
+      names += std::format(" {} ({})", called, uuid);
+      if (wanted.empty() || wanted == called || wanted == uuid) {
+        name = called;
         prefix = poseidon::triton::key_prefix(found);
         ++matches;
       }
@@ -148,12 +149,15 @@ struct Cli {
       throw std::runtime_error(
           "several Cores answer. Choose one with --core, by ID if two share a name:" + names);
     }
-    if (wanted.empty() && lists_several()) {
+    if (wanted.empty() && listed().value_or(2) > 1) {
       throw std::runtime_error("$ZENOH_CONFIG lists several Cores. Choose one with --core. Only" +
                                names + " answers");
     }
     return prefix;
   }
+
+  // Where a command says what it did, after the name of the Core it did it to.
+  [[nodiscard]] std::ostream& say() const { return std::cout << name << ": "; }
 
   // One operation on that Core. Throws what the Core refuses.
   template <class Reply, class Request>
@@ -213,6 +217,7 @@ struct Cli {
   msg::ResultCode allowed = msg::RESULT_CODE_OK;  // a refusal `call` hands back to its caller
   std::string wanted;                             // --core
   std::string prefix;
+  std::string name;  // of the Core with that prefix
 };
 
 // The state of the mission in one line.
@@ -386,6 +391,12 @@ int cores(Cli& cli, Args /*args*/) {
     std::cout << std::format("{}  {}  core {}\n", core.participant_name(),
                              uuid_text(core.participant_id()), core.core_version());
   }
+  if (const auto all = listed(); all && found.size() < *all) {
+    std::cerr << std::format(
+        "poseidon: Cores that answered: {} of the {} $ZENOH_CONFIG lists. A command waits longer "
+        "for the one that --core names\n",
+        found.size(), *all);
+  }
   return found.empty() ? 1 : 0;
 }
 
@@ -468,7 +479,7 @@ int save(Cli& cli, Args args) {
   msg::SaveTreeRequest request;
   request.set_file(std::string{std::istreambuf_iterator<char>{file}, {}});
   const auto reply = cli.call<msg::SaveTreeReply, msg::SaveTreeRequest>("library/save", request);
-  std::cout << shown(reply.tree()) << " is saved\n";
+  cli.say() << shown(reply.tree()) << " is saved\n";
   if (reply.tree().revision() > 1) {
     std::cerr << "poseidon: it is flying with edits, and a start flies them again. Once it has "
                  "ended, save the file again to drop them\n";
@@ -515,7 +526,7 @@ int start(Cli& cli, Args args) {
   const auto reply = cli.call<msg::StartMissionReply, msg::StartMissionRequest>("execution/start",
                                                                                 request, kCommand);
   const bool flying = reply.outcome() == msg::OUTCOME_NO_EFFECT;
-  std::cout << args[0] << (flying ? " is already running\n" : " started\n") << std::flush;
+  cli.say() << args[0] << (flying ? " is already running\n" : " started\n") << std::flush;
   watcher.until = flying ? Until::Ended : Until::Started;
   return watched ? follow(feed, std::move(watcher)) : 0;
 }
@@ -525,10 +536,10 @@ int stop(Cli& cli, Args /*args*/) {
   try {
     const auto reply =
         cli.call<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop", {}, kCommand);
-    std::cout << (reply.outcome() == msg::OUTCOME_APPLIED ? "stopped\n" : "nothing is running\n");
+    cli.say() << (reply.outcome() == msg::OUTCOME_APPLIED ? "stopped\n" : "nothing is running\n");
   } catch (const std::runtime_error& error) {  // a Core whose API hangs stops, and cannot say so
-    throw std::runtime_error(std::string{error.what()} +
-                             ". It may have stopped all the same: 'poseidon watch' shows it");
+    throw std::runtime_error(std::string{error.what()} + ". " + cli.name +
+                             " may have stopped all the same: 'poseidon watch' shows it");
   }
   return 0;
 }
@@ -758,7 +769,7 @@ msg::EditTreeReply edit(Cli& cli, const std::string& name, const OpsFor& ops_for
     if (reply.header().code() != msg::RESULT_CODE_OK) {
       continue;
     }
-    std::cout << std::format("{} is at revision {}{}", tree.name(), reply.revision(),
+    cli.say() << std::format("{} is at revision {}{}", tree.name(), reply.revision(),
                              reply.live() ? ", live" : "");
     for (const std::uint32_t node : reply.assigned()) {
       std::cout << ", new node " << node;
@@ -829,7 +840,7 @@ int control(Cli& cli, const std::string& holder) {
   request.set_holder(holder);
   const auto reply = cli.call<msg::SetControlReply, msg::SetControlRequest>("authority/control",
                                                                             request, kCommand);
-  std::cout << "control is with " << cli.who(reply.holder()) << '\n';
+  cli.say() << "control is with " << cli.who(reply.holder()) << '\n';
   return 0;
 }
 int take(Cli& cli, Args /*args*/) { return control(cli, cli.client.id()); }

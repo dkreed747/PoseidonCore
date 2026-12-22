@@ -65,7 +65,7 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 
 | `poseidon` | Does |
 | --- | --- |
-| `cores` | Lists every Core that answers. `--core <name or id>` in front of a command picks one. With one Core it is not needed |
+| `cores` | Lists every Core that answers, and says so when they are fewer than the client file lists. `--core <name or id>` in front of a command picks one. With one Core it is not needed |
 | `nodes`, `types`, `trees` | List the node types with their ports, the structs and enums a port can take with their fields and defaults, and the saved trees, every revision of a name, newest first |
 | `save <file>` | Saves a mission file as the newest revision of its tree. It must compile. A subtree it names without a hash is pinned to the revision that is the newest now, and one written `name@hash` stays that one. In compose: `run --rm -T poseidon save /dev/stdin < demo.yaml` |
 | `get <tree>` | Prints the mission file of a saved tree, to edit and save again. Its subtrees are pinned, `LoiterFor@4c48...`: take the `@` and the hash off to use the newest. Edits by `set`, `insert` and `remove` are not in it |
@@ -77,6 +77,8 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `insert <mission> <parent> <position> <type> [port=value]...` | Adds a node, or a saved subtree by its name, among a parent's children, counted from 0. `end` puts it last. A struct's fields left out take the type's defaults, as in a mission file: `poseidon types` lists them. Prints what it added |
 | `remove <mission> <node>` | Removes a node with everything below it |
 | `take`, `pass <station>`, `release` | Take control for this station, pass it to another by its ID, or give it up. While a station holds control no other starts or edits. Every station stops, always |
+
+A command that changes something names the Core it did it to: `auv1: stopped`.
 
 A station is the client ID the CLI wrote at its first run, to the file `POSEIDON_STATION` names or
 `~/.config/poseidon/station`. `take` prints it. In compose it is kept in the `stations` volume, and
@@ -106,7 +108,7 @@ flying. They cannot see each other yet: that is the Team milestone (ADR 0002).
 | --- | --- |
 | A command has no `--core` | It is refused, also when only one Core answers: a stop meant for one robot never stops another |
 | The robot you name is down | `no Core is 'auv2'`, after 5 s, which is how long the CLI waits for a slow link |
-| Another robot is out of reach or frozen | Each command to yours takes about 2 s longer |
+| Another robot is out of reach or frozen | Each command to yours takes about 2 s longer, and `cores` says that 1 of the 2 answered |
 
 From outside the containers they are ports 7447 and 7448, open on every network interface of this
 machine and without authentication: whoever reaches a port can command that Core. Use a trusted

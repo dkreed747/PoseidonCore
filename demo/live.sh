@@ -30,7 +30,7 @@ $poseidon tree demo | grep -F 'depth=5.0 speed=1.5 target={north: 30.0, east: 20
 STATION=b $poseidon take       # station B takes control from A
 $poseidon set demo 4 speed=1 2>&1 | grep 'permission denied' # so A edits no more
 $poseidon state | grep 'control is with station'
-$poseidon stop                 # and still stops: every station does, always
+$poseidon stop | grep '^auv1: stopped' # and still stops: every station does, always
 if wait $!; then exit 1; fi    # it was stopped, so it did not succeed
 $poseidon state | grep 'demo stopped'
 # A second Core joins, with a router of its own. Each flies its own vehicle.
