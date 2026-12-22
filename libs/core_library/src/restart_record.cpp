@@ -58,36 +58,41 @@ void RestartRecord::keep(Mission flying, double uptime) {
 void RestartRecord::settle(std::chrono::duration<double> patience) {
   std::unique_lock lock{mutex_};
   if (!changed_.wait_for(lock, patience, [this, last = asked_] { return written_ >= last; })) {
-    failed_ = true;
+    failing_ = true;
   }
+}
+
+bool RestartRecord::failing() {
+  const std::scoped_lock lock{mutex_};
+  return failing_;
 }
 
 void RestartRecord::work(const std::stop_token& ended) {
   const auto waits = [this] { return written_ != asked_; };
-  bool failed = false;  // the last write
   std::unique_lock lock{mutex_};
   while (true) {
-    const bool asked =
-        failed ? changed_.wait_for(lock, ended, kRetry, waits) : changed_.wait(lock, ended, waits);
-    // Told to end, it still writes what waits, once.
-    if (!asked && ended.stop_requested()) {
+    if (failing_) {
+      changed_.wait_for(lock, ended, kRetry, waits);
+    } else if (!changed_.wait(lock, ended, waits)) {
       return;
     }
+    const bool last = ended.stop_requested();  // told to end, it tries what is behind once more
     const Mission flying = kept_;
     const std::uint64_t now = asked_;
     lock.unlock();
+    bool failed = false;
     try {
       write(flying);
-      failed = false;
     } catch (const std::exception&) {
       failed = true;
-      if (asked) {
-        failed_ = true;
-      }
     }
     lock.lock();
+    failing_ = failed;
     written_ = now;
     changed_.notify_all();
+    if (last) {
+      return;
+    }
   }
 }
 

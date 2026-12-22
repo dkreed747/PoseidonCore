@@ -43,7 +43,7 @@ TEST_F(RestartRecordTest, SaysWhatFliesForAsLongAsItFlies) {
   record.keep({}, 0);
   record.settle(1min);
   EXPECT_FALSE(std::filesystem::exists(file));
-  EXPECT_FALSE(record.take_failure());
+  EXPECT_FALSE(record.failing());
 }
 
 TEST_F(RestartRecordTest, WritesWhatWasKeptLastBeforeItEnds) {
@@ -76,15 +76,6 @@ TEST_F(RestartRecordTest, TakesADamagedFileForAnUnknownMission) {
   }
 }
 
-TEST_F(RestartRecordTest, SaysOnceThatItCannotWrite) {
-  RestartRecord record{file};
-  std::filesystem::remove_all(folder);
-  record.keep({.phase = Phase::Mission, .name = "route"}, 0);
-  record.settle(1min);
-  EXPECT_TRUE(record.take_failure());
-  EXPECT_FALSE(record.take_failure());
-}
-
 // The mission flies on, so a restart must know of it as soon as the disk works again.
 TEST_F(RestartRecordTest, TriesAWriteThatFailedAgainUntilItSucceeds) {
   RestartRecord record{file};
@@ -92,15 +83,30 @@ TEST_F(RestartRecordTest, TriesAWriteThatFailedAgainUntilItSucceeds) {
   std::filesystem::create_directory(in_the_way);
   record.keep({.phase = Phase::Mission, .name = "route"}, 0);
   record.settle(1min);
-  EXPECT_TRUE(record.take_failure());
+  EXPECT_TRUE(record.failing());
   std::this_thread::sleep_for(1500ms);  // it fails once more
-  EXPECT_FALSE(record.take_failure());
+  EXPECT_TRUE(record.failing());
   std::filesystem::remove(in_the_way);
-  for (int tries = 0; tries < 1000 && text().empty(); ++tries) {
+  for (int tries = 0; tries < 1000 && record.failing(); ++tries) {
     std::this_thread::sleep_for(10ms);
   }
   EXPECT_EQ(text(), "0 route\n");
-  EXPECT_FALSE(record.take_failure());
+  std::filesystem::remove(file);
+  std::this_thread::sleep_for(1500ms);
+  EXPECT_FALSE(std::filesystem::exists(file)) << "it goes on writing what it has written";
+}
+
+// A mission that was stopped is not interrupted, also when the Core ends before the next try.
+TEST_F(RestartRecordTest, TriesOnceMoreWhenItEnds) {
+  std::filesystem::create_directories(file / "in the way");
+  {
+    RestartRecord record{file};
+    record.keep({}, 0);
+    record.settle(1min);
+    EXPECT_TRUE(record.failing());
+    std::filesystem::remove(file / "in the way");
+  }
+  EXPECT_FALSE(std::filesystem::exists(file));
 }
 
 }  // namespace

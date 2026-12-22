@@ -642,6 +642,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
   FlightClock clock{/*real_time=*/true};
   double now = 0;
+  bool behind = false;  // the restart record, when last looked at
   while (!g_ended) {
     clock.wait();
     watchdog.beat();
@@ -649,12 +650,16 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
     now = clock.now();
     engine.tick(now);
     record.keep(engine.mission(), now);
-    if (record.take_failure()) {
+    if (record.failing() != behind) {
+      behind = !behind;
       const std::string what =
-          "cannot write the restart record in the 'state' folder in time. The Core keeps trying: "
-          "until it is written, a restart would not know what flies now";
+          behind ? "cannot write the restart record in the 'state' folder, or not in time. The "
+                   "Core keeps trying: until it is written, a restart would not know what flies now"
+                 : "the restart record is up to date again";
       std::cerr << what << '\n';
-      engine.fault(what);
+      if (behind) {
+        engine.fault(what);
+      }
     }
     api.publish(now, happened);
     clock.skip_missed(engine);
