@@ -15,8 +15,15 @@ A mission is one file. This one drives to two points, three metres down:
 Fly it
 ------
 
-You need Docker and a clone of the repository. In its root, build the demo's image. The first time takes
-several minutes, as it builds and tests the whole Core:
+You need Docker and a clone of the repository:
+
+.. code-block:: sh
+
+   git clone https://github.com/dkreed747/PoseidonCore
+   cd PoseidonCore
+
+In its root, build the demo's image. The first time takes 10 to 15 minutes, as it builds and tests the
+whole Core:
 
 .. code-block:: sh
 
