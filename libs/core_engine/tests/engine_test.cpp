@@ -253,6 +253,7 @@ NodeDef node(std::string type, std::map<std::string, Binding, std::less<>> ports
 }
 NodeDef go_to(double target) { return node("GoTo", {{"target", target}}); }
 NodeDef fixed(std::string says) { return node("Fixed", {{"says", std::move(says)}}); }
+NodeDef lines(std::int64_t count) { return node("Lines", {{"lines", count}}); }
 // The node with an id, which is what lets a live edit know it again.
 NodeDef named(std::uint32_t name, NodeDef def) {
   def.id = name;
@@ -420,6 +421,61 @@ TEST_F(EngineTest, ParallelFailsFastAndTheEngineStopsItsRunningChildren) {
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("stop 1"));
   EXPECT_EQ(seen<StatusChanged>().back().status, Status::Failure);  // the root, last
+}
+
+TEST_F(EngineTest, ParallelSucceedsOnAsManyChildrenAsItIsToldAndStopsTheRest) {
+  const auto some = [](std::int64_t successes, std::vector<NodeDef> children) {
+    return node("Parallel", {{"successes", successes}}, std::move(children));
+  };
+  // Any: a failure is no matter while another child can succeed.
+  start(some(1, {fixed("running"), fixed("failure"), lines(2), fixed("running")}));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(tick(), Status::Success);
+  EXPECT_EQ(faults(), (std::vector<std::string>{"3 start", "3 line 1", "3 line 2",
+                                                "1 fixed stopped", "4 fixed stopped"}));
+  // Some: a child that has ended counts and is not ticked again, however it ended.
+  events.clear();
+  start(some(2, {node("Count"), node("Raise"), lines(3)}));
+  EXPECT_EQ(run(), Status::Success);
+  EXPECT_EQ(faults(), (std::vector<std::string>{"1 tick 1", "2 raised", "3 start", "3 line 1",
+                                                "3 line 2", "3 line 3"}));
+  // It fails with the failure that leaves too few.
+  events.clear();
+  start(
+      some(2, {node("Count"), fixed("running"), node("Sequence", {}, {lines(2), node("Count")})}));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(faults(), (std::vector<std::string>{"1 tick 1", "4 start", "4 line 1", "4 line 2",
+                                                "5 tick 1", "2 fixed stopped"}));
+}
+
+TEST_F(EngineTest, ACountThatAParallelCannotReachIsRefusedAtCompileAndFromAKeyAtTheTick) {
+  const auto needs = [](Binding successes, std::vector<NodeDef> children) {
+    return named(1, node("Parallel", {{"successes", std::move(successes)}}, std::move(children)));
+  };
+  const auto refusal = [this](NodeDef root) {
+    const auto tree = compile({.name = "bad", .keys = {}, .root = std::move(root)}, registry);
+    return tree ? std::vector<std::string>{} : tree.error();
+  };
+  const NodeDef one = named(2, fixed("running"));
+  const NodeDef two = named(3, fixed("running"));
+  EXPECT_EQ(refusal(needs(std::int64_t{0}, {one, two})).size(), 1);
+  EXPECT_EQ(refusal(needs(std::int64_t{2}, {one, two})).size(), 0);
+  EXPECT_EQ(refusal(needs(std::int64_t{3}, {one, two})),
+            std::vector<std::string>{"node 1 (Parallel): port 'successes' is 3, with 2 children"});
+  EXPECT_EQ(refusal(needs(std::int64_t{2}, {one})),
+            std::vector<std::string>{"node 1 (Parallel): port 'successes' is 2, with 1 children"});
+
+  const auto tree = compile(
+      {.name = "key", .keys = {{"count", Type::Int}}, .root = needs(Ref{"count"}, {one, two})},
+      registry, {"count"});
+  ASSERT_TRUE(tree.has_value());
+  Progress given;
+  given.keys["count"] = Value{std::int64_t{3}};
+  given.nodes.resize(tree->nodes.size());
+  EXPECT_TRUE(engine.start(*tree, false, given));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(faults(), std::vector<std::string>{"0 port 'successes' is 3, with 2 children"});
 }
 
 TEST_F(EngineTest, FaultsFailTheNodeNotTheEngine) {
@@ -887,7 +943,6 @@ TEST_F(ResumeTest, AFailedMissionGoesOnWithNewNodesAndRepeatsNothingThatHadFinis
 }
 
 TEST_F(ResumeTest, ASequenceThatRepeatsOnResumeRunsItsFinishedStepsAndKeepsTheInterruptedOne) {
-  const auto lines = [](int count) { return node("Lines", {{"lines", std::int64_t{count}}}); };
   const NodeDef root = node("Sequence", {{"repeat_on_resume", true}},
                             {lines(2), node("Sequence", {}, {node("Raise"), lines(9)})});
   start(root);
@@ -925,6 +980,30 @@ TEST_F(ResumeTest, AFallbackThatFailedStartsAllButItsLastChildAfresh) {
     EXPECT_EQ(run_second(), Status::Failure);
     EXPECT_EQ(faults(), (std::vector<std::string>{"2 raised", "3 tick 1", "6 tick 1"})) << ticks;
   }
+}
+
+TEST_F(ResumeTest, AParallelCountsTheChildrenThatHadEndedBeforeTheInterruption) {
+  // One child has failed and one has succeeded when the mission is interrupted.
+  const NodeDef root = node("Parallel", {{"successes", std::int64_t{2}}},
+                            {node("Count"), node("Raise"), lines(4), lines(9)});
+  start(root);
+  run(2);
+  resume(root);
+  EXPECT_EQ(run_second(), Status::Success);
+  EXPECT_EQ(faults(),
+            (std::vector<std::string>{"3 start", "3 line 3", "4 start", "4 line 3", "3 line 4"}));
+}
+
+TEST_F(ResumeTest, AParallelThatFailedTriesItsFailedChildrenAgainAndKeepsTheRest) {
+  const NodeDef root = node(
+      "Parallel", {{"successes", std::int64_t{3}}},
+      {node("Raise"), node("Count"), lines(9), node("Sequence", {}, {lines(2), node("Count")})});
+  start(root);
+  EXPECT_EQ(run(), Status::Failure);
+  resume(root);
+  EXPECT_EQ(run_second(), Status::Failure);
+  // Not the child that succeeded. The last to fail goes on at its failed step.
+  EXPECT_EQ(faults(), (std::vector<std::string>{"2 tick 1", "3 start", "3 line 3", "6 tick 1"}));
 }
 
 TEST_F(ResumeTest, ARestoredChildThatIsPassedOverStartsAfreshInTheNextRunOfItsParent) {

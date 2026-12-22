@@ -61,6 +61,7 @@ where it was, with new node objects.
 | A mission that resumes repeats nothing that had finished | A finished child is not ticked. An unfinished one starts, an action by `on_start`, with the `State` it had. The mission's own keys have their values | `ResumeTest.AFailedMissionGoesOnWithNewNodesAndRepeatsNothingThatHadFinished` |
 | A `Sequence` or `Fallback` with `repeat_on_resume: true` runs its finished children again | For a step such as "sonar on", see below. The interrupted child still goes on from its `State` | `ResumeTest.ASequenceThatRepeatsOnResumeRunsItsFinishedStepsAndKeepsTheInterruptedOne` |
 | A node that gave up has its tries back | `Fallback`, `Retry`, `Timeout`. A child that a `Fallback` had gone past starts afresh, and the last one goes on where it was. A `OneShot` whose child failed has no second try | `ResumeTest.AFallbackThatFailedStartsAllButItsLastChildAfresh`, `StandardPlugin.RetryAndRepeatGoOnCountingWhenTheMissionResumes` |
+| A `Parallel` counts the children that had ended, successes and failures | Interrupted, it runs only the others. One that gave up also runs its failed children again: the last to fail goes on where it was, the others start afresh | `ResumeTest.AParallelCountsTheChildrenThatHadEndedBeforeTheInterruption`, `ResumeTest.AParallelThatFailedTriesItsFailedChildrenAgainAndKeepsTheRest` |
 | `Timeout` counts the time its child ran, not the time between | | `StandardPlugin.TimeoutHasTheTimeItHadLeftWhenTheMissionResumes` |
 | A `State` whose first value cannot be saved is refused with its plugin | Such as an enum value that its line leaves out. A later one is a fault when it is saved, the initial value is saved in its place, and the node flies on with its own | `State.IsRefusedWithAnInitialValueThatNoValueCanHold`, `EngineTest.AStateThatNoValueCanHoldIsAFaultWhenItIsSaved` |
 | `OneShot` runs its child once a mission, however often that resumes | Interrupted midway, the child runs again | `StandardPlugin.OneShotDoesNotRunItsChildAgainWhenTheMissionResumes` |
@@ -85,9 +86,40 @@ or recover by itself (#35).
 | --- | --- | --- | --- |
 | `Sequence` | Ticks children in order until one does not succeed | `true` (default): resumes at the running child. `false`: starts from the first child every tick, so an earlier condition is checked again and can preempt | `EngineTest.SequenceWithoutMemoryRechecksFromTheFirstChild` |
 | `Fallback` | Ticks children in order until one does not fail | The same | `EngineTest.FallbackWithoutMemoryPreemptsWhenAnEarlierChildSucceeds` |
-| `Parallel` | Ticks every child that has not succeeded. Fails when one fails, succeeds when all have | None | `EngineTest.ParallelFailsFastAndTheEngineStopsItsRunningChildren` |
+| `Parallel` | Ticks every child that has not ended. Succeeds when all have succeeded, or as many as `successes` says. Fails as soon as too few still can | None | `EngineTest.ParallelFailsFastAndTheEngineStopsItsRunningChildren`, `EngineTest.ParallelSucceedsOnAsManyChildrenAsItIsToldAndStopsTheRest` |
 
 Without memory, a child that already finished is ticked again from its start.
+
+Drive to a waypoint, or until the battery is down to half, whichever comes first:
+
+```yaml
+type: Parallel
+ports: { successes: 1 }
+children:
+  - type: MoveToWaypoint
+    ports: { target: { north: 500 } }
+  - type: Retry
+    ports: { times: 100000 }
+    children:
+      - type: Within
+        ports: { value: $engineering.battery, band: { low: 0, high: 0.5 } }
+```
+
+What `successes` does to a `Parallel` of three children:
+
+| `successes` | Succeeds with | Fails with |
+| --- | --- | --- |
+| Left out | The third success | The first failure |
+| `2` | The second success | The second failure |
+| `1` | The first success | The third failure |
+| `4` | Never: the mission or the live edit is refused | From a key, its next tick, with a fault that says so |
+
+- `EngineTest.ACountThatAParallelCannotReachIsRefusedAtCompileAndFromAKeyAtTheTick`,
+  `ApiTest.RefusesALiveEditThatLeavesAParallelTooFewChildrenAndTheMissionFliesOn`
+- The children after the one that decides it are not ticked, and those still running are stopped.
+- A child that fails on a second write to a command key counts as a failure like any other. So two
+  children that both drive, under `successes: 1`, fly only the first: that is no race between two
+  routes.
 
 ## Ports and keys
 

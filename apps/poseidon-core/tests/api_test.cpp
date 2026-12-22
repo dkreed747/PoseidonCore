@@ -596,6 +596,47 @@ TEST_F(ApiTest, RefusesABadValueInALiveEditAndTheMissionFliesOn) {
   EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().fault_count(), 0);
 }
 
+TEST_F(ApiTest, RefusesALiveEditThatLeavesAParallelTooFewChildrenAndTheMissionFliesOn) {
+  const auto successes = [](std::int64_t count) {
+    msg::PortBinding binding;
+    binding.set_port("successes");
+    binding.mutable_literal()->set_int_value(count);
+    return binding;
+  };
+  const std::uint32_t route = library_id("route");
+  EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  msg::EditOp insert;  // behind the leg of 500 m: node 4, over nodes 5 and 6
+  insert.mutable_insert()->set_parent(1);
+  insert.mutable_insert()->set_position(2);
+  msg::NodeDefinition& both = *insert.mutable_insert()->mutable_node();
+  both.set_type("Parallel");
+  *both.add_ports() = successes(2);
+  *both.add_children() = leg(5);
+  *both.add_children() = leg(6);
+  EXPECT_TRUE(edit(route, {insert}, 1).live());
+  EXPECT_EQ(watch().cause(), msg::MISSION_CAUSE_EDITED);
+
+  msg::EditOp remove;
+  remove.mutable_remove()->set_node(6);
+  const std::vector<std::pair<msg::EditOp, std::string>> bad{
+      {set(4, successes(3)), "node 4 (Parallel): port 'successes' is 3, with 2 children"},
+      {remove, "node 4 (Parallel): port 'successes' is 2, with 1 children"}};
+  for (const auto& [change, why] : bad) {
+    const auto refused = edit(route, {change}, 2);
+    EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+    EXPECT_NE(refused.header().message().find(why), std::string::npos)
+        << refused.header().message();
+    EXPECT_EQ(refused.revision(), 2);
+  }
+  // Both in one edit fit each other. It is the first change since the last good one.
+  EXPECT_TRUE(edit(route, {remove, set(4, successes(1))}, 2).live());
+  const msg::MissionChanged changed = watch();
+  EXPECT_EQ(changed.cause(), msg::MISSION_CAUSE_EDITED);
+  EXPECT_EQ(changed.revision(), 3);
+  EXPECT_EQ(changed.state(), msg::MISSION_STATE_RUNNING);
+}
+
 // `LoiterFor` is a saved subtree of three nodes. A client that got no reply asks again under the
 // same request ID, and gets the first reply: the edit is not applied a second time.
 TEST_F(ApiTest, InsertsASavedSubtreeLiveAndAnswersARepeatedEditFromMemory) {

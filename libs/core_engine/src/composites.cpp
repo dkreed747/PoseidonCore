@@ -1,5 +1,11 @@
 #include <cstddef>
+#include <cstdint>
+#include <format>
+#include <optional>
+#include <stdexcept>
+#include <string_view>
 #include <utility>
+#include <variant>
 
 #include "poseidon/core/engine/tree.hpp"
 
@@ -38,19 +44,38 @@ class Chain : public Composite {
   bool ticked_ = false;
 };
 
-// Ticks every unfinished child each tick. Fails as soon as one fails, succeeds when all have.
+std::string_view at_least_one(const Value& value) {
+  return std::get<std::int64_t>(value) >= 1 ? "" : "1 or more";
+}
+
+// Ticks every unfinished child each tick, until enough have succeeded or too few still can.
 class Parallel : public Composite {
  public:
   Status tick(TickContext& ctx) override {
-    Status result = Status::Success;
-    for (std::size_t child = 0; child < ctx.child_count() && result != Status::Failure; ++child) {
-      if (ctx.child_result(child) != Status::Success) {
-        const Status status = ctx.tick_child(child);
-        result = status == Status::Success ? result : status;
+    const auto children = static_cast<std::int64_t>(ctx.child_count());
+    const std::int64_t needed = successes_(ctx).value_or(children);
+    if (needed > children) {  // from a key: the compiler refuses such a literal
+      throw std::runtime_error(
+          std::format("port 'successes' is {}, with {} children", needed, children));
+    }
+    std::int64_t succeeded = 0;
+    std::int64_t failed = 0;
+    for (std::size_t child = 0; child < ctx.child_count(); ++child) {
+      const std::optional<Status> ended = ctx.child_result(child);
+      const Status status = ended ? *ended : ctx.tick_child(child);
+      if (status == Status::Success && ++succeeded == needed) {
+        return Status::Success;
+      }
+      if (status == Status::Failure && ++failed > children - needed) {
+        return Status::Failure;
       }
     }
-    return result;
+    return Status::Running;
   }
+
+ private:
+  In<std::optional<std::int64_t>> successes_{
+      this, "successes", "How many children must succeed. Left out: all of them.", at_least_one};
 };
 
 }  // namespace
@@ -59,7 +84,8 @@ void add_composites(Registry& registry) {
   registry.add<Chain<Status::Success>>("Sequence", "Ticks children in order until one fails.");
   registry.add<Chain<Status::Failure>>("Fallback", "Ticks children in order until one succeeds.");
   registry.add<Parallel>("Parallel",
-                         "Ticks all children. Fails when one fails, succeeds when all have.");
+                         "Ticks all children together until all, or `successes` of them, succeed. "
+                         "Fails when too few still can.");
 }
 
 }  // namespace poseidon

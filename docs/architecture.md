@@ -90,7 +90,7 @@ that matter to someone who read them.
 | A configuration component, settings over the API | The platform file's `core:` map, read at start | No client has needed to change a setting live |
 | The Core waits for the platform to report its identity | `id` and `name` in the platform file | No platform reports one yet |
 | An API thread | Requests wait in channels and are answered on the tick thread | Decided: an API thread, ADR 0008 |
-| `Parallel` succeeds on all, any or a subset | On all | Nothing has needed the others |
+| `Parallel` succeeds on all, any or a subset | On all, or on as many as `successes` says | Decided: any and some. That it is a count is a default |
 | A live edit keeps a node whose chain of parents is unchanged | It keeps every node whose ID and type are still there | The Core holds each node's progress |
 | Write-conflict mode is a setting | A second write to a command key in a tick is always refused | One rule to learn |
 | A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it becomes a constraint from the platform's plugin (ADR 0006) |
