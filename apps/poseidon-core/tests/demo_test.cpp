@@ -3,9 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <format>
 #include <fstream>
-#include <initializer_list>
-#include <iterator>
 #include <list>
 #include <map>
 #include <ranges>
@@ -20,17 +19,31 @@ namespace {
 using namespace poseidon;
 using marine::LocalPosition2D;
 
-std::string slurp(const char* path) {
-  std::ifstream file{path};
-  return {std::istreambuf_iterator<char>{file}, {}};
-}
-
-// The mission's nodes by id, which is depth-first order.
 void flatten(const NodeDef& node, std::vector<const NodeDef*>& nodes) {
   nodes.push_back(&node);
   for (const NodeDef& child : node.children) {
     flatten(child, nodes);
   }
+}
+
+// Which node of the flown trees a row of the track means: `mission 5/3` is the seventh.
+using Places = std::map<std::string, std::size_t, std::less<>>;
+// The trees of a `<track>.yaml`, one text each, with the nodes' places for their paths, because
+// from_yaml takes no path. Puts the paths in `places`.
+std::vector<std::string> flown_trees(const std::string& path, Places& places) {
+  std::vector<std::string> texts{""};
+  std::ifstream file{path};
+  for (std::string line; std::getline(file, line); texts.back() += line + "\n") {
+    if (line == "---") {
+      texts.emplace_back();
+      line = "";
+    } else if (const auto found = line.find(" id: "); found != std::string::npos) {
+      const std::string tree = texts.size() == 1 ? "mission " : "fallback ";
+      places.emplace(tree + line.substr(found + 5), places.size());
+      line.replace(found + 5, std::string::npos, std::to_string(places.size()));
+    }
+  }
+  return texts;
 }
 
 template <class T>
@@ -39,12 +52,13 @@ T port(const NodeDef& node, const std::string& name, const Type& type) {
 }
 
 // A recorded track held against the trees that were flown, the mission and then any fallback:
-// metres over the ground from the behavior's target or center, tick by tick, per track id.
+// metres over the ground from the behavior's target or center, tick by tick, per node.
 struct Flight {
-  Flight(const char* track_path, std::initializer_list<const char*> tree_paths) {
-    for (const char* path : tree_paths) {
+  explicit Flight(const std::string& track_path) {
+    Places places;
+    for (const std::string& text : flown_trees(track_path + ".yaml", places)) {
       trees.push_back(
-          from_yaml(slurp(path), {{"marine.LocalPosition2D", type_of<LocalPosition2D>()}}).value());
+          from_yaml(text, {{"marine.LocalPosition2D", type_of<LocalPosition2D>()}}).value());
       flatten(trees.back().root, nodes);
     }
     std::ifstream track{track_path};
@@ -52,7 +66,7 @@ struct Flight {
     std::getline(track, line);
     const bool dives = line.contains("nav.depth");
     EXPECT_EQ(line, std::string{"time,nav.position.north,nav.position.east,"} +
-                        (dives ? "nav.depth," : "") + "payload.active,node,behavior");
+                        (dives ? "nav.depth," : "") + "payload.active,tree,node,behavior");
     while (std::getline(track, line)) {
       std::ranges::replace(line, ',', ' ');
       std::istringstream row{line};
@@ -64,7 +78,10 @@ struct Flight {
         row >> depth;
       }
       bool payload = false;
-      EXPECT_TRUE(row >> payload >> last) << line;
+      std::string tree;
+      std::string path;
+      EXPECT_TRUE(row >> payload >> tree >> path) << line;
+      last = places.at(std::format("{} {}", tree, path));
       rows.push_back({.seconds = seconds, .node = last, .payload = payload});
       const NodeDef& behavior = *nodes.at(last);
       const auto point =
@@ -83,7 +100,7 @@ struct Flight {
   };
   std::vector<Row> rows;
   double seconds = 0;    // the time of the last row
-  std::size_t last = 0;  // the track id of the last row
+  std::size_t last = 0;  // the node of the last row
 };
 
 // Every behavior must have done its job, not merely ended. `count` is how many of each flew.
@@ -117,13 +134,12 @@ void did_its_job(const Flight& flight, const std::map<std::string, int, std::les
 
 // The track poseidon_core_flies_the_demo recorded.
 TEST(Demo, EveryBehaviorDidWhatTheMissionAsked) {
-  did_its_job(Flight{TRACK, {MISSION}},
-              {{"LocalDrift", 1}, {"LocalLoiter", 1}, {"LocalMoveToWaypoint", 2}});
+  did_its_job(Flight{TRACK}, {{"LocalDrift", 1}, {"LocalLoiter", 1}, {"LocalMoveToWaypoint", 2}});
 }
 
 // The track poseidon_core_flies_a_surface_vehicle recorded.
 TEST(Demo, EveryBehaviorDidTheSameOnASurfaceVehicle) {
-  did_its_job(Flight{SURFACE_TRACK, {SURFACE_MISSION}},
+  did_its_job(Flight{SURFACE_TRACK},
               {{"LocalDrift", 1}, {"LocalLoiter", 1}, {"LocalMoveToWaypoint", 1}});
 }
 
@@ -148,14 +164,14 @@ void surveyed_its_leg(const Flight& flight) {
 }
 
 TEST(Demo, ThePayloadIsOnDuringTheSurveyLegAndOffEverywhereElse) {
-  surveyed_its_leg(Flight{TRACK, {MISSION}});
-  surveyed_its_leg(Flight{SURFACE_TRACK, {SURFACE_MISSION}});
+  surveyed_its_leg(Flight{TRACK});
+  surveyed_its_leg(Flight{SURFACE_TRACK});
 }
 
 // The track poseidon_core_flies_the_fallback recorded, with a battery too small for the mission:
 // the mission was cut short, and the fallback tree's LocalMoveToWaypoint brought the vehicle home.
 TEST(Demo, AFaultHandsOverToTheFallbackTreeWhichBringsTheVehicleHome) {
-  const Flight flight{FAULT_TRACK, {MISSION, FALLBACK}};
+  const Flight flight{FAULT_TRACK};
   ASSERT_EQ(flight.last, flight.nodes.size() - 1) << "the fallback tree did not fly last";
   EXPECT_EQ(flight.nodes.at(flight.last)->type, "LocalMoveToWaypoint");
   EXPECT_LT(flight.ranges.at(flight.last).back(), 2.5) << "it did not come home";
@@ -172,7 +188,7 @@ TEST(Demo, TheTrackHasAContactOnlyWhileItIsInSight) {
   EXPECT_EQ(line,
             "time,nav.position.north,nav.position.east,detector.contact.id,"
             "detector.contact.position.latitude,detector.contact.position.longitude,"
-            "detector.contact.course,detector.contact.speed,node,behavior");
+            "detector.contact.course,detector.contact.speed,tree,node,behavior");
   double seen = -2 * marine::kMaxAge;  // when it was last in range. Before the start: long ago
   int with = 0;
   int before = 0;
@@ -182,7 +198,7 @@ TEST(Demo, TheTrackHasAContactOnlyWhileItIsInSight) {
     for (const auto cell : line | std::views::split(',')) {
       cells.emplace_back(cell.begin(), cell.end());
     }
-    ASSERT_EQ(cells.size(), 10) << line;
+    ASSERT_EQ(cells.size(), 11) << line;
     const double seconds = std::stod(cells[0]);
     const double range = std::hypot(std::stod(cells[1]) - 30, std::stod(cells[2]) - 10);
     if (range < 20) {

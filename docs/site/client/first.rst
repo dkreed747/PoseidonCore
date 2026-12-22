@@ -110,6 +110,9 @@ The Core's ID comes from ``catalog/identity``, the one operation to ask with a `
    :language: python
    :pyobject: find_core
 
+A Core that has just started answers this at once, and everything else only after its first tick. That is
+soon, but a short timeout can miss it, so try again.
+
 .. warning::
 
    Never put a ``*`` in the key of another operation. It can reach every Core that is connected, so a

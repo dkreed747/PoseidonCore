@@ -117,8 +117,9 @@ TEST_F(CliTest, StartsAMissionAndWatchesItToItsEnd) {
   const std::string flown = done("start hop --watch");
   EXPECT_EQ(flown.find("auv1: hop started\n"), 0);
   const auto running = flown.find("mission hop running (command)\n");
-  const auto node = flown.find("node 1 running\n");
-  const auto ended = flown.find("node 1 success\nmission hop succeeded (completed)\n");
+  const auto node = flown.find("node 1 LocalMoveToWaypoint running\n");
+  const auto ended =
+      flown.find("node 1 LocalMoveToWaypoint success\nmission hop succeeded (completed)\n");
   EXPECT_LT(running, node);
   EXPECT_LT(node, ended);
   EXPECT_NE(ended, std::string::npos);
@@ -129,7 +130,8 @@ TEST_F(CliTest, WatchesAMissionToItsEndWithNoneOfItsEvents) {
   setenv("ZENOH_CONFIG", CLI_DIR "/lossy.json5", 1);
   const std::string flown = done("start hop --watch");
   EXPECT_EQ(flown.find("auv1: hop started\nevents were missed\n"), 0) << flown;
-  EXPECT_TRUE(flown.ends_with("\nhop succeeded, 0 faults\nnode 1 success\n")) << flown;
+  EXPECT_TRUE(flown.ends_with("\nhop succeeded, 0 faults\nnode 1 LocalMoveToWaypoint success\n"))
+      << flown;
 }
 
 // Events that the state already covers: old news of a node, but a fault that nothing else reports.
@@ -145,11 +147,11 @@ TEST_F(CliTest, PrintsAFaultThatComesAfterTheState) {
   msg::ChangeEventBatch batch;
   batch.set_boot(now.summary().boot());
   batch.set_first_sequence(1);
-  batch.add_events()->mutable_node_status()->set_node(99);
+  batch.add_events()->mutable_node_status()->set_node("99");
   batch.add_events()->mutable_fault()->set_description("late");
   client.session().put(zenoh::KeyExpr{prefix + "status/events"}, batch.SerializeAsString());
   const std::string watched = watcher.get().second;
-  EXPECT_NE(watched.find("fault at node 0: late\n"), std::string::npos) << watched;
+  EXPECT_NE(watched.find("fault: late\n"), std::string::npos) << watched;
   EXPECT_EQ(watched.find("node 99"), std::string::npos) << watched;
 }
 
@@ -174,9 +176,10 @@ TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
   // `watch` never ends by itself. It opens with the state and the nodes as they are, which it was
   // not there to see change, then prints what it is sent.
   const auto [killed, watched] = poseidon("watch & sleep 2; kill $!; wait $!");
-  EXPECT_EQ(watched.find("demo running, behavior is node 4, 0 faults\nnode 1 running\n"), 0)
+  EXPECT_EQ(watched.find("demo running, behavior is node 4, 0 faults\nnode 1 Sequence running\n"),
+            0)
       << watched;
-  EXPECT_NE(watched.find("\nnode 4 running\n"), std::string::npos) << watched;
+  EXPECT_NE(watched.find("\nnode 4 LocalMoveToWaypoint running\n"), std::string::npos) << watched;
   EXPECT_EQ(watched.find("summary: demo running, behavior is node 4, 0 faults"), std::string::npos)
       << watched;  // the state said so already
 
@@ -251,13 +254,13 @@ TEST_F(CliTest, ListsTheTypesAndWritesAStructAsAMissionFileWould) {
   EXPECT_NE(done("nodes").find("\n  input band example.Band  "), std::string::npos);
   EXPECT_EQ(
       done("insert demo 3 end Within value=1 'band={high: 2}'"),
-      "auv1: demo is at revision 2, new node 14\n14 Within band={low: 0.0, high: 2.0} value=1.0\n");
+      "auv1: demo is at revision 2, new node 10\n10 Within band={low: 0.0, high: 2.0} value=1.0\n");
   // Printed as it is written: every field, and what `set` takes back.
-  EXPECT_NE(done("tree demo").find(" 14 Within band={low: 0.0, high: 2.0} value=1.0\n"),
+  EXPECT_NE(done("tree demo").find(" 10 Within band={low: 0.0, high: 2.0} value=1.0\n"),
             std::string::npos);
-  EXPECT_EQ(done("set demo 14 'band={low: 0.0, high: 2.0}' value=3"),
-            "auv1: demo is at revision 3\n14 Within band={low: 0.0, high: 2.0} value=3.0\n");
-  EXPECT_NE(done("tree demo").find(" 14 Within band={low: 0.0, high: 2.0} value=3.0\n"),
+  EXPECT_EQ(done("set demo 10 'band={low: 0.0, high: 2.0}' value=3"),
+            "auv1: demo is at revision 3\n10 Within band={low: 0.0, high: 2.0} value=3.0\n");
+  EXPECT_NE(done("tree demo").find(" 10 Within band={low: 0.0, high: 2.0} value=3.0\n"),
             std::string::npos);
 }
 
@@ -366,6 +369,47 @@ TEST_F(CliTest, SetsOnlyTheFieldsNamed) {
   EXPECT_EQ(poseidon("set signs 1 'sign={text: go, at: {x: 5}, next: ~}'"), std::pair(1, why));
   EXPECT_TRUE(done("set signs 1 'sign={text: go, at: {x: 5, y: 6}, next: ~}'")
                   .ends_with("\n1 Post sign={text: \"go\", at: {x: 5.0, y: 6.0}, next: ~}\n"));
+}
+
+// A subtree is a node with a name, a path and a status, and an operator changes it as a whole.
+TEST_F(CliTest, WatchesASubtreeByNameAndSetsItThroughTheNodeThatUsesIt) {
+  await("state", "idle");
+  EXPECT_NE(done("insert demo 3 0 LoiterFor 'center={north: 2}' depth=0 seconds=100")
+                .find("new node 10\n10 LoiterFor@"),
+            std::string::npos);
+  EXPECT_EQ(done("start demo"), "auv1: demo started\n");
+  await("state", "demo running, behavior is node 10/3, 0 faults");
+  const std::string watched = poseidon("watch & sleep 2; kill $!; wait $!").second;
+  EXPECT_NE(watched.find(
+                "\nnode 10 LoiterFor running\nnode 10/1 LoiterFor/ForceSuccess running\n"
+                "node 10/2 LoiterFor/Timeout running\nnode 10/3 LoiterFor/LocalLoiter running\n"),
+            std::string::npos)
+      << watched;
+
+  EXPECT_EQ(poseidon("set demo 10/3 radius=15 speed=2").second,
+            "poseidon: auv1: node 10/3 is inside LoiterFor, which stays as it was saved. Set node "
+            "10, which uses it: `poseidon set demo 10 <port=value>`\n");
+  EXPECT_TRUE(done("set demo 10 radius=15").starts_with("auv1: demo is at revision 3, live\n10 "));
+  EXPECT_NE(done("tree demo")
+                .find(" 10/3 LocalLoiter center={north: 2.0, east: 0.0} depth=0.0 radius=15.0\n"),
+            std::string::npos);
+  EXPECT_EQ(done("stop"), "auv1: stopped\n");
+}
+
+// The types are the mission's, and no client can read the fallback tree's.
+TEST_F(CliTest, WatchesTheFallbackTreeWithoutTheMissionsTypes) {
+  await("state", "idle");
+  core.reset();
+  core = std::make_unique<Core>("short.yaml", CLI_DIR "/core.json5");
+  await("state", "idle");
+  const std::string live =
+      poseidon("watch & sleep 1; " POSEIDON " start hop; sleep 3; kill $!; wait $!").second;
+  EXPECT_NE(live.find("\nnode 1 LocalMoveToWaypoint running\n"), std::string::npos) << live;
+  const auto fallback = live.find("\nmission hop failed (fallback)\n");
+  ASSERT_NE(fallback, std::string::npos) << live;
+  EXPECT_NE(live.find("\nnode 1 success\n", fallback), std::string::npos) << live;
+  const std::string after = poseidon("watch & sleep 1; kill $!; wait $!").second;
+  EXPECT_NE(after.find("\nnode 1 success\nnode 2 success\n"), std::string::npos) << after;
 }
 
 // By the text `trees` prints, as in a mission file.
@@ -575,7 +619,7 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
        "poseidon: auv1: no node type 'Whitin'. `poseidon nodes`"},
       {"insert hop 1 edn Loiter", "poseidon: 'edn' is not a position"},
       {"tree nowhere", "poseidon: auv1: no saved tree is 'nowhere'"},
-      {"remove hop one", "poseidon: 'one' is not a node ID"},
+      {"remove hop one", "poseidon: auv1: refused, invalid argument: remove: no such node"},
       {"pass me", "poseidon: not a lowercase UUID: 'me'"},
       {"start nowhere", "poseidon: auv1: no saved tree is 'nowhere'"},
       {"start LoiterFor", "poseidon: auv1: refused, wrong kind: 'LoiterFor' is a subtree"},

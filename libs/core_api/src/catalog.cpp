@@ -17,7 +17,7 @@
 namespace poseidon::api {
 namespace {
 constexpr std::size_t kMaxName = 64;          // bytes
-constexpr std::uint32_t kSchemaRevision = 8;  // 8: library/delete
+constexpr std::uint32_t kSchemaRevision = 9;  // 9: a node is named by its path
 
 // The 16 bytes of a UUID written as text.
 std::string uuid_bytes(const std::string& text) {
@@ -92,9 +92,7 @@ void Catalog::nodes(const msg::ListNodesRequest& /*request*/, msg::ListNodesRepl
     listed.set_description(node.description);
   }
   for (const auto& [name, tree] : library_->newest()) {
-    if (tree->interface) {
-      describe(*reply.add_nodes(), name, msg::NODE_KIND_SUBTREE, *tree->interface);
-    }
+    describe(*reply.add_nodes(), name, msg::NODE_KIND_SUBTREE, tree->interface);
   }
 }
 

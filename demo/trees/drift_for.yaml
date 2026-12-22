@@ -4,7 +4,6 @@
 # marine.GeoPosition2D and the node GlobalDrift.
 poseidon: 1
 tree: DriftFor
-kind: subtree
 interface:
   inputs:
     center: { type: marine.LocalPosition2D, description: "The middle of the area, metres north and east" }

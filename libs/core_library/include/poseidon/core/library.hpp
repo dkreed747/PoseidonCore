@@ -76,6 +76,9 @@ struct NotNow : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// Adds the type of each node at or below this one.
+void collect(const NodeDef& node, std::set<std::string>& types);
+
 // Why no tree can be saved under this name, or nothing. The name is part of a file's name and of a
 // revision's key, and a node type's would hide that node.
 std::string misnamed(const std::string& name, const Registry& registry);
@@ -107,10 +110,11 @@ class MissionLibrary {
     std::map<std::string, Revision> pinned;  // what stays, by key: a tree that is pinned to it
   };
   // Takes away a name and its revisions, but for those that a tree of another name is pinned to.
-  // They stay, named by their hashes. Deletes nothing if there is no such name. Throws NotNow while
-  // a hand-written file has or uses the name, or a tree is pinned to a revision of it that the
-  // store cannot give back, and what the store throws: some revisions may be gone then.
-  Deleted remove(const std::string& name);
+  // They stay, named by their hashes. So do those in `users`: by key, a tree with edits that use
+  // it. Deletes nothing if there is no such name. Throws NotNow while a hand-written file has or
+  // uses the name, or a tree is pinned to a revision of it that the store cannot give back, and
+  // what the store throws: some revisions may be gone then.
+  Deleted remove(const std::string& name, const std::multimap<std::string, Revision>& users = {});
   // Whether there is a store, so that what is saved outlives the Core.
   [[nodiscard]] bool keeps() const { return store_ != nullptr; }
   // Makes each node that names a subtree name one revision of it: the newest for a bare name, and

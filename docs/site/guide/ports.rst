@@ -67,7 +67,19 @@ Type                      Ports, with their defaults            Does
 ``PlatformReady``         ``reserve`` 0                         Fails when the platform has taken control,
                                                                 or no more than ``reserve`` of the battery is
                                                                 left
+``BatteryAboveReserve``   ``reserve``                           Fails when no more than ``reserve`` of the
+                                                                battery is left, whoever is in control
+``InsideDepthBand``       ``band``                              Fails when the vehicle is shallower or
+                                                                deeper than ``band`` allows. Not on a
+                                                                surface vehicle
 ========================  ====================================  ============================================
+
+The last three are checks. Put one first in a ``Sequence`` with ``memory: false``, or it is asked only
+once: :doc:`composites` has examples. They fail too when nobody reports what they check.
+
+A band is ``{ shallowest: 2, deepest: 20 }``, or has only one end. The surface is outside a band with a
+``shallowest``. So dive before the ``Sequence`` that has the check, to at least 1 m below ``shallowest``,
+and come up after it. Each ``MoveToWaypoint`` is done within 1 m of its depth.
 
 A ``Global`` node takes a place as latitude and longitude, and a ``Local`` one as metres north and east. A
 ``Global`` one needs a platform that knows where on the Earth it is. The simulator does when its platform
