@@ -345,7 +345,7 @@ TEST_F(EngineTest, CompilerReportsEveryMistake) {
   const std::string errors = testing::PrintToString(tree.error());
   EXPECT_EQ(tree.error().size(), 12) << errors;
   for (const char* expected :
-       {"node 2 (Missing): unknown node type", "node 3 (Leg@59e152): no such revision",
+       {"node 3 (Missing): unknown node type", "node 4 (Leg@59e152): no such revision",
         "port 'target' is required", "needs key 'gps'", "cannot write telemetry key 'example.pos'",
         "key 'flag' is read but never written", "no port 'nope'"}) {
     EXPECT_TRUE(errors.contains(expected)) << expected;
@@ -573,12 +573,27 @@ TEST_F(EngineTest, ANodeCommandsAKeyOnceATickHoweverOftenItIsRun) {
   EXPECT_TRUE(faulted("command key 'cmd.speed' was written twice in one tick"));
 }
 
-// By the ID that a client sees, or by the place in the tree when a node has none.
+// By its path, which is what a client sees.
 TEST_F(EngineTest, ARefusedCommandNamesBothNodes) {
-  start(node("Parallel", {}, {named(7, node("Drive", {{"runs", true}})), go_to(5)}));
+  NodeDef use = named(7, node("Hurry", {}, {named(2, node("Drive", {{"runs", true}}))}));
+  use.subtree = true;
+  start(node("Parallel", {}, {use, go_to(5)}));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted(
-      "node 2 (GoTo) cannot command key 'cmd.speed': node 7 (Drive) commanded it in this tick"));
+      "node 9 (GoTo) cannot command key 'cmd.speed': node 7/2 (Drive) commanded it in this tick"));
+}
+
+// What expand makes of a use is a node like any other: it has its root's status, in every tick.
+TEST_F(EngineTest, ANodeThatUsesASubtreeEndsAsTheSubtreeDoes) {
+  for (const auto& [says, status] : {std::pair{"success", Status::Success},
+                                     {"failure", Status::Failure},
+                                     {"running", Status::Running}}) {
+    NodeDef use = node("Any", {}, {named(1, fixed(says))});
+    use.subtree = true;
+    engine.stop();
+    start(use);
+    EXPECT_EQ(tick(), status) << says;
+  }
 }
 
 TEST_F(EngineTest, EveryNodeSeesTheTicksOneTime) {
@@ -783,6 +798,34 @@ TEST(Engine, AnIoThatThrowsWhileMakingItselfSafeIsAFaultAndTheNextIoIsStillSafe)
 
 // A use of a subtree that shows a node's own ports takes and refuses what the node does, in the
 // same words.
+TEST_F(EngineTest, TheSizeOfAMissionCountsItsPathsAndTheNamesOfItsKeys) {
+  // `body` below that many uses, one in the other, whose ids are as long as an id can be.
+  const auto refusal = [this](TreeDef body, int uses) {
+    Library library{{"0", std::move(body)}};
+    const auto use = [](int inner) { return named(kMaxId, node(std::to_string(inner))); };
+    for (int level = 1; level < uses; ++level) {
+      const std::string name = std::to_string(level);
+      library[name] = {.name = name, .keys = {}, .root = use(level - 1)};
+    }
+    const auto whole =
+        expand({.name = "test", .keys = {}, .root = use(uses - 1)}, library, registry);
+    return whole ? "" : whole.error().front();
+  };
+  const std::string full =
+      "the keys, ports and paths take more than 4 MiB with subtrees written out";
+  const TreeDef wide{.name = "0",
+                     .keys = {},
+                     .root = node("Sequence", {}, std::vector<NodeDef>(9000, node("Any")))};
+  EXPECT_EQ(refusal(wide, 1), "");
+  EXPECT_EQ(refusal(wide, 90), full);
+  TreeDef keyed{.name = "0", .keys = {}, .root = node("Any")};
+  for (int key = 0; key < 5000; ++key) {
+    keyed.keys.emplace(std::to_string(key), Type::Int);
+  }
+  EXPECT_EQ(refusal(keyed, 1), "");
+  EXPECT_EQ(refusal(keyed, 90), full);
+}
+
 TEST_F(EngineTest, ASubtreesPortTakesWhatANodesPortTakes) {
   const auto refusals = [this](const std::string& type, const auto& ports) {
     const std::map<std::string, Type, std::less<>> keys{{"flag", Type::Bool}};
@@ -790,11 +833,11 @@ TEST_F(EngineTest, ASubtreesPortTakesWhatANodesPortTakes) {
                 .keys = {},
                 .root = node(type),
                 .interface = registry.find_node(type)->ports};
-    for (const Port& port : *use.interface) {
+    for (const Port& port : use.interface) {
       use.root.ports.emplace(port.name, Ref{port.name});
     }
     const auto tree = compile({.name = "test", .keys = keys, .root = node(type, ports)}, registry);
-    const auto whole = expand({.name = "test", .keys = keys, .root = node("Use", ports)},
+    const auto whole = expand({.name = "test", .keys = keys, .root = named(1, node("Use", ports))},
                               {{"Use", use}}, registry);
     return std::pair{tree ? "" : tree.error().front(), whole ? "" : whole.error().front()};
   };
@@ -814,8 +857,8 @@ TEST_F(EngineTest, ASubtreesPortTakesWhatANodesPortTakes) {
            {"Sees",
             {{"pos", Ref{"flag"}}},
             "port 'pos' is a optional<float> but key 'flag' is a bool"}}) {
-    EXPECT_EQ(refusals(type, ports), (std::pair{std::format("node 0 ({}): {}", type, refusal),
-                                                std::format("node 0 (Use): {}", refusal)}));
+    EXPECT_EQ(refusals(type, ports), (std::pair{std::format("node 1 ({}): {}", type, refusal),
+                                                std::format("node 1 (Use): {}", refusal)}));
   }
   for (const auto& [type, ports, refusal] :
        std::vector<Case>{{"GoTo", {{"target", 5}, {"arrived", Ref{"flag"}}}, ""},
@@ -834,7 +877,7 @@ TEST_F(EngineTest, APortsCheckRefusesALiteralAtCompileAndAKeysValueAtTheTick) {
   const auto far = compile({.name = "far", .keys = {}, .root = go_to(2000)}, registry);
   ASSERT_FALSE(far.has_value());
   EXPECT_EQ(far.error(),
-            std::vector<std::string>{"node 0 (GoTo): port 'target' must be within a kilometre"});
+            std::vector<std::string>{"node 1 (GoTo): port 'target' must be within a kilometre"});
   start(go_to(5));
   EXPECT_EQ(tick(), Status::Running);
   engine.push("example.pos", 5000.0);  // a navigation fix gone wild
@@ -850,9 +893,9 @@ TEST_F(EngineTest, AnIntTooLargeForItsPortOrFieldIsRefusedAtCompile) {
   EXPECT_EQ(
       refused.error(),
       (std::vector<std::string>{
-          "node 0 (Survey): port 'lines' holds 99999999999, not an int from -2147483648 to "
+          "node 1 (Survey): port 'lines' holds 99999999999, not an int from -2147483648 to "
           "2147483647",
-          "node 0 (Survey): port 'plan' field 'passes' holds 256, not an int from 0 to 255"}));
+          "node 1 (Survey): port 'plan' field 'passes' holds 256, not an int from 0 to 255"}));
   start(node("Survey", {{"lines", 256}, {"plan", Record{{"passes", Value{255}}}}}));
   EXPECT_EQ(tick(), Status::Success);
 }

@@ -28,6 +28,11 @@ file(WRITE ${cli}/trees/again/hop.yaml
 file(MAKE_DIRECTORY ${cli}/state)
 file(WRITE ${cli}/saving.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, state: state }\n")
+# The same Core with a second for a mission, and a fallback tree that is home at once.
+file(WRITE ${cli}/home.yaml
+  "poseidon: 1\ntree: home\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: {}, depth: 0 } }] }\n")
+file(WRITE ${cli}/short.yaml
+  "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, max_seconds: 1, fallback: home.yaml }\n")
 # A second library, whose only mission flies for minutes: library ID 1, which was DriftFor's.
 file(WRITE ${cli}/trees/few/slow.yaml
   "poseidon: 1\ntree: slow\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")

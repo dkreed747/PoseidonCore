@@ -1,6 +1,6 @@
 add_executable(poseidon-core src/main.cpp)
 target_link_libraries(poseidon-core PRIVATE Poseidon::core_api Poseidon::core_library
-  Poseidon::core_yaml)
+  Poseidon::core_team Poseidon::core_yaml)
 install(TARGETS poseidon-core)
 add_test(NAME poseidon_core_runs COMMAND poseidon-core)
 set_tests_properties(poseidon_core_runs PROPERTIES
@@ -29,7 +29,7 @@ add_test(NAME poseidon_core_names_a_track_key_without_a_value COMMAND sh -c
   "$<TARGET_FILE:poseidon-core> ${sighting}/mission.yaml nowhere.csv ${sighting}/nowhere.yaml 2>&1 | grep '^warning: the track' && tail -n 1 nowhere.csv")
 set_tests_properties(poseidon_core_names_a_track_key_without_a_value PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
-  "^warning: the track has nothing for 'nav.geo_position': it never had a value\n[0-9.]+,7[0-9.]+,[-0-9.e]+,,,0,MoveToWaypoint\n$")
+  "^warning: the track has nothing for 'nav.geo_position': it never had a value\n[0-9.]+,7[0-9.]+,[-0-9.e]+,,,mission,1,MoveToWaypoint\n$")
 
 # A tree library that is not there is refused.
 set(library ${CMAKE_CURRENT_BINARY_DIR}/library)
@@ -40,7 +40,7 @@ set_tests_properties(poseidon_core_refuses_a_missing_library PROPERTIES
 
 # A position was one type with its depth, uuv.Point. A file that says so is told the types there are.
 file(WRITE ${library}/old.yaml
-  "poseidon: 1\ntree: old\nkind: subtree\ninterface: { inputs: { home: uuv.Point } }\nroot: { type: PlatformReady }\n")
+  "poseidon: 1\ntree: old\ninterface: { inputs: { home: uuv.Point } }\nroot: { type: PlatformReady }\n")
 add_test(NAME poseidon_core_names_the_position_types COMMAND poseidon-core ${library}/old.yaml old.csv)
 set_tests_properties(poseidon_core_names_the_position_types PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
@@ -63,6 +63,34 @@ add_test(NAME poseidon_core_refuses_a_name_no_client_can_read COMMAND sh -c
 set_tests_properties(poseidon_core_refuses_a_name_no_client_can_read PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
   PASS_REGULAR_EXPRESSION "the Core's name must be UTF-8 text of 1 to 64 bytes.*exit 1")
+
+# What a served Core and api_tests share: a mission that ends in seconds, and a Core's settings.
+file(WRITE ${api}/trees/hop.yaml
+  "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: { north: 2, east: 0 }, depth: 0 } }] }\n")
+# A fallback tree that flies for minutes, so the test can find it flying and stop it.
+file(WRITE ${api}/fallback.yaml
+  "poseidon: 1\ntree: away\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
+set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
+
+# A robot with links has a number, a served Core opens them, and a headless flight leaves them
+# closed, of any type.
+set(laser "links: { rf: { type: laser } }\n")
+file(WRITE ${api}/unnumbered.yaml "core: { ${named} }\n${laser}")
+file(WRITE ${api}/number_255.yaml "core: { ${named}, number: 255 }\n${laser}")
+file(WRITE ${api}/laser.yaml "core: { ${named}, number: 254 }\n${laser}")
+set(refused unnumbered number_255 laser)
+set(why "need the core setting 'number'" "need the core setting 'number'" "link 'rf': needs a 'type'")
+foreach(file words IN ZIP_LISTS refused why)
+  add_test(NAME poseidon_core_refuses_links_${file} COMMAND poseidon-core ${api}/${file}.yaml)
+  set_tests_properties(poseidon_core_refuses_links_${file} PROPERTIES
+    RESOURCE_LOCK api_port PASS_REGULAR_EXPRESSION "${words}"
+    ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;ZENOH_CONFIG=${api}/core.json5")
+endforeach()
+add_test(NAME poseidon_core_leaves_links_closed_in_a_headless_flight
+  COMMAND poseidon-core ${api}/trees/hop.yaml closed.csv ${api}/unnumbered.yaml)
+set_tests_properties(poseidon_core_leaves_links_closed_in_a_headless_flight PROPERTIES
+  PASS_REGULAR_EXPRESSION "stay closed.*mission succeeded"
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
 
 # A Core whose one plugin has an action that never returns from a tick, one that never returns
 # from its stop, and one that is only slow. The watchdog must end the first two, flying headless
@@ -268,12 +296,10 @@ set_tests_properties(poseidon_core_keeps_the_mission_file poseidon_core_keeps_th
   PROPERTIES ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
   PASS_REGULAR_EXPRESSION "would overwrite")
 
-# What the demo flight recorded, held against the mission as flown, its subtrees expanded.
+# What the demo flight recorded, held against the trees as flown.
 add_executable(demo_tests tests/demo_test.cpp)
 target_compile_definitions(demo_tests PRIVATE
-  MISSION="${CMAKE_CURRENT_BINARY_DIR}/track.csv.yaml" TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv"
-  FALLBACK="${demo}/fallback.yaml" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv"
-  SURFACE_MISSION="${CMAKE_CURRENT_BINARY_DIR}/surface.csv.yaml"
+  TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv"
   SURFACE_TRACK="${CMAKE_CURRENT_BINARY_DIR}/surface.csv"
   SIGHTING_TRACK="${CMAKE_CURRENT_BINARY_DIR}/sighting.csv")
 target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
@@ -315,20 +341,14 @@ gtest_discover_tests(guide_tests PROPERTIES FIXTURES_REQUIRED guide_tracks)
 # does not compile.
 file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${api}/trees)
 file(COPY_FILE ${demo}/mission.yaml ${api}/trees/demo.yaml)
-file(WRITE ${api}/trees/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: { north: 2, east: 0 }, depth: 0 } }] }\n")
 file(WRITE ${api}/trees/route.yaml
   "poseidon: 1\ntree: route\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: { north: 10, east: 0 }, depth: 0, speed: 2 } }, { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0, speed: 2 } }] }\n")
 file(WRITE ${api}/trees/sink.yaml
   "poseidon: 1\ntree: sink\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
 file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: Nowhere }\n")
-# A fallback tree that flies for minutes, so the test can find it flying and stop it.
-file(WRITE ${api}/fallback.yaml
-  "poseidon: 1\ntree: away\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
 file(WRITE ${api}/platform.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml }\n")
 # The same Core with a folder for its restart record, and one whose restart policy is to wait.
-set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
 file(MAKE_DIRECTORY ${api}/state)
 file(WRITE ${api}/restart.yaml "core: { ${named}, state: state }\n")
 file(WRITE ${api}/idle.yaml "core: { ${named}, state: state, restart: idle }\n")

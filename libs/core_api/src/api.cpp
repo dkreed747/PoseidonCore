@@ -395,7 +395,7 @@ struct ApiSide {
       return std::nullopt;
     }
     reply.set_revision(mission->revision);
-    auto tree = compile(mission->def, *registry);
+    auto tree = compile(mission->whole, *registry);
     if (!tree) {
       invalid(*reply.mutable_header(), tree.error());
       return std::nullopt;

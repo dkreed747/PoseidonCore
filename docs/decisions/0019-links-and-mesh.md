@@ -44,7 +44,7 @@ runs a Core of its own without a mission.
 | 6 | Zenoh | The one built-in link. Clients keep using it. A value passed on to it is published under its source's key |
 
 A link is made from its entry in the platform file, as an `Io` is, and gets a `Mesh` where an `Io`
-gets an `Ingest`:
+gets an `Ingest`. The sketch as built, with its promises, is `libs/forge/include/poseidon/link.hpp`:
 
 ```cpp
 struct Capacity {
