@@ -45,7 +45,7 @@ struct AuthorityTest : testing::Test {
     return authority.hand(from, next, now);
   }
   [[nodiscard]] bool commands(const std::string& name) const {
-    return authority.refused(name).empty();
+    return authority.refused(name, now).empty();
   }
 
   Authority authority{roster(kFile)};
@@ -98,6 +98,7 @@ TEST(Roster, SaysWhatIsWrongWithAFile) {
     EXPECT_NE(refusal(text).find(why), std::string::npos) << text << ": " << refusal(text);
   }
   EXPECT_FALSE(refusal(with("lease_seconds: 10s")).contains("A principal is written"));
+  EXPECT_FALSE(refusal(with("succession: b")).contains("A principal is written"));
   EXPECT_EQ(refusal("principals: [{ name: " + std::string(64, 'a') + ", role: operator }]"), "");
   EXPECT_NE(refusal("principals: [{ name: " + std::string(65, 'a') + ", role: operator }]"), "");
 }
@@ -115,13 +116,25 @@ TEST(Roster, RefusesAFileThatLeavesNobodyToTakeOver) {
 
 TEST_F(AuthorityTest, NobodyCommandsBeforeTakingControl) {
   EXPECT_EQ(authority.lease(now), Authority::Lease::Unheld);
-  EXPECT_EQ(authority.refused("station-1"), "nobody holds control of this Core: take it first");
+  EXPECT_EQ(authority.refused("station-1", now),
+            "nobody holds control of this Core: take it first");
   EXPECT_FALSE(commands("lead"));
   EXPECT_EQ(take("station-1"), "");
   EXPECT_EQ(authority.holder(), "station-1");
   EXPECT_EQ(authority.lease(now), Authority::Lease::Held);
   EXPECT_TRUE(commands("station-1"));
-  EXPECT_EQ(authority.refused("station-2"), "'station-1' holds control of this Core");
+}
+
+// As `take` would be answered: a way on, not only a no.
+TEST_F(AuthorityTest, ARefusalSaysHowToGetControl) {
+  ASSERT_EQ(take("station-1"), "");
+  EXPECT_EQ(authority.refused("station-2", now), take("station-2"));
+  EXPECT_EQ(authority.refused("lead", now),
+            "'station-1' holds control of this Core: take it first");
+  now += 21s;
+  EXPECT_EQ(authority.refused("station-2", now),
+            "'station-1' holds control of this Core but has gone silent: take it first");
+  EXPECT_EQ(authority.refused("station-3", now), take("station-3"));
 }
 
 TEST_F(AuthorityTest, WhoIsNoOperatorOnlyReads) {
@@ -138,12 +151,15 @@ TEST_F(AuthorityTest, WhoIsNoOperatorOnlyReads) {
   ASSERT_EQ(take("station-1"), "");
   EXPECT_NE(pass("station-1", "screen"), "");
   EXPECT_NE(pass("station-1", "stranger"), "");
+  EXPECT_TRUE(pass("station-1", "nobody").starts_with("the name to pass control to is not listed"));
   EXPECT_EQ(authority.holder(), "station-1");
 }
 
 TEST_F(AuthorityTest, WithoutAFileNobodyCommands) {
   authority = Authority{Roster{}};
-  EXPECT_EQ(take("station-1"), "this Core has no authority file, so it takes reads and stops only");
+  EXPECT_EQ(take("station-1"),
+            "this Core has no authority file, so it takes reads and stops only: name one with "
+            "'authority' in the 'core' map of its platform file");
   EXPECT_FALSE(commands("station-1"));
   EXPECT_FALSE(commands(""));
 }

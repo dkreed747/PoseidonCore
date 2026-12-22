@@ -977,7 +977,8 @@ constexpr std::array kCommands{
             "                          type's defaults, which `poseidon types` lists"},
     Command{"remove <mission> <node>", remove, "removes a node with everything below it"},
     Command{"take", take,
-            "takes control, for whom --as names: nobody else then starts, edits or saves"},
+            "takes control, for whom --as names: nobody else then starts,\n"
+            "                          edits, saves or deletes"},
     Command{"pass <name>", pass, "passes control on to another operator"},
     Command{"release", release, "gives control up: any operator may take it"},
 };

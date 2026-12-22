@@ -387,6 +387,9 @@ Roster roster_of(const Config& config, const std::string& path) {
   }
   const std::string file =
       std::filesystem::path{path}.replace_filename(setting<std::string>(*named, Type::String));
+  if (!std::filesystem::is_regular_file(file)) {
+    throw std::runtime_error("the core setting 'authority' names no file: " + file);
+  }
   auto roster = roster_from_yaml(slurp(file));
   if (!roster) {
     throw std::runtime_error(file + " " + roster.error());

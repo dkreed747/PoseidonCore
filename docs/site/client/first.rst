@@ -179,8 +179,9 @@ It says                            Do
 ``no saved mission is 'first'``    Copy it to ``deploy/trees/``, and restart the Core
 ``RESULT_CODE_BUSY``               Another mission flies: stop it first. Or too many requests wait:
                                    try again. The message says which
-``RESULT_CODE_PERMISSION_DENIED``  Another client holds control. It can give it up, or yours can
-                                   take it: ``authority/control``
+``RESULT_CODE_PERMISSION_DENIED``  You do not hold control, or the Core's authority file does not
+                                   list your name as an operator. The message says which, and
+                                   whether you can take control: ``authority/control``
 ``the Core went silent``           The Core or the link is down. The mission may still fly
 ``No module named 'poseidon'``     Make the Python module, in the folder of ``client.py``
 =================================  ==============================================================

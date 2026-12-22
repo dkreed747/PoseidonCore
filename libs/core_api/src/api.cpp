@@ -344,7 +344,7 @@ struct ApiSide {
             return;
           }
           if (from == From::Holder) {
-            if (const std::string why = authority.refused(principal); !why.empty()) {
+            if (const std::string why = authority.refused(principal, caught_up()); !why.empty()) {
               call.refuse(msg::RESULT_CODE_PERMISSION_DENIED, why);
               return;
             }
@@ -462,8 +462,9 @@ struct ApiSide {
   }
 
   // To be heard from is all that a renewal is.
-  void renew(const msg::RenewControlRequest& request, msg::RenewControlReply& reply) const {
-    if (const std::string why = authority.refused(request.header().principal()); !why.empty()) {
+  void renew(const msg::RenewControlRequest& request, msg::RenewControlReply& reply) {
+    if (const std::string why = authority.refused(request.header().principal(), caught_up());
+        !why.empty()) {
       refuse(*reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED, why);
     }
     show_holder(reply);

@@ -94,9 +94,9 @@ proven: whoever reaches the Core can use any (#56).
 | An `operator` | Take control when nobody holds it, or when the holder has been silent for `lease_seconds`. If the file has a `succession`, only the operators on it take over from a silent holder |
 | A `supervisor` | The same, and take control from an operator at any time |
 
-A holder that comes back has control as before, unless somebody took it. Every command renews the
-lease, but `watch` does not yet. A Core whose platform file names no `authority` file takes reads and
-stops only.
+A holder that comes back has control as before, unless somebody took it. Every command but `cores`
+renews the lease, `watch` only when it starts. A Core whose platform file names no `authority` file
+takes reads and stops only.
 
 A command that changes something names the Core it did it to: `auv1: stopped`. A refusal or a missing
 answer names it too, whatever the command: `poseidon: auv1: refused, busy: ...`.

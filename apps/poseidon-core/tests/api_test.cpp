@@ -788,7 +788,8 @@ TEST_F(AuthorityTest, OneStationCommandsAndAnyoneStops) {
   EXPECT_EQ(hand(kClient, kClient), msg::RESULT_CODE_OK);
   EXPECT_EQ(denied(kClient), "");
   EXPECT_EQ(watch().principal(), kClient);
-  EXPECT_EQ(denied(kOther), "'station-1' holds control of this Core");
+  EXPECT_TRUE(
+      denied(kOther).starts_with("'station-1' holds control of this Core. It can pass it on"));
   EXPECT_EQ(hand(kOther, kOther), msg::RESULT_CODE_PERMISSION_DENIED);
   EXPECT_EQ(hand(kOther, ""), msg::RESULT_CODE_PERMISSION_DENIED);
   EXPECT_EQ(now().holder(), kClient);
@@ -847,7 +848,7 @@ struct UnlistedTest : AuthorityTest {
 };
 TEST_F(UnlistedTest, ACoreWithoutAnAuthorityFileTakesReadsAndStopsOnly) {
   EXPECT_EQ(hand(kLead, kLead), msg::RESULT_CODE_PERMISSION_DENIED);
-  EXPECT_EQ(denied(kLead), "this Core has no authority file, so it takes reads and stops only");
+  EXPECT_TRUE(denied(kLead).starts_with("this Core has no authority file"));
   EXPECT_EQ((ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop").header().code()),
             msg::RESULT_CODE_OK);
 }
@@ -876,6 +877,7 @@ TEST_F(LeaseTest, ASuccessorTakesOverFromAStationThatWentSilentAndTheMissionFlie
             }).state(),
             msg::MISSION_STATE_RUNNING);
   EXPECT_EQ(hand(kThird, kThird), msg::RESULT_CODE_PERMISSION_DENIED);  // not in the succession
+  EXPECT_TRUE(denied(kOther).ends_with("has gone silent: take it first"));
   EXPECT_EQ(hand(kOther, kOther), msg::RESULT_CODE_OK);
   client = kClient;
   const auto lost = ask<msg::RenewControlReply, msg::RenewControlRequest>("authority/renew");

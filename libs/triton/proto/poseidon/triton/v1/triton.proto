@@ -404,9 +404,10 @@ message EditTreeReply {
 }
 
 // authority/control, authority/renew: one principal at a time holds control of a Core, and no other
-// may start, edit or save: it gets PERMISSION_DENIED. After boot nobody holds control. The Core's
-// authority file names the principals, each an observer, an operator or a supervisor, from the
-// least to the most. Any other client reads, as an observer does. Without a file all clients do.
+// may start, edit, save or delete: it gets PERMISSION_DENIED. After boot nobody holds control. The
+// Core's authority file names the principals, each an observer, an operator or a supervisor, from
+// the least to the most. Any other client reads, as an observer does. Without a file all clients
+// do.
 //
 // A stop is taken from everyone, always, and before any request that waits. It needs no header, so
 // an empty payload on execution/stop stops, and so does one that is too large or no request at all.
