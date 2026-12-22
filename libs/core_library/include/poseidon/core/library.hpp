@@ -98,8 +98,8 @@ class MissionLibrary {
   // Saves a mission file, or says every reason it cannot be. The tree is pinned: see pin. Then it
   // must compile, in at most 64 KiB, and is the newest of its name. Of more than kMaxKept the
   // oldest goes that nothing needs: not the newest of a name, one a tree is pinned to, or one whose
-  // key is `held`. Throws NotNow if all are needed, and what the store throws, and then this
-  // library is as it was.
+  // key is `held`. Throws NotNow if all are needed, or this start could not read the store,
+  // and what the store throws, and then this library is as it was.
   std::expected<Revision, std::vector<std::string>> save(std::string_view file,
                                                          const std::set<std::string>& held = {});
   struct Deleted {

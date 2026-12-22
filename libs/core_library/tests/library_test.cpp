@@ -611,14 +611,16 @@ TEST_F(LibraryTest, AStoreThatThisStartCouldNotReadLosesNothing) {
   std::filesystem::rename(aside, folder);
 
   EXPECT_TRUE(library.save(leg("2")));
-  EXPECT_TRUE(library.undeletable("Leg").contains("Start it again first"));
+  EXPECT_TRUE(library.undeletable("Leg").contains("Start the Core again first"));
   EXPECT_THROW(library.remove("Leg"), NotNow);
-  // Nor does a full library take it, to which it is the oldest that nothing needs.
+  // Nor does a save take it, once it is the oldest here and there is no room for one more.
   EXPECT_EQ(library.save(leg("1")), slow);
-  for (std::size_t number = 0; number < kMaxKept; ++number) {
-    EXPECT_TRUE(library.save(leg(std::to_string(number + 3))));
+  for (std::size_t number = 2; number < kMaxKept; ++number) {
+    EXPECT_TRUE(library.save(leg(std::to_string(number + 1))));
   }
-  EXPECT_EQ(library.find(slow.key()), nullptr);
+  EXPECT_THROW(refusal(library, leg("0")), NotNow);
+  EXPECT_EQ(library.list().size(), kMaxKept);
+  EXPECT_TRUE(library.save(leg("2")));  // which needs no room
 
   MissionLibrary next{registry, {}, &store};
   EXPECT_NE(next.find("trip"), nullptr);

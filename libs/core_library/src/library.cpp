@@ -21,6 +21,11 @@ namespace {
 // Bytes of a file that a client saves. Every start compiles it again.
 constexpr std::size_t kMaxFile = 65536;
 
+// Why nothing is taken from a store that this start could not read.
+constexpr const char* kUnread =
+    "this Core could not read the library when it started, so it cannot tell what a saved mission "
+    "needs. Start the Core again first: its log says if it still cannot read it";
+
 // What names a mission file, here and in the store.
 std::string hash_of(const std::string& file) {
   std::string hash(SHA256_DIGEST_LENGTH, '\0');
@@ -413,6 +418,9 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(
   }
   std::vector<Revision> gone;
   if (!files_.contains(tree->revision.key()) && files_.size() >= kMaxKept) {
+    if (unread_) {
+      throw NotNow{std::string{"the library is full, and "} + kUnread};
+    }
     std::set<std::string> needed = held;
     collect(tree->def.root, needed);
     gone = spare(needed, tree->revision.name);
@@ -435,7 +443,7 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(
   add(*tree);
   std::ranges::for_each(gone, [this](const Revision& old) { drop(old); });
   try {
-    if (store_ != nullptr && !gone.empty() && !unread_) {  // else a tree unseen may need it
+    if (store_ != nullptr && !gone.empty()) {
       store_->remove([&gone](const Revision& tree) { return tree == gone.front(); });
     }
   } catch (const std::exception&) {  // NOLINT(bugprone-empty-catch): the next start tries again
@@ -445,8 +453,7 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(
 
 std::string MissionLibrary::undeletable(const std::string& name) const {
   if (unread_) {
-    return "this Core could not read the library when it started, so it cannot tell what a saved "
-           "mission needs. Start it again first: its log says if that still fails";
+    return kUnread;
   }
   if (by_hand_.contains(name)) {
     return std::format(
