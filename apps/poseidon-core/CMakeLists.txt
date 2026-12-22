@@ -197,6 +197,15 @@ set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallb
 file(MAKE_DIRECTORY ${api}/state)
 file(WRITE ${api}/restart.yaml "core: { ${named}, state: state }\n")
 file(WRITE ${api}/idle.yaml "core: { ${named}, state: state, restart: idle }\n")
+# A platform file saved as Latin-1: no client could read this Core's name, so it does not start.
+string(ASCII 228 umlaut)
+file(WRITE ${api}/latin1.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: sp${umlaut}htrupp }\n")
+add_test(NAME poseidon_core_refuses_a_name_no_client_can_read COMMAND sh -c
+  "timeout 10 $<TARGET_FILE:poseidon-core> ${api}/latin1.yaml 2>&1; echo exit $?")
+set_tests_properties(poseidon_core_refuses_a_name_no_client_can_read PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${api}/trees"
+  PASS_REGULAR_EXPRESSION "the Core's name must be UTF-8 text of 1 to 64 bytes.*exit 1")
 set(zenoh "scouting: { multicast: { enabled: false } }")
 file(WRITE ${api}/core.json5
   "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
