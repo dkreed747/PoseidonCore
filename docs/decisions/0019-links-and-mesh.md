@@ -38,10 +38,33 @@ runs a Core of its own without a mission.
 | --- | --- | --- |
 | 1 | What a link is | **D** A new plugin kind in Forge, beside nodes and `Io`. It moves frames of bytes and reports its capacity. It knows no topic, type or route |
 | 2 | How many | **D** Any number per robot, each a named entry in the platform file. The name appears in logs, never in a key, a port or a mission |
-| 3 | Capacity | The link reports its largest frame, the time between its turns and the time on the way. The Core measures loss, and when it last heard each peer on it |
-| 4 | Who decides when to speak | The link. It asks the Core for the next frame when its turn comes, so taking turns stays with the modem and the newest value goes |
-| 5 | Too small for everything | **D** What is worth most for each byte goes first: the weight of the topic, times how much newer the reader's copy gets against the max age, times the chance to arrive, over the bytes. A topic declares the weight and the max age. A newer value replaces one that waits. An expired one goes later |
+| 3 | Capacity | The link reports its largest frame, the time between its turns and the time on the way. The Core measures loss from the counter in each frame, as a running average that takes one tenth from each new frame |
+| 4 | Who decides when to speak | The link, as in the sketch below. So taking turns stays with the modem, and the newest value goes |
+| 5 | Too small for everything | **D** What is worth most for each byte goes first: the weight of the topic, times how much newer the reader's copy gets against the max age, times the chance to arrive, over the bytes. A newer value replaces one that waits. An expired one goes later |
 | 6 | Zenoh | The one built-in link. Clients keep using it. A value passed on to it is published under its source's key |
+
+A link is made from its entry in the platform file, as an `Io` is, and gets a `Mesh` where an `Io`
+gets an `Ingest`:
+
+```cpp
+struct Capacity {
+  std::size_t frame;  // the largest frame, bytes
+  double turn_s;      // the longest time between two of its frames. Without turns: how often it asks
+  double air_s;       // from the start of sending to the last byte heard
+};
+class Mesh {  // the Core's side. Both calls: from any thread of the link, never waiting for a tick
+ public:
+  virtual std::vector<std::byte> next_frame() = 0;            // my turn: what do I send? Never empty
+  virtual void hear(std::span<const std::byte> frame) = 0;  // whole frames only: drop damaged ones
+};
+class Link {
+ public:
+  virtual Capacity capacity() const = 0;  // may change while it runs, and is called from any thread
+};
+```
+
+- Every frame is for all who can hear it. A radio that talks to one robot at a time sends it to each, or is one link for each robot.
+- A link without turns asks at a steady pace, such as twice a second. Zenoh does so too.
 
 ## Mesh
 
@@ -49,29 +72,31 @@ runs a Core of its own without a mission.
 | --- | --- | --- |
 | 7 | Which link it takes | **D** The best one: the earliest expected arrival. A command that may come too late that way takes every link and path (ADR 0020 row 17). A value never does, since a newer one follows |
 | 8 | Who passes a value on | **D** The Core, below the tree. Only the Core holds both the RF and the sound link |
-| 9 | Beacons | **D** Each carries its sender's ID and mission state, who it hears and what each link costs: half the wait for a turn plus the time on the way, over the share of frames that arrive. It is passed on where somebody does not hear its source, so every Core holds the same graph |
+| 9 | Beacons | **D** Each carries its sender's ID and mission state, who it hears and what each link costs: half the wait for a turn plus the time on the way, over the share of frames that arrive. The robot that hears measures it, for its best link to that neighbour, and both directions use it. When two ends differ the newer beacon is right. It is passed on where somebody does not hear its source, so every Core holds the same graph |
 | 10 | Routes | The shortest path on that graph. It is one function, from graph and destination to the next neighbour, so a better method can replace it |
-| 11 | Flapping | A cost is one of 16 steps, each 1.8 times the last. It moves only when the measure is clearly out of its step, and its own Core plans with the same step as everybody else. No Core holds on to an old route by itself: two that did could send a value back and forth |
+| 11 | Flapping | A cost is one of 16 steps: 0.2 s, and each 1.8 times the last. It moves to the nearest step when the measure is off by more than three quarters of a step, a factor of 1.55. Its own Core plans with the same step as everybody else. No Core holds on to an old route by itself: two that did could send a value back and forth |
 | 12 | One carrier | A frame names the neighbour that must carry it on. Whoever hears it may use it, nobody else passes it on. So two scouts do not both send one contact to the UUV |
 | 13 | A lost link | Nothing heard for three of the peer's turns. Anything heard is a sign of life |
 | 14 | No path | **D** The Core keeps the newest copy of each value that a peer it knows of reads, and hands it on when it meets that peer, or one with a path to it. Copies use only room that nothing else wants, and their number is capped |
 | 15 | Expiry | **D** Decides what a plain binding reads and what is sent later, not what is kept. Replaces ADR 0002's rule for store-and-forward |
 | 16 | Newest | By sequence number within one run of the source, by age between two runs, so a robot that restarts is not ignored. A copy already seen is dropped, and hops are limited |
 | 17 | Age | A frame carries the value's age. Each hop adds its own wait and the link's delay, so no clocks need to agree |
-| 18 | A modem with a mesh of its own | A link that reaches more peers directly |
+| 18 | A modem with a mesh of its own | Needs nothing special: it is a link that reaches more peers directly |
 | 19 | Lost frames | A value is sent again at growing intervals until a newer one replaces it, on fast links too |
 | 20 | What travels | **D** A topic marked as shared, while a loaded mission somewhere reads it |
+| 21 | Where a topic is declared | Where its key is: in a plugin's `Key`, or in the mission's `blackboard`. `shared` takes the weight, and the max age is the key's own. So a plugin's author and a mission's author can both share |
+| 22 | Its number | Each robot numbers its own topics, and tells for each: a 4-byte hash of the name, a 2-byte hash of the type with its fields, weight and max age. Nobody hands out numbers. A reader asks by the two hashes. If only the type differs the value is not sent, and both Cores log it |
 
 ## Peers in a mission
 
 | # | Call | Decision |
 | --- | --- | --- |
-| 21 | What an author sees | **D** Peers are data that missions build on |
-| 22 | How | The key `team.peers`, a list of `team.Peer`: ID, name, kind, last heard, heard directly or through others, capacity of the path, mission state, who holds control |
-| 23 | Out of range | **D** Normal. A peer that goes silent stays in the list with its age. It raises no fault and fails no mission. What the robot then does is up to the mission's author: some robots do not care about peers, a swarm may work to keep them. An author who wants a silent peer to fail the mission marks the condition as a constraint (ADR 0006) |
-| 24 | Last known position | An ordinary shared topic, since the Core knows no positions. A value past its age still reads as unset, unless the binding asks for the last known one. Then it comes with its age |
-| 25 | Branching on a peer | `PeerReachable`, a condition in `plugins/standard`, with a setting for "heard directly" |
-| 26 | Two peers share one key | **D** A binding reads the newest, or that of the one peer it names. A collection port reads all (ADR 0002 Q3) |
+| 23 | What an author sees | **D** Peers are data that missions build on |
+| 24 | How | The key `team.peers`, a list of `team.Peer`: ID, name, kind, last heard, heard directly or through others, the path, mission state, who holds control. The path has `latency_s`, one way, and `throughput`, bytes/s of its slowest hop. Loss is counted in both |
+| 25 | Out of range | **D** Normal. A peer that goes silent stays in the list with its age. It raises no fault and fails no mission. What the robot then does is up to the mission's author: some robots do not care about peers, a swarm may work to keep them. An author who wants a silent peer to fail the mission marks the condition as a constraint (ADR 0006) |
+| 26 | Last known position | An ordinary shared topic, since the Core knows no positions. A value past its age still reads as unset, unless the binding asks for the last known one. Then it comes with its age |
+| 27 | Branching on a peer | `PeerReachable`, a condition in `plugins/standard`, with a setting for "heard directly" |
+| 28 | Two peers share one key | **D** A binding reads the newest, or that of the one peer it names. A collection port reads all (ADR 0002 Q3) |
 
 Going to a peer is `MoveToWaypoint` with its target bound to that peer's last known position. Robots
 share geographic positions and behaviors steer by local ones, so the marine domain needs one node
@@ -80,21 +105,35 @@ go to an agreed point or to where a peer was last, and loiter until the peer is 
 
 ## The frame
 
-One header for every link and every step of the build. It is a contract between Cores and is
-versioned like Triton. These are the planned bytes of a 32-byte frame:
+One layout for every link and every step of the build. It is a contract between Cores and is
+versioned like Triton. A frame starts with 3 bytes: version, sender, and a counter that goes up by
+one with each frame of that link. Then come one or more items, as many as fit:
 
-| Part | Contact | Start | Beacon |
+| Bytes of an item | Value | Command | Reply |
 | --- | --- | --- | --- |
-| Version and kind, sender, who carries it on | 3 | 3 | 3 |
-| Source, run, sequence | 4 | | 4 |
-| Operator, target, first 4 bytes of the request ID | | 6 | |
-| Hops left, age, topic or operation | 3 | 3 | 2 |
-| Content | 20: ID 4, position 8, course 4, speed 4 | 20: mission hash 8, 12 for arguments | 5: state, holder, check of the ID. 2 for who it hears, one bit each. Half a byte for each cost: all 15 others fit |
-| Total | 30 | 32 | 24 |
+| Kind and hops left, who carries it on, age | 3 | 3 | 3 |
+| Whose it is | 5: source, run, sequence 2, topic | 7: operator, target, request ID 4, operation | 7: robot, operator, request ID 4, result |
+| Content of a contact, a start | 20: ID 4, position 8, course 4, speed 4 | 19: mission hash 8, arguments 11 | |
+| With the 3 of the frame | 31 | 32 | 13 |
+
+- **Length.** One bit of the kind marks the last item. Any other has its length in a byte in front.
+- **Age.** One byte, up to a day: 255 × ln(1 + s) / ln(86401). A step is 4.6% of the age, so 60 s is good to about 3 s, and each hop rounds again.
+- **Too large.** An item is split. Each part repeats the first 8 or 10 bytes and adds 4: its number and how many there are.
+
+The Core's own data are values too, with fixed topic numbers, so they are repeated, passed on and
+replaced like any other:
+
+| Topic | Content |
+| --- | --- |
+| 0, the beacon | Mission state 1, holder 1, a check of the full ID 3, who it hears 2, half a byte for each cost: 15 at the most, 26 bytes with all headers. A robot numbered above 16 is added with 2 bytes, number and cost, and a frame that has one is split if it must be |
+| 1, what it reads | 6 bytes for each topic: the two hashes |
+| 2, who it is | Full ID, name, kind |
+| 3, its topics | 9 bytes each: number, the two hashes, weight, max age |
+| 4 to 255 | Its shared topics |
 
 - **D** A slow link carries at most 16 robots, with the numbers 1 to 16.
-- A robot has a number from 1 to 254, set in its platform file, and an operator has one in the authority file. A beacon carries a check of the robot's full ID, so two robots with one number are noticed. Commands to that number are then refused.
-- What does not fit is split over several frames.
+- A robot has a number from 1 to 254, set in its platform file, and 0 stands for nobody. Two robots with one number are noticed by the check of the ID. Such a number then takes a stop, which both obey, and no other command.
+- An operator has a number from 1 to 254 in the authority file, the same in every robot's. 0 is one that is not listed, who can still stop.
 
 ## What sound costs
 
@@ -107,7 +146,7 @@ At 100 bit/s and 1 km a turn is about 3.2 s: 2.6 s to send and 0.7 s to travel.
 
 - One frame in four is kept for beacons, a robot's own and those it passes on. A turn with nothing to say sends one too. Topics cannot starve them.
 - With ten robots that is one beacon frame every two minutes each, and more where there is room to spare.
-- What a robot reads is sent at the first meeting and when it changes, not in every beacon.
+- Topics 1 to 3 are sent at the first meeting and when they change, not with every beacon.
 
 ## What else it costs
 

@@ -32,7 +32,7 @@ flowchart LR
 | Q3 | Many sources, one port | Keyed instances, as in DDS: source participant + instance key. A collection port delivers every instance in reach, tagged with source and age. Source filter on the binding. A node picks one if needed |
 | Q4 | What a peer is | A participant: `poseidon/<participant_id>/v1/`, with a `kind` and capabilities. Non-Core participants serve a minimum subset |
 | Q5 | Multi-hop | The Core builds the participant graph from beacons and passes values on, below the tree (ADR 0019) |
-| Q6 | What a link exposes | Capacity only: throughput, latency, reliability, last heard. Never the bearer |
+| Q6 | What a link exposes | Capacity only: throughput and latency, with loss counted in, and last heard (ADR 0019 row 24). Never the bearer |
 | Q7 | State or messages | Topics carry state only. Commanding a peer is a client API call under the peer's authority |
 | Q8 | Behavior commands a peer | Writes a typed request key. The tasking component calls the API and reports status as keys |
 | Q9 | A declared command | A startable mission with a typed signature: input ports in, `expected<outputs, error>` out |
