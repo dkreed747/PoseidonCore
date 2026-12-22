@@ -11,7 +11,9 @@
 
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/loader.hpp"
+#include "poseidon/core/yaml.hpp"
 #include "poseidon/registry.hpp"
+#include "sim/target.hpp"
 #include "uuv/platform.hpp"
 
 extern "C" void poseidon_register(poseidon::Registry& registry);
@@ -74,8 +76,11 @@ TEST_F(SimTest, ReportsEveryProfileKeyFromTheStart) {
                               {"depth", 7},
                               {"heading", 45},
                               {"geo_origin", GeoPosition2D{.latitude = 60, .longitude = 5}}});
-  ASSERT_EQ(world.seen.size(), manifest.telemetry.size());
   for (const poseidon::Key& key : manifest.telemetry) {
+    if (key.name == "detector.contact") {  // nothing is in sight
+      EXPECT_FALSE(world.seen.contains(key.name));
+      continue;
+    }
     ASSERT_TRUE(world.seen.contains(key.name)) << key.name;
     EXPECT_EQ(poseidon::coerce(world.seen.at(key.name), key.type), world.seen.at(key.name))
         << key.name;
@@ -279,6 +284,11 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
   EXPECT_THROW(make({{"current", Floats{nan, 0}}}), std::invalid_argument);
   EXPECT_THROW(make({{"geo_origin", GeoPosition2D{.latitude = 90, .longitude = 0}}}),
                std::invalid_argument);
+  EXPECT_THROW(make({{"detector_range", 100.0}}), std::invalid_argument);  // no geo_origin
+  EXPECT_THROW(make({{"target", 5.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"target", sim::Target{}}}), std::invalid_argument);  // no center
+  EXPECT_THROW(make({{"target", sim::Target{.center = GeoPosition2D{}, .speed = nan}}}),
+               std::invalid_argument);
 }
 
 // The same source built as a surface vehicle.
@@ -293,6 +303,7 @@ TEST_F(SurfaceSimTest, HasTheKeysOfTheMarineDomainAndNoDepth) {
   const poseidon::IoManifest& manifest = registry.ios().front();
   EXPECT_EQ(manifest.name, "sim");
   EXPECT_EQ(manifest.commands.size(), marine::platform().commands.size());
+  EXPECT_EQ(manifest.telemetry.size(), (marine::platform() + marine::detector()).telemetry.size());
   make({{"geo_origin", GeoPosition2D{.latitude = 60, .longitude = 5}}});
   EXPECT_EQ(world.seen.size(), marine::platform().telemetry.size());
   for (const poseidon::Key& key : marine::platform().telemetry) {
@@ -303,6 +314,15 @@ TEST_F(SurfaceSimTest, HasTheKeysOfTheMarineDomainAndNoDepth) {
   EXPECT_THROW(make({{"dive_rate", 1.0}}), std::invalid_argument);
 }
 
+TEST_F(SurfaceSimTest, ReportsTheTargetInRange) {
+  const GeoPosition2D here{.latitude = 60, .longitude = 5};
+  make({{"geo_origin", here}, {"target", sim::Target{.center = here}}, {"detector_range", 50.0}});
+  run(1);
+  const auto contact = world.at<marine::Contact>("detector.contact");
+  EXPECT_NE(contact.position, here);
+  EXPECT_EQ(contact.speed, 0.5);
+}
+
 TEST_F(SurfaceSimTest, TheOperatorsStopHaltsItWhateverIsCommanded) {
   make({{"stop_at", 5.0}});
   world.commanded = {{"autopilot.speed", 1.0}};
@@ -311,6 +331,22 @@ TEST_F(SurfaceSimTest, TheOperatorsStopHaltsItWhateverIsCommanded) {
   run(5);
   EXPECT_EQ(world.at<double>("nav.speed"), 0);
   EXPECT_FALSE(world.at<bool>("autopilot.engaged"));
+}
+
+TEST_F(SimTest, SeesTheTargetFromBelow) {
+  const auto platform = poseidon::io_settings_from_yaml(R"(
+sim:
+  geo_origin: { latitude: 60, longitude: 5 }
+  depth: 100
+  detector_range: 50
+  target: { center: { latitude: 60, longitude: 5 }, starts: 2200-01-01T00:00:00Z }
+)");
+  ASSERT_TRUE(platform.has_value()) << platform.error().front();
+  make(platform->at("sim"));
+  EXPECT_EQ(world.depth(), 100);
+  const auto contact = world.at<marine::Contact>("detector.contact");
+  EXPECT_EQ(contact.position, (GeoPosition2D{.latitude = 60, .longitude = 5}));
+  EXPECT_EQ(contact.speed, 0);  // it has not set out
 }
 
 // Writes its two setpoints every tick, for as long as the mission runs.

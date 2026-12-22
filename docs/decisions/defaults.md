@@ -105,6 +105,12 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | `plugins` in the platform file and `POSEIDON_PLUGINS` both given | The variable says where the default directory is, the file which one beside it is loaded. The Core prints it | Refuse to start when they differ |
 | `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |
 | Local to geo | A flat frame on the WGS 84 ellipsoid: about 9 m off at 10 km from an origin at 45 degrees | A geodesy library in the toolchain image, once a mission is longer |
+| Noise on a detector's report | None, and no setting for it. A behavior that needs noise to be proven is the time to add it | A setting, metres of error drawn from the target's seed |
+| How many contacts a detector reports | One, the nearest: `detector.contact` is a `marine.Contact`, which a port takes as it is | A list of all in sight, which every reader has to pick from |
+| A contact's `id` | A number of the reporter's own, 32 bits. Two scouts may number one ship differently, and the reader decides whether two reports are one | A UUID: 16 bytes, more than half of a 32-byte acoustic frame, and two scouts still cannot agree on it |
+| When a contact was seen | Not in `marine.Contact`, though #170 lists it. The key has an age, and a link's frame carries it. A node may not read a wall clock to compare with, two robots' clocks can disagree, and with it a contact would not fit a 32-byte acoustic frame | A `seen` in wall time |
+| A contact's course and speed | Always there. A detector that does not know them must report 0 | Optional, so a vessel seen once does not read as lying still, and every reader handles their absence |
+| The simulated target's clock | The computers' wall clock when the target has a `starts`, else the Core's own time | Wall time always, and then no flight repeats |
 | The simulator's `current` | `[north, east]`, a list of two | A `marine.Velocity2D`, the type of `nav.current`, which changes every platform file |
 | A current too strong for a behavior's speed | One fault in a run, and the behavior drives on into it: a tide turns, and the fallback tree would meet the same current | It fails at once |
 | A turn by a vehicle that can turn on the spot | It swings round without stopping, as wide as its speed makes it: 9 m at 1.5 m/s and 10 degrees/s. It slows down only for a near point | It stops and turns on the spot, which stays on the line and spends the time standing |
