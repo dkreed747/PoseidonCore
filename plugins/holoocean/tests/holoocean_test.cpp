@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -132,7 +133,8 @@ TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
   Settings settings = bridge.settings();
   settings["vehicle"] = "auv2";
   const auto adapter = meet(settings);
-  EXPECT_EQ(greeting, "auv2 nan nan nan 0");
+  // Nobody commands: stop, surface, payload off, and hold the heading.
+  EXPECT_EQ(greeting, "auv2 nan 0 0 0");
   adapter->send(world);
   EXPECT_EQ(bridge.receive(), greeting);
   world.commanded = {{"autopilot.heading", 90.5},
@@ -145,6 +147,14 @@ TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
     sent = bridge.receive();
   }
   EXPECT_EQ(sent, "auv2 90.5 1 5 1");
+  // Each command is safe on its own, and one that is no number counts as not commanded.
+  world.commanded = {{"autopilot.heading", 45.0},
+                     {"autopilot.depth", std::numeric_limits<double>::quiet_NaN()}};
+  adapter->send(world);
+  EXPECT_EQ(bridge.receive(), "auv2 45 0 0 0");
+  world.commanded = {};
+  adapter->send(world);
+  EXPECT_EQ(bridge.receive(), greeting);
 }
 
 TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {

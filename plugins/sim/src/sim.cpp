@@ -130,7 +130,9 @@ class Sim final : public poseidon::Io {
   }
 
   void send(const poseidon::Commands& commands) override {
-    // A setpoint that is missing or not a number counts as not commanded.
+    // What is safe while nobody commands: stop, surface if it dives, hold the heading, payload off.
+    // Each command has its own, so a heading alone turns the vehicle on the spot. A setpoint that
+    // is not a number counts as not commanded.
     const auto wanted = [&commands](std::string_view key, double otherwise) {
       const Value* value = commands.get(key);
       return value != nullptr && std::isfinite(std::get<double>(*value)) ? std::get<double>(*value)
@@ -153,7 +155,7 @@ class Sim final : public poseidon::Io {
     heading_ =
         wrapped(approach(heading_, heading_ + std::remainder(turn, 360), num("turn_rate") * step));
     if (kDives) {
-      const double depth = engaged_ ? wanted("autopilot.depth", depth_) : 0;
+      const double depth = engaged_ ? wanted("autopilot.depth", 0) : 0;
       depth_ = approach(depth_, std::max(depth, 0.0), num("dive_rate") * step);
     }
     const double watts = num("hotel_w") + (payload_ ? num("payload_w") : 0) +

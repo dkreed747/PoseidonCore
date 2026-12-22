@@ -170,7 +170,7 @@ TEST_F(LibraryTest, SavesNothingThatDoesNotCompile) {
 TEST_F(LibraryTest, SavesASubtreeWithAPortNamedAsAWorldKey) {
   registry.add(IoManifest{.name = "Nav",
                           .description = "",
-                          .telemetry = {{"example.spot", type_of<Spot>(), "", 1.0, {}}},
+                          .telemetry = {{"example.spot", type_of<Spot>(), "", 1.0}},
                           .commands = {},
                           .make = [](Ingest&, const Settings&) { return std::unique_ptr<Io>{}; }});
   MissionLibrary library{registry, {}};

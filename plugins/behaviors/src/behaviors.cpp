@@ -9,8 +9,8 @@
 #include "poseidon/registry.hpp"
 
 // Three ways to move a vehicle, written against the marine domain's keys, so they run on the
-// simulator, HoloOcean and hardware alike. None writes a setpoint when it stops: the domain's
-// failsafes are the stop.
+// simulator, HoloOcean and hardware alike. None writes a setpoint when it stops: an Io
+// stops the vehicle that nobody commands.
 // Built twice: for an underwater vehicle, and with POSEIDON_SURFACE for one that has no depth.
 // `Depth` is the whole difference.
 namespace {

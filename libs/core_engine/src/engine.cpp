@@ -270,6 +270,7 @@ void Engine::stop() {
   left_ = {};
   if (std::exchange(active_, false)) {
     halt(0, StopReason::MissionStopped);
+    board_.release();
   }
 }
 
@@ -323,6 +324,9 @@ std::optional<Status> Engine::tick(double now) {
     sink_(now, events_);
   }
   events_.clear();
+  if (!active_) {
+    board_.release();  // what the last tick of a tree commanded was sent, and no more is
+  }
   return result;
 }
 

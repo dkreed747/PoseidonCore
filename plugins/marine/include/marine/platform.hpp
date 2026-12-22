@@ -58,8 +58,9 @@ inline GeoPosition2D to_geo(const GeoPosition2D& origin, const LocalPosition2D& 
           .longitude = std::remainder(origin.longitude + (east * kDegrees), 360)};
 }
 
-// How long a key of the domain stays in force, in seconds. A setpoint the tree stops writing
-// holds that long, then becomes its failsafe.
+// How long a key of the domain stays in force, in seconds. A setpoint that a flying tree stops
+// writing holds that long, then nobody commands it. The Io then does what is safe, and what that
+// has to be stands with each service's commands below. Behaviors rely on it.
 inline constexpr double kMaxAge = 1;
 
 // The keys of one service, or of several: what an IoManifest takes. An Io for two services
@@ -88,16 +89,17 @@ inline Keys nav() {
           .commands = {}};
 }
 
-// The failsafe is stop. Heading has none, so the platform holds the heading it has.
+// While nobody commands a speed, an Io stops the vehicle. What it does without a heading is its
+// choice: `sim` and `holoocean` hold the one the vehicle has.
 inline Keys autopilot() {
   return {
       .telemetry = {poseidon::telemetry(
           "autopilot.engaged", poseidon::Type::Bool,
           "The platform is following the setpoints. False: it took control or stopped", kMaxAge)},
-      .commands = {poseidon::command("autopilot.heading", poseidon::Type::Float, "Degrees true",
-                                     kMaxAge, std::nullopt),
-                   poseidon::command("autopilot.speed", poseidon::Type::Float,
-                                     "Speed through the water, m/s", kMaxAge, 0.0)}};
+      .commands = {
+          poseidon::command("autopilot.heading", poseidon::Type::Float, "Degrees true", kMaxAge),
+          poseidon::command("autopilot.speed", poseidon::Type::Float,
+                            "Speed through the water, m/s", kMaxAge)}};
 }
 
 inline Keys engineering() {
@@ -106,12 +108,12 @@ inline Keys engineering() {
           .commands = {}};
 }
 
-// The failsafe is payload off.
+// While nobody commands the payload, an Io turns it off.
 inline Keys payload() {
   return {.telemetry = {poseidon::telemetry("payload.active", poseidon::Type::Bool,
                                             "The payload is on", kMaxAge)},
           .commands = {poseidon::command("payload.enable", poseidon::Type::Bool,
-                                         "Turn the payload on", kMaxAge, false)}};
+                                         "Turn the payload on", kMaxAge)}};
 }
 
 inline Keys comms() {

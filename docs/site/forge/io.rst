@@ -11,6 +11,21 @@ An ``Io`` joins the Core to a vehicle: it pushes telemetry in and sends commands
 
 .. doxygentypedef:: poseidon::Settings
 
+What is safe
+------------
+
+The Core says which commands somebody commands now. What the platform does with the others is for its
+``Io`` to decide, in ``send``. This one stops:
+
+.. literalinclude:: ../../../libs/core_engine/tests/engine_test.cpp
+   :language: cpp
+   :start-after: // docs: safe
+   :end-before: // docs: end safe
+
+``get`` is null once a flying tree has not written the command for its max age, and for every command
+in the first tick after a stop. Give each command a safe action of its own, and write down what it is:
+to stop the vehicle, a behavior only stops writing.
+
 Every sample
 ------------
 

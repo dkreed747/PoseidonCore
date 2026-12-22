@@ -64,13 +64,13 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
 | `engineering.battery` | float | up | Charge left, 0 to 1 |
 | `payload.active` | bool | up | The payload is on |
 | `comms.connected` | bool | up | A link to an operator is up |
-| `autopilot.heading` | float | down | Failsafe: none, the platform holds its heading |
-| `autopilot.speed` | float | down | Through the water. Failsafe: 0 |
-| `autopilot.depth` | float | down | Failsafe: 0, the surface. UUV only |
-| `payload.enable` | bool | down | Failsafe: off |
+| `autopilot.heading` | float | down | Which way to point |
+| `autopilot.speed` | float | down | Through the water |
+| `autopilot.depth` | float | down | How deep to be. UUV only |
+| `payload.enable` | bool | down | Turn the payload on |
 
-- Every key ages out after 1 s. Silent telemetry reads as unset. A setpoint nobody rewrites
-  becomes its failsafe.
+- Every key ages out after 1 s. Silent telemetry reads as unset. A setpoint nobody rewrites is
+  released: see below.
 - The platform's Io sets the origin of the local frame and reports both positions.
   `marine::to_geo(origin, position)` converts, and the `geo_origin` setting of `sim` and `holoocean`
   is that origin. Without it they report no `nav.geo_position`, and a node that reads it fails.
@@ -80,8 +80,27 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
   tree. The platform halts, reports `autopilot.engaged = false`, and no setpoint moves it.
 - A mission reacts with the `PlatformReady` guard: it fails once the platform has taken control
   or the battery is down to the mission's `reserve`, and the Core flies the fallback tree.
-- A platform must also make itself safe when the Core goes silent. The Core's failsafes do not run
-  if the Core is dead.
+- A platform must also make itself safe when the Core goes silent. A dead Core calls no Io.
+
+### What an Io must do while nobody commands
+
+The Core tells an Io which of its commands somebody commands now, and no more. What is safe is the
+Io's to decide, because processing the commands is its job. Behaviors rely on one part of it: they
+stop writing, and the vehicle stops. So that part is a rule for every Io, and the rest each Io
+chooses and says in its own document.
+
+| Nobody commands | Every Io | `sim` and `holoocean` |
+| --- | --- | --- |
+| `autopilot.speed` | Stops the vehicle | Stop. It drifts with the water |
+| `payload.enable` | Turns the payload off | Off |
+| `autopilot.depth` | Goes to a depth that is safe | Surface |
+| `autopilot.heading` | Chooses | Hold the heading the vehicle has |
+
+- `commands.get(key)` is null then. That is so 1 s after a flying tree last wrote the key, and for
+  every key in the first tick after a stop, or after a tree that ended with none to follow it.
+- In both, each command is safe on its own. A heading without a speed turns the vehicle on the spot,
+  and a speed without a depth drives it at the surface.
+- In both, a setpoint that is not a finite number counts as not commanded.
 
 ## A surface vehicle
 
@@ -95,7 +114,7 @@ the same names: with depth, and without it. Each build is in a plugin directory 
 | In a build tree | `build/dev/plugins` | `build/dev/surface` |
 | Keys of `sim` | `uuv::platform()` | `marine::platform()`: no `nav.depth`, no `autopilot.depth` |
 | A behavior's `depth` | Required | Left out. A depth is refused: `port 'depth' must be left out: a surface vehicle has no depth` |
-| Failsafe, flat battery, operator's stop | Stop and surface | Stop |
+| Nobody commands, flat battery, operator's stop | Stop and surface | Stop |
 
 ```sh
 POSEIDON_PLUGINS=build/dev/surface POSEIDON_TREES=demo/trees \
@@ -175,6 +194,8 @@ each declare a service. An Io is an input, an output or both.
   `nav.geo_position` without an origin), for now, with a bound on the wait. A
   restarted Core flies the fallback tree from its first tick, and a key without a value fails it.
   The Core should do this waiting, for every Io and for the keys the fallback tree reads: #70.
+- **Do what is safe for a command that nobody commands**, in `send`: see "What an Io must do while
+  nobody commands". A throw there is a fault, and the other Ios still have their `send`.
 - **One key, one Io.** The Core's world is the union of the keys of every Io that runs. Two Ios
   that declare the same key stop the Core at startup, so run `sim` or the adapter, not both.
 - **A key no Io declares is said at startup**, with the node ports that default to it:

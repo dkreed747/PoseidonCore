@@ -21,8 +21,7 @@ struct Slot {
   enum class Role : std::uint8_t { Private, Telemetry, Command };
   Key key;
   Role role = Role::Private;
-  std::optional<Stored> failsafe;       // the key's, in the key's type
-  std::shared_ptr<const Stored> value;  // null: never written. Its events share it
+  std::shared_ptr<const Stored> value;  // null: unset. Its events share it
   double written = 0;                   // the time of the last write
   std::uint64_t tick = 0;               // the tick number of the last write
   std::optional<Id> source;             // the participant the value came from. None: this one
@@ -40,9 +39,8 @@ class Blackboard final : public Commands {
   [[nodiscard]] std::optional<std::size_t> find(std::string_view name) const;
   [[nodiscard]] const Slot& slot(std::size_t index) const { return slots_.at(index); }
 
-  // The one read rule: the value while it is younger than the key's max age, then the failsafe,
-  // then null. So stale telemetry reads as unset and an unwritten command decays to its failsafe.
-  // The age and tick are the last write's, but for a failsafe, which nobody wrote.
+  // The one read rule: the value while it is younger than the key's max age, then null. The age and
+  // tick are the last write's.
   [[nodiscard]] Reading read(std::size_t index) const;
   [[nodiscard]] const Value* get(std::string_view key) const override;
   // Throws std::runtime_error on a value of the wrong type, and on a second write to a command
@@ -50,6 +48,9 @@ class Blackboard final : public Commands {
   // `source` is the participant the value came from, none for this one.
   std::shared_ptr<const Stored> write(std::size_t index, Value value,
                                       std::optional<Id> source = std::nullopt);
+
+  // Unsets every command key: nobody commands any more.
+  void release();
 
   // The clock every read and write uses. A tick starts by advancing it.
   // It takes back what the last tick lent, so a reference into a key's value is good for one tick.

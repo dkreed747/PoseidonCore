@@ -8,7 +8,7 @@ Picture, steps and wire: `plugins/holoocean/README.md`.
 | --- | --- | --- | --- |
 | 1 | A Python bridge beside HoloOcean, a C++ Io in the Core, UDP between them | HoloOcean is Python on shared memory, on the GPU machine. The Core is in a container | Python embedded in the plugin ties the Core to the GPU machine. Docker Desktop gives a container no GPU |
 | 2 | One text datagram each way with the whole state | A lost one is replaced by the next, a restart needs no handshake, no new dependency | Zenoh or Protobuf: a library for fourteen fields. TCP: old setpoints queue behind a stall |
-| 3 | The autopilot, the failsafes and the platform stop are in the bridge. The stop is typed there | They must work when the Core's process is dead, and no Core may undo a stop | A key or an API call, which go through the Core |
+| 3 | The autopilot, the safe action when the Core is silent and the platform stop are in the bridge. The stop is typed there | They must work when the Core's process is dead, and no Core may undo a stop | A key or an API call, which go through the Core |
 | 4 | One bridge for all vehicles, each datagram names its own. A vehicle has its Core's name | HoloOcean takes one client per world. A second vehicle is one line in the world file and a second Core | |
 | 5 | `HoveringAUV` on its thrusters | It stops, turns on the spot and holds depth, which the behaviors ask for | `TorpedoAUV` must move to steer (#103) |
 | 6 | The bridge asks HoloOcean for a stronger current than the one set | Its current pushes far less than its damping holds: 0.004 m/s of drift in a current of 0.27 m/s | Moving the vehicle, which goes around the physics |

@@ -95,7 +95,8 @@ class Engine final : public Ingest {
   // does not move a node to another parent: it is removed, and another is inserted with a new id.
   // False, and nothing changes, unless a mission is running and `tree` declares the same keys.
   bool edit(Tree tree);
-  // The operator's stop: ends whatever is running and goes idle. No fallback follows.
+  // The operator's stop: ends whatever is running, releases every command and goes idle. No
+  // fallback follows.
   void stop();
   // The tree kept ready to take over, one tick later, when a mission fails. It does not follow a
   // success or a stop, and nothing follows it. An empty tree: none.
@@ -115,7 +116,7 @@ class Engine final : public Ingest {
   // One cycle: latch telemetry, tick the tree, send commands, emit events. The caller owns the
   // clock and the wait between ticks. Returns the status of the root it ticked, or nothing when
   // idle. A mission ends when its root stops running. If it failed, the fallback tree is ticked
-  // from the next tick. Otherwise the engine is idle and commands decay to their failsafes.
+  // from the next tick. Otherwise the engine is idle, and the next send finds nothing commanded.
   std::optional<Status> tick(double now);
 
  private:
