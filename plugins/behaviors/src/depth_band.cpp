@@ -16,7 +16,10 @@ std::string_view band(const poseidon::Value& value) {
     return "a band with a shallowest or a deepest depth";
   }
   for (const double end : {shallowest.value_or(0), deepest.value_or(0)}) {
-    if (!std::isfinite(end) || end < 0) {
+    if (!std::isfinite(end)) {
+      return "a band in real numbers";
+    }
+    if (end < 0) {
       return "a band at or below the surface: depth is positive down";
     }
   }
@@ -28,8 +31,7 @@ std::string_view real(const poseidon::Value& value) {
   return std::isfinite(std::get<double>(value)) ? "" : "a real number";
 }
 
-// Put it first in a Sequence without memory, so it is asked every tick. A depth that nobody
-// reports fails it too, with a fault.
+// A depth that nobody reports fails it too, with a fault.
 class InsideDepthBand : public poseidon::Condition {
  public:
   bool evaluate(poseidon::TickContext& ctx) override {
@@ -48,5 +50,8 @@ class InsideDepthBand : public poseidon::Condition {
 POSEIDON_PLUGIN(registry) {
   registry.add<InsideDepthBand>("InsideDepthBand",
                                 "Holds while the vehicle is no shallower and no deeper than a "
-                                "band allows. Fails if nobody reports the depth.");
+                                "band allows. Fails if nobody reports the depth. Put it first in a "
+                                "Sequence with memory: false, or it is asked only once. A vehicle "
+                                "at the surface is outside a band with a shallowest: dive before "
+                                "that Sequence, and come up after it.");
 }

@@ -17,8 +17,8 @@ std::string_view real(const poseidon::Value& value) {
   return std::isfinite(std::get<double>(value)) ? "" : "a real number";
 }
 
-// Put it first in a Sequence without memory, so it is asked every tick. A battery that nobody
-// reports fails it too, with a fault. Whether the platform follows the mission is not its question.
+// A battery that nobody reports fails it too, with a fault. Whether the platform follows the
+// mission is not its question.
 class BatteryAboveReserve : public poseidon::Condition {
  public:
   bool evaluate(poseidon::TickContext& ctx) override { return battery_(ctx) > reserve_(ctx); }
@@ -33,5 +33,5 @@ POSEIDON_PLUGIN(registry) {
   registry.add<BatteryAboveReserve>(
       "BatteryAboveReserve",
       "Holds while more than a reserve of the battery is left. Fails if nobody reports the "
-      "battery.");
+      "battery. Put it first in a Sequence with memory: false, or it is asked only once.");
 }
