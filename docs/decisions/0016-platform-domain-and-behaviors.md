@@ -66,3 +66,59 @@ flowchart LR
 | 29 | A depth band is one port, a struct with two optional ends, not two ports | A port's check sees one value, so only this way is a band that is upside down refused before the mission flies |
 
 What the behaviors leave out: a speed chosen to arrive at a time or for least energy (#220).
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+**D**, each one.
+
+### How a vehicle drives
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| S1 | An upper limit on speed | The platform reports what it can do in one shared key, `platform.spec`: the vehicle's type, its slowest and top speed, its turn rate and its depth limit. Behaviors never plan above the top speed, and other robots can read it. It replaces the two keys of row 21b. Not built yet: #224 and #322 on the robot itself, #52 between robots | No limit but the platform's own clamp, as built until then: a behavior that asks for more corrects too little for the current. Or a query service in the Core, a second way to read what a key holds |
+| S2 | A current too strong for a behavior's speed | One fault in a run, and the behavior drives on into it: a tide turns, and the fallback tree would meet the same current. It is the rule of the behaviors shipped here, not of the Core: another behavior may know better, and an author may put a guard in the tree | It fails at once |
+| S3 | A turn by a vehicle that can turn on the spot | It swings round without stopping, as wide as its speed makes it: 9 m at 1.5 m/s and 10 degrees/s. It slows down only for a near point | It stops and turns on the spot, which stays on the line and spends the time standing |
+| S4 | How near a depth counts as there | Within 1 m, or `radius` if that is less. No port for it | A `depth_tolerance` port |
+| S5 | A `Loiter` circle tighter than the vehicle can turn | It fails, with a fault that has both numbers | It flies the tightest circle it can |
+| S6 | A platform that does not know the current | Leaves `nav.current` out, and behaviors take still water without a word | Every platform must report one, 0 if it cannot tell |
+| S7 | A behavior's `depth` left out, underwater | Refused: `port 'depth' is required`. A dive or a surfacing is always written | 0, the surface, which brings a submerged vehicle up without a word, or the depth it has, which needs state in each behavior |
+| S8 | Who owns the 1 s age of a command | The domain (`marine::kMaxAge`) | Each Io chooses, and a behavior does not know how often it must write |
+| S9 | What `sim` and `holoocean` do when only some of their commands are commanded | Each is safe on its own: a heading without a speed turns a vehicle that can turn on the spot, a speed without a depth drives at the surface | One command missing makes the whole vehicle stop |
+| S10 | A setpoint that is not a number | Counts as not commanded, so a depth of `nan` surfaces. Both Ios | Hold the depth the vehicle has |
+| S11 | A command written in the last tick of a mission | Sent once, in that tick | Never sent, as nothing flies after it. A drop as the last step of a mission would be lost |
+
+### Payloads and guards
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| S12 | A payload that fails on a survey leg | The leg fails, and so the mission: `failures: 1`. A `Retry` around `RunPayload` tries the payload again first | The leg goes on without it, and a fault says so |
+| S13 | How long a payload may be off | 5 s, the port `within` of `RunPayload` | Each Io says how long its payload takes |
+| S14 | `BatteryAboveReserve` without a `reserve` | Refused | 0, as in `PlatformReady`: a guard that says nothing until the battery is flat |
+| S15 | A depth band with neither end | Refused | It always holds, and guards nothing |
+| S16 | A depth band with an end above the surface, such as `deepest: -20` | Refused, for depth is positive down | Taken, and the mission fails at once |
+| S17 | A depth band whose ends are equal | Refused, as one upside down is | Taken, and no vehicle holds it |
+| S18 | At an end of the depth band, and at the reserve | The band holds. The reserve is breached, as in `PlatformReady` | The vehicle must be deeper than `shallowest` and shallower than `deepest` |
+
+### The platform file and the track
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| S19 | What `plugins` in the platform file may be | The name of a directory beside the default one, so one file serves the image and a build tree | A path, which loads libraries from anywhere and differs between the two |
+| S20 | `plugins` in the platform file and `POSEIDON_PLUGINS` both given | The variable says where the default directory is, the file which one beside it is loaded. The Core prints it | Refuse to start when they differ |
+| S21 | `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |
+| S22 | Local to geo | A flat frame on the WGS 84 ellipsoid: about 9 m off at 10 km from an origin at 45 degrees | A geodesy library in the toolchain image, once a mission is longer |
+| S23 | Track cells | Int, float and bool, which is 0 or 1, also inside nested structs. A string, a list or an optional is refused at startup | Write any value as text and leave CSV quoting to the reader |
+| S24 | A tracked key without a value, or past its max age | Empty cells, in a row for every tick: what a node could read then | Start the rows when every key has a value, and keep the last value for good |
+| S25 | Track without the `track` setting | Time and behavior only, and the Core says so | Refuse to fly |
+
+### Detectors and the simulator
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| S26 | A contact's course and speed | Optional, so a vessel seen once does not read as lying still. Not built yet: #322 | Always there, as built until then: a detector that does not know them reports 0 |
+| S27 | A contact's `id` | A number of the reporter's own, 32 bits. Two scouts may number one ship differently, and the reader decides whether two reports are one | A UUID: 16 bytes, more than half of a 32-byte acoustic frame, and two scouts still cannot agree on it |
+| S28 | When a contact was seen | Not in `marine.Contact`, though #170 lists it. The key has an age, and a link's frame carries it. A node may not read a wall clock to compare with, two robots' clocks can disagree, and with it a contact would not fit a 32-byte acoustic frame | A `seen` in wall time |
+| S29 | How many contacts a detector reports | One, the nearest: `detector.contact` is a `marine.Contact`, which a port takes as it is | A list of all in sight, which every reader has to pick from |
+| S30 | Noise on a detector's report | None, and no setting for it. A behavior that needs noise to be proven is the time to add it | A setting, metres of error drawn from the target's seed |
+| S31 | The simulated target's clock | The computers' wall clock when the target has a `starts`, else the Core's own time | Wall time always, and then no flight repeats |
+| S32 | The simulator's `current` | `[north, east]`, a list of two | A `marine.Velocity2D`, the type of `nav.current`, which changes every platform file |

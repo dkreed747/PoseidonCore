@@ -92,8 +92,6 @@ ENV PATH=/opt/poseidon/bin:$PATH
 # Where the Core keeps the saved missions and its restart record. deploy/compose.yaml mounts a volume here.
 RUN install -d -o ubuntu /var/lib/poseidon/state
 USER ubuntu
-# Where the CLI keeps its station's ID. deploy/compose.yaml mounts a volume here.
-RUN mkdir -p /home/ubuntu/.config/poseidon
 ENTRYPOINT ["poseidon-core"]
 
 # The runtime plus what draws a track. demo/compose.yaml mounts a mission at /demo and flies it.

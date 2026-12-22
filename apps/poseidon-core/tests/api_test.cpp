@@ -34,8 +34,8 @@ using poseidon::triton::Client;
 using namespace std::chrono_literals;
 
 const std::string kPrefix = "poseidon/0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41/v1/";
-const std::string kClient(16, 'c');
-const std::string kOther(16, 'd');  // a second station
+const std::string kClient = "station-1";
+const std::string kOther = "station-2";
 
 // The Core as a child process, for as long as this lives.
 // Where a Core finds its files: `dir` holds its platform.yaml, core.json5 and trees.
@@ -85,7 +85,7 @@ struct ApiTest : testing::Test {
   msg::Summary state_where(const std::function<bool(const msg::Summary&)>& met) {
     const zenoh::KeyExpr last{kPrefix + "execution/state"};
     msg::GetMissionStateRequest request;
-    request.mutable_header()->set_client_id(client);
+    request.mutable_header()->set_principal(client);
     request.mutable_header()->set_request_id(std::string(16, 's'));
     std::optional<msg::GetMissionStateReply> reply;
     for (int tries = 0; tries < 150 && !(reply && met(reply->summary())); ++tries) {
@@ -104,7 +104,7 @@ struct ApiTest : testing::Test {
   template <class Reply, class Request = msg::GetIdentityRequest>
   Reply ask(const std::string& operation, Request request = {}, bool bare = false) {
     if (!bare) {
-      request.mutable_header()->set_client_id(client);
+      request.mutable_header()->set_principal(client);
       request.mutable_header()->set_request_id(std::format("{:016}", ++asked));
     }
     const auto reply =
@@ -364,7 +364,7 @@ TEST_F(ApiTest, StartsAMissionAndWatchesItToItsEnd) {
     EXPECT_EQ(running.state(), msg::MISSION_STATE_RUNNING);
     EXPECT_EQ(running.library_id(), hop);
     EXPECT_EQ(running.cause(), msg::MISSION_CAUSE_COMMAND);
-    EXPECT_EQ(running.client_id(), kClient);
+    EXPECT_EQ(running.principal(), kClient);
     EXPECT_TRUE(statuses.empty());  // nothing of the mission before comes after its end
 
     const msg::MissionChanged ended = watch();
@@ -400,7 +400,7 @@ TEST_F(ApiTest, StopsAMissionAndRefusesASecondOne) {
   const msg::MissionChanged ended = watch();
   EXPECT_EQ(ended.state(), msg::MISSION_STATE_STOPPED);
   EXPECT_EQ(ended.cause(), msg::MISSION_CAUSE_COMMAND);
-  EXPECT_EQ(ended.client_id(), kClient);
+  EXPECT_EQ(ended.principal(), kClient);
   const auto again = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(again.outcome(), msg::OUTCOME_NO_EFFECT);
   const auto state = ask<msg::GetMissionStateReply>("execution/state");
@@ -445,7 +445,7 @@ TEST_F(ApiTest, ChangesAWaypointOfARunningMissionAndTheRestFliesOn) {
   EXPECT_EQ(changed.state(), msg::MISSION_STATE_RUNNING);
   EXPECT_EQ(changed.cause(), msg::MISSION_CAUSE_EDITED);
   EXPECT_EQ(changed.revision(), 2);
-  EXPECT_EQ(changed.client_id(), kClient);
+  EXPECT_EQ(changed.principal(), kClient);
   for (const msg::NodeStatusChanged& status : statuses) {  // nothing was stopped for the edit
     EXPECT_EQ(status.status(), msg::NODE_STATUS_RUNNING) << status.node();
   }
@@ -735,7 +735,30 @@ TEST_F(ApiTest, ChangesControlOnceForARequestSentTwice) {
   }
 }
 
-// Two stations, each with a client ID of its own, and one Core.
+// Every watcher sees a name, so it is a short word. And no name, good or bad, holds up a stop.
+TEST_F(ApiTest, TakesNoCommandUnderABadNameButAStop) {
+  const std::uint32_t route = library_id("route");
+  client = "";  // it cannot hand out control that nobody holds
+  EXPECT_EQ(control(kOther).header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+  client = kClient;
+  EXPECT_EQ(control("x\nauv1: stopped").header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  for (const std::string& bad : {std::string{"x\nauv1: stopped"}, std::string{"station 1"},
+                                 std::string{"nobody"}, std::string(65, 'x')}) {
+    client = bad;
+    EXPECT_EQ(control(bad).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT) << bad;
+    EXPECT_EQ(start(route).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT) << bad;
+  }
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").controller(), "");
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+  const msg::MissionChanged ended = watch();
+  EXPECT_EQ(ended.state(), msg::MISSION_STATE_STOPPED);
+  EXPECT_EQ(ended.principal(), "");
+}
+
+// Two stations, each with a name of its own, and one Core.
 TEST_F(ApiTest, HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops) {
   const std::uint32_t route = library_id("route");
   const std::uint32_t hop = library_id("hop");
@@ -758,7 +781,9 @@ TEST_F(ApiTest, HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops
   const auto grabbed = control("");  // nor can it give away what it does not hold
   EXPECT_EQ(grabbed.header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
   EXPECT_EQ(grabbed.holder(), kClient);
-  EXPECT_EQ(control("station").header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  client = "";  // nor can who has no name
+  EXPECT_EQ(control("").header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+  client = kOther;
 
   // B takes control, without A's leave: A may be out of reach. Now A is the one refused.
   const auto taken = control(kOther);
@@ -770,11 +795,11 @@ TEST_F(ApiTest, HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops
   EXPECT_TRUE(edit(route, {nearer}, 1).live());  // the running mission is B's to edit
   const msg::MissionChanged edited = watch();
   EXPECT_EQ(edited.cause(), msg::MISSION_CAUSE_EDITED);
-  EXPECT_EQ(edited.client_id(), kOther);
+  EXPECT_EQ(edited.principal(), kOther);
   ASSERT_EQ(handoffs.size(), 2);  // every watcher saw control change hands
   EXPECT_EQ(handoffs[0].holder(), kClient);
   EXPECT_EQ(handoffs[1].holder(), kOther);
-  EXPECT_EQ(handoffs[1].client_id(), kOther);
+  EXPECT_EQ(handoffs[1].principal(), kOther);
 
   // A stop is never refused: A, without control, stops the vehicle.
   client = kClient;
@@ -783,7 +808,7 @@ TEST_F(ApiTest, HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
   const msg::MissionChanged ended = watch();
   EXPECT_EQ(ended.state(), msg::MISSION_STATE_STOPPED);
-  EXPECT_EQ(ended.client_id(), kClient);
+  EXPECT_EQ(ended.principal(), kClient);
   EXPECT_TRUE(denied());  // and that gave it nothing back
 
   // B passes control to A, and A gives it up: then any station commands, as after boot.
@@ -797,9 +822,9 @@ TEST_F(ApiTest, HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
   ASSERT_EQ(handoffs.size(), 4);
   EXPECT_EQ(handoffs[2].holder(), kClient);  // passed
-  EXPECT_EQ(handoffs[2].client_id(), kOther);
+  EXPECT_EQ(handoffs[2].principal(), kOther);
   EXPECT_EQ(handoffs[3].holder(), "");  // given up
-  EXPECT_EQ(handoffs[3].client_id(), kClient);
+  EXPECT_EQ(handoffs[3].principal(), kClient);
 }
 
 // A live edit holds the requests behind it for a tick, a tenth of a second. A stop is not behind.
@@ -808,7 +833,7 @@ TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
   EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
   msg::EditTreeRequest request;
-  request.mutable_header()->set_client_id(kClient);
+  request.mutable_header()->set_principal(kClient);
   request.set_library_id(route);
   request.add_ops()->mutable_set()->set_node("3");
   std::vector<zenoh::channels::FifoHandler<zenoh::Reply>> edits;  // sent, their replies not awaited
@@ -885,9 +910,9 @@ TEST_F(ApiTest, ReceivesAndSendsOnSixteenThreadsEach) {
 TEST_F(ApiTest, StopsWhateverTheRequestCarries) {
   const std::uint32_t route = library_id("route");
   msg::StopMissionRequest large;
-  large.mutable_header()->set_client_id(std::string(300, 'c'));
+  large.mutable_header()->set_principal(std::string(300, 'c'));
   msg::StopMissionRequest same;
-  same.mutable_header()->set_client_id(client);
+  same.mutable_header()->set_principal(client);
   same.mutable_header()->set_request_id(std::string(16, 's'));
   for (const std::string& payload : {std::string{"\xff\xff\xff"}, large.SerializeAsString(),
                                      same.SerializeAsString(), same.SerializeAsString()}) {
@@ -907,7 +932,7 @@ struct HungTest : ApiTest {
   // ever.
   msg::EditTreeRequest trap(std::int64_t value) {
     msg::EditTreeRequest request;
-    request.mutable_header()->set_client_id(client);
+    request.mutable_header()->set_principal(client);
     request.mutable_header()->set_request_id(std::string(16, 'h'));
     request.set_library_id(library_id("slow"));
     request.set_base_revision(1);
@@ -934,7 +959,7 @@ struct SlowSaveTest : HungTest {
 // A start is answered once its first tick has ended, so this one never is.
 TEST_F(HungTest, EndsTheCoreWhoseTickHangs) {
   msg::StartMissionRequest request;
-  request.mutable_header()->set_client_id(client);
+  request.mutable_header()->set_principal(client);
   request.mutable_header()->set_request_id(std::string(16, 'h'));
   request.set_library_id(library_id("hang"));
   EXPECT_FALSE(query<msg::StartMissionReply>(zenoh::KeyExpr{kPrefix + "execution/start"},
@@ -991,7 +1016,7 @@ TEST_F(HungTest, StopsTheMissionBeforeItWaitsForTheApi) {
 // when it is sent again. Of the reads one too many is refused.
 TEST_F(HungTest, KeepsTheOrderOfWhatArrivesWhileTheApiIsBusy) {
   msg::StartMissionRequest wanted;
-  wanted.mutable_header()->set_client_id(client);
+  wanted.mutable_header()->set_principal(client);
   wanted.mutable_header()->set_request_id(std::string(16, 'w'));
   wanted.set_library_id(library_id("slow"));
   msg::ListNodesRequest read;
@@ -1029,7 +1054,7 @@ TEST_F(HungTest, AnswersReadsWhileATickIsSlow) {
 // thread that sends them. Zenoh must close that link before the watchdog ends the Core.
 TEST_F(HungTest, OutlivesAClientThatStopsReading) {
   msg::EditTreeRequest request;
-  request.mutable_header()->set_client_id(kOther);
+  request.mutable_header()->set_principal(kOther);
   request.set_library_id(library_id("slow"));
   request.set_base_revision(1);
   msg::PortBinding nowhere;
@@ -1277,7 +1302,7 @@ TEST_F(SaveTest, WaitsForASlowSaveWhenItIsToldToEnd) {
   const std::string draft = API_DIR "/state/library/saving.new";
   mkfifo(draft.c_str(), S_IRUSR | S_IWUSR);  // a disk that hangs
   msg::SaveTreeRequest request;
-  request.mutable_header()->set_client_id(client);
+  request.mutable_header()->set_principal(client);
   request.mutable_header()->set_request_id(std::string(16, 'h'));
   request.set_file("poseidon: 1\ntree: late\nroot: { type: PlatformReady }\n");
   EXPECT_FALSE(query<msg::SaveTreeReply>(zenoh::KeyExpr{kPrefix + "library/save"},

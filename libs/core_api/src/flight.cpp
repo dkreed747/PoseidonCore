@@ -23,12 +23,12 @@ std::vector<Flight::Shown> Flight::shape_of(const Tree& tree) {
   return shape;
 }
 
-Taken Flight::apply(Engine& engine, Command command, const std::string& client) {
+Taken Flight::apply(Engine& engine, Command command, const std::string& principal) {
   Taken taken;
   if (const auto* handoff = std::get_if<Handoff>(&command)) {
     msg::ControlChanged& changed = *batch_.add_events()->mutable_control();
     changed.set_holder(handoff->holder);
-    changed.set_client_id(client);
+    changed.set_principal(principal);
   } else if (auto* wanted = std::get_if<Start>(&command)) {
     taken = start(engine, *wanted);
   } else if (auto* wanted = std::get_if<Edit>(&command)) {
@@ -38,7 +38,7 @@ Taken Flight::apply(Engine& engine, Command command, const std::string& client) 
   }
   if (taken.effect == msg::OUTCOME_APPLIED) {
     changed_ = true;
-    commander_ = client;
+    commander_ = principal;
   }
   return taken;
 }
@@ -127,7 +127,7 @@ void Flight::note(msg::MissionState state, msg::MissionCause cause) {
   changed.set_revision(summary_.revision());
   changed.set_cause(cause);
   if (cause == msg::MISSION_CAUSE_COMMAND || cause == msg::MISSION_CAUSE_EDITED) {
-    changed.set_client_id(commander_);
+    changed.set_principal(commander_);
   }
 }
 
