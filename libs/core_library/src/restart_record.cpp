@@ -87,7 +87,8 @@ void RestartRecord::work(const std::stop_token& ended) {
       failed = true;
     }
     lock.lock();
-    failing_ = failed;
+    // A slow write that succeeds changes nothing while a newer one waits.
+    failing_ = failed || (failing_ && asked_ != now);
     written_ = now;
     changed_.notify_all();
     if (last) {
