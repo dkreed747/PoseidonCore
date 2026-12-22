@@ -20,6 +20,14 @@ set_target_properties(poseidon_behaviors_surface PROPERTIES
   LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/surface/behaviors)
 install(TARGETS poseidon_behaviors_surface LIBRARY DESTINATION lib/poseidon/surface)
 
+# The payload's behavior knows no depth, so one build is for both.
+add_library(poseidon_payload MODULE src/payload.cpp)
+target_link_libraries(poseidon_payload PRIVATE Poseidon::marine)
+set_target_properties(poseidon_payload PROPERTIES
+  LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/payload)
+install(TARGETS poseidon_payload LIBRARY DESTINATION lib/poseidon/plugins)
+install(TARGETS poseidon_payload LIBRARY DESTINATION lib/poseidon/surface)
+
 if(TARGET poseidon_sim)  # in-tree only: the tests fly the simulator under the real engine
   add_executable(behaviors_tests tests/behaviors_test.cpp)
   target_compile_definitions(behaviors_tests PRIVATE
@@ -30,4 +38,10 @@ if(TARGET poseidon_sim)  # in-tree only: the tests fly the simulator under the r
   add_dependencies(behaviors_tests poseidon_behaviors poseidon_behaviors_surface poseidon_sim
     poseidon_sim_surface)
   gtest_discover_tests(behaviors_tests)
+  # The plugin's source is compiled into the test, so the test calls its registration directly.
+  add_executable(payload_tests tests/payload_test.cpp src/payload.cpp)
+  target_link_libraries(payload_tests PRIVATE Poseidon::marine Poseidon::core_engine GTest::gtest_main)
+  gtest_discover_tests(payload_tests)
+  # The build's plugin directory for a surface vehicle has it too, as the installed one does.
+  file(CREATE_LINK ${CMAKE_CURRENT_BINARY_DIR}/payload ${CMAKE_BINARY_DIR}/surface/payload SYMBOLIC)
 endif()

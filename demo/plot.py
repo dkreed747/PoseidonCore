@@ -13,6 +13,7 @@ import yaml
 
 INK, MUTED, GRID = "#191919", "#666666", "#e4e4e4"
 COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600"]  # one per behavior, in order of first use
+PAYLOAD = {"color": "#8a63d2", "alpha": 0.25, "linewidth": 0}
 
 mission_path, track_path, picture_path, *platform_path = sys.argv[1:]
 with open(mission_path) as file:
@@ -65,6 +66,14 @@ for node in nodes:
                        xytext=(0, 6) if area else (-8, -3), textcoords="offset points",
                        ha="center" if area else "right", color=MUTED, zorder=20,
                        bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.8, "pad": 1})
+
+# Where the payload was on, if the track says: a band behind the lines.
+on = [row.get("payload.active") == "1" for row in rows]
+if any(on):
+    chart.plot([x if lit else math.nan for x, lit in zip(east, on)], north, label="payload on",
+               **PAYLOAD | {"linewidth": 12})
+for axes in (ranges, profile):
+    axes.fill_between(time, 0, 1, where=on, transform=axes.get_xaxis_transform(), **PAYLOAD)
 
 # One line per stretch of one behavior, an earlier stretch drawn over a later one. Each starts on
 # the last point of the one before.

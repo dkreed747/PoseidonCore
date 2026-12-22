@@ -191,13 +191,13 @@ TEST_F(CliTest, ListsTheTypesAndWritesAStructAsAMissionFileWould) {
             std::string::npos);
   EXPECT_NE(done("nodes").find("\n  input band example.Band  "), std::string::npos);
   EXPECT_EQ(done("insert demo 3 end Within value=1 'band={high: 2}'"),
-            "demo is at revision 2, new node 12\n12 Within band={low: 0.0, high: 2.0} value=1.0\n");
+            "demo is at revision 2, new node 14\n14 Within band={low: 0.0, high: 2.0} value=1.0\n");
   // Printed as it is written: every field, and what `set` takes back.
-  EXPECT_NE(done("tree demo").find(" 12 Within band={low: 0.0, high: 2.0} value=1.0\n"),
+  EXPECT_NE(done("tree demo").find(" 14 Within band={low: 0.0, high: 2.0} value=1.0\n"),
             std::string::npos);
-  EXPECT_EQ(done("set demo 12 'band={low: 0.0, high: 2.0}' value=3"),
-            "demo is at revision 3\n12 Within band={low: 0.0, high: 2.0} value=3.0\n");
-  EXPECT_NE(done("tree demo").find(" 12 Within band={low: 0.0, high: 2.0} value=3.0\n"),
+  EXPECT_EQ(done("set demo 14 'band={low: 0.0, high: 2.0}' value=3"),
+            "demo is at revision 3\n14 Within band={low: 0.0, high: 2.0} value=3.0\n");
+  EXPECT_NE(done("tree demo").find(" 14 Within band={low: 0.0, high: 2.0} value=3.0\n"),
             std::string::npos);
 }
 
