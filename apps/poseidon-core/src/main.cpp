@@ -371,11 +371,12 @@ void recover(Engine& engine, RestartRecord& record, bool wait,
   if (wait) {
     idle = "the core setting 'restart' is idle";
   } else if (left.restarts > RestartRecord::kMostRestarts) {
-    idle = std::format("that is restart {} in a row", left.restarts);
+    idle = std::format("that is restart {} in a row, with less than an hour up between them",
+                       left.restarts);
   } else {
     // The count is on file before the fallback tree's nodes are made: a node whose constructor
     // ends the Core must still run out of restarts.
-    record.keep(left);
+    record.keep(left, 0);
     record.settle(patience);
     try {
       idle = engine.fall_back(left.name, left.restarts) ? "" : "there is no fallback tree";
@@ -658,9 +659,10 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
     api.publish(now, happened);
     clock.skip_missed(engine);
   }
-  engine.stop();                  // the vehicle first: the API may still be busy with a slow save
-  engine.tick(now);               // tells every Io that nobody commands any more
-  record.keep(engine.mission());  // told to end, the Core stops the mission itself: no interruption
+  engine.stop();     // the vehicle first: the API may still be busy with a slow save
+  engine.tick(now);  // tells every Io that nobody commands any more
+  // Told to end, the Core stopped the mission itself: that is no interruption.
+  record.keep(engine.mission(), now);
   watchdog.closing();
 }
 

@@ -38,7 +38,7 @@ class RestartRecord {
   [[nodiscard]] const Mission& found() const { return found_; }
   // Makes the file say this, or removes it when nothing flies. Does not wait for the disk. `uptime`
   // is the Core's, in seconds.
-  void keep(Mission flying, double uptime = 0);
+  void keep(Mission flying, double uptime);
   // Returns once what was kept before is on the disk, or has failed to be. One that takes longer
   // than this counts as failed, and still goes on.
   void settle(std::chrono::duration<double> patience);
