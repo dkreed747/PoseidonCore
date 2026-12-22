@@ -1,3 +1,4 @@
-# The ocean of platform.yaml for the surface vehicle, which has no nav.depth to record.
+# The ocean of platform.yaml for a surface vehicle: `plugins` names the folder with its behaviors
+# and its simulator. It has no nav.depth to record.
 sim: { current: [-0.1, 0.25] }
-core: { max_seconds: 1800, track: [nav.position, payload.active] }
+core: { plugins: surface, max_seconds: 1800, track: [nav.position, payload.active] }

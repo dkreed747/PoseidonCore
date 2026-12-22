@@ -11,8 +11,9 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
       target: runtime
-    # The platform file names this Core and sets up its platform I/O. PLATFORM=holoocean.yaml
-    # flies a HoloOcean vehicle instead of the simulator: see plugins/holoocean/README.md.
+    # The platform file names this Core, its plugin folder and its platform I/O. PLATFORM=surface.yaml
+    # serves a surface vehicle, and PLATFORM=holoocean.yaml flies a HoloOcean vehicle instead of the
+    # simulator: see plugins/holoocean/README.md.
     command: ["/etc/poseidon/${PLATFORM:-platform.yaml}"]
     # The Core ends itself when its tick hangs. This brings it back, and it then flies the
     # fallback tree if a mission was interrupted. Five tries, so a Core that cannot start (a bad
@@ -20,9 +21,6 @@ services:
     restart: on-failure:5
     environment:
       ZENOH_CONFIG: /etc/poseidon/core.json5
-      # The plugins of an underwater vehicle. PLATFORM=surface.yaml with
-      # POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface serves a surface vehicle.
-      POSEIDON_PLUGINS: ${POSEIDON_PLUGINS:-/opt/poseidon/lib/poseidon/plugins}
     ports: ["7447:7447"]
     volumes:
       - ./config:/etc/poseidon:ro
@@ -41,9 +39,6 @@ services:
     <<: *core
     profiles: [team]
     command: ["/etc/poseidon/${SECOND:-second.yaml}"]
-    # Its own, so that POSEIDON_PLUGINS for a first Core on the surface does not reach this one.
-    environment:
-      ZENOH_CONFIG: /etc/poseidon/core.json5
     ports: ["7448:7447"]
     volumes:
       - ./config:/etc/poseidon:ro

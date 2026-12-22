@@ -2,8 +2,8 @@
 # Flies mission.yaml in the simulator described by platform.yaml and draws out/track.png. The
 # mission's subtrees come from trees/, mounted as the Core's tree library. Edit any of them and
 # run it again. PLATFORM=fault.yaml flies the same mission with a fault injected. For a surface
-# vehicle: MISSION=surface.yaml PLATFORM=surface-platform.yaml and
-# POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface. The image only changes when the Core does.
+# vehicle: MISSION=surface.yaml PLATFORM=surface-platform.yaml. The image only changes when the Core
+# does.
 services:
   demo:
     image: poseidon-demo
@@ -13,8 +13,6 @@ services:
       target: demo
     # Whoever owns this folder, so out/ is yours. Set DEMO_UID=$(id -u) if you are not user 1000.
     user: "${DEMO_UID:-1000}"
-    environment:
-      POSEIDON_PLUGINS: ${POSEIDON_PLUGINS:-/opt/poseidon/lib/poseidon/plugins}
     volumes:
       - .:/demo
       - ./trees:/var/lib/poseidon/trees:ro

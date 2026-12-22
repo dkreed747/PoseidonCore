@@ -1,6 +1,6 @@
 # The demo for a surface vehicle: a mission without a depth in it, on the same behaviors and the
-# same saved subtrees. An underwater vehicle refuses it. Fly it with the surface vehicle's plugins:
-# POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface.
+# same saved subtrees. An underwater vehicle refuses it: surface-platform.yaml makes this one a
+# surface vehicle.
 poseidon: 1
 tree: surface-demo
 root:
