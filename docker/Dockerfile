@@ -47,10 +47,13 @@ RUN cd /tmp && arch=$(uname -m) \
 
 # The licenses of libzenohc.so, whose release zip has none: Zenoh's own, those of the Rust crates
 # compiled into it, and the Rust standard library's. crates.txt lists the crates it links, with
-# each one's license and where its source is. Ubuntu's packages bring theirs in /usr/share/doc.
+# each one's license and where its source is: --features has what Zenoh's release.yml adds to the
+# defaults. lz4_flex is MIT only and has its text in its repository alone. The last lines fail the
+# build if another crate comes without its text and does not offer Apache-2.0, which is in LICENSE.
+# Ubuntu's packages bring theirs in /usr/share/doc.
 FROM ubuntu:${UBUNTU} AS licenses
 ARG ZENOH
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates cargo git \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates cargo curl git \
     && rm -rf /var/lib/apt/lists/*
 RUN target=$(uname -m)-unknown-linux-gnu && mkdir -p /licenses/crates \
     && git -c advice.detachedHead=false clone -q --depth 1 -b ${ZENOH} \
@@ -59,10 +62,17 @@ RUN target=$(uname -m)-unknown-linux-gnu && mkdir -p /licenses/crates \
     && cp /usr/share/doc/libstd-rust-*-dev/copyright /licenses/rust-std \
     && cargo fetch -q --locked --target $target \
     && cargo tree --locked --target $target -e normal --prefix none --no-dedupe \
-        -f '{p} | {l} | {r}' >/tmp/crates.txt && sort -u /tmp/crates.txt >/licenses/crates.txt \
+        --features shared-memory,unstable -f '{p} | {l} | {r}' >/tmp/crates.txt \
+    && sort -u /tmp/crates.txt >/licenses/crates.txt \
     && cd ~/.cargo/registry/src/*/ && find . -type f \( -iname 'licen[sc]e*' -o -iname 'copying*' \
         -o -iname 'copyright*' -o -iname 'notice*' -o -iname 'unlicense*' \) \
-        -exec cp --parents -t /licenses/crates {} +
+        -exec cp --parents -t /licenses/crates {} + \
+    && lz4=$(echo lz4_flex-*) && commit=$(grep -oE '[0-9a-f]{40}' $lz4/.cargo_vcs_info.json) \
+    && mkdir /licenses/crates/$lz4 && curl -fsSL -o /licenses/crates/$lz4/LICENSE \
+        "https://raw.githubusercontent.com/PSeitz/lz4_flex/$commit/LICENSE" \
+    && grep -v 'Apache-2.0' /licenses/crates.txt | while read -r name version _; do \
+        find "/licenses/crates/$name-${version#v}" -type f -size +0 | grep -q . \
+            || { echo "No license text: $name $version"; exit 1; }; done
 
 # A tested release build installed to /opt/poseidon. Not published.
 FROM compiler AS build
