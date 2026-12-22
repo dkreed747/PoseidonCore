@@ -90,7 +90,9 @@ class Reference:
                 return self.link(word)
             return re.sub(r"([\\*_|<>])", r"\\\1", word)
 
-        return re.sub(r"`([^`]+)`|([\w/*|\\<>]+)", mark, text[:1].upper() + text[1:])
+        if text.partition(" ")[0] not in self.operations:  # a key stays as it is written
+            text = text[:1].upper() + text[1:]
+        return re.sub(r"`([^`]+)`|([\w/*|\\<>]+)", mark, text)
 
     def link(self, name):
         return f":ref:`{name} <triton-{name.replace('/', '-').lower()}>`"
@@ -123,7 +125,7 @@ class Reference:
         rows = [("Field", "No.", "Type", "Meaning") if message else ("Value", "No.", "Meaning")]
         for i, part in enumerate(entry.field if message else entry.value):
             text = self.rst(self.comment((*path, 2, i))).replace("\n", " ")
-            if message and part.HasField("oneof_index"):
+            if message and part.HasField("oneof_index") and not part.proto3_optional:
                 choice = part.oneof_index
                 note = self.rst(self.comment((*path, 8, choice)))
                 notes = (f"One of ``{entry.oneof_decl[choice].name}``", note, text)

@@ -89,7 +89,7 @@ How a request works
 - **The result code** is in every reply. All but ``RESULT_CODE_OK`` are refusals, and ``message`` says
   why: :ref:`ResultCode <triton-resultcode>`.
 - **A retry sends the same request ID.** If only the reply was lost, the Core sends that reply again
-  and does not do the work twice. A new request needs a new ID.
+  and does not do the work twice. Only a stop is done every time it comes. A new request needs a new ID.
 - **No answer** after the last try does not mean that nothing happened. Ask ``execution/state``.
 
 The Core's ID comes from ``catalog/identity``, the one operation to ask with a ``*``:
@@ -155,10 +155,12 @@ It says                            Do
 ``no Core on this machine``        Start the Core. For one elsewhere, change the address in
                                    ``connect``
 ``no saved mission is 'first'``    Copy it to ``deploy/trees/``, and restart the Core
-``RESULT_CODE_BUSY``               Another mission flies. Stop it first
+``RESULT_CODE_BUSY``               Another mission flies: stop it first. Or too many requests wait:
+                                   try again. The message says which
 ``RESULT_CODE_PERMISSION_DENIED``  Another client holds control. It can give it up, or yours can
                                    take it: ``authority/control``
 ``the Core went silent``           The Core or the link is down. The mission may still fly
+``badly formed ... UUID string``   The file ``client-id`` is damaged. Delete it
 ``No module named 'poseidon'``     Make the Python module, in the folder of ``client.py``
 =================================  ==============================================================
 
