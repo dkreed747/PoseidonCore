@@ -690,6 +690,17 @@ std::string_view unmet(const Port& port, const Value& value) {
   }
 }
 
+std::string detail::no_value(const Port& port, const Reading& reading) {
+  std::string why = std::format("input port '{}' has no value", port.name);
+  if (reading.key != nullptr) {
+    why += std::format(": key '{}' ", reading.key->name);
+    why += reading.tick == 0 ? "was never written"
+                             : std::format("was written {:.2f} s ago and is good for {} s",
+                                           reading.age, reading.key->max_age_s);
+  }
+  return why;
+}
+
 const NodeManifest* Registry::find_node(std::string_view name) const {
   const auto found = std::ranges::find(nodes_, name, &NodeManifest::name);
   return found == nodes_.end() ? nullptr : &*found;

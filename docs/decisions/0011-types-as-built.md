@@ -1,6 +1,6 @@
 # ADR 0011: Types as built: what ADR 0004 left to the build
 
-Dec 16, 2026 · @Devon Reed · status: built. Agents made these calls while prototyping and Devon has not reviewed them, but for those marked **D**, which are his. Rows 26 to 30 are of Dec 21, 2026
+Dec 16, 2026 · @Devon Reed · status: built. Agents made these calls while prototyping and Devon has not reviewed them, but for those marked **D**, which are his. Rows 26 to 32 are of Dec 21, 2026
 
 ```mermaid
 flowchart LR
@@ -77,6 +77,13 @@ runs, before and after in turn, on a shared cloud machine, so read the ratios:
 | 0 | 0.76 | 0.16 |
 | 10 | 1.6 | 0.26 |
 | 100 | 9.7 | 0.41 |
+
+## How fresh a value is
+
+| # | Decision | Why |
+| --- | --- | --- |
+| 31 | **D** `port.sample(ctx)` gives `value`, a `const T*`, with its `age` and `tick`. "New since I last read it" is `tick != last_` in the node | The slot had both already. The Core keeps nothing per reader |
+| 32 | **D** The blackboard keeps no history. An Io whose readers need every sample pushes a list once per tick | One value per key, the latest, is the whole rule. `send` runs once after every tick, so a batch is neither lost nor repeated |
 
 ## Cost of a small value
 

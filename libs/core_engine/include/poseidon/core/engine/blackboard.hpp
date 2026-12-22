@@ -42,7 +42,8 @@ class Blackboard final : public Commands {
 
   // The one read rule: the value while it is younger than the key's max age, then the failsafe,
   // then null. So stale telemetry reads as unset and an unwritten command decays to its failsafe.
-  [[nodiscard]] const Stored* read(std::size_t index) const;
+  // The age and tick are the last write's, but for a failsafe, which nobody wrote.
+  [[nodiscard]] Reading read(std::size_t index) const;
   [[nodiscard]] const Value* get(std::string_view key) const override;
   // Throws std::runtime_error on a value of the wrong type, and on a second write to a command
   // key in one tick. What it replaces is kept until the next tick, as a node may still read it.
@@ -61,7 +62,7 @@ class Blackboard final : public Commands {
   std::vector<std::shared_ptr<const Stored>> replaced_;  // in this tick
   std::map<std::string, std::size_t, std::less<>> index_;
   double now_ = 0;
-  std::uint64_t tick_ = 0;
+  std::uint64_t tick_ = 1;  // so that no write is in tick 0, not even one before the first tick
 };
 
 }  // namespace poseidon
