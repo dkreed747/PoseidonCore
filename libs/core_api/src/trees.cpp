@@ -176,7 +176,7 @@ void Trees::get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) co
 }
 
 std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
-                                       msg::EditTreeReply& reply) {
+                                       msg::EditTreeReply& reply, std::uint32_t flying) {
   auto mission = draft(request.library_id(), *reply.mutable_header());
   if (!mission) {
     return std::nullopt;
@@ -195,12 +195,14 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
            "an edit has at most 256 ops");
     return std::nullopt;
   }
-  if (drafts_.size() >= kMaxEdited && !drafts_.contains(request.library_id())) {
+  const std::size_t most = request.library_id() == flying ? kMaxEditedFlying : kMaxEdited;
+  if (drafts_.size() >= most && !drafts_.contains(request.library_id())) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
-           std::format("this Core keeps the edits of at most {} missions, and has those of {}. "
-                       "Save one that does not fly again as it was, which drops its edits. A "
-                       "restart of the Core drops them all",
-                       kMaxEdited, edited()));
+           std::format("this Core keeps the edits of at most {} missions, and has those of {}. To "
+                       "drop the edits of one that is not flying, save its file again: library/get "
+                       "has it. That also makes it the newest of its name. A restart of the Core "
+                       "drops the edits of all",
+                       most, edited()));
     return std::nullopt;
   }
   Draft next = *std::move(mission);
