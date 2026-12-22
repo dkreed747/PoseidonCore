@@ -210,7 +210,7 @@ root:
   // leaves out are the struct's C++ defaults, and the texts are a duration, a time and an id.
   const auto tree = compile(*def, registry);
   ASSERT_TRUE(tree.has_value()) << tree.error().front();
-  const Value plan = std::get<Value>(tree->nodes.at(0).ports.at(5));
+  const Value plan = std::get<Stored>(tree->nodes.at(0).ports.at(5)).value();
   EXPECT_EQ(to_text(plan),
             "{route: [{x: 60.0, y: 40.0, z: 0.0}, {x: 0.0, y: 0.0, z: 5.0}], "
             "gait: \"Survey\", dwell: 90s, start: 2026-12-16T05:19:17.5Z, "
@@ -227,7 +227,7 @@ root:
     EXPECT_TRUE(loaded->keys == def->keys) << to_yaml(saved);
     const auto again = compile(*loaded, registry);
     ASSERT_TRUE(again.has_value()) << again.error().front();
-    EXPECT_EQ(std::get<Value>(again->nodes.at(0).ports.at(5)), plan) << to_yaml(saved);
+    EXPECT_EQ(std::get<Stored>(again->nodes.at(0).ports.at(5)).value(), plan) << to_yaml(saved);
   }
 }
 
