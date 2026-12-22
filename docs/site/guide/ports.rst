@@ -65,6 +65,9 @@ Type                Ports, with their defaults            Does
                                                           left
 ==================  ====================================  ==========================================
 
+To hold a place under water with a torpedo, take ``Loiter``. Under ``Drift`` it floats up when it stops, and
+dives again.
+
 The nodes that decide what runs are on the next page. To list every node with all its ports, your
 plugins' too, ask a Core that is served:
 

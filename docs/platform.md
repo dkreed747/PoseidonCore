@@ -193,6 +193,10 @@ to turn, such as a torpedo, from what its platform reports. A mission says nothi
 
 `MoveToWaypoint` is at its depth within its `radius` or 1 m, whichever is less.
 
+**To hold a place at depth on a torpedo, use `Loiter`.** A torpedo is slightly buoyant, so it comes up
+when it stops. `Drift` lets it rise and drives it down again, over and over. `Loiter` keeps it
+moving. When it starts from the center, the first turn may take it out past its circle.
+
 ## The simulator
 
 `plugins/sim` is the Io named `sim`: a kinematic vehicle with rate limits, an ocean current and a
@@ -210,6 +214,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 | `max_speed`, `acceleration` | 2, 0.5 | m/s, m/s² |
 | `min_speed` | 0 | m/s through the water. Slower than this the vehicle neither turns nor dives, but it floats up when told to. A torpedo: 0.7 |
 | `turn_rate`, `dive_rate` | 10, 0.5 | degrees/s, m/s. `dive_rate` is underwater only |
+| `rise_rate` | 0 | m/s. How fast it floats up while it is slower than `min_speed`, whatever depth it is told. A torpedo: 0.15. Underwater only |
 | `battery`, `battery_wh` | 1, 500 | Starting charge, capacity |
 | `hotel_w`, `payload_w`, `propulsion_w` | 20, 30, 100 | Watts. Propulsion is at 1 m/s and grows with speed cubed |
 | `stop_at` | 0 | Seconds: when the operator stops the vehicle. 0 is never |
