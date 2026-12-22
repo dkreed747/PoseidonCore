@@ -19,10 +19,11 @@ class Mesh {
  public:
   virtual ~Mesh() = default;
   // My turn: what do I send? The newest there is, so ask when you can speak, not before. Never
-  // empty, and never more than the link's capacity says. Not for the link's constructor: the Core
-  // does not know its capacity yet.
+  // empty, and never more than the link's capacity says. Until the link is made the Core does not
+  // know that, and gives a frame that fits any link.
   virtual std::vector<std::byte> next_frame() = 0;
-  // A frame came in, as another robot's Core gave it. Whole frames only: drop a damaged one.
+  // A frame came in, as another robot's Core gave it, with nothing added. Whole frames only: drop a
+  // damaged one. They may come late, or twice.
   virtual void hear(std::span<const std::byte> frame) = 0;
 };
 
@@ -30,7 +31,12 @@ class Mesh {
 // or route. A robot may have several, also of one kind. It is made with its Mesh and works from
 // threads of its own, which its destructor ends. It decides when to speak, so taking turns stays
 // with the modem. Every frame is for all who can hear it: a radio that talks to one robot at a time
-// sends each frame to each. Hearing nobody is normal, and no reason to throw.
+// sends each frame to each.
+//
+// Hearing nobody is normal, and so is a modem that is absent or fails: open it from your own
+// thread, and try again. The constructor throws for a setting only, and does not wait for the
+// modem: until it returns the Core flies nothing. An exception that leaves a thread of the link
+// ends the Core.
 class Link {
  public:
   virtual ~Link() = default;

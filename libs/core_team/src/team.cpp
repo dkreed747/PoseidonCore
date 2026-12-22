@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <format>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <utility>
@@ -65,14 +66,23 @@ class Team::Edge final : public Mesh {
   }
 
   void hear(std::span<const std::byte> frame) override {
-    if (frame.size() > kMostFrame) {  // no link of this Core or another has one
-      return;
-    }
-    const auto heard = team::decode(frame);
-    if (!heard || heard->sender == number_) {  // noise, or this link hears itself
-      return;
-    }
+    // No link of this Core or another has a frame of more than the most, so that is not read.
+    const auto heard = frame.size() > kMostFrame ? std::nullopt : team::decode(frame);
     const std::scoped_lock lock{mutex_};
+    if (!heard) {
+      if (!std::exchange(said_noise_, true)) {
+        log_(std::format("link {}: got {} bytes that are no frame of this version", name_,
+                         frame.size()));
+      }
+      return;
+    }
+    if (heard->sender == number_) {
+      if (!std::exchange(said_echo_, true)) {
+        log_(std::format("link {}: hears itself, or another robot with its number {}", name_,
+                         number_));
+      }
+      return;
+    }
     const auto [found, first] =
         neighbours_.try_emplace(heard->sender, Neighbour{.count = heard->count, .loss = 0});
     if (first) {
@@ -80,12 +90,15 @@ class Team::Edge final : public Mesh {
       return;
     }
     Neighbour& from = found->second;
-    const int gap = static_cast<std::uint8_t>(heard->count - from.count);
-    if (gap == 0) {  // the same frame again
+    // The shorter way round, as the count turns over.
+    const auto gap = static_cast<std::int8_t>(heard->count - from.count);
+    constexpr int kMostLate = 16;
+    if (gap <= 0 && gap >= -kMostLate) {  // the same frame again, or one that comes late
       return;
     }
     // Each frame counts for a tenth: one that was missed as lost, then this one as not. A robot
-    // that was away or began again is not known to have lost more than a few.
+    // that was away is not known to have lost more than a few, and one that began again, further
+    // back than a frame is late, none.
     constexpr double kShare = 0.1;
     constexpr int kMostMissed = 20;
     for (int missed = std::min(gap - 1, kMostMissed); missed > 0; --missed) {
@@ -106,6 +119,8 @@ class Team::Edge final : public Mesh {
   Log log_;
   mutable std::mutex mutex_;
   std::uint8_t count_ = 0;
+  bool said_noise_ = false;  // each is said once, not for every frame
+  bool said_echo_ = false;
   std::map<std::uint8_t, Neighbour> neighbours_;
   std::unique_ptr<Link> link_;  // last, so its threads end before what they call
 };
@@ -116,7 +131,9 @@ Team::Team(const Registry& registry, const Settings& links, std::uint8_t number,
       Settings settings;
       if (const auto* fields = std::get_if<Record>(&entry)) {
         for (const Field& field : *fields) {
-          settings.emplace(field.name, field.value);
+          if (!settings.emplace(field.name, field.value).second) {
+            throw std::invalid_argument("has '" + field.name + "' twice");
+          }
         }
       }
       const LinkManifest& manifest = taken_type(registry, settings);

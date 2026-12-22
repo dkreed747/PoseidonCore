@@ -11,7 +11,6 @@
 #include <vector>
 
 namespace {
-// docs: test
 // Stands in for the Core: always sends the same frame, and counts what it hears.
 struct FakeMesh : poseidon::Mesh {
   std::vector<std::byte> next_frame() override { return std::vector<std::byte>(64); }
@@ -45,7 +44,7 @@ TEST(ModemLink, CarriesFramesAndTakesTheOtherLeavingAsNormal) {
 TEST(ModemLink, RefusesASettingItCannotUse) {
   FakeMesh mesh;
   EXPECT_THROW((ModemLink{mesh, {{"every", 0}}}), std::invalid_argument);
+  EXPECT_THROW((ModemLink{mesh, {{"every", 1e300}}}), std::invalid_argument);
   EXPECT_THROW((ModemLink{mesh, {{"rate", 100}}}), std::invalid_argument);
 }
-// docs: end test
 }  // namespace

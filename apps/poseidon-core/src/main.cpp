@@ -292,8 +292,8 @@ class Watchdog {
                            [&stop] { return stop.stop_requested(); })) {
       if (closing_) {
         if (++closing == kDiskLooks) {
-          std::cerr << "poseidon-core: the mission has ended, but an Io, the API or the disk "
-                       "still holds up the end of the Core after "
+          std::cerr << "poseidon-core: the mission has ended, but an Io, a link, the API or the "
+                       "disk still holds up the end of the Core after "
                     << kDiskLooks * limit_ / 2 << " s. Aborting\n";
           std::abort();
         }
@@ -667,8 +667,9 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
           watchdog.limit(),
           [&watchdog] { watchdog.beat_api(); },
           [&record, patience] { record.settle(patience); }};
+  watchdog.beat();  // from here a start that hangs, in a link or a fallback node, is ended
   const Team links = team(registry, config);
-  watchdog.beat();  // from here a start that hangs, in a fallback node's constructor, is ended
+  watchdog.beat();
   recover(engine, record, wait, patience);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });

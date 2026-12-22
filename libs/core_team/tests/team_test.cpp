@@ -2,9 +2,13 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -48,6 +52,23 @@ struct TeamTest : testing::Test {
   std::vector<Wire*> wires;
   std::vector<std::string> log;
 };
+// A link whose threads speak and listen from its first instant to its last.
+struct Busy : Link {
+  explicit Busy(Mesh& core) {
+    for (std::jthread& thread : threads) {
+      thread = std::jthread{[&core](const std::stop_token& stop) {
+        for (std::uint8_t count = 0; !stop.stop_requested(); ++count) {
+          static_cast<void>(core.next_frame());
+          core.hear(team::encode(team::Frame{.sender = 2, .count = count, .items = {}}));
+        }
+      }};
+    }
+  }
+  [[nodiscard]] Capacity capacity() const override {
+    return {.frame = 32, .turn_s = 1, .air_s = 0};
+  }
+  std::array<std::jthread, 2> threads;
+};
 const Value kWire = Record{{"type", "wire"}};
 
 TEST_F(TeamTest, MakesEveryEntryWithItsOwnSettings) {
@@ -67,7 +88,10 @@ TEST_F(TeamTest, HearsARobotOverTheLinkItSpeaksOn) {
   EXPECT_TRUE(one->heard("rf").contains(2));
   EXPECT_TRUE(one->heard("sound").empty());
   EXPECT_EQ(log, std::vector<std::string>{"link rf: hears robot 2"});
+}
 
+TEST_F(TeamTest, SaysOnceWhatItCannotUse) {
+  const auto one = make({{"rf", kWire}});
   wires[0]->mesh->hear(wires[0]->mesh->next_frame());  // its own echo
   wires[0]->mesh->hear(std::vector<std::byte>(9));     // noise
   // From robot 3, and whole, but larger than any link carries.
@@ -76,7 +100,11 @@ TEST_F(TeamTest, HearsARobotOverTheLinkItSpeaksOn) {
       .count = 1,
       .items = {{.id = team::ValueId{.source = 3}, .part = {}, .content = team::Bytes(65'536)}}});
   wires[0]->mesh->hear(huge);
-  EXPECT_EQ(one->heard("rf").size(), 1);
+  wires[0]->mesh->hear(wires[0]->mesh->next_frame());
+  EXPECT_TRUE(one->heard("rf").empty());
+  EXPECT_EQ(log,
+            (std::vector<std::string>{"link rf: hears itself, or another robot with its number 1",
+                                      "link rf: got 9 bytes that are no frame of this version"}));
 }
 
 TEST_F(TeamTest, MeasuresLossFromTheCounterAlsoWhereItTurnsOver) {
@@ -99,10 +127,48 @@ TEST_F(TeamTest, MeasuresLossFromTheCounterAlsoWhereItTurnsOver) {
   EXPECT_LT(one->heard("rf").at(2).loss, 0.01);
 }
 
+TEST_F(TeamTest, TakesALateFrameOrARobotThatBeganAgainForNoLoss) {
+  const auto one = make({{"rf", kWire}});
+  const auto hear = [this](std::uint8_t count) {
+    wires[0]->mesh->hear(team::encode(team::Frame{.sender = 2, .count = count, .items = {}}));
+  };
+  const auto loss = [&one] { return one->heard("rf").at(2).loss; };
+  for (int count = 0; count < 260; ++count) {
+    hear(static_cast<std::uint8_t>(count));
+  }
+  hear(3 - 16);  // the count is at 3
+  hear(4);
+  EXPECT_EQ(loss(), 0);
+  hear(4 - 17);  // too far back to be late, so it counts on from there
+  hear(4 - 16);
+  EXPECT_EQ(loss(), 0);
+  hear(4 - 14);  // one was missed
+  EXPECT_NEAR(loss(), 0.09, 1e-9);
+}
+
+// What ThreadSanitizer is for.
+TEST_F(TeamTest, ALinkCallsFromAnyThreadUntilItIsGone) {
+  registry.add(LinkManifest{
+      .name = "busy", .description = "", .make = [](Mesh& mesh, const Settings& /*settings*/) {
+        return std::make_unique<Busy>(mesh);
+      }});
+  const auto team = make({{"rf", Record{{"type", "busy"}}}});
+  while (team->heard("rf").empty()) {
+    std::this_thread::yield();
+  }
+  for (int look = 0; look < 1000; ++look) {
+    EXPECT_EQ(team->heard("rf").size(), 1);
+  }
+}
+
 TEST_F(TeamTest, NamesTheEntryItCannotMake) {
   EXPECT_EQ(refusal({{"rf", Record{{"type", "laser"}}}}),
             "link 'rf': needs a 'type' that a plugin has: wire");
   EXPECT_EQ(refusal({{"rf", 5}}), "link 'rf': needs a 'type' that a plugin has: wire");
+  EXPECT_EQ(refusal({{"rf", Record{{"type", "wire"}, {"type", "laser"}}}}),
+            "link 'rf': has 'type' twice");
+  Wire::can.frame = 65'537;
+  EXPECT_TRUE(refusal({{"rf", kWire}}).contains("carries 65537 bytes"));
   Wire::can.frame = 31;
   EXPECT_EQ(refusal({{"rf", kWire}}),
             "link 'rf': carries 31 bytes in a frame, not from 32 to 65536");

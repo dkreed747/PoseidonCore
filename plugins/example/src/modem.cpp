@@ -76,8 +76,9 @@ class ModemLink : public poseidon::Link {
     Seconds every{0.5};
     for (const auto& [name, value] : settings) {
       const auto number = poseidon::coerce(value, poseidon::Type::Float);
-      if (name != "every" || !number || !(std::get<double>(*number) > 0)) {
-        throw std::invalid_argument("its one setting is every, seconds, above zero");
+      if (name != "every" || !number || !(std::get<double>(*number) > 0) ||
+          std::get<double>(*number) > 3600) {
+        throw std::invalid_argument("its one setting is every, seconds, above zero, 3600 at most");
       }
       every = Seconds{std::get<double>(*number)};
     }
@@ -89,7 +90,7 @@ class ModemLink : public poseidon::Link {
     std::mutex mutex;
     std::condition_variable_any ended;
     std::unique_lock lock{mutex};
-    // Waits first: the Core answers once the link is made.
+    // A driver that throws is caught in here. No exception may leave this thread.
     while (!ended.wait_for(lock, stop, every_, [&stop] { return stop.stop_requested(); })) {
       modem_.send(mesh_->next_frame());  // asked for now, so it is the newest
     }
