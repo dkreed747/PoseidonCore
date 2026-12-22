@@ -57,6 +57,15 @@ set_tests_properties(poseidon_core_flies_past_a_target PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
   PASS_REGULAR_EXPRESSION "mission succeeded" FIXTURES_SETUP demo_track)
 
+# Without a `geo_origin` the simulator never reports the geo position it declares. The flight says so
+# of that key alone, and still records the other.
+file(WRITE ${sighting}/nowhere.yaml "core: { track: [nav.position, nav.geo_position] }\nsim: {}\n")
+add_test(NAME poseidon_core_names_a_track_key_without_a_value COMMAND sh -c
+  "$<TARGET_FILE:poseidon-core> ${sighting}/mission.yaml nowhere.csv ${sighting}/nowhere.yaml 2>&1 | grep '^warning: the track' && tail -n 1 nowhere.csv")
+set_tests_properties(poseidon_core_names_a_track_key_without_a_value PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
+  "^warning: the track has nothing for 'nav.geo_position': it never had a value\n[0-9.]+,7[0-9.]+,[-0-9.e]+,,,0,MoveToWaypoint\n$")
+
 # The surface vehicle's shipped configuration, whose fallback tree must fit its plugins too. The
 # slash at the end of the variable changes nothing.
 add_test(NAME poseidon_core_takes_the_surface_configuration

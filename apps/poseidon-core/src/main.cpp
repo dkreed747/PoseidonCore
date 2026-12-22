@@ -465,6 +465,16 @@ struct Recorder {
     track << ',' << behavior << ',' << leaves[behavior] << '\n';
   }
 
+  // Call at the end: names each key whose columns are empty all the way down.
+  void warn_unwritten() const {
+    for (const Tracked& tracked : keys) {
+      if (tracked.value == nullptr) {
+        std::cerr << "warning: the track has nothing for '" << tracked.key->name
+                  << "': it never had a value\n";
+      }
+    }
+  }
+
   // NOLINTNEXTLINE(misc-no-recursion): as deep as the type
   void write(const Value& value) {
     if (const auto* fields = std::get_if<poseidon::Record>(&value)) {
@@ -539,6 +549,7 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
     throw std::runtime_error(std::string{"cannot write "} + paths[1]);
   }
   std::cout << "track in " << paths[1] << '\n';
+  recorder.warn_unwritten();
   return succeeded;
 }
 
