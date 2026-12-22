@@ -176,7 +176,7 @@ struct ApiTest : testing::Test {
     return binding;
   }
   // A new value for one port of a node.
-  static msg::EditOp set(std::uint32_t node, const msg::PortBinding& binding) {
+  static msg::EditOp set(const std::string& node, const msg::PortBinding& binding) {
     msg::EditOp change;
     change.mutable_set()->set_node(node);
     *change.mutable_set()->mutable_binding() = binding;
@@ -208,15 +208,15 @@ struct ApiTest : testing::Test {
     request.set_holder(holder);
     return ask<msg::SetControlReply>("authority/control", request);
   }
-  // The mission as the Core has it: its revision, and the IDs of the root's children in order.
-  std::pair<std::uint32_t, std::vector<std::uint32_t>> tree(std::uint32_t library_id) {
+  // The mission as the Core has it: its revision, and the paths of the root's children in order.
+  std::pair<std::uint32_t, std::vector<std::string>> tree(std::uint32_t library_id) {
     msg::GetTreeRequest request;
     request.set_library_id(library_id);
     const auto reply = ask<msg::GetTreeReply>("tree/get", request);
     EXPECT_EQ(reply.tree().library_id(), library_id);
-    std::vector<std::uint32_t> children;
+    std::vector<std::string> children;
     for (const msg::NodeDefinition& child : reply.tree().root().children()) {
-      children.push_back(child.id());
+      children.push_back(child.path());
     }
     return {reply.tree().revision(), children};
   }
@@ -317,7 +317,7 @@ TEST_F(ApiTest, ListsWhoItIsAndWhatItCanDo) {
   EXPECT_EQ(nodes["LoiterFor"].kind(),
             msg::NODE_KIND_SUBTREE);  // a saved subtree is a node type too
   EXPECT_EQ(nodes["LoiterFor"].ports_size(), 4);
-  EXPECT_FALSE(nodes.contains("demo"));
+  EXPECT_EQ(nodes["demo"].ports_size(), 0);  // and so is a mission
 
   const auto listed = ask<msg::ListSavedTreesReply>("library/list");
   ASSERT_EQ(listed.trees_size(), 7);  // in name order
@@ -370,8 +370,8 @@ TEST_F(ApiTest, StartsAMissionAndWatchesItToItsEnd) {
     EXPECT_EQ(ended.state(), msg::MISSION_STATE_SUCCEEDED);
     EXPECT_EQ(ended.cause(), msg::MISSION_CAUSE_COMPLETED);
     ASSERT_GE(statuses.size(), 2);  // every node of the new tree reports from its first tick
-    EXPECT_EQ(statuses.front().node(), 2);  // the behavior, then its parent. No node is 0
-    EXPECT_EQ(statuses.back().node(), 1);
+    EXPECT_EQ(statuses.front().node(), "2");  // the behavior, then its parent
+    EXPECT_EQ(statuses.back().node(), "1");
     EXPECT_EQ(statuses.back().status(), msg::NODE_STATUS_SUCCESS);
     const msg::Summary summary = summary_where(
         [this](const msg::Summary& last) { return last.latest_sequence() == sequence; });
@@ -385,9 +385,9 @@ TEST_F(ApiTest, StopsAMissionAndRefusesASecondOne) {
   EXPECT_EQ(start(demo).outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
   const msg::Summary flying =
-      summary_where([](const msg::Summary& last) { return last.active_node() != 0; });
+      summary_where([](const msg::Summary& last) { return !last.active_node().empty(); });
   EXPECT_EQ(flying.state(), msg::MISSION_STATE_RUNNING);
-  EXPECT_EQ(flying.active_node(), 4);  // the first MoveToWaypoint
+  EXPECT_EQ(flying.active_node(), "4");  // the first MoveToWaypoint
 
   EXPECT_EQ(start(demo).outcome(), msg::OUTCOME_NO_EFFECT);
   const auto busy = start(library_id("hop"));
@@ -404,7 +404,7 @@ TEST_F(ApiTest, StopsAMissionAndRefusesASecondOne) {
   EXPECT_EQ(again.outcome(), msg::OUTCOME_NO_EFFECT);
   const auto state = ask<msg::GetMissionStateReply>("execution/state");
   EXPECT_EQ(state.summary().state(), msg::MISSION_STATE_STOPPED);
-  EXPECT_EQ(state.summary().active_node(), 0);                          // nothing runs
+  EXPECT_EQ(state.summary().active_node(), "");                         // nothing runs
   EXPECT_EQ(start(library_id("hop")).outcome(), msg::OUTCOME_APPLIED);  // a stop frees the Core
 }
 
@@ -429,12 +429,12 @@ TEST_F(ApiTest, ReportsAFailedMissionAndTheFallbackTree) {
 // The mission `route` is a Sequence, node 1, of two legs, nodes 2 and 3. The second is 500 m long.
 TEST_F(ApiTest, ChangesAWaypointOfARunningMissionAndTheRestFliesOn) {
   const std::uint32_t route = library_id("route");
-  EXPECT_EQ(tree(route), (std::pair{1U, std::vector<std::uint32_t>{2, 3}}));
+  EXPECT_EQ(tree(route), (std::pair{1U, std::vector<std::string>{"2", "3"}}));
   EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
 
   msg::EditOp nearer;  // the leg ahead, while the first one is flown
-  nearer.mutable_set()->set_node(3);
+  nearer.mutable_set()->set_node("3");
   *nearer.mutable_set()->mutable_binding() = target(14);
   const auto edited = edit(route, {nearer}, 1);
   EXPECT_EQ(edited.header().code(), msg::RESULT_CODE_OK) << edited.header().message();
@@ -451,25 +451,25 @@ TEST_F(ApiTest, ChangesAWaypointOfARunningMissionAndTheRestFliesOn) {
 
   // The first leg and the Sequence kept their state: each ends once, and the second leg is short.
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_SUCCEEDED);
-  std::vector<std::pair<std::uint32_t, msg::NodeStatus>> flown;
+  std::vector<std::pair<std::string, msg::NodeStatus>> flown;
   flown.reserve(statuses.size());
   for (const msg::NodeStatusChanged& status : statuses) {
     flown.emplace_back(status.node(), status.status());
   }
-  EXPECT_EQ(flown, (std::vector<std::pair<std::uint32_t, msg::NodeStatus>>{
-                       {2, msg::NODE_STATUS_SUCCESS},
-                       {3, msg::NODE_STATUS_RUNNING},
-                       {3, msg::NODE_STATUS_SUCCESS},
-                       {1, msg::NODE_STATUS_SUCCESS}}));
+  EXPECT_EQ(flown, (std::vector<std::pair<std::string, msg::NodeStatus>>{
+                       {"2", msg::NODE_STATUS_SUCCESS},
+                       {"3", msg::NODE_STATUS_RUNNING},
+                       {"3", msg::NODE_STATUS_SUCCESS},
+                       {"1", msg::NODE_STATUS_SUCCESS}}));
   EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().revision(), 2);
 }
 
 TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   const std::uint32_t route = library_id("route");
   msg::EditOp remove;
-  remove.mutable_remove()->set_node(3);
+  remove.mutable_remove()->set_node("3");
   msg::EditOp insert;
-  insert.mutable_insert()->set_parent(1);
+  insert.mutable_insert()->set_parent("1");
   insert.mutable_insert()->set_position(0);
   msg::NodeDefinition& detour = *insert.mutable_insert()->mutable_node();
   detour.set_type("Sequence");
@@ -479,8 +479,8 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   EXPECT_EQ(replaced.header().code(), msg::RESULT_CODE_OK) << replaced.header().message();
   EXPECT_FALSE(replaced.live());
   EXPECT_EQ(std::vector(replaced.assigned().begin(), replaced.assigned().end()),
-            (std::vector<std::uint32_t>{4, 5}));  // new IDs. The old ones are as they were
-  EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::uint32_t>{4, 2}}));
+            (std::vector<std::string>{"4", "5"}));  // new IDs. The old ones are as they were
+  EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::string>{"4", "2"}}));
   // The same edit again from a client that read revision 1: it is not applied twice, and the
   // reply names the revision to read.
   const auto stale = edit(route, {insert}, 1);
@@ -490,18 +490,18 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
 
   // All or nothing: a good op beside one that does not compile changes nothing.
   insert.mutable_insert()->mutable_node()->set_type("Nowhere");
-  remove.mutable_remove()->set_node(2);
+  remove.mutable_remove()->set_node("2");
   const auto broken = edit(route, {remove, insert}, 2);
   EXPECT_EQ(broken.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_NE(broken.header().message().find("Nowhere"), std::string::npos);
   EXPECT_EQ(broken.assigned_size(), 0);
-  remove.mutable_remove()->set_node(1);  // the root stays
+  remove.mutable_remove()->set_node("1");  // the root stays
   EXPECT_EQ(edit(route, {remove}, 2).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   msg::EditOp lost;
-  lost.mutable_set()->set_node(3);  // removed above
+  lost.mutable_set()->set_node("3");  // removed above
   *lost.mutable_set()->mutable_binding() = target(1);
   EXPECT_EQ(edit(route, {lost}, 2).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
-  lost.mutable_set()->set_node(2);
+  lost.mutable_set()->set_node("2");
   lost.mutable_set()->mutable_binding()->mutable_literal()->set_string_value("north");
   EXPECT_EQ(edit(route, {lost}, 2).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   // Too many ops, and a tree too deep, are refused before they can hold up the tick.
@@ -509,28 +509,29 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
             msg::RESULT_CODE_INVALID_ARGUMENT);
   std::vector<msg::EditOp> deeper(2);  // the first chain's nodes would be 6 to 66
   for (msg::EditOp& chain : deeper) {
-    chain.mutable_insert()->set_parent(1);
+    chain.mutable_insert()->set_parent("1");
     msg::NodeDefinition* node = chain.mutable_insert()->mutable_node();
     for (int level = 0; level < 60; ++level) {
       node->set_type("Sequence");
       node = node->add_children();
     }
   }
-  deeper[1].mutable_insert()->set_parent(65);  // its deepest Sequence
+  deeper[1].mutable_insert()->set_parent("65");  // its deepest Sequence
   const auto deep = edit(route, deeper, 2);
   EXPECT_EQ(deep.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   EXPECT_NE(deep.header().message().find("100 levels"), std::string::npos);
   EXPECT_EQ(edit(route, {}, 2).revision(), 2);  // nothing to do is no new revision
   EXPECT_EQ(edit(99, {}, 1).header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(edit(library_id("LoiterFor"), {}, 1).header().code(), msg::RESULT_CODE_WRONG_KIND);
-  EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::uint32_t>{4, 2}}));
+  EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::string>{"4", "2"}}));
 
   // The edited mission is what a start flies: 5 m north, then the first leg.
   EXPECT_EQ(start(route).revision(), 2);
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
-  EXPECT_EQ(
-      summary_where([](const msg::Summary& last) { return last.active_node() != 0; }).active_node(),
-      5);
+  EXPECT_EQ(summary_where([](const msg::Summary& last) {
+              return !last.active_node().empty();
+            }).active_node(),
+            "5");
 }
 
 // `Within` is the example plugin's node, with a port of its struct `example.Band{low, high}`.
@@ -552,7 +553,7 @@ TEST_F(ApiTest, ListsItsTypesAndTakesAStructByItsFieldsInOrder) {
   // A band of which only `low` is sent, and as an int: `high` takes its default.
   const std::uint32_t route = library_id("route");
   msg::EditOp insert;
-  insert.mutable_insert()->set_parent(1);
+  insert.mutable_insert()->set_parent("1");
   msg::NodeDefinition& within = *insert.mutable_insert()->mutable_node();
   within.set_type("Within");
   msg::PortBinding& value = *within.add_ports();
@@ -606,14 +607,15 @@ TEST_F(ApiTest, RefusesABadValueInALiveEditAndTheMissionFliesOn) {
       {depth(-1), "port 'depth' must be at or below the surface"}};
   for (const auto& [binding, why] : bad) {
     // Beside a good op, which is refused with it. Node 2 is the leg being flown.
-    const auto refused = edit(route, {set(3, target(14)), set(2, binding), set(3, binding)}, 1);
+    const auto refused =
+        edit(route, {set("3", target(14)), set("2", binding), set("3", binding)}, 1);
     EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
     EXPECT_NE(refused.header().message().find(why), std::string::npos)
         << refused.header().message();
     EXPECT_FALSE(refused.live());
     EXPECT_EQ(refused.revision(), 1);
   }
-  EXPECT_EQ(edit(route, {set(3, target(14))}, 1).revision(), 2);  // a good one, to end the flight
+  EXPECT_EQ(edit(route, {set("3", target(14))}, 1).revision(), 2);  // a good one, to end the flight
   EXPECT_EQ(watch().cause(), msg::MISSION_CAUSE_EDITED);  // the first change since the start
   for (const msg::NodeStatusChanged& status : statuses) {
     EXPECT_EQ(status.status(), msg::NODE_STATUS_RUNNING) << status.node();  // nothing stopped
@@ -633,7 +635,7 @@ TEST_F(ApiTest, RefusesALiveEditThatLeavesAParallelTooFewChildrenAndTheMissionFl
   EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
   msg::EditOp insert;  // behind the leg of 500 m: node 4, over nodes 5 and 6
-  insert.mutable_insert()->set_parent(1);
+  insert.mutable_insert()->set_parent("1");
   insert.mutable_insert()->set_position(2);
   msg::NodeDefinition& both = *insert.mutable_insert()->mutable_node();
   both.set_type("Parallel");
@@ -644,9 +646,9 @@ TEST_F(ApiTest, RefusesALiveEditThatLeavesAParallelTooFewChildrenAndTheMissionFl
   EXPECT_EQ(watch().cause(), msg::MISSION_CAUSE_EDITED);
 
   msg::EditOp remove;
-  remove.mutable_remove()->set_node(6);
+  remove.mutable_remove()->set_node("6");
   const std::vector<std::pair<msg::EditOp, std::string>> bad{
-      {set(4, successes(3)), "node 4 (Parallel): port 'successes' is 3, with 2 children"},
+      {set("4", successes(3)), "node 4 (Parallel): port 'successes' is 3, with 2 children"},
       {remove, "node 4 (Parallel): port 'successes' is 2, with 1 children"}};
   for (const auto& [change, why] : bad) {
     const auto refused = edit(route, {change}, 2);
@@ -656,7 +658,7 @@ TEST_F(ApiTest, RefusesALiveEditThatLeavesAParallelTooFewChildrenAndTheMissionFl
     EXPECT_EQ(refused.revision(), 2);
   }
   // Both in one edit fit each other. It is the first change since the last good one.
-  EXPECT_TRUE(edit(route, {remove, set(4, successes(1))}, 2).live());
+  EXPECT_TRUE(edit(route, {remove, set("4", successes(1))}, 2).live());
   const msg::MissionChanged changed = watch();
   EXPECT_EQ(changed.cause(), msg::MISSION_CAUSE_EDITED);
   EXPECT_EQ(changed.revision(), 3);
@@ -670,7 +672,7 @@ TEST_F(ApiTest, InsertsASavedSubtreeLiveAndAnswersARepeatedEditFromMemory) {
   EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
   msg::EditOp insert;
-  insert.mutable_insert()->set_parent(1);
+  insert.mutable_insert()->set_parent("1");
   insert.mutable_insert()->set_position(9);
   msg::NodeDefinition& hold = *insert.mutable_insert()->mutable_node();
   hold.set_type("LoiterFor");
@@ -679,7 +681,7 @@ TEST_F(ApiTest, InsertsASavedSubtreeLiveAndAnswersARepeatedEditFromMemory) {
   *hold.add_ports() = depth(0);
   const int first = asked;
   const auto incomplete = edit(route, {insert}, 1);
-  EXPECT_EQ(incomplete.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_EQ(incomplete.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_NE(incomplete.header().message().find("port 'seconds' is required"), std::string::npos);
   hold.add_ports()->set_port("seconds");
   hold.mutable_ports(2)->mutable_literal()->set_int_value(5);
@@ -692,8 +694,8 @@ TEST_F(ApiTest, InsertsASavedSubtreeLiveAndAnswersARepeatedEditFromMemory) {
     EXPECT_TRUE(inserted.live());
     EXPECT_EQ(inserted.revision(), 2);
     EXPECT_EQ(std::vector(inserted.assigned().begin(), inserted.assigned().end()),
-              (std::vector<std::uint32_t>{4, 5, 6}));  // ForceSuccess, Timeout, Loiter
-    EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::uint32_t>{2, 3, 4}}));
+              (std::vector<std::string>{"4"}));  // what is in it keeps its own
+    EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::string>{"2", "3", "4"}}));
   }
   // Under a new request ID it is another edit, made against a revision that has gone by.
   EXPECT_EQ(edit(route, {insert}, 1).header().code(), msg::RESULT_CODE_STALE_REVISION);
@@ -707,12 +709,12 @@ TEST_F(ApiTest, TellsAClientThatJoinsLateWhereEachNodeIs) {
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
   const auto late = ask<msg::GetMissionStateReply>("execution/state");
   EXPECT_EQ(late.summary().latest_sequence(), sequence);
-  std::map<std::uint32_t, msg::NodeStatus> told;
+  std::map<std::string, msg::NodeStatus> told;
   for (const msg::NodeStatusChanged& node : late.nodes()) {
     told[node.node()] = node.status();
   }
-  EXPECT_EQ(told, (std::map<std::uint32_t, msg::NodeStatus>{{1, msg::NODE_STATUS_RUNNING},
-                                                            {2, msg::NODE_STATUS_RUNNING}}));
+  EXPECT_EQ(told, (std::map<std::string, msg::NodeStatus>{{"1", msg::NODE_STATUS_RUNNING},
+                                                          {"2", msg::NODE_STATUS_RUNNING}}));
 }
 
 // A station that got no reply sends its request again. Meanwhile another has taken control, and
@@ -737,7 +739,7 @@ TEST_F(ApiTest, HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops
   const std::uint32_t route = library_id("route");
   const std::uint32_t hop = library_id("hop");
   msg::EditOp nearer;
-  nearer.mutable_set()->set_node(3);
+  nearer.mutable_set()->set_node("3");
   *nearer.mutable_set()->mutable_binding() = target(14);
   const auto denied = [this, route, hop, &nearer] {  // what the Core says to this station
     EXPECT_EQ(start(hop).header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
@@ -807,7 +809,7 @@ TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
   msg::EditTreeRequest request;
   request.mutable_header()->set_client_id(kClient);
   request.set_library_id(route);
-  request.add_ops()->mutable_set()->set_node(3);
+  request.add_ops()->mutable_set()->set_node("3");
   std::vector<zenoh::channels::FifoHandler<zenoh::Reply>> edits;  // sent, their replies not awaited
   edits.reserve(15);
   for (std::uint32_t revision = 1; revision <= 15; ++revision) {
@@ -837,12 +839,13 @@ TEST_F(ApiTest, RefusesALargeRequestWithoutReadingIt) {
   EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
   msg::PortBinding binding = target(14);
   binding.set_key(std::string(1'048'576, 'k'));
-  const auto refused = edit(route, {set(3, binding)}, 1);
+  const auto refused = edit(route, {set("3", binding)}, 1);
   EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   EXPECT_TRUE(refused.header().message().ends_with(" bytes, and tree/edit takes at most 1048576"))
       << refused.header().message();
   binding.set_key(std::string(1'000'000, 'k'));  // under it: read, and refused by the compiler
-  EXPECT_EQ(edit(route, {set(3, binding)}, 1).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_EQ(edit(route, {set("3", binding)}, 1).header().code(),
+            msg::RESULT_CODE_VALIDATION_FAILED);
   // What the Core never looks at counts too, as it is held until the reply.
   for (const bool attached : {true, false}) {
     const std::string extra(300, 'x');
@@ -910,7 +913,7 @@ struct HungTest : ApiTest {
     msg::PortBinding binding;
     binding.set_port("trap");
     binding.mutable_literal()->set_int_value(value);
-    *request.add_ops() = set(1, binding);
+    *request.add_ops() = set("1", binding);
     return request;
   }
   // The slow mission flies, and the API's thread hangs.
@@ -1030,7 +1033,7 @@ TEST_F(HungTest, OutlivesAClientThatStopsReading) {
   msg::PortBinding nowhere;
   nowhere.set_port(std::string(1'000'000, 'p'));  // the refusal repeats it
   nowhere.set_key("key");
-  *request.add_ops() = set(1, nowhere);
+  *request.add_ops() = set("1", nowhere);
   static std::latch over{1};  // for a callback that holds nothing, on one of Zenoh's threads
   const Client stalled;
   for (int sent = 0; sent < 30; ++sent) {
@@ -1100,7 +1103,7 @@ TEST_F(HungTest, LeavesTheDraftAsItWasWhenTheRunningMissionRefusesAnEdit) {
   ASSERT_EQ(start(crawl).outcome(), msg::OUTCOME_APPLIED);
   const auto before = tree(crawl);
   msg::EditOp change;
-  change.mutable_insert()->set_parent(1);
+  change.mutable_insert()->set_parent("1");
   change.mutable_insert()->mutable_node()->set_type("Mislabelled");
   EXPECT_EQ(edit(crawl, {change}, 1).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_EQ(tree(crawl), before);
@@ -1248,7 +1251,7 @@ TEST_F(SaveTest, SavesAMissionAsTheNewestRevisionAndKeepsItOverARestart) {
 // The size of an edit is what its subtrees come to: here 40 nodes that each name a long key.
 TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
   std::string wide =
-      "poseidon: 1\ntree: Wide\nkind: subtree\ninterface: { inputs: { pace: float } }\n"
+      "poseidon: 1\ntree: Wide\ninterface: { inputs: { pace: float } }\n"
       "root:\n  type: Sequence\n  children:\n";
   for (int leg = 0; leg < 40; ++leg) {
     wide += "    - { type: MoveToWaypoint, ports: { target: {}, depth: 0, speed: $pace } }\n";
@@ -1259,16 +1262,15 @@ TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
   const std::uint32_t route = library_id("route");
   const auto before = tree(route);
   msg::EditOp insert;
-  insert.mutable_insert()->set_parent(1);
+  insert.mutable_insert()->set_parent("1");
   insert.mutable_insert()->mutable_node()->set_type("Wide");
   msg::PortBinding& pace = *insert.mutable_insert()->mutable_node()->add_ports();
   pace.set_port("pace");
   pace.set_key(std::string(60'000, 'k'));
   const auto refused = edit(route, {insert, insert}, 1);
-  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_EQ(refused.header().message(),
-            "insert: an edit adds at most 10000 nodes, 100 levels and 4 MiB of port bindings, "
-            "subtrees written out");
+            "the keys and ports take more than 4 MiB with subtrees written out\n");
   EXPECT_FALSE(refused.live());
   EXPECT_EQ(refused.revision(), 1);
   EXPECT_EQ(tree(route), before);
@@ -1296,7 +1298,7 @@ TEST_F(SaveTest, KeepsNothingOfWhatItRefuses) {
 TEST_F(SaveTest, DropsTheEditsOfTheRevisionItSavesUnlessTheyFly) {
   const msg::SavedTree route = revisions("route").at(0);
   const std::string file = get(route.hash()).file();
-  const msg::EditOp slower = set(3, speed(0.5));
+  const msg::EditOp slower = set("3", speed(0.5));
   EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
   EXPECT_EQ(save(file).tree().revision(), 1);
   EXPECT_EQ(start(route.library_id()).revision(), 1);

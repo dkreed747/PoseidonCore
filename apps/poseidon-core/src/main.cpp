@@ -664,7 +664,7 @@ int main(int argc, char** argv) {
       std::cout << "node " << node.name << '\n';
     }
     for (const auto& [name, tree] : library) {
-      std::cout << (tree.interface ? "subtree " : "mission ") << name << '\n';
+      std::cout << (tree.interface.empty() ? "mission " : "subtree ") << name << '\n';
     }
     for (const IoManifest& platform : registry.ios()) {
       std::cout << "io " << platform.name << '\n';

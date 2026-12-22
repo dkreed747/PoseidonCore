@@ -16,11 +16,12 @@
 
 namespace poseidon::api {
 
-// A mission as the Core starts and edits it: its subtrees expanded and every node numbered.
+// A mission as a client has edited it.
 struct Draft {
-  TreeDef def;
+  TreeDef def;    // as a file says it: a subtree is one node, which names it by its hash
+  TreeDef whole;  // as the Core starts it: expanded
   std::uint32_t revision = 1;  // 1: as it was saved. An edit gives the next number of its mission
-  std::uint32_t next_id = 1;
+  std::uint32_t last_id = 0;   // the largest a node has had, so that no id is given twice
 };
 
 struct Room;  // what an edit may still add
@@ -59,7 +60,6 @@ class Trees {
   // The ID of a revision, given at its first use.
   std::uint32_t library_id(const Revision& tree);
   void show(msg::SavedTree& listed, const Revision& tree);
-  [[nodiscard]] std::string inlined(NodeDef& node) const;
   std::string apply(Draft& next, const msg::EditOp& change, Room& room,
                     msg::EditTreeReply& reply) const;
 

@@ -124,7 +124,7 @@ set_tests_properties(poseidon_core_keeps_the_mission_file poseidon_core_keeps_th
 
 # A position was one type with its depth, uuv.Point. A file that says so is told the types there are.
 file(WRITE ${library}/old.yaml
-  "poseidon: 1\ntree: old\nkind: subtree\ninterface: { inputs: { home: uuv.Point } }\nroot: { type: PlatformReady }\n")
+  "poseidon: 1\ntree: old\ninterface: { inputs: { home: uuv.Point } }\nroot: { type: PlatformReady }\n")
 add_test(NAME poseidon_core_names_the_position_types COMMAND poseidon-core ${library}/old.yaml old.csv)
 set_tests_properties(poseidon_core_names_the_position_types PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
