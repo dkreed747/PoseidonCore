@@ -11,21 +11,21 @@ set(cli ${CMAKE_CURRENT_BINARY_DIR}/cli)
 file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${cli}/trees)
 file(COPY_FILE ${demo}/mission.yaml ${cli}/trees/demo.yaml)
 file(WRITE ${cli}/trees/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: { north: 4, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: hop\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 4, east: 0 }, depth: 0 } }\n")
 # A mission with what a hand slips in: a port its node lacks, and a value that is no number.
 file(WRITE ${cli}/trees/slip.yaml
-  "poseidon: 1\ntree: slip\nroot: { type: MoveToWaypoint, ports: { sped: 2, speed: fast } }\n")
+  "poseidon: 1\ntree: slip\nroot: { type: LocalMoveToWaypoint, ports: { sped: 2, speed: fast } }\n")
 file(WRITE ${cli}/platform.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1 }\n")
 # The same Core with a folder for its library, and a mission file that has changed since.
 file(WRITE ${cli}/trees/again/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: { north: 9, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: hop\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 9, east: 0 }, depth: 0 } }\n")
 file(MAKE_DIRECTORY ${cli}/state)
 file(WRITE ${cli}/saving.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, state: state }\n")
 # A second library, whose only mission flies for minutes: library ID 1, which was DriftFor's.
 file(WRITE ${cli}/trees/few/slow.yaml
-  "poseidon: 1\ntree: slow\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: slow\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
 # A third, for a Core whose one plugin has a port narrower than a value, an int too large for it,
 # and a port with structs inside a struct.
 add_library(count_plugin MODULE tests/count_plugin.cpp)

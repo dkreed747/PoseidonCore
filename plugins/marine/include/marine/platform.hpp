@@ -17,7 +17,7 @@
 // Frames and units: metres in a local frame, headings in degrees true in [0, 360), speeds in m/s.
 namespace marine {
 
-// A place in the platform's local frame, in metres from its origin. Behaviors steer by it. A
+// A place in the platform's local frame, in metres from its origin. A
 // mission file and the API call it `marine.LocalPosition2D`. A type is named for the domain, a key
 // for its service.
 struct LocalPosition2D {
@@ -27,7 +27,8 @@ struct LocalPosition2D {
 };
 POSEIDON_STRUCT(LocalPosition2D, "marine.LocalPosition2D", north, east)
 
-// A place on the Earth, in degrees, WGS 84. North and east are positive.
+// A place on the Earth, in degrees, WGS 84. North and east are positive. What a mission is planned
+// in, and what robots tell each other.
 struct GeoPosition2D {
   double latitude = 0;
   double longitude = 0;
@@ -112,9 +113,9 @@ inline Keys operator+(Keys sum, const Keys& more) {
   return sum;
 }
 
-// The platform's Io sets the origin of the local frame and reports both positions. Behaviors use
-// the local one. One that cannot tell the current leaves it out, and behaviors then take still
-// water.
+// The platform's Io sets the origin of the local frame and reports both positions. A
+// behavior reads the one that its mission's places are in. One that cannot tell the current leaves
+// it out, and behaviors then take still water.
 inline Keys nav() {
   return {.telemetry = {poseidon::telemetry("nav.position", poseidon::type_of<LocalPosition2D>(),
                                             "Where the vehicle is, metres north and east", kMaxAge),

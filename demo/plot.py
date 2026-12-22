@@ -44,9 +44,12 @@ def flat(node):
 
 
 nodes = flat(mission["root"])
+zero = None  # where on the Earth the local frame's zero is
 if platform_path:  # the fallback tree's ids go on from the mission's
     with open(platform_path[0]) as file:
-        fallback = yaml.safe_load(file).get("core", {}).get("fallback")
+        platform = yaml.safe_load(file)
+    zero = (platform.get("sim") or {}).get("geo_origin")
+    fallback = platform.get("core", {}).get("fallback")
     if fallback:
         with open(os.path.join(os.path.dirname(platform_path[0]), fallback)) as file:
             home = flat(yaml.safe_load(file)["root"])
@@ -64,22 +67,31 @@ fig, (chart, *timelines) = plt.subplots(
     layout="constrained")
 ranges = timelines[0]
 
-# A local position of a mission file as (north, east). A field left out is 0.
-def at(point):
-    return (point.get("north", 0), point.get("east", 0)) if point else None
+# The place a node is about, as (north, east), or None. A field left out is 0. One in degrees is
+# drawn as on a round Earth, within 0.6 % of its distance from the zero.
+def at(ports):
+    place = ports.get("target") or ports.get("center")
+    if not place or not place.keys() & {"latitude", "longitude"}:
+        return (place.get("north", 0), place.get("east", 0)) if place else None
+    if not zero:
+        return None
+    north, east = (place.get(name, 0) - zero.get(name, 0) for name in ("latitude", "longitude"))
+    return north * 111195, east * 111195 * math.cos(math.radians(zero.get("latitude", 0)))
 
 
 # What the mission asked for: each node's target point, or its area.
 for node in nodes:
     ports = node["ports"]
-    point = at(ports.get("target") or ports.get("center"))
+    point = at(ports)
     if point:
         chart.plot(point[1], point[0], marker="+", color=MUTED, markersize=9, linestyle="none")
         area = "radius" in ports and "center" in ports
         if area:
             chart.add_patch(plt.Circle((point[1], point[0]), ports["radius"], fill=False,
                                        edgecolor=MUTED, linestyle=(0, (4, 3)), linewidth=1))
-        chart.annotate(node["type"], (point[1], point[0] + (ports["radius"] if area else 0)),
+        # The legend has the whole name.
+        label = node["type"].removeprefix("Global").removeprefix("Local")
+        chart.annotate(label, (point[1], point[0] + (ports["radius"] if area else 0)),
                        xytext=(0, 6) if area else (-8, -3), textcoords="offset points",
                        ha="center" if area else "right", color=MUTED, zorder=20,
                        bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.8, "pad": 1})
@@ -106,7 +118,7 @@ for end in range(1, len(rows) + 1):
         chart.plot(east[span], north[span], label=name, **style)
         if depth:
             timelines[1].plot(time[span], depth[span], **style)
-        point = at(ports.get("target") or ports.get("center"))
+        point = at(ports)
         if point:
             away = [math.hypot(north[row] - point[0], east[row] - point[1])
                     for row in range(start, end)]

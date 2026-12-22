@@ -60,22 +60,24 @@ struct Place {
   double east;
   double depth;
 };
-// Whether the leg ended there, as near as a MoveToWaypoint comes: 2 m, and 1 m in depth.
+// Whether the leg ended there, as near as MoveToWaypoint comes: 2 m, and 1 m in depth.
 void ended_at(const Leg& leg, const Place& place) {
   EXPECT_LT(std::hypot(leg.back().north - place.north, leg.back().east - place.east), 2.5);
   EXPECT_NEAR(leg.back().depth, place.depth, 1.1);
 }
 
-TEST(Guide, TheFirstMissionDrivesToBothPoints) {
+// Its places are in degrees: 0.00036 of latitude are 40 m there, and 0.00024 of longitude 20 m.
+TEST(Guide, TheFirstMissionDrivesToBothPlaces) {
   const auto flown = legs("first");
-  ASSERT_EQ(names(flown), (Names{"MoveToWaypoint", "MoveToWaypoint"}));
+  ASSERT_EQ(names(flown), (Names{"GlobalMoveToWaypoint", "GlobalMoveToWaypoint"}));
   ended_at(flown[0], {.north = 40, .east = 20, .depth = 3});
   ended_at(flown[1], {.north = 0, .east = 40, .depth = 3});
 }
 
 TEST(Guide, ATargetOnTheVehiclesOwnPositionOnlyDives) {
   const auto flown = legs("keys");
-  ASSERT_EQ(names(flown), (Names{"MoveToWaypoint", "MoveToWaypoint", "MoveToWaypoint"}));
+  ASSERT_EQ(names(flown),
+            (Names{"LocalMoveToWaypoint", "LocalMoveToWaypoint", "LocalMoveToWaypoint"}));
   ended_at(flown[0], {.north = 30, .east = 0, .depth = 0});
   // It stays, but for what the current carries it while it dives.
   ended_at(flown[1], {.north = flown[0].back().north, .east = flown[0].back().east, .depth = 5});
@@ -108,7 +110,8 @@ TEST(Guide, TheFallbackGivesUpOnTheFarPointAfterItsTimeAndTakesTheNearOne) {
 
 TEST(Guide, ThePayloadIsOnAlongBothLegsAndNotBefore) {
   const auto flown = legs("survey");
-  ASSERT_EQ(names(flown), (Names{"MoveToWaypoint", "MoveToWaypoint", "MoveToWaypoint"}));
+  ASSERT_EQ(names(flown),
+            (Names{"LocalMoveToWaypoint", "LocalMoveToWaypoint", "LocalMoveToWaypoint"}));
   EXPECT_TRUE(std::ranges::none_of(flown[0], &Row::payload));
   // The first tick or two of the first leg are flown before the payload has reported.
   EXPECT_GE(std::ranges::count(flown[1], true, &Row::payload), std::ssize(flown[1]) - 2);
@@ -119,8 +122,8 @@ TEST(Guide, ThePayloadIsOnAlongBothLegsAndNotBefore) {
 
 TEST(Guide, ThePatrolDriftsOnItsFirstLapOnly) {
   const auto flown = legs("patrol");
-  ASSERT_EQ(names(flown), (Names{"MoveToWaypoint", "Drift", "MoveToWaypoint", "MoveToWaypoint",
-                                 "MoveToWaypoint"}));
+  ASSERT_EQ(names(flown), (Names{"LocalMoveToWaypoint", "LocalDrift", "LocalMoveToWaypoint",
+                                 "LocalMoveToWaypoint", "LocalMoveToWaypoint"}));
   EXPECT_NEAR(flown[1].back().seconds - flown[1].front().seconds, 60, 0.3);
   ended_at(flown[3], {.north = 30, .east = 0, .depth = 3});
   ended_at(flown[4], {.north = 0, .east = 0, .depth = 3});
@@ -128,13 +131,14 @@ TEST(Guide, ThePatrolDriftsOnItsFirstLapOnly) {
 
 TEST(Guide, TheCircleEndsWithTheBatteryAndNotByItself) {
   const auto flown = legs("until");
-  ASSERT_EQ(names(flown), (Names{"Loiter"}));
+  ASSERT_EQ(names(flown), (Names{"LocalLoiter"}));
   EXPECT_GT(flown[0].back().seconds, 300);
 }
 
 TEST(Guide, OneSubtreeDriftsInTwoAreasForTwoTimes) {
   const auto flown = legs("areas");
-  ASSERT_EQ(names(flown), (Names{"MoveToWaypoint", "Drift", "MoveToWaypoint", "Drift"}));
+  ASSERT_EQ(names(flown),
+            (Names{"LocalMoveToWaypoint", "LocalDrift", "LocalMoveToWaypoint", "LocalDrift"}));
   EXPECT_NEAR(flown[1].back().seconds - flown[1].front().seconds, 120, 0.3);
   EXPECT_NEAR(flown[3].back().seconds - flown[3].front().seconds, 60, 0.3);
   EXPECT_NEAR(flown[1].back().depth, 5, 0.1);

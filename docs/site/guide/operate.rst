@@ -51,7 +51,7 @@ Save it on the Core:
    :end-before: # docs: end save
 
 The client is in a container and does not see your files, so the shell hands it the file, with ``<``. It
-prints ``auv1: first@079b9b is saved``. The name is the ``tree`` line's, not the file's. The digits stand
+prints ``auv1: first@63c05e is saved``. The name is the ``tree`` line's, not the file's. The digits stand
 for the content, so yours can differ, and every other content is another *revision*.
 
 The Core checks a mission when you save it, and keeps none that it cannot fly:
@@ -101,7 +101,7 @@ While it is on its first leg, node 2, go back to the first terminal. Bring the t
    :start-after: # docs: set
    :end-before: # docs: end set
 
-It answers ``live``, and prints the node as it is now. ``east`` was not named, so it stays. The vehicle
+It answers ``live``, and prints the node as it is now. ``longitude`` was not named, so it stays. The vehicle
 turns to the new target at once, and the mission goes on from there to its end.
 
 The ``revision 2`` in its answer is not the digits of a save. It counts edits: 1 is the mission as saved,
@@ -115,8 +115,8 @@ Keep the change
 ---------------
 
 The edit is on the Core, not in your file. The next ``start first`` flies it again, but a restart of the
-Core drops it. To keep it, make the same change in ``first.yaml``, here ``north: 10`` in the first target,
-and save:
+Core drops it. To keep it, make the same change in ``first.yaml``, here ``latitude: 41.50009`` in the
+first ``target``, and save:
 
 .. literalinclude:: ../../../demo/operate.sh
    :language: sh

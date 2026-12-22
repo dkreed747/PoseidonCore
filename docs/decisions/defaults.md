@@ -80,7 +80,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| A port that is a key by default, not set by the test | No value, so a node that needs it fails with a fault, as in the Core. A test of `MoveToWaypoint` sets the position and the heading too, not the target alone | 0, so a test sets less and a node that forgot its telemetry passes |
+| A port that is a key by default, not set by the test | No value, so a node that needs it fails with a fault, as in the Core. A test of `LocalMoveToWaypoint` sets the position and the heading too, not the target alone | 0, so a test sets less and a node that forgot its telemetry passes |
 | `get` on an output that the last tick did not write | Throws, and `wrote` asks. To stop a vehicle a node stops writing, so a test must see that | The last value ever written |
 | `resume` on a node that is `Running` | No `on_stop`, as when the Core dies. For a mission that failed around the node, the test calls `stop` first | It stops the node, and a crash cannot be tested |
 | `resume` on a node that had succeeded | The next tick starts a new run, as under `repeat_on_resume` | It throws, as the Core does not tick a finished node again without that setting |

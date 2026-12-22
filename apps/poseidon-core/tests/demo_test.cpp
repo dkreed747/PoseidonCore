@@ -95,15 +95,15 @@ void did_its_job(const Flight& flight, const std::map<std::string, int, std::les
     const NodeDef& behavior = *nodes.at(node);
     const double furthest = std::ranges::max(range);
     ++flown[behavior.type];
-    if (behavior.type == "MoveToWaypoint") {
+    if (behavior.type == "LocalMoveToWaypoint") {
       // Its last row is the tick before it arrived within its 2 m: the next node has the row after.
       EXPECT_LT(range.back(), 2.5) << "node " << node << " ended away from its target";
-    } else if (behavior.type == "Drift") {
+    } else if (behavior.type == "LocalDrift") {
       const auto radius = port<double>(behavior, "radius", Type::Float);
       EXPECT_GT(furthest, radius) << "the current never carried it out of the area";
       EXPECT_LT(furthest, radius + 1) << "it was not driven back when it left the area";
       EXPECT_LT(range.back(), radius);
-    } else if (behavior.type == "Loiter") {
+    } else if (behavior.type == "LocalLoiter") {
       const auto radius = port<double>(behavior, "radius", Type::Float);
       // It starts wherever the behavior before it ended. The second half is flown on the circle.
       const auto half = static_cast<std::ptrdiff_t>(range.size() / 2);
@@ -117,13 +117,14 @@ void did_its_job(const Flight& flight, const std::map<std::string, int, std::les
 
 // The track poseidon_core_flies_the_demo recorded.
 TEST(Demo, EveryBehaviorDidWhatTheMissionAsked) {
-  did_its_job(Flight{TRACK, {MISSION}}, {{"Drift", 1}, {"Loiter", 1}, {"MoveToWaypoint", 2}});
+  did_its_job(Flight{TRACK, {MISSION}},
+              {{"LocalDrift", 1}, {"LocalLoiter", 1}, {"LocalMoveToWaypoint", 2}});
 }
 
 // The track poseidon_core_flies_a_surface_vehicle recorded.
 TEST(Demo, EveryBehaviorDidTheSameOnASurfaceVehicle) {
   did_its_job(Flight{SURFACE_TRACK, {SURFACE_MISSION}},
-              {{"Drift", 1}, {"Loiter", 1}, {"MoveToWaypoint", 1}});
+              {{"LocalDrift", 1}, {"LocalLoiter", 1}, {"LocalMoveToWaypoint", 1}});
 }
 
 // The survey leg is the one flown beside a RunPayload. The payload is on from its second tick, and
@@ -152,11 +153,11 @@ TEST(Demo, ThePayloadIsOnDuringTheSurveyLegAndOffEverywhereElse) {
 }
 
 // The track poseidon_core_flies_the_fallback recorded, with a battery too small for the mission:
-// the mission was cut short, and the fallback tree's MoveToWaypoint brought the vehicle home.
+// the mission was cut short, and the fallback tree's LocalMoveToWaypoint brought the vehicle home.
 TEST(Demo, AFaultHandsOverToTheFallbackTreeWhichBringsTheVehicleHome) {
   const Flight flight{FAULT_TRACK, {MISSION, FALLBACK}};
   ASSERT_EQ(flight.last, flight.nodes.size() - 1) << "the fallback tree did not fly last";
-  EXPECT_EQ(flight.nodes.at(flight.last)->type, "MoveToWaypoint");
+  EXPECT_EQ(flight.nodes.at(flight.last)->type, "LocalMoveToWaypoint");
   EXPECT_LT(flight.ranges.at(flight.last).back(), 2.5) << "it did not come home";
   EXPECT_GT(flight.ranges.at(flight.last).front(), 30) << "the mission failed before it left";
   EXPECT_LT(flight.ranges.size(), 5) << "the mission was not cut short";

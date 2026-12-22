@@ -75,7 +75,7 @@ A decorator has one child and changes what comes of it.
 ================  ===============  ===============================================================
 Type              Ports            Use it to
 ================  ===============  ===============================================================
-``Timeout``       ``seconds``      Fail a child that takes too long. ``Drift`` and ``Loiter`` need one,
+``Timeout``       ``seconds``      Fail a child that takes too long. ``Drift`` and ``Loiter`` nodes need one,
                                    or a ``Parallel``, to end
 ``ForceSuccess``                   Go on, however the child ended
 ``ForceFailure``                   Do something and still fail, so that a ``Fallback`` goes on to its

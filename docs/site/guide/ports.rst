@@ -29,8 +29,8 @@ Type              Written                                         Note
 ================  ==============================================  =================================
 A number          ``5``, ``1.5``                                  No unit: ``5m`` is refused
 A bool            ``true``, ``false``                             Not ``yes`` or ``on``
-A struct          ``{ north: 40, east: 20 }``                     A field left out takes its default,
-                                                                  which is 0 for a position
+A struct          ``{ latitude: 41.5, longitude: -71.3 }``        A field left out takes its default,
+                  ``{ north: 40, east: 20 }``                     which is 0 for a position
 A list            ``[1, 2.5]``
 A duration        ``90s``, ``1500ms``, ``2h``                     Only where a port's type is
                                                                   ``duration``. ``seconds`` is a number
@@ -41,31 +41,39 @@ A string          ``survey``, ``"5"``                             Quote one that
 
 A ``$key`` is a whole port, never a field in one: ``{ north: $nav.depth }`` is refused.
 
-Units are the same everywhere: metres, m/s, seconds, degrees true. North and east are counted from the
-platform's origin, which is where the simulator starts. Depth is positive down. A share, such as the
+Units are the same everywhere: metres, m/s, seconds, degrees true. Latitude and longitude are degrees,
+negative to the south and west. North and east are counted from the platform's origin, which is where the
+simulator starts. Depth is positive down. A share, such as the
 battery's, is from 0 to 1.
 
 The nodes that come with the Core
 ---------------------------------
 
-==================  ====================================  ==========================================
-Type                Ports, with their defaults            Does
-==================  ====================================  ==========================================
-``MoveToWaypoint``  ``target``, ``depth``, ``speed`` 1,   Drives there. Succeeds within ``radius``
-                    ``radius`` 2
-``Drift``           ``center``, ``radius``, ``depth``,    Drifts in the area, and drives back when the
-                    ``speed`` 1                           current has carried it out. Never ends
-``Loiter``          ``center``, ``depth``, ``radius``     Circles the point. Never ends
-                    10, ``speed`` 0.5, ``clockwise``
-                    true
-``RunPayload``      ``within`` 5                          Holds the payload on. Never ends. Fails if
-                                                          that is off for ``within`` seconds
-``PlatformReady``   ``reserve`` 0                         Fails when the platform has taken control,
-                                                          or no more than ``reserve`` of the battery is
-                                                          left
-==================  ====================================  ==========================================
+========================  ====================================  ============================================
+Type                      Ports, with their defaults            Does
+========================  ====================================  ============================================
+``GlobalMoveToWaypoint``  ``target``, ``depth``, ``speed`` 1,   Drives there. Succeeds within ``radius``
+                          ``radius`` 2
+``LocalMoveToWaypoint``   The same                              The same, with ``target`` in metres
+``GlobalDrift``           ``center``, ``radius``, ``depth``,    Drifts in the area, and drives back when the
+                          ``speed`` 1                           current has carried it out. Never ends
+``LocalDrift``            The same                              The same, with ``center`` in metres
+``GlobalLoiter``          ``center``, ``depth``, ``radius``     Circles the point. Never ends
+                          10, ``speed`` 0.5, ``clockwise``
+                          true
+``LocalLoiter``           The same                              The same, with ``center`` in metres
+``RunPayload``            ``within`` 5                          Holds the payload on. Never ends. Fails if
+                                                                that is off for ``within`` seconds
+``PlatformReady``         ``reserve`` 0                         Fails when the platform has taken control,
+                                                                or no more than ``reserve`` of the battery is
+                                                                left
+========================  ====================================  ============================================
 
-To hold a place under water with a torpedo, take ``Loiter``. Under ``Drift`` it floats up when it stops, and
+A ``Global`` node takes a place as latitude and longitude, and a ``Local`` one as metres north and east. A
+``Global`` one needs a platform that knows where on the Earth it is. The simulator does when its platform
+file has a ``geo_origin``.
+
+To hold a place under water with a torpedo, take a ``Loiter``. Under a ``Drift`` it floats up when it stops, and
 dives again.
 
 The nodes that decide what runs are on the next page. To list every node with all its ports, your
@@ -87,6 +95,7 @@ The keys of the platform
 Key                         Type                        Is
 ==========================  ==========================  ============================================
 ``nav.position``            ``marine.LocalPosition2D``  Where the vehicle is, ``north`` and ``east``
+``nav.geo_position``        ``marine.GeoPosition2D``    The same place, ``latitude`` and ``longitude``
 ``nav.depth``               ``float``                   How deep. Not on a surface vehicle
 ``nav.heading``             ``float``                   Where it points
 ``nav.speed``               ``float``                   Over the ground
