@@ -193,7 +193,7 @@ class TorpedoAUV(Vehicle):
     TURN_GAIN = 1.5  # degrees of rudder per degree still to turn
     TURN_DAMPING = 1.5  # degrees of rudder per degree/s already turning
     PITCH_LIMIT = 20.0  # degrees, the steepest dive or climb
-    PITCH_PER_METRE = 6.0  # degrees of pitch per metre still to dive
+    PITCH_PER_METRE = 10.0  # degrees of pitch per metre still to dive
     TRIM_RATE = 0.4  # degrees/s of pitch per metre off: what holds it down against its BUOYANCY
     TRIM_NEAR = 2.0  # metres off its depth, within which it trims
     TRIM_LIMIT = 15.0  # degrees

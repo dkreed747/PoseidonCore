@@ -129,7 +129,11 @@ chooses and says in its own document.
 
 `MoveToWaypoint`, `Drift`, `Loiter` and the simulator are each built twice from one source, under
 the same names: with depth, and without it. Each build is in a plugin directory of its own, and
-`POSEIDON_PLUGINS` picks the vehicle:
+the platform file names the one this vehicle needs:
+
+```yaml
+core: { plugins: surface }   # left out: the default directory, an underwater vehicle's
+```
 
 | | Underwater | Surface |
 | --- | --- | --- |
@@ -140,17 +144,22 @@ the same names: with depth, and without it. Each build is in a plugin directory 
 | Nobody commands, flat battery, operator's stop | Stop and surface | Stop |
 
 ```sh
-POSEIDON_PLUGINS=build/dev/surface POSEIDON_TREES=demo/trees \
+POSEIDON_PLUGINS=build/dev/plugins POSEIDON_TREES=demo/trees \
   build/dev/apps/poseidon-core/poseidon-core demo/surface.yaml track.csv demo/surface-platform.yaml
 ```
 
+- The name is of a directory beside the default one: `lib/poseidon/plugins` of the installed Core, or
+  the one in `POSEIDON_PLUGINS`, which a build tree needs for any vehicle. Where both are given, the
+  platform file has the last word. A path is refused, and so is a directory that is not there.
+- A directory for a vehicle of your own: mount it at `/opt/poseidon/lib/poseidon/<name>`, with every
+  plugin the vehicle needs in it. Nothing is loaded from the default one then.
 - `RunPayload` and the decorators know no depth, so one build of them is in both directories.
 - One saved subtree serves both: its `depth` input is an `optional<float>` that it passes on. An
   underwater vehicle still refuses the mission that leaves it out, at the behavior that needs it.
 - The fallback tree leaves `depth` out too, or the Core does not start:
   `deploy/config/surface-fallback.yaml`.
-- `port 'depth' is required` for a surface mission means that the underwater plugins are loaded. The
-  Core prints the plugin directory as it starts.
+- `port 'depth' is required` for a surface mission means that the underwater plugins are loaded:
+  the platform file lacks `plugins: surface`. The Core prints the plugin directory as it starts.
 - A plugin of your own that a surface vehicle needs goes in or below the surface directory. Never
   load both directories: the second behavior of a name is refused, and the Core does not start.
 - To build your own behavior for both, see `Depth` in `plugins/behaviors/src/behaviors.cpp` and the
@@ -276,3 +285,4 @@ Its vehicles are a `HoveringAUV`, which can stop and hold, a `SurfaceVessel`, wh
 turn on the spot and ignores a commanded depth, or a `TorpedoAUV`, which steers only while it moves.
 At speed 0 a torpedo holds neither a heading nor a place, and floats up until its mast is out of the
 water. To stay near a place under water it must keep moving, as `Loiter` does.
+`Drift` under water stops it, so it floats up, and leaves the area on its way back down (#246).
