@@ -30,6 +30,11 @@ std::string uuid_bytes(const std::string& text);
 // The key every operation of that Core starts with: poseidon/<id>/v1/
 std::string key_prefix(const v1::GetIdentityReply& core);
 
+// What to tell an operator when no Core answers: where this client looks for one, by the file
+// $ZENOH_CONFIG names, and where to read more. Throws std::runtime_error if that file is no
+// configuration.
+std::string no_core_answers();
+
 // A client of the Triton API on Zenoh. Write operation keys out whole: a wildcard reaches every
 // operation it matches, start and stop among them.
 class Client {

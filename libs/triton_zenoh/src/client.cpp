@@ -20,6 +20,7 @@ zenoh::Session open() {
   // By the clock: a try takes no time when the port is closed, and Zenoh's open_timeout when a
   // frozen Core holds it open.
   const auto until = std::chrono::steady_clock::now() + 10s;
+  const std::string nobody = no_core_answers();  // before a try, for no try mends a bad file
   for (;;) {
     try {
       return zenoh::Session::open(std::getenv("ZENOH_CONFIG") != nullptr
@@ -27,8 +28,7 @@ zenoh::Session open() {
                                       : zenoh::Config::create_default());
     } catch (const zenoh::ZException&) {
       if (std::chrono::steady_clock::now() >= until) {
-        throw std::runtime_error(
-            "cannot reach Zenoh: nothing answered. $ZENOH_CONFIG names its configuration file");
+        throw std::runtime_error(nobody);
       }
       std::this_thread::sleep_for(100ms);
     }
@@ -75,6 +75,21 @@ std::string uuid_bytes(const std::string& text) {
 
 std::string key_prefix(const v1::GetIdentityReply& core) {
   return "poseidon/" + uuid_text(core.participant_id()) + "/v1/";
+}
+
+std::string no_core_answers() {
+  std::string where;
+  if (const char* file = std::getenv("ZENOH_CONFIG"); file != nullptr) {
+    try {
+      where = zenoh::Config::from_env().get("connect/endpoints");  // a JSON list of strings
+      std::erase_if(where, [](char letter) { return std::string_view{"[]\""}.contains(letter); });
+    } catch (const zenoh::ZException&) {
+      throw std::runtime_error(
+          std::format("$ZENOH_CONFIG names '{}', which is not a Zenoh configuration file", file));
+    }
+  }
+  return std::format("no Core answers{}{}. It may have ended: its log says why",
+                     where.empty() ? "" : " at ", where);
 }
 
 Client::Client(std::string client_id)

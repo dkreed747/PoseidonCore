@@ -646,8 +646,8 @@ TEST_F(CliTest, SaysSoonThatAStopIsNotConfirmed) {
   kill(core->pid, SIGCONT);
   EXPECT_EQ(code, 1);
   EXPECT_EQ(printed, std::string{kWaiting} +
-                         "poseidon: cannot reach Zenoh: nothing answered. $ZENOH_CONFIG names its "
-                         "configuration file\n" +
+                         "poseidon: no Core answers at tcp/127.0.0.1:17448. It may have ended: its "
+                         "log says why\n" +
                          kNotSent);
   EXPECT_LT(took, std::chrono::seconds{15});
   await("state", "idle");  // awake again before it is told to end
@@ -689,10 +689,21 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
 TEST(Cli, SaysThatNoCoreAnswers) {
   setenv("POSEIDON_STATION", CLI_DIR "/station-a", 1);
   setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);  // a router of nobody: it opens, and is alone
-  EXPECT_EQ(CliTest::poseidon("trees").second, "poseidon: no Core answers\n");
+  EXPECT_EQ(CliTest::poseidon("trees").second,
+            "poseidon: no Core answers. It may have ended: its log says why\n");
   setenv("ZENOH_CONFIG", CLI_DIR "/client.json5", 1);  // a client of a Core that is not there
   EXPECT_EQ(CliTest::poseidon("trees").second,
-            "poseidon: cannot reach Zenoh: nothing answered. $ZENOH_CONFIG names its configuration "
-            "file\n");
+            "poseidon: no Core answers at tcp/127.0.0.1:17448. It may have ended: its log says "
+            "why\n");
+  setenv("ZENOH_CONFIG", CLI_DIR "/team.json5", 1);  // it opens, with nobody there
+  EXPECT_EQ(CliTest::poseidon("trees").second,
+            "poseidon: no Core answers at tcp/127.0.0.1:17448,tcp/127.0.0.1:17449. It may have "
+            "ended: its log says why\n");
+  for (const char* bad : {CLI_DIR "/nowhere.json5", CLI_DIR "/trees/hop.yaml"}) {
+    setenv("ZENOH_CONFIG", bad, 1);
+    EXPECT_EQ(CliTest::poseidon("trees").second,
+              std::string{"poseidon: $ZENOH_CONFIG names '"} + bad +
+                  "', which is not a Zenoh configuration file\n");
+  }
 }
 }  // namespace
