@@ -91,6 +91,14 @@ TEST(Guide, TheGuardedMissionDrivesItsSquareOnce) {
   ended_at(flown[3], {.north = 0, .east = 0, .depth = 0});
 }
 
+TEST(Guide, TheMissionInADepthBandDivesBeforeTheCheckAndComesUpAfterIt) {
+  const auto flown = legs("band");
+  ASSERT_EQ(flown.size(), 3);
+  EXPECT_GT(flown[0].back().depth, 2);
+  ended_at(flown[1], {.north = 40, .east = 0, .depth = 5});
+  ended_at(flown[2], {.north = 40, .east = 0, .depth = 0});
+}
+
 TEST(Guide, WithASmallBatteryTheGuardFailsTheMissionAndTheFallbackTreeComesHome) {
   const auto flown = legs("fault");
   ASSERT_EQ(flown.size(), 4);  // three sides of the square, the third one cut short
