@@ -48,3 +48,28 @@ What the engine promises a node is `docs/semantics.md`. This is why.
 | 22 | OneShot remembers for the rest of the mission. Stopped midway, it runs again | Its result is a `State` that lasts the mission |
 | 23 | `plugins/example` is the template to copy, the plugin CI mounts and the second plugin in the loader tests | A copy of the standard plugin is refused for its duplicate names |
 | 24 | A plugin's tests load the built plugin into the real engine | Timeout and Guard only mean something with the engine stopping the child. An author without a Core has `NodeTest` for one node |
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+**D**, each one.
+
+### Commands and the control nodes
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| S1 | A second running node writes the command of the first, in another tick | Refused at its first write, with a fault that names the node that has the key. A running node keeps its command until it ends, is stopped, or the command is older than its max age. Not built yet: #241 | Only the writes of one tick are compared, as built until then, and two behaviors steer one vehicle in turns |
+| S2 | How a `Parallel` is told "any" or "some" | A count: `successes: 1` is any, `successes: 2` is two, left out is all | A mode by name, or a list of the children that must succeed |
+| S3 | A `successes` above the number of children that comes from a key, which the compiler cannot see | The node fails at that tick, with a fault that has both numbers | Read as all |
+| S4 | Two children end in one tick, and the first decides it | The rest are not ticked in that tick | Every child is ticked, then the results are counted |
+| S5 | How a `Parallel` is told to end on a failure | A count, `failures`, beside `successes`. One it cannot reach changes nothing | A child marked as the one that ends it |
+
+### The loader and `NodeTest`
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| S6 | Which of two plugins that clash on a name is refused | The second in path order, the plugin folder's own files before those in folders below it, so a mounted plugin is blamed and not a shipped one. The Core does not start either way, and names both files | Refuse both, though most often only one has to change |
+| S7 | A port that is a key by default, not set by the test | No value, so a node that needs it fails with a fault, as in the Core. A test of `MoveToWaypoint` sets the position and the heading too, not the target alone | 0, so a test sets less and a node that forgot its telemetry passes |
+| S8 | `get` on an output that the last tick did not write | Throws, and `wrote` asks. To stop a vehicle a node stops writing, so a test must see that | The last value ever written |
+| S9 | `resume` on a node that is `Running` | No `on_stop`, as when the Core dies. For a mission that failed around the node, the test calls `stop` first | It stops the node, and a crash cannot be tested |
+| S10 | `resume` on a node that had succeeded | The next tick starts a new run, as under `repeat_on_resume` | It throws, as the Core does not tick a finished node again without that setting |
+| S11 | Inputs after `resume` | They keep their values, as if written again just before the next tick | None has a value, as in a Core that has just started, and each test sets them again |

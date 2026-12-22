@@ -46,3 +46,12 @@ Triton: state `RECOVERING`, causes `CONSTRAINT`, `RESTART`, `RESUMED`. Forge ABI
   the headless flight keep no state of their own.
 - Recovery is the fallback tree. It ends in idle. Going back to the mission, and writing its progress
   to disk, are the second PR of #35.
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+**D**, each one. Rows 5b and 5c above are **D** too.
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| S1 | A `OneShot` whose child failed, and so failed the mission | Fails again at once each time the mission resumes: once means never twice, for a payload that may have dropped. A `Fallback` around it goes on without it | A failed child runs again when the mission resumes |
+| S2 | A child that a `Fallback` gave up on | Starts afresh when the mission resumes. Only the last one, on which the `Fallback` failed, goes on where it was | All go on where they were |

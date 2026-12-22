@@ -71,3 +71,7 @@ flowchart LR
 | 22 | `deploy/compose.yaml` restarts the Core on failure, five times at most, and has a fallback tree, a time limit of an hour and a `state` volume | The abort is only useful if something follows it |
 
 What it leaves out: #125, #129.
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+Rows 13a and 15 above are **D** too.

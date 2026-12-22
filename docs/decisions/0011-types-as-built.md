@@ -98,3 +98,27 @@ Measured before rows 26 to 30, with a conversion at every read. `clang++ -O2`, a
 | `coerce` of a whole value, the blackboard's check on a write | 199 |
 | `type_of<Waypoint>()`, once per struct port when a node is made | 296 |
 | `Type ==`, at compile and at load only | 1193 |
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+**D**, each one. Rows 10, 13 and 18 above are **D** too.
+
+### Types
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| S1 | How a float default is spelled in what the hash covers | As `std::format` writes the shortest text that reads back. Every Core is this C++. A client in another language that computes the hash must spell floats the same way | Pin a spelling of our own before a second implementation exists |
+| S2 | An int too large for its C++ integer | Refused at compile, with the range. `Type` carries the range, but it is no part of what a type is: not in `==`, the hash or the wire. So `In<int>` still binds to any int key, and a value too large there is a fault at the read. A type a file names has no range, as `int` has none: a struct's int fields there take all 64 bits | The range is part of the type: a key's width must match its port's, and the wire carries it |
+| S3 | A default that is another each time: `Time made = now()` | Described once per plugin. Two plugins that share the struct disagree, and the second is refused | Refuse such a struct, which Forge cannot detect |
+| S4 | A default that cannot be carried: an enum value its line leaves out | The plugin is refused at load, naming the field | Carry nothing as the default |
+| S5 | An optional field with a C++ default: `std::optional<double> error = 0.5` | Left out it is 0.5, written `~` it is nothing | Left out is always nothing |
+
+### How fresh a value is
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| S6 | Unbound or never written | A fourth field on a sample, `bound`: both have no value, no age and no tick | A key's name on the sample, or a question of its own to the port |
+| S7 | The age of what nobody wrote | Infinity, so `age < 2` is false | An optional, whose `nullopt < 2` is true in C++ |
+| S8 | A command key that a node reads after it was released | Nothing. By age it still has the age and tick of its last write, like telemetry. After a stop it counts as never written | What the platform does instead, which only its Io knows |
+| S9 | A literal | Age 0, tick 1: always fresh, and new once | Never written, so a node that waits for a new value never takes it |
+| S10 | `sample` on a port that needs a value | A null `value`, no fault | Throws, as a plain read does |

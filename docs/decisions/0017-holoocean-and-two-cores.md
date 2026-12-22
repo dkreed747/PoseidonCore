@@ -21,3 +21,11 @@ Picture, steps and wire: `plugins/holoocean/README.md`.
 | 13 | With several Cores listed, a command without `--core` is refused, also when one answers. With `--core` it asks for up to 5 s until that one answers | A stop meant for a robot out of reach must not stop another. A slow link connects after the others have answered | Take the only one that answers |
 | 14 | The routers are not linked | No coordination yet. Linking them is the Team milestone's (#50) | |
 | 15 | Each Core has a fallback tree with its own home | Both would come home to one point | One file: a fallback tree takes no arguments yet (#31) |
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+**D**, each one.
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| S1 | The HoloOcean bridge's JSON | `"start": [north, east, depth]` stays a list: the bridge is Python and reads no Forge type | A second reader of type descriptions for one field |

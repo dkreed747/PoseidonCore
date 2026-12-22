@@ -52,3 +52,15 @@ Triton: a principal name replaces the random client ID, `authority/renew`, lease
 
 - A link is shared with someone who should not command: build signing (credential checked offline against a trust root).
 - Two roles are not enough to say who may edit against who may start.
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+**D**, each one.
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| S1 | Nobody holds control, as after a restart | An operator takes control before it commands, and the refusal says so | The first command takes control, or every operator commands until one takes it |
+| S2 | The holder has gone silent | Any operator may take control. A `succession` in the file narrows the operators to those it names. A supervisor always may, also after another supervisor | Only those the file names, and a file that names no successor and no supervisor is refused |
+| S3 | A file that leaves nobody to take over from one of its principals | Refused, unless that is the only one that may command. Else a silent holder locks everyone out until a restart | Taken as written |
+| S4 | Who saves a mission | The holder of control, as for an edit | Any operator, at any time |
+| S5 | The length of a lease | 3 s to 1 h, 10 s if left out. A client renews with each summary, one a second | No limits |

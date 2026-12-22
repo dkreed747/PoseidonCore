@@ -123,7 +123,7 @@ top of `libs/core_team/include/poseidon/core/team/frame.hpp`:
 - **How long of use.** 0 is without end. Any limit, however short or already past, is at least 1, so a command that is too late never becomes one that lasts.
 - **Too large.** An item is split. Each part repeats all but the content and adds 4: its number and how many there are. All but the last hold the same, so parts cut for two links fit together if there are as many. A robot joins the parts before it passes the item on, and drops them if some never come.
 - **Hops.** How many links an item may still cross, with the one it is sent on: 8 from its source, and one less from each robot that passes it on.
-- **Run.** The count of the Core's starts, kept in the state folder (#50). So a Core with links needs a `state` folder, a default. If the folder is wiped the count begins again, and for a while a new value can lose a doubt to an old one.
+- **Run.** The count of the Core's starts, kept in the state folder (#50). So a Core with links and no `state` folder will not start, once values travel (**D**, Dec 22): a run number from the clock is wrong on a robot without one. If the folder is wiped the count begins again, and for a while a new value can lose a doubt to an old one.
 - **Sequence.** Each topic has its own. It counts the values of the topic that the robot sends, not those it writes, so it turns over late.
 - **Newest.** Two ages are clear when they are further apart than both may be off: 2.3% for each link crossed, plus half a second. When both are a day or more, all that a byte can say, the numbers decide.
 
