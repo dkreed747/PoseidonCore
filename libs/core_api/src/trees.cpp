@@ -172,13 +172,20 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
            "an edit has at most 256 ops");
     return std::nullopt;
   }
-  std::size_t room = kMaxNodes;  // for all that the ops add, also what a later one takes away
+  Room room;
   for (const msg::EditOp& change : request.ops()) {
     if (const std::string wrong = apply(next, change, room, reply); !wrong.empty()) {
       refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT, wrong);
       reply.clear_assigned();
       return std::nullopt;
     }
+  }
+  // Without its keys, which no edit adds to. So a mission that expands is never past it.
+  if (size_of(next.def.root) > kMaxSize) {
+    refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
+           "the mission's port bindings would take more than 4 MiB");
+    reply.clear_assigned();
+    return std::nullopt;
   }
   auto tree = compile(next.def, *registry_);
   if (!tree) {
@@ -210,9 +217,24 @@ std::string Trees::inlined(NodeDef& node) const {
   return {};
 }
 
-// One op on the draft. An insert uses up `room`, in nodes. Returns what is wrong with it, or
-// nothing.
-std::string Trees::apply(Draft& next, const msg::EditOp& change, std::size_t& room,
+std::string Trees::Room::take(const NodeDef& added) {
+  if (!fits(added, nodes) && nodes == 0) {
+    return "an edit adds at most " + std::to_string(kMaxNodes) + " nodes";
+  }
+  return take(size_of(added));
+}
+
+std::string Trees::Room::take(std::size_t size) {
+  if (size > bytes) {
+    return "an edit adds at most 4 MiB of port bindings";
+  }
+  bytes -= size;
+  return {};
+}
+
+// One op on the draft. What it adds uses up `room`, and is not copied into the draft if there
+// is too little. Returns what is wrong with it, or nothing.
+std::string Trees::apply(Draft& next, const msg::EditOp& change, Room& room,
                          msg::EditTreeReply& reply) const {
   NodeDef& root = next.def.root;
   if (change.has_set()) {
@@ -223,6 +245,11 @@ std::string Trees::apply(Draft& next, const msg::EditOp& change, std::size_t& ro
     const auto binding = nodes_.read(node->type, change.set().binding());
     if (!binding) {
       return "set: " + binding.error();
+    }
+    if (const std::string wrong =
+            room.take(change.set().binding().port().size() + size_of(*binding));
+        !wrong.empty()) {
+      return "set: " + wrong;
     }
     node->ports.erase(change.set().binding().port());
     if (!std::holds_alternative<Unbound>(*binding)) {
@@ -240,8 +267,8 @@ std::string Trees::apply(Draft& next, const msg::EditOp& change, std::size_t& ro
     if (const std::string wrong = inlined(*node); !wrong.empty()) {
       return "insert: " + wrong;
     }
-    if (!fits(*node, room) && room == 0) {
-      return "insert: an edit adds at most " + std::to_string(kMaxNodes) + " nodes";
+    if (const std::string wrong = room.take(*node); !wrong.empty()) {
+      return "insert: " + wrong;
     }
     number(*node, next, reply.mutable_assigned());
     const std::size_t position =

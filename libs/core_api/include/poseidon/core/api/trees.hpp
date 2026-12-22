@@ -54,11 +54,20 @@ class Trees {
   const Draft* draft(std::uint32_t wanted, msg::ReplyHeader& refusal);
 
  private:
+  // What one edit may still add. What a later op takes away again is not given back.
+  struct Room {
+    std::size_t nodes = kMaxNodes;
+    std::size_t bytes = kMaxSize;  // of port bindings
+    // Uses it up. Returns what there is too little of, or nothing.
+    std::string take(const NodeDef& added);
+    std::string take(std::size_t size);
+  };
+
   // The ID of a revision, given at its first use.
   std::uint32_t library_id(const Revision& tree);
   void show(msg::SavedTree& listed, const Revision& tree);
   [[nodiscard]] std::string inlined(NodeDef& node) const;
-  std::string apply(Draft& next, const msg::EditOp& change, std::size_t& room,
+  std::string apply(Draft& next, const msg::EditOp& change, Room& room,
                     msg::EditTreeReply& reply) const;
 
   const Registry* registry_;

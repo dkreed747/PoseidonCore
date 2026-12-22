@@ -309,6 +309,9 @@ message GetTreeReply {
 // A literal that its port's type cannot read, a list for a struct or a field too many, is
 // INVALID_ARGUMENT, and `message` starts with the op: `set: port 'at' ...`. One that reads but
 // does not fit, or fails the port's check, is the compiler's VALIDATION_FAILED: `node 4 (Fly):`.
+//
+// A mission's port bindings take at most about 4 MiB, and one edit adds at most as much, with its
+// subtrees written out. An edit past that is INVALID_ARGUMENT, and changes nothing.
 message SetPort {
   uint32 node = 1;
   PortBinding binding = 2;

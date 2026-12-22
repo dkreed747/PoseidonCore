@@ -18,10 +18,16 @@ struct Leg : Action {
   Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
 };
 
+struct Say : Action {
+  Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
+  In<std::string> text{this, "text", "", std::string{}};
+};
+
 Registry nodes() {
   Registry registry;
   add_composites(registry);
   registry.add<Leg>("Leg", "");
+  registry.add<Say>("Say", "");
   return registry;
 }
 
@@ -35,13 +41,44 @@ struct MemoryStore : Store {
 struct TreesTest : testing::Test {
   TreesTest() { save(0); }
   void save(std::uint32_t flying) {
+    mission = save("tree: route\nroot: { type: Sequence, children: [{ type: Leg }] }\n", flying);
+  }
+  std::uint32_t save(const std::string& file, std::uint32_t flying) {
     msg::SaveTreeRequest request;
-    request.set_file(
-        "poseidon: 1\ntree: route\nroot: { type: Sequence, children: [{ type: Leg }] }\n");
-    msg::SaveTreeReply reply;
-    trees.save(request, reply, flying);
-    ASSERT_EQ(reply.header().code(), msg::RESULT_CODE_OK) << reply.header().message();
-    mission = reply.tree().library_id();
+    request.set_file("poseidon: 1\n" + file);
+    msg::SaveTreeReply saved;
+    trees.save(request, saved, flying);
+    EXPECT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
+    return saved.tree().library_id();
+  }
+  // Saves the subtree `Chorus`: 21 nodes that take 1.2 MB, from a file of 60 KB.
+  void save_chorus() {
+    std::string file =
+        "tree: Chorus\nkind: subtree\ninterface: { inputs: { text: { type: string, "
+        "default: " +
+        std::string(60'000, 'a') + " } } }\nroot:\n  type: Sequence\n  children:\n";
+    for (int part = 0; part < 20; ++part) {
+      file += "    - { type: Say, ports: { text: $text } }\n";
+    }
+    save(file, 0);
+  }
+  // An edit of the revision there is now: takes these nodes out, then adds `type` so many times.
+  std::optional<api::Trees::Edit> change(const std::vector<std::uint32_t>& out, int times,
+                                         const std::string& type) {
+    msg::EditTreeRequest request;
+    request.set_library_id(mission);
+    request.set_base_revision(revision());
+    for (const std::uint32_t node : out) {
+      request.add_ops()->mutable_remove()->set_node(node);
+    }
+    for (; times > 0; --times) {
+      msg::InsertNode& insert = *request.add_ops()->mutable_insert();
+      insert.set_parent(1);
+      insert.mutable_node()->set_type(type);
+    }
+    EXPECT_LT(request.ByteSizeLong(), 2048);
+    reply.Clear();
+    return trees.edit(request, reply);
   }
   // An edit of the revision there is now, that adds one leg for each parent.
   std::optional<api::Trees::Edit> add_legs(const std::vector<std::uint32_t>& parents) {
@@ -111,6 +148,54 @@ TEST_F(TreesTest, RefusesAnEditThatAddsTooManyNodesThoughItTakesThemAwayAgain) {
   }
   EXPECT_FALSE(trees.edit(request, reply));
   EXPECT_EQ(reply.header().message(), "insert: an edit adds at most 10000 nodes");
+}
+
+TEST_F(TreesTest, RefusesTheEditThatMakesAMissionTooLargeAndStillTakesOneThatDoesNot) {
+  save_chorus();
+  std::vector<std::uint32_t> added;
+  for (int times = 0; times < 3; ++times) {
+    const auto edit = change({}, 1, "Chorus");
+    if (!edit) {
+      FAIL() << reply.header().message();
+    }
+    added.push_back(reply.assigned(0));
+    trees.keep(mission, edit->draft);
+  }
+  const std::string before = now().SerializeAsString();
+  EXPECT_FALSE(change({}, 1, "Chorus"));
+  EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_EQ(reply.header().message(), "the mission's port bindings would take more than 4 MiB");
+  EXPECT_EQ(reply.assigned_size(), 0);
+  EXPECT_EQ(reply.revision(), 4);
+  EXPECT_EQ(now().SerializeAsString(), before);
+
+  EXPECT_TRUE(change({added[0]}, 1, "Chorus"));  // one in the place of another
+  EXPECT_TRUE(change({added[0]}, 0, ""));
+}
+
+// The request is small, and what it names is not: 100 times 1.2 MB. The op that passes the limit is
+// refused, not the edit once all of it is in memory.
+TEST_F(TreesTest, RefusesASmallEditAtTheInsertWhoseSubtreesAreTooLarge) {
+  save_chorus();
+  EXPECT_FALSE(change({}, 100, "Chorus"));
+  EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_EQ(reply.header().message(), "insert: an edit adds at most 4 MiB of port bindings");
+  EXPECT_EQ(reply.assigned_size(), 0);
+  EXPECT_EQ(revision(), 1);
+}
+
+TEST_F(TreesTest, CountsWhatAnEditSets) {
+  msg::EditTreeRequest request;
+  request.set_library_id(mission);
+  request.set_base_revision(1);
+  for (int times = 0; times < 5; ++times) {
+    msg::SetPort& set = *request.add_ops()->mutable_set();
+    set.set_node(2);
+    set.mutable_binding()->set_port("text");
+    set.mutable_binding()->set_key(std::string(1'000'000, 'k'));
+  }
+  EXPECT_FALSE(trees.edit(request, reply));
+  EXPECT_EQ(reply.header().message(), "set: an edit adds at most 4 MiB of port bindings");
 }
 
 TEST_F(TreesTest, DropsTheEditsOfAMissionSavedAgainUnlessItFlies) {
