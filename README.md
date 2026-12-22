@@ -205,13 +205,14 @@ has how every type is written.
 | `apps/poseidon-core/` | The runtime executable |
 | `libs/core_engine/` | The engine and the plugin loader |
 | `libs/core_library/` | What outlives the Core. The mission library: revisions, pins, `save` and the folder that keeps them. The restart record |
+| `libs/core_team/` | The frame that Cores exchange over a link |
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
 | `plugins/example/` | The plugins of the docs site's guide, to copy: the smallest one, and a winch with its own Io. Not in the image |
 | `plugins/sim/` | The simulated vehicle, underwater or on the surface, prebuilt into the image. See `docs/platform.md` |
 | `plugins/holoocean/` | A vehicle in HoloOcean: the platform adapter and the bridge beside the simulator. Not in the image |
 | `plugins/marine/` | The marine domain: the header of keys and types that the plugins of every vehicle at sea share. Not loaded by the Core |
 | `plugins/uuv/` | The UUV domain: the marine one and depth. Not loaded by the Core |
-| `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter, RunPayload and the PlatformReady guard, built for an underwater and for a surface vehicle, prebuilt into the image |
+| `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter, RunPayload and the guards PlatformReady and BatteryAboveReserve, built for an underwater and for a surface vehicle, and InsideDepthBand for an underwater one, prebuilt into the image |
 | `libs/core_yaml/` | Mission and platform files |
 | `libs/triton/` | The API's messages, one `.proto` file |
 | `libs/core_api/` | The API server: Triton over Zenoh, answered on a thread of its own |

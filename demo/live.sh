@@ -21,6 +21,13 @@ $poseidon cores
 $poseidon nodes
 $poseidon trees
 $poseidon start hop --watch    # a short mission, followed to its end
+# Ctrl-C in its terminal ends a client that follows, and the mission flies on.
+$poseidon start demo --watch &
+sleep 5
+$compose kill --signal INT poseidon
+if wait $!; then exit 1; fi
+$poseidon state | grep 'demo running'
+$poseidon stop
 $poseidon take                 # station-1 holds control
 $poseidon start demo --watch & # the long one, followed until an operator stops it
 sleep 5

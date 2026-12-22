@@ -53,6 +53,8 @@ services:
     image: poseidon-core
     profiles: [cli]
     entrypoint: poseidon
+    # Without it the client is process 1, which Linux does not let Ctrl-C end.
+    init: true
     environment:
       # The Cores it reaches: the first one, or with CLIENT=team.json5 every one listed there.
       ZENOH_CONFIG: /etc/poseidon/${CLIENT:-client.json5}
