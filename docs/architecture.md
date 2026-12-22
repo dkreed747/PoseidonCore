@@ -68,10 +68,11 @@ flowchart LR
 
 | Thread | Does | Meets the tick thread at |
 | --- | --- | --- |
-| Tick (main) | Answers API requests, ticks the tree, sends commands, publishes | |
-| Watchdog | Ends the process when the tick stops beating | An atomic counter |
+| Tick (main) | Applies the API's orders, ticks the tree, sends commands, publishes | |
+| API | Reads requests, checks authority, compiles, writes to disk, answers | `Exchange`, one mutex: orders one way, outcomes and a snapshot back |
+| Watchdog | Ends the process when the tick or the API thread stops beating | An atomic counter each |
 | An Io's own | Pushes telemetry | `Engine::push`, one mutex |
-| Zenoh's | Receive requests into channels | The channels, read by the tick thread |
+| Zenoh's | Receive requests, refuse what is too large or too much | `Exchange`: a stop goes straight to the tick |
 
 CI runs every test under AddressSanitizer with UndefinedBehaviorSanitizer and under
 ThreadSanitizer.
@@ -89,7 +90,6 @@ that matter to someone who read them.
 | Subtree expansion inside the compiler | `expand` runs before `compile` | The compiler, the engine and node IDs did not change |
 | A configuration component, settings over the API | The platform file's `core:` map, read at start | No client has needed to change a setting live |
 | The Core waits for the platform to report its identity | `id` and `name` in the platform file | No platform reports one yet |
-| An API thread | Requests wait in channels and are answered on the tick thread | Decided: an API thread, ADR 0008 |
 | `Parallel` succeeds on all, any or a subset | On all, or on as many as `successes` says. `failures` ends it on so many failures | Decided: any and some. That it is a count is a default |
 | A live edit keeps a node whose chain of parents is unchanged | It keeps every node whose ID and type are still there | The Core holds each node's progress |
 | Write-conflict mode is a setting | A second write to a command key in a tick is refused, unless the first writer has ended and the next step takes over (ADR 0009, row 10b) | One rule to learn |
@@ -116,12 +116,12 @@ flowchart LR
 | --- | --- | --- | --- |
 | 1 to 3 | Types. **Built**, but for `set`, `map` (#40) and `expected` (#39, with 5) | 0004 | Every later contract carries typed values |
 | 4, 5 | Mission identity. **Built**: hash, store, save over the API. Next: node paths | 0005 | Resume and peer tasking name a mission by hash |
-| 6 | API thread | 0008 | Save compiles and writes to disk, which the tick must not pay for |
+| 6 | API thread. **Built** | 0008 | Save compiles and writes to disk, which the tick must not pay for |
 | 7 | Authority | 0003 | Constraints need a supervisor |
 | 8 | Constraints | 0006 | Removes `PlatformReady` and `max_seconds` from where they are |
 | 9 | State machine | 0007 | Needs the constraints (all hold to return) and the saved mission as flown |
 
 ## Not built
 
-Multi-agent (ADR 0002, with links and the mesh in 0019 and the API over them in 0020), the types `set`, `map` (#40) and `expected` (#39), and build order 4 to 9.
+Multi-agent (ADR 0002, with links and the mesh in 0019 and the API over them in 0020), the types `set`, `map` (#40) and `expected` (#39), and build order 4 to 9 but for 6.
 The HoloOcean adapter was built ahead of its place, after build order 3: `plugins/holoocean`.

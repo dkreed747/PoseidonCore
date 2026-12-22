@@ -12,7 +12,9 @@ flowchart LR
   tree --> out["3. Every Io sends<br/>the command keys"] --> events["4. Hand the tick's<br/>events to the sink"]
 ```
 
-- One thread runs all four steps. A node, an Io's `send` and the API's requests never overlap.
+- One thread runs all four steps, applies what a client commands between two ticks, and makes the
+  nodes. So a node and an Io's `send` never overlap. A port's check is asked on the API's thread
+  too, for a literal, while nodes tick: it must not touch anything they share.
 - `Engine::push` is the only call another thread may make. The latest sample per key wins.
   `EngineThreads.LatchesTelemetryPushedFromAnotherThread`
 - A node sees one time for the whole tick, `ctx.now()`. Served, it is the steady clock at the

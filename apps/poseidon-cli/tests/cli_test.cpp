@@ -466,6 +466,7 @@ TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {
   const Core other{"other.yaml", CLI_DIR "/peer.json5"};
   await("--core " TWIN " state", "idle");
   await("--core " OTHER " state", "idle");
+  await("--core auv1 state", "idle");  // a router takes a second to know them all
   for (const char* several : {"trees", "--core auv2 stop"}) {
     const auto [code, printed] = poseidon(several);
     EXPECT_EQ(code, 1);

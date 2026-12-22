@@ -11,7 +11,7 @@
 
 namespace poseidon::api {
 namespace {
-constexpr int kMaxOps = 256;  // in one edit, each of which walks the tree on the tick thread
+constexpr int kMaxOps = 256;  // in one edit, each of which walks the tree while other requests wait
 
 // Gives an ID to every node at or below `node` that has none, depth first.
 void number(NodeDef& node, Draft& draft, google::protobuf::RepeatedField<std::uint32_t>* given) {

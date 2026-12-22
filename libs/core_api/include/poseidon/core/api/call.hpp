@@ -27,12 +27,14 @@ struct Call {
   static const msg::Operation& label() {
     return Request::descriptor()->options().GetExtension(msg::operation);
   }
-  // Of the payload.
+  // Of all the client sent, whether the Core reads it or not: the query holds it until its end.
   [[nodiscard]] std::size_t bytes() const {
     const auto payload = query.get_payload();
-    return payload ? payload->get().size() : 0;
+    const auto attachment = query.get_attachment();
+    return (payload ? payload->get().size() : 0) + (attachment ? attachment->get().size() : 0) +
+           query.get_parameters().size();
   }
-  // Whether the payload is one the operation takes. If not, says so to the client: nothing larger
+  // Whether it is no more than the operation takes. If not, says so to the client: nothing larger
   // is read.
   bool fits() {
     if (bytes() <= label().request_max()) {

@@ -209,13 +209,15 @@ Tree configure(Engine& engine, const Config& config, const Registry& registry,
   return fallback;
 }
 
-// Ends the process when the tick thread stops ticking. A node or an output that blocks would
-// otherwise leave a Core that commands nothing and answers nobody, a stop included, while it
-// still looks alive. The abort hands over to what can act: the platform's command timeout and the
-// container's restart policy. It looks twice, half the limit apart, so a process that was itself
-// suspended and has just woken is not taken for a hung tick: the abort comes 1 to 1.5 limits
-// after the last tick. Make it before the engine. It then waits for the first tick, so a slow
-// start is not a hang, and it still watches while the engine stops its nodes on the way out.
+// Ends the process when the tick thread stops ticking, or the API's thread stops serving. A node or
+// an output that blocks would otherwise leave a Core that commands nothing and stops for nobody,
+// while it still looks alive. The abort hands over to what can act: the platform's command timeout
+// and the container's restart policy. It looks twice, half the limit apart, so a process that was
+// itself suspended and has just woken is not taken for a hung tick: the abort comes 1 to 1.5 limits
+// after the last tick. The API's thread has five times as long: it waits for the disk, which may be
+// slow, and the mission flies on and can be stopped without it. Make it before the engine. It then
+// waits for the first tick, so a slow start is not a hang, and it still watches while the engine
+// stops its nodes on the way out.
 class Watchdog {
  public:
   // `config` may set the limit, in seconds without a tick, as the core setting `watchdog_seconds`.
@@ -231,7 +233,9 @@ class Watchdog {
   // In seconds.
   [[nodiscard]] double limit() const { return limit_; }
   // Call once a tick.
-  void beat() { ++beats_; }
+  void beat() { ++tick_; }
+  // Call on the API's thread, between two requests. A headless flight never does.
+  void beat_api() { ++api_; }
 
  private:
   static constexpr double kLeast = 5 * kTickSeconds;  // a look must span several ticks
@@ -241,22 +245,32 @@ class Watchdog {
     std::mutex mutex;
     std::condition_variable_any ended;
     std::unique_lock lock{mutex};
-    std::uint64_t seen = 0;
-    int missed = 0;
+    struct Watched {
+      const std::atomic<std::uint64_t>* beats;
+      std::string_view name;
+      int most;  // looks in a row, half a limit apart, that may find no new beat
+      std::uint64_t seen = 0;
+      int missed = 0;
+    };
+    std::array watched{Watched{.beats = &tick_, .name = "tick", .most = 2},
+                       Watched{.beats = &api_, .name = "API", .most = 10}};
     while (!ended.wait_for(lock, stop, std::chrono::duration<double>{limit_ / 2},
                            [&stop] { return stop.stop_requested(); })) {
-      missed = seen != 0 && beats_ == seen ? missed + 1 : 0;
-      seen = beats_;
-      if (missed == 2) {
-        std::cerr << "poseidon-core: no tick for " << limit_
-                  << " s, the tick thread has hung. Aborting\n";
-        std::abort();
+      for (auto& [beats, name, most, seen, missed] : watched) {
+        missed = seen != 0 && *beats == seen ? missed + 1 : 0;
+        seen = *beats;
+        if (missed == most) {
+          std::cerr << "poseidon-core: no beat of the " << name << " thread for "
+                    << most * limit_ / 2 << " s, it has hung. Aborting\n";
+          std::abort();
+        }
       }
     }
   }
 
   double limit_ = 0;
-  std::atomic<std::uint64_t> beats_{0};
+  std::atomic<std::uint64_t> tick_{0};
+  std::atomic<std::uint64_t> api_{0};
   std::jthread thread_;  // last, so it stops before what it reads
 };
 
@@ -592,7 +606,8 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
   }
-  Api api{registry, missions, identity, fallback, watchdog.limit()};
+  Api api{registry, missions,         identity,
+          fallback, watchdog.limit(), [&watchdog] { watchdog.beat_api(); }};
   Record record{config, path};
   watchdog.beat();  // from here a start that hangs, in a fallback node's constructor, is ended
   recover(engine, record);
@@ -606,11 +621,12 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   using Clock = std::chrono::steady_clock;
   const std::chrono::duration<double> period{kTickSeconds};
   const auto begin = Clock::now();
+  double now = 0;
   for (std::int64_t due = 1; !g_ended; ++due) {
     std::this_thread::sleep_until(begin + due * period);
     watchdog.beat();
-    api.serve(engine);
-    const double now = std::chrono::duration<double>{Clock::now() - begin}.count();
+    api.apply(engine);
+    now = std::chrono::duration<double>{Clock::now() - begin}.count();
     const std::optional<Status> result = engine.tick(now);
     // The record names what flies: the mission, also while the fallback tree flies after it. It
     // is written before the tick is published, so a mission a client saw running is on record.
@@ -628,6 +644,8 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
       due = current;
     }
   }
+  engine.stop();       // the vehicle first: the API may still be busy with a slow save
+  engine.tick(now);    // tells every Io that nobody commands any more
   record.keep("", 0);  // told to end, the Core stops the mission itself: nothing was interrupted
 }
 

@@ -204,7 +204,7 @@ has how every type is written.
 | `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter, RunPayload and the PlatformReady guard, built for an underwater and for a surface vehicle, prebuilt into the image |
 | `libs/core_yaml/` | Mission and platform files |
 | `libs/triton/` | The API's messages, one `.proto` file |
-| `libs/core_api/` | The API server: Triton over Zenoh, answered on the tick thread |
+| `libs/core_api/` | The API server: Triton over Zenoh, answered on a thread of its own |
 | `libs/triton_zenoh/` | The client's half of the API: discovery, request headers, timeouts, retries |
 | `apps/poseidon-cli/` | `poseidon`, the command-line client |
 | `demo/` | The demo mission, one for a surface vehicle, their subtrees, its fallback tree, its ocean, the missions of the docs site's guide, the plot script and the compose file that runs them |
