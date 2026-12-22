@@ -138,8 +138,11 @@ class Sim final : public poseidon::Io {
       throw std::invalid_argument("sim: setting 'detector_range' needs 'geo_origin'");
     }
     const auto target = from_value<std::optional<sim::Target>>(set_.at("target"));
-    if (target && range > 0) {
-      detector_.emplace(*target, range);
+    if (target) {
+      const sim::Detector detector{*target, range};  // refuses a target that cannot be
+      if (range > 0) {
+        detector_ = detector;
+      }
     }
     move(0);
   }
