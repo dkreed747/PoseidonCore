@@ -2,7 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <string>
 #include <vector>
@@ -112,14 +114,14 @@ struct TreesTest : testing::Test {
     reply.Clear();
     return trees.edit(request, reply);
   }
-  msg::TreeDefinition now() {
+  [[nodiscard]] msg::TreeDefinition now() const {
     msg::GetTreeRequest request;
     request.set_library_id(mission);
     msg::GetTreeReply got;
     trees.get(request, got);
     return got.tree();
   }
-  std::uint32_t revision() { return now().revision(); }
+  [[nodiscard]] std::uint32_t revision() const { return now().revision(); }
 
   Registry registry = nodes();
   MemoryStore store;
@@ -279,6 +281,46 @@ TEST_F(TreesTest, GivesNoRevisionTwiceSoAnEditOfDroppedOnesIsStale) {
     EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_STALE_REVISION);
     EXPECT_EQ(reply.revision(), 5);
   }
+}
+
+TEST_F(TreesTest, KeepsTheEditsOfSoManyMissionsAndRefusesAnotherOne) {
+  std::vector<std::uint32_t> missions;
+  const auto route = [](std::size_t number) {
+    return std::format("tree: route{}\nroot: {{ type: Sequence, children: [{{ type: Leg }}] }}\n",
+                       number);
+  };
+  for (std::size_t number = 0; number < 2 * api::kMaxEdited; ++number) {
+    missions.push_back(save(route(number), 0));
+    mission = missions.back();
+    EXPECT_EQ(now().root().children_size(), 1);  // read, which takes none of the places
+  }
+  const auto edit_one = [&](std::size_t number) {
+    mission = missions[number];
+    const auto edit = add_legs({1});
+    if (edit) {
+      trees.keep(mission, edit->draft);
+    }
+    return edit.has_value();
+  };
+  for (std::size_t number = 0; number < api::kMaxEdited; ++number) {
+    EXPECT_TRUE(edit_one(number)) << reply.header().message();
+  }
+  EXPECT_FALSE(edit_one(api::kMaxEdited));
+  EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_TRUE(reply.header().message().starts_with(
+      "this Core keeps the edits of at most 16 missions, and has those of route0@"))
+      << reply.header().message();
+  EXPECT_EQ(revision(), 1);  // it still reads, and starts, as it was saved
+
+  // All the edits are there, with their node IDs, and each mission takes more.
+  for (std::size_t number = 0; number < api::kMaxEdited; ++number) {
+    mission = missions[number];
+    EXPECT_EQ(revision(), 2);
+    EXPECT_EQ(now().root().children(0).id(), 3);
+    EXPECT_TRUE(edit_one(number));
+  }
+  save(route(0), 0);  // drops its edits, and so makes room
+  EXPECT_TRUE(edit_one(api::kMaxEdited)) << reply.header().message();
 }
 
 }  // namespace

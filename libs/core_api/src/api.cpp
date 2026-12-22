@@ -387,10 +387,11 @@ struct ApiSide {
     return Step<msg::EditTreeReply>{.command = std::move(live), .then = std::move(then)};
   }
 
+  // NOLINTNEXTLINE(readability-make-member-function-const): `command` takes one that may change it
   std::optional<Step<msg::StartMissionReply>> start(const msg::StartMissionRequest& request,
                                                     msg::StartMissionReply& reply) {
-    const api::Draft* mission = trees.draft(request.library_id(), *reply.mutable_header());
-    if (mission == nullptr) {
+    const auto mission = trees.draft(request.library_id(), *reply.mutable_header());
+    if (!mission) {
       return std::nullopt;
     }
     reply.set_revision(mission->revision);

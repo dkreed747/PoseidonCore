@@ -138,7 +138,7 @@ void Trees::save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply,
   }
 }
 
-const Draft* Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusal) {
+std::optional<Draft> Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusal) const {
   const TreeDef* mission =
       wanted - 1 < saved_.size() ? &library_->trees().at(saved_[wanted - 1].tree.key()) : nullptr;
   if (mission == nullptr) {
@@ -146,20 +146,28 @@ const Draft* Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusal) {
   } else if (mission->interface) {
     refuse(refusal, msg::RESULT_CODE_WRONG_KIND, "'" + mission->name + "' is a subtree");
   } else if (const auto found = drafts_.find(wanted); found != drafts_.end()) {
-    return &found->second;
+    return found->second;
   } else if (auto whole = expand(*mission, library_->trees(), *registry_); !whole) {
     invalid(refusal, whole.error());
   } else {
-    Draft& made = drafts_[wanted];
-    made.def = *std::move(whole);
+    Draft made{.def = *std::move(whole)};
     number(made.def.root, made, nullptr);
-    return &made;
+    return made;
   }
-  return nullptr;
+  return std::nullopt;
 }
 
-void Trees::get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) {
-  if (const Draft* mission = draft(request.library_id(), *reply.mutable_header())) {
+std::string Trees::edited() const {
+  std::string all;
+  for (const auto& entry : drafts_) {
+    const Revision& tree = saved_[entry.first - 1].tree;
+    all += (all.empty() ? "" : ", ") + tree.key().substr(0, tree.name.size() + 7);
+  }
+  return all;
+}
+
+void Trees::get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) const {
+  if (const auto mission = draft(request.library_id(), *reply.mutable_header())) {
     reply.mutable_tree()->set_name(mission->def.name);
     reply.mutable_tree()->set_library_id(request.library_id());
     reply.mutable_tree()->set_revision(mission->revision);
@@ -169,8 +177,8 @@ void Trees::get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) {
 
 std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
                                        msg::EditTreeReply& reply) {
-  const Draft* mission = draft(request.library_id(), *reply.mutable_header());
-  if (mission == nullptr) {
+  auto mission = draft(request.library_id(), *reply.mutable_header());
+  if (!mission) {
     return std::nullopt;
   }
   reply.set_revision(mission->revision);  // unless the edit applies: also the one to read
@@ -182,12 +190,20 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
   if (request.ops_size() == 0) {  // nothing to do is no new revision
     return std::nullopt;
   }
-  Draft next = *mission;
   if (request.ops_size() > kMaxOps) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
            "an edit has at most 256 ops");
     return std::nullopt;
   }
+  if (drafts_.size() >= kMaxEdited && !drafts_.contains(request.library_id())) {
+    refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
+           std::format("this Core keeps the edits of at most {} missions, and has those of {}. "
+                       "Save one that does not fly again as it was, which drops its edits. A "
+                       "restart of the Core drops them all",
+                       kMaxEdited, edited()));
+    return std::nullopt;
+  }
+  Draft next = *std::move(mission);
   Room room;
   for (const msg::EditOp& change : request.ops()) {
     std::string wrong = apply(next, change, room, reply);
