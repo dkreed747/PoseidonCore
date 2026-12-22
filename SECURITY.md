@@ -12,6 +12,6 @@ a week.
 
 ## Not a vulnerability
 
-The Zenoh API has no authentication or encryption yet, so anyone who can reach the router can
-command the Core. Run it on a trusted network only. Signing is tracked in
+The Zenoh API has no authentication or encryption yet, so anyone who can reach a Core's router
+can command that Core. Run it on a trusted network only. Signing is tracked in
 [#56](https://github.com/dkreed747/poseidoncore/issues/56).

@@ -31,6 +31,8 @@ struct TreeDef {
   NodeDef root;
   // Set on a subtree: the ports it shows the tree that uses it. A mission has none.
   std::optional<std::vector<Port>> interface = std::nullopt;
+  // Set when its file is no tree: why. The name is taken all the same, and expand refuses it.
+  std::optional<std::string> refused = std::nullopt;
   bool operator==(const TreeDef&) const = default;
 };
 
@@ -43,11 +45,14 @@ inline constexpr std::size_t kMaxDepth = 100;
 // tree, down to every subtree in it.
 struct Revision {
   std::string name;
-  std::uint64_t hash = 0;  // 0: not saved, as it or a subtree it uses does not compile
-  // What a node names it by: `LoiterFor@3fa9c2e1b0d4c7a8`, or the name alone if it is not saved.
+  std::string hash;  // 32 bytes. Empty: not saved, as it or a subtree it uses does not compile
+  // What a node names it by: `LoiterFor@` and the 64 hex digits, or the name alone if it is not
+  // saved.
   [[nodiscard]] std::string key() const;
   bool operator==(const Revision&) const = default;
 };
+// Bytes as text, two lowercase hex digits each.
+std::string hex(std::string_view bytes);
 // The name in a revision's key: `LoiterFor`. Of any other text, the text.
 std::string_view tree_name(std::string_view key);
 
@@ -60,6 +65,10 @@ using Library = std::map<std::string, TreeDef, std::less<>>;
 // `key` is the type of the key a Ref names, null when nothing declares that key.
 std::expected<Binding, std::string> fit_binding(const Port& port, const Binding& binding,
                                                 const Type* key);
+
+// About what a binding takes in memory: 16 bytes for each value in it, and its text
+// or its key's name.
+std::size_t size_of(const Binding& binding);
 
 // The mission with every node whose type names a saved subtree replaced by that subtree's nodes,
 // or every reason it cannot be. The result is an ordinary mission for compile. Inside a subtree a

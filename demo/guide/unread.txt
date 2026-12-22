@@ -1,0 +1,4 @@
+guide/unread.yaml is not valid:
+  line 8: node 1 (MoveToWaypoint): has a bad field 'port'
+  line 10: node 2 (MoveToWaypoint): port 'target' has $nav.depth inside a list or a map. A $key binds a whole port, not a field or an item of one. A string that starts with $ is written $$
+  line 11: node 3 (): has no 'type'

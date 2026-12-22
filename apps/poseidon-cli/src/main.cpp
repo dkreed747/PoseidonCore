@@ -12,6 +12,7 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -105,17 +106,30 @@ std::string shown(const msg::SavedTree& tree) {
   return key(tree).substr(0, tree.name().size() + 7);
 }
 
+// Whether the client's Zenoh file lists more than one endpoint, so more than one Core. Any form
+// but a plain list counts as several.
+bool lists_several() {
+  if (std::getenv("ZENOH_CONFIG") == nullptr) {
+    return false;
+  }
+  const auto read = poseidon::binding_from_yaml(zenoh::Config::from_env().get("connect/endpoints"));
+  const auto* value = read ? std::get_if<poseidon::Value>(&*read) : nullptr;
+  const auto* list = value != nullptr ? std::get_if<poseidon::List>(value) : nullptr;
+  return list == nullptr || list->size() > 1;
+}
+
 // What a command works with: the session, and the Core that --core chose.
 struct Cli {
   // The key prefix of the Core the commands go to: the one --core names, by name or by ID, or
-  // the only one that answers.
+  // the only one there is. One that answers alone among several listed is not that: the others
+  // may be out of reach, and a stop meant for one of them must not stop this one.
   const std::string& core() {
     if (!prefix.empty()) {
       return prefix;
     }
     std::string names;
     int matches = 0;
-    for (const msg::GetIdentityReply& found : client.cores()) {
+    for (const msg::GetIdentityReply& found : client.cores(wanted)) {
       const std::string name = found.participant_name();
       const std::string uuid = uuid_text(found.participant_id());
       names += std::format(" {} ({})", name, uuid);
@@ -127,12 +141,16 @@ struct Cli {
     if (names.empty()) {
       throw std::runtime_error("no Core answers");
     }
-    if (matches != 1) {
+    if (matches == 0) {
+      throw std::runtime_error("no Core is '" + wanted + "'. There is" + names);
+    }
+    if (matches > 1) {
       throw std::runtime_error(
-          (matches == 0
-               ? "no Core is '" + wanted + "'. There is"
-               : "several Cores answer. Choose one with --core, by ID if two share a name:") +
-          names);
+          "several Cores answer. Choose one with --core, by ID if two share a name:" + names);
+    }
+    if (wanted.empty() && lists_several()) {
+      throw std::runtime_error("$ZENOH_CONFIG lists several Cores. Choose one with --core. Only" +
+                               names + " answers");
     }
     return prefix;
   }
@@ -177,8 +195,9 @@ struct Cli {
     if (found == all.end()) {
       throw std::runtime_error("no saved tree is '" + tree + "'. `poseidon trees` lists them");
     }
-    if (exact && std::ranges::count_if(all, named) > 1) {
-      throw std::runtime_error("several revisions are '" + tree + "'. Give more of the hash");
+    if (const auto next = std::find_if(found + 1, all.end(), named); exact && next != all.end()) {
+      throw std::runtime_error(
+          std::format("several revisions are '{}': {}, {}", tree, key(*found), key(*next)));
     }
     return *found;
   }
@@ -374,6 +393,40 @@ int types(Cli& cli, Args /*args*/) {
 int trees(Cli& cli, Args /*args*/) {
   for (const msg::SavedTree& tree : cli.library()) {
     std::cout << std::format("{}  {}  {}\n", tree.library_id(), word(tree.kind()), shown(tree));
+  }
+  return 0;
+}
+
+int save(Cli& cli, Args args) {
+  std::ifstream file{args[0]};
+  if (!file || std::filesystem::is_directory(args[0])) {
+    throw std::runtime_error("cannot read " + args[0]);
+  }
+  msg::SaveTreeRequest request;
+  request.set_file(std::string{std::istreambuf_iterator<char>{file}, {}});
+  const auto reply = cli.call<msg::SaveTreeReply, msg::SaveTreeRequest>("library/save", request);
+  std::cout << shown(reply.tree()) << " is saved\n";
+  if (reply.tree().revision() > 1) {
+    std::cerr << "poseidon: it is flying with edits, and a start flies them again. Once it has "
+                 "ended, save the file again to drop them\n";
+  }
+  return 0;
+}
+
+int get_file(Cli& cli, Args args) {
+  const msg::SavedTree tree = cli.saved(args[0]);
+  if (tree.hash().empty()) {
+    throw std::runtime_error("the file of '" + args[0] +
+                             "' does not compile, so it is not saved. " +
+                             "If older revisions are, `poseidon trees` has their name@hash");
+  }
+  msg::GetSavedTreeRequest request;
+  request.set_hash(tree.hash());
+  std::cout
+      << cli.call<msg::GetSavedTreeReply, msg::GetSavedTreeRequest>("library/get", request).file();
+  if (tree.revision() > 1) {
+    std::cerr << "poseidon: this file is without the edits made since the Core started. "
+                 "`poseidon tree` prints them\n";
   }
   return 0;
 }
@@ -730,7 +783,10 @@ constexpr std::array kCommands{
     Command{"types", types,
             "lists the structs and enums a port takes, with their fields and defaults"},
     Command{"trees", trees,
-            "lists the saved trees, newest revision first: library ID, kind, name@hash"},
+            "lists the saved trees, newest revision first: library ID, which holds until the\n"
+            "                          Core restarts, kind, name@hash"},
+    Command{"save <file>", save, "saves a mission file as the newest revision of its tree"},
+    Command{"get <tree>", get_file, "prints the mission file of a saved tree, as `save` takes it"},
     Command{"start <tree> [--watch]", start,
             "starts a saved mission, by name, name@hash or ID. --watch follows it to its end"},
     Command{"stop", stop, "stops the mission, or the fallback tree. The operator's stop"},

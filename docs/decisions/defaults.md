@@ -21,7 +21,11 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| Hash of a mission | 64 bits, FNV-1a, as for a type. Good against accidents only: someone who may save can make two missions with one hash | SHA-256, 32 bytes wherever a mission is named. To decide before a hash is signed (#56) or a peer starts by one: changing it renames every saved revision |
+| Where revisions are kept | `library/` in the `state` folder. Without `state` the files are in memory only, and a client's save is refused | A setting and a volume of its own |
+| A hand-written file against what a client saved over it | What was saved is the newest until the file changes, and the log says so at every start | The file wins at every start, which undoes the save |
+| A file that did not change, but uses a subtree a client saved since | Saved again at the next start with the new subtree, as its bare name means the newest | The mission keeps the subtree it had |
+| Size of a save | 64 KiB of text, for the tick thread compiles it, and as much with its aliases and pins written out, for every start reads it. A hand-written file may be 1 MiB | 1 MiB for both, once the API has a thread (#32) |
+| Size of a mission with its subtrees written out | About 4 MiB of keys and port bindings, beside the 10,000 nodes | Nodes only: a few lines then take gigabytes |
 | Names of saved trees | 1 to 64 letters, digits, `_` and `-`. A file with another name is reported and left out | Any text, with a rule to write it as a file name |
 
 ## Control nodes
@@ -65,6 +69,13 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A command key that a node reads after it was released | Nothing. By age it still has the age and tick of its last write, like telemetry. After a stop it counts as never written | What the platform does instead, which only its Io knows |
 | A literal | Age 0, tick 1: always fresh, and new once | Never written, so a node that waits for a new value never takes it |
 | `sample` on a port that needs a value | A null `value`, no fault | Throws, as a plain read does |
+
+## Testing a node
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| A port that is a key by default, not set by the test | No value, so a node that needs it fails with a fault, as in the Core. A test of `MoveToWaypoint` sets the position and the heading too, not the target alone | 0, so a test sets less and a node that forgot its telemetry passes |
+| `get` on an output that the last tick did not write | Throws, and `wrote` asks. To stop a vehicle a node stops writing, so a test must see that | The last value ever written |
 
 ## The wire
 

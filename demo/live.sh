@@ -33,8 +33,9 @@ $poseidon state | grep 'control is with station'
 $poseidon stop                 # and still stops: every station does, always
 if wait $!; then exit 1; fi    # it was stopped, so it did not succeed
 $poseidon state | grep 'demo stopped'
-# A second Core joins, reached through the first. Each flies its own vehicle.
+# A second Core joins, with a router of its own. Each flies its own vehicle.
 $compose up --detach second-core
+export CLIENT=team.json5       # the CLI reaches both from here on
 tries=0
 until $poseidon cores | grep '^auv2 '; do
   tries=$((tries + 1))
@@ -43,3 +44,6 @@ until $poseidon cores | grep '^auv2 '; do
 done
 $poseidon --core auv2 start hop --watch
 $poseidon --core auv1 state | grep 'demo stopped'
+$compose kill poseidon-core    # the first one is gone, and the second still takes commands
+$poseidon --core auv2 start hop --watch
+$poseidon stop 2>&1 | grep 'Choose one with --core' # which must name it, though it is alone

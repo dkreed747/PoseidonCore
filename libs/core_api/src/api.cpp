@@ -26,7 +26,7 @@ namespace {
 namespace msg = triton::v1;
 using Queryable = zenoh::Queryable<zenoh::channels::FifoHandler<zenoh::Query>>;
 
-constexpr std::uint32_t kSchemaRevision = 5;  // 5: the hash of a saved tree
+constexpr std::uint32_t kSchemaRevision = 6;  // 6: library/save, library/get, SHA-256
 constexpr double kSummaryPeriod = 1.0;        // seconds
 constexpr std::size_t kWaitingRequests = 16;  // per operation. Zenoh holds the rest back
 constexpr int kMaxOps = 256;  // in one edit, each of which walks the tree on the tick thread
@@ -246,12 +246,12 @@ struct Api::State {
   // Whose request an operation takes: anyone's, even without a header, there being always a way
   // to stop the robot. A client's, named in the header. Or only the holder of control's.
   enum class From : std::uint8_t { Anyone, Client, Holder };
-  State(const Registry& nodes, const MissionLibrary& missions, const Identity& identity,
+  State(const Registry& nodes, MissionLibrary& trees, const Identity& identity,
         const Tree& fallback)
       : registry{&nodes},
-        library{&missions.trees()},
-        ports{.registry = &nodes, .missions = &missions},
-        saved{missions.list()},
+        missions{&trees},
+        library{&trees.trees()},
+        ports{.registry = &nodes, .missions = &trees},
         shapes{std::vector<Shown>{}, shape_of(fallback)},
         prefix{"poseidon/" + identity.id + "/v1/"},
         session{open()},
@@ -272,6 +272,9 @@ struct Api::State {
     summary.set_boot(whoami.boot());
     summary.set_state(msg::MISSION_STATE_IDLE);
     batch.set_boot(whoami.boot());
+    for (const Revision& tree : missions->list()) {
+      library_id(tree);
+    }
     // serve answers in this order, and a command that applies holds the rest for a tick. So a
     // stop is first: no queue of edits makes it wait. Then control, to take it from their sender.
     add("execution/stop", &State::stop, From::Anyone);
@@ -280,10 +283,12 @@ struct Api::State {
     add("catalog/nodes", &State::list_nodes);
     add("catalog/types", &State::list_types);
     add("library/list", &State::list_trees);
+    add("library/get", &State::get_file);
     add("tree/get", &State::get);
     add("tree/edit", &State::edit, From::Holder);
     add("execution/start", &State::start, From::Holder);
     add("execution/state", &State::state);
+    add("library/save", &State::save, From::Holder);  // the slow one, so nothing waits behind it
   }
 
   [[nodiscard]] zenoh::Publisher publisher(const std::string& suffix,
@@ -388,15 +393,59 @@ struct Api::State {
   }
   void list_trees(Engine& /*engine*/, const msg::ListSavedTreesRequest& /*request*/,
                   msg::ListSavedTreesReply& reply) {
-    for (const Revision& tree : saved) {
-      msg::SavedTree& listed = *reply.add_trees();
-      listed.set_library_id(static_cast<std::uint32_t>(reply.trees_size()));
-      listed.set_name(tree.name);
-      listed.set_hash(tree.hash);
-      const bool subtree = library->at(tree.key()).interface.has_value();
-      listed.set_kind(subtree ? msg::TREE_KIND_SUBTREE : msg::TREE_KIND_MISSION);
-      const auto draft = drafts.find(listed.library_id());
-      listed.set_revision(draft == drafts.end() ? 1 : draft->second.revision);
+    for (const Revision& tree : missions->list()) {
+      show(*reply.add_trees(), tree);
+    }
+  }
+  // The ID of a revision until the Core restarts, given at its first use.
+  std::uint32_t library_id(const Revision& tree) {
+    const auto [known, added] =
+        ids.try_emplace(tree.key(), static_cast<std::uint32_t>(saved.size() + 1));
+    if (added) {
+      saved.push_back(tree);
+    }
+    return known->second;
+  }
+  void show(msg::SavedTree& listed, const Revision& tree) {
+    listed.set_library_id(library_id(tree));
+    listed.set_name(tree.name);
+    listed.set_hash(tree.hash);
+    const bool subtree = library->at(tree.key()).interface.has_value();
+    listed.set_kind(subtree ? msg::TREE_KIND_SUBTREE : msg::TREE_KIND_MISSION);
+    const auto draft = drafts.find(listed.library_id());
+    listed.set_revision(draft == drafts.end() ? 1 : draft->second.revision);
+  }
+  // NOLINTNEXTLINE(readability-make-member-function-const): the shape of every operation
+  void get_file(Engine& /*engine*/, const msg::GetSavedTreeRequest& request,
+                msg::GetSavedTreeReply& reply) {
+    const auto found = std::ranges::find(saved, request.hash(), &Revision::hash);
+    if (request.hash().empty() || found == saved.end()) {
+      refuse(reply, msg::RESULT_CODE_NOT_FOUND, "no saved tree has that hash");
+    } else {
+      reply.set_file(missions->file(*found));
+    }
+  }
+  void save(Engine& /*engine*/, const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply) {
+    if (!missions->keeps()) {
+      refuse(reply, msg::RESULT_CODE_NOT_WRITABLE,
+             "this Core has no folder to save in: its platform file has no core setting 'state'");
+      return;
+    }
+    worked = true;
+    try {
+      if (const auto tree = missions->save(request.file())) {
+        // It starts as it was saved, without the edits made here. A flying one keeps them, and its
+        // revision in the reply says so.
+        if (const std::uint32_t known = library_id(*tree);
+            summary.state() != msg::MISSION_STATE_RUNNING || summary.library_id() != known) {
+          drafts.erase(known);
+        }
+        show(*reply.mutable_tree(), *tree);
+      } else {
+        invalid(reply, tree.error());
+      }
+    } catch (const std::exception& error) {  // the disk is full, or gone: nothing changed
+      refuse(reply, msg::RESULT_CODE_INTERNAL, error.what());
     }
   }
 
@@ -708,9 +757,11 @@ struct Api::State {
   }
 
   const Registry* registry;
-  const Library* library;
+  MissionLibrary* missions;
+  const Library* library;  // the trees of `missions`
   Ports ports;
   std::vector<Revision> saved;               // by library ID - 1
+  std::map<std::string, std::uint32_t> ids;  // the library ID of a revision, by its key
   std::map<std::uint32_t, Draft> drafts;     // by library ID: the missions used since boot
   std::array<std::vector<Shown>, 2> shapes;  // of the mission, of the fallback tree
   std::vector<Shown> edited;  // of the mission once the engine reports the edit it has taken
@@ -725,6 +776,9 @@ struct Api::State {
   // A start, a stop or a live edit was applied since the last tick. The requests behind it wait for
   // the tick, so the engine's events never mix two commands.
   bool commanded = false;
+  // A file was compiled and perhaps written since the last tick. The next save waits for the tick:
+  // several in one could take all the time the watchdog gives it.
+  bool worked = false;
   double summarized = -std::numeric_limits<double>::infinity();
   std::string prefix;
   zenoh::Session session;
@@ -734,7 +788,7 @@ struct Api::State {
   std::vector<std::pair<Queryable, std::function<void(Engine&, zenoh::Query&)>>> operations;
 };
 
-Api::Api(const Registry& registry, const MissionLibrary& library, const Identity& identity,
+Api::Api(const Registry& registry, MissionLibrary& library, const Identity& identity,
          const Tree& fallback)
     : state_{std::make_unique<State>(registry, library, identity, fallback)} {}
 
@@ -747,7 +801,7 @@ std::string Api::mission() const {
 
 void Api::serve(Engine& engine) {
   for (auto& [waiting, answer] : state_->operations) {
-    while (!state_->commanded) {
+    while (!state_->commanded && !state_->worked) {
       auto query = waiting.handler().try_recv();
       if (!std::holds_alternative<zenoh::Query>(query)) {
         break;
@@ -772,6 +826,7 @@ void Api::publish(double now, std::optional<Status> result, const std::vector<Ev
   }
   summary.set_fallback_active(summary.fallback_active() && active);
   state.commanded = false;
+  state.worked = false;
 
   state.send(now);
 }

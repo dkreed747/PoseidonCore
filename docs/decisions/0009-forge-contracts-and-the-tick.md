@@ -44,4 +44,4 @@ What the engine promises a node is `docs/semantics.md`. This is why.
 | 21 | Guard fails while its condition is false | A Fallback can then pick the alternative |
 | 22 | OneShot remembers for the rest of the mission. Stopped midway, it runs again | Its result is a `State` that lasts the mission |
 | 23 | `plugins/example` is the template to copy, the plugin CI mounts and the second plugin in the loader tests | A copy of the standard plugin is refused for its duplicate names |
-| 24 | A plugin's tests load the built plugin into the real engine | Timeout and Guard only mean something with the engine stopping the child. #42 is a harness for an author |
+| 24 | A plugin's tests load the built plugin into the real engine | Timeout and Guard only mean something with the engine stopping the child. An author without a Core has `NodeTest` for one node |

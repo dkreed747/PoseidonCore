@@ -92,6 +92,36 @@ target_compile_definitions(demo_tests PRIVATE
 target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
+# The missions of the docs site's guide, flown as it tells a reader to, and guide_tests on their
+# tracks. The two that are refused say what the guide shows, word for word.
+foreach(mission first keys guard try survey patrol until areas)
+  add_test(NAME poseidon_core_flies_the_guides_${mission}
+    COMMAND poseidon-core guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_${mission}.csv
+    platform.yaml WORKING_DIRECTORY ${demo})
+  set_tests_properties(poseidon_core_flies_the_guides_${mission} PROPERTIES
+    PASS_REGULAR_EXPRESSION "mission succeeded")
+  list(APPEND guide_flights poseidon_core_flies_the_guides_${mission})
+endforeach()
+add_test(NAME poseidon_core_flies_the_guides_fallback
+  COMMAND poseidon-core guide/guard.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_fault.csv fault.yaml
+  WORKING_DIRECTORY ${demo})
+set_tests_properties(poseidon_core_flies_the_guides_fallback PROPERTIES
+  PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s\nfallback succeeded")
+list(APPEND guide_flights poseidon_core_flies_the_guides_fallback)
+foreach(mission unread refused)
+  add_test(NAME poseidon_core_answers_the_guides_${mission} COMMAND sh -c
+    "$<TARGET_FILE:poseidon-core> guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/no.csv platform.yaml 2>&1 | sed -n '/is not valid/,$p' | diff guide/${mission}.txt -"
+    WORKING_DIRECTORY ${demo})
+  list(APPEND guide_refusals poseidon_core_answers_the_guides_${mission})
+endforeach()
+set_tests_properties(${guide_flights} PROPERTIES FIXTURES_SETUP guide_tracks)
+set_tests_properties(${guide_flights} ${guide_refusals} PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees")
+add_executable(guide_tests tests/guide_test.cpp)
+target_compile_definitions(guide_tests PRIVATE TRACKS="${CMAKE_CURRENT_BINARY_DIR}/guide_")
+target_link_libraries(guide_tests PRIVATE GTest::gtest_main)
+gtest_discover_tests(guide_tests PROPERTIES FIXTURES_REQUIRED guide_tracks)
+
 # The API, from a second process: api_tests starts the Core as a child and is its client over
 # Zenoh, on a local port with discovery off. The saved trees are the demo's and four small
 # missions: one that ends in seconds, one with a leg to edit, one that fails at once, one that
@@ -118,7 +148,7 @@ file(WRITE ${api}/restart.yaml "core: { ${named}, state: state }\n")
 file(WRITE ${api}/idle.yaml "core: { ${named}, state: state, restart: idle }\n")
 set(zenoh "scouting: { multicast: { enabled: false } }")
 file(WRITE ${api}/core.json5
-  "{ mode: 'peer', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
+  "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
 file(WRITE ${api}/client.json5
   "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
 
