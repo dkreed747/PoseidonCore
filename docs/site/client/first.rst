@@ -20,7 +20,7 @@ the whole Core. The last command waits until the Core answers, and lists ``first
 Set up
 ------
 
-Make a folder for the client, **outside the clone**, and install Zenoh and the Protobuf compiler:
+Make a folder for the client, beside the clone, and install Zenoh and the Protobuf compiler:
 
 .. literalinclude:: ../../../demo/client/run.sh
    :language: sh
@@ -52,12 +52,22 @@ List the missions, each with the first digits of its hash:
    :start-after: # docs: missions
    :end-before: # docs: end missions
 
-Start one. It takes a little over a minute, and ends with ``MISSION_STATE_SUCCEEDED``:
+Start one. It takes a little over a minute:
 
 .. literalinclude:: ../../../demo/client/run.sh
    :language: sh
    :start-after: # docs: start
    :end-before: # docs: end start
+
+It prints this. The client ID, left out here, is 16 bytes, and your library ID can be another number:
+
+.. literalinclude:: ../../../demo/client/flight.txt
+   :language: text
+
+- Node 1 is the mission's ``Sequence``, and 2 and 3 are its two ``MoveToWaypoint``.
+- A number in front is the event's place in all that happened since the Core started.
+- The two lines without a number are how the nodes stood when the client asked, right after the start.
+  They cover events 2 and 3, so the client does not print those again: no event was lost.
 
 Start it again, and stop it from a second terminal, in the same folder, after
 ``. .venv/bin/activate``. The first terminal then ends with ``MISSION_STATE_STOPPED``. Ctrl-C there ends

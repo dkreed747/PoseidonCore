@@ -14,14 +14,15 @@ docker compose -f "$POSEIDON/deploy/compose.yaml" up --build --detach poseidon-c
 docker compose -f "$POSEIDON/deploy/compose.yaml" run --rm poseidon trees
 # docs: end serve
 
-cd "$(mktemp -d)"
 # docs: install
-mkdir my-client
-cd my-client
+mkdir "$POSEIDON/../my-client"
+cd "$POSEIDON/../my-client"
 python3 -m venv .venv
 . .venv/bin/activate
 pip install eclipse-zenoh==1.10.2 grpcio-tools==1.86.1
 # docs: end install
+trap 'docker compose -f "$POSEIDON/deploy/compose.yaml" down
+  rm -rf "$POSEIDON/deploy/trees/first.yaml" "$POSEIDON/../my-client"' EXIT
 
 # docs: generate
 python -m grpc_tools.protoc -I "$POSEIDON/libs/triton/proto" --python_out=. \
@@ -36,9 +37,16 @@ python client.py missions
 # docs: end missions
 python client.py missions | grep '^first '
 
+exec 3>&1 > flight.txt
 # docs: start
 python client.py start first
 # docs: end start
+exec >&3
+cat flight.txt
+# It printed what the page shows, but for what differs from Core to Core.
+known() { sed 's/client_id: ".*"/client_id: "..."/; s/library_id: [0-9]*/library_id: 1/; s/version .*//' "$1"; }
+known "$POSEIDON/demo/client/flight.txt" > expected.txt
+known flight.txt | diff expected.txt -
 
 # A second flight, stopped from another process: `start` prints that, and exits 1.
 python client.py start first > flight.txt &

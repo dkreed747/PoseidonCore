@@ -46,8 +46,8 @@ cmake --workflow --preset asan  # the same under AddressSanitizer and UndefinedB
 cmake --workflow --preset tsan  # the same under ThreadSanitizer
 ```
 
-The docs site, with a first plugin and a first API client to copy and the references of both, is `docs/site/`. Build it and
-open `build/docs/index.html`:
+The docs site, with a first plugin and a first API client to copy and the references of both, is
+`docs/site/`. Build it and open `build/docs/index.html`:
 
 ```sh
 docker build -f docker/Dockerfile --target docs -o build/docs .
