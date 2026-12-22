@@ -48,11 +48,8 @@ class Blackboard final : public Commands {
   std::shared_ptr<const Stored> write(std::size_t index, Value value);
 
   // The clock every read and write uses. A tick starts by advancing it.
-  void advance(double now) {
-    now_ = now;
-    replaced_.clear();
-    ++tick_;
-  }
+  // It takes back what the last tick lent, so a reference into a key's value is good for one tick.
+  void advance(double now);
   [[nodiscard]] double now() const override { return now_; }
   [[nodiscard]] std::uint64_t tick() const { return tick_; }
 

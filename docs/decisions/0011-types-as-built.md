@@ -63,20 +63,20 @@ flowchart LR
 
 | # | Decision | Why |
 | --- | --- | --- |
-| 26 | **D** A port read lends a `const T&`, good until the tick ends. A node that wants the value longer copies it | A value is converted once per write and plugin, however many nodes read it. The compiler does not catch a node that keeps the reference |
+| 26 | **D** A port read lends a `const T&`, good until the tick ends. A node that wants the value longer copies it | A value is converted once per write and plugin, however many nodes read it. The compiler does not catch a node that keeps the reference. AddressSanitizer does for a key, as a debug build moves every value between ticks, but not for a literal |
 | 27 | A write makes one `Stored`, which the slot, its events and every reader share. One that is overwritten is kept until the next tick starts | Nothing changes under a reader, so nobody needs a copy. A literal and a failsafe are a `Stored` too, so they are lent by the same rule |
 | 28 | The conversions sit in the `Stored`, each under an address inside the plugin that made it | No C++ layout crosses a `.so`: two plugins may lay out one type differently |
 | 29 | `coerce` takes its value by value and fits it in place | One function says what fits. A second, quicker check beside it could come to disagree |
 | 30 | Bulk stays in the plugin: past about 100,000 numbers, an image, a grid or raw sonar, publish what was found in it | A number in a list takes 40 bytes, and each is checked at every write |
 
-A tick that writes 1,000 contacts (9 numbers each, in 3 structs), `clang++ -O2` on a shared cloud
-machine, so read the ratios:
+A tick that writes 1,000 contacts (9 numbers each, in 3 structs), `clang++ -O2`. The fastest of four
+runs, before and after in turn, on a shared cloud machine, so read the ratios:
 
 | Readers | Before, ms | After, ms |
 | --- | --- | --- |
-| 0 | 1.4 | 0.18 |
-| 10 | 3.4 | 0.32 |
-| 100 | 21 | 0.45 |
+| 0 | 0.76 | 0.16 |
+| 10 | 1.6 | 0.26 |
+| 100 | 9.7 | 0.41 |
 
 ## Cost of a small value
 

@@ -268,9 +268,10 @@ class In : detail::Fixed {
   // The value now. Nothing, when T is an optional and the port is unbound or its key has no
   // value. Any other T throws then, which fails the node with a fault.
   // The value is lent, not copied, and good until the tick ends, even if its key is written
-  // again before that. A node that wants it in a later tick keeps a copy:
+  // again before that. A node that wants it in a later tick keeps a copy. A pointer, a std::span or
+  // a std::string_view into it is no copy.
   //   const Contacts& now = contacts(ctx);  // for this tick
-  //   last_ = contacts(ctx);                // a member that is a Contacts: a copy, to keep
+  //   *last_ = contacts(ctx);               // a State<Contacts>: a copy, to keep
   [[nodiscard]] const T& operator()(const TickContext& ctx) const {
     if (const Stored* stored = ctx.input(index_)) {
       try {

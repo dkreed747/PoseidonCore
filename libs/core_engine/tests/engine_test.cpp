@@ -1148,6 +1148,28 @@ TEST(Engine, RefusesANodeWhoseHandWrittenManifestIsNotItsClassAndStopsNothing) {
   EXPECT_EQ(engine.tick(2), Status::Running);  // the mission it would have replaced flies on
 }
 
+#ifndef NDEBUG
+// So that AddressSanitizer finds a node that keeps a reference, however rarely its key is written.
+TEST(Blackboard, InADebugBuildAValueIsLentFromANewPlaceEachTick) {
+  Registry registry;
+  registry.add(IoManifest{.name = "gauge",
+                          .description = "",
+                          .telemetry = {telemetry("example.level", Type::Float, "")},
+                          .commands = {},
+                          .make = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
+                            return std::make_unique<Io>();
+                          }});
+  Blackboard board{registry};
+  board.advance(1);
+  board.write(0, 2.5);
+  const Stored* lent = board.read(0);
+  EXPECT_EQ(board.read(0), lent);
+  board.advance(2);
+  EXPECT_NE(board.read(0), lent);
+  EXPECT_EQ(board.read(0)->value(), Value{2.5});
+}
+#endif
+
 // AddressSanitizer watches the references in the asan preset.
 TEST(Engine, ALentValueStaysAsItIsUntilTheTickEnds) {
   using survey::Route;
