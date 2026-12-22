@@ -1216,7 +1216,7 @@ TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
       "poseidon: 1\ntree: Wide\nkind: subtree\ninterface: { inputs: { pace: float } }\n"
       "root:\n  type: Sequence\n  children:\n";
   for (int leg = 0; leg < 40; ++leg) {
-    wide += "    - { type: MoveToWaypoint, ports: { target: {}, speed: $pace } }\n";
+    wide += "    - { type: MoveToWaypoint, ports: { target: {}, depth: 0, speed: $pace } }\n";
   }
   const auto saved = save(wide);
   ASSERT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
