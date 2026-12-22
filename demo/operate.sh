@@ -43,7 +43,7 @@ change() { sed "$1" first.yaml > changed.yaml && mv changed.yaml first.yaml; }
 change 's/speed: 1.5/speed: 1/'
 # docs: again
 poseidon save /dev/stdin < first.yaml
-poseidon trees
+poseidon trees --all
 # docs: end again
 
 # docs: tree

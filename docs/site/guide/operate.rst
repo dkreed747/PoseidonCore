@@ -63,7 +63,7 @@ The Core checks a mission when you save it, and keeps none that it cannot fly:
 
 This is refused with a line for each mistake: :doc:`refusals`.
 
-In ``first.yaml``, change ``speed: 1.5`` to ``speed: 1``. Save it again, and list what the Core has:
+In ``first.yaml``, change ``speed: 1.5`` to ``speed: 1``. Save it again, and list every revision the Core has:
 
 .. literalinclude:: ../../../demo/operate.sh
    :language: sh
