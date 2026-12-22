@@ -48,10 +48,11 @@ class InsideDepthBand : public poseidon::Condition {
 }  // namespace
 
 POSEIDON_PLUGIN(registry) {
-  registry.add<InsideDepthBand>("InsideDepthBand",
-                                "Holds while the vehicle is no shallower and no deeper than a "
-                                "band allows. Fails if nobody reports the depth. Put it first in a "
-                                "Sequence with memory: false, or it is asked only once. A vehicle "
-                                "at the surface is outside a band with a shallowest: dive before "
-                                "that Sequence, and come up after it.");
+  registry.add<InsideDepthBand>(
+      "InsideDepthBand",
+      "Holds while the vehicle is no shallower and no deeper than a "
+      "band allows. Fails if nobody reports the depth. Put it first in a "
+      "Sequence with memory: false, or it is asked only once. A vehicle "
+      "at the surface is outside a band with a shallowest, and on a wave "
+      "also with one of 0: dive before that Sequence, and come up after it.");
 }

@@ -4,6 +4,8 @@
 
 #include <limits>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "poseidon/node_test.hpp"
 
@@ -29,8 +31,14 @@ TEST(BatteryAboveReserve, ABatteryNobodyReportsIsABreach) {
   node.expire("battery");
   EXPECT_EQ(node.tick(), Status::Failure);  // too old
   EXPECT_EQ(node.faults().size(), 2);
-  node.set("battery", std::numeric_limits<double>::infinity());
+}
+
+TEST(BatteryAboveReserve, ABatteryInPercentIsABreach) {
+  NodeTest<BatteryAboveReserve> node;
+  node.set("reserve", 0.3);
+  node.set("battery", 57.0);
   EXPECT_EQ(node.tick(), Status::Failure);
+  EXPECT_EQ(node.faults(), std::vector<std::string>{"input port 'battery' must be from 0 to 1"});
 }
 
 TEST(BatteryAboveReserve, TheReserveIsGivenAndIsAShare) {
@@ -38,9 +46,12 @@ TEST(BatteryAboveReserve, TheReserveIsGivenAndIsAShare) {
   node.set("battery", 1.0);
   EXPECT_THROW(node.tick(), std::logic_error);  // as the Core refuses the mission
   for (const double bad : {-0.1, 30.0, std::numeric_limits<double>::quiet_NaN()}) {
-    node.set("reserve", bad);
-    EXPECT_EQ(node.tick(), Status::Failure);
-    EXPECT_EQ(node.faults().back(), "input port 'reserve' must be from 0 to 1");
+    NodeTest<BatteryAboveReserve> refused;
+    refused.set("battery", 1.0);
+    refused.set("reserve", bad);
+    EXPECT_EQ(refused.tick(), Status::Failure);
+    EXPECT_EQ(refused.faults(),
+              std::vector<std::string>{"input port 'reserve' must be from 0 to 1"});
   }
 }
 }  // namespace
