@@ -46,7 +46,7 @@ cmake --workflow --preset asan  # the same under AddressSanitizer and UndefinedB
 cmake --workflow --preset tsan  # the same under ThreadSanitizer
 ```
 
-The docs site, with the Forge reference and a first plugin to copy, is `docs/site/`. Build it and
+The docs site, with a first plugin and a first API client to copy and the references of both, is `docs/site/`. Build it and
 open `build/docs/index.html`:
 
 ```sh
@@ -207,7 +207,7 @@ has how every type is written.
 | `libs/core_api/` | The API server: Triton over Zenoh, answered on a thread of its own |
 | `libs/triton_zenoh/` | The client's half of the API: discovery, request headers, timeouts, retries |
 | `apps/poseidon-cli/` | `poseidon`, the command-line client |
-| `demo/` | The demo mission, one for a surface vehicle, their subtrees, its fallback tree, its ocean, the missions of the docs site's guide, the plot script and the compose file that runs them |
-| `docs/site/` | The docs site: Sphinx pages, and the Forge reference read from the headers |
+| `demo/` | The demo mission, one for a surface vehicle, their subtrees, its fallback tree, its ocean, the missions of the docs site's guide, its first API client in Python (`client/`), the plot script and the compose file that runs them |
+| `docs/site/` | The docs site: Sphinx pages, the Forge reference read from the headers and the API reference read from `triton.proto` |
 | `docker/Dockerfile` | Stages `compiler`, `toolchain`, `licenses`, `build`, `runtime`, `demo`, `workbench`, `docs` |
 | `deploy/compose.yaml` | Serves the `runtime` image with the plugin and tree library mounts, and runs the CLI against it |

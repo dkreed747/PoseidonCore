@@ -4,6 +4,8 @@
 # second Core joins.
 set -eu
 cd "$(dirname "$0")"
+# The docs site's page on a first API client, followed as a reader does. It serves a Core of its own.
+client/run.sh
 mkdir -p out/trees
 cp trees/*.yaml mission.yaml out/trees/
 echo 'poseidon: 1

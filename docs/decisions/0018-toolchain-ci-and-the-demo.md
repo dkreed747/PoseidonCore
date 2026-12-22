@@ -20,5 +20,7 @@ Dec 15, 2026 · @Devon Reed · status: built. Agents made these calls while prot
 | 14 | Doxygen and Breathe read the reference from Forge's plain `//` comments, through a filter (`docs/site/doc_comments.py`). A Forge name, macro or overload on no page fails the build | The headers stay as they are, and stay the only copy |
 | 15 | A page holds no code of its own: it shows marked parts (`docs: <name>` to `docs: end <name>`) of files that CI builds and runs | An example cannot go stale |
 | 16 | The published images carry the license texts of `libzenohc.so`, read at image build from the sources that Zenoh's lock file names. The workbench has no ruff | Zenoh's archive has no license text, and about 300 Rust crates are compiled into the library. Ruff's archive has none either, and a plugin does not need ruff |
+| 17 | The API reference is made from `triton.proto` as `protoc` describes it, by `docs/site/triton_reference.py`. An operation that no comment introduces by its key fails the build. A message without a comment shows as such | The file stays as it is, and stays the only copy. Doxygen reads no `.proto` |
+| 18 | The Python client of the docs site is run by `demo/client/run.sh`, which installs Zenoh and `protoc` with pip, at pinned versions, in a virtual environment. `demo/live.sh` runs it in CI | CI does what the reader does, and no image grows |
 
 What it leaves out: #130.
