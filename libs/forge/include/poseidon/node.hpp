@@ -76,21 +76,10 @@ inline Port out(std::string name, Type type, std::string description, Binding fa
           .check = nullptr};
 }
 
-// Whether a port can be bound to a key of that type: the same type, or the port is an optional
-// of it and reads nothing while the key has no value.
-inline bool binds(const Port& port, const Type& key) {
-  return port.type == key ||
-         (port.type.kind == Type::Optional && port.direction == Port::Direction::In &&
-          port.type.item.front() == key);
-}
 // What the port's check says of a value of the port's type: words that follow "must be", or
 // nothing. The Core asks through this, so a check never sees an empty optional and one that
 // throws is an answer, not a crash.
 POSEIDON_FORGE_EXPORT std::string_view unmet(const Port& port, const Value& value);
-// A port that the tree may leave unbound: any output, and an input of an optional type.
-inline bool may_be_unbound(const Port& port) {
-  return port.direction == Port::Direction::Out || port.type.kind == Type::Optional;
-}
 
 // Everything a node can reach: its own ports, the time, its children. The engine implements it
 // over the real blackboard and a test implements it over a fake.
@@ -107,6 +96,14 @@ class TickContext {
   // does not tick again is stopped by the engine, so a node never stops a child itself.
   [[nodiscard]] virtual std::size_t child_count() const = 0;
   virtual Status tick_child(std::size_t index) = 0;
+  // How the child ended in this run of the node, Success or Failure. Nothing while it runs, or
+  // if it has not run. The
+  // Core keeps it when a live edit adds or removes children, and when a mission resumes, so a
+  // composite asks here which child is next instead of counting.
+  [[nodiscard]] virtual std::optional<Status> child_result(std::size_t index) const = 0;
+  // Takes every child_result back, so that children that have ended run again. One that was
+  // interrupted keeps its State.
+  virtual void clear_child_results() = 0;
 
  private:
   template <class T>
@@ -120,6 +117,43 @@ class TickContext {
   [[nodiscard]] virtual const Value* input(std::size_t port) const = 0;
   virtual void output(std::size_t port, Value value) = 0;
 };
+
+// How long a State holds: for one run of its node, from its first tick until it ends or is stopped,
+// or for the whole mission, however often the node runs.
+enum class Lasts : std::uint8_t { Run, Mission };
+
+namespace detail {
+// Not copied or moved: a port or a State is its place in one node, and a copy would be a second
+// name for that place, not a second member.
+class Fixed {
+ public:
+  Fixed(const Fixed&) = delete;
+  Fixed& operator=(const Fixed&) = delete;
+  Fixed(Fixed&&) = delete;
+  Fixed& operator=(Fixed&&) = delete;
+
+ protected:
+  Fixed() = default;
+  ~Fixed() = default;
+};
+
+// A State of any type, as the Core clears, saves and restores it.
+class AnyState : Fixed {
+ public:
+  [[nodiscard]] Lasts lasts() const { return lasts_; }
+  virtual void clear() = 0;
+  [[nodiscard]] virtual Value save() const = 0;  // throws on what no value can hold
+  [[nodiscard]] virtual Value initial() const = 0;
+  virtual void restore(const Value& saved) = 0;  // throws on a value of another type
+
+ protected:
+  explicit AnyState(Lasts lasts) : lasts_{lasts} {}
+  ~AnyState() = default;
+
+ private:
+  Lasts lasts_;
+};
+}  // namespace detail
 
 // The one contract the engine ticks. A node class derives from Action, Condition, Decorator or
 // Composite, which says how many children it takes.
@@ -137,17 +171,22 @@ class Node {
 
   // The node's In and Out members, in the order they are declared. This is its manifest.
   [[nodiscard]] const std::vector<Port>& ports() const { return ports_; }
+  // The node's State members, in the order they are declared. For the Core and for tests.
+  [[nodiscard]] const std::vector<detail::AnyState*>& states() const { return states_; }
 
  private:
   template <class T>
   friend class In;
   template <class T>
   friend class Out;
+  template <class T>
+  friend class State;
   std::size_t declare(Port port) {
     ports_.push_back(std::move(port));
     return ports_.size() - 1;
   }
   std::vector<Port> ports_;
+  std::vector<detail::AnyState*> states_;
 };
 
 namespace detail {
@@ -155,20 +194,6 @@ template <class T>
 inline constexpr bool kIsOptional = false;
 template <class T>
 inline constexpr bool kIsOptional<std::optional<T>> = true;
-
-// Not copied or moved: a port is its place in one node, and a copy would be a second name for
-// that place, not a second port.
-class Fixed {
- public:
-  Fixed(const Fixed&) = delete;
-  Fixed& operator=(const Fixed&) = delete;
-  Fixed(Fixed&&) = delete;
-  Fixed& operator=(Fixed&&) = delete;
-
- protected:
-  Fixed() = default;
-  ~Fixed() = default;
-};
 }  // namespace detail
 
 // An input port, as a member of its node:
@@ -238,6 +263,64 @@ class Out : detail::Fixed {
   std::size_t index_;
 };
 
+// What a node has done so far, as a member beside its ports, of any type a port can have. It is
+// used like a pointer to its value. A survey that goes on at its line when the mission resumes:
+//   class Survey : public poseidon::Action {
+//    public:
+//     Status on_start(TickContext& ctx) override {
+//       sonar_.open();  // a plain member is made anew, so it is set here. line_ is not
+//       return on_tick(ctx);
+//     }
+//     Status on_tick(TickContext& ctx) override {
+//       if (sonar_.flown(*line_)) {
+//         ++*line_;
+//       }
+//       return *line_ >= lines_(ctx) ? Status::Success : Status::Running;
+//     }
+//    private:
+//     In<int> lines_{this, "lines", "How many to fly"};
+//     State<int> line_{this};  // from 0. `line_{this, 1}` is from 1
+//     Sonar sonar_;
+//   };
+//
+// The Core owns it. Each run of the node finds it as declared, or each mission with
+// `State<bool> dropped_{this, false, Lasts::Mission}`. It outlives a live edit of the node's ports
+// and is saved with the mission: one that failed or was interrupted resumes with a new node object,
+// whose on_start finds the State as it was left. So keep here what must not be done twice, and:
+// - Do not set it in on_start. That works until a mission resumes, and then loses the progress.
+// - If it is why you return Failure, set it back first, as in `*misses_ = 0`. Or the mission fails
+//   again at once each time it resumes.
+// - After a live edit it meets ports with other values: a line may be past the last one.
+// - Never keep ctx.now() here. The clock is another one after a restart: keep a length of time.
+template <class T>
+class State final : public detail::AnyState {
+ public:
+  explicit State(Node* node, T initial = T{}, Lasts lasts = Lasts::Run)
+      : AnyState{lasts}, value_{initial}, initial_{std::move(initial)} {
+    static_assert(Plain<T>, POSEIDON_NOT_PLAIN);
+    try {
+      static_cast<void>(
+          Value{value_});  // refused with the plugin, not found out when a mission fails
+    } catch (const std::exception& error) {
+      throw std::invalid_argument(std::string{"a State's initial value "} + error.what());
+    }
+    node->states_.push_back(this);
+  }
+  T& operator*() { return value_; }
+  const T& operator*() const { return value_; }
+  T* operator->() { return &value_; }
+  const T* operator->() const { return &value_; }
+
+ private:
+  void clear() override { value_ = initial_; }
+  [[nodiscard]] Value save() const override { return Value{value_}; }
+  [[nodiscard]] Value initial() const override { return Value{initial_}; }
+  void restore(const Value& saved) override { value_ = from_value<T>(saved); }
+
+  T value_;
+  T initial_;
+};
+
 // Work over time. Every on_start is followed by exactly one on_stop, with the reason. An action
 // with nothing to set up overrides on_tick alone: its first tick is like the rest.
 class Action : public Node {
@@ -280,13 +363,15 @@ class Condition : public Node {
   Status tick(TickContext& ctx) final { return evaluate(ctx) ? Status::Success : Status::Failure; }
 };
 
-// Exactly one child, ticked with ctx.tick_child(0).
+// Exactly one child, ticked with ctx.tick_child(0). A live edit changes the ports of a decorator or
+// a composite while it runs, so it reads them in each tick.
 class Decorator : public Node {
  public:
   static constexpr Kind kKind = Kind::Decorator;
 };
 
-// Any number of children.
+// Any number of children. A live edit adds and removes them while it runs, so it keeps no child's
+// index and no count from one tick to the next: ctx.child_result says where it was.
 class Composite : public Node {
  public:
   static constexpr Kind kKind = Kind::Composite;

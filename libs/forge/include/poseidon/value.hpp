@@ -211,7 +211,8 @@ POSEIDON_FORGE_EXPORT std::expected<Value, std::string> coerce(const Value& valu
 // nine decimals of a second, a duration is a whole count and a unit: 90s, 1500ms. The units are
 // ns, us, ms, s, min and h. coerce reads those three back from a string, every one that a Time
 // or a Duration can hold. A float is the shortest text that reads back the same, as std::format
-// writes it (1e+06, not 1000000.0), and a string escapes only " \ and line ends and tabs.
+// writes it (1e+06, not 1000000.0). A string escapes only " \ and line ends and tabs, and one that
+// starts with $ is written $$, as "$x" names a key.
 POSEIDON_FORGE_EXPORT std::string to_text(const Value& value);
 
 // FNV-1a, 64 bits: the hash under every identity here. Good against accidents, not against a
@@ -366,20 +367,29 @@ constexpr std::size_t listed(std::string_view list) {
   }
   return count;
 }
-// How many fields an aggregate has, its base classes' among them: the most values that initialise
-// it. A value stands for any one field, and never for a whole base class.
+// How many fields an aggregate has, its base classes' among them: the values that initialise it,
+// but for those that an empty base class takes. A value stands for any one field or empty base
+// class, and never for a base class with fields, whose fields are counted one by one.
 template <class T>
-struct Any {
+struct AnyField {
   template <class Field>
     requires(!std::is_base_of_v<Field, T>)
   operator Field() const;  // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
 };
+template <class T>
+struct EmptyBase {
+  template <class Base>
+    requires(std::is_base_of_v<Base, T> && std::is_empty_v<Base>)
+  operator Base() const;  // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
+};
 template <class T, class... Given>
 constexpr std::size_t fields() {
-  if constexpr (requires { T{Given{}..., Any<T>{}}; }) {
-    return fields<T, Given..., Any<T>>();
+  if constexpr (requires { T{Given{}..., AnyField<T>{}}; }) {
+    return 1 + fields<T, Given..., AnyField<T>>();
+  } else if constexpr (requires { T{Given{}..., EmptyBase<T>{}}; }) {
+    return fields<T, Given..., EmptyBase<T>>();
   } else {
-    return sizeof...(Given);
+    return 0;
   }
 }
 template <class Class, class Field>

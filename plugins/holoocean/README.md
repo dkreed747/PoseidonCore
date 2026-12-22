@@ -59,7 +59,16 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `port` | The UDP port. The bridge listens on this machine only |
 | `origin` | HoloOcean's `[x, y]` of the local frame's zero. HoloOcean's x is north |
 | `current` | The water's, `[north, east]` in m/s, at most 2. Optional, none by default. The demo's is set |
-| `vehicles` | By name: `start`, and if you like `heading`, degrees true, and `battery`, the starting charge, 0 to 1 |
+| `vehicles` | By name: `start`, and if you like `heading`, degrees true, and the battery's settings below |
+
+A vehicle's battery takes the simulator's settings, with the same names and defaults, such as
+`"auv1": { "start": [0, 0, 1], "battery_wh": 1000, "payload_w": 60 }`:
+
+| Setting | Default | |
+| --- | --- | --- |
+| `battery`, `battery_wh` | 1, 500 | Starting charge, 0 to 1, and capacity |
+| `hotel_w`, `payload_w` | 20, 30 | Watts, drawn all the time and while the payload is on |
+| `propulsion_w` | 100 | Watts at 1 m/s. Grows with the commanded speed cubed |
 
 ## The platform below the Core
 

@@ -15,6 +15,7 @@ using marine::LocalPosition2D;
 using poseidon::In;
 using poseidon::Out;
 using poseidon::Ref;
+using poseidon::State;
 using poseidon::Status;
 using poseidon::TickContext;
 using poseidon::Value;
@@ -124,11 +125,10 @@ class Drift : public poseidon::Action {
   Status on_tick(TickContext& ctx) override {
     const Leg leg = pilot_.leg_to(ctx, center_(ctx), depth_(ctx));
     const double radius = radius_(ctx);
-    returning_ = leg.range > (returning_ ? radius / 2 : radius);
-    pilot_.steer(ctx, leg, returning_ ? speed_(ctx) : 0);
+    *returning_ = leg.range > (*returning_ ? radius / 2 : radius);
+    pilot_.steer(ctx, leg, *returning_ ? speed_(ctx) : 0);
     return Status::Running;
   }
-  void on_stop(TickContext& /*ctx*/, poseidon::StopReason /*why*/) override { returning_ = false; }
 
  private:
   In<LocalPosition2D> center_{this, "center", "The middle of the area, metres north and east",
@@ -137,7 +137,7 @@ class Drift : public poseidon::Action {
   In<double> radius_{this, "radius", "The area's radius, metres", above_zero};
   In<double> speed_{this, "speed", "For the drive back, m/s", 1.0, above_zero};
   Pilot pilot_{this};
-  bool returning_ = false;
+  State<bool> returning_{this};
 };
 
 // Circles the center clockwise, slowly, which is the cheap way to hold a position while keeping

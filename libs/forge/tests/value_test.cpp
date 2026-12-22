@@ -53,6 +53,17 @@ struct Fix : Point {
   bool operator==(const Fix&) const = default;
 };
 POSEIDON_STRUCT(Fix, "example.Fix", x, y, z, error)
+// A base class with no fields adds none, wherever it stands among the others.
+struct Tag {};
+struct Mark {};
+struct Buoy : Tag, Point, Mark {
+  double radius = 1;
+};
+POSEIDON_STRUCT(Buoy, "example.Buoy", x, y, z, radius)
+struct Beacon : Buoy {
+  std::string label;
+};
+static_assert(poseidon::detail::fields<Beacon>() == 5);  // so a line that leaves one out is refused
 
 struct Forest {
   Tree oak;
@@ -243,6 +254,11 @@ TEST(Value, AStructCarriesItsBaseClassesFields) {
   const example::Fix fix{{.x = 1, .y = 2, .z = 3}, 0.5};
   EXPECT_EQ(names_of(type_of<example::Fix>()), (std::vector<std::string>{"x", "y", "z", "error"}));
   EXPECT_EQ(from_value<example::Fix>(Value{fix}), fix);
+  EXPECT_EQ(names_of(type_of<example::Buoy>()),
+            (std::vector<std::string>{"x", "y", "z", "radius"}));
+  example::Buoy buoy;
+  buoy.y = 2;
+  EXPECT_EQ(from_value<example::Buoy>(Value{buoy}).y, 2);
 }
 
 TEST(Value, ADescribedTypeIsHeldAsDescribedWhateverElseItConvertsTo) {
@@ -417,6 +433,8 @@ TEST(Text, WritesAValueOnOneLineAsAFileWould) {
   EXPECT_EQ(to_text(Value{-std::numeric_limits<double>::infinity()}), "-.inf");
   EXPECT_EQ(to_text(Value{std::numeric_limits<double>::quiet_NaN()}), ".nan");
   EXPECT_EQ(to_text(Value{"say \"hi\"\n\r\t\\"}), R"("say \"hi\"\n\r\t\\")");
+  EXPECT_EQ(to_text(Value{Record{{"words", List{"$k", "$$k", "a$"}}}}),
+            R"({words: ["$$k", "$$$k", "a$"]})");
   EXPECT_EQ(to_text(Value{1e6}), "1e+06") << "as std::format spells it";
   EXPECT_EQ(to_text(Value{kHome}),
             "{at: {x: 1.0, y: 2.0, z: 3.0}, radius: 5.0, gait: \"Survey\", lap: ~, "
