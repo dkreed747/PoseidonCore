@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -57,7 +58,8 @@ class Trees {
   std::uint32_t library_id(const Revision& tree);
   void show(msg::SavedTree& listed, const Revision& tree);
   [[nodiscard]] std::string inlined(NodeDef& node) const;
-  std::string apply(Draft& next, const msg::EditOp& change, msg::EditTreeReply& reply) const;
+  std::string apply(Draft& next, const msg::EditOp& change, std::size_t& room,
+                    msg::EditTreeReply& reply) const;
 
   const Registry* registry_;
   MissionLibrary* library_;

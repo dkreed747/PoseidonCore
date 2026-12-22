@@ -58,10 +58,21 @@ file(WRITE ${cli}/peer.json5 "{ mode: 'peer', ${zenoh},
   listen: { endpoints: ['tcp/127.0.0.1:0'] }, connect: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
 file(WRITE ${cli}/client.json5
   "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
+# A client that loses every batch of events, and one whose question for the state is lost.
+function(losing file message flow key)
+  file(WRITE ${cli}/${file}.json5 "{ mode: 'client', ${zenoh},
+    connect: { endpoints: ['tcp/127.0.0.1:17448'] },
+    access_control: { enabled: true, default_permission: 'allow',
+      rules: [{ id: 'lost', messages: ['${message}'], flows: ['${flow}'], permission: 'deny',
+                key_exprs: ['**/${key}'] }],
+      subjects: [{ id: 'all' }], policies: [{ rules: ['lost'], subjects: ['all'] }] } }\n")
+endfunction()
+losing(lossy put ingress status/events)
+losing(stateless query egress execution/state)
 add_executable(cli_tests tests/cli_test.cpp)
 target_compile_definitions(cli_tests PRIVATE CORE="$<TARGET_FILE:poseidon-core>"
   POSEIDON="$<TARGET_FILE:poseidon>" CLI_DIR="${cli}" PLUGINS="${PROJECT_BINARY_DIR}/plugins"
-  TWIN="${twin}" OTHER="${other}")
-target_link_libraries(cli_tests PRIVATE GTest::gtest_main)
+  TWIN_A="${twin}" TWIN_B="${other}")
+target_link_libraries(cli_tests PRIVATE Poseidon::triton_zenoh GTest::gtest_main)
 add_dependencies(cli_tests poseidon poseidon-core count_plugin)
 gtest_discover_tests(cli_tests PROPERTIES RESOURCE_LOCK cli_port)

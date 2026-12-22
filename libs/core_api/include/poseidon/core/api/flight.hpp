@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <variant>
 #include <vector>
@@ -65,6 +66,8 @@ class Flight {
   msg::ChangeEventBatch record(const std::vector<Event>& events);
   // As of the last tick.
   [[nodiscard]] const msg::Summary& summary() const { return summary_; }
+  // The summary, and the status of every node a reader of all the events so far would know.
+  void show(msg::GetMissionStateReply& reply) const;
 
  private:
   // How the events show each node of a tree, by its index in the engine.
@@ -85,6 +88,7 @@ class Flight {
 
   std::array<std::vector<Shown>, 2> shapes_;  // of the mission, of the fallback tree
   std::vector<Shown> edited_;  // of the mission once the engine reports the edit it has taken
+  std::map<std::uint32_t, msg::NodeStatus> statuses_;  // by node ID, as the events told them
   msg::Summary summary_;
   msg::ChangeEventBatch batch_;  // the events since the last tick
   std::string commander_;        // the client whose command last changed the mission
