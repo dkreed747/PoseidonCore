@@ -1,0 +1,17 @@
+# Drives to a point under water, and fails if it leaves the band of 2 to 20 m on the way.
+poseidon: 1
+tree: band
+root:
+  type: Sequence
+  children:
+    - type: MoveToWaypoint      # dive first: the surface is outside the band
+      ports: { target: { north: 5, east: 0 }, depth: 5 }
+    - type: Sequence
+      ports: { memory: false }  # ask the first child again in every tick
+      children:
+        - type: InsideDepthBand
+          ports: { band: { shallowest: 2, deepest: 20 } }
+        - type: MoveToWaypoint
+          ports: { target: { north: 40, east: 0 }, depth: 5, speed: 1.5 }
+    - type: MoveToWaypoint      # and up again, after the check
+      ports: { target: { north: 40, east: 0 }, depth: 0 }

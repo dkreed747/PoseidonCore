@@ -48,22 +48,37 @@ battery's, is from 0 to 1.
 The nodes that come with the Core
 ---------------------------------
 
-==================  ====================================  ==========================================
-Type                Ports, with their defaults            Does
-==================  ====================================  ==========================================
-``MoveToWaypoint``  ``target``, ``depth``, ``speed`` 1,   Drives there. Succeeds within ``radius``
-                    ``radius`` 2
-``Drift``           ``center``, ``radius``, ``depth``,    Drifts in the area, and drives back when the
-                    ``speed`` 1                           current has carried it out. Never ends
-``Loiter``          ``center``, ``depth``, ``radius``     Circles the point. Never ends
-                    10, ``speed`` 0.5, ``clockwise``
-                    true
-``RunPayload``      ``within`` 5                          Holds the payload on. Never ends. Fails if
-                                                          that is off for ``within`` seconds
-``PlatformReady``   ``reserve`` 0                         Fails when the platform has taken control,
-                                                          or no more than ``reserve`` of the battery is
-                                                          left
-==================  ====================================  ==========================================
+=======================  ====================================  ==========================================
+Type                     Ports, with their defaults            Does
+=======================  ====================================  ==========================================
+``MoveToWaypoint``       ``target``, ``depth``, ``speed`` 1,   Drives there. Succeeds within ``radius``
+                         ``radius`` 2
+``Drift``                ``center``, ``radius``, ``depth``,    Drifts in the area, and drives back when the
+                         ``speed`` 1                           current has carried it out. Never ends
+``Loiter``               ``center``, ``depth``, ``radius``     Circles the point. Never ends
+                         10, ``speed`` 0.5, ``clockwise``
+                         true
+``RunPayload``           ``within`` 5                          Holds the payload on. Never ends. Fails if
+                                                               that is off for ``within`` seconds
+``PlatformReady``        ``reserve`` 0                         Fails when the platform has taken control,
+                                                               or no more than ``reserve`` of the battery is
+                                                               left
+``BatteryAboveReserve``  ``reserve``                           Fails when no more than ``reserve`` of the
+                                                               battery is left, whoever is in control
+``InsideDepthBand``      ``band``                              Fails when the vehicle is shallower or
+                                                               deeper than ``band`` allows. Not on a
+                                                               surface vehicle
+=======================  ====================================  ==========================================
+
+The last three are checks. Put one first in a ``Sequence`` with ``memory: false``, or it is asked only
+once: :doc:`composites` has examples. They fail too when nobody reports what they check.
+
+A band is ``{ shallowest: 2, deepest: 20 }``, or has only one end. The surface is outside a band with a
+``shallowest``. So dive before the ``Sequence`` that has the check, to at least 1 m below ``shallowest``,
+and come up after it. ``MoveToWaypoint`` is done within 1 m of its depth.
+
+To hold a place under water with a torpedo, take ``Loiter``. Under ``Drift`` it floats up when it stops, and
+dives again.
 
 The nodes that decide what runs are on the next page. To list every node with all its ports, your
 plugins' too, ask a Core that is served:

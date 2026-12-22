@@ -48,6 +48,7 @@ flowchart LR
 | 18 | A behavior's inputs are checked by its ports: a point in real numbers, a depth of 0 or more, a radius and a speed above zero | No setpoint is built from a NaN, and a typo in a sign does not read as "surface" |
 | 19 | Over the target but not at its depth, MoveToWaypoint commands speed 0 and waits. A vehicle that needs way on circles through the target | Diving is slower than driving, and not every vehicle dives at rest |
 | 20 | Drift drives toward a point half the radius up-current of the center, and stops within half the radius of it | It starts its propeller less often than when it stopped down-current of the center. It saves no energy: the time spent driving is current over speed wherever it turns round |
+| 20a | **D** On a vehicle that must move to steer, Drift still stops its propeller inside the area, at depth too. A slightly buoyant torpedo then floats up, and Drift drives it down again once 1 m off. Loiter is what holds a place under water | Devon, 2026-12-22. A Drift that circles under water was built and declined (#252) |
 | 21 | Speed is the fastest at which the arc that leaves along the bow still meets the point: turn rate × range / (2 sin off), never below the platform's slowest. Dec 22, replaces a taper to zero at 45 degrees off | At full speed a slow-turning vehicle circles a nearby point forever, and the right taper depends on how fast it turns |
 | 21a | A point inside the tightest turning circle: straight on until it is outside, then turn. No state | A turn toward it would circle it forever |
 | 21b | What the vehicle can do is telemetry, `autopilot.min_speed` and `autopilot.turn_rate`, which every platform reports. They do not age out | Only the platform knows, and a mission or a behavior that held the numbers would fit one vehicle |
@@ -59,5 +60,7 @@ flowchart LR
 | 25 | The surface build keeps a `depth` port that must be left out | A saved subtree passes its optional `depth` on, so one file serves both vehicles. A mission that asks a surface vehicle to dive is told, not ignored |
 | 26 | `RunPayload` is a plugin of its own beside the others, over `Poseidon::marine`, and the same file is in both plugin directories | It knows no depth, so there is nothing to build twice |
 | 27 | `RunPayload` fails when the payload has been off for `within` seconds at any time, not only at its start. One that reports nothing counts as off | A payload that dies half way through a survey is as missing as one that never came on, and one may be silent until it has power |
+| 28 | `BatteryAboveReserve` and `InsideDepthBand` are plugins of their own in `plugins/behaviors`, not in `plugins/uuv` as ADR 0006, row 8, has it. The type `uuv.DepthBand` is in the domain | `plugins/uuv` has headers only. The battery is every vehicle's, so its one build is in both plugin directories. Depth is an underwater vehicle's alone |
+| 29 | A depth band is one port, a struct with two optional ends, not two ports | A port's check sees one value, so only this way is a band that is upside down refused before the mission flies |
 
 What the behaviors leave out: a speed chosen to arrive at a time or for least energy (#220).

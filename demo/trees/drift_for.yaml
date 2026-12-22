@@ -2,7 +2,6 @@
 # Timeout, and ForceSuccess turns "time is up" into "go on".
 poseidon: 1
 tree: DriftFor
-kind: subtree
 interface:
   inputs:
     center: { type: marine.LocalPosition2D, description: "The middle of the area, metres north and east" }

@@ -79,7 +79,7 @@ FROM compiler AS build
 COPY . /src
 WORKDIR /src
 RUN cmake --preset release && cmake --build --preset release \
-    && ctest --test-dir build/release --output-on-failure && cmake --install build/release
+    && ctest --test-dir build/release --output-on-failure --timeout 180 && cmake --install build/release
 
 # Core, Forge and the prebuilt plugins. Extra plugins are mounted, see deploy/compose.yaml.
 FROM ubuntu:${UBUNTU} AS runtime

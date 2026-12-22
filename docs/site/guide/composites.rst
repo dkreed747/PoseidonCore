@@ -29,6 +29,12 @@ It succeeds when all its children have, and fails with the first that fails.
   all the way. When the check fails, the drive is stopped in the same tick.
 - A step that is done would then be done again. **So give the steps a Sequence of their own**, as here.
 
+A check that does not hold at the start goes further in, after the step that makes it hold:
+
+.. literalinclude:: ../../../demo/guide/band.yaml
+   :language: yaml
+   :caption: demo/guide/band.yaml
+
 ``Fallback``
 ------------
 

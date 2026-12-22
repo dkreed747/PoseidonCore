@@ -84,9 +84,7 @@ struct TickSide {
       : flight{boot, fallback},
         exchange{std::move(meeting)},
         summaries{publisher(session, prefix + "status/summary", msg::Summary{})},
-        events{publisher(session, prefix + "status/events", msg::ChangeEventBatch{})} {
-    exchange->publish({}, snapshot());
-  }
+        events{publisher(session, prefix + "status/events", msg::ChangeEventBatch{})} {}
 
   // Both have one priority, so that Zenoh keeps the order: a summary comes after what it sums up.
   static zenoh::Publisher publisher(const zenoh::Session& session, const std::string& key,
@@ -128,7 +126,7 @@ struct TickSide {
     }
     // Not every order that changes the mission makes an event: a stop just before the fallback
     // tree's first tick makes none.
-    const bool changed = batch.events_size() > 0 || !taken.empty();
+    const bool changed = batch.events_size() > 0 || !taken.empty() || !exchange->snapshot();
     exchange->publish(std::exchange(taken, {}), changed ? snapshot() : nullptr);
   }
 
@@ -397,7 +395,7 @@ struct ApiSide {
       return std::nullopt;
     }
     reply.set_revision(mission->revision);
-    auto tree = compile(mission->def, *registry);
+    auto tree = compile(mission->whole, *registry);
     if (!tree) {
       invalid(*reply.mutable_header(), tree.error());
       return std::nullopt;

@@ -68,6 +68,34 @@ TEST_F(LoaderTest, RefusesWhatIsNotAPluginForThisCore) {
   EXPECT_EQ(load_plugins(dir / "missing", registry).size(), 1);
 }
 
+TEST_F(LoaderTest, ARefusalOfASecondNameSaysWhoHasTheFirst) {
+  link(CLASH_PLUGIN, "extra/liba.so");
+  link(WIDE_PLUGIN, "libwide.so");
+  link(WIDE_PLUGIN, "extra/libb.so");
+  link(CLASH_PLUGIN, "extra/libc.so");
+  link(STANDARD_PLUGIN, "libstandard.so");
+  registry.add(NodeManifest{
+      .name = "Inverter", .kind = Kind::Decorator, .description = "", .ports = {}, .make = [] {
+        return std::unique_ptr<Node>{};
+      }});
+  const std::string wide = (dir / "libwide.so").string();
+  EXPECT_EQ(
+      load_plugins(dir, registry),
+      (std::vector<std::string>{
+          (dir / "libstandard.so").string() +
+              ": node 'Inverter' is already registered. It was registered first by the Core",
+          (dir / "extra/liba.so").string() +
+              ": type 'example.Contact' is already registered, where field 2 is 'id: int = 0', "
+              "not 'id: float = 0.0'. It was registered first by " +
+              wide,
+          (dir / "extra/libb.so").string() +
+              ": node 'ReadsWide' is already registered. It was registered first by " + wide,
+          // A refused library has what it added before it was refused.
+          (dir / "extra/libc.so").string() +
+              ": io 'sonar' is already registered. It was registered first by " +
+              (dir / "extra/liba.so").string()}));
+}
+
 // Each reads the one stored value as its own struct, whichever plugin read it before.
 TEST_F(LoaderTest, PluginsThatLayOutOneTypeDifferentlyEachReadItRight) {
   ASSERT_EQ(load_plugins(LAYOUT_PLUGINS, registry), std::vector<std::string>{});

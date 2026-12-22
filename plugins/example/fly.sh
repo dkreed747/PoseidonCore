@@ -22,7 +22,7 @@ cd ../my-plugin
 # What the reader pastes.
 cp "$example/CMakeLists.txt" "$example"/*.yaml .
 cp "$example"/src/*.cpp src/
-cp "$example/tests/node_test.cpp" "$example/tests/winch_test.cpp" tests/
+cp "$example/tests/modem_test.cpp" "$example/tests/node_test.cpp" "$example/tests/winch_test.cpp" tests/
 
 # docs: build
 docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src poseidon-workbench sh -c '

@@ -72,9 +72,9 @@ TEST_F(ExamplePlugin, ALiteralThatIsNotTheStructIsRefusedBeforeItRunsAndNamesThe
   };
   EXPECT_EQ(refused(Record{{.name = "low", .value = "deep"}}),
             std::vector<std::string>{
-                "node 0 (Within): port 'band' field 'low' holds \"deep\", not the float wanted"});
+                "node 1 (Within): port 'band' field 'low' holds \"deep\", not the float wanted"});
   EXPECT_EQ(refused(Record{{.name = "hihg", .value = 1}}),
-            std::vector<std::string>{"node 0 (Within): port 'band' holds a field 'hihg', not one "
+            std::vector<std::string>{"node 1 (Within): port 'band' holds a field 'hihg', not one "
                                      "of example.Band: low, high"});
 }
 

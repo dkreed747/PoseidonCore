@@ -23,6 +23,7 @@ using Turn = Exchange::Turn;
 
 // An exchange, and what each piece of work done so far wrote down.
 struct ExchangeTest : testing::Test {
+  ExchangeTest() { exchange.publish({}, std::make_shared<msg::GetMissionStateReply>()); }
   bool ask(const std::string& name, Turn turn, std::size_t operation = 0, std::size_t bytes = 0) {
     return exchange.receive({.operation = operation,
                              .bytes = bytes,
@@ -84,6 +85,22 @@ TEST_F(ExchangeTest, AReadNeverWaitsForTheTickAndACommandWaitsForTheOneBefore) {
   EXPECT_EQ(work(), Names{"edit"});
   EXPECT_EQ(tick(), Names{"handoff"});
   EXPECT_EQ(work(), Names{});
+}
+
+TEST(Exchange, AnswersNoRequestBeforeTheFirstTickHasEnded) {
+  Exchange exchange;
+  for (const Turn turn : {Turn::First, Turn::Any, Turn::Command}) {
+    EXPECT_TRUE(exchange.receive({.turn = turn, .answer = [](std::uint64_t) {}}));
+  }
+  std::jthread late{[&exchange] {
+    std::this_thread::sleep_for(20ms);
+    EXPECT_TRUE(exchange.receive({.answer = [](std::uint64_t) {}}));
+  }};
+  EXPECT_FALSE(exchange.next({}, 100ms));  // nor one that comes while the API thread waits
+  exchange.publish({}, std::make_shared<msg::GetMissionStateReply>());
+  for (int count = 0; count < 4; ++count) {
+    EXPECT_TRUE(exchange.next({}, 0ms));
+  }
 }
 
 TEST_F(ExchangeTest, AStopGoesFirstAndAStartFromBeforeItNeverHappens) {
