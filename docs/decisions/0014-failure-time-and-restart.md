@@ -17,11 +17,11 @@ flowchart LR
 
 | # | Decision | Why |
 | --- | --- | --- |
-| 1 | `engine.set_fallback(tree)` keeps a compiled tree. A failed mission hands over to it on the next tick | No disk and no compile at the moment it is needed |
+| 1 | `engine.set_fallback(tree)` keeps a compiled tree. A failed mission hands over to it on the next tick. Its nodes are made before the mission starts, and a mission whose fallback tree cannot be made is refused | No disk, no compile and no constructor that can fail at the moment it is needed |
 | 2 | Nothing follows the fallback tree, a success or `engine.stop()` | The last rung is idle: nobody commands, and each Io does what is safe |
 | 3 | `engine.start(tree, replace)` returns false while a mission runs, unless `replace`. The fallback tree never blocks a start | The start policy is one argument. An operator's new mission is the way out of the fallback |
 | 4 | `engine.set_time_limit(seconds)` stops a mission that overstays, and it has failed. The fallback tree has no limit | A mission with no Timeout must still end. "Hold here until told" is a fair fallback |
-| 5 | A `Started` event marks each handover | Node indexes restart with every tree, so a recorder must know whose they are |
+| 5 | A `PhaseChanged` event marks each handover | Node indexes restart with every tree, so a recorder must know whose they are |
 | 6 | The guard is a Condition, `PlatformReady`, first in a Sequence without memory. Behaviors do not fail by themselves when the platform disengages | One node covers takeover and low battery, with no engine rule to learn. A tree without the guard keeps its meaning |
 | 7 | The operator's stop in the simulator is the setting `stop_at`: from that second the platform halts, surfaces and disengages. Fault injection is the platform file: a small `battery`, or `stop_at` | The same override path as a flat battery, and a headless run has no operator |
 | 8 | The platform file's `core:` map holds the Core's settings | It is already the one configuration file |
@@ -56,16 +56,17 @@ flowchart LR
   boot -->|"restart 4, or<br/>restart: idle"| idle["fault + idle<br/>no record"]
   back -->|"ends, or a stop"| none["no record"]
   back -->|"up for 100 ticks"| steady["record: 0 route"]
+  back -->|"a new mission"| fresh["record: 0 other"]
 ```
 
 | # | Decision | Why |
 | --- | --- | --- |
 | 16 | The record is one file, `interrupted` in the `state` folder: a count and the mission's name. Without `state` nothing is kept | The Core needs to know only that something flew, and what to call it |
-| 17 | It is there while the mission or the fallback tree after it flies, and written before the tick is published | A mission a client saw running is on record |
-| 18 | A start that finds it raises a fault, `a restart of the Core interrupted mission 'X': ...` | The text goes out before a client can connect again, so in practice it is in the Core's log |
+| 17 | It is there while the mission or the fallback tree after it flies. A thread of its own writes it, synced, and a start or a stop is answered once it is written, or has failed to be, which is a fault. A write that takes more than 1 s, or half of `watchdog_seconds`, counts as failed | A slow disk does not hold up a tick. After the reply, and without that fault, a power cut finds what the client was told. The summary can be a disk write ahead of it |
+| 18 | A start that finds it raises a fault, `a restart of the Core interrupted mission 'X': ...` | The text goes out before a client can connect again, so in practice it is in the Core's log. It says why the Core stays idle, if it does, and what to do |
 | 19 | `restart: fallback` (the default) flies the fallback tree, `restart: idle` waits | The fallback tree if one is configured, otherwise idle |
-| 20 | The fourth start in a row that finds the record stays idle. A Core up for 100 ticks starts the count again | A tree that ends the Core every time must not fly forever |
+| 20 | The fourth start in a row that finds the record stays idle. A new mission counts from 0, and a Core up for 100 ticks starts the count again | A tree that ends the Core every time must not fly forever. One that takes more than 100 ticks to do so still does: #129. Where the count cannot be written, on a read-only card, only the container's five restarts bound it |
 | 21 | SIGINT and SIGTERM remove the record | The Core was told to end. Nothing was interrupted |
 | 22 | `deploy/compose.yaml` restarts the Core on failure, five times at most, and has a fallback tree, a time limit of an hour and a `state` volume | The abort is only useful if something follows it |
 
-What it leaves out: #124, #125, #129.
+What it leaves out: #125, #129.

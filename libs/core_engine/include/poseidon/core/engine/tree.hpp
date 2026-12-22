@@ -108,6 +108,7 @@ struct Tree {
     std::vector<std::size_t> children;
     std::uint32_t id = 0;
   };
+  std::string name;  // its definition's
   std::map<std::string, Type, std::less<>> keys;
   std::vector<Node> nodes;
 };
