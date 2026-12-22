@@ -49,7 +49,8 @@ class Api {
   // Applies the commands that wait, a stop first. Call before each tick.
   void apply(Engine& engine);
   // Answers those commands and publishes what the tick did, by the events the engine's sink was
-  // given. Call after each tick, once the restart record has been told what flies.
+  // given. Call after each tick, once the restart record has been told what flies. Before the first
+  // call the Core answers only who it is.
   void publish(double now, const std::vector<Event>& events);
 
  private:
