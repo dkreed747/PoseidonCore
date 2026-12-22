@@ -379,7 +379,7 @@ struct Recorder {
   void record(double now, const std::vector<Event>& events) {
     for (const Event& event : events) {
       if (const auto* written = std::get_if<KeyWritten>(&event)) {
-        values.insert_or_assign(written->key, written->value);
+        values.insert_or_assign(written->key, *written->value);
       } else if (const auto* changed = std::get_if<StatusChanged>(&event)) {
         if (changed->status == Status::Running && !leaves[first + changed->node].empty()) {
           behavior = first + changed->node;

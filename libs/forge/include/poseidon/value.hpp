@@ -202,9 +202,9 @@ POSEIDON_FORGE_EXPORT std::string_view malformed(const Type& type);
 // within its range. A struct's fields may come in any order and one left out takes the type's
 // default, and an id, a time or a duration may come as its text. The result is in the type's own
 // form, which is what the blackboard holds and a node reads. Nothing fits a list
-// or an optional of no type.
-POSEIDON_FORGE_EXPORT std::expected<Value, std::string> coerce(const Value& value,
-                                                               const Type& type);
+// or an optional of no type. A value moved in is fitted in place: one that already is in the
+// type's form, as every value made from a C++ one is, is checked and not copied.
+POSEIDON_FORGE_EXPORT std::expected<Value, std::string> coerce(Value value, const Type& type);
 
 // A value on one line, as a mission file writes it: true, 3, 1.5, "text", [1, 2], {x: 1.0},
 // ~ for nothing. An id is 8-4-4-4-12 hex digits, a time is UTC as 2026-12-16T05:19:17Z with up to

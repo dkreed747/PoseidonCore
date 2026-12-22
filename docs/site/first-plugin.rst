@@ -25,7 +25,8 @@ A type of your own
 ------------------
 
 A port carries any plain struct or enum, once one line gives it a name. An input can have a default,
-and an output is written with ``set``.
+and an output is written with ``set``. A read lends the value until the tick ends, so take it as a
+``const Band&``. To keep it for a later tick, copy it into a :cpp:class:`poseidon::State`.
 
 .. literalinclude:: ../../plugins/example/src/example.cpp
    :language: cpp

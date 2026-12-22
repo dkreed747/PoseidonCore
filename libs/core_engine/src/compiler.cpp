@@ -97,7 +97,7 @@ class Compiler {
       return Unbound{};
     }
     if (auto* literal = std::get_if<Value>(&*fitted)) {
-      return std::move(*literal);
+      return Stored{std::move(*literal)};
     }
     if (!key) {
       return Unbound{};

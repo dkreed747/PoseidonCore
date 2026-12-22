@@ -7,14 +7,14 @@ namespace poseidon {
 
 Blackboard::Blackboard(const Registry& registry) {
   const auto add = [this](const std::vector<Key>& keys, Slot::Role role) {
-    for (Key key : keys) {
+    for (const Key& key : keys) {
       if (!index_.emplace(key.name, slots_.size()).second) {
         throw std::invalid_argument("world key '" + key.name + "' is declared twice");
       }
+      Slot& slot = slots_.emplace_back(key, role);
       if (key.failsafe) {
-        key.failsafe = coerce(*key.failsafe, key.type).value();  // the registry checked it fits
+        slot.failsafe.emplace(coerce(*key.failsafe, key.type).value());  // the registry checked it
       }
-      slots_.emplace_back(std::move(key), role);
     }
   };
   for (const IoManifest& manifest : registry.ios()) {
@@ -44,32 +44,51 @@ std::optional<std::size_t> Blackboard::find(std::string_view name) const {
   return found == index_.end() ? std::nullopt : std::optional{found->second};
 }
 
-const Value* Blackboard::read(std::size_t index) const {
+const Stored* Blackboard::read(std::size_t index) const {
   const Slot& slot = slots_.at(index);
   if (slot.value && now_ - slot.written <= slot.key.max_age_s) {
-    return &*slot.value;
+    return slot.value.get();
   }
-  return slot.key.failsafe ? &*slot.key.failsafe : nullptr;
+  return slot.failsafe ? &*slot.failsafe : nullptr;
 }
 
 const Value* Blackboard::get(std::string_view key) const {
   const std::optional<std::size_t> index = find(key);
-  return index ? read(*index) : nullptr;
+  const Stored* stored = index ? read(*index) : nullptr;
+  return stored != nullptr ? &stored->value() : nullptr;
 }
 
-const Value& Blackboard::write(std::size_t index, const Value& value) {
+void Blackboard::advance(double now) {
+  now_ = now;
+  ++tick_;
+  replaced_.clear();
+#ifndef NDEBUG
+  // A value that is not written again would keep its address, and a node that wrongly keeps a
+  // reference would pass its tests. In a debug build it moves, so AddressSanitizer finds the node.
+  for (Slot& slot : slots_) {
+    if (slot.value) {
+      slot.value = std::make_shared<const Stored>(slot.value->value());
+    }
+  }
+#endif
+}
+
+std::shared_ptr<const Stored> Blackboard::write(std::size_t index, Value value) {
   Slot& slot = slots_.at(index);
-  auto typed = coerce(value, slot.key.type);
+  auto typed = coerce(std::move(value), slot.key.type);
   if (!typed) {
     throw std::runtime_error("key '" + slot.key.name + "' " + typed.error());
   }
   if (slot.role == Slot::Role::Command && slot.value && slot.tick == tick_) {
     throw std::runtime_error("command key '" + slot.key.name + "' was written twice in one tick");
   }
-  slot.value = *std::move(typed);
+  if (slot.value) {
+    replaced_.push_back(std::move(slot.value));
+  }
+  slot.value = std::make_shared<const Stored>(*std::move(typed));
   slot.written = now_;
   slot.tick = tick_;
-  return *slot.value;
+  return slot.value;
 }
 
 }  // namespace poseidon
