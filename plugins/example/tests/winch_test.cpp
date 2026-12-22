@@ -79,6 +79,19 @@ TEST(Soak, StartsAgainFromZeroInItsNextRun) {
 }
 // docs: end progress
 
+// docs: resume
+TEST(Soak, GoesOnWhereItWasWhenItsMissionResumes) {
+  NodeTest<Soak> node;
+  node.set("seconds", 10);
+  node.tick();
+  node.tick(6);
+
+  node.resume();  // a new Soak, whose soaked_ is still 6
+  EXPECT_EQ(node.tick(), Status::Running);
+  EXPECT_EQ(node.tick(4), Status::Success);
+}
+// docs: end resume
+
 // docs: io
 // Stands in for the Core: what the Io pushed, and what the mission commands.
 struct FakeCore : poseidon::Ingest, poseidon::Commands {

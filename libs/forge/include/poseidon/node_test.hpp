@@ -71,7 +71,7 @@ class NodeTest : TickContext {
   // Throws what the Core would say if it refused the node at load.
   NodeTest() {
     Registry{}.add<T>("NodeTest", "");
-    for (const Port& port : node_.ports()) {
+    for (const Port& port : node_->ports()) {
       const auto* key = std::get_if<Ref>(&port.fallback);
       Input& input =
           inputs_.emplace_back(telemetry(key != nullptr ? key->key : port.name, port.type, "", 0));
@@ -87,7 +87,7 @@ class NodeTest : TickContext {
   // for a float, a Record with fields left out.
   void set(std::string_view port, Value value) {
     const std::size_t index = place(port, Port::Direction::In);
-    auto typed = coerce(std::move(value), node_.ports().at(index).type);
+    auto typed = coerce(std::move(value), node_->ports().at(index).type);
     if (!typed) {
       throw std::invalid_argument(std::format("input port '{}' {}", port, typed.error()));
     }
@@ -112,7 +112,7 @@ class NodeTest : TickContext {
     check();
     advance(seconds);
     if (std::exchange(fresh_, false)) {
-      for (detail::AnyState* state : node_.states()) {
+      for (detail::AnyState* state : node_->states()) {
         if (state->lasts() == Lasts::Run) {
           state->clear();
         }
@@ -120,25 +120,66 @@ class NodeTest : TickContext {
       clear_child_results();
     }
     Status status = Status::Failure;
-    if (!guarded([&] { status = node().tick(*this); })) {
-      guarded([&] { node().stop(*this, StopReason::Completed); });
+    if (!guarded([&] { status = node_->tick(*this); })) {
+      guarded([&] { node_->stop(*this, StopReason::Completed); });
     }
     running_ = status == Status::Running;
     fresh_ = !running_;
+    succeeded_ = status == Status::Success;
+    if (status == Status::Failure) {  // a mission that resumes runs its failed children again
+      for (Child& child : children_) {
+        if (child.result == Status::Failure) {
+          child.result.reset();
+        }
+      }
+    }
     return status;
   }
   // Stops the node if it is Running, as its parent does when it turns to another child, 0.1 seconds
   // after the last tick. The next tick starts a new run. But after StopReason::Edited, which is how
-  // the Core stops an action to change its ports, it goes on with its State.
+  // the Core stops an action to change its ports, it goes on with its State. And after a `resume`,
+  // which makes this the stop of a node whose mission failed around it.
   void stop(StopReason why = StopReason::Preempted) {
     if (std::exchange(running_, false)) {
       fresh_ = why != StopReason::Edited;
       advance(0.1);
-      guarded([&] { node().stop(*this, why); });
+      guarded([&] { node_->stop(*this, why); });
     }
   }
 
-  // Whether the node wrote an output port in the last tick. False after a stop, which cannot write.
+  // Resumes the node's mission, as after a restart of the Core: a new T takes the old one's place,
+  // with its State, and the next tick goes on from there. What came before says how it ended:
+  // - Running: the Core died, so there was no on_stop.
+  // - A stop, or a Failure: the mission failed, around this node or by it. Had its parent gone on
+  //   without it instead, the Core would start it afresh, which is a `tick` with no resume.
+  // - A Success: the next tick starts a new run, as under `repeat_on_resume`.
+  // The clock is another one, and an input that has a value has it anew.
+  void resume() {
+    List saved;
+    for (const detail::AnyState* state : node_->states()) {
+      try {
+        saved.push_back(state->save());
+      } catch (const std::exception& error) {
+        fault(std::string{"a State cannot be saved: "} + error.what());
+        saved.push_back(state->initial());
+      }
+    }
+    node_.reset();  // first, so that the new one can have what it held
+    node_ = std::make_unique<T>();
+    for (std::size_t index = 0; index < saved.size(); ++index) {
+      node_->states().at(index)->restore(saved.at(index));
+    }
+    running_ = false;
+    fresh_ = succeeded_;
+    outputs_.clear();
+    now_ = kResumed;
+    tick_ = kFirstTick;
+    for (Input& input : inputs_) {
+      input.tick = input.stored ? tick_ + 1 : 0;
+    }
+  }
+
+  // Whether the node wrote an output port in the last tick. False after a stop or a resume.
   [[nodiscard]] bool wrote(std::string_view port) const {
     return outputs_.contains(place(port, Port::Direction::Out));
   }
@@ -206,7 +247,7 @@ class NodeTest : TickContext {
       throw std::logic_error("an action or a condition has no children");
     }
     for (std::size_t index = 0; index < inputs_.size(); ++index) {
-      const Port& port = node_.ports().at(index);
+      const Port& port = node_->ports().at(index);
       if (port.direction == Port::Direction::In && port.type.kind != Type::Optional &&
           !inputs_.at(index).stored && !inputs_.at(index).bound) {
         throw std::logic_error(
@@ -232,8 +273,6 @@ class NodeTest : TickContext {
     commands_.clear();
   }
 
-  // As the Core sees it, whatever T makes private.
-  Node& node() { return node_; }
   // False when the call threw, which is a fault.
   template <class Call>
   bool guarded(const Call& call) {
@@ -249,8 +288,8 @@ class NodeTest : TickContext {
   }
   [[nodiscard]] std::size_t place(std::string_view name, Port::Direction direction) const {
     std::string others;
-    for (std::size_t index = 0; index < node_.ports().size(); ++index) {
-      const Port& port = node_.ports().at(index);
+    for (std::size_t index = 0; index < node_->ports().size(); ++index) {
+      const Port& port = node_->ports().at(index);
       if (port.direction == direction) {
         if (port.name == name) {
           return index;
@@ -283,7 +322,7 @@ class NodeTest : TickContext {
   [[nodiscard]] Reading input(std::size_t port) const override {
     const Input& input = inputs_.at(port);
     if (input.stored) {
-      const Port& spec = node_.ports().at(port);
+      const Port& spec = node_->ports().at(port);
       if (const std::string_view wanted = unmet(spec, input.stored->value()); !wanted.empty()) {
         throw std::runtime_error(std::format("input port '{}' must be {}", spec.name, wanted));
       }
@@ -300,24 +339,30 @@ class NodeTest : TickContext {
   }
   void output(std::size_t port, Value value) override {
     // An output that is a key by default is a command, and a node may write it once a tick.
-    if (const auto* key = std::get_if<Ref>(&node_.ports().at(port).fallback);
+    if (const auto* key = std::get_if<Ref>(&node_->ports().at(port).fallback);
         key != nullptr && !commands_.insert(key->key).second) {
       throw std::runtime_error("command key '" + key->key + "' was written twice in one tick");
     }
     outputs_.insert_or_assign(port, std::move(value));
   }
 
-  T node_;
+  std::unique_ptr<Node> node_ = std::make_unique<T>();
   std::vector<Input> inputs_;             // one for each port, an output's unused
   std::map<std::size_t, Value> outputs_;  // of the last tick, by the port's place
   std::set<std::string> commands_;        // the keys written in it, which two ports may share
   std::vector<Child> children_;
   std::vector<std::string> faults_;
   // A mission starts long after its Core did, so a node that takes the clock to start at 0 fails.
-  double now_ = 1000;
-  std::uint64_t tick_ = 10000;
+  // After a resume the clock is behind, so one that keeps a time in a State fails too. Ticks count
+  // from the same number again, so one that keeps a tick there can take a new value for an old one.
+  static constexpr double kStarted = 1000;
+  static constexpr double kResumed = 700;
+  static constexpr std::uint64_t kFirstTick = 10000;
+  double now_ = kStarted;
+  std::uint64_t tick_ = kFirstTick;
   bool running_ = false;
-  bool fresh_ = true;  // the next tick starts a new run
+  bool fresh_ = true;       // the next tick starts a new run
+  bool succeeded_ = false;  // in the last tick
 };
 
 }  // namespace poseidon
