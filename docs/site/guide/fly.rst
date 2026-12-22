@@ -87,9 +87,8 @@ It says                                              Do
 ``input port 'cable' has no value``                  The ``Io`` is silent, did not push when it was made, or has
                                                      a thread of its own and flies headless without
                                                      ``real_time: true``
-``cannot reach Zenoh``                               No Core answers. Often it refused to start, for a setting or
-                                                     a plugin: its log says why. Zenoh is the network between
-                                                     the command line and the Core
+``no Core answers at tcp/poseidon-core:7447``        Often the Core refused to start, for a setting or a plugin.
+                                                     Read its log with the command above
 ``built for Forge ABI <n>, this Core is <m>``        The plugin and the Core are of two versions. Build both
                                                      images again, then the plugin
 ``node 'MoveCable' is already registered``           Two plugins in ``deploy/plugins/`` share it
