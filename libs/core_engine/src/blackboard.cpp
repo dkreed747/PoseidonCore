@@ -73,7 +73,8 @@ void Blackboard::advance(double now) {
 #endif
 }
 
-std::shared_ptr<const Stored> Blackboard::write(std::size_t index, Value value) {
+std::shared_ptr<const Stored> Blackboard::write(std::size_t index, Value value,
+                                                std::optional<Id> source) {
   Slot& slot = slots_.at(index);
   auto typed = coerce(std::move(value), slot.key.type);
   if (!typed) {
@@ -88,6 +89,7 @@ std::shared_ptr<const Stored> Blackboard::write(std::size_t index, Value value) 
   slot.value = std::make_shared<const Stored>(*std::move(typed));
   slot.written = now_;
   slot.tick = tick_;
+  slot.source = source;
   return slot.value;
 }
 
