@@ -76,6 +76,9 @@ struct NotNow : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// Adds the type of each node at or below this one.
+void collect(const NodeDef& node, std::set<std::string>& types);
+
 // Why no tree can be saved under this name, or nothing. The name is part of a file's name and of a
 // revision's key, and a node type's would hide that node.
 std::string misnamed(const std::string& name, const Registry& registry);
@@ -98,8 +101,8 @@ class MissionLibrary {
   // Saves a mission file, or says every reason it cannot be. The tree is pinned: see pin. Then it
   // must compile, in at most 64 KiB, and is the newest of its name. Of more than kMaxKept the
   // oldest goes that nothing needs: not the newest of a name, one a tree is pinned to, or one whose
-  // key is `held`. Throws NotNow if all are needed, and what the store throws, and then this
-  // library is as it was.
+  // key is `held`. Throws NotNow if all are needed, or this start could not read the store,
+  // and what the store throws, and then this library is as it was.
   std::expected<Revision, std::vector<std::string>> save(std::string_view file,
                                                          const std::set<std::string>& held = {});
   struct Deleted {
@@ -107,10 +110,11 @@ class MissionLibrary {
     std::map<std::string, Revision> pinned;  // what stays, by key: a tree that is pinned to it
   };
   // Takes away a name and its revisions, but for those that a tree of another name is pinned to.
-  // They stay, named by their hashes. Deletes nothing if there is no such name. Throws NotNow while
-  // a hand-written file has or uses the name, or a tree is pinned to a revision of it that the
-  // store cannot give back, and what the store throws: some revisions may be gone then.
-  Deleted remove(const std::string& name);
+  // They stay, named by their hashes. So do those in `users`: by key, a tree with edits that use
+  // it. Deletes nothing if there is no such name. Throws NotNow while `undeletable` has a
+  // reason, or a tree is pinned to a revision of it that the store cannot give back, and what the
+  // store throws: some revisions may be gone then.
+  Deleted remove(const std::string& name, const std::multimap<std::string, Revision>& users = {});
   // Whether there is a store, so that what is saved outlives the Core.
   [[nodiscard]] bool keeps() const { return store_ != nullptr; }
   // Makes each node that names a subtree name one revision of it: the newest for a bare name, and
@@ -125,8 +129,9 @@ class MissionLibrary {
   [[nodiscard]] const Library& trees() const { return trees_; }
   // Why a node at or below this one names nothing though it once did, or nothing.
   [[nodiscard]] std::string gone(const NodeDef& node) const;
-  // Which hand-written file keeps this name from being deleted, and why, or nothing.
-  [[nodiscard]] std::string kept_by_file(const std::string& name) const;
+  // Why this name cannot be deleted before the Core starts again, or nothing: a hand-written file
+  // has or uses it, or this start could not read the store.
+  [[nodiscard]] std::string undeletable(const std::string& name) const;
   // Whether the bare name means this revision.
   [[nodiscard]] bool newest(const Revision& revision) const;
   // Whether it is what the hand-written file of its name holds.
@@ -164,6 +169,7 @@ class MissionLibrary {
 
   const Registry* registry_;
   Store* store_;
+  bool unread_ = false;  // the store may hold trees that are not here, and what they are pinned to
   Library trees_;
   std::map<std::string, std::string> files_;    // by key
   std::map<std::string, std::string> by_hand_;  // the hash of each hand-written file, by name

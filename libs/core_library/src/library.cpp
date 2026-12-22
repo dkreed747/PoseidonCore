@@ -21,6 +21,11 @@ namespace {
 // Bytes of a file that a client saves. Every start compiles it again.
 constexpr std::size_t kMaxFile = 65536;
 
+// Why nothing is taken from a store that this start could not read.
+constexpr const char* kUnread =
+    "this Core could not read the library when it started, so it cannot tell what a saved mission "
+    "needs. Start the Core again first: its log says if it still cannot read it";
+
 // What names a mission file, here and in the store.
 std::string hash_of(const std::string& file) {
   std::string hash(SHA256_DIGEST_LENGTH, '\0');
@@ -53,13 +58,13 @@ void rename(NodeDef& node, const TreeDef& tree, const std::vector<Port>& ports) 
 std::vector<std::string> wrong(const TreeDef& def, const Library& trees, const Registry& registry) {
   TreeDef alone{.name = def.name, .keys = def.keys, .root = def.root};
   std::set<std::string, std::less<>> given;
-  if (def.interface) {
-    rename(alone.root, def, *def.interface);
+  if (!def.interface.empty()) {
+    rename(alone.root, def, def.interface);
     alone.keys.clear();
     for (const auto& [key, type] : def.keys) {
       alone.keys.emplace(def.name + ":" + key, type);
     }
-    for (const Port& port : *def.interface) {
+    for (const Port& port : def.interface) {
       const std::string key = def.name + ":" + port.name;
       const bool input = port.direction == Port::Direction::In;
       const bool optional = input && port.type.kind == Type::Optional;
@@ -85,14 +90,26 @@ bool names(const NodeDef& node, const std::string& tree) {
                              [&tree](const NodeDef& child) { return names(child, tree); });
 }
 
+// Whether the names without a hash at or below `node` lead to that file, through other files too.
+bool leads_to(const Library& files, const NodeDef& node, const std::string& name,
+              std::set<std::string>& seen) {
+  const auto used = files.find(node.type);
+  return node.type == name ||
+         (used != files.end() && seen.insert(node.type).second &&
+          leads_to(files, used->second.root, name, seen)) ||
+         std::ranges::any_of(node.children, [&](const NodeDef& child) {
+           return leads_to(files, child, name, seen);
+         });
+}
+
+}  // namespace
+
 void collect(const NodeDef& node, std::set<std::string>& types) {
   types.insert(node.type);
   for (const NodeDef& child : node.children) {
     collect(child, types);
   }
 }
-
-}  // namespace
 
 std::string misnamed(const std::string& name, const Registry& registry) {
   static const std::regex kName{"[A-Za-z0-9_-]{1,64}"};
@@ -108,6 +125,7 @@ MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, S
     try {
       read_store();
     } catch (const std::exception& error) {  // the files are still there to fly
+      unread_ = true;
       report_.push_back(std::string{"what was saved cannot be read: "} + error.what());
     }
   }
@@ -198,6 +216,12 @@ void MissionLibrary::take(const Library& files, const std::string& name,
     if (names(def.root, entry.first)) {
       take(files, entry.first, seen);
     }
+  }
+  // Such a name would mean the revision before this one, so every start would save one more.
+  if (std::set<std::string> used; !def.refused && leads_to(files, def.root, name, used)) {
+    def.refused = {.why = "it uses itself, or a file that uses it. `" + name +
+                          "@` and a hash names one revision of it",
+                   .text = {}};
   }
   const auto known = hashes_.find(name);
   const std::string before = known == hashes_.end() ? "" : known->second.front();
@@ -340,8 +364,7 @@ std::vector<std::string> MissionLibrary::pin(NodeDef& node, std::size_t& room) c
       errors.push_back("it uses '" + *key + "', which is not saved");
     }
     node.type = *std::move(key);
-    const auto& interface = trees_.at(node.type).interface;
-    ports = interface ? &*interface : nullptr;
+    ports = &trees_.at(node.type).interface;
   } else if (tree_name(node.type) != node.type ||
              nameless_.contains(node.type)) {  // else the compiler says it is no node type
     errors.push_back(key.error());
@@ -378,7 +401,7 @@ std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::c
   // A struct written `{}` gets all its fields, so the size is watched while they are filled in. A
   // value is at least two bytes of the file, a number and a comma.
   std::size_t room = 8 * most;
-  for (const Port& port : def.interface.value_or(std::vector<Port>{})) {
+  for (const Port& port : def.interface) {
     room -= std::min(room, size_of(port.fallback));
   }
   if (auto errors = pin(def.root, room); !errors.empty()) {
@@ -412,6 +435,9 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(
   }
   std::vector<Revision> gone;
   if (!files_.contains(tree->revision.key()) && files_.size() >= kMaxKept) {
+    if (unread_) {
+      throw NotNow{std::string{"the library is full, and "} + kUnread};
+    }
     std::set<std::string> needed = held;
     collect(tree->def.root, needed);
     gone = spare(needed, tree->revision.name);
@@ -442,7 +468,10 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(
   return tree->revision;
 }
 
-std::string MissionLibrary::kept_by_file(const std::string& name) const {
+std::string MissionLibrary::undeletable(const std::string& name) const {
+  if (unread_) {
+    return kUnread;
+  }
   if (by_hand_.contains(name)) {
     return std::format(
         "'{}' has a hand-written file, which would bring it back at the next start. Take the file "
@@ -458,9 +487,10 @@ std::string MissionLibrary::kept_by_file(const std::string& name) const {
                    user->second, name);
 }
 
-MissionLibrary::Deleted MissionLibrary::remove(const std::string& name) {
+MissionLibrary::Deleted MissionLibrary::remove(const std::string& name,
+                                               const std::multimap<std::string, Revision>& users) {
   Deleted deleted;
-  if (const std::string why = kept_by_file(name); !why.empty()) {
+  if (const std::string why = undeletable(name); !why.empty()) {
     throw NotNow{why};
   }
   std::vector<Revision> all = list();
@@ -469,7 +499,8 @@ MissionLibrary::Deleted MissionLibrary::remove(const std::string& name) {
     return deleted;
   }
   // One that stays may be pinned to another of this name, which then stays too.
-  const auto pins = pinned();
+  auto pins = pinned();
+  pins.insert(users.begin(), users.end());
   const auto stays = [&](const Revision& tree) {
     const auto [first, last] = pins.equal_range(tree.key());
     const auto pin = std::find_if(first, last, [&](const auto& one) {
@@ -482,8 +513,12 @@ MissionLibrary::Deleted MissionLibrary::remove(const std::string& name) {
   for (const auto& [key, user] : pins) {
     if (tree_name(key) == name && !files_.contains(key) &&
         (user.name != name || deleted.pinned.contains(user.key()))) {
-      throw NotNow{std::format("{} is pinned to {}, which this Core cannot read. Delete '{}' first",
-                               user.key(), key, user.name)};
+      Revision needs = user;  // a revision of this very name stays for the tree that needs it
+      while (needs.name == name) {
+        needs = deleted.pinned.at(needs.key());
+      }
+      throw NotNow{std::format("{} needs {}, which this Core cannot read. Delete '{}' first",
+                               needs.key(), key, needs.name)};
     }
   }
   std::ranges::copy_if(all, std::back_inserter(deleted.gone), [&deleted](const Revision& tree) {

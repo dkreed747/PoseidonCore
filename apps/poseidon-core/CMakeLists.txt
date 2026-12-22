@@ -73,7 +73,7 @@ add_test(NAME poseidon_core_names_a_track_key_without_a_value COMMAND sh -c
   "$<TARGET_FILE:poseidon-core> ${sighting}/mission.yaml nowhere.csv ${sighting}/nowhere.yaml 2>&1 | grep '^warning: the track' && tail -n 1 nowhere.csv")
 set_tests_properties(poseidon_core_names_a_track_key_without_a_value PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
-  "^warning: the track has nothing for 'nav.geo_position': it never had a value\n[0-9.]+,7[0-9.]+,[-0-9.e]+,,,0,MoveToWaypoint\n$")
+  "^warning: the track has nothing for 'nav.geo_position': it never had a value\n[0-9.]+,7[0-9.]+,[-0-9.e]+,,,mission,1,MoveToWaypoint\n$")
 
 # The surface vehicle's shipped configuration, whose fallback tree must fit its plugins too. The
 # slash at the end of the variable changes nothing.
@@ -135,18 +135,16 @@ set_tests_properties(poseidon_core_keeps_the_mission_file poseidon_core_keeps_th
 
 # A position was one type with its depth, uuv.Point. A file that says so is told the types there are.
 file(WRITE ${library}/old.yaml
-  "poseidon: 1\ntree: old\nkind: subtree\ninterface: { inputs: { home: uuv.Point } }\nroot: { type: PlatformReady }\n")
+  "poseidon: 1\ntree: old\ninterface: { inputs: { home: uuv.Point } }\nroot: { type: PlatformReady }\n")
 add_test(NAME poseidon_core_names_the_position_types COMMAND poseidon-core ${library}/old.yaml old.csv)
 set_tests_properties(poseidon_core_names_the_position_types PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
   "'uuv.Point' is not: .*marine.GeoPosition2D, marine.LocalPosition2D")
 
-# What the demo flight recorded, held against the mission as flown, its subtrees expanded.
+# What the demo flight recorded, held against the trees as flown.
 add_executable(demo_tests tests/demo_test.cpp)
 target_compile_definitions(demo_tests PRIVATE
-  MISSION="${CMAKE_CURRENT_BINARY_DIR}/track.csv.yaml" TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv"
-  FALLBACK="${demo}/fallback.yaml" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv"
-  SURFACE_MISSION="${CMAKE_CURRENT_BINARY_DIR}/surface.csv.yaml"
+  TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv"
   SURFACE_TRACK="${CMAKE_CURRENT_BINARY_DIR}/surface.csv"
   SIGHTING_TRACK="${CMAKE_CURRENT_BINARY_DIR}/sighting.csv")
 target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)

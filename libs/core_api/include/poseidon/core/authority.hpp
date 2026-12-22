@@ -36,8 +36,8 @@ enum class Role : std::uint8_t {
 // A supervisor may always take lapsed control. A file is refused if it leaves nobody to take over
 // from one of its principals, unless that is the only one that may command.
 //
-// A name is 1 to 64 letters, digits, `_` and `-`. Nothing proves it yet: a client that says it is
-// `lead` is taken for `lead`.
+// A name is 1 to 64 letters, digits, `_` and `-`, and not `nobody`. Nothing proves it yet: a client
+// that says it is `lead` is taken for `lead`.
 struct Roster {
   double lease_seconds = 10;
   std::map<std::string, Role, std::less<>> principals;

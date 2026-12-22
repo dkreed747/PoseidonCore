@@ -63,7 +63,7 @@ flowchart LR
 | # | Decision | Why |
 | --- | --- | --- |
 | 16 | The record is one file, `interrupted` in the `state` folder: a count and the mission's name. Without `state` nothing is kept | The Core needs to know only that something flew, and what to call it |
-| 17 | It is there while the mission or the fallback tree after it flies. A thread of its own writes it, synced, and a start or a stop is answered once it is written, or has failed to be, which is a fault. A write that takes more than 1 s, or half of `watchdog_seconds`, counts as failed | A slow disk does not hold up a tick. After the reply, and without that fault, a power cut finds what the client was told. The summary can be a disk write ahead of it |
+| 17 | It is there while the mission or the fallback tree after it flies. A thread of its own writes it, synced, and a start or a stop is answered once it is written, or has failed to be, which is a fault. A write that takes more than 1 s, or half of `watchdog_seconds`, counts as failed. One that failed is tried again each second, and once more when the Core is told to end. That is one fault until a write succeeds, which the log says | A slow disk does not hold up a tick. After the reply, and without that fault, a power cut finds what the client was told. The summary can be a disk write ahead of it |
 | 18 | A start that finds it raises a fault, `a restart of the Core interrupted mission 'X': ...` | The text goes out before a client can connect again, so in practice it is in the Core's log. It says why the Core stays idle, if it does, and what to do. The state and the count of faults are in the first answer a client gets: until its first tick has ended, a Core answers only who it is |
 | 19 | `restart: fallback` (the default) flies the fallback tree, `restart: idle` waits | The fallback tree if one is configured, otherwise idle |
 | 20 | **D** The fourth start in a row that finds the record stays idle. A new mission counts from 0, and a Core up for an hour starts the count again. Time switched off does not count | A tree that ends the Core within the hour must not fly forever. A vehicle told to hold keeps holding over rare restarts, days apart, as far as the Core goes: in `deploy/compose.yaml` Docker counts five over the container's life, and the sixth failure leaves no Core (#319). The price: a tree that takes more than an hour to end the Core is flown again each time. Where the count cannot be written, on a read-only card, only the container's five restarts bound it |
@@ -71,3 +71,10 @@ flowchart LR
 | 22 | `deploy/compose.yaml` restarts the Core on failure, five times at most, and has a fallback tree, a time limit of an hour and a `state` volume | The abort is only useful if something follows it |
 
 What it leaves out: #125.
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+Of the rows above, this is **D** too:
+
+- Row 13a: closing has five times `watchdog_seconds`, 10 s by default, once the vehicle is told that nobody commands. `docker stop` waits 10 s too, unless told otherwise, and then kills, so a longer watchdog alone gives a slow disk no more time there.
+- Row 15: a headless flight for an `Io` with a thread sets `core: { real_time: true }` in the platform file.

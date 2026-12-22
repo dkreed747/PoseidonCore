@@ -29,16 +29,12 @@ std::string too_much(std::string_view whose) {
       "{} at most {} nodes, {} levels and {} MiB of port bindings, subtrees written out", whose,
       kMaxNodes, kMaxDepth, kMaxSize >> 20U);
 }
-// Gives an ID to every node at or below `node` that has none, depth first.
-void number(NodeDef& node, Draft& draft, google::protobuf::RepeatedField<std::uint32_t>* given) {
-  if (node.id == 0) {
-    node.id = draft.next_id++;
-    if (given != nullptr) {
-      given->Add(node.id);
-    }
-  }
+// Gives an ID to every node at or below `node`, depth first.
+void number(NodeDef& node, Draft& draft, msg::EditTreeReply& reply) {
+  node.id = ++draft.last_id;
+  reply.add_assigned(std::to_string(node.id));
   for (NodeDef& child : node.children) {
-    number(child, draft, given);
+    number(child, draft, reply);
   }
 }
 // Whether the tree at `node` is within kMaxDepth and fits in `room`, which it uses up.
@@ -52,28 +48,34 @@ bool fits(const NodeDef& node, Room& room, std::size_t depth = 1) {
   return std::ranges::all_of(
       node.children, [&room, depth](const NodeDef& child) { return fits(child, room, depth + 1); });
 }
-// The node with that ID at or below `node`, or null.
-NodeDef* find(NodeDef& node, std::uint32_t wanted) {
-  NodeDef* found = node.id == wanted ? &node : nullptr;
+// The node with that path at or below `node`, or null.
+NodeDef* find(NodeDef& node, const std::string& wanted) {
+  NodeDef* found = std::to_string(node.id) == wanted ? &node : nullptr;
   for (std::size_t child = 0; found == nullptr && child < node.children.size(); ++child) {
     found = find(node.children[child], wanted);
   }
   return found;
 }
-// Whether a saved tree is named at or below `node`.
-bool uses(const NodeDef& node, const Library& library) {
-  return library.contains(node.type) ||
-         std::ranges::any_of(node.children,
-                             [&library](const NodeDef& child) { return uses(child, library); });
-}
-// Takes the node with that ID, and all below it, out from under `node`.
-bool remove(NodeDef& node, std::uint32_t wanted) {
-  if (std::erase_if(node.children, [wanted](const NodeDef& child) { return child.id == wanted; }) >
-      0) {
+// Takes the node with that path, and all below it, out from under `node`.
+bool remove(NodeDef& node, const std::string& wanted) {
+  if (std::erase_if(node.children, [&wanted](const NodeDef& child) {
+        return std::to_string(child.id) == wanted;
+      }) > 0) {
     return true;
   }
   return std::ranges::any_of(node.children,
-                             [wanted](NodeDef& child) { return remove(child, wanted); });
+                             [&wanted](NodeDef& child) { return remove(child, wanted); });
+}
+// Why an op cannot name this node, which is not in the mission's own file.
+std::string missing(NodeDef& root, const std::string& path) {
+  const std::string outer = path.substr(0, path.find('/'));
+  const NodeDef* user = outer == path ? nullptr : find(root, outer);
+  const bool use = user != nullptr && tree_name(user->type) != user->type;
+  return !use ? "no such node"
+              : std::format(
+                    "node {} is inside {}, which stays as it was saved. Name node {}, "
+                    "which uses it",
+                    path, tree_name(user->type), outer);
 }
 }  // namespace
 
@@ -97,8 +99,8 @@ void Trees::show(msg::SavedTree& listed, const Revision& tree) {
   listed.set_library_id(library_id(tree));
   listed.set_name(tree.name);
   listed.set_hash(tree.hash);
-  const bool subtree = library_->trees().at(tree.key()).interface.has_value();
-  listed.set_kind(subtree ? msg::TREE_KIND_SUBTREE : msg::TREE_KIND_MISSION);
+  const bool mission = library_->trees().at(tree.key()).interface.empty();
+  listed.set_kind(mission ? msg::TREE_KIND_MISSION : msg::TREE_KIND_SUBTREE);
   const auto draft = drafts_.find(listed.library_id());
   listed.set_revision(draft == drafts_.end() ? 1 : draft->second.revision);
   listed.set_newest(library_->newest(tree));
@@ -167,21 +169,37 @@ std::set<std::string> Trees::held(std::uint32_t flying) const {
   for (const auto& entry : drafts_) {
     held.insert(saved_[entry.first - 1].tree.key());
   }
+  for (const auto& entry : edits_use()) {
+    held.insert(entry.first);
+  }
   return held;
+}
+
+std::multimap<std::string, Revision> Trees::edits_use() const {
+  std::multimap<std::string, Revision> used;
+  for (const auto& [library_id, draft] : drafts_) {
+    std::set<std::string> types;
+    collect(draft.def.root, types);
+    for (const std::string& type : types) {
+      used.emplace(type, saved_[library_id - 1].tree);
+    }
+  }
+  return used;
 }
 
 void Trees::erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& reply,
                   std::uint32_t flying) {
   const std::string& name = request.name();
-  // A file is the longer way round, so it is said before anybody stops a mission for nothing.
-  if (flying != 0 && saved_[flying - 1].tree.name == name && library_->kept_by_file(name).empty()) {
+  // What takes a new start of the Core is the longer way round, so it is said before anybody stops
+  // a mission for nothing.
+  if (flying != 0 && saved_[flying - 1].tree.name == name && library_->undeletable(name).empty()) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_BUSY,
            "'" + name + "' is flying: stop it first");
     return;
   }
   const auto before = known();
   try {
-    const MissionLibrary::Deleted deleted = library_->remove(name);
+    const MissionLibrary::Deleted deleted = library_->remove(name, edits_use());
     if (deleted.gone.empty() && deleted.pinned.empty()) {
       refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_FOUND,
              "no saved tree has the name '" + name +
@@ -210,7 +228,7 @@ std::optional<Draft> Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusa
       wanted - 1 < saved_.size() ? trees.find(saved_[wanted - 1].tree.key()) : trees.end();
   if (saved == trees.end()) {
     refuse(refusal, msg::RESULT_CODE_NOT_FOUND, "no saved tree has that library ID");
-  } else if (saved->second.interface) {
+  } else if (!saved->second.interface.empty()) {
     refuse(refusal, msg::RESULT_CODE_WRONG_KIND, "'" + saved->second.name + "' is a subtree");
   } else if (const std::string gone = library_->gone(saved->second.root); !gone.empty()) {
     invalid(refusal, {gone});
@@ -219,8 +237,8 @@ std::optional<Draft> Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusa
   } else if (auto whole = expand(saved->second, trees, *registry_); !whole) {
     invalid(refusal, whole.error());
   } else {
-    Draft made{.def = *std::move(whole)};
-    number(made.def.root, made, nullptr);
+    Draft made{.def = saved->second, .whole = *std::move(whole)};
+    made.last_id = number(made.def.root);
     return made;
   }
   return std::nullopt;
@@ -240,7 +258,7 @@ void Trees::get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) co
     reply.mutable_tree()->set_name(mission->def.name);
     reply.mutable_tree()->set_library_id(request.library_id());
     reply.mutable_tree()->set_revision(mission->revision);
-    nodes_.show(*reply.mutable_tree()->mutable_root(), mission->def.root);
+    nodes_.show(*reply.mutable_tree()->mutable_root(), mission->whole.root);
   }
 }
 
@@ -288,12 +306,24 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
       return std::nullopt;
     }
   }
-  auto tree = compile(next.def, *registry_);
+  auto whole = expand(next.def, library_->trees(), *registry_);
+  auto tree = whole.and_then([&](TreeDef& def) {
+    // engine.edit takes the same keys: those of a node taken out stay.
+    def.keys.insert(next.whole.keys.begin(), next.whole.keys.end());
+    return compile(def, *registry_);
+  });
   if (!tree) {
     invalid(*reply.mutable_header(), tree.error());
+  } else if (whole->keys != next.whole.keys) {
+    refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
+           "insert: a subtree with keys of its own cannot be inserted yet");
+    tree = std::unexpected{std::vector<std::string>{}};
+  }
+  if (!tree) {
     reply.clear_assigned();
     return std::nullopt;
   }
+  next.whole = *std::move(whole);
   next.revision = saved_[request.library_id() - 1].last + 1;
   return Edit{.draft = std::move(next), .tree = *std::move(tree)};
 }
@@ -301,26 +331,6 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
 void Trees::keep(std::uint32_t library_id, Draft draft) {
   saved_[library_id - 1].last = draft.revision;
   drafts_[library_id] = std::move(draft);
-}
-
-// Puts the nodes of each saved subtree the node names in the place of its name, as the mission
-// had it done at its first read. Returns what is wrong with a use, or nothing.
-std::string Trees::inlined(NodeDef& node) const {
-  if (const auto errors = library_->pin(node); !errors.empty()) {
-    return errors.front();
-  }
-  if (!uses(node, library_->trees())) {
-    return {};
-  }
-  auto whole = expand({.name = "", .keys = {}, .root = node}, library_->trees(), *registry_);
-  if (!whole) {
-    return whole.error().front();
-  }
-  if (!whole->keys.empty()) {  // engine.edit takes no new keys
-    return "a subtree with keys of its own cannot be inserted yet";
-  }
-  node = std::move(whole->root);
-  return {};
 }
 
 // One op on the draft. An insert uses up `room`, before it is in the draft. Returns what is wrong
@@ -331,7 +341,7 @@ std::string Trees::apply(Draft& next, const msg::EditOp& change, Room& room,
   if (change.has_set()) {
     NodeDef* node = find(root, change.set().node());
     if (node == nullptr) {
-      return "set: no such node";
+      return "set: " + missing(root, change.set().node());
     }
     const auto binding = nodes_.read(node->type, change.set().binding());
     if (!binding) {
@@ -344,25 +354,27 @@ std::string Trees::apply(Draft& next, const msg::EditOp& change, Room& room,
   } else if (change.has_insert()) {
     NodeDef* parent = find(root, change.insert().parent());
     if (parent == nullptr) {
-      return "insert: no such parent";
+      return "insert: " + missing(root, change.insert().parent());
     }
     auto node = nodes_.read(change.insert().node());
     if (!node) {
       return "insert: " + node.error();
     }
-    if (const std::string wrong = inlined(*node); !wrong.empty()) {
-      return "insert: " + wrong;
+    if (const auto errors = library_->pin(*node); !errors.empty()) {
+      return "insert: " + errors.front();
     }
     if (!fits(*node, room)) {
       return "insert: " + too_much("an edit adds");
     }
-    number(*node, next, reply.mutable_assigned());
+    number(*node, next, reply);
     const std::size_t position =
         std::min<std::size_t>(change.insert().position(), parent->children.size());
     parent->children.insert(parent->children.begin() + static_cast<std::ptrdiff_t>(position),
                             *std::move(node));
-  } else if (!change.has_remove() || !remove(root, change.remove().node())) {
-    return change.has_remove() ? "remove: no such node below the root" : "an op is empty";
+  } else if (!change.has_remove()) {
+    return "an op is empty";
+  } else if (const std::string& node = change.remove().node(); !remove(root, node)) {
+    return "remove: " + (find(root, node) != nullptr ? "the root stays" : missing(root, node));
   }
   return {};
 }

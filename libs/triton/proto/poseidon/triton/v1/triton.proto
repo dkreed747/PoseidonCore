@@ -3,10 +3,11 @@
 // header. Every enum value starts with its enum's name, and every enum but ResultCode keeps 0 for
 // "unspecified". Reserved numbers are fields of the interface document that no Core serves yet.
 //
-// A node ID is a number the Core gives a node of a mission, subtrees expanded. It is never 0: 0
-// means "no node". An edit keeps the ID of every node it leaves in the tree and gives each node
-// it adds a new one, so IDs follow no order: tree/get has them. A reader of the events drops
-// what it knows at the next MissionChanged that voids node statuses.
+// A node is named by its path: `8`, or `8/3` for node 3 of the subtree that node 8 of the mission
+// uses. A number in it is the node's `id` in its mission file, which library/save writes, so a path
+// is the same after a restart and on every Core. An empty one means "no node". An edit keeps the
+// path of every node it leaves in the tree and gives each node it adds a new one, so paths follow
+// no order: tree/get has them.
 syntax = "proto3";
 package poseidon.triton.v1;
 
@@ -26,12 +27,17 @@ extend google.protobuf.MessageOptions {
 }
 
 message RequestHeader {
-  bytes client_id = 1;  // a UUID, 16 bytes, chosen once per installation
-  // A UUID, 16 bytes: the same on every retry of one request, and a new one for every new request.
-  // All but a stop are done once: one that comes again under its ID gets the first's reply.
+  reserved 1;  // client_id: who asks has a name now
+  // A random UUID, 16 bytes: the same on every retry of one request, and a new one for every new
+  // request. All but a stop are done once: one that comes again under its ID gets the first's
+  // reply. A count will not do, as two clients may ask in one name.
   bytes request_id = 2;
-  reserved 3;       // base_revision: it is a field of EditTreeRequest
-  reserved 4 to 7;  // the signed principal
+  reserved 3;  // base_revision: it is a field of EditTreeRequest
+  // Who asks, by name: 1 to 64 letters, digits, _ and -, and not "nobody". Without one a client may
+  // do all but take control. Who shares a name shares control. Nothing proves it yet: a Core
+  // believes what it is told. A stop is taken under any name.
+  string principal = 4;
+  reserved 5 to 7;  // the proof
 }
 enum ResultCode {
   RESULT_CODE_OK = 0;  // done, or already in that state
@@ -46,7 +52,7 @@ enum ResultCode {
   RESULT_CODE_WRONG_KIND = 8;    // a subtree was started
   RESULT_CODE_UNSUPPORTED = 9;
   RESULT_CODE_INTERNAL = 10;
-  RESULT_CODE_PERMISSION_DENIED = 11;  // another client holds control of this Core
+  RESULT_CODE_PERMISSION_DENIED = 11;  // another principal holds control of this Core
   RESULT_CODE_PROPOSAL_PENDING = 12;
   RESULT_CODE_STOPPED = 13;  // a stop came after this start, which then started nothing
 }
@@ -180,7 +186,7 @@ message ListSavedTreesRequest {
 enum TreeKind {
   TREE_KIND_UNSPECIFIED = 0;
   TREE_KIND_MISSION = 1;
-  TREE_KIND_SUBTREE = 2;
+  TREE_KIND_SUBTREE = 2;  // has an interface, so it cannot start by itself
 }
 message SavedTree {
   uint32 library_id = 1;
@@ -209,7 +215,8 @@ message ListSavedTreesReply {
 // catalog, or VALIDATION_FAILED says why and nothing is kept. To save an older revision makes it
 // the newest again. What is saved is the newest after a restart too, unless the hand-written file
 // of that name has changed. NOT_WRITABLE: this Core has no folder to keep it in, or its library is
-// full and needs every revision it has.
+// full and needs every revision it has, or could not be read at the start, which hides what it
+// needs.
 message SaveTreeRequest {
   option (operation) = {
     key: "library/save"
@@ -226,9 +233,10 @@ message SaveTreeReply {
 }
 
 // library/delete: deletes a name with its revisions, and the edits made to them. A revision that a
-// tree of another name is pinned to stays, named by its hash, and the reply has one such tree. BUSY
-// while a revision of the name flies. NOT_WRITABLE while a hand-written file has the name, or
-// uses it, as the next start would bring the name back or miss it. A name whose file is gone since
+// tree of another name, or an edit of one, is pinned to stays, named by its hash, and the reply has
+// one such tree. BUSY while a revision of the name flies. NOT_WRITABLE while a hand-written file
+// has the name, or uses it, as the next start would bring the name back or miss it, and until the
+// next start if the Core could not read its library at this one. A name whose file is gone since
 // can be deleted too.
 message DeleteTreeRequest {
   option (operation) = {
@@ -293,15 +301,17 @@ message PortBinding {
     string key = 3;  // a blackboard key, without the `$`
   }
 }
-// tree/get: a saved mission as the Core starts it, with its subtrees expanded, its node IDs and
-// every edit since boot. A literal is as its port holds it: every field, defaults filled.
+// tree/get: a saved mission as the Core starts it, with every edit since boot. A node that uses a
+// subtree has the ports the mission binds, and one child: the root of the subtree, with the values
+// of those ports in their places. A literal is as its port holds it: every field, defaults filled.
 // One that does not fit its port, which the compiler refuses at a start, is a string_value: the
 // text a mission file would hold, `{hold: "3s", gait: "Fast"}`.
 message NodeDefinition {
-  uint32 id = 1;  // the Core's to give: ignored in a request
+  reserved 1;  // the node as a number
   string type = 2;
   repeated PortBinding ports = 3;  // the ports the tree binds. The rest take their defaults
   repeated NodeDefinition children = 4;
+  string path = 5;  // the Core's to give: ignored in a request
 }
 message TreeDefinition {
   string name = 1;
@@ -341,23 +351,31 @@ message GetTreeReply {
 // INVALID_ARGUMENT, and `message` starts with the op: `set: port 'at' ...`. One that reads but
 // does not fit, or fails the port's check, is the compiler's VALIDATION_FAILED: `node 4 (Fly):`.
 //
-// A mission has at most 10,000 nodes, 100 levels and about 4 MiB of port bindings, with its
-// subtrees written out. One edit adds at most as much, also if a later op takes it away. Past
-// either is INVALID_ARGUMENT and changes nothing: `an edit adds at most ...` asks for more edits
-// with fewer inserts, `a mission has at most ...` for a mission with less in it.
-// The type of an inserted node has at most 200 bytes.
+// An op names a node of the mission itself. A node inside a subtree, `8/3`, is INVALID_ARGUMENT:
+// the mission names the subtree by its hash, so what is in it stays. To set a port of node 8
+// changes what is inside, wherever the subtree uses that port, and a node there goes on as it would
+// after a `set` of its own.
+//
+// A mission has at most 10,000 nodes, 100 levels and about 4 MiB of port bindings, and one edit
+// adds at most as much, also if a later op takes it away. Past either is INVALID_ARGUMENT and
+// changes nothing. `an edit adds at most ...` asks for more edits with fewer inserts, and
+// `a mission has at most ...` for a mission with less in it. A mission that is larger only with its
+// subtrees written out is VALIDATION_FAILED. The type of an inserted node has at most 200 bytes.
 message SetPort {
-  uint32 node = 1;
+  reserved 1;  // the node as a number
   PortBinding binding = 2;
+  string node = 3;
 }
 message InsertNode {
-  uint32 parent = 1;
+  reserved 1;           // the parent as a number
   uint32 position = 2;  // among the parent's children, from 0. Past the end: last
   NodeDefinition node = 3;
+  string parent = 4;
 }
 // With everything below it. Not the root.
 message RemoveNode {
-  uint32 node = 1;
+  reserved 1;  // the node as a number
+  string node = 2;
 }
 message EditOp {
   oneof op {
@@ -381,27 +399,29 @@ message EditTreeReply {
   // Counts the edits of this mission since boot, from 1. An edit without ops is none. With an
   // error: the revision the mission is at.
   uint32 revision = 2;
-  // The IDs given to the inserted nodes: each insert's nodes depth first, the inserts in order.
-  repeated uint32 assigned = 3;
+  reserved 3;     // `assigned` as numbers
   bool live = 4;  // the mission is running and has taken the edit
+  // The paths given to the inserted nodes: each insert's nodes depth first, the inserts in order.
+  // For one that uses a subtree its own alone, for those inside begin with it.
+  repeated string assigned = 5;
 }
 
-// authority/control: one client at a time holds control of a Core, and no other may start or edit:
-// it gets PERMISSION_DENIED. A stop is taken from every client, always, and before any request that
-// waits. After boot nobody holds control, and then any client may command. Any client may take
-// control for itself, also from a holder that is out of reach. Only the holder passes it to another
-// or gives it up.
+// authority/control: one principal at a time holds control of a Core, and no other may start or
+// edit: it gets PERMISSION_DENIED. A stop is taken from every client, always, and before any
+// request that waits. After boot nobody holds control, and then any client may command. Any client
+// with a name may take control for itself, also from a holder that is out of reach. Only the holder
+// passes it to another or gives it up.
 message SetControlRequest {
   option (operation) = {
     key: "authority/control"
     request_max: 256
   };
   RequestHeader header = 1;
-  bytes holder = 2;  // the client to hold control from now on: a client ID. Empty: nobody
+  string holder = 2;  // the principal to hold control from now on. Empty: nobody
 }
 message SetControlReply {
   ReplyHeader header = 1;
-  bytes holder = 2;  // who holds control now, whatever the code. Empty: nobody
+  string holder = 2;  // who holds control now, whatever the code. Empty: nobody
 }
 
 // execution/start, execution/stop, execution/state
@@ -462,10 +482,11 @@ message GetMissionStateRequest {
 message GetMissionStateReply {
   ReplyHeader header = 1;
   Summary summary = 2;
-  bytes controller = 3;  // the client that holds control. Empty: nobody
-  // The last status of each node that has had one, in the tree that flies or flew last: with FAILED
-  // the fallback tree, if the Core has one.
+  string controller = 3;  // the principal that holds control. Empty: nobody
+  // The last status of each node that has had one, depth first, in the tree that flies or flew
+  // last.
   repeated NodeStatusChanged nodes = 4;
+  bool nodes_of_fallback = 5;  // that tree is the fallback tree, which tree/get does not have
 }
 
 // status/summary: published every second, and at once when `state` or `fallback_active` changes.
@@ -484,9 +505,10 @@ message Summary {
   bool fallback_active = 4;  // the fallback tree is flying, after a FAILED
   uint32 library_id = 5;     // of the running or the last mission
   uint32 revision = 6;
-  // The behavior (a node without children) that started running last and still runs. 0: none.
-  uint32 active_node = 7;
+  reserved 7;              // active_node as a number
   uint32 fault_count = 8;  // since boot
+  // The behavior (a node without children) that started running last and still runs. Empty: none.
+  string active_node = 9;
 }
 
 // status/events: one batch per tick that has events. The event at position i has sequence number
@@ -516,14 +538,16 @@ enum NodeStatus {
   NODE_STATUS_SUCCESS = 3;
   NODE_STATUS_FAILURE = 4;
 }
+// A node that uses a subtree has a status as every node has: that of the subtree's root.
 message NodeStatusChanged {
-  uint32 node = 1;
+  reserved 1;  // the node as a number
   NodeStatus status = 2;
+  string node = 3;
 }
 message FaultRaised {
-  reserved 1;       // severity
-  uint32 node = 2;  // 0: the engine or the platform
+  reserved 1, 2;  // severity, the node as a number
   string description = 3;
+  string node = 4;  // empty: the engine or the platform
 }
 enum MissionCause {
   MISSION_CAUSE_UNSPECIFIED = 0;
@@ -535,17 +559,17 @@ enum MissionCause {
   MISSION_CAUSE_EDITED = 6;    // a live edit. `state` stays RUNNING
 }
 // A COMMAND with RUNNING, and a FALLBACK, hand the tick to a new tree. They void every node
-// status a reader holds and every node ID it knows, and come before the first status of the new
+// status a reader holds and every path it knows, and come before the first status of the new
 // tree. An EDITED voids nothing: it comes after the IDLE of every node the edit stopped or made
-// new, a removed node's ID means nothing after it, and tree/get has the tree as it now is.
+// new, a removed node's path means nothing after it, and tree/get has the tree as it now is.
 message MissionChanged {
   MissionState state = 1;
   uint32 library_id = 2;
   uint32 revision = 3;
   MissionCause cause = 4;
-  bytes client_id = 5;  // with COMMAND and EDITED: who sent it
+  string principal = 5;  // with COMMAND and EDITED: who sent it. It may name nobody
 }
 message ControlChanged {
-  bytes holder = 1;     // who holds control now. Empty: nobody
-  bytes client_id = 2;  // who sent the request
+  string holder = 1;     // who holds control now. Empty: nobody
+  string principal = 2;  // who sent the request
 }

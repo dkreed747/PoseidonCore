@@ -8,6 +8,7 @@
 #include <variant>
 
 #include "poseidon/core/yaml.hpp"
+#include "poseidon/triton/principal.hpp"
 #include "poseidon/value.hpp"
 
 namespace poseidon {
@@ -31,18 +32,10 @@ POSEIDON_STRUCT(File, "authority.File", lease_seconds, principals, succession)
 namespace {
 using authority::File;
 
-constexpr std::size_t kMaxName = 64;
 constexpr double kLeastLease = 3;  // seconds: a client renews with each summary, one a second
 constexpr double kMostLease = 3600;
 constexpr std::array<std::pair<std::string_view, Role>, 3> kRoles{
     {{"observer", Role::Observer}, {"operator", Role::Operator}, {"supervisor", Role::Supervisor}}};
-
-bool is_name(std::string_view text) {
-  constexpr std::string_view kLetters =
-      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
-  return !text.empty() && text.size() <= kMaxName &&
-         text.find_first_not_of(kLetters) == std::string_view::npos;
-}
 
 // For whoever has not seen the format, after a refusal that names types.
 constexpr std::string_view kExample =
@@ -68,9 +61,8 @@ std::string fill(Roster& roster, File file) {
   }
   roster.lease_seconds = file.lease_seconds;
   for (const auto& [name, role] : file.principals) {
-    if (!is_name(name)) {
-      return std::format("names a principal '{}': a name is 1 to {} letters, digits, _ and -", name,
-                         kMaxName);
+    if (!triton::is_principal(name)) {
+      return std::format("names a principal '{}': a name is {}", name, triton::kPrincipalRule);
     }
     const auto* const known = std::ranges::find(kRoles, role, &decltype(kRoles)::value_type::first);
     if (known == kRoles.end()) {
@@ -152,8 +144,9 @@ std::string Authority::barred(std::string_view name) const {
     return "the request names no principal, so it may read and stop only";
   }
   // The name comes off the network: one that breaks the rules for names is not repeated.
-  return std::format("{} is not listed as an operator here, so it may read and stop only",
-                     is_name(name) ? std::format("'{}'", name) : "the principal of the request");
+  return std::format(
+      "{} is not listed as an operator here, so it may read and stop only",
+      triton::is_principal(name) ? std::format("'{}'", name) : "the principal of the request");
 }
 
 void Authority::heard(std::string_view name, Time now) {
