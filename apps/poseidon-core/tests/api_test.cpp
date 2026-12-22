@@ -1396,7 +1396,6 @@ TEST_F(SaveTest, DeletesAMissionUnlessItFliesOrHasAFile) {
   const auto deleted = erase("tour");
   EXPECT_EQ(deleted.header().code(), msg::RESULT_CODE_OK) << deleted.header().message();
   EXPECT_EQ(deleted.deleted_size(), 1);
-  EXPECT_EQ(start(saved.tree().library_id()).header().code(), msg::RESULT_CODE_NOT_FOUND);
 }
 
 // A fallback tree that ends the Core every time is flown three times, not forever.

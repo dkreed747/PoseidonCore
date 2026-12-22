@@ -129,8 +129,9 @@ std::vector<Store::Kept> FolderStore::read() const {
   }
   for (const File& file : files()) {
     std::ostringstream text;
-    if (std::filesystem::is_regular_file(file.path) &&  // to open a pipe would wait for ever
-        std::filesystem::file_size(file.path) <= kMaxText) {
+    std::error_code bad;  // then this one is left out, and not all
+    if (std::filesystem::is_regular_file(file.path, bad) &&  // to open a pipe would wait for ever
+        std::filesystem::file_size(file.path, bad) <= kMaxText) {
       text << std::ifstream{file.path}.rdbuf();
     }
     all.push_back(
