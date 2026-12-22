@@ -503,7 +503,82 @@ TEST_F(EngineTest, FaultsFailTheNodeNotTheEngine) {
   // Two writers of one command key in a tick: the second fails.
   start(node("Parallel", {}, {go_to(5), go_to(-5)}));
   EXPECT_EQ(tick(), Status::Failure);
-  EXPECT_TRUE(faulted("written twice"));
+  EXPECT_TRUE(faulted("cannot command key"));
+}
+
+// In the tick in which one step ends, the next may command what it did, and is the one obeyed.
+TEST_F(EngineTest, ACommandPassesToTheNextNodeInTheTickInWhichItsWriterEnds) {
+  const NodeDef once = node("Drive", {{"runs", false}});  // at 3 m/s, and go_to(-5) at -1
+  const auto leg = [](NodeDef ends) {                     // drives until `ends` does
+    return node("Parallel", {{"successes", 1}, {"failures", 1}},
+                {node("Drive", {{"runs", true}}), std::move(ends)});
+  };
+  const NodeDef lost = node("Sequence", {}, {lines(2), fixed("failure")});
+  for (const auto& [root, ticks] : std::vector<std::pair<NodeDef, int>>{
+           {node("Sequence", {}, {leg(lines(2)), go_to(-5)}), 2},  // stopped by its parent
+           {node("Fallback", {}, {leg(lost), go_to(-5)}), 2},
+           {node("Sequence", {}, {once, go_to(-5)}), 1},  // ended by itself
+           {node("Sequence", {}, {once, once, go_to(-5)}), 1}}) {
+    events.clear();
+    start(root);
+    for (int before = 1; before < ticks; ++before) {
+      EXPECT_EQ(tick(), Status::Running);
+      EXPECT_EQ(platform.speed, 3.0);
+    }
+    EXPECT_EQ(tick(), Status::Running);
+    EXPECT_EQ(platform.speed, -1.0);
+    EXPECT_FALSE(faulted("cannot command key"));
+    engine.stop();
+  }
+}
+
+TEST_F(EngineTest, TwoChildrenOfAParallelClashOverACommandInEitherOrder) {
+  const NodeDef once = node("Drive", {{"runs", false}});
+  const NodeDef deep = node("Sequence", {}, {fixed("success"), once});
+  const NodeDef again = node("Fallback", {}, {go_to(-5), go_to(-5)});  // the refused one ends too
+  for (const auto& [one, other] : std::vector<std::pair<NodeDef, NodeDef>>{{go_to(5), go_to(-5)},
+                                                                           {once, go_to(5)},
+                                                                           {deep, go_to(5)},
+                                                                           {once, deep},
+                                                                           {once, once},
+                                                                           {go_to(5), again}}) {
+    for (const auto& children : {std::vector{one, other}, std::vector{other, one}}) {
+      events.clear();
+      start(node("Parallel", {}, children));
+      EXPECT_EQ(tick(), Status::Failure);
+      EXPECT_TRUE(faulted("cannot command key"));
+    }
+  }
+}
+
+TEST_F(EngineTest, ANodeThatTookACommandOverKeepsItWhileItRuns) {
+  const NodeDef once = node("Drive", {{"runs", false}});
+  start(node("Sequence", {}, {once, node("Group", {}, {go_to(5), go_to(-5)})}));
+  tick();
+  EXPECT_TRUE(faulted("cannot command key"));
+  EXPECT_EQ(platform.speed, 1.0);
+}
+
+// Group stands for a plugin's own composite that runs children together.
+TEST_F(EngineTest, ANodeThatRunsOnKeepsItsCommandUnderAnyComposite) {
+  start(node("Group", {}, {go_to(5), go_to(-5)}));
+  tick();
+  EXPECT_TRUE(faulted("cannot command key"));
+  EXPECT_EQ(platform.speed, 1.0);
+}
+
+TEST_F(EngineTest, ANodeCommandsAKeyOnceATickHoweverOftenItIsRun) {
+  start(node("Twice", {}, {node("Drive", {{"runs", false}})}));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_TRUE(faulted("command key 'cmd.speed' was written twice in one tick"));
+}
+
+// By the ID that a client sees, or by the place in the tree when a node has none.
+TEST_F(EngineTest, ARefusedCommandNamesBothNodes) {
+  start(node("Parallel", {}, {named(7, node("Drive", {{"runs", true}})), go_to(5)}));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_TRUE(faulted(
+      "node 2 (GoTo) cannot command key 'cmd.speed': node 7 (Drive) commanded it in this tick"));
 }
 
 TEST_F(EngineTest, EveryNodeSeesTheTicksOneTime) {

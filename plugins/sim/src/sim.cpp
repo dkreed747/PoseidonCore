@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "poseidon/registry.hpp"
+#include "sim/target.hpp"
 #include "uuv/platform.hpp"
 
 namespace {
@@ -42,6 +43,9 @@ poseidon::Settings defaults() {
       {"payload_w", 30.0},        // drawn while the payload is on
       {"propulsion_w", 100.0},    // drawn at 1 m/s. Grows with speed cubed, so slow is cheap
       {"stop_at", 0.0},           // seconds: when the operator stops the vehicle. 0: never
+
+      {"target", Value{}},      // a vessel that no Core drives: sim::Target. Nothing: there is none
+      {"detector_range", 0.0},  // how far the vehicle sees it, metres. 0: it has no detector
   };
   if (kDives) {
     all.emplace("depth", 0.0);      // how deep it is at first, metres
@@ -51,13 +55,16 @@ poseidon::Settings defaults() {
   return all;
 }
 
-// A setting's type: a number, but for three.
+// A setting's type: a number, but for four.
 poseidon::Type type_of_setting(std::string_view name) {
   if (name == "start") {
     return poseidon::type_of<LocalPosition2D>();
   }
   if (name == "geo_origin") {
     return poseidon::type_of<GeoPosition2D>();
+  }
+  if (name == "target") {
+    return poseidon::type_of<sim::Target>();
   }
   return name == "current" ? poseidon::type_of<Floats>() : poseidon::Type::Float;
 }
@@ -119,8 +126,8 @@ double approach(double value, double target, double step) {
 double wrapped(double degrees) { return degrees - (360 * std::floor(degrees / 360)); }
 
 // A kinematic vehicle: it follows the setpoints at limited rates, is carried by the current and
-// drains a battery. It has no clock and no thread. Each send advances it to the tick's time, so
-// the same ticks always give the same track.
+// drains a battery. It has no thread. Each send advances it to the tick's time, so the same
+// ticks always give the same track. Only a target with a `starts` has it read the wall clock.
 class Sim final : public poseidon::Io {
  public:
   Sim(poseidon::Ingest& ingest, const poseidon::Settings& settings)
@@ -131,6 +138,17 @@ class Sim final : public poseidon::Io {
         geo_origin_{from_value<std::optional<GeoPosition2D>>(set_.at("geo_origin"))},
         heading_{wrapped(num("heading"))},
         battery_{num("battery")} {
+    const double range = num("detector_range");
+    if (range > 0 && !geo_origin_) {
+      throw std::invalid_argument("sim: setting 'detector_range' needs 'geo_origin'");
+    }
+    const auto target = from_value<std::optional<sim::Target>>(set_.at("target"));
+    if (target) {
+      const sim::Detector detector{*target, range};  // refuses a target that cannot be
+      if (range > 0) {
+        detector_ = detector;
+      }
+    }
     ingest_->push("autopilot.min_speed", num("min_speed"));
     ingest_->push("autopilot.turn_rate", num("turn_rate"));
     move(0);
@@ -175,6 +193,12 @@ class Sim final : public poseidon::Io {
                          (num("propulsion_w") * speed_ * speed_ * speed_);
     battery_ = std::max(0.0, battery_ - (watts * step / 3600 / num("battery_wh")));
     move(step);
+    if (detector_ && geo_origin_) {
+      const auto contact = detector_->look(commands.now(), marine::to_geo(*geo_origin_, position_));
+      if (contact) {
+        ingest_->push("detector.contact", *contact);
+      }
+    }
   }
 
  private:
@@ -214,15 +238,16 @@ class Sim final : public poseidon::Io {
   std::optional<GeoPosition2D> geo_origin_;
   double heading_;
   double battery_;
-  double speed_ = 0;     // through the water
-  bool engaged_ = true;  // following the setpoints
+  std::optional<sim::Detector> detector_;  // and the target it looks for
+  double speed_ = 0;                       // through the water
+  bool engaged_ = true;                    // following the setpoints
   bool payload_ = false;
   std::optional<double> time_;  // of the last send
 };
 }  // namespace
 
 POSEIDON_PLUGIN(registry) {
-  const marine::Keys keys = kDives ? uuv::platform() : marine::platform();
+  const marine::Keys keys = (kDives ? uuv::platform() : marine::platform()) + marine::detector();
   registry.add(poseidon::IoManifest{
       .name = "sim",
       .description = kDives ? "A kinematic vehicle with an ocean current and a battery."

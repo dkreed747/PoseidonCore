@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <exception>
 #include <format>
+#include <iterator>
 #include <map>
 #include <stdexcept>
 #include <utility>
@@ -44,6 +45,9 @@ class Engine::Context final : public TickContext {
   }
   void output(std::size_t port, Value value) override {
     if (const auto* slot = std::get_if<std::size_t>(&node_->ports.at(port))) {
+      if (engine_->board_.slot(*slot).role == Slot::Role::Command) {
+        engine_->claim(*slot, index_);
+      }
       engine_->write(*slot, std::move(value));
     }
   }
@@ -289,6 +293,7 @@ void Engine::stop() {
 
 std::optional<Status> Engine::tick(double now) {
   board_.advance(now);
+  commanders_.clear();
   decltype(inbox_) inbox;
   {
     const std::scoped_lock lock{mutex_};
@@ -410,6 +415,45 @@ void Engine::set_status(std::size_t index, std::optional<Status> status) {
   if (std::exchange(live_.at(index).status, status) != status) {
     events_.emplace_back(StatusChanged{.node = index, .status = status});
   }
+}
+
+void Engine::claim(std::size_t slot, std::size_t node) {
+  const auto [commander, first] = commanders_.try_emplace(slot, node);
+  if (first) {
+    return;
+  }
+  const std::size_t before = commander->second;
+  const std::size_t parent = common(before, node);
+  // Refused while `before` runs, or is above this node and so in its own tick. Under a Parallel
+  // also when it has ended, so that the order of the children does not matter.
+  if (parent == before || live_.at(before).status == Status::Running ||
+      tree_.nodes.at(parent).manifest->name == "Parallel") {
+    const std::string& key = board_.slot(slot).key.name;
+    if (before == node) {
+      throw std::runtime_error(std::format("command key '{}' was written twice in one tick", key));
+    }
+    const auto named = [this](std::size_t index) {  // as the compiler names a node
+      const Tree::Node& which = tree_.nodes.at(index);
+      return std::format("node {} ({})", which.id != 0 ? which.id : index, which.manifest->name);
+    };
+    throw std::runtime_error(std::format("{} cannot command key '{}': {} commanded it in this tick",
+                                         named(node), key, named(before)));
+  }
+  commander->second = node;
+}
+
+std::size_t Engine::common(std::size_t one, std::size_t other) const {
+  std::size_t node = 0;
+  while (node != one && node != other) {
+    // Depth-first order: a node is below the last child that does not come after it.
+    const std::vector<std::size_t>& children = tree_.nodes.at(node).children;
+    const auto next = std::prev(std::ranges::upper_bound(children, one));
+    if (next != std::prev(std::ranges::upper_bound(children, other))) {
+      break;
+    }
+    node = *next;
+  }
+  return node;
 }
 
 void Engine::write(std::size_t slot, Value value) {

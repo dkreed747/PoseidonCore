@@ -90,9 +90,6 @@ std::shared_ptr<const Stored> Blackboard::write(std::size_t index, Value value,
   if (!typed) {
     throw std::runtime_error("key '" + slot.key.name + "' " + typed.error());
   }
-  if (slot.role == Slot::Role::Command && slot.value && slot.tick == tick_) {
-    throw std::runtime_error("command key '" + slot.key.name + "' was written twice in one tick");
-  }
   if (slot.value) {
     replaced_.push_back(std::move(slot.value));
   }

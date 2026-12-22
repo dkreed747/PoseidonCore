@@ -43,8 +43,8 @@ class Blackboard final : public Commands {
   // tick are the last write's.
   [[nodiscard]] Reading read(std::size_t index) const;
   [[nodiscard]] const Value* get(std::string_view key) const override;
-  // Throws std::runtime_error on a value of the wrong type, and on a second write to a command
-  // key in one tick. What it replaces is kept until the next tick, as a node may still read it.
+  // Throws std::runtime_error on a value of the wrong type. What it replaces is kept until the next
+  // tick, as a node may still read it.
   // `source` is the participant the value came from, none for this one.
   std::shared_ptr<const Stored> write(std::size_t index, Value value,
                                       std::optional<Id> source = std::nullopt);

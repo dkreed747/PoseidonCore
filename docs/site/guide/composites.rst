@@ -60,12 +60,12 @@ None                                   When all have succeeded        With the f
 
 Take the last one beside a behavior that never ends.
 
-**One command, one node.** Two nodes that give the vehicle the same command in one tick fail, with
-``was written twice in one tick``:
+**One command, one node.** Two nodes cannot give the vehicle the same command at the same time. The
+second one fails, with ``cannot command key``:
 
 - Only one child of a ``Parallel`` may drive.
-- Two of these ``Parallel`` nodes in a row fail where they meet, as each has a ``RunPayload``. So have one,
-  beside a ``Sequence`` of all the legs, as here.
+- Steps after each other may. The next one takes the command over as soon as the one before it has ended,
+  so two survey legs in a row fly, each with its own ``RunPayload``.
 
 Decorators
 ----------

@@ -74,8 +74,8 @@ on:
 It says                                         Do
 ==============================================  ====================================================
 ``input port 'depth' has no value``             The platform does not report the key: :doc:`ports`
-``was written twice in one tick``               Two nodes give one command: see ``Parallel`` in
-                                                :doc:`composites`
+``cannot command key 'autopilot.heading'``      Two nodes give one command at once, and the line names
+                                                both: see ``Parallel`` in :doc:`composites`
 ``the mission ran past its time limit``         It took longer than the platform file's ``max_seconds``.
                                                 Often a ``Drift`` or ``Loiter`` has no ``Timeout``, steps
                                                 are right under ``memory: false`` and begin again, or a
