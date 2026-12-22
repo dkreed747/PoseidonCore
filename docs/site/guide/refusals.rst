@@ -89,5 +89,5 @@ It says                                         Do
 
 Without a fault, a node has just said no: a check that did not hold, or a ``Timeout``. The Core does not
 say which. Take the time that ``mission failed after`` prints, and find its row in
-``demo/out/track.csv``. It names the behavior that was running, and its number, counted from 1 in
-``demo/out/track.csv.yaml``. What said no is a check beside it or a node above it.
+``demo/out/track.csv``. It names the behavior that was running, and its number, counted in
+``demo/out/track.csv.yaml`` with the root as node 0. What said no is a check beside it or a node above it.

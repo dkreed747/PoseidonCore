@@ -25,7 +25,7 @@ A surface vehicle flies `demo/surface.yaml`. Its picture has no depth chart:
 
 ```sh
 MISSION=surface.yaml PLATFORM=surface-platform.yaml \
-  docker compose -f demo/compose.yaml up --build
+  docker compose -f demo/compose.yaml up
 ```
 
 `demo/live.sh` is `demo/mission.yaml` live: it serves the Core, then flies it from the `poseidon`
