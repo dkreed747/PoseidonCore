@@ -83,21 +83,47 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
 - A platform must also make itself safe when the Core goes silent. The Core's failsafes do not run
   if the Core is dead.
 
+## A surface vehicle
+
+`MoveToWaypoint`, `Drift`, `Loiter` and the simulator are each built twice from one source, under
+the same names: with depth, and without it. Each build is in a plugin directory of its own, and
+`POSEIDON_PLUGINS` picks the vehicle:
+
+| | Underwater | Surface |
+| --- | --- | --- |
+| Directory in the image | `/opt/poseidon/lib/poseidon/plugins`, the default | `/opt/poseidon/lib/poseidon/surface` |
+| In a build tree | `build/dev/plugins` | `build/dev/surface` |
+| Keys of `sim` | `uuv::platform()` | `marine::platform()`: no `nav.depth`, no `autopilot.depth` |
+| A behavior's `depth` | Required | Left out. A depth is refused: `port 'depth' must be left out: a surface vehicle has no depth` |
+| Failsafe, flat battery, operator's stop | Stop and surface | Stop |
+
+```sh
+POSEIDON_PLUGINS=build/dev/surface POSEIDON_TREES=demo/trees \
+  build/dev/apps/poseidon-core/poseidon-core demo/surface.yaml track.csv demo/surface-platform.yaml
+```
+
+- One saved subtree serves both: its `depth` input is an `optional<float>` that it passes on. An
+  underwater vehicle still refuses the mission that leaves it out, at the behavior that needs it.
+- A plugin of your own that a surface vehicle needs goes in or below the surface directory. Never
+  load both directories: the second behavior of a name is refused, and the Core does not start.
+- To build your own behavior for both, see `Depth` in `plugins/behaviors/src/behaviors.cpp` and the
+  two targets in its `CMakeLists.txt`.
+
 ## The simulator
 
 `plugins/sim` is the Io named `sim`: a kinematic vehicle with rate limits, an ocean current and a
-battery. It has no clock and no thread. Each `send` advances it to the tick's time, so the same
+battery, underwater or on the surface. It has no clock and no thread. Each `send` advances it to the tick's time, so the same
 ticks always give the same track, however fast they are run. The track does depend on the tick
 period: 10 Hz and 20 Hz runs differ slightly.
 
 | Setting | Default | |
 | --- | --- | --- |
-| `start`, `depth` | `{ north: 0, east: 0 }`, 0 | Where it is at first: a `marine.LocalPosition2D`, and metres. A field left out is 0 |
+| `start`, `depth` | `{ north: 0, east: 0 }`, 0 | Where it is at first: a `marine.LocalPosition2D`, and metres. A field left out is 0. `depth` is underwater only |
 | `geo_origin` | none | A `marine.GeoPosition2D`: where on the Earth the local frame's zero is. Not a pole |
 | `heading` | 0 | Degrees true |
 | `current` | `[0, 0]` | Ocean current `[north, east]`, m/s |
 | `max_speed`, `acceleration` | 2, 0.5 | m/s, m/s² |
-| `turn_rate`, `dive_rate` | 10, 0.5 | degrees/s, m/s |
+| `turn_rate`, `dive_rate` | 10, 0.5 | degrees/s, m/s. `dive_rate` is underwater only |
 | `battery`, `battery_wh` | 1, 500 | Starting charge, capacity |
 | `hotel_w`, `payload_w`, `propulsion_w` | 20, 30, 100 | Watts. Propulsion is at 1 m/s and grows with speed cubed |
 | `stop_at` | 0 | Seconds: when the operator stops the vehicle. 0 is never |
@@ -125,7 +151,7 @@ period: 10 Hz and 20 Hz runs differ slightly.
   mission in flight. A Core that starts and finds the record was interrupted: it raises a fault,
   names the mission in its log, and flies the fallback tree, or waits with `restart: idle`. Without `state` it starts idle and
   remembers nothing.
-- `comms.connected` is true within 1 m of the surface.
+- `comms.connected` is true within 1 m of the surface, so always on a surface vehicle.
 - An unknown setting, a value of the wrong shape, a negative depth, rate, power or capacity, or a
   `battery` outside 0 to 1 fails at startup.
 

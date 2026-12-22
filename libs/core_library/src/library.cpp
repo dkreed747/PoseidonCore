@@ -29,7 +29,8 @@ void rename(NodeDef& node, const TreeDef& tree, const std::vector<Port>& ports) 
 }
 
 // Whether the tree works by itself. A subtree is held to it with its ports as keys: its inputs are
-// written by whoever uses it.
+// written by whoever uses it. An optional input counts as given, so it may be passed on to a port
+// that needs a value: the use that leaves it out is the one refused.
 std::vector<std::string> wrong(const TreeDef& def, const Library& trees, const Registry& registry) {
   TreeDef alone{.name = def.name, .keys = def.keys, .root = def.root};
   std::set<std::string, std::less<>> given;
@@ -41,10 +42,12 @@ std::vector<std::string> wrong(const TreeDef& def, const Library& trees, const R
     }
     for (const Port& port : *def.interface) {
       const std::string key = def.name + ":" + port.name;
-      if (!alone.keys.emplace(key, port.type).second) {
+      const bool input = port.direction == Port::Direction::In;
+      const bool optional = input && port.type.kind == Type::Optional;
+      if (!alone.keys.emplace(key, optional ? port.type.item.front() : port.type).second) {
         return {"key '" + port.name + "' is also a port"};
       }
-      if (port.direction == Port::Direction::In) {
+      if (input) {
         given.insert(key);
       }
     }

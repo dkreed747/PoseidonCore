@@ -6,15 +6,28 @@ if(NOT TARGET Poseidon::uuv)
   find_package(PoseidonUuv REQUIRED)
 endif()
 
-add_library(poseidon_behaviors MODULE src/behaviors.cpp)
+set(sources src/behaviors.cpp)
+add_library(poseidon_behaviors MODULE ${sources})
 target_link_libraries(poseidon_behaviors PRIVATE Poseidon::uuv)
 install(TARGETS poseidon_behaviors LIBRARY DESTINATION lib/poseidon/plugins)
+
+# The same behaviors for a surface vehicle, under the same names. So they are in a plugin directory
+# of their own: a Core loads one or the other.
+add_library(poseidon_behaviors_surface MODULE ${sources})
+target_link_libraries(poseidon_behaviors_surface PRIVATE Poseidon::marine)
+target_compile_definitions(poseidon_behaviors_surface PRIVATE POSEIDON_SURFACE)
+set_target_properties(poseidon_behaviors_surface PROPERTIES
+  LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/surface/behaviors)
+install(TARGETS poseidon_behaviors_surface LIBRARY DESTINATION lib/poseidon/surface)
 
 if(TARGET poseidon_sim)  # in-tree only: the tests fly the simulator under the real engine
   add_executable(behaviors_tests tests/behaviors_test.cpp)
   target_compile_definitions(behaviors_tests PRIVATE
-    PLUGIN_DIR="$<TARGET_FILE_DIR:poseidon_behaviors>" SIM_DIR="$<TARGET_FILE_DIR:poseidon_sim>")
+    PLUGIN_DIR="$<TARGET_FILE_DIR:poseidon_behaviors>" SIM_DIR="$<TARGET_FILE_DIR:poseidon_sim>"
+    SURFACE_PLUGIN_DIR="$<TARGET_FILE_DIR:poseidon_behaviors_surface>"
+    SURFACE_SIM_DIR="$<TARGET_FILE_DIR:poseidon_sim_surface>")
   target_link_libraries(behaviors_tests PRIVATE Poseidon::uuv Poseidon::core_engine GTest::gtest_main)
-  add_dependencies(behaviors_tests poseidon_behaviors poseidon_sim)
+  add_dependencies(behaviors_tests poseidon_behaviors poseidon_behaviors_surface poseidon_sim
+    poseidon_sim_surface)
   gtest_discover_tests(behaviors_tests)
 endif()
