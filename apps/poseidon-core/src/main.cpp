@@ -129,6 +129,32 @@ struct Config {
   Settings core;
 };
 
+// The folder whose plugins this Core loads: $POSEIDON_PLUGINS, or lib/poseidon/plugins beside the
+// installed bin/. The core setting `plugins` names another folder beside that one, so the platform
+// file alone says which vehicle this is, installed or in a build tree. Says which one it is.
+std::filesystem::path plugin_folder(const Config& config) {
+  const char* given = std::getenv("POSEIDON_PLUGINS");
+  std::filesystem::path folder =
+      given != nullptr
+          ? given
+          : std::filesystem::canonical("/proc/self/exe").parent_path() / "../lib/poseidon/plugins";
+  std::string_view named_by;
+  if (const auto named = config.core.find("plugins"); named != config.core.end()) {
+    const auto name = setting<std::string>(*named, Type::String);
+    if (name.empty() || name == "." || name == ".." || name.contains('/')) {
+      throw std::runtime_error(
+          "core setting 'plugins' must be the name of a folder, not a path: '" + name + "'");
+    }
+    // Without a slash at its end, which would make the new name a folder inside it.
+    folder = std::filesystem::absolute(folder / "").lexically_normal().parent_path();
+    folder.replace_filename(name);
+    named_by = ", named by the platform file";
+  }
+  std::cout << "plugins from " << std::filesystem::weakly_canonical(folder).string() << named_by
+            << '\n';
+  return folder;
+}
+
 // Says which nodes this platform cannot run as they are: see unprovided.
 void warn_unprovided(const Registry& registry) {
   for (const std::string& line : unprovided(registry)) {
@@ -172,6 +198,7 @@ Tree configure(Engine& engine, const Config& config, const Registry& registry,
     } else if (entry.first != "id" && entry.first != "name" &&        // the API's
                entry.first != "watchdog_seconds" &&                   // the watchdog's
                entry.first != "state" && entry.first != "restart" &&  // the record's
+               entry.first != "plugins" &&                            // the loader's
                entry.first != "track") {                              // the recorder's
       throw std::runtime_error("unknown core setting '" + entry.first + "'");
     }
@@ -450,7 +477,8 @@ struct Recorder {
 // Flies one mission to its end, and the fallback tree after it if it fails. Time is the tick
 // count, not the wall clock, so a simulated mission runs as fast as the machine allows. Beside
 // the track goes the mission as flown, its subtrees expanded: the tree the track's ids count in.
-bool fly(const Registry& loaded, const Library& library, const std::span<char*> paths) {
+bool fly(const Registry& loaded, const Library& library, const Config& config,
+         const std::span<char*> paths) {
   const std::string flown = std::string{paths[1]} + ".yaml";
   for (std::size_t read = 0; read < paths.size(); read += 2) {  // the mission, the platform file
     for (const std::string& written : {std::string{paths[1]}, flown}) {
@@ -461,7 +489,6 @@ bool fly(const Registry& loaded, const Library& library, const std::span<char*> 
     }
   }
   const std::string platform = paths.size() > 2 ? paths[2] : "";
-  const Config config{platform};
   const Registry registry = chosen(loaded, config);
   const TreeDef mission = whole(registry, library, paths[0]);
   Tree tree = checked(compile(mission, registry), paths[0]);
@@ -506,8 +533,8 @@ static_assert(std::atomic<bool>::is_always_lock_free, "a signal handler may only
 // Time is a steady clock, ten ticks a second. The file's `core` map names the Core: `id`, a UUID,
 // and `name`. A tick that hangs ends the process: see Watchdog. What the next start then does:
 // see Record.
-void serve(const Registry& loaded, const Library& library, const std::string& path) {
-  const Config config{path};
+void serve(const Registry& loaded, const Library& library, const Config& config,
+           const std::string& path) {
   const Registry registry = chosen(loaded, config);
   Identity identity;
   for (const auto& [setting_name, field] :
@@ -580,7 +607,7 @@ void serve(const Registry& loaded, const Library& library, const std::string& pa
 // poseidon-core                                       loads every plugin and prints the catalog
 // poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]   then flies the mission, and exits
 //                                                     0 only if the mission itself succeeded
-// The plugin directory is $POSEIDON_PLUGINS, or lib/poseidon/plugins beside the installed bin/.
+// The plugin directory: see plugin_folder.
 // The tree library is $POSEIDON_TREES, or /var/lib/poseidon/trees.
 int main(int argc, char** argv) {
   try {
@@ -590,15 +617,11 @@ int main(int argc, char** argv) {
       throw std::runtime_error(
           "usage: poseidon-core [<platform.yaml> | <mission.yaml> <track.csv> [<platform.yaml>]]");
     }
-    const char* chosen = std::getenv("POSEIDON_PLUGINS");
-    const std::filesystem::path plugins =
-        chosen != nullptr ? chosen
-                          : std::filesystem::canonical("/proc/self/exe").parent_path() /
-                                "../lib/poseidon/plugins";
-    std::cout << "plugins from " << std::filesystem::weakly_canonical(plugins).string() << '\n';
+    // Read before the plugins, as it may name their folder.
+    const Config config{paths.size() == 1 || paths.size() == 3 ? paths.back() : ""};
     Registry registry;
     add_composites(registry);
-    const std::vector<std::string> refused = load_plugins(plugins, registry);
+    const std::vector<std::string> refused = load_plugins(plugin_folder(config), registry);
     for (const std::string& error : refused) {
       std::cerr << "plugin refused: " << error << '\n';
     }
@@ -613,11 +636,11 @@ int main(int argc, char** argv) {
     const Library library =
         std::filesystem::is_directory(saved) ? load_library(saved, registry) : Library{};
     if (paths.size() == 1) {
-      serve(registry, library, paths[0]);
+      serve(registry, library, config, paths[0]);
       return 0;
     }
     if (!paths.empty()) {
-      return fly(registry, library, paths) ? 0 : 1;
+      return fly(registry, library, config, paths) ? 0 : 1;
     }
     warn_unprovided(registry);
     for (const NodeManifest& node : registry.nodes()) {

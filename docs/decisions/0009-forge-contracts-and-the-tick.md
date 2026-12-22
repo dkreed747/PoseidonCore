@@ -34,7 +34,7 @@ What the engine promises a node is `docs/semantics.md`. This is why.
 
 | # | Decision | Why |
 | --- | --- | --- |
-| 17 | The loader takes every `.so` in the plugin directory and below, in path order. The directory is `$POSEIDON_PLUGINS`, else `lib/poseidon/plugins` beside `bin/` | A mount needs no special name and can have folders. Tests point the Core at the build tree |
+| 17 | The loader takes every `.so` in the plugin directory and below, in path order. The directory is `$POSEIDON_PLUGINS`, else `lib/poseidon/plugins` beside `bin/`, or the one beside it that the platform file names (ADR 0016, row 24a) | A mount needs no special name and can have folders. Tests point the Core at the build tree |
 | 18 | The Core refuses to start when any plugin is refused | A robot missing a behavior fails on the bench, not mid-mission |
 | 19 | Retry and Repeat are one class, as are Inverter and the two Force nodes | Each pair differs by one status |
 | 20 | Retry and Repeat run the child again on the next tick. `times` counts runs: `Retry times: 3` is three in all | A child that fails at once cannot spin inside a tick. One meaning for both |

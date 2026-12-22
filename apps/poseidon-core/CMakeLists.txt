@@ -28,27 +28,45 @@ set_tests_properties(poseidon_core_flies_the_fallback PROPERTIES FIXTURES_SETUP 
 set_tests_properties(poseidon_core_refuses_a_bad_mission PROPERTIES
   PASS_REGULAR_EXPRESSION "has no 'root'")
 
-# A mission without a depth, flown as a surface vehicle on the same subtrees. An underwater one
-# refuses it, at the behavior and inside the subtree.
+# A mission without a depth, flown on the same subtrees and with the same environment. The platform
+# file alone makes it a surface vehicle: it names the folder beside `plugins`. An underwater one
+# refuses the mission, at the behavior and inside the subtree.
 add_test(NAME poseidon_core_flies_a_surface_vehicle
   COMMAND poseidon-core ${demo}/surface.yaml surface.csv ${demo}/surface-platform.yaml)
 set_tests_properties(poseidon_core_flies_a_surface_vehicle PROPERTIES
-  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/surface;POSEIDON_TREES=${demo}/trees"
-  PASS_REGULAR_EXPRESSION "mission succeeded" FIXTURES_SETUP demo_track)
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION "plugins from [^\n]*/surface, named by the platform file\n.*mission succeeded"
+  FIXTURES_SETUP demo_track)
 add_test(NAME poseidon_core_refuses_a_mission_without_a_depth
-  COMMAND poseidon-core ${demo}/surface.yaml refused.csv ${demo}/surface-platform.yaml)
+  COMMAND poseidon-core ${demo}/surface.yaml refused.csv ${demo}/platform.yaml)
 set_tests_properties(poseidon_core_refuses_a_mission_without_a_depth PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
   PASS_REGULAR_EXPRESSION
   "plugins from [^\n]*/plugins\n.*MoveToWaypoint.: port 'depth' is required.*Drift.: port 'depth' is required.*Loiter.: port 'depth' is required")
 
-# The surface vehicle's shipped configuration, whose fallback tree must fit its plugins too.
+# The surface vehicle's shipped configuration, whose fallback tree must fit its plugins too. The
+# slash at the end of the variable changes nothing.
 add_test(NAME poseidon_core_takes_the_surface_configuration
   COMMAND poseidon-core ${demo}/surface.yaml shipped.csv
   ${PROJECT_SOURCE_DIR}/deploy/config/surface.yaml)
 set_tests_properties(poseidon_core_takes_the_surface_configuration PROPERTIES
-  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/surface;POSEIDON_TREES=${demo}/trees"
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins/;POSEIDON_TREES=${demo}/trees"
   PASS_REGULAR_EXPRESSION "mission succeeded")
+
+# A plugin folder that is not there is refused by name, and so is a path in place of a name.
+set(folders ${CMAKE_CURRENT_BINARY_DIR}/folders)
+file(WRITE ${folders}/missing.yaml "core: { plugins: nowhere }\n")
+file(WRITE ${folders}/path.yaml "core: { plugins: ../surface }\n")
+foreach(named missing path)
+  add_test(NAME poseidon_core_refuses_the_plugin_folder_${named}
+    COMMAND poseidon-core ${demo}/surface.yaml refused.csv ${folders}/${named}.yaml)
+  set_tests_properties(poseidon_core_refuses_the_plugin_folder_${named} PROPERTIES
+    ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
+endforeach()
+set_tests_properties(poseidon_core_refuses_the_plugin_folder_missing PROPERTIES
+  PASS_REGULAR_EXPRESSION "plugin refused: [^\n]*/nowhere: No such file or directory")
+set_tests_properties(poseidon_core_refuses_the_plugin_folder_path PROPERTIES PASS_REGULAR_EXPRESSION
+  "core setting 'plugins' must be the name of a folder, not a path: '../surface'")
 
 # The catalog lists the tree library, and leaves out what is not a tree: a folder, a file that is
 # no tree, a tree with a node type's name. None of them stops the Core.
@@ -69,7 +87,7 @@ set_tests_properties(poseidon_core_refuses_a_missing_library PROPERTIES
 add_test(NAME poseidon_core_keeps_the_mission_file COMMAND poseidon-core ${library}/mission.yaml
   ${library}/mission.yaml)
 add_test(NAME poseidon_core_keeps_the_platform_file COMMAND poseidon-core ${library}/mission.yaml
-  ${library}/sim ${library}/sim.yaml)
+  ${library}/platform ${library}/platform.yaml)
 set_tests_properties(poseidon_core_keeps_the_mission_file poseidon_core_keeps_the_platform_file
   PROPERTIES ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
   PASS_REGULAR_EXPRESSION "would overwrite")

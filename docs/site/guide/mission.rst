@@ -56,13 +56,12 @@ In front of the command         Says
                                 and the fallback tree. Left out, it is ``platform.yaml``
 ==============================  ====================================================================
 
-For a vehicle on the surface, leave every ``depth`` out of the mission, and fly it with the plugins of
-such a vehicle:
+For a vehicle on the surface, leave every ``depth`` out of the mission, and fly it with the platform
+file of such a vehicle. Its ``core: { plugins: surface }`` picks the behaviors that know no depth:
 
 .. code-block:: sh
 
    MISSION=surface.yaml PLATFORM=surface-platform.yaml \
-     POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface \
      docker compose -f demo/compose.yaml run --rm demo
 
 Next: :doc:`ports`.
