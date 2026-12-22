@@ -1,0 +1,92 @@
+#include "poseidon/core/api/nodes.hpp"
+
+#include <algorithm>
+#include <format>
+#include <optional>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "poseidon/triton/values.hpp"
+
+namespace poseidon::api {
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+const Type* Nodes::type(const std::string& node, const std::string& port) const {
+  const std::vector<Port>* ports = nullptr;
+  if (const NodeManifest* made = registry_->find_node(node)) {
+    ports = &made->ports;
+  } else if (const TreeDef* saved = library_->find(node)) {
+    const std::optional<std::vector<Port>>& interface = saved->interface;
+    ports = interface ? &*interface : nullptr;
+  }
+  if (ports != nullptr) {
+    if (const auto found = std::ranges::find(*ports, port, &Port::name); found != ports->end()) {
+      return &found->type;
+    }
+  }
+  return nullptr;
+}
+
+std::expected<Binding, std::string> Nodes::read(const std::string& node,
+                                                const msg::PortBinding& sent) const {
+  if (!sent.has_literal()) {
+    return sent.has_key() ? Binding{Ref{.key = sent.key()}} : Binding{};
+  }
+  const Type* wanted = type(node, sent.port());
+  if (wanted == nullptr) {
+    return Value{};
+  }
+  auto value = triton::from_wire(sent.literal(), *wanted);
+  if (!value) {
+    return std::unexpected{std::format("port '{}' {}", sent.port(), value.error())};
+  }
+  return *std::move(value);
+}
+
+std::expected<NodeDef, std::string> Nodes::read(const msg::NodeDefinition& sent) const {
+  NodeDef node{.type = sent.type(), .ports = {}, .children = {}};
+  for (const msg::PortBinding& port : sent.ports()) {
+    auto binding = read(sent.type(), port);
+    if (!binding) {
+      return std::unexpected{std::move(binding).error()};
+    }
+    node.ports.insert_or_assign(port.port(), *std::move(binding));
+  }
+  for (const msg::NodeDefinition& below : sent.children()) {
+    auto child = read(below);
+    if (!child) {
+      return child;
+    }
+    node.children.push_back(*std::move(child));
+  }
+  return node;
+}
+
+void Nodes::show(msg::NodeDefinition& sent, const NodeDef& node) const {
+  sent.set_id(node.id);
+  sent.set_type(node.type);
+  for (const auto& [name, binding] : node.ports) {
+    msg::PortBinding& port = *sent.add_ports();
+    port.set_port(name);
+    if (const auto* ref = std::get_if<Ref>(&binding)) {
+      port.set_key(ref->key);
+    } else if (const auto* value = std::get_if<Value>(&binding)) {
+      msg::Value& literal = *port.mutable_literal();
+      const Type* wanted = type(node.type, name);
+      if (wanted == nullptr) {
+        continue;  // sent as nothing
+      }
+      if (const auto fitted = coerce(*value, *wanted)) {
+        triton::to_wire(*fitted, *wanted, literal);
+      } else {
+        literal.set_string_value(to_text(*value));
+      }
+    }
+  }
+  for (const NodeDef& child : node.children) {
+    show(*sent.add_children(), child);
+  }
+}
+
+}  // namespace poseidon::api
