@@ -174,4 +174,4 @@ It says                            Do
 ``No module named 'poseidon'``     Make the Python module, in the folder of ``client.py``
 =================================  ==============================================================
 
-Next: :doc:`reference`.
+Next: :doc:`cpp`, or the :doc:`reference`.

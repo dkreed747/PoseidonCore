@@ -32,6 +32,7 @@ library called Forge. Your own programs start, follow and stop a mission over it
    :caption: Write a client
 
    client/first
+   client/cpp
    client/reference
 
 .. toctree::
