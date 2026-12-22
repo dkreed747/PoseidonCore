@@ -1,6 +1,7 @@
 // A second process: this test starts the Core as a child, and is a client of its API on Zenoh.
 #include <gtest/gtest.h>
 #include <spawn.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -13,6 +14,7 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <latch>
 #include <limits>
 #include <map>
 #include <memory>
@@ -122,6 +124,24 @@ struct ApiTest : testing::Test {
       return std::nullopt;
     }
     replied_on = answers[0].key;
+    return reply;
+  }
+  // Sends a request as it is. Its reply is read later: an empty one, if it never comes.
+  [[nodiscard]] auto send(const std::string& operation,
+                          const google::protobuf::Message& request) const {
+    zenoh::Session::GetOptions options;
+    options.payload = request.SerializeAsString();
+    return api.session().get(zenoh::KeyExpr{kPrefix + operation}, "",
+                             zenoh::channels::FifoChannel{1}, std::move(options));
+  }
+  template <class Reply>
+  static Reply received(const zenoh::channels::FifoHandler<zenoh::Reply>& replies) {
+    const auto got = replies.recv();
+    const auto* answer = std::get_if<zenoh::Reply>(&got);
+    Reply reply;
+    if (answer != nullptr && answer->is_ok()) {
+      reply.ParseFromString(answer->get_ok().get_payload().as_string());
+    }
     return reply;
   }
   msg::StartMissionReply start(std::uint32_t library_id) {
@@ -314,7 +334,7 @@ TEST_F(ApiTest, RefusesWhatItCannotDo) {
   EXPECT_EQ(bare.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   EXPECT_TRUE(bare.participant_name().empty());
   EXPECT_FALSE(
-      query<msg::StopMissionReply>(zenoh::KeyExpr{kPrefix + "execution/stop"}, "\xff\xff\xff"));
+      query<msg::GetIdentityReply>(zenoh::KeyExpr{kPrefix + "catalog/identity"}, "\xff\xff\xff"));
   EXPECT_EQ(refused_as, "text/plain");
   // A query for every Core is answered on this Core's own key, not on the wildcard.
   EXPECT_TRUE(query<msg::GetIdentityReply>(zenoh::KeyExpr{"poseidon/*/v1/catalog/identity"}, ""));
@@ -403,6 +423,7 @@ TEST_F(ApiTest, ReportsAFailedMissionAndTheFallbackTree) {
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(summary_where([](const msg::Summary& last) { return !last.fallback_active(); }).state(),
             msg::MISSION_STATE_FAILED);
+  EXPECT_FALSE(ask<msg::GetMissionStateReply>("execution/state").summary().fallback_active());
 }
 
 // The mission `route` is a Sequence, node 1, of two legs, nodes 2 and 3. The second is 500 m long.
@@ -498,7 +519,7 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   deeper[1].mutable_insert()->set_parent(65);  // its deepest Sequence
   const auto deep = edit(route, deeper, 2);
   EXPECT_EQ(deep.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
-  EXPECT_NE(deep.header().message().find("too deep"), std::string::npos);
+  EXPECT_NE(deep.header().message().find("100 levels"), std::string::npos);
   EXPECT_EQ(edit(route, {}, 2).revision(), 2);  // nothing to do is no new revision
   EXPECT_EQ(edit(99, {}, 1).header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(edit(library_id("LoiterFor"), {}, 1).header().code(), msg::RESULT_CODE_WRONG_KIND);
@@ -656,16 +677,18 @@ TEST_F(ApiTest, InsertsASavedSubtreeLiveAndAnswersARepeatedEditFromMemory) {
   *hold.add_ports() = target(0);
   hold.mutable_ports(0)->set_port("center");
   *hold.add_ports() = depth(0);
+  const int first = asked;
   const auto incomplete = edit(route, {insert}, 1);
   EXPECT_EQ(incomplete.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   EXPECT_NE(incomplete.header().message().find("port 'seconds' is required"), std::string::npos);
   hold.add_ports()->set_port("seconds");
   hold.mutable_ports(2)->mutable_literal()->set_int_value(5);
 
-  for (const int first = asked, last = asked + 2; asked < last;) {
-    asked = first;  // so the second time is under the first's request ID
+  for (const bool again : {false, true}) {
+    asked = first;  // so all three have one request ID. The refusal was not kept, the reply is
     const auto inserted = edit(route, {insert}, 1);
-    EXPECT_EQ(inserted.header().code(), msg::RESULT_CODE_OK) << inserted.header().message();
+    EXPECT_EQ(inserted.header().code(), msg::RESULT_CODE_OK)
+        << again << inserted.header().message();
     EXPECT_TRUE(inserted.live());
     EXPECT_EQ(inserted.revision(), 2);
     EXPECT_EQ(std::vector(inserted.assigned().begin(), inserted.assigned().end()),
@@ -675,6 +698,38 @@ TEST_F(ApiTest, InsertsASavedSubtreeLiveAndAnswersARepeatedEditFromMemory) {
   // Under a new request ID it is another edit, made against a revision that has gone by.
   EXPECT_EQ(edit(route, {insert}, 1).header().code(), msg::RESULT_CODE_STALE_REVISION);
   EXPECT_EQ(watch().cause(), msg::MISSION_CAUSE_EDITED);
+}
+
+// A client that was not there from the start, or has missed events, asks where the mission is. It
+// then knows what a client knows that has read them all.
+TEST_F(ApiTest, TellsAClientThatJoinsLateWhereEachNodeIs) {
+  EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  const auto late = ask<msg::GetMissionStateReply>("execution/state");
+  EXPECT_EQ(late.summary().latest_sequence(), sequence);
+  std::map<std::uint32_t, msg::NodeStatus> told;
+  for (const msg::NodeStatusChanged& node : late.nodes()) {
+    told[node.node()] = node.status();
+  }
+  EXPECT_EQ(told, (std::map<std::uint32_t, msg::NodeStatus>{{1, msg::NODE_STATUS_RUNNING},
+                                                            {2, msg::NODE_STATUS_RUNNING}}));
+}
+
+// A station that got no reply sends its request again. Meanwhile another has taken control, and
+// keeps it.
+TEST_F(ApiTest, ChangesControlOnceForARequestSentTwice) {
+  EXPECT_EQ(control(kClient).holder(), kClient);
+  client = kOther;
+  EXPECT_EQ(control(kOther).holder(), kOther);
+  client = kClient;
+  asked = 0;                                      // so the next request has the ID of the first
+  EXPECT_EQ(control(kClient).holder(), kClient);  // what the first was told
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").controller(), kOther);
+  client = kOther;
+  for (const int first = asked; const bool again : {false, true}) {  // it passes control on
+    asked = first;
+    EXPECT_EQ(control(kClient).header().code(), msg::RESULT_CODE_OK) << again;
+  }
 }
 
 // Two stations, each with a client ID of its own, and one Core.
@@ -759,10 +814,7 @@ TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
     request.mutable_header()->set_request_id(std::format("{:016}", revision));
     request.set_base_revision(revision);
     *request.mutable_ops(0)->mutable_set()->mutable_binding() = target(14 + revision);
-    zenoh::Session::GetOptions options;
-    options.payload = request.SerializeAsString();
-    edits.push_back(api.session().get(zenoh::KeyExpr{kPrefix + "tree/edit"}, "",
-                                      zenoh::channels::FifoChannel{1}, std::move(options)));
+    edits.push_back(send("tree/edit", request));
   }
   const auto sent = std::chrono::steady_clock::now();
   const auto stopped =
@@ -778,18 +830,225 @@ TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
   EXPECT_LT(change.revision(), 16);
 }
 
+// A request larger than its operation takes is refused before it is read, whoever sends it, and the
+// mission flies on. A Core that read one of 139 MB took longer than its watchdog waits.
+TEST_F(ApiTest, RefusesALargeRequestWithoutReadingIt) {
+  const std::uint32_t route = library_id("route");
+  EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
+  msg::PortBinding binding = target(14);
+  binding.set_key(std::string(1'048'576, 'k'));
+  const auto refused = edit(route, {set(3, binding)}, 1);
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_TRUE(refused.header().message().ends_with(" bytes, and tree/edit takes at most 1048576"))
+      << refused.header().message();
+  binding.set_key(std::string(1'000'000, 'k'));  // under it: read, and refused by the compiler
+  EXPECT_EQ(edit(route, {set(3, binding)}, 1).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  // What the Core never looks at counts too, as it is held until the reply.
+  for (const bool attached : {true, false}) {
+    const std::string extra(300, 'x');
+    zenoh::Session::GetOptions options;
+    if (attached) {
+      options.attachment = extra;
+    }
+    const auto replies =
+        api.session().get(zenoh::KeyExpr{kPrefix + "catalog/nodes"}, attached ? "" : extra,
+                          zenoh::channels::FifoChannel{1}, std::move(options));
+    EXPECT_EQ(received<msg::ListNodesReply>(replies).header().message(),
+              "the request is 300 bytes, and catalog/nodes takes at most 256");
+  }
+  EXPECT_FALSE(query<msg::EditTreeReply>(zenoh::KeyExpr{kPrefix + "tree/edit"},
+                                         std::string(17'000'000, 'x')));  // Zenoh drops this one
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().state(),
+            msg::MISSION_STATE_RUNNING);
+}
+
+// Enough threads that receive and that send, so that a few clients that stop reading do not hold up
+// a stop.
+TEST_F(ApiTest, ReceivesAndSendsOnSixteenThreadsEach) {
+  std::map<std::string, int> threads;
+  for (const auto& thread :
+       std::filesystem::directory_iterator{std::format("/proc/{}/task", core.pid)}) {
+    std::string name;
+    std::getline(std::ifstream{thread.path() / "comm"} >> std::ws, name);
+    ++threads[name.substr(0, 3)];
+  }
+  EXPECT_EQ(threads["rx-"], 16);
+  EXPECT_EQ(threads["tx-"], 16);
+}
+
+// There is always a way to stop the robot: neither a payload that is no request nor one that is too
+// large prevents it, nor a client that gives all its stops one request ID.
+TEST_F(ApiTest, StopsWhateverTheRequestCarries) {
+  const std::uint32_t route = library_id("route");
+  msg::StopMissionRequest large;
+  large.mutable_header()->set_client_id(std::string(300, 'c'));
+  msg::StopMissionRequest same;
+  same.mutable_header()->set_client_id(client);
+  same.mutable_header()->set_request_id(std::string(16, 's'));
+  for (const std::string& payload : {std::string{"\xff\xff\xff"}, large.SerializeAsString(),
+                                     same.SerializeAsString(), same.SerializeAsString()}) {
+    EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
+    const auto stopped =
+        query<msg::StopMissionReply>(zenoh::KeyExpr{kPrefix + "execution/stop"}, payload);
+    EXPECT_EQ(stopped.value_or(msg::StopMissionReply{}).outcome(), msg::OUTCOME_APPLIED);
+  }
+}
+
 // A Core whose only plugin has an action that never returns from its tick, and one that never
 // returns from its stop.
 struct HungTest : ApiTest {
-  HungTest() : ApiTest{{.dir = HUNG_DIR, .plugins = HUNG_DIR "/plugins"}} {}
+  explicit HungTest(const std::string& platform = "platform.yaml")
+      : ApiTest{{.dir = HUNG_DIR, .plugins = HUNG_DIR "/plugins", .platform = platform}} {}
+  // An edit of the slow mission that holds the API's thread this long, in milliseconds. 13: for
+  // ever.
+  msg::EditTreeRequest trap(std::int64_t value) {
+    msg::EditTreeRequest request;
+    request.mutable_header()->set_client_id(client);
+    request.mutable_header()->set_request_id(std::string(16, 'h'));
+    request.set_library_id(library_id("slow"));
+    request.set_base_revision(1);
+    msg::PortBinding binding;
+    binding.set_port("trap");
+    binding.mutable_literal()->set_int_value(value);
+    *request.add_ops() = set(1, binding);
+    return request;
+  }
+  // The slow mission flies, and the API's thread hangs.
+  void fly_and_hang() {
+    EXPECT_EQ(start(library_id("slow")).outcome(), msg::OUTCOME_APPLIED);
+    EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+    EXPECT_FALSE(query<msg::EditTreeReply>(zenoh::KeyExpr{kPrefix + "tree/edit"},
+                                           trap(13).SerializeAsString()));
+  }
+};
+struct SlowSaveTest : HungTest {
+  SlowSaveTest() : HungTest{"keeps.yaml"} {}
 };
 
 // A hung tick answers nobody, a stop included. The watchdog ends the process, so that the
 // platform's command timeout and the container's restart policy can act.
+// A start is answered once its first tick has ended, so this one never is.
 TEST_F(HungTest, EndsTheCoreWhoseTickHangs) {
-  EXPECT_EQ(start(library_id("hang")).outcome(), msg::OUTCOME_APPLIED);
+  msg::StartMissionRequest request;
+  request.mutable_header()->set_client_id(client);
+  request.mutable_header()->set_request_id(std::string(16, 'h'));
+  request.set_library_id(library_id("hang"));
+  EXPECT_FALSE(query<msg::StartMissionReply>(zenoh::KeyExpr{kPrefix + "execution/start"},
+                                             request.SerializeAsString()));
   const int status = core.ended();
   EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << status;
+}
+
+// This file takes 0.4 s to compile, four periods. The tick does not wait for it.
+TEST_F(SlowSaveTest, KeepsTickingWhileASaveCompiles) {
+  std::uint32_t faults = 0;
+  std::uint32_t saves = 0;
+  // A tick that waits overruns every time. On a busy machine one may overrun by itself.
+  while (faults >= saves && saves < 5) {
+    msg::SaveTreeRequest request;
+    request.set_file(std::format(
+        "poseidon: 1\ntree: late{}\nroot: {{ type: Slow, ports: {{ trap: 400 }} }}\n", ++saves));
+    const auto began = std::chrono::steady_clock::now();
+    const auto saved = ask<msg::SaveTreeReply>("library/save", request);
+    EXPECT_GE(std::chrono::steady_clock::now() - began, 400ms);
+    EXPECT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
+    std::this_thread::sleep_for(200ms);  // a tick later, a tick that overran is a fault
+    faults = ask<msg::GetMissionStateReply>("execution/state").summary().fault_count();
+  }
+  EXPECT_LT(faults, saves);
+}
+
+// The mission flies, and the API's thread hangs in a plugin's check: a Core that ticks and cannot
+// be told anything but to stop. The same watchdog ends it.
+TEST_F(HungTest, EndsTheCoreWhoseApiHangs) {
+  fly_and_hang();
+  // The stop as every client sends it, once it has found the Core. Nobody is left to answer it.
+  const auto asked_at = std::chrono::steady_clock::now();
+  EXPECT_EQ(api.cores().size(), 1);
+  EXPECT_LT(std::chrono::steady_clock::now() - asked_at, 1s);
+  EXPECT_FALSE(query<msg::StopMissionReply>(zenoh::KeyExpr{kPrefix + "execution/stop"}, ""));
+  EXPECT_TRUE(refused_as.empty());  // and that is no error of the Core's
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_STOPPED);
+  const int status = core.ended();
+  EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << status;
+}
+
+// The same, and the Core is told to end. The mission stops first, whatever becomes of the API.
+TEST_F(HungTest, StopsTheMissionBeforeItWaitsForTheApi) {
+  std::filesystem::remove("stopped");
+  fly_and_hang();
+  kill(core.pid, SIGTERM);
+  const int status = core.ended();  // and a Core that never finishes closing is ended
+  EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << status;
+  EXPECT_TRUE(std::filesystem::exists("stopped"));
+}
+
+// While the API's thread is busy, a start arrives and then a stop. The start never flies, not even
+// when it is sent again. Of the reads one too many is refused.
+TEST_F(HungTest, KeepsTheOrderOfWhatArrivesWhileTheApiIsBusy) {
+  msg::StartMissionRequest wanted;
+  wanted.mutable_header()->set_client_id(client);
+  wanted.mutable_header()->set_request_id(std::string(16, 'w'));
+  wanted.set_library_id(library_id("slow"));
+  msg::ListNodesRequest read;
+  *read.mutable_header() = wanted.header();
+  const auto held = send("tree/edit", trap(1000));
+  const auto overtaken = send("execution/start", wanted);
+  const auto stopped = send("execution/stop", msg::StopMissionRequest{});
+  std::vector<zenoh::channels::FifoHandler<zenoh::Reply>> reads;
+  reads.reserve(17);
+  for (int count = 0; count < 17; ++count) {
+    reads.push_back(send("catalog/nodes", read));
+  }
+  EXPECT_EQ(received<msg::StartMissionReply>(overtaken).header().code(), msg::RESULT_CODE_STOPPED);
+  EXPECT_EQ(received<msg::StopMissionReply>(stopped).outcome(), msg::OUTCOME_NO_EFFECT);
+  EXPECT_EQ(received<msg::StartMissionReply>(send("execution/start", wanted)).header().code(),
+            msg::RESULT_CODE_STOPPED);
+  EXPECT_EQ(received<msg::ListNodesReply>(reads.back()).header().code(), msg::RESULT_CODE_BUSY);
+  EXPECT_GT(received<msg::ListNodesReply>(reads.front()).nodes_size(), 0);
+}
+
+// Every tick of this mission takes 350 ms. A read is answered from the last one's snapshot.
+TEST_F(HungTest, AnswersReadsWhileATickIsSlow) {
+  EXPECT_EQ(start(library_id("slow")).outcome(), msg::OUTCOME_APPLIED);
+  const auto asked_at = std::chrono::steady_clock::now();
+  for (int reads = 0; reads < 20; ++reads) {
+    EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().state(),
+              msg::MISSION_STATE_RUNNING);
+  }
+  EXPECT_LT(std::chrono::steady_clock::now() - asked_at, 2s);  // one a tick would take 7 s
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+}
+
+// A client whose link is up and which reads nothing: megabytes of replies to it wait, and the
+// thread that sends them. Zenoh must close that link before the watchdog ends the Core.
+TEST_F(HungTest, OutlivesAClientThatStopsReading) {
+  msg::EditTreeRequest request;
+  request.mutable_header()->set_client_id(kOther);
+  request.set_library_id(library_id("slow"));
+  request.set_base_revision(1);
+  msg::PortBinding nowhere;
+  nowhere.set_port(std::string(1'000'000, 'p'));  // the refusal repeats it
+  nowhere.set_key("key");
+  *request.add_ops() = set(1, nowhere);
+  static std::latch over{1};  // for a callback that holds nothing, on one of Zenoh's threads
+  const Client stalled;
+  for (int sent = 0; sent < 30; ++sent) {
+    request.mutable_header()->set_request_id(std::format("{:016}", sent));
+    zenoh::Session::GetOptions options;
+    options.payload = request.SerializeAsString();
+    stalled.session().get(
+        zenoh::KeyExpr{kPrefix + "tree/edit"}, "",
+        [](const zenoh::Reply& /*reply*/) { over.wait(); }, zenoh::closures::none,
+        std::move(options));
+    std::this_thread::sleep_for(100ms);
+  }
+  for (int reads = 0; reads < 40; ++reads) {  // for four seconds, twice what the watchdog waits
+    ask<msg::GetIdentityReply>("catalog/identity");
+    std::this_thread::sleep_for(100ms);
+  }
+  over.count_down();
 }
 
 // SIGTERM ends the tick loop, and the engine then stops the mission's nodes. A stop that blocks
@@ -886,7 +1145,7 @@ struct IdleRestartTest : RestartTest {
   IdleRestartTest() : RestartTest{"idle.yaml"} {}
 };
 
-// The Core has no memory of where the tree was. It knows from its record that a mission was
+// The Core does not say where the tree was. It knows from its record that a mission was
 // flying, says so, and flies the fallback tree. A stop ends that, and nothing is left on record.
 TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
   fly();
@@ -899,6 +1158,40 @@ TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
   state_where([](const msg::Summary& last) { return !last.fallback_active(); });
   EXPECT_FALSE(std::filesystem::exists(kRecord));
+}
+
+// The start's reply comes once the mission is on record, with a count of its own: the restart was
+// another's. A Core that is told to end interrupts nothing.
+TEST_F(RestartTest, CountsTheRestartsOfEachMissionByItself) {
+  const auto recorded = [] {
+    std::string line;
+    std::getline(std::ifstream{kRecord}, line);
+    return line;
+  };
+  fly();
+  EXPECT_TRUE(restart(core).fallback_active());
+  EXPECT_EQ(recorded(), "1 route");
+  EXPECT_EQ(start(library_id("demo")).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(recorded(), "0 demo");
+  kill(next_core->pid, SIGTERM);
+  EXPECT_EQ(next_core->ended(), 0);
+  EXPECT_FALSE(std::filesystem::exists(kRecord));
+}
+
+// A pipe that nobody reads, in place of the file it writes first, is a disk that hangs.
+TEST_F(RestartTest, FliesTheFallbackTreeAndAnswersAStopWhileTheDiskHangs) {
+  fly();
+  const std::string draft = API_DIR "/state/saving.new";
+  mkfifo(draft.c_str(), S_IRUSR | S_IWUSR);
+  EXPECT_TRUE(restart(core).fallback_active());
+  const auto asked = std::chrono::steady_clock::now();
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_GT(std::chrono::steady_clock::now() - asked, 500ms);  // it waited for the record
+  const std::fstream freed{draft};
+  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_FALSE(std::filesystem::exists(kRecord));
+  std::filesystem::remove(draft);
 }
 
 // Nor does a library that cannot be read or written keep the fallback tree from flying.
@@ -953,6 +1246,58 @@ TEST_F(SaveTest, SavesAMissionAsTheNewestRevisionAndKeepsItOverARestart) {
   EXPECT_EQ(get(saved.tree().hash()).file(), file);
 }
 
+// Told to end while the disk holds up a save for longer than a tick may take, the Core waits for
+// it. That is no hang.
+TEST_F(SaveTest, WaitsForASlowSaveWhenItIsToldToEnd) {
+  fly();
+  const std::string draft = API_DIR "/state/library/saving.new";
+  mkfifo(draft.c_str(), S_IRUSR | S_IWUSR);  // a disk that hangs
+  msg::SaveTreeRequest request;
+  request.mutable_header()->set_client_id(client);
+  request.mutable_header()->set_request_id(std::string(16, 'h'));
+  request.set_file("poseidon: 1\ntree: late\nroot: { type: PlatformReady }\n");
+  EXPECT_FALSE(query<msg::SaveTreeReply>(zenoh::KeyExpr{kPrefix + "library/save"},
+                                         request.SerializeAsString()));
+  kill(core.pid, SIGTERM);
+  std::this_thread::sleep_for(4s);  // the watchdog ends a Core that has not ticked for 3 s
+  EXPECT_EQ(waitpid(core.pid, nullptr, WNOHANG), 0);
+  EXPECT_FALSE(std::filesystem::exists(kRecord));  // the mission has ended all the same
+  const std::fstream freed{draft};
+  EXPECT_EQ(core.ended(), 0);
+  std::filesystem::remove(draft);
+}
+
+// The size of an edit is what its subtrees come to: here 40 nodes that each name a long key.
+TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
+  std::string wide =
+      "poseidon: 1\ntree: Wide\nkind: subtree\ninterface: { inputs: { pace: float } }\n"
+      "root:\n  type: Sequence\n  children:\n";
+  for (int leg = 0; leg < 40; ++leg) {
+    wide += "    - { type: MoveToWaypoint, ports: { target: {}, depth: 0, speed: $pace } }\n";
+  }
+  const auto saved = save(wide);
+  ASSERT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
+  fly();
+  const std::uint32_t route = library_id("route");
+  const auto before = tree(route);
+  msg::EditOp insert;
+  insert.mutable_insert()->set_parent(1);
+  insert.mutable_insert()->mutable_node()->set_type("Wide");
+  msg::PortBinding& pace = *insert.mutable_insert()->mutable_node()->add_ports();
+  pace.set_port("pace");
+  pace.set_key(std::string(60'000, 'k'));
+  const auto refused = edit(route, {insert, insert}, 1);
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_EQ(refused.header().message(),
+            "insert: an edit adds at most 10000 nodes, 100 levels and 4 MiB of port bindings, "
+            "subtrees written out");
+  EXPECT_FALSE(refused.live());
+  EXPECT_EQ(refused.revision(), 1);
+  EXPECT_EQ(tree(route), before);
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().state(),
+            msg::MISSION_STATE_RUNNING);
+}
+
 TEST_F(SaveTest, KeepsNothingOfWhatItRefuses) {
   const std::string file = get(revisions("route").at(0).hash()).file();
   EXPECT_EQ(save("poseidon: 1\ntree: route\nroot: { type: Nowhere }\n").header().code(),
@@ -977,8 +1322,8 @@ TEST_F(SaveTest, DropsTheEditsOfTheRevisionItSavesUnlessTheyFly) {
   EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
   EXPECT_EQ(save(file).tree().revision(), 1);
   EXPECT_EQ(start(route.library_id()).revision(), 1);
-  EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
-  EXPECT_EQ(save(file).tree().revision(), 2);
+  EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 3);  // 2 was the dropped one
+  EXPECT_EQ(save(file).tree().revision(), 3);
   ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(save(file).tree().revision(), 1);
 }
@@ -995,6 +1340,38 @@ TEST_F(SaveTest, KeepsTheIdOfAMissionThatDidNotCompile) {
   EXPECT_EQ(revisions("broken")[0].library_id(), saved.tree().library_id());
   EXPECT_EQ(revisions("broken")[1].library_id(), broken);
   EXPECT_EQ(start(broken).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+}
+
+// The typo is the first error of both files, and the second is still another file.
+TEST_F(SaveTest, RefusesAFileThatChangedAndIsBrokenAsBefore) {
+  const std::string path = API_DIR "/trees/slip.yaml";
+  const auto write = [&path](std::string_view north) {
+    std::ofstream{path} << "poseidon: 1\ntree: slip\nroots: { type: MoveToWaypoint, ports: { "
+                           "target: { north: "
+                        << north << " }, depth: 0 } }\n";
+  };
+  const auto again = [this] {
+    Core& running = next_core ? *next_core : core;
+    kill(running.pid, SIGTERM);
+    EXPECT_EQ(running.ended(), 0);
+    next_core = std::make_unique<Core>(site);
+    state_where([](const msg::Summary& /*any*/) { return true; });
+  };
+  write("5");
+  again();
+  EXPECT_EQ(start(library_id("slip")).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  const auto saved = save(
+      "poseidon: 1\ntree: slip\nroot: { type: MoveToWaypoint, ports: { target: { north: 5 }, "
+      "depth: 0 } }\n");
+  EXPECT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
+  again();
+  EXPECT_EQ(revisions("slip").at(0).hash(), saved.tree().hash());
+  write("6");
+  again();
+  std::filesystem::remove(path);
+  const auto refused = start(library_id("slip"));
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_TRUE(refused.header().message().contains("roots")) << refused.header().message();
 }
 
 // A fallback tree that ends the Core every time is flown three times, not forever.

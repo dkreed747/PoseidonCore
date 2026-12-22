@@ -28,12 +28,12 @@ Bound to a key with a value       The value  Since written   When written    Yes
 Bound to a key that is too old    Null       Since written   When written    Yes
 Bound to a key never written      Null       Infinity        0               Yes
 A command, after its tree ended   Null       Infinity        0               Yes
-A literal, bound or the default   The value  0               1               Yes
+A literal: a value, not a key     The value  0               1               Yes
 Left unbound                      Null       Infinity        0               No
 ================================  =========  ==============  ==============  =========
 
-A mission's own key can be written twice in one tick. A node that reads it between the two writes
-sees the same tick number again in the next tick, so it takes the second value for one it has seen.
+A key can be written twice in one tick, by two nodes one after the other. A node that reads it between
+them sees the same tick number again in the next tick, so it takes the second value for one it has seen.
 
 How long a read lasts, and what is too large for a port: :doc:`../guide/values`.
 

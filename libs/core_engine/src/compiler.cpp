@@ -15,6 +15,7 @@ class Compiler {
   Compiler(const TreeDef& def, const Registry& registry,
            const std::set<std::string, std::less<>>& given)
       : registry_{&registry}, board_{registry} {
+    tree_.name = def.name;
     tree_.keys = def.keys;
     if (!board_.open(def.keys)) {
       errors_.emplace_back("a private key has the name of a world key");

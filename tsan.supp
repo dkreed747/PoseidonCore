@@ -5,3 +5,5 @@
 # configure refuses it (cmake/rules.cmake).
 called_from_lib:libzenohc.so
 thread:libzenohc.so
+# The one place where a Zenoh header, compiled here, reads what Zenoh's own locks handed over.
+race_top:zenoh::detail::closures::IClosure

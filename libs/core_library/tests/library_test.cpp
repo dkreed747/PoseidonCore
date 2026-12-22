@@ -198,7 +198,7 @@ TEST_F(LibraryTest, WhatIsSavedOutlivesTheCore) {
   EXPECT_EQ((MissionLibrary{registry, {}, &store}.list()), next.list());
 }
 
-// What a client could send. The tick thread does the work, and each start does it again.
+// What a client could send. The API thread does the work, and each start does it again.
 TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
   MissionLibrary library{registry, {}};
   const auto repeat = [](const std::string& text, int times) {
@@ -433,6 +433,27 @@ TEST_F(LibraryTest, WhatIsSavedOverAFileStaysTheNewestUntilTheFileChanges) {
   EXPECT_EQ(after.save(leg("1")), slow);
   EXPECT_EQ((MissionLibrary{registry, changed, &store}.find("Leg")->root.ports.at("speed")),
             Binding{Value{1.0}});
+}
+
+// The first error says too little: the file may have changed anywhere else.
+TEST_F(LibraryTest, WhatIsSavedOverABrokenFileStaysTheNewestUntilAnythingInItChanges) {
+  FolderStore store{folder};
+  const auto broken = [](const std::string& text) {
+    return Library{{"trip", TreeDef{.name = "trip",
+                                    .keys = {},
+                                    .root = {},
+                                    .refused = Refused{.why = "unknown 'roots'", .text = text}}}};
+  };
+  const Revision trip = MissionLibrary{registry, broken("roots: 1"), &store}
+                            .save(mission("trip", "type: GoTo, ports: { to: {} }"))
+                            .value();
+  EXPECT_EQ((MissionLibrary{registry, broken("roots: 1"), &store}.list()), std::vector{trip});
+
+  const MissionLibrary changed{registry, broken("roots: 2"), &store};
+  EXPECT_EQ(changed.list(), (std::vector<Revision>{{.name = "trip", .hash = {}}, trip}));
+  const auto flown = expand(*changed.find("trip"), changed.trees(), registry);
+  ASSERT_FALSE(flown);
+  EXPECT_EQ(flown.error(), std::vector<std::string>{"unknown 'roots'"});
 }
 
 TEST_F(LibraryTest, ListsAFileThatDoesNotCompileWithoutAHash) {

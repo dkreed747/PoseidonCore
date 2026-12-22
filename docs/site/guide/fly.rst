@@ -24,18 +24,26 @@ A mission and a platform
 .. literalinclude:: ../../../plugins/example/winch-platform.yaml
    :language: yaml
 
-Load the plugin, and fly the mission once as fast as the machine can:
+``track`` takes telemetry keys, not commands, that hold a number, a bool or a struct of only those.
+
+Load the plugin, and fly the mission once *headless*: no operator, and as fast as the machine can.
 
 .. literalinclude:: ../../../plugins/example/fly.sh
    :language: sh
    :start-after: # docs: winch
    :end-before: # docs: end winch
 
+The winch does its work in ``send``, so it keeps up. An ``Io`` with a thread of its own cannot: a second
+of the mission passes in a few milliseconds, its values are too old at once, and a node fails with
+``has no value``. For such an ``Io``, add ``core: { real_time: true }`` to the platform file: the flight
+then goes by the clock, as in a served Core.
+
 Serve it
 --------
 
 Start the Core, and start the mission from the command line as an operator does. ``--watch`` follows it
-to its end, which takes about 30 seconds:
+to its end, which takes about 30 seconds. It gives nodes by number, and ``poseidon tree winch`` prints
+which is which:
 
 .. literalinclude:: ../../../plugins/example/fly.sh
    :language: sh
@@ -71,13 +79,18 @@ its log. A headless Core prints both.
    :start-after: # docs: logs
    :end-before: # docs: end logs
 
-===================================================  ========================================================
+===================================================  ==========================================================
 It says                                              Do
-===================================================  ========================================================
+===================================================  ==========================================================
 ``needs key 'winch.cable', which nothing declares``  Name the ``Io`` in the platform file: ``winch: {}``
 ``warning: no Io declares 'nav.current'``            Nothing, unless your mission uses that key
-``input port 'cable' has no value``                  The ``Io`` is silent, or did not push when it was made
-``built for Forge ABI <n>, this Core is <m>``        Build both images again, then the plugin
+``input port 'cable' has no value``                  The ``Io`` is silent, did not push when it was made, or has
+                                                     a thread of its own and flies headless without
+                                                     ``real_time: true``
+``no Core answers at tcp/poseidon-core:7447``        Often the Core refused to start, for a setting or a plugin.
+                                                     Read its log with the command above
+``built for Forge ABI <n>, this Core is <m>``        The plugin and the Core are of two versions. Build both
+                                                     images again, then the plugin
 ``node 'MoveCable' is already registered``           Two plugins in ``deploy/plugins/`` share it
 ``no saved tree is 'winch'``                         Copy it to ``deploy/trees/``, and restart the Core
-===================================================  ========================================================
+===================================================  ==========================================================

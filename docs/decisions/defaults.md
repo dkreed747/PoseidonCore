@@ -15,6 +15,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | Time text | UTC only, RFC 3339 with `Z`, from 1677-09-21 to 2262-04-11 | Offsets such as `+01:00` |
 | File format number | Stays `poseidon: 1`, though `vec` stopped reading | `poseidon: 2`, which refuses every older file |
 | A typed id, time or duration after a round trip | `to_yaml` writes it as text, and it reads back as a string until compile | Tags in the file: `!duration 90s` |
+| Which commands name the Core they acted on | All that change something, `set`, `insert`, `remove` and `save` too. A script that matched `stopped` at the start of a line now meets `auv1: stopped` | Only `start`, `stop`, `take`, `pass` and `release`, as #233 lists |
 | The CLI links `core_yaml` and yaml-cpp | No second literal parser | A client free of the Core's libraries |
 
 ## The mission library
@@ -24,8 +25,9 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | Where revisions are kept | `library/` in the `state` folder. Without `state` the files are in memory only, and a client's save is refused | A setting and a volume of its own |
 | A hand-written file against what a client saved over it | What was saved is the newest until the file changes, and the log says so at every start | The file wins at every start, which undoes the save |
 | A file that did not change, but uses a subtree a client saved since | Saved again at the next start with the new subtree, as its bare name means the newest | The mission keeps the subtree it had |
-| Size of a save | 64 KiB of text, for the tick thread compiles it, and as much with its aliases and pins written out, for every start reads it. A hand-written file may be 1 MiB | 1 MiB for both, once the API has a thread (#32) |
-| Size of a mission with its subtrees written out | About 4 MiB of keys and port bindings, beside the 10,000 nodes | Nodes only: a few lines then take gigabytes |
+| Size of a save | 64 KiB of text, and as much with its aliases and pins written out, for every start reads it. A hand-written file may be 1 MiB | 1 MiB for both, which compiles for a second and more |
+| Size of a mission with its subtrees written out | 10,000 nodes, 100 levels and about 4 MiB of keys and port bindings, when it is loaded and after each op of an edit. One edit adds at most as much. An edit does not count the keys, for it adds none, so a mission that loads can be edited | Nodes only: a few lines then take gigabytes |
+| Missions with edits that are kept at once | 16, each of which may take several MiB, and up to 32 with those that were edited in flight, so the mission that flies takes an edit however many were edited on the ground. An edit of one more is refused, and the refusal names the 16 and how to drop the edits of one. A mission that was only read is not kept: it is made again when asked for | A limit in bytes over all of them, which a person cannot foresee |
 | Names of saved trees | 1 to 64 letters, digits, `_` and `-`. A file with another name is reported and left out | Any text, with a rule to write it as a file name |
 
 ## Control nodes
@@ -85,7 +87,13 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | Text forms | An enum, a time, a duration and an id also take a `string_value`, as a file writes them | The ordinal and the number only |
 | A struct field sent as nothing | Its default, unless it is an optional. Fields left off the end take their defaults | Refuse a short struct, so every client sends every field |
 | A literal for a port no node has | Held as nothing, and the compiler says "no port" or "unknown node type" | A refusal of its own at the API |
-| The reply cache | 64 replies, the oldest goes first, no expiry by age (#58) | 256 replies for 10 minutes |
+| Size of a request | The most bytes are in a label on it in `triton.proto`: 1 MiB for an edit, 64 KiB of text for a save, 256 for the rest. The Core refuses a larger one unread | One limit for all |
+| A message larger than 16 MiB | Zenoh drops it, so its sender times out with no answer. Before, the Core held up to 1 GiB of it | An answer, and the memory |
+| A client that stops reading its replies | Its link is closed after half of `watchdog_seconds`, so 1 s by default, and 5 s at most, whatever the Zenoh configuration file says. A slow link pays for it: with 1 s, the 790 KB of a 9,000 node mission arrive at 4 Mbit/s and not at 2 | Zenoh's own 5 s, in which nobody else gets a reply and the watchdog ends the Core |
+| Patience with the API thread | Five times `watchdog_seconds`: a slow disk must not end a flight that can still be stopped | The same as the tick, or no limit |
+| Patience with a Core that closes | The same five times, 10 s by default, once the vehicle is told that nobody commands. `docker stop` waits 10 s too, unless told otherwise, and then kills | The save is given up at once |
+| A robot's `name` | UTF-8 text of 1 to 64 bytes without control characters, so `AUV 1` is a name. The Core refuses any other at the start | The rule of tree names, which needs no quotes after `--core` and refuses `AUV 1` |
+| The reply cache | 64 replies and 1 MiB, the oldest goes first, no expiry by age. No refusal is in it, so none pushes a reply out | 256 replies for 10 minutes |
 
 ## The platform
 
@@ -95,9 +103,10 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | What `sim` and `holoocean` do when only some of their commands are commanded | Each is safe on its own: a heading without a speed turns a vehicle that can turn on the spot, a speed without a depth drives at the surface | One command missing makes the whole vehicle stop |
 | A setpoint that is not a number | Counts as not commanded, so a depth of `nan` surfaces. Both Ios | Hold the depth the vehicle has |
 | A command written in the last tick of a mission | Sent once, in that tick | Never sent, as nothing flies after it. A drop as the last step of a mission would be lost |
-| What a failed mission commanded, when the fallback tree takes over | Holds for up to 1 s, until the fallback tree writes its own | Released, so a vehicle brakes for a tick before it turns home |
 | An upper limit on speed | None in the Core: `speed=1e3` is accepted and the simulator clamps to its `max_speed` | A limit on `autopilot.speed`, with the constraints (#111) |
-| Track cells | Int, float and bool, which is 0 or 1. A string or a nested struct is refused at startup | Write any value as text and leave CSV quoting to the reader |
+| A headless flight for an `Io` with a thread | `core: { real_time: true }` in the platform file, beside the `Io` that needs it. | A flag on the command line, or an `Io` that says so of itself |
+| Track cells | Int, float and bool, which is 0 or 1, also inside nested structs. A string, a list or an optional is refused at startup | Write any value as text and leave CSV quoting to the reader |
+| A tracked key without a value, or past its max age | Empty cells, in a row for every tick: what a node could read then | Start the rows when every key has a value, and keep the last value for good |
 | Track without the `track` setting | Time and behavior only, and the Core says so | Refuse to fly |
 | A payload that fails on a survey leg | The leg fails, and so the mission: `failures: 1`. A `Retry` around `RunPayload` tries the payload again first | The leg goes on without it, and a fault says so |
 | How long a payload may be off | 5 s, the port `within` of `RunPayload` | Each Io says how long its payload takes |
@@ -106,6 +115,12 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | `plugins` in the platform file and `POSEIDON_PLUGINS` both given | The variable says where the default directory is, the file which one beside it is loaded. The Core prints it | Refuse to start when they differ |
 | `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |
 | Local to geo | A flat frame on the WGS 84 ellipsoid: about 9 m off at 10 km from an origin at 45 degrees | A geodesy library in the toolchain image, once a mission is longer |
+| Noise on a detector's report | None, and no setting for it. A behavior that needs noise to be proven is the time to add it | A setting, metres of error drawn from the target's seed |
+| How many contacts a detector reports | One, the nearest: `detector.contact` is a `marine.Contact`, which a port takes as it is | A list of all in sight, which every reader has to pick from |
+| A contact's `id` | A number of the reporter's own, 32 bits. Two scouts may number one ship differently, and the reader decides whether two reports are one | A UUID: 16 bytes, more than half of a 32-byte acoustic frame, and two scouts still cannot agree on it |
+| When a contact was seen | Not in `marine.Contact`, though #170 lists it. The key has an age, and a link's frame carries it. A node may not read a wall clock to compare with, two robots' clocks can disagree, and with it a contact would not fit a 32-byte acoustic frame | A `seen` in wall time |
+| A contact's course and speed | Always there. A detector that does not know them must report 0 | Optional, so a vessel seen once does not read as lying still, and every reader handles their absence |
+| The simulated target's clock | The computers' wall clock when the target has a `starts`, else the Core's own time | Wall time always, and then no flight repeats |
 | The simulator's `current` | `[north, east]`, a list of two | A `marine.Velocity2D`, the type of `nav.current`, which changes every platform file |
 | A current too strong for a behavior's speed | One fault in a run, and the behavior drives on into it: a tide turns, and the fallback tree would meet the same current | It fails at once |
 | A turn by a vehicle that can turn on the spot | It swings round without stopping, as wide as its speed makes it: 9 m at 1.5 m/s and 10 degrees/s. It slows down only for a near point | It stops and turns on the spot, which stays on the line and spends the time standing |

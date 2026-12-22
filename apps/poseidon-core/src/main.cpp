@@ -13,6 +13,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -31,6 +32,7 @@
 #include "poseidon/core/engine/loader.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/library.hpp"
+#include "poseidon/core/restart_record.hpp"
 #include "poseidon/core/yaml.hpp"
 #include "poseidon/version.hpp"
 
@@ -67,37 +69,40 @@ T checked(std::expected<T, std::vector<std::string>> result, const std::string& 
 // is reported and left out.
 Library load_library(const std::filesystem::path& trees, const Registry& registry) {
   Library library;
+  std::map<std::string, std::string> files;  // which one each tree of the library is from
   for (const auto& file : std::set<std::filesystem::path>{
            std::filesystem::directory_iterator{trees}, std::filesystem::directory_iterator{}}) {
     if (file.extension() != ".yaml") {
       continue;
     }
     TreeDef tree{.name = file.stem().string(), .keys = {}, .root = {}};
+    std::string text;
     try {
-      const std::string text = slurp(file.string());
+      text = slurp(file.string());
       if (auto read = from_yaml(text, registry.types())) {
         tree = *std::move(read);
       } else {
-        tree.refused = read.error().front();
+        tree.refused = Refused{.why = read.error().front(), .text = text};
         if (std::string name = name_from_yaml(text); !name.empty()) {
           tree.name = std::move(name);
         }
       }
     } catch (const std::exception& error) {
-      tree.refused = error.what();
+      tree.refused = Refused{.why = error.what(), .text = text};
     }
     std::string refused = misnamed(tree.name, registry);
     if (refused.empty()) {
       const auto [first, added] = library.emplace(tree.name, tree);
-      if (!added && first->second.refused && !tree.refused) {
+      if (added || (first->second.refused && !tree.refused)) {
         first->second = tree;  // a broken copy beside it must not take its name
-      } else if (!added) {
-        refused = "a second '" + tree.name + "'";
+        files[tree.name] = file.filename().string();
+      } else {
+        refused = std::format("a second '{}'. The one in {} is used", tree.name, files[tree.name]);
       }
     }
     if (tree.refused || !refused.empty()) {
-      std::cerr << "tree refused: " << file.string() << ": " << tree.refused.value_or(refused)
-                << '\n';
+      std::cerr << "tree refused: " << file.string() << ": "
+                << (tree.refused ? tree.refused->why : refused) << '\n';
     }
   }
   return library;
@@ -120,9 +125,9 @@ T setting(const Settings::value_type& entry, const Type& type) {
 }
 
 // Every setting the `core` map may hold.
-constexpr std::array<std::string_view, 9> kCoreSettings{
+constexpr std::array<std::string_view, 10> kCoreSettings{
     "id",    "name",    "fallback", "max_seconds", "watchdog_seconds",
-    "state", "restart", "track",    "plugins"};
+    "state", "restart", "track",    "plugins",     "real_time"};
 
 // The configuration file: the settings of each Io under its name, and the Core's under `core`.
 struct Config {
@@ -209,52 +214,122 @@ Tree configure(Engine& engine, const Config& config, const Registry& registry,
   return fallback;
 }
 
-// Ends the process when the tick thread stops ticking. A node or an output that blocks would
-// otherwise leave a Core that commands nothing and answers nobody, a stop included, while it
-// still looks alive. The abort hands over to what can act: the platform's command timeout and the
-// container's restart policy. It looks twice, half the limit apart, so a process that was itself
-// suspended and has just woken is not taken for a hung tick: the abort comes 1 to 1.5 limits
-// after the last tick. Make it before the engine. It then waits for the first tick, so a slow
-// start is not a hang, and it still watches while the engine stops its nodes on the way out.
+// Ends the process when the tick thread stops ticking, or the API's thread stops serving. A node or
+// an output that blocks would otherwise leave a Core that commands nothing and stops for nobody,
+// while it still looks alive. The abort hands over to what can act: the platform's command timeout
+// and the container's restart policy. It looks twice, half the limit apart, so a process that was
+// itself suspended and has just woken is not taken for a hung tick: the abort comes 1 to 1.5 limits
+// after the last tick. The API's thread has five times as long: it waits for the disk, which may be
+// slow, and the mission flies on and can be stopped without it. A Core that closes has as long too:
+// it waits for the same disk, and for each Io to let go of its device. Make it before the engine.
+// It then waits for the first tick, so a slow start is not a hang, and it still watches while the
+// engine stops its nodes on the way out.
 class Watchdog {
  public:
   // `config` may set the limit, in seconds without a tick, as the core setting `watchdog_seconds`.
   explicit Watchdog(const Config& config) {
     const auto found = config.core.find("watchdog_seconds");
-    const double limit = found == config.core.end() ? 2.0 : setting<double>(*found, Type::Float);
-    const bool fits = limit >= kLeast && limit <= kMost;  // false for NaN
+    limit_ = found == config.core.end() ? 2.0 : setting<double>(*found, Type::Float);
+    const bool fits = limit_ >= kLeast && limit_ <= kMost;  // false for NaN
     if (!fits) {
       throw std::runtime_error("core setting 'watchdog_seconds' must be from 0.5 to 3600");
     }
-    thread_ = std::jthread{[this, limit](const std::stop_token& stop) { watch(stop, limit); }};
+    thread_ = std::jthread{[this](const std::stop_token& stop) { watch(stop); }};
   }
+  // In seconds.
+  [[nodiscard]] double limit() const { return limit_; }
   // Call once a tick.
-  void beat() { ++beats_; }
+  void beat() { ++tick_; }
+  // Call on the API's thread, between two requests. A headless flight never does.
+  void beat_api() { ++api_; }
+  // Call once the vehicle is told that nobody commands. From here on no beat is due.
+  void closing() { closing_ = true; }
 
  private:
   static constexpr double kLeast = 5 * kTickSeconds;  // a look must span several ticks
   static constexpr double kMost = 3600;
+  static constexpr int kDiskLooks = 10;  // for whoever may wait for the disk
 
-  void watch(const std::stop_token& stop, double limit) const {
+  void watch(const std::stop_token& stop) const {
     std::mutex mutex;
     std::condition_variable_any ended;
     std::unique_lock lock{mutex};
-    std::uint64_t seen = 0;
-    int missed = 0;
-    while (!ended.wait_for(lock, stop, std::chrono::duration<double>{limit / 2},
+    struct Watched {
+      const std::atomic<std::uint64_t>* beats;
+      std::string_view name;
+      int most;  // looks in a row, half a limit apart, that may find no new beat
+      std::uint64_t seen = 0;
+      int missed = 0;
+    };
+    std::array watched{Watched{.beats = &tick_, .name = "tick", .most = 2},
+                       Watched{.beats = &api_, .name = "API", .most = kDiskLooks}};
+    int closing = 0;  // looks since the Core began to close
+    while (!ended.wait_for(lock, stop, std::chrono::duration<double>{limit_ / 2},
                            [&stop] { return stop.stop_requested(); })) {
-      missed = seen != 0 && beats_ == seen ? missed + 1 : 0;
-      seen = beats_;
-      if (missed == 2) {
-        std::cerr << "poseidon-core: no tick for " << limit
-                  << " s, the tick thread has hung. Aborting\n";
-        std::abort();
+      if (closing_) {
+        if (++closing == kDiskLooks) {
+          std::cerr << "poseidon-core: the mission has ended, but an Io, the API or the disk "
+                       "still holds up the end of the Core after "
+                    << kDiskLooks * limit_ / 2 << " s. Aborting\n";
+          std::abort();
+        }
+        continue;
+      }
+      for (auto& [beats, name, most, seen, missed] : watched) {
+        missed = seen != 0 && *beats == seen ? missed + 1 : 0;
+        seen = *beats;
+        if (missed == most) {
+          std::cerr << "poseidon-core: no beat of the " << name << " thread for "
+                    << most * limit_ / 2 << " s, it has hung. Aborting\n";
+          std::abort();
+        }
       }
     }
   }
 
-  std::atomic<std::uint64_t> beats_{0};
+  double limit_ = 0;
+  std::atomic<std::uint64_t> tick_{0};
+  std::atomic<std::uint64_t> api_{0};
+  std::atomic<bool> closing_{false};
   std::jthread thread_;  // last, so it stops before what it reads
+};
+
+// The time of a flight, ten ticks a second. In real time a steady clock paces the ticks: tick n is
+// due n periods after this is made. If not, each is due at once, and the time is the tick count.
+class FlightClock {
+ public:
+  explicit FlightClock(bool real_time) : real_time_{real_time} {}
+  // Which tick was waited for last.
+  [[nodiscard]] std::int64_t tick() const { return tick_; }
+  // In seconds. In real time a node sees the time its tick really began, so an age or a Timeout
+  // counts seconds, not ticks.
+  [[nodiscard]] double now() const {
+    return real_time_ ? std::chrono::duration<double>{Clock::now() - begin_}.count()
+                      : static_cast<double>(tick_) * kTickSeconds;
+  }
+  // Returns when the next tick is due.
+  void wait() {
+    ++tick_;
+    if (real_time_) {
+      std::this_thread::sleep_until(begin_ + tick_ * kPeriod);
+    }
+  }
+  // Call after each tick. One that ran past its period is reported, and the ticks it ran over are
+  // skipped: catching up would send a burst of commands built from one stale reading.
+  void skip_missed(Engine& engine) {
+    const auto current = static_cast<std::int64_t>((Clock::now() - begin_) / kPeriod);
+    if (real_time_ && current > tick_) {
+      engine.fault(std::format("the tick overran its period: {} skipped", current - tick_));
+      tick_ = current;
+    }
+  }
+
+ private:
+  using Clock = std::chrono::steady_clock;
+  static constexpr std::chrono::duration<double> kPeriod{kTickSeconds};
+  bool real_time_;
+  Clock::time_point begin_ = Clock::now();
+  std::int64_t tick_ = 0;
 };
 
 // The folder for what must outlive the Core, which the core setting `state` names, or nothing.
@@ -272,144 +347,99 @@ std::optional<std::filesystem::path> state_folder(const Config& config, const st
   return folder;
 }
 
-// The starts in a row that may find a record and fly the fallback tree. The next stays idle.
-constexpr int kMostRestarts = 3;
-// A Core that has ticked this often since its start stayed up: the count begins again.
-constexpr std::int64_t kSteadyTicks = 100;
-
-// What survives a restart of the Core: a file in the `state` folder that names the mission for as
-// long as it, or the fallback tree after it, is flying. A start that finds the file knows that a
-// mission was interrupted. The file also counts the starts in a row that found it and did not
-// stay up, so a tree that ends the Core every time is not flown forever.
-class Record {
- public:
-  // Reads what the last run left. Without a `state` folder nothing is kept. `restart` is what a
-  // start does that finds a record: `fallback`, the default, flies the fallback tree if there is
-  // one, `idle` waits.
-  Record(const Config& config, const std::string& path) {
-    if (const auto policy = config.core.find("restart"); policy != config.core.end()) {
-      const auto chosen = setting<std::string>(*policy, Type::String);
-      if (chosen != "fallback" && chosen != "idle") {
-        throw std::runtime_error("core setting 'restart' must be fallback or idle");
-      }
-      idle_ = chosen == "idle";
-    }
-    if (const auto folder = state_folder(config, path)) {
-      file_ = *folder / "interrupted";
-      // A record that cannot be read, or whose count the Core never writes, is still a record:
-      // something was flying.
-      if (std::ifstream left{file_}; left) {
-        const bool read = static_cast<bool>(std::getline(left >> restarts_ >> std::ws, mission_));
-        if (!read || restarts_ < 0 || restarts_ > kMostRestarts) {
-          restarts_ = 0;
-          mission_ = "unknown";
-        }
-      }
-    }
+// Whether the core setting `restart` says to wait after a restart that interrupted a mission, and
+// not to fly the fallback tree.
+bool waits(const Config& config) {
+  const auto policy = config.core.find("restart");
+  const auto chosen =
+      policy == config.core.end() ? "fallback" : setting<std::string>(*policy, Type::String);
+  if (chosen != "fallback" && chosen != "idle") {
+    throw std::runtime_error("core setting 'restart' must be fallback or idle");
   }
-  [[nodiscard]] const std::string& mission() const { return mission_; }
-  [[nodiscard]] int restarts() const { return restarts_; }
-  [[nodiscard]] bool idle() const { return idle_; }
-  // Makes the file say this. No mission: no file. False if the file could not be changed.
-  bool keep(const std::string& mission, int restarts) {
-    restarts = mission.empty() ? 0 : restarts;
-    if (file_.empty() || (mission == mission_ && restarts == restarts_)) {
-      return true;
-    }
-    mission_ = mission;
-    restarts_ = restarts;
-    std::error_code failed;
-    if (mission.empty()) {
-      std::filesystem::remove(file_, failed);
-      return !failed;
-    }
-    // Written whole beside it, then renamed: a Core killed here leaves the old file or the new.
-    const std::filesystem::path whole = file_.string() + ".new";
-    std::ofstream draft{whole};
-    draft << restarts << ' ' << mission << '\n';
-    draft.close();
-    std::filesystem::rename(whole, file_, failed);
-    return draft.good() && !failed;
-  }
-
- private:
-  std::filesystem::path file_;  // empty: nothing is kept
-  std::string mission_;
-  int restarts_ = 0;
-  bool idle_ = false;
-};
-
-// The restart policy. If the last run of the Core ended with a mission or the fallback tree
-// flying, says so as a fault and flies the fallback tree, unless the policy or the count of
-// restarts says to stay idle.
-void recover(Engine& engine, Record& record) {
-  if (record.mission().empty()) {
-    return;
-  }
-  // The count is on file before the fallback tree's nodes are made: a node whose constructor
-  // ends the Core must still run out of restarts.
-  const std::string mission = record.mission();
-  const int restarts = record.restarts() + 1;
-  bool kept = restarts > kMostRestarts || record.keep(mission, restarts);
-  std::string then = "the Core stays idle";
-  if (restarts > kMostRestarts) {
-    then = std::format("that is restart {} in a row, so the Core stays idle", restarts);
-  } else if (!record.idle() && engine.fall_back()) {
-    then = "the fallback tree flies";
-  }
-  const std::string what =
-      std::format("a restart of the Core interrupted mission '{}': {}", mission, then);
-  std::cerr << what << '\n';
-  engine.fault(what);
-  kept = (engine.active() || record.keep("", 0)) && kept;
-  if (!kept) {
-    engine.fault("cannot write the restart record in the 'state' folder");
-  }
+  return chosen == "idle";
 }
 
-// The columns of the track that hold the value of the telemetry key `key`: `key`, or `key.field`
-// for each field of a struct. A cell is a number, a bool's 0 or 1, so that the file stays one any
-// CSV reader takes.
-std::vector<std::string> track_columns(const Registry& registry, const std::string& key) {
-  const Key* found = nullptr;
-  for (const IoManifest& platform : registry.ios()) {
-    for (const Key& declared : platform.telemetry) {
-      found = declared.name == key ? &declared : found;
+// A Core that has ticked this often since its start stayed up: the count of restarts begins again.
+constexpr std::int64_t kSteadyTicks = 100;
+
+// The restart policy. If the last run of the Core ended with a mission or the fallback tree
+// flying, says so as a fault and flies the fallback tree, unless the Core is to wait or has
+// restarted too often.
+void recover(Engine& engine, RestartRecord& record, bool wait,
+             std::chrono::duration<double> patience) {
+  Mission left = record.found();
+  if (left.name.empty()) {
+    return;
+  }
+  ++left.restarts;
+  std::string idle;  // why the Core stays idle, if it does
+  if (wait) {
+    idle = "the core setting 'restart' is idle";
+  } else if (left.restarts > RestartRecord::kMostRestarts) {
+    idle = std::format("that is restart {} in a row", left.restarts);
+  } else {
+    // The count is on file before the fallback tree's nodes are made: a node whose constructor
+    // ends the Core must still run out of restarts.
+    record.keep(left);
+    record.settle(patience);
+    try {
+      idle = engine.fall_back(left.name, left.restarts) ? "" : "there is no fallback tree";
+    } catch (const std::exception& error) {
+      idle = error.what();
     }
   }
-  if (found == nullptr) {
-    throw std::runtime_error("core setting 'track': no Io declares telemetry key '" + key + "'");
+  const std::string what =
+      std::format("a restart of the Core interrupted mission '{}': {}", left.name,
+                  idle.empty() ? "the fallback tree flies"
+                               : idle + ". The Core stays idle. Start a mission to fly again");
+  std::cerr << what << '\n';
+  engine.fault(what);
+}
+
+// The telemetry key `name`, which the core setting `track` lists.
+const Key& tracked_key(const Registry& registry, const std::string& name) {
+  for (const IoManifest& platform : registry.ios()) {
+    const auto found = std::ranges::find(platform.telemetry, name, &Key::name);
+    if (found != platform.telemetry.end()) {
+      return *found;
+    }
   }
-  const auto number = [](const Type& cell) {
-    return cell.kind == Type::Int || cell.kind == Type::Float || cell.kind == Type::Bool;
-  };
-  const std::vector<FieldSpec>& fields = found->type.fields;
-  if (fields.empty() ? !number(found->type)
-                     : !std::ranges::all_of(fields, number, &FieldSpec::type)) {
-    throw std::runtime_error(std::format(
-        "core setting 'track': key '{}' is a {}, not a number, a bool or a struct of them", key,
-        type_name(found->type)));
+  throw std::runtime_error("core setting 'track': no Io declares telemetry key '" + name + "'");
+}
+
+// Adds the track's columns for a value of this type: `name`, or `name.field` for each field of a
+// struct, at any depth. A cell is a number, a bool's 0 or 1, so that the file stays one any CSV
+// reader takes.
+// NOLINTNEXTLINE(misc-no-recursion): as deep as the type
+void add_columns(const Type& type, const std::string& name, std::vector<std::string>& columns) {
+  if (type.kind == Type::Struct) {
+    for (const FieldSpec& field : type.fields) {
+      add_columns(field.type, name + "." + field.name, columns);
+    }
+  } else if (type.kind == Type::Int || type.kind == Type::Float || type.kind == Type::Bool) {
+    columns.push_back(name);
+  } else {
+    throw std::runtime_error(
+        std::format("core setting 'track': '{}' is a {}, not a number, a bool or a struct of them",
+                    name, type_name(type)));
   }
-  if (fields.empty()) {
-    return {key};
-  }
-  std::vector<std::string> columns;
-  std::ranges::transform(fields, std::back_inserter(columns),
-                         [&key](const FieldSpec& field) { return key + "." + field.name; });
-  return columns;
 }
 
 // The track: a row per tick with the time, the values of telemetry keys, and the id and type of the
 // behavior (the leaf node) that was running. The fallback tree's ids go on from the
-// mission's. The core setting `track` lists the keys. Rows begin when each has a value.
-// Without the setting there is no such column, and a row for every tick.
+// mission's. The core setting `track` lists the keys. A key without a value, or with one past its
+// max age, which no node could read either, has empty cells. Without the setting there is no such
+// column.
 struct Recorder {
-  // The file is made by open, so that a setting that is refused leaves no file.
+  // The file is made by open, so that a setting that is refused leaves no file. The registry must
+  // outlive the recorder.
   Recorder(const Config& config, const Registry& registry) {
     if (const auto named = config.core.find("track"); named != config.core.end()) {
-      for (const Value& key : setting<List>(*named, type_of<std::vector<std::string>>())) {
-        keys.push_back(std::get<std::string>(key));
-        columns.append_range(track_columns(registry, keys.back()));
+      for (const Value& name : setting<List>(*named, type_of<std::vector<std::string>>())) {
+        const Key& key = tracked_key(registry, std::get<std::string>(name));
+        const std::size_t before = columns.size();
+        add_columns(key.type, key.name, columns);
+        keys.push_back({.key = &key, .cells = columns.size() - before});
       }
     } else {
       std::cerr << "the track has no position: no core setting 'track' lists its keys\n";
@@ -434,52 +464,76 @@ struct Recorder {
   void record(double now, const std::vector<Event>& events) {
     for (const Event& event : events) {
       if (const auto* written = std::get_if<KeyWritten>(&event)) {
-        values.insert_or_assign(written->key, *written->value);
+        for (Tracked& tracked : keys) {
+          if (tracked.key->name == written->key) {
+            tracked.value = written->value;
+            tracked.written = now;
+          }
+        }
       } else if (const auto* changed = std::get_if<StatusChanged>(&event)) {
         if (changed->status == Status::Running && !leaves[first + changed->node].empty()) {
           behavior = first + changed->node;
         }
-      } else if (const auto* started = std::get_if<Started>(&event)) {
-        first = started->fallback ? mission_nodes : 0;
+      } else if (const auto* moved = std::get_if<PhaseChanged>(&event)) {
+        first = moved->to == Phase::Recovery ? mission_nodes : 0;
       } else {
         std::cerr << "fault at " << now << " s: " << std::get<Fault>(event).what << '\n';
       }
     }
-    if (!std::ranges::all_of(keys, [this](const auto& key) { return values.contains(key); })) {
-      return;
-    }
     track << now;
-    for (const std::string& key : keys) {
-      const Value& value = values.at(key);
-      if (const auto* fields = std::get_if<poseidon::Record>(&value)) {
-        for (const Field& field : *fields) {
-          write(field.value);
-        }
+    for (const Tracked& tracked : keys) {
+      if (tracked.value && now - tracked.written <= tracked.key->max_age_s) {
+        write(*tracked.value);
       } else {
-        write(value);
+        track << std::string(tracked.cells, ',');
       }
     }
     track << ',' << behavior << ',' << leaves[behavior] << '\n';
   }
 
-  void write(const Value& cell) {
-    const bool* flag = std::get_if<bool>(&cell);
-    track << ',' << (flag != nullptr ? std::string{*flag ? "1" : "0"} : to_text(cell));
+  // Call at the end: names each key whose columns are empty all the way down.
+  void warn_unwritten() const {
+    for (const Tracked& tracked : keys) {
+      if (tracked.value == nullptr) {
+        std::cerr << "warning: the track has nothing for '" << tracked.key->name
+                  << "': it never had a value\n";
+      }
+    }
   }
 
+  // NOLINTNEXTLINE(misc-no-recursion): as deep as the type
+  void write(const Value& value) {
+    if (const auto* fields = std::get_if<poseidon::Record>(&value)) {
+      for (const Field& field : *fields) {
+        write(field.value);
+      }
+      return;
+    }
+    const bool* flag = std::get_if<bool>(&value);
+    track << ',' << (flag != nullptr ? std::string{*flag ? "1" : "0"} : to_text(value));
+  }
+
+  struct Tracked {
+    const Key* key;
+    std::size_t cells;                             // how many columns it has
+    std::shared_ptr<const Value> value = nullptr;  // the latest. Null: it never had one
+    double written = 0;
+  };
+
   std::ofstream track;
-  std::vector<std::string> keys;
-  std::vector<std::string> columns;                  // the keys', in order
-  std::map<std::string, Value, std::less<>> values;  // the latest of every key written
-  std::vector<std::string> leaves;                   // by track id. Empty for a node with children
+  std::vector<Tracked> keys;
+  std::vector<std::string> columns;  // the keys', in order
+  std::vector<std::string> leaves;   // by track id. Empty for a node with children
   std::size_t mission_nodes = 0;
   std::size_t first = 0;     // the track id of the running tree's root
   std::size_t behavior = 0;  // the track id of the leaf that started running last
 };
 
 // Flies one mission to its end, and the fallback tree after it if it fails. Time is the tick
-// count, not the wall clock, so a simulated mission runs as fast as the machine allows. Beside
-// the track goes the mission as flown, its subtrees expanded: the tree the track's ids count in.
+// count, not the wall clock, so a simulated mission runs as fast as the machine allows. The core
+// setting `real_time` flies it by the clock, as a served Core does: an Io with a thread of its own
+// can then keep up. Beside the track goes the mission as flown, its subtrees expanded: the tree the
+// track's ids count in.
 bool fly(const Registry& loaded, const Library& library, const Config& config,
          const std::span<char*> paths) {
   const std::string flown = std::string{paths[1]} + ".yaml";
@@ -495,6 +549,8 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
   const Registry registry = chosen(loaded, config);
   const TreeDef mission = whole(registry, library, paths[0]);
   Tree tree = checked(compile(mission, registry), paths[0]);
+  const auto paced = config.core.find("real_time");
+  const bool real_time = paced != config.core.end() && setting<bool>(*paced, Type::Bool);
   Recorder recorder{config, registry};
   std::ofstream{flown} << to_yaml(mission);
   recorder.open(paths[1]);
@@ -508,21 +564,26 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
 
   engine.start(std::move(tree));
   bool succeeded = false;
-  std::string_view flying = "mission";
-  for (int ticks = 1; engine.active(); ++ticks) {
+  FlightClock clock{real_time};
+  while (engine.active()) {
+    clock.wait();
     watchdog.beat();
-    const std::optional<Status> status = engine.tick(ticks * kTickSeconds);
+    const bool mission_flies = engine.mission().phase == Phase::Mission;
+    const double now = clock.now();
+    const std::optional<Status> status = engine.tick(now);
     if (status != Status::Running) {
-      succeeded = flying == "mission" && status == Status::Success;
-      std::cout << flying << (status == Status::Success ? " succeeded" : " failed") << " after "
-                << ticks * kTickSeconds << " s\n";
-      flying = "fallback";
+      succeeded = mission_flies && status == Status::Success;
+      std::cout << (mission_flies ? "mission" : "fallback")
+                << (status == Status::Success ? " succeeded" : " failed") << " after " << now
+                << " s\n";
     }
+    clock.skip_missed(engine);
   }
   if (!recorder.track.flush()) {
     throw std::runtime_error(std::string{"cannot write "} + paths[1]);
   }
   std::cout << "track in " << paths[1] << '\n';
+  recorder.warn_unwritten();
   return succeeded;
 }
 
@@ -535,7 +596,7 @@ static_assert(std::atomic<bool>::is_always_lock_free, "a signal handler may only
 // Serves the API until a signal ends the process: missions start and stop when a client says so.
 // Time is a steady clock, ten ticks a second. The file's `core` map names the Core: `id`, a UUID,
 // and `name`. A tick that hangs ends the process: see Watchdog. What the next start then does:
-// see Record.
+// see recover.
 void serve(const Registry& loaded, const Library& library, const Config& config,
            const std::string& path) {
   const Registry registry = chosen(loaded, config);
@@ -557,51 +618,59 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
       config.ios};
   // The fallback tree uses the hand-written subtrees only, not what was saved.
   const Tree fallback = configure(engine, config, registry, library, path);
+  const auto folder = state_folder(config, path);
   std::optional<FolderStore> store;
-  if (const auto folder = state_folder(config, path)) {
+  if (folder) {
     store.emplace(*folder / "library");
   }
+  const bool wait = waits(config);
+  RestartRecord record{folder ? *folder / "interrupted" : std::filesystem::path{}};
   MissionLibrary missions{registry, library, store ? &*store : nullptr};
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
   }
-  Api api{registry, missions, identity, fallback};
-  Record record{config, path};
+  // How long a slow disk may hold up the fallback tree after a restart, and a client's reply: less
+  // than the watchdog waits, and less than the 2 s of a client.
+  const std::chrono::duration<double> patience{std::min(watchdog.limit() / 2, 1.0)};
+  Api api{registry,
+          missions,
+          identity,
+          fallback,
+          watchdog.limit(),
+          [&watchdog] { watchdog.beat_api(); },
+          [&record, patience] { record.settle(patience); }};
   watchdog.beat();  // from here a start that hangs, in a fallback node's constructor, is ended
-  recover(engine, record);
+  recover(engine, record, wait, patience);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
-  // Tick `due` is due that many periods after the start. A node sees the time its tick really
-  // began, so an age or a Timeout counts seconds, not ticks. A tick that runs past its period
-  // is reported, and the ticks it ran over are skipped: catching up would send a burst of
-  // commands built from one stale reading.
-  using Clock = std::chrono::steady_clock;
-  const std::chrono::duration<double> period{kTickSeconds};
-  const auto begin = Clock::now();
-  for (std::int64_t due = 1; !g_ended; ++due) {
-    std::this_thread::sleep_until(begin + due * period);
+  FlightClock clock{/*real_time=*/true};
+  double now = 0;
+  while (!g_ended) {
+    clock.wait();
     watchdog.beat();
-    api.serve(engine);
-    const double now = std::chrono::duration<double>{Clock::now() - begin}.count();
-    const std::optional<Status> result = engine.tick(now);
-    // The record names what flies: the mission, also while the fallback tree flies after it. It
-    // is written before the tick is published, so a mission a client saw running is on record.
-    std::string flying = engine.active() ? api.mission() : "";
-    if (engine.active() && flying.empty()) {
-      flying = record.mission();  // the fallback tree after a restart
+    api.apply(engine);
+    now = clock.now();
+    engine.tick(now);
+    Mission flying = engine.mission();
+    if (clock.tick() > kSteadyTicks) {
+      flying.restarts = 0;
     }
-    if (!record.keep(flying, due > kSteadyTicks ? 0 : record.restarts())) {
-      engine.fault("cannot write the restart record in the 'state' folder");
+    record.keep(flying);
+    if (record.take_failure()) {
+      const std::string what =
+          "cannot write the restart record in the 'state' folder in time: a restart would not "
+          "know what flies now";
+      std::cerr << what << '\n';
+      engine.fault(what);
     }
-    api.publish(now, result, happened, engine.active());
-    const auto current = static_cast<std::int64_t>((Clock::now() - begin) / period);
-    if (current > due) {
-      engine.fault(std::format("the tick overran its period: {} skipped", current - due));
-      due = current;
-    }
+    api.publish(now, happened);
+    clock.skip_missed(engine);
   }
-  record.keep("", 0);  // told to end, the Core stops the mission itself: nothing was interrupted
+  engine.stop();                  // the vehicle first: the API may still be busy with a slow save
+  engine.tick(now);               // tells every Io that nobody commands any more
+  record.keep(engine.mission());  // told to end, the Core stops the mission itself: no interruption
+  watchdog.closing();
 }
 
 }  // namespace

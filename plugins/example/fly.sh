@@ -11,10 +11,12 @@ docker compose -f "$POSEIDON/deploy/compose.yaml" build
 docker build -f docker/Dockerfile --target workbench -t poseidon-workbench .
 # docs: end images
 
-cd "$(mktemp -d)"
+work=$(mktemp -d)
+mkdir "$work/clone"
+cd "$work/clone"  # stands in for the clone, where the reader is
 # docs: folder
-mkdir -p my-plugin/src my-plugin/tests
-cd my-plugin
+mkdir -p ../my-plugin/src ../my-plugin/tests
+cd ../my-plugin
 # docs: end folder
 
 # What the reader pastes.
