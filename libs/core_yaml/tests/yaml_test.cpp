@@ -621,6 +621,12 @@ tree: Typo
 kind: subtree
 interface: { inputs: { speed: optional<float> } }
 root: { type: Go, ports: { target: [1, 2, 3], sped: $speed } }
+)",
+                                      R"(poseidon: 1
+tree: Back
+kind: subtree
+interface: { outputs: { speed: float } }
+root: { type: Dash, ports: { target: [1, 2, 3], speed: $speed } }
 )"});
   Registry registry = make_registry();
   registry.add(
@@ -657,6 +663,8 @@ root: { type: Go, ports: { target: [1, 2, 3], sped: $speed } }
             Errors{"node 0 (Dash): port 'speed' is required"});
   EXPECT_EQ(flown("{ type: Go }").error(), Errors{"node 0 (Dash): port 'target' is required"});
   EXPECT_EQ(flown("{ type: Typo }").error(), Errors{"node 0 (Go): no port 'sped'"});
+  // An output that nobody takes holds nothing, for a node inside that reads it too.
+  EXPECT_EQ(flown("{ type: Back }").error(), Errors{"node 0 (Dash): port 'speed' is required"});
 }
 
 // Fourteen subtrees, each using the next twice, is 2^14 nodes from a handful of small files.

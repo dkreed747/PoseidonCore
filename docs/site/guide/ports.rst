@@ -17,6 +17,8 @@ A port is given             It reads
                             with the vehicle
 Nothing: it is left out     Its default. A port without one is required, and the Core says so before it
                             flies, but for an optional port, which then reads nothing
+``speed: ~``                Nothing, even where the port has a default. In a mission file, a port that
+                            needs a value is then refused, and an output is discarded
 ==========================  ========================================================================
 
 How a value is written
