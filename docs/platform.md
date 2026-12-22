@@ -151,6 +151,8 @@ POSEIDON_PLUGINS=build/dev/plugins POSEIDON_TREES=demo/trees \
 - The name is of a directory beside the default one: `lib/poseidon/plugins` of the installed Core, or
   the one in `POSEIDON_PLUGINS`, which a build tree needs for any vehicle. Where both are given, the
   platform file has the last word. A path is refused, and so is a directory that is not there.
+- A directory for a vehicle of your own: mount it at `/opt/poseidon/lib/poseidon/<name>`, with every
+  plugin the vehicle needs in it. Nothing is loaded from the default one then.
 - `RunPayload` and the decorators know no depth, so one build of them is in both directories.
 - One saved subtree serves both: its `depth` input is an `optional<float>` that it passes on. An
   underwater vehicle still refuses the mission that leaves it out, at the behavior that needs it.

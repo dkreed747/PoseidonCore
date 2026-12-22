@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -118,12 +119,22 @@ T setting(const Settings::value_type& entry, const Type& type) {
   return std::get<T>(*fitted);
 }
 
+// Every setting the `core` map may hold.
+constexpr std::array<std::string_view, 9> kCoreSettings{
+    "id",    "name",    "fallback", "max_seconds", "watchdog_seconds",
+    "state", "restart", "track",    "plugins"};
+
 // The configuration file: the settings of each Io under its name, and the Core's under `core`.
 struct Config {
   explicit Config(const std::string& path)
       : ios{path.empty() ? IoSettings{} : checked(io_settings_from_yaml(slurp(path)), path)},
         core{std::exchange(ios["core"], {})} {
     ios.erase("core");
+    for (const auto& entry : core) {
+      if (!std::ranges::contains(kCoreSettings, entry.first)) {
+        throw std::runtime_error("unknown core setting '" + entry.first + "'");
+      }
+    }
   }
   IoSettings ios;
   Settings core;
@@ -141,17 +152,15 @@ std::filesystem::path plugin_folder(const Config& config) {
   std::string_view named_by;
   if (const auto named = config.core.find("plugins"); named != config.core.end()) {
     const auto name = setting<std::string>(*named, Type::String);
-    if (name.empty() || name == "." || name == ".." || name.contains('/')) {
+    if (name.empty() || name == "." || name == ".." || name.contains('/') || name.contains('\0')) {
       throw std::runtime_error(
           "core setting 'plugins' must be the name of a folder, not a path: '" + name + "'");
     }
-    // Without a slash at its end, which would make the new name a folder inside it.
-    folder = std::filesystem::absolute(folder / "").lexically_normal().parent_path();
-    folder.replace_filename(name);
+    folder = folder / ".." / name;
     named_by = ", named by the platform file";
   }
-  std::cout << "plugins from " << std::filesystem::weakly_canonical(folder).string() << named_by
-            << '\n';
+  folder = std::filesystem::weakly_canonical(folder);
+  std::cout << "plugins from " << folder.string() << named_by << '\n';
   return folder;
 }
 
@@ -195,12 +204,6 @@ Tree configure(Engine& engine, const Config& config, const Registry& registry,
       engine.set_fallback(fallback);
     } else if (entry.first == "max_seconds") {
       engine.set_time_limit(setting<double>(entry, Type::Float));
-    } else if (entry.first != "id" && entry.first != "name" &&        // the API's
-               entry.first != "watchdog_seconds" &&                   // the watchdog's
-               entry.first != "state" && entry.first != "restart" &&  // the record's
-               entry.first != "plugins" &&                            // the loader's
-               entry.first != "track") {                              // the recorder's
-      throw std::runtime_error("unknown core setting '" + entry.first + "'");
     }
   }
   return fallback;

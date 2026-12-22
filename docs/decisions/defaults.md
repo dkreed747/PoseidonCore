@@ -102,6 +102,8 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A payload that fails on a survey leg | The leg fails, and so the mission: `failures: 1`. A `Retry` around `RunPayload` tries the payload again first | The leg goes on without it, and a fault says so |
 | How long a payload may be off | 5 s, the port `within` of `RunPayload` | Each Io says how long its payload takes |
 | A behavior's `depth` left out, underwater | Refused: `port 'depth' is required`. A dive or a surfacing is always written | 0, the surface, which brings a submerged vehicle up without a word, or the depth it has, which needs state in each behavior |
+| What `plugins` in the platform file may be | The name of a directory beside the default one, so one file serves the image and a build tree | A path, which loads libraries from anywhere and differs between the two |
+| `plugins` in the platform file and `POSEIDON_PLUGINS` both given | The variable says where the default directory is, the file which one beside it is loaded. The Core prints it | Refuse to start when they differ |
 | `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |
 | Local to geo | A flat frame on the WGS 84 ellipsoid: about 9 m off at 10 km from an origin at 45 degrees | A geodesy library in the toolchain image, once a mission is longer |
 | The simulator's `current` | `[north, east]`, a list of two | A `marine.Velocity2D`, the type of `nav.current`, which changes every platform file |

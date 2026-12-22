@@ -53,11 +53,15 @@ set_tests_properties(poseidon_core_takes_the_surface_configuration PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins/;POSEIDON_TREES=${demo}/trees"
   PASS_REGULAR_EXPRESSION "mission succeeded")
 
-# A plugin folder that is not there is refused by name, and so is a path in place of a name.
+# A plugin folder that is not there is refused by name, and so is a path in place of a name. A
+# misspelt setting is refused as that, not as the depth that the wrong plugins then want.
 set(folders ${CMAKE_CURRENT_BINARY_DIR}/folders)
 file(WRITE ${folders}/missing.yaml "core: { plugins: nowhere }\n")
 file(WRITE ${folders}/path.yaml "core: { plugins: ../surface }\n")
-foreach(named missing path)
+file(WRITE ${folders}/misspelt.yaml "core: { plugin: surface }\n")
+file(WRITE ${folders}/parent.yaml "core: { plugins: .. }\n")
+file(WRITE ${folders}/cut.yaml "core: { plugins: \"..\\0\" }\n")  # a path ends at a null character
+foreach(named missing path misspelt parent cut)
   add_test(NAME poseidon_core_refuses_the_plugin_folder_${named}
     COMMAND poseidon-core ${demo}/surface.yaml refused.csv ${folders}/${named}.yaml)
   set_tests_properties(poseidon_core_refuses_the_plugin_folder_${named} PROPERTIES
@@ -65,8 +69,12 @@ foreach(named missing path)
 endforeach()
 set_tests_properties(poseidon_core_refuses_the_plugin_folder_missing PROPERTIES
   PASS_REGULAR_EXPRESSION "plugin refused: [^\n]*/nowhere: No such file or directory")
-set_tests_properties(poseidon_core_refuses_the_plugin_folder_path PROPERTIES PASS_REGULAR_EXPRESSION
-  "core setting 'plugins' must be the name of a folder, not a path: '../surface'")
+set_tests_properties(poseidon_core_refuses_the_plugin_folder_path
+  poseidon_core_refuses_the_plugin_folder_parent poseidon_core_refuses_the_plugin_folder_cut
+  PROPERTIES PASS_REGULAR_EXPRESSION
+  "core setting 'plugins' must be the name of a folder, not a path: '\\.\\.")
+set_tests_properties(poseidon_core_refuses_the_plugin_folder_misspelt PROPERTIES
+  PASS_REGULAR_EXPRESSION "unknown core setting 'plugin'")
 
 # The catalog lists the tree library, and leaves out what is not a tree: a folder, a file that is
 # no tree, a tree with a node type's name. None of them stops the Core.
