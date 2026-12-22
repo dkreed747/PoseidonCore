@@ -168,8 +168,8 @@ look:
    :end-before: # docs: end after
 
 ``state`` says ``failed``, and under it ``a restart of the Core interrupted mission 'first': the fallback
-tree took over``, until you start a mission. The log has the same line. The mission does not go on where it was: the Core flies the fallback tree, which brings
-the vehicle home. Here that is over at once, because the simulated vehicle is a part of the Core and
+tree took over``. The line stays until you start a mission, and the log has it too. The mission does not
+go on where it was: the Core flies the fallback tree, which brings the vehicle home. Here that is over at once, because the simulated vehicle is a part of the Core and
 begins at home again.
 
 ===========================================  ===================================================
@@ -181,7 +181,7 @@ The mission that flew                        Failed. Start it again, from its be
 ===========================================  ===================================================
 
 A start is taken while the fallback tree flies, and ends it. After three restarts in a row that each
-interrupt a flight, the next one leaves the Core idle, until you start a mission. ``state`` says so.
+interrupt a flight, the next one leaves the Core idle, until you start a mission.
 
 When you are done, stop the Core. That ends a mission too, without the fallback tree. What you saved is
 there the next time:
@@ -197,6 +197,8 @@ When it does not work
 =====================================  =================================================================
 It says                                Do
 =====================================  =================================================================
+``The Core stays idle``                Read above it in the log what ended the Core before. Then start a
+                                       mission
 ``cannot read first.yaml``             Hand the file over: ``save /dev/stdin < first.yaml``
 ``no Core answers at ...``             Start the Core. If it has ended, its log says why
 ``no saved tree is 'first'``           Save it. ``poseidon trees`` lists what is there

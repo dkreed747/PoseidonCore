@@ -141,22 +141,22 @@ TEST_F(FlightTest, TellsOfTheFallbackTreeOnceItHasTakenOver) {
 // Faults come and go in the meantime, and the reply still says why the Core is idle. What the text
 // is made of may be no UTF-8, and then no client could read the reply.
 TEST_F(FlightTest, SaysWhatARestartInterruptedUntilAMissionStarts) {
-  const auto interrupted = [this] {
+  const auto note = [this] {
     msg::GetMissionStateReply reply;
     flight.show(reply);
     EXPECT_TRUE(msg::GetMissionStateReply{}.ParseFromString(reply.SerializeAsString()));
-    return reply.interrupted();
+    return reply.restart_note();
   };
-  EXPECT_EQ(interrupted(), "");
-  flight.restarted("'route': \xff");
-  EXPECT_EQ(interrupted(), "'route': ?");
+  EXPECT_EQ(note(), "");
+  flight.set_restart_note("'route': \xff");
+  EXPECT_EQ(note(), "'route': ?");
   engine.fault("the tick overran");
   tick();
   EXPECT_EQ(flight.summary().fault_count(), 1);
-  EXPECT_EQ(interrupted(), "'route': ?");
+  EXPECT_EQ(note(), "'route': ?");
   start(5);
   tick();
-  EXPECT_EQ(interrupted(), "");
+  EXPECT_EQ(note(), "");
 }
 
 TEST_F(FlightTest, StartsOneMissionAndTakesAnEditOnlyForTheOneThatFlies) {

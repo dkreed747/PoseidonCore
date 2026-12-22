@@ -1155,16 +1155,16 @@ struct RestartTest : ApiTest {
     std::filesystem::remove_all(API_DIR "/state/library");
     return {.dir = API_DIR, .plugins = PLUGINS, .platform = platform};
   }
-  // Kills the Core mid-flight, as a crash or the watchdog does, and starts it again. Returns its
+  // Ends the Core, by default as a crash or the watchdog does, and starts it again. Returns its
   // summary once it has reported the fault, or the last one if it never does.
-  msg::Summary restart(Core& running) {
-    kill(running.pid, SIGKILL);
+  msg::Summary restart(Core& running, int signal = SIGKILL) {
+    kill(running.pid, signal);
     running.ended();
     next_core = std::make_unique<Core>(site);
     return state_where([](const msg::Summary& last) { return last.fault_count() > 0; });
   }
-  std::string interrupted() {
-    return ask<msg::GetMissionStateReply>("execution/state").interrupted();
+  std::string note() {
+    return ask<msg::GetMissionStateReply>("execution/state").restart_note();
   }
   void fly() {
     EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);
@@ -1459,24 +1459,24 @@ TEST_F(RestartTest, StaysIdleWhenTheCoreKeepsRestarting) {
   EXPECT_EQ(fourth.fault_count(), 1);
   EXPECT_FALSE(fourth.fallback_active());
   EXPECT_EQ(fourth.state(), msg::MISSION_STATE_IDLE);
-  EXPECT_EQ(
-      interrupted(),
+  const std::string why =
       "a restart of the Core interrupted mission 'route': that is restart 4 in a row, with less "
-      "than an hour up between them. The Core stays idle. Start a mission to fly again");
+      "than an hour up between them. The Core stays idle. Start a mission to fly again";
+  EXPECT_EQ(note(), why);
 
-  // One more restart finds an idle Core, and it is idle for the same reason.
+  // One more restart finds an idle Core, and it is idle for the same reason. So does one that
+  // was told to end.
   const msg::Summary fifth = restart(*next_core);
   EXPECT_EQ(fifth.fault_count(), 1);
   EXPECT_FALSE(fifth.fallback_active());
   EXPECT_EQ(fifth.state(), msg::MISSION_STATE_IDLE);
-  EXPECT_EQ(interrupted(),
-            "a restart of the Core interrupted mission 'route': an earlier restart left the Core "
-            "idle, and no mission has started since. The Core stays idle. Start a mission to fly "
-            "again");
+  EXPECT_EQ(note(), why);
+  EXPECT_FALSE(restart(*next_core, SIGTERM).fallback_active());
+  EXPECT_EQ(note(), why);
   EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);  // which counts from 0
-  EXPECT_EQ(interrupted(), "");
+  EXPECT_EQ(note(), "");
   EXPECT_TRUE(restart(*next_core).fallback_active());
-  EXPECT_EQ(interrupted(),
+  EXPECT_EQ(note(),
             "a restart of the Core interrupted mission 'route': the fallback tree took over");
 }
 
@@ -1487,13 +1487,14 @@ TEST_F(IdleRestartTest, WaitsForACommandAfterARestartWhenToldTo) {
   EXPECT_EQ(back.fault_count(), 1);
   EXPECT_FALSE(back.fallback_active());
   EXPECT_EQ(back.state(), msg::MISSION_STATE_IDLE);
-  EXPECT_TRUE(interrupted().contains("the core setting 'restart' is idle")) << interrupted();
+  const std::string why = note();
+  EXPECT_TRUE(why.contains("the core setting 'restart' is idle")) << why;
 
   // It was the first restart, and still the next one flies nothing, with the setting gone too.
   site.platform = "restart.yaml";
   const msg::Summary again = restart(*next_core);
   EXPECT_EQ(again.fault_count(), 1);
   EXPECT_FALSE(again.fallback_active());
-  EXPECT_TRUE(interrupted().contains("an earlier restart left the Core idle")) << interrupted();
+  EXPECT_EQ(note(), why);
 }
 }  // namespace

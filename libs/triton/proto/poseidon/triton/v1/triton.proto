@@ -485,10 +485,11 @@ message GetMissionStateReply {
   // last.
   repeated NodeStatusChanged nodes = 4;
   bool nodes_of_fallback = 5;  // that tree is the fallback tree, which tree/get does not have
-  // After a restart of the Core that interrupted a mission: which mission, and that the fallback
-  // tree took over or why the Core stayed idle. Text for a person. Empty: no restart did, or a
-  // mission has started since.
-  string interrupted = 7;
+  // Once a restart of the Core has interrupted a mission, and until one starts: which mission, and
+  // that the fallback tree took over, or waits for a slow disk and will fly by itself, or why the
+  // Core stayed idle. For a person to read. Empty: no such restart, or the Core does not know of
+  // one, for it keeps no record without a `state` folder.
+  string restart_note = 7;
 }
 
 // status/summary: published every second, and at once when `state` or `fallback_active` changes.

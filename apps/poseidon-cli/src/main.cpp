@@ -280,8 +280,8 @@ msg::GetMissionStateReply mission(Cli& cli) {
 msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::string>& names) {
   auto reply = mission(cli);
   std::cout << line(reply.summary(), names) << '\n';
-  if (!reply.interrupted().empty()) {
-    std::cout << reply.interrupted() << '\n';
+  if (!reply.restart_note().empty()) {
+    std::cout << reply.restart_note() << '\n';
   }
   if (!reply.controller().empty()) {
     std::cout << in_control(reply.controller()) << '\n';

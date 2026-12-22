@@ -6,9 +6,12 @@
 #include <format>
 #include <fstream>
 #include <istream>
+#include <iterator>
 #include <mutex>
+#include <sstream>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -18,6 +21,8 @@
 namespace poseidon {
 namespace {
 constexpr std::chrono::seconds kRetry{1};
+constexpr std::string_view kIdle =
+    "idle\n";  // the note follows. Another record begins with a count
 }  // namespace
 
 RestartRecord::RestartRecord(std::filesystem::path file) : file_{std::move(file)} {
@@ -26,30 +31,41 @@ RestartRecord::RestartRecord(std::filesystem::path file) : file_{std::move(file)
   }
   std::error_code unseen;
   if (std::filesystem::exists(file_, unseen)) {
-    std::ifstream left{file_};
-    const bool read =
-        static_cast<bool>(std::getline(left >> found_.restarts >> std::ws, found_.name));
-    if (!read || found_.restarts < 0 || found_.restarts > kLeftIdle) {
-      found_ = {.name = "unknown"};
+    std::ifstream file{file_};
+    kept_.assign(std::istreambuf_iterator<char>{file}, {});
+    if (kept_.starts_with(kIdle)) {
+      note_ = kept_.substr(kIdle.size());
+    } else {
+      std::istringstream left{kept_};
+      const bool read =
+          static_cast<bool>(std::getline(left >> found_.restarts >> std::ws, found_.name));
+      if (!read || found_.restarts < 0 || found_.restarts > kMostRestarts) {
+        found_ = {.name = "unknown"};
+      }
     }
   }
-  kept_ = found_;
   thread_ = std::jthread{[this](const std::stop_token& ended) { work(ended); }};
 }
 
 void RestartRecord::keep(Mission flying, double uptime) {
+  if (uptime > kSteadySeconds) {
+    flying.restarts = 0;
+  }
+  keep(flying.name.empty() ? "" : std::format("{} {}\n", flying.restarts, flying.name));
+}
+
+void RestartRecord::keep_idle(const std::string& note) { keep(std::string{kIdle} + note); }
+
+void RestartRecord::keep(std::string text) {
   if (file_.empty()) {
     return;
   }
-  if (uptime > kSteadySeconds && flying.restarts != kLeftIdle) {
-    flying.restarts = 0;
-  }
   {
     const std::scoped_lock lock{mutex_};
-    if (flying.name == kept_.name && flying.restarts == kept_.restarts) {
+    if (text == kept_) {
       return;
     }
-    kept_ = std::move(flying);
+    kept_ = std::move(text);
     ++asked_;
   }
   changed_.notify_all();
@@ -77,12 +93,12 @@ void RestartRecord::work(const std::stop_token& ended) {
       return;
     }
     const bool last = ended.stop_requested();  // told to end, it tries what is behind once more
-    const Mission flying = kept_;
+    const std::string text = kept_;
     const std::uint64_t now = asked_;
     lock.unlock();
     bool failed = false;
     try {
-      write(flying);
+      write(text);
     } catch (const std::exception&) {
       failed = true;
     }
@@ -97,15 +113,15 @@ void RestartRecord::work(const std::stop_token& ended) {
   }
 }
 
-void RestartRecord::write(const Mission& flying) const {
+void RestartRecord::write(const std::string& text) const {
   // Of a Core left idle the old count goes first. Were it still there because the disk refuses the
-  // new one, as a full disk does, the next start would fly the fallback tree.
-  if (flying.name.empty() || flying.restarts == kLeftIdle) {
+  // note, as a full disk does, the next start would fly the fallback tree.
+  if (text.empty() || text.starts_with(kIdle)) {
     std::filesystem::remove(file_);
     sync(file_.parent_path());
   }
-  if (!flying.name.empty()) {
-    replace(file_, std::format("{} {}\n", flying.restarts, flying.name));
+  if (!text.empty()) {
+    replace(file_, text);
     sync(file_.parent_path());
   }
 }

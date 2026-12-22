@@ -68,13 +68,21 @@ TEST_F(RestartRecordTest, CountsFromZeroOnceTheCoreHasBeenUpForAnHour) {
   EXPECT_EQ(text(), "0 hold\n");
 }
 
-// However long an idle Core is up, one more restart must not fly the fallback tree.
-TEST_F(RestartRecordTest, SaysThatARestartLeftTheCoreIdleForAsLongAsItIsUp) {
-  const Mission idle{.name = "hold", .restarts = RestartRecord::kLeftIdle};
+// One more restart must find why, and nothing to fly the fallback tree for.
+TEST_F(RestartRecordTest, SaysWhyARestartLeftTheCoreIdleUntilAMissionFlies) {
+  const std::string note = "node type 'Winch' cannot be made:\n  no device";
+  std::ofstream{file} << "2 hold\n";
   RestartRecord record{file};
-  record.keep(idle, 3600.1);
+  record.keep_idle(note);
   record.settle(1min);
-  EXPECT_EQ(found(), idle);
+  EXPECT_EQ(RestartRecord{file}.note(), note);
+  EXPECT_EQ(found(), Mission{});
+  RestartRecord{file}.keep_idle(note);  // as every tick does
+  EXPECT_EQ(RestartRecord{file}.note(), note);
+  record.keep({.phase = Phase::Mission, .name = "hold"}, 0);
+  record.settle(1min);
+  EXPECT_EQ(RestartRecord{file}.note(), "");
+  EXPECT_EQ(text(), "0 hold\n");
 }
 
 // A full disk takes a removal and no new file.
@@ -82,7 +90,7 @@ TEST_F(RestartRecordTest, LeavesNoOldCountWhereTheDiskRefusesToSayThatTheCoreIsI
   std::ofstream{file} << "0 route\n";
   RestartRecord record{file};
   std::filesystem::create_directory(folder / "saving.new");
-  record.keep({.name = "route", .restarts = RestartRecord::kLeftIdle}, 0);
+  record.keep_idle("no count");
   record.settle(1min);
   EXPECT_TRUE(record.failing());
   EXPECT_FALSE(std::filesystem::exists(file));
@@ -90,7 +98,7 @@ TEST_F(RestartRecordTest, LeavesNoOldCountWhereTheDiskRefusesToSayThatTheCoreIsI
 
 // Something was flying, whatever the file says. A count the Core never writes is no count.
 TEST_F(RestartRecordTest, TakesADamagedFileForAnUnknownMission) {
-  for (const char* damaged : {"", "route", "2", "-1 route", "5 route", "99999999999 route"}) {
+  for (const char* damaged : {"", "route", "2", "-1 route", "4 route", "99999999999 route"}) {
     std::ofstream{file} << damaged;
     EXPECT_EQ(found(), Mission{.name = "unknown"}) << damaged;
   }

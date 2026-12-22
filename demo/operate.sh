@@ -118,7 +118,7 @@ poseidon tree first
 # docs: end after
 } > after.txt
 cat after.txt
-grep "interrupted mission 'first': the fallback tree took over" after.txt
+grep "^a restart of the Core interrupted mission 'first': the fallback tree took over" after.txt  # state
 grep -F 'speed=1.0 target={north: 10.0, east: 20.0}' after.txt  # as saved, without the edit
 
 # docs: down

@@ -510,7 +510,9 @@ Api::Api(const Registry& registry, MissionLibrary& library, const Identity& iden
 
 Api::~Api() = default;
 
-void Api::restarted(std::string what) { state_->tick.flight.restarted(std::move(what)); }
+void Api::set_restart_note(std::string note) {
+  state_->tick.flight.set_restart_note(std::move(note));
+}
 
 void Api::apply(Engine& engine) { state_->tick.apply(engine); }
 

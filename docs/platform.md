@@ -256,9 +256,9 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   would otherwise leave a Core that answers nobody, a stop included.
 - `state` under `core:` is a folder, beside the file unless absolute, where the Core records the
   mission in flight. A Core that starts and finds the record was interrupted: it raises a fault,
-  names the mission in its log, and flies the fallback tree, or waits with `restart: idle`. It does
-  so for three restarts in a row. At the fourth it stays idle, and the log says so. To go on from
-  there, start a mission. The count begins again with a new mission, and once the Core has been up
+  names the mission in its log and in `poseidon state`, and flies the fallback tree, or waits with
+  `restart: idle`. It does so for three restarts in a row. At the fourth it stays idle, and says why
+  in the same places, also after further restarts. To go on from there, start a mission. The count begins again with a new mission, and once the Core has been up
   for an hour. Time switched off does not count.
   Without `state` the Core starts idle and remembers nothing.
 - A mission is refused while its fallback tree cannot be made, such as when a device that one of its

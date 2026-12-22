@@ -56,7 +56,7 @@ class Flight {
 
   // What a restart of the Core interrupted and what came of it. `show` has it until a mission
   // starts.
-  void restarted(std::string what);
+  void set_restart_note(std::string note);
   // Applies one command of that principal.
   Taken apply(Engine& engine, Command command, const std::string& principal);
   // A command has changed the mission since the last tick. The commands behind it wait for the
@@ -93,7 +93,7 @@ class Flight {
   msg::Summary summary_;
   msg::ChangeEventBatch batch_;  // the events since the last tick
   std::string commander_;        // the principal whose command last changed the mission
-  std::string interrupted_;      // by a restart, and no mission has started since
+  std::string restart_note_;     // empty once a mission has started
   bool changed_ = false;
 };
 

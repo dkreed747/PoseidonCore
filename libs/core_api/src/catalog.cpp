@@ -17,7 +17,7 @@
 namespace poseidon::api {
 namespace {
 constexpr std::size_t kMaxName = 64;           // bytes
-constexpr std::uint32_t kSchemaRevision = 12;  // 12: execution/state has `interrupted`
+constexpr std::uint32_t kSchemaRevision = 12;  // 12: execution/state has `restart_note`
 
 // The 16 bytes of a UUID written as text.
 std::string uuid_bytes(const std::string& text) {

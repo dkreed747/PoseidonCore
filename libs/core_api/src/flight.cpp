@@ -26,9 +26,9 @@ std::vector<Flight::Shown> Flight::shape_of(const Tree& tree) {
 
 // Protobuf's reader refuses a whole reply for one string that is not UTF-8, and a damaged record or
 // what a plugin throws may be anything.
-void Flight::restarted(std::string what) {
-  std::ranges::replace_if(what, [](unsigned char byte) { return byte >= 0x80; }, '?');
-  interrupted_ = std::move(what);
+void Flight::set_restart_note(std::string note) {
+  std::ranges::replace_if(note, [](unsigned char byte) { return byte >= 0x80; }, '?');
+  restart_note_ = std::move(note);
 }
 
 Taken Flight::apply(Engine& engine, Command command, const std::string& principal) {
@@ -117,7 +117,7 @@ msg::ChangeEventBatch Flight::record(const std::vector<Event>& events) {
 void Flight::show(msg::GetMissionStateReply& reply) const {
   *reply.mutable_summary() = summary_;
   reply.set_nodes_of_fallback(told_ == 1);
-  reply.set_interrupted(interrupted_);
+  reply.set_restart_note(restart_note_);
   for (const Shown& node : shapes_.at(told_)) {
     if (node.status != msg::NODE_STATUS_UNSPECIFIED) {
       msg::NodeStatusChanged& known = *reply.add_nodes();
@@ -143,7 +143,7 @@ void Flight::note(msg::MissionState state, msg::MissionCause cause) {
 // The end of the fallback tree changes no state on the wire: it stays FAILED.
 void Flight::note(const PhaseChanged& changed) {
   if (changed.to == Phase::Mission) {
-    interrupted_.clear();
+    restart_note_.clear();
     note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_COMMAND);
   } else if (changed.to == Phase::Recovery) {
     note(msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FAILED);
