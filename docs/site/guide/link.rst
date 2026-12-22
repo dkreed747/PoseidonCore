@@ -103,4 +103,6 @@ frames on the way, and ``hears itself, or another robot with its number 2``.
 A headless flight leaves them closed, with ``real_time`` too: only a Core that serves the API is part of
 a team.
 
+To try two robots on one machine, use the link ``sim``, in ``docs/platform.md`` in the repository.
+
 Reference: :doc:`../forge/link`.

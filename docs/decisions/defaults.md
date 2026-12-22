@@ -162,3 +162,4 @@ ADR 0003 has the rules. It leaves these open. Asked on Dec 22.
 | Where a robot's links stand in the platform file | Under `links`, by name, each with its `type` | At the top beside the Ios, where a link and an Io could have one name |
 | Links in a headless flight | Stay closed, and the Core says so. Such a flight mostly runs as fast as the machine can, and with `real_time` it is for the bench | Open when `real_time` is set |
 | A Core with links and no `state` folder | Will not start, once values travel (#50): without a count of its starts its newest values can be taken for old | Take the run number from the clock, which a robot without one gets wrong |
+| Links of the simulator that speak at once | Do not disturb each other | Both frames are lost, as on a radio without turns |

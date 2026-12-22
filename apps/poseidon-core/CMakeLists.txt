@@ -241,6 +241,19 @@ set_tests_properties(poseidon_core_leaves_links_closed_in_a_headless_flight PROP
   PASS_REGULAR_EXPRESSION "stay closed.*mission succeeded"
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
 
+# Two Cores that a simulated link joins. One is killed and comes back: links_test.sh.
+set(team ${CMAKE_CURRENT_BINARY_DIR}/team)
+foreach(robot 1 2)
+  file(WRITE ${team}/${robot}.yaml
+    "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c4${robot}, name: auv${robot}, number: ${robot} }\nlinks: { rf: { type: sim, medium: ${team}/rf, every: 0.1 } }\nsim: {}\n")
+  file(WRITE ${team}/${robot}.json5
+    "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:1744${robot}'] } }\n")
+endforeach()
+add_test(NAME poseidon_core_loses_a_link_and_has_it_back
+  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/links_test.sh $<TARGET_FILE:poseidon-core> ${team})
+set_tests_properties(poseidon_core_loses_a_link_and_has_it_back PROPERTIES TIMEOUT 60
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
+
 # A Core whose one plugin has an action that never returns from a tick, one that never returns
 # from its stop, and one that is only slow. The watchdog must end the first two, flying headless
 # and serving, and the third must be reported and fly on.
