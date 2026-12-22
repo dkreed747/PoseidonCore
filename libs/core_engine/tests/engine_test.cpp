@@ -853,6 +853,19 @@ TEST(Engine, RefusesANodeWhoseHandWrittenManifestIsNotItsClassAndStopsNothing) {
   EXPECT_EQ(engine.tick(2), Status::Running);  // the mission it would have replaced flies on
 }
 
+TEST(Blackboard, ASlotRecordsTheSourceOfItsLastWrite) {
+  Blackboard board{Registry{}};
+  ASSERT_TRUE(board.open({{"speed", Type::Float}}));
+  const std::size_t speed = 0;  // the only key
+  const Id peer{.bytes = {7}};
+  board.write(speed, 1.0, peer);
+  EXPECT_EQ(board.slot(speed).source, peer);
+  EXPECT_THROW(board.write(speed, "fast"), std::runtime_error);
+  EXPECT_EQ(board.slot(speed).source, peer);  // a refused write leaves the value and its source
+  board.write(speed, 2.0);
+  EXPECT_EQ(board.slot(speed).source, std::nullopt);  // this participant's own
+}
+
 // AddressSanitizer watches the references in the asan preset.
 TEST(Engine, ALentValueStaysAsItIsUntilTheTickEnds) {
   using survey::Route;
