@@ -140,7 +140,7 @@ void Trees::save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply,
   }
 }
 
-const Draft* Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusal) {
+std::optional<Draft> Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusal) const {
   const TreeDef* mission =
       wanted - 1 < saved_.size() ? &library_->trees().at(saved_[wanted - 1].tree.key()) : nullptr;
   if (mission == nullptr) {
@@ -148,21 +148,28 @@ const Draft* Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusal) {
   } else if (!mission->interface.empty()) {
     refuse(refusal, msg::RESULT_CODE_WRONG_KIND, "'" + mission->name + "' is a subtree");
   } else if (const auto found = drafts_.find(wanted); found != drafts_.end()) {
-    return &found->second;
+    return found->second;
   } else if (auto whole = expand(*mission, library_->trees(), *registry_); !whole) {
     invalid(refusal, whole.error());
   } else {
-    Draft& made = drafts_[wanted];
-    made.def = *mission;
+    Draft made{.def = *mission, .whole = *std::move(whole)};
     made.last_id = number(made.def.root);
-    made.whole = *std::move(whole);
-    return &made;
+    return made;
   }
-  return nullptr;
+  return std::nullopt;
 }
 
-void Trees::get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) {
-  if (const Draft* mission = draft(request.library_id(), *reply.mutable_header())) {
+std::string Trees::edited() const {
+  std::string all;
+  for (const auto& entry : drafts_) {
+    const Revision& tree = saved_[entry.first - 1].tree;
+    all += (all.empty() ? "" : ", ") + tree.key().substr(0, tree.name.size() + 7);
+  }
+  return all;
+}
+
+void Trees::get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) const {
+  if (const auto mission = draft(request.library_id(), *reply.mutable_header())) {
     reply.mutable_tree()->set_name(mission->def.name);
     reply.mutable_tree()->set_library_id(request.library_id());
     reply.mutable_tree()->set_revision(mission->revision);
@@ -171,9 +178,9 @@ void Trees::get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) {
 }
 
 std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
-                                       msg::EditTreeReply& reply) {
-  const Draft* mission = draft(request.library_id(), *reply.mutable_header());
-  if (mission == nullptr) {
+                                       msg::EditTreeReply& reply, std::uint32_t flying) {
+  auto mission = draft(request.library_id(), *reply.mutable_header());
+  if (!mission) {
     return std::nullopt;
   }
   reply.set_revision(mission->revision);  // unless the edit applies: also the one to read
@@ -185,12 +192,22 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
   if (request.ops_size() == 0) {  // nothing to do is no new revision
     return std::nullopt;
   }
-  Draft next = *mission;
   if (request.ops_size() > kMaxOps) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
            "an edit has at most 256 ops");
     return std::nullopt;
   }
+  const std::size_t most = request.library_id() == flying ? kMaxEditedFlying : kMaxEdited;
+  if (drafts_.size() >= most && !drafts_.contains(request.library_id())) {
+    refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
+           std::format("this Core keeps the edits of at most {} missions, and has those of {}. To "
+                       "drop the edits of one that is not flying, save its file again: library/get "
+                       "has it. That also makes it the newest of its name. A restart of the Core "
+                       "drops the edits of all",
+                       most, edited()));
+    return std::nullopt;
+  }
+  Draft next = *std::move(mission);
   Room room;
   for (const msg::EditOp& change : request.ops()) {
     std::string wrong = apply(next, change, room, reply);
@@ -207,12 +224,12 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
   auto whole = expand(next.def, library_->trees(), *registry_);
   auto tree = whole.and_then([&](TreeDef& def) {
     // engine.edit takes the same keys: those of a node taken out stay.
-    def.keys.insert(mission->whole.keys.begin(), mission->whole.keys.end());
+    def.keys.insert(next.whole.keys.begin(), next.whole.keys.end());
     return compile(def, *registry_);
   });
   if (!tree) {
     invalid(*reply.mutable_header(), tree.error());
-  } else if (whole->keys != mission->whole.keys) {
+  } else if (whole->keys != next.whole.keys) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
            "insert: a subtree with keys of its own cannot be inserted yet");
     tree = std::unexpected{std::vector<std::string>{}};

@@ -9,16 +9,10 @@ its end, and stops it. :doc:`cpp` is the same in C++. CI follows this page, with
 Serve a Core
 ------------
 
-You need Docker, Python 3.10 or newer and a clone of the repository:
+.. include:: /clone.inc
 
-.. code-block:: sh
-
-   git clone https://github.com/dkreed747/PoseidonCore
-   cd PoseidonCore
-
-From its root, start a Core with one mission in its library, on port 7447. The first time takes 10 to 15
-minutes, as it builds and tests the whole Core. The last command waits until the Core answers, and lists
-``first``:
+You also need Python 3.10 or newer. From the clone's root, start a Core with one mission in its library,
+on port 7447. The last command waits until the Core answers, and lists ``first``:
 
 .. literalinclude:: ../../../demo/client/run.sh
    :language: sh

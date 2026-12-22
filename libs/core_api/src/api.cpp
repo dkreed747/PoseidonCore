@@ -360,7 +360,9 @@ struct ApiSide {
   // A running mission takes the edit first, or nothing changes.
   std::optional<Step<msg::EditTreeReply>> edit(const msg::EditTreeRequest& request,
                                                msg::EditTreeReply& reply) {
-    auto made = trees.edit(request, reply);
+    // Only a start makes a mission run, and none is under way: no other command is.
+    const std::uint32_t flying = api::running(exchange->snapshot()->summary());
+    auto made = trees.edit(request, reply, flying);
     if (!made) {
       return std::nullopt;
     }
@@ -379,18 +381,18 @@ struct ApiSide {
       answer.set_revision(draft.revision);
       trees.keep(mission, std::move(draft));
     };
-    // Only a start makes a mission run, and none is under way: no other command is.
-    if (api::running(exchange->snapshot()->summary()) != mission) {
+    if (flying != mission) {
       then({}, reply);
       return std::nullopt;
     }
     return Step<msg::EditTreeReply>{.command = std::move(live), .then = std::move(then)};
   }
 
+  // NOLINTNEXTLINE(readability-make-member-function-const): `command` takes one that may change it
   std::optional<Step<msg::StartMissionReply>> start(const msg::StartMissionRequest& request,
                                                     msg::StartMissionReply& reply) {
-    const api::Draft* mission = trees.draft(request.library_id(), *reply.mutable_header());
-    if (mission == nullptr) {
+    const auto mission = trees.draft(request.library_id(), *reply.mutable_header());
+    if (!mission) {
       return std::nullopt;
     }
     reply.set_revision(mission->revision);

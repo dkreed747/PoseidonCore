@@ -27,6 +27,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A file that did not change, but uses a subtree a client saved since | Saved again at the next start with the new subtree, as its bare name means the newest | The mission keeps the subtree it had |
 | Size of a save | 64 KiB of text, and as much with its aliases and pins written out, for every start reads it. A hand-written file may be 1 MiB | 1 MiB for both, which compiles for a second and more |
 | Size of a mission with its subtrees written out | 10,000 nodes, 100 levels and about 4 MiB of keys and port bindings, when it is loaded and after an edit. One edit adds at most as much | Nodes only: a few lines then take gigabytes |
+| Missions with edits that are kept at once | 16, each of which may take several MiB, and up to 32 with those that were edited in flight, so the mission that flies takes an edit however many were edited on the ground. An edit of one more is refused, and the refusal names the 16 and how to drop the edits of one. A mission that was only read is not kept: it is made again when asked for | A limit in bytes over all of them, which a person cannot foresee |
 | Names of saved trees | 1 to 64 letters, digits, `_` and `-`. A file with another name is reported and left out | Any text, with a rule to write it as a file name |
 
 ## Control nodes
@@ -90,6 +91,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A message larger than 16 MiB | Zenoh drops it, so its sender times out with no answer. Before, the Core held up to 1 GiB of it | An answer, and the memory |
 | A client that stops reading its replies | Its link is closed after half of `watchdog_seconds`, so 1 s by default, and 5 s at most, whatever the Zenoh configuration file says. A slow link pays for it: with 1 s, the 790 KB of a 9,000 node mission arrive at 4 Mbit/s and not at 2 | Zenoh's own 5 s, in which nobody else gets a reply and the watchdog ends the Core |
 | Patience with the API thread | Five times `watchdog_seconds`: a slow disk must not end a flight that can still be stopped | The same as the tick, or no limit |
+| Patience with a Core that closes | The same five times, 10 s by default, once the vehicle is told that nobody commands. `docker stop` waits 10 s too, unless told otherwise, and then kills | The save is given up at once |
 | The reply cache | 64 replies and 1 MiB, the oldest goes first, no expiry by age. No refusal is in it, so none pushes a reply out | 256 replies for 10 minutes |
 
 ## The platform

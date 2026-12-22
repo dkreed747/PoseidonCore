@@ -63,7 +63,7 @@ file(WRITE ${cli}/peer.json5 "{ mode: 'peer', ${zenoh},
   listen: { endpoints: ['tcp/127.0.0.1:0'] }, connect: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
 file(WRITE ${cli}/client.json5
   "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
-# A client that loses every batch of events, and one whose question for the state is lost.
+# Clients that lose every batch of events, the question for the state, and the stop.
 function(losing file message flow key)
   file(WRITE ${cli}/${file}.json5 "{ mode: 'client', ${zenoh},
     connect: { endpoints: ['tcp/127.0.0.1:17448'] },
@@ -74,6 +74,7 @@ function(losing file message flow key)
 endfunction()
 losing(lossy put ingress status/events)
 losing(stateless query egress execution/state)
+losing(stopless query egress execution/stop)
 add_executable(cli_tests tests/cli_test.cpp)
 target_compile_definitions(cli_tests PRIVATE CORE="$<TARGET_FILE:poseidon-core>"
   POSEIDON="$<TARGET_FILE:poseidon>" CLI_DIR="${cli}" PLUGINS="${PROJECT_BINARY_DIR}/plugins"
