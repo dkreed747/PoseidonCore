@@ -8,7 +8,7 @@
 #include "poseidon/registry.hpp"
 
 // The payload, for every vehicle at sea: a plugin of its own, because the behaviors that drive are
-// built with the UUV's depth and this needs none.
+// built once for each kind of vehicle and this knows no depth.
 namespace {
 using poseidon::In;
 using poseidon::Out;

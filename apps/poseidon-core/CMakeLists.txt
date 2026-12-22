@@ -28,6 +28,28 @@ set_tests_properties(poseidon_core_flies_the_fallback PROPERTIES FIXTURES_SETUP 
 set_tests_properties(poseidon_core_refuses_a_bad_mission PROPERTIES
   PASS_REGULAR_EXPRESSION "has no 'root'")
 
+# A mission without a depth, flown as a surface vehicle on the same subtrees. An underwater one
+# refuses it, at the behavior and inside the subtree.
+add_test(NAME poseidon_core_flies_a_surface_vehicle
+  COMMAND poseidon-core ${demo}/surface.yaml surface.csv ${demo}/surface-platform.yaml)
+set_tests_properties(poseidon_core_flies_a_surface_vehicle PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/surface;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION "mission succeeded" FIXTURES_SETUP demo_track)
+add_test(NAME poseidon_core_refuses_a_mission_without_a_depth
+  COMMAND poseidon-core ${demo}/surface.yaml refused.csv ${demo}/surface-platform.yaml)
+set_tests_properties(poseidon_core_refuses_a_mission_without_a_depth PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION
+  "plugins from [^\n]*/plugins\n.*MoveToWaypoint.: port 'depth' is required.*Drift.: port 'depth' is required.*Loiter.: port 'depth' is required")
+
+# The surface vehicle's shipped configuration, whose fallback tree must fit its plugins too.
+add_test(NAME poseidon_core_takes_the_surface_configuration
+  COMMAND poseidon-core ${demo}/surface.yaml shipped.csv
+  ${PROJECT_SOURCE_DIR}/deploy/config/surface.yaml)
+set_tests_properties(poseidon_core_takes_the_surface_configuration PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/surface;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION "mission succeeded")
+
 # The catalog lists the tree library, and leaves out what is not a tree: a folder, a file that is
 # no tree, a tree with a node type's name. None of them stops the Core.
 set(library ${CMAKE_CURRENT_BINARY_DIR}/library)
@@ -64,7 +86,9 @@ set_tests_properties(poseidon_core_names_the_position_types PROPERTIES
 add_executable(demo_tests tests/demo_test.cpp)
 target_compile_definitions(demo_tests PRIVATE
   MISSION="${CMAKE_CURRENT_BINARY_DIR}/track.csv.yaml" TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv"
-  FALLBACK="${demo}/fallback.yaml" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv")
+  FALLBACK="${demo}/fallback.yaml" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv"
+  SURFACE_MISSION="${CMAKE_CURRENT_BINARY_DIR}/surface.csv.yaml"
+  SURFACE_TRACK="${CMAKE_CURRENT_BINARY_DIR}/surface.csv")
 target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 

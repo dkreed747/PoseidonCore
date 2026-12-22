@@ -11,6 +11,14 @@
 #include "uuv/platform.hpp"
 
 namespace {
+// The one source is two vehicles: an underwater one and, built with POSEIDON_SURFACE, one on the
+// surface, which has no depth to set, report or command.
+#ifdef POSEIDON_SURFACE
+constexpr bool kDives = false;
+#else
+constexpr bool kDives = true;
+#endif
+
 using marine::GeoPosition2D;
 using marine::LocalPosition2D;
 using poseidon::Value;
@@ -18,9 +26,8 @@ using Floats = std::vector<double>;
 
 // Every setting and its default. Anything else, or a value of another type, is refused.
 poseidon::Settings defaults() {
-  return {
+  poseidon::Settings all{
       {"start", LocalPosition2D{}},  // where the vehicle is at first
-      {"depth", 0.0},                // how deep it is at first, metres
       {"geo_origin", Value{}},       // where on the Earth the local frame's zero is, if known
 
       {"heading", 0.0},           // degrees true
@@ -28,7 +35,6 @@ poseidon::Settings defaults() {
       {"max_speed", 2.0},         // m/s through the water
       {"acceleration", 0.5},      // m/s^2
       {"turn_rate", 10.0},        // degrees/s
-      {"dive_rate", 0.5},         // m/s
       {"battery", 1.0},           // starting charge, 0 to 1
       {"battery_wh", 500.0},      // capacity
       {"hotel_w", 20.0},          // drawn all the time
@@ -36,6 +42,11 @@ poseidon::Settings defaults() {
       {"propulsion_w", 100.0},    // drawn at 1 m/s. Grows with speed cubed, so slow is cheap
       {"stop_at", 0.0},           // seconds: when the operator stops the vehicle. 0: never
   };
+  if (kDives) {
+    all.emplace("depth", 0.0);      // how deep it is at first, metres
+    all.emplace("dive_rate", 0.5);  // m/s
+  }
+  return all;
 }
 
 // A setting's type: a number, but for three.
@@ -111,7 +122,7 @@ class Sim final : public poseidon::Io {
       : ingest_{&ingest},
         set_{merged(settings)},
         position_{from_value<LocalPosition2D>(set_.at("start"))},
-        depth_{num("depth")},
+        depth_{kDives ? num("depth") : 0},
         geo_origin_{from_value<std::optional<GeoPosition2D>>(set_.at("geo_origin"))},
         heading_{wrapped(num("heading"))},
         battery_{num("battery")} {
@@ -130,18 +141,21 @@ class Sim final : public poseidon::Io {
     time_ = commands.now();
 
     // The platform's own safety, whatever the tree commands: a flat battery or the operator's
-    // stop halts the vehicle, brings it to the surface and disengages the autopilot, for good.
+    // stop halts the vehicle, brings one that dives to the surface and disengages the autopilot,
+    // for good.
     engaged_ = battery_ > 0 && (num("stop_at") == 0 || commands.now() < num("stop_at"));
     const double speed = engaged_ ? wanted("autopilot.speed", 0) : 0;
     const double turn = engaged_ ? wanted("autopilot.heading", heading_) - heading_ : 0;
-    const double depth = engaged_ ? wanted("autopilot.depth", depth_) : 0;
     payload_ = engaged_ && payload != nullptr && std::get<bool>(*payload);
 
     speed_ = approach(speed_, std::clamp(speed, 0.0, num("max_speed")), num("acceleration") * step);
     // The short way round, then back into [0, 360).
     heading_ =
         wrapped(approach(heading_, heading_ + std::remainder(turn, 360), num("turn_rate") * step));
-    depth_ = approach(depth_, std::max(depth, 0.0), num("dive_rate") * step);
+    if (kDives) {
+      const double depth = engaged_ ? wanted("autopilot.depth", depth_) : 0;
+      depth_ = approach(depth_, std::max(depth, 0.0), num("dive_rate") * step);
+    }
     const double watts = num("hotel_w") + (payload_ ? num("payload_w") : 0) +
                          (num("propulsion_w") * speed_ * speed_ * speed_);
     battery_ = std::max(0.0, battery_ - (watts * step / 3600 / num("battery_wh")));
@@ -166,7 +180,9 @@ class Sim final : public poseidon::Io {
     if (geo_origin_) {
       ingest_->push("nav.geo_position", marine::to_geo(*geo_origin_, position_));
     }
-    ingest_->push("nav.depth", depth_);
+    if (kDives) {
+      ingest_->push("nav.depth", depth_);
+    }
     ingest_->push("nav.heading", heading_);
     ingest_->push("nav.speed", std::hypot(north, east));
     ingest_->push("autopilot.engaged", engaged_);
@@ -178,7 +194,7 @@ class Sim final : public poseidon::Io {
   poseidon::Ingest* ingest_;
   poseidon::Settings set_;
   LocalPosition2D position_;
-  double depth_;
+  double depth_;  // always 0 on the surface vehicle
   std::optional<GeoPosition2D> geo_origin_;
   double heading_;
   double battery_;
@@ -190,11 +206,13 @@ class Sim final : public poseidon::Io {
 }  // namespace
 
 POSEIDON_PLUGIN(registry) {
+  const marine::Keys keys = kDives ? uuv::platform() : marine::platform();
   registry.add(poseidon::IoManifest{
       .name = "sim",
-      .description = "A kinematic vehicle with an ocean current and a battery.",
-      .telemetry = uuv::platform().telemetry,
-      .commands = uuv::platform().commands,
+      .description = kDives ? "A kinematic vehicle with an ocean current and a battery."
+                            : "A kinematic surface vehicle with an ocean current and a battery.",
+      .telemetry = keys.telemetry,
+      .commands = keys.commands,
       .make = [](poseidon::Ingest& ingest, const poseidon::Settings& settings) {
         return std::make_unique<Sim>(ingest, settings);
       }});

@@ -49,16 +49,21 @@ struct Flight {
     std::ifstream track{track_path};
     std::string line;
     std::getline(track, line);
-    EXPECT_EQ(line,
-              "time,nav.position.north,nav.position.east,nav.depth,payload.active,node,behavior");
+    const bool dives = line.contains("nav.depth");
+    EXPECT_EQ(line, std::string{"time,nav.position.north,nav.position.east,"} +
+                        (dives ? "nav.depth," : "") + "payload.active,node,behavior");
     while (std::getline(track, line)) {
       std::ranges::replace(line, ',', ' ');
       std::istringstream row{line};
       double north = 0;
       double east = 0;
       double depth = 0;
+      row >> seconds >> north >> east;
+      if (dives) {
+        row >> depth;
+      }
       bool payload = false;
-      EXPECT_TRUE(row >> seconds >> north >> east >> depth >> payload >> last) << line;
+      EXPECT_TRUE(row >> payload >> last) << line;
       rows.push_back({.seconds = seconds, .node = last, .payload = payload});
       const NodeDef& behavior = *nodes.at(last);
       const auto point =
@@ -80,10 +85,8 @@ struct Flight {
   std::size_t last = 0;  // the track id of the last row
 };
 
-// The track poseidon_core_flies_the_demo recorded: every behavior must have done its job, not
-// merely ended.
-TEST(Demo, EveryBehaviorDidWhatTheMissionAsked) {
-  const Flight flight{TRACK, {MISSION}};
+// Every behavior must have done its job, not merely ended. `count` is how many of each flew.
+void did_its_job(const Flight& flight, const std::map<std::string, int, std::less<>>& count) {
   const auto& [trees, nodes, ranges, rows, seconds, last] = flight;
 
   std::map<std::string, int, std::less<>> flown;
@@ -108,14 +111,23 @@ TEST(Demo, EveryBehaviorDidWhatTheMissionAsked) {
       EXPECT_GT(std::ranges::min(range), radius - 6);
     }
   }
-  EXPECT_EQ(flown, (std::map<std::string, int, std::less<>>{
-                       {"Drift", 1}, {"Loiter", 1}, {"MoveToWaypoint", 2}}));
+  EXPECT_EQ(flown, count);
+}
+
+// The track poseidon_core_flies_the_demo recorded.
+TEST(Demo, EveryBehaviorDidWhatTheMissionAsked) {
+  did_its_job(Flight{TRACK, {MISSION}}, {{"Drift", 1}, {"Loiter", 1}, {"MoveToWaypoint", 2}});
+}
+
+// The track poseidon_core_flies_a_surface_vehicle recorded.
+TEST(Demo, EveryBehaviorDidTheSameOnASurfaceVehicle) {
+  did_its_job(Flight{SURFACE_TRACK, {SURFACE_MISSION}},
+              {{"Drift", 1}, {"Loiter", 1}, {"MoveToWaypoint", 1}});
 }
 
 // The survey leg is the one flown beside a RunPayload. The payload is on from its second tick, and
 // off again once the command it left has aged out.
-TEST(Demo, ThePayloadIsOnDuringTheSurveyLegAndOffEverywhereElse) {
-  const Flight flight{TRACK, {MISSION}};
+void surveyed_its_leg(const Flight& flight) {
   bool surveying = false;
   double changed = -marine::kMaxAge;  // when the leg began or ended. Before the start: long ago
   int surveyed = 0;
@@ -131,6 +143,11 @@ TEST(Demo, ThePayloadIsOnDuringTheSurveyLegAndOffEverywhereElse) {
   }
   EXPECT_GT(surveyed, 300);  // ticks: 50 m at 1.5 m/s
   EXPECT_FALSE(surveying) << "the leg never ended";
+}
+
+TEST(Demo, ThePayloadIsOnDuringTheSurveyLegAndOffEverywhereElse) {
+  surveyed_its_leg(Flight{TRACK, {MISSION}});
+  surveyed_its_leg(Flight{SURFACE_TRACK, {SURFACE_MISSION}});
 }
 
 // The track poseidon_core_flies_the_fallback recorded, with a battery too small for the mission:

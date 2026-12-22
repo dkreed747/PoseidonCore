@@ -81,7 +81,15 @@ of reach. They cannot see each other yet: that is the Team milestone (ADR 0002).
 The image ships Core with the prebuilt plugins. To add a plugin, put its `.so` in
 `deploy/plugins/`, which is mounted at `/opt/poseidon/lib/poseidon/plugins/extra`. Core loads
 every `.so` in the plugin directory and below it, and refuses to start if any plugin is refused.
-`POSEIDON_PLUGINS` points it at another directory.
+`POSEIDON_PLUGINS` points it at another directory, and the Core prints the one it loaded.
+
+A surface vehicle has no depth, and its own plugin directory, with `deploy/plugins/` mounted there
+too. Its missions and its fallback tree leave `depth` out (`docs/platform.md`):
+
+```sh
+PLATFORM=surface.yaml POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface \
+  docker compose -f deploy/compose.yaml up --build
+```
 
 A saved tree is a mission or a subtree, and each content it has had is a revision, `demo@3fa9c2`.
 To add one, put its `.yaml` in `deploy/trees/`, mounted at `/var/lib/poseidon/trees`. The Core saves
@@ -179,17 +187,17 @@ has how every type is written.
 | `libs/core_library/` | The mission library: revisions, pins and `save` |
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
 | `plugins/example/` | The smallest plugin, to copy. Not in the image |
-| `plugins/sim/` | The simulated vehicle, prebuilt into the image. See `docs/platform.md` |
+| `plugins/sim/` | The simulated vehicle, underwater or on the surface, prebuilt into the image. See `docs/platform.md` |
 | `plugins/holoocean/` | A vehicle in HoloOcean: the platform adapter and the bridge beside the simulator. Not in the image |
 | `plugins/marine/` | The marine domain: the header of keys and types that the plugins of every vehicle at sea share. Not loaded by the Core |
 | `plugins/uuv/` | The UUV domain: the marine one and depth. Not loaded by the Core |
-| `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter, RunPayload and the PlatformReady guard, prebuilt into the image |
+| `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter, RunPayload and the PlatformReady guard, built for an underwater and for a surface vehicle, prebuilt into the image |
 | `libs/core_yaml/` | Mission and platform files |
 | `libs/triton/` | The API's messages, one `.proto` file |
 | `libs/core_api/` | The API server: Triton over Zenoh, answered on the tick thread |
 | `libs/triton_zenoh/` | The client's half of the API: discovery, request headers, timeouts, retries |
 | `apps/poseidon-cli/` | `poseidon`, the command-line client |
-| `demo/` | The demo mission, its subtrees, its fallback tree, its ocean, the plot script and the compose file that runs them |
+| `demo/` | The demo mission, one for a surface vehicle, their subtrees, its fallback tree, its ocean, the plot script and the compose file that runs them |
 | `docs/site/` | The docs site: Sphinx pages, and the Forge reference read from the headers |
 | `docker/Dockerfile` | Stages `toolchain`, `build`, `runtime`, `demo`, `workbench`, `docs` |
 | `deploy/compose.yaml` | Serves the `runtime` image with the plugin and tree library mounts, and runs the CLI against it |

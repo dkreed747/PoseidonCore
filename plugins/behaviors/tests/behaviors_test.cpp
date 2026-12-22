@@ -22,9 +22,10 @@ using Floats = std::vector<double>;
 
 // The behaviors and the simulator, loaded as the Core loads them, under the real engine.
 struct Behaviors : testing::Test {
-  Behaviors() {
-    EXPECT_EQ(load_plugins(SIM_DIR, registry), std::vector<std::string>{});
-    EXPECT_EQ(load_plugins(PLUGIN_DIR, registry), std::vector<std::string>{});
+  explicit Behaviors(const std::vector<const char*>& directories = {SIM_DIR, PLUGIN_DIR}) {
+    for (const char* directory : directories) {
+      EXPECT_EQ(load_plugins(directory, registry), std::vector<std::string>{});
+    }
     add_composites(registry);
   }
 
@@ -246,6 +247,62 @@ TEST_F(Behaviors, APlaceWithoutADepthNeverCompiles) {
     ASSERT_FALSE(tree.has_value()) << type;
     EXPECT_EQ(tree.error(),
               std::vector<std::string>{"node 0 (" + type + "): port 'depth' is required"});
+  }
+}
+
+// The surface build of the behaviors, on the surface build of the simulator.
+struct SurfaceBehaviors : Behaviors {
+  SurfaceBehaviors() : Behaviors{{SURFACE_SIM_DIR, SURFACE_PLUGIN_DIR}} {}
+};
+
+TEST_F(SurfaceBehaviors, FlyWithoutADepth) {
+  const LocalPosition2D target{.north = 50, .east = 30};
+  start("MoveToWaypoint", {{"target", target}, {"speed", 2.0}}, {{"current", Floats{0, 0.3}}});
+  EXPECT_EQ(run(120), Status::Success);
+  EXPECT_LE(range(target), 2);
+  for (const char* type : {"Drift", "Loiter"}) {
+    start(type, {{"center", target}, {"radius", 10.0}}, {{"start", target}});
+    EXPECT_EQ(run(60), Status::Running);
+    EXPECT_LT(range(target), 12);
+  }
+  EXPECT_FALSE(seen.contains("nav.depth") || seen.contains("autopilot.depth"));
+  EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
+TEST_F(SurfaceBehaviors, RefuseADepthInsteadOfIgnoringIt) {
+  const NodeDef node{.type = "MoveToWaypoint",
+                     .ports = {{"target", LocalPosition2D{}}, {"depth", 5.0}},
+                     .children = {}};
+  const auto tree = compile({.name = "deep", .keys = {}, .root = node}, registry);
+  ASSERT_FALSE(tree.has_value());
+  EXPECT_EQ(tree.error(),
+            std::vector<std::string>{"node 0 (MoveToWaypoint): port 'depth' must be left out: a "
+                                     "surface vehicle has no depth"});
+  // A key's value is seen only as the behavior reads it.
+  start("MoveToWaypoint",
+        {{"target", LocalPosition2D{.north = 9, .east = 9}}, {"depth", Ref{"nav.speed"}}});
+  EXPECT_EQ(run(1), Status::Failure);
+  EXPECT_FALSE(seen.contains("autopilot.speed"));
+}
+
+// The underwater behaviors where nothing reports a depth: refused, not flown without one.
+struct NoDepthSensor : Behaviors {
+  NoDepthSensor() : Behaviors{{SURFACE_SIM_DIR, PLUGIN_DIR}} {}
+};
+
+TEST_F(NoDepthSensor, TheUnderwaterBehaviorsNeverCompile) {
+  for (const auto& [type, place] : std::map<std::string, std::string>{
+           {"MoveToWaypoint", "target"}, {"Drift", "center"}, {"Loiter", "center"}}) {
+    const NodeDef node{.type = type,
+                       .ports = {{place, LocalPosition2D{}}, {"depth", 5.0}, {"radius", 5.0}},
+                       .children = {}};
+    const auto tree = compile({.name = "blind", .keys = {}, .root = node}, registry);
+    ASSERT_FALSE(tree.has_value()) << type;
+    const std::string where = "node 0 (" + type + "): port ";
+    EXPECT_EQ(tree.error(),
+              (std::vector<std::string>{
+                  where + "'vehicle_depth' needs key 'nav.depth', which nothing declares",
+                  where + "'depth_setpoint' needs key 'autopilot.depth', which nothing declares"}));
   }
 }
 

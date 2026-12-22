@@ -567,6 +567,7 @@ int main(int argc, char** argv) {
         chosen != nullptr ? chosen
                           : std::filesystem::canonical("/proc/self/exe").parent_path() /
                                 "../lib/poseidon/plugins";
+    std::cout << "plugins from " << std::filesystem::weakly_canonical(plugins).string() << '\n';
     Registry registry;
     add_composites(registry);
     const std::vector<std::string> refused = load_plugins(plugins, registry);

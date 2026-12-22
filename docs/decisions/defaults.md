@@ -76,7 +76,8 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | Track without the `track` setting | Time and behavior only, and the Core says so | Refuse to fly |
 | A payload that fails on a survey leg | The leg fails, and so the mission: `failures: 1`. A `Retry` around `RunPayload` tries the payload again first | The leg goes on without it, and a fault says so |
 | How long a payload may be off | 5 s, the port `within` of `RunPayload` | Each Io says how long its payload takes |
-| A behavior's `depth` left out | Refused: `port 'depth' is required`. A dive or a surfacing is always written | 0, the surface, which brings a submerged vehicle up without a word, or the depth it has, which needs state in each behavior |
+| A behavior's `depth` left out, underwater | Refused: `port 'depth' is required`. A dive or a surfacing is always written | 0, the surface, which brings a submerged vehicle up without a word, or the depth it has, which needs state in each behavior |
+| How a Core is told it drives a surface vehicle | By its plugin directory: `POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface` | A setting in the platform file that names the directory, so that one file says which vehicle this is. The Core would read the file before it loads plugins |
 | `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |
 | Local to geo | A flat frame on the WGS 84 ellipsoid: about 9 m off at 10 km from an origin at 45 degrees | A geodesy library in the toolchain image, once a mission is longer |
 | The simulator's `current` | `[north, east]`, a list of two | A velocity type, when a second thing needs one |
