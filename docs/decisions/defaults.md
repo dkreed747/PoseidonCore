@@ -77,4 +77,8 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |
 | Local to geo | A flat frame on the WGS 84 ellipsoid: about 9 m off at 10 km from an origin at 45 degrees | A geodesy library in the toolchain image, once a mission is longer |
 | The simulator's `current` | `[north, east]`, a list of two | A velocity type, when a second thing needs one |
+| Noise on a detector's report | None, and no setting for it. A behavior that needs noise to be proven is the time to add it | A setting, metres of error drawn from the target's seed |
+| How many contacts a detector reports | One, the nearest: `detector.contact` is a `marine.Contact`, which a port takes as it is | A list of all in sight, which every reader has to pick from |
+| A contact's `id` | A number of the reporter's own, 4 bytes at most on a slow link. Two scouts may number one ship differently, and the reader decides whether two reports are one | A UUID: 16 bytes, more than half of a 32-byte acoustic frame, and two scouts still cannot agree on it |
+| The simulated target's clock | The computers' wall clock when the target has a `starts`, else the Core's own time | Wall time always, and then no flight repeats |
 | The HoloOcean bridge's JSON | `"start": [north, east, depth]` stays a list: the bridge is Python and reads no Forge type | A second reader of type descriptions for one field |

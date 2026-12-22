@@ -73,8 +73,11 @@ TEST_F(SimTest, ReportsEveryProfileKeyFromTheStart) {
                               {"depth", 7},
                               {"heading", 45},
                               {"geo_origin", GeoPosition2D{.latitude = 60, .longitude = 5}}});
-  ASSERT_EQ(world.seen.size(), manifest.telemetry.size());
   for (const poseidon::Key& key : manifest.telemetry) {
+    if (key.name == "detector.contact") {  // nothing is in sight
+      EXPECT_FALSE(world.seen.contains(key.name));
+      continue;
+    }
     ASSERT_TRUE(world.seen.contains(key.name)) << key.name;
     EXPECT_EQ(poseidon::coerce(world.seen.at(key.name), key.type), world.seen.at(key.name))
         << key.name;
@@ -243,6 +246,8 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
   EXPECT_THROW(make({{"current", Floats{nan, 0}}}), std::invalid_argument);
   EXPECT_THROW(make({{"geo_origin", GeoPosition2D{.latitude = 90, .longitude = 0}}}),
                std::invalid_argument);
+  EXPECT_THROW(make({{"detector_range", 100.0}}), std::invalid_argument);  // no geo_origin
+  EXPECT_THROW(make({{"target", 5.0}}), std::invalid_argument);
 }
 
 // Writes its two setpoints every tick, for as long as the mission runs.

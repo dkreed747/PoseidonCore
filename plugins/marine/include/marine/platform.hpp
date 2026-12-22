@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 #include <optional>
 #include <vector>
@@ -40,23 +41,48 @@ inline bool is_origin(const GeoPosition2D& place) {
   return std::abs(place.latitude) < 90 && std::abs(place.longitude) <= 180;
 }
 
-// Where a local position is on the Earth. `origin` is the local frame's zero, an is_origin place.
-// For the platform's Io, which is what knows it. The frame is flat: 10 km from an origin at 45
-// degrees the answer is about 9 m off, and the error grows with the square of the distance. Not for
-// an origin beside a pole, where it can pass the pole.
-inline GeoPosition2D to_geo(const GeoPosition2D& origin, const LocalPosition2D& local) {
+// How many metres north and east a degree of latitude and one of longitude are, beside `origin`.
+inline LocalPosition2D metres_per_degree(const GeoPosition2D& origin) {
   constexpr double kEquator = 6378137;                 // the Earth's radius there, metres
   constexpr double kEccentricity2 = 0.00669437999014;  // of the ellipsoid, squared
   constexpr double kDegrees = 180 / std::numbers::pi;
   const double latitude = origin.latitude / kDegrees;
   const double sine = std::sin(latitude);
   const double flat = 1 - (kEccentricity2 * sine * sine);
-  const double across = kEquator / std::sqrt(flat);                // radius of curvature, east
-  const double along = across * (1 - kEccentricity2) / flat;       // and north
-  const double east = local.east / (across * std::cos(latitude));  // radians
-  return {.latitude = origin.latitude + (local.north / along * kDegrees),
-          .longitude = std::remainder(origin.longitude + (east * kDegrees), 360)};
+  const double across = kEquator / std::sqrt(flat);           // radius of curvature, east
+  const double along = across * (1 - kEccentricity2) / flat;  // and north
+  return {.north = along / kDegrees, .east = across * std::cos(latitude) / kDegrees};
 }
+
+// Where a local position is on the Earth. `origin` is the local frame's zero, an is_origin place.
+// For the platform's Io, which is what knows it. The frame is flat: 10 km from an origin at 45
+// degrees the answer is about 9 m off, and the error grows with the square of the distance. Not for
+// an origin beside a pole, where it can pass the pole.
+inline GeoPosition2D to_geo(const GeoPosition2D& origin, const LocalPosition2D& local) {
+  const LocalPosition2D degree = metres_per_degree(origin);
+  return {.latitude = origin.latitude + (local.north / degree.north),
+          .longitude = std::remainder(origin.longitude + (local.east / degree.east), 360)};
+}
+// The way back, in the same flat frame: what another vehicle reported, in this one's frame.
+inline LocalPosition2D to_local(const GeoPosition2D& origin, const GeoPosition2D& place) {
+  const LocalPosition2D degree = metres_per_degree(origin);
+  return {.north = (place.latitude - origin.latitude) * degree.north,
+          .east = std::remainder(place.longitude - origin.longitude, 360) * degree.east};
+}
+
+// Another vessel, as a detector reports it. Its position is a geo position, so that a vehicle with
+// another local origin can use the report.
+struct Contact {
+  // The reporter's own number for it, the same while it keeps sight of it. Two reporters may
+  // number one vessel differently: whether two contacts are one is for the reader to say.
+  std::int64_t id = 0;
+  GeoPosition2D position;
+  double course = 0;    // the way it moves, degrees true
+  double speed = 0;     // over ground, m/s
+  poseidon::Time seen;  // when it was there, by the reporter's wall clock
+  bool operator==(const Contact&) const = default;
+};
+POSEIDON_STRUCT(Contact, "marine.Contact", id, position, course, speed, seen)
 
 // How long a key of the domain stays in force, in seconds. A setpoint the tree stops writing
 // holds that long, then becomes its failsafe.
@@ -120,7 +146,16 @@ inline Keys comms() {
           .commands = {}};
 }
 
-// Every service at once, for an Io that is the whole platform of a surface vehicle.
+// What sees other vessels. Not in platform(), as not every vehicle has one: an Io that does adds
+// it, `platform() + detector()`. It reports a contact again and again while it sees it, so one out
+// of sight ages out. With several in sight the key holds the nearest.
+inline Keys detector() {
+  return {.telemetry = {poseidon::telemetry("detector.contact", poseidon::type_of<Contact>(),
+                                            "The nearest vessel in sight", kMaxAge)},
+          .commands = {}};
+}
+
+// Every service that every vehicle has, for an Io that is the whole platform of a surface vehicle.
 inline Keys platform() { return nav() + autopilot() + engineering() + payload() + comms(); }
 
 }  // namespace marine

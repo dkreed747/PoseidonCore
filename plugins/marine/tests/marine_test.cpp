@@ -50,6 +50,14 @@ TEST(ToGeo, LongitudeGoesOnAcrossTheDateLine) {
   EXPECT_NEAR(place.longitude, -179.5, 1e-5);
 }
 
+TEST(ToLocal, IsTheWayBackFromToGeo) {
+  const GeoPosition2D origin{.latitude = -45, .longitude = 179.99};
+  const LocalPosition2D local{.north = -3000, .east = 4000};  // across the date line
+  const LocalPosition2D back = to_local(origin, to_geo(origin, local));
+  EXPECT_NEAR(back.north, local.north, 1e-6);
+  EXPECT_NEAR(back.east, local.east, 1e-6);
+}
+
 TEST(ToGeo, AnOriginIsAPlaceWithAnEast) {
   EXPECT_TRUE(is_origin({.latitude = -89.9, .longitude = 180}));
   EXPECT_FALSE(is_origin({.latitude = 90, .longitude = 0}));
