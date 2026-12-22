@@ -15,7 +15,7 @@
 #include "poseidon/registry.hpp"
 #include "uuv/platform.hpp"
 
-// A platform made of small Ios, each declaring one service of the domain: the Core's world is the
+// A platform made of small Ios, each declaring a part of the domain: the Core's world is the
 // union of their keys.
 namespace {
 using namespace poseidon;
@@ -27,9 +27,7 @@ constexpr double kDiveRate = 0.5;  // metres a tick
 struct DepthSensor : Io {
   DepthSensor(Ingest& ingest, const double& depth) : ingest_{&ingest}, depth_{&depth} { report(); }
   void send(const Commands& /*commands*/) override { report(); }
-  void report() const {
-    ingest_->push("nav.position", uuv::Point{.north = 0, .east = 0, .depth = *depth_});
-  }
+  void report() const { ingest_->push("nav.depth", *depth_); }
   Ingest* ingest_;
   const double* depth_;
 };
@@ -48,10 +46,10 @@ struct Autopilot : Io {
 // Runs until the vehicle is at the depth `to`.
 struct DiveTo : Action {
   In<double> to{this, "to", "Metres"};
-  In<uuv::Point> position{this, "position", "", Ref{"nav.position"}};
+  In<double> depth{this, "depth", "Metres", Ref{"nav.depth"}};
   Out<double> setpoint{this, "setpoint", "Metres", Ref{"autopilot.depth"}};
   Status on_tick(TickContext& ctx) override {
-    if (std::abs(position(ctx).depth - to(ctx)) < 0.1) {
+    if (std::abs(depth(ctx) - to(ctx)) < 0.1) {
       return Status::Success;  // without a setpoint: the next node may write its own this tick
     }
     setpoint.set(ctx, to(ctx));
@@ -60,7 +58,7 @@ struct DiveTo : Action {
 };
 
 // An Io for these keys that does nothing.
-IoManifest idle(std::string name, uuv::Keys keys) {
+IoManifest idle(std::string name, marine::Keys keys) {
   return {.name = std::move(name),
           .description = "",
           .telemetry = std::move(keys.telemetry),
@@ -74,14 +72,16 @@ struct SmallIos : testing::Test {
   SmallIos() {
     add_composites(registry);
     registry.add<DiveTo>("DiveTo", "");
-    IoManifest sensor = idle("sensor", uuv::nav());
+    IoManifest sensor = idle("sensor", {.telemetry = uuv::depth().telemetry, .commands = {}});
     sensor.make = [this](Ingest& ingest, const Settings& /*settings*/) {
       return std::make_unique<DepthSensor>(ingest, depth);
     };
     registry.add(std::move(sensor));
   }
   void add_autopilot() {
-    IoManifest autopilot = idle("autopilot", uuv::autopilot());
+    IoManifest autopilot =
+        idle("autopilot", marine::autopilot() +
+                              marine::Keys{.telemetry = {}, .commands = uuv::depth().commands});
     autopilot.make = [this](Ingest& /*ingest*/, const Settings& /*settings*/) {
       return std::make_unique<Autopilot>(depth);
     };
@@ -136,7 +136,7 @@ TEST_F(SmallIos, AServiceNoIoProvidesIsNamedAtStartupAndRefusedInAMission) {
   EXPECT_TRUE(testing::PrintToString(tree.error()).contains("autopilot.depth"));
 }
 
-TEST_F(SmallIos, TwoIosCannotProvideTheSameService) {
+TEST_F(SmallIos, TwoIosCannotProvideTheSameKey) {
   registry.add(idle("whole", uuv::platform()));
   EXPECT_THROW(Engine{registry}, std::invalid_argument);
 }
@@ -145,12 +145,6 @@ TEST(Domain, NoKeyIsInTwoServices) {
   Registry registry;
   registry.add(idle("whole", uuv::platform()));
   EXPECT_NO_THROW(Engine{registry});
-}
-
-TEST(Domain, AnIoForTwoServicesAddsThem) {
-  const uuv::Keys both = uuv::nav() + uuv::payload();
-  EXPECT_EQ(both.telemetry.size(), uuv::nav().telemetry.size() + 1);
-  EXPECT_EQ(both.commands.size(), 1);
 }
 
 }  // namespace

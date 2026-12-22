@@ -380,6 +380,22 @@ TEST(Coerce, ReadsAStructAsAFileWouldWriteIt) {
   EXPECT_EQ(coerce(written, type_of<Waypoint>()), Value{read});
 }
 
+TEST(Coerce, AValueMovedInIsFittedWhereItIs) {
+  Value value = kHome;
+  const auto* record = std::get<Record>(value).data();
+  const auto whole = coerce(std::move(value), type_of<Waypoint>());
+  ASSERT_TRUE(whole.has_value());
+  EXPECT_EQ(std::get<Record>(*whole).data(), record);
+  EXPECT_EQ(*whole, Value{kHome});
+
+  Value list = List{1, 2.5};  // also when an item changes
+  const auto* items = std::get<List>(list).data();
+  const auto floats = coerce(std::move(list), type_of<Floats>());
+  ASSERT_TRUE(floats.has_value());
+  EXPECT_EQ(std::get<List>(*floats).data(), items);
+  EXPECT_EQ(*floats, (Value{Floats{1, 2.5}}));
+}
+
 TEST(Coerce, AFieldLeftOutTakesItsCppDefault) {
   // As it reads in C++: a Waypoint with only its z set.
   Waypoint deep;
@@ -433,6 +449,8 @@ TEST(Text, WritesAValueOnOneLineAsAFileWould) {
   EXPECT_EQ(to_text(Value{-std::numeric_limits<double>::infinity()}), "-.inf");
   EXPECT_EQ(to_text(Value{std::numeric_limits<double>::quiet_NaN()}), ".nan");
   EXPECT_EQ(to_text(Value{"say \"hi\"\n\r\t\\"}), R"("say \"hi\"\n\r\t\\")");
+  EXPECT_EQ(to_text(Value{Record{{"words", List{"$k", "$$k", "a$"}}}}),
+            R"({words: ["$$k", "$$$k", "a$"]})");
   EXPECT_EQ(to_text(Value{1e6}), "1e+06") << "as std::format spells it";
   EXPECT_EQ(to_text(Value{kHome}),
             "{at: {x: 1.0, y: 2.0, z: 3.0}, radius: 5.0, gait: \"Survey\", lap: ~, "

@@ -7,17 +7,18 @@
 #include "poseidon/registry.hpp"
 #include "uuv/platform.hpp"
 
-// Three ways to move a vehicle, written against the UUV domain's keys only, so they run on the
-// simulator, HoloOcean and hardware alike. None writes a setpoint when it stops: the domain's
-// failsafes are the stop.
+// Three ways to move a vehicle, written against the marine domain's keys and the UUV's depth, so
+// they run on the simulator, HoloOcean and hardware alike. None writes a setpoint when it stops:
+// the domain's failsafes are the stop.
 namespace {
+using marine::LocalPosition2D;
 using poseidon::In;
 using poseidon::Out;
 using poseidon::Ref;
+using poseidon::State;
 using poseidon::Status;
 using poseidon::TickContext;
 using poseidon::Value;
-using uuv::Point;
 
 // The ports' checks. The Core asks them of every literal before a tree runs and of every key's
 // value as a behavior reads it, so the behaviors below take their inputs as good.
@@ -30,28 +31,26 @@ std::string_view above_zero(const Value& value) {
   return std::isfinite(number) && number > 0 ? "" : "a number above zero";
 }
 std::string_view point(const Value& value) {
-  const auto given = from_value<Point>(value);
-  const bool fits =
-      std::isfinite(given.north) && std::isfinite(given.east) && std::isfinite(given.depth);
-  return fits ? "" : "a point in real numbers";
+  const auto given = from_value<LocalPosition2D>(value);
+  return std::isfinite(given.north) && std::isfinite(given.east) ? "" : "a point in real numbers";
+}
+// A depth the vehicle can be sent to.
+std::string_view below(const Value& value) {
+  const double number = std::get<double>(value);
+  return std::isfinite(number) && number >= 0 ? "" : "at or below the surface";
 }
 // A share of the battery.
 std::string_view fraction(const Value& value) {
   const double number = std::get<double>(value);
   return number >= 0 && number <= 1 ? "" : "from 0 to 1";
 }
-// A point the vehicle can be sent to.
-std::string_view place(const Value& value) {
-  const std::string_view wanted = point(value);
-  return wanted.empty() && from_value<Point>(value).depth < 0 ? "at or below the surface" : wanted;
-}
 
-// The way from the vehicle to a point.
+// The way from the vehicle to a point at a depth.
 struct Leg {
   double range;    // over the ground, metres
   double bearing;  // degrees true
   double climb;    // depth still to change, metres, never negative
-  double depth;    // of the point
+  double depth;    // to be at
 };
 
 // The ports the three behaviors share, as a member of each: where the vehicle is and points, and
@@ -59,21 +58,24 @@ struct Leg {
 class Pilot {
  public:
   explicit Pilot(poseidon::Node* node)
-      : position_{node, "position", "Where the vehicle is, metres north, east and down",
+      : position_{node, "position", "Where the vehicle is, metres north and east",
                   Ref{"nav.position"}, point},
+        vehicle_depth_{node, "vehicle_depth", "How deep the vehicle is, metres", Ref{"nav.depth"},
+                       real},
         heading_{node, "heading", "Degrees true", Ref{"nav.heading"}, real},
         heading_setpoint_{node, "heading_setpoint", "Degrees true", Ref{"autopilot.heading"}},
         speed_setpoint_{node, "speed_setpoint", "m/s", Ref{"autopilot.speed"}},
         depth_setpoint_{node, "depth_setpoint", "Metres", Ref{"autopilot.depth"}} {}
 
-  [[nodiscard]] Leg leg_to(const TickContext& ctx, const Point& there) const {
-    const Point here = position_(ctx);
+  [[nodiscard]] Leg leg_to(const TickContext& ctx, const LocalPosition2D& there,
+                           double depth) const {
+    const LocalPosition2D here = position_(ctx);
     const double north = there.north - here.north;
     const double east = there.east - here.east;
     return {.range = std::hypot(north, east),
             .bearing = std::atan2(east, north) * 180 / std::numbers::pi,
-            .climb = std::abs(there.depth - here.depth),
-            .depth = there.depth};
+            .climb = std::abs(depth - vehicle_depth_(ctx)),
+            .depth = depth};
   }
   // Commands the autopilot along the leg's bearing, at the leg's depth. Full speed only dead
   // ahead: it tapers to a turn on the spot from 45 degrees off, so a vehicle that turns slowly
@@ -86,7 +88,8 @@ class Pilot {
   }
 
  private:
-  In<Point> position_;
+  In<LocalPosition2D> position_;
+  In<double> vehicle_depth_;
   In<double> heading_;
   Out<double> heading_setpoint_;
   Out<double> speed_setpoint_;
@@ -98,7 +101,7 @@ class Pilot {
 class MoveToWaypoint : public poseidon::Action {
  public:
   Status on_tick(TickContext& ctx) override {
-    const Leg leg = pilot_.leg_to(ctx, target_(ctx));
+    const Leg leg = pilot_.leg_to(ctx, target_(ctx), depth_(ctx));
     const double radius = radius_(ctx);
     if (leg.range <= radius && leg.climb <= radius) {
       return Status::Success;
@@ -108,7 +111,8 @@ class MoveToWaypoint : public poseidon::Action {
   }
 
  private:
-  In<Point> target_{this, "target", "Where to go, metres north, east and down", place};
+  In<LocalPosition2D> target_{this, "target", "Where to go, metres north and east", point};
+  In<double> depth_{this, "depth", "How deep to go, metres. 0 is the surface", below};
   In<double> radius_{this, "radius", "How close counts as there, metres", 2.0, above_zero};
   In<double> speed_{this, "speed", "m/s", 1.0, above_zero};
   Pilot pilot_{this};
@@ -119,20 +123,21 @@ class MoveToWaypoint : public poseidon::Action {
 class Drift : public poseidon::Action {
  public:
   Status on_tick(TickContext& ctx) override {
-    const Leg leg = pilot_.leg_to(ctx, center_(ctx));
+    const Leg leg = pilot_.leg_to(ctx, center_(ctx), depth_(ctx));
     const double radius = radius_(ctx);
-    returning_ = leg.range > (returning_ ? radius / 2 : radius);
-    pilot_.steer(ctx, leg, returning_ ? speed_(ctx) : 0);
+    *returning_ = leg.range > (*returning_ ? radius / 2 : radius);
+    pilot_.steer(ctx, leg, *returning_ ? speed_(ctx) : 0);
     return Status::Running;
   }
-  void on_stop(TickContext& /*ctx*/, poseidon::StopReason /*why*/) override { returning_ = false; }
 
  private:
-  In<Point> center_{this, "center", "The middle of the area, metres north, east and down", place};
+  In<LocalPosition2D> center_{this, "center", "The middle of the area, metres north and east",
+                              point};
+  In<double> depth_{this, "depth", "How deep to be, metres. 0 is the surface", below};
   In<double> radius_{this, "radius", "The area's radius, metres", above_zero};
   In<double> speed_{this, "speed", "For the drive back, m/s", 1.0, above_zero};
   Pilot pilot_{this};
-  bool returning_ = false;
+  State<bool> returning_{this};
 };
 
 // Circles the center clockwise, slowly, which is the cheap way to hold a position while keeping
@@ -140,7 +145,7 @@ class Drift : public poseidon::Action {
 class Loiter : public poseidon::Action {
  public:
   Status on_tick(TickContext& ctx) override {
-    Leg leg = pilot_.leg_to(ctx, center_(ctx));
+    Leg leg = pilot_.leg_to(ctx, center_(ctx), depth_(ctx));
     // On the circle it flies the tangent. Off it, it leans in or out, in proportion, up to
     // straight at the center from two radii away and straight away from it at the center.
     leg.bearing += (std::clamp(leg.range / radius_(ctx), 0.0, 2.0) - 2) * 90;
@@ -149,7 +154,9 @@ class Loiter : public poseidon::Action {
   }
 
  private:
-  In<Point> center_{this, "center", "The middle of the area, metres north, east and down", place};
+  In<LocalPosition2D> center_{this, "center", "The middle of the area, metres north and east",
+                              point};
+  In<double> depth_{this, "depth", "How deep to be, metres. 0 is the surface", below};
   In<double> radius_{this, "radius", "The circle's radius, metres", 10.0, above_zero};
   In<double> speed_{this, "speed", "m/s", 0.5, above_zero};
   Pilot pilot_{this};

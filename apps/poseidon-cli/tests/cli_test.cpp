@@ -91,7 +91,7 @@ TEST_F(CliTest, ListsTheCoreItsNodesAndItsTrees) {
   EXPECT_EQ(done("cores").find("auv1  5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50  core "), 0);
   const std::string nodes = done("nodes");
   EXPECT_NE(nodes.find("action MoveToWaypoint  "), std::string::npos);
-  EXPECT_NE(nodes.find("\n  input target uuv.Point  "), std::string::npos);
+  EXPECT_NE(nodes.find("\n  input target marine.LocalPosition2D  "), std::string::npos);
   EXPECT_NE(nodes.find("subtree LoiterFor"), std::string::npos);
   EXPECT_EQ(std::regex_replace(done("trees"), std::regex{"@[0-9a-f]{6}\n"}, "@\n"),
             "1  subtree  DriftFor@\n2  subtree  LoiterFor@\n3  mission  demo@\n"
@@ -133,26 +133,32 @@ TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
 
 TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
   EXPECT_EQ(done("tree hop"),
-            "hop revision 1\n1 MoveToWaypoint target={north: 4.0, east: 0.0, depth: 0.0}\n");
+            "hop revision 1\n1 MoveToWaypoint depth=0.0 target={north: 4.0, east: 0.0}\n");
   const std::string mine = "control is with this station, ";
   const std::string here = done("take").substr(mine.size(), 36);  // this station's ID
   EXPECT_EQ(done("start demo"), "demo started\n");
-  EXPECT_EQ(done("set demo 4 'target={north: 30, east: 20, depth: 5}' speed=2"),
-            "demo is at revision 2, live\n");
-  const std::string added = done("insert 3 3 end MoveToWaypoint 'target=$nav.position'");
-  EXPECT_TRUE(added.starts_with("demo is at revision 3, live, new node ")) << added;
+  EXPECT_EQ(done("set demo 4 'target={north: 30, east: 20}' speed=2"),
+            "demo is at revision 2, live\n"
+            "4 MoveToWaypoint depth=5.0 speed=2.0 target={north: 30.0, east: 20.0}\n");
+  const std::string added = done("insert 3 3 end MoveToWaypoint 'target=$nav.position' depth=0");
+  std::smatch line;
+  ASSERT_TRUE(
+      std::regex_match(added, line,
+                       std::regex{"demo is at revision 3, live, new node (\\d+)\n"
+                                  "(\\d+) MoveToWaypoint depth=0.0 target=\\$nav.position\n"}))
+      << added;
+  EXPECT_EQ(line[1], line[2]);
   const std::string tree = done("tree demo");
   EXPECT_EQ(tree.find("demo revision 3\n1 Sequence memory=false\n  2 PlatformReady"), 0) << tree;
   EXPECT_NE(
-      tree.find("\n    4 MoveToWaypoint speed=2.0 target={north: 30.0, east: 20.0, depth: 5.0}\n"),
+      tree.find("\n    4 MoveToWaypoint depth=5.0 speed=2.0 target={north: 30.0, east: 20.0}\n"),
       std::string::npos);
-  EXPECT_TRUE(tree.ends_with(" MoveToWaypoint target=$nav.position\n")) << tree;
-  EXPECT_EQ(done("remove demo " + added.substr(added.rfind(' ') + 1)),
-            "demo is at revision 4, live\n");
-  EXPECT_EQ(done("set demo 4 speed"), "demo is at revision 5, live\n");  // back to its default
-  EXPECT_NE(
-      done("tree demo").find(" 4 MoveToWaypoint target={north: 30.0, east: 20.0, depth: 5.0}\n"),
-      std::string::npos);
+  EXPECT_TRUE(tree.ends_with(" MoveToWaypoint depth=0.0 target=$nav.position\n")) << tree;
+  EXPECT_EQ(done("remove demo " + line.str(1)), "demo is at revision 4, live\n");
+  // The speed goes back to its default. Of the target only the field named changes.
+  EXPECT_EQ(done("set demo 4 speed 'target={north: 70}'"),
+            "demo is at revision 5, live\n"
+            "4 MoveToWaypoint depth=5.0 target={north: 70.0, east: 20.0}\n");
 
   // A second station takes control. The first has kept its ID, and is refused all but a stop.
   const std::string there = other("take").second.substr(mine.size(), 36);
@@ -185,11 +191,12 @@ TEST_F(CliTest, ListsTheTypesAndWritesAStructAsAMissionFileWould) {
             std::string::npos);
   EXPECT_NE(done("nodes").find("\n  input band example.Band  "), std::string::npos);
   EXPECT_EQ(done("insert demo 3 end Within value=1 'band={high: 2}'"),
-            "demo is at revision 2, new node 12\n");
+            "demo is at revision 2, new node 12\n12 Within band={low: 0.0, high: 2.0} value=1.0\n");
   // Printed as it is written: every field, and what `set` takes back.
   EXPECT_NE(done("tree demo").find(" 12 Within band={low: 0.0, high: 2.0} value=1.0\n"),
             std::string::npos);
-  EXPECT_EQ(done("set demo 12 'band={low: 0.0, high: 2.0}' value=3"), "demo is at revision 3\n");
+  EXPECT_EQ(done("set demo 12 'band={low: 0.0, high: 2.0}' value=3"),
+            "demo is at revision 3\n12 Within band={low: 0.0, high: 2.0} value=3.0\n");
   EXPECT_NE(done("tree demo").find(" 12 Within band={low: 0.0, high: 2.0} value=3.0\n"),
             std::string::npos);
 }
@@ -202,12 +209,13 @@ TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
                 .second.find("poseidon: refused, validation failed: "
                              "node 1 (MoveToWaypoint): port 'target'"),
             0);
-  EXPECT_EQ(done("set slip 1 sped speed 'target={north: 4}'"), "slip is at revision 2\n");
+  EXPECT_EQ(done("set slip 1 sped speed 'target={north: 4, east: 0}' depth=0"),
+            "slip is at revision 2\n1 MoveToWaypoint depth=0.0 target={north: 4.0, east: 0.0}\n");
   // A key and a default are written as a file writes them.
-  EXPECT_EQ(done("set slip 1 'speed=$nav.speed' 'radius=~'"), "slip is at revision 3\n");
-  EXPECT_EQ(done("tree slip"),
-            "slip revision 3\n1 MoveToWaypoint speed=$nav.speed target={north: 4.0, east: 0.0, "
-            "depth: 0.0}\n");
+  EXPECT_EQ(
+      done("set slip 1 'speed=$nav.speed' 'radius=~'"),
+      "slip is at revision 3\n1 MoveToWaypoint depth=0.0 speed=$nav.speed target={north: 4.0, "
+      "east: 0.0}\n");
 }
 
 // A hash names what was saved. Edited, it is that no more.
@@ -219,12 +227,12 @@ TEST_F(CliTest, StartsOneRevisionOfAMission) {
   const std::string hop = line[1];
   EXPECT_EQ(done("tree " + hop), done("tree hop"));
   EXPECT_EQ(done("start " + hop + " --watch").find(hop + " started\n"), 0);
-  EXPECT_EQ(done("set " + hop + " 1 speed=2"), "hop is at revision 2\n");
+  EXPECT_TRUE(done("set " + hop + " 1 speed=2").starts_with("hop is at revision 2\n"));
   EXPECT_EQ(poseidon("start " + hop).second.find("poseidon: " + hop + " was edited"), 0);
   EXPECT_EQ(done("start hop"), "hop started\n");
 }
 
-// `Count` is the only node of a test plugin, and its port `n` is a C++ int.
+// `Count` is a node of a test plugin, and its port `n` is a C++ int.
 TEST_F(CliTest, PrintsAnIntTooLargeForItsPortAndSaysTheRange) {
   await("state", "idle");  // a Core that is not up yet does not end cleanly
   core.reset();
@@ -237,7 +245,50 @@ TEST_F(CliTest, PrintsAnIntTooLargeForItsPortAndSaysTheRange) {
       "int from -2147483648 to 2147483647";
   EXPECT_TRUE(poseidon("start large").second.starts_with(refused));
   EXPECT_TRUE(poseidon("set large 1 n=99999999999").second.starts_with(refused));
-  EXPECT_EQ(done("set large 1 n=3"), "large is at revision 2\n");
+  EXPECT_EQ(done("set large 1 n=3"), "large is at revision 2\n1 Count n=3\n");
+}
+
+// `Post` is the test plugin's other node. Its port `sign` is a struct with structs inside.
+TEST_F(CliTest, SetsOnlyTheFieldsNamed) {
+  await("state", "idle");
+  core.reset();
+  setenv("POSEIDON_TREES", CLI_DIR "/count", 1);
+  core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5", CLI_DIR "/count/plugins");
+  // A string that starts with $ is printed as it is written.
+  await("tree signs",
+        "signs revision 1\n1 Post sign={text: \"$$5\", at: {x: 2.0, y: 3.0}, next: ~}\n");
+  const std::array<std::pair<const char*, const char*>, 7> edits{{
+      {"{at: {y: 4}}", "{text: \"$$5\", at: {x: 2.0, y: 4.0}, next: ~}"},
+      // There is no `next` yet, so what it leaves out is the type's default.
+      {"{next: {x: 7}}", "{text: \"$$5\", at: {x: 2.0, y: 4.0}, next: {x: 7.0, y: 0.0}}"},
+      {"{next: {y: 8}}", "{text: \"$$5\", at: {x: 2.0, y: 4.0}, next: {x: 7.0, y: 8.0}}"},
+      // Every field written, but for one of the struct in the optional.
+      {"{text: \"$$5\", at: {x: 2, y: 4}, next: {y: 9}}",
+       "{text: \"$$5\", at: {x: 2.0, y: 4.0}, next: {x: 7.0, y: 9.0}}"},
+      {"{text: \"$$x\", next: ~}", "{text: \"$$x\", at: {x: 2.0, y: 4.0}, next: ~}"},
+      {"{}", "{text: \"$$x\", at: {x: 2.0, y: 4.0}, next: ~}"},
+      {"{text: go, at: {x: 5, y: 6}, next: ~}", "{text: \"go\", at: {x: 5.0, y: 6.0}, next: ~}"},
+  }};
+  for (int revision = 2; const auto& [written, held] : edits) {
+    EXPECT_EQ(
+        done("set signs 1 'sign=" + std::string{written} + "'"),
+        "signs is at revision " + std::to_string(revision++) + "\n1 Post sign=" + held + "\n");
+  }
+  // Edits at the same time keep each other's fields: one made against an old revision is made
+  // again.
+  done("set signs 1 'sign={text: a}' & " POSEIDON " set signs 1 'sign={at: {x: 1}}' & " POSEIDON
+       " set signs 1 'sign={at: {y: 2}}'; wait");
+  EXPECT_EQ(done("tree signs"),
+            "signs revision 11\n1 Post sign={text: \"a\", at: {x: 1.0, y: 2.0}, next: ~}\n");
+  // A field left out would be a guess where the node holds no value of its own.
+  EXPECT_TRUE(done("set signs 1 sign").ends_with("\n1 Post\n"));
+  const std::string why =
+      "poseidon: port 'sign' is not set on this node, so there are no other fields to keep. Write "
+      "every field of sign.Sign: text, at, next\n";
+  EXPECT_EQ(poseidon("set signs 1 'sign={text: go}'"), std::pair(1, why));
+  EXPECT_EQ(poseidon("set signs 1 'sign={text: go, at: {x: 5}, next: ~}'"), std::pair(1, why));
+  EXPECT_TRUE(done("set signs 1 'sign={text: go, at: {x: 5, y: 6}, next: ~}'")
+                  .ends_with("\n1 Post sign={text: \"go\", at: {x: 5.0, y: 6.0}, next: ~}\n"));
 }
 
 // By the text `trees` prints, as in a mission file.
@@ -246,7 +297,7 @@ TEST_F(CliTest, InsertsOneRevisionOfASubtree) {
   const std::string trees = done("trees");
   std::smatch line;
   ASSERT_TRUE(std::regex_search(trees, line, std::regex{"LoiterFor@[0-9a-f]{6}"})) << trees;
-  const std::string ports = " 'center={north: 2}' seconds=1";
+  const std::string ports = " 'center={north: 2}' depth=0 seconds=1";
   EXPECT_TRUE(done("insert demo 1 end " + line.str() + ports).starts_with("demo is at revision 2"));
   EXPECT_NE(done("tree demo").find("Loiter center={north: 2.0,"), std::string::npos);
   EXPECT_NE(poseidon("insert demo 1 end LoiterFor@00000000" + ports)
@@ -267,21 +318,38 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
                            "binds ports"),
               std::string::npos);
   }
-  const std::array<std::pair<const char*, const char*>, 20> refused{{
+  const std::array<std::pair<const char*, const char*>, 26> refused{{
       {"set hop 1 speed=-3",
        "poseidon: refused, validation failed: node 1 (MoveToWaypoint): port "
        "'speed' must be a number above zero"},
-      {"set hop 1 'target={depth: -1}'",
+      {"set hop 1 depth=-1",
        "poseidon: refused, validation failed: node 1 (MoveToWaypoint): "
-       "port 'target' must be at or below the surface"},
+       "port 'depth' must be at or below the surface"},
+      {"set hop 1 'target={north: 1, depth: 5}'",
+       "poseidon: port 'target' holds a field 'depth', not one of marine.LocalPosition2D: north, "
+       "east"},
       {"set hop 1 target=[30,20]",
-       "poseidon: port 'target' holds a list, not the uuv.Point wanted"},
+       "poseidon: port 'target' holds a list, not the marine.LocalPosition2D wanted"},
       {"set hop 1 speed=.nan", "poseidon: refused, validation failed: "},
       {"set hop 1 speed=.inf", "poseidon: refused, validation failed: "},
       {"set hop 1 speed=fast", "poseidon: port 'speed' holds \"fast\", not the float wanted"},
       {"set hop 1 sped=2", "poseidon: 'MoveToWaypoint' has no port 'sped'. `poseidon nodes`"},
       {"set hop 1 sped", "poseidon: 'MoveToWaypoint' has no port 'sped'. `poseidon nodes`"},
       {"set hop 1 target={north: 60}", "poseidon: port 'target' is no value: "},
+      {"set hop 1 'target={north: 1}' 'target={east: 2}'",
+       "poseidon: port 'target' is given twice"},
+      {"insert demo 3 end MoveToWaypoint 'target={north: 1}' 'target={east: 2}'",
+       "poseidon: port 'target' is given twice"},
+      {"set slip 1 'target={north: 4}'",
+       "poseidon: port 'target' is not set on this node, so there are no other fields to keep. "
+       "Write every field of marine.LocalPosition2D: north, east\n"},
+      {"set demo 4 'target=$nav.position' && " POSEIDON " set demo 4 'target={north: 4}'",
+       "demo is at revision 2\n4 MoveToWaypoint depth=5.0 speed=1.5 target=$nav.position\n"
+       "poseidon: port 'target' is bound to $nav.position, so there are no other fields to keep. "
+       "Write every field of marine.LocalPosition2D: north, east\n"},
+      {"set hop 1 'target={north: 1, up: 2}'",
+       "poseidon: port 'target' holds a field 'up', not one of marine.LocalPosition2D: north, "
+       "east"},
       {"set hop 9 speed=2", "poseidon: 'hop' has no node 9. `poseidon tree` has them"},
       {"insert demo 3 end Within 'band={hi: 2}'",
        "poseidon: port 'band' holds a field 'hi', not one of example.Band: low, high"},

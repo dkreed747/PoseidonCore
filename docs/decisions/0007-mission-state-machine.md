@@ -1,6 +1,6 @@
 # ADR 0007: One mission state machine, and failure leads back to the mission
 
-Dec 15, 2026 · @Devon Reed · status: accepted Dec 16 with PR 24. Calls marked **D** were made by Devon on decision cards, the rest were defaults Devon let stand
+Dec 15, 2026 · @Devon Reed · status: accepted Dec 16 with PR 24. Calls marked **D** were made by Devon on decision cards, the rest were defaults Devon let stand. Rows 4 and 5 replaced Dec 21 (#158)
 
 Closes C1. Replaces "nothing follows the fallback tree" and the restart code in `main.cpp`.
 
@@ -19,8 +19,11 @@ stateDiagram-v2
 | 1 | After the fallback | **D** If it succeeds and every constraint holds, the mission starts again. A bounded number of times, then idle |
 | 2 | Restart | **D** The same path: a Core that finds a mission was flying enters Recovery |
 | 3 | Owner | One unit in `core_engine` owns the state. The API, `main.cpp` and the engine ask it |
-| 4 | "Starts again" | From the root, with new node objects and the same arguments |
-| 5 | Progress | A mission marks keys `kept: true`. The Core writes them to the state folder when they change and restores them on a re-run and on a restart. Everything else starts unset |
+| 4 | "Starts again" | **D** Where it was: a finished leg stays finished and the interrupted one starts afresh. New node objects, the same arguments |
+| 5 | Progress | **D** The Core owns it: how each child ended, each node's `State<T>` members, and every key of the mission. All of it is saved, with nothing to mark |
+| 5a | What a node keeps | Only its `State<T>`. An action that declares one goes on from it, by way of `on_start`. A plain member, such as a device handle, is made anew with the node |
+| 5b | Steps to repeat | `repeat_on_resume: true` on a `Sequence` or a `Fallback` runs its finished children again, then the interrupted one from its `State` |
+| 5c | A node that gave up | It gets its tries back: a `Fallback` tries all its children again, a `Retry` has all its runs, a `Timeout` all its time. Otherwise the mission would fail again at once |
 | 6 | Tries | `recoveries` in the platform file, default 3. A mission that then runs clean for 60 s gets them back |
 | 7 | `restart:` setting | `resume` (default, this ADR), `idle` |
 | 8 | No fallback tree set | Recovery is empty: idle, as today |
@@ -33,8 +36,8 @@ stateDiagram-v2
 
 ## Contract changes
 
-Triton: state `RECOVERING`, causes `CONSTRAINT`, `RESTART`, `RESUMED`. YAML: `kept:` on a key.
+Triton: state `RECOVERING`, causes `CONSTRAINT`, `RESTART`, `RESUMED`. Forge ABI 11: `State<T>`, `child_result`. YAML: none.
 
-## Revisit when
+## Built so far
 
-- A mission needs to resume mid-tree, not from the root: that needs node state saved, which nothing here does.
+`Engine::progress()` reads the progress out and `Engine::start(tree, replace, from)` puts it back. Writing it to disk, and Recovery itself, are #35.

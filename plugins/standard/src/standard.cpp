@@ -10,6 +10,7 @@
 
 namespace {
 using poseidon::In;
+using poseidon::State;
 using poseidon::Status;
 using poseidon::TickContext;
 
@@ -45,31 +46,35 @@ class Loop : public poseidon::Decorator {
  public:
   Status tick(TickContext& ctx) override {
     const Status status = ctx.tick_child(0);
-    if (status == again && ++runs_ < times_(ctx)) {
-      return Status::Running;
-    }
-    if (status != Status::Running) {
-      runs_ = 0;
+    if (status == again) {
+      if (++*runs_ < times_(ctx)) {
+        return Status::Running;
+      }
+      *runs_ = 0;  // a mission that resumes after the last retry failed gets them all again
     }
     return status;
   }
-  void stop(TickContext& /*ctx*/, poseidon::StopReason /*why*/) override { runs_ = 0; }
 
  private:
   In<std::int64_t> times_{this, "times",
                           again == Status::Failure ? "Runs before the failure stands."
                                                    : "Successful runs before it succeeds.",
                           at_least_one};
-  std::int64_t runs_ = 0;
+  State<std::int64_t> runs_{this};
 };
 
 // Fails once the child has been running for more than `seconds`. The engine stops the child.
 class Timeout : public poseidon::Decorator {
  public:
   Status tick(TickContext& ctx) override {
-    const double started = started_.value_or(ctx.now());
+    const double started = started_.value_or(ctx.now() - *ran_);
     started_ = started;
-    const Status status = ctx.now() - started > seconds_(ctx) ? Status::Failure : ctx.tick_child(0);
+    *ran_ = ctx.now() - started;
+    const bool over = *ran_ > seconds_(ctx);
+    if (over) {
+      *ran_ = 0;  // a mission that resumes after this gets the whole time again
+    }
+    const Status status = over ? Status::Failure : ctx.tick_child(0);
     if (status != Status::Running) {
       started_.reset();
     }
@@ -79,7 +84,8 @@ class Timeout : public poseidon::Decorator {
 
  private:
   In<double> seconds_{this, "seconds", "The longest the child may run, in seconds.", not_negative};
-  std::optional<double> started_;
+  State<double> ran_{this};        // for how long, which outlives a restart of the clock
+  std::optional<double> started_;  // when, on this clock
 };
 
 // Ticks the child only while `condition` is true. The engine stops the child when it is not.
@@ -97,18 +103,18 @@ class Guard : public poseidon::Decorator {
 class OneShot : public poseidon::Decorator {
  public:
   Status tick(TickContext& ctx) override {
-    if (!result_) {
-      const Status status = ctx.tick_child(0);
-      if (status == Status::Running) {
-        return status;
-      }
-      result_ = status;
+    if (const std::optional<bool> succeeded = *succeeded_) {
+      return *succeeded ? Status::Success : Status::Failure;
     }
-    return *result_;
+    const Status status = ctx.tick_child(0);
+    if (status != Status::Running) {
+      *succeeded_ = status == Status::Success;
+    }
+    return status;
   }
 
  private:
-  std::optional<Status> result_;
+  State<std::optional<bool>> succeeded_{this, std::nullopt, poseidon::Lasts::Mission};
 };
 
 }  // namespace

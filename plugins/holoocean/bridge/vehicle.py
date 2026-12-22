@@ -16,9 +16,6 @@ TURN_DAMPING = 1.2  # N per degree/s already turning
 DIVE_GAIN = 0.5  # m/s per metre still to dive
 DIVE_RATE = 0.4  # m/s, the fastest dive or climb
 HEAVE_GAIN = 400.0  # N per m/s too slow in the dive
-BATTERY = 500.0 * 3600  # J
-HOTEL, PAYLOAD = 20.0, 30.0  # W: drawn all the time, and while the payload is on
-PROPULSION = 100.0  # W at 1 m/s, grows with speed cubed
 RADIO_DEPTH = 1.0  # metres: the antenna is out of the water above it
 SURFACE = 0.4  # metres: the shallowest the autopilot goes. Out of the water the thrusters are cut
 
@@ -55,8 +52,13 @@ STOP = Setpoints(speed=0.0, depth=0.0)
 
 
 class Vehicle:
-    def __init__(self, battery=1.0, current=(0.0, 0.0)):
+    def __init__(self, current=(0.0, 0.0), battery=1.0, battery_wh=500.0, hotel_w=20.0,
+                 payload_w=30.0, propulsion_w=100.0):
         self.battery = battery  # charge left, 0 to 1
+        self.battery_wh = battery_wh  # capacity
+        self.hotel_w = hotel_w  # drawn all the time
+        self.payload_w = payload_w  # drawn while the payload is on
+        self.propulsion_w = propulsion_w  # drawn at 1 m/s, grows with speed cubed
         self.current = current  # of the water, [north, east], m/s
         self.stopped = False  # at the platform, by the operator
         self.engaged = True  # following the setpoints
@@ -103,8 +105,8 @@ class Vehicle:
         dive = clamp(DIVE_GAIN * (max(self.depth, SURFACE) - state.depth), DIVE_RATE)
         heave = HEAVE_GAIN * (dive - state.v_down)
 
-        watts = HOTEL + PAYLOAD * self.payload + PROPULSION * speed**3
-        self.battery = max(0.0, self.battery - watts * step / BATTERY)
+        watts = self.hotel_w + self.payload_w * self.payload + self.propulsion_w * speed**3
+        self.battery = max(0.0, self.battery - watts * step / 3600 / self.battery_wh)
         return thrusters(surge, yaw, heave)
 
 

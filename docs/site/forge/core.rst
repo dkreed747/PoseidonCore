@@ -10,6 +10,8 @@ Values
 
 .. doxygenstruct:: poseidon::Field
 
+.. doxygenclass:: poseidon::Stored
+
 .. doxygentypedef:: poseidon::List
 
 .. doxygentypedef:: poseidon::Record
@@ -67,8 +69,4 @@ Ports as data
 
 .. doxygenfunction:: poseidon::out
 
-.. doxygenfunction:: poseidon::binds
-
 .. doxygenfunction:: poseidon::unmet
-
-.. doxygenfunction:: poseidon::may_be_unbound

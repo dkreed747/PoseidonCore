@@ -457,33 +457,35 @@ std::string to_text(const Value& value) {
                           }
                           return "{" + fields + "}";
                         },
+                        [](const std::string& text) -> std::string {
+                          return text_of(text.starts_with('$') ? "$" + text : text);
+                        },
                         [](const auto& scalar) -> std::string { return text_of(scalar); },
                     },
                     static_cast<const detail::Shapes&>(value));
 }
 
 namespace {
-using Fitted = std::expected<Value, std::string>;
+// Each of these makes a value the type's own form where it is, and returns why it cannot, or
+// nothing. A value that does not fit may be left half changed.
+std::string fit(Value& value, const Type& type);
 
 // A text is quoted back, and a struct that got another shape is told its fields.
-Fitted wrong_shape(const Value& value, const Type& type) {
+std::string wrong_shape(const Value& value, const Type& type) {
   const auto* text = std::get_if<std::string>(&value);
-  return std::unexpected{std::format(
+  return std::format(
       "holds {}, not the {} wanted{}", text != nullptr ? text_of(*text) : shape_name(value),
       type_name(type),
-      type.kind == Type::Struct ? ": its fields are " + joined(field_names(type), ", ") : "")};
+      type.kind == Type::Struct ? ": its fields are " + joined(field_names(type), ", ") : "");
 }
 
-Fitted coerce(const List& list, const Type& item) {
-  List typed;
-  for (const Value& each : list) {
-    Fitted fitted = coerce(each, item);
-    if (!fitted) {
-      return std::unexpected{detail::in_field(std::format("[{}]", typed.size()), fitted.error())};
+std::string fit(List& list, const Type& item) {
+  for (std::size_t at = 0; at < list.size(); ++at) {
+    if (const std::string wrong = fit(list[at], item); !wrong.empty()) {
+      return detail::in_field(std::format("[{}]", at), wrong);
     }
-    typed.push_back(*std::move(fitted));
   }
-  return typed;
+  return "";
 }
 
 // Why a record with a field too many does not fit: a field the type lacks, or one given twice.
@@ -501,38 +503,35 @@ std::string stray(const Record& record, const Type& type) {
 }
 
 // The type's fields in their order, each as given or else its default.
-Fitted coerce(const Record& record, const Type& type) {
-  Record typed;
-  typed.reserve(type.fields.size());
-  std::size_t used = 0;
-  for (const FieldSpec& field : type.fields) {
-    const auto given = std::ranges::find(record, field.name, &Field::name);
-    if (given == record.end()) {
-      typed.push_back({.name = field.name, .value = field.fallback});
-      continue;
+std::string fit(Record& record, const Type& type) {
+  if (!std::ranges::equal(record, type.fields, {}, &Field::name, &FieldSpec::name)) {
+    Record ordered;
+    ordered.reserve(type.fields.size());
+    std::size_t used = 0;
+    for (const FieldSpec& field : type.fields) {
+      ordered.push_back({.name = field.name, .value = {}});
+      if (const auto given = std::ranges::find(record, field.name, &Field::name);
+          given != record.end()) {
+        ordered.back().value = std::move(given->value);
+        ++used;
+      } else {
+        ordered.back().value = field.fallback;
+      }
     }
-    ++used;
-    Fitted fitted = coerce(given->value, field.type);
-    if (!fitted) {
-      return std::unexpected{detail::in_field(given->name, fitted.error())};
+    // A field that does not fit is told before one too many.
+    std::string wrong = fit(ordered, type);
+    if (wrong.empty() && used != record.size()) {
+      wrong = stray(record, type);
     }
-    typed.push_back({.name = field.name, .value = *std::move(fitted)});
+    record = std::move(ordered);
+    return wrong;
   }
-  if (used != record.size()) {
-    return std::unexpected{stray(record, type)};
+  for (std::size_t at = 0; at < record.size(); ++at) {
+    if (const std::string wrong = fit(record[at].value, type.fields[at].type); !wrong.empty()) {
+      return detail::in_field(record[at].name, wrong);
+    }
   }
-  return typed;
-}
-
-// An int, or a float written without its point.
-Fitted from_whole(std::int64_t number, const Type& type) {
-  if (type.kind == Type::Float) {
-    return static_cast<double>(number);
-  }
-  if (number < type.least || number > type.most) {
-    return std::unexpected{detail::out_of_range(number, type)};
-  }
-  return number;
+  return "";
 }
 
 // What an id, a time or a duration looks like, to say to whoever wrote something else.
@@ -543,75 +542,84 @@ std::string_view like(Type::Kind kind) {
   return kind == Type::Time ? "a time in UTC that ends in Z, such as 2026-12-16T05:19:17Z"
                             : "a duration such as 90s: a whole count and ns, us, ms, s, min or h";
 }
-// What was read from a text, or that the text is not one. A Value made from an empty optional
-// would be a value, of nothing, so the optional is asked here.
-template <class T>
-Fitted read_as(const std::optional<T>& read, const std::string& text, Type::Kind kind) {
-  if (!read) {
-    return std::unexpected{std::format("holds {}, not {}", text_of(text), like(kind))};
-  }
-  return *read;
-}
-// An id, a time or a duration from its text.
-Fitted from_text(const std::string& text, Type::Kind kind) {
-  if (kind == Type::Id) {
-    return read_as(id_from(text), text, kind);
-  }
-  return kind == Type::Time ? read_as(time_from(text), text, kind)
-                            : read_as(duration_from(text), text, kind);
-}
-}  // namespace
-
-Fitted coerce(const Value& value, const Type& type) {
-  const bool wraps = type.kind == Type::Optional || type.kind == Type::List;
-  if (wraps && type.item.empty()) {
-    return std::unexpected{"is of a malformed type"};
+// An id, a time or a duration, which may have come as its text.
+std::string fit_text(Value& value, Type::Kind kind) {
+  if (value.index() == std::to_underlying(kind) + 1U) {
+    return "";
   }
   const auto* text = std::get_if<std::string>(&value);
+  if (text == nullptr) {  // 90, for a duration
+    return std::format("holds {}, not {}", shape_name(value), like(kind));
+  }
+  Value read;
+  if (kind == Type::Id) {
+    read = id_from(*text);
+  } else if (kind == Type::Time) {
+    read = time_from(*text);
+  } else {
+    read = duration_from(*text);
+  }
+  if (read.index() == 0) {
+    return std::format("holds {}, not {}", text_of(*text), like(kind));
+  }
+  value = std::move(read);
+  return "";
+}
+
+std::string fit(Value& value, const Type& type) {
+  const bool wraps = type.kind == Type::Optional || type.kind == Type::List;
+  if (wraps && type.item.empty()) {
+    return "is of a malformed type";
+  }
   switch (type.kind) {
     case Type::Int:
-    case Type::Float:
+      if (const auto* number = std::get_if<std::int64_t>(&value);
+          number != nullptr && (*number < type.least || *number > type.most)) {
+        return detail::out_of_range(*number, type);
+      }
+      break;
+    case Type::Float:  // which may be written without its point
       if (const auto* number = std::get_if<std::int64_t>(&value)) {
-        return from_whole(*number, type);
+        value = static_cast<double>(*number);
       }
       break;
     case Type::Id:
     case Type::Time:
     case Type::Duration:
-      if (text != nullptr) {
-        return from_text(*text, type.kind);
-      }
-      if (value.index() != std::to_underlying(type.kind) + 1U) {  // 90, for a duration
-        return std::unexpected{std::format("holds {}, not {}", shape_name(value), like(type.kind))};
-      }
-      break;
+      return fit_text(value, type.kind);
     case Type::Optional:
-      return value.index() == 0 ? value : coerce(value, type.item.front());
-    case Type::List:
-      if (const auto* list = std::get_if<List>(&value)) {
-        return coerce(*list, type.item.front());
-      }
-      return wrong_shape(value, type);
-    case Type::Struct:
-      if (const auto* record = std::get_if<Record>(&value)) {
-        return coerce(*record, type);
-      }
-      return wrong_shape(value, type);
-    case Type::Enum:
+      return value.index() == 0 ? "" : fit(value, type.item.front());
+    case Type::List: {
+      auto* list = std::get_if<List>(&value);
+      return list != nullptr ? fit(*list, type.item.front()) : wrong_shape(value, type);
+    }
+    case Type::Struct: {
+      auto* record = std::get_if<Record>(&value);
+      return record != nullptr ? fit(*record, type) : wrong_shape(value, type);
+    }
+    case Type::Enum: {
+      const auto* text = std::get_if<std::string>(&value);
       if (text == nullptr) {
         return wrong_shape(value, type);
       }
-      if (!std::ranges::contains(type.symbols, *text)) {
-        return std::unexpected{std::format("holds {}, not one of {}: {}", text_of(*text), type.name,
-                                           joined(type.symbols, ", "))};
-      }
-      return value;
+      return std::ranges::contains(type.symbols, *text)
+                 ? ""
+                 : std::format("holds {}, not one of {}: {}", text_of(*text), type.name,
+                               joined(type.symbols, ", "));
+    }
     default:
       break;
   }
   // A scalar is held as the alternative after monostate, in the order of Type::Kind.
-  return value.index() == std::to_underlying(type.kind) + 1U ? Fitted{value}
-                                                             : wrong_shape(value, type);
+  return value.index() == std::to_underlying(type.kind) + 1U ? "" : wrong_shape(value, type);
+}
+}  // namespace
+
+std::expected<Value, std::string> coerce(Value value, const Type& type) {
+  if (std::string wrong = fit(value, type); !wrong.empty()) {
+    return std::unexpected{std::move(wrong)};
+  }
+  return value;
 }
 
 namespace {

@@ -7,7 +7,6 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| A struct written in part by `set`: `set demo 4 'target={north: 70}'` | The fields left out take the type's defaults, as in a file: east and depth go to 0. The help says so (#115) | Merge into what the node has now, which a file cannot mean |
 | A point's field left out | 0, the type's default: `target: {}` is the origin and passes "is required" | Refuse a point not written in full, which needs a "required" marker |
 | A string that reads as a number | Quoted, as in a file: `label='"5"'`. The refusal says so | Guess from the port's type |
 | `nan` and `inf` | `.nan` and `.inf`, as YAML has them. `nan` is a string | Read both spellings |
@@ -24,6 +23,24 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | --- | --- | --- |
 | Hash of a mission | 64 bits, FNV-1a, as for a type. Good against accidents only: someone who may save can make two missions with one hash | SHA-256, 32 bytes wherever a mission is named. To decide before a hash is signed (#56) or a peer starts by one: changing it renames every saved revision |
 | Names of saved trees | 1 to 64 letters, digits, `_` and `-`. A file with another name is reported and left out | Any text, with a rule to write it as a file name |
+
+## Control nodes
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| How a `Parallel` is told "any" or "some" | A count: `successes: 1` is any, `successes: 2` is two, left out is all | A mode by name, or a list of the children that must succeed |
+| A `successes` above the number of children that comes from a key, which the compiler cannot see | The node fails at that tick, with a fault that has both numbers | Read as all |
+| Two children end in one tick, and the first decides it | The rest are not ticked in that tick | Every child is ticked, then the results are counted |
+
+## Progress
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| A running action's `State` when an edit changes its ports | Kept, so a survey goes on at its line when only its speed changed. The author checks the line still exists | Cleared, so a survey starts at line 1 for any edit |
+| Steps to run again after a recovery | `repeat_on_resume: true` on the `Sequence` or `Fallback` around them. The default goes past them | A mark on each step |
+| A `Fallback`, `Retry` or `Timeout` that gave up and failed the mission | Has all its tries or time again when the mission resumes | Fails at once, until the mission's own tries are spent |
+| A `OneShot` whose child failed, and so failed the mission | Fails again at once each time the mission resumes: once means never twice, for a payload that may have dropped. A `Fallback` around it goes on without it | A failed child runs again when the mission resumes |
+| A child that a `Fallback` gave up on | Starts afresh when the mission resumes. Only the last one, on which the `Fallback` failed, goes on where it was | All go on where they were |
 
 ## Types
 
@@ -52,9 +69,12 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| Who owns the 1 s age and the failsafes of a command | The domain (`uuv::kMaxAge`). Behaviors rely on "stop writing and the vehicle stops" | Each Io chooses, and behaviors cannot rely on it |
+| Who owns the 1 s age and the failsafes of a command | The domain (`marine::kMaxAge`). Behaviors rely on "stop writing and the vehicle stops" | Each Io chooses, and behaviors cannot rely on it |
 | An upper limit on speed | None in the Core: `speed=1e3` is accepted and the simulator clamps to its `max_speed` | A limit on `autopilot.speed`, with the constraints (#111) |
 | Track cells | Int and float only. A bool, a string or a nested struct is refused at startup | Write any value as text and leave CSV quoting to the reader |
 | Track without the `track` setting | Time and behavior only, and the Core says so | Refuse to fly |
+| A behavior's `depth` left out | Refused: `port 'depth' is required`. A dive or a surfacing is always written | 0, the surface, which brings a submerged vehicle up without a word, or the depth it has, which needs state in each behavior |
+| `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |
+| Local to geo | A flat frame on the WGS 84 ellipsoid: about 9 m off at 10 km from an origin at 45 degrees | A geodesy library in the toolchain image, once a mission is longer |
 | The simulator's `current` | `[north, east]`, a list of two | A velocity type, when a second thing needs one |
 | The HoloOcean bridge's JSON | `"start": [north, east, depth]` stays a list: the bridge is Python and reads no Forge type | A second reader of type descriptions for one field |

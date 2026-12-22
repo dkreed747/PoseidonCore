@@ -30,7 +30,7 @@ POSEIDON_STRUCT(Band, "example.Band", low, high)
 class Within : public poseidon::Condition {
  public:
   bool evaluate(poseidon::TickContext& ctx) override {
-    const Band band = band_(ctx);
+    const Band& band = band_(ctx);  // lent until the tick ends
     const double value = value_(ctx);
     margin_.set(ctx, std::min(value - band.low, band.high - value));
     return band.low <= value && value <= band.high;

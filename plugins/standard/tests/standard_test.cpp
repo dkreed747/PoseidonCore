@@ -72,11 +72,18 @@ NodeDef preemptable(NodeDef decorated) {
 }
 
 struct StandardPlugin : testing::Test {
-  void start(NodeDef root) {
+  [[nodiscard]] Tree compiled(NodeDef root) const {
     auto tree =
         compile({.name = "test", .keys = {{"go", Type::Bool}}, .root = std::move(root)}, registry);
-    ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
-    engine.start(*std::move(tree));
+    EXPECT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
+    return tree.value_or(Tree{});
+  }
+  void start(NodeDef root) { engine.start(compiled(std::move(root))); }
+  // Starts the mission that runs, or that failed last, again with new nodes that pick up where the
+  // old ones were, an hour later.
+  void resume(NodeDef root) {
+    now += 3600;
+    engine.start(compiled(std::move(root)), true, engine.progress());
   }
   // Preempts what `preemptable` wraps for one tick. From then on the tree fails without it.
   void preempt() {
@@ -215,5 +222,92 @@ TEST_F(StandardPlugin, OneShotRunsItsChildOnceAndKeepsTheResult) {
   EXPECT_EQ(tick(Failure), Running);  // the child is not asked again
   EXPECT_EQ(tick(Failure), Success);
   EXPECT_EQ(child.ticks, 2);
+}
+
+TEST_F(StandardPlugin, RetryAndRepeatGoOnCountingWhenTheMissionResumes) {
+  const NodeDef retry = over_child("Retry", {{"times", times(3)}});
+  start(retry);
+  EXPECT_EQ(tick(Failure), Running);
+  resume(retry);
+  EXPECT_EQ(tick(Failure), Running);
+  EXPECT_EQ(tick(Failure), Failure);
+  resume(retry);  // out of retries, it failed the mission: it has them all again
+  EXPECT_EQ(tick(Failure), Running);
+  EXPECT_EQ(tick(Failure), Running);
+  EXPECT_EQ(tick(Failure), Failure);
+
+  const NodeDef repeat = over_child("Repeat", {{"times", times(2)}});
+  start(repeat);
+  EXPECT_EQ(tick(Success), Running);
+  EXPECT_EQ(tick(Failure), Failure);
+  resume(repeat);
+  EXPECT_EQ(tick(Success), Success);
+}
+
+TEST_F(StandardPlugin, TimeoutHasTheTimeItHadLeftWhenTheMissionResumes) {
+  const NodeDef timeout = over_child("Timeout", {{"seconds", 2.5}});
+  start(timeout);
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_EQ(tick(Running), Running);  // 1 s in
+  resume(timeout);
+  EXPECT_EQ(tick(Running), Running);  // the hour between does not count
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_EQ(tick(Running), Failure);  // 3 s in
+  resume(timeout);                    // its time was up, so it has all of it again
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_EQ(tick(Running), Failure);
+}
+
+TEST_F(StandardPlugin, OneShotDoesNotRunItsChildAgainWhenTheMissionResumes) {
+  // Repeat has forgotten the child's run by then. OneShot has not.
+  const NodeDef once = node("Repeat", {{"times", times(3)}}, {over_child("OneShot")});
+  start(once);
+  EXPECT_EQ(tick(Success), Running);
+  resume(once);
+  EXPECT_EQ(tick(Failure), Running);
+  EXPECT_EQ(tick(Failure), Success);
+  EXPECT_EQ(child.ticks, 1);
+}
+
+TEST_F(StandardPlugin, ALiveEditOfADecoratorsSettingLeavesItsChildRunning) {
+  const auto timeout = [](double seconds) {
+    NodeDef root = over_child("Timeout", {{"seconds", seconds}});
+    root.id = 1;
+    root.children.front().id = 2;
+    return root;
+  };
+  start(timeout(9));
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_TRUE(engine.edit(compiled(timeout(1.5))));
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_EQ(child.stops, 0);
+  EXPECT_EQ(tick(Running), Failure);  // 2 s in: the time before the edit counts
+  EXPECT_EQ(child.stops, 1);
+}
+
+TEST_F(StandardPlugin, ALiveEditInALaterRunOfARepeatedSequenceKeepsItsPlace) {
+  const auto rounds = [](bool with_last) {
+    NodeDef steps = node("Sequence", {}, {node("Flag"), node("Child"), node("Idle")});
+    steps.id = 2;
+    for (std::uint32_t name = 3; NodeDef& step : steps.children) {
+      step.id = name++;
+    }
+    if (!with_last) {
+      steps.children.pop_back();
+    }
+    NodeDef root = node("Repeat", {{"times", times(2)}}, {std::move(steps)});
+    root.id = 1;
+    return root;
+  };
+  idle.says = Success;
+  start(rounds(true));
+  EXPECT_EQ(tick(Success), Running);  // the first round ran every step
+  EXPECT_EQ(tick(Running), Running);  // the second is at its second step
+  EXPECT_TRUE(engine.edit(compiled(rounds(false))));
+  EXPECT_EQ(tick(Success), Success);
+  EXPECT_EQ(flag.ticks, 2);  // once a round
+  EXPECT_EQ(child.stops, 0);
 }
 }  // namespace

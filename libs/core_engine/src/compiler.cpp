@@ -66,6 +66,7 @@ class Compiler {
         node.ports.push_back(bind(port, bound == def.ports.end() ? port.fallback : bound->second,
                                   where + "port '" + port.name + "' "));
       }
+      reachable(def, where);
     }
     for (const NodeDef& child : def.children) {
       node.children.push_back(add(child, depth + 1));
@@ -87,37 +88,42 @@ class Compiler {
     return room;
   }
 
-  Tree::Bound bind(const Port& port, const Binding& binding, const std::string& where) {
-    const bool input = port.direction == Port::Direction::In;
-    if (const auto* literal = std::get_if<Value>(&binding)) {
-      auto typed = coerce(*literal, port.type);
-      if (const std::string_view wanted = typed && input ? unmet(port, *typed) : "";
-          !wanted.empty()) {
-        errors_.push_back(where + "must be " + std::string{wanted});
-        return Unbound{};
-      }
-      if (typed && input) {
-        return *std::move(typed);
-      }
-      errors_.push_back(where +
-                        (input ? typed.error_or("") : "is an output and cannot take a literal"));
-    } else if (const auto* ref = std::get_if<Ref>(&binding)) {
-      const std::optional<std::size_t> key = board_.find(ref->key);
-      if (!key) {
-        errors_.push_back(where + "needs key '" + ref->key + "', which nothing declares");
-      } else if (const Slot& slot = board_.slot(*key); !binds(port, slot.key.type)) {
-        errors_.push_back(where + "is a " + std::string{type_name(port.type)} + " but key '" +
-                          ref->key + "' is a " + std::string{type_name(slot.key.type)});
-      } else if (!input && slot.role == Slot::Role::Telemetry) {
-        errors_.push_back(where + "cannot write telemetry key '" + ref->key + "'");
-      } else {
-        (input ? read_ : written_).insert(*key);
-        return *key;
-      }
-    } else if (!may_be_unbound(port)) {
-      errors_.push_back(where + "is required");
+  // A Parallel cannot wait for more successes than it has children. No port's check sees both.
+  void reachable(const NodeDef& def, const std::string& where) {
+    const auto bound = def.ports.find("successes");
+    if (def.type != "Parallel" || bound == def.ports.end()) {
+      return;
     }
-    return Unbound{};
+    const auto* literal = std::get_if<Value>(&bound->second);
+    const auto* needed = literal == nullptr ? nullptr : std::get_if<std::int64_t>(literal);
+    if (needed != nullptr && std::cmp_greater(*needed, def.children.size())) {
+      errors_.push_back(std::format("{}port 'successes' is {}, with {} children", where, *needed,
+                                    def.children.size()));
+    }
+  }
+
+  Tree::Bound bind(const Port& port, const Binding& binding, const std::string& where) {
+    const auto* ref = std::get_if<Ref>(&binding);
+    const std::optional<std::size_t> key = ref == nullptr ? std::nullopt : board_.find(ref->key);
+    const Slot* slot = key ? &board_.slot(*key) : nullptr;
+    auto fitted = fit_binding(port, binding, slot == nullptr ? nullptr : &slot->key.type);
+    if (!fitted) {
+      errors_.push_back(where + fitted.error());
+      return Unbound{};
+    }
+    if (auto* literal = std::get_if<Value>(&*fitted)) {
+      return Stored{std::move(*literal)};
+    }
+    if (!key) {
+      return Unbound{};
+    }
+    const bool input = port.direction == Port::Direction::In;
+    if (!input && slot->role == Slot::Role::Telemetry) {
+      errors_.push_back(where + "cannot write telemetry key '" + ref->key + "'");
+      return Unbound{};
+    }
+    (input ? read_ : written_).insert(*key);
+    return *key;
   }
 
   const Registry* registry_;
