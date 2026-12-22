@@ -51,5 +51,7 @@ flowchart LR
 | 21 | Speed is full only dead ahead and tapers to zero at 45 degrees off the bearing | At full speed a slow-turning vehicle circles a nearby point forever |
 | 22 | Loiter steers by range alone: tangent on the circle, leaning in or out in proportion off it | One line, no state, and it brings the vehicle to the circle |
 | 23 | The setpoint outputs are ports (`heading_setpoint`, ...) defaulting to the domain's keys | An input and an output cannot share the name `speed` |
+| 24 | A surface vehicle gets a second build of the behaviors and the simulator, from the same source without depth (`POSEIDON_SURFACE`), under the same names, in a plugin directory of its own: `lib/poseidon/surface` | On an underwater vehicle a missing depth key and a missing `depth` stay refused with no rule for it. Depth ports that may be absent in one build would fly an underwater vehicle whose depth sensor is not declared |
+| 25 | The surface build keeps a `depth` port that must be left out | A saved subtree passes its optional `depth` on, so one file serves both vehicles. A mission that asks a surface vehicle to dive is told, not ignored |
 
 What the behaviors leave out: #134.

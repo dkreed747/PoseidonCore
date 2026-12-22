@@ -10,7 +10,9 @@
 #include <utility>
 
 #include "poseidon/core/engine/engine.hpp"
+#include "poseidon/core/engine/loader.hpp"
 #include "poseidon/registry.hpp"
+#include "sim/target.hpp"
 #include "uuv/platform.hpp"
 
 extern "C" void poseidon_register(poseidon::Registry& registry);
@@ -248,6 +250,48 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
                std::invalid_argument);
   EXPECT_THROW(make({{"detector_range", 100.0}}), std::invalid_argument);  // no geo_origin
   EXPECT_THROW(make({{"target", 5.0}}), std::invalid_argument);
+}
+
+// The same source built as a surface vehicle.
+struct SurfaceSimTest : SimTest {
+  SurfaceSimTest() {
+    registry = {};
+    EXPECT_EQ(poseidon::load_plugins(SURFACE_DIR, registry), std::vector<std::string>{});
+  }
+};
+
+TEST_F(SurfaceSimTest, HasTheKeysOfTheMarineDomainAndNoDepth) {
+  const poseidon::IoManifest& manifest = registry.ios().front();
+  EXPECT_EQ(manifest.name, "sim");
+  EXPECT_EQ(manifest.commands.size(), marine::platform().commands.size());
+  EXPECT_EQ(manifest.telemetry.size(), (marine::platform() + marine::detector()).telemetry.size());
+  make({{"geo_origin", GeoPosition2D{.latitude = 60, .longitude = 5}}});
+  EXPECT_EQ(world.seen.size(), marine::platform().telemetry.size());
+  for (const poseidon::Key& key : marine::platform().telemetry) {
+    EXPECT_TRUE(world.seen.contains(key.name)) << key.name;
+  }
+  EXPECT_TRUE(world.at<bool>("comms.connected"));
+  EXPECT_THROW(make({{"depth", 0.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"dive_rate", 1.0}}), std::invalid_argument);
+}
+
+TEST_F(SurfaceSimTest, ReportsTheTargetInRange) {
+  const GeoPosition2D here{.latitude = 60, .longitude = 5};
+  make({{"geo_origin", here}, {"target", sim::Target{.center = here}}, {"detector_range", 50.0}});
+  run(1);
+  const auto contact = world.at<marine::Contact>("detector.contact");
+  EXPECT_NE(contact.position, here);
+  EXPECT_EQ(contact.speed, 0.5);
+}
+
+TEST_F(SurfaceSimTest, TheOperatorsStopHaltsItWhateverIsCommanded) {
+  make({{"stop_at", 5.0}});
+  world.commanded = {{"autopilot.speed", 1.0}};
+  run(4.9);
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 1);
+  run(5);
+  EXPECT_EQ(world.at<double>("nav.speed"), 0);
+  EXPECT_FALSE(world.at<bool>("autopilot.engaged"));
 }
 
 // Writes its two setpoints every tick, for as long as the mission runs.

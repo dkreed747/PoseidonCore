@@ -181,6 +181,16 @@ TEST_F(LibraryTest, SavesASubtreeWithAPortNamedAsAWorldKey) {
             "saved");
 }
 
+// One subtree for nodes that need a value and for nodes that do not: only the use decides.
+TEST_F(LibraryTest, SavesASubtreeThatPassesAnOptionalInputToAPortThatNeedsAValue) {
+  MissionLibrary library{registry, {}};
+  std::string file = leg("1");
+  file.replace(file.find("to: test.Spot"), 13, "to: optional<test.Spot>");
+  ASSERT_EQ(refusal(library, file), "saved");
+  EXPECT_EQ(refusal(library, mission("trip", kUse)), "saved");
+  EXPECT_EQ(refusal(library, mission("trip", "type: Leg")), "node 0 (GoTo): port 'to' is required");
+}
+
 // The files are named so that the mission comes before the subtree it uses.
 TEST_F(LibraryTest, SavesTheFilesPutThereByHandSubtreesFirst) {
   const MissionLibrary first{registry, files({leg("1"), mission("Atrip", kUse)})};
