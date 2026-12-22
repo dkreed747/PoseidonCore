@@ -979,7 +979,8 @@ TEST_F(HungTest, StopsTheMissionBeforeItWaitsForTheApi) {
   std::filesystem::remove("stopped");
   fly_and_hang();
   kill(core.pid, SIGTERM);
-  EXPECT_NE(core.ended(), 0);
+  const int status = core.ended();  // and a Core that never finishes closing is ended
+  EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << status;
   EXPECT_TRUE(std::filesystem::exists("stopped"));
 }
 
@@ -1246,6 +1247,27 @@ TEST_F(SaveTest, SavesAMissionAsTheNewestRevisionAndKeepsItOverARestart) {
   EXPECT_EQ(get(saved.tree().hash()).file(), file);
 }
 
+// Told to end while the disk holds up a save for longer than a tick may take, the Core waits for
+// it. That is no hang.
+TEST_F(SaveTest, WaitsForASlowSaveWhenItIsToldToEnd) {
+  fly();
+  const std::string draft = API_DIR "/state/library/saving.new";
+  mkfifo(draft.c_str(), S_IRUSR | S_IWUSR);  // a disk that hangs
+  msg::SaveTreeRequest request;
+  request.mutable_header()->set_client_id(client);
+  request.mutable_header()->set_request_id(std::string(16, 'h'));
+  request.set_file("poseidon: 1\ntree: late\nroot: { type: PlatformReady }\n");
+  EXPECT_FALSE(query<msg::SaveTreeReply>(zenoh::KeyExpr{kPrefix + "library/save"},
+                                         request.SerializeAsString()));
+  kill(core.pid, SIGTERM);
+  std::this_thread::sleep_for(4s);  // the watchdog ends a Core that has not ticked for 3 s
+  EXPECT_EQ(waitpid(core.pid, nullptr, WNOHANG), 0);
+  EXPECT_FALSE(std::filesystem::exists(kRecord));  // the mission has ended all the same
+  const std::fstream freed{draft};
+  EXPECT_EQ(core.ended(), 0);
+  std::filesystem::remove(draft);
+}
+
 // The size of an edit is what its subtrees come to: here 40 nodes that each name a long key.
 TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
   std::string wide =
@@ -1301,8 +1323,8 @@ TEST_F(SaveTest, DropsTheEditsOfTheRevisionItSavesUnlessTheyFly) {
   EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
   EXPECT_EQ(save(file).tree().revision(), 1);
   EXPECT_EQ(start(route.library_id()).revision(), 1);
-  EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 2);
-  EXPECT_EQ(save(file).tree().revision(), 2);
+  EXPECT_EQ(edit(route.library_id(), {slower}, 1).revision(), 3);  // 2 was the dropped one
+  EXPECT_EQ(save(file).tree().revision(), 3);
   ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(save(file).tree().revision(), 1);
 }
@@ -1319,6 +1341,38 @@ TEST_F(SaveTest, KeepsTheIdOfAMissionThatDidNotCompile) {
   EXPECT_EQ(revisions("broken")[0].library_id(), saved.tree().library_id());
   EXPECT_EQ(revisions("broken")[1].library_id(), broken);
   EXPECT_EQ(start(broken).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+}
+
+// The typo is the first error of both files, and the second is still another file.
+TEST_F(SaveTest, RefusesAFileThatChangedAndIsBrokenAsBefore) {
+  const std::string path = API_DIR "/trees/slip.yaml";
+  const auto write = [&path](std::string_view north) {
+    std::ofstream{path} << "poseidon: 1\ntree: slip\nroots: { type: MoveToWaypoint, ports: { "
+                           "target: { north: "
+                        << north << " }, depth: 0 } }\n";
+  };
+  const auto again = [this] {
+    Core& running = next_core ? *next_core : core;
+    kill(running.pid, SIGTERM);
+    EXPECT_EQ(running.ended(), 0);
+    next_core = std::make_unique<Core>(site);
+    state_where([](const msg::Summary& /*any*/) { return true; });
+  };
+  write("5");
+  again();
+  EXPECT_EQ(start(library_id("slip")).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  const auto saved = save(
+      "poseidon: 1\ntree: slip\nroot: { type: MoveToWaypoint, ports: { target: { north: 5 }, "
+      "depth: 0 } }\n");
+  EXPECT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
+  again();
+  EXPECT_EQ(revisions("slip").at(0).hash(), saved.tree().hash());
+  write("6");
+  again();
+  std::filesystem::remove(path);
+  const auto refused = start(library_id("slip"));
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_TRUE(refused.header().message().contains("roots")) << refused.header().message();
 }
 
 // A fallback tree that ends the Core every time is flown three times, not forever.

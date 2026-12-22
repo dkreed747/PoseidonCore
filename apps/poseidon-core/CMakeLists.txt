@@ -176,8 +176,8 @@ gtest_discover_tests(guide_tests PROPERTIES FIXTURES_REQUIRED guide_tracks)
 # missions: one that ends in seconds, one with a leg to edit, one that fails at once, one that
 # does not compile.
 set(api ${CMAKE_CURRENT_BINARY_DIR}/api)
-file(COPY ${demo}/trees ${demo}/mission.yaml DESTINATION ${api})
-file(RENAME ${api}/mission.yaml ${api}/trees/demo.yaml)
+file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${api}/trees)
+file(COPY_FILE ${demo}/mission.yaml ${api}/trees/demo.yaml)
 file(WRITE ${api}/trees/hop.yaml
   "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: { north: 2, east: 0 }, depth: 0 } }] }\n")
 file(WRITE ${api}/trees/route.yaml

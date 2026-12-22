@@ -435,6 +435,27 @@ TEST_F(LibraryTest, WhatIsSavedOverAFileStaysTheNewestUntilTheFileChanges) {
             Binding{Value{1.0}});
 }
 
+// The first error says too little: the file may have changed anywhere else.
+TEST_F(LibraryTest, WhatIsSavedOverABrokenFileStaysTheNewestUntilAnythingInItChanges) {
+  FolderStore store{folder};
+  const auto broken = [](const std::string& text) {
+    return Library{{"trip", TreeDef{.name = "trip",
+                                    .keys = {},
+                                    .root = {},
+                                    .refused = Refused{.why = "unknown 'roots'", .text = text}}}};
+  };
+  const Revision trip = MissionLibrary{registry, broken("roots: 1"), &store}
+                            .save(mission("trip", "type: GoTo, ports: { to: {} }"))
+                            .value();
+  EXPECT_EQ((MissionLibrary{registry, broken("roots: 1"), &store}.list()), std::vector{trip});
+
+  const MissionLibrary changed{registry, broken("roots: 2"), &store};
+  EXPECT_EQ(changed.list(), (std::vector<Revision>{{.name = "trip", .hash = {}}, trip}));
+  const auto flown = expand(*changed.find("trip"), changed.trees(), registry);
+  ASSERT_FALSE(flown);
+  EXPECT_EQ(flown.error(), std::vector<std::string>{"unknown 'roots'"});
+}
+
 TEST_F(LibraryTest, ListsAFileThatDoesNotCompileWithoutAHash) {
   MissionLibrary library{registry,
                          files({mission("slip", "type: Nowhere"), mission("user", "type: slip")})};

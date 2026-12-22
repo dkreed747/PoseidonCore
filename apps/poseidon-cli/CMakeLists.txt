@@ -8,7 +8,7 @@ install(TARGETS poseidon)
 # local port with discovery off. The saved trees are the demo's and a mission that ends in seconds.
 set(demo ${PROJECT_SOURCE_DIR}/demo)
 set(cli ${CMAKE_CURRENT_BINARY_DIR}/cli)
-file(COPY ${demo}/trees DESTINATION ${cli})
+file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${cli}/trees)
 file(COPY_FILE ${demo}/mission.yaml ${cli}/trees/demo.yaml)
 file(WRITE ${cli}/trees/hop.yaml
   "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: { north: 4, east: 0 }, depth: 0 } }\n")

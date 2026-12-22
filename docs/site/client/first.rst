@@ -1,16 +1,18 @@
-A first client
-==============
+A first client in Python
+========================
 
 A Core is commanded over its API, called Triton: Protobuf messages, carried by `Zenoh
 <https://zenoh.io>`_. This client is one Python file. It lists the missions, starts one, follows it to
-its end, and stops it. CI follows this page, with the files in ``demo/client``.
+its end, and stops it. :doc:`cpp` is the same in C++. CI follows this page, with the files in
+``demo/client``.
 
 Serve a Core
 ------------
 
-You need Docker, Python 3.10 or newer and a clone of the repository. From its root, start a Core with
-one mission in its library, on port 7447. The first time takes several minutes, as it builds and tests
-the whole Core. The last command waits until the Core answers, and lists ``first``:
+.. include:: /clone.inc
+
+You also need Python 3.10 or newer. From the clone's root, start a Core with one mission in its library,
+on port 7447. The last command waits until the Core answers, and lists ``first``:
 
 .. literalinclude:: ../../../demo/client/run.sh
    :language: sh
@@ -155,6 +157,8 @@ A client that joins late does the same, which is why ``follow`` begins with it.
 
 ``boot`` differs after a restart of the Core. Then the numbers begin again and the library IDs may have
 changed, so begin again too.
+
+.. _client-does-not-work:
 
 When it does not work
 ---------------------

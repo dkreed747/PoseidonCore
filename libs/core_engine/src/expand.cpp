@@ -53,7 +53,7 @@ class Expander {
     made_.name = mission.name;
     made_.keys = mission.keys;
     if (mission.refused) {
-      return std::unexpected{std::vector{*mission.refused}};
+      return std::unexpected{std::vector{mission.refused->why}};
     }
     if (mission.interface) {
       errors_.push_back("tree '" + mission.name + "' is a subtree, and only a mission can start");
@@ -130,7 +130,7 @@ class Expander {
     }
     if (const auto saved = library_->find(def.type); saved != library_->end()) {
       if (saved->second.refused) {
-        errors_.push_back(where + "its file is no tree: " + *saved->second.refused);
+        errors_.push_back(where + "its file is no tree: " + saved->second.refused->why);
         return made;
       }
       made.children = def.children;

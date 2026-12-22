@@ -109,7 +109,7 @@ MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, S
     }
   }
   for (const auto& [name, def] : files) {
-    by_hand_[name] = hash_of(to_yaml(def) + def.refused.value_or(""));
+    by_hand_[name] = hash_of(def.refused ? def.refused->text : to_yaml(def));
   }
   std::set<std::string> seen;
   for (const auto& entry : files) {
@@ -265,7 +265,7 @@ std::vector<std::string> MissionLibrary::pin(NodeDef& node, std::size_t& room) c
 std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::canonical(
     TreeDef& def, std::size_t most) const {
   if (def.refused) {
-    return std::unexpected{std::vector{*def.refused}};
+    return std::unexpected{std::vector{def.refused->why}};
   }
   if (std::string refused = misnamed(def.name, *registry_); !refused.empty()) {
     return std::unexpected{std::vector{std::move(refused)}};
