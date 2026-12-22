@@ -290,10 +290,12 @@ TEST_F(CliTest, KeepsEveryRevisionOfAMissionAndStartsAnyOfThem) {
     core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
     await("state", "idle");
   }
-  const std::string trees = done("trees");
+  const std::string trees = done("trees --all");
   std::smatch lines;
   ASSERT_TRUE(std::regex_search(
-      trees, lines, std::regex{"\n4  mission  hop@.{6}\n5  mission  (hop@[0-9a-f]{6})\n"}))
+      trees, lines,
+      std::regex{
+          "\n4  mission  hop@.{6}  newest  hand-written file\n5  mission  (hop@[0-9a-f]{6})\n"}))
       << trees;
   EXPECT_NE(done("tree hop").find("north: 9.0"), std::string::npos);
   const std::string old = lines[1];
@@ -458,6 +460,59 @@ TEST_F(CliTest, SavesAMissionAndStartsIt) {
                 .second.find("poseidon: auv1: refused, validation failed: "),
             0);
   EXPECT_EQ(poseidon("get slip").first, 1);
+}
+
+// The steps of #148: a file is taken away, and its mission is not flown by its name again.
+TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
+  await("state", "idle");
+  const std::string trees = CLI_DIR "/trees/gone";
+  std::filesystem::remove_all(CLI_DIR "/state/library");
+  std::filesystem::remove_all(trees);
+  std::filesystem::create_directory(trees);
+  setenv("POSEIDON_TREES", trees.c_str(), 1);
+  const auto serve = [&] {
+    core.reset();
+    core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+    await("state", "idle");
+  };
+  const auto hop = [](int north) {
+    return std::format(
+        "poseidon: 1\ntree: hop\nroot: {{ type: MoveToWaypoint, ports: {{ target: {{ north: {} }}, "
+        "depth: 0 }} }}\n",
+        north);
+  };
+  std::ofstream{trees + "/hop.yaml"} << hop(4);
+  std::ofstream{trees + "/again.txt"} << hop(9);
+  serve();
+  const std::string first = done("trees --all").substr(12, 10);
+  EXPECT_TRUE(poseidon("delete hop").second.contains("'hop' has a hand-written file"));
+  const std::string second = done("save " + trees + "/again.txt").substr(6, 10);
+  done("set hop 1 speed=2");
+  EXPECT_EQ(done("trees"), "2  mission  " + second + "  1 older\n");
+  EXPECT_EQ(done("trees --all"), "2  mission  " + second + "  newest  edited\n1  mission  " +
+                                     first + "  hand-written file\n");
+  // Back to the file, which is then taken away.
+  std::ofstream{trees + "/hop.yaml"} << hop(5);
+  serve();
+  std::filesystem::remove(trees + "/hop.yaml");
+  serve();
+  EXPECT_EQ(done("trees"),
+            "3 more by hash only, as their names are gone: `poseidon trees --all`\n");
+  EXPECT_EQ(poseidon("start hop").second,
+            "poseidon: auv1: the name 'hop' is gone. `poseidon trees --all` lists its revisions: "
+            "use name@hash\n");
+  EXPECT_EQ(done("start " + second), "auv1: " + second + " started\n");
+  EXPECT_EQ(poseidon("delete hop").second,
+            "poseidon: auv1: refused, busy: 'hop' is flying: stop it first\n");
+  done("stop");
+  const std::string deleted = done("delete hop");
+  EXPECT_TRUE(
+      deleted.ends_with("auv1: " + second + " is deleted\nauv1: " + first + " is deleted\n"))
+      << deleted;
+  EXPECT_EQ(done("trees --all"), "");
+  EXPECT_EQ(poseidon("delete hop").second,
+            "poseidon: auv1: refused, not found: no saved tree has the name 'hop'. A delete "
+            "takes a bare name, and deletes all its revisions\n");
 }
 
 // A typo in a hand-written file must not fly the version before it, whatever it leaves readable.

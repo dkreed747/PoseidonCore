@@ -68,9 +68,11 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `poseidon` | Does |
 | --- | --- |
 | `cores` | Lists every Core that answers, and says so when they are fewer than the client file lists. `--core <name or id>` in front of a command picks one. With one Core it is not needed |
-| `nodes`, `types`, `trees` | List the node types with their ports, the structs and enums a port can take with their fields and defaults, and the saved trees, every revision of a name, newest first |
+| `nodes`, `types` | List the node types with their ports, and the structs and enums a port can take with their fields and defaults |
+| `trees [--all]` | Lists the newest revision of each saved tree, and how many older ones it has. `--all` lists them all, newest first, and says which is the hand-written file's and which have edits |
 | `save <file>` | Saves a mission file as the newest revision of its tree. It must compile. A subtree it names without a hash is pinned to the revision that is the newest now, and one written `name@hash` stays that one. In compose: `run --rm -T poseidon save /dev/stdin < demo.yaml` |
 | `get <tree>` | Prints the mission file of a saved tree, to edit and save again. Its subtrees are pinned, `LoiterFor@4c48...`: take the `@` and the hash off to use the newest. Edits by `set`, `insert` and `remove` are not in it |
+| `delete <name>` | Deletes a saved tree with all its revisions and their edits, for good. One that another tree is pinned to stays. Not while it flies, or while a file in `deploy/trees/` has the name or uses it |
 | `start <tree> [--watch]` | Starts a saved mission, by name, which is its newest revision, by `name@hash`, of which the first digits do, or by library ID, which holds only until the Core restarts. `--watch` follows it to its end and exits 0 only if it succeeded |
 | `stop` | Ends the mission, or the fallback tree. It is no emergency stop: that is the platform's. With no answer it says after 2 s that the stop is not confirmed yet, and goes on trying, also when the link is gone and comes back. It gives up after about 10 s if it never reached the robot, and after 30 s if it did |
 | `state`, `watch` | Print the mission's state and who holds control once, or follow the summary and every change event. A node goes by its path and its type, `10/3 LoiterFor/Loiter`: node 3 of the subtree that node 10 uses |
@@ -145,6 +147,10 @@ uses any saved tree as a node, by its name, or by `name@hash`, as `trees` prints
 revision. A headless run and the fallback tree know names only, and only the files. `POSEIDON_TREES`
 points Core at another directory. The file format is in
 `libs/core_yaml/include/poseidon/core/yaml.hpp`.
+
+`library/` keeps 256 revisions: the oldest that nothing needs goes. Take a file out of
+`deploy/trees/`, and after the next start its name means nothing. Its revisions are still there by
+`name@hash`, until `poseidon delete <name>` removes them.
 
 | Command | Does |
 | --- | --- |
