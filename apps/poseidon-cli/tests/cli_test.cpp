@@ -16,6 +16,8 @@
 #include <thread>
 #include <utility>
 
+#include "poseidon/triton/client.hpp"
+
 namespace {
 
 // A Core for as long as this lives: the shell prints its process ID and becomes the Core.
@@ -113,6 +115,45 @@ TEST_F(CliTest, StartsAMissionAndWatchesItToItsEnd) {
   EXPECT_EQ(done("state"), "hop succeeded, 0 faults\n");
 }
 
+TEST_F(CliTest, WatchesAMissionToItsEndWithNoneOfItsEvents) {
+  setenv("ZENOH_CONFIG", CLI_DIR "/lossy.json5", 1);
+  const std::string flown = done("start hop --watch");
+  EXPECT_EQ(flown.find("hop started\nevents were missed\n"), 0) << flown;
+  EXPECT_TRUE(flown.ends_with("\nhop succeeded, 0 faults\nnode 1 success\n")) << flown;
+}
+
+// Events that the state already covers: old news of a node, but a fault that nothing else reports.
+TEST_F(CliTest, PrintsAFaultThatComesAfterTheState) {
+  namespace msg = poseidon::triton::v1;
+  done("start hop --watch");
+  auto watcher = std::async(std::launch::async, poseidon, "watch & sleep 4; kill $!; wait $!");
+  std::this_thread::sleep_for(std::chrono::seconds{2});  // the watcher has seen the state
+  const poseidon::triton::Client client{""};
+  const std::string prefix = poseidon::triton::key_prefix(client.cores().at(0));
+  const auto now = client.call<msg::GetMissionStateReply>(
+      prefix + "execution/state", msg::GetMissionStateRequest{}, poseidon::triton::kCommand);
+  msg::ChangeEventBatch batch;
+  batch.set_boot(now.summary().boot());
+  batch.set_first_sequence(1);
+  batch.add_events()->mutable_node_status()->set_node(99);
+  batch.add_events()->mutable_fault()->set_description("late");
+  client.session().put(zenoh::KeyExpr{prefix + "status/events"}, batch.SerializeAsString());
+  const std::string watched = watcher.get().second;
+  EXPECT_NE(watched.find("fault at node 0: late\n"), std::string::npos) << watched;
+  EXPECT_EQ(watched.find("node 99"), std::string::npos) << watched;
+}
+
+// It can also be too busy to say, or the link too weak.
+TEST_F(CliTest, GoesOnWatchingACoreThatDoesNotSayHowTheMissionStands) {
+  setenv("ZENOH_CONFIG", CLI_DIR "/stateless.json5", 1);
+  auto watcher = std::async(std::launch::async, poseidon, "watch & sleep 5; kill $!; wait $!");
+  std::this_thread::sleep_for(std::chrono::seconds{2});
+  done("start hop");
+  const std::string watched = watcher.get().second;
+  EXPECT_EQ(watched.find("asking again how the mission stands: no Core answers on "), 0) << watched;
+  EXPECT_NE(watched.find("\nmission hop running (command)\n"), std::string::npos) << watched;
+}
+
 TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
   auto watcher = std::async(std::launch::async, poseidon, "start 3 --watch");  // demo, by its ID
   await("state", "demo running, behavior is node 4, 0 faults");
@@ -120,16 +161,20 @@ TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
   const auto [busy, why] = poseidon("start hop");
   EXPECT_EQ(busy, 1);
   EXPECT_EQ(why, "poseidon: refused, busy: another mission is running\n");
-  // `watch` never ends by itself. It opens with the state, then prints the summary it is sent.
+  // `watch` never ends by itself. It opens with the state and the nodes as they are, which it was
+  // not there to see change, then prints what it is sent.
   const auto [killed, watched] = poseidon("watch & sleep 2; kill $!; wait $!");
-  EXPECT_EQ(watched.find("demo running, behavior is node 4, 0 faults\nsummary: demo running"), 0)
+  EXPECT_EQ(watched.find("demo running, behavior is node 4, 0 faults\nnode 1 running\n"), 0)
       << watched;
+  EXPECT_NE(watched.find("\nnode 4 running\n"), std::string::npos) << watched;
+  EXPECT_EQ(watched.find("summary: demo running, behavior is node 4, 0 faults"), std::string::npos)
+      << watched;  // the state said so already
 
   EXPECT_EQ(done("stop"), "stopped\n");
   const auto [code, flown] = watcher.get();
   EXPECT_EQ(code, 1);  // the mission did not succeed
   EXPECT_NE(flown.find("mission demo stopped (command)\n"), std::string::npos) << flown;
-  EXPECT_EQ(done("stop"), "nothing was running\n");
+  EXPECT_EQ(done("stop"), "nothing is running\n");
   EXPECT_EQ(done("state"), "demo stopped, 0 faults\n");
 }
 
@@ -464,20 +509,20 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
 TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {
   const Core twin{"twin.yaml", CLI_DIR "/peer.json5"};  // two more, with one name
   const Core other{"other.yaml", CLI_DIR "/peer.json5"};
-  await("--core " TWIN " state", "idle");
-  await("--core " OTHER " state", "idle");
+  await("--core " TWIN_A " state", "idle");
+  await("--core " TWIN_B " state", "idle");
   await("--core auv1 state", "idle");  // a router takes a second to know them all
   for (const char* several : {"trees", "--core auv2 stop"}) {
     const auto [code, printed] = poseidon(several);
     EXPECT_EQ(code, 1);
     EXPECT_TRUE(printed.starts_with("poseidon: several Cores answer. Choose one with --core"));
-    for (const char* each : {" auv1 (5b0c7a2e-", " auv2 (" TWIN ")", " auv2 (" OTHER ")"}) {
+    for (const char* each : {" auv1 (5b0c7a2e-", " auv2 (" TWIN_A ")", " auv2 (" TWIN_B ")"}) {
       EXPECT_NE(printed.find(each), std::string::npos) << printed;  // in the order they answer
     }
   }
-  EXPECT_EQ(done("--core " TWIN " start hop"), "hop started\n");
-  await("--core " TWIN " state", "hop succeeded");
-  EXPECT_EQ(done("--core " OTHER " state"), "idle, 0 faults\n");  // the twin flew, nobody else
+  EXPECT_EQ(done("--core " TWIN_A " start hop"), "hop started\n");
+  await("--core " TWIN_A " state", "hop succeeded");
+  EXPECT_EQ(done("--core " TWIN_B " state"), "idle, 0 faults\n");  // the twin flew, nobody else
   EXPECT_EQ(done("--core auv1 state"), "idle, 0 faults\n");
 }
 
@@ -502,9 +547,10 @@ TEST_F(CliTest, ReachesEachCoreWhenTheOtherIsDown) {
   // The one that answers is not the one there is: this stop may be meant for the other.
   const auto [code, printed] = poseidon("stop");
   EXPECT_EQ(code, 1);
-  EXPECT_EQ(printed,
-            "poseidon: $ZENOH_CONFIG lists several Cores. Choose one with --core. Only auv2 (" TWIN
-            ") answers\n");
+  EXPECT_EQ(
+      printed,
+      "poseidon: $ZENOH_CONFIG lists several Cores. Choose one with --core. Only auv2 (" TWIN_A
+      ") answers\n");
 }
 
 TEST_F(CliTest, WaitsForTheCoreItNames) {
@@ -525,7 +571,8 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
   std::this_thread::sleep_for(std::chrono::seconds{4});  // the watcher takes two to connect again
   await("start slow", "slow started");
   const std::string watched = watcher.get().second;
-  EXPECT_LT(watched.find("the Core restarted\n"), watched.find("mission slow running (command)\n"))
+  EXPECT_LT(watched.find("the Core restarted\nidle, 0 faults\n"),
+            watched.find("mission slow running (command)\n"))
       << watched;
   EXPECT_EQ(watched.find("missed"), std::string::npos) << watched;
 

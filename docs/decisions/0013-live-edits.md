@@ -25,6 +25,6 @@ Leg 2 runs the whole time and is never stopped.
 | 7 | A node that is gone, and all below it, is stopped with `StopReason::Edited`, by the engine's own `halt` | One stop path |
 | 8 | The engine reports an `Edited` event after the stops. Events before it use the old tree's indexes, after it the new tree's | The rule `Started` follows. The Api swaps its index-to-ID table on it |
 | 9 | On the wire a live edit is `MissionChanged` RUNNING with cause `EDITED`, the new revision and the client. It voids nothing | A watcher knows to call `tree/get`. Kept IDs still mean what they meant |
-| 10 | An edit has at most 256 ops. The compiler refuses an ID used twice and a tree over `kMaxNodes` or `kMaxDepth`, and an insert past them is refused on the spot | Every op walks the draft while other requests wait, and edits do not pass the YAML reader's limits |
+| 10 | An edit has at most 256 ops, and adds at most `kMaxNodes` nodes, also if a later op removes them. The compiler refuses an ID used twice and a tree over `kMaxNodes` or `kMaxDepth`, and an insert past them is refused on the spot | Every op walks the draft while other requests wait, and edits do not pass the YAML reader's limits |
 
 What it leaves out: #127.

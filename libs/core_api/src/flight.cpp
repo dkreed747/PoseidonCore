@@ -1,6 +1,7 @@
 #include "poseidon/core/api/flight.hpp"
 
 #include <exception>
+#include <set>
 #include <utility>
 
 namespace poseidon::api {
@@ -117,6 +118,15 @@ msg::ChangeEventBatch Flight::record(std::optional<Status> result, const std::ve
   return ended;
 }
 
+void Flight::show(msg::GetMissionStateReply& reply) const {
+  *reply.mutable_summary() = summary_;
+  for (const auto& [node, status] : statuses_) {
+    msg::NodeStatusChanged& known = *reply.add_nodes();
+    known.set_node(node);
+    known.set_status(status);
+  }
+}
+
 // A change of the mission's state, as a change event.
 void Flight::note(msg::MissionState state, msg::MissionCause cause) {
   summary_.set_state(state);
@@ -145,6 +155,7 @@ void Flight::note(const Event& event) {
     status.set_node(node.id);
     status.set_status(changed->status ? kStatuses.at(std::to_underlying(*changed->status))
                                       : msg::NODE_STATUS_IDLE);
+    statuses_[node.id] = status.status();
     if (changed->status == Status::Running && node.leaf) {
       summary_.set_active_node(status.node());
     } else if (changed->status != Status::Running && summary_.active_node() == status.node()) {
@@ -157,6 +168,11 @@ void Flight::note(const Event& event) {
     summary_.set_fault_count(summary_.fault_count() + 1);
   } else if (std::holds_alternative<Edited>(event)) {
     shapes_[0] = std::move(edited_);  // the events before it named the nodes as they were
+    std::set<std::uint32_t> left;
+    for (const Shown& node : shapes_[0]) {
+      left.insert(node.id);
+    }
+    std::erase_if(statuses_, [&left](const auto& known) { return !left.contains(known.first); });
     note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_EDITED);
   } else if (const auto* started = std::get_if<Started>(&event)) {
     if (started->fallback) {
@@ -166,6 +182,7 @@ void Flight::note(const Event& event) {
       note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_COMMAND);
     }
     summary_.set_fallback_active(started->fallback);
+    statuses_.clear();
     summary_.set_active_node(0);  // the new tree's nodes have yet to report
   }
 }

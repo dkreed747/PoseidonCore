@@ -198,7 +198,7 @@ TEST_F(LibraryTest, WhatIsSavedOutlivesTheCore) {
   EXPECT_EQ((MissionLibrary{registry, {}, &store}.list()), next.list());
 }
 
-// What a client could send. The tick thread does the work, and each start does it again.
+// What a client could send. The API thread does the work, and each start does it again.
 TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
   MissionLibrary library{registry, {}};
   const auto repeat = [](const std::string& text, int times) {

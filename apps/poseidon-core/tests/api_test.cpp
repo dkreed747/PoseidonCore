@@ -422,6 +422,7 @@ TEST_F(ApiTest, ReportsAFailedMissionAndTheFallbackTree) {
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(summary_where([](const msg::Summary& last) { return !last.fallback_active(); }).state(),
             msg::MISSION_STATE_FAILED);
+  EXPECT_FALSE(ask<msg::GetMissionStateReply>("execution/state").summary().fallback_active());
 }
 
 // The mission `route` is a Sequence, node 1, of two legs, nodes 2 and 3. The second is 500 m long.
@@ -698,6 +699,21 @@ TEST_F(ApiTest, InsertsASavedSubtreeLiveAndAnswersARepeatedEditFromMemory) {
   EXPECT_EQ(watch().cause(), msg::MISSION_CAUSE_EDITED);
 }
 
+// A client that was not there from the start, or has missed events, asks where the mission is. It
+// then knows what a client knows that has read them all.
+TEST_F(ApiTest, TellsAClientThatJoinsLateWhereEachNodeIs) {
+  EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  const auto late = ask<msg::GetMissionStateReply>("execution/state");
+  EXPECT_EQ(late.summary().latest_sequence(), sequence);
+  std::map<std::uint32_t, msg::NodeStatus> told;
+  for (const msg::NodeStatusChanged& node : late.nodes()) {
+    told[node.node()] = node.status();
+  }
+  EXPECT_EQ(told, (std::map<std::uint32_t, msg::NodeStatus>{{1, msg::NODE_STATUS_RUNNING},
+                                                            {2, msg::NODE_STATUS_RUNNING}}));
+}
+
 // A station that got no reply sends its request again. Meanwhile another has taken control, and
 // keeps it.
 TEST_F(ApiTest, ChangesControlOnceForARequestSentTwice) {
@@ -797,10 +813,7 @@ TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
     request.mutable_header()->set_request_id(std::format("{:016}", revision));
     request.set_base_revision(revision);
     *request.mutable_ops(0)->mutable_set()->mutable_binding() = target(14 + revision);
-    zenoh::Session::GetOptions options;
-    options.payload = request.SerializeAsString();
-    edits.push_back(api.session().get(zenoh::KeyExpr{kPrefix + "tree/edit"}, "",
-                                      zenoh::channels::FifoChannel{1}, std::move(options)));
+    edits.push_back(send("tree/edit", request));
   }
   const auto sent = std::chrono::steady_clock::now();
   const auto stopped =
@@ -829,19 +842,50 @@ TEST_F(ApiTest, RefusesALargeRequestWithoutReadingIt) {
       << refused.header().message();
   binding.set_key(std::string(1'000'000, 'k'));  // under it: read, and refused by the compiler
   EXPECT_EQ(edit(route, {set(3, binding)}, 1).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  // What the Core never looks at counts too, as it is held until the reply.
+  for (const bool attached : {true, false}) {
+    const std::string extra(300, 'x');
+    zenoh::Session::GetOptions options;
+    if (attached) {
+      options.attachment = extra;
+    }
+    const auto replies =
+        api.session().get(zenoh::KeyExpr{kPrefix + "catalog/nodes"}, attached ? "" : extra,
+                          zenoh::channels::FifoChannel{1}, std::move(options));
+    EXPECT_EQ(received<msg::ListNodesReply>(replies).header().message(),
+              "the request is 300 bytes, and catalog/nodes takes at most 256");
+  }
   EXPECT_FALSE(query<msg::EditTreeReply>(zenoh::KeyExpr{kPrefix + "tree/edit"},
                                          std::string(17'000'000, 'x')));  // Zenoh drops this one
   EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().state(),
             msg::MISSION_STATE_RUNNING);
 }
 
+// Enough threads that receive and that send, so that a few clients that stop reading do not hold up
+// a stop.
+TEST_F(ApiTest, ReceivesAndSendsOnSixteenThreadsEach) {
+  std::map<std::string, int> threads;
+  for (const auto& thread :
+       std::filesystem::directory_iterator{std::format("/proc/{}/task", core.pid)}) {
+    std::string name;
+    std::getline(std::ifstream{thread.path() / "comm"} >> std::ws, name);
+    ++threads[name.substr(0, 3)];
+  }
+  EXPECT_EQ(threads["rx-"], 16);
+  EXPECT_EQ(threads["tx-"], 16);
+}
+
 // There is always a way to stop the robot: neither a payload that is no request nor one that is too
-// large prevents it.
+// large prevents it, nor a client that gives all its stops one request ID.
 TEST_F(ApiTest, StopsWhateverTheRequestCarries) {
   const std::uint32_t route = library_id("route");
   msg::StopMissionRequest large;
   large.mutable_header()->set_client_id(std::string(300, 'c'));
-  for (const std::string& payload : {std::string{"\xff\xff\xff"}, large.SerializeAsString()}) {
+  msg::StopMissionRequest same;
+  same.mutable_header()->set_client_id(client);
+  same.mutable_header()->set_request_id(std::string(16, 's'));
+  for (const std::string& payload : {std::string{"\xff\xff\xff"}, large.SerializeAsString(),
+                                     same.SerializeAsString(), same.SerializeAsString()}) {
     EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
     const auto stopped =
         query<msg::StopMissionReply>(zenoh::KeyExpr{kPrefix + "execution/stop"}, payload);

@@ -95,6 +95,24 @@ TEST_F(TreesTest, AppliesAllOpsOfAnEditOrNone) {
   EXPECT_EQ(reply.assigned(0), 3);  // the refused edit used up no ID
 }
 
+// Each insert alone is allowed, and the tree stays small. The work of all of them is what counts.
+TEST_F(TreesTest, RefusesAnEditThatAddsTooManyNodesThoughItTakesThemAwayAgain) {
+  msg::EditTreeRequest request;
+  request.set_library_id(mission);
+  request.set_base_revision(1);
+  for (int times = 0; times < 2; ++times) {
+    msg::InsertNode& insert = *request.add_ops()->mutable_insert();
+    insert.set_parent(1);
+    insert.mutable_node()->set_type("Sequence");
+    for (int leg = 0; leg < 6000; ++leg) {
+      insert.mutable_node()->add_children()->set_type("Leg");
+    }
+    request.add_ops()->mutable_remove()->set_node(3);  // the Sequence of the first insert
+  }
+  EXPECT_FALSE(trees.edit(request, reply));
+  EXPECT_EQ(reply.header().message(), "insert: an edit adds at most 10000 nodes");
+}
+
 TEST_F(TreesTest, DropsTheEditsOfAMissionSavedAgainUnlessItFlies) {
   const auto edit = add_legs({1});
   if (!edit) {

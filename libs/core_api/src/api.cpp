@@ -83,18 +83,15 @@ struct TickSide {
            const std::string& prefix, std::shared_ptr<Exchange> meeting)
       : flight{boot, fallback},
         exchange{std::move(meeting)},
-        summaries{publisher(session, prefix + "status/summary", msg::Summary{},
-                            zenoh::Priority::Z_PRIORITY_DATA_HIGH)},
-        events{publisher(session, prefix + "status/events", msg::ChangeEventBatch{},
-                         zenoh::Priority::Z_PRIORITY_DATA)} {
+        summaries{publisher(session, prefix + "status/summary", msg::Summary{})},
+        events{publisher(session, prefix + "status/events", msg::ChangeEventBatch{})} {
     exchange->publish({}, snapshot());
   }
 
+  // Both have one priority, so that Zenoh keeps the order: a summary comes after what it sums up.
   static zenoh::Publisher publisher(const zenoh::Session& session, const std::string& key,
-                                    const google::protobuf::Message& message,
-                                    zenoh::Priority priority) {
+                                    const google::protobuf::Message& message) {
     zenoh::Session::PublisherOptions options;
-    options.priority = priority;
     options.encoding = api::encoding(message);
     return session.declare_publisher(zenoh::KeyExpr{key}, std::move(options));
   }
@@ -111,9 +108,9 @@ struct TickSide {
   }
 
   [[nodiscard]] std::shared_ptr<const msg::GetMissionStateReply> snapshot() const {
-    auto taken = std::make_shared<msg::GetMissionStateReply>();
-    *taken->mutable_summary() = flight.summary();
-    return taken;
+    auto now = std::make_shared<msg::GetMissionStateReply>();
+    flight.show(*now);
+    return now;
   }
   // Sends the tick's change events if it has any, and the summary if it is due. Then the clients
   // whose orders it took get their replies, so that what they read next is at least as new.
@@ -129,7 +126,10 @@ struct TickSide {
       published = summary;
       summarized = now;
     }
-    exchange->publish(std::exchange(taken, {}), batch.events_size() > 0 ? snapshot() : nullptr);
+    // Not every order that changes the mission makes an event: a stop just before the fallback
+    // tree's first tick makes none.
+    const bool changed = batch.events_size() > 0 || !taken.empty();
+    exchange->publish(std::exchange(taken, {}), changed ? snapshot() : nullptr);
   }
 
   api::Flight flight;
