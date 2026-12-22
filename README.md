@@ -195,6 +195,7 @@ has how every type is written.
 | `apps/poseidon-core/` | The runtime executable |
 | `libs/core_engine/` | The engine and the plugin loader |
 | `libs/core_library/` | The mission library: revisions, pins, `save` and the folder that keeps them |
+| `libs/core_team/` | The frame that Cores exchange over a link |
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
 | `plugins/example/` | The plugins of the docs site's guide, to copy: the smallest one, and a winch with its own Io. Not in the image |
 | `plugins/sim/` | The simulated vehicle, underwater or on the surface, prebuilt into the image. See `docs/platform.md` |

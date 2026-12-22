@@ -119,3 +119,9 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | `Drift` on a vehicle that must move to turn | Its propeller stops inside the area, so it cannot hold a depth against its own buoyancy. It drives again once 1 m off | It never stops, and flies a circle |
 | A platform that does not know the current | Leaves `nav.current` out, and behaviors take still water without a word | Every platform must report one, 0 if it cannot tell |
 | The HoloOcean bridge's JSON | `"start": [north, east, depth]` stays a list: the bridge is Python and reads no Forge type | A second reader of type descriptions for one field |
+
+## Links
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| A Core with links and no `state` folder | Will not start, once values travel (#50): without a count of its starts its newest values can be taken for old | Take the run number from the clock, which a robot without one gets wrong |
