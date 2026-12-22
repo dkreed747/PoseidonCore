@@ -175,6 +175,7 @@ struct ApiSide {
     command(&ApiSide::edit);
     command(&ApiSide::start);
     command(&ApiSide::save);
+    command(&ApiSide::remove);
     read<msg::GetMissionStateRequest, msg::GetMissionStateReply>(*this, &ApiSide::state);
     thread = std::jthread{
         [this, beat = std::move(beat)](const std::stop_token& ended) { answer(ended, beat); }};
@@ -420,6 +421,12 @@ struct ApiSide {
   std::optional<Step<msg::SaveTreeReply>> save(const msg::SaveTreeRequest& request,
                                                msg::SaveTreeReply& reply) {
     trees.save(request, reply, api::running(exchange->snapshot()->summary()));
+    return std::nullopt;
+  }
+
+  std::optional<Step<msg::DeleteTreeReply>> remove(const msg::DeleteTreeRequest& request,
+                                                   msg::DeleteTreeReply& reply) {
+    trees.erase(request, reply, api::running(exchange->snapshot()->summary()));
     return std::nullopt;
   }
 

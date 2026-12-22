@@ -135,15 +135,17 @@ PLATFORM=surface.yaml docker compose -f deploy/compose.yaml up --build
 A saved tree is a mission or a subtree, and every content it ever had is a revision, `demo@3fa9c2`.
 Add one with `poseidon save`, or put its `.yaml` in `deploy/trees/`, mounted at
 `/var/lib/poseidon/trees`: the Core saves the files there when it starts. Revisions are kept in
-`library/` of the platform file's `state` folder. While a file is in `deploy/trees/`, its name means
-that file, so an older one put back is the newest again. A file that is refused or does not compile
-holds its name too: a start says what is wrong, and older revisions start by `name@hash`. A file
-whose `tree:` cannot be read has the name of the file. What you `save` over it stays the newest
-until the file changes. Edits (`set`, `insert`, `remove`) last until the Core restarts. A mission
-uses a saved subtree as a node, by its name, or by `name@hash`, as `trees` prints it, for one
-revision. A headless run and the fallback tree know names only, and only the files. `POSEIDON_TREES`
-points Core at another directory. The file format is in
-`libs/core_yaml/include/poseidon/core/yaml.hpp`.
+`library/` of the platform file's `state` folder, 256 at most: the oldest that nothing needs goes.
+`poseidon trees` lists what each name means, and `trees --all` every revision. While a file is in
+`deploy/trees/`, its name means that file, so an older one put back is the newest again. A file that
+is refused or does not compile holds its name too: a start says what is wrong, and older revisions
+start by `name@hash`. A file whose `tree:` cannot be read has the name of the file. What you `save`
+over it stays the newest until the file changes. Take a file away, and at the next start its name
+means nothing: its revisions still start by `name@hash`, and `poseidon delete <name>` removes them.
+Edits (`set`, `insert`, `remove`) last until the Core restarts. A mission uses a saved subtree as a
+node, by its name, or by `name@hash`, as `trees` prints it, for one revision. A headless run and the
+fallback tree know names only, and only the files. `POSEIDON_TREES` points Core at another
+directory. The file format is in `libs/core_yaml/include/poseidon/core/yaml.hpp`.
 
 | Command | Does |
 | --- | --- |

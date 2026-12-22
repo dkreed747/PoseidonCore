@@ -183,10 +183,8 @@ struct Cli {
   // The saved trees' names, by library ID. A revision that is not its name's newest has its hash.
   std::map<std::uint32_t, std::string> names() {
     std::map<std::uint32_t, std::string> names;
-    std::string last;
     for (const msg::SavedTree& tree : library()) {
-      names[tree.library_id()] = tree.name() == last ? shown(tree) : tree.name();
-      last = tree.name();
+      names[tree.library_id()] = tree.newest() ? tree.name() : shown(tree);
     }
     return names;
   }
@@ -197,10 +195,15 @@ struct Cli {
     const std::vector<msg::SavedTree> all = library();
     const bool exact = poseidon::tree_name(tree) != tree;
     const auto named = [&](const msg::SavedTree& one) {
-      return one.name() == tree || std::to_string(one.library_id()) == tree ||
+      return (one.name() == tree && one.newest()) || std::to_string(one.library_id()) == tree ||
              (exact && key(one).starts_with(tree));
     };
     const auto found = std::ranges::find_if(all, named);
+    if (found == all.end() && std::ranges::contains(all, tree, &msg::SavedTree::name)) {
+      throw std::runtime_error("the name '" + tree +
+                               "' is gone. `poseidon trees --all` lists the " +
+                               "revisions that are left. They start by name@hash");
+    }
     if (found == all.end()) {
       throw std::runtime_error("no saved tree is '" + tree + "'. `poseidon trees` lists them");
     }
@@ -484,9 +487,35 @@ int types(Cli& cli, Args /*args*/) {
   return 0;
 }
 
-int trees(Cli& cli, Args /*args*/) {
+int trees(Cli& cli, Args args) {
+  const bool all = !args.empty();
   for (const msg::SavedTree& tree : cli.library()) {
-    std::cout << std::format("{}  {}  {}\n", tree.library_id(), word(tree.kind()), shown(tree));
+    if (!all && !tree.newest()) {
+      continue;
+    }
+    std::cout << std::format("{}  {}  {}", tree.library_id(), word(tree.kind()), shown(tree));
+    if (all) {
+      std::cout << (tree.newest() ? "  newest" : "")
+                << (tree.by_hand() ? "  hand-written file" : "")
+                << (tree.revision() > 1 ? "  edited" : "");
+    }
+    std::cout << '\n';
+  }
+  return 0;
+}
+
+int remove_tree(Cli& cli, Args args) {
+  msg::DeleteTreeRequest request;
+  request.set_name(args[0]);
+  const auto reply =
+      cli.call<msg::DeleteTreeReply, msg::DeleteTreeRequest>("library/delete", request);
+  for (const msg::SavedTree& tree : reply.deleted()) {
+    cli.say() << shown(tree)
+              << (tree.revision() > 1 ? " is deleted, with its edits\n" : " is deleted\n");
+  }
+  for (const msg::PinnedTree& kept : reply.kept()) {
+    cli.say() << std::format("{} stays, by its hash only: {} uses it\n", shown(kept.tree()),
+                             shown(kept.pinned_by()));
   }
   return 0;
 }
@@ -512,7 +541,7 @@ int get_file(Cli& cli, Args args) {
   if (tree.hash().empty()) {
     throw std::runtime_error("the file of '" + args[0] +
                              "' does not compile, so it is not saved. " +
-                             "If older revisions are, `poseidon trees` has their name@hash");
+                             "If older revisions are, `poseidon trees --all` has their name@hash");
   }
   msg::GetSavedTreeRequest request;
   request.set_hash(tree.hash());
@@ -882,11 +911,15 @@ constexpr std::array kCommands{
     Command{"nodes", nodes, "lists the node types a tree can use, with their ports"},
     Command{"types", types,
             "lists the structs and enums a port takes, with their fields and defaults"},
-    Command{"trees", trees,
-            "lists the saved trees, newest revision first: library ID, which holds until the\n"
-            "                          Core restarts, kind, name@hash"},
+    Command{
+        "trees [--all]", trees,
+        "lists the newest revision of each saved tree: library ID, which holds until the\n"
+        "                          Core restarts, kind, name@hash. --all lists every revision,\n"
+        "                          the newest first, and says which the hand-written file holds"},
     Command{"save <file>", save, "saves a mission file as the newest revision of its tree"},
     Command{"get <tree>", get_file, "prints the mission file of a saved tree, as `save` takes it"},
+    Command{"delete <name>", remove_tree,
+            "deletes a saved tree with all its revisions, but for those another tree uses"},
     Command{"start <tree> [--watch]", start,
             "starts a saved mission, by name, name@hash or ID. --watch follows it to its end"},
     Command{"stop", stop, "stops the mission, or the fallback tree. The operator's stop"},

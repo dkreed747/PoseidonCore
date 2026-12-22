@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "poseidon/core/disk.hpp"
@@ -17,6 +18,10 @@
 
 namespace poseidon {
 namespace {
+
+// The last part of a file's name when no client gave the tree its name.
+constexpr std::string_view kFile = "file";
+constexpr std::string_view kNobody = "nobody";
 
 // The bytes that `hex` wrote.
 std::string from_hex(const std::string& text) {
@@ -34,41 +39,55 @@ struct FolderStore::File {
   Revision revision;
   std::uint64_t place = 0;
   std::string over;
+  Namer namer = Namer::Client;
 };
 
 std::vector<FolderStore::File> FolderStore::files() const {
   static const std::regex kName{
-      R"(([A-Za-z0-9_-]+)\.([0-9]{1,18})\.([0-9a-f]{64})(?:\.([0-9a-f]{64}))?\.yaml)"};
+      R"(([A-Za-z0-9_-]+)\.([0-9]{1,18})\.([0-9a-f]{64})(?:\.([0-9a-f]{64}|file|nobody))?\.yaml)"};
   std::vector<File> found;
   for (const auto& entry : std::filesystem::directory_iterator{folder_}) {
     const std::string name = entry.path().filename().string();
     if (std::smatch part; std::regex_match(name, part, kName)) {
+      const std::string last = part[4];
+      Namer namer = Namer::Client;
+      if (last == kFile) {
+        namer = Namer::File;
+      } else if (last == kNobody) {
+        namer = Namer::Nobody;
+      }
       found.push_back({.path = entry.path(),
                        .revision = {.name = part[1], .hash = from_hex(part[3])},
                        .place = std::stoull(part[2]),
-                       .over = from_hex(part[4])});
+                       .over = namer == Namer::Client ? from_hex(last) : "",
+                       .namer = namer});
     }
   }
-  std::ranges::sort(found, {}, &File::place);
+  // Folders from before one count ran through all names have places that two names share.
+  std::ranges::sort(found, {}, [](const File& file) { return std::pair{file.place, file.path}; });
   return found;
 }
 
 void FolderStore::put(const Kept& kept) {
-  const auto& [revision, text, over] = kept;
+  const auto& [revision, text, over, namer] = kept;
   if (std::filesystem::create_directories(folder_)) {
     sync(std::filesystem::absolute(folder_).parent_path());
   }
   const std::vector<File> before = files();
-  std::uint64_t place = 1;
+  std::uint64_t place = before.empty() ? 1 : before.back().place + 1;
   for (const File& file : before) {
     if (file.revision.name == revision.name) {  // the last is the newest
-      place = file.place + (file.revision == revision && file.over == over ? 0 : 1);
+      const bool same = file.revision == revision && file.over == over && file.namer == namer;
+      place = same ? file.place : before.back().place + 1;
     }
+  }
+  std::string last = over.empty() ? "" : "." + hex(over);
+  if (namer != Namer::Client) {
+    last = std::format(".{}", namer == Namer::File ? kFile : kNobody);
   }
   // What was there is replaced and not trusted, so a save mends a damaged file.
   const std::filesystem::path path =
-      folder_ / std::format("{}.{}.{}{}.yaml", revision.name, place, hex(revision.hash),
-                            over.empty() ? "" : "." + hex(over));
+      folder_ / std::format("{}.{}.{}{}.yaml", revision.name, place, hex(revision.hash), last);
   const bool known = std::filesystem::exists(path);
   replace(path, text);
   std::error_code ignored;
@@ -87,6 +106,18 @@ void FolderStore::put(const Kept& kept) {
   }
 }
 
+void FolderStore::remove(const std::vector<Revision>& gone) {
+  if (gone.empty()) {
+    return;
+  }
+  for (const File& file : files()) {
+    if (std::ranges::contains(gone, file.revision)) {
+      std::filesystem::remove(file.path);
+    }
+  }
+  sync(folder_);
+}
+
 std::vector<Store::Kept> FolderStore::read() const {
   std::vector<Kept> all;
   if (!std::filesystem::exists(folder_)) {
@@ -98,7 +129,8 @@ std::vector<Store::Kept> FolderStore::read() const {
         std::filesystem::file_size(file.path) <= kMaxText) {
       text << std::ifstream{file.path}.rdbuf();
     }
-    all.push_back({.revision = file.revision, .text = text.str(), .over = file.over});
+    all.push_back(
+        {.revision = file.revision, .text = text.str(), .over = file.over, .namer = file.namer});
   }
   return all;
 }

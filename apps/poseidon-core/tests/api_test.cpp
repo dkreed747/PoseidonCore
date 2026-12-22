@@ -1374,6 +1374,39 @@ TEST_F(SaveTest, RefusesAFileThatChangedAndIsBrokenAsBefore) {
   EXPECT_TRUE(refused.header().message().contains("roots")) << refused.header().message();
 }
 
+TEST_F(SaveTest, DeletesAMissionForGoodUnlessItFliesOrHasAFile) {
+  const auto erase = [this](const std::string& name) {
+    msg::DeleteTreeRequest request;
+    request.set_name(name);
+    return ask<msg::DeleteTreeReply>("library/delete", request);
+  };
+  EXPECT_EQ(erase("route").header().code(), msg::RESULT_CODE_NOT_WRITABLE);
+  EXPECT_EQ(erase("nowhere").header().code(), msg::RESULT_CODE_NOT_FOUND);
+  std::string file = get(revisions("route").at(0).hash()).file();
+  file.replace(file.find("route"), 5, "tour");
+  const auto saved = save(file);
+  ASSERT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
+  EXPECT_EQ(start(saved.tree().library_id()).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(erase("tour").header().code(), msg::RESULT_CODE_BUSY);
+  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  client = kOther;
+  control(kOther);
+  client = kClient;
+  EXPECT_EQ(erase("tour").header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+  client = kOther;
+  const auto deleted = erase("tour");
+  EXPECT_EQ(deleted.header().code(), msg::RESULT_CODE_OK) << deleted.header().message();
+  EXPECT_EQ(deleted.deleted_size(), 1);
+  EXPECT_EQ(start(saved.tree().library_id()).header().code(), msg::RESULT_CODE_NOT_FOUND);
+
+  kill(core.pid, SIGTERM);
+  EXPECT_EQ(core.ended(), 0);
+  next_core = std::make_unique<Core>(site);
+  state_where([](const msg::Summary& /*any*/) { return true; });
+  EXPECT_TRUE(revisions("tour").empty());
+  EXPECT_EQ(revisions("route").size(), 1);
+}
+
 // A fallback tree that ends the Core every time is flown three times, not forever.
 TEST_F(RestartTest, StaysIdleWhenTheCoreKeepsRestarting) {
   fly();
