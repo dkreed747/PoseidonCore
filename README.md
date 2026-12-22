@@ -159,7 +159,7 @@ points Core at another directory. The file format is in
 
 ## Write a plugin
 
-A plugin is a shared library that registers node classes and platform I/O in one
+A plugin is a shared library that registers node classes, platform I/O and links in one
 `POSEIDON_PLUGIN` block. It links only Forge. The docs site's guide goes from an empty folder to a
 tested plugin in a running Core, `docs/site/first-plugin.rst`. In short:
 
@@ -186,8 +186,8 @@ std::string_view above_zero(const poseidon::Value& value) {
 }
 ```
 
-The contracts are four headers in `libs/forge/include/poseidon/`: `value.hpp`, `node.hpp`,
-`io.hpp` and `registry.hpp`. `node_test.hpp` beside them is for tests. Forge knows no vehicle: the keys and types a vehicle's Ios and behaviors share are a domain header, such as `plugins/marine/include/marine/platform.hpp` with `marine::LocalPosition2D` (link `Poseidon::marine`, see `docs/platform.md`). In the Poseidon Plugins container, copy `plugins/example/` and build
+The contracts are five headers in `libs/forge/include/poseidon/`: `value.hpp`, `node.hpp`,
+`io.hpp`, `link.hpp` and `registry.hpp`. `node_test.hpp` beside them is for tests. Forge knows no vehicle: the keys and types a vehicle's Ios and behaviors share are a domain header, such as `plugins/marine/include/marine/platform.hpp` with `marine::LocalPosition2D` (link `Poseidon::marine`, see `docs/platform.md`). In the Poseidon Plugins container, copy `plugins/example/` and build
 it on its own:
 
 ```sh
@@ -206,9 +206,9 @@ has how every type is written.
 | `apps/poseidon-core/` | The runtime executable |
 | `libs/core_engine/` | The engine and the plugin loader |
 | `libs/core_library/` | What outlives the Core. The mission library: revisions, pins, `save` and the folder that keeps them. The restart record |
-| `libs/core_team/` | The frame that Cores exchange over a link |
+| `libs/core_team/` | The links to other robots, and the frame that crosses them |
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
-| `plugins/example/` | The plugins of the docs site's guide, to copy: the smallest one, and a winch with its own Io. Not in the image |
+| `plugins/example/` | The plugins of the docs site's guide, to copy: the smallest one, a winch with its own Io, and a link. Not in the image |
 | `plugins/sim/` | The simulated vehicle, underwater or on the surface, prebuilt into the image. See `docs/platform.md` |
 | `plugins/holoocean/` | A vehicle in HoloOcean: the platform adapter and the bridge beside the simulator. Not in the image |
 | `plugins/marine/` | The marine domain: the header of keys and types that the plugins of every vehicle at sea share. Not loaded by the Core |

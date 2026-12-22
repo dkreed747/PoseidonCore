@@ -69,6 +69,7 @@ To look something up: the reference of :doc:`Forge <forge/nodes>` and of the :do
    guide/values
    guide/progress
    guide/io
+   guide/link
    guide/fly
 
 .. toctree::
@@ -87,6 +88,7 @@ To look something up: the reference of :doc:`Forge <forge/nodes>` and of the :do
    forge/ports
    forge/types
    forge/io
+   forge/link
    forge/plugin
    forge/testing
    forge/core
