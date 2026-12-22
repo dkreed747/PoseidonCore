@@ -331,6 +331,8 @@ class In : detail::Fixed {
   // T. A value that the port's check refuses still does. To act on each new value once, keep the
   // tick of the last one in a plain member that on_start sets to 0. Each run then takes the value
   // it finds on the key once. Not in a State: ticks count from 1 again after a restart.
+  // Only an action has on_start, which also runs when a live edit changes its ports. In any other
+  // node the first look after such an edit may take a new value for the last one.
   //   const auto fix = fix_.sample(ctx);
   //   if (fix.value != nullptr && fix.tick != last_) {
   //     last_ = fix.tick;

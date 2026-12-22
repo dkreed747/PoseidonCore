@@ -104,6 +104,14 @@ struct Look : Action {
     return Status::Running;
   }
 };
+// Commands once.
+struct Command : Condition {
+  Out<double> speed{this, "speed", "", Ref{"example.speed"}};
+  bool evaluate(TickContext& ctx) override {
+    speed.set(ctx, 3);
+    return true;
+  }
+};
 struct Needs : Action {
   In<double> at{this, "at", ""};
   Status on_tick(TickContext& ctx) override {
@@ -149,6 +157,7 @@ struct Freshness : testing::Test {
     });
     registry.add<CountFixes>("CountFixes", "");
     registry.add<Again>("Again", "");
+    registry.add<Command>("Command", "");
     registry.add<Look>("Look", "");
     registry.add<Needs>("Needs", "");
     registry.add<Sum>("Sum", "");
@@ -163,16 +172,23 @@ struct Freshness : testing::Test {
           }
         });
   }
-  void start(std::string type, std::map<std::string, Binding, std::less<>> ports,
-             std::vector<NodeDef> children = {}) const {
+  // A tree whose root has the id 1, so that a live edit knows it again.
+  [[nodiscard]] Tree compiled(std::string type, std::map<std::string, Binding, std::less<>> ports,
+                              std::vector<NodeDef> children = {}) const {
     auto tree = compile({.name = "test",
                          .keys = {{"total", Type::Float}, {"count", Type::Int}},
                          .root = {.type = std::move(type),
                                   .ports = std::move(ports),
-                                  .children = std::move(children)}},
+                                  .children = std::move(children),
+                                  .id = 1}},
                         registry);
-    ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
-    ASSERT_TRUE(engine->start(*std::move(tree), true));
+    EXPECT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
+    return std::move(tree).value_or(Tree{});
+  }
+  void start(std::string type, std::map<std::string, Binding, std::less<>> ports,
+             std::vector<NodeDef> children = {}) const {
+    ASSERT_TRUE(
+        engine->start(compiled(std::move(type), std::move(ports), std::move(children)), true));
   }
   // One tick a second. What the node, or the engine for it, said in it.
   std::string tick() {
@@ -208,6 +224,15 @@ TEST_F(Freshness, ALiteralIsAlwaysFreshAndAFailsafeWasNeverWritten) {
   start("Look", {});
   EXPECT_EQ(tick(), "- age inf tick 0 unbound");
   start("Look", {{"at", Ref{"example.speed"}}});
+  EXPECT_EQ(tick(), "0 age inf tick 0");
+}
+
+TEST_F(Freshness, AFailsafeHasNoAgeAlsoAfterACommandThatExpired) {
+  start("Sequence", {},
+        {{.type = "Command", .ports = {}, .children = {}},
+         {.type = "Look", .ports = {{"at", Ref{"example.speed"}}}, .children = {}}});
+  EXPECT_EQ(tick(), "3 age 0.0 tick 2");
+  EXPECT_EQ(tick(), "3 age 1.0 tick 2");
   EXPECT_EQ(tick(), "0 age inf tick 0");
 }
 
@@ -266,6 +291,17 @@ TEST_F(Freshness, EachRunCountsFromNothingAndTakesTheFixItFinds) {
   engine->push("example.fix", 7.0);
   tick();
   EXPECT_EQ(keys.at("count"), Value{1});
+}
+
+TEST_F(Freshness, ALiteralThatALiveEditChangesIsNewAgain) {
+  start("CountFixes", {{"fix", 7.0}, {"count", Ref{"count"}}});
+  tick();
+  tick();
+  EXPECT_EQ(keys.at("count"), Value{1});
+  ASSERT_TRUE(engine->edit(compiled("CountFixes", {{"fix", 9.0}, {"count", Ref{"count"}}})));
+  tick();
+  tick();
+  EXPECT_EQ(keys.at("count"), Value{2});
 }
 
 TEST_F(Freshness, ABatchGivesEveryPingToOneTick) {
