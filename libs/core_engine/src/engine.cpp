@@ -424,12 +424,20 @@ void Engine::claim(std::size_t slot, std::size_t node) {
   }
   const std::size_t before = commander->second;
   const std::size_t parent = common(before, node);
-  // `before` is in its own tick, or it runs on. Or it has ended, beside this one and not before it:
-  // refused too, so that it does not matter which of the two a Parallel ticks first.
+  // Refused while `before` runs, or is above this node and so in its own tick. Under a Parallel
+  // also when it has ended, so that the order of the children does not matter.
   if (parent == before || live_.at(before).status == Status::Running ||
       tree_.nodes.at(parent).manifest->name == "Parallel") {
-    throw std::runtime_error(
-        std::format("command key '{}' was written twice in one tick", board_.slot(slot).key.name));
+    const std::string& key = board_.slot(slot).key.name;
+    if (before == node) {
+      throw std::runtime_error(std::format("command key '{}' was written twice in one tick", key));
+    }
+    const auto named = [this](std::size_t index) {  // as the compiler names a node
+      const Tree::Node& which = tree_.nodes.at(index);
+      return std::format("node {} ({})", which.id != 0 ? which.id : index, which.manifest->name);
+    };
+    throw std::runtime_error(std::format("{} cannot command key '{}': {} commanded it in this tick",
+                                         named(node), key, named(before)));
   }
   commander->second = node;
 }

@@ -157,11 +157,13 @@ What `successes` does to a `Parallel` of three children:
   may write the key too, and the Io gets the last value. So two survey legs in a row fly.
   `EngineTest.ACommandPassesToTheNextNodeInTheTickInWhichItsWriterEnds`,
   `EngineTest.ANodeThatTookACommandOverKeepsItWhileItRuns`
-- Any other second write in a tick throws, which fails the node that made it. Two children of a
-  `Parallel` cannot both write one setpoint, whichever comes first and also if one of them has ended.
+- Any other second write in a tick throws, which fails the node that made it, and the fault names both nodes. Two
+  children of a `Parallel` cannot both write one setpoint, whichever comes first and also if one of
+  them has ended.
   `EngineTest.TwoChildrenOfAParallelClashOverACommandInEitherOrder`,
   `EngineTest.ANodeThatRunsOnKeepsItsCommandUnderAnyComposite`,
-  `EngineTest.ANodeCommandsAKeyOnceATickHoweverOftenItIsRun`
+  `EngineTest.ANodeCommandsAKeyOnceATickHoweverOftenItIsRun`,
+  `EngineTest.ARefusedCommandNamesBothNodes`
 
 ## A mission's life
 
@@ -207,5 +209,6 @@ flowchart LR
 | A bound on how long one node may run | The watchdog bounds the whole tick |
 | That samples pushed together are latched together | Each key is latched alone |
 | That two running nodes which command one key in alternate ticks are refused | Only the writes of one tick are compared (#241) |
+| That a clash does not depend on the order of children, in a plugin's own composite that runs them together | While a child runs, siblings ticked after it cannot command its keys. Once it has ended, also in the tick of its write, they can. Under a `Parallel` the order does not matter |
 | That a node is destroyed when its run ends | It is kept until the next tree starts. Release things in `on_stop` |
 | Progress across a restart | The Core knows only that a mission was interrupted (#35) |
