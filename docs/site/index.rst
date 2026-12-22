@@ -39,6 +39,8 @@ Write                             To                                   In
 A client                          Start, follow and stop a mission     :doc:`Python <client/first>` or :doc:`C++ <client/cpp>`
 ================================  ===================================  =======================================================
 
+To save, fly, change and stop a mission from the command line: :doc:`guide/operate`.
+
 To look something up: the reference of :doc:`Forge <forge/nodes>` and of the :doc:`API <client/reference>`.
 
 .. toctree::
@@ -51,6 +53,12 @@ To look something up: the reference of :doc:`Forge <forge/nodes>` and of the :do
    guide/subtrees
    guide/fallback
    guide/refusals
+
+.. toctree::
+   :hidden:
+   :caption: Fly a mission
+
+   guide/operate
 
 .. toctree::
    :hidden:
