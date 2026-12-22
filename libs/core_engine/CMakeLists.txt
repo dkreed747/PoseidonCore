@@ -1,6 +1,6 @@
 # The engine: blackboard, compiler, tick cycle, the built-in composites and the event stream.
-add_library(core_engine STATIC src/blackboard.cpp src/compiler.cpp src/composites.cpp src/engine.cpp
-  src/expand.cpp src/loader.cpp)
+add_library(core_engine STATIC src/binding.cpp src/blackboard.cpp src/compiler.cpp src/composites.cpp
+  src/engine.cpp src/expand.cpp src/loader.cpp)
 add_library(Poseidon::core_engine ALIAS core_engine)
 target_include_directories(core_engine PUBLIC include)
 target_link_libraries(core_engine PUBLIC Poseidon::forge PRIVATE ${CMAKE_DL_LIBS})

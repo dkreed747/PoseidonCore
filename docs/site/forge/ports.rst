@@ -23,3 +23,10 @@ Bindings and checks
 .. doxygenstruct:: poseidon::Ref
 
 .. doxygentypedef:: poseidon::Check
+
+What a node remembers
+---------------------
+
+.. doxygenclass:: poseidon::State
+
+.. doxygenenum:: poseidon::Lasts

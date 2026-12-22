@@ -17,11 +17,11 @@ namespace survey {
 enum class Gait : std::uint8_t { Transit, Survey };
 POSEIDON_ENUM(Gait, "survey.Gait", Transit, Survey)
 struct Point {
-  double north = 0;
-  double east = 0;
-  double depth = 0;
+  double x = 0;
+  double y = 0;
+  double z = 0;
 };
-POSEIDON_STRUCT(Point, "survey.Point", north, east, depth)
+POSEIDON_STRUCT(Point, "survey.Point", x, y, z)
 struct Plan {
   std::vector<Point> route;
   Gait gait = Gait::Transit;
@@ -55,7 +55,7 @@ Registry make_registry() {
       .name = "GoTo",
       .kind = Kind::Action,
       .description = "",
-      .ports = {in("target", type_of<Floats>(), "north, east, depth in metres"),
+      .ports = {in("target", type_of<Floats>(), "x, y, z in metres"),
                 in("speed", Type::Float, "m/s", 1.0), in("tries", Type::Int, "", std::int64_t{1}),
                 in("note", Type::String, "", std::string{}), out("done", Type::Bool, ""),
                 in("plan", type_of<std::optional<survey::Plan>>(), "")},
@@ -138,7 +138,7 @@ TEST(Yaml, LiteralsKeepTheirType) {
                                   List{},
                                   List{1, -0.5, 1e-7, "$x", true, List{2}},
                                   Record{},
-                                  Record{{"at", Record{{"north", 1.5}}}, {"lap", Value{}}}};
+                                  Record{{"at", Record{{"x", 1.5}}}, {"lap", Value{}}}};
   TreeDef def{.name = "literals", .keys = {}, .root = {.type = "Any", .ports = {}, .children = {}}};
   for (std::size_t index = 0; index < values.size(); ++index) {
     def.root.ports.emplace("p" + std::to_string(index), values.at(index));
@@ -163,14 +163,14 @@ root:
     - type: Sequence
       children:
         - type: GoTo
-          ports: { target: { north: $north }, note: [$note], plan: { [1, 2]: 3 } }
+          ports: { target: { x: $x }, note: [$note], plan: { [1, 2]: 3 } }
         - ports: { speed: 2 }
 )");
   ASSERT_FALSE(def.has_value());
   EXPECT_EQ(def.error(),
             (std::vector<std::string>{
                 "line 7: node 1 (GoTo): has a bad field 'port'",
-                "line 11: node 3 (GoTo): port 'target' has $north" + kInside,
+                "line 11: node 3 (GoTo): port 'target' has $x" + kInside,
                 "line 11: node 3 (GoTo): port 'note' has $note" + kInside,
                 "line 11: node 3 (GoTo): port 'plan' has a field whose name is not a word",
                 "line 12: node 4 (): has no 'type'"}));
@@ -186,7 +186,7 @@ root:
   ports:
     target: [1, 2, 3]
     plan:
-      route: [{ north: 60, east: 40 }, { depth: 5 }]
+      route: [{ x: 60, y: 40 }, { z: 5 }]
       gait: Survey
       dwell: 90s
       start: 2026-12-16T05:19:17.5Z
@@ -204,7 +204,7 @@ root:
   ASSERT_TRUE(tree.has_value()) << tree.error().front();
   const Value plan = std::get<Stored>(tree->nodes.at(0).ports.at(5)).value();
   EXPECT_EQ(to_text(plan),
-            "{route: [{north: 60.0, east: 40.0, depth: 0.0}, {north: 0.0, east: 0.0, depth: 5.0}], "
+            "{route: [{x: 60.0, y: 40.0, z: 0.0}, {x: 0.0, y: 0.0, z: 5.0}], "
             "gait: \"Survey\", dwell: 90s, start: 2026-12-16T05:19:17.5Z, "
             "owner: 123e4567-e89b-12d3-a456-426614174000}");
   EXPECT_EQ(from_value<std::optional<survey::Plan>>(plan).value_or(survey::Plan{}).dwell,
@@ -232,9 +232,8 @@ TEST(Yaml, ALiteralThatDoesNotFitNamesTheFieldAndWhatItHeld) {
     const auto tree = compile(*def, registry);
     return tree ? "" : tree.error().front();
   };
-  EXPECT_EQ(
-      refused("{ route: [{ north: 1 }, { north: far }] }"),
-      "node 0 (GoTo): port 'plan' field 'route[1].north' holds \"far\", not the float wanted");
+  EXPECT_EQ(refused("{ route: [{ x: 1 }, { x: far }] }"),
+            "node 0 (GoTo): port 'plan' field 'route[1].x' holds \"far\", not the float wanted");
   EXPECT_EQ(refused("{ gait: Jog }"),
             "node 0 (GoTo): port 'plan' field 'gait' holds \"Jog\", not one of survey.Gait: "
             "Transit, Survey");

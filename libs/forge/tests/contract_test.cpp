@@ -33,6 +33,10 @@ struct FakeContext : TickContext {
   void fault(std::string_view what) override { faults.emplace_back(what); }
   [[nodiscard]] std::size_t child_count() const override { return 0; }
   Status tick_child(std::size_t /*index*/) override { return Status::Failure; }
+  [[nodiscard]] std::optional<Status> child_result(std::size_t /*index*/) const override {
+    return std::nullopt;
+  }
+  void clear_child_results() override {}
 };
 
 std::string_view not_negative(const Value& value) {
@@ -77,6 +81,44 @@ TEST(Action, StartsTicksAndStopsOnceWhenItCompletes) {
   EXPECT_EQ(action.tick(ctx), Status::Success);
   EXPECT_EQ(ctx.ports.at(place(action, "left")).value(), Value{std::int64_t{0}});
   EXPECT_EQ(action.stops, std::vector{StopReason::Completed});
+}
+
+TEST(State, IsClearedSavedAndRestoredInThePlaceItWasDeclared) {
+  struct Survey : Condition {
+    State<int> line{this, 1};
+    State<std::vector<bool>> seen{this};
+    State<std::optional<double>> depth{this, {}, Lasts::Mission};
+    bool evaluate(TickContext& /*ctx*/) override { return true; }
+  };
+  Survey flown;
+  EXPECT_EQ(*flown.line, 1);
+  *flown.line += 6;
+  flown.seen->push_back(true);
+  *flown.depth = 2.5;
+  ASSERT_EQ(flown.states().size(), 3);
+  EXPECT_EQ(flown.states().at(0)->lasts(), Lasts::Run);
+  EXPECT_EQ(flown.states().at(2)->lasts(), Lasts::Mission);
+
+  Survey next;
+  for (std::size_t state = 0; state < 3; ++state) {
+    next.states().at(state)->restore(flown.states().at(state)->save());
+  }
+  EXPECT_EQ(*next.line, 7);
+  EXPECT_EQ(*next.seen, std::vector{true});
+  EXPECT_EQ(*next.depth, 2.5);
+  EXPECT_THROW(next.states().at(0)->restore(Value{"seven"}), std::invalid_argument);
+
+  next.states().at(0)->clear();
+  EXPECT_EQ(*next.line, 1);  // as declared, not zero
+}
+
+TEST(State, IsRefusedWithAnInitialValueThatNoValueCanHold) {
+  struct Huge : Condition {
+    State<std::uint64_t> size{this, std::numeric_limits<std::uint64_t>::max()};
+    bool evaluate(TickContext& /*ctx*/) override { return true; }
+  };
+  Registry registry;
+  EXPECT_THROW(registry.add<Huge>("Huge", ""), std::invalid_argument);
 }
 
 TEST(Action, StopsOnceWithTheReasonWhenPreemptedAndRestartsAfter) {
@@ -128,11 +170,6 @@ TEST(Ports, AreTheNodesManifest) {
                 out("left", Type::Int, "ticks left", Ref{"mission.left"}),
                 in("boom", type_of<std::optional<bool>>(), "throws once set"),
             }));
-  EXPECT_TRUE(may_be_unbound(manifest.ports.at(2)));
-  EXPECT_FALSE(may_be_unbound(manifest.ports.at(0)));
-  EXPECT_TRUE(binds(manifest.ports.at(2), Type::Bool));
-  EXPECT_FALSE(binds(manifest.ports.at(2), Type::Int));
-  EXPECT_FALSE(binds(out("maybe", type_of<std::optional<bool>>(), ""), Type::Bool));
 }
 
 TEST(Ports, ARequiredInputWithNoValueFailsTheNodeByName) {
@@ -251,7 +288,7 @@ TEST(Registry, RejectsDuplicateAndUnusableIo) {
   const auto sim = [&make](std::string name, Key cmd) {
     return IoManifest{.name = std::move(name),
                       .description = "",
-                      .telemetry = {telemetry("nav.speed", Type::Float, "m/s", 1.0)},
+                      .telemetry = {telemetry("example.speed", Type::Float, "m/s", 1.0)},
                       .commands = {std::move(cmd)},
                       .make = make};
   };
@@ -265,10 +302,11 @@ TEST(Registry, RejectsDuplicateAndUnusableIo) {
   EXPECT_THROW(registry.add(std::move(unusable)), std::invalid_argument);
 
   const double nan = std::numeric_limits<double>::quiet_NaN();
-  for (const Key& bad : {command("cmd.speed", Type::Float, "wrong failsafe type", 2.0, Value{true}),
-                         command("cmd.speed", Type::Float, "negative age", -1.0, Value{0.0}),
-                         command("cmd.speed", Type::Float, "no age", nan, Value{0.0}),
-                         command("nav.speed", Type::Float, "also telemetry", 2.0, Value{0.0})}) {
+  for (const Key& bad :
+       {command("cmd.speed", Type::Float, "wrong failsafe type", 2.0, Value{true}),
+        command("cmd.speed", Type::Float, "negative age", -1.0, Value{0.0}),
+        command("cmd.speed", Type::Float, "no age", nan, Value{0.0}),
+        command("example.speed", Type::Float, "also telemetry", 2.0, Value{0.0})}) {
     EXPECT_THROW(registry.add(sim("bad", bad)), std::invalid_argument) << bad.description;
   }
 }

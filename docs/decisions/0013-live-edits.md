@@ -1,6 +1,6 @@
 # ADR 0013: A live edit is three ops on a draft, and the compiler is the only validator
 
-Dec 15, 2026 · @Devon Reed · status: built. Agents made these calls while prototyping and Devon has not reviewed them, but for those marked **D**, which are his
+Dec 15, 2026 · @Devon Reed · status: built. Agents made these calls while prototyping and Devon has not reviewed them, but for those marked **D**, which are his. Rows 6 and 7 replaced Dec 21 (#128)
 
 ```mermaid
 flowchart LR
@@ -18,10 +18,13 @@ Leg 2 runs the whole time and is never stopped.
 | 3 | The Api keeps a draft per mission, made at its first get, edit or start: subtrees expanded, every node numbered. A start flies the draft | A live edit is an edit that happens to find its mission running |
 | 4 | A node ID lives in the draft (`NodeDef::id`), counts up from 1 and is never reused | IDs hold across edits and starts, until the Core restarts |
 | 5 | An inserted node that names a saved subtree is expanded on the way in, and the reply's `assigned` lists every node it became | `tree/edit` and the engine did not change |
-| 6 | `engine.edit(tree)` keeps a node, object and status, when its ID, type and resolved ports are unchanged and its children are unchanged up to the last one it ever ticked | A composite counts its place in children it has ticked. Behind those, a child can come or go without it knowing |
-| 7 | Every other node is new. If it was running, it and all below it are stopped with `StopReason::Edited`, by the engine's own `halt` | One stop path. The parent ticks the child again as a fresh node |
+| 6 | `engine.edit(tree)` keeps every node whose ID and type are in both trees: object, `State`, result, running children. Only a node that was not there is made | The Core holds how each child ended (`ctx.child_result`), so no composite counts its place and a child can come or go anywhere. No op moves a node to another parent (#127) |
+| 6a | A decorator or composite whose ports change runs on and reads the new values in its next tick. A running action is stopped with `Edited` and starts again, with the `State` it had | An action may have read its ports in `on_start`. Clearing its `State` would throw away 57 surveyed lines for a change of speed |
+| 6b | `set` on a node that has finished changes what its next run does, and the reply is still `live`. It is not run again | The leg is flown. To fly it again, insert one |
+| 6c | A child inserted before the running one is next, and the running one is preempted, which clears its `State` | The order of a `Sequence` is the tree's |
+| 7 | A node that is gone, and all below it, is stopped with `StopReason::Edited`, by the engine's own `halt` | One stop path |
 | 8 | The engine reports an `Edited` event after the stops. Events before it use the old tree's indexes, after it the new tree's | The rule `Started` follows. The Api swaps its index-to-ID table on it |
 | 9 | On the wire a live edit is `MissionChanged` RUNNING with cause `EDITED`, the new revision and the client. It voids nothing | A watcher knows to call `tree/get`. Kept IDs still mean what they meant |
 | 10 | An edit has at most 256 ops. The compiler refuses an ID used twice and a tree over `kMaxNodes` or `kMaxDepth`, and an insert past them is refused on the spot | Every op walks the draft on the tick thread, and edits do not pass the YAML reader's limits |
 
-What it leaves out: #127. Where the keep rule surprises: #128.
+What it leaves out: #127.

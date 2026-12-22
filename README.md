@@ -144,6 +144,7 @@ POSEIDON_PLUGIN(registry) {
 | Give a default | A fourth argument: a `T` (`In<double> speed_{this, "speed", "m/s", 1.0}`), or a key (`poseidon::Ref{"nav.speed"}`). An `Out` takes only a key |
 | Refuse a bad value | A check as the last argument: `In<double> radius_{this, "radius", "metres", above_zero}`. The Core asks it before the node reads, and never of an empty optional |
 | Carry your own type | A plain struct or enum, then `POSEIDON_STRUCT` or `POSEIDON_ENUM`. A field a mission leaves out takes its C++ default (`double high = 0;`), also when the port has a default of its own: a literal replaces the port's default whole. The rules are at the top of `value.hpp` |
+| Remember what is done | A `State<T>` member: `State<int> line_{this};`, then `++*line_`. The Core clears it for each run, and keeps it when a mission is edited or picks up after a failure. Anything else goes in a plain member that `on_start` sets |
 | Share ports between nodes | A plain class with a `Node*` constructor that holds the ports, kept as a member. See `Pilot` in `plugins/behaviors` |
 | Test a node | In this repo, run it in the engine: `plugins/example/tests`. A test harness for a plugin built on its own is issue #42 |
 
