@@ -8,16 +8,16 @@ what the engine promises a node, and `docs/decisions/` every decision with its r
 ## Demo
 
 ```sh
-docker compose -f demo/compose.yaml up --build   # DEMO_UID=$(id -u) first if you are not user 1000
+# If you are not user 1000, first: export DEMO_UID=$(id -u)
+docker compose -f demo/compose.yaml up --build
 ```
 
 Flies `demo/mission.yaml` headless in the simulator set up by `demo/platform.yaml`, and writes
 `demo/out/track.csv` and `demo/out/track.png`. The first build takes 10 to 15 minutes, as it tests
 the whole Core. The mission's `DriftFor` and `LoiterFor` are saved subtrees from `demo/trees/`,
 mounted as the tree library. Edit any of them and run it again without `--build`, which would build
-and test the Core again.
-`PLATFORM=fault.yaml` in front injects a fault: the mission fails and `demo/fallback.yaml`
-brings the vehicle home.
+and test the Core again. `PLATFORM=fault.yaml` in front injects a fault: the mission fails and
+`demo/fallback.yaml` brings the vehicle home.
 
 ![The demo track: a waypoint, a drift area, a survey leg with the payload on and a loiter circle](docs/demo-track.png)
 

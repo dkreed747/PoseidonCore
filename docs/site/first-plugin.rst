@@ -7,15 +7,9 @@ files are in ``plugins/example``, and CI follows this guide with them.
 Before you start
 ----------------
 
-You need Docker and a clone of the repository:
+.. include:: /clone.inc
 
-.. code-block:: sh
-
-   git clone https://github.com/dkreed747/PoseidonCore
-   cd PoseidonCore
-
-From its root, build the Core's image, and the image that plugins are built in. The first time takes
-10 to 15 minutes, as it builds and tests the whole Core:
+From the clone's root, build the Core's image, and the image that plugins are built in:
 
 .. literalinclude:: ../../plugins/example/fly.sh
    :language: sh

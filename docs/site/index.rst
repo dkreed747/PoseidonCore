@@ -1,12 +1,48 @@
 Poseidon
 ========
 
-A behavior-tree autonomy runtime for robots. The Core flies a mission: a tree of behaviors, checks
-and platform commands, written in a file. You add your own as plugins, in C++, against one small
-library called Forge. Your own programs start, follow and stop a mission over its API.
+Poseidon carries out a robot's mission without a pilot. You write the mission in a file, as a *behavior
+tree*: what to do, in which order, and what to do instead when something fails. The *Core* runs it, and
+asks the tree ten times a second what the robot does now. New behaviors and vehicles are plugins in C++,
+and your own programs start, follow and stop a mission over an API.
+
+.. figure:: ../demo-track.png
+   :width: 360
+   :alt: The demo's track: a waypoint, a drift area, a survey leg with the payload on, and a circle
+
+   The demo mission in the simulator, under water: drive to a point, drift there in a current, survey a
+   leg with the payload on, then come up and circle.
+
+See it fly
+----------
+
+.. include:: /clone.inc
+
+Then one command flies the demo and draws the picture above, in ``demo/out/track.png``:
+
+.. literalinclude:: ../../README.md
+   :language: sh
+   :start-at: # If you are not user 1000
+   :end-before: ```
+
+It prints ``mission succeeded``. The mission is ``demo/mission.yaml``, with two subtrees from
+``demo/trees/``. So far Poseidon has flown in simulators only.
+
+Make it yours
+-------------
+
+================================  ===================================  =======================================================
+Write                             To                                   In
+================================  ===================================  =======================================================
+:doc:`A mission <guide/mission>`  Say what the vehicle does            A YAML file
+:doc:`A plugin <first-plugin>`    Add a behavior, or your own vehicle  C++
+A client                          Start, follow and stop a mission     :doc:`Python <client/first>` or :doc:`C++ <client/cpp>`
+================================  ===================================  =======================================================
+
+To look something up: the reference of :doc:`Forge <forge/nodes>` and of the :doc:`API <client/reference>`.
 
 .. toctree::
-   :maxdepth: 1
+   :hidden:
    :caption: Write a mission
 
    guide/mission
@@ -17,7 +53,7 @@ library called Forge. Your own programs start, follow and stop a mission over it
    guide/refusals
 
 .. toctree::
-   :maxdepth: 1
+   :hidden:
    :caption: Write a plugin
 
    first-plugin
@@ -28,7 +64,7 @@ library called Forge. Your own programs start, follow and stop a mission over it
    guide/fly
 
 .. toctree::
-   :maxdepth: 1
+   :hidden:
    :caption: Write a client
 
    client/first
@@ -36,7 +72,7 @@ library called Forge. Your own programs start, follow and stop a mission over it
    client/reference
 
 .. toctree::
-   :maxdepth: 1
+   :hidden:
    :caption: Forge reference
 
    forge/nodes
