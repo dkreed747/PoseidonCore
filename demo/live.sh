@@ -4,13 +4,12 @@
 # second Core joins.
 set -eu
 cd "$(dirname "$0")"
-# The docs site's page on a first API client, followed as a reader does. It serves a Core of its own.
+# The docs site's pages on a first API client, in Python and in C++, followed as a reader does. Each
+# serves a Core of its own.
 client/run.sh
+client/cpp/run.sh
 mkdir -p out/trees
-cp trees/*.yaml mission.yaml out/trees/
-echo 'poseidon: 1
-tree: hop
-root: { type: MoveToWaypoint, ports: { target: { north: 8, east: 0 }, depth: 0 } }' > out/trees/hop.yaml
+cp trees/*.yaml mission.yaml client/hop.yaml out/trees/
 export TREES="$PWD/out/trees"
 compose="docker compose -f ../deploy/compose.yaml"
 poseidon="$compose run --rm -T poseidon"
