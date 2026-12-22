@@ -44,6 +44,7 @@ flowchart LR
 | 11 | A thread in `poseidon-core` aborts the process 1 to 1.5 times `watchdog_seconds` after the last tick. Default 2, from 0.5 to 3600, no off switch. It watches the API's thread too, for five times as long (ADR 0008) | A hung tick commands nothing and applies no stop. Only another thread can act, and all it can safely do is end the process |
 | 12 | It looks twice, half the limit apart, and needs both looks to find no beat | A suspended process wakes with its watchdog thread first |
 | 13 | It is made before the engine, starts counting at the first tick, and guards the headless flight too | A slow start is no hang. A node whose stop blocks at shutdown is. A hung flight in CI fails in seconds |
+| 13a | Told to end, the Core stops the mission under the tick's limit. Then it closes the API, waits for the disk and destroys each `Io`, for five times `watchdog_seconds` at most: longer than that, it says so and aborts | The vehicle is safe by then, so a slow save is worth the wait. A Core that never finishes closing must still end |
 | 14 | A tick that runs past its period skips the ticks it ran over, and raises a fault, `the tick overran its period: N skipped` | Catching up sends a burst of commands built from one stale reading |
 | 15 | A served tick's time is the steady clock's at its start. The headless flight counts ticks | An age, a Timeout and the time limit count seconds whatever the ticks did. A flight with no clock repeats |
 

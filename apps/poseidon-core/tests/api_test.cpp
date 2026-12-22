@@ -978,7 +978,8 @@ TEST_F(HungTest, StopsTheMissionBeforeItWaitsForTheApi) {
   std::filesystem::remove("stopped");
   fly_and_hang();
   kill(core.pid, SIGTERM);
-  EXPECT_NE(core.ended(), 0);
+  const int status = core.ended();  // and a Core that never finishes closing is ended
+  EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << status;
   EXPECT_TRUE(std::filesystem::exists("stopped"));
 }
 
@@ -1243,6 +1244,27 @@ TEST_F(SaveTest, SavesAMissionAsTheNewestRevisionAndKeepsItOverARestart) {
   ASSERT_EQ(revisions("route").size(), 2);
   EXPECT_EQ(revisions("route")[0].hash(), saved.tree().hash());
   EXPECT_EQ(get(saved.tree().hash()).file(), file);
+}
+
+// Told to end while the disk holds up a save for longer than a tick may take, the Core waits for
+// it. That is no hang.
+TEST_F(SaveTest, WaitsForASlowSaveWhenItIsToldToEnd) {
+  fly();
+  const std::string draft = API_DIR "/state/library/saving.new";
+  mkfifo(draft.c_str(), S_IRUSR | S_IWUSR);  // a disk that hangs
+  msg::SaveTreeRequest request;
+  request.mutable_header()->set_client_id(client);
+  request.mutable_header()->set_request_id(std::string(16, 'h'));
+  request.set_file("poseidon: 1\ntree: late\nroot: { type: PlatformReady }\n");
+  EXPECT_FALSE(query<msg::SaveTreeReply>(zenoh::KeyExpr{kPrefix + "library/save"},
+                                         request.SerializeAsString()));
+  kill(core.pid, SIGTERM);
+  std::this_thread::sleep_for(4s);  // the watchdog ends a Core that has not ticked for 3 s
+  EXPECT_EQ(waitpid(core.pid, nullptr, WNOHANG), 0);
+  EXPECT_FALSE(std::filesystem::exists(kRecord));  // the mission has ended all the same
+  const std::fstream freed{draft};
+  EXPECT_EQ(core.ended(), 0);
+  std::filesystem::remove(draft);
 }
 
 // The size of an edit is what its subtrees come to: here 40 nodes that each name a long key.
