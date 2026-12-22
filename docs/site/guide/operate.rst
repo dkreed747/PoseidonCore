@@ -104,6 +104,9 @@ While it is on its first leg, node 2, go back to the first terminal. Bring the t
 It answers ``live``, and prints the node as it is now. ``east`` was not named, so it stays. The vehicle
 turns to the new target at once, and the mission goes on from there to its end.
 
+The ``revision 2`` in its answer is not the digits of a save. It counts edits: 1 is the mission as saved,
+and each edit adds one.
+
 - A value is written as in a mission file. Quote one with braces, for the shell.
 - One that the mission cannot fly with is refused, and the mission flies on as it was.
 - A leg that has ended is not flown again. The change is for its next run.
@@ -120,7 +123,8 @@ and save:
    :start-after: # docs: keep
    :end-before: # docs: end keep
 
-An older revision is still there. Start it by its name with the digits:
+An older revision is still there. Once the mission in the second terminal has ended, start the older one by
+its name with the digits:
 
 .. literalinclude:: ../../../demo/operate.sh
    :language: sh
