@@ -28,7 +28,7 @@ struct Edit {
   Tree tree;
 };
 struct Stop {};
-// Control went to this client. The engine does not care, and the events say it in their order.
+// Control went to this principal. The engine does not care, and the events say it in their order.
 struct Handoff {
   std::string holder;
 };
@@ -57,8 +57,8 @@ class Flight {
   // What a restart of the Core interrupted and what came of it. `show` has it until a mission
   // starts.
   void restarted(std::string what);
-  // Applies one command of that client.
-  Taken apply(Engine& engine, Command command, const std::string& client);
+  // Applies one command of that principal.
+  Taken apply(Engine& engine, Command command, const std::string& principal);
   // A command has changed the mission since the last tick. The commands behind it wait for the
   // tick, so that one tick's events never mix two of them.
   [[nodiscard]] bool changed() const { return changed_; }
@@ -92,7 +92,7 @@ class Flight {
   std::size_t told_ = 0;       // which of shapes_ the events are of
   msg::Summary summary_;
   msg::ChangeEventBatch batch_;  // the events since the last tick
-  std::string commander_;        // the client whose command last changed the mission
+  std::string commander_;        // the principal whose command last changed the mission
   std::string interrupted_;      // by a restart, and no mission has started since
   bool changed_ = false;
 };

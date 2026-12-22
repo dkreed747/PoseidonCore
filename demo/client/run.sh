@@ -44,7 +44,7 @@ python client.py start first
 exec >&3
 cat flight.txt
 # It printed what the page shows, but for what differs from Core to Core.
-known() { sed 's/client_id: ".*"/client_id: "..."/; s/library_id: [0-9]*/library_id: 1/; s/version .*//' "$1"; }
+known() { sed 's/library_id: [0-9]*/library_id: 1/; s/version .*//' "$1"; }
 known "$POSEIDON/demo/client/flight.txt" > expected.txt
 known flight.txt | diff expected.txt -
 

@@ -74,3 +74,10 @@ flowchart LR
 | 22 | `deploy/compose.yaml` restarts the Core on failure, five times at most, and has a fallback tree, a time limit of an hour and a `state` volume | The abort is only useful if something follows it |
 
 What it leaves out: #125.
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+Of the rows above, this is **D** too:
+
+- Row 13a: closing has five times `watchdog_seconds`, 10 s by default, once the vehicle is told that nobody commands. `docker stop` waits 10 s too, unless told otherwise, and then kills, so a longer watchdog alone gives a slow disk no more time there.
+- Row 15: a headless flight for an `Io` with a thread sets `core: { real_time: true }` in the platform file.

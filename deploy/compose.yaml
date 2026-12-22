@@ -58,13 +58,12 @@ services:
     environment:
       # The Cores it reaches: the first one, or with CLIENT=team.json5 every one listed there.
       ZENOH_CONFIG: /etc/poseidon/${CLIENT:-client.json5}
-      # The file that holds this station's ID. A second station on this machine names another.
-      POSEIDON_STATION: /home/ubuntu/.config/poseidon/${STATION:-station}
+      # Who gives the commands. Set another name on every other machine: who shares a name shares
+      # control.
+      POSEIDON_AS: ${POSEIDON_AS:-station-1}
     volumes:
       - ./config:/etc/poseidon:ro
-      - stations:/home/ubuntu/.config/poseidon
 
 volumes:
   state:
   second-state:
-  stations:

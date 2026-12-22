@@ -24,7 +24,9 @@ Make a short name for the command line client, which runs in a container too:
    :start-after: # docs: poseidon
    :end-before: # docs: end poseidon
 
-A new terminal needs both again, ``POSEIDON`` and this function. Now see who answers:
+A new terminal needs both again, ``POSEIDON`` and this function. Your commands are given in the name
+``station-1``. On another machine set ``POSEIDON_AS`` to another name first, such as ``station-2``: who
+shares a name shares control. Now see who answers:
 
 .. literalinclude:: ../../../demo/operate.sh
    :language: sh
