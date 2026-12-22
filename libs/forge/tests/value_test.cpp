@@ -64,6 +64,23 @@ struct Beacon : Buoy {
   std::string label;
 };
 static_assert(poseidon::detail::fields<Beacon>() == 5);  // so a line that leaves one out is refused
+// A field may be of a base class's type, or of a base's base.
+struct Leg : Fix {
+  Point to;
+  double speed = 1;
+  Fix from;
+  bool operator==(const Leg&) const = default;
+};
+POSEIDON_STRUCT(Leg, "example.Leg", x, y, z, error, to, speed, from)
+// A line that leaves such a field out is still refused: Detour has no line, so it answers to Leg's.
+struct Detour : Leg {
+  Point around;
+};
+template <class T>
+constexpr bool kListsEveryField =
+    poseidon::detail::fields<T>() ==
+    poseidon::detail::fields_listed<T>(poseidon_describe(static_cast<const T*>(nullptr)).members);
+static_assert(kListsEveryField<Leg> && !kListsEveryField<Detour>);
 
 struct Forest {
   Tree oak;
@@ -259,6 +276,17 @@ TEST(Value, AStructCarriesItsBaseClassesFields) {
   example::Buoy buoy;
   buoy.y = 2;
   EXPECT_EQ(from_value<example::Buoy>(Value{buoy}).y, 2);
+}
+
+TEST(Value, AStructCarriesAFieldOfItsBaseClassesType) {
+  example::Leg leg;
+  leg.x = 1;
+  leg.to.x = 2;
+  leg.from.x = 3;
+  EXPECT_EQ(names_of(type_of<example::Leg>()),
+            (std::vector<std::string>{"x", "y", "z", "error", "to", "speed", "from"}));
+  EXPECT_EQ(type_of<example::Leg>().fields.at(4).type, type_of<Point>());
+  EXPECT_EQ(from_value<example::Leg>(Value{leg}), leg);
 }
 
 TEST(Value, ADescribedTypeIsHeldAsDescribedWhateverElseItConvertsTo) {
