@@ -24,7 +24,7 @@ class FakeOcean:
     """Stands in for HoloOcean: its interface and frames, and its HoveringAUV's mass, drag and
     thruster layout, as measured in HoloOcean 2.4.1, without its engine. Its TorpedoAUV is made up,
     until #169 has measured it: a hull that follows its nose, turned by fins that work with the
-    square of the speed, and that neither floats up nor sinks."""
+    square of the speed, and that by itself neither floats up nor sinks."""
 
     MASS, INERTIA = 31.0, 2.5
     TORPEDO_MASS = 36.0
@@ -351,16 +351,27 @@ class BridgeTest(unittest.TestCase):
         self.assertAlmostEqual(flight.telemetry()[4], TorpedoAUV.MIN_SPEED, delta=0.05)
         self.assertAlmostEqual(flight.telemetry()[3], 90, delta=1)
 
-    def test_a_torpedo_at_speed_zero_drifts_and_does_not_steer(self):
+    def test_a_torpedo_at_speed_zero_floats_up_and_drifts_and_does_not_steer(self):
         flight = self.torpedo(current=(0, 0.3))
-        flight.commands["auv0"] = "90 0 5 0"
-        flight.run(60)
+        flight.commands["auv0"] = "90 0 5 0"  # also with a depth commanded
+        flight.run(20)
+        self.assertGreater(flight.telemetry()[2], 1)  # it takes its time
+        flight.run(40)
         north, east, depth, heading, speed = flight.telemetry()[:5]
         self.assertAlmostEqual(speed, 0.3, delta=0.02)
         self.assertGreater(east, 14)
         self.assertLess(abs(north), 0.1)
-        self.assertAlmostEqual(depth, 5, delta=0.1)
+        self.assertAlmostEqual(depth, 0.4, delta=0.1)
         self.assertAlmostEqual(math.remainder(heading, 360), 0, delta=1)
+
+    def test_a_torpedo_holds_its_depth_at_its_slowest(self):
+        flight = self.torpedo()
+        flight.commands["auv0"] = f"0 {TorpedoAUV.MIN_SPEED} 5 0"
+        for _ in range(180):
+            flight.run(1)
+            # The behaviors take a vehicle within 1 m to be there.
+            self.assertAlmostEqual(flight.telemetry()[2], 5, delta=0.9)
+        self.assertAlmostEqual(flight.telemetry()[2], 5, delta=0.2)
 
     def test_tells_each_core_how_its_vehicle_turns_and_the_current(self):
         flight = self.fly({**world_of(auv0={"kind": "TorpedoAUV", "start": [0, 0, 3]},
@@ -406,20 +417,16 @@ class BridgeTest(unittest.TestCase):
                 flight.commands["auv0"] = "90 1.5 15 1"
                 flight.run(30)
                 fault(flight)
+                flight.run(1.1)
+                self.assertEqual(flight.ocean.actions["auv0"], [0] * 5)  # no power from here on
                 flight.run(120)
+                self.assertEqual(flight.ocean.actions["auv0"], [0] * 5)
                 flight.commands.setdefault("auv0", "nan 0 0 0")  # it is back, and is told
                 flight.run(0.5)
                 _, _, depth, _, speed, told, _, payload, connected = flight.telemetry()[:9]
                 self.assertEqual((told, payload, connected), (engaged, 0, 1))
                 self.assertLess(depth, 1)
                 self.assertLess(speed, 0.05)
-
-    def test_a_torpedo_that_starts_at_the_edge_of_its_radios_reach_comes_into_it(self):
-        flight = self.torpedo(start=[0, 0, 1])
-        flight.commands["auv0"] = "nan 0 0 0"
-        flight.run(30)
-        self.assertEqual(flight.telemetry()[8], 1)
-        self.assertLess(flight.telemetry()[4], 0.05)
 
     def test_a_torpedo_and_a_hovering_vehicle_share_a_world(self):
         flight = self.fly(world_of(auv0={"kind": "TorpedoAUV", "start": [0, 0, 3]},

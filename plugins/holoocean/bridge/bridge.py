@@ -177,8 +177,8 @@ def run(env, world, link, track=None):
                 env.act(name, list(vehicle.OFF))  # lost: it drifts, and its Core hears nothing
                 continue
             env.act(name, vehicle.update(state, 1 / TICKS))
-            north, east = vehicle.felt((state.v_north, state.v_east))
-            env.set_ocean_currents(name, [north, -east, 0])
+            north, east, up = vehicle.felt(state)
+            env.set_ocean_currents(name, [north, -east, up])
             link.send(name, state)
             if track and tick % TICKS == 0:
                 print(tick // TICKS, name, f"{state.north:.2f}", f"{state.east:.2f}",
