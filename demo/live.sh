@@ -8,7 +8,7 @@ mkdir -p out/trees
 cp trees/*.yaml mission.yaml out/trees/
 echo 'poseidon: 1
 tree: hop
-root: { type: MoveToWaypoint, ports: { target: { north: 8, east: 0, depth: 0 } } }' > out/trees/hop.yaml
+root: { type: MoveToWaypoint, ports: { target: { north: 8, east: 0 }, depth: 0 } }' > out/trees/hop.yaml
 export TREES="$PWD/out/trees"
 compose="docker compose -f ../deploy/compose.yaml"
 poseidon="$compose run --rm -T poseidon"
@@ -25,16 +25,17 @@ $poseidon start demo --watch & # the long one, followed until an operator stops 
 sleep 5
 $poseidon tree demo
 # The waypoint it is driving to, moved as it drives.
-$poseidon set demo 4 'target={north: 30, east: 20, depth: 5}' | grep ', live'
-$poseidon tree demo | grep -F 'target={north: 30.0, east: 20.0, depth: 5.0}'
+$poseidon set demo 4 'target={north: 30, east: 20}' | grep ', live'
+$poseidon tree demo | grep -F 'depth=5.0 speed=1.5 target={north: 30.0, east: 20.0}'
 STATION=b $poseidon take       # station B takes control from A
 $poseidon set demo 4 speed=1 2>&1 | grep 'permission denied' # so A edits no more
 $poseidon state | grep 'control is with station'
 $poseidon stop                 # and still stops: every station does, always
 if wait $!; then exit 1; fi    # it was stopped, so it did not succeed
 $poseidon state | grep 'demo stopped'
-# A second Core joins, reached through the first. Each flies its own vehicle.
+# A second Core joins, with a router of its own. Each flies its own vehicle.
 $compose up --detach second-core
+export CLIENT=team.json5       # the CLI reaches both from here on
 tries=0
 until $poseidon cores | grep '^auv2 '; do
   tries=$((tries + 1))
@@ -43,3 +44,6 @@ until $poseidon cores | grep '^auv2 '; do
 done
 $poseidon --core auv2 start hop --watch
 $poseidon --core auv1 state | grep 'demo stopped'
+$compose kill poseidon-core    # the first one is gone, and the second still takes commands
+$poseidon --core auv2 start hop --watch
+$poseidon stop 2>&1 | grep 'Choose one with --core' # which must name it, though it is alone

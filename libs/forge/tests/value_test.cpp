@@ -380,6 +380,22 @@ TEST(Coerce, ReadsAStructAsAFileWouldWriteIt) {
   EXPECT_EQ(coerce(written, type_of<Waypoint>()), Value{read});
 }
 
+TEST(Coerce, AValueMovedInIsFittedWhereItIs) {
+  Value value = kHome;
+  const auto* record = std::get<Record>(value).data();
+  const auto whole = coerce(std::move(value), type_of<Waypoint>());
+  ASSERT_TRUE(whole.has_value());
+  EXPECT_EQ(std::get<Record>(*whole).data(), record);
+  EXPECT_EQ(*whole, Value{kHome});
+
+  Value list = List{1, 2.5};  // also when an item changes
+  const auto* items = std::get<List>(list).data();
+  const auto floats = coerce(std::move(list), type_of<Floats>());
+  ASSERT_TRUE(floats.has_value());
+  EXPECT_EQ(std::get<List>(*floats).data(), items);
+  EXPECT_EQ(*floats, (Value{Floats{1, 2.5}}));
+}
+
 TEST(Coerce, AFieldLeftOutTakesItsCppDefault) {
   // As it reads in C++: a Waypoint with only its z set.
   Waypoint deep;

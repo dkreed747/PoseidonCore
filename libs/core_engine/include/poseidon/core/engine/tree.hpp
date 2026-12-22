@@ -92,7 +92,7 @@ std::vector<std::string> unprovided(const Registry& registry);
 // point into the registry, which must outlive the tree.
 struct Tree {
   // What a port resolved to: nothing, a literal, or a blackboard slot index.
-  using Bound = std::variant<Unbound, Value, std::size_t>;
+  using Bound = std::variant<Unbound, Stored, std::size_t>;
   struct Node {
     const NodeManifest* manifest = nullptr;
     std::vector<Bound> ports;  // parallel to manifest->ports

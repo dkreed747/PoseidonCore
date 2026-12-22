@@ -5,7 +5,8 @@ tree: DriftFor
 kind: subtree
 interface:
   inputs:
-    center: { type: uuv.Point, description: "The middle of the area, metres north, east and down" }
+    center: { type: marine.LocalPosition2D, description: "The middle of the area, metres north and east" }
+    depth: { type: optional<float>, description: "metres, 0 is the surface. Only a surface vehicle leaves it out" }
     radius: { type: float, description: "metres" }
     seconds: float
 root:
@@ -15,4 +16,4 @@ root:
       ports: { seconds: $seconds }
       children:
         - type: Drift
-          ports: { center: $center, radius: $radius }
+          ports: { center: $center, depth: $depth, radius: $radius }

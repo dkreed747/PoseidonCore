@@ -92,7 +92,7 @@ TEST_F(CliTest, ListsTheCoreItsNodesAndItsTrees) {
   EXPECT_EQ(done("cores").find("auv1  5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50  core "), 0);
   const std::string nodes = done("nodes");
   EXPECT_NE(nodes.find("action MoveToWaypoint  "), std::string::npos);
-  EXPECT_NE(nodes.find("\n  input target uuv.Point  "), std::string::npos);
+  EXPECT_NE(nodes.find("\n  input target marine.LocalPosition2D  "), std::string::npos);
   EXPECT_NE(nodes.find("subtree LoiterFor"), std::string::npos);
   EXPECT_EQ(std::regex_replace(done("trees"), std::regex{"@[0-9a-f]{6}\n"}, "@\n"),
             "1  subtree  DriftFor@\n2  subtree  LoiterFor@\n3  mission  demo@\n"
@@ -134,31 +134,32 @@ TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
 
 TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
   EXPECT_EQ(done("tree hop"),
-            "hop revision 1\n1 MoveToWaypoint target={north: 4.0, east: 0.0, depth: 0.0}\n");
+            "hop revision 1\n1 MoveToWaypoint depth=0.0 target={north: 4.0, east: 0.0}\n");
   const std::string mine = "control is with this station, ";
   const std::string here = done("take").substr(mine.size(), 36);  // this station's ID
   EXPECT_EQ(done("start demo"), "demo started\n");
-  EXPECT_EQ(done("set demo 4 'target={north: 30, east: 20, depth: 5}' speed=2"),
+  EXPECT_EQ(done("set demo 4 'target={north: 30, east: 20}' speed=2"),
             "demo is at revision 2, live\n"
-            "4 MoveToWaypoint speed=2.0 target={north: 30.0, east: 20.0, depth: 5.0}\n");
-  const std::string added = done("insert 3 3 end MoveToWaypoint 'target=$nav.position'");
+            "4 MoveToWaypoint depth=5.0 speed=2.0 target={north: 30.0, east: 20.0}\n");
+  const std::string added = done("insert 3 3 end MoveToWaypoint 'target=$nav.position' depth=0");
   std::smatch line;
-  ASSERT_TRUE(std::regex_match(added, line,
-                               std::regex{"demo is at revision 3, live, new node (\\d+)\n"
-                                          "(\\d+) MoveToWaypoint target=\\$nav.position\n"}))
+  ASSERT_TRUE(
+      std::regex_match(added, line,
+                       std::regex{"demo is at revision 3, live, new node (\\d+)\n"
+                                  "(\\d+) MoveToWaypoint depth=0.0 target=\\$nav.position\n"}))
       << added;
   EXPECT_EQ(line[1], line[2]);
   const std::string tree = done("tree demo");
   EXPECT_EQ(tree.find("demo revision 3\n1 Sequence memory=false\n  2 PlatformReady"), 0) << tree;
   EXPECT_NE(
-      tree.find("\n    4 MoveToWaypoint speed=2.0 target={north: 30.0, east: 20.0, depth: 5.0}\n"),
+      tree.find("\n    4 MoveToWaypoint depth=5.0 speed=2.0 target={north: 30.0, east: 20.0}\n"),
       std::string::npos);
-  EXPECT_TRUE(tree.ends_with(" MoveToWaypoint target=$nav.position\n")) << tree;
+  EXPECT_TRUE(tree.ends_with(" MoveToWaypoint depth=0.0 target=$nav.position\n")) << tree;
   EXPECT_EQ(done("remove demo " + line.str(1)), "demo is at revision 4, live\n");
   // The speed goes back to its default. Of the target only the field named changes.
   EXPECT_EQ(done("set demo 4 speed 'target={north: 70}'"),
             "demo is at revision 5, live\n"
-            "4 MoveToWaypoint target={north: 70.0, east: 20.0, depth: 5.0}\n");
+            "4 MoveToWaypoint depth=5.0 target={north: 70.0, east: 20.0}\n");
 
   // A second station takes control. The first has kept its ID, and is refused all but a stop.
   const std::string there = other("take").second.substr(mine.size(), 36);
@@ -191,13 +192,13 @@ TEST_F(CliTest, ListsTheTypesAndWritesAStructAsAMissionFileWould) {
             std::string::npos);
   EXPECT_NE(done("nodes").find("\n  input band example.Band  "), std::string::npos);
   EXPECT_EQ(done("insert demo 3 end Within value=1 'band={high: 2}'"),
-            "demo is at revision 2, new node 12\n12 Within band={low: 0.0, high: 2.0} value=1.0\n");
+            "demo is at revision 2, new node 14\n14 Within band={low: 0.0, high: 2.0} value=1.0\n");
   // Printed as it is written: every field, and what `set` takes back.
-  EXPECT_NE(done("tree demo").find(" 12 Within band={low: 0.0, high: 2.0} value=1.0\n"),
+  EXPECT_NE(done("tree demo").find(" 14 Within band={low: 0.0, high: 2.0} value=1.0\n"),
             std::string::npos);
-  EXPECT_EQ(done("set demo 12 'band={low: 0.0, high: 2.0}' value=3"),
-            "demo is at revision 3\n12 Within band={low: 0.0, high: 2.0} value=3.0\n");
-  EXPECT_NE(done("tree demo").find(" 12 Within band={low: 0.0, high: 2.0} value=3.0\n"),
+  EXPECT_EQ(done("set demo 14 'band={low: 0.0, high: 2.0}' value=3"),
+            "demo is at revision 3\n14 Within band={low: 0.0, high: 2.0} value=3.0\n");
+  EXPECT_NE(done("tree demo").find(" 14 Within band={low: 0.0, high: 2.0} value=3.0\n"),
             std::string::npos);
 }
 
@@ -209,13 +210,13 @@ TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
                 .second.find("poseidon: refused, validation failed: "
                              "node 1 (MoveToWaypoint): port 'target'"),
             0);
-  EXPECT_EQ(done("set slip 1 sped speed 'target={north: 4, east: 0, depth: 0}'"),
-            "slip is at revision 2\n1 MoveToWaypoint target={north: 4.0, east: 0.0, depth: 0.0}\n");
+  EXPECT_EQ(done("set slip 1 sped speed 'target={north: 4, east: 0}' depth=0"),
+            "slip is at revision 2\n1 MoveToWaypoint depth=0.0 target={north: 4.0, east: 0.0}\n");
   // A key and a default are written as a file writes them.
   EXPECT_EQ(
       done("set slip 1 'speed=$nav.speed' 'radius=~'"),
-      "slip is at revision 3\n1 MoveToWaypoint speed=$nav.speed target={north: 4.0, east: 0.0, "
-      "depth: 0.0}\n");
+      "slip is at revision 3\n1 MoveToWaypoint depth=0.0 speed=$nav.speed target={north: 4.0, "
+      "east: 0.0}\n");
 }
 
 // A changed file is a new revision after a restart. The newest goes by its name, an older one by
@@ -310,7 +311,7 @@ TEST_F(CliTest, InsertsOneRevisionOfASubtree) {
   const std::string trees = done("trees");
   std::smatch line;
   ASSERT_TRUE(std::regex_search(trees, line, std::regex{"LoiterFor@[0-9a-f]{6}"})) << trees;
-  const std::string ports = " 'center={north: 2}' seconds=1";
+  const std::string ports = " 'center={north: 2}' depth=0 seconds=1";
   EXPECT_TRUE(done("insert demo 1 end " + line.str() + ports).starts_with("demo is at revision 2"));
   EXPECT_NE(done("tree demo").find("Loiter center={north: 2.0,"), std::string::npos);
   EXPECT_NE(poseidon("insert demo 1 end LoiterFor@00000000" + ports)
@@ -368,7 +369,8 @@ TEST_F(CliTest, StartsNoOlderRevisionOfAFileThatIsNoTree) {
     core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
     await("state", "idle");
   };
-  const std::string root = ": { type: MoveToWaypoint, ports: { target: { north: 4 } } }\n";
+  const std::string root =
+      ": { type: MoveToWaypoint, ports: { target: { north: 4 }, depth: 0 } }\n";
   serve("north.yaml", "poseidon: 1\ntree: hop\nroot" + root);
   const std::string old = done("trees").substr(12, 10);
   serve("north.yaml", "poseidon: 1\ntree: hop\nroots" + root);
@@ -406,15 +408,18 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
                            "binds ports"),
               std::string::npos);
   }
-  const std::array<std::pair<const char*, const char*>, 25> refused{{
+  const std::array<std::pair<const char*, const char*>, 26> refused{{
       {"set hop 1 speed=-3",
        "poseidon: refused, validation failed: node 1 (MoveToWaypoint): port "
        "'speed' must be a number above zero"},
-      {"set hop 1 'target={depth: -1}'",
+      {"set hop 1 depth=-1",
        "poseidon: refused, validation failed: node 1 (MoveToWaypoint): "
-       "port 'target' must be at or below the surface"},
+       "port 'depth' must be at or below the surface"},
+      {"set hop 1 'target={north: 1, depth: 5}'",
+       "poseidon: port 'target' holds a field 'depth', not one of marine.LocalPosition2D: north, "
+       "east"},
       {"set hop 1 target=[30,20]",
-       "poseidon: port 'target' holds a list, not the uuv.Point wanted"},
+       "poseidon: port 'target' holds a list, not the marine.LocalPosition2D wanted"},
       {"set hop 1 speed=.nan", "poseidon: refused, validation failed: "},
       {"set hop 1 speed=.inf", "poseidon: refused, validation failed: "},
       {"set hop 1 speed=fast", "poseidon: port 'speed' holds \"fast\", not the float wanted"},
@@ -427,14 +432,14 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
        "poseidon: port 'target' is given twice"},
       {"set slip 1 'target={north: 4}'",
        "poseidon: port 'target' is not set on this node, so there are no other fields to keep. "
-       "Write every field of uuv.Point: north, east, depth\n"},
+       "Write every field of marine.LocalPosition2D: north, east\n"},
       {"set demo 4 'target=$nav.position' && " POSEIDON " set demo 4 'target={north: 4}'",
-       "demo is at revision 2\n4 MoveToWaypoint speed=1.5 target=$nav.position\nposeidon: port "
-       "'target' is "
-       "bound to $nav.position, so there are no other fields to keep. Write every field of "
-       "uuv.Point: north, east, depth\n"},
+       "demo is at revision 2\n4 MoveToWaypoint depth=5.0 speed=1.5 target=$nav.position\n"
+       "poseidon: port 'target' is bound to $nav.position, so there are no other fields to keep. "
+       "Write every field of marine.LocalPosition2D: north, east\n"},
       {"set hop 1 'target={north: 1, up: 2}'",
-       "poseidon: port 'target' holds a field 'up', not one of uuv.Point: north, east, depth"},
+       "poseidon: port 'target' holds a field 'up', not one of marine.LocalPosition2D: north, "
+       "east"},
       {"set hop 9 speed=2", "poseidon: 'hop' has no node 9. `poseidon tree` has them"},
       {"insert demo 3 end Within 'band={hi: 2}'",
        "poseidon: port 'band' holds a field 'hi', not one of example.Band: low, high"},
@@ -474,6 +479,40 @@ TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {
   EXPECT_EQ(done("--core auv1 state"), "idle, 0 faults\n");
 }
 
+// The files deploy/ ships for a team: each Core its own router, and a client that lists both.
+TEST_F(CliTest, ReachesEachCoreWhenTheOtherIsDown) {
+  const Core second{"twin.yaml", CLI_DIR "/second.json5"};
+  setenv("ZENOH_CONFIG", CLI_DIR "/team.json5", 1);
+  await("--core auv1 state", "idle");
+  await("--core auv2 state", "idle");
+
+  kill(core->pid, SIGSTOP);  // out of reach, as a robot is that answers nothing
+  const auto asked = std::chrono::steady_clock::now();
+  EXPECT_EQ(done("--core auv2 state"), "idle, 0 faults\n");
+  EXPECT_LT(std::chrono::steady_clock::now() - asked, std::chrono::seconds{7});
+  kill(core->pid, SIGCONT);
+
+  core.reset();
+  EXPECT_EQ(done("--core auv2 start hop"), "hop started\n");
+  await("--core auv2 state", "hop succeeded");
+  EXPECT_TRUE(poseidon("--core auv1 state").second.starts_with("poseidon: no Core is 'auv1'"));
+  // The one that answers is not the one there is: this stop may be meant for the other.
+  const auto [code, printed] = poseidon("stop");
+  EXPECT_EQ(code, 1);
+  EXPECT_EQ(printed,
+            "poseidon: $ZENOH_CONFIG lists several Cores. Choose one with --core. Only auv2 (" TWIN
+            ") answers\n");
+}
+
+TEST_F(CliTest, WaitsForTheCoreItNames) {
+  await("state", "idle");
+  setenv("ZENOH_CONFIG", CLI_DIR "/team.json5", 1);
+  auto late = std::async(std::launch::async, poseidon, "--core auv2 state");
+  std::this_thread::sleep_for(std::chrono::seconds{2});  // auv1 has answered, and is not it
+  const Core second{"twin.yaml", CLI_DIR "/second.json5"};
+  EXPECT_EQ(late.get().second, "idle, 0 faults\n");
+}
+
 TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
   auto watcher = std::async(std::launch::async, poseidon, "watch & sleep 10; kill $!; wait $!");
   std::this_thread::sleep_for(std::chrono::seconds{2});  // the watcher has seen a summary
@@ -498,7 +537,7 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
 
 TEST(Cli, SaysThatNoCoreAnswers) {
   setenv("POSEIDON_STATION", CLI_DIR "/station-a", 1);
-  setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);  // a peer of nobody: it opens, and is alone
+  setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);  // a router of nobody: it opens, and is alone
   EXPECT_EQ(CliTest::poseidon("trees").second, "poseidon: no Core answers\n");
   setenv("ZENOH_CONFIG", CLI_DIR "/client.json5", 1);  // a client of a Core that is not there
   EXPECT_EQ(CliTest::poseidon("trees").second,

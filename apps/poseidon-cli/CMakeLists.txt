@@ -11,7 +11,7 @@ set(cli ${CMAKE_CURRENT_BINARY_DIR}/cli)
 file(COPY ${demo}/trees DESTINATION ${cli})
 file(COPY_FILE ${demo}/mission.yaml ${cli}/trees/demo.yaml)
 file(WRITE ${cli}/trees/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: { north: 4, east: 0, depth: 0 } } }\n")
+  "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: { north: 4, east: 0 }, depth: 0 } }\n")
 # A mission with what a hand slips in: a port its node lacks, and a value that is no number.
 file(WRITE ${cli}/trees/slip.yaml
   "poseidon: 1\ntree: slip\nroot: { type: MoveToWaypoint, ports: { sped: 2, speed: fast } }\n")
@@ -19,13 +19,13 @@ file(WRITE ${cli}/platform.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1 }\n")
 # The same Core with a folder for its library, and a mission file that has changed since.
 file(WRITE ${cli}/trees/again/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: { north: 9, east: 0, depth: 0 } } }\n")
+  "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: { north: 9, east: 0 }, depth: 0 } }\n")
 file(MAKE_DIRECTORY ${cli}/state)
 file(WRITE ${cli}/saving.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, state: state }\n")
 # A second library, whose only mission flies for minutes: library ID 1, which was DriftFor's.
 file(WRITE ${cli}/trees/few/slow.yaml
-  "poseidon: 1\ntree: slow\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0, depth: 0 } } }\n")
+  "poseidon: 1\ntree: slow\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
 # A third, for a Core whose one plugin has a port narrower than a value, an int too large for it,
 # and a port with structs inside a struct.
 add_library(count_plugin MODULE tests/count_plugin.cpp)
@@ -35,14 +35,25 @@ file(WRITE ${cli}/count/large.yaml
   "poseidon: 1\ntree: large\nroot: { type: Count, ports: { n: 99999999999 } }\n")
 file(WRITE ${cli}/count/signs.yaml
   "poseidon: 1\ntree: signs\nroot: { type: Post, ports: { sign: { text: $$5, at: { x: 2, y: 3 } } } }\n")
-# Two more Cores with one name, peers that connect to the first.
+# Two more Cores with one name, which share the first one's router.
 set(twin 6b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
 set(other 7b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
 file(WRITE ${cli}/twin.yaml "core: { id: ${twin}, name: auv2 }\n")
 file(WRITE ${cli}/other.yaml "core: { id: ${other}, name: auv2 }\n")
 set(zenoh "scouting: { multicast: { enabled: false } }")
-file(WRITE ${cli}/core.json5
-  "{ mode: 'peer', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
+# What deploy/ ships, on local ports: two Cores, each its own router, and the client of a team.
+set(shipped ${PROJECT_SOURCE_DIR}/deploy/config)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  ${shipped}/core.json5 ${shipped}/team.json5)
+file(READ ${shipped}/core.json5 core)
+file(READ ${shipped}/team.json5 team)
+string(REPLACE "0.0.0.0:7447" "127.0.0.1:17448" first "${core}")
+string(REPLACE "0.0.0.0:7447" "127.0.0.1:17449" second "${core}")
+string(REPLACE "poseidon-core:7447" "127.0.0.1:17448" team "${team}")
+string(REPLACE "second-core:7447" "127.0.0.1:17449" team "${team}")
+file(WRITE ${cli}/core.json5 "${first}")
+file(WRITE ${cli}/second.json5 "${second}")
+file(WRITE ${cli}/team.json5 "${team}")
 file(WRITE ${cli}/peer.json5 "{ mode: 'peer', ${zenoh},
   listen: { endpoints: ['tcp/127.0.0.1:0'] }, connect: { endpoints: ['tcp/127.0.0.1:17448'] } }\n")
 file(WRITE ${cli}/client.json5

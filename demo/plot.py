@@ -13,6 +13,7 @@ import yaml
 
 INK, MUTED, GRID = "#191919", "#666666", "#e4e4e4"
 COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600"]  # one per behavior, in order of first use
+PAYLOAD = {"color": "#8a63d2", "alpha": 0.25, "linewidth": 0}
 
 mission_path, track_path, picture_path, *platform_path = sys.argv[1:]
 with open(mission_path) as file:
@@ -21,16 +22,21 @@ with open(track_path, newline="") as file:
     rows = list(csv.DictReader(file))
 if not rows:
     sys.exit(f"{track_path} has no track")
-if "north" not in rows[0]:
-    sys.exit(f"{track_path} has no position: the platform file needs core: {{ track: nav.position }}")
-time, north, east, depth = (
-    [float(row[name]) for row in rows] for name in ("time", "north", "east", "depth")
-)
+COLUMNS = ("time", "nav.position.north", "nav.position.east")
+if any(name not in rows[0] for name in COLUMNS):
+    sys.exit(f"{track_path} has no position: the platform file needs "
+             "core: { track: [nav.position] }, and nav.depth in the list for the depth chart")
+time, north, east = ([float(row[name]) for row in rows] for name in COLUMNS)
+# A surface vehicle has none, and its picture no depth chart.
+depth = [float(row["nav.depth"]) for row in rows] if "nav.depth" in rows[0] else None
 behaviors = list(dict.fromkeys(row["behavior"] for row in rows))
 
 
 def flat(node):
-    """The mission's nodes by id, which is depth-first order."""
+    """The mission's nodes by id, which is depth-first order. Without the ports that are bound to a
+    key, whose value the mission does not say."""
+    node["ports"] = {name: value for name, value in node.get("ports", {}).items()
+                     if not str(value).startswith("$")}
     return [node] + [each for child in node.get("children", []) for each in flat(child)]
 
 
@@ -40,20 +46,29 @@ if platform_path:  # the fallback tree's ids go on from the mission's
         fallback = yaml.safe_load(file).get("core", {}).get("fallback")
     if fallback:
         with open(os.path.join(os.path.dirname(platform_path[0]), fallback)) as file:
-            nodes += flat(yaml.safe_load(file)["root"])
+            home = flat(yaml.safe_load(file)["root"])
+        # A subtree in it was flown as the nodes it stands for, which the file does not have. Then
+        # the ids are not the file's, and its targets are not drawn.
+        flown = {int(row["node"]): row["behavior"] for row in rows if row["behavior"]}
+        if all(node < len(nodes + home) and (nodes + home)[node]["type"] == name
+               for node, name in flown.items()):
+            nodes += home
 plt.rcParams.update({"font.size": 10, "text.color": INK, "axes.labelcolor": MUTED,
                      "axes.edgecolor": GRID, "xtick.color": MUTED, "ytick.color": MUTED})
-fig, (chart, ranges, profile) = plt.subplots(
-    3, 1, figsize=(8, 12), height_ratios=[4, 1.4, 1], layout="constrained")
+heights = [4, 1.4, 1] if depth else [4, 1.4]
+fig, (chart, *timelines) = plt.subplots(
+    len(heights), 1, figsize=(8, 1.875 * sum(heights)), height_ratios=heights,
+    layout="constrained")
+ranges = timelines[0]
 
-# A uuv.Point of a mission file as (north, east). A field left out is 0.
+# A local position of a mission file as (north, east). A field left out is 0.
 def at(point):
     return (point.get("north", 0), point.get("east", 0)) if point else None
 
 
 # What the mission asked for: each node's target point, or its area.
 for node in nodes:
-    ports = node.get("ports", {})
+    ports = node["ports"]
     point = at(ports.get("target") or ports.get("center"))
     if point:
         chart.plot(point[1], point[0], marker="+", color=MUTED, markersize=9, linestyle="none")
@@ -66,18 +81,28 @@ for node in nodes:
                        ha="center" if area else "right", color=MUTED, zorder=20,
                        bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.8, "pad": 1})
 
+# Where the payload was on, if the track says: a band behind the lines.
+on = [row.get("payload.active") == "1" for row in rows]
+if any(on):
+    chart.plot([x if lit else math.nan for x, lit in zip(east, on)], north, label="payload on",
+               **PAYLOAD | {"linewidth": 12})
+for axes in timelines:
+    axes.fill_between(time, 0, 1, where=on, transform=axes.get_xaxis_transform(), **PAYLOAD)
+
 # One line per stretch of one behavior, an earlier stretch drawn over a later one. Each starts on
 # the last point of the one before.
 start = 0
 for end in range(1, len(rows) + 1):
     if end == len(rows) or rows[end]["node"] != rows[start]["node"]:
         name = rows[start]["behavior"]
-        ports = nodes[int(rows[start]["node"])].get("ports", {})
+        node = int(rows[start]["node"])
+        ports = nodes[node]["ports"] if node < len(nodes) else {}
         style = {"color": COLORS[behaviors.index(name) % len(COLORS)], "linewidth": 2,
                  "solid_capstyle": "round", "zorder": 10 - start / len(rows)}
         span = slice(max(start - 1, 0), end)
         chart.plot(east[span], north[span], label=name, **style)
-        profile.plot(time[span], depth[span], **style)
+        if depth:
+            timelines[1].plot(time[span], depth[span], **style)
         point = at(ports.get("target") or ports.get("center"))
         if point:
             away = [math.hypot(north[row] - point[0], east[row] - point[1])
@@ -100,7 +125,7 @@ chart.set_title(f"Mission \"{mission['tree']}\": {time[-1]:.0f} s in the simulat
                 loc="left", fontweight="bold")
 handles, labels = chart.get_legend_handles_labels()
 unique = dict(zip(labels, handles))
-chart.legend(unique.values(), unique.keys(), frameon=False, loc="upper right")
+chart.legend(unique.values(), unique.keys(), frameon=False, loc="best")
 if platform_path:  # the ocean current, as an arrow in the corner
     with open(platform_path[0]) as file:
         current = yaml.safe_load(file).get("sim", {}).get("current", [0, 0])
@@ -112,11 +137,13 @@ if platform_path:  # the ocean current, as an arrow in the corner
         chart.annotate(f"current {speed:.2f} m/s", (0.13, 0.9), xycoords="axes fraction",
                        va="center", color=MUTED)
 ranges.set(ylabel="From the behavior's\ntarget or center (m)", ylim=(0, 30))
-ranges.sharex(profile)
-ranges.tick_params(labelbottom=False)
-profile.invert_yaxis()
-profile.set(xlabel="Time (s)", ylabel="Depth (m)")
-for axes in (chart, ranges, profile):
+if depth:
+    ranges.sharex(timelines[1])
+    ranges.tick_params(labelbottom=False)
+    timelines[1].invert_yaxis()
+    timelines[1].set(ylabel="Depth (m)")
+timelines[-1].set(xlabel="Time (s)")
+for axes in (chart, *timelines):
     axes.grid(color=GRID, linewidth=0.8)
     axes.set_axisbelow(True)
     axes.spines[["top", "right"]].set_visible(False)

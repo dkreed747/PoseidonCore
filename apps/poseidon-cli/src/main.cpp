@@ -106,17 +106,30 @@ std::string shown(const msg::SavedTree& tree) {
   return key(tree).substr(0, tree.name().size() + 7);
 }
 
+// Whether the client's Zenoh file lists more than one endpoint, so more than one Core. Any form
+// but a plain list counts as several.
+bool lists_several() {
+  if (std::getenv("ZENOH_CONFIG") == nullptr) {
+    return false;
+  }
+  const auto read = poseidon::binding_from_yaml(zenoh::Config::from_env().get("connect/endpoints"));
+  const auto* value = read ? std::get_if<poseidon::Value>(&*read) : nullptr;
+  const auto* list = value != nullptr ? std::get_if<poseidon::List>(value) : nullptr;
+  return list == nullptr || list->size() > 1;
+}
+
 // What a command works with: the session, and the Core that --core chose.
 struct Cli {
   // The key prefix of the Core the commands go to: the one --core names, by name or by ID, or
-  // the only one that answers.
+  // the only one there is. One that answers alone among several listed is not that: the others
+  // may be out of reach, and a stop meant for one of them must not stop this one.
   const std::string& core() {
     if (!prefix.empty()) {
       return prefix;
     }
     std::string names;
     int matches = 0;
-    for (const msg::GetIdentityReply& found : client.cores()) {
+    for (const msg::GetIdentityReply& found : client.cores(wanted)) {
       const std::string name = found.participant_name();
       const std::string uuid = uuid_text(found.participant_id());
       names += std::format(" {} ({})", name, uuid);
@@ -128,12 +141,16 @@ struct Cli {
     if (names.empty()) {
       throw std::runtime_error("no Core answers");
     }
-    if (matches != 1) {
+    if (matches == 0) {
+      throw std::runtime_error("no Core is '" + wanted + "'. There is" + names);
+    }
+    if (matches > 1) {
       throw std::runtime_error(
-          (matches == 0
-               ? "no Core is '" + wanted + "'. There is"
-               : "several Cores answer. Choose one with --core, by ID if two share a name:") +
-          names);
+          "several Cores answer. Choose one with --core, by ID if two share a name:" + names);
+    }
+    if (wanted.empty() && lists_several()) {
+      throw std::runtime_error("$ZENOH_CONFIG lists several Cores. Choose one with --core. Only" +
+                               names + " answers");
     }
     return prefix;
   }

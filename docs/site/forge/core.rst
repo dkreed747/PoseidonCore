@@ -10,6 +10,10 @@ Values
 
 .. doxygenstruct:: poseidon::Field
 
+.. doxygenclass:: poseidon::Stored
+
+.. doxygenstruct:: poseidon::Reading
+
 .. doxygentypedef:: poseidon::List
 
 .. doxygentypedef:: poseidon::Record

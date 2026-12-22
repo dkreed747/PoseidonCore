@@ -7,6 +7,39 @@ A node reads and writes only through its ports, which are members of its class.
 
 .. doxygenclass:: poseidon::Out
 
+How fresh a value is
+--------------------
+
+A plain read gives the value or nothing. ``sample`` also says how old it is and in which tick it was
+written. This node acts on each fix once, and tells a sensor that went quiet from one that never
+spoke:
+
+.. literalinclude:: ../../../libs/core_engine/tests/freshness_test.cpp
+   :language: cpp
+   :start-after: // docs: sample
+   :end-before: // docs: end sample
+
+.. doxygenstruct:: poseidon::Sample
+
+================================  =========  ==============  ==============  =========
+The port is                       ``value``  ``age``         ``tick``        ``bound``
+================================  =========  ==============  ==============  =========
+Bound to a key with a value       The value  Since written   When written    Yes
+Bound to a key that is too old    Null       Since written   When written    Yes
+Bound to a key never written      Null       Infinity        0               Yes
+Bound to a key at its failsafe    The value  Infinity        0               Yes
+A literal, bound or the default   The value  0               1               Yes
+Left unbound                      Null       Infinity        0               No
+================================  =========  ==============  ==============  =========
+
+A mission's own key can be written twice in one tick. A node that reads it between the two writes
+sees the same tick number again in the next tick, so it takes the second value for one it has seen.
+
+How long a read lasts, and what is too large for a port: :doc:`../guide/values`.
+
+Bindings and checks
+-------------------
+
 .. doxygenstruct:: poseidon::Ref
 
 .. doxygentypedef:: poseidon::Check
