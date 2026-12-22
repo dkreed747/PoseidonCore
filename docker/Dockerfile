@@ -114,7 +114,8 @@ ENV CMAKE_PREFIX_PATH=/opt/poseidon
 # The docs site. Stands alone, so a page is built in seconds and no other image carries Sphinx.
 FROM ubuntu:${UBUNTU} AS site
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        doxygen furo python3-breathe python3-sphinx-copybutton \
+        doxygen furo libprotobuf-dev protobuf-compiler python3-breathe python3-protobuf \
+        python3-sphinx-copybutton \
     && rm -rf /var/lib/apt/lists/*
 COPY . /src
 WORKDIR /src
