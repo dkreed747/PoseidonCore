@@ -63,7 +63,8 @@ class Exchange {
   void stop(Order order);
 
   // The API thread. The next thing to do: finish an order, or answer a request. Nothing if none
-  // comes for that long, or once `ended`.
+  // comes for that long, or once `ended`. A request waits for the first snapshot: until the first
+  // tick has ended nobody can say whether a restart interrupted a mission.
   [[nodiscard]] std::optional<Work> next(const std::stop_token& ended,
                                          std::chrono::milliseconds patience);
   void send(Order order);
@@ -74,7 +75,7 @@ class Exchange {
   // overtaken never gets here: whoever stops the vehicle does not see it start again.
   [[nodiscard]] std::optional<Order> take();
   // The tick has ended: `taken` go back to be finished, after the snapshot is the new one. Null:
-  // nothing has changed.
+  // nothing has changed since the last one. The first tick has one.
   void publish(std::vector<Order> taken, std::shared_ptr<const msg::GetMissionStateReply> snapshot);
 
   // Drops all that waits, and takes no more of anything.
