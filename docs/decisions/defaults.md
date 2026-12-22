@@ -90,6 +90,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A message larger than 16 MiB | Zenoh drops it, so its sender times out with no answer. Before, the Core held up to 1 GiB of it | An answer, and the memory |
 | A client that stops reading its replies | Its link is closed after half of `watchdog_seconds`, so 1 s by default, and 5 s at most, whatever the Zenoh configuration file says. A slow link pays for it: with 1 s, the 790 KB of a 9,000 node mission arrive at 4 Mbit/s and not at 2 | Zenoh's own 5 s, in which nobody else gets a reply and the watchdog ends the Core |
 | Patience with the API thread | Five times `watchdog_seconds`: a slow disk must not end a flight that can still be stopped | The same as the tick, or no limit |
+| A robot's `kind` | Any word its owner writes in the platform file, such as `scout`, and it may be left out. The Core gives it no meaning | A fixed list, such as Core, station and agent: a mission could not ask for a scout, and the Core would have to know what vehicles there are |
 | The reply cache | 64 replies and 1 MiB, the oldest goes first, no expiry by age. No refusal is in it, so none pushes a reply out | 256 replies for 10 minutes |
 
 ## The platform

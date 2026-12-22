@@ -14,7 +14,7 @@
 
 namespace poseidon::api {
 namespace {
-constexpr std::uint32_t kSchemaRevision = 7;  // 7: node statuses in execution/state
+constexpr std::uint32_t kSchemaRevision = 8;  // 8: kind in catalog/identity
 
 // The 16 bytes of a UUID written as text.
 std::string uuid_bytes(const std::string& text) {
@@ -48,6 +48,7 @@ Catalog::Catalog(const Registry& registry, const MissionLibrary& library, const 
     : registry_{&registry}, library_{&library} {
   whoami_.set_participant_id(uuid_bytes(identity.id));
   whoami_.set_participant_name(identity.name);
+  whoami_.set_kind(identity.kind);
   whoami_.set_core_version(std::string{version()});
   whoami_.set_schema_revision(kSchemaRevision);
   whoami_.set_forge_abi_version(kForgeAbi);

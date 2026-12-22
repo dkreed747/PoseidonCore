@@ -65,7 +65,7 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 
 | `poseidon` | Does |
 | --- | --- |
-| `cores` | Lists every Core that answers, and says so when they are fewer than the client file lists. `--core <name or id>` in front of a command picks one. With one Core it is not needed |
+| `cores` | Lists every Core that answers, with its ID, version and kind, and says so when they are fewer than the client file lists. `--core <name or id>` in front of a command picks one. With one Core it is not needed |
 | `nodes`, `types`, `trees` | List the node types with their ports, the structs and enums a port can take with their fields and defaults, and the saved trees, every revision of a name, newest first |
 | `save <file>` | Saves a mission file as the newest revision of its tree. It must compile. A subtree it names without a hash is pinned to the revision that is the newest now, and one written `name@hash` stays that one. In compose: `run --rm -T poseidon save /dev/stdin < demo.yaml` |
 | `get <tree>` | Prints the mission file of a saved tree, to edit and save again. Its subtrees are pinned, `LoiterFor@4c48...`: take the `@` and the hash off to use the newest. Edits by `set`, `insert` and `remove` are not in it |

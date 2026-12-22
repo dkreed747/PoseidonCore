@@ -38,7 +38,7 @@ file(WRITE ${cli}/count/signs.yaml
 # Two more Cores with one name, which share the first one's router.
 set(twin 6b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
 set(other 7b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
-file(WRITE ${cli}/twin.yaml "core: { id: ${twin}, name: auv2 }\n")
+file(WRITE ${cli}/twin.yaml "core: { id: ${twin}, name: auv2, kind: scout }\n")
 file(WRITE ${cli}/other.yaml "core: { id: ${other}, name: auv2 }\n")
 set(zenoh "scouting: { multicast: { enabled: false } }")
 # What deploy/ ships, on local ports: two Cores, each its own router, and the client of a team.

@@ -1,5 +1,7 @@
 # Its simulated ocean's current, and the Core's own settings:
 #   id, name      who this Core is on the network (uuidgen makes an id)
+#   kind          what sort of robot it is, any word you like, the same on all of that sort: an
+#                 operator sees it in the list of Cores. May be left out
 #   fallback      the tree, beside this file, that takes over when a mission fails
 #   max_seconds   the longest a mission may run before it is stopped and has failed
 #   state         the folder for the record of the mission in flight. A Core that restarts
@@ -13,6 +15,7 @@
 core:
   id: 7c3e1a52-4b8d-4f0e-9a61-d2f5c8b7e394
   name: auv1
+  kind: auv
   fallback: fallback.yaml
   max_seconds: 3600
   state: /var/lib/poseidon/state

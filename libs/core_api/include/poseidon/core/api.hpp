@@ -17,6 +17,7 @@ namespace poseidon {
 struct Identity {
   std::string id;  // a UUID as text, 8-4-4-4-12 lowercase hexadecimal digits
   std::string name;
+  std::string kind;  // what sort of participant, in its owner's words. Empty: not said
 };
 
 // The Core's API on Zenoh, under poseidon/<id>/v1: the catalog, the mission library, reading

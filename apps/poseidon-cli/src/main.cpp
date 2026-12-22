@@ -390,8 +390,9 @@ int follow(const Client::Feed& feed, Watcher watcher) {
 int cores(Cli& cli, Args /*args*/) {
   const auto found = cli.client.cores();
   for (const msg::GetIdentityReply& core : found) {
-    std::cout << std::format("{}  {}  core {}\n", core.participant_name(),
-                             uuid_text(core.participant_id()), core.core_version());
+    std::cout << std::format("{}  {}  core {}{}{}\n", core.participant_name(),
+                             uuid_text(core.participant_id()), core.core_version(),
+                             core.kind().empty() ? "" : "  kind ", core.kind());
   }
   if (const auto all = listed(); all && found.size() < *all) {
     std::cerr << std::format(
@@ -865,7 +866,7 @@ struct Command {
   std::string_view does;
 };
 constexpr std::array kCommands{
-    Command{"cores", cores, "lists every Core that answers: name, ID, version"},
+    Command{"cores", cores, "lists every Core that answers: name, ID, version, kind"},
     Command{"nodes", nodes, "lists the node types a tree can use, with their ports"},
     Command{"types", types,
             "lists the structs and enums a port takes, with their fields and defaults"},

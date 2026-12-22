@@ -296,6 +296,7 @@ TEST_F(ApiTest, ListsWhoItIsAndWhatItCanDo) {
   EXPECT_EQ(identity.participant_id().size(), 16);
   EXPECT_EQ(identity.participant_id().substr(0, 2), "\x0d\x9e");
   EXPECT_EQ(identity.participant_name(), "auv1");
+  EXPECT_EQ(identity.kind(), "scout");
   EXPECT_GT(identity.boot(), 0);
 
   const auto catalog = ask<msg::ListNodesReply>("catalog/nodes");

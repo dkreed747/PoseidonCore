@@ -121,9 +121,9 @@ T setting(const Settings::value_type& entry, const Type& type) {
 }
 
 // Every setting the `core` map may hold.
-constexpr std::array<std::string_view, 9> kCoreSettings{
-    "id",    "name",    "fallback", "max_seconds", "watchdog_seconds",
-    "state", "restart", "track",    "plugins"};
+constexpr std::array<std::string_view, 10> kCoreSettings{
+    "id",    "name",    "kind",  "fallback", "max_seconds", "watchdog_seconds",
+    "state", "restart", "track", "plugins"};
 
 // The configuration file: the settings of each Io under its name, and the Core's under `core`.
 struct Config {
@@ -530,8 +530,8 @@ static_assert(std::atomic<bool>::is_always_lock_free, "a signal handler may only
 
 // Serves the API until a signal ends the process: missions start and stop when a client says so.
 // Time is a steady clock, ten ticks a second. The file's `core` map names the Core: `id`, a UUID,
-// and `name`. A tick that hangs ends the process: see Watchdog. What the next start then does:
-// see recover.
+// `name` and, if it has one, `kind`. A tick that hangs ends the process: see Watchdog. What the
+// next start then does: see recover.
 void serve(const Registry& loaded, const Library& library, const Config& config,
            const std::string& path) {
   const Registry registry = chosen(loaded, config);
@@ -544,6 +544,9 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
                                "'");
     }
     *field = setting<std::string>(*found, Type::String);
+  }
+  if (const auto kind = config.core.find("kind"); kind != config.core.end()) {
+    identity.kind = setting<std::string>(*kind, Type::String);
   }
   std::vector<Event> happened;
   Watchdog watchdog{config};

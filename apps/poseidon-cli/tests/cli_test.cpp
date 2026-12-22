@@ -531,6 +531,11 @@ TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {
       EXPECT_NE(printed.find(each), std::string::npos) << printed;  // in the order they answer
     }
   }
+  // Only the first twin's file gives it a kind.
+  const std::string listed = done("cores");
+  EXPECT_TRUE(std::regex_search(listed, std::regex{TWIN_A "  core [0-9.]+  kind scout\n"}))
+      << listed;
+  EXPECT_TRUE(std::regex_search(listed, std::regex{TWIN_B "  core [0-9.]+\n"})) << listed;
   EXPECT_EQ(done("--core " TWIN_A " start hop"), "auv2: hop started\n");
   await("--core " TWIN_A " state", "hop succeeded");
   EXPECT_EQ(done("--core " TWIN_B " state"), "idle, 0 faults\n");  // the twin flew, nobody else

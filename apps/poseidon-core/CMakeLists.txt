@@ -189,7 +189,7 @@ file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: No
 file(WRITE ${api}/fallback.yaml
   "poseidon: 1\ntree: away\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
 file(WRITE ${api}/platform.yaml
-  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml }\n")
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, kind: scout, fallback: fallback.yaml }\n")
 # The same Core with a folder for its restart record, and one whose restart policy is to wait.
 set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
 file(MAKE_DIRECTORY ${api}/state)
