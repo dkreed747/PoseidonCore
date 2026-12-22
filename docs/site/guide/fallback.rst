@@ -6,11 +6,13 @@ The fallback tree is a second mission that the Core flies when the first one has
 
 .. literalinclude:: ../../../demo/fallback.yaml
    :language: yaml
+   :caption: demo/fallback.yaml
 
 The platform file names it. Every flight of this guide had it ready, from ``demo/platform.yaml``:
 
 .. literalinclude:: ../../../demo/platform.yaml
    :language: yaml
+   :caption: demo/platform.yaml
 
 See it fly
 ----------

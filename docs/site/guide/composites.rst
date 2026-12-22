@@ -22,7 +22,9 @@ It succeeds when all its children have, and fails with the first that fails.
 
 .. literalinclude:: ../../../demo/guide/guard.yaml
    :language: yaml
+   :caption: demo/guide/guard.yaml
 
+- By default it goes on at the child that is running, and does not ask those before it again.
 - With ``memory: false`` it begins at its first child in every tick, so a check in front of a drive holds
   all the way. When the check fails, the drive is stopped in the same tick.
 - A step that is done would then be done again. **So give the steps a Sequence of their own**, as here.
@@ -34,6 +36,7 @@ It succeeds with the first child that does, and fails when all have failed.
 
 .. literalinclude:: ../../../demo/guide/try.yaml
    :language: yaml
+   :caption: demo/guide/try.yaml
 
 It takes ``memory`` too. With ``false`` it tries the first child again in every tick, and goes back to it
 as soon as that no longer fails.
@@ -45,6 +48,7 @@ It runs all its children in every tick.
 
 .. literalinclude:: ../../../demo/guide/survey.yaml
    :language: yaml
+   :caption: demo/guide/survey.yaml
 
 =====================================  =============================  ==============================
 Ports                                  Succeeds                       Fails
@@ -88,11 +92,13 @@ Twice there and back, with a stop on the first lap:
 
 .. literalinclude:: ../../../demo/guide/patrol.yaml
    :language: yaml
+   :caption: demo/guide/patrol.yaml
 
 One thing until another is so:
 
 .. literalinclude:: ../../../demo/guide/until.yaml
    :language: yaml
+   :caption: demo/guide/until.yaml
 
 ``PlatformReady`` also says no once the platform has taken control, and that ends this mission too.
 

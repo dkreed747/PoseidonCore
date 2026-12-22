@@ -5,13 +5,15 @@ A subtree is a file that other missions use as a node. This one is ``demo/trees/
 
 .. literalinclude:: ../../../demo/trees/drift_for.yaml
    :language: yaml
+   :caption: demo/trees/drift_for.yaml
 
 A mission uses it by its name, twice here, with other values:
 
 .. literalinclude:: ../../../demo/guide/areas.yaml
    :language: yaml
+   :caption: demo/guide/areas.yaml
 
-Fly it with ``MISSION=guide/areas.yaml``.
+Fly it with ``MISSION=guide/areas.yaml``. ``LoiterFor``, beside it in ``demo/trees/``, circles for a time.
 
 Write one
 ---------

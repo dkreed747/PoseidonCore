@@ -10,6 +10,7 @@ How it is written
 
 .. literalinclude:: ../../../demo/guide/unread.yaml
    :language: yaml
+   :caption: demo/guide/unread.yaml
    :linenos:
 
 ``MISSION=guide/unread.yaml`` answers:
@@ -25,6 +26,7 @@ What the nodes take
 
 .. literalinclude:: ../../../demo/guide/refused.yaml
    :language: yaml
+   :caption: demo/guide/refused.yaml
 
 ``MISSION=guide/refused.yaml`` answers:
 
@@ -34,9 +36,10 @@ What the nodes take
 ======================================  ============================================================
 It says                                 Do
 ======================================  ============================================================
-``unknown node type``                   Check the spelling, capitals too. For a subtree, see below
+``unknown node type``                   Check the spelling, capitals too. A subtree goes by the name in its
+                                        ``tree`` line, not by its file's, and the file ends in ``.yaml``
 ``no port``, ``is required``            One mistake often gives both: here ``dept`` for ``depth``
-``not the float wanted``                Write a number, without a unit
+``not the float wanted``                Write a number, without a unit, or a key, with its ``$``
 ``which nothing declares``              Check the key's name in :doc:`ports`. The Core also says this when
                                         the platform has no such key
 ``but key ... is a``                    The port and the key have other types: take another key
@@ -56,8 +59,7 @@ It says                                         Do
 ``yaml-cpp: error at line 7, column 6``         Look there, and one line above: indent with spaces, never
                                                 tabs, and line up what belongs together
 ``tree refused: ...``, above all else           A file in ``demo/trees/`` is not read, for the reason
-                                                given. A mission that uses it then has an
-                                                ``unknown node type``
+                                                given. A mission that uses it is then refused too
 ``is a saved mission, not a subtree``           Its file needs ``kind: subtree``
 ``which subtree Leg does not have``             A ``$name`` inside the subtree is not one of its inputs
 ==============================================  ====================================================
@@ -65,7 +67,8 @@ It says                                         Do
 It flew, and failed
 -------------------
 
-A line that begins with ``fault at`` says why a node failed:
+A line that begins with ``fault at`` says why a node failed. A behavior can also warn in this way, and fly
+on:
 
 ==============================================  ====================================================
 It says                                         Do
@@ -73,8 +76,13 @@ It says                                         Do
 ``input port 'depth' has no value``             The platform does not report the key: :doc:`ports`
 ``was written twice in one tick``               Two nodes give one command: see ``Parallel`` in
                                                 :doc:`composites`
-``a circle of 5 m is too tight``                Give ``Loiter`` a larger ``radius``
+``the mission ran past its time limit``         It took longer than the platform file's ``max_seconds``.
+                                                Often a ``Drift`` or ``Loiter`` has no ``Timeout``, steps
+                                                are right under ``memory: false`` and begin again, or a
+                                                target is too far
+``the vehicle cannot turn tight enough``        A warning. Give ``Loiter`` a larger ``radius``
+``the current is too strong``                   A warning. Give the behavior more ``speed``
 ==============================================  ====================================================
 
-Without a fault, a node has just said no: a check that did not hold, or a ``Timeout``. The last row of
-``demo/out/track.csv`` before the fallback tree took over has the behavior that ran then.
+Without a fault, a node has just said no: a check that did not hold, or a ``Timeout``. To see what ran
+then, take the time that ``mission failed after`` prints, and find its row in ``demo/out/track.csv``.

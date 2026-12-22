@@ -5,6 +5,7 @@ A mission is one file. This one drives to two points, three metres down:
 
 .. literalinclude:: ../../../demo/guide/first.yaml
    :language: yaml
+   :caption: demo/guide/first.yaml
 
 - ``poseidon: 1`` is the version of the file format, and ``tree`` the mission's name.
 - ``root`` is the one node at the top. A node has a ``type``, its ``ports``, which are what it is told,
@@ -39,8 +40,13 @@ the mission names, or the fallback tree, which is what brings the vehicle home w
 Fly your own
 ------------
 
-Save it in ``demo/``, as ``demo/mine.yaml``, and fly it with ``MISSION=mine.yaml``. The image stays as it
-is: only a new version of the Core needs another build.
+Copy a mission, change a number in it, and fly it. The image stays as it is: only a new version of the
+Core needs another build.
+
+.. code-block:: sh
+
+   cp demo/guide/first.yaml demo/mine.yaml
+   MISSION=mine.yaml docker compose -f demo/compose.yaml run --rm demo
 
 ==============================  ====================================================================
 In front of the command         Says

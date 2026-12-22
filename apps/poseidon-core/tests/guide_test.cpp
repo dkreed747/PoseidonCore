@@ -85,6 +85,8 @@ TEST(Guide, ATargetOnTheVehiclesOwnPositionOnlyDives) {
 TEST(Guide, TheGuardedMissionDrivesItsSquareOnce) {
   const auto flown = legs("guard");
   ASSERT_EQ(flown.size(), 4);
+  ended_at(flown[0], {.north = 40, .east = 0, .depth = 3});
+  ended_at(flown[1], {.north = 40, .east = 40, .depth = 3});
   ended_at(flown[2], {.north = 0, .east = 40, .depth = 3});
   ended_at(flown[3], {.north = 0, .east = 0, .depth = 0});
 }
@@ -137,6 +139,16 @@ TEST(Guide, OneSubtreeDriftsInTwoAreasForTwoTimes) {
   EXPECT_NEAR(flown[3].back().seconds - flown[3].front().seconds, 60, 0.3);
   EXPECT_NEAR(flown[1].back().depth, 5, 0.1);
   EXPECT_NEAR(flown[3].back().depth, 2, 0.1);
+  // Each drift goes as far as the edge of its area, coasts a little over it and is driven back.
+  const auto furthest = [](const Leg& leg, const Place& center) {
+    double most = 0;
+    for (const Row& row : leg) {
+      most = std::max(most, std::hypot(row.north - center.north, row.east - center.east));
+    }
+    return most;
+  };
+  EXPECT_NEAR(furthest(flown[1], {.north = 40, .east = 0, .depth = 5}), 8.5, 0.5);
+  EXPECT_NEAR(furthest(flown[3], {.north = 0, .east = 40, .depth = 2}), 12.5, 0.5);
 }
 
 }  // namespace

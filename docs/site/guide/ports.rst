@@ -5,6 +5,7 @@ A port takes a value, or a key whose value changes as the vehicle moves:
 
 .. literalinclude:: ../../../demo/guide/keys.yaml
    :language: yaml
+   :caption: demo/guide/keys.yaml
 
 Fly it with ``MISSION=guide/keys.yaml``.
 
@@ -14,9 +15,8 @@ A port is given             It reads
 ``depth: 5``                The value
 ``target: $nav.position``   The key, **again in every tick**, ten times a second. So this target moves
                             with the vehicle
-``speed: ~``, on an input   Nothing. Only an optional port takes that
 Nothing: it is left out     Its default. A port without one is required, and the Core says so before it
-                            flies
+                            flies, but for an optional port, which then reads nothing
 ==========================  ========================================================================
 
 How a value is written
