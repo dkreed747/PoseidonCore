@@ -216,9 +216,9 @@ Tree configure(Engine& engine, const Config& config, const Registry& registry,
 // and the container's restart policy. It looks twice, half the limit apart, so a process that was
 // itself suspended and has just woken is not taken for a hung tick: the abort comes 1 to 1.5 limits
 // after the last tick. The API's thread has five times as long: it waits for the disk, which may be
-// slow, and the mission flies on and can be stopped without it. Make it before the engine. It then
-// waits for the first tick, so a slow start is not a hang, and it still watches while the engine
-// stops its nodes on the way out.
+// slow, and the mission flies on and can be stopped without it. A Core that closes has as long too,
+// for the same disk. Make it before the engine. It then waits for the first tick, so a slow start
+// is not a hang, and it still watches while the engine stops its nodes on the way out.
 class Watchdog {
  public:
   // `config` may set the limit, in seconds without a tick, as the core setting `watchdog_seconds`.
@@ -237,10 +237,13 @@ class Watchdog {
   void beat() { ++tick_; }
   // Call on the API's thread, between two requests. A headless flight never does.
   void beat_api() { ++api_; }
+  // Call once the vehicle is told that nobody commands. From here on no beat is due.
+  void closing() { closing_ = true; }
 
  private:
   static constexpr double kLeast = 5 * kTickSeconds;  // a look must span several ticks
   static constexpr double kMost = 3600;
+  static constexpr int kDiskLooks = 10;  // for a thread that may wait for the disk
 
   void watch(const std::stop_token& stop) const {
     std::mutex mutex;
@@ -254,9 +257,19 @@ class Watchdog {
       int missed = 0;
     };
     std::array watched{Watched{.beats = &tick_, .name = "tick", .most = 2},
-                       Watched{.beats = &api_, .name = "API", .most = 10}};
+                       Watched{.beats = &api_, .name = "API", .most = kDiskLooks}};
+    int closing = 0;  // looks since the Core began to close
     while (!ended.wait_for(lock, stop, std::chrono::duration<double>{limit_ / 2},
                            [&stop] { return stop.stop_requested(); })) {
+      if (closing_) {
+        if (++closing == kDiskLooks) {
+          std::cerr << "poseidon-core: the mission has ended, but the API or the disk still holds "
+                       "up the end of the Core after "
+                    << kDiskLooks * limit_ / 2 << " s. Aborting\n";
+          std::abort();
+        }
+        continue;
+      }
       for (auto& [beats, name, most, seen, missed] : watched) {
         missed = seen != 0 && *beats == seen ? missed + 1 : 0;
         seen = *beats;
@@ -272,6 +285,7 @@ class Watchdog {
   double limit_ = 0;
   std::atomic<std::uint64_t> tick_{0};
   std::atomic<std::uint64_t> api_{0};
+  std::atomic<bool> closing_{false};
   std::jthread thread_;  // last, so it stops before what it reads
 };
 
@@ -615,6 +629,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   engine.stop();                  // the vehicle first: the API may still be busy with a slow save
   engine.tick(now);               // tells every Io that nobody commands any more
   record.keep(engine.mission());  // told to end, the Core stops the mission itself: no interruption
+  watchdog.closing();
 }
 
 }  // namespace
