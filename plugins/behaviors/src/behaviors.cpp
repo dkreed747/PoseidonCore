@@ -130,7 +130,8 @@ class Pilot {
         current_{node, "current", "How the water moves, m/s. Not known: taken as still",
                  Ref{"nav.current"}, flow},
         heading_setpoint_{node, "heading_setpoint", "Degrees true", Ref{"autopilot.heading"}},
-        speed_setpoint_{node, "speed_setpoint", "m/s", Ref{"autopilot.speed"}} {}
+        speed_setpoint_{node, "speed_setpoint", "m/s", Ref{"autopilot.speed"}},
+        warned_{node} {}
 
   [[nodiscard]] Leg leg_to(const TickContext& ctx, const LocalPosition2D& there) const {
     const LocalPosition2D here = position_(ctx);
@@ -157,6 +158,20 @@ class Pilot {
     speed = std::max(speed, min_speed_(ctx));
     const Set set = set_on(ctx, leg.bearing);
     return set.along + std::sqrt(std::max(0.0, (speed * speed) - (set.across * set.across)));
+  }
+
+  // Whether the current is as strong as the vehicle at that speed, so that it cannot hold a place.
+  [[nodiscard]] bool overpowered(const TickContext& ctx, double speed) const {
+    const Velocity2D water = current(ctx);
+    return std::hypot(water.north, water.east) >= std::max(speed, min_speed_(ctx));
+  }
+  // Tells the operator, once in a run, that the current wins. The behavior drives on all the same:
+  // a tide turns, and heading into it loses the least.
+  void warn(TickContext& ctx, std::string_view what) {
+    if (!*warned_) {
+      ctx.fault(what);
+    }
+    *warned_ = true;
   }
 
   // Stops, facing along the leg if the vehicle can turn on the spot.
@@ -240,6 +255,7 @@ class Pilot {
   In<std::optional<Velocity2D>> current_;
   Out<double> heading_setpoint_;
   Out<double> speed_setpoint_;
+  State<bool> warned_;
 };
 
 // Metres off its depth at which a vehicle is still at it.
@@ -256,12 +272,9 @@ class MoveToWaypoint : public poseidon::Action {
     if (leg.range <= radius && leg.climb <= std::min(radius, kAtDepth)) {
       return Status::Success;
     }
-    // It drives on all the same: a tide turns, and heading into it loses the least.
-    const bool held = leg.range > radius && pilot_.headway(ctx, leg, speed_(ctx)) <= 0;
-    if (held && !*held_) {
-      ctx.fault("the current is too strong to reach the target at this speed");
+    if (leg.range > radius && pilot_.headway(ctx, leg, speed_(ctx)) <= 0) {
+      pilot_.warn(ctx, "the current is too strong to reach the target at this speed");
     }
-    *held_ = held;
     pilot_.drive(ctx, leg, {.speed = leg.range > radius ? speed_(ctx) : 0, .radius = radius});
     return Status::Running;
   }
@@ -270,9 +283,8 @@ class MoveToWaypoint : public poseidon::Action {
   In<LocalPosition2D> target_{this, "target", "Where to go, metres north and east", point};
   In<double> radius_{this, "radius", "How close counts as there, metres. In depth, 1 at most", 2.0,
                      above_zero};
-  In<double> speed_{this, "speed", "m/s", 1.0, above_zero};
+  In<double> speed_{this, "speed", "m/s. Never below the vehicle's slowest", 1.0, above_zero};
   Pilot pilot_{this};
-  State<bool> held_{this};  // by the current
 };
 
 // Costs nothing while the vehicle is inside the area. Once the current has carried it out, drives
@@ -292,6 +304,9 @@ class Drift : public poseidon::Action {
     const bool dive = !pilot_.steers_at_rest(ctx) && leg.climb > kAtDepth;
     *returning_ =
         dive || (*returning_ ? leg.range > close : pilot_.leg_to(ctx, center).range > radius);
+    if (pilot_.overpowered(ctx, speed_(ctx))) {
+      pilot_.warn(ctx, "the current is too strong to come back to the area at this speed");
+    }
     if (*returning_) {
       pilot_.drive(ctx, leg, {.speed = speed_(ctx), .radius = close});
     } else {
@@ -304,7 +319,8 @@ class Drift : public poseidon::Action {
   In<LocalPosition2D> center_{this, "center", "The middle of the area, metres north and east",
                               point};
   In<double> radius_{this, "radius", "The area's radius, metres", above_zero};
-  In<double> speed_{this, "speed", "For the drive back, m/s", 1.0, above_zero};
+  In<double> speed_{this, "speed", "For the drive back, m/s. Never below the vehicle's slowest",
+                    1.0, above_zero};
   Pilot pilot_{this};
   State<bool> returning_{this};
 };
@@ -315,18 +331,21 @@ class Loiter : public poseidon::Action {
  public:
   Status on_tick(TickContext& ctx) override {
     const double radius = radius_(ctx);
-    const double speed = speed_(ctx);
     const double tightest = pilot_.turning_circle(ctx, 0);
     if (tightest > radius) {
       throw std::runtime_error(std::format(
           "a circle of {} m is too tight: this vehicle needs {:.1f} m to turn", radius, tightest));
     }
+    const double wanted = speed_(ctx);
+    const double speed = std::min(wanted, wanted * radius / pilot_.turning_circle(ctx, wanted));
+    if (pilot_.overpowered(ctx, speed)) {
+      pilot_.warn(ctx, "the current is too strong to hold the circle at this speed");
+    }
     const Leg leg = pilot_.leg_to(ctx, center_(ctx));
     // On the circle it flies the tangent. Off it, it leans in or out, in proportion, up to
     // straight at the center from two radii away and straight away from it at the center.
     const double lean = (2 - std::clamp(leg.range / radius, 0.0, 2.0)) * 90;
-    pilot_.follow(ctx, leg.bearing + (clockwise_(ctx) ? -lean : lean),
-                  std::min(speed, speed * radius / pilot_.turning_circle(ctx, speed)));
+    pilot_.follow(ctx, leg.bearing + (clockwise_(ctx) ? -lean : lean), speed);
     return Status::Running;
   }
 
@@ -334,8 +353,9 @@ class Loiter : public poseidon::Action {
   In<LocalPosition2D> center_{this, "center", "The middle of the area, metres north and east",
                               point};
   In<double> radius_{this, "radius", "The circle's radius, metres", 10.0, above_zero};
-  In<double> speed_{this, "speed", "m/s. Flown slower if the vehicle cannot turn that tight", 0.5,
-                    above_zero};
+  In<double> speed_{this, "speed",
+                    "m/s. Slower if the vehicle cannot turn that tight, never below its slowest",
+                    0.5, above_zero};
   In<bool> clockwise_{this, "clockwise", "Which way round", true};
   Pilot pilot_{this};
 };

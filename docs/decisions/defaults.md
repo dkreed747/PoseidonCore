@@ -91,7 +91,7 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |
 | Local to geo | A flat frame on the WGS 84 ellipsoid: about 9 m off at 10 km from an origin at 45 degrees | A geodesy library in the toolchain image, once a mission is longer |
 | The simulator's `current` | `[north, east]`, a list of two | A `marine.Velocity2D`, the type of `nav.current`, which changes every platform file |
-| A current too strong to reach a waypoint in | One fault, and `MoveToWaypoint` drives on into it: a tide turns, and the fallback tree would meet the same current | It fails at once |
+| A current too strong for a behavior's speed | One fault in a run, and the behavior drives on into it: a tide turns, and the fallback tree would meet the same current | It fails at once |
 | A turn by a vehicle that can turn on the spot | It swings round without stopping, as wide as its speed makes it: 9 m at 1.5 m/s and 10 degrees/s. It slows down only for a near point | It stops and turns on the spot, which stays on the line and spends the time standing |
 | How near a depth counts as there | Within 1 m, or `radius` if that is less. No port for it | A `depth_tolerance` port |
 | A `Loiter` circle tighter than the vehicle can turn | It fails, with a fault that has both numbers | It flies the tightest circle it can |

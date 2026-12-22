@@ -73,7 +73,8 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
 | `autopilot.depth` | float | down | Failsafe: 0, the surface. UUV only |
 | `payload.enable` | bool | down | Failsafe: off |
 
-- Every key ages out after 1 s. Silent telemetry reads as unset. A setpoint nobody rewrites
+- Every key ages out after 1 s, but for `autopilot.min_speed` and `autopilot.turn_rate`, which
+  describe the vehicle: an Io may push them once. Silent telemetry reads as unset. A setpoint nobody rewrites
   becomes its failsafe.
 - The platform's Io sets the origin of the local frame and reports both positions.
   `marine::to_geo(origin, position)` converts, and the `geo_origin` setting of `sim` and `holoocean`
@@ -144,8 +145,8 @@ to turn, such as a torpedo, from what its platform reports. A mission says nothi
   first drives straight on until it is not.
 - **The current.** A behavior heads up-current of its course by as much as `nav.current` sets it off.
   Without that key it takes still water: tracks curve, and a `Loiter` circle sits down-current.
-- **Too strong a current.** `MoveToWaypoint` reports one fault and drives on into it. Give it a
-  `Timeout`.
+- **Too strong a current.** Each behavior reports one fault in a run and drives on into it. Give it
+  a `Timeout`.
 
 | On a vehicle that must move to turn | |
 | --- | --- |
@@ -219,6 +220,9 @@ each declare a service. An Io is an input, an output or both.
   `nav.geo_position` without an origin and a `nav.current` it cannot tell), for now, with a bound on the wait. A
   restarted Core flies the fallback tree from its first tick, and a key without a value fails it.
   The Core should do this waiting, for every Io and for the keys the fallback tree reads: #70.
+- **Report a turn that the vehicle always makes.** `autopilot.turn_rate` is what it reaches at
+  `autopilot.min_speed`, loaded and to both sides, rounded down. Too low only costs time. Too high,
+  and the vehicle can circle a waypoint forever, without a fault.
 - **One key, one Io.** The Core's world is the union of the keys of every Io that runs. Two Ios
   that declare the same key stop the Core at startup, so run `sim` or the adapter, not both.
 - **A key no Io declares is said at startup**, with the node ports that default to it:

@@ -101,6 +101,7 @@ inline Keys nav() {
 
 // The failsafe is stop. Heading has none, so the platform holds the heading it has. `min_speed`
 // and `turn_rate` say what the vehicle can do: together they are the tightest circle it can fly.
+// They describe the vehicle, so they do not age: an Io may report them once.
 inline Keys autopilot() {
   return {
       .telemetry =
@@ -110,9 +111,9 @@ inline Keys autopilot() {
                kMaxAge),
            poseidon::telemetry(
                "autopilot.min_speed", poseidon::Type::Float,
-               "The slowest it steers at, m/s through the water. 0: it turns on the spot", kMaxAge),
+               "The slowest it steers at, m/s through the water. 0: it turns on the spot"),
            poseidon::telemetry("autopilot.turn_rate", poseidon::Type::Float,
-                               "How fast it turns at that speed, degrees/s", kMaxAge)},
+                               "How fast it always turns at that speed, degrees/s. Rounded down")},
       .commands = {poseidon::command("autopilot.heading", poseidon::Type::Float, "Degrees true",
                                      kMaxAge, std::nullopt),
                    poseidon::command("autopilot.speed", poseidon::Type::Float,

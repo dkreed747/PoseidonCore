@@ -130,6 +130,8 @@ class Sim final : public poseidon::Io {
         geo_origin_{from_value<std::optional<GeoPosition2D>>(set_.at("geo_origin"))},
         heading_{wrapped(num("heading"))},
         battery_{num("battery")} {
+    ingest_->push("autopilot.min_speed", num("min_speed"));
+    ingest_->push("autopilot.turn_rate", num("turn_rate"));
     move(0);
   }
 
@@ -196,8 +198,6 @@ class Sim final : public poseidon::Io {
     ingest_->push("nav.speed", std::hypot(north, east));
     ingest_->push("nav.current", marine::Velocity2D{.north = current[0], .east = current[1]});
     ingest_->push("autopilot.engaged", engaged_);
-    ingest_->push("autopilot.min_speed", num("min_speed"));
-    ingest_->push("autopilot.turn_rate", num("turn_rate"));
     ingest_->push("engineering.battery", battery_);
     ingest_->push("payload.active", payload_);
     ingest_->push("comms.connected", depth_ < 1);  // a radio: only at the surface

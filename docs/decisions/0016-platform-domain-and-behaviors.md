@@ -49,8 +49,8 @@ flowchart LR
 | 19 | Over the target but not at its depth, MoveToWaypoint commands speed 0 and waits. A vehicle that needs way on circles through the target | Diving is slower than driving, and not every vehicle dives at rest |
 | 20 | Drift comes back to a point half the radius up-current of the center | The time spent driving is current over speed wherever it turns round, and in the simulator it starts its propeller less than half as often as when it stopped down-current of the center |
 | 21 | Speed is the fastest at which the arc that leaves along the bow still meets the point: turn rate × range / (2 sin off), never below the platform's slowest. Dec 22, replaces a taper to zero at 45 degrees off | At full speed a slow-turning vehicle circles a nearby point forever, and the right taper depends on how fast it turns |
-| 21a | A point inside the tightest turning circle: straight on until it is outside, then turn. No state | A turn toward it would circle it forever. |
-| 21b | What the vehicle can do is telemetry, `autopilot.min_speed` and `autopilot.turn_rate`, which every platform reports | Only the platform knows, and a mission or a behavior that held the numbers would fit one vehicle |
+| 21a | A point inside the tightest turning circle: straight on until it is outside, then turn. No state | A turn toward it would circle it forever |
+| 21b | What the vehicle can do is telemetry, `autopilot.min_speed` and `autopilot.turn_rate`, which every platform reports. They do not age out | Only the platform knows, and a mission or a behavior that held the numbers would fit one vehicle |
 | 21c | The current is telemetry, `nav.current`, and optional. Behaviors correct the heading for it. The setpoint stays a heading, not a course | The nav system estimates it. Every autopilot holds a heading, not every one a course |
 | 22 | Loiter steers by range alone: tangent on the circle, leaning in or out in proportion off it | One line, no state, and it brings the vehicle to the circle |
 | 23 | The setpoint outputs are ports (`heading_setpoint`, ...) defaulting to the domain's keys | An input and an output cannot share the name `speed` |

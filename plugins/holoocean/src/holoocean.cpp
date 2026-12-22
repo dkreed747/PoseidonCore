@@ -127,6 +127,8 @@ class HoloOcean final : public poseidon::Io {
         bridge_{std::format("{}:{}", address.host, address.port)},
         socket_{address} {
     std::cerr << std::format("holoocean: flying {} through the bridge at {}\n", vehicle_, bridge_);
+    ingest_->push("autopilot.min_speed", kMinSpeed);
+    ingest_->push("autopilot.turn_rate", kTurnRate);
     // The first tick must find the platform's keys: after a restart the fallback tree flies at
     // once. The bridge answers whoever commands, so this commands nothing. The wait is longer than
     // the bridge takes to let go of the Core that flew this vehicle before.
@@ -200,8 +202,6 @@ class HoloOcean final : public poseidon::Io {
     ingest_->push("nav.heading", heading);
     ingest_->push("nav.speed", speed);
     ingest_->push("autopilot.engaged", engaged);
-    ingest_->push("autopilot.min_speed", kMinSpeed);
-    ingest_->push("autopilot.turn_rate", kTurnRate);
     ingest_->push("engineering.battery", battery);
     ingest_->push("payload.active", payload);
     ingest_->push("comms.connected", connected);

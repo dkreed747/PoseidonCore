@@ -275,6 +275,19 @@ TEST_F(Behaviors, MoveToWaypointSaysOnceThatTheCurrentHoldsItAndDrivesOn) {
                         "the current is too strong to reach the target at this speed"});
 }
 
+TEST_F(Behaviors, DriftAndLoiterSayOnceThatTheCurrentIsTooStrongToHoldAPlace) {
+  const std::map<std::string, std::string> said{
+      {"Drift", "the current is too strong to come back to the area at this speed"},
+      {"Loiter", "the current is too strong to hold the circle at this speed"}};
+  for (const auto& [type, what] : said) {
+    faults.clear();
+    start(type, {{"center", LocalPosition2D{}}, {"depth", 0.0}, {"radius", 10.0}, {"speed", 0.5}},
+          {{"current", Floats{0, 0.8}}});
+    EXPECT_EQ(run(120), Status::Running);
+    EXPECT_EQ(faults, std::vector<std::string>{what});
+  }
+}
+
 TEST_F(Behaviors, MoveToWaypointIsNotAtADepthForBeingNearItOverTheGround) {
   start("MoveToWaypoint", {{"target", LocalPosition2D{}}, {"depth", 1.5}, {"radius", 5.0}});
   EXPECT_EQ(run(0.5), Status::Running);
