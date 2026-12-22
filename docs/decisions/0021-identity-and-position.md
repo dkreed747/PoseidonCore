@@ -38,7 +38,7 @@ another thing.
 
 | # | Question | Decision |
 | --- | --- | --- |
-| 8 | A place in a mission | **D** Latitude and longitude in degrees, or metres from the robot's zero: most missions are planned in degrees, and some behaviors are local by nature. A behavior takes what it needs, so `ToLocal`, the converting node that the page had, is not built. One behavior for both, or two simple ones, a global and a local, to which Devon leans: #317 settles it |
+| 8 | A place in a mission | **D** Latitude and longitude in degrees, or metres from the robot's zero: most missions are planned in degrees, and some behaviors are local by nature. A behavior takes what it needs, so `ToLocal`, the converting node that the page had, is not built. Devon leans to two simple behaviors over one that takes both, so #317 makes a global one, in degrees, and a local one, in metres |
 | 9 | How deep | **D** A mission gives a depth or a height above the seabed, both in metres. The height is a key of its own, `nav.altitude`. `nav.depth` stays, and a contact has no depth yet |
 | 10 | Headings and yaw | **D** Radians, clockwise from true north, in missions, keys and plugins. The keys get new names, so that an older plugin is refused and not misread |
 | 11 | The yaw of a waypoint | **D** The way the vehicle faces on arrival. It drives there as it likes and then turns. One that cannot turn on the spot refuses a yaw, until it can line up on the way |
@@ -47,8 +47,8 @@ another thing.
 | 14 | How sure a position is | **D** One number in metres in a key of its own: the true place is within it 95% of the time. Left out: unknown. Built with its first reader |
 | 15 | The zero of a HoloOcean world | Once, in the bridge's world file, not in each Core's platform file |
 
-Not built yet: rows 8 and 9 are #317, row 10 is #322, and row 11 is #323, with the lined-up approach in
-#324.
+Not built yet: row 8 is #317, row 9 is #325, row 10 is #322, and row 11 is #323, with the lined-up
+approach in #324.
 
 ## Instead of
 
