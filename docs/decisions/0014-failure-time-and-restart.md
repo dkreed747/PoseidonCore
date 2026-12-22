@@ -56,7 +56,7 @@ flowchart LR
   boot -->|"restart 1 to 3"| back["fault + fallback tree<br/>record: n route"]
   boot -->|"restart 4, or<br/>restart: idle"| idle["fault + idle<br/>no record"]
   back -->|"ends, or a stop"| none["no record"]
-  back -->|"up for 100 ticks"| steady["record: 0 route"]
+  back -->|"up for an hour"| steady["record: 0 route"]
   back -->|"a new mission"| fresh["record: 0 other"]
 ```
 
@@ -66,11 +66,11 @@ flowchart LR
 | 17 | It is there while the mission or the fallback tree after it flies. A thread of its own writes it, synced, and a start or a stop is answered once it is written, or has failed to be, which is a fault. A write that takes more than 1 s, or half of `watchdog_seconds`, counts as failed | A slow disk does not hold up a tick. After the reply, and without that fault, a power cut finds what the client was told. The summary can be a disk write ahead of it |
 | 18 | A start that finds it raises a fault, `a restart of the Core interrupted mission 'X': ...` | The text goes out before a client can connect again, so in practice it is in the Core's log. It says why the Core stays idle, if it does, and what to do |
 | 19 | `restart: fallback` (the default) flies the fallback tree, `restart: idle` waits | The fallback tree if one is configured, otherwise idle |
-| 20 | The fourth start in a row that finds the record stays idle. A new mission counts from 0, and a Core up for 100 ticks starts the count again | A tree that ends the Core every time must not fly forever. One that takes more than 100 ticks to do so still does: #129. Where the count cannot be written, on a read-only card, only the container's five restarts bound it |
+| 20 | **D** The fourth start in a row that finds the record stays idle. A new mission counts from 0, and a Core up for an hour starts the count again. Time switched off does not count | A tree that ends the Core within the hour must not fly forever. A vehicle told to hold keeps holding over rare restarts, days apart, as far as the Core goes: in `deploy/compose.yaml` Docker counts five over the container's life, and the sixth failure leaves no Core (#319). The price: a tree that takes more than an hour to end the Core is flown again each time. Where the count cannot be written, on a read-only card, only the container's five restarts bound it |
 | 21 | SIGINT and SIGTERM remove the record | The Core was told to end. Nothing was interrupted |
 | 22 | `deploy/compose.yaml` restarts the Core on failure, five times at most, and has a fallback tree, a time limit of an hour and a `state` volume | The abort is only useful if something follows it |
 
-What it leaves out: #125, #129.
+What it leaves out: #125.
 
 ## Small calls, confirmed by Devon on Dec 22, 2026
 
