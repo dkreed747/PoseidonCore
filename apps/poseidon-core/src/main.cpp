@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -68,6 +69,7 @@ T checked(std::expected<T, std::vector<std::string>> result, const std::string& 
 // is reported and left out.
 Library load_library(const std::filesystem::path& trees, const Registry& registry) {
   Library library;
+  std::map<std::string, std::string> files;  // which one each tree of the library is from
   for (const auto& file : std::set<std::filesystem::path>{
            std::filesystem::directory_iterator{trees}, std::filesystem::directory_iterator{}}) {
     if (file.extension() != ".yaml") {
@@ -91,10 +93,11 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
     std::string refused = misnamed(tree.name, registry);
     if (refused.empty()) {
       const auto [first, added] = library.emplace(tree.name, tree);
-      if (!added && first->second.refused && !tree.refused) {
+      if (added || (first->second.refused && !tree.refused)) {
         first->second = tree;  // a broken copy beside it must not take its name
-      } else if (!added) {
-        refused = "a second '" + tree.name + "'";
+        files[tree.name] = file.filename().string();
+      } else {
+        refused = std::format("a second '{}'. The one in {} is used", tree.name, files[tree.name]);
       }
     }
     if (tree.refused || !refused.empty()) {
