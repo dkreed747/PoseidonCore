@@ -275,4 +275,4 @@ each vehicle's autopilot. How to fly it, its settings and its wire are in its `R
 Its vehicles are a `HoveringAUV`, which can stop and hold, or a `TorpedoAUV`, which steers only
 while it moves. At speed 0 it holds neither a heading nor a place, and floats up until its mast is out
 of the water. To stay near a place under water it must keep moving, as `Loiter` does.
-`Drift` under water stops it, so it floats up, and leaves the area on its way back down (#248).
+`Drift` under water stops it, so it floats up, and leaves the area on its way back down (#246).
