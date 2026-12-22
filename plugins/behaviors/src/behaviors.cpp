@@ -388,13 +388,14 @@ class Drift : public poseidon::Action {
     }
   }
   // As slowly as the vehicle steers, unless the current is faster than that. Half way out, or as
-  // much wider as it needs to turn. From outside the area it first drives in.
+  // much wider as it needs to turn. From far outside it first drives near. It does
+  // not drive all the way: its turn onto the circle would take it out of a small area again.
   void circle(TickContext& ctx) {
     const LocalPosition2D center = center_(ctx);
     const double radius = radius_(ctx);
     pilot_.require_room(ctx, radius);
     const Leg leg = pilot_.leg_to(ctx, center);
-    if (leg.range > radius) {
+    if (leg.range > 2 * radius) {
       pilot_.drive(ctx, leg, {.speed = speed_(ctx), .radius = radius});
       return;
     }

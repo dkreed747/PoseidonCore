@@ -407,14 +407,15 @@ TEST_F(Behaviors, DriftUnderWaterDrivesToItsAreaAtItsSpeedAndCirclesThereSlowly)
   EXPECT_GT(range(center), 60);
   EXPECT_NEAR(at<double>("autopilot.speed"), 1.5, 0.1);
   run(80);
-  EXPECT_LT(range(center), 30);
+  EXPECT_NEAR(range(center), 15, 1);  // half way out
   EXPECT_EQ(at<double>("autopilot.speed"), 0.7);
 }
 
 // Where the turn at `speed` is as wide as the area, it must not end up circling along the outside.
 TEST_F(Behaviors, DriftUnderWaterGetsInsideASmallAreaAtAHighSpeedAndSlowsDown) {
   const LocalPosition2D center{.north = 100, .east = 0};
-  for (const auto& [radius, speed] : {std::pair{20.0, 2.0}, {16.0, 1.5}, {10.0, 1.0}}) {
+  for (const auto& [radius, speed] :
+       {std::pair{20.0, 2.0}, {16.0, 1.5}, {10.0, 1.0}, {9.0, 1.0}, {8.1, 1.0}}) {
     start("Drift", {{"center", center}, {"depth", 5.0}, {"radius", radius}, {"speed", speed}},
           torpedo(0));
     run(300);
