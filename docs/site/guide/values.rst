@@ -29,7 +29,7 @@ You want the value                       Write
 =======================================  ==========================================================
 In this tick                             ``const Band& band = band_(ctx);``
 In a later tick                          A copy: ``Band last_;`` and ``last_ = band_(ctx);``
-In a later tick, after an edit too       A copy in a ``State``: see :doc:`progress`
+When the mission resumes                 A copy in a ``State``: see :doc:`progress`
 =======================================  ==========================================================
 
 Never keep a reference, a pointer, a ``std::span`` or a ``std::string_view`` to it. The compiler does
