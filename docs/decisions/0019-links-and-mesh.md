@@ -79,11 +79,11 @@ class Link {
 | 13 | A lost link | Nothing heard for three of the peer's turns. Anything heard is a sign of life |
 | 14 | No path | **D** The Core keeps the newest copy of each value that a peer it knows of reads, and hands it on when it meets that peer, or one with a path to it. Copies use only room that nothing else wants, and their number is capped |
 | 15 | Expiry | **D** Decides what a plain binding reads and what is sent later, not what is kept. Replaces ADR 0002's rule for store-and-forward |
-| 16 | Newest | By sequence number within one run of the source, by age between two runs, so a robot that restarts is not ignored. A copy already seen is dropped, and hops are limited |
+| 16 | Newest | By age where that is clear. Where the rounding of the ages leaves a doubt, by sequence number within one run of the source, and between two runs the one heard last. So neither a robot that restarts nor one whose numbers turned over while it was away is ignored. A copy already seen is dropped, and hops are limited |
 | 17 | Age | A frame carries the value's age. Each hop adds its own wait and the link's delay, so no clocks need to agree |
 | 18 | A modem with a mesh of its own | Needs nothing special: it is a link that reaches more peers directly |
 | 19 | Lost frames | A value is sent again at growing intervals until a newer one replaces it, on fast links too |
-| 20 | What travels | **D** A topic marked as shared, while a loaded mission somewhere reads it |
+| 20 | What travels | **D** A topic marked as shared, while a tree that runs somewhere reads it, a mission or its fallback |
 | 21 | Where a topic is declared | Where its key is: in a plugin's `Key`, or in the mission's `blackboard`. `shared` takes the weight, and the max age is the key's own. So a plugin's author and a mission's author can both share |
 | 22 | Its number | Each robot numbers its own topics, and tells for each: a 4-byte hash of the name, a 2-byte hash of the type with its fields, weight and max age. Nobody hands out numbers. A reader asks by the two hashes. If only the type differs the value is not sent, and both Cores log it |
 
@@ -113,12 +113,13 @@ one with each frame of that link. Then come one or more items, as many as fit:
 | --- | --- | --- | --- |
 | Kind and hops left, who carries it on, age | 3 | 3 | 3 |
 | Whose it is | 5: source, run, sequence 2, topic | 7: operator, target, request ID 4, operation | 7: robot, operator, request ID 4, result |
-| Content of a contact, a start | 20: ID 4, position 8, course 4, speed 4 | 19: mission hash 8, arguments 11 | |
+| How long it is of use, coded as the age is | | 1, and 0 for a stop: no end | |
+| Content of a contact, a start | 20: ID 4, position 8, course 4, speed 4 | 18: mission hash 8, arguments 10 | |
 | With the 3 of the frame | 31 | 32 | 13 |
 
 - **Length.** One bit of the kind marks the last item. Any other has its length in a byte in front.
-- **Age.** One byte, up to a day: 255 × ln(1 + s) / ln(86401). A step is 4.6% of the age, so 60 s is good to about 3 s, and each hop rounds again.
-- **Too large.** An item is split. Each part repeats the first 8 or 10 bytes and adds 4: its number and how many there are.
+- **Age.** One byte, up to a day: 255 × ln(1 + s) / ln(86401). A step is 4.6% of the age, rounded to the nearest, so 60 s is good to about 1.4 s. Each hop rounds again and adds as much.
+- **Too large.** An item is split. Each part repeats all but the content and adds 4: its number and how many there are.
 
 The Core's own data are values too, with fixed topic numbers, so they are repeated, passed on and
 replaced like any other:
@@ -127,7 +128,7 @@ replaced like any other:
 | --- | --- |
 | 0, the beacon | Mission state 1, holder 1, a check of the full ID 3, who it hears 2, half a byte for each cost: 15 at the most, 26 bytes with all headers. A robot numbered above 16 is added with 2 bytes, number and cost, and a frame that has one is split if it must be |
 | 1, what it reads | 6 bytes for each topic: the two hashes |
-| 2, who it is | Full ID, name, kind |
+| 2, who it is | Full ID, name, kind, and a 4-byte check of its authority file |
 | 3, its topics | 9 bytes each: number, the two hashes, weight, max age |
 | 4 to 255 | Its shared topics |
 
