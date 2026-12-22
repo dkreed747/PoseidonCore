@@ -141,7 +141,7 @@ POSEIDON_PLUGIN(registry) {
 | Pick the kind of node | Derive from `Action` (`on_tick`, and `on_start` and `on_stop` when it has something to set up or put back), `Condition` (`evaluate`), `Decorator` or `Composite` (`tick`, with `ctx.tick_child`) |
 | Declare a port | An `In<T>` or `Out<T>` member, given `this`, a name and a description. The catalog is read off the members, in the order they are declared |
 | Make an input optional | `In<std::optional<T>>`. A tree may leave it unbound, and it reads `std::nullopt` |
-| Know how fresh an input is | `const auto fix = fix_.sample(ctx)`: `fix.value` points to the value or is null, `fix.age` is in seconds, and `fix.tick` differs from the last one you saw when the value is new. "How fresh a value is" on the docs site has each case |
+| Know how fresh an input is | `const auto fix = fix_.sample(ctx)`: `fix.value` points to the value or is null, `fix.age` is in seconds, and when `fix.tick` differs from the last one this run saw, the value is new. "How fresh a value is" on the docs site has each case |
 | Read every sample, not only the latest | The Io declares the key as a list and pushes once per tick. "Every sample" on the docs site has the code |
 | Give a default | A fourth argument: a `T` (`In<double> speed_{this, "speed", "m/s", 1.0}`), or a key (`poseidon::Ref{"nav.speed"}`). An `Out` takes only a key |
 | Refuse a bad value | A check as the last argument: `In<double> radius_{this, "radius", "metres", above_zero}`. The Core asks it before the node reads, and never of an empty optional |

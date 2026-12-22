@@ -1241,11 +1241,11 @@ TEST(Blackboard, InADebugBuildAValueIsLentFromANewPlaceEachTick) {
   Blackboard board{registry};
   board.advance(1);
   board.write(0, 2.5);
-  const Stored* lent = board.read(0).value;
-  EXPECT_EQ(board.read(0).value, lent);
+  const Stored* lent = board.read(0).stored;
+  EXPECT_EQ(board.read(0).stored, lent);
   board.advance(2);
-  EXPECT_NE(board.read(0).value, lent);
-  EXPECT_EQ(board.read(0).value->value(), Value{2.5});
+  EXPECT_NE(board.read(0).stored, lent);
+  EXPECT_EQ(board.read(0).stored->value(), Value{2.5});
 }
 #endif
 

@@ -15,7 +15,8 @@ Every sample
 ------------
 
 A key holds one value, the latest: of two pushes between two ticks, the first is lost. When a node
-needs them all, declare the key as a list and push once per tick what came in since the last:
+needs them all, declare the key as a list and push once per tick what came in since the last. Push
+an empty list when the ``Io`` is made, or a node that needs the key fails in the first tick:
 
 .. literalinclude:: ../../../libs/core_engine/tests/freshness_test.cpp
    :language: cpp

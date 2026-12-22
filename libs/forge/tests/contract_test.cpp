@@ -28,11 +28,7 @@ struct FakeContext : TickContext {
     const auto key = keys.find(port);
     Reading reading = key == keys.end() ? Reading{} : key->second;
     if (const auto found = ports.find(port); found != ports.end()) {
-      reading.value = &found->second;
-      if (reading.key == nullptr) {
-        reading.age = 0;
-        reading.tick = 1;
-      }
+      reading.stored = &found->second;
     }
     return reading;
   }
@@ -237,6 +233,10 @@ TEST(Ports, ASampleTellsStaleFromUnsetFromUnboundAndNewFromSeen) {
   const double* needed = node.needed.sample(ctx).value;
   ASSERT_NE(needed, nullptr);
   EXPECT_EQ(*needed, 3.0);
+  // With no key it is a literal: always fresh, and new to a node that starts from tick 0.
+  EXPECT_EQ(node.needed.sample(ctx).age, 0);
+  EXPECT_EQ(node.needed.sample(ctx).tick, 1);
+  EXPECT_TRUE(node.needed.sample(ctx).bound);
   // A value of another type is refused like in a plain read.
   ctx.output(range, "far");
   EXPECT_THROW(static_cast<void>(node.range.sample(ctx)), std::runtime_error);

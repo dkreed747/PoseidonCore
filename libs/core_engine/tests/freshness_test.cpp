@@ -26,6 +26,10 @@ using poseidon::Status;
 // Counts the fixes it was given. Fails once the last one is too old to use.
 class CountFixes : public poseidon::Action {
  public:
+  Status on_start(poseidon::TickContext& ctx) override {
+    last_ = 0;  // so that each run counts the fix it finds
+    return on_tick(ctx);
+  }
   Status on_tick(poseidon::TickContext& ctx) override {
     const auto fix = fix_.sample(ctx);
     if (fix.value == nullptr) {
@@ -37,7 +41,7 @@ class CountFixes : public poseidon::Action {
     }
     if (fix.tick != last_) {  // new since the last read
       last_ = fix.tick;
-      count_.set(ctx, ++counted_);
+      count_.set(ctx, ++*counted_);
     }
     return Status::Running;
   }
@@ -45,8 +49,8 @@ class CountFixes : public poseidon::Action {
  private:
   In<std::optional<double>> fix_{this, "fix", "metres", Ref{"example.fix"}};
   poseidon::Out<int> count_{this, "count", "How many so far"};
+  poseidon::State<int> counted_{this};
   std::uint64_t last_ = 0;
-  int counted_ = 0;
 };
 // docs: end sample
 
@@ -54,7 +58,14 @@ class CountFixes : public poseidon::Action {
 // A sonar that pings faster than the Core ticks. Its key is a list: the pings since the last tick.
 class Sonar : public poseidon::Io {
  public:
-  explicit Sonar(poseidon::Ingest& ingest) : ingest_{&ingest} {}
+  // An empty list to begin with, so that a mission's first tick finds one.
+  explicit Sonar(poseidon::Ingest& ingest) : ingest_{&ingest} { push({}); }
+
+  // The key, for the `telemetry` of its IoManifest.
+  static poseidon::Key pings_key() {
+    return poseidon::telemetry("example.pings", poseidon::type_of<std::vector<double>>(),
+                               "metres, each ping since the last tick");
+  }
 
   // Called by the sonar's own thread for each ping.
   void heard(double range) {
@@ -69,10 +80,11 @@ class Sonar : public poseidon::Io {
       const std::scoped_lock lock{mutex_};
       batch.swap(pings_);
     }
-    ingest_->push("example.pings", batch);
+    push(batch);
   }
 
  private:
+  void push(const std::vector<double>& batch) { ingest_->push(pings_key().name, batch); }
   poseidon::Ingest* ingest_;
   std::mutex mutex_;
   std::vector<double> pings_;  // guarded by mutex_
@@ -112,14 +124,21 @@ struct Sum : Action {
   }
 };
 
+// Runs its child again whenever it has ended.
+struct Again : Decorator {
+  Status tick(TickContext& ctx) override {
+    ctx.tick_child(0);
+    return Status::Running;
+  }
+};
+
 struct Freshness : testing::Test {
   Freshness() {
     add_composites(registry);
     registry.add(IoManifest{
         .name = "sonar",
         .description = "",
-        .telemetry = {telemetry("example.fix", Type::Float, "", 1.5),
-                      telemetry("example.pings", type_of<std::vector<double>>(), "")},
+        .telemetry = {telemetry("example.fix", Type::Float, "", 1.5), Sonar::pings_key()},
         .commands = {command("example.speed", Type::Float, "", 1.5, 0.0)},
         .make =
             [this](Ingest& ingest, const Settings& /*settings*/) {
@@ -129,6 +148,7 @@ struct Freshness : testing::Test {
             },
     });
     registry.add<CountFixes>("CountFixes", "");
+    registry.add<Again>("Again", "");
     registry.add<Look>("Look", "");
     registry.add<Needs>("Needs", "");
     registry.add<Sum>("Sum", "");
@@ -143,12 +163,14 @@ struct Freshness : testing::Test {
           }
         });
   }
-  void start(std::string type, std::map<std::string, Binding, std::less<>> ports) const {
-    auto tree =
-        compile({.name = "test",
-                 .keys = {{"total", Type::Float}, {"count", Type::Int}},
-                 .root = {.type = std::move(type), .ports = std::move(ports), .children = {}}},
-                registry);
+  void start(std::string type, std::map<std::string, Binding, std::less<>> ports,
+             std::vector<NodeDef> children = {}) const {
+    auto tree = compile({.name = "test",
+                         .keys = {{"total", Type::Float}, {"count", Type::Int}},
+                         .root = {.type = std::move(type),
+                                  .ports = std::move(ports),
+                                  .children = std::move(children)}},
+                        registry);
     ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
     ASSERT_TRUE(engine->start(*std::move(tree), true));
   }
@@ -232,8 +254,21 @@ TEST_F(Freshness, ANodeActsOnEachFixOnceAndFailsWhenTheyStop) {
   EXPECT_EQ(result, Status::Failure);
 }
 
+TEST_F(Freshness, EachRunCountsFromNothingAndTakesTheFixItFinds) {
+  start("Again", {}, {{.type = "CountFixes", .ports = {{"count", Ref{"count"}}}, .children = {}}});
+  engine->push("example.fix", 7.0);
+  tick();
+  engine->push("example.fix", 7.0);
+  tick();
+  EXPECT_EQ(keys.at("count"), Value{2});
+  tick();
+  EXPECT_EQ(tick(), "no fix for 2.0 s");  // the run ends
+  engine->push("example.fix", 7.0);
+  tick();
+  EXPECT_EQ(keys.at("count"), Value{1});
+}
+
 TEST_F(Freshness, ABatchGivesEveryPingToOneTick) {
-  tick();  // the first push of the key
   start("Sum", {});
   double sent = 0;
   {

@@ -14,10 +14,11 @@
 #include <vector>
 
 #include "poseidon/export.hpp"
-#include "poseidon/io.hpp"
 #include "poseidon/value.hpp"
 
 namespace poseidon {
+
+struct Key;  // io.hpp
 
 enum class Status : std::uint8_t { Success, Failure, Running };
 enum class StopReason : std::uint8_t { Completed, Preempted, MissionStopped, Edited };
@@ -129,9 +130,9 @@ class Stored {
 // What a port holds now, as the Core or a test's fake tells it. A node sees it as a value or as a
 // Sample.
 struct Reading {
-  const Stored* value = nullptr;  // null: unbound, never written, or too old
-  // Of the last write to the key, also when that value is now too old. A literal has age 0 and
-  // tick 1. A failsafe, which nobody wrote, and a key never written keep these.
+  const Stored* stored = nullptr;  // null: unbound, never written, or too old
+  // Of the last write to the key, also when that value is now too old. These stay as they are for a
+  // key never written, for a failsafe, which nobody wrote, and for a literal.
   double age = std::numeric_limits<double>::infinity();
   std::uint64_t tick = 0;
   const Key* key = nullptr;  // null: the port is unbound or a literal
@@ -272,8 +273,9 @@ template <class T>
 struct Sample {
   // Null when there is none. Good until the tick ends, like any read.
   const typename detail::ItemOf<T>::type* value = nullptr;
-  // Seconds since the last write, on the Core's clock. It is told of a value that is too old to
-  // read, too. Infinity when nobody wrote it, so `age < 2` is false then. A literal's is 0.
+  // Seconds since the last write, on the Core's clock. A value past its key's max age is null and
+  // still has its age, so test `value` first: `value != nullptr && age < 2`. Infinity when nobody
+  // wrote it. A literal's is 0.
   double age = std::numeric_limits<double>::infinity();
   // The number of the tick of the last write, from 1. 0 when nobody wrote it. A literal's is 1.
   std::uint64_t tick = 0;
@@ -315,8 +317,8 @@ class In : detail::Fixed {
   //   *last_ = contacts(ctx);               // a State<Contacts>: a copy, to keep
   [[nodiscard]] const T& operator()(const TickContext& ctx) const {
     const Reading now = ctx.input(index_);
-    if (now.value != nullptr) {
-      return plain(*now.value);
+    if (now.stored != nullptr) {
+      return plain(*now.stored);
     }
     if constexpr (detail::kIsOptional<T>) {
       return detail::kNothing<T>;
@@ -327,21 +329,24 @@ class In : detail::Fixed {
 
   // The value now with how fresh it is. No value is an answer here, so it does not throw for any
   // T. A value that the port's check refuses still does. To act on each new value once, keep the
-  // tick of the last one in a plain member, not in a State: ticks count from 1 again after a
-  // restart.
+  // tick of the last one in a plain member that on_start sets to 0. Each run then takes the value
+  // it finds on the key once. Not in a State: ticks count from 1 again after a restart.
   //   const auto fix = fix_.sample(ctx);
-  //   if (fix.value != nullptr && fix.tick != last_) {  // std::uint64_t last_ = 0;
+  //   if (fix.value != nullptr && fix.tick != last_) {
   //     last_ = fix.tick;
   //     filter_.add(*fix.value);
   //   }
   [[nodiscard]] Sample<T> sample(const TickContext& ctx) const {
     const Reading now = ctx.input(index_);
-    Sample<T> sample{.value = nullptr,
-                     .age = now.age,
-                     .tick = now.tick,
-                     .bound = now.key != nullptr || now.value != nullptr};
-    if (now.value != nullptr) {
-      const T& value = plain(*now.value);
+    Sample<T> sample{
+        .value = nullptr, .age = now.age, .tick = now.tick, .bound = now.key != nullptr};
+    if (now.stored != nullptr) {
+      if (now.key == nullptr) {  // a literal: always fresh, and new once
+        sample.age = 0;
+        sample.tick = 1;
+        sample.bound = true;
+      }
+      const T& value = plain(*now.stored);
       if constexpr (detail::kIsOptional<T>) {
         sample.value = value ? &*value : nullptr;
       } else {

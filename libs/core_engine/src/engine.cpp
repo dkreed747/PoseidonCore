@@ -31,13 +31,12 @@ class Engine::Context final : public TickContext {
     const Tree::Bound& bound = node_->ports.at(port);
     const auto* slot = std::get_if<std::size_t>(&bound);
     if (slot == nullptr) {
-      const auto* literal = std::get_if<Stored>(&bound);  // which the compiler has checked
-      return literal != nullptr ? Reading{.value = literal, .age = 0, .tick = 1} : Reading{};
+      return {.stored = std::get_if<Stored>(&bound)};  // a literal, which the compiler has checked
     }
     const Reading reading = engine_->board_.read(*slot);
     const Port& spec = node_->manifest->ports.at(port);
     if (const std::string_view wanted =
-            reading.value != nullptr ? unmet(spec, reading.value->value()) : "";
+            reading.stored != nullptr ? unmet(spec, reading.stored->value()) : "";
         !wanted.empty()) {
       throw std::runtime_error(std::format("input port '{}' must be {}", spec.name, wanted));
     }

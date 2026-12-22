@@ -51,16 +51,16 @@ Reading Blackboard::read(std::size_t index) const {
     last.age = now_ - slot.written;
     last.tick = slot.tick;
     if (last.age <= slot.key.max_age_s) {
-      last.value = slot.value.get();
+      last.stored = slot.value.get();
       return last;
     }
   }
-  return slot.failsafe ? Reading{.value = &*slot.failsafe, .key = &slot.key} : last;
+  return slot.failsafe ? Reading{.stored = &*slot.failsafe, .key = &slot.key} : last;
 }
 
 const Value* Blackboard::get(std::string_view key) const {
   const std::optional<std::size_t> index = find(key);
-  const Stored* stored = index ? read(*index).value : nullptr;
+  const Stored* stored = index ? read(*index).stored : nullptr;
   return stored != nullptr ? &stored->value() : nullptr;
 }
 
