@@ -49,6 +49,10 @@ std::optional<Exchange::Work> Exchange::next(const std::stop_token& ended,
   std::unique_lock lock{mutex_};
   auto chosen = waiting_.end();
   ready_.wait_for(lock, ended, patience, [this, &chosen] {
+    chosen = waiting_.end();  // again: a request that came moves it
+    if (!snapshot_) {
+      return false;
+    }
     chosen = std::ranges::find(waiting_, Turn::First, &Request::turn);
     if (chosen == waiting_.end()) {
       chosen = std::ranges::find_if(

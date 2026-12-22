@@ -17,8 +17,7 @@ const Type* Nodes::type(const std::string& node, const std::string& port) const 
   if (const NodeManifest* made = registry_->find_node(node)) {
     ports = &made->ports;
   } else if (const TreeDef* saved = library_->find(node)) {
-    const std::optional<std::vector<Port>>& interface = saved->interface;
-    ports = interface ? &*interface : nullptr;
+    ports = &saved->interface;
   }
   if (ports != nullptr) {
     if (const auto found = std::ranges::find(*ports, port, &Port::name); found != ports->end()) {
@@ -69,8 +68,8 @@ std::expected<NodeDef, std::string> Nodes::read(const msg::NodeDefinition& sent)
   return node;
 }
 
-void Nodes::show(msg::NodeDefinition& sent, const NodeDef& node) const {
-  sent.set_id(node.id);
+void Nodes::show(msg::NodeDefinition& sent, const NodeDef& node, const std::string& inside) const {
+  sent.set_path(inside + std::to_string(node.id));
   sent.set_type(node.type);
   for (const auto& [name, binding] : node.ports) {
     msg::PortBinding& port = *sent.add_ports();
@@ -91,7 +90,7 @@ void Nodes::show(msg::NodeDefinition& sent, const NodeDef& node) const {
     }
   }
   for (const NodeDef& child : node.children) {
-    show(*sent.add_children(), child);
+    show(*sent.add_children(), child, node.subtree ? sent.path() + "/" : inside);
   }
 }
 

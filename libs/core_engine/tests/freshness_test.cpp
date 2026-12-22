@@ -286,7 +286,7 @@ TEST_F(Freshness, WhatATreeCommandsInTheTickItFailsInIsSentOnce) {
 TEST_F(Freshness, ANodeCannotCommandWhatTheOneAboveItCommands) {
   start("Lead", {}, {{.type = "Command", .ports = {}, .children = {}}});
   EXPECT_EQ(tick(),
-            "node 1 (Command) cannot command key 'example.speed': node 1 (Lead) commanded it in "
+            "node 2 (Command) cannot command key 'example.speed': node 1 (Lead) commanded it in "
             "this tick");
   EXPECT_EQ(result, Status::Failure);
   EXPECT_EQ(sent, 1);
