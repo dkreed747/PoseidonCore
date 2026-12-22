@@ -312,9 +312,6 @@ class Parser {
         fail(yaml, where + "has no '" + field + "'");
       }
     }
-    if (subtree && def.role) {
-      fail(yaml, where + "is a subtree with a 'role', which only a mission gives");
-    }
     if (subtree) {
       def.interface = std::move(ports);
     } else if (!ports.empty()) {
@@ -527,8 +524,8 @@ std::string to_yaml(const TreeDef& def) {
   YAML::Emitter out;
   out << YAML::BeginMap << YAML::Key << "poseidon" << YAML::Value << kFormat;
   out << YAML::Key << "tree" << YAML::Value << def.name;
-  if (def.role) {
-    out << YAML::Key << "role" << YAML::Value << *def.role;
+  if (!def.role.empty()) {
+    out << YAML::Key << "role" << YAML::Value << def.role;
   }
   if (def.interface) {
     out << YAML::Key << "kind" << YAML::Value << "subtree";

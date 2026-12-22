@@ -114,7 +114,8 @@ ADR 0003 has the rules. It leaves these open. Asked on Dec 22.
 | Patience with a Core that closes | The same five times, 10 s by default, once the vehicle is told that nobody commands. `docker stop` waits 10 s too, unless told otherwise, and then kills | The save is given up at once |
 | A robot's `name` | UTF-8 text of 1 to 64 bytes without control characters, so `AUV 1` is a name. The Core refuses any other at the start | The rule of tree names, which needs no quotes after `--core` and refuses `AUV 1` |
 | The role while the fallback tree flies | The fallback tree's own `role`, or none. That robot no longer does its mission's job | The failed mission's, so that a peer still finds the scout that is on its way home |
-| What a `role` may be | 1 to 64 letters, digits, `_` and `-`, as a tree's name, so it can stand inside a key. A subtree has none | Any text |
+| What a `role` may be | 1 to 64 letters, digits, `_` and `-`, as a tree's name, so it can stand inside a key | Any text |
+| Whose `role` counts | That of the tree that was started. A tree used as a node adds none | A subtree with a `role` is refused |
 | The reply cache | 64 replies and 1 MiB, the oldest goes first, no expiry by age. No refusal is in it, so none pushes a reply out | 256 replies for 10 minutes |
 
 ## The platform

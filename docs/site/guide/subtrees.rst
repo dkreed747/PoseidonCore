@@ -56,6 +56,9 @@ Anything else                     Refused. A subtree does not see into the missi
 An input takes a key as any port does. With ``center: $nav.position`` in the mission, ``$center`` is that
 key inside, and is read again in every tick.
 
+A ``role`` in a subtree says nothing to the mission that uses it: the role is that of the tree that was
+started.
+
 A subtree can use other subtrees, but not itself. The Core puts each in its place before it flies, and
 writes the mission as it was flown to ``demo/out/track.csv.yaml``.
 

@@ -4,8 +4,8 @@ Dec 22, 2026 · @Devon Reed · status: accepted. Rows marked **D** are Devon's c
 answers to the eight questions of the design page, and what Devon added the same day. The rest was
 on that page, and Devon raised nothing against it
 
-Amends ADR 0002 (Q4 and v1 change 1) and ADR 0019 (rows 24, 27 and 28, and topic 2). In both,
-`kind` is now the role.
+Amends ADR 0002 (Q4 and v1 change 1) and ADR 0019 (rows 24, 27 and 28, and topic 2), where `kind`
+is now the role, and ADR 0016 (row 6a), where behaviors used only metres.
 
 ```mermaid
 flowchart LR
@@ -25,7 +25,7 @@ flowchart LR
 | 2 | What is it called? | Its platform file says so (ADR 0012 row 14). For an operator, and a mission that means one robot |
 | 3 | What is it? | **D** Its platform plugin says so, as a marine type in an ordinary shared key, never the Core. Built with its first reader |
 | 4 | What can it do? | **D** The Core works it out from what the robot shares and which missions it accepts. No list by hand. Nothing to build before tasking (#52) |
-| 5 | No mission | No role. A peer that goes silent keeps the last one it was heard with |
+| 5 | No mission | No role. While the fallback tree flies: `defaults.md`. A peer that goes silent keeps the last one it was heard with |
 | 6 | A role that nobody has | Logged, with the roles that were heard, so a misspelled one is not silent |
 | 7 | Reading a key of several peers | A binding may name a role, beside "the newest" and "one peer". With two chasers, the newest position may be the wrong robot's |
 
@@ -46,7 +46,8 @@ another thing.
 | 14 | How sure a position is | **D** One number in metres in a key of its own: the true place is within it 95% of the time. Left out: unknown. Built with its first reader |
 | 15 | The zero of a HoloOcean world | Once, in the bridge's world file, not in each Core's platform file |
 
-The code for these comes in pull requests of their own.
+Not built yet: rows 8 and 9 are #317, row 10 is #322, and row 11 is #323, with the lined-up approach in
+#324.
 
 ## Instead of
 

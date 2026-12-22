@@ -10,8 +10,6 @@ A mission is one file. This one drives to two points, three metres down:
 - ``poseidon: 1`` is the version of the file format, and ``tree`` the mission's name.
 - ``root`` is the one node at the top. A node has a ``type``, its ``ports``, which are what it is told,
   and its ``children``.
-- ``role: scout``, beside ``tree``, is what a robot that flies this mission is to its team. A mission
-  without one gives none. ``poseidon state`` prints it.
 - A ``Sequence`` runs its children in order. ``MoveToWaypoint`` drives, and is done when it is there.
 
 Fly it
@@ -58,6 +56,9 @@ In front of the command         Says
 ``PLATFORM=fault.yaml``         Which platform file, from ``demo/``: the simulator's ocean and battery,
                                 and the fallback tree. Left out, it is ``platform.yaml``
 ==============================  ====================================================================
+
+A mission for a robot in a team can also say what that robot is to the others: ``role: scout``, beside
+``tree``. ``poseidon state`` prints it.
 
 For a vehicle on the surface, leave every ``depth`` out of the mission, and fly it with the platform
 file of such a vehicle. Its ``core: { plugins: surface }`` picks the behaviors that know no depth:

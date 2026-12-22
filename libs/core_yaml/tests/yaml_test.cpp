@@ -110,7 +110,7 @@ TEST(Yaml, AMissionFileBecomesADefinition) {
   EXPECT_TRUE(std::holds_alternative<Unbound>(second.at("done")));
 }
 
-TEST(Yaml, AMissionGivesARoleAndASubtreeDoesNot) {
+TEST(Yaml, TheRoleIsThatOfTheTreeThatIsStarted) {
   const auto read = [](const std::string& fields) {
     return from_yaml("poseidon: 1\ntree: search\n" + fields + "\nroot: { type: Sequence }\n");
   };
@@ -118,7 +118,7 @@ TEST(Yaml, AMissionGivesARoleAndASubtreeDoesNot) {
   ASSERT_TRUE(def.has_value());
   EXPECT_EQ(def->role, "scout");
   EXPECT_TRUE(from_yaml(to_yaml(*def)) == def) << to_yaml(*def);
-  EXPECT_EQ(read("")->role, std::nullopt);
+  EXPECT_EQ(read("")->role, "");
   const Registry registry = make_registry();
   TreeDef flown = from_yaml(kSurvey).value();
   flown.role = "scout";
@@ -133,9 +133,6 @@ TEST(Yaml, AMissionGivesARoleAndASubtreeDoesNot) {
     ASSERT_FALSE(none.has_value()) << bad;
     EXPECT_EQ(none.error(), std::vector{refused}) << bad;
   }
-  EXPECT_EQ(read("role: scout\nkind: subtree").error(),
-            std::vector<std::string>{
-                "line 1: the file is a subtree with a 'role', which only a mission gives"});
 }
 
 TEST(Yaml, AMissionRoundTripsAndStillCompiles) {
@@ -453,6 +450,7 @@ TEST(Yaml, AFileThatWouldCostTooMuchIsRefused) {
 
 constexpr std::string_view kLeg = R"(poseidon: 1
 tree: Leg
+role: leg
 kind: subtree
 interface:
   outputs: { done: bool }
@@ -510,6 +508,7 @@ TEST(Subtree, ASubtreeFileHasAnInterfaceAndRoundTrips) {
   const auto loaded = from_yaml(to_yaml(*leg));
   ASSERT_TRUE(loaded.has_value()) << loaded.error().front();
   EXPECT_TRUE(*loaded == *leg) << to_yaml(*leg);
+  EXPECT_EQ(leg->role, "leg");
   EXPECT_FALSE(from_yaml(kSurvey)->interface.has_value());
 
   const auto bad = from_yaml(R"(poseidon: 1
@@ -535,7 +534,7 @@ root: { type: GoTo }
 }
 
 // A subtree used inside a subtree. Lap is use 1, and each of the three uses of Leg after it has
-// its own private key.
+// its own private key. The role of Leg is not the mission's.
 TEST(Subtree, AMissionIsExpandedIntoTheNodesOfItsSubtrees) {
   const Registry registry = make_registry();
   const auto mission = from_yaml(R"(poseidon: 1

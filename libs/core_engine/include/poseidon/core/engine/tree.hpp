@@ -35,8 +35,10 @@ struct TreeDef {
   std::string name;
   std::map<std::string, Type, std::less<>> keys;  // the tree's private blackboard keys
   NodeDef root;
-  // Set on a mission that gives one: what a robot that flies it is to its team, such as "scout".
-  std::optional<std::string> role = std::nullopt;
+  // What a robot that flies it is to its team, such as "scout". Empty: nothing. A tree used as a
+  // node adds none.
+  // NOLINTNEXTLINE(readability-redundant-member-init): lets `{.name = ...}` leave it out
+  std::string role = {};
   // Set on a subtree: the ports it shows the tree that uses it. A mission has none.
   std::optional<std::vector<Port>> interface = std::nullopt;
   // Set when its file is no tree. The name is taken all the same, and expand refuses it.
