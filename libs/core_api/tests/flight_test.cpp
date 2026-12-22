@@ -3,7 +3,6 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -53,12 +52,10 @@ struct FlightTest : testing::Test {
     engine.set_fallback(route(registry, {2}));
   }
   api::Taken start(std::uint32_t library_id) {
-    return flight.apply(engine,
-                        api::Start{.library_id = library_id,
-                                   .revision = 1,
-                                   .name = "route",
-                                   .tree = route(registry, {2, 3})},
-                        "client");
+    return flight.apply(
+        engine,
+        api::Start{.library_id = library_id, .revision = 1, .tree = route(registry, {2, 3})},
+        "client");
   }
   api::Taken edit(std::uint32_t library_id, const std::vector<std::uint32_t>& legs) {
     return flight.apply(
@@ -67,8 +64,8 @@ struct FlightTest : testing::Test {
   }
   msg::ChangeEventBatch tick(Status next = Status::Running) {
     Leg::next = next;
-    const std::optional<Status> result = engine.tick(++now);
-    return flight.record(result, std::exchange(happened, {}), engine.active());
+    engine.tick(++now);
+    return flight.record(std::exchange(happened, {}));
   }
   Registry registry = nodes();
   std::vector<Event> happened;
@@ -125,6 +122,40 @@ TEST_F(FlightTest, NumbersItsEventsAndNamesTheClientThatStopsTheMission) {
   EXPECT_EQ(ended.state(), msg::MISSION_STATE_STOPPED);
   EXPECT_EQ(ended.client_id(), "another");
   EXPECT_EQ(flight.apply(engine, api::Stop{}, "another").effect, msg::OUTCOME_NO_EFFECT);
+}
+
+// The phases of the engine as clients are told them. The end of the fallback tree is no event.
+TEST_F(FlightTest, TellsHowTheMissionEndsAndWhetherTheFallbackTreeFlies) {
+  const auto told = [](const msg::ChangeEventBatch& batch) {
+    std::vector<std::pair<msg::MissionState, msg::MissionCause>> found;
+    for (const msg::ChangeEvent& event : batch.events()) {
+      if (event.has_mission()) {
+        found.emplace_back(event.mission().state(), event.mission().cause());
+      }
+    }
+    return found;
+  };
+  using Told = decltype(told({}));
+  start(5);
+  EXPECT_EQ(told(tick()), (Told{{msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_COMMAND}}));
+  EXPECT_EQ(told(tick(Status::Failure)),
+            (Told{{msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FAILED},
+                  {msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FALLBACK}}));
+  EXPECT_TRUE(flight.summary().fallback_active());
+  EXPECT_EQ(told(tick(Status::Success)), Told{});
+  EXPECT_FALSE(flight.summary().fallback_active());
+  EXPECT_EQ(flight.summary().state(), msg::MISSION_STATE_FAILED);
+
+  engine.set_fallback({});
+  start(6);
+  EXPECT_EQ(told(tick(Status::Failure)),
+            (Told{{msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_COMMAND},
+                  {msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FAILED}}));
+  start(7);
+  tick();
+  tick();
+  EXPECT_EQ(told(tick(Status::Success)).back(),
+            (std::pair{msg::MISSION_STATE_SUCCEEDED, msg::MISSION_CAUSE_COMPLETED}));
 }
 
 }  // namespace

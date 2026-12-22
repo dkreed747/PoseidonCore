@@ -1099,7 +1099,7 @@ struct IdleRestartTest : RestartTest {
   IdleRestartTest() : RestartTest{"idle.yaml"} {}
 };
 
-// The Core has no memory of where the tree was. It knows from its record that a mission was
+// The Core does not say where the tree was. It knows from its record that a mission was
 // flying, says so, and flies the fallback tree. A stop ends that, and nothing is left on record.
 TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
   fly();
@@ -1111,6 +1111,23 @@ TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
   const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
   state_where([](const msg::Summary& last) { return !last.fallback_active(); });
+  EXPECT_FALSE(std::filesystem::exists(kRecord));
+}
+
+// The start's reply comes once the mission is on record, with a count of its own: the restart was
+// another's. So does the stop's, once it is off it.
+TEST_F(RestartTest, CountsTheRestartsOfEachMissionByItself) {
+  const auto recorded = [] {
+    std::string line;
+    std::getline(std::ifstream{kRecord}, line);
+    return line;
+  };
+  fly();
+  EXPECT_TRUE(restart(core).fallback_active());
+  EXPECT_EQ(recorded(), "1 route");
+  EXPECT_EQ(start(library_id("demo")).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(recorded(), "0 demo");
+  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_FALSE(std::filesystem::exists(kRecord));
 }
 

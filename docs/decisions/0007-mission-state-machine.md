@@ -40,4 +40,9 @@ Triton: state `RECOVERING`, causes `CONSTRAINT`, `RESTART`, `RESUMED`. Forge ABI
 
 ## Built so far
 
-`Engine::progress()` reads the progress out and `Engine::start(tree, replace, from)` puts it back. Writing it to disk, and Recovery itself, are #35.
+- `Engine::progress()` reads the progress out and `Engine::start(tree, replace, from)` puts it back.
+- The engine is the one owner (row 3): `Engine::mission()` says the phase, the mission's name and its
+  restarts, and a `PhaseChanged` event says each change with its cause. The API, the restart record and
+  the headless flight keep no state of their own.
+- Recovery is the fallback tree. It ends in idle. Going back to the mission, and writing its progress
+  to disk, are the second PR of #35.

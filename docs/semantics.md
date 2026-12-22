@@ -46,7 +46,7 @@ stateDiagram-v2
 | For an `Action`, every `on_start` is followed by exactly one `on_stop` | Also when it returns Success or Failure by itself, reason `Completed` | `EngineTest.AMissionDrivesThePlatformAndThenNobodyCommandsIt` |
 | A `stop` or `on_stop` reads ports and cannot write one | It is given a `ReadContext`, and `set` needs a `TickContext`. So a write there does not compile | `Action.AWriteInOnStopDoesNotCompile` |
 | A `Condition` never returns Running | It answers within the tick | None needed: `evaluate` returns a `bool` |
-| A node object lives for one run of its tree | A new mission, the fallback tree or a restart makes new objects. Within a run, a node that starts again is the same object, so `on_start` resets its plain members | `EngineTest.ANodeObjectLivesForOneRunOfItsTree` |
+| A node object lives for one run of its tree | A new mission, the fallback tree or a restart makes new objects. The fallback tree's are made before the mission starts, beside the mission's own, so take a device in `on_start` and not in the constructor. Within a run, a node that starts again is the same object, so `on_start` resets its plain members | `EngineTest.ANodeObjectLivesForOneRunOfItsTree` |
 
 Stop reasons: `Completed` (it ended by itself), `Preempted` (its parent moved on),
 `MissionStopped` (the operator's stop, the time limit, a new mission, shutdown), `Edited` (a live
@@ -182,6 +182,8 @@ flowchart LR
 
 - A start is refused while a mission runs. The fallback tree never blocks a start.
   `EngineTest.StopAndReplaceStopRunningActions`, `EngineTest.AFailedMissionHandsOverToTheFallbackTree`
+- A mission is refused while its fallback tree cannot be made, so a handover never fails.
+  `EngineTest.AMissionIsRefusedWhileItsFallbackTreeCannotBeMade`
 - Nothing follows the fallback tree. Idle means that nobody commands the platform.
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
 - A stop is taken from any client, always.

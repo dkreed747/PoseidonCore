@@ -31,6 +31,7 @@
 #include "poseidon/core/engine/loader.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/library.hpp"
+#include "poseidon/core/restart_record.hpp"
 #include "poseidon/core/yaml.hpp"
 #include "poseidon/version.hpp"
 
@@ -289,99 +290,45 @@ std::optional<std::filesystem::path> state_folder(const Config& config, const st
   return folder;
 }
 
-// The starts in a row that may find a record and fly the fallback tree. The next stays idle.
-constexpr int kMostRestarts = 3;
-// A Core that has ticked this often since its start stayed up: the count begins again.
-constexpr std::int64_t kSteadyTicks = 100;
-
-// What survives a restart of the Core: a file in the `state` folder that names the mission for as
-// long as it, or the fallback tree after it, is flying. A start that finds the file knows that a
-// mission was interrupted. The file also counts the starts in a row that found it and did not
-// stay up, so a tree that ends the Core every time is not flown forever.
-class Record {
- public:
-  // Reads what the last run left. Without a `state` folder nothing is kept. `restart` is what a
-  // start does that finds a record: `fallback`, the default, flies the fallback tree if there is
-  // one, `idle` waits.
-  Record(const Config& config, const std::string& path) {
-    if (const auto policy = config.core.find("restart"); policy != config.core.end()) {
-      const auto chosen = setting<std::string>(*policy, Type::String);
-      if (chosen != "fallback" && chosen != "idle") {
-        throw std::runtime_error("core setting 'restart' must be fallback or idle");
-      }
-      idle_ = chosen == "idle";
-    }
-    if (const auto folder = state_folder(config, path)) {
-      file_ = *folder / "interrupted";
-      // A record that cannot be read, or whose count the Core never writes, is still a record:
-      // something was flying.
-      if (std::ifstream left{file_}; left) {
-        const bool read = static_cast<bool>(std::getline(left >> restarts_ >> std::ws, mission_));
-        if (!read || restarts_ < 0 || restarts_ > kMostRestarts) {
-          restarts_ = 0;
-          mission_ = "unknown";
-        }
-      }
-    }
+// Whether the core setting `restart` says to wait after a restart that interrupted a mission, and
+// not to fly the fallback tree.
+bool waits(const Config& config) {
+  const auto policy = config.core.find("restart");
+  if (policy == config.core.end()) {
+    return false;
   }
-  [[nodiscard]] const std::string& mission() const { return mission_; }
-  [[nodiscard]] int restarts() const { return restarts_; }
-  [[nodiscard]] bool idle() const { return idle_; }
-  // Makes the file say this. No mission: no file. False if the file could not be changed.
-  bool keep(const std::string& mission, int restarts) {
-    restarts = mission.empty() ? 0 : restarts;
-    if (file_.empty() || (mission == mission_ && restarts == restarts_)) {
-      return true;
-    }
-    mission_ = mission;
-    restarts_ = restarts;
-    std::error_code failed;
-    if (mission.empty()) {
-      std::filesystem::remove(file_, failed);
-      return !failed;
-    }
-    // Written whole beside it, then renamed: a Core killed here leaves the old file or the new.
-    const std::filesystem::path whole = file_.string() + ".new";
-    std::ofstream draft{whole};
-    draft << restarts << ' ' << mission << '\n';
-    draft.close();
-    std::filesystem::rename(whole, file_, failed);
-    return draft.good() && !failed;
+  const auto chosen = setting<std::string>(*policy, Type::String);
+  if (chosen != "fallback" && chosen != "idle") {
+    throw std::runtime_error("core setting 'restart' must be fallback or idle");
   }
-
- private:
-  std::filesystem::path file_;  // empty: nothing is kept
-  std::string mission_;
-  int restarts_ = 0;
-  bool idle_ = false;
-};
+  return chosen == "idle";
+}
 
 // The restart policy. If the last run of the Core ended with a mission or the fallback tree
-// flying, says so as a fault and flies the fallback tree, unless the policy or the count of
-// restarts says to stay idle.
-void recover(Engine& engine, Record& record) {
-  if (record.mission().empty()) {
+// flying, says so as a fault and flies the fallback tree, unless the Core is to wait or has
+// restarted too often.
+void recover(Engine& engine, RestartRecord& record, bool wait) {
+  Mission left = record.found();
+  if (left.name.empty()) {
     return;
   }
-  // The count is on file before the fallback tree's nodes are made: a node whose constructor
-  // ends the Core must still run out of restarts.
-  const std::string mission = record.mission();
-  const int restarts = record.restarts() + 1;
-  bool kept = restarts > kMostRestarts || record.keep(mission, restarts);
+  ++left.restarts;
   std::string then = "the Core stays idle";
-  if (restarts > kMostRestarts) {
-    then = std::format("that is restart {} in a row, so the Core stays idle", restarts);
-  } else if (!record.idle() && engine.fall_back()) {
-    then = "the fallback tree flies";
+  if (left.restarts > RestartRecord::kMostRestarts) {
+    then = std::format("that is restart {} in a row, so the Core stays idle", left.restarts);
+  } else if (!wait) {
+    // The count is on file before the fallback tree's nodes are made: a node whose constructor
+    // ends the Core must still run out of restarts.
+    record.keep(left);
+    record.settle();
+    if (engine.fall_back(left.name, left.restarts)) {
+      then = "the fallback tree flies";
+    }
   }
   const std::string what =
-      std::format("a restart of the Core interrupted mission '{}': {}", mission, then);
+      std::format("a restart of the Core interrupted mission '{}': {}", left.name, then);
   std::cerr << what << '\n';
   engine.fault(what);
-  kept = (engine.active() || record.keep("", 0)) && kept;
-  if (!kept) {
-    engine.fault("cannot write the restart record in the 'state' folder");
-  }
 }
 
 // The telemetry key `name`, which the core setting `track` lists.
@@ -462,8 +409,8 @@ struct Recorder {
         if (changed->status == Status::Running && !leaves[first + changed->node].empty()) {
           behavior = first + changed->node;
         }
-      } else if (const auto* started = std::get_if<Started>(&event)) {
-        first = started->fallback ? mission_nodes : 0;
+      } else if (const auto* moved = std::get_if<PhaseChanged>(&event)) {
+        first = moved->to == Phase::Recovery ? mission_nodes : 0;
       } else {
         std::cerr << "fault at " << now << " s: " << std::get<Fault>(event).what << '\n';
       }
@@ -548,15 +495,15 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
 
   engine.start(std::move(tree));
   bool succeeded = false;
-  std::string_view flying = "mission";
   for (int ticks = 1; engine.active(); ++ticks) {
     watchdog.beat();
+    const bool mission_flies = engine.mission().phase == Phase::Mission;
     const std::optional<Status> status = engine.tick(ticks * kTickSeconds);
     if (status != Status::Running) {
-      succeeded = flying == "mission" && status == Status::Success;
-      std::cout << flying << (status == Status::Success ? " succeeded" : " failed") << " after "
+      succeeded = mission_flies && status == Status::Success;
+      std::cout << (mission_flies ? "mission" : "fallback")
+                << (status == Status::Success ? " succeeded" : " failed") << " after "
                 << ticks * kTickSeconds << " s\n";
-      flying = "fallback";
     }
   }
   if (!recorder.track.flush()) {
@@ -576,7 +523,7 @@ static_assert(std::atomic<bool>::is_always_lock_free, "a signal handler may only
 // Serves the API until a signal ends the process: missions start and stop when a client says so.
 // Time is a steady clock, ten ticks a second. The file's `core` map names the Core: `id`, a UUID,
 // and `name`. A tick that hangs ends the process: see Watchdog. What the next start then does:
-// see Record.
+// see recover.
 void serve(const Registry& loaded, const Library& library, const Config& config,
            const std::string& path) {
   const Registry registry = chosen(loaded, config);
@@ -598,19 +545,26 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
       config.ios};
   // The fallback tree uses the hand-written subtrees only, not what was saved.
   const Tree fallback = configure(engine, config, registry, library, path);
+  const auto folder = state_folder(config, path);
   std::optional<FolderStore> store;
-  if (const auto folder = state_folder(config, path)) {
+  if (folder) {
     store.emplace(*folder / "library");
   }
+  const bool wait = waits(config);
+  RestartRecord record{folder ? *folder / "interrupted" : std::filesystem::path{}};
   MissionLibrary missions{registry, library, store ? &*store : nullptr};
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
   }
-  Api api{registry, missions,         identity,
-          fallback, watchdog.limit(), [&watchdog] { watchdog.beat_api(); }};
-  Record record{config, path};
+  Api api{registry,
+          missions,
+          identity,
+          fallback,
+          watchdog.limit(),
+          [&watchdog] { watchdog.beat_api(); },
+          [&record] { record.settle(); }};
   watchdog.beat();  // from here a start that hangs, in a fallback node's constructor, is ended
-  recover(engine, record);
+  recover(engine, record, wait);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
@@ -627,26 +581,21 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
     watchdog.beat();
     api.apply(engine);
     now = std::chrono::duration<double>{Clock::now() - begin}.count();
-    const std::optional<Status> result = engine.tick(now);
-    // The record names what flies: the mission, also while the fallback tree flies after it. It
-    // is written before the tick is published, so a mission a client saw running is on record.
-    std::string flying = engine.active() ? api.mission() : "";
-    if (engine.active() && flying.empty()) {
-      flying = record.mission();  // the fallback tree after a restart
-    }
-    if (!record.keep(flying, due > kSteadyTicks ? 0 : record.restarts())) {
+    engine.tick(now);
+    record.keep(engine.mission());
+    if (record.failed()) {
       engine.fault("cannot write the restart record in the 'state' folder");
     }
-    api.publish(now, result, happened, engine.active());
+    api.publish(now, happened);
     const auto current = static_cast<std::int64_t>((Clock::now() - begin) / period);
     if (current > due) {
       engine.fault(std::format("the tick overran its period: {} skipped", current - due));
       due = current;
     }
   }
-  engine.stop();       // the vehicle first: the API may still be busy with a slow save
-  engine.tick(now);    // tells every Io that nobody commands any more
-  record.keep("", 0);  // told to end, the Core stops the mission itself: nothing was interrupted
+  engine.stop();                  // the vehicle first: the API may still be busy with a slow save
+  engine.tick(now);               // tells every Io that nobody commands any more
+  record.keep(engine.mission());  // told to end, the Core stops the mission itself: no interruption
 }
 
 }  // namespace

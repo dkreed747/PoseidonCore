@@ -21,6 +21,22 @@
 
 namespace poseidon {
 
+// What flies, ADR 0007.
+enum class Phase : std::uint8_t {
+  Idle,  // nothing, so nobody commands
+  Mission,
+  Recovery,  // the fallback tree, for a mission that failed or that a restart interrupted
+};
+// Why the phase changed.
+enum class Cause : std::uint8_t { Command, Completed, Failed, Restart };
+// The mission as it stands. The engine is its one owner: whoever needs to know asks it.
+struct Mission {
+  Phase phase = Phase::Idle;
+  std::string name;  // of the mission that flies, or whose fallback does. Idle: empty
+  int restarts = 0;  // how many starts of the Core in a row have found it interrupted
+  bool operator==(const Mission&) const = default;
+};
+
 // What happened in one tick, in order.
 struct StatusChanged {
   std::size_t node = 0;
@@ -34,13 +50,16 @@ struct Fault {
   std::optional<std::size_t> node;  // empty: the engine or platform I/O
   std::string what;
 };
-// A tree took over the tick. Node ids in later events are its own.
-struct Started {
-  bool fallback = false;  // the fallback tree, because the mission failed
+// The mission's phase changed. Unless it is now Idle a tree took over the tick, and node indexes in
+// later events are its own.
+struct PhaseChanged {
+  Phase from = Phase::Idle;
+  Phase to = Phase::Idle;
+  Cause cause = Cause::Command;
 };
 // The running mission took an edit. Node indexes in later events are the edited tree's.
 struct Edited {};
-using Event = std::variant<StatusChanged, KeyWritten, Fault, Started, Edited>;
+using Event = std::variant<StatusChanged, KeyWritten, Fault, PhaseChanged, Edited>;
 // Called once at the end of every tick, on the tick thread, so it must not block.
 using EventSink = std::function<void(double now, const std::vector<Event>& events)>;
 
@@ -80,8 +99,9 @@ class Engine final : public Ingest {
   // Starts a mission. The start policy: while another mission is running the start is refused
   // (false), unless `replace` says to stop that one first. The fallback tree never blocks a
   // start. The tree must have been compiled against this engine's registry.
-  // start and edit make the tree's nodes first. If one cannot be made (its constructor throws,
-  // or a manifest written by hand is not its class) they throw, and nothing has changed.
+  // start and edit make the tree's nodes first, and start those of the fallback tree too, so that
+  // a handover has nothing left that can fail. If one cannot be made (its constructor throws, or a
+  // manifest written by hand is not its class) they throw, and nothing has changed.
   // `from` is where the mission picks up: what has finished stays finished and what had not starts
   // again, each node with its State as saved. Throws std::invalid_argument, and nothing has
   // changed, if it is the progress of another tree.
@@ -102,18 +122,21 @@ class Engine final : public Ingest {
   void stop();
   // The tree kept ready to take over, one tick later, when a mission fails. It does not follow a
   // success or a stop, and nothing follows it. An empty tree: none.
-  void set_fallback(Tree tree) { fallback_ = std::move(tree); }
-  // Starts the fallback tree with no mission before it, as after a restart of the Core. False,
-  // and nothing changes, if there is none or something is running.
-  bool fall_back();
+  void set_fallback(Tree tree);
+  // Starts the fallback tree for a mission that a restart of the Core interrupted, for the
+  // `restarts`th time in a row. False, and nothing changes, if there is none, if it cannot be made,
+  // which is a fault, or if something is running.
+  bool fall_back(std::string mission, int restarts);
   // The longest a mission may run, in seconds, before it is stopped and has failed. The fallback
   // tree has no limit.
   void set_time_limit(double seconds) { time_limit_ = seconds; }
   // Reports a problem of the caller's own, such as a tick that ran late, with the next tick's
   // events. It fails nothing.
   void fault(std::string what) { events_.emplace_back(Fault{.node = {}, .what = std::move(what)}); }
+  // What the next tick will tick, and for which mission.
+  [[nodiscard]] const Mission& mission() const { return mission_; }
   // A mission or the fallback tree will be ticked next.
-  [[nodiscard]] bool active() const { return active_; }
+  [[nodiscard]] bool active() const { return mission_.phase != Phase::Idle; }
 
   // One cycle: latch telemetry, tick the tree, send commands, emit events. The caller owns the
   // clock and the wait between ticks. Returns the status of the root it ticked, or nothing when
@@ -135,7 +158,9 @@ class Engine final : public Ingest {
   static Live make(const Tree::Node& node);
   static std::vector<Live> make(const Tree& tree);
   static void restore(const Tree& tree, std::vector<Live>& live, const Progress& from);
-  void load(Tree tree, std::vector<Live> live, bool fallback);
+  void make_fallback();  // unless its nodes are there
+  void load(Tree tree, std::vector<Live> live, Phase next, Cause why);
+  void enter(Phase next, Cause why);
   void forget(std::size_t index);
   Status tick_node(std::size_t index);
   void halt(std::size_t index, StopReason why);
@@ -154,10 +179,10 @@ class Engine final : public Ingest {
   Tree tree_;
   std::vector<Live> live_;                         // parallel to tree_.nodes
   std::map<std::size_t, std::size_t> commanders_;  // of each command key, who wrote it this tick
-  bool active_ = false;
-  bool recovering_ = false;  // tree_ is the fallback
-  Progress left_;            // of the last mission, if it failed
+  Mission mission_;  // changed by enter alone, but for what a new one is called
+  Progress left_;    // of the last mission, if it failed
   Tree fallback_;
+  std::vector<Live> ready_;  // the fallback tree's nodes, made before a mission starts
   double time_limit_ = std::numeric_limits<double>::infinity();
   std::optional<double> started_;  // the time of the running tree's first tick
   std::vector<Event> events_;

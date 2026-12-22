@@ -921,10 +921,12 @@ TEST_F(EngineTest, AFailedMissionHandsOverToTheFallbackTree) {
   EXPECT_EQ(run(), Status::Success);     // the fallback tree, from the next tick
   EXPECT_NEAR(platform.pos, 0.3, 0.15);  // the last speed setpoint holds for its grace period
   EXPECT_FALSE(engine.active());
-  const std::vector<Started> started = seen<Started>();
-  ASSERT_EQ(started.size(), 2);
-  EXPECT_FALSE(started[0].fallback);
-  EXPECT_TRUE(started[1].fallback);
+  const std::vector<PhaseChanged> changes = seen<PhaseChanged>();
+  ASSERT_EQ(changes.size(), 3);
+  EXPECT_EQ(changes[0].to, Phase::Mission);
+  EXPECT_EQ(changes[1].to, Phase::Recovery);
+  EXPECT_EQ(changes[1].cause, Cause::Failed);
+  EXPECT_EQ(changes[2].to, Phase::Idle);
 
   // While the fallback runs the engine is not busy: an operator's new mission takes over.
   start(fixed("failure"));
@@ -934,18 +936,59 @@ TEST_F(EngineTest, AFailedMissionHandsOverToTheFallbackTree) {
   EXPECT_EQ(run(), Status::Success);
 }
 
-// What a restarted Core does: the fallback tree with no mission before it.
+// What a restarted Core does: the fallback tree, for a mission it knows by its name. However long
+// that flies, the restart still counts. A new mission has a count of its own.
 TEST_F(EngineTest, FliesTheFallbackTreeOnItsOwnWhenNothingRuns) {
-  EXPECT_FALSE(engine.fall_back());  // there is none
+  EXPECT_FALSE(engine.fall_back("lost", 1));  // there is none
   engine.set_fallback(compiled(go_to(0.3)));
   start(go_to(5));
   EXPECT_EQ(tick(), Status::Running);
-  EXPECT_FALSE(engine.fall_back());  // a mission is flying
+  EXPECT_FALSE(engine.fall_back("lost", 1));  // a mission is flying
   engine.stop();
-  EXPECT_TRUE(engine.fall_back());
+  EXPECT_TRUE(engine.fall_back("lost", 1));
   EXPECT_EQ(run(), Status::Success);
-  EXPECT_TRUE(seen<Started>().back().fallback);
+  EXPECT_EQ(seen<PhaseChanged>().at(2).cause, Cause::Restart);
   EXPECT_FALSE(engine.active());  // and nothing follows it
+
+  engine.set_fallback(compiled(fixed("running")));
+  EXPECT_TRUE(engine.fall_back("lost", 2));
+  EXPECT_EQ(run(200), Status::Running);
+  EXPECT_EQ(engine.mission(), (Mission{Phase::Recovery, "lost", 2}));
+  start(go_to(5));
+  EXPECT_EQ(engine.mission(), (Mission{Phase::Mission, "test", 0}));
+  engine.stop();
+  EXPECT_EQ(engine.mission(), Mission{});
+}
+
+// The fallback tree's nodes are made before the mission starts, so none is made at the handover.
+TEST_F(EngineTest, AMissionIsRefusedWhileItsFallbackTreeCannotBeMade) {
+  bool broken = false;
+  registry.add({.name = "Fragile",
+                .kind = Kind::Action,
+                .description = "",
+                .ports = make<Fixed>()->ports(),
+                .make = [&broken]() -> std::unique_ptr<Node> {
+                  if (broken) {
+                    throw std::runtime_error("no such device");
+                  }
+                  return make<Fixed>();
+                }});
+  engine.set_fallback(compiled(node("Fragile", {{"says", "running"}})));
+  start(node("Sequence", {}, {fixed("running")}));
+  broken = true;
+  start(fixed("failure"));  // the nodes that the mission before it did not need are still there
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(engine.mission(), (Mission{Phase::Recovery, "test", 0}));
+
+  EXPECT_THROW(start(go_to(5)), std::runtime_error);
+  EXPECT_EQ(tick(), Status::Running);  // and what flew flies on
+  engine.stop();
+  EXPECT_FALSE(engine.fall_back("lost", 1));
+  tick();
+  EXPECT_TRUE(faulted("the fallback tree cannot be made: no such device"));
+  broken = false;
+  EXPECT_TRUE(engine.fall_back("lost", 1));
 }
 
 TEST_F(EngineTest, NoFallbackFollowsASuccessAStopOrAFailedFallback) {
@@ -962,7 +1005,7 @@ TEST_F(EngineTest, NoFallbackFollowsASuccessAStopOrAFailedFallback) {
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_EQ(tick(), Status::Failure);  // the fallback tree fails too
   EXPECT_EQ(tick(), std::nullopt);
-  EXPECT_EQ(seen<Started>().size(), 4);
+  EXPECT_EQ(seen<PhaseChanged>().size(), 7);  // each start and end, and the one handover
 }
 
 TEST_F(EngineTest, AMissionPastItsTimeLimitIsStoppedAndHasFailed) {

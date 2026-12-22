@@ -43,9 +43,13 @@ Taken Flight::apply(Engine& engine, Command command, const std::string& client) 
   return taken;
 }
 
+std::uint32_t Flight::flying(const Engine& engine) const {
+  return engine.mission().phase == Phase::Mission ? summary_.library_id() : 0;
+}
+
 // The start policy is to refuse while another mission runs. The fallback tree is no mission.
 Taken Flight::start(Engine& engine, Start& wanted) {
-  const std::uint32_t now = running(summary_);
+  const std::uint32_t now = flying(engine);
   if (now == wanted.library_id) {
     return {};
   }
@@ -59,15 +63,13 @@ Taken Flight::start(Engine& engine, Start& wanted) {
     return {.code = msg::RESULT_CODE_VALIDATION_FAILED, .why = std::string{error.what()} + '\n'};
   }
   shapes_[0] = std::move(shape);
-  name_ = std::move(wanted.name);
-  summary_.set_state(msg::MISSION_STATE_RUNNING);
   summary_.set_library_id(wanted.library_id);
   summary_.set_revision(wanted.revision);
   return {.why = {}, .effect = msg::OUTCOME_APPLIED};
 }
 
 Taken Flight::edit(Engine& engine, Edit& wanted) {
-  if (running(summary_) != wanted.library_id) {
+  if (flying(engine) != wanted.library_id) {
     return {};
   }
   std::vector<Shown> shape = shape_of(wanted.tree);
@@ -85,28 +87,15 @@ Taken Flight::edit(Engine& engine, Edit& wanted) {
 }
 
 Taken Flight::stop(Engine& engine) {
-  const bool flying = engine.active();
+  const bool active = engine.active();
   engine.stop();
-  if (running(summary_) != 0) {
-    summary_.set_state(msg::MISSION_STATE_STOPPED);
-  }
-  return {.why = {}, .effect = flying ? msg::OUTCOME_APPLIED : msg::OUTCOME_NO_EFFECT};
+  return {.why = {}, .effect = active ? msg::OUTCOME_APPLIED : msg::OUTCOME_NO_EFFECT};
 }
 
-msg::ChangeEventBatch Flight::record(std::optional<Status> result, const std::vector<Event>& events,
-                                     bool active) {
-  const bool stopped = summary_.state() == msg::MISSION_STATE_STOPPED && changed_;
+msg::ChangeEventBatch Flight::record(const std::vector<Event>& events) {
   for (const Event& event : events) {
     note(event);
   }
-  if (stopped) {
-    note(msg::MISSION_STATE_STOPPED, msg::MISSION_CAUSE_COMMAND);
-  } else if (running(summary_) != 0 && result && result != Status::Running) {
-    const bool done = result == Status::Success;
-    note(done ? msg::MISSION_STATE_SUCCEEDED : msg::MISSION_STATE_FAILED,
-         done ? msg::MISSION_CAUSE_COMPLETED : msg::MISSION_CAUSE_FAILED);
-  }
-  summary_.set_fallback_active(summary_.fallback_active() && active);
   changed_ = false;
 
   batch_.set_tick(batch_.tick() + 1);
@@ -128,6 +117,24 @@ void Flight::note(msg::MissionState state, msg::MissionCause cause) {
   if (cause == msg::MISSION_CAUSE_COMMAND || cause == msg::MISSION_CAUSE_EDITED) {
     changed.set_client_id(commander_);
   }
+}
+
+// The end of the fallback tree changes no state on the wire: it stays FAILED.
+void Flight::note(const PhaseChanged& changed) {
+  if (changed.to == Phase::Mission) {
+    note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_COMMAND);
+  } else if (changed.to == Phase::Recovery) {
+    note(msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FAILED);
+    note(msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FALLBACK);
+  } else if (changed.from == Phase::Mission && changed.cause == Cause::Command) {
+    note(msg::MISSION_STATE_STOPPED, msg::MISSION_CAUSE_COMMAND);
+  } else if (changed.from == Phase::Mission) {
+    const bool done = changed.cause == Cause::Completed;
+    note(done ? msg::MISSION_STATE_SUCCEEDED : msg::MISSION_STATE_FAILED,
+         done ? msg::MISSION_CAUSE_COMPLETED : msg::MISSION_CAUSE_FAILED);
+  }
+  summary_.set_fallback_active(changed.to == Phase::Recovery);
+  summary_.set_active_node(0);  // a new tree's nodes have yet to report
 }
 
 // How the events show the node at that index of the tree being ticked.
@@ -158,15 +165,8 @@ void Flight::note(const Event& event) {
   } else if (std::holds_alternative<Edited>(event)) {
     shapes_[0] = std::move(edited_);  // the events before it named the nodes as they were
     note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_EDITED);
-  } else if (const auto* started = std::get_if<Started>(&event)) {
-    if (started->fallback) {
-      note(msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FAILED);
-      note(msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FALLBACK);
-    } else {
-      note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_COMMAND);
-    }
-    summary_.set_fallback_active(started->fallback);
-    summary_.set_active_node(0);  // the new tree's nodes have yet to report
+  } else if (const auto* moved = std::get_if<PhaseChanged>(&event)) {
+    note(*moved);
   }
 }
 
