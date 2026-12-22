@@ -31,13 +31,13 @@ It prints ``mission succeeded``. The mission is ``demo/mission.yaml``, with two 
 Make it yours
 -------------
 
-================================  ===================================  ===========
+================================  ===================================  =======================================================
 Write                             To                                   In
-================================  ===================================  ===========
+================================  ===================================  =======================================================
 :doc:`A mission <guide/mission>`  Say what the vehicle does            A YAML file
 :doc:`A plugin <first-plugin>`    Add a behavior, or your own vehicle  C++
-:doc:`A client <client/first>`    Start, follow and stop a mission     Python
-================================  ===================================  ===========
+A client                          Start, follow and stop a mission     :doc:`Python <client/first>` or :doc:`C++ <client/cpp>`
+================================  ===================================  =======================================================
 
 To look something up: the reference of :doc:`Forge <forge/nodes>` and of the :doc:`API <client/reference>`.
 
@@ -68,6 +68,7 @@ To look something up: the reference of :doc:`Forge <forge/nodes>` and of the :do
    :caption: Write a client
 
    client/first
+   client/cpp
    client/reference
 
 .. toctree::

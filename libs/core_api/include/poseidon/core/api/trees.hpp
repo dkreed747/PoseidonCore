@@ -19,7 +19,7 @@ namespace poseidon::api {
 // A mission as the Core starts and edits it: its subtrees expanded and every node numbered.
 struct Draft {
   TreeDef def;
-  std::uint32_t revision = 1;  // counts its edits
+  std::uint32_t revision = 1;  // 1: as it was saved. An edit gives the next number of its mission
   std::uint32_t next_id = 1;
 };
 
@@ -49,7 +49,7 @@ class Trees {
   // nothing to keep.
   std::optional<Edit> edit(const msg::EditTreeRequest& request, msg::EditTreeReply& reply);
   // Makes it the draft of that mission.
-  void keep(std::uint32_t library_id, Draft draft) { drafts_[library_id] = std::move(draft); }
+  void keep(std::uint32_t library_id, Draft draft);
 
   // The draft of the mission with that library ID, made at its first use. Null, and the reply
   // says why, if no mission has that ID or its subtrees do not expand.
@@ -63,10 +63,16 @@ class Trees {
   std::string apply(Draft& next, const msg::EditOp& change, Room& room,
                     msg::EditTreeReply& reply) const;
 
+  struct Saved {
+    Revision tree;
+    // The last revision an edit gave its draft. It outlives the draft, so a client that read a
+    // dropped one cannot edit another under the same number.
+    std::uint32_t last = 1;
+  };
   const Registry* registry_;
   MissionLibrary* library_;
   Nodes nodes_;
-  std::vector<Revision> saved_;               // by library ID - 1
+  std::vector<Saved> saved_;                  // by library ID - 1
   std::map<std::string, std::uint32_t> ids_;  // the library ID of a revision, by its key
   std::map<std::uint32_t, Draft> drafts_;     // by library ID: the missions used since boot
 };

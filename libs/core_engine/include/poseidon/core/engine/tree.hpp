@@ -25,14 +25,20 @@ struct NodeDef {
   std::uint32_t id = 0;
   bool operator==(const NodeDef&) const = default;
 };
+// A file that is no tree: why, and the text it has, so that a change to it can be seen.
+struct Refused {
+  std::string why;
+  std::string text;
+  bool operator==(const Refused&) const = default;
+};
 struct TreeDef {
   std::string name;
   std::map<std::string, Type, std::less<>> keys;  // the tree's private blackboard keys
   NodeDef root;
   // Set on a subtree: the ports it shows the tree that uses it. A mission has none.
   std::optional<std::vector<Port>> interface = std::nullopt;
-  // Set when its file is no tree: why. The name is taken all the same, and expand refuses it.
-  std::optional<std::string> refused = std::nullopt;
+  // Set when its file is no tree. The name is taken all the same, and expand refuses it.
+  std::optional<Refused> refused = std::nullopt;
   bool operator==(const TreeDef&) const = default;
 };
 
