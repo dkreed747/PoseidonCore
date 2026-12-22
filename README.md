@@ -17,6 +17,8 @@ subtrees from `demo/trees/`, mounted as the tree library. Edit any of them and r
 `PLATFORM=fault.yaml` in front injects a fault: the mission fails and `demo/fallback.yaml`
 brings the vehicle home.
 
+![The demo track: a waypoint, a drift area, a survey leg with the payload on and a loiter circle](docs/demo-track.png)
+
 A surface vehicle flies `demo/surface.yaml`. Its picture has no depth chart:
 
 ```sh
@@ -25,9 +27,7 @@ MISSION=surface.yaml PLATFORM=surface-platform.yaml \
   docker compose -f demo/compose.yaml up --build
 ```
 
-![The demo track: a waypoint, a drift area, a survey leg with the payload on and a loiter circle](docs/demo-track.png)
-
-`demo/live.sh` is the same mission live: it serves the Core, then flies it from the `poseidon`
+`demo/live.sh` is `demo/mission.yaml` live: it serves the Core, then flies it from the `poseidon`
 CLI as two operators do. Station A moves a waypoint while the vehicle drives to it. Station B
 takes control, A's next edit is refused, and A's stop still stops.
 
