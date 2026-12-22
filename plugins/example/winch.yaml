@@ -1,0 +1,18 @@
+# Drives out, lowers a sensor on the winch's cable, waits, and winds it in again.
+poseidon: 1
+tree: winch
+root:
+  type: Sequence
+  ports: { memory: false }  # ask first, every tick, whether the winch answers
+  children:
+    - type: WinchAnswers
+    - type: Sequence
+      children:
+        - type: MoveToWaypoint
+          ports: { target: { north: 10, east: 0 }, depth: 0 }
+        - type: MoveCable
+          ports: { to: 3 }
+        - type: Soak
+          ports: { seconds: 5 }
+        - type: MoveCable
+          ports: { to: 0 }
