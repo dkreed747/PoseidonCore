@@ -15,16 +15,16 @@ target_link_libraries(poseidon_example PRIVATE Poseidon::forge)
 # docs: test
 find_package(GTest REQUIRED)
 enable_testing()
-add_executable(example_node_tests tests/node_test.cpp)
-target_link_libraries(example_node_tests PRIVATE Poseidon::forge GTest::gtest_main)
-gtest_discover_tests(example_node_tests)
+add_executable(${PROJECT_NAME}_node_tests tests/node_test.cpp)
+target_link_libraries(${PROJECT_NAME}_node_tests PRIVATE Poseidon::forge GTest::gtest_main)
+gtest_discover_tests(${PROJECT_NAME}_node_tests)
 # docs: end test
 
 if(TARGET Poseidon::core_engine)  # in-tree only: the test runs the plugin in the real engine
-  add_executable(example_tests tests/example_test.cpp)
-  target_compile_definitions(example_tests PRIVATE
+  add_executable(${PROJECT_NAME}_tests tests/example_test.cpp)
+  target_compile_definitions(${PROJECT_NAME}_tests PRIVATE
     PLUGIN_DIR="$<TARGET_FILE_DIR:poseidon_example>")
-  target_link_libraries(example_tests PRIVATE Poseidon::core_engine GTest::gtest_main)
-  add_dependencies(example_tests poseidon_example)
-  gtest_discover_tests(example_tests)
+  target_link_libraries(${PROJECT_NAME}_tests PRIVATE Poseidon::core_engine GTest::gtest_main)
+  add_dependencies(${PROJECT_NAME}_tests poseidon_example)
+  gtest_discover_tests(${PROJECT_NAME}_tests)
 endif()

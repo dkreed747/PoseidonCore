@@ -8,6 +8,8 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <ostream>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -21,6 +23,38 @@
 #include "poseidon/value.hpp"
 
 namespace poseidon {
+
+// How GoogleTest prints a Status and a StopReason, which it would show as bytes. Every file of a
+// test program that prints one includes this header, or the bytes may win.
+inline void PrintTo(Status status, std::ostream* out) {
+  switch (status) {
+    case Status::Success:
+      *out << "Success";
+      break;
+    case Status::Failure:
+      *out << "Failure";
+      break;
+    case Status::Running:
+      *out << "Running";
+      break;
+  }
+}
+inline void PrintTo(StopReason why, std::ostream* out) {
+  switch (why) {
+    case StopReason::Completed:
+      *out << "Completed";
+      break;
+    case StopReason::Preempted:
+      *out << "Preempted";
+      break;
+    case StopReason::MissionStopped:
+      *out << "MissionStopped";
+      break;
+    case StopReason::Edited:
+      *out << "Edited";
+      break;
+  }
+}
 
 // One node of class T, run by a test instead of a Core: no mission file, no other plugin.
 //   NodeTest<AtLeast> node;
@@ -72,21 +106,11 @@ class NodeTest : TickContext {
   }
 
   // Ticks the node once, `seconds` after the last tick. A node that has ended starts a new run.
+  // Throws where the Core would refuse the mission: a required port not set, or the wrong number of
+  // children.
   Status tick(double seconds = 0.1) {
-    if (T::kKind == Kind::Decorator && children_.size() != 1) {
-      throw std::logic_error(
-          "a decorator has one child. Say what it returns: node.children({Status::Running})");
-    }
-    now_ += seconds;
-    ++tick_;
-    for (Input& input : inputs_) {
-      if (input.stored) {  // moved, so AddressSanitizer finds a node that kept a reference to it
-        input.stored = std::make_unique<Stored>(input.stored->value());
-      }
-      if (input.tick == tick_) {
-        input.written = now_;
-      }
-    }
+    check();
+    advance(seconds);
     if (std::exchange(fresh_, false)) {
       for (detail::AnyState* state : node_.states()) {
         if (state->lasts() == Lasts::Run) {
@@ -95,7 +119,6 @@ class NodeTest : TickContext {
       }
       clear_child_results();
     }
-    outputs_.clear();
     Status status = Status::Failure;
     if (!guarded([&] { status = node().tick(*this); })) {
       guarded([&] { node().stop(*this, StopReason::Completed); });
@@ -104,13 +127,13 @@ class NodeTest : TickContext {
     fresh_ = !running_;
     return status;
   }
-  // Stops the node if it is Running, as its parent does when it turns to another child. The next
-  // tick starts a new run. But after StopReason::Edited, which is how the Core stops an action to
-  // change its ports, it goes on with its State.
+  // Stops the node if it is Running, as its parent does when it turns to another child, 0.1 seconds
+  // after the last tick. The next tick starts a new run. But after StopReason::Edited, which is how
+  // the Core stops an action to change its ports, it goes on with its State.
   void stop(StopReason why = StopReason::Preempted) {
     if (std::exchange(running_, false)) {
       fresh_ = why != StopReason::Edited;
-      outputs_.clear();
+      advance(0.1);
       guarded([&] { node().stop(*this, why); });
     }
   }
@@ -144,7 +167,13 @@ class NodeTest : TickContext {
     }
   }
   // How often the node has ticked a child, from the first tick of the test.
-  [[nodiscard]] int child_ticks(std::size_t index) const { return children_.at(index).ticks; }
+  [[nodiscard]] int child_ticks(std::size_t index) const {
+    if (index >= children_.size()) {
+      throw std::invalid_argument(
+          std::format("the node has no child {}, only {} from 0", index, children_.size()));
+    }
+    return children_.at(index).ticks;
+  }
 
  private:
   struct Input {
@@ -161,6 +190,47 @@ class NodeTest : TickContext {
     std::optional<Status> result;
     int ticks = 0;
   };
+
+  // Throws for what the Core refuses before it flies.
+  void check() const {
+    const std::size_t count = children_.size();
+    if (T::kKind == Kind::Decorator && count != 1) {
+      throw std::logic_error(
+          "a decorator has one child. Say what it returns: node.children({Status::Running})");
+    }
+    if (T::kKind == Kind::Composite && count == 0) {
+      throw std::logic_error(
+          "a composite has children. Say what each returns: node.children({Status::Running})");
+    }
+    if ((T::kKind == Kind::Action || T::kKind == Kind::Condition) && count != 0) {
+      throw std::logic_error("an action or a condition has no children");
+    }
+    for (std::size_t index = 0; index < inputs_.size(); ++index) {
+      const Port& port = node_.ports().at(index);
+      if (port.direction == Port::Direction::In && port.type.kind != Type::Optional &&
+          !inputs_.at(index).stored && !inputs_.at(index).bound) {
+        throw std::logic_error(
+            std::format("input port '{0}' is required. Give it a value with "
+                        "node.set(\"{0}\", ...), or none with node.expire(\"{0}\")",
+                        port.name));
+      }
+    }
+  }
+  // To a later tick of the Core, in which the node is ticked or stopped.
+  void advance(double seconds) {
+    now_ += seconds;
+    ++tick_;
+    for (Input& input : inputs_) {
+      if (input.stored) {  // moved, so AddressSanitizer finds a node that kept a reference to it
+        input.stored = std::make_unique<Stored>(input.stored->value());
+      }
+      if (input.tick == tick_) {
+        input.written = now_;
+      }
+    }
+    outputs_.clear();
+    commands_.clear();
+  }
 
   // As the Core sees it, whatever T makes private.
   Node& node() { return node_; }
@@ -231,7 +301,7 @@ class NodeTest : TickContext {
   void output(std::size_t port, Value value) override {
     // An output that is a key by default is a command, and the Core takes one write of it a tick.
     if (const auto* key = std::get_if<Ref>(&node_.ports().at(port).fallback);
-        key != nullptr && outputs_.contains(port)) {
+        key != nullptr && !commands_.insert(key->key).second) {
       throw std::runtime_error("command key '" + key->key + "' was written twice in one tick");
     }
     outputs_.insert_or_assign(port, std::move(value));
@@ -240,10 +310,12 @@ class NodeTest : TickContext {
   T node_;
   std::vector<Input> inputs_;             // one for each port, an output's unused
   std::map<std::size_t, Value> outputs_;  // of the last tick, by the port's place
+  std::set<std::string> commands_;        // the keys written in it, which two ports may share
   std::vector<Child> children_;
   std::vector<std::string> faults_;
-  double now_ = 0;
-  std::uint64_t tick_ = 0;
+  // A mission starts long after its Core did, so a node that takes the clock to start at 0 fails.
+  double now_ = 1000;
+  std::uint64_t tick_ = 10000;
   bool running_ = false;
   bool fresh_ = true;  // the next tick starts a new run
 };

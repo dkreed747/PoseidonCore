@@ -166,10 +166,12 @@ TEST(NodeTest, AValueAgesUntilItIsSetAgainAndExpireTakesItAway) {
   node.set("fix", 5.0);
   EXPECT_EQ(node.tick(3), Status::Success);
   EXPECT_DOUBLE_EQ(node.get<double>("age"), 0);
-  EXPECT_EQ(node.get<int>("tick"), 2);
+  const int written = node.get<int>("tick");
+  EXPECT_GT(written, 1000);
+  EXPECT_EQ(node.get<int>("tick"), written);
   EXPECT_EQ(node.tick(3), Status::Success);
   EXPECT_DOUBLE_EQ(node.get<double>("age"), 3);
-  EXPECT_EQ(node.get<int>("tick"), 2);
+  EXPECT_EQ(node.get<int>("tick"), written);
   EXPECT_TRUE(node.get<bool>("always_fresh"));
   node.expire("fix");
   EXPECT_EQ(node.tick(3), Status::Failure);
@@ -194,48 +196,102 @@ TEST(NodeTest, ACommandIsWrittenOnceInATick) {
   EXPECT_EQ(node.faults(), Faults{"command key 'example.speed' was written twice in one tick"});
 }
 
-// docs: decorator
-// Fails once its child has run for longer than `seconds`.
-class TimeLimit : public Decorator {
- public:
-  Status tick(TickContext& ctx) override {
-    started_ = started_.value_or(ctx.now());
-    const bool over = ctx.now() - *started_ > seconds_(ctx);
-    const Status status = over ? Status::Failure : ctx.tick_child(0);
-    if (status != Status::Running) {
-      started_.reset();
+TEST(NodeTest, TwoPortsWithOneCommandKeyAreTwoWritesOfIt) {
+  struct Both : Condition {
+    Out<double> one{this, "one", "", Ref{"example.speed"}};
+    Out<double> two{this, "two", "", Ref{"example.speed"}};
+    bool evaluate(TickContext& ctx) override {
+      one.set(ctx, 1);
+      two.set(ctx, 1);
+      return true;
     }
-    return status;
-  }
+  };
+  NodeTest<Both> node;
+  EXPECT_EQ(node.tick(), Status::Failure);
+  EXPECT_EQ(node.faults(), Faults{"command key 'example.speed' was written twice in one tick"});
+}
 
- private:
-  In<double> seconds_{this, "seconds", "The longest the child may run."};
-  std::optional<double> started_;
+// What a stop sees of the last tick: the clock has moved on, and so has every lent value.
+struct Keeper : Action {
+  In<std::string> name{this, "name", ""};
+  double ticked = 0;
+  const std::string* lent = nullptr;
+  inline static double later = 0;
+  inline static bool moved = false;
+  Status on_tick(TickContext& ctx) override {
+    ticked = ctx.now();
+    lent = &name(ctx);
+    return Status::Running;
+  }
+  void on_stop(StopContext& ctx, StopReason /*why*/) override {
+    later = ctx.now() - ticked;
+    moved = lent != &name(ctx);
+  }
 };
 
-TEST(TimeLimit, FailsWithoutTickingAChildThatTookTooLong) {
-  NodeTest<TimeLimit> node;
-  node.set("seconds", 10);
-  node.children({Status::Running});
-  EXPECT_EQ(node.tick(), Status::Running);
-  EXPECT_EQ(node.tick(9), Status::Running);  // 9 seconds later
-  EXPECT_EQ(node.tick(9), Status::Failure);
-  EXPECT_EQ(node.child_ticks(0), 2);
+TEST(NodeTest, AStopComesInALaterTick) {
+  NodeTest<Keeper> node;
+  node.set("name", "sonar");
+  node.tick();
+  node.stop();
+  EXPECT_NEAR(Keeper::later, 0.1, 1e-9);
+  EXPECT_TRUE(Keeper::moved);
 }
 
-TEST(TimeLimit, EndsAsItsChildDoes) {
-  NodeTest<TimeLimit> node;
-  node.set("seconds", 10);
-  node.children({Status::Running});
-  EXPECT_EQ(node.tick(), Status::Running);
-  node.children({Status::Success});  // from now on
-  EXPECT_EQ(node.tick(), Status::Success);
+TEST(NodeTest, TheClockIsFarFromZeroWhenAMissionStarts) {
+  struct Clock : Condition {
+    Out<double> now{this, "now", ""};
+    bool evaluate(TickContext& ctx) override {
+      now.set(ctx, ctx.now());
+      return true;
+    }
+  };
+  NodeTest<Clock> node;
+  node.tick();
+  EXPECT_GT(node.get<double>("now"), 600);
 }
-// docs: end decorator
 
-TEST(NodeTest, ADecoratorWithoutItsChildIsAMistakeInTheTest) {
-  NodeTest<TimeLimit> node;
+TEST(NodeTest, ARequiredPortIsSetBeforeATickAsTheCoreAsks) {
+  struct Named : Condition {
+    In<std::string> name{this, "name", ""};
+    bool evaluate(TickContext& ctx) override { return !name(ctx).empty(); }
+  };
+  NodeTest<Named> node;
   EXPECT_THROW(node.tick(), std::logic_error);
+  node.expire("name");  // bound to a key that has no value
+  EXPECT_EQ(node.tick(), Status::Failure);
+  EXPECT_EQ(node.faults(), Faults{"input port 'name' has no value: key 'name' was never written"});
+}
+
+TEST(NodeTest, ANodeHasTheChildrenItsKindTakes) {
+  struct All : Composite {
+    Status tick(TickContext& /*ctx*/) override { return Status::Success; }
+  };
+  NodeTest<All> composite;
+  EXPECT_THROW(composite.tick(), std::logic_error);
+  NodeTest<Keeper> action;
+  action.set("name", "sonar");
+  action.children({Status::Success});
+  EXPECT_THROW(action.tick(), std::logic_error);
+}
+
+TEST(NodeTest, AChildThatIsNotThereIsAMistakeInTheTest) {
+  struct Pass : Decorator {
+    Status tick(TickContext& ctx) override { return ctx.tick_child(0); }
+  };
+  NodeTest<Pass> node;
+  EXPECT_THROW(node.tick(), std::logic_error);
+  node.children({Status::Success});
+  EXPECT_EQ(node.tick(), Status::Success);
+  EXPECT_THROW(static_cast<void>(node.child_ticks(1)), std::invalid_argument);
+}
+
+TEST(NodeTest, AStatusAndAStopReasonPrintAsTheirNames) {
+  EXPECT_EQ(testing::PrintToString(std::vector{Status::Success, Status::Failure, Status::Running}),
+            "{ Success, Failure, Running }");
+  EXPECT_EQ(testing::PrintToString(std::vector{StopReason::Completed, StopReason::Preempted,
+                                               StopReason::MissionStopped, StopReason::Edited}),
+            "{ Completed, Preempted, MissionStopped, Edited }");
 }
 
 TEST(NodeTest, AChildsResultIsKeptForTheRunOfItsParent) {

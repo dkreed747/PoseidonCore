@@ -45,7 +45,8 @@ A port takes your own type, and one you leave alone has its default.
 A node that breaks
 ------------------
 
-A throw, such as a read of a port with no value, is a ``Failure`` with a fault, as in the Core.
+A throw, such as a read of a key with no value, is a ``Failure`` with a fault, as in the Core. What
+the Core refuses before it flies, such as a required port that nothing sets, throws from ``tick``.
 
 .. literalinclude:: ../../../plugins/example/tests/node_test.cpp
    :language: cpp
@@ -63,7 +64,8 @@ A behavior that steers
 
 A port whose default is a key, such as ``nav.position``, has no value until the test gives it one. So
 set the telemetry that the behavior needs, by port name. ``expire`` takes a value away, as when a
-sensor goes quiet. ``get`` and ``wrote`` see the last tick only.
+sensor goes quiet. ``get`` and ``wrote`` see the last tick only. ``LocalPosition2D`` is from
+``marine/platform.hpp``, so this test links ``Poseidon::uuv``, as its plugin does.
 
 .. literalinclude:: ../../../plugins/behaviors/tests/move_to_waypoint_test.cpp
    :language: cpp
@@ -73,9 +75,16 @@ sensor goes quiet. ``get`` and ``wrote`` see the last tick only.
 Time and children
 -----------------
 
-``tick(9)`` ticks 9 seconds after the last tick. A child is only the status that it returns.
+``tick(9)`` ticks 9 seconds after the last tick. A child is only the status that it returns. ``stop``
+ends a run early, which is where a node that keeps a plain member forgets to reset it. This is the
+standard plugin's ``Timeout``:
 
-.. literalinclude:: ../../../libs/forge/tests/node_test_test.cpp
+.. literalinclude:: ../../../plugins/standard/src/standard.cpp
+   :language: cpp
+   :start-at: // Fails once the child has been running
+   :end-before: // Ticks the child only while
+
+.. literalinclude:: ../../../plugins/standard/tests/timeout_test.cpp
    :language: cpp
    :start-after: // docs: decorator
    :end-before: // docs: end decorator
@@ -90,3 +99,7 @@ Reference
 ---------
 
 .. doxygenclass:: poseidon::NodeTest
+
+.. doxygenfunction:: poseidon::PrintTo(Status, std::ostream*)
+
+.. doxygenfunction:: poseidon::PrintTo(StopReason, std::ostream*)

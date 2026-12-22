@@ -18,7 +18,11 @@ install(DIRECTORY include/ ${CMAKE_CURRENT_BINARY_DIR}/include/ TYPE INCLUDE)
 install(EXPORT PoseidonForge NAMESPACE Poseidon:: FILE PoseidonForgeConfig.cmake
   DESTINATION lib/cmake/PoseidonForge)
 
-add_executable(forge_tests tests/version_test.cpp tests/contract_test.cpp tests/value_test.cpp
-  tests/node_test_test.cpp)
+add_executable(forge_tests tests/version_test.cpp tests/contract_test.cpp tests/value_test.cpp)
 target_link_libraries(forge_tests PRIVATE Poseidon::forge GTest::gtest_main)
 gtest_discover_tests(forge_tests)
+
+# A program of its own: beside a file that prints a Status without node_test.hpp, bytes may win.
+add_executable(forge_node_tests tests/node_test_test.cpp)
+target_link_libraries(forge_node_tests PRIVATE Poseidon::forge GTest::gtest_main)
+gtest_discover_tests(forge_node_tests)

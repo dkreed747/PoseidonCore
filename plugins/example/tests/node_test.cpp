@@ -38,11 +38,13 @@ TEST(Within, SaysHowFarInsideTheBandTheValueIs) {
 // docs: end struct
 
 // docs: missing
-TEST(AtLeast, FailsWithAFaultWithoutAValue) {
+TEST(AtLeast, FailsWithAFaultOnceItsValueIsGone) {
   NodeTest<AtLeast> node;
   node.set("limit", 0.2);
+  node.expire("value");  // bound to a key that has no value
   EXPECT_EQ(node.tick(), Status::Failure);
-  EXPECT_EQ(node.faults(), std::vector<std::string>{"input port 'value' has no value"});
+  EXPECT_EQ(node.faults(), std::vector<std::string>{
+                               "input port 'value' has no value: key 'value' was never written"});
 }
 // docs: end missing
 }  // namespace
