@@ -216,9 +216,10 @@ Tree configure(Engine& engine, const Config& config, const Registry& registry,
 // and the container's restart policy. It looks twice, half the limit apart, so a process that was
 // itself suspended and has just woken is not taken for a hung tick: the abort comes 1 to 1.5 limits
 // after the last tick. The API's thread has five times as long: it waits for the disk, which may be
-// slow, and the mission flies on and can be stopped without it. A Core that closes has as long too,
-// for the same disk. Make it before the engine. It then waits for the first tick, so a slow start
-// is not a hang, and it still watches while the engine stops its nodes on the way out.
+// slow, and the mission flies on and can be stopped without it. A Core that closes has as long too:
+// it waits for the same disk, and for each Io to let go of its device. Make it before the engine.
+// It then waits for the first tick, so a slow start is not a hang, and it still watches while the
+// engine stops its nodes on the way out.
 class Watchdog {
  public:
   // `config` may set the limit, in seconds without a tick, as the core setting `watchdog_seconds`.
@@ -243,7 +244,7 @@ class Watchdog {
  private:
   static constexpr double kLeast = 5 * kTickSeconds;  // a look must span several ticks
   static constexpr double kMost = 3600;
-  static constexpr int kDiskLooks = 10;  // for a thread that may wait for the disk
+  static constexpr int kDiskLooks = 10;  // for whoever may wait for the disk
 
   void watch(const std::stop_token& stop) const {
     std::mutex mutex;
@@ -263,8 +264,8 @@ class Watchdog {
                            [&stop] { return stop.stop_requested(); })) {
       if (closing_) {
         if (++closing == kDiskLooks) {
-          std::cerr << "poseidon-core: the mission has ended, but the API or the disk still holds "
-                       "up the end of the Core after "
+          std::cerr << "poseidon-core: the mission has ended, but an Io, the API or the disk "
+                       "still holds up the end of the Core after "
                     << kDiskLooks * limit_ / 2 << " s. Aborting\n";
           std::abort();
         }
