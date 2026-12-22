@@ -449,7 +449,7 @@ TEST_F(Behaviors, LoiterFliesNoFasterThanItsCircleAllowsAndRefusesOneTooTight) {
   start("Loiter", {{"center", center}, {"depth", 0.0}, {"radius", 8.0}}, torpedo(0));
   EXPECT_EQ(run(1), Status::Failure);
   EXPECT_EQ(faults, std::vector<std::string>{
-                        "a circle of 8 m is too tight: this vehicle needs 8.1 m to turn"});
+                        "a radius of 8 m is too tight: this vehicle needs at least 8.1 m to turn"});
   // The radius it names does fit.
   start("Loiter", {{"center", center}, {"depth", 0.0}, {"radius", 8.1}}, torpedo(0));
   EXPECT_EQ(run(1), Status::Running);

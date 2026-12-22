@@ -367,10 +367,10 @@ class Loiter : public poseidon::Action {
     const double radius = radius_(ctx);
     const double tightest = pilot_.turning_circle(ctx, 0);
     if (tightest > radius) {
-      // Rounded up, so that the radius it names is one that fits.
+      // The next tenth above, so that the radius it names is one that fits.
       throw std::runtime_error(
-          std::format("a circle of {} m is too tight: this vehicle needs {:.1f} m to turn", radius,
-                      std::ceil(tightest * 10) / 10));
+          std::format("a radius of {} m is too tight: this vehicle needs at least {:.1f} m to turn",
+                      radius, (std::floor(tightest * 10) + 1) / 10));
     }
     const auto [speed, fits] = pilot_.circling(ctx, {.radius = radius, .speed = speed_(ctx)});
     // By the speed asked for: one slowed down for a small circle is not the current's fault.
