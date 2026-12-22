@@ -52,12 +52,14 @@ class Client {
                                         bool everyone = false) const;
   // One request to one Core, on the operation's key. Sets the header. Without an answer it tries
   // three more times, same request ID, double the timeout. Throws std::runtime_error at the end.
+  // With no link a try ends at once, and so do they all. `hold_on` keeps sending for as long as the
+  // tries would take, so that a link that comes back still carries the request.
   template <class Reply, class Request>
   [[nodiscard]] Reply call(const std::string& key, Request request,
-                           std::chrono::milliseconds timeout) const {
+                           std::chrono::milliseconds timeout, bool hold_on = false) const {
     *request.mutable_header() = header();
     Reply reply;
-    if (!reply.ParseFromString(ask(key, request.SerializeAsString(), timeout))) {
+    if (!reply.ParseFromString(ask(key, request.SerializeAsString(), timeout, hold_on))) {
       throw std::runtime_error("the answer on " + key + " is not a " + reply.GetTypeName());
     }
     return reply;
@@ -70,7 +72,7 @@ class Client {
 
  private:
   [[nodiscard]] std::string ask(const std::string& key, const std::string& payload,
-                                std::chrono::milliseconds timeout) const;
+                                std::chrono::milliseconds timeout, bool hold_on) const;
 
   zenoh::Session session_;
   std::string id_;

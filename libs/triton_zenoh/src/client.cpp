@@ -120,9 +120,14 @@ std::vector<Answer> Client::get(const std::string& key, const std::string& paylo
 }
 
 std::string Client::ask(const std::string& key, const std::string& payload,
-                        std::chrono::milliseconds timeout) const {
+                        std::chrono::milliseconds timeout, bool hold_on) const {
   for (int attempt = 0; attempt <= kRetries; ++attempt, timeout *= 2) {
-    const std::vector<Answer> answers = get(key, payload, timeout);
+    const auto until = std::chrono::steady_clock::now() + timeout;
+    std::vector<Answer> answers = get(key, payload, timeout);
+    while (hold_on && answers.empty() && std::chrono::steady_clock::now() < until) {
+      std::this_thread::sleep_for(100ms);
+      answers = get(key, payload, timeout);
+    }
     if (answers.empty()) {
       continue;
     }
