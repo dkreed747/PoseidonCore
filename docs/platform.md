@@ -266,7 +266,7 @@ sim:
   reports it on `detector.contact`, as it is and without noise. Out of range the report ages out in 1 s.
   Read it with an `In<std::optional<marine::Contact>>`, which is empty then.
 - To see what the vehicle reported, list it in the track:
-  `core: { track: [nav.position, nav.geo_position, detector.contact] }`. Its cells are filled from the
+  `core: { track: [nav.position, nav.geo_position, detector.contact] }`. The contact's cells are filled from the
   first report until 1 s after the last. `nav.geo_position` is where the vehicle is in the contact's own
   terms, latitude and longitude.
 - **Two Cores see one target** when both files have the same `target` with a `starts`. Each Core starts
