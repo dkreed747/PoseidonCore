@@ -23,4 +23,7 @@ Dec 15, 2026 · @Devon Reed · status: built. Agents made these calls while prot
 
 ## Small calls, confirmed by Devon on Dec 22, 2026
 
-Rows 9 and 14 above are **D** too.
+Of the rows above, this is **D** too:
+
+- Row 9: the CLI links `core_yaml`, so there is no second reader of literals.
+- Row 14: every command that changes something names the Core it acted on, `set`, `insert`, `remove` and `save` too.

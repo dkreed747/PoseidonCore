@@ -49,7 +49,12 @@ Triton: state `RECOVERING`, causes `CONSTRAINT`, `RESTART`, `RESUMED`. Forge ABI
 
 ## Small calls, confirmed by Devon on Dec 22, 2026
 
-**D**, each one. Rows 5b and 5c above are **D** too.
+Of the rows above, this is **D** too:
+
+- Row 5b: steps to run again are marked by `repeat_on_resume: true` on the `Sequence` or `Fallback` around them, and the default goes past them.
+- Row 5c: a `Fallback`, `Retry` or `Timeout` that gave up has all its tries or time again.
+
+These are new, each one **D**:
 
 | # | Question | Decision | Instead of |
 | --- | --- | --- | --- |

@@ -12,14 +12,14 @@ stateDiagram-v2
   Held --> Unheld: release
   Held --> Held: pass to another operator
   Held --> Lapsed: lease runs out
-  Lapsed --> Held: take, old holder or on the succession list
+  Lapsed --> Held: take, any operator the succession list allows
   Held --> Held: take by a higher role
 ```
 
 | # | Call | Decision |
 | --- | --- | --- |
 | 1 | Identity | **D** A principal is a name with a role, listed in an authority file on the vehicle. Unsigned. The wire reserves a credential field, so signing later changes how a name is proven, not what it may do |
-| 2 | Losing control | **D** The holder renews a lease. Lapsed: the succession list may take. A higher role may take at any time |
+| 2 | Losing control | **D** The holder renews a lease. Lapsed: any operator may take, or only those that a `succession` names (S2). Dec 22, revises "the succession list may take". A higher role may take at any time |
 | 3 | Stop | Accepted from anyone, listed or not, always |
 | 4 | Unlisted client | Reads only |
 | 5 | Roles | Three, ordered: `observer`, `operator`, `supervisor`. Only a supervisor sets constraints (ADR 0006) |
@@ -36,13 +36,13 @@ principals:
   - { name: station-1, role: operator }
   - { name: station-2, role: operator }
   - { name: lead, role: supervisor }
-succession: [station-2]   # may take control once the lease has lapsed
+succession: [station-2]   # once the lease has lapsed, no other operator may take control
 ```
 
 ## Multi-agent
 
 - The summary and the future beacon carry holder, holder reachable (lease state) and whether succession is open: ADR 0002's takeover gaps 1 and 4.
-- An agent adopting an orphaned peer is a principal on that peer's succession list taking a lapsed lease.
+- An agent adopting an orphaned peer is an operator of that peer that takes a lapsed lease. If the peer has a succession list, the agent is on it.
 
 ## Contract changes
 
@@ -55,7 +55,8 @@ Triton: a principal name replaces the random client ID, `authority/renew`, lease
 
 ## Small calls, confirmed by Devon on Dec 22, 2026
 
-**D**, each one.
+**D**, each one. Not built yet: #33. The rules are written and tested, but the Core does not
+use them. Until it does, any client may take control, and every client commands while nobody has it.
 
 | # | Question | Decision | Instead of |
 | --- | --- | --- | --- |

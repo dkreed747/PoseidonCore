@@ -101,7 +101,13 @@ Measured before rows 26 to 30, with a conversion at every read. `clang++ -O2`, a
 
 ## Small calls, confirmed by Devon on Dec 22, 2026
 
-**D**, each one. Rows 10, 13 and 18 above are **D** too.
+Of the rows above, this is **D** too:
+
+- Row 10: a type's hash is FNV-1a in 64 bits, good against accidents only.
+- Row 13: `registry.add<T>` makes one `T` at load, and a constructor with side effects keeps a manifest by hand.
+- Row 18: a check is a function over `Value`, compared by pointer and asked before any node exists.
+
+These are new, each one **D**:
 
 ### Types
 

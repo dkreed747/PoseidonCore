@@ -63,7 +63,14 @@ Triton: `library/save`, `library/get`, hash in place of library ID and revision,
 
 ## Small calls, confirmed by Devon on Dec 22, 2026
 
-**D**, each one. Rows 18, 22, 23 and 24 above are **D** too.
+Of the rows above, this is **D** too:
+
+- Row 18: what a client saved over a hand-written file is the newest until the file changes. The log says so at every start, not once.
+- Row 22: a delete takes a name, with its revisions and their edits, but not a revision that another tree is pinned to. Refused while one of them flies, and while a hand-written file has the name or uses it.
+- Row 23: the name of a hand-written file that is gone means nothing, and nothing is erased. The log says so at every start, not once.
+- Row 24: 256 revisions over all names. The oldest that nothing needs goes, the reply to the save names it, and a save is refused if all are needed.
+
+These are new, each one **D**:
 
 | # | Question | Decision | Instead of |
 | --- | --- | --- | --- |

@@ -31,4 +31,6 @@ What it leaves out: #127.
 
 ## Small calls, confirmed by Devon on Dec 22, 2026
 
-Row 6a above is **D** too.
+Of the rows above, this is **D** too:
+
+- Row 6a: a running action keeps its `State` when an edit changes its ports, so a survey goes on at its line. The author checks that the line still exists.

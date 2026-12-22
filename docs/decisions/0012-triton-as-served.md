@@ -59,7 +59,11 @@ sequenceDiagram
 
 ## Small calls, confirmed by Devon on Dec 22, 2026
 
-**D**, each one. Row 23 above is **D** too.
+Of the rows above, this is **D** too:
+
+- Row 23: 64 replies and 1 MiB, the oldest goes first, none goes by age, and a refusal is not kept.
+
+These are new, each one **D**:
 
 | # | Question | Decision | Instead of |
 | --- | --- | --- | --- |

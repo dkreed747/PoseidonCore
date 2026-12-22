@@ -41,4 +41,6 @@ Beacons, replicas and peer requests are network work with the same shape. They j
 
 ## Small calls, confirmed by Devon on Dec 22, 2026
 
-Row 6 above is **D** too.
+Of the rows above, this is **D** too:
+
+- Row 6: the API thread has five times `watchdog_seconds`.
