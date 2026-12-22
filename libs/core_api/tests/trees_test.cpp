@@ -14,6 +14,13 @@ namespace {
 using namespace poseidon;
 namespace msg = triton::v1;
 
+constexpr const char* kEditFull =
+    "insert: an edit adds at most 10000 nodes, 100 levels and 4 MiB of port bindings, subtrees "
+    "written out";
+constexpr const char* kMissionFull =
+    "a mission has at most 10000 nodes, 100 levels and 4 MiB of port bindings, subtrees written "
+    "out";
+
 struct Leg : Action {
   Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
 };
@@ -23,11 +30,23 @@ struct Say : Action {
   In<std::string> text{this, "text", "", std::string{}};
 };
 
+struct Spot {
+  double x = 0;
+  double y = 0;
+};
+POSEIDON_STRUCT(Spot, "test.Spot", x, y)
+
+struct Visit : Action {
+  Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
+  In<std::vector<Spot>> spots{this, "spots", "", std::vector<Spot>{}};
+};
+
 Registry nodes() {
   Registry registry;
   add_composites(registry);
   registry.add<Leg>("Leg", "");
   registry.add<Say>("Say", "");
+  registry.add<Visit>("Visit", "");
   return registry;
 }
 
@@ -147,7 +166,7 @@ TEST_F(TreesTest, RefusesAnEditThatAddsTooManyNodesThoughItTakesThemAwayAgain) {
     request.add_ops()->mutable_remove()->set_node(3);  // the Sequence of the first insert
   }
   EXPECT_FALSE(trees.edit(request, reply));
-  EXPECT_EQ(reply.header().message(), "insert: an edit adds at most 10000 nodes");
+  EXPECT_EQ(reply.header().message(), kEditFull);
 }
 
 TEST_F(TreesTest, RefusesTheEditThatMakesAMissionTooLargeAndStillTakesOneThatDoesNot) {
@@ -164,7 +183,7 @@ TEST_F(TreesTest, RefusesTheEditThatMakesAMissionTooLargeAndStillTakesOneThatDoe
   const std::string before = now().SerializeAsString();
   EXPECT_FALSE(change({}, 1, "Chorus"));
   EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
-  EXPECT_EQ(reply.header().message(), "the mission's port bindings would take more than 4 MiB");
+  EXPECT_EQ(reply.header().message(), kMissionFull);
   EXPECT_EQ(reply.assigned_size(), 0);
   EXPECT_EQ(reply.revision(), 4);
   EXPECT_EQ(now().SerializeAsString(), before);
@@ -179,7 +198,7 @@ TEST_F(TreesTest, RefusesASmallEditAtTheInsertWhoseSubtreesAreTooLarge) {
   save_chorus();
   EXPECT_FALSE(change({}, 100, "Chorus"));
   EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
-  EXPECT_EQ(reply.header().message(), "insert: an edit adds at most 4 MiB of port bindings");
+  EXPECT_EQ(reply.header().message(), kEditFull);
   EXPECT_EQ(reply.assigned_size(), 0);
   EXPECT_EQ(revision(), 1);
 }
@@ -188,14 +207,38 @@ TEST_F(TreesTest, CountsWhatAnEditSets) {
   msg::EditTreeRequest request;
   request.set_library_id(mission);
   request.set_base_revision(1);
-  for (int times = 0; times < 5; ++times) {
-    msg::SetPort& set = *request.add_ops()->mutable_set();
-    set.set_node(2);
-    set.mutable_binding()->set_port("text");
-    set.mutable_binding()->set_key(std::string(1'000'000, 'k'));
+  msg::SetPort& set = *request.add_ops()->mutable_set();
+  set.set_node(2);
+  set.mutable_binding()->set_port("text");
+  set.mutable_binding()->set_key(std::string(kMaxSize, 'k'));
+  EXPECT_FALSE(trees.edit(request, reply));
+  EXPECT_EQ(reply.header().message(), kMissionFull);
+}
+
+// A struct sent as nothing gets all its fields, and those count: also in a `set`.
+TEST_F(TreesTest, CountsTheFieldsThatALiteralLeavesOut) {
+  const auto edit = change({}, 1, "Visit");
+  if (!edit) {
+    FAIL() << reply.header().message();
+  }
+  trees.keep(mission, edit->draft);
+  msg::EditTreeRequest request;
+  request.set_library_id(mission);
+  request.set_base_revision(2);
+  msg::SetPort& set = *request.add_ops()->mutable_set();
+  set.set_node(3);
+  set.mutable_binding()->set_port("spots");
+  msg::ValueList& spots = *set.mutable_binding()->mutable_literal()->mutable_list_value();
+  for (int spot = 0; spot < 100'000; ++spot) {
+    spots.add_items()->mutable_struct_value();
   }
   EXPECT_FALSE(trees.edit(request, reply));
-  EXPECT_EQ(reply.header().message(), "set: an edit adds at most 4 MiB of port bindings");
+  EXPECT_EQ(reply.header().message(), kMissionFull);
+}
+
+TEST_F(TreesTest, RefusesANodeWhoseTypeIsTooLongToRepeat) {
+  EXPECT_FALSE(change({}, 1, std::string(kMaxType + 1, 'T')));
+  EXPECT_EQ(reply.header().message(), "insert: a node's type is longer than 200 bytes");
 }
 
 TEST_F(TreesTest, DropsTheEditsOfAMissionSavedAgainUnlessItFlies) {

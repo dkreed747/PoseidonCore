@@ -17,7 +17,6 @@ namespace poseidon {
 namespace {
 
 constexpr int kFormat = 1;
-constexpr std::size_t kMaxType = 200;  // bytes: every error at a node repeats its type
 
 // What reading one text may cost: a byte for each value, and the bytes of its text. So a file
 // without aliases never costs more than its size, and a small one whose aliases repeat much of it

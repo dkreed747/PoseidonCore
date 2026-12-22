@@ -4,16 +4,29 @@
 #include <cstddef>
 #include <exception>
 #include <expected>
+#include <format>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 
 #include "poseidon/core/api/reply.hpp"
 
 namespace poseidon::api {
+// What a mission may have, and what all the ops of one edit may add, also if a later one takes it
+// away: every op costs time while other requests wait.
+struct Room {
+  std::size_t nodes = kMaxNodes;
+  std::size_t bytes = kMaxSize;  // of port bindings. No edit adds a key
+};
 namespace {
 constexpr int kMaxOps = 256;  // in one edit, each of which walks the tree while other requests wait
 
+std::string too_much(std::string_view whose) {
+  return std::format(
+      "{} at most {} nodes, {} levels and {} MiB of port bindings, subtrees written out", whose,
+      kMaxNodes, kMaxDepth, kMaxSize >> 20U);
+}
 // Gives an ID to every node at or below `node` that has none, depth first.
 void number(NodeDef& node, Draft& draft, google::protobuf::RepeatedField<std::uint32_t>* given) {
   if (node.id == 0) {
@@ -26,12 +39,14 @@ void number(NodeDef& node, Draft& draft, google::protobuf::RepeatedField<std::ui
     number(child, draft, given);
   }
 }
-// Whether the tree at `node` is within kMaxDepth and has at most `room` nodes, which it uses up.
-bool fits(const NodeDef& node, std::size_t& room, std::size_t depth = 1) {
-  if (room == 0 || depth > kMaxDepth) {
+// Whether the tree at `node` is within kMaxDepth and fits in `room`, which it uses up.
+bool fits(const NodeDef& node, Room& room, std::size_t depth = 1) {
+  const std::size_t bytes = size_of(node.ports);
+  if (room.nodes == 0 || bytes > room.bytes || depth > kMaxDepth) {
     return false;
   }
-  --room;
+  --room.nodes;
+  room.bytes -= bytes;
   return std::ranges::all_of(
       node.children, [&room, depth](const NodeDef& child) { return fits(child, room, depth + 1); });
 }
@@ -174,18 +189,16 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
   }
   Room room;
   for (const msg::EditOp& change : request.ops()) {
-    if (const std::string wrong = apply(next, change, room, reply); !wrong.empty()) {
+    std::string wrong = apply(next, change, room, reply);
+    // At each op and not left to the compiler, so that no later op walks an oversize tree.
+    if (Room most; wrong.empty() && !fits(next.def.root, most)) {
+      wrong = too_much("a mission has");
+    }
+    if (!wrong.empty()) {
       refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT, wrong);
       reply.clear_assigned();
       return std::nullopt;
     }
-  }
-  // Without its keys, which no edit adds to. So a mission that expands is never past it.
-  if (size_of(next.def.root) > kMaxSize) {
-    refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
-           "the mission's port bindings would take more than 4 MiB");
-    reply.clear_assigned();
-    return std::nullopt;
   }
   auto tree = compile(next.def, *registry_);
   if (!tree) {
@@ -217,23 +230,8 @@ std::string Trees::inlined(NodeDef& node) const {
   return {};
 }
 
-std::string Trees::Room::take(const NodeDef& added) {
-  if (!fits(added, nodes) && nodes == 0) {
-    return "an edit adds at most " + std::to_string(kMaxNodes) + " nodes";
-  }
-  return take(size_of(added));
-}
-
-std::string Trees::Room::take(std::size_t size) {
-  if (size > bytes) {
-    return "an edit adds at most 4 MiB of port bindings";
-  }
-  bytes -= size;
-  return {};
-}
-
-// One op on the draft. What it adds uses up `room`, and is not copied into the draft if there
-// is too little. Returns what is wrong with it, or nothing.
+// One op on the draft. An insert uses up `room`, before it is in the draft. Returns what is wrong
+// with it, or nothing.
 std::string Trees::apply(Draft& next, const msg::EditOp& change, Room& room,
                          msg::EditTreeReply& reply) const {
   NodeDef& root = next.def.root;
@@ -245,11 +243,6 @@ std::string Trees::apply(Draft& next, const msg::EditOp& change, Room& room,
     const auto binding = nodes_.read(node->type, change.set().binding());
     if (!binding) {
       return "set: " + binding.error();
-    }
-    if (const std::string wrong =
-            room.take(change.set().binding().port().size() + size_of(*binding));
-        !wrong.empty()) {
-      return "set: " + wrong;
     }
     node->ports.erase(change.set().binding().port());
     if (!std::holds_alternative<Unbound>(*binding)) {
@@ -267,18 +260,14 @@ std::string Trees::apply(Draft& next, const msg::EditOp& change, Room& room,
     if (const std::string wrong = inlined(*node); !wrong.empty()) {
       return "insert: " + wrong;
     }
-    if (const std::string wrong = room.take(*node); !wrong.empty()) {
-      return "insert: " + wrong;
+    if (!fits(*node, room)) {
+      return "insert: " + too_much("an edit adds");
     }
     number(*node, next, reply.mutable_assigned());
     const std::size_t position =
         std::min<std::size_t>(change.insert().position(), parent->children.size());
     parent->children.insert(parent->children.begin() + static_cast<std::ptrdiff_t>(position),
                             *std::move(node));
-    // Checked here and not left to the compiler, so that no later op walks an oversize tree.
-    if (std::size_t most = kMaxNodes; !fits(root, most)) {
-      return "insert: the tree would be too large or too deep";
-    }
   } else if (!change.has_remove() || !remove(root, change.remove().node())) {
     return change.has_remove() ? "remove: no such node below the root" : "an op is empty";
   }

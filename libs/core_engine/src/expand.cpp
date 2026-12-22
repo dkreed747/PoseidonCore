@@ -84,7 +84,7 @@ class Expander {
   void spend(const std::string& name, std::size_t size) {
     size_ += name.size() + size;
     if (size_ > kMaxSize) {
-      throw std::length_error("the mission's keys and ports take more than 4 MiB");
+      throw std::length_error("the keys and ports take more than 4 MiB with subtrees written out");
     }
   }
 
@@ -237,13 +237,10 @@ std::size_t size_of(const Binding& binding) {
   return literal == nullptr ? kEntry : size_of(*literal);
 }
 
-std::size_t size_of(const NodeDef& node) {
+std::size_t size_of(const std::map<std::string, Binding, std::less<>>& ports) {
   std::size_t size = 0;
-  for (const auto& [port, binding] : node.ports) {
+  for (const auto& [port, binding] : ports) {
     size += port.size() + size_of(binding);
-  }
-  for (const NodeDef& child : node.children) {
-    size += size_of(child);
   }
   return size;
 }

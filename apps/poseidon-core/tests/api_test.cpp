@@ -518,7 +518,7 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   deeper[1].mutable_insert()->set_parent(65);  // its deepest Sequence
   const auto deep = edit(route, deeper, 2);
   EXPECT_EQ(deep.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
-  EXPECT_NE(deep.header().message().find("too deep"), std::string::npos);
+  EXPECT_NE(deep.header().message().find("100 levels"), std::string::npos);
   EXPECT_EQ(edit(route, {}, 2).revision(), 2);  // nothing to do is no new revision
   EXPECT_EQ(edit(99, {}, 1).header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(edit(library_id("LoiterFor"), {}, 1).header().code(), msg::RESULT_CODE_WRONG_KIND);
@@ -1231,7 +1231,9 @@ TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
   pace.set_key(std::string(60'000, 'k'));
   const auto refused = edit(route, {insert, insert}, 1);
   EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
-  EXPECT_EQ(refused.header().message(), "insert: an edit adds at most 4 MiB of port bindings");
+  EXPECT_EQ(refused.header().message(),
+            "insert: an edit adds at most 10000 nodes, 100 levels and 4 MiB of port bindings, "
+            "subtrees written out");
   EXPECT_FALSE(refused.live());
   EXPECT_EQ(refused.revision(), 1);
   EXPECT_EQ(tree(route), before);
