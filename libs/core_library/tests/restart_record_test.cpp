@@ -77,6 +77,17 @@ TEST_F(RestartRecordTest, SaysThatARestartLeftTheCoreIdleForAsLongAsItIsUp) {
   EXPECT_EQ(found(), idle);
 }
 
+// A full disk takes a removal and no new file.
+TEST_F(RestartRecordTest, LeavesNoOldCountWhereTheDiskRefusesToSayThatTheCoreIsIdle) {
+  std::ofstream{file} << "0 route\n";
+  RestartRecord record{file};
+  std::filesystem::create_directory(folder / "saving.new");
+  record.keep({.name = "route", .restarts = RestartRecord::kLeftIdle}, 0);
+  record.settle(1min);
+  EXPECT_TRUE(record.failing());
+  EXPECT_FALSE(std::filesystem::exists(file));
+}
+
 // Something was flying, whatever the file says. A count the Core never writes is no count.
 TEST_F(RestartRecordTest, TakesADamagedFileForAnUnknownMission) {
   for (const char* damaged : {"", "route", "2", "-1 route", "5 route", "99999999999 route"}) {

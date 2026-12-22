@@ -98,12 +98,16 @@ void RestartRecord::work(const std::stop_token& ended) {
 }
 
 void RestartRecord::write(const Mission& flying) const {
-  if (flying.name.empty()) {
+  // Of a Core left idle the old count goes first. Were it still there because the disk refuses the
+  // new one, as a full disk does, the next start would fly the fallback tree.
+  if (flying.name.empty() || flying.restarts == kLeftIdle) {
     std::filesystem::remove(file_);
-  } else {
-    replace(file_, std::format("{} {}\n", flying.restarts, flying.name));
+    sync(file_.parent_path());
   }
-  sync(file_.parent_path());
+  if (!flying.name.empty()) {
+    replace(file_, std::format("{} {}\n", flying.restarts, flying.name));
+    sync(file_.parent_path());
+  }
 }
 
 }  // namespace poseidon

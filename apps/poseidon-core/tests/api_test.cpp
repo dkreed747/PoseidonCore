@@ -1463,5 +1463,12 @@ TEST_F(IdleRestartTest, WaitsForACommandAfterARestartWhenToldTo) {
   EXPECT_FALSE(back.fallback_active());
   EXPECT_EQ(back.state(), msg::MISSION_STATE_IDLE);
   EXPECT_TRUE(interrupted().contains("the core setting 'restart' is idle")) << interrupted();
+
+  // It was the first restart, and still the next one flies nothing, with the setting gone too.
+  site.platform = "restart.yaml";
+  const msg::Summary again = restart(*next_core);
+  EXPECT_EQ(again.fault_count(), 1);
+  EXPECT_FALSE(again.fallback_active());
+  EXPECT_TRUE(interrupted().contains("an earlier restart left the Core idle")) << interrupted();
 }
 }  // namespace
