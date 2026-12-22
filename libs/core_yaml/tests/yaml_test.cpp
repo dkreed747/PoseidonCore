@@ -152,6 +152,14 @@ TEST(Yaml, LiteralsKeepTheirType) {
   }
 }
 
+// What a client prints with to_text it can send back.
+TEST(Yaml, ReadsTheTextOfAValueAsThatValue) {
+  const Value deep = Record{{"words", List{"$k", "a", "$$k"}}, {"name", "$x"}};
+  for (const Value& value : {Value{"$x"}, Value{"$$x"}, Value{"5"}, Value{"~"}, Value{2.0}, deep}) {
+    EXPECT_EQ(binding_from_yaml(to_text(value)), Binding{value}) << to_text(value);
+  }
+}
+
 TEST(Yaml, ABadFileNamesTheNodeAndTheLine) {
   const auto def = from_yaml(R"(poseidon: 1
 tree: broken

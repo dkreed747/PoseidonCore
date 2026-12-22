@@ -459,6 +459,9 @@ std::string to_text(const Value& value) {
                           }
                           return "{" + fields + "}";
                         },
+                        [](const std::string& text) -> std::string {
+                          return text_of(text.starts_with('$') ? "$" + text : text);
+                        },
                         [](const auto& scalar) -> std::string { return text_of(scalar); },
                     },
                     static_cast<const detail::Shapes&>(value));

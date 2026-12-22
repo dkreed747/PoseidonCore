@@ -7,7 +7,6 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| A struct written in part by `set`: `set demo 4 'target={north: 70}'` | The fields left out take the type's defaults, as in a file: east and depth go to 0. The help says so (#115) | Merge into what the node has now, which a file cannot mean |
 | A point's field left out | 0, the type's default: `target: {}` is the origin and passes "is required" | Refuse a point not written in full, which needs a "required" marker |
 | A string that reads as a number | Quoted, as in a file: `label='"5"'`. The refusal says so | Guess from the port's type |
 | `nan` and `inf` | `.nan` and `.inf`, as YAML has them. `nan` is a string | Read both spellings |
@@ -28,6 +27,16 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | Size of a save | 64 KiB of text, for the tick thread compiles it, and as much with its aliases and pins written out, for every start reads it. A hand-written file may be 1 MiB | 1 MiB for both, once the API has a thread (#32) |
 | Size of a mission with its subtrees written out | About 4 MiB of keys and port bindings, beside the 10,000 nodes | Nodes only: a few lines then take gigabytes |
 | Names of saved trees | 1 to 64 letters, digits, `_` and `-`. A file with another name is reported and left out | Any text, with a rule to write it as a file name |
+
+## Progress
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| A running action's `State` when an edit changes its ports | Kept, so a survey goes on at its line when only its speed changed. The author checks the line still exists | Cleared, so a survey starts at line 1 for any edit |
+| Steps to run again after a recovery | `repeat_on_resume: true` on the `Sequence` or `Fallback` around them. The default goes past them | A mark on each step |
+| A `Fallback`, `Retry` or `Timeout` that gave up and failed the mission | Has all its tries or time again when the mission resumes | Fails at once, until the mission's own tries are spent |
+| A `OneShot` whose child failed, and so failed the mission | Fails again at once each time the mission resumes: once means never twice, for a payload that may have dropped. A `Fallback` around it goes on without it | A failed child runs again when the mission resumes |
+| A child that a `Fallback` gave up on | Starts afresh when the mission resumes. Only the last one, on which the `Fallback` failed, goes on where it was | All go on where they were |
 
 ## Types
 

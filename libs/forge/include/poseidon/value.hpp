@@ -211,7 +211,8 @@ POSEIDON_FORGE_EXPORT std::expected<Value, std::string> coerce(const Value& valu
 // nine decimals of a second, a duration is a whole count and a unit: 90s, 1500ms. The units are
 // ns, us, ms, s, min and h. coerce reads those three back from a string, every one that a Time
 // or a Duration can hold. A float is the shortest text that reads back the same, as std::format
-// writes it (1e+06, not 1000000.0), and a string escapes only " \ and line ends and tabs.
+// writes it (1e+06, not 1000000.0). A string escapes only " \ and line ends and tabs, and one that
+// starts with $ is written $$, as "$x" names a key.
 POSEIDON_FORGE_EXPORT std::string to_text(const Value& value);
 
 // A type's identity beside its name: a hash of its whole description, which is its name, its

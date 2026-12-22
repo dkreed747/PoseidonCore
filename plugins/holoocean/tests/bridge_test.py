@@ -251,6 +251,31 @@ class BridgeTest(unittest.TestCase):
         self.assertLess(depth, 1)
         self.assertLess(speed, 0.05)
 
+    def test_the_battery_drains_by_its_size_and_its_loads(self):
+        still, driven = "0 0 5 0", "0 2 5 1"  # at 2 m/s propulsion draws 8 times its watts
+        loads = {"hotel_w": 36, "payload_w": 72, "propulsion_w": 108}
+        for settings, command, drained in (
+                ({}, still, 20 / 500), ({}, driven, 850 / 500),  # the simulator's defaults
+                ({"battery_wh": 100}, still, 20 / 100),
+                ({"battery_wh": 100, **loads}, still, 36 / 100),
+                ({"battery_wh": 1000, **loads}, driven, 972 / 1000)):
+            with self.subTest(settings, command=command):
+                flight = self.fly(world_of(auv0={"start": [0, 0, 5], **settings}))
+                flight.commands["auv0"] = command
+                flight.run(1)  # the Core is heard, and the command holds
+                before = flight.telemetry()[6]
+                flight.run(36)  # a hundredth of an hour
+                self.assertAlmostEqual(before - flight.telemetry()[6], drained / 100, delta=5e-6)
+
+    def test_each_vehicle_has_its_own_battery(self):
+        flight = self.fly(world_of(auv0={"start": [0, 0, 3], "battery_wh": 0.1},
+                                   auv1={"start": [0, 20, 3]}))
+        flight.commands = {"auv0": "0 0.8 3 1", "auv1": "0 0.8 3 1"}
+        flight.run(40)
+        self.assertEqual(flight.telemetry("auv0")[5:7], [0, 0])
+        self.assertEqual(flight.telemetry("auv1")[5], 1)
+        self.assertGreater(flight.telemetry("auv1")[6], 0.99)
+
     def test_each_core_drives_its_own_vehicle(self):
         flight = self.fly(world_of(auv0={"start": [0, 0, 3]}, auv1={"start": [0, 20, 3]}))
         flight.commands = {"auv0": "0 0.5 3 0", "auv1": "180 0.5 3 0"}
@@ -311,6 +336,12 @@ class BridgeTest(unittest.TestCase):
                              ({"vehicles": {"auv 0": {"start": [0, 0, 3]}}}, "'auv 0'"),
                              ({"vehicles": {"a": {}}}, "a needs 'start'"),
                              ({"vehicles": {"a": {"start": [0, 0, 3], "batery": 1}}}, "'batery'"),
-                             ({"vehicles": {"a": {"start": [0, 0, 3], "battery": 2}}}, "0 to 1")):
+                             ({"vehicles": {"a": {"start": [0, 0, 3], "battery": 2}}}, "0 to 1"),
+                             ({"vehicles": {"a": {"start": [0, 0, 3], "battery_wh": 0}}},
+                              "a: 'battery_wh' must be more than 0"),
+                             ({"vehicles": {"a": {"start": [0, 0, 3], "hotel_w": "20"}}},
+                              "a: 'hotel_w' must be a number"),
+                             ({"vehicles": {"a": {"start": [0, 0, 3], "payload_w": -1}}},
+                              "a: 'payload_w' must not be negative")):
             with self.subTest(change), self.assertRaisesRegex(SystemExit, said):
                 bridge.check({**good, **change})
