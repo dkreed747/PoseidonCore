@@ -61,6 +61,9 @@ using Settings = std::map<std::string, Value, std::less<>>;
 // The platform side of the Core: an input, an output, or both. An input keeps the Ingest it was
 // made with and pushes from its own thread. An output overrides send, called after every tick
 // on the tick thread.
+// A key holds one value, the latest: of two pushes between two ticks, the first is lost. An Io
+// whose readers need every sample gives them a key that is a list, and in send pushes what came in
+// since the last tick, as "Every sample" shows on the site.
 class Io {
  public:
   virtual ~Io() = default;

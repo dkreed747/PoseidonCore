@@ -55,6 +55,16 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A check | A function over `Value`, compared by pointer, asked before any node exists | Over `T`, or declarative min and max the catalog can show (#117) |
 | `registry.add<T>` makes one `T` at load | Yes. A constructor with side effects keeps a manifest by hand | A static port list beside the class, written twice |
 
+## How fresh a value is
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| Unbound or never written | A fourth field on a sample, `bound`: both have no value, no age and no tick | A key's name on the sample, or a question of its own to the port |
+| The age of what nobody wrote | Infinity, so `age < 2` is false | An optional, whose `nullopt < 2` is true in C++ |
+| A command at its failsafe | Reads as never written: infinite age, tick 0 | The age and tick of the setpoint that expired, beside a value they are not about |
+| A literal | Age 0, tick 1: always fresh, and new once | Never written, so a node that waits for a new value never takes it |
+| `sample` on a port that needs a value | A null `value`, no fault | Throws, as a plain read does |
+
 ## The wire
 
 | Question | Taken | The other way |

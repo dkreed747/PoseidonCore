@@ -27,19 +27,21 @@ class Engine::Context final : public TickContext {
   Context(Engine& engine, std::size_t index)
       : engine_{&engine}, index_{index}, node_{&engine.tree_.nodes.at(index)} {}
 
-  [[nodiscard]] const Stored* input(std::size_t port) const override {
+  [[nodiscard]] Reading input(std::size_t port) const override {
     const Tree::Bound& bound = node_->ports.at(port);
     const auto* slot = std::get_if<std::size_t>(&bound);
     if (slot == nullptr) {
-      return std::get_if<Stored>(&bound);  // a literal, which the compiler has checked
+      const auto* literal = std::get_if<Stored>(&bound);  // which the compiler has checked
+      return literal != nullptr ? Reading{.value = literal, .age = 0, .tick = 1} : Reading{};
     }
-    const Stored* stored = engine_->board_.read(*slot);
+    const Reading reading = engine_->board_.read(*slot);
     const Port& spec = node_->manifest->ports.at(port);
-    if (const std::string_view wanted = stored != nullptr ? unmet(spec, stored->value()) : "";
+    if (const std::string_view wanted =
+            reading.value != nullptr ? unmet(spec, reading.value->value()) : "";
         !wanted.empty()) {
       throw std::runtime_error(std::format("input port '{}' must be {}", spec.name, wanted));
     }
-    return stored;
+    return reading;
   }
   void output(std::size_t port, Value value) override {
     if (const auto* slot = std::get_if<std::size_t>(&node_->ports.at(port))) {

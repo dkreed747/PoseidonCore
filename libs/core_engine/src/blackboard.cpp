@@ -44,17 +44,23 @@ std::optional<std::size_t> Blackboard::find(std::string_view name) const {
   return found == index_.end() ? std::nullopt : std::optional{found->second};
 }
 
-const Stored* Blackboard::read(std::size_t index) const {
+Reading Blackboard::read(std::size_t index) const {
   const Slot& slot = slots_.at(index);
-  if (slot.value && now_ - slot.written <= slot.key.max_age_s) {
-    return slot.value.get();
+  Reading last{.key = &slot.key};
+  if (slot.value) {
+    last.age = now_ - slot.written;
+    last.tick = slot.tick;
+    if (last.age <= slot.key.max_age_s) {
+      last.value = slot.value.get();
+      return last;
+    }
   }
-  return slot.failsafe ? &*slot.failsafe : nullptr;
+  return slot.failsafe ? Reading{.value = &*slot.failsafe, .key = &slot.key} : last;
 }
 
 const Value* Blackboard::get(std::string_view key) const {
   const std::optional<std::size_t> index = find(key);
-  const Stored* stored = index ? read(*index) : nullptr;
+  const Stored* stored = index ? read(*index).value : nullptr;
   return stored != nullptr ? &stored->value() : nullptr;
 }
 
