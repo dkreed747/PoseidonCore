@@ -1,0 +1,110 @@
+Nodes, ports and keys
+=====================
+
+A port takes a value, or a key whose value changes as the vehicle moves:
+
+.. literalinclude:: ../../../demo/guide/keys.yaml
+   :language: yaml
+
+Fly it with ``MISSION=guide/keys.yaml``.
+
+==========================  ========================================================================
+A port is given             It reads
+==========================  ========================================================================
+``depth: 5``                The value
+``target: $nav.position``   The key, **again in every tick**, ten times a second. So this target moves
+                            with the vehicle
+``speed: ~``, on an input   Nothing. Only an optional port takes that
+Nothing: it is left out     Its default. A port without one is required, and the Core says so before it
+                            flies
+==========================  ========================================================================
+
+How a value is written
+----------------------
+
+================  ==============================================  =================================
+Type              Written                                         Note
+================  ==============================================  =================================
+A number          ``5``, ``1.5``                                  No unit: ``5m`` is refused
+A bool            ``true``, ``false``                             Not ``yes`` or ``on``
+A struct          ``{ north: 40, east: 20 }``                     A field left out takes its default,
+                                                                  which is 0 for a position
+A list            ``[1, 2.5]``
+A duration        ``90s``, ``1500ms``, ``2h``                     Only where a port's type is
+                                                                  ``duration``. ``seconds`` is a number
+A string          ``survey``, ``"5"``                             Quote one that reads as a number. One
+                                                                  that starts with ``$`` is written
+                                                                  ``$$``
+================  ==============================================  =================================
+
+A ``$key`` is a whole port, never a field in one: ``{ north: $nav.depth }`` is refused.
+
+Units are the same everywhere: metres, m/s, seconds, degrees true. North and east are counted from the
+platform's origin, which is where the simulator starts. Depth is positive down. A share, such as the
+battery's, is from 0 to 1.
+
+The nodes that come with the Core
+---------------------------------
+
+==================  ====================================  ==========================================
+Type                Ports, with their defaults            Does
+==================  ====================================  ==========================================
+``MoveToWaypoint``  ``target``, ``depth``, ``speed`` 1,   Drives there. Succeeds within ``radius``
+                    ``radius`` 2
+``Drift``           ``center``, ``radius``, ``depth``,    Drifts in the area, and drives back when the
+                    ``speed`` 1                           current has carried it out. Never ends
+``Loiter``          ``center``, ``depth``, ``radius``     Circles the point. Never ends
+                    10, ``speed`` 0.5, ``clockwise``
+                    true
+``RunPayload``      ``within`` 5                          Holds the payload on. Never ends. Fails if
+                                                          that is off for ``within`` seconds
+``PlatformReady``   ``reserve`` 0                         Fails when the platform has taken control,
+                                                          or no more than ``reserve`` of the battery is
+                                                          left
+==================  ====================================  ==========================================
+
+The nodes that decide what runs are on the next page. To list every node with all its ports, your
+plugins' too, ask a Core that is served:
+
+.. code-block:: sh
+
+   docker compose -f deploy/compose.yaml up --build --detach poseidon-core
+   docker compose -f deploy/compose.yaml run --rm poseidon nodes
+   docker compose -f deploy/compose.yaml down
+
+The keys of the platform
+------------------------
+
+==========================  ==========================  ============================================
+Key                         Type                        Is
+==========================  ==========================  ============================================
+``nav.position``            ``marine.LocalPosition2D``  Where the vehicle is, ``north`` and ``east``
+``nav.depth``               ``float``                   How deep. Not on a surface vehicle
+``nav.heading``             ``float``                   Where it points
+``nav.speed``               ``float``                   Over the ground
+``engineering.battery``     ``float``                   What is left of it, 0 to 1
+``autopilot.engaged``       ``bool``                    It follows the mission's commands
+``payload.active``          ``bool``                    The payload is on
+``comms.connected``         ``bool``                    A link to an operator is up
+==========================  ==========================  ============================================
+
+A key fits a port of its own type only. The behaviors already read those they need, so most missions
+name few.
+
+Keys of your own
+----------------
+
+With plugins, one node's output can be another's input. Declare a key for it beside ``root``, with its
+type, as in ``blackboard: { found: int }``, and bind both ports to ``$found``. The nodes above need none.
+
+When a key has no value
+-----------------------
+
+A key of the platform is good for one second. When the platform has never reported it, or not for longer
+than that:
+
+- A port that needs a value **fails its node**. The Core prints ``input port 'depth' has no value``, with
+  the key. What then happens is up to the node's parent, as after any other failure.
+- An optional port reads nothing, and the node flies on.
+
+Next: :doc:`composites`.

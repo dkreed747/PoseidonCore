@@ -1,0 +1,16 @@
+# Drives out at the surface, dives where it then is, and goes on at that depth.
+poseidon: 1
+tree: keys
+root:
+  type: Sequence
+  children:
+    - type: MoveToWaypoint
+      ports:
+        target: { north: 30 }  # a struct. The field left out, east, is 0
+        depth: 0               # a number
+    - type: MoveToWaypoint
+      ports:
+        target: $nav.position  # a key: wherever the vehicle is, so it only dives
+        depth: 5
+    - type: MoveToWaypoint
+      ports: { target: { north: 30, east: 30 }, depth: 5, speed: 1.5 }
