@@ -90,5 +90,11 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | How a Core is told it drives a surface vehicle | By its plugin directory: `POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface` | A setting in the platform file that names the directory, so that one file says which vehicle this is. The Core would read the file before it loads plugins |
 | `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |
 | Local to geo | A flat frame on the WGS 84 ellipsoid: about 9 m off at 10 km from an origin at 45 degrees | A geodesy library in the toolchain image, once a mission is longer |
-| The simulator's `current` | `[north, east]`, a list of two | A velocity type, when a second thing needs one |
+| The simulator's `current` | `[north, east]`, a list of two | A `marine.Velocity2D`, the type of `nav.current`, which changes every platform file |
+| A current too strong for a behavior's speed | One fault in a run, and the behavior drives on into it: a tide turns, and the fallback tree would meet the same current | It fails at once |
+| A turn by a vehicle that can turn on the spot | It swings round without stopping, as wide as its speed makes it: 9 m at 1.5 m/s and 10 degrees/s. It slows down only for a near point | It stops and turns on the spot, which stays on the line and spends the time standing |
+| How near a depth counts as there | Within 1 m, or `radius` if that is less. No port for it | A `depth_tolerance` port |
+| A `Loiter` circle tighter than the vehicle can turn | It fails, with a fault that has both numbers | It flies the tightest circle it can |
+| `Drift` on a vehicle that must move to turn | Its propeller stops inside the area, so it cannot hold a depth against its own buoyancy. It drives again once 1 m off | It never stops, and flies a circle |
+| A platform that does not know the current | Leaves `nav.current` out, and behaviors take still water without a word | Every platform must report one, 0 if it cannot tell |
 | The HoloOcean bridge's JSON | `"start": [north, east, depth]` stays a list: the bridge is Python and reads no Forge type | A second reader of type descriptions for one field |
