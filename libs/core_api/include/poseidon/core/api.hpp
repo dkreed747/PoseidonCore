@@ -28,9 +28,11 @@ class Api {
  public:
   // Opens the Zenoh session, with the configuration file $ZENOH_CONFIG names if it is set. The
   // registry and the library must outlive the Api. `fallback` is the engine's fallback tree.
+  // `watchdog_seconds` is how long the watchdog waits: a client that stops reading its replies may
+  // hold them up for half of that, and then loses its link.
   // Throws std::invalid_argument on an id that is not a UUID, and what Zenoh throws.
   Api(const Registry& registry, MissionLibrary& library, const Identity& identity,
-      const Tree& fallback);
+      const Tree& fallback, double watchdog_seconds);
   Api(const Api&) = delete;
   Api& operator=(const Api&) = delete;
   Api(Api&&) = delete;

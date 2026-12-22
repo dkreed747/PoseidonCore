@@ -13,6 +13,7 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <latch>
 #include <limits>
 #include <map>
 #include <memory>
@@ -314,7 +315,7 @@ TEST_F(ApiTest, RefusesWhatItCannotDo) {
   EXPECT_EQ(bare.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   EXPECT_TRUE(bare.participant_name().empty());
   EXPECT_FALSE(
-      query<msg::StopMissionReply>(zenoh::KeyExpr{kPrefix + "execution/stop"}, "\xff\xff\xff"));
+      query<msg::GetIdentityReply>(zenoh::KeyExpr{kPrefix + "catalog/identity"}, "\xff\xff\xff"));
   EXPECT_EQ(refused_as, "text/plain");
   // A query for every Core is answered on this Core's own key, not on the wildcard.
   EXPECT_TRUE(query<msg::GetIdentityReply>(zenoh::KeyExpr{"poseidon/*/v1/catalog/identity"}, ""));
@@ -656,16 +657,18 @@ TEST_F(ApiTest, InsertsASavedSubtreeLiveAndAnswersARepeatedEditFromMemory) {
   *hold.add_ports() = target(0);
   hold.mutable_ports(0)->set_port("center");
   *hold.add_ports() = depth(0);
+  const int first = asked;
   const auto incomplete = edit(route, {insert}, 1);
   EXPECT_EQ(incomplete.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   EXPECT_NE(incomplete.header().message().find("port 'seconds' is required"), std::string::npos);
   hold.add_ports()->set_port("seconds");
   hold.mutable_ports(2)->mutable_literal()->set_int_value(5);
 
-  for (const int first = asked, last = asked + 2; asked < last;) {
-    asked = first;  // so the second time is under the first's request ID
+  for (const bool again : {false, true}) {
+    asked = first;  // so all three have one request ID. The refusal was not kept, the reply is
     const auto inserted = edit(route, {insert}, 1);
-    EXPECT_EQ(inserted.header().code(), msg::RESULT_CODE_OK) << inserted.header().message();
+    EXPECT_EQ(inserted.header().code(), msg::RESULT_CODE_OK)
+        << again << inserted.header().message();
     EXPECT_TRUE(inserted.live());
     EXPECT_EQ(inserted.revision(), 2);
     EXPECT_EQ(std::vector(inserted.assigned().begin(), inserted.assigned().end()),
@@ -675,6 +678,23 @@ TEST_F(ApiTest, InsertsASavedSubtreeLiveAndAnswersARepeatedEditFromMemory) {
   // Under a new request ID it is another edit, made against a revision that has gone by.
   EXPECT_EQ(edit(route, {insert}, 1).header().code(), msg::RESULT_CODE_STALE_REVISION);
   EXPECT_EQ(watch().cause(), msg::MISSION_CAUSE_EDITED);
+}
+
+// A station that got no reply sends its request again. Meanwhile another has taken control, and
+// keeps it.
+TEST_F(ApiTest, ChangesControlOnceForARequestSentTwice) {
+  EXPECT_EQ(control(kClient).holder(), kClient);
+  client = kOther;
+  EXPECT_EQ(control(kOther).holder(), kOther);
+  client = kClient;
+  asked = 0;                                      // so the next request has the ID of the first
+  EXPECT_EQ(control(kClient).holder(), kClient);  // what the first was told
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").controller(), kOther);
+  client = kOther;
+  for (const int first = asked; const bool again : {false, true}) {  // it passes control on
+    asked = first;
+    EXPECT_EQ(control(kClient).header().code(), msg::RESULT_CODE_OK) << again;
+  }
 }
 
 // Two stations, each with a client ID of its own, and one Core.
@@ -778,6 +798,39 @@ TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
   EXPECT_LT(change.revision(), 16);
 }
 
+// A request larger than its operation takes is refused before it is read, whoever sends it, and the
+// mission flies on. A Core that read one of 139 MB took longer than its watchdog waits.
+TEST_F(ApiTest, RefusesALargeRequestWithoutReadingIt) {
+  const std::uint32_t route = library_id("route");
+  EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
+  msg::PortBinding binding = target(14);
+  binding.set_key(std::string(1'048'576, 'k'));
+  const auto refused = edit(route, {set(3, binding)}, 1);
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+  EXPECT_TRUE(refused.header().message().ends_with(" bytes, and tree/edit takes at most 1048576"))
+      << refused.header().message();
+  binding.set_key(std::string(1'000'000, 'k'));  // under it: read, and refused by the compiler
+  EXPECT_EQ(edit(route, {set(3, binding)}, 1).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_FALSE(query<msg::EditTreeReply>(zenoh::KeyExpr{kPrefix + "tree/edit"},
+                                         std::string(17'000'000, 'x')));  // Zenoh drops this one
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().state(),
+            msg::MISSION_STATE_RUNNING);
+}
+
+// There is always a way to stop the robot: neither a payload that is no request nor one that is too
+// large prevents it.
+TEST_F(ApiTest, StopsWhateverTheRequestCarries) {
+  const std::uint32_t route = library_id("route");
+  msg::StopMissionRequest large;
+  large.mutable_header()->set_client_id(std::string(300, 'c'));
+  for (const std::string& payload : {std::string{"\xff\xff\xff"}, large.SerializeAsString()}) {
+    EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
+    const auto stopped =
+        query<msg::StopMissionReply>(zenoh::KeyExpr{kPrefix + "execution/stop"}, payload);
+    EXPECT_EQ(stopped.value_or(msg::StopMissionReply{}).outcome(), msg::OUTCOME_APPLIED);
+  }
+}
+
 // A Core whose only plugin has an action that never returns from its tick, and one that never
 // returns from its stop.
 struct HungTest : ApiTest {
@@ -790,6 +843,36 @@ TEST_F(HungTest, EndsTheCoreWhoseTickHangs) {
   EXPECT_EQ(start(library_id("hang")).outcome(), msg::OUTCOME_APPLIED);
   const int status = core.ended();
   EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << status;
+}
+
+// A client whose link is up and which reads nothing: megabytes of replies to it wait, and the
+// thread that sends them. Zenoh must close that link before the watchdog ends the Core.
+TEST_F(HungTest, OutlivesAClientThatStopsReading) {
+  msg::EditTreeRequest request;
+  request.mutable_header()->set_client_id(kOther);
+  request.set_library_id(library_id("slow"));
+  request.set_base_revision(1);
+  msg::PortBinding nowhere;
+  nowhere.set_port(std::string(1'000'000, 'p'));  // the refusal repeats it
+  nowhere.set_key("key");
+  *request.add_ops() = set(1, nowhere);
+  static std::latch over{1};  // for a callback that holds nothing, on one of Zenoh's threads
+  const Client stalled;
+  for (int sent = 0; sent < 30; ++sent) {
+    request.mutable_header()->set_request_id(std::format("{:016}", sent));
+    zenoh::Session::GetOptions options;
+    options.payload = request.SerializeAsString();
+    stalled.session().get(
+        zenoh::KeyExpr{kPrefix + "tree/edit"}, "",
+        [](const zenoh::Reply& /*reply*/) { over.wait(); }, zenoh::closures::none,
+        std::move(options));
+    std::this_thread::sleep_for(100ms);
+  }
+  for (int reads = 0; reads < 40; ++reads) {  // for four seconds, twice what the watchdog waits
+    ask<msg::GetIdentityReply>("catalog/identity");
+    std::this_thread::sleep_for(100ms);
+  }
+  over.count_down();
 }
 
 // SIGTERM ends the tick loop, and the engine then stops the mission's nodes. A stop that blocks

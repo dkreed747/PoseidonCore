@@ -233,8 +233,10 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   written 0 or 1, or a struct of them with a column per field: `nav.position.north`. Without it the
   track has the time and the running behavior only, the Core says so, and `demo/plot.py` has no
   position to draw. A Core that serves the API ignores it.
-- `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends
-  itself: 2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A node or an output that blocks would otherwise leave a Core that answers
+- `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends itself:
+  2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A client
+  that stops reading its replies loses its link after half of it, 5 s at most, so more seconds help
+  a client on a slow link. A node or an output that blocks would otherwise leave a Core that answers
   nobody, a stop included.
 - `state` under `core:` is a folder, beside the file unless absolute, where the Core records the
   mission in flight. A Core that starts and finds the record was interrupted: it raises a fault,

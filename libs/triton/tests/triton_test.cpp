@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <cctype>
+#include <set>
 #include <string>
 
 #include "poseidon/triton/v1/triton.pb.h"
@@ -13,9 +14,9 @@ using google::protobuf::FileDescriptor;
 
 // These read the file's descriptors, so an operation or an enum added later is held to the same
 // rules without a change here.
-TEST(Triton, EveryRequestAndReplyStartsWithItsHeader) {
+TEST(Triton, EveryRequestHasItsLabelItsHeaderAndItsReply) {
   const FileDescriptor& file = *msg::RequestHeader::descriptor()->file();
-  int operations = 0;
+  std::set<std::string> keys;
   for (int index = 0; index < file.message_type_count(); ++index) {
     const Descriptor& message = *file.message_type(index);
     const std::string& name = message.name();
@@ -31,9 +32,14 @@ TEST(Triton, EveryRequestAndReplyStartsWithItsHeader) {
     // Every request has its reply, so a client can always be told what happened.
     const std::string stem = name.substr(0, name.size() - (request ? 7 : 5));
     EXPECT_NE(file.FindMessageTypeByName(stem + (request ? "Reply" : "Request")), nullptr) << name;
-    operations += request ? 1 : 0;
+    if (request) {
+      const msg::Operation& label = message.options().GetExtension(msg::operation);
+      EXPECT_NE(label.key(), "") << name;
+      EXPECT_GT(label.request_max(), 0) << name;
+      EXPECT_TRUE(keys.insert(label.key()).second) << name << ": two operations on one key";
+    }
   }
-  EXPECT_GT(operations, 0);
+  EXPECT_FALSE(keys.empty());
 }
 
 TEST(Triton, EnumValuesCarryTheirEnumsNameAndOnlyResultCodeGivesZeroAMeaning) {
