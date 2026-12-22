@@ -72,6 +72,7 @@ TEST_F(LoaderTest, ARefusalOfASecondNameSaysWhoHasTheFirst) {
   link(CLASH_PLUGIN, "extra/liba.so");
   link(WIDE_PLUGIN, "libwide.so");
   link(WIDE_PLUGIN, "extra/libb.so");
+  link(CLASH_PLUGIN, "extra/libc.so");
   link(STANDARD_PLUGIN, "libstandard.so");
   registry.add(NodeManifest{
       .name = "Inverter", .kind = Kind::Decorator, .description = "", .ports = {}, .make = [] {
@@ -88,7 +89,11 @@ TEST_F(LoaderTest, ARefusalOfASecondNameSaysWhoHasTheFirst) {
               "not 'id: float = 0.0'. It was registered first by " +
               wide,
           (dir / "extra/libb.so").string() +
-              ": node 'ReadsWide' is already registered. It was registered first by " + wide}));
+              ": node 'ReadsWide' is already registered. It was registered first by " + wide,
+          // A refused library has what it added before it was refused.
+          (dir / "extra/libc.so").string() +
+              ": io 'sonar' is already registered. It was registered first by " +
+              (dir / "extra/liba.so").string()}));
 }
 
 // Each reads the one stored value as its own struct, whichever plugin read it before.

@@ -660,11 +660,15 @@ std::string difference(const Type& known, const Type& type) {
   const std::vector<std::string> now = parts(type);
   const auto place =
       static_cast<std::size_t>(std::ranges::mismatch(before, now).in1 - before.begin());
-  const auto part = [place](const std::vector<std::string>& all) {
-    return place < all.size() ? "'" + all[place] + "'" : "missing";
-  };
-  return std::format("{} {} is {}, not {}", type.kind == Type::Struct ? "field" : "symbol",
-                     place + 1, part(before), part(now));
+  const std::string which =
+      std::format("{} {}", type.kind == Type::Struct ? "field" : "symbol", place + 1);
+  if (place == before.size()) {
+    return std::format("there is no {}, and this one has '{}'", which, now[place]);
+  }
+  if (place == now.size()) {
+    return std::format("{} is '{}', and this one has no {}", which, before[place], which);
+  }
+  return std::format("{} is '{}', not '{}'", which, before[place], now[place]);
 }
 
 // Adds the structs and enums a type uses. One name is one description, whoever declares it. The
@@ -678,8 +682,10 @@ void learn(TypeTable& types, const Type& type) {
   }
   if (!type.name.empty()) {
     const Type& known = types.emplace(type.name, unranged(type)).first->second;
-    require(known == type, std::format("type '{}' is already registered, where {}", type.name,
-                                       difference(known, type)));
+    if (known != type) {
+      throw std::invalid_argument(std::format("type '{}' is already registered, where {}",
+                                              type.name, difference(known, type)));
+    }
   }
 }
 }  // namespace

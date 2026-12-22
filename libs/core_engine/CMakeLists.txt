@@ -6,7 +6,7 @@ target_include_directories(core_engine PUBLIC include)
 target_link_libraries(core_engine PUBLIC Poseidon::forge PRIVATE ${CMAKE_DL_LIBS})
 
 # The loader tests load real libraries: two plugins, two bad ones in bad/, two that lay out one
-# type differently in layout/, one in clash/ that makes it another type, and Forge itself.
+# type differently in layout/, one in clash/ that adds an Io and then makes it another type, and Forge itself.
 add_library(stale_plugin MODULE tests/stale_plugin.cpp)
 add_library(throwing_plugin MODULE tests/stale_plugin.cpp)
 target_compile_definitions(throwing_plugin PRIVATE THROWING)
@@ -24,7 +24,7 @@ foreach(layout narrow_plugin wide_plugin)
 endforeach()
 
 add_library(clash_plugin MODULE tests/layout_plugin.cpp)
-target_compile_definitions(clash_plugin PRIVATE REAL=double WHOLE=double NODE="ReadsClash")
+target_compile_definitions(clash_plugin PRIVATE REAL=double WHOLE=double NODE="ReadsClash" WITH_IO)
 target_link_libraries(clash_plugin PRIVATE Poseidon::forge)
 set_target_properties(clash_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY clash)
 

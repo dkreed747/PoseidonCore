@@ -323,9 +323,9 @@ each declare a service. An Io is an input, an output or both.
   A mission that leaves such a port unbound does not compile. One that binds it elsewhere flies.
 - **Another domain is another header**, outside Forge and the Core. Two plugins that describe a
   type of the same name differently cannot both load, so a shared header is the easy way to agree,
-  not the only one. The first to load keeps the name: the libraries directly in the plugin folder,
-  then those in folders below it, each by path. The other is refused, and the Core's log names both
-  files and the first field that differs. A domain as something the Core loads and checks is an open
+  not the only one. The second to load is refused, and the Core does not start: its log names both
+  files and the first field that differs. Libraries directly in the plugin folder load first, then
+  those in folders below it, each by path. A domain as something the Core loads and checks is an open
   question: #85.
 - **A second vehicle is a second Core**, with its own platform Io and settings (ADR 0002, item
   8). In the simulator each Core has its own ocean. In HoloOcean every Core's adapter names a

@@ -621,7 +621,7 @@ TEST(Registry, KeepsOneDescriptionPerTypeName) {
     return "taken";
   };
   const std::string clash = "type 'example.Point' is already registered, where ";
-  EXPECT_EQ(refusal(flat), clash + "field 3 is 'z: float = 0.0', not missing");
+  EXPECT_EQ(refusal(flat), clash + "field 3 is 'z: float = 0.0', and this one has no field 3");
   // Another name, another type, another default or one field more is another type too.
   const auto with_z = [](const char* name, const Type& type, Value fallback) {
     Type point = type_of<Point>();
@@ -636,15 +636,18 @@ TEST(Registry, KeepsOneDescriptionPerTypeName) {
             clash + "field 3 is 'z: float = 0.0', not 'z: float = 10.0'");
   Type more = type_of<Point>();
   more.fields.push_back({.name = "error", .type = Type::Float, .fallback = 0.0});
-  EXPECT_EQ(refusal(more), clash + "field 4 is missing, not 'error: float = 0.0'");
+  EXPECT_EQ(refusal(more), clash + "there is no field 4, and this one has 'error: float = 0.0'");
   EXPECT_EQ(refusal(Type::enumeration("example.Point", {"North"})),
             clash + "it is a struct, not an enum");
   EXPECT_EQ(refusal(Type::enumeration("example.Gait", {"Transit", "Hover"})),
             "type 'example.Gait' is already registered, where symbol 2 is 'Survey', not 'Hover'");
+  EXPECT_EQ(refusal(Type::enumeration("example.Gait", {"Transit"})),
+            "type 'example.Gait' is already registered, where symbol 2 is 'Survey', and this one "
+            "has no symbol 2");
   // Of two types that differ, the inner one is told.
   EXPECT_EQ(refusal(Type::structure("example.Waypoint",
                                     {{"at", flat, Value{Record{{"x", 0.0}, {"y", 0.0}}}}})),
-            clash + "field 3 is 'z: float = 0.0', not missing");
+            clash + "field 3 is 'z: float = 0.0', and this one has no field 3");
   EXPECT_THROW(registry.add(node("Flat", {Type::List, {Type::Optional, flat}})),
                std::invalid_argument);
   EXPECT_EQ(registry.find_node("Flat"), nullptr);
