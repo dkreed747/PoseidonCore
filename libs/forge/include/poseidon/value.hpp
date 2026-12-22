@@ -379,12 +379,14 @@ struct EmptyBase {
     requires(std::is_base_of_v<Base, T> && std::is_empty_v<Base>)
   operator Base() const;  // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
 };
-template <class T, class... Given>
+// T is `Of` or one of its base classes, and is counted as it is inside `Of`: a field in it of the
+// type of any base class of `Of` is counted by its own fields too.
+template <class T, class Of = T, class... Given>
 constexpr std::size_t fields() {
-  if constexpr (requires { T{Given{}..., AnyField<T>{}}; }) {
-    return 1 + fields<T, Given..., AnyField<T>>();
-  } else if constexpr (requires { T{Given{}..., EmptyBase<T>{}}; }) {
-    return fields<T, Given..., EmptyBase<T>>();
+  if constexpr (requires { T{Given{}..., AnyField<Of>{}}; }) {
+    return 1 + fields<T, Of, Given..., AnyField<Of>>();
+  } else if constexpr (requires { T{Given{}..., EmptyBase<Of>{}}; }) {
+    return fields<T, Of, Given..., EmptyBase<Of>>();
   } else {
     return 0;
   }
@@ -394,6 +396,21 @@ Field field_of(Field Class::* member);
 template <class... Member>
 constexpr bool all_plain(const std::tuple<Member...>& /*members*/) {
   return (Plain<decltype(field_of(std::declval<Member>()))> && ...);
+}
+// How many of fields<T>() one field of T is. One of a base class's type is as many as that type
+// has, as no value stands for a base class with fields.
+template <class T, class Field>
+constexpr std::size_t counted_as() {
+  if constexpr (std::is_base_of_v<Field, T>) {
+    return fields<Field, T>();
+  } else {
+    return 1;
+  }
+}
+// What fields<T>() is when these are all of T's fields.
+template <class T, class... Member>
+constexpr std::size_t fields_listed(const std::tuple<Member...>& /*members*/) {
+  return (std::size_t{0} + ... + counted_as<T, decltype(field_of(std::declval<Member>()))>());
 }
 
 template <DescribedType T>
@@ -435,8 +452,9 @@ struct Convert<T> {
     using Members = decltype(poseidon_describe(none).members);
     static_assert(listed(poseidon_describe(none).listed) == std::tuple_size_v<Members>,
                   "POSEIDON_STRUCT needs its fields named, with no stray comma.");
-    static_assert(!std::is_aggregate_v<T> || fields<T>() == std::tuple_size_v<Members>,
-                  "POSEIDON_STRUCT must list every field of the struct, once each.");
+    static_assert(
+        !std::is_aggregate_v<T> || fields<T>() == fields_listed<T>(poseidon_describe(none).members),
+        "POSEIDON_STRUCT must list every field of the struct, once each.");
     static_assert(all_plain(poseidon_describe(none).members),
                   "A field of this struct has a type Poseidon cannot carry. " POSEIDON_NOT_PLAIN);
     static const std::vector<std::string> kNames = split_names(poseidon_describe(none).listed);

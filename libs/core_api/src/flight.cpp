@@ -1,7 +1,8 @@
 #include "poseidon/core/api/flight.hpp"
 
 #include <exception>
-#include <set>
+#include <map>
+#include <string>
 #include <utility>
 
 namespace poseidon::api {
@@ -13,13 +14,11 @@ Flight::Flight(std::uint32_t boot, const Tree& fallback)
   batch_.set_boot(boot);
 }
 
-// A tree whose nodes have no IDs, the fallback tree, shows them as their index plus one.
 std::vector<Flight::Shown> Flight::shape_of(const Tree& tree) {
   std::vector<Shown> shape;
   shape.reserve(tree.nodes.size());
   for (const Tree::Node& node : tree.nodes) {
-    const auto place = static_cast<std::uint32_t>(shape.size() + 1);
-    shape.push_back({.id = node.id != 0 ? node.id : place, .leaf = node.children.empty()});
+    shape.push_back({.path = node.path, .leaf = node.children.empty()});
   }
   return shape;
 }
@@ -109,10 +108,13 @@ msg::ChangeEventBatch Flight::record(const std::vector<Event>& events) {
 
 void Flight::show(msg::GetMissionStateReply& reply) const {
   *reply.mutable_summary() = summary_;
-  for (const auto& [node, status] : statuses_) {
-    msg::NodeStatusChanged& known = *reply.add_nodes();
-    known.set_node(node);
-    known.set_status(status);
+  reply.set_nodes_of_fallback(told_ == 1);
+  for (const Shown& node : shapes_.at(told_)) {
+    if (node.status != msg::NODE_STATUS_UNSPECIFIED) {
+      msg::NodeStatusChanged& known = *reply.add_nodes();
+      known.set_node(node.path);
+      known.set_status(node.status);
+    }
   }
 }
 
@@ -144,15 +146,13 @@ void Flight::note(const PhaseChanged& changed) {
          done ? msg::MISSION_CAUSE_COMPLETED : msg::MISSION_CAUSE_FAILED);
   }
   if (changed.to != Phase::Idle) {
-    statuses_.clear();
+    told_ = changed.to == Phase::Recovery ? 1 : 0;
+    for (Shown& node : shapes_.at(told_)) {
+      node.status = msg::NODE_STATUS_UNSPECIFIED;
+    }
   }
   summary_.set_fallback_active(changed.to == Phase::Recovery);
-  summary_.set_active_node(0);  // a new tree's nodes have yet to report
-}
-
-// How the events show the node at that index of the tree being ticked.
-const Flight::Shown& Flight::shown(std::size_t index) const {
-  return shapes_.at(summary_.fallback_active() ? 1 : 0).at(index);
+  summary_.clear_active_node();  // a new tree's nodes have yet to report
 }
 
 // One thing the engine did, as change events.
@@ -160,29 +160,31 @@ void Flight::note(const Event& event) {
   static constexpr std::array kStatuses{msg::NODE_STATUS_SUCCESS, msg::NODE_STATUS_FAILURE,
                                         msg::NODE_STATUS_RUNNING};  // in the order of Status
   if (const auto* changed = std::get_if<StatusChanged>(&event)) {
-    const Shown& node = shown(changed->node);
+    Shown& node = shapes_.at(told_).at(changed->node);
     msg::NodeStatusChanged& status = *batch_.add_events()->mutable_node_status();
-    status.set_node(node.id);
+    status.set_node(node.path);
     status.set_status(changed->status ? kStatuses.at(std::to_underlying(*changed->status))
                                       : msg::NODE_STATUS_IDLE);
-    statuses_[node.id] = status.status();
+    node.status = status.status();
     if (changed->status == Status::Running && node.leaf) {
       summary_.set_active_node(status.node());
     } else if (changed->status != Status::Running && summary_.active_node() == status.node()) {
-      summary_.set_active_node(0);
+      summary_.clear_active_node();
     }
   } else if (const auto* fault = std::get_if<Fault>(&event)) {
     msg::FaultRaised& raised = *batch_.add_events()->mutable_fault();
-    raised.set_node(fault->node ? shown(*fault->node).id : 0);
+    raised.set_node(fault->node ? shapes_.at(told_).at(*fault->node).path : "");
     raised.set_description(fault->what);
     summary_.set_fault_count(summary_.fault_count() + 1);
   } else if (std::holds_alternative<Edited>(event)) {
-    shapes_[0] = std::move(edited_);  // the events before it named the nodes as they were
-    std::set<std::uint32_t> left;
+    std::map<std::string, msg::NodeStatus> known;
     for (const Shown& node : shapes_[0]) {
-      left.insert(node.id);
+      known.emplace(node.path, node.status);
     }
-    std::erase_if(statuses_, [&left](const auto& known) { return !left.contains(known.first); });
+    shapes_[0] = std::move(edited_);  // the events before it named the nodes as they were
+    for (Shown& node : shapes_[0]) {
+      node.status = known[node.path];
+    }
     note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_EDITED);
   } else if (const auto* moved = std::get_if<PhaseChanged>(&event)) {
     note(*moved);
