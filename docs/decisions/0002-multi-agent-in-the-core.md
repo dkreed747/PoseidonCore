@@ -42,8 +42,8 @@ flowchart LR
 
 - Peer data reaches nodes only through ports. No peer API on `TickContext`.
 - Demand is per loaded mission (and its fallback), never per ticked node. Unsubscribed topics are not sent.
-- Source filters are Zenoh key expressions, so routers drop unwanted traffic.
-- Each topic declares priority, max rate and max size. The Core picks the link (ADR 0019).
+- A source filter names a peer. The Core applies it before it sends, on any link.
+- Each topic declares weight, max age, max rate and max size. The Core picks the link (ADR 0019).
 - Staleness decides what a port reads, not what the mesh keeps (ADR 0019 row 15). Instance count is capped (R15).
 - Fusing duplicates (two peers see one contact) is domain logic, not Core.
 

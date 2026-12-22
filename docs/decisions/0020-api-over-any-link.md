@@ -1,6 +1,6 @@
 # ADR 0020: Every API operation says what it needs, and the link decides what is offered
 
-Dec 21, 2026 · @Devon Reed · status: proposed. Calls marked **D** were made by Devon in the design session, the rest are defaults for Devon to confirm
+Dec 21, 2026 · @Devon Reed · status: proposed. Rows marked **D** are calls by Devon, in the design session or in his review of the prototype. The rest are defaults
 
 One ground station reaches every robot (ADR 0019). Over a fast path an operator can use every
 operation their role allows. Over a slow one, those that fit.
@@ -17,16 +17,18 @@ flowchart LR
 ```proto
 message StartMissionRequest {
   option (operation) = {key: "execution/start" request_max: 4096 least: 64 within_s: 60};
+message StopMissionRequest {
+  option (operation) = {key: "execution/stop" request_max: 512 least: 32 within_s: 1};
 ```
 
 | # | Call | Decision |
 | --- | --- | --- |
 | 1 | Labels | **D** Every operation is labelled with the capacity it needs |
 | 2 | Where | A Protobuf option on its request, so it is in the contract and any language reads it |
-| 3 | What it says | The largest request the server takes, the least bytes a useful request and reply need, and the seconds the answer is of use. No classes such as "bulk" |
+| 3 | What it says | The largest request the server takes, the least bytes a useful request and reply need, and `within_s`: how soon it should arrive. No classes such as "bulk" or "urgent". The last two come with their first reader, #131 |
 | 4 | What the operator sees | **D** What the path and their role allow |
 | 5 | How that is judged | Offered: `least` arrives in time. Sent: this request, at its real size. A reply that turns out too large is refused by the robot, with its time. The rest stays visible with the reason, and the CLI refuses at once: `library/save needs 87 min on this path` |
-| 6 | One label, three uses | The server refuses a larger request before it parses it (#80), the client takes its timeout from it (#131), and the mesh drops a command that is older |
+| 6 | One label, many uses | The server refuses a larger request before it parses it (#80), the client takes its timeout from it (#131), and the mesh picks the ways and the order by it (rows 17 and 18) and drops a command other than a stop once it is older |
 | 7 | How a client knows | Each Core publishes its peers and the capacity of the path to each: the same list as `team.peers` |
 | 8 | A robot out of the client's reach | Every Core that knows it answers on that robot's own keys: it carries the request, or says at once that it has no path. The client library asks them all and takes the first real answer |
 | 9 | Who may command | Only the robot commanded decides. The request names the operator it came from. The carrier is not asked and gains no rights |
@@ -37,17 +39,37 @@ message StartMissionRequest {
 | 14 | On a slow link | A start names a mission by the first 8 bytes of its hash. So load missions while the link is fast, and start them when it is slow |
 | 15 | Reading and writing keys | A client may read any world key. It may write only a key that the mission declares as set by the operator, and only while it holds control. So telemetry and commands keep their one writer |
 
+## Time
+
+| # | Call | Decision |
+| --- | --- | --- |
+| 16 | How urgent a command is | One number on every operation, `within_s`. A stop has the smallest. The mesh has no other notion of urgent |
+| 17 | Which way | The best one (ADR 0019). When three times the path's expected time is more than what is left of `within_s`, or there is no path, every link and path at once. Each robot on the way decides again with the time that is left |
+| 18 | Which first | Commands before values, and among commands the one with the least time left |
+
+So a start and a stop follow one rule. The prototype sent a command to a UUV, 400 times for each
+number:
+
+| Case | Best way only | Every way | This rule |
+| --- | --- | --- | --- |
+| Under water, wanted within 15 s | 69% in time, 34 bytes of sound | 81%, 50 bytes | 82%, 41 bytes |
+| Under water, wanted within 60 s | 100%, 34 bytes | 100%, 51 bytes | 100%, 34 bytes |
+| Surfaced, wanted within 60 s | 100%, none | 100%, 8 bytes | 100%, none |
+| Under water, 70% of frames lost, within 60 s | 79%, 139 bytes | 95%, 146 bytes | 89%, 145 bytes |
+
+Row 18 was not measured.
+
 ## Stop
 
 | # | Call | Decision |
 | --- | --- | --- |
-| 16 | From whom | Anyone, always (ADR 0003) |
-| 17 | Which way | Over every link and path at once, ahead of everything. The one exception to "always the best link". **Asked of Devon, not answered yet** |
-| 18 | Until when | Repeated until the robot confirms it, in at most one frame of three, so it cannot fill the link. The operator sees "not confirmed". It ends after 10 minutes, or when the operator calls it off |
-| 19 | No path | Held for those 10 minutes, unlike other commands |
+| 19 | What it is | **D** The end of a mission, not an emergency stop. The Core ticks too slowly for that. Emergency stopping is the platform's full responsibility (`docs/platform.md`), and the CLI and the docs never promise it |
+| 20 | From whom | Anyone, always (ADR 0003) |
+| 21 | Until when | **D** Until the robot confirms it or the operator calls it off, with a path or without. The operator sees "not confirmed". While nobody has a path to the robot, repeats thin out to one turn in eight |
 
-A robot out of everyone's reach cannot be stopped from outside. Its constraints, its fallback and
-its platform cover that time.
+A robot out of everyone's reach cannot be stopped from outside. With the station's radio at 1.5 km,
+16 of 24 stops given at minute 20 took 20 minutes or longer. The robot's constraints, its fallback
+and its platform cover that time.
 
 ## What fits over sound
 
