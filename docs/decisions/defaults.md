@@ -96,7 +96,8 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A setpoint that is not a number | Counts as not commanded, so a depth of `nan` surfaces. Both Ios | Hold the depth the vehicle has |
 | A command written in the last tick of a mission | Sent once, in that tick | Never sent, as nothing flies after it. A drop as the last step of a mission would be lost |
 | An upper limit on speed | None in the Core: `speed=1e3` is accepted and the simulator clamps to its `max_speed` | A limit on `autopilot.speed`, with the constraints (#111) |
-| Track cells | Int, float and bool, which is 0 or 1. A string or a nested struct is refused at startup | Write any value as text and leave CSV quoting to the reader |
+| Track cells | Int, float and bool, which is 0 or 1, also inside nested structs. A string, a list or an optional is refused at startup | Write any value as text and leave CSV quoting to the reader |
+| A tracked key without a value, or past its max age | Empty cells, in a row for every tick: what a node could read then | Start the rows when every key has a value, and keep the last value for good |
 | Track without the `track` setting | Time and behavior only, and the Core says so | Refuse to fly |
 | A payload that fails on a survey leg | The leg fails, and so the mission: `failures: 1`. A `Retry` around `RunPayload` tries the payload again first | The leg goes on without it, and a fault says so |
 | How long a payload may be off | 5 s, the port `within` of `RunPayload` | Each Io says how long its payload takes |

@@ -44,6 +44,19 @@ set_tests_properties(poseidon_core_refuses_a_mission_without_a_depth PROPERTIES
   PASS_REGULAR_EXPRESSION
   "plugins from [^\n]*/plugins\n.*MoveToWaypoint.: port 'depth' is required.*Drift.: port 'depth' is required.*Loiter.: port 'depth' is required")
 
+# A flight past a target that lies still, 30 m up the leg and 10 m to the side. The vehicle sees it
+# within 20 m, so the track has its contact for the middle of the flight.
+set(sighting ${CMAKE_CURRENT_BINARY_DIR}/sighting)
+file(WRITE ${sighting}/mission.yaml
+  "poseidon: 1\ntree: pass\nroot: { type: MoveToWaypoint, ports: { target: { north: 80, east: 0 }, depth: 0 } }\n")
+file(WRITE ${sighting}/platform.yaml
+  "core: { track: [nav.position, detector.contact] }\nsim: { geo_origin: { latitude: 60, longitude: 5 }, detector_range: 20, target: { center: { latitude: 60, longitude: 5 }, radius: 40, start: { north: 30, east: 10 }, speed: 0 } }\n")
+add_test(NAME poseidon_core_flies_past_a_target
+  COMMAND poseidon-core ${sighting}/mission.yaml sighting.csv ${sighting}/platform.yaml)
+set_tests_properties(poseidon_core_flies_past_a_target PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+  PASS_REGULAR_EXPRESSION "mission succeeded" FIXTURES_SETUP demo_track)
+
 # The surface vehicle's shipped configuration, whose fallback tree must fit its plugins too. The
 # slash at the end of the variable changes nothing.
 add_test(NAME poseidon_core_takes_the_surface_configuration
@@ -114,7 +127,8 @@ target_compile_definitions(demo_tests PRIVATE
   MISSION="${CMAKE_CURRENT_BINARY_DIR}/track.csv.yaml" TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv"
   FALLBACK="${demo}/fallback.yaml" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv"
   SURFACE_MISSION="${CMAKE_CURRENT_BINARY_DIR}/surface.csv.yaml"
-  SURFACE_TRACK="${CMAKE_CURRENT_BINARY_DIR}/surface.csv")
+  SURFACE_TRACK="${CMAKE_CURRENT_BINARY_DIR}/surface.csv"
+  SIGHTING_TRACK="${CMAKE_CURRENT_BINARY_DIR}/sighting.csv")
 target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
@@ -249,7 +263,7 @@ endforeach()
 set_tests_properties(poseidon_core_refuses_the_track_key_untracked PROPERTIES
   PASS_REGULAR_EXPRESSION "core setting 'track': no Io declares telemetry key 'nav.where'")
 set_tests_properties(poseidon_core_refuses_the_track_key_unplottable PROPERTIES
-  PASS_REGULAR_EXPRESSION "core setting 'track': key 'twin.label' is a string, not a number")
+  PASS_REGULAR_EXPRESSION "core setting 'track': 'twin.label' is a string, not a number")
 # A flight refused for its track key has written no file.
 add_test(NAME poseidon_core_leaves_no_file_of_a_refused_track COMMAND sh -c
   "$<TARGET_FILE:poseidon-core> ${twin}/ready.yaml none.csv ${twin}/untracked.yaml; test $? -eq 1 && test ! -e none.csv && test ! -e none.csv.yaml")
