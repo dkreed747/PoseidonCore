@@ -26,7 +26,7 @@ flowchart LR
 | 6b | A position is a struct, and a list is refused | A field has a name, so `[east, north]` cannot be written by mistake |
 | 7 | The frontseat's last word is one telemetry bool, `autopilot.engaged` | The tree can react to an override. Nothing lets it refuse one |
 | 8 | A second vehicle is a second Core. Key names carry no vehicle ID | ADR 0002: peers arrive as replicas through ports |
-| 9 | The headless track records the keys listed by `core: { track: [nav.position, nav.depth] }`, a column per number, named by key and field: `nav.position.north` | The Core app knows no key and no type |
+| 9 | The headless track records the keys listed by `core: { track: [nav.position, nav.depth] }`, a column per number or bool, named by key and field: `nav.position.north` | The Core app knows no key and no type |
 | 10 | At startup the Core warns of each key that node ports default to and no Io declares | A platform that misses a service is told before a mission needs it. The compile still refuses |
 
 ## Which Ios run

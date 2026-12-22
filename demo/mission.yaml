@@ -17,8 +17,8 @@ root:
           ports: { target: { north: 60, east: 40 }, depth: 5, speed: 1.5 }
         - type: DriftFor
           ports: { center: { north: 60, east: 40 }, depth: 5, radius: 10, seconds: 240 }
-        - type: Parallel  # the survey leg, which ends when the vehicle is there
-          ports: { successes: 1 }
+        - type: Parallel  # the survey leg, which ends with the first child that ends
+          ports: { successes: 1, failures: 1 }
           children:
             - type: RunPayload
             - type: MoveToWaypoint

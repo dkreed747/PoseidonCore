@@ -81,12 +81,12 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
 - A mission reacts with the `PlatformReady` guard: it fails once the platform has taken control
   or the battery is down to the mission's `reserve`, and the Core flies the fallback tree.
 - `RunPayload` holds the payload on for as long as it runs, and never finishes. So it goes in a
-  `Parallel` with `successes: 1`, which ends with the behavior that drives, as on the demo's survey
-  leg:
+  `Parallel` that ends with the behavior that drives, whether that succeeds or fails, as on the
+  demo's survey leg:
 
   ```yaml
   type: Parallel
-  ports: { successes: 1 }
+  ports: { successes: 1, failures: 1 }
   children:
     - type: RunPayload  # first: a track and `poseidon state` name the one that started last
     - type: MoveToWaypoint
@@ -94,7 +94,7 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
   ```
 
   It fails, with a fault, once the payload has been off, or silent, for `within` seconds (5 if
-  left out). The leg then goes on without it.
+  left out), and the leg fails with it. To try the payload again first, put a `Retry` around it.
 - A platform must also make itself safe when the Core goes silent. The Core's failsafes do not run
   if the Core is dead.
 

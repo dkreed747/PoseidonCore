@@ -54,7 +54,7 @@ class RunPayload : public poseidon::Action {
 POSEIDON_PLUGIN(registry) {
   registry.add<RunPayload>(
       "RunPayload",
-      "Holds the payload on for as long as it runs, and never finishes: put it in a "
-      "Parallel with successes: 1, before the behavior that drives. Fails "
-      "once the payload has been off for too long.");
+      "Holds the payload on for as long as it runs, and never finishes: put it "
+      "in a Parallel with successes: 1 and failures: 1, before the behavior "
+      "that drives. Fails once the payload has been off for too long.");
 }
