@@ -5,9 +5,14 @@ A behavior-tree autonomy runtime for robots. The Core flies a mission: a tree of
 and platform commands. You add your own as plugins, in C++, against one small library called Forge.
 
 .. toctree::
-   :caption: Start here
+   :caption: Write a plugin
 
    first-plugin
+   guide/behavior
+   guide/values
+   guide/progress
+   guide/io
+   guide/fly
 
 .. toctree::
    :caption: Forge reference

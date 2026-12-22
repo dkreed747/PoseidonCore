@@ -1,0 +1,60 @@
+A platform adapter
+==================
+
+An ``Io`` joins the Core to a device or a vehicle. It pushes telemetry in and carries commands out. In
+``src/winch.cpp``, next:
+
+.. literalinclude:: ../../../plugins/example/src/winch.cpp
+   :language: cpp
+   :start-after: // docs: io
+   :end-before: // docs: end io
+
+It needs a device. This one is made up, so paste it above the ``Io``. Yours calls a driver:
+
+.. literalinclude:: ../../../plugins/example/src/winch.cpp
+   :language: cpp
+   :start-after: // docs: device
+   :end-before: // docs: end device
+
+What it must promise
+--------------------
+
+===============================  ================================================================
+When                             An ``Io``
+===============================  ================================================================
+It is made                       Pushes every key once before its constructor returns, and refuses
+                                 a setting it cannot use. A throw stops the Core with your words
+Nobody commands a key            Makes the device safe. ``get`` gives null before the first write,
+                                 and once the last is older than the key's max age. You decide what
+                                 is safe, and write it down: behaviors only stop writing
+A command makes no sense         Limits it, or takes it as no command
+The device is silent             Pushes nothing. Never push the last value again: it would look new
+The device is slow               Never waits in ``send``, which holds up the whole Core. Give the
+                                 device a thread of its own. ``push`` may be called from any thread
+The Core dies                    Cannot help. The device, or its controller, must stop by itself when
+                                 it hears nothing
+===============================  ================================================================
+
+"Every sample" in :doc:`../forge/io` shows an ``Io`` with a thread, and what to do when nodes need each
+sample and not only the latest.
+
+Test it
+-------
+
+A stand-in for the Core holds what the ``Io`` pushed and what a mission commands. In
+``tests/winch_test.cpp``, above the last line:
+
+.. literalinclude:: ../../../plugins/example/tests/winch_test.cpp
+   :language: cpp
+   :start-after: // docs: io
+   :end-before: // docs: end io
+
+For a vehicle
+-------------
+
+A winch has keys of its own. A vehicle declares the keys that the shipped behaviors steer by, such as
+``nav.position`` and ``autopilot.speed``, from ``marine/platform.hpp`` or ``uuv/platform.hpp``, and then
+they fly it unchanged. The table of keys is in ``docs/platform.md`` in the repository, and
+``plugins/sim`` is a whole one.
+
+Reference: :doc:`../forge/io`.

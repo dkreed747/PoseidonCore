@@ -115,7 +115,8 @@ another directory. The file format is in `libs/core_yaml/include/poseidon/core/y
 ## Write a plugin
 
 A plugin is a shared library that registers node classes and platform I/O in one
-`POSEIDON_PLUGIN` block. It links only Forge.
+`POSEIDON_PLUGIN` block. It links only Forge. The docs site's guide goes from an empty folder to a
+tested plugin in a running Core, `docs/site/first-plugin.rst`. This is the short version.
 
 ```cpp
 #include "poseidon/registry.hpp"
@@ -196,7 +197,7 @@ has how every type is written.
 | `libs/core_engine/` | The engine and the plugin loader |
 | `libs/core_library/` | The mission library: revisions, pins and `save` |
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
-| `plugins/example/` | The smallest plugin, to copy. Not in the image |
+| `plugins/example/` | The plugins of the docs site's guide, to copy: the smallest one, and a winch with its own Io. Not in the image |
 | `plugins/sim/` | The simulated vehicle, underwater or on the surface, prebuilt into the image. See `docs/platform.md` |
 | `plugins/holoocean/` | A vehicle in HoloOcean: the platform adapter and the bridge beside the simulator. Not in the image |
 | `plugins/marine/` | The marine domain: the header of keys and types that the plugins of every vehicle at sea share. Not loaded by the Core |
