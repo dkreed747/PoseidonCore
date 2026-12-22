@@ -36,6 +36,7 @@ positive down.
 | --- | --- | --- |
 | `marine.LocalPosition2D` | `north`, `east` | Metres from the origin of the platform's local frame. What behaviors steer by |
 | `marine.GeoPosition2D` | `latitude`, `longitude` | Degrees, WGS 84. What vehicles with different origins agree on |
+| `marine.Velocity2D` | `north`, `east` | m/s over the ground |
 
 ```cpp
 #include "uuv/platform.hpp"                 // CMake: find_package(PoseidonUuv REQUIRED), then
@@ -60,7 +61,10 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
 | `nav.depth` | float | up | How deep it is. UUV only |
 | `nav.heading` | float | up | Degrees true, 0 to 360 |
 | `nav.speed` | float | up | Speed over ground |
+| `nav.current` | marine.Velocity2D | up | How the water moves. A platform that cannot tell leaves it out |
 | `autopilot.engaged` | bool | up | The platform is following the setpoints |
+| `autopilot.min_speed` | float | up | The slowest the vehicle steers at, m/s through the water. 0: it turns on the spot |
+| `autopilot.turn_rate` | float | up | How fast it turns at that speed, degrees/s |
 | `engineering.battery` | float | up | Charge left, 0 to 1 |
 | `payload.active` | bool | up | The payload is on |
 | `comms.connected` | bool | up | A link to an operator is up |
@@ -69,8 +73,9 @@ Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()
 | `autopilot.depth` | float | down | How deep to be. UUV only |
 | `payload.enable` | bool | down | Turn the payload on |
 
-- Every key ages out after 1 s. Silent telemetry reads as unset. A setpoint nobody rewrites is
-  released: see below.
+- Every key ages out after 1 s, but for `autopilot.min_speed` and `autopilot.turn_rate`, which
+  describe the vehicle: an Io may push them once. Silent telemetry reads as unset. A setpoint
+  nobody rewrites is released: see below.
 - The platform's Io sets the origin of the local frame and reports both positions.
   `marine::to_geo(origin, position)` converts, and the `geo_origin` setting of `sim` and `holoocean`
   is that origin. Without it they report no `nav.geo_position`, and a node that reads it fails.
@@ -116,8 +121,8 @@ chooses and says in its own document.
 - Nobody commands a key 1 s after a flying tree last wrote it, and nobody commands any key from the
   first tick after a stop, or after a tree that ended with none to follow it.
 - A Core that ends in order calls `send` once more, with nobody commanding. One that is killed cannot.
-- In both, each command is safe on its own. A heading without a speed turns the vehicle on the spot,
-  and a speed without a depth drives it at the surface.
+- In both, each command is safe on its own. A heading without a speed turns a vehicle whose
+  `min_speed` is 0 on the spot, and a speed without a depth drives it at the surface.
 - In both, a setpoint that is not a finite number counts as not commanded.
 
 ## A surface vehicle
@@ -151,6 +156,31 @@ POSEIDON_PLUGINS=build/dev/surface POSEIDON_TREES=demo/trees \
 - To build your own behavior for both, see `Depth` in `plugins/behaviors/src/behaviors.cpp` and the
   two targets in its `CMakeLists.txt`.
 
+## How the behaviors steer
+
+`MoveToWaypoint`, `Drift` and `Loiter` fly a vehicle that turns on the spot and one that must move
+to turn, such as a torpedo, from what its platform reports. A mission says nothing about it.
+
+- **The turn.** `autopilot.min_speed` and `autopilot.turn_rate` give the tightest circle the vehicle
+  can fly: 0.7 m/s at 5 degrees/s is a radius of 8 m. A behavior slows down as far as the turn onto
+  its point needs, and never below `min_speed`. When the point is inside that circle, the vehicle
+  first drives straight on until it is not.
+- **The current.** A behavior heads up-current of its course by as much as `nav.current` sets it off.
+  Without that key it takes still water: tracks curve, and a `Loiter` circle sits down-current.
+- **A circle in a current.** Down-current the vehicle must turn faster, so `Loiter` slows down until
+  `(speed + current)² / speed` is at most turn rate (in radians/s) × radius. Where no speed will do,
+  it reports one fault and flies as near to the circle as it can.
+- **Too strong a current.** Each behavior reports one fault in a run and drives on into it. Give it
+  a `Timeout`.
+
+| On a vehicle that must move to turn | |
+| --- | --- |
+| `MoveToWaypoint`, there but not yet at its depth | Circles through the target until it is. One that turns on the spot stops and waits |
+| `Drift` | Also drives until it is at its depth. Then its propeller is off, as on any vehicle. An area smaller than its turning circle it leaves by about the width of that circle |
+| `Loiter` on a circle tighter than its own | Fails: `a circle of 5 m is too tight: this vehicle needs 8.0 m to turn` |
+
+`MoveToWaypoint` is at its depth within its `radius` or 1 m, whichever is less.
+
 ## The simulator
 
 `plugins/sim` is the Io named `sim`: a kinematic vehicle with rate limits, an ocean current and a
@@ -165,6 +195,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 | `heading` | 0 | Degrees true |
 | `current` | `[0, 0]` | Ocean current `[north, east]`, m/s |
 | `max_speed`, `acceleration` | 2, 0.5 | m/s, m/s² |
+| `min_speed` | 0 | m/s through the water. Slower than this the vehicle neither turns nor dives, but it floats up when told to. A torpedo: 0.7 |
 | `turn_rate`, `dive_rate` | 10, 0.5 | degrees/s, m/s. `dive_rate` is underwater only |
 | `battery`, `battery_wh` | 1, 500 | Starting charge, capacity |
 | `hotel_w`, `payload_w`, `propulsion_w` | 20, 30, 100 | Watts. Propulsion is at 1 m/s and grows with speed cubed |
@@ -195,8 +226,8 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   names the mission in its log, and flies the fallback tree, or waits with `restart: idle`. Without `state` it starts idle and
   remembers nothing.
 - `comms.connected` is true within 1 m of the surface, so always on a surface vehicle.
-- An unknown setting, a value of the wrong shape, a negative depth, rate, power or capacity, or a
-  `battery` outside 0 to 1 fails at startup.
+- An unknown setting, a value of the wrong shape, a negative depth, rate, power or capacity, a
+  `turn_rate` of 0, a `min_speed` above `max_speed`, or a `battery` outside 0 to 1 fails at startup.
 
 ## Plugging in another platform
 
@@ -211,11 +242,14 @@ each declare a service. An Io is an input, an output or both.
 | Settings | Table above | Which agent this Core drives, where the world is | Device addresses |
 
 - **Push every key the platform has once before the constructor returns** (all but
-  `nav.geo_position` without an origin), for now, with a bound on the wait. A
+  `nav.geo_position` without an origin and a `nav.current` it cannot tell), for now, with a bound on the wait. A
   restarted Core flies the fallback tree from its first tick, and a key without a value fails it.
   The Core should do this waiting, for every Io and for the keys the fallback tree reads: #70.
 - **Do what is safe for a command that nobody commands**, in `send`: see "What an Io must do while
   nobody commands". A throw there is a fault, and the other Ios still have their `send`.
+- **Report a turn that the vehicle always makes.** `autopilot.turn_rate` is what it reaches at
+  `autopilot.min_speed`, loaded and to both sides, rounded down. Too low only costs time. Too high,
+  and the vehicle can circle a waypoint forever, without a fault.
 - **One key, one Io.** The Core's world is the union of the keys of every Io that runs. Two Ios
   that declare the same key stop the Core at startup, so run `sim` or the adapter, not both.
 - **A key no Io declares is said at startup**, with the node ports that default to it:

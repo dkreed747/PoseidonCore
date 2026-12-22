@@ -46,9 +46,12 @@ flowchart LR
 | 16 | An area is a center and a radius | Enough for Drift. A polygon waits for the constraints design (#111) |
 | 17 | No behavior writes on stop or on success | The last setpoints hold for 1 s while a tree flies, and the next node writes within that second. Without one the Io stops the vehicle (ADR 0009, row 6a) |
 | 18 | A behavior's inputs are checked by its ports: a point in real numbers, a depth of 0 or more, a radius and a speed above zero | No setpoint is built from a NaN, and a typo in a sign does not read as "surface" |
-| 19 | Over the target but not at its depth, MoveToWaypoint commands speed 0 and waits | Diving is slower than driving, and circling a point needs a turn radius |
-| 20 | Drift comes back to half the radius, not the center | The time spent driving is current over speed wherever it turns round. No extra port |
-| 21 | Speed is full only dead ahead and tapers to zero at 45 degrees off the bearing | At full speed a slow-turning vehicle circles a nearby point forever |
+| 19 | Over the target but not at its depth, MoveToWaypoint commands speed 0 and waits. A vehicle that needs way on circles through the target | Diving is slower than driving, and not every vehicle dives at rest |
+| 20 | Drift drives toward a point half the radius up-current of the center, and stops within half the radius of it | It starts its propeller less often than when it stopped down-current of the center. It saves no energy: the time spent driving is current over speed wherever it turns round |
+| 21 | Speed is the fastest at which the arc that leaves along the bow still meets the point: turn rate × range / (2 sin off), never below the platform's slowest. Dec 22, replaces a taper to zero at 45 degrees off | At full speed a slow-turning vehicle circles a nearby point forever, and the right taper depends on how fast it turns |
+| 21a | A point inside the tightest turning circle: straight on until it is outside, then turn. No state | A turn toward it would circle it forever |
+| 21b | What the vehicle can do is telemetry, `autopilot.min_speed` and `autopilot.turn_rate`, which every platform reports. They do not age out | Only the platform knows, and a mission or a behavior that held the numbers would fit one vehicle |
+| 21c | The current is telemetry, `nav.current`, and optional. Behaviors correct the heading for it. The setpoint stays a heading, not a course | The nav system estimates it. Every autopilot holds a heading, not every one a course |
 | 22 | Loiter steers by range alone: tangent on the circle, leaning in or out in proportion off it | One line, no state, and it brings the vehicle to the circle |
 | 23 | The setpoint outputs are ports (`heading_setpoint`, ...) defaulting to the domain's keys | An input and an output cannot share the name `speed` |
 | 24 | A surface vehicle gets a second build of the behaviors and the simulator, from the same source without depth (`POSEIDON_SURFACE`), under the same names, in a plugin directory of its own: `lib/poseidon/surface` | On an underwater vehicle a missing depth key and a missing `depth` stay refused with no rule for it. Depth ports that may be absent in one build would fly an underwater vehicle whose depth sensor is not declared |
@@ -56,4 +59,4 @@ flowchart LR
 | 26 | `RunPayload` is a plugin of its own beside the others, over `Poseidon::marine`, and the same file is in both plugin directories | It knows no depth, so there is nothing to build twice |
 | 27 | `RunPayload` fails when the payload has been off for `within` seconds at any time, not only at its start. One that reports nothing counts as off | A payload that dies half way through a survey is as missing as one that never came on, and one may be silent until it has power |
 
-What the behaviors leave out: #134.
+What the behaviors leave out: a speed chosen to arrive at a time or for least energy (#220).

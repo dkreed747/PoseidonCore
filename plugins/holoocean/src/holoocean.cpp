@@ -34,6 +34,9 @@ constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
 constexpr std::chrono::milliseconds kRetry{50};  // before a greeting that was refused goes again
 constexpr std::chrono::seconds kGreeting{2};     // the longest wait for the platform at the start
 constexpr std::chrono::seconds kLost{1};         // without telemetry before the adapter says so
+// What the bridge's HoveringAUV can do. It turns on the spot, at up to 24 degrees/s.
+constexpr double kMinSpeed = 0;
+constexpr double kTurnRate = 20;
 
 // What the bridge is told to do. As made it is what is safe while nobody commands: stop, surface,
 // payload off, and hold the heading, which is what the bridge does with one that is no number.
@@ -133,6 +136,8 @@ class HoloOcean final : public poseidon::Io {
         bridge_{std::format("{}:{}", address.host, address.port)},
         socket_{address} {
     std::cerr << std::format("holoocean: flying {} through the bridge at {}\n", vehicle_, bridge_);
+    ingest_->push("autopilot.min_speed", kMinSpeed);
+    ingest_->push("autopilot.turn_rate", kTurnRate);
     // The first tick must find the platform's keys: after a restart the fallback tree flies at
     // once. The bridge answers whoever commands, so this is what is safe. The wait is longer than
     // the bridge takes to let go of the Core that flew this vehicle before.
