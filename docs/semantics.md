@@ -153,9 +153,14 @@ What `successes` does to a `Parallel` of three children:
 - A value that fails the port's check fails the node with a fault. A literal is checked when the
   mission is compiled or edited, before it flies.
   `EngineTest.APortsCheckRefusesALiteralAtCompileAndAKeysValueAtTheTick`
-- A command key takes one write a tick. A second write throws, which fails the node that made it:
-  two children of a `Parallel` cannot both write one setpoint.
-  `EngineTest.FaultsFailTheNodeNotTheEngine`
+- One node at a time commands a key. In the tick in which it ends or is stopped, the next step may
+  write the key too, and the Io gets the last value. So two survey legs in a row fly.
+  `EngineTest.ACommandPassesToTheNextNodeInTheTickInWhichItsWriterEnds`
+- Any other second write in a tick throws, which fails the node that made it. Two children of a
+  `Parallel` cannot both write one setpoint, whichever comes first and also if one of them has ended.
+  `EngineTest.TwoChildrenOfAParallelClashOverACommandInEitherOrder`,
+  `EngineTest.ANodeThatRunsOnKeepsItsCommandUnderAnyComposite`,
+  `EngineTest.ANodeCommandsAKeyOnceATickHoweverOftenItIsRun`
 
 ## A mission's life
 
