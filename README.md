@@ -93,9 +93,14 @@ flowchart LR
   cli -->|"second-core:7447"| b["Core auv2<br/>its own router"]
 ```
 
-Every Core is its own Zenoh router, so each is reached when the other is down. From outside the
-containers they are ports 7447 and 7448 of this machine. A new Core needs its endpoint in
-`deploy/config/client.json5`, or the CLI does not find it.
+Every Core is its own Zenoh router, so each is reached when the other is down. A new Core needs its
+endpoint in `deploy/config/client.json5`, or the CLI does not find it. Name the Core in every command:
+with one of the two down, a command without `--core` goes to the other.
+
+From outside the containers they are ports 7447 and 7448, open on every network interface of this
+machine and without authentication: whoever reaches a port can command that Core. Use a trusted
+network only ([SECURITY.md](SECURITY.md)). To keep them on this machine, write
+`127.0.0.1:7447:7447` and `127.0.0.1:7448:7447` in `deploy/compose.yaml`.
 
 The image ships Core with the prebuilt plugins. To add a plugin, put its `.so` in
 `deploy/plugins/`, which is mounted at `/opt/poseidon/lib/poseidon/plugins/extra`. Core loads
