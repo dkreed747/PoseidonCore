@@ -274,6 +274,20 @@ set_tests_properties(poseidon_core_runs_the_io_named_sim PROPERTIES
 set_tests_properties(poseidon_core_runs_the_io_named_twin PROPERTIES
   PASS_REGULAR_EXPRESSION "io sim is loaded but does not run.*mission succeeded")
 
+# An Io with a thread of its own, as the plugin guide advises for a slow device, flown headless. Its
+# device keeps its own time, so the flight must too. At the end the device hears that nobody commands.
+set(beat ${CMAKE_CURRENT_BINARY_DIR}/beat)
+add_library(beat_plugin MODULE tests/beat_plugin.cpp)
+target_link_libraries(beat_plugin PRIVATE Poseidon::forge)
+set_target_properties(beat_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${beat}/plugins)
+file(WRITE ${beat}/listen.yaml "poseidon: 1\ntree: listen\nroot: { type: Listen }\n")
+file(WRITE ${beat}/platform.yaml "device: {}\ncore: { real_time: true, track: [example.beat] }\n")
+add_test(NAME poseidon_core_flies_in_real_time
+  COMMAND poseidon-core ${beat}/listen.yaml beat.csv ${beat}/platform.yaml)
+set_tests_properties(poseidon_core_flies_in_real_time PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${beat}/plugins"
+  PASS_REGULAR_EXPRESSION "lamp on\n.*mission succeeded after [.0-9]+ s\n.*lamp off")
+
 # The track's key is a core setting. One that is no telemetry key, or is text, is refused.
 file(WRITE ${twin}/untracked.yaml "sim: {}\ncore: { track: [nav.where] }\n")
 file(WRITE ${twin}/unplottable.yaml "twin: {}\ncore: { track: [nav.speed, twin.label] }\n")
