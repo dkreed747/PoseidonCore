@@ -97,6 +97,7 @@ TEST(Roster, SaysWhatIsWrongWithAFile) {
            {with("lease_seconds: .nan"), "needs a lease_seconds from 3 to 3600"}}) {
     EXPECT_NE(refusal(text).find(why), std::string::npos) << text << ": " << refusal(text);
   }
+  EXPECT_FALSE(refusal(with("lease_seconds: 10s")).contains("A principal is written"));
   EXPECT_EQ(refusal("principals: [{ name: " + std::string(64, 'a') + ", role: operator }]"), "");
   EXPECT_NE(refusal("principals: [{ name: " + std::string(65, 'a') + ", role: operator }]"), "");
 }

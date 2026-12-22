@@ -1,0 +1,15 @@
+# Who may command the Cores of this folder: the core setting `authority` of each platform file names
+# this file. One principal at a time holds control, and only it starts, edits and saves. Everyone may
+# read and stop, listed or not. Nothing proves a name yet, so this prevents accidents and is no access
+# control: use a trusted network.
+#   lease_seconds   how long a holder may be silent before an operator may take control from it
+#   role            `observer` reads. `operator` may hold control. `supervisor` may also take it from
+#                   an operator at any time
+#   succession      a list of names. With it, of the operators only these take control from a silent
+#                   holder. A supervisor always may
+lease_seconds: 10
+principals:
+  - { name: station-1, role: operator }
+  - { name: station-2, role: operator }
+  - { name: my-client, role: operator }  # the first client of the docs
+  - { name: lead, role: supervisor }

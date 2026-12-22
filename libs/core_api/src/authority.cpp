@@ -124,7 +124,8 @@ std::expected<Roster, std::string> roster_from_yaml(std::string_view text) {
   }
   const auto fitted = coerce(*written, type_of<File>());
   if (!fitted) {
-    return std::unexpected{std::format("{}{}", fitted.error(), kExample)};
+    return std::unexpected{
+        fitted.error() + (fitted.error().contains("'lease_seconds'") ? "" : std::string{kExample})};
   }
   Roster roster;
   if (std::string wrong = fill(roster, from_value<File>(*fitted)); !wrong.empty()) {

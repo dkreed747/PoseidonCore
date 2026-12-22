@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "poseidon/core/api.hpp"
+#include "poseidon/core/authority.hpp"
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/loader.hpp"
 #include "poseidon/core/engine/tree.hpp"
@@ -126,9 +127,9 @@ T setting(const Settings::value_type& entry, const Type& type) {
 }
 
 // Every setting the `core` map may hold.
-constexpr std::array<std::string_view, 11> kCoreSettings{
-    "id",    "name",    "fallback",  "max_seconds", "watchdog_seconds", "state", "restart",
-    "track", "plugins", "real_time", "number"};
+constexpr std::array<std::string_view, 12> kCoreSettings{
+    "authority", "id",      "name",  "fallback", "max_seconds", "watchdog_seconds",
+    "state",     "restart", "track", "plugins",  "real_time",   "number"};
 
 // The configuration file: the settings of each Io under its name, the Core's under `core`, and
 // those of each link, by the name the file gives it, under `links`.
@@ -373,6 +374,24 @@ std::optional<std::filesystem::path> state_folder(const Config& config, const st
     throw std::runtime_error("core setting 'state' is not a directory: " + folder.string());
   }
   return folder;
+}
+
+// Who may command this Core: the authority file, which the core setting `authority` names, beside
+// the configuration file. Without one, nobody.
+Roster roster_of(const Config& config, const std::string& path) {
+  const auto named = config.core.find("authority");
+  if (named == config.core.end()) {
+    std::cerr << "no core setting 'authority' names an authority file: this Core takes reads and "
+                 "stops only\n";
+    return {};
+  }
+  const std::string file =
+      std::filesystem::path{path}.replace_filename(setting<std::string>(*named, Type::String));
+  auto roster = roster_from_yaml(slurp(file));
+  if (!roster) {
+    throw std::runtime_error(file + " " + roster.error());
+  }
+  return *std::move(roster);
 }
 
 // Whether the core setting `restart` says to wait after a restart that interrupted a mission, and
@@ -671,6 +690,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   Api api{registry,
           missions,
           identity,
+          roster_of(config, path),
           fallback,
           watchdog.limit(),
           [&watchdog] { watchdog.beat_api(); },

@@ -191,7 +191,9 @@ flowchart LR
 - Nothing follows the fallback tree. Idle means that nobody commands the platform.
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
 - A stop is taken from any client, always.
-  `ApiTest.HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops`
+  `AuthorityTest.OneStationCommandsAndAnyoneStops`
+- A mission flies on when its operator goes silent, and when another takes control.
+  `LeaseTest.ASuccessorTakesOverFromAStationThatWentSilentAndTheMissionFliesOn`
 - The time limit and a restart are held by `EngineTest.AMissionPastItsTimeLimitIsStoppedAndHasFailed`,
   `RestartTest.FliesTheFallbackTreeAfterARestartInterruptsAMission` and
   `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`.

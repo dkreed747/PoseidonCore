@@ -29,8 +29,8 @@ MISSION=surface.yaml PLATFORM=surface-platform.yaml \
 ```
 
 `demo/live.sh` is `demo/mission.yaml` live: it serves the Core, then flies it from the `poseidon`
-CLI as two operators do. One moves a waypoint while the vehicle drives to it. The other
-takes control, the first one's next edit is refused, and its stop still stops.
+CLI as an operator and a supervisor do. The operator moves a waypoint while the vehicle drives to it.
+The supervisor takes control, the operator's next edit is refused, and their stop still stops.
 
 ## Develop
 
@@ -80,15 +80,26 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `set <mission> <node> <port=value>...` | Binds ports of a node. A value is written as in a mission file, and as `tree` prints it: `speed=2`, `'target={north: 30, east: 20}'` for a struct, `dwell=90s`. `'target=$nav.position'` binds a blackboard key (quoted, for the shell), `speed` alone or `'speed=~'` its default, and `'label=$$text'` is the string `$text`, quoted because a shell reads `$$` as its own process ID. Only the fields of a struct you name change: `'target={north: 70}'` keeps east as it is. A port on a key, or not set on the node, has no other fields to keep, so there a struct is written whole. A list is always written whole, and a field left out of one of its structs takes the type's default. Prints the node as `tree` does. A value that is not of the port's type, or a port the node lacks, is refused before anything is sent. `tree` shows a file's binding to a port its node lacks as `?`, and a value that does not fit with `(does not fit float)` after it. Live if the mission is running. A value the port does not take, `speed=-3`, is refused with the reason and changes nothing. A node inside a subtree is set through the node that uses it, and the refusal has the command |
 | `insert <mission> <parent> <position> <type> [port=value]...` | Adds a node, or a saved subtree by its name, among a parent's children, counted from 0. `end` puts it last. A struct's fields left out take the type's defaults, as in a mission file: `poseidon types` lists them. Prints what it added |
 | `remove <mission> <node>` | Removes a node with everything below it |
-| `take`, `pass <name>`, `release` | Take control, pass it on by name, or give it up. While somebody holds control nobody else starts, edits or saves. Everyone stops, always |
+| `take`, `pass <name>`, `release` | Take control, pass it on to another operator, or give it up. Only who holds control starts, edits, saves and deletes. Everyone stops, always |
+
+Who you are is a name in the Core's authority file, `deploy/config/authority.yaml`: `--as lead` in
+front of a command, or `POSEIDON_AS`. In compose you are `station-1`, and `POSEIDON_AS=lead` in front
+of the whole command makes you another. So the first mission after a start of the Core is `take`, then
+`start demo`. Give every machine a name of its own: who shares a name shares control. A name is not
+proven: whoever reaches the Core can use any (#56).
+
+| Who | May |
+| --- | --- |
+| Anyone, listed or not | Read, and stop |
+| An `operator` | Take control when nobody holds it, or when the holder has been silent for `lease_seconds`. If the file has a `succession`, only the operators on it take over from a silent holder |
+| A `supervisor` | The same, and take control from an operator at any time |
+
+A holder that comes back has control as before, unless somebody took it. Every command renews the
+lease, but `watch` does not yet. A Core whose platform file names no `authority` file takes reads and
+stops only.
 
 A command that changes something names the Core it did it to: `auv1: stopped`. A refusal or a missing
 answer names it too, whatever the command: `poseidon: auv1: refused, busy: ...`.
-
-Who you are is a name: `--as lead` in front of a command, or `POSEIDON_AS`. In compose you are
-`station-1`, and `POSEIDON_AS=station-2` in front of the whole command makes you another. Give every
-machine a name of its own: who shares a name shares control. A name is not proven: whoever reaches the
-Core can use any (#56).
 
 For two Cores, each with a vehicle of its own:
 
@@ -117,7 +128,7 @@ flying. They cannot see each other yet: that is the Team milestone (ADR 0002).
 | Another robot is out of reach or frozen | Each command to yours takes about 2 s longer, and `cores` says that 1 of the 2 answered |
 
 From outside the containers they are ports 7447 and 7448, open on every network interface of this
-machine and without authentication: whoever reaches a port can command that Core. Use a trusted
+machine and without authentication: whoever reaches a port can say it is the supervisor. Use a trusted
 network only ([SECURITY.md](SECURITY.md)). To keep them on this machine, write
 `127.0.0.1:7447:7447` and `127.0.0.1:7448:7447` in `deploy/compose.yaml`.
 
@@ -156,7 +167,7 @@ points Core at another directory. The file format is in
 | Command | Does |
 | --- | --- |
 | `poseidon-core` | Prints the catalog of nodes, saved trees and platform I/O |
-| `poseidon-core <platform.yaml>` | Serves the API on Zenoh until stopped: a client lists the catalog and the saved trees, starts and stops a mission, and follows the summary and the change events. The file names the Core, `core: { id: <uuid>, name: auv1 }`. `ZENOH_CONFIG` names a Zenoh configuration file. Keys and messages are in `triton.proto` |
+| `poseidon-core <platform.yaml>` | Serves the API on Zenoh until stopped: a client lists the catalog and the saved trees, starts and stops a mission, and follows the summary and the change events. The file names the Core and who may command it, `core: { id: <uuid>, name: auv1, authority: authority.yaml }`. `ZENOH_CONFIG` names a Zenoh configuration file. Keys and messages are in `triton.proto` |
 | `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end, then the fallback tree if it failed, and records the track: the time, the keys the platform file lists with `core: { track: [nav.position, nav.depth] }`, and the running behavior. With no `track` there is no position in it. A node of the track is named as everywhere: `mission` or `fallback`, its path and its type. Beside it goes a record of the trees as flown, with the nodes of each subtree below the node that uses it (`track.csv.yaml`). It is no mission file: to fly again, fly the mission's own. Exits 0 if the mission succeeded |
 
 ## Write a plugin

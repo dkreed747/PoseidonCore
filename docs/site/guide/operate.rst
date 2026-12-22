@@ -33,7 +33,15 @@ shares a name shares control. Now see who answers:
    :start-after: # docs: cores
    :end-before: # docs: end cores
 
-It prints the Core's name, ``auv1``, its ID and its version.
+It prints the Core's name, ``auv1``, its ID and its version. Only who holds control of a Core saves,
+starts and changes missions, so take it:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: take
+   :end-before: # docs: end take
+
+Who may is in ``deploy/config/authority.yaml``.
 
 Save a mission
 --------------
@@ -178,6 +186,7 @@ After a restart                              You find
 Every revision you saved                     Kept
 A change by ``set`` that is in no file       Gone
 The mission that flew                        Failed. Start it again, from its beginning
+Who held control                             Nobody. Take it again before you command
 ===========================================  ===================================================
 
 A start is taken while the fallback tree flies, and ends it. After three restarts in a row that each
@@ -201,8 +210,9 @@ It says                                Do
 ``no Core answers at ...``             Start the Core. If it has ended, its log says why
 ``no saved tree is 'first'``           Save it. ``poseidon trees`` lists what is there
 ``busy: another mission is running``   Stop that one first
-``permission denied``                  Another operator holds control. Take it with ``poseidon take``,
-                                       if it is yours to take. A stop needs no control
+``permission denied``                  You do not hold control. Take it with ``poseidon take``. If
+                                       another operator holds it, that works only once they are silent
+                                       for ten seconds. A stop needs no control
 ``was edited since``                   This revision has changes by ``set``. Start it by the number that
                                        the message gives, or save its file again to drop them
 ``is flying with edits``               You saved the file that flies, without its changes. Save it again

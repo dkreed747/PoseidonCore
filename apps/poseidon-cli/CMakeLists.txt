@@ -16,18 +16,21 @@ file(WRITE ${cli}/trees/hop.yaml
 file(WRITE ${cli}/trees/slip.yaml
   "poseidon: 1\ntree: slip\nroot: { type: MoveToWaypoint, ports: { sped: 2, speed: fast } }\n")
 file(WRITE ${cli}/platform.yaml
-  "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1 }\n")
+  "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml }\n")
+# Its lease outlasts every test.
+file(WRITE ${cli}/authority.yaml
+  "lease_seconds: 600\nprincipals: [{ name: station-a, role: operator }, { name: station-b, role: operator }, { name: lead, role: supervisor }]\n")
 # The same Core with a folder for its library, and a mission file that has changed since.
 file(WRITE ${cli}/trees/again/hop.yaml
   "poseidon: 1\ntree: hop\nroot: { type: MoveToWaypoint, ports: { target: { north: 9, east: 0 }, depth: 0 } }\n")
 file(MAKE_DIRECTORY ${cli}/state)
 file(WRITE ${cli}/saving.yaml
-  "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, state: state }\n")
+  "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml, state: state }\n")
 # The same Core with a second for a mission, and a fallback tree that is home at once.
 file(WRITE ${cli}/home.yaml
   "poseidon: 1\ntree: home\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: {}, depth: 0 } }] }\n")
 file(WRITE ${cli}/short.yaml
-  "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, max_seconds: 1, fallback: home.yaml }\n")
+  "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml, max_seconds: 1, fallback: home.yaml }\n")
 # A second library, whose only mission flies for minutes: library ID 1, which was DriftFor's.
 file(WRITE ${cli}/trees/few/slow.yaml
   "poseidon: 1\ntree: slow\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
@@ -43,8 +46,8 @@ file(WRITE ${cli}/count/signs.yaml
 # Two more Cores with one name, which share the first one's router.
 set(twin 6b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
 set(other 7b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
-file(WRITE ${cli}/twin.yaml "core: { id: ${twin}, name: auv2 }\n")
-file(WRITE ${cli}/other.yaml "core: { id: ${other}, name: auv2 }\n")
+file(WRITE ${cli}/twin.yaml "core: { id: ${twin}, name: auv2, authority: authority.yaml }\n")
+file(WRITE ${cli}/other.yaml "core: { id: ${other}, name: auv2, authority: authority.yaml }\n")
 set(zenoh "scouting: { multicast: { enabled: false } }")
 # What deploy/ ships, on local ports: two Cores, each its own router, and the client of a team.
 set(shipped ${PROJECT_SOURCE_DIR}/deploy/config)

@@ -1,7 +1,7 @@
 #!/bin/sh
 # The demo, live: serves the Core of deploy/compose.yaml and flies it from the `poseidon` CLI.
-# Station 1 edits the mission as it flies. Station 2 takes control, and 1 can only stop. Then a
-# second Core joins.
+# The operator edits the mission as it flies. Then the supervisor takes control, and the operator can
+# only stop. Then a second Core joins.
 set -eu
 cd "$(dirname "$0")"
 # The docs site's pages on a first API client, in Python and in C++, followed as a reader does. Each
@@ -22,6 +22,8 @@ set -x
 $poseidon cores
 $poseidon nodes
 $poseidon trees
+$poseidon start hop 2>&1 | grep 'take it first' # nobody commands without control
+$poseidon take                 # station-1 holds it
 $poseidon start hop --watch    # a short mission, followed to its end
 # Ctrl-C in its terminal ends a client that follows, and the mission flies on.
 $poseidon start demo --watch &
@@ -30,17 +32,17 @@ $compose kill --signal INT poseidon
 if wait $!; then exit 1; fi
 $poseidon state | grep 'demo running'
 $poseidon stop
-$poseidon take                 # station-1 holds control
 $poseidon start demo --watch & # the long one, followed until an operator stops it
 sleep 5
 $poseidon tree demo
 # The waypoint it is driving to, moved as it drives.
 $poseidon set demo 4 'target={north: 30, east: 20}' | grep ', live'
 $poseidon tree demo | grep -F 'depth=5.0 speed=1.5 target={north: 30.0, east: 20.0}'
-POSEIDON_AS=station-2 $poseidon take # station-2 takes control from it
+POSEIDON_AS=station-2 $poseidon take 2>&1 | grep "'station-1' holds control" # another operator cannot
+POSEIDON_AS=lead $poseidon take # the supervisor can
 $poseidon set demo 4 speed=1 2>&1 | grep 'permission denied' # so station-1 edits no more
-$poseidon state | grep 'control is with station-2'
-$poseidon stop | grep '^auv1: stopped' # and still stops: every station does, always
+$poseidon state | grep 'control is with lead'
+$poseidon stop | grep '^auv1: stopped' # and still stops: everyone does, always
 if wait $!; then exit 1; fi    # it was stopped, so it did not succeed
 $poseidon state | grep 'demo stopped'
 # A second Core joins, with a router of its own. Each flies its own vehicle.
@@ -52,6 +54,7 @@ until $poseidon cores | grep '^auv2 '; do
   [ $tries -lt 30 ]  # or it ends here
   sleep 1
 done
+$poseidon --core auv2 take     # each Core has a holder of its own
 $poseidon --core auv2 start hop --watch
 $poseidon --core auv1 state | grep 'demo stopped'
 $compose kill poseidon-core    # the first one is gone, and the second still takes commands

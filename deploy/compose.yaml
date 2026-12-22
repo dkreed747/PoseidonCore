@@ -58,8 +58,8 @@ services:
     environment:
       # The Cores it reaches: the first one, or with CLIENT=team.json5 every one listed there.
       ZENOH_CONFIG: /etc/poseidon/${CLIENT:-client.json5}
-      # Who gives the commands. Set another name on every other machine: who shares a name shares
-      # control.
+      # Who gives the commands: a name in config/authority.yaml. Set another one on every other
+      # machine: who shares a name shares control.
       POSEIDON_AS: ${POSEIDON_AS:-station-1}
     volumes:
       - ./config:/etc/poseidon:ro

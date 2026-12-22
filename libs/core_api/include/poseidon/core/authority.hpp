@@ -50,7 +50,7 @@ std::expected<Roster, std::string> roster_from_yaml(std::string_view text);
 // it is heard from. A holder whose lease has lapsed still has control until another takes it, and
 // any request of its own renews the lease. A stop asks nothing here: anyone may stop, always.
 //
-// It reads no clock: `now` is when the request arrived.
+// It reads no clock: `now` is what the caller says.
 class Authority {
  public:
   using Time = std::chrono::steady_clock::time_point;
@@ -59,9 +59,9 @@ class Authority {
   // An empty roster, of a Core without an authority file, lets nobody command.
   explicit Authority(Roster roster) : roster_{std::move(roster)} {}
 
-  // Call for every request, before what it asks for: the holder is heard from. All that arrived
-  // before a request for control must be heard before `hand`, also what still waits for its answer.
-  // Else control is taken from a holder that did speak in time.
+  // This principal sent a request at that time. Before `hand` and `lease`, tell all that arrived by
+  // their `now`, also what still waits for its answer. Else control is taken from a holder that did
+  // speak in time.
   void heard(std::string_view name, Time now);
   // Why this principal may not start, edit or save now, or nothing if it may.
   [[nodiscard]] std::string refused(std::string_view name) const;

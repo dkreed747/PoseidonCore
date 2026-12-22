@@ -45,6 +45,15 @@ struct Call {
                        label().request_max()));
     return false;
   }
+  // Who asks, or nobody if the payload cannot be read. Reads the header alone, which every request
+  // has as its first field.
+  [[nodiscard]] std::string principal() const {
+    static_assert(Request::kHeaderFieldNumber == 1);
+    msg::GetIdentityRequest any;
+    const auto payload = query.get_payload();
+    return payload && any.ParseFromString(payload->get().as_string()) ? any.header().principal()
+                                                                      : std::string{};
+  }
   // Reads the payload into `request`. False, and an error is sent, if it is no such message.
   bool read() {
     if (parse()) {

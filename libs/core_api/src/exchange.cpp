@@ -7,9 +7,25 @@
 
 namespace poseidon::api {
 
+void Exchange::hear(const std::string& principal) {
+  if (principal == holder_) {
+    heard_ = std::chrono::steady_clock::now();
+  }
+}
+
+std::chrono::steady_clock::time_point Exchange::heard(const std::string& holder) {
+  const std::scoped_lock lock{mutex_};
+  if (holder != holder_) {
+    holder_ = holder;
+    heard_ = {};
+  }
+  return heard_;
+}
+
 bool Exchange::receive(Request request) {
   {
     const std::scoped_lock lock{mutex_};
+    hear(request.principal);
     const std::size_t bytes =
         std::transform_reduce(waiting_.begin(), waiting_.end(), request.bytes, std::plus{},
                               [](const Request& waits) { return waits.bytes; });
@@ -42,6 +58,7 @@ void Exchange::stop(Order order) {
   }
   ++stops_;
   urgent_.push_back(std::move(order));
+  hear(urgent_.back().principal);
 }
 
 std::optional<Exchange::Work> Exchange::next(const std::stop_token& ended,

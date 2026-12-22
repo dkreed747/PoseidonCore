@@ -11,6 +11,7 @@ Flight::Flight(std::uint32_t boot, const Tree& fallback)
     : shapes_{std::vector<Shown>{}, shape_of(fallback)} {
   summary_.set_boot(boot);
   summary_.set_state(msg::MISSION_STATE_IDLE);
+  summary_.set_lease(msg::LEASE_UNHELD);
   batch_.set_boot(boot);
 }
 
@@ -28,7 +29,10 @@ Taken Flight::apply(Engine& engine, Command command, const std::string& principa
   if (const auto* handoff = std::get_if<Handoff>(&command)) {
     msg::ControlChanged& changed = *batch_.add_events()->mutable_control();
     changed.set_holder(handoff->holder);
+    changed.set_lease(handoff->lease);
     changed.set_principal(principal);
+    summary_.set_holder(handoff->holder);
+    summary_.set_lease(handoff->lease);
   } else if (auto* wanted = std::get_if<Start>(&command)) {
     taken = start(engine, *wanted);
   } else if (auto* wanted = std::get_if<Edit>(&command)) {

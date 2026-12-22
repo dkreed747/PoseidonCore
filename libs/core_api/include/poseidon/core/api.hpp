@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "poseidon/core/authority.hpp"
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/library.hpp"
@@ -21,14 +22,15 @@ struct Identity {
 
 // The Core's API on Zenoh, under poseidon/<id>/v1: the catalog, the mission library, reading
 // and editing a mission, start, stop and state as queries, and the summary and the change events as
-// publications. An edit of the running mission is live. One client at a time can hold control:
-// then only it starts and edits, and anyone stops. triton.proto has the keys. It has a thread of
+// publications. An edit of the running mission is live. One principal at a time holds control:
+// only it starts, edits and saves, and anyone stops. triton.proto has the keys. It has a thread of
 // its own, which parses, checks, compiles and answers. What a request asks of the engine waits for
 // apply. Every call here is for the tick thread.
 class Api {
  public:
   // Opens the Zenoh session, with the configuration file $ZENOH_CONFIG names if it is set. The
-  // registry and the library must outlive the Api. `fallback` is the engine's fallback tree.
+  // registry and the library must outlive the Api. `roster` says who may command: nobody, if it is
+  // empty. `fallback` is the engine's fallback tree.
   // `watchdog_seconds` is how long the watchdog waits: a client that stops reading its replies may
   // hold them up for half of that, and then loses its link.
   // The thread calls `beat` again and again for as long as it is not stuck, ten times a second at
@@ -37,7 +39,7 @@ class Api {
   // says what the last tick left flying, or has failed to.
   // Throws std::invalid_argument on an id or a name that Identity does not allow, and what Zenoh
   // throws.
-  Api(const Registry& registry, MissionLibrary& library, const Identity& identity,
+  Api(const Registry& registry, MissionLibrary& library, const Identity& identity, Roster roster,
       const Tree& fallback, double watchdog_seconds, std::function<void()> beat,
       std::function<void()> recorded);
   Api(const Api&) = delete;

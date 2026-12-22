@@ -7,7 +7,7 @@ import uuid
 import zenoh
 from poseidon.triton.v1 import triton_pb2 as triton
 
-NAME = "my-client"  # who asks. Who shares a name shares control
+NAME = "my-client"  # who asks: an operator in the Core's authority file
 RUNNING = triton.MISSION_STATE_RUNNING
 
 
@@ -58,12 +58,13 @@ def missions(session, core):
 
 
 def start(session, core, name):
-    """Starts a mission and follows it to its end. Returns the state it ended in."""
+    """Takes control, starts a mission and follows it. Returns the state it ended in."""
     found = [one for one in missions(session, core) if one.name == name]
     if not found:
         sys.exit(f"no saved mission is '{name}'")
     feed = queue.Queue()  # what the Core publishes, from before the start
     session.declare_subscriber(f"poseidon/{core}/v1/status/*", feed.put)
+    ask(session, core, triton.SetControlRequest(holder=NAME), triton.SetControlReply())
     request = triton.StartMissionRequest(library_id=found[0].library_id)
     reply = ask(session, core, request, triton.StartMissionReply())
     print(triton.Outcome.Name(reply.outcome))

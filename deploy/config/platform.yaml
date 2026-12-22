@@ -1,6 +1,8 @@
 # Its simulated ocean's current, and the Core's own settings:
 #   id, name      who this Core is on the network (uuidgen makes an id). The name is
 #                 UTF-8 text of 1 to 64 bytes, and a space is fine: `AUV 1`
+#   authority     the file, beside this one, that says who may command. Without it the Core only
+#                 takes reads and stops
 #   fallback      the tree, beside this file, that takes over when a mission fails
 #   max_seconds   the longest a mission may run before it is stopped and has failed
 #   state         the folder for the record of the mission in flight. A Core that restarts
@@ -15,6 +17,7 @@
 core:
   id: 7c3e1a52-4b8d-4f0e-9a61-d2f5c8b7e394
   name: auv1
+  authority: authority.yaml
   fallback: fallback.yaml
   max_seconds: 3600
   state: /var/lib/poseidon/state

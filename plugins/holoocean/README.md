@@ -28,7 +28,7 @@ On Windows with Docker Desktop, from the repository root in Git Bash. Linux is n
 | 3. Build the plugin in the Poseidon Plugins container, which VS Code opens from `.devcontainer/plugin`, and mount it | `cmake -S plugins/holoocean -B build/holoocean -G Ninja && cmake --build build/holoocean && cp build/holoocean/*.so deploy/plugins/` |
 | 4. Put the demo mission and its subtrees in the tree library | `cp demo/mission.yaml demo/trees/*.yaml deploy/trees/` |
 | 5. Serve a Core on it | `PLATFORM=holoocean.yaml docker compose -f deploy/compose.yaml up` |
-| 6. Fly the demo, about 13 minutes | `docker compose -f deploy/compose.yaml run --rm poseidon start demo --watch` |
+| 6. Fly the demo, about 13 minutes | `docker compose -f deploy/compose.yaml run --rm poseidon take`, then the same with `start demo --watch` |
 
 For two vehicles in one world, give step 2 `two.json` in place of `world.json`, and step 5
 `PLATFORM=holoocean.yaml SECOND=holoocean-second.yaml docker compose -f deploy/compose.yaml --profile team up`.

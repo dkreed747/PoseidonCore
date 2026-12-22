@@ -28,6 +28,7 @@ struct ExchangeTest : testing::Test {
     return exchange.receive({.operation = operation,
                              .bytes = bytes,
                              .turn = turn,
+                             .principal = name,
                              .answer = [this, name](std::uint64_t stops) {
                                said.push_back(name);
                                stops_seen = stops;
@@ -87,14 +88,34 @@ TEST_F(ExchangeTest, AReadNeverWaitsForTheTickAndACommandWaitsForTheOneBefore) {
   EXPECT_EQ(work(), Names{});
 }
 
+// A lease does not lapse because the API thread is busy, or because there is no room.
+TEST_F(ExchangeTest, TheHolderIsHeardWhenItsRequestArrivesAndNotWhenItIsAnswered) {
+  using Time = std::chrono::steady_clock::time_point;
+  EXPECT_TRUE(ask("holder", Turn::Any));
+  EXPECT_EQ(exchange.heard("holder"), Time{});  // nobody asked about it yet
+  EXPECT_TRUE(ask("other", Turn::Any));
+  EXPECT_EQ(exchange.heard("holder"), Time{});
+  EXPECT_TRUE(ask("holder", Turn::Any));
+  Time last = exchange.heard("holder");
+  EXPECT_NE(last, Time{});
+  while (ask("other", Turn::Any)) {
+  }
+  EXPECT_FALSE(ask("holder", Turn::Any));
+  EXPECT_GT(exchange.heard("holder"), last);
+  last = exchange.heard("holder");
+  exchange.stop(order("holder", Stop{}));
+  EXPECT_GT(exchange.heard("holder"), last);
+  EXPECT_EQ(exchange.heard("other"), Time{});
+}
+
 TEST(Exchange, AnswersNoRequestBeforeTheFirstTickHasEnded) {
   Exchange exchange;
   for (const Turn turn : {Turn::First, Turn::Any, Turn::Command}) {
-    EXPECT_TRUE(exchange.receive({.turn = turn, .answer = [](std::uint64_t) {}}));
+    EXPECT_TRUE(exchange.receive({.turn = turn, .principal = {}, .answer = [](std::uint64_t) {}}));
   }
   std::jthread late{[&exchange] {
     std::this_thread::sleep_for(20ms);
-    EXPECT_TRUE(exchange.receive({.answer = [](std::uint64_t) {}}));
+    EXPECT_TRUE(exchange.receive({.principal = {}, .answer = [](std::uint64_t) {}}));
   }};
   EXPECT_FALSE(exchange.next({}, 100ms));  // nor one that comes while the API thread waits
   exchange.publish({}, std::make_shared<msg::GetMissionStateReply>());
@@ -176,7 +197,8 @@ TEST_F(ExchangeTest, DropsAllThatWaitsOnceClosedAndNotUnderItsLock) {
   tick();
   exchange.send(order("sent", Edit{}));
   exchange.stop(order("stop", Stop{}));
-  EXPECT_TRUE(exchange.receive({.answer = [held = std::move(query)](std::uint64_t) {}}));
+  EXPECT_TRUE(
+      exchange.receive({.principal = {}, .answer = [held = std::move(query)](std::uint64_t) {}}));
   exchange.close();
   EXPECT_TRUE(unlocked);
   EXPECT_EQ(work(), Names{});
