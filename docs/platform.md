@@ -231,7 +231,8 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 - `track` under `core:` lists the telemetry keys that `poseidon-core <mission.yaml> <track.csv>`
   records every tick: `track: [nav.position, nav.depth]`. A key is a number, a bool,
   written 0 or 1, or a struct of them with a column per field, at any depth: `nav.position.north`.
-  A key's cells are empty while it has no value or one past its max age. Without `track` the
+  A key's cells are empty while it has no value or one past its max age, and the Core
+  names each key that had none in the whole flight. Without `track` the
   track has the time and the running behavior only, the Core says so, and `demo/plot.py` has no
   position to draw. A Core that serves the API ignores it.
 - `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends
