@@ -51,7 +51,7 @@ Save it on the Core:
    :end-before: # docs: end save
 
 The client is in a container and does not see your files, so the shell hands it the file, with ``<``. It
-prints ``auv1: first@63c05e is saved``. The name is the ``tree`` line's, not the file's. The digits stand
+prints ``auv1: first@6c0da8 is saved``. The name is the ``tree`` line's, not the file's. The digits stand
 for the content, so yours can differ, and every other content is another *revision*.
 
 The Core checks a mission when you save it, and keeps none that it cannot fly:
