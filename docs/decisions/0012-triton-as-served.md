@@ -25,7 +25,7 @@ sequenceDiagram
 | 1 | Triton is one file, `libs/triton/proto/poseidon/triton/v1/triton.proto` | The package name is what the wire sees, so splitting the file later breaks nobody |
 | 2 | A field that is planned and not served is a `reserved` number | Adding it later is an addition, never a renumbering |
 | 3 | Every enum value starts with its enum's name: `NODE_KIND_SUBTREE`, `RESULT_CODE_OK` | Protobuf enum values share the package's scope, so a bare `FAILED` can be used once |
-| 4 | A node ID on the wire is never 0, and 0 means "no node". The Core gives the ID | `active_node` must tell "nothing runs" from "the root runs", and a fault can name no node |
+| 4 | A node on the wire is named by its path, `8/3` (ADR 0005, row 26). Empty means "no node" | `active_node` must tell "nothing runs" from "the root runs", and a fault can name no node |
 | 5 | A mission change to `RUNNING`, or with cause `FALLBACK`, voids every node status a reader holds and comes before the new tree's first status. So does a gap in the sequence numbers | Statuses restart with every tree |
 | 6 | The tests read the file's own descriptors: header first, a reply for every request, enum values prefixed, 0 unspecified, summary tags of one byte | They hold for a later addition without being edited |
 

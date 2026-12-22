@@ -38,6 +38,7 @@ positive down.
 | `marine.GeoPosition2D` | `latitude`, `longitude` | Degrees, WGS 84. What vehicles with different origins agree on |
 | `marine.Contact` | `id`, `position`, `course`, `speed` | Another vessel, as a detector reports it: the reporter's own number for it, a `marine.GeoPosition2D`, degrees true and m/s. Its age is the key's |
 | `marine.Velocity2D` | `north`, `east` | m/s over the ground |
+| `uuv.DepthBand` | `shallowest`, `deepest` | Metres, both ends included. One left out sets no limit |
 
 ```cpp
 #include "uuv/platform.hpp"                 // CMake: find_package(PoseidonUuv REQUIRED), then
@@ -88,6 +89,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
   tree. The platform halts, reports `autopilot.engaged = false`, and no setpoint moves it.
 - A mission reacts with the `PlatformReady` guard: it fails once the platform has taken control
   or the battery is down to the mission's `reserve`, and the Core flies the fallback tree.
+  `BatteryAboveReserve` asks about the battery alone, and `InsideDepthBand` about the depth.
 - A platform must also make itself safe when the Core goes silent. A dead Core calls no Io.
 - `RunPayload` holds the payload on for as long as it runs, and never finishes. So it goes in a
   `Parallel` that ends with the behavior that drives, whether that succeeds or fails, as on the
@@ -156,7 +158,8 @@ POSEIDON_PLUGINS=build/dev/plugins POSEIDON_TREES=demo/trees \
   platform file has the last word. A path is refused, and so is a directory that is not there.
 - A directory for a vehicle of your own: mount it at `/opt/poseidon/lib/poseidon/<name>`, with every
   plugin the vehicle needs in it. Nothing is loaded from the default one then.
-- `RunPayload` and the decorators know no depth, so one build of them is in both directories.
+- `RunPayload`, `BatteryAboveReserve` and the decorators know no depth, so one build of them is in both
+  directories. `InsideDepthBand` is in the underwater one only.
 - One saved subtree serves both: its `depth` input is an `optional<float>` that it passes on. An
   underwater vehicle still refuses the mission that leaves it out, at the behavior that needs it.
 - The fallback tree leaves `depth` out too, or the Core does not start:
@@ -189,7 +192,7 @@ to turn, such as a torpedo, from what its platform reports. A mission says nothi
 | --- | --- |
 | `MoveToWaypoint`, there but not yet at its depth | Circles through the target until it is. One that turns on the spot stops and waits |
 | `Drift` | Also drives until it is at its depth. Then its propeller is off, as on any vehicle. An area smaller than its turning circle it leaves by about the width of that circle |
-| `Loiter` on a circle tighter than its own | Fails: `a circle of 5 m is too tight: this vehicle needs 8.0 m to turn` |
+| `Loiter` on a circle tighter than its own | Fails: `a radius of 5 m is too tight: this vehicle needs at least 8.1 m to turn` |
 
 `MoveToWaypoint` is at its depth within its `radius` or 1 m, whichever is less.
 
@@ -305,6 +308,23 @@ const marine::LocalPosition2D here = position(ctx);
 const marine::LocalPosition2D way = marine::to_local(geo_position(ctx), contact.position);
 const marine::LocalPosition2D there{.north = here.north + way.north, .east = here.east + way.east};
 ```
+
+### Links to other robots
+
+`links` in the platform file names the ways to other robots, any number of them, each with a `type`
+from a plugin and that link's own settings. Trees never see them.
+
+```yaml
+core: { number: 2 }   # with its id and name. From 1 to 254, another one for each robot
+links:
+  rf: { type: modem, every: 0.5 }
+```
+
+- The Core says whom it hears: `link rf: hears robot 3`. That is all links do so far: beacons (#50) and
+  shared topics (#171) come next.
+- Links open in a Core that serves the API only. A headless flight leaves them closed, with
+  `real_time` too.
+- To write one: `docs/site/guide/link.rst`.
 
 ## Plugging in another platform
 
