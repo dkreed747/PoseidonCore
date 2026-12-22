@@ -19,7 +19,7 @@ root:
   children:
     - type: PlatformReady
     - type: MoveToWaypoint
-      ports: { target: { north: 0, east: 0, depth: 0 } }
+      ports: { target: { north: 0, east: 0 }, depth: 0 }
 """
 
 

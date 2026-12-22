@@ -21,11 +21,11 @@ with open(track_path, newline="") as file:
     rows = list(csv.DictReader(file))
 if not rows:
     sys.exit(f"{track_path} has no track")
-if "north" not in rows[0]:
-    sys.exit(f"{track_path} has no position: the platform file needs core: {{ track: nav.position }}")
-time, north, east, depth = (
-    [float(row[name]) for row in rows] for name in ("time", "north", "east", "depth")
-)
+COLUMNS = ("time", "nav.position.north", "nav.position.east", "nav.depth")
+if any(name not in rows[0] for name in COLUMNS):
+    sys.exit(f"{track_path} has no position or no depth: the platform file needs "
+             "core: { track: [nav.position, nav.depth] }")
+time, north, east, depth = ([float(row[name]) for row in rows] for name in COLUMNS)
 behaviors = list(dict.fromkeys(row["behavior"] for row in rows))
 
 
@@ -46,7 +46,7 @@ plt.rcParams.update({"font.size": 10, "text.color": INK, "axes.labelcolor": MUTE
 fig, (chart, ranges, profile) = plt.subplots(
     3, 1, figsize=(8, 12), height_ratios=[4, 1.4, 1], layout="constrained")
 
-# A uuv.Point of a mission file as (north, east). A field left out is 0.
+# A local position of a mission file as (north, east). A field left out is 0.
 def at(point):
     return (point.get("north", 0), point.get("east", 0)) if point else None
 

@@ -10,6 +10,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <stop_token>
@@ -24,8 +25,8 @@
 // The UUV platform over UDP, to one vehicle of the HoloOcean bridge. The two datagrams are in
 // plugins/holoocean/README.md. Each is the whole state, so the next one replaces a lost one.
 namespace {
+using marine::GeoPosition2D;
 using poseidon::Value;
-using uuv::Point;
 using Clock = std::chrono::steady_clock;
 
 constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
@@ -38,6 +39,7 @@ struct Address {
   std::string host = "host.docker.internal";  // the machine outside the Core's container
   std::int64_t port = 7500;
   std::string vehicle = "auv1";  // the vehicle of the bridge's world that this Core drives
+  std::optional<GeoPosition2D> geo_origin;  // where on the Earth the local frame's zero is
 };
 
 Address address_from(const poseidon::Settings& settings) {
@@ -52,6 +54,15 @@ Address address_from(const poseidon::Settings& settings) {
       address.vehicle = *text;
     } else if (name == "port" && number != nullptr && *number > 0 && *number < 65536) {
       address.port = *number;
+    } else if (name == "geo_origin") {
+      const auto place = poseidon::coerce(value, poseidon::type_of<GeoPosition2D>());
+      if (!place) {
+        throw std::invalid_argument("holoocean: 'geo_origin' " + place.error());
+      }
+      address.geo_origin = from_value<GeoPosition2D>(*place);
+      if (!marine::is_origin(*address.geo_origin)) {
+        throw std::invalid_argument("holoocean: 'geo_origin' must be on the Earth, off the poles");
+      }
     } else if (name == "host" || name == "vehicle") {
       throw std::invalid_argument("holoocean: '" + name + "' must be text, a vehicle one word");
     } else if (name == "port") {
@@ -109,6 +120,7 @@ class HoloOcean final : public poseidon::Io {
   HoloOcean(poseidon::Ingest& ingest, const Address& address)
       : ingest_{&ingest},
         vehicle_{address.vehicle},
+        geo_origin_{address.geo_origin},
         bridge_{std::format("{}:{}", address.host, address.port)},
         socket_{address} {
     std::cerr << std::format("holoocean: flying {} through the bridge at {}\n", vehicle_, bridge_);
@@ -164,19 +176,24 @@ class HoloOcean final : public poseidon::Io {
   // Pushes the vehicle's state. False, and nothing is pushed, if the datagram is not a whole one.
   bool publish(const std::string& datagram) {
     std::istringstream text{datagram};
-    Point position;
+    marine::LocalPosition2D position;
+    double depth = 0;
     double heading = 0;
     double speed = 0;
     double battery = 0;
     bool engaged = false;
     bool payload = false;
     bool connected = false;
-    text >> position.north >> position.east >> position.depth >> heading >> speed >> engaged >>
-        battery >> payload >> connected;
+    text >> position.north >> position.east >> depth >> heading >> speed >> engaged >> battery >>
+        payload >> connected;
     if (!text) {
       return false;
     }
     ingest_->push("nav.position", position);
+    if (geo_origin_) {
+      ingest_->push("nav.geo_position", marine::to_geo(*geo_origin_, position));
+    }
+    ingest_->push("nav.depth", depth);
     ingest_->push("nav.heading", heading);
     ingest_->push("nav.speed", speed);
     ingest_->push("autopilot.engaged", engaged);
@@ -188,6 +205,7 @@ class HoloOcean final : public poseidon::Io {
 
   poseidon::Ingest* ingest_;
   std::string vehicle_;
+  std::optional<GeoPosition2D> geo_origin_;
   std::string bridge_;  // host:port
   Socket socket_;
   std::jthread listener_;  // last, so it stops before what it uses

@@ -143,12 +143,13 @@ struct ApiTest : testing::Test {
     msg::NodeDefinition node;
     node.set_type("MoveToWaypoint");
     *node.add_ports() = target(north);
+    *node.add_ports() = depth(0);
     return node;
   }
   static msg::PortBinding target(double north) {
     msg::PortBinding binding;
     binding.set_port("target");
-    for (const double item : {north, 0.0, 0.0}) {
+    for (const double item : {north, 0.0}) {
       binding.mutable_literal()->mutable_struct_value()->add_items()->set_float_value(item);
     }
     return binding;
@@ -159,6 +160,11 @@ struct ApiTest : testing::Test {
     change.mutable_set()->set_node(node);
     *change.mutable_set()->mutable_binding() = binding;
     return change;
+  }
+  static msg::PortBinding depth(double value) {
+    msg::PortBinding binding = speed(value);
+    binding.set_port("depth");
+    return binding;
   }
   static msg::PortBinding speed(double value) {
     msg::PortBinding binding;
@@ -286,10 +292,10 @@ TEST_F(ApiTest, ListsWhoItIsAndWhatItCanDo) {
   EXPECT_EQ(move.ports(0).name(), "target");
   EXPECT_EQ(move.ports(0).direction(), msg::PORT_DIRECTION_INPUT);
   EXPECT_EQ(move.ports(0).type().kind(), msg::TYPE_KIND_STRUCT);
-  EXPECT_EQ(move.ports(0).type().name(), "uuv.Point");
+  EXPECT_EQ(move.ports(0).type().name(), "marine.LocalPosition2D");
   EXPECT_EQ(nodes["LoiterFor"].kind(),
             msg::NODE_KIND_SUBTREE);  // a saved subtree is a node type too
-  EXPECT_EQ(nodes["LoiterFor"].ports_size(), 3);
+  EXPECT_EQ(nodes["LoiterFor"].ports_size(), 4);
   EXPECT_FALSE(nodes.contains("demo"));
 
   const auto listed = ask<msg::ListSavedTreesReply>("library/list");
@@ -572,12 +578,10 @@ TEST_F(ApiTest, RefusesABadValueInALiveEditAndTheMissionFliesOn) {
   EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
 
-  msg::PortBinding high = target(30);  // a point in the air
-  high.mutable_literal()->mutable_struct_value()->mutable_items(2)->set_float_value(-1);
   const std::vector<std::pair<msg::PortBinding, std::string>> bad{
       {speed(-3), "node 3 (MoveToWaypoint): port 'speed' must be a number above zero"},
       {speed(std::numeric_limits<double>::infinity()), "port 'speed' must be a number above zero"},
-      {high, "port 'target' must be at or below the surface"}};
+      {depth(-1), "port 'depth' must be at or below the surface"}};
   for (const auto& [binding, why] : bad) {
     // Beside a good op, which is refused with it. Node 2 is the leg being flown.
     const auto refused = edit(route, {set(3, target(14)), set(2, binding), set(3, binding)}, 1);
@@ -650,11 +654,12 @@ TEST_F(ApiTest, InsertsASavedSubtreeLiveAndAnswersARepeatedEditFromMemory) {
   hold.set_type("LoiterFor");
   *hold.add_ports() = target(0);
   hold.mutable_ports(0)->set_port("center");
+  *hold.add_ports() = depth(0);
   const auto incomplete = edit(route, {insert}, 1);
   EXPECT_EQ(incomplete.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
   EXPECT_NE(incomplete.header().message().find("port 'seconds' is required"), std::string::npos);
   hold.add_ports()->set_port("seconds");
-  hold.mutable_ports(1)->mutable_literal()->set_int_value(5);
+  hold.mutable_ports(2)->mutable_literal()->set_int_value(5);
 
   for (const int first = asked, last = asked + 2; asked < last;) {
     asked = first;  // so the second time is under the first's request ID

@@ -4,4 +4,4 @@ poseidon: 1
 tree: come-home
 root:
   type: MoveToWaypoint
-  ports: { target: { north: 0, east: -20, depth: 0 } }
+  ports: { target: { north: 0, east: -20 }, depth: 0 }

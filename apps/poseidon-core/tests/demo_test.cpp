@@ -12,11 +12,12 @@
 #include <string>
 #include <vector>
 
+#include "marine/platform.hpp"
 #include "poseidon/core/yaml.hpp"
-#include "uuv/platform.hpp"
 
 namespace {
 using namespace poseidon;
+using marine::LocalPosition2D;
 
 std::string slurp(const char* path) {
   std::ifstream file{path};
@@ -41,13 +42,14 @@ T port(const NodeDef& node, const std::string& name, const Type& type) {
 struct Flight {
   Flight(const char* track_path, std::initializer_list<const char*> tree_paths) {
     for (const char* path : tree_paths) {
-      trees.push_back(from_yaml(slurp(path), {{"uuv.Point", type_of<uuv::Point>()}}).value());
+      trees.push_back(
+          from_yaml(slurp(path), {{"marine.LocalPosition2D", type_of<LocalPosition2D>()}}).value());
       flatten(trees.back().root, nodes);
     }
     std::ifstream track{track_path};
     std::string line;
     std::getline(track, line);
-    EXPECT_EQ(line, "time,north,east,depth,node,behavior");
+    EXPECT_EQ(line, "time,nav.position.north,nav.position.east,nav.depth,node,behavior");
     while (std::getline(track, line)) {
       std::ranges::replace(line, ',', ' ');
       std::istringstream row{line};
@@ -56,8 +58,9 @@ struct Flight {
       double depth = 0;
       EXPECT_TRUE(row >> seconds >> north >> east >> depth >> last) << line;
       const NodeDef& behavior = *nodes.at(last);
-      const auto point = port<uuv::Point>(
-          behavior, behavior.ports.contains("target") ? "target" : "center", type_of<uuv::Point>());
+      const auto point =
+          port<LocalPosition2D>(behavior, behavior.ports.contains("target") ? "target" : "center",
+                                type_of<LocalPosition2D>());
       ranges[last].push_back(std::hypot(north - point.north, east - point.east));
     }
   }
