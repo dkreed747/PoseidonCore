@@ -37,7 +37,9 @@ What the nodes take
 It says                                 Do
 ======================================  ============================================================
 ``unknown node type``                   Check the spelling, capitals too. A subtree goes by the name in its
-                                        ``tree`` line, not by its file's, and the file ends in ``.yaml``
+                                        ``tree`` line, not by its file's, and the file ends in ``.yaml``.
+                                        After ``There is`` are types with a longer name: ``MoveToWaypoint`` is
+                                        now ``LocalMoveToWaypoint``, or ``GlobalMoveToWaypoint``
 ``no port``, ``is required``            One mistake often gives both: here ``dept`` for ``depth``
 ``not the float wanted``                Write a number, without a unit, or a key, with its ``$``
 ``which nothing declares``              Check the key's name in :doc:`ports`. The Core also says this when

@@ -48,7 +48,7 @@ class Compiler {
     }
     if (node.manifest == nullptr) {
       errors_.push_back(where + (tree_name(def.type) == def.type
-                                     ? "unknown node type"
+                                     ? "unknown node type" + longer_names(def.type)
                                      : "no such revision is saved here. A headless run and the "
                                        "fallback tree have none"));
     } else {
@@ -87,6 +87,17 @@ class Compiler {
           std::format("the tree has more than {} nodes or {} levels", kMaxNodes, kMaxDepth));
     }
     return room;
+  }
+
+  // The node types that this one is the end of, as when a type was split in two and renamed.
+  [[nodiscard]] std::string longer_names(const std::string& type) const {
+    std::string names;
+    for (const NodeManifest& node : registry_->nodes()) {
+      if (!type.empty() && node.name.ends_with(type)) {
+        names += (names.empty() ? ". There is " : ", ") + node.name;
+      }
+    }
+    return names;
   }
 
   // A Parallel cannot wait for more successes than it has children. No port's check sees both.

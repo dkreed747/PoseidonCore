@@ -354,6 +354,17 @@ TEST_F(EngineTest, CompilerReportsEveryMistake) {
                        registry));
 }
 
+TEST_F(EngineTest, AnUnknownTypeIsAnsweredWithTheLongerNamesThatEndInIt) {
+  registry.add<GoTo>("FarGoTo", "");
+  const auto error = [this](const std::string& type) {
+    return compile({.name = "old", .keys = {}, .root = node(type)}, registry).error();
+  };
+  EXPECT_EQ(error("oTo"),
+            std::vector<std::string>{"node 0 (oTo): unknown node type. There is GoTo, FarGoTo"});
+  EXPECT_EQ(error("Go"), std::vector<std::string>{"node 0 (Go): unknown node type"});
+  EXPECT_EQ(error(""), std::vector<std::string>{"node 0 (): unknown node type"});
+}
+
 TEST_F(EngineTest, CompilerFlattensDepthFirstAndResolvesPorts) {
   const auto tree =
       compile({.name = "ok",
