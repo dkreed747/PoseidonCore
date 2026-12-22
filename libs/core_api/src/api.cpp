@@ -153,12 +153,7 @@ struct Api::State {
     return session.declare_publisher(zenoh::KeyExpr{prefix + suffix}, std::move(options));
   }
 
-  // Declares one operation. A payload that is not its request gets an error reply, and a request
-  // without the two IDs gets INVALID_ARGUMENT, unless the operation is for anyone. An operation
-  // for the holder is refused to every other client while one holds control. Everything else
-  // gets what `handle` fills in. A start or an edit sent again under its request ID gets its first
-  // reply again. The reply is on the operation's own key, so that a query with a wildcard, which
-  // several Cores and several operations answer, gets every answer under its own name.
+  // An operation that a member of this answers.
   template <class Request, class Reply>
   void add(const std::string& suffix, void (State::*handle)(Engine&, const Request&, Reply&),
            From from = From::Client) {
@@ -177,6 +172,12 @@ struct Api::State {
           (subject.*handle)(request, reply);
         });
   }
+  // Declares one operation. A payload that is not its request gets an error reply, and a request
+  // without the two IDs gets INVALID_ARGUMENT, unless the operation is for anyone. An operation
+  // for the holder is refused to every other client while one holds control. Everything else
+  // gets what `handle` fills in. A start or an edit sent again under its request ID gets its first
+  // reply again. The reply is on the operation's own key, so that a query with a wildcard, which
+  // several Cores and several operations answer, gets every answer under its own name.
   template <class Request, class Reply>
   void add(const std::string& suffix, std::function<void(Engine&, const Request&, Reply&)> handle,
            From from = From::Client) {
@@ -294,7 +295,7 @@ struct Api::State {
   }
 
   void save(Engine& /*engine*/, const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply) {
-    worked = true;
+    worked = missions->keeps();
     const bool flies = summary.state() == msg::MISSION_STATE_RUNNING;
     trees.save(request, reply, flies ? summary.library_id() : 0);
   }

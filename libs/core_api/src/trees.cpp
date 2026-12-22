@@ -121,7 +121,7 @@ void Trees::save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply,
   }
 }
 
-Draft* Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusal) {
+const Draft* Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusal) {
   const TreeDef* mission =
       wanted - 1 < saved_.size() ? &library_->trees().at(saved_[wanted - 1].key()) : nullptr;
   if (mission == nullptr) {
@@ -152,7 +152,7 @@ void Trees::get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) {
 
 std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
                                        msg::EditTreeReply& reply) {
-  Draft* mission = draft(request.library_id(), *reply.mutable_header());
+  const Draft* mission = draft(request.library_id(), *reply.mutable_header());
   if (mission == nullptr) {
     return std::nullopt;
   }

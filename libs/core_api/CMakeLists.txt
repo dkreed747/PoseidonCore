@@ -1,5 +1,5 @@
 # The API server: Triton requests over Zenoh, answered on the tick thread. The Core's only user
-# of Zenoh.
+# of Zenoh. Others include `api.hpp`. The headers in `api/` are its parts.
 find_package(zenohc REQUIRED)
 find_package(zenohcxx REQUIRED)
 add_library(core_api STATIC src/api.cpp src/nodes.cpp src/trees.cpp)

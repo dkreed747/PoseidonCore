@@ -21,6 +21,7 @@ struct Draft {
   std::uint32_t revision = 1;  // counts its edits
   std::uint32_t next_id = 1;
 };
+
 // library/* and tree/*: the saved trees, and the draft of each mission that a client has read,
 // edited or started since boot. A library ID names one revision until the Core restarts: its place
 // in the library's list then, from 1, and the next number for what is saved later.
@@ -49,7 +50,7 @@ class Trees {
 
   // The draft of the mission with that library ID, made at its first use. Null, and the reply
   // says why, if no mission has that ID or its subtrees do not expand.
-  Draft* draft(std::uint32_t wanted, msg::ReplyHeader& refusal);
+  const Draft* draft(std::uint32_t wanted, msg::ReplyHeader& refusal);
   // The name of a listed tree.
   [[nodiscard]] const std::string& name(std::uint32_t library_id) const {
     return saved_.at(library_id - 1).name;
