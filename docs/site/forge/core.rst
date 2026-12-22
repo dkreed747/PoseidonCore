@@ -12,6 +12,8 @@ Values
 
 .. doxygenclass:: poseidon::Stored
 
+.. doxygenstruct:: poseidon::Reading
+
 .. doxygentypedef:: poseidon::List
 
 .. doxygentypedef:: poseidon::Record

@@ -22,7 +22,7 @@
 namespace poseidon {
 
 // Bumped on any change that breaks a built plugin. The Core refuses a plugin built for another.
-inline constexpr int kForgeAbi = 12;  // 12: a port read lends a const reference
+inline constexpr int kForgeAbi = 13;  // 13: a port read tells how fresh the value is
 
 struct NodeManifest {
   std::string name;  // the `type:` in a tree

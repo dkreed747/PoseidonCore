@@ -125,8 +125,12 @@ What `successes` does to a `Parallel` of three children:
 
 - A node reaches only its own ports. A port is bound to a literal, a mission key, or a world key
   that an Io declares. `EngineTest.CompilerReportsEveryMistake`
-- `ctx.input` returns null for a key never written, and for telemetry older than its `max_age_s`.
+- A port reads nothing from a key never written, and from telemetry older than its `max_age_s`. If
+  the port needs a value, the node fails with a fault that names the key and its age.
   `EngineTest.StaleTelemetryReadsAsUnsetAndBadSamplesAreFaults`
+- `port.sample(ctx)` tells the two apart, and gives a value's age and the tick it was written in.
+  A failsafe has neither, as nobody wrote it. A key that a resumed mission gets back counts as
+  written when the mission resumes. `Freshness.*`
 - A read lends the value until the tick ends. It stays as it was read, even when its key is written
   again in the same tick. A node that wants it in a later tick keeps a copy.
   `Engine.ALentValueStaysAsItIsUntilTheTickEnds`
