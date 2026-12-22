@@ -6,6 +6,8 @@
 #                 mid-mission finds it, reports it and flies the fallback tree. Its `library/`
 #                 keeps every saved revision of a mission
 #   restart       `idle` makes such a Core wait for a command instead
+#   plugins       the folder of plugins to load, by its name beside the default one, `plugins`.
+#                 `surface` has a surface vehicle's: see surface.yaml
 #   track         the telemetry keys a headless flight records, a list, see docs/platform.md
 core:
   id: 7c3e1a52-4b8d-4f0e-9a61-d2f5c8b7e394
