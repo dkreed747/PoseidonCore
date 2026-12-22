@@ -40,15 +40,15 @@ class State:
 
 @dataclass
 class Setpoints:
-    """What the Core wants. NaN is not commanded: the platform holds what it has."""
+    """What the Core wants. As made it is the stop: at the surface, the heading held (NaN)."""
 
     heading: float = math.nan
-    speed: float = math.nan
-    depth: float = math.nan
+    speed: float = 0.0
+    depth: float = 0.0
     payload: bool = False
 
 
-STOP = Setpoints(speed=0.0, depth=0.0)
+STOP = Setpoints()
 
 
 class Vehicle:
@@ -67,7 +67,7 @@ class Vehicle:
         self.clock = time.monotonic  # not the world's: that may run slower than the Core
         self.heard = -math.inf  # when the Core last spoke
         self.setpoints = STOP
-        self.heading = self.depth = math.nan  # held while none is commanded
+        self.heading = math.nan  # the vehicle's when one was last commanded, held while none is
 
     @property
     def silent(self):
@@ -90,8 +90,11 @@ class Vehicle:
         self.payload = wanted.payload
         self.connected = state.depth < RADIO_DEPTH
 
-        self.heading = next(filter(math.isfinite, (wanted.heading, self.heading, state.heading)))
-        self.depth = next(filter(math.isfinite, (wanted.depth, self.depth, state.depth)))
+        steered = math.isfinite(wanted.heading)
+        if steered or math.isnan(self.heading):
+            self.heading = state.heading
+        heading_to = wanted.heading if steered else self.heading
+        depth = wanted.depth if math.isfinite(wanted.depth) else 0.0
         speed = min(max(0.0, wanted.speed), MAX_SPEED) if math.isfinite(wanted.speed) else 0.0
 
         heading = math.radians(state.heading)
@@ -100,9 +103,9 @@ class Vehicle:
         # Stopped, the thrusters are off and the vehicle drifts with the water.
         surge = (0.0 if speed == 0 else
                  DAMPING * speed + DRAG * speed**2 + SPEED_GAIN * (speed - ahead))
-        turn = clamp(math.remainder(self.heading - state.heading, 360), TURN_LIMIT)
+        turn = clamp(math.remainder(heading_to - state.heading, 360), TURN_LIMIT)
         yaw = TURN_GAIN * turn - TURN_DAMPING * state.turn_rate
-        dive = clamp(DIVE_GAIN * (max(self.depth, SURFACE) - state.depth), DIVE_RATE)
+        dive = clamp(DIVE_GAIN * (max(depth, SURFACE) - state.depth), DIVE_RATE)
         heave = HEAVE_GAIN * (dive - state.v_down)
 
         watts = self.hotel_w + self.payload_w * self.payload + self.propulsion_w * speed**3

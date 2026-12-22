@@ -69,6 +69,8 @@ class Engine final : public Ingest {
   Engine& operator=(const Engine&) = delete;
   Engine(Engine&&) = delete;
   Engine& operator=(Engine&&) = delete;
+  // Stops what is running and sends once more, so the last thing every Io hears is that nobody
+  // commands.
   ~Engine() override;
 
   // Telemetry from any thread. The latest sample per key is latched at the next tick, where a
@@ -129,6 +131,7 @@ class Engine final : public Ingest {
     bool begun = false;  // it, or a node below it, may hold progress that forget would clear
   };
 
+  void send();  // to every Io. A throw is a fault, and the others still have theirs
   static Live make(const Tree::Node& node);
   static std::vector<Live> make(const Tree& tree);
   static void restore(const Tree& tree, std::vector<Live>& live, const Progress& from);

@@ -90,7 +90,7 @@ inline Keys nav() {
 }
 
 // While nobody commands a speed, an Io stops the vehicle. What it does without a heading is its
-// choice: `sim` and `holoocean` hold the one the vehicle has.
+// choice.
 inline Keys autopilot() {
   return {
       .telemetry = {poseidon::telemetry(

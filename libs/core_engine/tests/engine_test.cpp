@@ -591,6 +591,15 @@ TEST_F(EngineTest, AStopBetweenTwoTicksReleasesEveryCommandBeforeTheNextSend) {
   EXPECT_EQ(platform.speed, std::nullopt);
 }
 
+TEST_F(EngineTest, AStopLeavesTheTelemetry) {
+  platform.silent = true;  // so that only its first report can be read
+  start(node("Drive", {{"runs", true}}));
+  tick();
+  engine.stop();
+  start(node("Sees", {{"pos", Ref{"example.pos"}}}));
+  EXPECT_EQ(tick(), Status::Success);
+}
+
 TEST_F(EngineTest, WhatATreeCommandsInItsLastTickIsSentOnce) {
   start(node("Drive", {{"runs", false}}));
   EXPECT_EQ(tick(), Status::Success);
@@ -616,14 +625,26 @@ TEST_F(EngineTest, ACommandThatAFlyingTreeStopsWritingIsReleasedAfterItsMaxAge) 
   EXPECT_EQ(platform.speed, 3.0);
 }
 
+TEST_F(EngineTest, AnEngineThatEndsTellsEveryIoThatNobodyCommands) {
+  const auto end_after_a_tick = [this](bool runs) {
+    Engine brief{registry};
+    brief.start(compiled(node("Drive", {{"runs", runs}})));
+    brief.tick(0.1);
+    EXPECT_EQ(platform.speed, 3.0);
+  };
+  end_after_a_tick(true);  // the Core is told to end while a mission flies
+  EXPECT_EQ(platform.speed, std::nullopt);
+  end_after_a_tick(false);  // a headless flight ends with its mission
+  EXPECT_EQ(platform.speed, std::nullopt);
+}
+
 // docs: safe
 // Decides what is safe while nobody commands the thruster: it stops.
 class Thruster : public Io {
  public:
   explicit Thruster(double& force) : force_{&force} {}
   void send(const Commands& commands) override {
-    const Value* wanted = commands.get("example.force");
-    *force_ = wanted != nullptr ? std::get<double>(*wanted) : 0;
+    *force_ = commands.value_or("example.force", 0.0);
   }
 
  private:

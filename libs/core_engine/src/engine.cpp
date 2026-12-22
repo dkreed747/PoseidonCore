@@ -96,7 +96,20 @@ Engine::Engine(const Registry& registry, EventSink sink,
   }
 }
 
-Engine::~Engine() { stop(); }
+Engine::~Engine() {
+  stop();
+  send();
+}
+
+void Engine::send() {
+  for (const std::unique_ptr<Io>& output : ios_) {
+    try {
+      output->send(board_);
+    } catch (...) {
+      events_.emplace_back(Fault{.node = {}, .what = what()});
+    }
+  }
+}
 
 void Engine::push(std::string_view key, Value value) {
   const std::scoped_lock lock{mutex_};
@@ -312,13 +325,7 @@ std::optional<Status> Engine::tick(double now) {
     }
   }
 
-  for (const std::unique_ptr<Io>& output : ios_) {
-    try {
-      output->send(board_);
-    } catch (...) {
-      events_.emplace_back(Fault{.node = {}, .what = what()});
-    }
-  }
+  send();
 
   if (sink_) {
     sink_(now, events_);

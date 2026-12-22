@@ -151,16 +151,13 @@ class HoloOcean final : public poseidon::Io {
     Setpoints wanted;
     // A setpoint that is not a number counts as not commanded.
     const auto take = [&commands](std::string_view key, double& setpoint) {
-      const Value* value = commands.get(key);
-      if (value != nullptr && std::isfinite(std::get<double>(*value))) {
-        setpoint = std::get<double>(*value);
-      }
+      const double value = commands.value_or(key, setpoint);
+      setpoint = std::isfinite(value) ? value : setpoint;
     };
     take("autopilot.heading", wanted.heading);
     take("autopilot.speed", wanted.speed);
     take("autopilot.depth", wanted.depth);
-    const Value* payload = commands.get("payload.enable");
-    wanted.payload = payload != nullptr && std::get<bool>(*payload);
+    wanted.payload = commands.value_or("payload.enable", wanted.payload);
     command(wanted);
   }
 

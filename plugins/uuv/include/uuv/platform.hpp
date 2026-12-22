@@ -7,7 +7,7 @@
 namespace uuv {
 
 // How deep the vehicle is, and the setpoint. While nobody commands a depth, an Io goes to
-// one that is safe, which it chooses: `sim` and `holoocean` surface.
+// one that is safe, which it chooses.
 inline marine::Keys depth() {
   return {.telemetry = {poseidon::telemetry("nav.depth", poseidon::Type::Float,
                                             "Metres, 0 is the surface", marine::kMaxAge)},

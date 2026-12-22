@@ -111,8 +111,11 @@ chooses and says in its own document.
 | `autopilot.depth` | Goes to a depth that is safe | Surface |
 | `autopilot.heading` | Chooses | Hold the heading the vehicle has |
 
-- `commands.get(key)` is null then. That is so 1 s after a flying tree last wrote the key, and for
-  every key in the first tick after a stop, or after a tree that ended with none to follow it.
+- In `send`, `commands.value_or("autopilot.speed", 0.0)` is the setpoint, or 0 while nobody commands
+  it. `commands.get(key)` is null then, so it needs a test before each use.
+- Nobody commands a key 1 s after a flying tree last wrote it, and nobody commands any key from the
+  first tick after a stop, or after a tree that ended with none to follow it.
+- A Core that ends in order calls `send` once more, with nobody commanding. One that is killed cannot.
 - In both, each command is safe on its own. A heading without a speed turns the vehicle on the spot,
   and a speed without a depth drives it at the surface.
 - In both, a setpoint that is not a finite number counts as not commanded.

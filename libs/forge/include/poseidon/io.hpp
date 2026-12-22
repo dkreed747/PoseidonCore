@@ -46,8 +46,17 @@ class Ingest {
 class Commands {
  public:
   virtual ~Commands() = default;
-  // Null while nobody commands it. What the platform does then is the Io's to say.
+  // Null while nobody commands it, which is so in every idle tick: test it before each use. For an
+  // Io that must tell the two apart. Any other uses value_or.
   [[nodiscard]] virtual const Value* get(std::string_view key) const = 0;
+  // What is commanded, as plain C++, or `safe` while nobody commands it. `safe` has the key's type:
+  // for a float, 0.0 and not 0.
+  //   motor_.run(commands.value_or("example.speed", 0.0));
+  template <class T>
+  [[nodiscard]] T value_or(std::string_view key, T safe) const {
+    const Value* value = get(key);
+    return value != nullptr ? from_value<T>(*value) : safe;
+  }
   [[nodiscard]] virtual double now() const = 0;
 };
 

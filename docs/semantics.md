@@ -145,6 +145,8 @@ What `successes` does to a `Parallel` of three children:
   written. `EngineTest.AStopBetweenTwoTicksReleasesEveryCommandBeforeTheNextSend`
 - When a tree ends and none follows, what it wrote in its last tick is still sent in that tick. The
   next `send` finds nothing. `EngineTest.WhatATreeCommandsInItsLastTickIsSentOnce`
+- An engine that ends stops its tree and sends once more, so every Io hears that nobody commands.
+  `EngineTest.AnEngineThatEndsTellsEveryIoThatNobodyCommands`
 - What the platform does with a command that nobody commands is its Io's to decide. An Io that throws
   is a fault, and the others still have their `send`.
   `Engine.AnIoThatThrowsWhileMakingItselfSafeIsAFaultAndTheNextIoIsStillSafe`

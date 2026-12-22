@@ -391,6 +391,7 @@ class Out : detail::Fixed {
   Out(Node* node, const std::string& name, const std::string& description, const Key& key)
       : index_{node->declare(out(name, type_of<T>(), description, key))} {}
 
+  // Not in on_stop, whose ReadContext does not fit here: stop writing, and the Io makes it safe.
   void set(TickContext& ctx, const T& value) const { ctx.output(index_, value); }
 
  private:
