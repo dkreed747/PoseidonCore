@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <exception>
 #include <expected>
+#include <string>
 #include <utility>
 #include <variant>
 
@@ -171,8 +172,9 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
            "an edit has at most 256 ops");
     return std::nullopt;
   }
+  std::size_t room = kMaxNodes;  // for all that the ops add, also what a later one takes away
   for (const msg::EditOp& change : request.ops()) {
-    if (const std::string wrong = apply(next, change, reply); !wrong.empty()) {
+    if (const std::string wrong = apply(next, change, room, reply); !wrong.empty()) {
       refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT, wrong);
       reply.clear_assigned();
       return std::nullopt;
@@ -208,8 +210,10 @@ std::string Trees::inlined(NodeDef& node) const {
   return {};
 }
 
-// One op on the draft. Returns what is wrong with it, or nothing.
-std::string Trees::apply(Draft& next, const msg::EditOp& change, msg::EditTreeReply& reply) const {
+// One op on the draft. An insert uses up `room`, in nodes. Returns what is wrong with it, or
+// nothing.
+std::string Trees::apply(Draft& next, const msg::EditOp& change, std::size_t& room,
+                         msg::EditTreeReply& reply) const {
   NodeDef& root = next.def.root;
   if (change.has_set()) {
     NodeDef* node = find(root, change.set().node());
@@ -236,13 +240,16 @@ std::string Trees::apply(Draft& next, const msg::EditOp& change, msg::EditTreeRe
     if (const std::string wrong = inlined(*node); !wrong.empty()) {
       return "insert: " + wrong;
     }
+    if (!fits(*node, room) && room == 0) {
+      return "insert: an edit adds at most " + std::to_string(kMaxNodes) + " nodes";
+    }
     number(*node, next, reply.mutable_assigned());
     const std::size_t position =
         std::min<std::size_t>(change.insert().position(), parent->children.size());
     parent->children.insert(parent->children.begin() + static_cast<std::ptrdiff_t>(position),
                             *std::move(node));
     // Checked here and not left to the compiler, so that no later op walks an oversize tree.
-    if (std::size_t room = kMaxNodes; !fits(root, room)) {
+    if (std::size_t most = kMaxNodes; !fits(root, most)) {
       return "insert: the tree would be too large or too deep";
     }
   } else if (!change.has_remove() || !remove(root, change.remove().node())) {

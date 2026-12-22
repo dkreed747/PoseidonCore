@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <memory>
 #include <string_view>
 #include <thread>
 #include <variant>
@@ -33,15 +34,14 @@ class Linger : public poseidon::Action {
 // An action whose every tick takes three and a half periods.
 class Slow : public poseidon::Action {
  public:
-  poseidon::Status on_tick(poseidon::TickContext& /*ctx*/) override {
+  poseidon::Status on_tick(poseidon::TickContext& ctx) override {
+    lamp_.set(ctx, true);
     std::this_thread::sleep_for(std::chrono::milliseconds{350});
     return poseidon::Status::Running;
   }
-  void on_stop(poseidon::ReadContext& /*ctx*/, poseidon::StopReason /*why*/) override {
-    std::ofstream{"stopped"} << "a test looks for this file";
-  }
 
  private:
+  poseidon::Out<bool> lamp_{this, "lamp", "", poseidon::Ref{"example.lamp"}};
   // A port whose check takes as many milliseconds as its value, and never returns for 13. The Core
   // asks it on the API's thread.
   poseidon::In<int> trap_{
@@ -52,6 +52,21 @@ class Slow : public poseidon::Action {
         std::this_thread::sleep_for(std::chrono::milliseconds{std::get<std::int64_t>(value)});
         return std::string_view{};
       }};
+};
+
+// The vehicle's side. It leaves a file once nobody commands its lamp any more.
+class Lamp : public poseidon::Io {
+ public:
+  void send(const poseidon::Commands& commands) override {
+    const bool lit = commands.value_or("example.lamp", false);
+    if (lit_ && !lit) {
+      std::ofstream{"stopped"} << "a test looks for this file";
+    }
+    lit_ = lit;
+  }
+
+ private:
+  bool lit_ = false;
 };
 
 // A node that cannot even be made: its constructor ends the process.
@@ -83,6 +98,13 @@ POSEIDON_PLUGIN(registry) {
                 .description = "Declares a port its manifest does not list.",
                 .ports = {},
                 .make = poseidon::make<Mislabelled>});
+  registry.add({.name = "Lamp",
+                .description = "A lamp.",
+                .telemetry = {},
+                .commands = {poseidon::command("example.lamp", poseidon::Type::Bool, "", 1)},
+                .make = [](poseidon::Ingest&, const poseidon::Settings&) {
+                  return std::make_unique<Lamp>();
+                }});
   registry.add<Hang>("Hang", "Never returns from its first tick.");
   registry.add<Linger>("Linger", "Never returns from its stop.");
   registry.add<Slow>("Slow", "Takes 0.35 s a tick.");

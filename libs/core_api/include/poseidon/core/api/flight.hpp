@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <variant>
@@ -67,6 +68,8 @@ class Flight {
                                bool active);
   // As of the last command or tick.
   [[nodiscard]] const msg::Summary& summary() const { return summary_; }
+  // The summary, and the status of every node a reader of all the events so far would know.
+  void show(msg::GetMissionStateReply& reply) const;
   // The name of the mission last started, empty if none was.
   [[nodiscard]] const std::string& mission() const { return name_; }
 
@@ -85,9 +88,10 @@ class Flight {
   [[nodiscard]] const Shown& shown(std::size_t index) const;
 
   std::array<std::vector<Shown>, 2> shapes_;  // of the mission, of the fallback tree
-  std::vector<Shown> edited_;    // of the mission once the engine reports the edit it has taken
-  msg::Summary summary_;         // also the record of the mission's state
-  msg::ChangeEventBatch batch_;  // the events since the last tick
+  std::vector<Shown> edited_;  // of the mission once the engine reports the edit it has taken
+  std::map<std::uint32_t, msg::NodeStatus> statuses_;  // by node ID, as the events told them
+  msg::Summary summary_;                               // also the record of the mission's state
+  msg::ChangeEventBatch batch_;                        // the events since the last tick
   std::string name_;
   std::string commander_;  // the client whose command last changed the mission
   bool changed_ = false;
