@@ -1,0 +1,10 @@
+# Drives to a point three metres down, then to a second one, and stops there.
+poseidon: 1
+tree: first
+root:
+  type: Sequence
+  children:
+    - type: MoveToWaypoint
+      ports: { target: { north: 40, east: 20 }, depth: 3, speed: 1.5 }
+    - type: MoveToWaypoint
+      ports: { target: { north: 0, east: 40 }, depth: 3 }

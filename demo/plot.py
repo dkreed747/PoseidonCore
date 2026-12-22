@@ -33,7 +33,10 @@ behaviors = list(dict.fromkeys(row["behavior"] for row in rows))
 
 
 def flat(node):
-    """The mission's nodes by id, which is depth-first order."""
+    """The mission's nodes by id, which is depth-first order. Without the ports that are bound to a
+    key, whose value the mission does not say."""
+    node["ports"] = {name: value for name, value in node.get("ports", {}).items()
+                     if not str(value).startswith("$")}
     return [node] + [each for child in node.get("children", []) for each in flat(child)]
 
 
@@ -43,7 +46,13 @@ if platform_path:  # the fallback tree's ids go on from the mission's
         fallback = yaml.safe_load(file).get("core", {}).get("fallback")
     if fallback:
         with open(os.path.join(os.path.dirname(platform_path[0]), fallback)) as file:
-            nodes += flat(yaml.safe_load(file)["root"])
+            home = flat(yaml.safe_load(file)["root"])
+        # A subtree in it was flown as the nodes it stands for, which the file does not have. Then
+        # the ids are not the file's, and its targets are not drawn.
+        flown = {int(row["node"]): row["behavior"] for row in rows if row["behavior"]}
+        if all(node < len(nodes + home) and (nodes + home)[node]["type"] == name
+               for node, name in flown.items()):
+            nodes += home
 plt.rcParams.update({"font.size": 10, "text.color": INK, "axes.labelcolor": MUTED,
                      "axes.edgecolor": GRID, "xtick.color": MUTED, "ytick.color": MUTED})
 heights = [4, 1.4, 1] if depth else [4, 1.4]
@@ -59,7 +68,7 @@ def at(point):
 
 # What the mission asked for: each node's target point, or its area.
 for node in nodes:
-    ports = node.get("ports", {})
+    ports = node["ports"]
     point = at(ports.get("target") or ports.get("center"))
     if point:
         chart.plot(point[1], point[0], marker="+", color=MUTED, markersize=9, linestyle="none")
@@ -86,7 +95,8 @@ start = 0
 for end in range(1, len(rows) + 1):
     if end == len(rows) or rows[end]["node"] != rows[start]["node"]:
         name = rows[start]["behavior"]
-        ports = nodes[int(rows[start]["node"])].get("ports", {})
+        node = int(rows[start]["node"])
+        ports = nodes[node]["ports"] if node < len(nodes) else {}
         style = {"color": COLORS[behaviors.index(name) % len(COLORS)], "linewidth": 2,
                  "solid_capstyle": "round", "zorder": 10 - start / len(rows)}
         span = slice(max(start - 1, 0), end)

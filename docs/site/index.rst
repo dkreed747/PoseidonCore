@@ -2,7 +2,19 @@ Poseidon
 ========
 
 A behavior-tree autonomy runtime for robots. The Core flies a mission: a tree of behaviors, checks
-and platform commands. You add your own as plugins, in C++, against one small library called Forge.
+and platform commands, written in a file. You add your own as plugins, in C++, against one small
+library called Forge.
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Write a mission
+
+   guide/mission
+   guide/ports
+   guide/composites
+   guide/subtrees
+   guide/fallback
+   guide/refusals
 
 .. toctree::
    :maxdepth: 1
