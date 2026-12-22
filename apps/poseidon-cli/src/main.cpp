@@ -128,14 +128,14 @@ struct Cli {
       return prefix;
     }
     std::string names;
+    msg::GetIdentityReply chosen;
     int matches = 0;
     for (const msg::GetIdentityReply& found : client.cores(wanted)) {
       const std::string& called = found.participant_name();
       const std::string uuid = uuid_text(found.participant_id());
       names += std::format(" {} ({})", called, uuid);
       if (wanted.empty() || wanted == called || wanted == uuid) {
-        name = called;
-        prefix = poseidon::triton::key_prefix(found);
+        chosen = found;
         ++matches;
       }
     }
@@ -153,6 +153,8 @@ struct Cli {
       throw std::runtime_error("$ZENOH_CONFIG lists several Cores. Choose one with --core. Only" +
                                names + " answers");
     }
+    name = chosen.participant_name();
+    prefix = poseidon::triton::key_prefix(chosen);
     return prefix;
   }
 
@@ -217,7 +219,7 @@ struct Cli {
   msg::ResultCode allowed = msg::RESULT_CODE_OK;  // a refusal `call` hands back to its caller
   std::string wanted;                             // --core
   std::string prefix;
-  std::string name;  // of the Core with that prefix
+  std::string name;  // of the Core with that prefix. Empty until one is chosen
 };
 
 // The state of the mission in one line.
@@ -538,8 +540,8 @@ int stop(Cli& cli, Args /*args*/) {
         cli.call<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop", {}, kCommand);
     cli.say() << (reply.outcome() == msg::OUTCOME_APPLIED ? "stopped\n" : "nothing is running\n");
   } catch (const std::runtime_error& error) {  // a Core whose API hangs stops, and cannot say so
-    throw std::runtime_error(std::string{error.what()} + ". " + cli.name +
-                             " may have stopped all the same: 'poseidon watch' shows it");
+    throw std::runtime_error(std::string{error.what()} +
+                             ". It may have stopped all the same: 'poseidon watch' shows it");
   }
   return 0;
 }
@@ -930,12 +932,13 @@ int main(int argc, char** argv) {
     }
     return help ? 0 : 2;
   }
+  std::optional<Cli> cli;
   try {
-    Cli cli;
-    cli.wanted = wanted;
-    return command->run(cli, std::span{args}.subspan(1));
+    cli.emplace().wanted = wanted;
+    return command->run(*cli, std::span{args}.subspan(1));
   } catch (const std::exception& error) {
-    std::cerr << "poseidon: " << error.what() << '\n';
+    const bool chosen = cli && !cli->name.empty();
+    std::cerr << "poseidon: " << (chosen ? cli->name + ": " : "") << error.what() << '\n';
     return 1;
   }
 }

@@ -160,7 +160,7 @@ TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
   EXPECT_EQ(done("start demo"), "auv1: demo is already running\n");
   const auto [busy, why] = poseidon("start hop");
   EXPECT_EQ(busy, 1);
-  EXPECT_EQ(why, "poseidon: refused, busy: another mission is running\n");
+  EXPECT_EQ(why, "poseidon: auv1: refused, busy: another mission is running\n");
   // `watch` never ends by itself. It opens with the state and the nodes as they are, which it was
   // not there to see change, then prints what it is sent.
   const auto [killed, watched] = poseidon("watch & sleep 2; kill $!; wait $!");
@@ -212,7 +212,7 @@ TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
   EXPECT_NE(here, there);
   const auto [refused, why] = poseidon("set demo 4 speed=1");
   EXPECT_EQ(refused, 1);
-  EXPECT_TRUE(why.starts_with("poseidon: refused, permission denied: ")) << why;
+  EXPECT_TRUE(why.starts_with("poseidon: auv1: refused, permission denied: ")) << why;
   EXPECT_EQ(poseidon("pass " + there).first, 1);  // only the holder passes control on
   EXPECT_TRUE(done("state").ends_with("\ncontrol is with station " + there + "\n"));
   EXPECT_EQ(done("stop"), "auv1: stopped\n");
@@ -254,7 +254,7 @@ TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
   EXPECT_EQ(done("tree slip"),
             "slip revision 1\n1 MoveToWaypoint sped=? speed=\"fast\" (does not fit float)\n");
   EXPECT_EQ(poseidon("set slip 1 sped speed")
-                .second.find("poseidon: refused, validation failed: "
+                .second.find("poseidon: auv1: refused, validation failed: "
                              "node 1 (MoveToWaypoint): port 'target'"),
             0);
   EXPECT_EQ(
@@ -289,7 +289,7 @@ TEST_F(CliTest, KeepsEveryRevisionOfAMissionAndStartsAnyOfThem) {
   EXPECT_EQ(done("state"), old + " succeeded, 0 faults\n");  // not the newest, so by its hash
   // A hash names what was saved. Edited, it is that no more.
   EXPECT_TRUE(done("set " + old + " 1 speed=2").starts_with("auv1: hop is at revision 2\n"));
-  EXPECT_EQ(poseidon("start " + old).second.find("poseidon: " + old + " was edited"), 0);
+  EXPECT_EQ(poseidon("start " + old).second.find("poseidon: auv1: " + old + " was edited"), 0);
   EXPECT_EQ(done("start hop"), "auv1: hop started\n");
 }
 
@@ -302,7 +302,8 @@ TEST_F(CliTest, PrintsAnIntTooLargeForItsPortAndSaysTheRange) {
   EXPECT_EQ(await("tree large", "large"),
             "large revision 1\n1 Count n=99999999999 (does not fit int)\n");
   const std::string refused =
-      "poseidon: refused, validation failed: node 1 (Count): port 'n' holds 99999999999, not an "
+      "poseidon: auv1: refused, validation failed: node 1 (Count): port 'n' holds 99999999999, not "
+      "an "
       "int from -2147483648 to 2147483647";
   EXPECT_TRUE(poseidon("start large").second.starts_with(refused));
   EXPECT_TRUE(poseidon("set large 1 n=99999999999").second.starts_with(refused));
@@ -344,7 +345,8 @@ TEST_F(CliTest, SetsOnlyTheFieldsNamed) {
   // A field left out would be a guess where the node holds no value of its own.
   EXPECT_TRUE(done("set signs 1 sign").ends_with("\n1 Post\n"));
   const std::string why =
-      "poseidon: port 'sign' is not set on this node, so there are no other fields to keep. Write "
+      "poseidon: auv1: port 'sign' is not set on this node, so there are no other fields to keep. "
+      "Write "
       "every field of sign.Sign: text, at, next\n";
   EXPECT_EQ(poseidon("set signs 1 'sign={text: go}'"), std::pair(1, why));
   EXPECT_EQ(poseidon("set signs 1 'sign={text: go, at: {x: 5}, next: ~}'"), std::pair(1, why));
@@ -370,9 +372,9 @@ TEST_F(CliTest, InsertsOneRevisionOfASubtree) {
 // get, change, save, start, and the newest is still that after a restart.
 TEST_F(CliTest, SavesAMissionAndStartsIt) {
   const std::string file = CLI_DIR "/hop-again.yaml";
-  EXPECT_EQ(
-      poseidon("save " CLI_DIR "/trees/hop.yaml").second.find("poseidon: refused, not writable"),
-      0);
+  EXPECT_EQ(poseidon("save " CLI_DIR "/trees/hop.yaml")
+                .second.find("poseidon: auv1: refused, not writable"),
+            0);
   std::filesystem::remove_all(CLI_DIR "/state/library");
   core.reset();
   core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
@@ -388,7 +390,7 @@ TEST_F(CliTest, SavesAMissionAndStartsIt) {
   EXPECT_EQ(await("get hop", "poseidon: 1\ntree: hop\n"), text);
   EXPECT_EQ(done("get " + revision.str(1)), text);
   EXPECT_EQ(poseidon("get hop@")
-                .second.find("poseidon: several revisions are 'hop@': " + revision.str(1)),
+                .second.find("poseidon: auv1: several revisions are 'hop@': " + revision.str(1)),
             0);
   EXPECT_EQ(done("start hop"), "auv1: hop started\n");
 
@@ -399,7 +401,7 @@ TEST_F(CliTest, SavesAMissionAndStartsIt) {
   EXPECT_EQ(poseidon("save " CLI_DIR "/nowhere.yaml").second,
             "poseidon: cannot read " CLI_DIR "/nowhere.yaml\n");
   EXPECT_EQ(poseidon("save " CLI_DIR "/trees/slip.yaml")
-                .second.find("poseidon: refused, validation failed: "),
+                .second.find("poseidon: auv1: refused, validation failed: "),
             0);
   EXPECT_EQ(poseidon("get slip").first, 1);
 }
@@ -425,7 +427,7 @@ TEST_F(CliTest, StartsNoOlderRevisionOfAFileThatIsNoTree) {
   const std::string old = done("trees").substr(12, 10);
   serve("north.yaml", "poseidon: 1\ntree: hop\nroots" + root);
   const std::string refused = poseidon("start hop").second;
-  EXPECT_EQ(refused.find("poseidon: refused, validation failed: "), 0) << refused;
+  EXPECT_EQ(refused.find("poseidon: auv1: refused, validation failed: "), 0) << refused;
   EXPECT_NE(refused.find("roots"), std::string::npos) << refused;
   EXPECT_EQ(poseidon("get hop").first, 1);
   // Another typo is a change of the file too, so it is not what a client saved over the first.
@@ -460,47 +462,52 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
   }
   const std::array<std::pair<const char*, const char*>, 26> refused{{
       {"set hop 1 speed=-3",
-       "poseidon: refused, validation failed: node 1 (MoveToWaypoint): port "
+       "poseidon: auv1: refused, validation failed: node 1 (MoveToWaypoint): port "
        "'speed' must be a number above zero"},
       {"set hop 1 depth=-1",
-       "poseidon: refused, validation failed: node 1 (MoveToWaypoint): "
+       "poseidon: auv1: refused, validation failed: node 1 (MoveToWaypoint): "
        "port 'depth' must be at or below the surface"},
       {"set hop 1 'target={north: 1, depth: 5}'",
-       "poseidon: port 'target' holds a field 'depth', not one of marine.LocalPosition2D: north, "
+       "poseidon: auv1: port 'target' holds a field 'depth', not one of marine.LocalPosition2D: "
+       "north, "
        "east"},
       {"set hop 1 target=[30,20]",
-       "poseidon: port 'target' holds a list, not the marine.LocalPosition2D wanted"},
-      {"set hop 1 speed=.nan", "poseidon: refused, validation failed: "},
-      {"set hop 1 speed=.inf", "poseidon: refused, validation failed: "},
-      {"set hop 1 speed=fast", "poseidon: port 'speed' holds \"fast\", not the float wanted"},
-      {"set hop 1 sped=2", "poseidon: 'MoveToWaypoint' has no port 'sped'. `poseidon nodes`"},
-      {"set hop 1 sped", "poseidon: 'MoveToWaypoint' has no port 'sped'. `poseidon nodes`"},
-      {"set hop 1 target={north: 60}", "poseidon: port 'target' is no value: "},
+       "poseidon: auv1: port 'target' holds a list, not the marine.LocalPosition2D wanted"},
+      {"set hop 1 speed=.nan", "poseidon: auv1: refused, validation failed: "},
+      {"set hop 1 speed=.inf", "poseidon: auv1: refused, validation failed: "},
+      {"set hop 1 speed=fast", "poseidon: auv1: port 'speed' holds \"fast\", not the float wanted"},
+      {"set hop 1 sped=2", "poseidon: auv1: 'MoveToWaypoint' has no port 'sped'. `poseidon nodes`"},
+      {"set hop 1 sped", "poseidon: auv1: 'MoveToWaypoint' has no port 'sped'. `poseidon nodes`"},
+      {"set hop 1 target={north: 60}", "poseidon: auv1: port 'target' is no value: "},
       {"set hop 1 'target={north: 1}' 'target={east: 2}'",
-       "poseidon: port 'target' is given twice"},
+       "poseidon: auv1: port 'target' is given twice"},
       {"insert demo 3 end MoveToWaypoint 'target={north: 1}' 'target={east: 2}'",
-       "poseidon: port 'target' is given twice"},
+       "poseidon: auv1: port 'target' is given twice"},
       {"set slip 1 'target={north: 4}'",
-       "poseidon: port 'target' is not set on this node, so there are no other fields to keep. "
+       "poseidon: auv1: port 'target' is not set on this node, so there are no other fields to "
+       "keep. "
        "Write every field of marine.LocalPosition2D: north, east\n"},
       {"set demo 4 'target=$nav.position' && " POSEIDON " set demo 4 'target={north: 4}'",
        "auv1: demo is at revision 2\n4 MoveToWaypoint depth=5.0 speed=1.5 target=$nav.position\n"
-       "poseidon: port 'target' is bound to $nav.position, so there are no other fields to keep. "
+       "poseidon: auv1: port 'target' is bound to $nav.position, so there are no other fields to "
+       "keep. "
        "Write every field of marine.LocalPosition2D: north, east\n"},
       {"set hop 1 'target={north: 1, up: 2}'",
-       "poseidon: port 'target' holds a field 'up', not one of marine.LocalPosition2D: north, "
+       "poseidon: auv1: port 'target' holds a field 'up', not one of marine.LocalPosition2D: "
+       "north, "
        "east"},
-      {"set hop 9 speed=2", "poseidon: 'hop' has no node 9. `poseidon tree` has them"},
+      {"set hop 9 speed=2", "poseidon: auv1: 'hop' has no node 9. `poseidon tree` has them"},
       {"insert demo 3 end Within 'band={hi: 2}'",
-       "poseidon: port 'band' holds a field 'hi', not one of example.Band: low, high"},
-      {"insert demo 3 end Within 'band={low: [}'", "poseidon: port 'band' is no value: "},
-      {"insert demo 3 end Whitin value=1", "poseidon: no node type 'Whitin'. `poseidon nodes`"},
+       "poseidon: auv1: port 'band' holds a field 'hi', not one of example.Band: low, high"},
+      {"insert demo 3 end Within 'band={low: [}'", "poseidon: auv1: port 'band' is no value: "},
+      {"insert demo 3 end Whitin value=1",
+       "poseidon: auv1: no node type 'Whitin'. `poseidon nodes`"},
       {"insert hop 1 edn Loiter", "poseidon: 'edn' is not a position"},
-      {"tree nowhere", "poseidon: no saved tree is 'nowhere'"},
+      {"tree nowhere", "poseidon: auv1: no saved tree is 'nowhere'"},
       {"remove hop one", "poseidon: 'one' is not a node ID"},
       {"pass me", "poseidon: not a lowercase UUID: 'me'"},
-      {"start nowhere", "poseidon: no saved tree is 'nowhere'"},
-      {"start LoiterFor", "poseidon: refused, wrong kind: 'LoiterFor' is a subtree"},
+      {"start nowhere", "poseidon: auv1: no saved tree is 'nowhere'"},
+      {"start LoiterFor", "poseidon: auv1: refused, wrong kind: 'LoiterFor' is a subtree"},
       {"--core auv2 trees", "poseidon: no Core is 'auv2'. There is auv1 (5b0c7a2e-"},
   }};
   for (const auto& [arguments, why] : refused) {
@@ -528,6 +535,12 @@ TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {
   await("--core " TWIN_A " state", "hop succeeded");
   EXPECT_EQ(done("--core " TWIN_B " state"), "idle, 0 faults\n");  // the twin flew, nobody else
   EXPECT_EQ(done("--core auv1 state"), "idle, 0 faults\n");
+  // Chosen by its ID, it still goes by its name, also when it refuses.
+  EXPECT_EQ(poseidon("--core " TWIN_A " start nowhere").second,
+            "poseidon: auv2: no saved tree is 'nowhere'. `poseidon trees` lists them\n");
+  EXPECT_EQ(poseidon("--core " TWIN_B " start LoiterFor")
+                .second.find("poseidon: auv2: refused, wrong kind: "),
+            0);
 }
 
 // The files deploy/ ships for a team: each Core its own router, and a client that lists both.
@@ -597,7 +610,7 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
   const auto [code, printed] = watcher.get();
   kill(core->pid, SIGCONT);
   EXPECT_EQ(code, 1);
-  EXPECT_EQ(printed, "auv1: slow is already running\nposeidon: the Core went silent\n");
+  EXPECT_EQ(printed, "auv1: slow is already running\nposeidon: auv1: the Core went silent\n");
   await("state", "slow running");  // awake again: ThreadSanitizer loses a SIGTERM sent too early
 }
 

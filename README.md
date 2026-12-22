@@ -78,7 +78,8 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `remove <mission> <node>` | Removes a node with everything below it |
 | `take`, `pass <station>`, `release` | Take control for this station, pass it to another by its ID, or give it up. While a station holds control no other starts or edits. Every station stops, always |
 
-A command that changes something names the Core it did it to: `auv1: stopped`.
+A command that changes something names the Core it did it to: `auv1: stopped`. A refusal or a missing
+answer names it too, whatever the command: `poseidon: auv1: refused, busy: ...`.
 
 A station is the client ID the CLI wrote at its first run, to the file `POSEIDON_STATION` names or
 `~/.config/poseidon/station`. `take` prints it. In compose it is kept in the `stations` volume, and
