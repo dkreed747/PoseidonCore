@@ -97,7 +97,7 @@ that matter to someone who read them.
 | Subtree expansion inside the compiler | `expand` runs before `compile` | The compiler sees one tree, in which a use is a node with one child |
 | A configuration component, settings over the API | The platform file's `core:` map, read at start | No client has needed to change a setting live |
 | The Core waits for the platform to report its identity | `id` and `name` in the platform file | No platform reports one yet |
-| `Parallel` succeeds on all, any or a subset | On all, or on as many as `successes` says. `failures` ends it on so many failures | Decided: any and some. That it is a count is a default |
+| `Parallel` succeeds on all, any or a subset | On all, or on as many as `successes` says. `failures` ends it on so many failures | Decided, the counts too: ADR 0009, S2 and S5 |
 | A live edit keeps a node whose chain of parents is unchanged | It keeps every node whose path and type are still there | The Core holds each node's progress |
 | Write-conflict mode is a setting | A second write to a command key in a tick is refused, unless the first writer has ended and the next step takes over (ADR 0009, row 10b) | One rule to learn |
 | A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it becomes a constraint from the platform's plugin (ADR 0006) |

@@ -34,6 +34,7 @@
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/yaml.hpp"
 #include "poseidon/triton/client.hpp"
+#include "poseidon/triton/principal.hpp"
 #include "poseidon/triton/values.hpp"
 
 namespace {
@@ -43,7 +44,6 @@ using poseidon::Value;
 using poseidon::triton::Client;
 using poseidon::triton::kCommand;
 using poseidon::triton::kEdit;
-using poseidon::triton::uuid_bytes;
 using poseidon::triton::uuid_text;
 using Args = std::span<const std::string>;
 
@@ -72,32 +72,6 @@ std::optional<Number> number(std::string_view text) {
   const char* last = std::to_address(text.end());
   const auto [end, error] = std::from_chars(std::to_address(text.begin()), last, value);
   return error == std::errc{} && end == last ? std::optional{value} : std::nullopt;
-}
-
-// This station's client: its ID is the UUID in the file $POSEIDON_STATION names, or in
-// ~/.config/poseidon/station. The first run writes it, so the station is the same in every run
-// after, and holds the control it took.
-Client station() {
-  const char* named = std::getenv("POSEIDON_STATION");
-  const char* home = std::getenv("HOME");
-  const std::filesystem::path file =
-      named != nullptr
-          ? std::filesystem::path{named}
-          : std::filesystem::path{home != nullptr ? home : "."} / ".config/poseidon/station";
-  std::string text;
-  std::string kept;
-  try {
-    kept = std::ifstream{file} >> text ? uuid_bytes(text) : "";
-  } catch (const std::runtime_error&) {  // never a reason not to stop a mission
-    std::cerr << "poseidon: " << file << " holds no station ID, so this station is a new one\n";
-  }
-  Client client{kept};
-  std::error_code failed;  // the write below says so
-  std::filesystem::create_directories(file.parent_path(), failed);
-  if (kept.empty() && !(std::ofstream{file} << uuid_text(client.id()) << '\n')) {
-    std::cerr << "poseidon: cannot write " << file << ", so this station is new at every run\n";
-  }
-  return client;
 }
 
 // A saved tree as a node names it, by its whole hash, or by its name alone if it has none.
@@ -214,23 +188,20 @@ struct Cli {
     }
     return *found;
   }
-  // A client, as an operator knows it.
-  [[nodiscard]] std::string who(const std::string& client_id) const {
-    if (client_id.empty()) {
-      return "nobody";
-    }
-    return (client_id == client.id() ? "this station, " : "station ") + uuid_text(client_id);
-  }
-
   // Says that a stop is not confirmed yet, unless it is told to end first. Made before the client,
   // because connecting is part of the wait.
   std::jthread patience;
-  Client client = station();
+  Client client;                                  // under the name --as gave
   msg::ResultCode allowed = msg::RESULT_CODE_OK;  // a refusal `call` hands back to its caller
   std::string wanted;                             // --core
   std::string prefix;
   std::string name;  // of the Core with that prefix. Empty until one is chosen
 };
+
+// Who holds control, for a person.
+std::string in_control(const std::string& holder) {
+  return "control is with " + (holder.empty() ? "nobody" : holder);
+}
 
 // An operator who stops a robot is told within the time of one send that nobody answered yet.
 void say_unconfirmed(const std::stop_token& answered) {
@@ -313,7 +284,7 @@ msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::st
     std::cout << "its role is " << reply.role() << '\n';
   }
   if (!reply.controller().empty()) {
-    std::cout << "control is with " << cli.who(reply.controller()) << '\n';
+    std::cout << in_control(reply.controller()) << '\n';
   }
   return reply;
 }
@@ -399,9 +370,7 @@ struct Watcher {
                                  node.empty() ? "" : " at node " + named(node, types),
                                  event.fault().description());
       } else if (event.has_control()) {
-        const std::string& holder = event.control().holder();
-        std::cout << "control is with "
-                  << (holder.empty() ? "nobody" : "station " + uuid_text(holder)) << '\n';
+        std::cout << in_control(event.control().holder()) << '\n';
       } else if (event.has_mission()) {
         const msg::MissionChanged& mission = event.mission();
         tell(mission);
@@ -940,17 +909,28 @@ int remove(Cli& cli, Args args) {
   return 0;
 }
 
-// Asks the Core to give control to a client, or to nobody.
+// Who asks, if no --as says so.
+std::string from_environment() {
+  const char* name = std::getenv("POSEIDON_AS");
+  return name != nullptr ? name : "";
+}
+
+// Asks the Core to give control to a principal, or to nobody.
 int control(Cli& cli, const std::string& holder) {
   msg::SetControlRequest request;
   request.set_holder(holder);
   const auto reply = cli.call<msg::SetControlReply, msg::SetControlRequest>("authority/control",
                                                                             request, kCommand);
-  cli.say() << "control is with " << cli.who(reply.holder()) << '\n';
+  cli.say() << in_control(reply.holder()) << '\n';
   return 0;
 }
-int take(Cli& cli, Args /*args*/) { return control(cli, cli.client.id()); }
-int pass(Cli& cli, Args args) { return control(cli, uuid_bytes(args[0])); }
+int take(Cli& cli, Args /*args*/) {
+  if (cli.client.principal().empty()) {
+    throw std::runtime_error("take control as whom? Name yourself with --as or $POSEIDON_AS");
+  }
+  return control(cli, cli.client.principal());
+}
+int pass(Cli& cli, Args args) { return control(cli, args[0]); }
 int release(Cli& cli, Args /*args*/) { return control(cli, {}); }
 
 // A command. Its usage holds its name and what it takes: every <argument>, perhaps each [option],
@@ -998,17 +978,27 @@ constexpr std::array kCommands{
             "                          Ports as for set, but a struct's fields left out take the\n"
             "                          type's defaults, which `poseidon types` lists"},
     Command{"remove <mission> <node>", remove, "removes a node with everything below it"},
-    Command{"take", take, "takes control for this station: no other then starts or edits"},
-    Command{"pass <station>", pass, "passes control on to another station, by its ID"},
-    Command{"release", release, "gives control up: every station commands again"},
+    Command{"take", take,
+            "takes control, for whom --as names: nobody else then starts, edits or saves"},
+    Command{"pass <name>", pass, "passes control on, by name"},
+    Command{"release", release, "gives control up: everyone commands again"},
 };
 
 // Runs a command, and prints why it was not done. Returns the exit code.
-int run(const Command& command, const std::string& wanted, Args args) {
+int run(const Command& command, std::string principal, const std::string& wanted, Args args) {
+  if (!principal.empty() && !poseidon::triton::is_principal(principal)) {
+    std::cerr << "poseidon: the name of --as or $POSEIDON_AS must be "
+              << poseidon::triton::kPrincipalRule << '\n';
+    if (command.run != stop) {
+      return 1;
+    }
+    principal.clear();  // no name is a reason not to stop
+  }
   std::optional<Cli> cli;
   try {
-    cli.emplace(command.run == stop ? std::jthread{say_unconfirmed} : std::jthread{}).wanted =
-        wanted;
+    // Before the client: the arguments of one call are made in any order.
+    std::jthread patience = command.run == stop ? std::jthread{say_unconfirmed} : std::jthread{};
+    cli.emplace(std::move(patience), Client{std::move(principal)}).wanted = wanted;
     return command.run(*cli, args);
   } catch (const std::exception& error) {
     if (cli) {
@@ -1031,15 +1021,17 @@ int run(const Command& command, const std::string& wanted, Args args) {
 
 }  // namespace
 
-// poseidon [--core <name|id>] <command> [<argument>...]
+// poseidon [--core <name|id>] [--as <name>] <command> [<argument>...]
+// --as is who asks, by name, or else $POSEIDON_AS is. Without either a command cannot take control.
 // Zenoh is configured by the file $ZENOH_CONFIG names. Exits 0 when the command was done, 1 when
 // it was not, 2 when it was not a command.
 int main(int argc, char** argv) {
   const std::span<char*> words = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
   std::vector<std::string> args{words.begin(), words.end()};
   std::string wanted;
-  if (args.size() >= 2 && args[0] == "--core") {
-    wanted = args[1];
+  std::string principal = from_environment();
+  while (args.size() >= 2 && (args[0] == "--core" || args[0] == "--as")) {
+    (args[0] == "--core" ? wanted : principal) = args[1];
     args.erase(args.begin(), args.begin() + 2);
   }
   const bool help = args == std::vector<std::string>{"--help"};
@@ -1055,7 +1047,8 @@ int main(int argc, char** argv) {
                           });
   if (!fits) {
     std::ostream& out = help ? std::cout : std::cerr;
-    out << "usage: poseidon [--core <name|id>] <command>\n";
+    out << "usage: poseidon [--core <name|id>] [--as <name>] <command>\n"
+           "--as says who commands, or else $POSEIDON_AS does\n";
     for (const Command& known : kCommands) {
       // A long usage has a line of its own.
       out << std::format(
@@ -1064,5 +1057,5 @@ int main(int argc, char** argv) {
     }
     return help ? 0 : 2;
   }
-  return run(*command, wanted, std::span{args}.subspan(1));
+  return run(*command, principal, wanted, std::span{args}.subspan(1));
 }

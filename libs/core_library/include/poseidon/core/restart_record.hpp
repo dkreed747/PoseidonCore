@@ -1,6 +1,5 @@
 #pragma once
 
-#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -36,14 +35,14 @@ class RestartRecord {
   // The mission that was flying when the last run ended, by its name and its restarts. No name:
   // none was. A file that cannot be read is a mission too, "unknown": something was flying.
   [[nodiscard]] const Mission& found() const { return found_; }
-  // Makes the file say this, or removes it when nothing flies. Does not wait for the disk. `uptime`
-  // is the Core's, in seconds.
+  // Makes the file say this, or removes it when nothing flies. Does not wait for the disk, and
+  // tries again each second while it fails. `uptime` is the Core's, in seconds.
   void keep(Mission flying, double uptime);
-  // Returns once what was kept before is on the disk, or has failed to be. One that takes longer
-  // than this counts as failed, and still goes on.
+  // Returns once what was kept before is on the disk, or has failed to be, or this has passed.
   void settle(std::chrono::duration<double> patience);
-  // Whether a write has failed since the last call of this.
-  bool take_failure() { return failed_.exchange(false); }
+  // Whether the file is behind what flies: the last write failed, or outlasted a `settle`. Ends
+  // with the write that succeeds.
+  [[nodiscard]] bool failing();
 
  private:
   void work(const std::stop_token& ended);
@@ -53,10 +52,10 @@ class RestartRecord {
   Mission found_;
   std::mutex mutex_;
   std::condition_variable_any changed_;
-  Mission kept_;               // guarded by mutex_, and so are the two below
+  Mission kept_;               // guarded by mutex_, and so are the three below
   std::uint64_t asked_ = 0;    // how often kept_ has changed
-  std::uint64_t written_ = 0;  // which of those the disk has. What came between was never written
-  std::atomic<bool> failed_{false};
+  std::uint64_t written_ = 0;  // which of those was tried last. What came between was never written
+  bool failing_ = false;
   std::jthread thread_;  // last, so it ends before what it uses
 };
 

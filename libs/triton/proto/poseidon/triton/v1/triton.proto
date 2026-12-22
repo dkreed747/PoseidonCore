@@ -29,12 +29,17 @@ extend google.protobuf.MessageOptions {
 }
 
 message RequestHeader {
-  bytes client_id = 1;  // a UUID, 16 bytes, chosen once per installation
-  // A UUID, 16 bytes: the same on every retry of one request, and a new one for every new request.
-  // All but a stop are done once: one that comes again under its ID gets the first's reply.
+  reserved 1;  // client_id: who asks has a name now
+  // A random UUID, 16 bytes: the same on every retry of one request, and a new one for every new
+  // request. All but a stop are done once: one that comes again under its ID gets the first's
+  // reply. A count will not do, as two clients may ask in one name.
   bytes request_id = 2;
-  reserved 3;       // base_revision: it is a field of EditTreeRequest
-  reserved 4 to 7;  // the signed principal
+  reserved 3;  // base_revision: it is a field of EditTreeRequest
+  // Who asks, by name: 1 to 64 letters, digits, _ and -, and not "nobody". Without one a client may
+  // do all but take control. Who shares a name shares control. Nothing proves it yet: a Core
+  // believes what it is told. A stop is taken under any name.
+  string principal = 4;
+  reserved 5 to 7;  // the proof
 }
 enum ResultCode {
   RESULT_CODE_OK = 0;  // done, or already in that state
@@ -49,7 +54,7 @@ enum ResultCode {
   RESULT_CODE_WRONG_KIND = 8;    // a subtree was started
   RESULT_CODE_UNSUPPORTED = 9;
   RESULT_CODE_INTERNAL = 10;
-  RESULT_CODE_PERMISSION_DENIED = 11;  // another client holds control of this Core
+  RESULT_CODE_PERMISSION_DENIED = 11;  // another principal holds control of this Core
   RESULT_CODE_PROPOSAL_PENDING = 12;
   RESULT_CODE_STOPPED = 13;  // a stop came after this start, which then started nothing
 }
@@ -401,22 +406,22 @@ message EditTreeReply {
   repeated string assigned = 5;
 }
 
-// authority/control: one client at a time holds control of a Core, and no other may start or edit:
-// it gets PERMISSION_DENIED. A stop is taken from every client, always, and before any request that
-// waits. After boot nobody holds control, and then any client may command. Any client may take
-// control for itself, also from a holder that is out of reach. Only the holder passes it to another
-// or gives it up.
+// authority/control: one principal at a time holds control of a Core, and no other may start or
+// edit: it gets PERMISSION_DENIED. A stop is taken from every client, always, and before any
+// request that waits. After boot nobody holds control, and then any client may command. Any client
+// with a name may take control for itself, also from a holder that is out of reach. Only the holder
+// passes it to another or gives it up.
 message SetControlRequest {
   option (operation) = {
     key: "authority/control"
     request_max: 256
   };
   RequestHeader header = 1;
-  bytes holder = 2;  // the client to hold control from now on: a client ID. Empty: nobody
+  string holder = 2;  // the principal to hold control from now on. Empty: nobody
 }
 message SetControlReply {
   ReplyHeader header = 1;
-  bytes holder = 2;  // who holds control now, whatever the code. Empty: nobody
+  string holder = 2;  // who holds control now, whatever the code. Empty: nobody
 }
 
 // execution/start, execution/stop, execution/state
@@ -477,7 +482,7 @@ message GetMissionStateRequest {
 message GetMissionStateReply {
   ReplyHeader header = 1;
   Summary summary = 2;
-  bytes controller = 3;  // the client that holds control. Empty: nobody
+  string controller = 3;  // the principal that holds control. Empty: nobody
   // The last status of each node that has had one, depth first, in the tree that flies or flew
   // last.
   repeated NodeStatusChanged nodes = 4;
@@ -566,9 +571,9 @@ message MissionChanged {
   uint32 library_id = 2;
   uint32 revision = 3;
   MissionCause cause = 4;
-  bytes client_id = 5;  // with COMMAND and EDITED: who sent it
+  string principal = 5;  // with COMMAND and EDITED: who sent it. It may name nobody
 }
 message ControlChanged {
-  bytes holder = 1;     // who holds control now. Empty: nobody
-  bytes client_id = 2;  // who sent the request
+  string holder = 1;     // who holds control now. Empty: nobody
+  string principal = 2;  // who sent the request
 }
