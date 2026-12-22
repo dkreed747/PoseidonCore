@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "poseidon/core/engine/engine.hpp"
+#include "poseidon/core/engine/loader.hpp"
 #include "poseidon/registry.hpp"
 #include "uuv/platform.hpp"
 
@@ -243,6 +244,38 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
   EXPECT_THROW(make({{"current", Floats{nan, 0}}}), std::invalid_argument);
   EXPECT_THROW(make({{"geo_origin", GeoPosition2D{.latitude = 90, .longitude = 0}}}),
                std::invalid_argument);
+}
+
+// The same source built as a surface vehicle.
+struct SurfaceSimTest : SimTest {
+  SurfaceSimTest() {
+    registry = {};
+    EXPECT_EQ(poseidon::load_plugins(SURFACE_DIR, registry), std::vector<std::string>{});
+  }
+};
+
+TEST_F(SurfaceSimTest, HasTheKeysOfTheMarineDomainAndNoDepth) {
+  const poseidon::IoManifest& manifest = registry.ios().front();
+  EXPECT_EQ(manifest.name, "sim");
+  EXPECT_EQ(manifest.commands.size(), marine::platform().commands.size());
+  make({{"geo_origin", GeoPosition2D{.latitude = 60, .longitude = 5}}});
+  EXPECT_EQ(world.seen.size(), marine::platform().telemetry.size());
+  for (const poseidon::Key& key : marine::platform().telemetry) {
+    EXPECT_TRUE(world.seen.contains(key.name)) << key.name;
+  }
+  EXPECT_TRUE(world.at<bool>("comms.connected"));
+  EXPECT_THROW(make({{"depth", 0.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"dive_rate", 1.0}}), std::invalid_argument);
+}
+
+TEST_F(SurfaceSimTest, TheOperatorsStopHaltsItWhateverIsCommanded) {
+  make({{"stop_at", 5.0}});
+  world.commanded = {{"autopilot.speed", 1.0}};
+  run(4.9);
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 1);
+  run(5);
+  EXPECT_EQ(world.at<double>("nav.speed"), 0);
+  EXPECT_FALSE(world.at<bool>("autopilot.engaged"));
 }
 
 // Writes its two setpoints every tick, for as long as the mission runs.

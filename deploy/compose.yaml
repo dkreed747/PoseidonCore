@@ -20,11 +20,15 @@ services:
     restart: on-failure:5
     environment:
       ZENOH_CONFIG: /etc/poseidon/core.json5
+      # The plugins of an underwater vehicle. PLATFORM=surface.yaml with
+      # POSEIDON_PLUGINS=/opt/poseidon/lib/poseidon/surface serves a surface vehicle.
+      POSEIDON_PLUGINS: ${POSEIDON_PLUGINS:-/opt/poseidon/lib/poseidon/plugins}
     ports: ["7447:7447"]
     volumes:
       - ./config:/etc/poseidon:ro
       # Adding a plugin: drop its .so in deploy/plugins/, or mount your own directory here.
       - ./plugins:/opt/poseidon/lib/poseidon/plugins/extra:ro
+      - ./plugins:/opt/poseidon/lib/poseidon/surface/extra:ro
       # The tree library: drop a saved mission or subtree in deploy/trees/ as a .yaml file, or
       # set TREES to your own directory.
       - ${TREES:-./trees}:/var/lib/poseidon/trees:ro
@@ -42,6 +46,7 @@ services:
     volumes:
       - ./config:/etc/poseidon:ro
       - ./plugins:/opt/poseidon/lib/poseidon/plugins/extra:ro
+      - ./plugins:/opt/poseidon/lib/poseidon/surface/extra:ro
       - ${TREES:-./trees}:/var/lib/poseidon/trees:ro
       - second-state:/var/lib/poseidon/state
 
