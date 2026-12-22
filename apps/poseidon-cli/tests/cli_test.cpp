@@ -491,6 +491,7 @@ TEST_F(CliTest, ReachesEachCoreWhenTheOtherIsDown) {
   EXPECT_EQ(done("--core auv2 state"), "idle, 0 faults\n");
   EXPECT_LT(std::chrono::steady_clock::now() - asked, std::chrono::seconds{7});
   kill(core->pid, SIGCONT);
+  await("--core auv1 state", "idle");  // awake again before it is told to end
 
   core.reset();
   EXPECT_EQ(done("--core auv2 start hop"), "hop started\n");
@@ -533,6 +534,7 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
   kill(core->pid, SIGCONT);
   EXPECT_EQ(code, 1);
   EXPECT_EQ(printed, "slow is already running\nposeidon: the Core went silent\n");
+  await("state", "slow running");  // awake again: ThreadSanitizer loses a SIGTERM sent too early
 }
 
 TEST(Cli, SaysThatNoCoreAnswers) {
