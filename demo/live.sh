@@ -8,6 +8,8 @@ cd "$(dirname "$0")"
 # serves a Core of its own.
 client/run.sh
 client/cpp/run.sh
+# The same for the page on operating a mission.
+./operate.sh
 mkdir -p out/trees
 cp trees/*.yaml mission.yaml client/hop.yaml out/trees/
 export TREES="$PWD/out/trees"
