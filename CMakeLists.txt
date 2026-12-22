@@ -39,7 +39,7 @@ add_subdirectory(apps/poseidon-cli)
 set(own ${PROJECT_BINARY_DIR}/own_subtree)
 add_test(NAME no_test_takes_in_a_readers_subtree COMMAND sh -ec
   "rm -rf ${own}; mkdir ${own}
-  tar -c --exclude=./.git --exclude=./build . | tar -x -C ${own}
+  tar -c --exclude=./.git --exclude=./build --exclude=own_subtree . | tar -x -C ${own}
   cp demo/trees/drift_for.yaml ${own}/demo/trees/own.yaml
   ${CMAKE_COMMAND} -S ${own} -B ${own}/build -G Ninja -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
   found=$(find ${own}/build -name own.yaml); echo \"Copied to: $found\"; test -z \"$found\""
