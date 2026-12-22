@@ -20,7 +20,7 @@ flowchart LR
 | 3 | Parameters | **D** A mission has an interface like a subtree. A start carries typed arguments, checked before flight. It ends with typed outputs or a typed error |
 | 4 | What people see | `name@shorthash`. The library keeps the list of hashes per name, newest first. A start by bare name means the newest |
 | 5 | Mission or subtree | One thing. `kind:` goes. Anything with an interface can be started or used as a node |
-| 6 | Node address | The path of call-site node IDs, `n4/n2/n7`. IDs are stored in the file and survive edits (R8) |
+| 6 | Node address | The path of call-site node IDs, `4/2/7`. IDs are stored in the file and survive edits (R8) |
 | 7 | Catalog drift | A revision records the hash of the type table and node manifests it compiled against. A Core with a different catalog compiles again before it accepts a start, and refuses at the start, not underway |
 | 8 | Live edit | Makes a new revision, unsaved, written to the state folder. So a restart can resume what was flying, and `save` can keep it |
 | 9 | Store | An interface of four calls: put, get by hash, list names, history of a name. A folder first. A database is another implementation |
@@ -46,7 +46,7 @@ revision of a live edit (row 8) is not kept yet. Every start compiles, so the ca
 | 21 | The hash is SHA-256, 32 bytes, from OpenSSL. **D** Dec 21. On the wire it is `bytes`, in a file and a file's name 64 hex digits | Tasking a peer and signing name a mission by it, so nobody may be able to make two missions with one hash. OpenSSL is what signing will need too. A type's hash stays 64 bits: it guards against accidents |
 | 22 | An `id` is a whole number from 1 to 1,000,000,000. A node without one gets the next above the largest in its file, depth first, when the file is read, and `save` writes it in. An ID used twice is refused | A file typed by hand counts 1, 2, 3 and needs no IDs. What an edit adds counts on from there, so no ID comes back as another node |
 | 23 | A path is a string, `8/3`: the ID of the node that uses the subtree, then that of the node in the subtree's file. It is the same on the wire, in an error and in the CLI. Empty is no node | One name for a node wherever it is met. A list of numbers has to be joined to be read, and compares worse |
-| 24 | A tree with an `interface` is called a subtree and cannot start until a start carries arguments (#31). Every saved tree can be a node. An old file's `kind:` is read and says nothing | Nothing a client saved is lost, and the file says one thing once |
+| 24 | A tree with an `interface` is called a subtree and cannot start until a start carries arguments (#31). Every saved tree can be a node, but a hand-written file cannot use itself by its bare name, nor through another file. An old file's `kind:` is read and says nothing | Nothing a client saved is lost, and the file says one thing once |
 | 25 | IDs are in the canonical form, so the hash of each hand-written file changed with them. At the first start after the update such a file counts as changed: it is the newest again, what a client had saved over it starts by `name@hash`, and the log says so | Once, and nothing is lost. To leave the IDs out of the hash would give two files one hash |
 
 ## Multi-agent

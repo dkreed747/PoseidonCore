@@ -82,12 +82,13 @@ class Expander {
   // port, or that use's copy of a private key. Nothing is an input that the use left out.
   using Scope = std::map<std::string, std::optional<Binding>, std::less<>>;
 
-  // Room for one more key or port. Every use of a subtree copies all of its, so a few lines can
-  // ask for more than there is memory.
+  // Room for one more key, port or path. Every use of a subtree copies all of its, so a few lines
+  // can ask for more than there is memory.
   void spend(const std::string& name, std::size_t size) {
     size_ += name.size() + size;
     if (size_ > kMaxSize) {
-      throw std::length_error("the keys and ports take more than 4 MiB with subtrees written out");
+      throw std::length_error(
+          "the keys, ports and paths take more than 4 MiB with subtrees written out");
     }
   }
 
@@ -117,6 +118,7 @@ class Expander {
     }
     const std::string path = inside_ + std::to_string(def.id);
     const std::string where = named(path, def.type);
+    spend(path, 0);  // it goes into every event of the node, and grows with each use around it
     NodeDef made{.type = def.type, .ports = {}, .children = {}, .id = def.id};
     for (const auto& [port, binding] : def.ports) {
       const auto* ref = std::get_if<Ref>(&binding);
@@ -209,7 +211,7 @@ class Expander {
     }
     const std::string prefix = std::format("{}#{}.", tree_name(call.type), path);
     for (const auto& [key, type] : subtree.keys) {
-      spend(key, size_of(type));
+      spend(prefix + key, size_of(type));
       if (!scope.emplace(key, Ref{prefix + key}).second ||
           !made_.keys.emplace(prefix + key, type).second) {
         errors_.push_back(

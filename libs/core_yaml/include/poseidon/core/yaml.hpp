@@ -76,7 +76,8 @@ std::expected<TreeDef, std::vector<std::string>> from_yaml(std::string_view text
 std::string name_from_yaml(std::string_view text);
 
 // from_yaml(to_yaml(def), types) is def, but for an id, a time or a duration, which come back as
-// their text until compile reads them.
+// their text until compile reads them. What expand made is written with a path as each id, for
+// people to read: from_yaml refuses it.
 std::string to_yaml(const TreeDef& def);
 
 // What one port is bound to, as a file writes it: `{ x: 10, y: 5 }`, `90s`, `$key`, `~`,

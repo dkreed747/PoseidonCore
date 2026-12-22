@@ -64,21 +64,16 @@ bool remove(NodeDef& node, const std::string& wanted) {
   return std::ranges::any_of(node.children,
                              [&wanted](NodeDef& child) { return remove(child, wanted); });
 }
-// The path of the node that an op names.
-const std::string& named(const msg::EditOp& change) {
-  if (change.has_set()) {
-    return change.set().node();
-  }
-  return change.has_insert() ? change.insert().parent() : change.remove().node();
-}
-// Why an op cannot name this node, or nothing: it is inside a subtree.
-std::string inside(NodeDef& root, const std::string& path) {
+// Why an op cannot name this node, which is not in the mission's own file.
+std::string missing(NodeDef& root, const std::string& path) {
   const std::string outer = path.substr(0, path.find('/'));
   const NodeDef* user = outer == path ? nullptr : find(root, outer);
-  return user == nullptr
-             ? ""
-             : std::format("node {} is inside {}. Set the ports of node {}, which uses it", path,
-                           tree_name(user->type), outer);
+  const bool use = user != nullptr && tree_name(user->type) != user->type;
+  return !use ? "no such node"
+              : std::format(
+                    "node {} is inside {}, which stays as it was saved. Name node {}, "
+                    "which uses it",
+                    path, tree_name(user->type), outer);
 }
 }  // namespace
 
@@ -241,13 +236,10 @@ void Trees::keep(std::uint32_t library_id, Draft draft) {
 std::string Trees::apply(Draft& next, const msg::EditOp& change, Room& room,
                          msg::EditTreeReply& reply) const {
   NodeDef& root = next.def.root;
-  if (std::string wrong = inside(root, named(change)); !wrong.empty()) {
-    return wrong;
-  }
   if (change.has_set()) {
     NodeDef* node = find(root, change.set().node());
     if (node == nullptr) {
-      return "set: no such node";
+      return "set: " + missing(root, change.set().node());
     }
     const auto binding = nodes_.read(node->type, change.set().binding());
     if (!binding) {
@@ -260,7 +252,7 @@ std::string Trees::apply(Draft& next, const msg::EditOp& change, Room& room,
   } else if (change.has_insert()) {
     NodeDef* parent = find(root, change.insert().parent());
     if (parent == nullptr) {
-      return "insert: no such parent";
+      return "insert: " + missing(root, change.insert().parent());
     }
     auto node = nodes_.read(change.insert().node());
     if (!node) {
@@ -277,8 +269,10 @@ std::string Trees::apply(Draft& next, const msg::EditOp& change, Room& room,
         std::min<std::size_t>(change.insert().position(), parent->children.size());
     parent->children.insert(parent->children.begin() + static_cast<std::ptrdiff_t>(position),
                             *std::move(node));
-  } else if (!change.has_remove() || !remove(root, change.remove().node())) {
-    return change.has_remove() ? "remove: no such node below the root" : "an op is empty";
+  } else if (!change.has_remove()) {
+    return "an op is empty";
+  } else if (const std::string& node = change.remove().node(); !remove(root, node)) {
+    return "remove: " + (find(root, node) != nullptr ? "the root stays" : missing(root, node));
   }
   return {};
 }

@@ -108,6 +108,7 @@ msg::ChangeEventBatch Flight::record(const std::vector<Event>& events) {
 
 void Flight::show(msg::GetMissionStateReply& reply) const {
   *reply.mutable_summary() = summary_;
+  reply.set_nodes_of_fallback(told_ == 1);
   for (const Shown& node : shapes_.at(told_)) {
     if (node.status != msg::NODE_STATUS_UNSPECIFIED) {
       msg::NodeStatusChanged& known = *reply.add_nodes();

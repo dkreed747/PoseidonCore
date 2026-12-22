@@ -22,7 +22,7 @@ constexpr const char* kMissionFull =
     "out";
 
 constexpr const char* kWholeFull =
-    "the keys and ports take more than 4 MiB with subtrees written out\n";
+    "the keys, ports and paths take more than 4 MiB with subtrees written out\n";
 
 struct Leg : Action {
   Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
@@ -147,7 +147,7 @@ TEST_F(TreesTest, ChangesADraftOnlyWhenTheEditIsKept) {
 
 TEST_F(TreesTest, AppliesAllOpsOfAnEditOrNone) {
   EXPECT_FALSE(add_legs({"1", "9"}));
-  EXPECT_EQ(reply.header().message(), "insert: no such parent");
+  EXPECT_EQ(reply.header().message(), "insert: no such node");
   EXPECT_EQ(reply.assigned_size(), 0);
   const auto edit = add_legs({"1"});
   ASSERT_TRUE(edit);
@@ -241,12 +241,19 @@ TEST_F(TreesTest, EditsASubtreeThroughTheNodeThatUsesIt) {
 
   EXPECT_FALSE(set("2/2", "ho"));
   EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
-  EXPECT_EQ(reply.header().message(),
-            "node 2/2 is inside Echo. Set the ports of node 2, which uses it");
+  EXPECT_EQ(
+      reply.header().message(),
+      "set: node 2/2 is inside Echo, which stays as it was saved. Name node 2, which uses it");
+  EXPECT_FALSE(set("1/2", "ho"));  // node 1 is a Sequence
+  EXPECT_EQ(reply.header().message(), "set: no such node");
   EXPECT_FALSE(set("7/2", "ho"));
   EXPECT_EQ(reply.header().message(), "set: no such node");
   EXPECT_FALSE(add_legs({"2/1"}));
+  EXPECT_TRUE(reply.header().message().starts_with("insert: node 2/1 is inside Echo,"));
   EXPECT_FALSE(change({"2/2"}, 0, ""));
+  EXPECT_TRUE(reply.header().message().starts_with("remove: node 2/2 is inside Echo,"));
+  EXPECT_FALSE(change({"1"}, 0, ""));
+  EXPECT_EQ(reply.header().message(), "remove: the root stays");
   EXPECT_EQ(revision(), 2);
 }
 

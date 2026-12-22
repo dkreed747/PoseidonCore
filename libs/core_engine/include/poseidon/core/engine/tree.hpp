@@ -60,8 +60,8 @@ inline constexpr std::size_t kMaxDepth = 100;
 // The most bytes of a node's type as a client or a file writes it: every error at a node repeats
 // it.
 inline constexpr std::size_t kMaxType = 200;
-// The most bytes, as size_of counts them, of a mission's keys and bindings, once its subtrees
-// are expanded.
+// The most bytes, as size_of counts them, of a mission's keys, bindings and paths, once its
+// subtrees are expanded.
 inline constexpr std::size_t kMaxSize = 4U << 20U;
 
 // One saved content of a tree. It never changes, so two Cores that hold the same hash hold the same

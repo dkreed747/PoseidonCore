@@ -150,7 +150,7 @@ points Core at another directory. The file format is in
 | --- | --- |
 | `poseidon-core` | Prints the catalog of nodes, saved trees and platform I/O |
 | `poseidon-core <platform.yaml>` | Serves the API on Zenoh until stopped: a client lists the catalog and the saved trees, starts and stops a mission, and follows the summary and the change events. The file names the Core, `core: { id: <uuid>, name: auv1 }`. `ZENOH_CONFIG` names a Zenoh configuration file. Keys and messages are in `triton.proto` |
-| `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end, then the fallback tree if it failed, and records the track: the time, the keys the platform file lists with `core: { track: [nav.position, nav.depth] }`, and the running behavior. With no `track` there is no position in it. Beside it goes the mission as flown, with the nodes of each subtree below the node that uses it (`track.csv.yaml`). Exits 0 if the mission succeeded |
+| `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end, then the fallback tree if it failed, and records the track: the time, the keys the platform file lists with `core: { track: [nav.position, nav.depth] }`, and the running behavior. With no `track` there is no position in it. A node of the track is named as everywhere: `mission` or `fallback`, its path and its type. Beside it goes a record of the trees as flown, with the nodes of each subtree below the node that uses it (`track.csv.yaml`). It is no mission file: to fly again, fly the mission's own. Exits 0 if the mission succeeded |
 
 ## Write a plugin
 

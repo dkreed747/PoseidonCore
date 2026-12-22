@@ -106,7 +106,7 @@ class Compiler {
   // Checks the node's path, and that the tree has room for it. False: it has not.
   bool fits(const std::string& path, std::size_t depth, const std::string& where) {
     if (!paths_.insert(path).second) {
-      errors_.push_back(where + "its id is used twice. Delete one, and that node gets a new one");
+      errors_.push_back(where + "its id is used twice");
     }
     const bool room = depth <= kMaxDepth && tree_.nodes.size() <= kMaxNodes;
     if (!room && !std::exchange(oversize_, true)) {

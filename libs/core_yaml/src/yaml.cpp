@@ -116,10 +116,12 @@ void emit(YAML::Emitter& out, const Port& port) {
   out << YAML::EndMap;
 }
 
-void emit(YAML::Emitter& out, const NodeDef& node) {
+// `inside` is the path of the use the node is in, and a `/`, if any.
+void emit(YAML::Emitter& out, const NodeDef& node, const std::string& inside = "") {
+  const std::string path = inside + std::to_string(node.id);
   out << YAML::BeginMap << YAML::Key << "type" << YAML::Value << node.type;
   if (node.id != 0) {
-    out << YAML::Key << "id" << YAML::Value << node.id;
+    out << YAML::Key << "id" << YAML::Value << path;
   }
   if (!node.ports.empty()) {
     out << YAML::Key << "ports" << YAML::Value << YAML::Flow << YAML::BeginMap;
@@ -132,7 +134,7 @@ void emit(YAML::Emitter& out, const NodeDef& node) {
   if (!node.children.empty()) {
     out << YAML::Key << "children" << YAML::Value << YAML::BeginSeq;
     for (const NodeDef& child : node.children) {
-      emit(out, child);
+      emit(out, child, node.subtree ? path + "/" : inside);
     }
     out << YAML::EndSeq;
   }
@@ -317,7 +319,11 @@ class Parser {
         fail(yaml, where + "has no '" + field + "'");
       }
     }
-    number(def.root);
+    if (number(def.root) > kMaxId) {
+      fail(yaml["root"], std::format("a node without an id gets the next above the largest, which "
+                                     "is past {}. Give it one",
+                                     kMaxId));
+    }
     return def;
   }
 
@@ -393,6 +399,23 @@ class Parser {
     return port;
   }
 
+  // A node's id, which no other node of the file has. A whole number is decimal here too.
+  std::uint32_t id(const YAML::Node& yaml, const std::string& where) {
+    const std::string& digits = yaml.Scalar();
+    std::uint32_t given = 0;
+    const char* end = std::to_address(digits.end());
+    const auto read = std::from_chars(std::to_address(digits.begin()), end, given);
+    if (read.ptr != end || read.ec != std::errc{} || given == 0 || given > kMaxId) {
+      fail(yaml, std::format("{}its id is not a whole number from 1 to {}", where, kMaxId));
+      return 0;
+    }
+    if (const auto [first, added] = lines_.emplace(given, yaml.Mark().line + 1); !added) {
+      fail(yaml, std::format("{}id {} is also on line {}. Leave the id out of the new one", where,
+                             given, first->second));
+    }
+    return given;
+  }
+
   // An alias can name its own parent, so the depth is counted too.
   NodeDef node(const YAML::Node& yaml, std::size_t depth = 1) {
     NodeDef def;
@@ -420,10 +443,7 @@ class Parser {
           def.children.push_back(node(child, depth + 1));
         }
       } else if (field == "id") {
-        def.id = value.as<std::uint32_t>(0);
-        if (def.id == 0 || def.id > kMaxId) {
-          fail(value, std::format("{}its id is not a whole number from 1 to {}", where, kMaxId));
-        }
+        def.id = id(value, where);
       } else if (field != "type" || def.type.empty()) {
         fail(value, where + "has a bad field '" + field + "'");
       }
@@ -437,8 +457,9 @@ class Parser {
   const TypeTable* types_;
   std::vector<std::string> errors_;
   Budget budget_;
-  Budget said_;            // the errors, of which each may repeat a long name
-  std::size_t count_ = 0;  // nodes seen
+  Budget said_;                         // the errors, of which each may repeat a long name
+  std::size_t count_ = 0;               // nodes seen
+  std::map<std::uint32_t, int> lines_;  // where the file gives each id
 };
 
 }  // namespace

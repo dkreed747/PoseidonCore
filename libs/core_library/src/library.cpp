@@ -85,6 +85,18 @@ bool names(const NodeDef& node, const std::string& tree) {
                              [&tree](const NodeDef& child) { return names(child, tree); });
 }
 
+// Whether the names without a hash at or below `node` lead to that file, through other files too.
+bool leads_to(const Library& files, const NodeDef& node, const std::string& name,
+              std::set<std::string>& seen) {
+  const auto used = files.find(node.type);
+  return node.type == name ||
+         (used != files.end() && seen.insert(node.type).second &&
+          leads_to(files, used->second.root, name, seen)) ||
+         std::ranges::any_of(node.children, [&](const NodeDef& child) {
+           return leads_to(files, child, name, seen);
+         });
+}
+
 }  // namespace
 
 std::string misnamed(const std::string& name, const Registry& registry) {
@@ -145,6 +157,12 @@ void MissionLibrary::take(const Library& files, const std::string& name,
     if (names(def.root, entry.first)) {
       take(files, entry.first, seen);
     }
+  }
+  // Such a name would mean the revision before this one, so every start would save one more.
+  if (std::set<std::string> used; !def.refused && leads_to(files, def.root, name, used)) {
+    def.refused = {.why = "it uses itself, or a file that uses it. `" + name +
+                          "@` and a hash names one revision of it",
+                   .text = {}};
   }
   const auto known = hashes_.find(name);
   const std::string before = known == hashes_.end() ? "" : known->second.front();

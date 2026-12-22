@@ -61,7 +61,8 @@ A subtree can use other subtrees, but not itself. A mission without an ``interfa
 way.
 
 In flight a use is one node, which runs as long as the subtree does and ends as it does. A node inside goes by
-both numbers: ``8/3`` is node 3 of the subtree that node 8 of the mission uses. The Core writes the mission as
-it was flown, with the nodes of each subtree below its use, to ``demo/out/track.csv.yaml``.
+both numbers: ``8/3`` is node 3 of the subtree that node 8 of the mission uses. The Core records
+what was flown, with the nodes of each subtree below its use, in ``demo/out/track.csv.yaml``. That is for
+reading: to fly again, fly your mission file.
 
 Next: :doc:`fallback`.

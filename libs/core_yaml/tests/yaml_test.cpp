@@ -528,6 +528,7 @@ root:
                        "8 Sequence", "9 Lap", "9/1 Sequence", "9/2 Leg", "9/2/1 Sequence",
                        "9/2/2 GoTo", "9/2/3 GoTo", "9/3 Leg", "9/3/1 Sequence", "9/3/2 GoTo",
                        "9/3/3 GoTo", "7 Leg", "7/1 Sequence", "7/2 GoTo", "7/3 GoTo"}));
+  EXPECT_TRUE(to_yaml(*whole).contains(" id: 9/2/3\n")) << to_yaml(*whole);
   std::vector<std::string> keys;
   for (const auto& entry : whole->keys) {
     keys.push_back(entry.first);
@@ -558,11 +559,24 @@ TEST(Yaml, ANodeHasTheIdItsFileGivesItOrTheNext) {
   const auto bad = from_yaml(
       "poseidon: 1\ntree: ids\nroot:\n  type: Sequence\n  id: 3\n  children:\n"
       "    - { type: GoTo }\n    - { type: GoTo, id: 0 }\n    - { type: GoTo, id: one }\n"
-      "    - { type: GoTo, id: 1000000001 }\n    - { type: GoTo, id: -1 }\n");
+      "    - { type: GoTo, id: 1000000001 }\n    - { type: GoTo, id: 0x10 }\n");
   ASSERT_FALSE(bad.has_value());
   const std::string range = "node (GoTo): its id is not a whole number from 1 to 1000000000";
   EXPECT_EQ(bad.error(), (std::vector<std::string>{"line 8: " + range, "line 9: " + range,
                                                    "line 10: " + range, "line 11: " + range}));
+  const auto full = from_yaml(
+      "poseidon: 1\ntree: ids\nroot:\n  type: Sequence\n  id: 1000000000\n"
+      "  children: [{ type: GoTo }]\n");
+  ASSERT_FALSE(full.has_value());
+  EXPECT_TRUE(full.error().front().contains("a node without an id gets the next above"));
+  // A node copied with its id.
+  const auto copied = from_yaml(
+      "poseidon: 1\ntree: ids\nroot:\n  type: Sequence\n  children:\n"
+      "    - { type: GoTo, id: 2 }\n    - { type: GoTo, id: 2 }\n");
+  ASSERT_FALSE(copied.has_value());
+  EXPECT_EQ(copied.error(), std::vector<std::string>{
+                                "line 7: node (GoTo): id 2 is also on line 6. Leave the id out "
+                                "of the new one"});
 }
 
 // A file from before node ids, whose `kind` says what its interface does.

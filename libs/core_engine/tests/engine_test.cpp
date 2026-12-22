@@ -798,6 +798,34 @@ TEST(Engine, AnIoThatThrowsWhileMakingItselfSafeIsAFaultAndTheNextIoIsStillSafe)
 
 // A use of a subtree that shows a node's own ports takes and refuses what the node does, in the
 // same words.
+TEST_F(EngineTest, TheSizeOfAMissionCountsItsPathsAndTheNamesOfItsKeys) {
+  // `body` below that many uses, one in the other, whose ids are as long as an id can be.
+  const auto refusal = [this](TreeDef body, int uses) {
+    Library library{{"0", std::move(body)}};
+    const auto use = [](int inner) { return named(kMaxId, node(std::to_string(inner))); };
+    for (int level = 1; level < uses; ++level) {
+      const std::string name = std::to_string(level);
+      library[name] = {.name = name, .keys = {}, .root = use(level - 1)};
+    }
+    const auto whole =
+        expand({.name = "test", .keys = {}, .root = use(uses - 1)}, library, registry);
+    return whole ? "" : whole.error().front();
+  };
+  const std::string full =
+      "the keys, ports and paths take more than 4 MiB with subtrees written out";
+  const TreeDef wide{.name = "0",
+                     .keys = {},
+                     .root = node("Sequence", {}, std::vector<NodeDef>(9000, node("Any")))};
+  EXPECT_EQ(refusal(wide, 1), "");
+  EXPECT_EQ(refusal(wide, 90), full);
+  TreeDef keyed{.name = "0", .keys = {}, .root = node("Any")};
+  for (int key = 0; key < 5000; ++key) {
+    keyed.keys.emplace(std::to_string(key), Type::Int);
+  }
+  EXPECT_EQ(refusal(keyed, 1), "");
+  EXPECT_EQ(refusal(keyed, 90), full);
+}
+
 TEST_F(EngineTest, ASubtreesPortTakesWhatANodesPortTakes) {
   const auto refusals = [this](const std::string& type, const auto& ports) {
     const std::map<std::string, Type, std::less<>> keys{{"flag", Type::Bool}};

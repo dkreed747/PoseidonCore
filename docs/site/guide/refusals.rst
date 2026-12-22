@@ -47,8 +47,9 @@ It says                                 Do
                                         none
 ======================================  ============================================================
 
-Nodes are counted from the top of the file, and the root is node 1. A node with an ``id`` goes by that. Node
-``8/3`` is node 3 in the file of the subtree that node 8 uses.
+A node goes by its ``id``, which a file from ``poseidon get`` has. Without one it gets the next number above the
+largest in the file, from the top: in a file without any ``id`` the root is node 1. Node ``8/3`` is node 3 in the
+file of the subtree that node 8 uses.
 
 Others you may meet
 -------------------
@@ -88,5 +89,5 @@ It says                                         Do
 
 Without a fault, a node has just said no: a check that did not hold, or a ``Timeout``. The Core does not
 say which. Take the time that ``mission failed after`` prints, and find its row in
-``demo/out/track.csv``. It names the behavior that was running, and its place, counted in
-``demo/out/track.csv.yaml`` from the root, which is 0. What said no is a check beside it or a node above it.
+``demo/out/track.csv``. It names the behavior that was running, and its node, which has the same
+number in ``demo/out/track.csv.yaml``. What said no is a check beside it or a node above it.

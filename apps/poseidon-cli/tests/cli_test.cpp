@@ -374,13 +374,28 @@ TEST_F(CliTest, WatchesASubtreeByNameAndSetsItThroughTheNodeThatUsesIt) {
 
   EXPECT_EQ(poseidon("set demo 10/3 radius=15 speed=2").second,
             "poseidon: auv1: node 10/3 is inside LoiterFor, which stays as it was saved. Set node "
-            "10, which uses it: `poseidon set demo 10 radius=15 <port=value>`. Its ports: center, "
-            "depth, radius, seconds\n");
+            "10, which uses it: `poseidon set demo 10 <port=value>`\n");
   EXPECT_TRUE(done("set demo 10 radius=15").starts_with("auv1: demo is at revision 3, live\n10 "));
   EXPECT_NE(
       done("tree demo").find(" 10/3 Loiter center={north: 2.0, east: 0.0} depth=0.0 radius=15.0\n"),
       std::string::npos);
   EXPECT_EQ(done("stop"), "auv1: stopped\n");
+}
+
+// The types are the mission's, and no client can read the fallback tree's.
+TEST_F(CliTest, WatchesTheFallbackTreeWithoutTheMissionsTypes) {
+  await("state", "idle");
+  core.reset();
+  core = std::make_unique<Core>("short.yaml", CLI_DIR "/core.json5");
+  await("state", "idle");
+  const std::string live =
+      poseidon("watch & sleep 1; " POSEIDON " start hop; sleep 3; kill $!; wait $!").second;
+  EXPECT_NE(live.find("\nnode 1 MoveToWaypoint running\n"), std::string::npos) << live;
+  const auto fallback = live.find("\nmission hop failed (fallback)\n");
+  ASSERT_NE(fallback, std::string::npos) << live;
+  EXPECT_NE(live.find("\nnode 1 success\n", fallback), std::string::npos) << live;
+  const std::string after = poseidon("watch & sleep 1; kill $!; wait $!").second;
+  EXPECT_NE(after.find("\nnode 1 success\nnode 2 success\n"), std::string::npos) << after;
 }
 
 // By the text `trees` prints, as in a mission file.
@@ -533,8 +548,7 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
        "poseidon: auv1: no node type 'Whitin'. `poseidon nodes`"},
       {"insert hop 1 edn Loiter", "poseidon: 'edn' is not a position"},
       {"tree nowhere", "poseidon: auv1: no saved tree is 'nowhere'"},
-      {"remove hop one",
-       "poseidon: auv1: refused, invalid argument: remove: no such node below the root"},
+      {"remove hop one", "poseidon: auv1: refused, invalid argument: remove: no such node"},
       {"pass me", "poseidon: not a lowercase UUID: 'me'"},
       {"start nowhere", "poseidon: auv1: no saved tree is 'nowhere'"},
       {"start LoiterFor", "poseidon: auv1: refused, wrong kind: 'LoiterFor' is a subtree"},

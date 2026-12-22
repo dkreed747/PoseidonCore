@@ -317,7 +317,8 @@ TEST_F(ApiTest, ListsWhoItIsAndWhatItCanDo) {
   EXPECT_EQ(nodes["LoiterFor"].kind(),
             msg::NODE_KIND_SUBTREE);  // a saved subtree is a node type too
   EXPECT_EQ(nodes["LoiterFor"].ports_size(), 4);
-  EXPECT_EQ(nodes["demo"].ports_size(), 0);  // and so is a mission
+  ASSERT_TRUE(nodes.contains("demo"));  // and so is a mission
+  EXPECT_EQ(nodes["demo"].ports_size(), 0);
 
   const auto listed = ask<msg::ListSavedTreesReply>("library/list");
   ASSERT_EQ(listed.trees_size(), 7);  // in name order
@@ -1270,7 +1271,7 @@ TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
   const auto refused = edit(route, {insert, insert}, 1);
   EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_EQ(refused.header().message(),
-            "the keys and ports take more than 4 MiB with subtrees written out\n");
+            "the keys, ports and paths take more than 4 MiB with subtrees written out\n");
   EXPECT_FALSE(refused.live());
   EXPECT_EQ(refused.revision(), 1);
   EXPECT_EQ(tree(route), before);

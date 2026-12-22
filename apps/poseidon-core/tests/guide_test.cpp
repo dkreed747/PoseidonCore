@@ -19,7 +19,8 @@ struct Row {
   double east = 0;
   double depth = 0;
   bool payload = false;
-  std::size_t node = 0;
+  std::string tree;
+  std::string node;
   std::string behavior;
 };
 
@@ -30,15 +31,16 @@ std::vector<Leg> legs(const std::string& mission) {
   std::ifstream track{TRACKS + mission + ".csv"};
   std::string line;
   std::getline(track, line);
-  EXPECT_EQ(line,
-            "time,nav.position.north,nav.position.east,nav.depth,payload.active,node,behavior");
+  EXPECT_EQ(
+      line,
+      "time,nav.position.north,nav.position.east,nav.depth,payload.active,tree,node,behavior");
   std::vector<Leg> all;
   while (std::getline(track, line)) {
     std::ranges::replace(line, ',', ' ');
     std::istringstream cells{line};
     Row row;
     EXPECT_TRUE(cells >> row.seconds >> row.north >> row.east >> row.depth >> row.payload >>
-                row.node >> row.behavior)
+                row.tree >> row.node >> row.behavior)
         << line;
     if (all.empty() || all.back().back().node != row.node) {
       all.emplace_back();

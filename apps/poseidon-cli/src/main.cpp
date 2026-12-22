@@ -101,9 +101,9 @@ Client station() {
 std::string key(const msg::SavedTree& tree) {
   return poseidon::Revision{.name = tree.name(), .hash = tree.hash()}.key();
 }
-// The same for a person: six digits of the hash.
-std::string shown(const msg::SavedTree& tree) {
-  return key(tree).substr(0, tree.name().size() + 7);
+// A key, or a node's type, for a person: six digits of the hash.
+std::string shown(const std::string& key) {
+  return key.substr(0, poseidon::tree_name(key).size() + 7);
 }
 
 // How many endpoints the client's Zenoh file lists, one for each Core. Nothing if they are in any
@@ -182,7 +182,7 @@ struct Cli {
     std::map<std::uint32_t, std::string> names;
     std::string last;
     for (const msg::SavedTree& tree : library()) {
-      names[tree.library_id()] = tree.name() == last ? shown(tree) : tree.name();
+      names[tree.library_id()] = tree.name() == last ? shown(key(tree)) : tree.name();
       last = tree.name();
     }
     return names;
@@ -303,7 +303,8 @@ struct Watcher {
       names = cli->names();  // library IDs are new with every boot
       msg::GetMissionStateReply now = report(*cli, names);
       seen = now.summary();
-      if (seen.library_id() != 0 && now.nodes_size() > 0 && !seen.fallback_active()) {
+      types.clear();
+      if (now.nodes_size() > 0 && !now.nodes_of_fallback()) {
         learn(seen.library_id());
       }
       for (const msg::NodeStatusChanged& node : now.nodes()) {
@@ -518,7 +519,8 @@ int types(Cli& cli, Args /*args*/) {
 
 int trees(Cli& cli, Args /*args*/) {
   for (const msg::SavedTree& tree : cli.library()) {
-    std::cout << std::format("{}  {}  {}\n", tree.library_id(), word(tree.kind()), shown(tree));
+    std::cout << std::format("{}  {}  {}\n", tree.library_id(), word(tree.kind()),
+                             shown(key(tree)));
   }
   return 0;
 }
@@ -531,7 +533,7 @@ int save(Cli& cli, Args args) {
   msg::SaveTreeRequest request;
   request.set_file(std::string{std::istreambuf_iterator<char>{file}, {}});
   const auto reply = cli.call<msg::SaveTreeReply, msg::SaveTreeRequest>("library/save", request);
-  cli.say() << shown(reply.tree()) << " is saved\n";
+  cli.say() << shown(key(reply.tree())) << " is saved\n";
   if (reply.tree().revision() > 1) {
     std::cerr << "poseidon: it is flying with edits, and a start flies them again. Once it has "
                  "ended, save the file again to drop them\n";
@@ -562,7 +564,7 @@ int start(Cli& cli, Args args) {
   const msg::SavedTree tree = cli.saved(args[0]);
   if (poseidon::tree_name(args[0]) != args[0] &&
       tree.revision() != 1) {  // a hash names what was saved, and no other
-    throw std::runtime_error(shown(tree) + " was edited since. `start " +
+    throw std::runtime_error(shown(key(tree)) + " was edited since. `start " +
                              std::to_string(tree.library_id()) + "` flies it with the edits");
   }
   request.set_library_id(tree.library_id());
@@ -752,7 +754,7 @@ std::vector<msg::PortBinding> bindings(const Catalog& catalog, const std::string
 
 // A node on one line, with the ports it binds.
 void print(const Catalog& catalog, const msg::NodeDefinition& node, int depth) {
-  std::cout << std::format("{:{}}{} {}", "", depth * 2, node.path(), node.type());
+  std::cout << std::format("{:{}}{} {}", "", depth * 2, node.path(), shown(node.type()));
   for (const msg::PortBinding& port : node.ports()) {
     std::string shown = "$" + port.key();
     if (!port.has_key()) {
@@ -818,26 +820,6 @@ msg::EditTreeReply edit(Cli& cli, const std::string& name, const OpsFor& ops_for
   }
 }
 
-// What to say to a `set` of a node inside a subtree: the command that sets the node which uses it.
-std::string instead(const Catalog& catalog, Args args, const msg::NodeDefinition& user) {
-  const std::string subtree{poseidon::tree_name(user.type())};
-  const auto made = std::ranges::find(catalog.nodes.nodes(), subtree, &msg::NodeManifest::type);
-  std::string ports;
-  for (const msg::PortSpec& port : made->ports()) {
-    ports += (ports.empty() ? "" : ", ") + port.name();
-  }
-  std::string command = std::format("poseidon set {} {}", args[0], user.path());
-  for (const std::string& written : args.subspan(2)) {
-    const bool same = std::ranges::contains(made->ports(), written.substr(0, written.find('=')),
-                                            &msg::PortSpec::name);
-    command += " " + (same ? written : "<port=value>");
-  }
-  return std::format(
-      "node {} is inside {}, which stays as it was saved. Set node {}, which uses it: "
-      "`{}`. Its ports: {}",
-      args[1], subtree, user.path(), command, ports.empty() ? "none" : ports);
-}
-
 int set(Cli& cli, Args args) {
   const Catalog catalog{cli};
   const std::string& wanted = args[1];
@@ -848,7 +830,11 @@ int set(Cli& cli, Args args) {
                                ". `poseidon tree` has them");
     }
     if (const std::string user = wanted.substr(0, wanted.find('/')); user != wanted) {
-      throw std::runtime_error(instead(catalog, args, *find(tree.root(), user)));
+      throw std::runtime_error(std::format(
+          "node {} is inside {}, which stays as it was saved. Set node {}, which uses it: "
+          "`poseidon "
+          "set {} {} <port=value>`",
+          wanted, poseidon::tree_name(find(tree.root(), user)->type()), user, args[0], user));
     }
     msg::EditTreeRequest request;
     for (msg::PortBinding& port : bindings(catalog, node->type(), args.subspan(2), node)) {

@@ -446,8 +446,9 @@ message GetMissionStateReply {
   Summary summary = 2;
   bytes controller = 3;  // the client that holds control. Empty: nobody
   // The last status of each node that has had one, depth first, in the tree that flies or flew
-  // last: with FAILED the fallback tree, if the Core has one.
+  // last.
   repeated NodeStatusChanged nodes = 4;
+  bool nodes_of_fallback = 5;  // that tree is the fallback tree, which tree/get does not have
 }
 
 // status/summary: published every second, and at once when `state` or `fallback_active` changes.

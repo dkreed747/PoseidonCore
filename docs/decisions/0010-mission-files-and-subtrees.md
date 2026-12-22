@@ -44,4 +44,4 @@ flowchart LR
 | 20 | No `requires` list | The compiler already rejects a tree whose nodes need a key nothing provides |
 | 21 | `Library` is a map of name to `TreeDef`. The hand-written files come from `$POSEIDON_TREES`, else `/var/lib/poseidon/trees`, and what is saved from the store (ADR 0005, rows 11 to 21) | Format, storage and expansion do not know each other. A database is another `Store` (#57) |
 | 22 | A library entry that cannot be read or is no tree is reported, and a start of its name says why (ADR 0005, row 17). One with a node type's name is left out. A `$POSEIDON_TREES` that is no directory stops the Core | One bad file must not stop boot. A wrong path is a mistake to fix on the bench |
-| 23 | The headless Core writes the mission as flown beside the track (`track.csv.yaml`) | The track counts nodes after expansion |
+| 23 | The headless Core writes the trees as flown beside the track (`track.csv.yaml`), with a path as each node's `id`. The track names a node by the same path. The reader refuses the file | One name for a node in the track, the file and an error. The mission's own file flies again |

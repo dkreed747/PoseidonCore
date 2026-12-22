@@ -62,7 +62,7 @@ struct FlightTest : testing::Test {
   FlightTest() {
     Leg::next = Status::Running;
     Leg::faulty = false;
-    engine.set_fallback(route(registry, {2}));
+    engine.set_fallback(route(registry, {7}));
   }
   api::Taken start(std::uint32_t library_id) {
     return flight.apply(
@@ -95,7 +95,7 @@ struct FlightTest : testing::Test {
   std::vector<Event> happened;
   Engine engine{registry,
                 [this](double /*now*/, const std::vector<Event>& events) { happened = events; }};
-  api::Flight flight{7, route(registry, {2})};
+  api::Flight flight{7, route(registry, {7})};
   double now = 0;
 };
 
@@ -129,7 +129,13 @@ TEST_F(FlightTest, TellsOfTheFallbackTreeOnceItHasTakenOver) {
   EXPECT_TRUE(flight.summary().fallback_active());
   EXPECT_EQ(told(), Statuses{});  // it is loaded, and its first tick is the next
   tick();
-  EXPECT_EQ(told(), (Statuses{{"1", kRunning}, {"2", kRunning}}));
+  EXPECT_EQ(told(), (Statuses{{"1", kRunning}, {"7", kRunning}}));
+  tick(Status::Success);  // it has ended, and the nodes are still its own
+  EXPECT_FALSE(flight.summary().fallback_active());
+  EXPECT_EQ(told(), (Statuses{{"1", kSuccess}, {"7", kSuccess}}));
+  msg::GetMissionStateReply reply;
+  flight.show(reply);
+  EXPECT_TRUE(reply.nodes_of_fallback());
 }
 
 TEST_F(FlightTest, StartsOneMissionAndTakesAnEditOnlyForTheOneThatFlies) {

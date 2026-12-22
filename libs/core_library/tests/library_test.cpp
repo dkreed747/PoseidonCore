@@ -234,7 +234,7 @@ TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
   EXPECT_EQ(refusal(library, many + "root: { type: GoTo, ports: { to: {} } }\n"), "saved");
   EXPECT_EQ(refusal(library, head + repeat("    - { type: Many }\n", 20)), "saved");
   EXPECT_TRUE(refusal(library, head + repeat("    - { type: Many }\n", 400))
-                  .contains("keys and ports take more than 4 MiB"));
+                  .contains("keys, ports and paths take more than 4 MiB"));
   // One key with a long name, at each of 500 ports.
   const std::string key(10'000, 'k');
   EXPECT_EQ(refusal(library,
@@ -246,7 +246,7 @@ TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
   EXPECT_TRUE(refusal(library, "poseidon: 1\ntree: trip\nblackboard:\n  ? " + key +
                                    "\n  : float\nroot: { type: Pace, ports: { pace: $" + key +
                                    " } }\n")
-                  .contains("keys and ports take more than 4 MiB"));
+                  .contains("keys, ports and paths take more than 4 MiB"));
   // Few keys, each of a large type.
   const std::string lists = repeat("list<", 15) + "test.Spot" + repeat(">", 15);
   std::string deep = "poseidon: 1\ntree: Deep\nblackboard:\n";
@@ -255,7 +255,7 @@ TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
   }
   EXPECT_EQ(refusal(library, deep + "root: { type: GoTo, ports: { to: {} } }\n"), "saved");
   EXPECT_TRUE(refusal(library, head + repeat("    - { type: Deep }\n", 400))
-                  .contains("keys and ports take more than 4 MiB"));
+                  .contains("keys, ports and paths take more than 4 MiB"));
 }
 
 // The store may hold anything after a crash, or once someone has edited it.
@@ -395,6 +395,33 @@ TEST_F(LibraryTest, ANameMeansItsFileWhileThereIsOne) {
   EXPECT_EQ(slip.list()[0], (Revision{.name = "Atrip", .hash = {}}));
   EXPECT_EQ(slip.list()[1], old[0]);
   EXPECT_EQ(slip.find("Atrip")->root.type, "Nowhere");
+}
+
+// Else the name would mean the revision of the start before, and the mission grow with each start.
+TEST_F(LibraryTest, AFileThatUsesItselfIsRefusedWhateverWasSavedBefore) {
+  FolderStore store{folder};
+  const std::string leg_there = "{ type: GoTo, ports: { to: {} } }";
+  const auto tree = [&leg_there](const std::string& name, const std::string& uses) {
+    return mission(name, "type: Sequence, children: [" + leg_there + ", { type: " + uses + " }]");
+  };
+  const std::vector<Revision> old =
+      MissionLibrary{registry, files({mission("one", kUse), mission("two", kUse), leg("1")}),
+                     &store}
+          .list();
+  ASSERT_EQ(old.size(), 3);
+  for (int start = 0; start < 2; ++start) {
+    for (const auto& changed :
+         {files({tree("one", "one")}), files({tree("one", "two"), tree("two", "one")})}) {
+      const MissionLibrary library{registry, changed, &store};
+      EXPECT_EQ(library.list().size(), old.size() + changed.size());
+      EXPECT_TRUE(
+          library.find("one")->refused.value_or(Refused{}).why.starts_with("it uses itself"));
+    }
+  }
+  // By its hash it is a tree like any other.
+  const MissionLibrary library{registry, files({tree("one", old[1].key())}), &store};
+  EXPECT_FALSE(library.find("one")->refused);
+  EXPECT_TRUE(expand(*library.find("one"), library.trees(), registry));
 }
 
 // `save` is how a client changes a mission that has a file. The file is the older one, until
