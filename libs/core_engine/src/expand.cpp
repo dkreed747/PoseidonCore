@@ -208,6 +208,9 @@ class Expander {
 }  // namespace
 
 std::size_t size_of(const Binding& binding) {
+  if (const auto* ref = std::get_if<Ref>(&binding)) {
+    return kEntry + ref->key.size();
+  }
   const auto* literal = std::get_if<Value>(&binding);
   return literal == nullptr ? kEntry : size_of(*literal);
 }

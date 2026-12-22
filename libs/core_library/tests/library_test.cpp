@@ -233,6 +233,19 @@ TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
   EXPECT_EQ(refusal(library, head + repeat("    - { type: Many }\n", 20)), "saved");
   EXPECT_TRUE(refusal(library, head + repeat("    - { type: Many }\n", 400))
                   .contains("keys and ports take more than 4 MiB"));
+  // One key with a long name, at each of 500 ports.
+  const std::string key(10'000, 'k');
+  EXPECT_EQ(
+      refusal(library,
+              "poseidon: 1\ntree: Pace\nkind: subtree\ninterface: { inputs: { pace: float } }\n"
+              "root:\n  type: Sequence\n  children:\n"
+              "    - &n { type: GoTo, ports: { to: {}, speed: $pace } }\n" +
+                  repeat("    - *n\n", 499)),
+      "saved");
+  EXPECT_TRUE(refusal(library, "poseidon: 1\ntree: trip\nblackboard:\n  ? " + key +
+                                   "\n  : float\nroot: { type: Pace, ports: { pace: $" + key +
+                                   " } }\n")
+                  .contains("keys and ports take more than 4 MiB"));
   // Few keys, each of a large type.
   const std::string lists = repeat("list<", 15) + "test.Spot" + repeat(">", 15);
   std::string deep = "poseidon: 1\ntree: Deep\nkind: subtree\nblackboard:\n";
