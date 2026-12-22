@@ -66,6 +66,13 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A literal | Age 0, tick 1: always fresh, and new once | Never written, so a node that waits for a new value never takes it |
 | `sample` on a port that needs a value | A null `value`, no fault | Throws, as a plain read does |
 
+## Testing a node
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| A port that is a key by default, not set by the test | No value, so a node that needs it fails with a fault, as in the Core. A test of `MoveToWaypoint` sets the position and the heading too, not the target alone | 0, so a test sets less and a node that forgot its telemetry passes |
+| `get` on an output that the last tick did not write | Throws, and `wrote` asks. To stop a vehicle a node stops writing, so a test must see that | The last value ever written |
+
 ## The wire
 
 | Question | Taken | The other way |

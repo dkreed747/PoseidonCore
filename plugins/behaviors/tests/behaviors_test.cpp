@@ -315,11 +315,23 @@ TEST_F(Behaviors, DriftAndLoiterSayOnceThatTheCurrentIsTooStrongToHoldAPlace) {
       {"Drift", "the current is too strong to come back to the area at this speed"},
       {"Loiter", "the current is too strong to hold the circle at this speed"}};
   for (const auto& [type, what] : said) {
-    faults.clear();
-    start(type, {{"center", LocalPosition2D{}}, {"depth", 0.0}, {"radius", 10.0}, {"speed", 0.5}},
-          {{"current", Floats{0, 0.8}}});
-    EXPECT_EQ(run(120), Status::Running);
-    EXPECT_EQ(faults, std::vector<std::string>{what});
+    for (const double radius : {10.0, 100.0}) {  // for Loiter, too tight a turn as well, and not
+      faults.clear();
+      start(type,
+            {{"center", LocalPosition2D{}}, {"depth", 0.0}, {"radius", radius}, {"speed", 0.5}},
+            {{"current", Floats{0, 0.8}}});
+      EXPECT_EQ(run(120), Status::Running);
+      EXPECT_EQ(faults, std::vector<std::string>{what}) << type << " " << radius;
+    }
+  }
+}
+
+TEST_F(Behaviors, DriftAndLoiterJudgeTheCurrentByTheSlowestTheVehicleGoes) {
+  for (const char* type : {"Drift", "Loiter"}) {  // told 0.5 m/s, it goes 0.7
+    start(type, {{"center", LocalPosition2D{}}, {"depth", 0.0}, {"radius", 100.0}, {"speed", 0.5}},
+          torpedo(0.6));
+    EXPECT_EQ(run(10), Status::Running);
+    EXPECT_EQ(faults, std::vector<std::string>{}) << type;
   }
 }
 
@@ -392,10 +404,17 @@ TEST_F(Behaviors, LoiterSlowsDownForACircleInACurrentAndWarnsOfOneItCannotHold) 
   EXPECT_EQ(run(200, [&] { EXPECT_NEAR(range(center), 10, 0.2); }), Status::Running);
   EXPECT_EQ(faults, std::vector<std::string>{});
   // Wide enough in still water, but the vehicle cannot turn as fast as this current asks.
+  const std::vector<std::string> too_tight{
+      "the vehicle cannot turn tight enough for this circle in this current: make it wider"};
   start("Loiter", {{"center", center}, {"depth", 0.0}, {"radius", 10.0}}, torpedo(0.3));
   EXPECT_EQ(run(100), Status::Running);
-  EXPECT_EQ(faults,
-            std::vector<std::string>{"the current is too strong to hold the circle at this speed"});
+  EXPECT_EQ(faults, too_tight);
+  // Nor is it the current's fault that 2 m slows the vehicle to 0.35 m/s, below the current.
+  faults.clear();
+  start("Loiter", {{"center", center}, {"depth", 0.0}, {"radius", 2.0}, {"speed", 1.0}},
+        {{"current", Floats{0, 0.5}}});
+  EXPECT_EQ(run(100), Status::Running);
+  EXPECT_EQ(faults, too_tight);
 }
 
 TEST_F(Behaviors, LoiterTurnsOnTheSpotBeforeItSetsOutTheWrongWay) {
