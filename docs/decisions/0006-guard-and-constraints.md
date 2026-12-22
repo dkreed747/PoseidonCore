@@ -36,7 +36,7 @@ constraints:                      # the supervisor's list, in the platform file 
 | 5 | Breach | **D** Instant failure unless the supervisor flags the entry `mission_may_handle`. A flagged entry still fails the mission unless the mission tree reads it as a condition |
 | 6 | Response | **D** A breach is a fault that names the constraint and flies the one fallback tree. The fallback reads the same keys, so it can surface for one breach and return home for another |
 | 7 | Behaviors read constraints | **D** Read-only keys for the supervisor's list: by name, and one list per type. Avoidance binds the list of `uuv.Area` and so sees a fence added mid-mission. A survey binds its own box |
-| 8 | Where types and conditions live | **D** In the domain, not Forge (#90). `plugins/uuv`: `uuv.Area` (area or volume, keep-in or keep-out), depth band, energy reserve and their conditions. `plugins/standard`: time limit |
+| 8 | Where types and conditions live | **D** In the domain, not Forge (#90). `plugins/uuv`: `uuv.Area` (area or volume, keep-in or keep-out), depth band, energy reserve and their conditions. `plugins/standard`: time limit. The conditions as built: ADR 0016, row 28 |
 | 9 | Keys | `constraints.<name>.<port>` for each port an entry gives a value, `constraints.<name>.holds` a bool the Core writes, `constraints.<type>` the list. A mission's marked conditions publish nothing |
 | 10 | Check cannot run | A stale or unset input counts as a breach |
 | 11 | Mission takes one over | Decided when the mission compiles: the tree binds `holds` of a flagged entry. The start reply lists what the mission took over. An unknown name fails the compile |
