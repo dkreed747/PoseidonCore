@@ -35,7 +35,8 @@ Load the plugin, and fly the mission once *headless*: no operator, and as fast a
 
 The winch does its work in ``send``, so it keeps up. An ``Io`` with a thread of its own cannot: a second
 of the mission passes in a few milliseconds, its values are too old at once, and a node fails with
-``has no value``. Leave this step out for such an ``Io``, and serve it.
+``has no value``. For such an ``Io``, add ``core: { real_time: true }`` to the platform file: the flight
+then goes by the clock, as in a served Core.
 
 Serve it
 --------
@@ -84,7 +85,8 @@ It says                                              Do
 ``needs key 'winch.cable', which nothing declares``  Name the ``Io`` in the platform file: ``winch: {}``
 ``warning: no Io declares 'nav.current'``            Nothing, unless your mission uses that key
 ``input port 'cable' has no value``                  The ``Io`` is silent, did not push when it was made, or has
-                                                     a thread of its own and flies headless
+                                                     a thread of its own and flies headless without
+                                                     ``real_time: true``
 ``cannot reach Zenoh``                               No Core answers. Often it refused to start, for a setting or
                                                      a plugin: its log says why. Zenoh is the network between
                                                      the command line and the Core

@@ -32,7 +32,7 @@ A command makes no sense         Limits it, or takes it as no command
 The device is silent             Pushes nothing. Never push the last value again: it would look new
 The device is slow               Never waits in ``send``, which holds up the whole Core. Give the
                                  device a thread of its own. ``push`` may be called from any thread.
-                                 Such an ``Io`` flies in a served Core only: see :doc:`fly`
+                                 To fly such an ``Io`` headless, see :doc:`fly`
 The Core dies                    Cannot help. The device, or its controller, must stop by itself when
                                  it hears nothing
 ===============================  ================================================================
