@@ -99,16 +99,18 @@ set_tests_properties(poseidon_core_refuses_the_plugin_folder_misspelt PROPERTIES
   PASS_REGULAR_EXPRESSION "unknown core setting 'plugin'")
 
 # The catalog lists the tree library, and leaves out what is not a tree: a folder, a file that is
-# no tree, a tree with a node type's name. None of them stops the Core.
+# no tree, a tree with a node type's name. Of two files with one tree's name it takes the first, and
+# names both. None of them stops the Core.
 set(library ${CMAKE_CURRENT_BINARY_DIR}/library)
 file(COPY ${demo}/mission.yaml ${demo}/platform.yaml DESTINATION ${library})
 file(MAKE_DIRECTORY ${library}/folder.yaml)
+file(WRITE ${library}/second.yaml "poseidon: 1\ntree: demo\nroot: { type: Sequence }\n")
 file(WRITE ${library}/sequence.yaml "poseidon: 1\ntree: Sequence\nroot: { type: Sequence }\n")
 add_test(NAME poseidon_core_lists_the_library COMMAND poseidon-core)
 set_tests_properties(poseidon_core_lists_the_library PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_standard>;POSEIDON_TREES=${library}"
   PASS_REGULAR_EXPRESSION
-  "refused: [^\n]*folder.yaml.*refused: [^\n]*platform.yaml.*refused: [^\n]*node type.*mission demo")
+  "refused: [^\n]*folder.yaml.*refused: [^\n]*platform.yaml.*/second.yaml: a second 'demo'. The one in mission.yaml is used\n.*refused: [^\n]*node type.*mission demo")
 add_test(NAME poseidon_core_refuses_a_missing_library COMMAND poseidon-core)
 set_tests_properties(poseidon_core_refuses_a_missing_library PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_standard>;POSEIDON_TREES=${library}/none"
