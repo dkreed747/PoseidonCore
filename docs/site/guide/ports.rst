@@ -71,10 +71,11 @@ Type                     Ports, with their defaults            Does
 =======================  ====================================  ==========================================
 
 The last three are checks. Put one first in a ``Sequence`` with ``memory: false``, or it is asked only
-once: :doc:`composites` has an example. They fail too when nobody reports what they check.
+once: :doc:`composites` has examples. They fail too when nobody reports what they check.
 
 A band is ``{ shallowest: 2, deepest: 20 }``, or has only one end. The surface is outside a band with a
-``shallowest``. So dive before the ``Sequence`` that has the check, and come up after it.
+``shallowest``. So dive before the ``Sequence`` that has the check, to at least 1 m below ``shallowest``,
+and come up after it. ``MoveToWaypoint`` is done within 1 m of its depth.
 
 To hold a place under water with a torpedo, take ``Loiter``. Under ``Drift`` it floats up when it stops, and
 dives again.
