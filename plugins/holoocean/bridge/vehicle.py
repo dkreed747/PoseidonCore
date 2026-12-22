@@ -51,11 +51,8 @@ class Vehicle:
     DAMPING: float  # N per m/s: what HoloOcean holds the vehicle back with
     DRAG: float  # N per (m/s)^2: the same
     SPEED_GAIN: float  # N of thrust per m/s too slow
+    BUOYANCY = 0.0  # N, up, that the bridge adds to what HoloOcean's vehicle has: see felt()
     OFF: tuple  # the action that pushes nothing
-
-    def pace(self, aim, _depth):
-        """The speed to fly toward `aim`, Setpoints made good, at the depth where the vehicle is."""
-        return aim.speed
 
     def drive(self, state, aim, ahead, step):
         """HoloOcean's action toward `aim`, from `ahead`, the speed through the water now."""
@@ -108,11 +105,11 @@ class Vehicle:
         steered = math.isfinite(wanted.heading)
         if steered or math.isnan(self.heading):
             self.heading = state.heading
-        speed = wanted.speed if math.isfinite(wanted.speed) else 0.0
+        speed = min(wanted.speed, self.MAX_SPEED) if math.isfinite(wanted.speed) else 0.0
         depth = wanted.depth if math.isfinite(wanted.depth) else 0.0
         aim = Setpoints(heading=wanted.heading if steered else self.heading,
-                        speed=min(max(0.0, speed), self.MAX_SPEED), depth=max(depth, SURFACE))
-        aim.speed = self.pace(aim, state.depth)
+                        speed=max(speed, self.MIN_SPEED) if speed > 0 else 0.0,
+                        depth=max(depth, SURFACE))
 
         heading = math.radians(state.heading)
         ahead = ((state.v_north - self.current[0]) * math.cos(heading)
@@ -121,18 +118,23 @@ class Vehicle:
         self.battery = max(0.0, self.battery - watts * step / 3600 / self.battery_wh)
         return self.drive(state, aim, ahead, step)
 
-    def felt(self, velocity):
-        """The current to ask HoloOcean for, [north, east], so that the vehicle feels its own.
+    def felt(self, state):
+        """The current to ask HoloOcean for, [north, east, up], so that the vehicle feels its own,
+        and its BUOYANCY.
 
         HoloOcean's current acts through DRAG only, and is lost beside its DAMPING toward
         standing still: a vehicle hardly drifts. This one pushes as hard as damping toward the
-        moving water."""
+        moving water. The part that points up floats the vehicle, less and less as the hull comes
+        out of the water."""
+        velocity = (state.v_north, state.v_east)
         water = [flow - over_ground for flow, over_ground in zip(self.current, velocity)]
         through = self.DRAG * math.hypot(*water)
         push = [self.DAMPING * flow + through * each for flow, each in zip(self.current, water)]
-        size = math.sqrt(self.DRAG * math.hypot(*push))
-        return [over_ground + (each / size if size else 0.0)
-                for over_ground, each in zip(velocity, push)]
+        lift = self.BUOYANCY * min(1.0, max(0.0, state.depth - SURFACE))
+        size = math.sqrt(self.DRAG * math.hypot(*push, lift))
+        north, east = (over_ground + (each / size if size else 0.0)
+                       for over_ground, each in zip(velocity, push))
+        return north, east, lift / size - state.v_down if lift else 0.0
 
 
 class HoveringAUV(Vehicle):
@@ -172,8 +174,8 @@ class HoveringAUV(Vehicle):
 class TorpedoAUV(Vehicle):
     """One propeller and four fins, which steer only a vehicle that moves. So a speed above 0 is
     flown at MIN_SPEED at least. At speed 0 the propeller is off, and it holds neither heading nor
-    depth. Stopped at the surface, which is also what every failsafe asks for, it drives up first:
-    nothing says that it floats up by itself.
+    depth: it is a little lighter than water, and floats up until its mast is out. That is also how
+    every failsafe surfaces it. To stay under water it must keep moving.
 
     Every number here is a guess that flies the stand-in of tests/bridge_test.py, until #169 has
     measured HoloOcean's."""
@@ -183,6 +185,7 @@ class TorpedoAUV(Vehicle):
     TURN_RATE = 6.0
     DAMPING = 36.0
     DRAG = 2.0
+    BUOYANCY = 6.0  # floats it up at about 0.15 m/s
     OFF = (0.0,) * 5
     MAX_THRUST = 100.0
     MAX_FIN = 25.0  # degrees. HoloOcean takes 45
@@ -191,19 +194,16 @@ class TorpedoAUV(Vehicle):
     TURN_DAMPING = 1.5  # degrees of rudder per degree/s already turning
     PITCH_LIMIT = 20.0  # degrees, the steepest dive or climb
     PITCH_PER_METRE = 6.0  # degrees of pitch per metre still to dive
+    TRIM_RATE = 0.4  # degrees/s of pitch per metre off: what holds it down against its BUOYANCY
+    TRIM_NEAR = 2.0  # metres off its depth, within which it trims
+    TRIM_LIMIT = 15.0  # degrees
     PITCH_GAIN = 2.0  # degrees of fin per degree of pitch
     PITCH_DAMPING = 1.5  # degrees of fin per degree/s already pitching
 
     def __init__(self, *args, **settings):
         super().__init__(*args, **settings)
-        self.surfacing = False
         self.pitch = math.nan  # a step ago
-
-    def pace(self, aim, depth):
-        # From below the radio's reach until well inside it, so that it does not start and stop.
-        reached = (RADIO_DEPTH + SURFACE) / 2 if self.surfacing else RADIO_DEPTH
-        self.surfacing = aim.speed == 0 and aim.depth < RADIO_DEPTH and depth >= reached
-        return max(aim.speed, self.MIN_SPEED) if aim.speed > 0 or self.surfacing else 0.0
+        self.trim = 0.0  # degrees, nose up
 
     def drive(self, state, aim, ahead, step):
         pitching = (state.pitch - self.pitch) / step if math.isfinite(self.pitch) else 0.0
@@ -212,8 +212,10 @@ class TorpedoAUV(Vehicle):
             return list(self.OFF)
         turn = math.remainder(aim.heading - state.heading, 360)
         yaw = clamp(self.TURN_GAIN * turn - self.TURN_DAMPING * state.turn_rate, self.MAX_FIN)
-        nose = clamp(self.PITCH_PER_METRE * (state.depth - aim.depth),
-                     self.PITCH_LIMIT)
+        climb = state.depth - aim.depth
+        if abs(climb) < self.TRIM_NEAR:
+            self.trim = clamp(self.trim + self.TRIM_RATE * climb * step, self.TRIM_LIMIT)
+        nose = clamp(self.PITCH_PER_METRE * climb + self.trim, self.PITCH_LIMIT)
         up = clamp(self.PITCH_GAIN * (nose - state.pitch) - self.PITCH_DAMPING * pitching,
                    self.MAX_FIN)
         # Left, top, right, bottom. The signs are a guess too: positive fins lift the nose and

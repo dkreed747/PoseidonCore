@@ -111,9 +111,9 @@ chooses and says in its own document.
 
 | Nobody commands | Every Io | `sim` and `holoocean` |
 | --- | --- | --- |
-| `autopilot.speed` | Stops the vehicle | Stop. It drifts with the water. A torpedo below the radio's reach first drives up |
+| `autopilot.speed` | Stops the vehicle | Stop. It drifts with the water |
 | `payload.enable` | Turns the payload off | Off |
-| `autopilot.depth` | Goes to a depth that is safe | Surface |
+| `autopilot.depth` | Goes to a depth that is safe | Surface. A torpedo that nobody drives floats up |
 | `autopilot.heading` | Chooses | Hold the heading the vehicle has |
 
 - In `send`, `commands.value_or("autopilot.speed", 0.0)` is the setpoint, or 0 while nobody commands
@@ -273,5 +273,6 @@ each declare a service. An Io is an input, an output or both.
 each vehicle's autopilot. How to fly it, its settings and its wire are in its `README.md`.
 
 Its vehicles are a `HoveringAUV`, which can stop and hold, a `SurfaceVessel`, which can stop and
-turn on the spot and ignores a commanded depth, or a `TorpedoAUV`, which steers only while it moves:
-it cannot hold a heading, a depth or a place at speed 0, and it surfaces by driving up.
+turn on the spot and ignores a commanded depth, or a `TorpedoAUV`, which steers only while it moves.
+At speed 0 a torpedo holds neither a heading nor a place, and floats up until its mast is out of the
+water. To stay near a place under water it must keep moving, as `Loiter` does.

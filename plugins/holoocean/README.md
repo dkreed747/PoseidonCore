@@ -64,7 +64,7 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `kind` | Can | Cannot |
 | --- | --- | --- |
 | `HoveringAUV`, the default | Stop, and turn and dive on the spot. At most 2 m/s | |
-| `TorpedoAUV` | Fly between 0.7 and 2 m/s. A lower speed above 0 is flown at 0.7 | Stop and hold. At speed 0 its propeller is off: it drifts, and neither turns nor dives |
+| `TorpedoAUV` | Fly between 0.7 and 2 m/s. A lower speed above 0 is flown at 0.7 | Stop and hold. At speed 0 its propeller is off: it floats up at about 0.15 m/s until its mast is out, drifts, and does not turn. To stay under water it must keep moving |
 | `SurfaceVessel` | Stop, and turn on the spot. At most 2 m/s | Dive. A commanded depth is ignored |
 
 `torpedo.json` is `world.json` with a torpedo, and `surface.json` with a surface vessel. Both have
@@ -95,7 +95,7 @@ A vehicle's battery takes the simulator's settings, with the same names and defa
 - The platform stop: type `stop` where the bridge runs, or `stop auv1` for one vehicle. The same as
   a flat battery: no Core can undo it, and only a new start of the bridge flies again.
   `poseidon stop` is milder: it ends the mission, and the Core takes the next one.
-- A torpedo cannot rise without way on, so it surfaces by driving up, and then stops.
+- A torpedo surfaces without power: its propeller stops and it floats up, 10 m in about a minute.
 - A vehicle follows one Core. Another is ignored until the first has been silent for 1 s.
 
 ## The wire
@@ -114,3 +114,6 @@ number counts as not commanded.
 
 HoloOcean has no battery or radio: the bridge stands in with the simulator's. Its own current hardly
 moves a vehicle, so the bridge asks it for a stronger one: `Vehicle.felt()` in `bridge/vehicle.py`.
+The same current floats a torpedo up: `BUOYANCY` is what the bridge adds to the buoyancy that
+HoloOcean's torpedo has. That one is not measured yet (#169). If it sinks, raise `BUOYANCY` by its
+weight in water. If it floats by itself, lower it.
