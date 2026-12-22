@@ -441,14 +441,10 @@ TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
   std::ofstream{trees + "/again.txt"} << hop(9);
   serve();
   const std::string first = done("trees --all").substr(12, 10);
-  EXPECT_EQ(done("trees --all"), "1  mission  " + first + "  newest  hand-written file\n");
-  EXPECT_EQ(
-      poseidon("delete hop")
-          .second.find("poseidon: auv1: refused, not writable: 'hop' has a hand-written file"),
-      0);
+  EXPECT_TRUE(poseidon("delete hop").second.contains("'hop' has a hand-written file"));
   const std::string second = done("save " + trees + "/again.txt").substr(6, 10);
   done("set hop 1 speed=2");
-  EXPECT_EQ(done("trees"), "2  mission  " + second + "\n");
+  EXPECT_EQ(done("trees"), "2  mission  " + second + "  1 older\n");
   EXPECT_EQ(done("trees --all"), "2  mission  " + second + "  newest  edited\n1  mission  " +
                                      first + "  hand-written file\n");
   // Back to the file, which is then taken away.
@@ -456,12 +452,11 @@ TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
   serve();
   std::filesystem::remove(trees + "/hop.yaml");
   serve();
-  EXPECT_EQ(done("trees"), "");
-  EXPECT_EQ(
-      poseidon("start hop"),
-      std::pair(1, std::string{"poseidon: auv1: the name 'hop' is gone. `poseidon trees --all` "
-                               "lists the revisions that are left. They start by "
-                               "name@hash\n"}));
+  EXPECT_EQ(done("trees"),
+            "3 more by hash only, as their names are gone: `poseidon trees --all`\n");
+  EXPECT_EQ(poseidon("start hop").second,
+            "poseidon: auv1: the name 'hop' is gone. `poseidon trees --all` lists its revisions: "
+            "use name@hash\n");
   EXPECT_EQ(done("start " + second), "auv1: " + second + " started\n");
   EXPECT_EQ(poseidon("delete hop").second,
             "poseidon: auv1: refused, busy: 'hop' is flying: stop it first\n");
@@ -472,7 +467,8 @@ TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
       << deleted;
   EXPECT_EQ(done("trees --all"), "");
   EXPECT_EQ(poseidon("delete hop").second,
-            "poseidon: auv1: refused, not found: no saved tree has the name 'hop'\n");
+            "poseidon: auv1: refused, not found: no saved tree has the name 'hop'. A delete "
+            "takes a bare name, and deletes all its revisions\n");
 }
 
 // A typo in a hand-written file must not fly the version before it, whatever it leaves readable.

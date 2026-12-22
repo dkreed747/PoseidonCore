@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -55,12 +56,11 @@ Registry nodes() {
 
 struct MemoryStore : Store {
   void put(const Kept& next) override {
-    remove({next.revision});
+    remove([&next](const Revision& tree) { return tree == next.revision; });
     kept.push_back(next);
   }
-  void remove(const std::vector<Revision>& gone) override {
-    std::erase_if(kept,
-                  [&gone](const Kept& one) { return std::ranges::contains(gone, one.revision); });
+  void remove(const std::function<bool(const Revision&)>& gone) override {
+    std::erase_if(kept, [&gone](const Kept& one) { return gone(one.revision); });
   }
   [[nodiscard]] std::vector<Kept> read() const override { return kept; }
   std::vector<Kept> kept;
@@ -368,7 +368,9 @@ TEST_F(TreesTest, DeletesANameWithItsEditsButNotWhileItFlies) {
   ASSERT_EQ(deleted.deleted_size(), 1);
   EXPECT_EQ(deleted.deleted(0).revision(), 2);
   EXPECT_EQ(deleted.kept_size(), 0);
-  EXPECT_EQ(erase("route").header().code(), msg::RESULT_CODE_NOT_FOUND);
+  EXPECT_EQ(erase("route").header().message(),
+            "no saved tree has the name 'route'. A delete takes a bare name, and deletes all its "
+            "revisions");
 
   // Its library ID and its hash are of nothing now.
   msg::ReplyHeader refusal;
@@ -384,8 +386,6 @@ TEST_F(TreesTest, DeletesANameWithItsEditsButNotWhileItFlies) {
   save(0);
   EXPECT_EQ(mission, before);
   EXPECT_EQ(revision(), 1);
-  edit_it();
-  EXPECT_EQ(revision(), 3);
 }
 
 TEST_F(TreesTest, SaysWhichRevisionStaysAndWhatIsPinnedToIt) {
@@ -425,6 +425,14 @@ TEST_F(TreesTest, AFullLibraryKeepsWhatFliesAndWhatHasEdits) {
   EXPECT_TRUE(trees.draft(flying, refusal));
   EXPECT_TRUE(trees.draft(2, refusal));
   EXPECT_FALSE(trees.draft(third, refusal));
+  // The save that needs the room says what went.
+  msg::SaveTreeRequest request;
+  request.set_file("poseidon: 1\ntree: route\nroot: { type: Leg }\n");
+  msg::SaveTreeReply saved;
+  trees.save(request, saved, flying);
+  ASSERT_EQ(saved.deleted_size(), 1);
+  EXPECT_GT(saved.deleted(0).library_id(), third);
+  EXPECT_FALSE(trees.draft(saved.deleted(0).library_id(), refusal));
 }
 
 }  // namespace

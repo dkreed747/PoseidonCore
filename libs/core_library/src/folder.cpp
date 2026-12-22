@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -22,6 +23,7 @@ namespace {
 // The last part of a file's name when no client gave the tree its name.
 constexpr std::string_view kFile = "file";
 constexpr std::string_view kNobody = "nobody";
+constexpr std::uint64_t kMaxPlace = 999'999'999'999'999'999;  // the 18 digits that `files` reads
 
 // The bytes that `hex` wrote.
 std::string from_hex(const std::string& text) {
@@ -74,12 +76,17 @@ void FolderStore::put(const Kept& kept) {
     sync(std::filesystem::absolute(folder_).parent_path());
   }
   const std::vector<File> before = files();
-  std::uint64_t place = before.empty() ? 1 : before.back().place + 1;
+  const std::uint64_t next = before.empty() ? 1 : before.back().place + 1;
+  std::uint64_t place = next;
   for (const File& file : before) {
     if (file.revision.name == revision.name) {  // the last is the newest
       const bool same = file.revision == revision && file.over == over && file.namer == namer;
-      place = same ? file.place : before.back().place + 1;
+      place = same ? file.place : next;
     }
+  }
+  if (place > kMaxPlace) {
+    throw std::runtime_error("no number is left after " + before.back().path.string() +
+                             ": take that file away");
   }
   std::string last = over.empty() ? "" : "." + hex(over);
   if (namer != Namer::Client) {
@@ -106,12 +113,9 @@ void FolderStore::put(const Kept& kept) {
   }
 }
 
-void FolderStore::remove(const std::vector<Revision>& gone) {
-  if (gone.empty()) {
-    return;
-  }
+void FolderStore::remove(const std::function<bool(const Revision&)>& gone) {
   for (const File& file : files()) {
-    if (std::ranges::contains(gone, file.revision)) {
+    if (gone(file.revision)) {
       std::filesystem::remove(file.path);
     }
   }

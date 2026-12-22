@@ -44,8 +44,9 @@ class Store {
   // Keeps the text, and makes it the newest of its name, also if it was there already. Once it
   // returns, the text outlives a power cut.
   virtual void put(const Kept& kept) = 0;
-  // Forgets these. Once it returns, a power cut brings none back.
-  virtual void remove(const std::vector<Revision>& gone) = 0;
+  // Forgets each that is `gone`, also one that cannot be read. Once it returns, a power cut brings
+  // none back.
+  virtual void remove(const std::function<bool(const Revision&)>& gone) = 0;
   // All there is, the oldest first.
   [[nodiscard]] virtual std::vector<Kept> read() const = 0;
 };
@@ -58,7 +59,7 @@ class FolderStore : public Store {
  public:
   explicit FolderStore(std::filesystem::path folder) : folder_{std::move(folder)} {}
   void put(const Kept& kept) override;
-  void remove(const std::vector<Revision>& gone) override;
+  void remove(const std::function<bool(const Revision&)>& gone) override;
   [[nodiscard]] std::vector<Kept> read() const override;
 
  private:
@@ -107,7 +108,8 @@ class MissionLibrary {
   };
   // Takes away a name and its revisions, but for those that a tree of another name is pinned to.
   // They stay, named by their hashes. Deletes nothing if there is no such name. Throws NotNow while
-  // the name has a hand-written file, and what the store throws: some revisions may be gone then.
+  // a hand-written file has or uses the name, or a tree is pinned to a revision of it that the
+  // store cannot give back, and what the store throws: some revisions may be gone then.
   Deleted remove(const std::string& name);
   // Whether there is a store, so that what is saved outlives the Core.
   [[nodiscard]] bool keeps() const { return store_ != nullptr; }
@@ -121,6 +123,10 @@ class MissionLibrary {
   [[nodiscard]] std::vector<Revision> list() const;
   // Every tree by its revision's key, for `expand` once a mission is pinned.
   [[nodiscard]] const Library& trees() const { return trees_; }
+  // Why a node at or below this one names nothing though it once did, or nothing.
+  [[nodiscard]] std::string gone(const NodeDef& node) const;
+  // Which hand-written file keeps this name from being deleted, and why, or nothing.
+  [[nodiscard]] std::string kept_by_file(const std::string& name) const;
   // Whether the bare name means this revision.
   [[nodiscard]] bool newest(const Revision& revision) const;
   // Whether it is what the hand-written file of its name holds.
@@ -161,6 +167,7 @@ class MissionLibrary {
   Library trees_;
   std::map<std::string, std::string> files_;    // by key
   std::map<std::string, std::string> by_hand_;  // the hash of each hand-written file, by name
+  std::map<std::string, std::string> used_;     // by what a hand-written file uses: its name
   std::map<std::string, std::string> holds_;    // the hash of the tree each of them holds, by name
   std::map<std::string, Store::Kept> stored_;   // the newest of each name in the store, by name
   std::map<std::string, std::uint64_t> ages_;   // by key: the higher, the newer

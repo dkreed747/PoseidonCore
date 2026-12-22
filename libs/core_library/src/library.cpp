@@ -113,14 +113,17 @@ MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, S
   }
   for (const auto& [name, def] : files) {
     by_hand_[name] = hash_of(def.refused ? def.refused->text : to_yaml(def));
+    std::set<std::string> types;
+    collect(def.root, types);
+    std::ranges::for_each(types, [&](const std::string& type) { used_.emplace(type, name); });
   }
   for (const auto& [name, kept] : stored_) {
     if (kept.namer != Store::Namer::Client && !files.contains(name)) {
       nameless_.insert(name);
       if (kept.namer == Store::Namer::File) {
         report_.push_back(
-            std::format("the file of '{}' is gone, and so is the name. {} still starts", name,
-                        kept.revision.key()));
+            std::format("the file of '{0}' is gone, and so is the name. Use {1}, or delete '{0}'",
+                        name, kept.revision.key()));
       }
     }
   }
@@ -151,7 +154,7 @@ void MissionLibrary::forget_spare() {
                   gone.size(), kMaxKept));
   try {
     if (store_ != nullptr) {
-      store_->remove(gone);
+      store_->remove([&gone](const Revision& tree) { return std::ranges::contains(gone, tree); });
     }
   } catch (const std::exception& error) {  // the next start tries again
     report_.push_back(std::string{"they are still in the store: "} + error.what());
@@ -176,6 +179,10 @@ void MissionLibrary::read_store() {
       stored_[revision.name] = {.revision = revision, .text = {}, .over = over, .namer = namer};
     } else {
       report_.push_back(revision.key() + " is left out: " + refused);
+      if (const auto older = stored_.find(revision.name);  // whose name is gone all the same
+          older != stored_.end() && namer != Store::Namer::Client) {
+        older->second.namer = namer;
+      }
     }
   }
 }
@@ -264,7 +271,7 @@ std::multimap<std::string, Revision> MissionLibrary::pinned() const {
     std::set<std::string> types;
     collect(trees_.at(tree.key()).root, types);
     for (const std::string& type : types) {
-      if (files_.contains(type)) {
+      if (tree_name(type) != type) {
         pinned.emplace(type, tree);
       }
     }
@@ -417,29 +424,44 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(
     gone.resize(1);
   }
   if (store_ != nullptr) {
-    const auto by_hand = by_hand_.find(tree->revision.name);
+    const auto file = by_hand_.find(tree->revision.name);
+    const bool same = by_hand(tree->revision);  // so the name is still the file's
     store_->put({.revision = tree->revision,
                  .text = tree->file,
-                 .over = by_hand == by_hand_.end() ? "" : by_hand->second});
+                 .over = same || file == by_hand_.end() ? "" : file->second,
+                 .namer = same ? Store::Namer::File : Store::Namer::Client});
   }
   add(*tree);
   std::ranges::for_each(gone, [this](const Revision& old) { drop(old); });
   try {
-    if (store_ != nullptr) {
-      store_->remove(gone);
+    if (store_ != nullptr && !gone.empty()) {
+      store_->remove([&gone](const Revision& tree) { return tree == gone.front(); });
     }
   } catch (const std::exception&) {  // NOLINT(bugprone-empty-catch): the next start tries again
   }
   return tree->revision;
 }
 
-MissionLibrary::Deleted MissionLibrary::remove(const std::string& name) {
-  Deleted deleted;
+std::string MissionLibrary::kept_by_file(const std::string& name) const {
   if (by_hand_.contains(name)) {
-    throw NotNow{std::format(
+    return std::format(
         "'{}' has a hand-written file, which would bring it back at the next start. Take the file "
         "away and start the Core again: then its name is gone, and a delete removes its revisions",
-        name)};
+        name);
+  }
+  const auto user = used_.find(name);
+  return user == used_.end()
+             ? ""
+             : std::format(
+                   "the hand-written file of '{}' uses '{}', and would not start after the next "
+                   "start of the Core. Take that file away and start the Core again first",
+                   user->second, name);
+}
+
+MissionLibrary::Deleted MissionLibrary::remove(const std::string& name) {
+  Deleted deleted;
+  if (const std::string why = kept_by_file(name); !why.empty()) {
+    throw NotNow{why};
   }
   std::vector<Revision> all = list();
   std::erase_if(all, [&name](const Revision& tree) { return tree.name != name; });
@@ -457,6 +479,13 @@ MissionLibrary::Deleted MissionLibrary::remove(const std::string& name) {
   };
   while (std::ranges::any_of(all, stays)) {
   }
+  for (const auto& [key, user] : pins) {
+    if (tree_name(key) == name && !files_.contains(key) &&
+        (user.name != name || deleted.pinned.contains(user.key()))) {
+      throw NotNow{std::format("{} is pinned to {}, which this Core cannot read. Delete '{}' first",
+                               user.key(), key, user.name)};
+    }
+  }
   std::ranges::copy_if(all, std::back_inserter(deleted.gone), [&deleted](const Revision& tree) {
     return !deleted.pinned.contains(tree.key());
   });
@@ -472,16 +501,24 @@ MissionLibrary::Deleted MissionLibrary::remove(const std::string& name) {
   }
   add({.def = trees_.at(mark.key()), .file = files_.at(mark.key()), .revision = mark});
   nameless_.insert(name);
-  std::vector<Revision> rest = deleted.gone;
-  std::erase(rest, mark);
-  if (store_ != nullptr) {
-    store_->remove(rest);
+  if (store_ != nullptr) {  // also what this start left out, or the name would be back with it
+    store_->remove([&](const Revision& tree) {
+      return tree.name == name && tree != mark && !deleted.pinned.contains(tree.key());
+    });
     if (last == all.end()) {
-      store_->remove({mark});
+      store_->remove([&mark](const Revision& tree) { return tree == mark; });
     }
   }
   std::ranges::for_each(deleted.gone, [this](const Revision& tree) { drop(tree); });
   return deleted;
+}
+
+std::string MissionLibrary::gone(const NodeDef& node) const {
+  std::set<std::string> types;
+  collect(node, types);
+  const auto lost = std::ranges::find_if(
+      types, [this](const std::string& type) { return nameless_.contains(type); });
+  return lost == types.end() ? "" : resolve(*lost).error();
 }
 
 bool MissionLibrary::newest(const Revision& revision) const {

@@ -129,12 +129,18 @@ void Trees::save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply,
            "this Core has no folder to save in: its platform file has no core setting 'state'");
     return;
   }
+  const auto before = known();
   try {
     if (const auto tree = library_->save(request.file(), held(flying))) {
       if (const std::uint32_t known = library_id(*tree); known != flying) {
         drafts_.erase(known);
       }
       show(*reply.mutable_tree(), *tree);
+      for (const auto& [key, old] : before) {
+        if (!library_->trees().contains(key)) {
+          *reply.add_deleted() = old;
+        }
+      }
     } else {
       invalid(*reply.mutable_header(), tree.error());
     }
@@ -143,6 +149,14 @@ void Trees::save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply,
   } catch (const std::exception& error) {  // the disk is full, or gone: nothing changed
     refuse(*reply.mutable_header(), msg::RESULT_CODE_INTERNAL, error.what());
   }
+}
+
+std::map<std::string, msg::SavedTree> Trees::known() {
+  std::map<std::string, msg::SavedTree> all;
+  for (const Revision& tree : library_->list()) {
+    show(all[tree.key()], tree);
+  }
+  return all;
 }
 
 std::set<std::string> Trees::held(std::uint32_t flying) const {
@@ -159,30 +173,29 @@ std::set<std::string> Trees::held(std::uint32_t flying) const {
 void Trees::erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& reply,
                   std::uint32_t flying) {
   const std::string& name = request.name();
-  if (flying != 0 && saved_[flying - 1].tree.name == name) {
+  // A file is the longer way round, so it is said before anybody stops a mission for nothing.
+  if (flying != 0 && saved_[flying - 1].tree.name == name && library_->kept_by_file(name).empty()) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_BUSY,
            "'" + name + "' is flying: stop it first");
     return;
   }
-  std::map<std::string, msg::SavedTree> known;  // as they are now, by key
-  for (const Revision& tree : library_->list()) {
-    show(known[tree.key()], tree);
-  }
+  const auto before = known();
   try {
     const MissionLibrary::Deleted deleted = library_->remove(name);
     if (deleted.gone.empty() && deleted.pinned.empty()) {
       refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_FOUND,
-             "no saved tree has the name '" + name + "'");
+             "no saved tree has the name '" + name +
+                 "'. A delete takes a bare name, and deletes all its revisions");
     }
     for (const Revision& tree : deleted.gone) {
-      *reply.add_deleted() = known.at(tree.key());
+      *reply.add_deleted() = before.at(tree.key());
       drafts_.erase(library_id(tree));
     }
     for (const auto& [key, user] : deleted.pinned) {
       msg::PinnedTree& kept = *reply.add_kept();
-      *kept.mutable_tree() = known.at(key);
+      *kept.mutable_tree() = before.at(key);
       kept.mutable_tree()->set_newest(false);
-      *kept.mutable_pinned_by() = known.at(user.key());
+      *kept.mutable_pinned_by() = before.at(user.key());
     }
   } catch (const NotNow& error) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_WRITABLE, error.what());
@@ -199,6 +212,8 @@ std::optional<Draft> Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusa
     refuse(refusal, msg::RESULT_CODE_NOT_FOUND, "no saved tree has that library ID");
   } else if (saved->second.interface) {
     refuse(refusal, msg::RESULT_CODE_WRONG_KIND, "'" + saved->second.name + "' is a subtree");
+  } else if (const std::string gone = library_->gone(saved->second.root); !gone.empty()) {
+    invalid(refusal, {gone});
   } else if (const auto found = drafts_.find(wanted); found != drafts_.end()) {
     return found->second;
   } else if (auto whole = expand(saved->second, trees, *registry_); !whole) {
