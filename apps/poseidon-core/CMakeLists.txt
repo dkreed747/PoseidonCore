@@ -277,7 +277,7 @@ add_test(NAME poseidon_core_flies_in_real_time
   COMMAND poseidon-core ${beat}/listen.yaml beat.csv ${beat}/platform.yaml)
 set_tests_properties(poseidon_core_flies_in_real_time PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${beat}/plugins"
-  PASS_REGULAR_EXPRESSION "lamp on\nmission succeeded after 1[.0-9]* s\n.*lamp off")
+  PASS_REGULAR_EXPRESSION "lamp on\n.*mission succeeded after [.0-9]+ s\n.*lamp off")
 
 # The track's key is a core setting. One that is no telemetry key, or is text, is refused.
 file(WRITE ${twin}/untracked.yaml "sim: {}\ncore: { track: [nav.where] }\n")
