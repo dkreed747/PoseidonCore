@@ -184,6 +184,9 @@ A start is taken while the fallback tree flies, and ends it. After three restart
 interrupt a flight, the next one leaves the Core idle, until you start a mission. So does the first one
 if the disk refuses the Core's count of them. The log says which it was.
 
+On a slow disk the Core first waits until the count is written: ``state`` says ``idle``, and then the
+fallback tree flies by itself. ``poseidon stop`` calls that off, though it answers ``nothing is running``.
+
 When you are done, stop the Core. That ends a mission too, without the fallback tree. What you saved is
 there the next time:
 
