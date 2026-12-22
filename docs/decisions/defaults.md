@@ -42,6 +42,8 @@ Devon decides it: into an ADR as a call marked **D**, or with the change that un
 | A `successes` above the number of children that comes from a key, which the compiler cannot see | The node fails at that tick, with a fault that has both numbers | Read as all |
 | Two children end in one tick, and the first decides it | The rest are not ticked in that tick | Every child is ticked, then the results are counted |
 | How a `Parallel` is told to end on a failure | A count, `failures`, beside `successes`. One it cannot reach changes nothing | A child marked as the one that ends it |
+| A branch that preempts writes a command that the node it preempts still has | It takes the command over, and that node is stopped in the same tick (ADR 0009, row 10f). So "battery low, drive home" flies | Refused like any second writer: the branch fails, or starts to drive a tick later |
+| A child of a `Parallel` ends in the tick in which another first writes its command | Refused in that tick, taken from the next one on, whichever child is listed first | Taken at once, but only by a child listed after the one that ends |
 
 ## Progress
 

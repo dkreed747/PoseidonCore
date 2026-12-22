@@ -271,6 +271,7 @@ void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why) {
 void Engine::enter(Mission next, Cause why) {
   events_.emplace_back(PhaseChanged{.from = mission_.phase, .to = next.phase, .cause = why});
   mission_ = std::move(next);
+  commanders_.clear();  // nodes of the tree before
   if (!active()) {
     live_.clear();  // the nodes let go of what they hold, so that the next tree can have it
   }
@@ -307,6 +308,12 @@ bool Engine::edit(Tree tree) {
       halt(index, StopReason::Edited);  // its on_start may have read them
     }
   }
+  drop_ended_commanders();
+  for (auto& [slot, node] : commanders_) {
+    if (const std::optional<std::size_t> place = goes_to.at(node)) {  // always, as it runs
+      node = *place;
+    }
+  }
   for (std::size_t index = 0; index < tree_.nodes.size(); ++index) {
     if (const std::optional<std::size_t> place = goes_to.at(index)) {
       live.at(*place) = std::move(live_.at(index));
@@ -329,7 +336,7 @@ void Engine::stop() {
 
 std::optional<Status> Engine::tick(double now) {
   board_.advance(now);
-  commanders_.clear();
+  drop_ended_commanders();
   decltype(inbox_) inbox;
   {
     const std::scoped_lock lock{mutex_};
@@ -457,27 +464,41 @@ void Engine::set_status(std::size_t index, std::optional<Status> status) {
   }
 }
 
+void Engine::drop_ended_commanders() {
+  std::erase_if(commanders_, [this](const auto& commander) {
+    return live_.at(commander.second).status != Status::Running;
+  });
+}
+
 void Engine::claim(std::size_t slot, std::size_t node) {
   const auto [commander, first] = commanders_.try_emplace(slot, node);
   if (first) {
     return;
   }
+  const std::string& key = board_.slot(slot).key.name;
   const std::size_t before = commander->second;
-  const std::size_t parent = common(before, node);
-  // Refused while `before` runs, or is above this node and so in its own tick. Under a Parallel
-  // also when it has ended, so that the order of the children does not matter.
-  if (parent == before || live_.at(before).status == Status::Running ||
-      tree_.nodes.at(parent).manifest->name == "Parallel") {
-    const std::string& key = board_.slot(slot).key.name;
-    if (before == node) {
+  if (before == node) {
+    if (board_.slot(slot).tick == board_.tick()) {
       throw std::runtime_error(std::format("command key '{}' was written twice in one tick", key));
     }
-    const auto named = [this](std::size_t index) {  // as the compiler names a node
+    return;
+  }
+  const std::size_t parent = common(before, node);
+  const Live& holder = live_.at(before);
+  // Together: `before` is above this node, or under another child of a Parallel, or has run on in
+  // this tick. One that runs but was not ticked yet is being preempted by this node's branch, and
+  // is stopped once their parent has ticked. Under a Parallel one that ended in this tick counts
+  // too, so that the order of the children does not matter.
+  const bool together = parent == before || tree_.nodes.at(parent).manifest->name == "Parallel" ||
+                        (holder.status == Status::Running && holder.ticked == board_.tick());
+  if (together && board_.read(slot).stored != nullptr) {  // null: too old, so released
+    const auto named = [this](std::size_t index) {        // as the compiler names a node
       const Tree::Node& which = tree_.nodes.at(index);
       return std::format("node {} ({})", which.path, which.type);
     };
-    throw std::runtime_error(std::format("{} cannot command key '{}': {} commanded it in this tick",
-                                         named(node), key, named(before)));
+    throw std::runtime_error(std::format(
+        "{} cannot command key '{}': {} has it, and nodes that run together cannot share a command",
+        named(node), key, named(before)));
   }
   commander->second = node;
 }
