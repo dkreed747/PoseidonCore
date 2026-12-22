@@ -12,8 +12,10 @@ docker compose -f demo/compose.yaml up --build   # DEMO_UID=$(id -u) first if yo
 ```
 
 Flies `demo/mission.yaml` headless in the simulator set up by `demo/platform.yaml`, and writes
-`demo/out/track.csv` and `demo/out/track.png`. The mission's `DriftFor` and `LoiterFor` are saved
-subtrees from `demo/trees/`, mounted as the tree library. Edit any of them and run it again.
+`demo/out/track.csv` and `demo/out/track.png`. The first build takes 10 to 15 minutes, as it tests
+the whole Core. The mission's `DriftFor` and `LoiterFor` are saved subtrees from `demo/trees/`,
+mounted as the tree library. Edit any of them and run it again without `--build`, which would build
+and test the Core again.
 `PLATFORM=fault.yaml` in front injects a fault: the mission fails and `demo/fallback.yaml`
 brings the vehicle home.
 
@@ -23,7 +25,7 @@ A surface vehicle flies `demo/surface.yaml`. Its picture has no depth chart:
 
 ```sh
 MISSION=surface.yaml PLATFORM=surface-platform.yaml \
-  docker compose -f demo/compose.yaml up --build
+  docker compose -f demo/compose.yaml up
 ```
 
 `demo/live.sh` is `demo/mission.yaml` live: it serves the Core, then flies it from the `poseidon`
