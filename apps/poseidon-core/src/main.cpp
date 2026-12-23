@@ -649,11 +649,22 @@ void add_columns(const Type& type, const std::string& name, std::vector<std::str
   }
 }
 
-// The track: a row per tick with the time, the values of telemetry keys, and the behavior
-// (the node without children) that started running last: whether it is of the `mission` or of the
-// `fallback` tree, its path and its type. The core setting `track` lists the keys. A key without a
-// value, or with one past its max age, which no node could read either, has empty cells. Without
-// the setting there is no such column.
+void refuse_unwritable(const std::string& path) {
+  const bool is_new = !std::filesystem::exists(std::filesystem::symlink_status(path));
+  if (!std::ofstream{path, std::ios::app}) {
+    throw std::runtime_error("cannot write " + path);
+  }
+  if (is_new) {
+    std::filesystem::remove(path);
+  }
+}
+
+void flush(std::ofstream& file, const std::string& path) {
+  if (!file.flush()) {
+    throw std::runtime_error("cannot write " + path);
+  }
+}
+
 struct Recorder {
   Recorder(const Config& config, const Registry& registry) {
     if (const auto named = config.core.find("track"); named != config.core.end()) {
@@ -673,6 +684,7 @@ struct Recorder {
       track << ',' << column;
     }
     track << ",tree,node,behavior\n";
+    flush(track, path);
   }
   // Call for the mission, then for the fallback tree.
   void add(const Tree& tree) { trees.push_back(tree); }
@@ -781,11 +793,6 @@ void wait_for_telemetry(Engine& engine, const Tree& tree, FlightClock& clock, Wa
   }
 }
 
-// Flies one mission to its end, and the fallback tree after it if it fails. Time is the tick
-// count, not the wall clock, so a simulated mission runs as fast as the machine allows. The core
-// setting `real_time` flies it by the clock, as a served Core does: an Io with a thread of its own
-// can then keep up. Beside the track goes a record of what was flown, for whoever looks up a node
-// of the track: the mission, then the fallback tree, with the nodes of each subtree below its use.
 bool fly(const Registry& loaded, const Library& library, const Config& config,
          const std::span<char*> paths) {
   const std::string flown = std::string{paths[1]} + ".yaml";
@@ -816,7 +823,8 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
       config.ios};
   const Fallback fallback = configure(engine, config, registry, library, platform);
   recorder.add(fallback.tree);
-  recorder.open(paths[1]);
+  refuse_unwritable(paths[1]);
+  refuse_unwritable(flown);
   std::ofstream record{flown};
   record << "# What was flown, with the nodes of each subtree below the node that uses it, and "
             "paths for\n"
@@ -825,6 +833,8 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
   if (mission.wants_fallback && !fallback.tree.nodes.empty()) {
     record << "---\n" << to_yaml(fallback.def);
   }
+  flush(record, flown);
+  recorder.open(paths[1]);
 
   FlightClock clock{real_time};
   if (real_time) {
@@ -837,9 +847,7 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
     engine.tick(clock.now());
     clock.skip_missed(engine);
   }
-  if (!recorder.track.flush()) {
-    throw std::runtime_error(std::string{"cannot write "} + paths[1]);
-  }
+  flush(recorder.track, paths[1]);
   std::cout << "track in " << paths[1] << '\n';
   recorder.warn_unwritten();
   return recorder.succeeded;

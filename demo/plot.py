@@ -11,12 +11,12 @@ import matplotlib.pyplot as plt
 import yaml
 
 INK, MUTED, GRID = "#191919", "#666666", "#e4e4e4"
-COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600"]  # one per behavior, in order of first use
+COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600"]
 PAYLOAD = {"color": "#8a63d2", "alpha": 0.25, "linewidth": 0}
 
 mission_path, track_path, picture_path, *platform_path = sys.argv[1:]
 with open(mission_path) as file:
-    flown = list(yaml.safe_load_all(file))  # the mission, then the fallback tree if there is one
+    flown = list(yaml.safe_load_all(file))
 with open(track_path, newline="") as file:
     rows = list(csv.DictReader(file))
 if not rows:
@@ -25,13 +25,12 @@ COLUMNS = ("time", "nav.position.north", "nav.position.east")
 if any(name not in rows[0] for name in COLUMNS):
     sys.exit(f"{track_path} has no position: the platform file needs "
              "core: { track: [nav.position] }, and nav.depth in the list for the depth chart")
-rows = [row for row in rows if row["nav.position.north"]]  # a key without a value has empty cells
+rows = [row for row in rows if row["nav.position.north"]]
 if not rows:
     sys.exit(f"{track_path} has no position: nav.position never had a value")
 time, north, east = ([float(row[name]) for row in rows] for name in COLUMNS)
-# A surface vehicle has none, and its picture no depth chart.
 depth = [float(row["nav.depth"] or "nan") for row in rows] if "nav.depth" in rows[0] else None
-behaviors = list(dict.fromkeys(row["behavior"] for row in rows))
+behaviors = list(dict.fromkeys(row["behavior"] for row in rows if row["behavior"]))
 
 
 def flat(node):
@@ -53,7 +52,7 @@ sim = {}
 if platform_path:
     with open(platform_path[0]) as file:
         sim = yaml.safe_load(file).get("sim") or {}
-zero = sim.get("geo_origin")  # where on the Earth the local frame's zero is
+zero = sim.get("geo_origin")
 plt.rcParams.update({"font.size": 10, "text.color": INK, "axes.labelcolor": MUTED,
                      "axes.edgecolor": GRID, "xtick.color": MUTED, "ytick.color": MUTED})
 heights = [4, 1.4, 1] if depth else [4, 1.4]
@@ -62,8 +61,7 @@ fig, (chart, *timelines) = plt.subplots(
     layout="constrained")
 ranges = timelines[0]
 
-# The place a node is about, as (north, east), or None. A field left out is 0. One in degrees is
-# drawn as on a round Earth, within 0.6 % of its distance from the zero.
+
 def at(ports):
     place = ports.get("target") or ports.get("center")
     if not place or not place.keys() & {"latitude", "longitude"}:
@@ -71,28 +69,25 @@ def at(ports):
     if not zero:
         return None
     north, east = (place.get(name, 0) - zero.get(name, 0) for name in ("latitude", "longitude"))
-    east = math.remainder(east, 360)  # the short way round, across 180 degrees too
+    east = math.remainder(east, 360)
     return north * 111195, east * 111195 * math.cos(math.radians(zero.get("latitude", 0)))
 
 
-# What the mission asked for: each node's target point, or its area.
 for node in nodes.values():
     ports = node["ports"]
     point = at(ports)
-    if point and not node.get("children"):  # of a subtree the behavior in it, not its use too
+    if point and not node.get("children"):
         chart.plot(point[1], point[0], marker="+", color=MUTED, markersize=9, linestyle="none")
         area = "radius" in ports and "center" in ports
         if area:
             chart.add_patch(plt.Circle((point[1], point[0]), ports["radius"], fill=False,
                                        edgecolor=MUTED, linestyle=(0, (4, 3)), linewidth=1))
-        # The legend has the whole name.
         label = node["type"].removeprefix("Global").removeprefix("Local")
         chart.annotate(label, (point[1], point[0] + (ports["radius"] if area else 0)),
                        xytext=(0, 6) if area else (-8, -3), textcoords="offset points",
                        ha="center" if area else "right", color=MUTED, zorder=20,
                        bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.8, "pad": 1})
 
-# Where the payload was on, if the track says: a band behind the lines.
 on = [row.get("payload.active") == "1" for row in rows]
 if any(on):
     chart.plot([x if lit else math.nan for x, lit in zip(east, on)], north, label="payload on",
@@ -100,17 +95,16 @@ if any(on):
 for axes in timelines:
     axes.fill_between(time, 0, 1, where=on, transform=axes.get_xaxis_transform(), **PAYLOAD)
 
-# One line per stretch of one behavior, an earlier stretch drawn over a later one. Each starts on
-# the last point of the one before.
 start = 0
 for end in range(1, len(rows) + 1):
     if end == len(rows) or leg(rows[end]) != leg(rows[start]):
         name = rows[start]["behavior"]
-        ports = nodes[leg(rows[start])]["ports"]
-        style = {"color": COLORS[behaviors.index(name) % len(COLORS)], "linewidth": 2,
+        ports = nodes[leg(rows[start])]["ports"] if name else {}
+        color = COLORS[behaviors.index(name) % len(COLORS)] if name else MUTED
+        style = {"color": color, "linewidth": 2,
                  "solid_capstyle": "round", "zorder": 10 - start / len(rows)}
         span = slice(max(start - 1, 0), end)
-        chart.plot(east[span], north[span], label=name, **style)
+        chart.plot(east[span], north[span], label=name or "no behavior", **style)
         if depth:
             timelines[1].plot(time[span], depth[span], **style)
         point = at(ports)
@@ -136,7 +130,7 @@ chart.set_title(f"Mission \"{flown[0]['tree']}\": {time[-1]:.0f} s in the simula
 handles, labels = chart.get_legend_handles_labels()
 unique = dict(zip(labels, handles))
 chart.legend(unique.values(), unique.keys(), frameon=False, loc="best")
-if platform_path:  # the ocean current, as an arrow in the corner
+if platform_path:
     current = sim.get("current", [0, 0])
     speed = math.hypot(*current)
     if speed > 0:
