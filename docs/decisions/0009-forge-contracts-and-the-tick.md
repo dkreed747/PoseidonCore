@@ -52,6 +52,7 @@ What the engine promises a node is `docs/semantics.md`. This is why.
 | 19 | Retry and Repeat are one class, as are Inverter and the two Force nodes | Each pair differs by one status |
 | 20 | Retry and Repeat run the child again on the next tick. `times` counts runs: `Retry times: 3` is three in all | A child that fails at once cannot spin inside a tick. One meaning for both |
 | 21 | Guard fails while its condition is false | A Fallback can then pick the alternative |
+| 21a | A number has guards of its own, `GuardAbove` and `GuardBelow`, each with a required `value` and `limit`. Dec 23, instead of `above` and `below` on `Guard` (#454) | On one node every port had to be optional, so a guard with nothing to ask could be refused only by a rule in the compiler. Required ports refuse it, and fail on a missing number with a fault, without any code for it. `limit` is a port, so a subtree can take it as an input, which a field of a struct cannot |
 | 22 | OneShot remembers for the rest of the mission. Stopped midway, it runs again | Its result is a `State` that lasts the mission |
 | 23 | `plugins/example` is the template to copy, the plugin CI mounts and the second plugin in the loader tests | A copy of the standard plugin is refused for its duplicate names |
 | 24 | A plugin's tests load the built plugin into the real engine | Timeout and Guard only mean something with the engine stopping the child. An author without a Core has `NodeTest` for one node |

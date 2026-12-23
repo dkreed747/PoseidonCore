@@ -77,12 +77,12 @@ Time and a child
 
 ``tick(9)`` ticks 9 seconds after the last tick. A child is only the status that it returns. ``stop``
 ends a run early, which is where a node that keeps a plain member forgets to reset it. This is the
-standard plugin's ``Timeout``:
+standard plugin's ``Timeout``, which fails once its child has been running for more than ``seconds``:
 
 .. literalinclude:: ../../../plugins/standard/src/standard.cpp
    :language: cpp
-   :start-at: // Fails once the child has been running
-   :end-before: // Ticks the child only while
+   :start-after: // docs: timeout
+   :end-before: // docs: end timeout
 
 .. literalinclude:: ../../../plugins/standard/tests/timeout_test.cpp
    :language: cpp

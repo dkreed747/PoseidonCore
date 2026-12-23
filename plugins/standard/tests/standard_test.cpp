@@ -1,12 +1,15 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdint>
+#include <format>
 #include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "poseidon/core/engine/engine.hpp"
@@ -16,18 +19,16 @@ namespace {
 using namespace poseidon;
 using enum Status;
 
-// What a test tells a node to do, and what the node saw.
 struct Script {
   Status says = Success;
   bool flag = true;
   int ticks = 0;
   int stops = 0;
   bool throws = false;
-  int run = 0;                                   // how many ticks its State has counted
-  std::optional<StopReason> why = std::nullopt;  // of the last stop
+  int run = 0;
+  std::optional<StopReason> why = std::nullopt;
 };
 
-// Returns what its script says, or fails if its port says so, and writes the script's flag.
 struct Scripted : Node {
   explicit Scripted(Script& script) : script{&script} {}
   Status tick(TickContext& ctx) override {
@@ -52,8 +53,6 @@ struct Scripted : Node {
   State<int> run{this};
 };
 
-// The composites, the plugin loaded from its build directory as the Core loads it, and two
-// scripted leaves: the decorated `Child`, a `Flag` to drive a key and an `Idle` alternative.
 Registry catalog(Script& child, Script& flag, Script& idle) {
   Registry registry;
   add_composites(registry);
@@ -69,7 +68,6 @@ Registry catalog(Script& child, Script& flag, Script& idle) {
   return registry;
 }
 
-// The node with an id, which is what lets a live edit know it again.
 NodeDef named(std::uint32_t name, NodeDef def) {
   def.id = name;
   return def;
@@ -78,12 +76,10 @@ NodeDef node(std::string type, std::map<std::string, Binding, std::less<>> ports
              std::vector<NodeDef> children = {}) {
   return {.type = std::move(type), .ports = std::move(ports), .children = std::move(children)};
 }
-// A decorator over the scripted child.
 NodeDef over_child(std::string type, std::map<std::string, Binding, std::less<>> ports = {}) {
   return node(std::move(type), std::move(ports), {node("Child")});
 }
 Binding times(std::int64_t count) { return Value{count}; }
-// Runs `decorated` while the flag is up and Idle while it is down, which preempts `decorated`.
 NodeDef preemptable(NodeDef decorated) {
   return node(
       "Sequence", {{"memory", false}},
@@ -100,20 +96,16 @@ struct StandardPlugin : testing::Test {
     return tree.value_or(Tree{});
   }
   void start(NodeDef root) { engine.start(compiled(std::move(root))); }
-  // Starts the mission that runs, or that failed last, again with new nodes that pick up where the
-  // old ones were, an hour later.
   void resume(NodeDef root) {
     now += 3600;
     engine.start(compiled(std::move(root)), true, engine.progress());
   }
-  // Preempts what `preemptable` wraps for one tick. From then on the tree fails without it.
   void preempt() {
     flag.flag = false;
     EXPECT_EQ(tick(Running), Running);
     flag.flag = true;
     idle.says = Failure;
   }
-  // One tick, a second after the last, in which the child returns `says`.
   std::optional<Status> tick(Status says) {
     child.says = says;
     return engine.tick(now += 1);
@@ -173,8 +165,8 @@ TEST_F(StandardPlugin, RepeatRunsASucceedingChildASetNumberOfTimes) {
 TEST_F(StandardPlugin, RetryCountsAfreshEachTimeItStarts) {
   start(node("Repeat", {{"times", times(2)}}, {over_child("Retry", {{"times", times(2)}})}));
   EXPECT_EQ(tick(Failure), Running);
-  EXPECT_EQ(tick(Success), Running);  // Retry succeeded with one retry left unused
-  EXPECT_EQ(tick(Failure), Running);  // so its second run still has two
+  EXPECT_EQ(tick(Success), Running);
+  EXPECT_EQ(tick(Failure), Running);
   EXPECT_EQ(tick(Failure), Failure);
 }
 
@@ -210,7 +202,7 @@ TEST_F(StandardPlugin, RetryAndRepeatCountAfreshAfterBeingPreempted) {
   start(preemptable(over_child("Retry", {{"times", times(2)}})));
   EXPECT_EQ(tick(Failure), Running);
   preempt();
-  EXPECT_EQ(tick(Failure), Running);  // one run, not two
+  EXPECT_EQ(tick(Failure), Running);
   EXPECT_EQ(tick(Failure), Failure);
 
   idle.says = Running;
@@ -223,22 +215,22 @@ TEST_F(StandardPlugin, RetryAndRepeatCountAfreshAfterBeingPreempted) {
 
 TEST_F(StandardPlugin, TimeoutStartsItsClockAgainAfterBeingPreempted) {
   start(preemptable(over_child("Timeout", {{"seconds", 2.5}})));
-  EXPECT_EQ(tick(Running), Running);  // 1 s: the clock starts
-  preempt();                          // 2 s
-  EXPECT_EQ(tick(Running), Running);  // 3 s: the clock starts again
+  EXPECT_EQ(tick(Running), Running);
+  preempt();
   EXPECT_EQ(tick(Running), Running);
   EXPECT_EQ(tick(Running), Running);
-  EXPECT_EQ(tick(Running), Failure);  // 6 s: 3 s into the second run
-  EXPECT_EQ(child.stops, 2);          // once preempted, once timed out
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_EQ(tick(Running), Failure);
+  EXPECT_EQ(child.stops, 2);
 }
 
 TEST_F(StandardPlugin, TimeoutFailsAndStopsAChildThatRunsTooLong) {
   start(over_child("Timeout", {{"seconds", 2.5}}));
-  EXPECT_EQ(tick(Running), Running);  // the clock starts here
+  EXPECT_EQ(tick(Running), Running);
   EXPECT_EQ(tick(Running), Running);
   EXPECT_EQ(tick(Running), Running);
   EXPECT_EQ(child.stops, 0);
-  EXPECT_EQ(tick(Running), Failure);  // 3 s in
+  EXPECT_EQ(tick(Running), Failure);
   EXPECT_EQ(child.ticks, 3);
   EXPECT_EQ(child.stops, 1);
 }
@@ -246,7 +238,7 @@ TEST_F(StandardPlugin, TimeoutFailsAndStopsAChildThatRunsTooLong) {
 TEST_F(StandardPlugin, TimeoutTimesEachRunOfTheChildSeparately) {
   start(node("Repeat", {{"times", times(2)}}, {over_child("Timeout", {{"seconds", 1.5}})}));
   EXPECT_EQ(tick(Success), Running);
-  EXPECT_EQ(tick(Running), Running);  // the second run's clock starts here
+  EXPECT_EQ(tick(Running), Running);
   EXPECT_EQ(tick(Running), Running);
   EXPECT_EQ(tick(Running), Failure);
 }
@@ -264,11 +256,140 @@ TEST_F(StandardPlugin, GuardStopsItsChildWhenTheConditionTurnsFalse) {
   EXPECT_EQ(child.stops, 1);
 }
 
+struct Gauge : Io {};
+
+struct NumberGuards : testing::Test {
+  NumberGuards() {
+    registry.add(IoManifest{.name = "gauge",
+                            .description = "",
+                            .telemetry = {telemetry("example.level", Type::Float, "", 1.5),
+                                          telemetry("example.count", Type::Int, "")},
+                            .commands = {},
+                            .make = [this](Ingest& made, const Settings& /*settings*/) {
+                              ingest = &made;
+                              return std::make_unique<Gauge>();
+                            }});
+    engine = std::make_unique<Engine>(registry,
+                                      [this](double /*now*/, const std::vector<Event>& events) {
+                                        for (const Event& event : events) {
+                                          if (const auto* fault = std::get_if<Fault>(&event)) {
+                                            faults.push_back(fault->what);
+                                          }
+                                        }
+                                      });
+  }
+  [[nodiscard]] auto compiled(NodeDef root) const {
+    return compile({.name = "test", .keys = {}, .root = std::move(root)}, registry);
+  }
+  void start(NodeDef root) {
+    child = {.says = Running};
+    faults.clear();
+    auto tree = compiled(std::move(root));
+    ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
+    ASSERT_TRUE(engine->start(*std::move(tree), true));
+  }
+  std::optional<Status> tick() { return engine->tick(now += 1); }
+  std::optional<Status> tick(double level) {
+    ingest->push("example.level", level);
+    return tick();
+  }
+
+  Script child;
+  Script flag;
+  Script idle;
+  Registry registry = catalog(child, flag, idle);
+  Ingest* ingest = nullptr;
+  std::vector<std::string> faults;
+  std::unique_ptr<Engine> engine;
+  double now = 0;
+};
+
+NodeDef while_level(const std::string& guard, Binding limit) {
+  return over_child(guard, {{"value", Ref{"example.level"}}, {"limit", std::move(limit)}});
+}
+
+TEST_F(NumberGuards, EachStopsItsChildInTheTickInWhichTheNumberReachesTheLimit) {
+  struct Row {
+    const char* guard;
+    double holds;
+    double breached;
+  };
+  for (const Row& row : {Row{.guard = "GuardAbove", .holds = 0.31, .breached = 0.3},
+                         Row{.guard = "GuardAbove", .holds = 0.31, .breached = 0.29},
+                         Row{.guard = "GuardAbove", .holds = 0.31, .breached = std::nan("")},
+                         Row{.guard = "GuardBelow", .holds = 0.29, .breached = 0.3},
+                         Row{.guard = "GuardBelow", .holds = 0.29, .breached = 0.31},
+                         Row{.guard = "GuardBelow", .holds = 0.29, .breached = std::nan("")}}) {
+    start(while_level(row.guard, 0.3));
+    EXPECT_EQ(tick(row.holds), Running) << row.guard;
+    EXPECT_EQ(tick(row.holds), Running) << row.guard;
+    EXPECT_EQ(child.stops, 0) << row.guard;
+    EXPECT_EQ(tick(row.breached), Failure) << row.guard << row.breached;
+    EXPECT_EQ(child.ticks, 2) << row.guard;
+    EXPECT_EQ(child.stops, 1) << row.guard;
+    EXPECT_EQ(faults, std::vector<std::string>{}) << row.guard;
+  }
+}
+
+TEST_F(NumberGuards, EachEndsAsItsChildDoes) {
+  for (const auto& [guard, level] : {std::pair{"GuardAbove", 1.0}, std::pair{"GuardBelow", 0.0}}) {
+    for (const Status end : {Success, Failure}) {
+      start(while_level(guard, 0.3));
+      child.says = end;
+      EXPECT_EQ(tick(level), end) << guard;
+    }
+  }
+}
+
+TEST_F(NumberGuards, OneInTheOtherHoldsTheNumberBetweenTwoLimits) {
+  const NodeDef between = node("GuardAbove", {{"value", Ref{"example.level"}}, {"limit", 2}},
+                               {while_level("GuardBelow", 5)});
+  for (const double outside : {2.0, 5.0}) {
+    start(between);
+    EXPECT_EQ(tick(3), Running);
+    EXPECT_EQ(tick(outside), Failure);
+    EXPECT_EQ(child.stops, 1);
+  }
+}
+
+TEST_F(NumberGuards, ANumberThatIsMissingOrTooOldFailsWithAFaultThatNamesItsKey) {
+  start(while_level("GuardAbove", 0.3));
+  EXPECT_EQ(tick(), Failure);
+  ASSERT_EQ(faults.size(), 1);
+  EXPECT_NE(faults.front().find("'example.level'"), std::string::npos) << faults.front();
+  EXPECT_EQ(child.ticks, 0);
+
+  start(while_level("GuardBelow", 0.3));
+  EXPECT_EQ(tick(0.1), Running);
+  EXPECT_EQ(tick(), Running);
+  EXPECT_EQ(tick(), Failure);
+  ASSERT_EQ(faults.size(), 1);
+  EXPECT_NE(faults.front().find("'example.level'"), std::string::npos) << faults.front();
+  EXPECT_EQ(child.stops, 1);
+}
+
+TEST_F(NumberGuards, OneThatCouldNeverAskItsQuestionIsRefusedBeforeItRuns) {
+  const Binding level = Ref{"example.level"};
+  const std::map<std::string, std::map<std::string, Binding, std::less<>>> refused{
+      {"port 'value' is required", {{"limit", 0.3}}},
+      {"port 'limit' is required", {{"value", level}}},
+      {"port 'limit' must be a finite number", {{"value", level}, {"limit", std::nan("")}}},
+      {"port 'value' is a float but key 'example.count' is a int",
+       {{"value", Ref{"example.count"}}, {"limit", 3}}}};
+  for (const std::string guard : {"GuardAbove", "GuardBelow"}) {
+    for (const auto& [why, ports] : refused) {
+      const auto tree = compiled(over_child(guard, ports));
+      ASSERT_FALSE(tree.has_value()) << guard << why;
+      EXPECT_EQ(tree.error(), std::vector<std::string>{std::format("node 1 ({}): {}", guard, why)});
+    }
+  }
+}
+
 TEST_F(StandardPlugin, OneShotRunsItsChildOnceAndKeepsTheResult) {
   start(node("Repeat", {{"times", times(3)}}, {over_child("OneShot")}));
   EXPECT_EQ(tick(Running), Running);
   EXPECT_EQ(tick(Success), Running);
-  EXPECT_EQ(tick(Failure), Running);  // the child is not asked again
+  EXPECT_EQ(tick(Failure), Running);
   EXPECT_EQ(tick(Failure), Success);
   EXPECT_EQ(child.ticks, 2);
 }
@@ -280,7 +401,7 @@ TEST_F(StandardPlugin, RetryAndRepeatGoOnCountingWhenTheMissionResumes) {
   resume(retry);
   EXPECT_EQ(tick(Failure), Running);
   EXPECT_EQ(tick(Failure), Failure);
-  resume(retry);  // out of retries, it failed the mission: it has them all again
+  resume(retry);
   EXPECT_EQ(tick(Failure), Running);
   EXPECT_EQ(tick(Failure), Running);
   EXPECT_EQ(tick(Failure), Failure);
@@ -297,12 +418,12 @@ TEST_F(StandardPlugin, TimeoutHasTheTimeItHadLeftWhenTheMissionResumes) {
   const NodeDef timeout = over_child("Timeout", {{"seconds", 2.5}});
   start(timeout);
   EXPECT_EQ(tick(Running), Running);
-  EXPECT_EQ(tick(Running), Running);  // 1 s in
-  resume(timeout);
-  EXPECT_EQ(tick(Running), Running);  // the hour between does not count
   EXPECT_EQ(tick(Running), Running);
-  EXPECT_EQ(tick(Running), Failure);  // 3 s in
-  resume(timeout);                    // its time was up, so it has all of it again
+  resume(timeout);
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_EQ(tick(Running), Failure);
+  resume(timeout);
   EXPECT_EQ(tick(Running), Running);
   EXPECT_EQ(tick(Running), Running);
   EXPECT_EQ(tick(Running), Running);
@@ -310,7 +431,6 @@ TEST_F(StandardPlugin, TimeoutHasTheTimeItHadLeftWhenTheMissionResumes) {
 }
 
 TEST_F(StandardPlugin, OneShotDoesNotRunItsChildAgainWhenTheMissionResumes) {
-  // Repeat has forgotten the child's run by then. OneShot has not.
   const NodeDef once = node("Repeat", {{"times", times(3)}}, {over_child("OneShot")});
   start(once);
   EXPECT_EQ(tick(Success), Running);
@@ -346,13 +466,13 @@ TEST_F(StandardPlugin, AMissionPastItsTimeLimitResumesWithWhatHadFinishedAndTheT
   engine.set_time_limit(1.5);
   start(root);
   EXPECT_EQ(tick(Success), Running);
-  EXPECT_EQ(tick(Success), Running);  // the Timeout is 1 s in
-  EXPECT_EQ(tick(Success), Failure);  // the time limit
+  EXPECT_EQ(tick(Success), Running);
+  EXPECT_EQ(tick(Success), Failure);
   EXPECT_EQ(idle.stops, 1);
   resume(root);
   EXPECT_EQ(tick(Success), Running);
   EXPECT_EQ(child.ticks, 1);
-  EXPECT_EQ(tick(Success), Failure);  // the Timeout, 2 s in
+  EXPECT_EQ(tick(Success), Failure);
 }
 
 TEST_F(StandardPlugin, AMissionThatReplacesItselfStartsWithItsStateAsDeclared) {
@@ -370,7 +490,7 @@ TEST_F(StandardPlugin, AStopThatThrewIsNotRepeatedWhileTheTreeFlies) {
   child.throws = true;
   EXPECT_TRUE(
       engine.edit(compiled(named(1, node("Sequence", {}, {named(3, node("Idle")), last})))));
-  EXPECT_EQ(tick(Running), Running);  // Idle goes first, so Child is stopped
+  EXPECT_EQ(tick(Running), Running);
   EXPECT_EQ(tick(Running), Running);
   EXPECT_EQ(child.stops, 1);
 }
@@ -387,10 +507,9 @@ TEST_F(StandardPlugin, ANodeHearsWhyItIsStopped) {
     child.says = Running;
     EXPECT_EQ(brief.tick(1), Running);
   }
-  EXPECT_EQ(child.why, StopReason::MissionStopped);  // the Core shuts down
+  EXPECT_EQ(child.why, StopReason::MissionStopped);
   EXPECT_EQ(child.stops, 2);
 
-  // What is below a node that an edit removes hears of the edit, not of its parent.
   start(named(1, node("Parallel", {},
                       {named(2, node("Child")), named(3, node("Sequence", {}, {node("Idle")}))})));
   EXPECT_EQ(tick(Running), Running);
@@ -411,12 +530,11 @@ TEST_F(StandardPlugin, ALiveEditOfADecoratorsSettingLeavesItsChildRunning) {
   EXPECT_TRUE(engine.edit(compiled(timeout(1.5))));
   EXPECT_EQ(tick(Running), Running);
   EXPECT_EQ(child.stops, 0);
-  EXPECT_EQ(tick(Running), Failure);  // 2 s in: the time before the edit counts
+  EXPECT_EQ(tick(Running), Failure);
   EXPECT_EQ(child.stops, 1);
 }
 
 TEST_F(StandardPlugin, ADecoratorOrCompositeReadsAPortThatALiveEditChangedInItsNextTick) {
-  // Flies `before` for a tick, in which Child returns `says` and Idle runs, then `after`.
   const auto edited = [this](const NodeDef& before, Status says, const NodeDef& after) {
     start(named(1, before));
     EXPECT_EQ(tick(says), Running);
@@ -440,11 +558,11 @@ TEST_F(StandardPlugin, ADecoratorOrCompositeReadsAPortThatALiveEditChangedInItsN
   EXPECT_EQ(edited(node("Sequence", {{"memory", true}}, children), Success,
                    node("Sequence", {{"memory", false}}, children)),
             Running);
-  EXPECT_EQ(child.ticks, 2);  // it asks the first child again
+  EXPECT_EQ(child.ticks, 2);
 }
 
 TEST_F(StandardPlugin, ALiveEditThatMovesAndChangesAFinishedActionIsForItsNextRun) {
-  const auto rounds = [](bool edited) {  // with a step before Child, which now fails
+  const auto rounds = [](bool edited) {
     NodeDef steps =
         named(2, node("Sequence", {},
                       {named(3, node("Child", {{"fails", edited}})), named(4, node("Idle"))}));
@@ -454,10 +572,10 @@ TEST_F(StandardPlugin, ALiveEditThatMovesAndChangesAFinishedActionIsForItsNextRu
     return named(1, node("Repeat", {{"times", times(2)}}, {std::move(steps)}));
   };
   start(rounds(false));
-  EXPECT_EQ(tick(Success), Running);  // Child has finished, Idle runs
+  EXPECT_EQ(tick(Success), Running);
   EXPECT_TRUE(engine.edit(compiled(rounds(true))));
   idle.says = Success;
-  EXPECT_EQ(tick(Success), Running);  // the first round ends without Child
+  EXPECT_EQ(tick(Success), Running);
   EXPECT_EQ(child.ticks, 1);
   EXPECT_EQ(tick(Success), Failure);
 }
@@ -471,7 +589,7 @@ TEST_F(StandardPlugin, AnEditedActionKeepsItsStateWhileItsParentRunsAnotherChild
                     {named(3, node("Idle")), named(2, node("Child", {{"flag", Ref{"go"}}}))})))));
   EXPECT_EQ(child.why, StopReason::Edited);
   EXPECT_EQ(tick(Running), Running);
-  EXPECT_EQ(child.ticks, 2);  // Idle runs
+  EXPECT_EQ(child.ticks, 2);
   idle.says = Success;
   EXPECT_EQ(tick(Running), Running);
   EXPECT_EQ(child.run, 3);
@@ -493,11 +611,11 @@ TEST_F(StandardPlugin, ALiveEditInALaterRunOfARepeatedSequenceKeepsItsPlace) {
   };
   idle.says = Success;
   start(rounds(true));
-  EXPECT_EQ(tick(Success), Running);  // the first round ran every step
-  EXPECT_EQ(tick(Running), Running);  // the second is at its second step
+  EXPECT_EQ(tick(Success), Running);
+  EXPECT_EQ(tick(Running), Running);
   EXPECT_TRUE(engine.edit(compiled(rounds(false))));
   EXPECT_EQ(tick(Success), Success);
-  EXPECT_EQ(flag.ticks, 2);  // once a round
+  EXPECT_EQ(flag.ticks, 2);
   EXPECT_EQ(child.stops, 0);
 }
 }  // namespace

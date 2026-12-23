@@ -1,4 +1,6 @@
+#include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -15,15 +17,16 @@ using poseidon::State;
 using poseidon::Status;
 using poseidon::TickContext;
 
-// The ports' checks, which the Core asks before a tree runs.
 std::string_view at_least_one(const poseidon::Value& value) {
   return std::get<std::int64_t>(value) >= 1 ? "" : "1 or more";
 }
 std::string_view not_negative(const poseidon::Value& value) {
-  return std::get<double>(value) >= 0 ? "" : "zero or more";  // false for NaN
+  return std::get<double>(value) >= 0 ? "" : "zero or more";
+}
+std::string_view finite(const poseidon::Value& value) {
+  return std::isfinite(std::get<double>(value)) ? "" : "a finite number";
 }
 
-// Inverter, ForceSuccess and ForceFailure: replaces the child's final status.
 template <Status on_success, Status on_failure>
 class Final : public poseidon::Decorator {
  public:
@@ -40,8 +43,6 @@ class Final : public poseidon::Decorator {
   }
 };
 
-// Retry and Repeat: runs the child again, one tick later, each time it returns `again`, until
-// it has run `times` times.
 template <Status again>
 class Loop : public poseidon::Decorator {
  public:
@@ -51,7 +52,7 @@ class Loop : public poseidon::Decorator {
       if (++*runs_ < times_(ctx)) {
         return Status::Running;
       }
-      *runs_ = 0;  // a mission that resumes after the last retry failed gets them all again
+      *runs_ = 0;
     }
     return status;
   }
@@ -64,7 +65,7 @@ class Loop : public poseidon::Decorator {
   State<std::int64_t> runs_{this};
 };
 
-// Fails once the child has been running for more than `seconds`. The engine stops the child.
+// docs: timeout
 class Timeout : public poseidon::Decorator {
  public:
   Status tick(TickContext& ctx) override {
@@ -73,7 +74,7 @@ class Timeout : public poseidon::Decorator {
     *ran_ = ctx.now() - started;
     const bool over = *ran_ > seconds_(ctx);
     if (over) {
-      *ran_ = 0;  // a mission that resumes after this gets the whole time again
+      *ran_ = 0;
     }
     const Status status = over ? Status::Failure : ctx.tick_child();
     if (status != Status::Running) {
@@ -85,11 +86,11 @@ class Timeout : public poseidon::Decorator {
 
  private:
   In<double> seconds_{this, "seconds", "The longest the child may run, in seconds.", not_negative};
-  State<double> ran_{this};        // for how long, which outlives a restart of the clock
-  std::optional<double> started_;  // when, on this clock
+  State<double> ran_{this};
+  std::optional<double> started_;
 };
+// docs: end timeout
 
-// Ticks the child only while `condition` is true. The engine stops the child when it is not.
 class Guard : public poseidon::Decorator {
  public:
   Status tick(TickContext& ctx) override {
@@ -100,7 +101,19 @@ class Guard : public poseidon::Decorator {
   In<bool> condition_{this, "condition", "Bind to the key that allows the child to run."};
 };
 
-// Runs the child to completion once per mission, then keeps returning that result.
+template <class Compare>
+class NumberGuard : public poseidon::Decorator {
+ public:
+  Status tick(TickContext& ctx) override {
+    return Compare{}(value_(ctx), limit_(ctx)) ? ctx.tick_child() : Status::Failure;
+  }
+
+ private:
+  In<double> value_{this, "value", "Bind to the key with the number to check."};
+  In<double> limit_{this, "limit", "In the units of the value. At the limit the guard fails.",
+                    finite};
+};
+
 class OneShot : public poseidon::Decorator {
  public:
   Status tick(TickContext& ctx) override {
@@ -120,7 +133,6 @@ class OneShot : public poseidon::Decorator {
 
 }  // namespace
 
-// The standard decorators, loaded like any other plugin: they cannot reach engine internals.
 POSEIDON_PLUGIN(registry) {
   using enum Status;
   registry.add<Final<Failure, Success>>("Inverter", "Swaps success and failure.");
@@ -131,5 +143,9 @@ POSEIDON_PLUGIN(registry) {
   registry.add<Timeout>("Timeout", "Fails a child that runs for too long.");
   registry.add<Guard>("Guard",
                       "Ticks the child only while a condition holds, and fails otherwise.");
+  registry.add<NumberGuard<std::greater<>>>(
+      "GuardAbove", "Ticks the child only while a number is above a limit, and fails otherwise.");
+  registry.add<NumberGuard<std::less<>>>(
+      "GuardBelow", "Ticks the child only while a number is below a limit, and fails otherwise.");
   registry.add<OneShot>("OneShot", "Runs the child once, then repeats its result.");
 }

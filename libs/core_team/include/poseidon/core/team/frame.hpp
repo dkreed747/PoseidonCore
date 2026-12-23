@@ -126,6 +126,9 @@ Bytes encode(const Beacon& beacon);
 // Nothing for bytes that are no beacon, or with a robot twice or a number out of its range.
 std::optional<Beacon> decode_beacon(std::span<const std::byte> bytes);
 
+std::uint32_t check_of(const Id& robot);
+
+inline constexpr std::uint8_t kBeaconTopic = 0;
 inline constexpr std::uint8_t kWhoTopic = 2;
 inline constexpr std::uint8_t kTopicsTopic = 3;
 inline constexpr std::uint8_t kFirstShared = 4;
