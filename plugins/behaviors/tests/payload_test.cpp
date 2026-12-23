@@ -75,7 +75,7 @@ class Leg : public Action {
 class Break : public Decorator {
  public:
   Status tick(TickContext& ctx) override {
-    return ctx.now() > 2 && ctx.now() < 7 ? Status::Running : ctx.tick_child(0);
+    return ctx.now() > 2 && ctx.now() < 7 ? Status::Running : ctx.tick_child();
   }
 };
 
