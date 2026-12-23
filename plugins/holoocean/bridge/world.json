@@ -1,4 +1,4 @@
 {
   "world": "OpenWater", "port": 7500, "origin": [0, 0], "current": [-0.1, 0.25],
-  "vehicles": { "auv1": { "start": [0, 0, 1], "heading": 0 } }
+  "vehicles": { "auv1": { "start": [0, 0, 1], "yaw": 0 } }
 }

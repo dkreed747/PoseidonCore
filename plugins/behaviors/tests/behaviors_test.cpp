@@ -80,6 +80,9 @@ struct Behaviors : testing::Test {
   int ticks = 0;
 };
 
+constexpr double kDegree = std::numbers::pi / 180;
+constexpr double kTurn = 2 * std::numbers::pi;
+
 // A torpedo: below 0.7 m/s it neither turns nor dives, and its tightest circle is 8 m.
 Settings torpedo(double current) {
   return {{"min_speed", 0.7}, {"yaw_rate", 0.0873}, {"current", Floats{0, current}}};
@@ -92,7 +95,7 @@ TEST_F(Behaviors, MoveToWaypointArrivesAcrossACurrentAndAtDepth) {
         {{"current", Floats{0, 0.3}}});
   EXPECT_EQ(run(1), Status::Running);
   // Up-current of the bearing of 31 degrees, by asin(0.3 cos(31) / 2).
-  EXPECT_NEAR(at<double>("autopilot.heading"), 31 - 7.4, 0.2);
+  EXPECT_NEAR(at<double>("autopilot.yaw"), (31 - 7.4) * kDegree, 0.2 * kDegree);
   EXPECT_EQ(at<double>("autopilot.speed"), 2);
   EXPECT_EQ(at<double>("autopilot.depth"), 5);
 
@@ -162,7 +165,8 @@ TEST_F(Behaviors, DriftSpendsNothingInsideTheAreaAndDrivesBackWhenCarriedOut) {
                   farthest = std::max(farthest, range(center));
                   const bool driving = at<double>("autopilot.speed") > 0;
                   if (driving) {
-                    EXPECT_NEAR(at<double>("autopilot.heading"), 270, 1e-9);  // against the current
+                    EXPECT_NEAR(at<double>("autopilot.yaw"), 0.75 * kTurn,
+                                1e-9);  // against the current
                     nearest = std::min(nearest, range(center));
                   }
                   returns += static_cast<int>(driving && !returning);
@@ -184,18 +188,18 @@ TEST_F(Behaviors, LoiterHoldsACircleInACurrentForLessPowerThanCruising) {
   double nearest = std::numeric_limits<double>::infinity();
   double farthest = 0;
   double turned = 0;
-  auto heading = at<double>("nav.heading");
+  auto yaw = at<double>("nav.yaw");
   EXPECT_EQ(run(300,
                 [&] {
                   nearest = std::min(nearest, range(center));
                   farthest = std::max(farthest, range(center));
-                  turned += std::remainder(at<double>("nav.heading") - heading, 360);
-                  heading = at<double>("nav.heading");
+                  turned += std::remainder(at<double>("nav.yaw") - yaw, kTurn);
+                  yaw = at<double>("nav.yaw");
                 }),
             Status::Running);
   EXPECT_GT(nearest, 9.8);  // the circle is where it was asked for, not down-current
   EXPECT_LT(farthest, 10.2);
-  EXPECT_GT(turned, 2 * 360);  // clockwise, a lap takes about two minutes
+  EXPECT_GT(turned, 2 * kTurn);  // clockwise, a lap takes about two minutes
   EXPECT_EQ(at<double>("nav.depth"), 5);
   // Five minutes at the simulator's 1 m/s cost 120 W. At 0.5 m/s it is 32.5 W.
   EXPECT_LT(charge - at<double>("engineering.battery"), 0.3 * 120 * 300 / 3600 / 500);
@@ -253,8 +257,26 @@ TEST_F(Behaviors, ABadLiteralNeverCompilesAndABadKeyValueFailsTheBehaviorBeforeA
                                 {"speed", Ref{"nav.speed"}}});
   EXPECT_EQ(run(1), Status::Failure);
   EXPECT_EQ(faults, std::vector<std::string>{"input port 'speed' must be a number above zero"});
-  EXPECT_FALSE(seen.contains("autopilot.heading") || seen.contains("autopilot.speed") ||
+  EXPECT_FALSE(seen.contains("autopilot.yaw") || seen.contains("autopilot.speed") ||
                seen.contains("autopilot.depth"));
+}
+
+TEST_F(Behaviors, ANodeThatUsesTheKeysInDegreesNeverCompiles) {
+  struct OldPilot : Action {
+    In<double> heading{this, "heading", "Degrees true", Ref{"nav.heading"}};
+    Out<double> heading_setpoint{this, "heading_setpoint", "", Ref{"autopilot.heading"}};
+    Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
+  };
+  registry.add<OldPilot>("OldPilot", "");
+  const auto tree = compile(
+      {.name = "old", .keys = {}, .root = {.type = "OldPilot", .ports = {}, .children = {}}},
+      registry);
+  ASSERT_FALSE(tree.has_value());
+  EXPECT_EQ(tree.error(),
+            (std::vector<std::string>{
+                "node 1 (OldPilot): port 'heading' needs key 'nav.heading', which nothing declares",
+                "node 1 (OldPilot): port 'heading_setpoint' needs key 'autopilot.heading', which "
+                "nothing declares"}));
 }
 
 // Left out, a depth of 0 would bring a submerged vehicle to the surface without a word.
@@ -296,7 +318,6 @@ TEST_F(Behaviors, MoveToWaypointSaysOnceThatTheCurrentHoldsItAndDrivesOn) {
                         "the current is too strong to reach the target at this speed"});
 }
 
-// Asked for 5 m/s, it corrects for the current with the 2 m/s that the vehicle has.
 TEST_F(Behaviors, ASpeedAboveTheVehiclesTopIsToldOnceAndIsNoHelpAgainstACurrent) {
   const std::string too_fast = "a speed of 5 m/s is too fast: this vehicle goes 2 m/s at most";
   const LocalPosition2D there{.north = 50, .east = 0};
@@ -317,7 +338,7 @@ TEST_F(Behaviors, ASpeedAboveTheVehiclesTopIsToldOnceAndIsNoHelpAgainstACurrent)
   start("LocalMoveToWaypoint", {{"target", there}, {"depth", 0.0}, {"speed", 5.0}},
         {{"current", Floats{0, 1}}});
   EXPECT_EQ(run(0.1), Status::Running);
-  EXPECT_NEAR(at<double>("autopilot.heading"), 360 - 30, 1e-9);  // asin(1 / 2)
+  EXPECT_NEAR(at<double>("autopilot.yaw"), kTurn - std::asin(0.5), 1e-9);
   EXPECT_EQ(run(60), Status::Success);
   EXPECT_EQ(faults, std::vector<std::string>{too_fast});
 }
@@ -506,9 +527,9 @@ TEST_F(Behaviors, LoiterFliesNoFasterThanItsCircleAllowsAndRefusesOneTooTight) {
         torpedo(0));
   run(200);
   EXPECT_NEAR(at<double>("autopilot.speed"), 0.87, 0.01);  // 10 m at 5 degrees/s
-  const auto heading = at<double>("nav.heading");
+  const auto yaw = at<double>("nav.yaw");
   EXPECT_EQ(run(5, [&] { EXPECT_NEAR(range(center), 10, 0.5); }), Status::Running);
-  EXPECT_NEAR(std::remainder(at<double>("nav.heading") - heading, 360), -25, 1);
+  EXPECT_NEAR(std::remainder(at<double>("nav.yaw") - yaw, kTurn), -5 * 0.0873, 1 * kDegree);
 
   start("LocalLoiter", {{"center", center}, {"depth", 0.0}, {"radius", 8.0}}, torpedo(0));
   EXPECT_EQ(run(1), Status::Failure);
