@@ -7,6 +7,7 @@
 #include <format>
 #include <iterator>
 #include <limits>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -19,6 +20,10 @@ namespace {
 
 // Bytes of a file that a client saves. Every start compiles it again.
 constexpr std::size_t kMaxFile = 65536;
+
+constexpr std::string_view kNameLetters =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
+constexpr std::string_view kHexDigits = "0123456789abcdef";
 
 // Why nothing is taken from a store that this start could not read.
 constexpr const char* kUnread =
@@ -152,34 +157,39 @@ MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, S
 
 // What the store has from before there was a limit, and what the files brought.
 void MissionLibrary::forget_spare() {
-  std::vector<Revision> gone;
-  while (files_.size() > kMaxKept) {
-    std::vector<Revision> oldest = spare({}, "");
-    if (oldest.empty()) {
-      break;
-    }
-    oldest.resize(std::min(oldest.size(), files_.size() - kMaxKept));
-    std::ranges::for_each(oldest, [this](const Revision& tree) { drop(tree); });
-    std::ranges::move(oldest, std::back_inserter(gone));  // which may leave more unpinned
-  }
-  if (gone.empty()) {
+  if (files_.size() <= kMaxKept || unread_) {
     return;
   }
-  report_.push_back(
-      std::format("the oldest {} revisions that nothing needs are deleted: {} are kept",
-                  gone.size(), kMaxKept));
   try {
+    const auto needed = std::views::keys(pinned_unseen()) | std::ranges::to<std::set>();
+    std::vector<Revision> gone;
+    while (files_.size() > kMaxKept) {
+      std::vector<Revision> oldest = spare(needed, "");
+      if (oldest.empty()) {
+        break;
+      }
+      oldest.resize(std::min(oldest.size(), files_.size() - kMaxKept));
+      std::ranges::for_each(oldest, [this](const Revision& tree) { drop(tree); });
+      std::ranges::move(oldest, std::back_inserter(gone));  // which may leave more unpinned
+    }
+    if (gone.empty()) {
+      return;
+    }
+    report_.push_back(
+        std::format("the oldest {} revisions that nothing needs are deleted: {} are kept",
+                    gone.size(), files_.size()));
     if (store_ != nullptr) {
       store_->remove([&gone](const Revision& tree) { return std::ranges::contains(gone, tree); });
     }
   } catch (const std::exception& error) {  // the next start tries again
-    report_.push_back(std::string{"they are still in the store: "} + error.what());
+    report_.push_back(
+        std::format("the store still has more than {} revisions: {}", kMaxKept, error.what()));
   }
 }
 
 void MissionLibrary::read_store() {
   for (const Store::Kept& kept : store_->read()) {
-    const auto& [revision, text, over, namer] = kept;
+    const auto& [revision, text, over, namer, shut] = kept;
     std::string refused = misnamed(revision.name, *registry_);
     if (hash_of(text) != revision.hash) {
       refused = "its file cannot be read, or was changed after the save";
@@ -295,6 +305,32 @@ std::multimap<std::string, Revision> MissionLibrary::pinned() const {
     for (const std::string& type : types) {
       if (tree_name(type) != type) {
         pinned.emplace(type, tree);
+      }
+    }
+  }
+  return pinned;
+}
+
+std::multimap<std::string, Revision> MissionLibrary::pinned_unseen() const {
+  std::multimap<std::string, Revision> pinned;
+  for (const Store::Kept& kept : store_ != nullptr ? store_->read() : std::vector<Store::Kept>{}) {
+    if (files_.contains(kept.revision.key())) {
+      continue;
+    }
+    if (kept.shut) {
+      throw NotNow{std::format(
+          "the file of {} in the library cannot be read, so this Core cannot tell what it needs. "
+          "Make it readable, or take it away",
+          kept.revision.key())};
+    }
+    // It may not parse here, so its pins are looked for in the text: a name, `@`, 64 hex digits.
+    const std::string& text = kept.text;
+    for (std::size_t at = text.find('@'); at != std::string::npos; at = text.find('@', at + 1)) {
+      const std::size_t before = text.find_last_not_of(kNameLetters, at - 1);
+      const std::size_t first = at == 0 || before == std::string::npos ? 0 : before + 1;
+      const std::size_t last = std::min(text.find_first_not_of(kHexDigits, at + 1), text.size());
+      if (last - at - 1 == std::size_t{2} * SHA256_DIGEST_LENGTH) {
+        pinned.emplace(text.substr(first, last - first), kept.revision);
       }
     }
   }
@@ -437,6 +473,7 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(
       throw NotNow{std::string{"the library is full, and "} + kUnread};
     }
     std::set<std::string> needed = held;
+    std::ranges::copy(std::views::keys(pinned_unseen()), std::inserter(needed, needed.end()));
     collect(tree->def.root, needed);
     gone = spare(needed, tree->revision.name);
     if (gone.empty()) {
@@ -499,6 +536,7 @@ MissionLibrary::Deleted MissionLibrary::remove(const std::string& name,
   // One that stays may be pinned to another of this name, which then stays too.
   auto pins = pinned();
   pins.insert(users.begin(), users.end());
+  pins.merge(pinned_unseen());
   const auto stays = [&](const Revision& tree) {
     const auto [first, last] = pins.equal_range(tree.key());
     const auto pin = std::find_if(first, last, [&](const auto& one) {
@@ -514,6 +552,13 @@ MissionLibrary::Deleted MissionLibrary::remove(const std::string& name,
       Revision needs = user;  // a revision of this very name stays for the tree that needs it
       while (needs.name == name) {
         needs = deleted.pinned.at(needs.key());
+      }
+      if (!files_.contains(needs.key())) {
+        throw NotNow{std::format(
+            "{} needs {}, and this Core read neither when it started. If its log says what is "
+            "missing, bring that back, and start the Core again. Or take the file of '{}' out of "
+            "the library folder",
+            needs.key(), key, needs.name)};
       }
       throw NotNow{std::format("{} needs {}, which this Core cannot read. Delete '{}' first",
                                needs.key(), key, needs.name)};

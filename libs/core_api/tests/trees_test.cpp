@@ -427,6 +427,19 @@ TEST_F(TreesTest, KeepsTheEditsOfSoManyMissionsAndRefusesAnotherOne) {
   EXPECT_TRUE(edit_one(api::kMaxEdited)) << reply.header().message();
 }
 
+// A start left it out, so it is in no list: the client gets its name and hash.
+TEST_F(TreesTest, ADeleteNamesTheTreeThatOnlyTheStoreHas) {
+  save("tree: Two\nroot: { type: Leg }\n", 0);
+  const Revision two = library.list()[0];
+  const Revision lost{.name = "lost", .hash = std::string(32, 'x')};
+  store.kept.push_back({.revision = lost, .text = "root: { type: " + two.key() + " }", .over = {}});
+  const auto deleted = erase("Two");
+  ASSERT_EQ(deleted.kept_size(), 1);
+  EXPECT_EQ(deleted.kept(0).pinned_by().name(), "lost");
+  EXPECT_EQ(deleted.kept(0).pinned_by().hash(), lost.hash);
+  EXPECT_EQ(deleted.kept(0).pinned_by().library_id(), 0);
+}
+
 TEST_F(TreesTest, DeletesANameWithItsEditsButNotWhileItFlies) {
   edit_it();
   EXPECT_EQ(erase("route", mission).header().code(), msg::RESULT_CODE_BUSY);
