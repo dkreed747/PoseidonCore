@@ -23,5 +23,6 @@ Dec 15, 2026 · @Devon Reed · status: built. Agents made these calls while prot
 | 17 | The API reference is made from `triton.proto` as `protoc` describes it, by `docs/site/triton_reference.py`. An operation that no comment introduces by its key fails the build. A message without a comment shows as such | The file stays as it is, and stays the only copy. Doxygen reads no `.proto` |
 | 18 | The Python client of the docs site is run by `demo/client/run.sh`, which installs Zenoh and `protoc` with pip, at pinned versions, in a virtual environment. `demo/live.sh` runs it in CI | CI does what the reader does, and no image grows |
 | 19 | The C++ client uses the generated messages and Zenoh directly, not `libs/triton_zenoh`, and `demo/client/cpp/run.sh` builds it in the workbench image | An installed client library would be a public interface, and nobody has asked for one |
+| 20 | The image build takes `libs/`, `plugins/` and `apps/`, not `demo/`, `deploy/` or `docs/`. The tests that need those, `api_tests` and `cli_tests` among them, run in CI's presets and not in the image build | They are a reader's to edit: an edit built the whole Core again, and a changed mission failed its tests, so there was no image |
 
 What it leaves out: #130.
