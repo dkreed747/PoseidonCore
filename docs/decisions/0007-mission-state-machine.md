@@ -36,7 +36,7 @@ stateDiagram-v2
 
 ## Contract changes
 
-Triton: state `RECOVERING`, causes `CONSTRAINT`, `RESTART`, `RESUMED`. Forge ABI 11: `State<T>`, `child_result`. YAML: none.
+Triton: state `RECOVERING`, causes `CONSTRAINT`, `RESTART`, `RESUMED`. Forge ABI 11: `State<T>`, and `child_result`, which left Forge with ABI 16 (ADR 0009, row 1a). YAML: none.
 
 ## Built so far
 

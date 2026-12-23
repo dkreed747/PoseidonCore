@@ -28,12 +28,12 @@ On Windows with Docker Desktop, from the repository root in Git Bash. Linux is n
 | 3. Build the plugin in the Poseidon Plugins container, which VS Code opens from `.devcontainer/plugin`, and mount it | `cmake -S plugins/holoocean -B build/holoocean -G Ninja && cmake --build build/holoocean && cp build/holoocean/*.so deploy/plugins/` |
 | 4. Put the demo mission and its subtrees in the tree library | `cp demo/mission.yaml demo/trees/*.yaml deploy/trees/` |
 | 5. Serve a Core on it | `PLATFORM=holoocean.yaml docker compose -f deploy/compose.yaml up` |
-| 6. Fly the demo, about 13 minutes | `docker compose -f deploy/compose.yaml run --rm poseidon start demo --watch` |
+| 6. Fly the demo, about 13 minutes | `docker compose -f deploy/compose.yaml run --rm poseidon take`, then the same with `start demo --watch` |
 
 For two vehicles in one world, give step 2 `two.json` in place of `world.json`, and step 5
 `PLATFORM=holoocean.yaml SECOND=holoocean-second.yaml docker compose -f deploy/compose.yaml --profile team up`.
 Commands then reach both with `CLIENT=team.json5` in front, and name a Core:
-`poseidon --core auv2 start demo`. Stop both with `--profile team down`: a plain `down` leaves the
+`poseidon --core auv2 take`, then `poseidon --core auv2 start demo`. Stop both with `--profile team down`: a plain `down` leaves the
 second one flying. Nothing keeps the two apart: send them to different places.
 
 To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second.
@@ -59,7 +59,7 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `port` | The UDP port. The bridge listens on this machine only |
 | `origin` | HoloOcean's `[x, y]` of the local frame's zero. HoloOcean's x is north |
 | `current` | The water's, `[north, east]` in m/s, at most 2. Optional, none by default. The demo's is set |
-| `vehicles` | By name: `start`, and if you like `heading`, degrees true, and the battery's settings below |
+| `vehicles` | By name: `start`, and if you like `yaw`, radians clockwise from true north, and the battery's settings below |
 
 A vehicle's battery takes the simulator's settings, with the same names and defaults, such as
 `"auv1": { "start": [0, 0, 1], "battery_wh": 1000, "payload_w": 60 }`:
@@ -74,7 +74,7 @@ A vehicle's battery takes the simulator's settings, with the same names and defa
 
 `bridge/vehicle.py` is what a real vehicle's frontseat would be. It has the last word:
 
-- It turns heading, speed and depth into the thrust of HoloOcean's `HoveringAUV`, at most 2 m/s.
+- It turns yaw, speed and depth into the thrust of HoloOcean's `HoveringAUV`, at most 2 m/s.
 - No word from the Core for 1 s: it stops, surfaces and turns the payload off. It follows again
   when the Core is back.
 - A flat battery: the same, and `autopilot.engaged` is false for good.
@@ -86,15 +86,18 @@ A vehicle's battery takes the simulator's settings, with the same names and defa
 ## The wire
 
 One text datagram each way, fields separated by spaces, with the whole state: the next one
-replaces a lost one, and either half can restart at any time.
+replaces a lost one, and either half can restart at any time. The first word is the wire's version,
+`v2`. A half of another version is not understood: the bridge says that it refused a command, and the
+Core that it hears no telemetry. Build the adapter from the checkout that the bridge runs from. Yaw is
+in radians, clockwise from true north.
 
 | | Fields | When |
 | --- | --- | --- |
-| Core to bridge | vehicle, heading, speed, depth, payload `0` or `1` | Every tick |
-| Bridge to Core | north, east, depth, heading, speed, engaged, battery, payload, connected | Every tick of the world, 30 Hz |
+| Core to bridge | `v2`, vehicle, yaw, speed, depth, payload `0` or `1` | Every tick |
+| Bridge to Core | `v2`, north, east, depth, yaw, speed, engaged, battery, payload, connected | Every tick of the world, 30 Hz |
 
-While nobody commands, the adapter sends what is safe: `auv1 nan 0 0 0`. That is stop, surface and
-payload off, and `nan` holds the heading. Each field is so on its own, and a setpoint that is not a
+While nobody commands, the adapter sends what is safe: `v2 auv1 nan 0 0 0`. That is stop, surface and
+payload off, and `nan` holds the yaw. Each field is so on its own, and a setpoint that is not a
 number counts as not commanded.
 
 The bridge does not say how its vehicle turns, nor the current (#221). So the Io reports the

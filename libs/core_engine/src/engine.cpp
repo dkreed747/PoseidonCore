@@ -9,6 +9,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include "poseidon/core/engine/composite.hpp"
+
 namespace poseidon {
 namespace {
 // What the exception being handled says. Call only inside a catch block.
@@ -23,7 +25,7 @@ std::string what() {
 }
 }  // namespace
 // A node's view of the engine: its own ports and children, nothing else.
-class Engine::Context final : public TickContext {
+class Engine::Context final : public CompositeContext {
  public:
   Context(Engine& engine, std::size_t index)
       : engine_{&engine}, index_{index}, node_{&engine.tree_.nodes.at(index)} {}
@@ -58,6 +60,7 @@ class Engine::Context final : public TickContext {
     engine_->events_.emplace_back(Fault{.node = index_, .what = std::string{what}});
   }
   [[nodiscard]] std::size_t child_count() const override { return node_->children.size(); }
+  Status tick_child() override { return tick_child(0); }
   Status tick_child(std::size_t index) override {
     last_ = node_->children.at(index);
     return engine_->tick_node(last_);

@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <utility>
 
@@ -31,6 +33,32 @@ TEST(Domain, AnIoForTwoServicesAddsThem) {
   const Keys both = nav() + payload();
   EXPECT_EQ(both.telemetry.size(), nav().telemetry.size() + 1);
   EXPECT_EQ(both.commands.size(), 1);
+}
+
+TEST(Wrapped, IsTheSameDirectionInOneTurn) {
+  constexpr double kTurn = 2 * std::numbers::pi;
+  EXPECT_DOUBLE_EQ(wrapped(-kTurn / 4), 3 * kTurn / 4);
+  EXPECT_DOUBLE_EQ(wrapped((2 * kTurn) + 1), 1);
+  EXPECT_EQ(wrapped(0), 0);
+  EXPECT_EQ(wrapped(kTurn), 0);
+}
+
+TEST(Wrapped, StaysBelowOneTurnAndAboveZeroWhereADoubleRounds) {
+  const double seventeen_turns = 6120 * std::numbers::pi / 180;
+  EXPECT_EQ(wrapped(-1e-20), 0);
+  EXPECT_EQ(wrapped(seventeen_turns), 0);
+}
+
+TEST(Wrapped, LeavesNoNumberAsNoNumber) { EXPECT_TRUE(std::isnan(wrapped(std::nan("")))); }
+
+TEST(ShortestTurn, GoesAcrossNorth) {
+  EXPECT_NEAR(shortest_turn(6, 0.5), (2 * std::numbers::pi) - 5.5, 1e-12);
+  EXPECT_NEAR(shortest_turn(0.5, 6), 5.5 - (2 * std::numbers::pi), 1e-12);
+}
+
+TEST(IsYaw, IsAtMostOneTurnEitherWay) {
+  EXPECT_TRUE(is_yaw(-6.28) && is_yaw(0) && is_yaw(6.28));
+  EXPECT_FALSE(is_yaw(90) || is_yaw(-7) || is_yaw(std::nan("")));
 }
 
 // The lengths of a degree on the WGS 84 ellipsoid, from its published tables.

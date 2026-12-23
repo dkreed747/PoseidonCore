@@ -1,6 +1,6 @@
 # ADR 0003: Authority: named principals, a lease, succession and rank
 
-Dec 15, 2026 · @Devon Reed · status: accepted Dec 16 with PR 24. Calls marked **D** were made by Devon on decision cards, the rest were defaults Devon let stand
+Dec 15, 2026 · @Devon Reed · status: built, accepted Dec 16 with PR 24. Calls marked **D** were made by Devon on decision cards, the rest were defaults Devon let stand
 
 Replaces "one holder, taken by any client" (log: Station handoff).
 
@@ -25,7 +25,7 @@ stateDiagram-v2
 | 5 | Roles | Three, ordered: `observer`, `operator`, `supervisor`. Only a supervisor sets constraints (ADR 0006) |
 | 6 | Lease | `lease_seconds` in the file, default 10. Any request from the holder renews it. Clients send `authority/renew` when otherwise quiet. Longer on a slow path (ADR 0020 row 13) |
 | 7 | No authority file | The Core serves reads and stop only, and says so at start. The demo ships a file |
-| 8 | After a restart | Control is unheld. The restart policy flies without a holder |
+| 8 | After a restart | Control is unheld. The restart policy flies without a holder. An operator takes control before it commands (S1) |
 | 9 | Core as principal | A peer Core or an agent is a principal like any other, with a role. Nothing in the rules names a kind |
 
 ## Authority file
@@ -55,8 +55,7 @@ Triton: a principal name replaces the random client ID, `authority/renew`, lease
 
 ## Small calls, confirmed by Devon on Dec 22, 2026
 
-**D**, each one. Not built yet: #33. The rules are written and tested, but the Core does not
-use them. Until it does, any client may take control, and every client commands while nobody has it.
+**D**, each one.
 
 | # | Question | Decision | Instead of |
 | --- | --- | --- | --- |

@@ -10,9 +10,8 @@ namespace {
 using marine::LocalPosition2D;
 using Seconds = std::chrono::duration<double>;
 
-constexpr double kLeg = 10;   // seconds between two turns
-constexpr double kTurn = 45;  // the most it turns, degrees
-constexpr double kDegrees = 180 / std::numbers::pi;
+constexpr double kLeg = 10;                     // seconds between two turns
+constexpr double kTurn = std::numbers::pi / 4;  // the most it turns, radians
 // The oldest `starts`. The track is walked from there, leg by leg, inside one tick.
 constexpr std::chrono::days kOldest{366};
 
@@ -47,7 +46,7 @@ Track::Track(const Target& target)
     : target_{checked(target)},
       random_{static_cast<std::uint64_t>(target.seed)},
       from_{target.start},
-      course_{draw() * 360} {
+      course_{draw() * 2 * std::numbers::pi} {
   turn();
 }
 
@@ -66,8 +65,8 @@ Track::Point Track::at(double elapsed) {
 
 LocalPosition2D Track::after(double seconds) const {
   const double way = target_.speed * seconds;
-  return {.north = from_.north + (way * std::cos(course_ / kDegrees)),
-          .east = from_.east + (way * std::sin(course_ / kDegrees))};
+  return {.north = from_.north + (way * std::cos(course_)),
+          .east = from_.east + (way * std::sin(course_))};
 }
 
 // Not a std::uniform_real_distribution: what that draws is up to the standard library.
@@ -76,9 +75,9 @@ double Track::draw() { return std::ldexp(static_cast<double>(random_()), -64); }
 void Track::turn() {
   course_ += kTurn * ((2 * draw()) - 1);
   if (from_center(after(kLeg)) > target_.radius) {
-    course_ = std::atan2(-from_.east, -from_.north) * kDegrees;
+    course_ = std::atan2(-from_.east, -from_.north);
   }
-  course_ -= 360 * std::floor(course_ / 360);
+  course_ = marine::wrapped(course_);
 }
 
 Detector::Detector(const Target& target, double range)

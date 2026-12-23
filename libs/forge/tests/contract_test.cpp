@@ -37,12 +37,7 @@ struct FakeContext : TickContext {
   }
   [[nodiscard]] double now() const override { return 0; }
   void fault(std::string_view what) override { faults.emplace_back(what); }
-  [[nodiscard]] std::size_t child_count() const override { return 0; }
-  Status tick_child(std::size_t /*index*/) override { return Status::Failure; }
-  [[nodiscard]] std::optional<Status> child_result(std::size_t /*index*/) const override {
-    return std::nullopt;
-  }
-  void clear_child_results() override {}
+  Status tick_child() override { return Status::Failure; }
 };
 
 std::string_view not_negative(const Value& value) {

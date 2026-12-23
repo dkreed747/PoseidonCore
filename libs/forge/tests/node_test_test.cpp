@@ -382,27 +382,22 @@ TEST(NodeTest, ARequiredPortIsSetBeforeATickAsTheCoreAsks) {
   EXPECT_EQ(node.faults(), Faults{"input port 'name' has no value: key 'name' was never written"});
 }
 
-TEST(NodeTest, ANodeHasTheChildrenItsKindTakes) {
-  struct All : Composite {
-    Status tick(TickContext& /*ctx*/) override { return Status::Success; }
-  };
-  NodeTest<All> composite;
-  EXPECT_THROW(composite.tick(), std::logic_error);
+TEST(NodeTest, OnlyADecoratorHasAChild) {
   NodeTest<Keeper> action;
   action.set("name", "sonar");
-  action.children({Status::Success});
+  action.child(Status::Success);
   EXPECT_THROW(action.tick(), std::logic_error);
 }
 
-TEST(NodeTest, AChildThatIsNotThereIsAMistakeInTheTest) {
+TEST(NodeTest, ADecoratorHasAChild) {
   struct Pass : Decorator {
-    Status tick(TickContext& ctx) override { return ctx.tick_child(0); }
+    Status tick(TickContext& ctx) override { return ctx.tick_child(); }
   };
   NodeTest<Pass> node;
   EXPECT_THROW(node.tick(), std::logic_error);
-  node.children({Status::Success});
+  node.child(Status::Success);
   EXPECT_EQ(node.tick(), Status::Success);
-  EXPECT_THROW(static_cast<void>(node.child_ticks(1)), std::invalid_argument);
+  EXPECT_EQ(node.child_ticks(), 1);
 }
 
 TEST(NodeTest, AStatusAndAStopReasonPrintAsTheirNames) {
@@ -411,67 +406,6 @@ TEST(NodeTest, AStatusAndAStopReasonPrintAsTheirNames) {
   EXPECT_EQ(testing::PrintToString(std::vector{StopReason::Completed, StopReason::Preempted,
                                                StopReason::MissionStopped, StopReason::Edited}),
             "{ Completed, Preempted, MissionStopped, Edited }");
-}
-
-TEST(NodeTest, AChildsResultIsKeptForTheRunOfItsParent) {
-  // Runs each child to its end, one after the other.
-  struct InTurn : Composite {
-    Status tick(TickContext& ctx) override {
-      for (std::size_t child = 0; child < ctx.child_count(); ++child) {
-        if (!ctx.child_result(child) && ctx.tick_child(child) == Status::Running) {
-          return Status::Running;
-        }
-      }
-      return Status::Success;
-    }
-  };
-  NodeTest<InTurn> node;
-  node.children({Status::Failure, Status::Running});
-  EXPECT_EQ(node.tick(), Status::Running);
-  EXPECT_EQ(node.tick(), Status::Running);
-  EXPECT_EQ(node.child_ticks(0), 1);
-  EXPECT_EQ(node.child_ticks(1), 2);
-  node.children({Status::Failure, Status::Success, Status::Success});
-  EXPECT_EQ(node.tick(), Status::Success);
-  EXPECT_EQ(node.child_ticks(2), 1);
-  EXPECT_EQ(node.tick(), Status::Success);  // a new run, so every child runs again
-  EXPECT_EQ(node.child_ticks(0), 2);
-}
-
-TEST(NodeTest, AResumedParentKeepsItsChildrensResultsAndRunsFailedOnesAgainIfItFailed) {
-  // Fails once a child has, when all have ended.
-  struct Every : Composite {
-    Status tick(TickContext& ctx) override {
-      bool running = false;
-      bool failed = false;
-      for (std::size_t child = 0; child < ctx.child_count(); ++child) {
-        const auto ended = ctx.child_result(child);
-        const Status status = ended ? *ended : ctx.tick_child(child);
-        running = running || status == Status::Running;
-        failed = failed || status == Status::Failure;
-      }
-      if (running) {
-        return Status::Running;
-      }
-      return failed ? Status::Failure : Status::Success;
-    }
-  };
-  NodeTest<Every> node;
-  node.children({Status::Success, Status::Failure, Status::Running});
-  EXPECT_EQ(node.tick(), Status::Running);
-  node.resume();
-  EXPECT_EQ(node.tick(), Status::Running);
-  EXPECT_EQ(node.child_ticks(0), 1);
-  EXPECT_EQ(node.child_ticks(1), 1);
-  EXPECT_EQ(node.child_ticks(2), 2);
-  node.children({Status::Success, Status::Failure, Status::Success});
-  EXPECT_EQ(node.tick(), Status::Failure);
-  node.resume();
-  node.children({Status::Success, Status::Success, Status::Success});
-  EXPECT_EQ(node.tick(), Status::Success);
-  EXPECT_EQ(node.child_ticks(0), 1);
-  EXPECT_EQ(node.child_ticks(1), 2);
-  EXPECT_EQ(node.child_ticks(2), 3);
 }
 
 TEST(NodeTest, ANodeTheCoreWouldRefuseAtLoadIsRefused) {

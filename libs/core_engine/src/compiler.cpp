@@ -14,7 +14,7 @@ namespace {
 
 // A node that uses a subtree, once expanded: it runs the subtree's root and ends as that does.
 struct Use : Decorator {
-  Status tick(TickContext& ctx) override { return ctx.tick_child(0); }
+  Status tick(TickContext& ctx) override { return ctx.tick_child(); }
 };
 const NodeManifest& use() {
   static const NodeManifest manifest{
