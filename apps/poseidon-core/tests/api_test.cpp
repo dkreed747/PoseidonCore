@@ -1651,6 +1651,17 @@ TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
             msg::MISSION_STATE_RUNNING);
 }
 
+TEST_F(SaveTest, RefusesAFileWithACommaBehindItsLastBraceAndTheMissionFliesOn) {
+  fly();
+  const auto refused = save("{ poseidon: 1, tree: slip, root: { type: Sequence } },");
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_TRUE(refused.header().message().contains("line 1, column 54: a stray character"))
+      << refused.header().message();
+  EXPECT_TRUE(revisions("slip").empty());
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().state(),
+            msg::MISSION_STATE_RUNNING);
+}
+
 TEST_F(SaveTest, KeepsNothingOfWhatItRefuses) {
   const std::string file = get(revisions("route").at(0).hash()).file();
   EXPECT_EQ(save("poseidon: 1\ntree: route\nroot: { type: Nowhere }\n").header().code(),

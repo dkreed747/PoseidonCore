@@ -6,11 +6,14 @@
 #   lease_seconds   how long a holder may be silent before an operator may take control from it
 #   role            `observer` reads. `operator` may hold control. `supervisor` may also take it from
 #                   an operator at any time
+#   number          from 1 to 254, another one for each. Other robots of a team know an operator by it,
+#                   so give everyone the same in every robot's file. Needed for each operator and
+#                   supervisor once a platform file has `links`
 #   succession      a list of names. With it, of the operators only these take control from a silent
 #                   holder. A supervisor always may
 lease_seconds: 10
 principals:
-  - { name: station-1, role: operator }
-  - { name: station-2, role: operator }
-  - { name: my-client, role: operator }  # the first client of the docs
-  - { name: lead, role: supervisor }
+  - { name: station-1, role: operator, number: 1 }
+  - { name: station-2, role: operator, number: 2 }
+  - { name: my-client, role: operator, number: 3 }  # the first client of the docs
+  - { name: lead, role: supervisor, number: 4 }
