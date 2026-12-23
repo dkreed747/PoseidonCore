@@ -333,6 +333,16 @@ add_test(NAME poseidon_core_leaves_no_file_of_a_refused_track COMMAND sh -c
   "$<TARGET_FILE:poseidon-core> ${twin}/ready.yaml none.csv ${twin}/untracked.yaml; test $? -eq 1 && test ! -e none.csv && test ! -e none.csv.yaml")
 set_tests_properties(poseidon_core_leaves_no_file_of_a_refused_track PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins")
+file(WRITE ${twin}/refused_watchdog_seconds.yaml "twin: {}\ncore: { watchdog_seconds: 0 }\n")
+file(WRITE ${twin}/refused_max_seconds.yaml "twin: {}\ncore: { max_seconds: 0 }\n")
+file(WRITE ${twin}/refused_fallback.yaml "twin: {}\ncore: { fallback: nowhere.yaml }\n")
+file(WRITE ${twin}/refused_io.yaml "sim: { depth: -1 }\n")
+foreach(named watchdog_seconds max_seconds fallback io)
+  add_test(NAME poseidon_core_keeps_the_last_track_when_it_refuses_${named} COMMAND sh -c
+    "echo old >kept_${named}.csv; echo old >kept_${named}.csv.yaml; $<TARGET_FILE:poseidon-core> ${twin}/ready.yaml kept_${named}.csv ${twin}/refused_${named}.yaml; test $? -eq 1 && test \"$(cat kept_${named}.csv kept_${named}.csv.yaml)\" = \"$(printf 'old\\nold')\"")
+  set_tests_properties(poseidon_core_keeps_the_last_track_when_it_refuses_${named} PROPERTIES
+    ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins")
+endforeach()
 
 add_test(NAME poseidon_core_names_what_no_io_provides COMMAND poseidon-core)
 set_tests_properties(poseidon_core_names_what_no_io_provides PROPERTIES
