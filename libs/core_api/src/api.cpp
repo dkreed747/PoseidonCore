@@ -316,14 +316,14 @@ struct ApiSide {
 
   // An operation that needs no tick and changes nothing, for every client.
   template <class Request, class Reply, class Subject, class Handle>
-  void read(Subject& subject, Handle handle, Exchange::Turn turn = Exchange::Turn::Any) {
-    declare<Request, Reply>(
-        turn, [&subject, handle](api::Call<Request, Reply> call, std::uint64_t /*stops*/) {
-          if (has_id(call)) {
-            (subject.*handle)(call.request, call.reply);
-            call.send();
-          }
-        });
+  void read(Subject& subject, Handle handle) {
+    declare<Request, Reply>(Exchange::Turn::Any, [&subject, handle](api::Call<Request, Reply> call,
+                                                                    std::uint64_t /*stops*/) {
+      if (has_id(call)) {
+        (subject.*handle)(call.request, call.reply);
+        call.send();
+      }
+    });
   }
 
   // An operation that changes something. One for the holder of control is refused to all others. A
