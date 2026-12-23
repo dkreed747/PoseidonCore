@@ -163,6 +163,7 @@ class Expander {
     if (const auto fits = fit_binding(port, value, nullptr); !fits) {
       errors_.push_back(
           std::format("{}port '{}' {} (input '{}')", where, port.name, fits.error(), input));
+      spend(errors_.back(), 0);  // the name of one input can come again at every node
     }
   }
 
@@ -246,15 +247,17 @@ class Expander {
   // takes no output.
   void strays(const std::vector<Port>& interface, const Ports& given, const std::string& where) {
     const bool start = where.empty();
+    const auto before = errors_.size();
     for (const auto& [name, binding] : given) {
       const auto port = std::ranges::find(interface, name, &Port::name);
       const bool taken =
           port != interface.end() && (!start || port->direction == Port::Direction::In);
       if (!taken) {
-        errors_.push_back(start ? std::format("no input '{}'. The mission's inputs: {}", name,
-                                              inputs_of(interface))
-                                : std::format("{}no port '{}'", where, name));
+        errors_.push_back(std::format("{}no {} '{}'", where, start ? "input" : "port", name));
       }
+    }
+    if (start && errors_.size() > before) {  // once, however many there are
+      errors_.push_back("the mission's inputs: " + inputs_of(interface));
     }
   }
   static std::string inputs_of(const std::vector<Port>& interface) {

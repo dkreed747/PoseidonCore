@@ -664,6 +664,31 @@ root:
                 "node 4 (Try): port 'times' holds a bool, not the int wanted (input 'on')"}));
 }
 
+// A name written once in the mission would come back at each of 500 nodes.
+TEST(Mission, ALongInputNameDoesNotFillTheRefusal) {
+  std::string many = R"(poseidon: 1
+tree: Many
+interface: { inputs: { times: int } }
+root:
+  type: Sequence
+  children:
+    - &n { type: GoTo, ports: { target: [], tries: $times } }
+)";
+  for (int use = 1; use < 500; ++use) {
+    many += "    - *n\n";
+  }
+  const std::string name(20'000, 'n');
+  const auto mission =
+      from_yaml("poseidon: 1\ntree: trip\ninterface:\n  inputs:\n    ? " + name +
+                "\n    : int\nroot: { type: Many, ports: { times: $" + name + " } }\n");
+  ASSERT_TRUE(mission.has_value()) << mission.error().front();
+  const auto refused =
+      expand(*mission, library_of({many}), make_registry(), {{name, std::int64_t{0}}});
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_LT(refused.error().size(), 250);  // of 10 MB
+  EXPECT_TRUE(refused.error().back().contains("take more than 4 MiB")) << refused.error().back();
+}
+
 // A start is held to the mission's interface as a use is to a subtree's.
 TEST(Mission, AStartGivesItsInputsTheirValues) {
   const Registry registry = make_registry();
@@ -677,8 +702,7 @@ TEST(Mission, AStartGivesItsInputsTheirValues) {
   EXPECT_EQ(refused({}),
             Errors{"input 'target' is required: it holds nothing, not the list<float> wanted"});
   EXPECT_EQ(refused({{"done", true}, {"sped", 1.0}, {"target", "north"}}),
-            (Errors{"no input 'done'. The mission's inputs: target, speed",
-                    "no input 'sped'. The mission's inputs: target, speed",
+            (Errors{"no input 'done'", "no input 'sped'", "the mission's inputs: target, speed",
                     "input 'target' holds \"north\", not the list<float> wanted"}));
 
   const auto with_default = expand(leg, library, registry, {{"target", there}});
