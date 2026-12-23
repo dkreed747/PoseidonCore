@@ -98,7 +98,8 @@ payload off, and `nan` holds the heading. Each field is so on its own, and a set
 number counts as not commanded.
 
 The bridge does not say how its vehicle turns, nor the current (#221). So the Io reports the
-`HoveringAUV`'s `autopilot.min_speed` and `autopilot.turn_rate` itself, and no `nav.current`.
+`HoveringAUV`'s `platform.spec` itself, and no `nav.current`. Its `max_depth` of 100 m is the Io's own
+choice, the simulator's: HoloOcean has no limit. No deeper setpoint reaches the bridge.
 
 HoloOcean has no battery or radio: the bridge stands in with the simulator's. Its own current hardly
 moves a vehicle, so the bridge asks it for a stronger one: `felt()` in `bridge/vehicle.py`.

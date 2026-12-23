@@ -23,8 +23,11 @@ constexpr bool kDives = true;
 
 using marine::GeoPosition2D;
 using marine::LocalPosition2D;
+using marine::VehicleType;
 using poseidon::Value;
 using Floats = std::vector<double>;
+
+constexpr double kDegree = std::numbers::pi / 180;  // in radians
 
 // Every setting and its default. Anything else, or a value of another type, is refused.
 poseidon::Settings defaults() {
@@ -32,26 +35,27 @@ poseidon::Settings defaults() {
       {"start", LocalPosition2D{}},  // where the vehicle is at first
       {"geo_origin", Value{}},       // where on the Earth the local frame's zero is, if known
 
-      {"heading", 0.0},           // degrees true
-      {"current", Floats{0, 0}},  // ocean current [north, east], m/s
-      {"max_speed", 2.0},         // m/s through the water
-      {"acceleration", 0.5},      // m/s^2
-      {"min_speed", 0.0},         // m/s: slower than this it neither turns nor dives
-      {"turn_rate", 10.0},        // degrees/s
-      {"battery", 1.0},           // starting charge, 0 to 1
-      {"battery_wh", 500.0},      // capacity
-      {"hotel_w", 20.0},          // drawn all the time
-      {"payload_w", 30.0},        // drawn while the payload is on
-      {"propulsion_w", 100.0},    // drawn at 1 m/s. Grows with speed cubed, so slow is cheap
-      {"stop_at", 0.0},           // seconds: when the operator stops the vehicle. 0: never
+      {"heading", 0.0},            // degrees true
+      {"current", Floats{0, 0}},   // ocean current [north, east], m/s
+      {"max_speed", 2.0},          // m/s through the water
+      {"acceleration", 0.5},       // m/s^2
+      {"min_speed", 0.0},          // m/s: slower than this it neither turns nor dives
+      {"yaw_rate", 10 * kDegree},  // radians/s
+      {"battery", 1.0},            // starting charge, 0 to 1
+      {"battery_wh", 500.0},       // capacity
+      {"hotel_w", 20.0},           // drawn all the time
+      {"payload_w", 30.0},         // drawn while the payload is on
+      {"propulsion_w", 100.0},     // drawn at 1 m/s. Grows with speed cubed, so slow is cheap
+      {"stop_at", 0.0},            // seconds: when the operator stops the vehicle. 0: never
 
       {"target", Value{}},      // a vessel that no Core drives: sim::Target. Nothing: there is none
       {"detector_range", 0.0},  // how far the vehicle sees it, metres. 0: it has no detector
   };
   if (kDives) {
-    all.emplace("depth", 0.0);      // how deep it is at first, metres
-    all.emplace("dive_rate", 0.5);  // m/s
-    all.emplace("rise_rate", 0.0);  // m/s: how fast it floats up while slower than min_speed
+    all.emplace("depth", 0.0);        // how deep it is at first, metres
+    all.emplace("max_depth", 100.0);  // metres: the deepest it goes, whatever it is told
+    all.emplace("dive_rate", 0.5);    // m/s
+    all.emplace("rise_rate", 0.0);    // m/s: how fast it floats up while slower than min_speed
   }
   return all;
 }
@@ -82,6 +86,19 @@ bool finite(const Value& value) {  // NOLINT(misc-no-recursion): as deep as a se
   return number == nullptr || std::isfinite(*number);
 }
 
+// Refuses a number that the setting cannot be. Depth, rates, powers and capacity are never
+// negative, and only the heading may be any angle.
+void check(const std::string& name, double number) {
+  if (name == "yaw_rate" && (number <= 0 || number > std::numbers::pi)) {
+    throw std::invalid_argument(
+        "sim: setting 'yaw_rate' must be in radians/s, above 0 and at most pi");
+  }
+  if ((number < 0 && name != "heading") || (number > 1 && name == "battery") ||
+      (number == 0 && (name == "battery_wh" || name == "max_speed"))) {
+    throw std::invalid_argument("sim: setting '" + name + "' is out of range");
+  }
+}
+
 poseidon::Settings merged(const poseidon::Settings& given) {
   poseidon::Settings all = defaults();
   for (const auto& [name, value] : given) {
@@ -103,17 +120,16 @@ poseidon::Settings merged(const poseidon::Settings& given) {
     if (!finite(*fitted)) {
       throw std::invalid_argument("sim: setting '" + name + "' is out of range");
     }
-    // Depth, rates, powers and capacity are never negative, and only the heading may be any angle.
-    const auto* number = std::get_if<double>(&*fitted);
-    if (number != nullptr &&
-        ((*number < 0 && name != "heading") || (*number > 1 && name == "battery") ||
-         (*number == 0 && (name == "battery_wh" || name == "turn_rate")))) {
-      throw std::invalid_argument("sim: setting '" + name + "' is out of range");
+    if (const auto* number = std::get_if<double>(&*fitted); number != nullptr) {
+      check(name, *number);
     }
     known->second = *std::move(fitted);
   }
   if (std::get<double>(all.at("min_speed")) > std::get<double>(all.at("max_speed"))) {
     throw std::invalid_argument("sim: setting 'min_speed' is above 'max_speed'");
+  }
+  if (kDives && std::get<double>(all.at("depth")) > std::get<double>(all.at("max_depth"))) {
+    throw std::invalid_argument("sim: setting 'depth' is more than 'max_depth'");
   }
   return all;
 }
@@ -150,8 +166,13 @@ class Sim final : public poseidon::Io {
         detector_ = detector;
       }
     }
-    ingest_->push("autopilot.min_speed", num("min_speed"));
-    ingest_->push("autopilot.turn_rate", num("turn_rate"));
+    ingest_->push(
+        "platform.spec",
+        marine::PlatformSpec{.type = kDives ? VehicleType::Underwater : VehicleType::Surface,
+                             .min_speed = num("min_speed"),
+                             .max_speed = num("max_speed"),
+                             .yaw_rate = num("yaw_rate"),
+                             .max_depth = kDives ? std::optional{num("max_depth")} : std::nullopt});
     move(0);
   }
 
@@ -178,11 +199,12 @@ class Sim final : public poseidon::Io {
     // Rudder and fins work on the water that flows past them. The margin is for rounding.
     const bool steers = speed_ > num("min_speed") - 1e-9;
     if (steers) {  // the short way round, then back into [0, 360)
-      heading_ = wrapped(
-          approach(heading_, heading_ + std::remainder(turn, 360), num("turn_rate") * step));
+      heading_ = wrapped(approach(heading_, heading_ + std::remainder(turn, 360),
+                                  num("yaw_rate") / kDegree * step));
     }
     if (kDives) {
-      const double depth = std::max(engaged_ ? wanted("autopilot.depth", 0) : 0, 0.0);
+      const double depth =
+          std::clamp(engaged_ ? wanted("autopilot.depth", 0) : 0, 0.0, num("max_depth"));
       const double rise = num("rise_rate");
       if (!steers && rise > 0) {  // lighter than water, whatever depth it is told
         depth_ = approach(depth_, 0, rise * step);
