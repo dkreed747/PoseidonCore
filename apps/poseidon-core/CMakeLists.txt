@@ -9,50 +9,6 @@ add_test(NAME poseidon_core_refuses_a_bad_plugin COMMAND poseidon-core)
 set_tests_properties(poseidon_core_refuses_a_bad_plugin PROPERTIES WILL_FAIL TRUE
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:stale_plugin>")
 
-# The demo mission, flown against the simulator with every in-tree plugin loaded.
-set(demo ${PROJECT_SOURCE_DIR}/demo)
-add_test(NAME poseidon_core_flies_the_demo
-  COMMAND poseidon-core ${demo}/mission.yaml track.csv ${demo}/platform.yaml)
-add_test(NAME poseidon_core_refuses_a_bad_mission
-  COMMAND poseidon-core ${demo}/platform.yaml track.csv)
-# The same mission with a fault injected: it fails, and the fallback tree brings the vehicle home.
-add_test(NAME poseidon_core_flies_the_fallback
-  COMMAND poseidon-core ${demo}/mission.yaml fault.csv ${demo}/fault.yaml)
-set_tests_properties(poseidon_core_flies_the_demo poseidon_core_refuses_a_bad_mission
-  poseidon_core_flies_the_fallback PROPERTIES
-  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees")
-set_tests_properties(poseidon_core_flies_the_demo PROPERTIES
-  PASS_REGULAR_EXPRESSION "mission succeeded" FIXTURES_SETUP demo_track)
-set_tests_properties(poseidon_core_flies_the_fallback PROPERTIES FIXTURES_SETUP demo_track
-  PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s\nfallback succeeded")
-set_tests_properties(poseidon_core_refuses_a_bad_mission PROPERTIES
-  PASS_REGULAR_EXPRESSION "has no 'root'")
-
-# The same mission on a torpedo: it steers only under way, and floats up when it stops.
-file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/torpedo-platform.yaml
-  "sim: { current: [-0.1, 0.25], min_speed: 0.7, turn_rate: 5, rise_rate: 0.15 }\n")
-add_test(NAME poseidon_core_flies_a_torpedo
-  COMMAND poseidon-core ${demo}/mission.yaml torpedo.csv torpedo-platform.yaml)
-set_tests_properties(poseidon_core_flies_a_torpedo PROPERTIES
-  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
-  PASS_REGULAR_EXPRESSION "mission succeeded")
-
-# A mission without a depth, flown on the same subtrees and with the same environment. The platform
-# file alone makes it a surface vehicle: it names the folder beside `plugins`. An underwater one
-# refuses the mission, at the behavior and inside the subtree.
-add_test(NAME poseidon_core_flies_a_surface_vehicle
-  COMMAND poseidon-core ${demo}/surface.yaml surface.csv ${demo}/surface-platform.yaml)
-set_tests_properties(poseidon_core_flies_a_surface_vehicle PROPERTIES
-  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
-  PASS_REGULAR_EXPRESSION "plugins from [^\n]*/surface, named by the platform file\n.*mission succeeded"
-  FIXTURES_SETUP demo_track)
-add_test(NAME poseidon_core_refuses_a_mission_without_a_depth
-  COMMAND poseidon-core ${demo}/surface.yaml refused.csv ${demo}/platform.yaml)
-set_tests_properties(poseidon_core_refuses_a_mission_without_a_depth PROPERTIES
-  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
-  PASS_REGULAR_EXPRESSION
-  "plugins from [^\n]*/plugins\n.*MoveToWaypoint.: port 'depth' is required.*Drift.: port 'depth' is required.*Loiter.: port 'depth' is required")
-
 # A flight past a target that lies still, 30 m up the leg and 10 m to the side. The vehicle sees it
 # within 20 m, so the track has its contact for the middle of the flight.
 set(sighting ${CMAKE_CURRENT_BINARY_DIR}/sighting)
@@ -75,63 +31,12 @@ set_tests_properties(poseidon_core_names_a_track_key_without_a_value PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
   "^warning: the track has nothing for 'nav.geo_position': it never had a value\n[0-9.]+,7[0-9.]+,[-0-9.e]+,,,mission,1,MoveToWaypoint\n$")
 
-# The surface vehicle's shipped configuration, whose fallback tree must fit its plugins too. The
-# slash at the end of the variable changes nothing.
-add_test(NAME poseidon_core_takes_the_surface_configuration
-  COMMAND poseidon-core ${demo}/surface.yaml shipped.csv
-  ${PROJECT_SOURCE_DIR}/deploy/config/surface.yaml)
-set_tests_properties(poseidon_core_takes_the_surface_configuration PROPERTIES
-  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins/;POSEIDON_TREES=${demo}/trees"
-  PASS_REGULAR_EXPRESSION "mission succeeded")
-
-# A plugin folder that is not there is refused by name, and so is a path in place of a name. A
-# misspelt setting is refused as that, not as the depth that the wrong plugins then want.
-set(folders ${CMAKE_CURRENT_BINARY_DIR}/folders)
-file(WRITE ${folders}/missing.yaml "core: { plugins: nowhere }\n")
-file(WRITE ${folders}/path.yaml "core: { plugins: ../surface }\n")
-file(WRITE ${folders}/misspelt.yaml "core: { plugin: surface }\n")
-file(WRITE ${folders}/parent.yaml "core: { plugins: .. }\n")
-file(WRITE ${folders}/cut.yaml "core: { plugins: \"..\\0\" }\n")  # a path ends at a null character
-foreach(named missing path misspelt parent cut)
-  add_test(NAME poseidon_core_refuses_the_plugin_folder_${named}
-    COMMAND poseidon-core ${demo}/surface.yaml refused.csv ${folders}/${named}.yaml)
-  set_tests_properties(poseidon_core_refuses_the_plugin_folder_${named} PROPERTIES
-    ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
-endforeach()
-set_tests_properties(poseidon_core_refuses_the_plugin_folder_missing PROPERTIES
-  PASS_REGULAR_EXPRESSION "plugin refused: [^\n]*/nowhere: No such file or directory")
-set_tests_properties(poseidon_core_refuses_the_plugin_folder_path
-  poseidon_core_refuses_the_plugin_folder_parent poseidon_core_refuses_the_plugin_folder_cut
-  PROPERTIES PASS_REGULAR_EXPRESSION
-  "core setting 'plugins' must be the name of a folder, not a path: '\\.\\.")
-set_tests_properties(poseidon_core_refuses_the_plugin_folder_misspelt PROPERTIES
-  PASS_REGULAR_EXPRESSION "unknown core setting 'plugin'")
-
-# The catalog lists the tree library, and leaves out what is not a tree: a folder, a file that is
-# no tree, a tree with a node type's name. Of two files with one tree's name it takes the first, and
-# names both. None of them stops the Core.
+# A tree library that is not there is refused.
 set(library ${CMAKE_CURRENT_BINARY_DIR}/library)
-file(COPY ${demo}/mission.yaml ${demo}/platform.yaml DESTINATION ${library})
-file(MAKE_DIRECTORY ${library}/folder.yaml)
-file(WRITE ${library}/second.yaml "poseidon: 1\ntree: demo\nroot: { type: Sequence }\n")
-file(WRITE ${library}/sequence.yaml "poseidon: 1\ntree: Sequence\nroot: { type: Sequence }\n")
-add_test(NAME poseidon_core_lists_the_library COMMAND poseidon-core)
-set_tests_properties(poseidon_core_lists_the_library PROPERTIES
-  ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_standard>;POSEIDON_TREES=${library}"
-  PASS_REGULAR_EXPRESSION
-  "refused: [^\n]*folder.yaml.*refused: [^\n]*platform.yaml.*/second.yaml: a second 'demo'. The one in mission.yaml is used\n.*refused: [^\n]*node type.*mission demo")
 add_test(NAME poseidon_core_refuses_a_missing_library COMMAND poseidon-core)
 set_tests_properties(poseidon_core_refuses_a_missing_library PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_standard>;POSEIDON_TREES=${library}/none"
   PASS_REGULAR_EXPRESSION "POSEIDON_TREES is not a directory")
-# The flown mission goes to <track>.yaml. Neither it nor the track may be a file the flight reads.
-add_test(NAME poseidon_core_keeps_the_mission_file COMMAND poseidon-core ${library}/mission.yaml
-  ${library}/mission.yaml)
-add_test(NAME poseidon_core_keeps_the_platform_file COMMAND poseidon-core ${library}/mission.yaml
-  ${library}/platform ${library}/platform.yaml)
-set_tests_properties(poseidon_core_keeps_the_mission_file poseidon_core_keeps_the_platform_file
-  PROPERTIES ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
-  PASS_REGULAR_EXPRESSION "would overwrite")
 
 # A position was one type with its depth, uuv.Point. A file that says so is told the types there are.
 file(WRITE ${library}/old.yaml
@@ -141,69 +46,14 @@ set_tests_properties(poseidon_core_names_the_position_types PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
   "'uuv.Point' is not: .*marine.GeoPosition2D, marine.LocalPosition2D")
 
-# What the demo flight recorded, held against the trees as flown.
-add_executable(demo_tests tests/demo_test.cpp)
-target_compile_definitions(demo_tests PRIVATE
-  TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv"
-  SURFACE_TRACK="${CMAKE_CURRENT_BINARY_DIR}/surface.csv"
-  SIGHTING_TRACK="${CMAKE_CURRENT_BINARY_DIR}/sighting.csv")
-target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
-gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
-
-# The missions of the docs site's guide, flown as it tells a reader to, and guide_tests on their
-# tracks. The two that are refused say what the guide shows, word for word.
-foreach(mission first keys guard band try survey patrol until areas)
-  add_test(NAME poseidon_core_flies_the_guides_${mission}
-    COMMAND poseidon-core guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_${mission}.csv
-    platform.yaml WORKING_DIRECTORY ${demo})
-  set_tests_properties(poseidon_core_flies_the_guides_${mission} PROPERTIES
-    PASS_REGULAR_EXPRESSION "mission succeeded")
-  list(APPEND guide_flights poseidon_core_flies_the_guides_${mission})
-endforeach()
-add_test(NAME poseidon_core_flies_the_guides_fallback
-  COMMAND poseidon-core guide/guard.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_fault.csv fault.yaml
-  WORKING_DIRECTORY ${demo})
-set_tests_properties(poseidon_core_flies_the_guides_fallback PROPERTIES
-  PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s\nfallback succeeded")
-list(APPEND guide_flights poseidon_core_flies_the_guides_fallback)
-foreach(mission unread refused)
-  add_test(NAME poseidon_core_answers_the_guides_${mission} COMMAND sh -c
-    "$<TARGET_FILE:poseidon-core> guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/no.csv platform.yaml 2>&1 | sed -n '/is not valid/,$p' | diff guide/${mission}.txt -"
-    WORKING_DIRECTORY ${demo})
-  list(APPEND guide_refusals poseidon_core_answers_the_guides_${mission})
-endforeach()
-set_tests_properties(${guide_flights} PROPERTIES FIXTURES_SETUP guide_tracks)
-set_tests_properties(${guide_flights} ${guide_refusals} PROPERTIES
-  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees")
-add_executable(guide_tests tests/guide_test.cpp)
-target_compile_definitions(guide_tests PRIVATE TRACKS="${CMAKE_CURRENT_BINARY_DIR}/guide_")
-target_link_libraries(guide_tests PRIVATE GTest::gtest_main)
-gtest_discover_tests(guide_tests PROPERTIES FIXTURES_REQUIRED guide_tracks)
-
-# The API, from a second process: api_tests starts the Core as a child and is its client over
-# Zenoh, on a local port with discovery off. The saved trees are the demo's and four small
-# missions: one that ends in seconds, one with a leg to edit, one that fails at once, one that
-# does not compile.
+# Where the API is served, here and in api_tests: a local port with discovery off.
 set(api ${CMAKE_CURRENT_BINARY_DIR}/api)
-file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${api}/trees)
-file(COPY_FILE ${demo}/mission.yaml ${api}/trees/demo.yaml)
-file(WRITE ${api}/trees/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: { north: 2, east: 0 }, depth: 0 } }] }\n")
-file(WRITE ${api}/trees/route.yaml
-  "poseidon: 1\ntree: route\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: { north: 10, east: 0 }, depth: 0, speed: 2 } }, { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0, speed: 2 } }] }\n")
-file(WRITE ${api}/trees/sink.yaml
-  "poseidon: 1\ntree: sink\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
-file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: Nowhere }\n")
-# A fallback tree that flies for minutes, so the test can find it flying and stop it.
-file(WRITE ${api}/fallback.yaml
-  "poseidon: 1\ntree: away\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
-file(WRITE ${api}/platform.yaml
-  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml }\n")
-# The same Core with a folder for its restart record, and one whose restart policy is to wait.
-set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
-file(MAKE_DIRECTORY ${api}/state)
-file(WRITE ${api}/restart.yaml "core: { ${named}, state: state }\n")
-file(WRITE ${api}/idle.yaml "core: { ${named}, state: state, restart: idle }\n")
+set(zenoh "scouting: { multicast: { enabled: false } }")
+file(WRITE ${api}/core.json5
+  "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
+file(WRITE ${api}/client.json5
+  "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
+
 # A platform file saved as Latin-1: no client could read this Core's name, so it does not start.
 string(ASCII 228 umlaut)
 file(WRITE ${api}/latin1.yaml
@@ -211,13 +61,16 @@ file(WRITE ${api}/latin1.yaml
 add_test(NAME poseidon_core_refuses_a_name_no_client_can_read COMMAND sh -c
   "timeout 10 $<TARGET_FILE:poseidon-core> ${api}/latin1.yaml 2>&1; echo exit $?")
 set_tests_properties(poseidon_core_refuses_a_name_no_client_can_read PROPERTIES
-  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${api}/trees"
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
   PASS_REGULAR_EXPRESSION "the Core's name must be UTF-8 text of 1 to 64 bytes.*exit 1")
-set(zenoh "scouting: { multicast: { enabled: false } }")
-file(WRITE ${api}/core.json5
-  "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
-file(WRITE ${api}/client.json5
-  "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:17447'] } }\n")
+
+# What a served Core and api_tests share: a mission that ends in seconds, and a Core's settings.
+file(WRITE ${api}/trees/hop.yaml
+  "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: { north: 2, east: 0 }, depth: 0 } }] }\n")
+# A fallback tree that flies for minutes, so the test can find it flying and stop it.
+file(WRITE ${api}/fallback.yaml
+  "poseidon: 1\ntree: away\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
+set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
 
 # A robot with links has a number, a served Core opens them, and a headless flight leaves them
 # closed, of any type.
@@ -370,6 +223,166 @@ add_test(NAME poseidon_core_names_what_no_io_provides COMMAND poseidon-core)
 set_tests_properties(poseidon_core_names_what_no_io_provides PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_behaviors>" PASS_REGULAR_EXPRESSION
   "warning: no Io declares 'nav.position': MoveToWaypoint.position, Drift.position, Loiter.position")
+
+# The tests from here on need demo/ or deploy/. The image build has neither: a test that needs
+# neither goes above, and runs there too.
+set(demo ${PROJECT_SOURCE_DIR}/demo)
+if(NOT EXISTS ${demo})
+  return()
+endif()
+
+# The demo mission, flown against the simulator with every in-tree plugin loaded.
+add_test(NAME poseidon_core_flies_the_demo
+  COMMAND poseidon-core ${demo}/mission.yaml track.csv ${demo}/platform.yaml)
+add_test(NAME poseidon_core_refuses_a_bad_mission
+  COMMAND poseidon-core ${demo}/platform.yaml track.csv)
+# The same mission with a fault injected: it fails, and the fallback tree brings the vehicle home.
+add_test(NAME poseidon_core_flies_the_fallback
+  COMMAND poseidon-core ${demo}/mission.yaml fault.csv ${demo}/fault.yaml)
+set_tests_properties(poseidon_core_flies_the_demo poseidon_core_refuses_a_bad_mission
+  poseidon_core_flies_the_fallback PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees")
+set_tests_properties(poseidon_core_flies_the_demo PROPERTIES
+  PASS_REGULAR_EXPRESSION "mission succeeded" FIXTURES_SETUP demo_track)
+set_tests_properties(poseidon_core_flies_the_fallback PROPERTIES FIXTURES_SETUP demo_track
+  PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s\nfallback succeeded")
+set_tests_properties(poseidon_core_refuses_a_bad_mission PROPERTIES
+  PASS_REGULAR_EXPRESSION "has no 'root'")
+
+# The same mission on a torpedo: it steers only under way, and floats up when it stops.
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/torpedo-platform.yaml
+  "sim: { current: [-0.1, 0.25], min_speed: 0.7, turn_rate: 5, rise_rate: 0.15 }\n")
+add_test(NAME poseidon_core_flies_a_torpedo
+  COMMAND poseidon-core ${demo}/mission.yaml torpedo.csv torpedo-platform.yaml)
+set_tests_properties(poseidon_core_flies_a_torpedo PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION "mission succeeded")
+
+# A mission without a depth, flown on the same subtrees and with the same environment. The platform
+# file alone makes it a surface vehicle: it names the folder beside `plugins`. An underwater one
+# refuses the mission, at the behavior and inside the subtree.
+add_test(NAME poseidon_core_flies_a_surface_vehicle
+  COMMAND poseidon-core ${demo}/surface.yaml surface.csv ${demo}/surface-platform.yaml)
+set_tests_properties(poseidon_core_flies_a_surface_vehicle PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION "plugins from [^\n]*/surface, named by the platform file\n.*mission succeeded"
+  FIXTURES_SETUP demo_track)
+add_test(NAME poseidon_core_refuses_a_mission_without_a_depth
+  COMMAND poseidon-core ${demo}/surface.yaml refused.csv ${demo}/platform.yaml)
+set_tests_properties(poseidon_core_refuses_a_mission_without_a_depth PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION
+  "plugins from [^\n]*/plugins\n.*MoveToWaypoint.: port 'depth' is required.*Drift.: port 'depth' is required.*Loiter.: port 'depth' is required")
+
+# The surface vehicle's shipped configuration, whose fallback tree must fit its plugins too. The
+# slash at the end of the variable changes nothing.
+add_test(NAME poseidon_core_takes_the_surface_configuration
+  COMMAND poseidon-core ${demo}/surface.yaml shipped.csv
+  ${PROJECT_SOURCE_DIR}/deploy/config/surface.yaml)
+set_tests_properties(poseidon_core_takes_the_surface_configuration PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins/;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION "mission succeeded")
+
+# A plugin folder that is not there is refused by name, and so is a path in place of a name. A
+# misspelt setting is refused as that, not as the depth that the wrong plugins then want.
+set(folders ${CMAKE_CURRENT_BINARY_DIR}/folders)
+file(WRITE ${folders}/missing.yaml "core: { plugins: nowhere }\n")
+file(WRITE ${folders}/path.yaml "core: { plugins: ../surface }\n")
+file(WRITE ${folders}/misspelt.yaml "core: { plugin: surface }\n")
+file(WRITE ${folders}/parent.yaml "core: { plugins: .. }\n")
+file(WRITE ${folders}/cut.yaml "core: { plugins: \"..\\0\" }\n")  # a path ends at a null character
+foreach(named missing path misspelt parent cut)
+  add_test(NAME poseidon_core_refuses_the_plugin_folder_${named}
+    COMMAND poseidon-core ${demo}/surface.yaml refused.csv ${folders}/${named}.yaml)
+  set_tests_properties(poseidon_core_refuses_the_plugin_folder_${named} PROPERTIES
+    ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
+endforeach()
+set_tests_properties(poseidon_core_refuses_the_plugin_folder_missing PROPERTIES
+  PASS_REGULAR_EXPRESSION "plugin refused: [^\n]*/nowhere: No such file or directory")
+set_tests_properties(poseidon_core_refuses_the_plugin_folder_path
+  poseidon_core_refuses_the_plugin_folder_parent poseidon_core_refuses_the_plugin_folder_cut
+  PROPERTIES PASS_REGULAR_EXPRESSION
+  "core setting 'plugins' must be the name of a folder, not a path: '\\.\\.")
+set_tests_properties(poseidon_core_refuses_the_plugin_folder_misspelt PROPERTIES
+  PASS_REGULAR_EXPRESSION "unknown core setting 'plugin'")
+
+# The catalog lists the tree library, and leaves out what is not a tree: a folder, a file that is
+# no tree, a tree with a node type's name. Of two files with one tree's name it takes the first, and
+# names both. None of them stops the Core.
+file(COPY ${demo}/mission.yaml ${demo}/platform.yaml DESTINATION ${library})
+file(MAKE_DIRECTORY ${library}/folder.yaml)
+file(WRITE ${library}/second.yaml "poseidon: 1\ntree: demo\nroot: { type: Sequence }\n")
+file(WRITE ${library}/sequence.yaml "poseidon: 1\ntree: Sequence\nroot: { type: Sequence }\n")
+add_test(NAME poseidon_core_lists_the_library COMMAND poseidon-core)
+set_tests_properties(poseidon_core_lists_the_library PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_standard>;POSEIDON_TREES=${library}"
+  PASS_REGULAR_EXPRESSION
+  "refused: [^\n]*folder.yaml.*refused: [^\n]*platform.yaml.*/second.yaml: a second 'demo'. The one in mission.yaml is used\n.*refused: [^\n]*node type.*mission demo")
+# The flown mission goes to <track>.yaml. Neither it nor the track may be a file the flight reads.
+add_test(NAME poseidon_core_keeps_the_mission_file COMMAND poseidon-core ${library}/mission.yaml
+  ${library}/mission.yaml)
+add_test(NAME poseidon_core_keeps_the_platform_file COMMAND poseidon-core ${library}/mission.yaml
+  ${library}/platform ${library}/platform.yaml)
+set_tests_properties(poseidon_core_keeps_the_mission_file poseidon_core_keeps_the_platform_file
+  PROPERTIES ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+  PASS_REGULAR_EXPRESSION "would overwrite")
+
+# What the demo flight recorded, held against the trees as flown.
+add_executable(demo_tests tests/demo_test.cpp)
+target_compile_definitions(demo_tests PRIVATE
+  TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv" FAULT_TRACK="${CMAKE_CURRENT_BINARY_DIR}/fault.csv"
+  SURFACE_TRACK="${CMAKE_CURRENT_BINARY_DIR}/surface.csv"
+  SIGHTING_TRACK="${CMAKE_CURRENT_BINARY_DIR}/sighting.csv")
+target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
+gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
+
+# The missions of the docs site's guide, flown as it tells a reader to, and guide_tests on their
+# tracks. The two that are refused say what the guide shows, word for word.
+foreach(mission first keys guard band try survey patrol until areas)
+  add_test(NAME poseidon_core_flies_the_guides_${mission}
+    COMMAND poseidon-core guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_${mission}.csv
+    platform.yaml WORKING_DIRECTORY ${demo})
+  set_tests_properties(poseidon_core_flies_the_guides_${mission} PROPERTIES
+    PASS_REGULAR_EXPRESSION "mission succeeded")
+  list(APPEND guide_flights poseidon_core_flies_the_guides_${mission})
+endforeach()
+add_test(NAME poseidon_core_flies_the_guides_fallback
+  COMMAND poseidon-core guide/guard.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_fault.csv fault.yaml
+  WORKING_DIRECTORY ${demo})
+set_tests_properties(poseidon_core_flies_the_guides_fallback PROPERTIES
+  PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s\nfallback succeeded")
+list(APPEND guide_flights poseidon_core_flies_the_guides_fallback)
+foreach(mission unread refused)
+  add_test(NAME poseidon_core_answers_the_guides_${mission} COMMAND sh -c
+    "$<TARGET_FILE:poseidon-core> guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/no.csv platform.yaml 2>&1 | sed -n '/is not valid/,$p' | diff guide/${mission}.txt -"
+    WORKING_DIRECTORY ${demo})
+  list(APPEND guide_refusals poseidon_core_answers_the_guides_${mission})
+endforeach()
+set_tests_properties(${guide_flights} PROPERTIES FIXTURES_SETUP guide_tracks)
+set_tests_properties(${guide_flights} ${guide_refusals} PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees")
+add_executable(guide_tests tests/guide_test.cpp)
+target_compile_definitions(guide_tests PRIVATE TRACKS="${CMAKE_CURRENT_BINARY_DIR}/guide_")
+target_link_libraries(guide_tests PRIVATE GTest::gtest_main)
+gtest_discover_tests(guide_tests PROPERTIES FIXTURES_REQUIRED guide_tracks)
+
+# The API, from a second process: api_tests starts the Core as a child and is its client over
+# Zenoh, on a local port with discovery off. The saved trees are the demo's and four small
+# missions: one that ends in seconds, one with a leg to edit, one that fails at once, one that
+# does not compile.
+file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${api}/trees)
+file(COPY_FILE ${demo}/mission.yaml ${api}/trees/demo.yaml)
+file(WRITE ${api}/trees/route.yaml
+  "poseidon: 1\ntree: route\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: { north: 10, east: 0 }, depth: 0, speed: 2 } }, { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0, speed: 2 } }] }\n")
+file(WRITE ${api}/trees/sink.yaml
+  "poseidon: 1\ntree: sink\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
+file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: Nowhere }\n")
+file(WRITE ${api}/platform.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml }\n")
+# The same Core with a folder for its restart record, and one whose restart policy is to wait.
+file(MAKE_DIRECTORY ${api}/state)
+file(WRITE ${api}/restart.yaml "core: { ${named}, state: state }\n")
+file(WRITE ${api}/idle.yaml "core: { ${named}, state: state, restart: idle }\n")
 
 add_executable(api_tests tests/api_test.cpp)
 add_dependencies(api_tests hung_plugin)

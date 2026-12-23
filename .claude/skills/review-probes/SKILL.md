@@ -14,7 +14,7 @@ their bugs by running something the tests did not. `B` below is the build folder
 | --- | --- |
 | Fly a mission in the sim | `POSEIDON_PLUGINS=$B/plugins POSEIDON_TREES=demo/trees $B/apps/poseidon-core/poseidon-core demo/mission.yaml track.csv demo/platform.yaml`. It ends in a second. Read `track.csv` and `track.csv.yaml` (the flown tree), not the picture |
 | Serve a Core | Copy `$B/apps/poseidon-core/api` to a scratch site. In it: `POSEIDON_PLUGINS=$B/plugins POSEIDON_TREES=$PWD/trees ZENOH_CONFIG=core.json5 $B/apps/poseidon-core/poseidon-core platform.yaml > core.log &` |
-| Drive it | `ZENOH_CONFIG=client.json5 POSEIDON_STATION=<scratch file> $B/apps/poseidon-cli/poseidon trees`. A second station is a second file |
+| Drive it | `ZENOH_CONFIG=client.json5 $B/apps/poseidon-cli/poseidon --as station-1 trees`. A second station is a second name |
 | Add a node or Io of your own | One `.cpp` built with `g++ -std=c++23 -shared -fPIC -I libs/forge/include -I $B/libs/forge/include`, in its own subfolder of a plugin folder that also holds links to `$B/plugins/*` |
 | Send a raw request | A small client on `libtriton_zenoh` that reads a request in protobuf text format and prints the reply. `tree/get` gives the revision an edit needs |
 | The same file on main | `git worktree add /tmp/main origin/main`, build both, fly the same mission on each and `cmp` the tracks. A PR that claims no change in behavior gives the same bytes |
@@ -34,7 +34,7 @@ their bugs by running something the tests did not. `B` below is the build folder
 | Live edits | Two edits in a row on a composite that keeps state per child. One edit with thousands of operations. Eight clients editing at once. An edit while the fallback flies |
 | The API | A request of 100 MB. A wildcard query. A retry of a request that already worked. A stop sent behind 40 unanswered edits, from the same session and from another |
 | Restart | `kill -9` the Core mid-mission, restart it, read the state folder between steps, and hold a `poseidon watch` across the kill to see what a client sees |
-| The CLI | Print with `tree`, feed each `port=value` back through `set`, and compare. A station file of garbage. `nan`, `inf`, a negative speed |
+| The CLI | Print with `tree`, feed each `port=value` back through `set`, and compare. `nan`, `inf`, a negative speed |
 | A doc | Read each promise against the code path that keeps it. The throw path is where prose goes wrong |
 | A new throw in the engine | Find who catches it on the API path and on the fallback path |
 

@@ -28,3 +28,9 @@ Leg 2 runs the whole time and is never stopped.
 | 10 | An edit has at most 256 ops. What its inserts add, subtrees written out, has the limits of a mission: `kMaxNodes`, `kMaxDepth` and `kMaxSize`, also if a later op removes it. The mission has them after the last op. The compiler refuses an ID used twice | A small insert can name a large subtree, every op walks the draft while other requests wait, and edits do not pass the YAML reader's limits |
 
 What it leaves out: #127.
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+Of the rows above, this is **D** too:
+
+- Row 6a: a running action keeps its `State` when an edit changes its ports, so a survey goes on at its line. The author checks that the line still exists.

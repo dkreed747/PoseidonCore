@@ -1,6 +1,6 @@
 #!/bin/sh
 # The demo, live: serves the Core of deploy/compose.yaml and flies it from the `poseidon` CLI.
-# Station A edits the mission as it flies. Station B takes control, and A can only stop. Then a
+# Station 1 edits the mission as it flies. Station 2 takes control, and 1 can only stop. Then a
 # second Core joins.
 set -eu
 cd "$(dirname "$0")"
@@ -30,16 +30,16 @@ $compose kill --signal INT poseidon
 if wait $!; then exit 1; fi
 $poseidon state | grep 'demo running'
 $poseidon stop
-$poseidon take                 # station A holds control
+$poseidon take                 # station-1 holds control
 $poseidon start demo --watch & # the long one, followed until an operator stops it
 sleep 5
 $poseidon tree demo
 # The waypoint it is driving to, moved as it drives.
 $poseidon set demo 4 'target={north: 30, east: 20}' | grep ', live'
 $poseidon tree demo | grep -F 'depth=5.0 speed=1.5 target={north: 30.0, east: 20.0}'
-STATION=b $poseidon take       # station B takes control from A
-$poseidon set demo 4 speed=1 2>&1 | grep 'permission denied' # so A edits no more
-$poseidon state | grep 'control is with station'
+POSEIDON_AS=station-2 $poseidon take # station-2 takes control from it
+$poseidon set demo 4 speed=1 2>&1 | grep 'permission denied' # so station-1 edits no more
+$poseidon state | grep 'control is with station-2'
 $poseidon stop | grep '^auv1: stopped' # and still stops: every station does, always
 if wait $!; then exit 1; fi    # it was stopped, so it did not succeed
 $poseidon state | grep 'demo stopped'

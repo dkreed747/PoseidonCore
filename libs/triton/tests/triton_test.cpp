@@ -73,9 +73,9 @@ TEST(Triton, TheSummaryStaysSmall) {
 
 TEST(Triton, AStopIsAFewBytes) {
   msg::StopMissionRequest stop;
-  stop.mutable_header()->set_client_id(std::string(16, 'c'));
+  stop.mutable_header()->set_principal("station-1");
   stop.mutable_header()->set_request_id(std::string(16, 'r'));
-  EXPECT_EQ(stop.ByteSizeLong(), 38);  // what the interface document promises a weak link
+  EXPECT_EQ(stop.ByteSizeLong(), 31);  // what the interface document promises a weak link
   msg::StopMissionRequest read;
   ASSERT_TRUE(read.ParseFromString(stop.SerializeAsString()));
   EXPECT_EQ(read.header().request_id(), stop.header().request_id());

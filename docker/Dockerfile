@@ -74,12 +74,19 @@ RUN target=$(uname -m)-unknown-linux-gnu && mkdir -p /licenses/crates \
         find "/licenses/crates/$name-${version#v}" -type f -size +0 | grep -q . \
             || { echo "No license text: $name $version"; exit 1; }; done
 
-# A tested release build installed to /opt/poseidon. Not published.
+# A tested release build installed to /opt/poseidon. Not published. It takes only what the Core is
+# made of, so an edited mission, platform file or docs page builds nothing again. The tests that
+# read demo/ and deploy/ stay out with them, or a reader's own mission would fail the build. CI's
+# presets run them all.
 FROM compiler AS build
-COPY . /src
 WORKDIR /src
+COPY CMakeLists.txt CMakePresets.json LICENSE VERSION ./
+COPY libs libs
+COPY plugins plugins
+COPY apps apps
 RUN cmake --preset release && cmake --build --preset release \
-    && ctest --test-dir build/release --output-on-failure --timeout 180 && cmake --install build/release
+    && ctest --test-dir build/release -j "$(nproc)" --output-on-failure --timeout 180 \
+    && cmake --install build/release
 
 # Core, Forge and the prebuilt plugins. Extra plugins are mounted, see deploy/compose.yaml.
 FROM ubuntu:${UBUNTU} AS runtime
@@ -92,8 +99,6 @@ ENV PATH=/opt/poseidon/bin:$PATH
 # Where the Core keeps the saved missions and its restart record. deploy/compose.yaml mounts a volume here.
 RUN install -d -o ubuntu /var/lib/poseidon/state
 USER ubuntu
-# Where the CLI keeps its station's ID. deploy/compose.yaml mounts a volume here.
-RUN mkdir -p /home/ubuntu/.config/poseidon
 ENTRYPOINT ["poseidon-core"]
 
 # The runtime plus what draws a track. demo/compose.yaml mounts a mission at /demo and flies it.
