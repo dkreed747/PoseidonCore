@@ -166,6 +166,24 @@ foreach(link sim zenoh)
     "POSEIDON_PLUGINS=${slice}/plugins;POSEIDON_TREES=${slice}/trees;POSEIDON_AS=station-1")
 endforeach()
 
+set(crossed ${CMAKE_CURRENT_BINARY_DIR}/crossed)
+foreach(medium rf sound far)
+  set(${medium} "${medium}: { type: sim, medium: ${crossed}/${medium}, every: 0.1")
+endforeach()
+set(links_1 "${rf}, loss: 1 }, ${sound} }")
+set(links_2 "${rf} }, ${sound}, loss: 1 }, ${far} }")
+set(links_3 "${far} }")
+foreach(robot 1 2 3)
+  file(WRITE ${crossed}/${robot}.yaml
+    "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c4${robot}, name: auv${robot}, number: ${robot}, state: state${robot} }\nlinks: { ${links_${robot}} }\nsim: {}\n")
+  file(WRITE ${crossed}/${robot}.json5
+    "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:1780${robot}'] } }\n")
+endforeach()
+add_test(NAME poseidon_core_reaches_a_robot_over_one_link_each_way
+  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/crossed_test.sh $<TARGET_FILE:poseidon-core> ${crossed})
+set_tests_properties(poseidon_core_reaches_a_robot_over_one_link_each_way PROPERTIES TIMEOUT 60
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
+
 set(alone ${CMAKE_CURRENT_BINARY_DIR}/alone)
 file(WRITE ${alone}/alone.yaml "poseidon: 1\ntree: alone\nroot: { type: RollCall }\n")
 file(WRITE ${alone}/alone_platform.yaml "core: { max_seconds: 1 }\ntank: { level: 1.0 }\n")

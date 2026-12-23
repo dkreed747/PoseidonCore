@@ -31,6 +31,7 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Where a robot's links stand in the platform file | Under `links`, by name, each with its `type` | At the top beside the Ios, where a link and an Io could have one name |
 | Links in a headless flight | Stay closed, and the Core says so. Such a flight mostly runs as fast as the machine can, and with `real_time` it is for the bench | Open when `real_time` is set |
 | Links of the simulator that speak at once | Do not disturb each other | Both frames are lost, as on a radio without turns |
+| What goes first on a slow link when a robot has something new to say of who it hears (ADR 0019, row 36) | That beacon, in one frame of four. A dive is known after 16 s in place of 39 s. Values lead in 50 to 62% of the frames when one in five is lost | Values keep 75% of the frames, and a broken link is noticed later |
 
 ## Starts and arguments
 

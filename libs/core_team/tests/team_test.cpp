@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "poseidon/core/team/frame.hpp"
@@ -101,6 +102,28 @@ TEST_F(TeamTest, HearsARobotOverTheLinkItSpeaksOn) {
   EXPECT_TRUE(one->heard("rf").contains(2));
   EXPECT_TRUE(one->heard("sound").empty());
   EXPECT_EQ(log, (std::vector<std::string>{"link rf: hears robot 2", "robot 2 is auv2"}));
+}
+
+TEST_F(TeamTest, EachIsReachedOverTheLinkTheOtherHearsItOn) {
+  const auto one = make({{"rf", kWire}, {"sound", kWire}});
+  const auto two = make({{"rf", kWire}, {"sound", kWire}}, 2);
+  const auto cross = [this] {
+    wires[2]->mesh->hear(wires[0]->mesh->next_frame());
+    wires[1]->mesh->hear(wires[3]->mesh->next_frame());
+  };
+  cross();
+  cross();
+  EXPECT_TRUE(std::ranges::contains(log, "robot 1 is reached directly"));
+  EXPECT_TRUE(std::ranges::contains(log, "robot 2 is reached directly"));
+  const auto said = team::decode(wires[1]->mesh->next_frame()).value_or(team::Frame{});
+  EXPECT_EQ(said.link, 1);
+  const auto beacon = std::ranges::find_if(said.items, [](const auto& item) {
+    const auto& whose = std::get<team::ValueId>(item.id);
+    return whose.topic == team::kBeaconTopic && whose.source == 1;
+  });
+  ASSERT_NE(beacon, said.items.end());
+  const auto told = team::decode_beacon(beacon->content).value_or(team::Beacon{});
+  EXPECT_EQ(told.hears.at(2).link, 1);
 }
 
 TEST_F(TeamTest, AValueCrossesALinkWithItsTimeOnTheWay) {

@@ -9,9 +9,14 @@
 
 namespace poseidon::team {
 
+std::uint8_t link_in_frame(OwnLink link) {
+  return static_cast<std::uint8_t>(std::min<std::size_t>(link.place, kMostLink));
+}
+
 Graph::Graph(const Self& self) : number_{self.number} {
   told_[number_].beacon.id = check_of(self.id);
   told_[number_].run = self.run;
+  find_ways();
 }
 
 void Graph::set_mission(MissionState state, double now) {
@@ -22,21 +27,22 @@ void Graph::set_mission(MissionState state, double now) {
   }
 }
 
-bool Graph::set_heard(const std::string& link, const Steps& robots, double now) {
+bool Graph::set_heard(OwnLink link, const Ears& robots, double now) {
   links_[link].hears = robots;
-  Steps best;
-  for (const auto& [name, each] : links_) {
-    for (const auto& [robot, step] : each.hears) {
-      std::uint8_t& least = best.try_emplace(robot, step).first->second;
-      least = std::min(least, step);
+  Ears best;
+  for (const auto& [own, each] : links_) {
+    for (const auto& [robot, ear] : each.hears) {
+      Ear& least = best.try_emplace(robot, ear).first->second;
+      least = std::min(least, ear);
     }
   }
-  Steps& hears = told_.at(number_).beacon.hears;
+  Ears& hears = told_.at(number_).beacon.hears;
   if (hears == best) {
     return false;
   }
   hears = std::move(best);
   renew(now);
+  find_ways();
   return true;
 }
 
@@ -56,59 +62,65 @@ bool Graph::take(std::uint8_t from, const Item& item, Beacon beacon, double writ
           .written = written,
           .hops = static_cast<std::uint8_t>(item.hops - 1),
           .from = from};
+  if (is_changed) {
+    find_ways();
+  }
   return is_changed;
 }
 
-bool Graph::forget(std::uint8_t robot) { return told_.erase(robot) > 0; }
+bool Graph::forget(std::uint8_t robot) {
+  const bool was_told = told_.erase(robot) > 0;
+  find_ways();
+  return was_told;
+}
 
 ValueId Graph::id_of(std::uint8_t source, const Told& told) {
   return {.source = source, .run = told.run, .sequence = told.sequence, .topic = kBeaconTopic};
 }
 
-bool Graph::is_needed(const Link& link, std::uint8_t source, const Told& told) const {
-  const auto passed = link.passed_on.find(source);
-  if (told.hops == 0 || (passed != link.passed_on.end() && passed->second == id_of(source, told))) {
-    return false;
-  }
-  return std::ranges::any_of(link.hears, [&](const auto& each) {
-    const std::uint8_t robot = each.first;
-    return robot != told.from && !step_between(robot, told.from);
+bool Graph::is_needed(OwnLink link, std::uint8_t source, const Told& told) const {
+  return std::ranges::any_of(in_force_, [&](std::uint8_t robot) {
+    if (robot == number_ || robot == source || robot == told.from) {
+      return false;
+    }
+    const Ears& hears = told_.at(robot).beacon.hears;
+    const auto own = hears.find(number_);
+    return own != hears.end() && own->second.link == link_in_frame(link) &&
+           !hears.contains(told.from);
   });
 }
 
-std::vector<Item> Graph::to_send(const std::string& link, double now) {
+BeaconsToSend Graph::to_send(OwnLink link, double now) {
   constexpr double kRenewedAfter = 1;
   if (now - told_.at(number_).written >= kRenewedAfter) {
     renew(now);
   }
-  std::vector<Item> items;
+  const auto& passed_on = links_[link].passed_on;
+  BeaconsToSend beacons;
   for (const auto& [source, told] : told_) {
-    if (source == number_ || is_needed(links_[link], source, told)) {
-      items.push_back({.id = id_of(source, told),
-                       .hops = told.hops,
-                       .age = code_age(now - told.written),
-                       .part = {},
-                       .content = encode(told.beacon)});
+    const bool is_own = source == number_;
+    const auto passed = passed_on.find(source);
+    const bool is_done =
+        told.hops == 0 ||
+        (passed != passed_on.end() && std::get<ValueId>(passed->second.id) == id_of(source, told));
+    if (is_done && !is_own) {
+      continue;
     }
+    const bool is_for_somebody = is_own || is_needed(link, source, told);
+    Item item{.id = id_of(source, told),
+              .hops = told.hops,
+              .age = code_age(now - told.written),
+              .part = {},
+              .content = encode(told.beacon)};
+    const bool is_news = passed == passed_on.end() || passed->second.content != item.content;
+    std::vector<Item>& wanted = is_news ? beacons.news : beacons.repeats;
+    (is_for_somebody ? wanted : beacons.spare).push_back(std::move(item));
   }
-  return items;
+  return beacons;
 }
 
-void Graph::sent(const std::string& link, const Item& item) {
-  const auto& whose = std::get<ValueId>(item.id);
-  links_[link].passed_on[whose.source] = whose;
-}
-
-std::optional<std::uint8_t> Graph::step_between(std::uint8_t one, std::uint8_t other) const {
-  std::uint8_t worse = 0;
-  for (const auto& [hearer, heard] : {std::pair{one, other}, std::pair{other, one}}) {
-    const auto told = told_.find(hearer);
-    if (told == told_.end() || !told->second.beacon.hears.contains(heard)) {
-      return std::nullopt;
-    }
-    worse = std::max(worse, told->second.beacon.hears.at(heard));
-  }
-  return worse;
+void Graph::sent(OwnLink link, const Item& item) {
+  links_[link].passed_on[std::get<ValueId>(item.id).source] = item;
 }
 
 const Beacon* Graph::told_by(std::uint8_t robot) const {
@@ -116,29 +128,38 @@ const Beacon* Graph::told_by(std::uint8_t robot) const {
   return told == told_.end() ? nullptr : &told->second.beacon;
 }
 
-Ways Graph::ways() const {
-  Ways best{{number_, {}}};
+void Graph::find_ways() {
+  in_force_ = {number_};
+  std::map<std::uint8_t, Ears> heard_by;
+  for (std::vector<std::uint8_t> next{number_}; !next.empty();) {
+    const std::uint8_t hearer = next.back();
+    next.pop_back();
+    for (const auto& [speaker, ear] : told_.at(hearer).beacon.hears) {
+      heard_by[speaker].emplace(hearer, ear);
+      if (told_.contains(speaker) && in_force_.insert(speaker).second) {
+        next.push_back(speaker);
+      }
+    }
+  }
+  ways_ = {{number_, {}}};
   std::set<std::pair<double, std::uint8_t>> open{{0, number_}};
   while (!open.empty()) {
-    const std::uint8_t robot = open.extract(open.begin()).value().second;
-    const Way way = best.at(robot);
-    for (const auto& [other, heard] : told_.at(robot).beacon.hears) {
-      const auto step = step_between(robot, other);
-      if (!step) {
-        continue;
-      }
-      const Way further{.next = robot == number_ ? other : way.next,
-                        .latency_s = way.latency_s + cost_of(*step)};
-      const auto [known, is_first] = best.try_emplace(other, further);
+    const std::uint8_t speaker = open.extract(open.begin()).value().second;
+    const Way way = ways_.at(speaker);
+    for (const auto& [hearer, ear] : heard_by[speaker]) {
+      const bool is_first_hop = speaker == number_;
+      const Way further{.next = is_first_hop ? hearer : way.next,
+                        .latency_s = way.latency_s + cost_of(ear.cost),
+                        .link = is_first_hop ? ear.link : way.link};
+      const auto [known, is_first] = ways_.try_emplace(hearer, further);
       if (is_first || further.latency_s < known->second.latency_s) {
-        open.erase({known->second.latency_s, other});
-        open.emplace(further.latency_s, other);
+        open.erase({known->second.latency_s, hearer});
+        open.emplace(further.latency_s, hearer);
         known->second = further;
       }
     }
   }
-  best.erase(number_);
-  return best;
+  ways_.erase(number_);
 }
 
 }  // namespace poseidon::team
