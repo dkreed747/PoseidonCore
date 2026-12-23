@@ -1,7 +1,10 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <format>
+#include <span>
 #include <string>
 #include <utility>
 #include <zenoh.hxx>
@@ -44,6 +47,17 @@ struct Call {
            std::format("the request is {} bytes, and {} takes at most {}", bytes(), label().key(),
                        label().request_max()));
     return false;
+  }
+  // Who asks, or nobody if the payload does not begin with a header. Reads no more than that.
+  [[nodiscard]] std::string principal() const {
+    static_assert(Request::kHeaderFieldNumber == 1);
+    const auto payload = query.get_payload();
+    if (!payload) {
+      return {};
+    }
+    std::array<std::uint8_t, kHeaderMax> start{};
+    zenoh::Bytes::Reader reader = payload->get().reader();
+    return sender_in(std::span{start}.first(reader.read(start.data(), start.size())));
   }
   // Reads the payload into `request`. False, and an error is sent, if it is no such message.
   bool read() {

@@ -71,6 +71,10 @@ file(WRITE ${api}/trees/hop.yaml
 file(WRITE ${api}/fallback.yaml
   "poseidon: 1\ntree: away\nrole: homing\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
 set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
+# Who may command it: with a lease that outlasts every test, and with a short one.
+set(principals "principals: [{ name: station-1, role: operator }, { name: station-2, role: operator }, { name: station-3, role: operator }, { name: lead, role: supervisor }]\nsuccession: [station-2]\n")
+file(WRITE ${api}/authority.yaml "lease_seconds: 600\n${principals}")
+file(WRITE ${api}/brief_authority.yaml "lease_seconds: 3\n${principals}")
 
 # A robot with links has a number, a served Core opens them, and a headless flight leaves them
 # closed, of any type.
@@ -119,11 +123,14 @@ file(WRITE ${hung}/trees/crawl.yaml
   "poseidon: 1\ntree: crawl\nroot: { type: Sequence, children: [{ type: Slow }] }\n")
 file(WRITE ${hung}/trees/sneak.yaml "poseidon: 1\ntree: sneak\nroot: { type: Mislabelled }\n")
 file(WRITE ${hung}/platform.yaml
-  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, watchdog_seconds: 2 }\n")
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, authority: authority.yaml, watchdog_seconds: 2 }\n")
+file(WRITE ${hung}/brief.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, authority: brief_authority.yaml }\n")
 file(MAKE_DIRECTORY ${hung}/kept)
 file(WRITE ${hung}/keeps.yaml
-  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, state: kept }\n")
-file(COPY ${api}/core.json5 DESTINATION ${hung})
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, authority: authority.yaml, state: kept }\n")
+file(COPY ${api}/core.json5 ${api}/authority.yaml ${api}/brief_authority.yaml
+  DESTINATION ${hung})
 # The shell is there to see the signal: CTest fails a test that dies of one, whatever it printed.
 add_test(NAME poseidon_core_ends_a_hung_flight COMMAND sh -c
   "$<TARGET_FILE:poseidon-core> ${hung}/trees/hang.yaml hung.csv ${hung}/platform.yaml; test $? -eq 134")
@@ -408,12 +415,13 @@ file(WRITE ${api}/trees/route.yaml
 file(WRITE ${api}/trees/sink.yaml
   "poseidon: 1\ntree: sink\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
 file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: Nowhere }\n")
-file(WRITE ${api}/platform.yaml
-  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml }\n")
+file(WRITE ${api}/platform.yaml "core: { ${named}, authority: authority.yaml }\n")
+file(WRITE ${api}/brief.yaml "core: { ${named}, authority: brief_authority.yaml }\n")
+file(WRITE ${api}/unlisted.yaml "core: { ${named} }\n")  # nobody may command it
 # The same Core with a folder for its restart record, and one whose restart policy is to wait.
 file(MAKE_DIRECTORY ${api}/state)
-file(WRITE ${api}/restart.yaml "core: { ${named}, state: state }\n")
-file(WRITE ${api}/idle.yaml "core: { ${named}, state: state, restart: idle }\n")
+file(WRITE ${api}/restart.yaml "core: { ${named}, authority: authority.yaml, state: state }\n")
+file(WRITE ${api}/idle.yaml "core: { ${named}, authority: authority.yaml, state: state, restart: idle }\n")
 
 add_executable(api_tests tests/api_test.cpp)
 add_dependencies(api_tests hung_plugin)

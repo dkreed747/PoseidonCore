@@ -59,6 +59,7 @@ docker compose -f "$POSEIDON/deploy/compose.yaml" run --rm --entrypoint poseidon
 # docs: serve
 export PLATFORM=winch-platform.yaml
 docker compose -f "$POSEIDON/deploy/compose.yaml" up --detach poseidon-core
+docker compose -f "$POSEIDON/deploy/compose.yaml" run --rm poseidon take
 docker compose -f "$POSEIDON/deploy/compose.yaml" run --rm poseidon start winch --watch
 # docs: end serve
 
