@@ -70,11 +70,12 @@ class Link {
 
 | Tried | Seen | So |
 | --- | --- | --- |
-| 1400 bytes twice a second over TCP, on a network that takes 1000 byte/s | Nothing is lost. Frames wait in the network's buffers, and after 35 s one arrives 24 s late. The Core would have taken it for 10 ms old | Each frame has its sender's clock beside it. What it took longer than the fastest one from that sender is the link's time on the way (row 17), so its age is right to within the network's least delay. No clocks need to agree. Two clocks drift apart by up to 1 in 10,000 each, so the fastest time is let grow by 2 in 10,000. A sender not heard for 60 s, or four of its turns, is forgotten, since each start of a robot is a new sender |
+| 1400 bytes twice a second over TCP, on a network that takes 1000 byte/s | Nothing is lost. Frames wait in the network's buffers, and after 35 s one arrives 24 s late. The Core would have taken it for 10 ms old | Each frame has its sender's clock beside it. What it took longer than the fastest one from that sender is the link's time on the way (row 17), so its age is right to within the network's least delay. No clocks need to agree. Two clocks drift apart by up to 1 in 10,000 each, so the fastest time is let grow by 2 in 10,000. A sender not heard for 60 s, or four of its turns, is forgotten, since each start of a robot is a new sender, and 254 are kept: more made up by an outsider cost a Core 29% of a processor. The clock is the one that goes on while a machine sleeps |
 | The same network silent for 5 s | All 10 frames come at once, the oldest first | The same. The last is the newest |
 | One robot speaks each 0.5 s, another each 5 s | The first lost the second six times in 32 s | A frame also says how often its robot speaks, and the link's turn is the longest it hears |
+| An outsider sends frames without a clock that can be read | Zenoh logged each one: 107 MB in 5 s | The size is checked before Zenoh reads it |
 | A port that is taken, or an address the machine does not have yet | Zenoh logs an error at each try, once a second for as long as it lasts | The pause between two tries doubles, up to 30 s |
-| Robots 2 and 3 connect to robot 1 only | They do not hear each other. If they listen too, Zenoh tells them of each other and they connect | No setting: the mesh passes values on (#190) |
+| Robots 2 and 3 connect to robot 1 only | They do not hear each other. If one of them listens, Zenoh tells the other of it and they connect | No setting: the mesh passes values on (#190) |
 | One robot that takes a connection and never answers | The others are heard. The end of the Core waited for it, 6.5 s | A connection is given up after 2 s |
 | A name in a `udp/` endpoint that cannot be looked up | The whole link stayed closed, to the other robots too | `udp/` takes an address only |
 

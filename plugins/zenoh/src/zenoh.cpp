@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <format>
 #include <iostream>
 #include <map>
@@ -25,7 +26,11 @@
 namespace {
 using Seconds = std::chrono::duration<double>;
 
-double now() { return Seconds{std::chrono::steady_clock::now().time_since_epoch()}.count(); }
+double now() {
+  timespec since_boot{};
+  clock_gettime(CLOCK_BOOTTIME, &since_boot);
+  return static_cast<double>(since_boot.tv_sec) + (static_cast<double>(since_boot.tv_nsec) * 1e-9);
+}
 
 constexpr double kLongestEvery = 3600;
 using Stamp = std::pair<double, double>;
@@ -107,6 +112,10 @@ class Senders {
       return heard - other.heard > std::max(kForget, 4 * other.every);
     });
     const double apart = heard - sent;
+    if (known_.size() == kMostRobots && !known_.contains(sender)) {
+      known_.erase(
+          std::ranges::min_element(known_, {}, [](const auto& each) { return each.second.heard; }));
+    }
     Known& known = known_.try_emplace(sender, apart, every, heard).first->second;
     known.least_apart = std::min(apart, known.least_apart + ((heard - known.heard) * kClocksDrift));
     known.every = every;
@@ -124,6 +133,7 @@ class Senders {
  private:
   static constexpr double kClocksDrift = 2e-4;
   static constexpr double kForget = 60;
+  static constexpr std::size_t kMostRobots = 254;
   struct Known {
     double least_apart;
     double every;
@@ -139,13 +149,12 @@ class Ears {
   void hear(const zenoh::Sample& sample) {
     const double heard = now();
     const auto stamp = sample.get_attachment();
-    if (!stamp) {
+    if (!stamp || stamp->get().size() != sizeof(Stamp)) {
       return;
     }
-    zenoh::ZResult failed = 0;
-    const auto [sent, every] = zenoh::ext::deserialize<Stamp>(stamp->get(), &failed);
-    if (failed != 0 || !std::isfinite(sent) || !std::isfinite(every) || every <= 0 ||
-        every > kLongestEvery) {
+    const auto [sent, every] = zenoh::ext::deserialize<Stamp>(*stamp);
+    const bool usable = std::abs(sent) < kLongestUp && every > 0 && every <= kLongestEvery;
+    if (!usable) {
       return;
     }
     const std::vector<std::uint8_t> bytes = sample.get_payload().as_vector();
@@ -167,6 +176,7 @@ class Ears {
 
  private:
   static constexpr double kAir = 0.01;
+  static constexpr double kLongestUp = 1e10;
 
   std::mutex mutex_;
   poseidon::Mesh* mesh_;

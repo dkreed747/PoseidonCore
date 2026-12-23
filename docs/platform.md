@@ -435,8 +435,8 @@ links:
 | `frame` | 1400 | The largest frame, bytes, 65536 at the most |
 | `every` | 0.5 | The time between two of its frames, seconds. A robot counts as lost after three of the longest `every` on the link, so one that speaks seldom makes every loss slower to notice |
 
-- One of two robots has to connect to the other. If all listen, and each connects to one that is always
-  there, they find the rest through it. A robot that only connects hears only those it connects to.
+- One of two robots has to connect to the other. All that connect to one robot find each other through
+  it: of any two, one has to `listen`. So a robot also connects to addresses that others tell it.
 - The Core says `link wifi: hears robot 1` when it works. If it does not, that is no fault, as the robot may
   be off. Check the address, that the port is the link's and not the API's, and that it is published.
 - A robot that is off is tried again and again, at least every 4 s. That it is off, or comes and goes, is
@@ -445,7 +445,8 @@ links:
   link's port too: `ports: ["7447:7447", "7450:7450"]`, with `/udp` after it for `udp/`.
 - On a network too slow for a frame each `every`, `tcp/` keeps the frames waiting, and values arrive
   with their true age, older and older. Say less often, or use `udp/`.
-- Nothing is encrypted, and who reaches the port can speak as any robot. Use it on a network you trust.
+- Nothing is encrypted. Who reaches the port once can speak as any robot, and can silence one until it
+  starts again. Use it on a network you trust.
 
 To write one: `docs/site/guide/link.rst`.
 

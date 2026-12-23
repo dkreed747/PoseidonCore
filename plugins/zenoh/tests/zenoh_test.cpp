@@ -116,17 +116,14 @@ TEST_F(ZenohLinkTest, CarriesFramesBothWaysAndNotToItself) {
   }
 }
 
-TEST_F(ZenohLinkTest, RobotsThatListenFindEachOtherThroughOneTheyBothKnow) {
+TEST_F(ZenohLinkTest, OfTwoRobotsThatKnowAThirdOneHasToListen) {
   Robot three{std::byte{3}, 64};
   const std::string known = free_endpoint();
-  const auto connected = [&] {
-    auto set = settings("connect", known);
-    set["listen"] = poseidon::List{{free_endpoint()}};
-    return set;
-  };
+  auto both = settings("connect", known);
+  both["listen"] = poseidon::List{{free_endpoint()}};
   const auto first = join(one, settings("listen", known));
-  const auto second = join(two, connected());
-  const auto third = join(three, connected());
+  const auto second = join(two, both);
+  const auto third = join(three, settings("connect", known));
   EXPECT_TRUE(soon([&] { return two.from(three) > 0 && three.from(two) > 0; }));
 }
 
@@ -190,13 +187,14 @@ TEST_F(ZenohLinkTest, SaysHowLongAFrameWasHeldBack) {
   config.insert_json5("listen/endpoints", "[]");
   config.insert_json5("connect/endpoints", "[\"" + endpoint + "\"]");
   const auto network = zenoh::Session::open(std::move(config));
-  const auto send = [&](const std::string& who, std::optional<double> sent, std::byte name) {
+  const auto put = [&](const std::string& who, std::optional<zenoh::Bytes> stamp, std::byte name) {
     zenoh::Session::PutOptions options;
-    if (sent) {
-      options.attachment = zenoh::ext::serialize(Stamp{*sent, 0.05});
-    }
+    options.attachment = std::move(stamp);
     network.put(zenoh::KeyExpr{"team/link/" + who},
                 std::vector<std::uint8_t>{std::to_integer<std::uint8_t>(name)}, std::move(options));
+  };
+  const auto send = [&](const std::string& who, double sent, std::byte name) {
+    put(who, zenoh::ext::serialize(Stamp{sent, 0.05}), name);
   };
   const auto air = [&](std::byte name) -> std::optional<double> {
     for (const Robot::Heard& each : one.all()) {
@@ -211,7 +209,11 @@ TEST_F(ZenohLinkTest, SaysHowLongAFrameWasHeldBack) {
     send("a", now() + kItsClock, std::byte{10});
     return air(std::byte{10}).has_value();
   }));
-  send("a", std::nullopt, std::byte{11});
+  put("a", std::nullopt, std::byte{11});
+  put("a", zenoh::Bytes{"no stamp"}, std::byte{11});
+  put("a", zenoh::ext::serialize(Stamp{now(), -1}), std::byte{11});
+  send("a", 1e308, std::byte{11});
+  send("a", std::nan(""), std::byte{11});
   send("a", now() + kItsClock - 5, std::byte{12});
   send("a", now() + kItsClock, std::byte{13});
   send("b", now() - 5, std::byte{14});
@@ -269,6 +271,18 @@ TEST(Senders, TwoClocksThatDriftApartDoNotMakeFramesLate) {
     latest = std::max(latest, senders.held_back("a", {sent, 10}, sent * 1.0001));
   }
   EXPECT_LT(latest, 0.01);
+}
+
+TEST(Senders, KeepsAsManyAsThereCanBeRobots) {
+  Senders senders;
+  senders.held_back("first", {0, 1}, 0);
+  for (int other = 0; other < 253; ++other) {
+    senders.held_back(std::to_string(other), {0, 1}, 1);
+  }
+  EXPECT_NEAR(senders.held_back("first", {2, 1}, 7), 5, 0.01);
+  senders.held_back("one more", {0, 2}, 8);
+  EXPECT_EQ(senders.held_back("0", {2, 1}, 8), 0);
+  EXPECT_NEAR(senders.held_back("first", {3, 1}, 8), 5, 0.01);
 }
 
 TEST(Senders, ForgetsWhoIsGoneAndNotWhoSpeaksSeldom) {
