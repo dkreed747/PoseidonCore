@@ -1167,7 +1167,7 @@ TEST_F(EngineTest, TheSizeOfAMissionCountsItsFaults) {
   TreeDef misnamed = unbound;
   for (int fault = 0; fault < 9000; ++fault) {
     unbound.root.ports.emplace(std::to_string(fault), Ref{"#" + longest});
-    misnamed.keys.emplace(std::format("peer.{}{}", fault, longest), Type::Int);
+    misnamed.keys.emplace(std::format("#{}{}", fault, longest), Type::Int);
   }
   for (const TreeDef& mission : {unbound, misnamed}) {
     const std::vector<std::string> faults = faults_of(mission);
@@ -1975,26 +1975,6 @@ TEST_F(PeersTest, AMissionThatFailsLaterForAnotherReasonSaysNothingOfAPeer) {
   EXPECT_EQ(tick(), Status::Running);
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_EQ(faults(), std::vector<std::string>{"4 fixed stopped"});
-}
-
-TEST_F(PeersTest, NothingElseHasTheNameOfAPeersKey) {
-  const std::string name = "peer.scout.example.shared";
-  const TreeDef keyed{.name = "keyed", .keys = {{name, Type::Float}}, .root = go_to(5)};
-  const TreeDef ported{.name = "ported",
-                       .keys = {},
-                       .root = go_to(5),
-                       .interface = {in(name, Type::Float, "", 1.0)}};
-  const Library library{{"keyed", keyed}, {"ported", ported}};
-  const auto refused = [&](const TreeDef& tree) {
-    const auto whole = expand(tree, library, registry);
-    return whole ? "" : whole.error().front();
-  };
-  const std::string why = "'" + name + "' starts with 'peer.', which names a key of another robot";
-  EXPECT_EQ(refused(keyed), "key " + why);
-  EXPECT_EQ(refused(ported), "port " + why);
-  for (const std::string type : {"keyed", "ported"}) {
-    EXPECT_TRUE(refused({.name = "test", .keys = {}, .root = node(type)}).ends_with(why)) << type;
-  }
 }
 
 TEST_F(PeersTest, AValueIsGoneWithTheRoleOfItsRobot) {
