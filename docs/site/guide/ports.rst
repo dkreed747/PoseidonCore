@@ -80,7 +80,8 @@ Type                      Ports, with their defaults            Does
 ========================  ====================================  ============================================
 
 The last three are checks. Put one first in a ``Sequence`` with ``memory: false``, or it is asked only
-once: :doc:`composites` has examples. They fail too when nobody reports what they check.
+once: :doc:`composites` has examples. They fail too when nobody reports what they check. That page
+also has the guards, which ask about any key that is a ``bool`` or a ``float``.
 
 A band is ``{ shallowest: 2, deepest: 20 }``, or has only one end. The surface is outside a band with a
 ``shallowest``. So dive before the ``Sequence`` that has the check, to at least 1 m below ``shallowest``,
@@ -141,7 +142,8 @@ Keys of your own
 
 All keys together are the *blackboard*. With plugins, one node's output can be another's input. Declare
 a key for it beside ``root``, with its type, as in ``blackboard: { found: int }``, and bind both ports to
-``$found``. The nodes above need none.
+``$found``. A key's name has at most 64 letters, digits, ``_``, ``-`` and ``.``, and does not start with
+``peer.``. The nodes above need no key of your own.
 
 When a key has no value
 -----------------------
