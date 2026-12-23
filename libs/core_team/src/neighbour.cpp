@@ -1,8 +1,22 @@
 #include "poseidon/core/team/neighbour.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace poseidon::team {
+namespace {
+constexpr double kFirstCost = 0.2;
+constexpr double kRatio = 1.8;
+constexpr double kLastStep = 15;
+
+double exact_step(const Capacity& can, double loss) {
+  constexpr double kLeastArrive = 0.05;
+  const double cost = ((can.turn_s / 2) + can.air_s) / std::max(1 - loss, kLeastArrive);
+  return std::clamp(std::log(cost / kFirstCost) / std::log(kRatio), 0.0, kLastStep);
+}
+}  // namespace
+
+double cost_of(std::uint8_t step) { return kFirstCost * std::pow(kRatio, step); }
 
 bool Neighbour::hear(double now, const Capacity& can, std::uint8_t count) {
   if (now - second_began_ >= 1) {
@@ -24,6 +38,11 @@ bool Neighbour::hear(double now, const Capacity& can, std::uint8_t count) {
   constexpr int kMostMissed = 3;
   const auto missed = static_cast<unsigned>(std::clamp(ahead - 1, 0, kMostMissed));
   missed_ = (missed_ << (missed + 1)) | (((1ULL << missed) - 1) << 1U);
+  constexpr double kClearlyOff = 0.75;
+  const double step = exact_step(can, loss());
+  if (!count_ || std::abs(step - step_) > kClearlyOff) {
+    step_ = static_cast<std::uint8_t>(std::lround(step));
+  }
   count_ = count;
   return true;
 }

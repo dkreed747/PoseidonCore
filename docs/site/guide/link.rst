@@ -97,6 +97,10 @@ A Core that serves the API opens them, and says whom it hears:
 .. code-block:: text
 
    link rf: hears robot 3
+   robot 3 is reached directly
+
+The second line means that robot 3 hears this one too. ``robot 4 is reached through robot 3`` names a robot
+that only others hear.
 
 This page's modem reaches only its own process, so with it a Core hears nobody. With yours, more lines
 may come. Each begins with the name of the link, and the last three come once:

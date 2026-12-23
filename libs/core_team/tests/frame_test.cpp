@@ -380,4 +380,8 @@ TEST(Topics, ANumberOfTheCoresOwnOrOneThatIsThereTwiceIsRefused) {
   EXPECT_EQ(decode_topics(encode({Topic{.number = 3}})), std::nullopt);
   EXPECT_EQ(decode_topics(encode({Topic{.number = 4}, Topic{.number = 4}})), std::nullopt);
 }
+
+TEST(Beacon, HasTheLastThreeBytesOfTheFullId) {
+  EXPECT_EQ(check_of({.bytes = {9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 1, 2, 3}}), 0x010203);
+}
 }  // namespace
