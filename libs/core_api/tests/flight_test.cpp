@@ -25,13 +25,14 @@ struct Leg : Action {
   }
   Status on_tick(TickContext& ctx) override {
     if (faulty) {
-      ctx.fault("leg");
+      ctx.fault(what);
     }
     return next == Status::Failure ? std::exchange(next, Status::Running) : next;
   }
   // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
   static inline Status next = Status::Running;
   static inline bool faulty = false;
+  static inline std::string what = "leg";
   static inline bool broken = false;
   // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 };
@@ -65,6 +66,7 @@ struct FlightTest : testing::Test {
   FlightTest() {
     Leg::next = Status::Running;
     Leg::faulty = false;
+    Leg::what = "leg";
     engine.set_fallback(route(registry, {7}));
   }
   api::Taken start(std::uint32_t library_id) {
@@ -259,6 +261,20 @@ TEST_F(FlightTest, NamesTheNodesAsTheEditedTreeHasThem) {
   }
   EXPECT_EQ(faulty, "4");
   EXPECT_EQ(flight.summary().active_node(), "4");
+}
+
+TEST_F(FlightTest, AFaultLeavesItsEventsReadableWhateverItSays) {
+  start(5);
+  Leg::faulty = true;
+  for (const auto& [what, shown] : std::map<std::string, std::string>{
+           {"auv1 is Zo\u00eb", "auv1 is Zo\u00eb"}, {"auv1 is Zo\xeb", "auv1 is Zo?"}}) {
+    Leg::what = what;
+    msg::ChangeEventBatch read;
+    EXPECT_TRUE(read.ParseFromString(tick().SerializeAsString()));
+    EXPECT_TRUE(std::ranges::any_of(read.events(), [&shown](const msg::ChangeEvent& event) {
+      return event.has_fault() && event.fault().description() == shown;
+    })) << shown;
+  }
 }
 
 // The leg is node 1 of a subtree, which node 8 of the mission uses.

@@ -18,6 +18,7 @@ A port is given             It reads
 ``$peer.<role>.<key>``      The key of another robot, as in ``$peer.scout.nav.geo_position``: the newest
                             from those whose mission says ``role: scout``. It reads nothing once that is
                             older than the key's max age. The plugin that has the key says if it is shared
+``$team.peers``             Every other robot of the team, for a plugin that takes the list: :doc:`team`
 Nothing: it is left out     Its default. A port without one is required, and the Core says so before it
                             flies, but for an optional port, which then reads nothing
 ``speed: ~``                Nothing, even where the port has a default. In a mission file, a port that

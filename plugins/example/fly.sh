@@ -22,7 +22,8 @@ cd ../my-plugin
 # What the reader pastes.
 cp "$example/CMakeLists.txt" "$example"/*.yaml .
 cp "$example"/src/*.cpp src/
-cp "$example/tests/modem_test.cpp" "$example/tests/node_test.cpp" "$example/tests/winch_test.cpp" tests/
+cp "$example/tests/crew_test.cpp" "$example/tests/modem_test.cpp" "$example/tests/node_test.cpp" \
+  "$example/tests/winch_test.cpp" tests/
 
 # docs: build
 docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src poseidon-workbench sh -c '
@@ -45,8 +46,8 @@ docker compose -f "$POSEIDON/deploy/compose.yaml" run --rm -v "$PWD:/my-plugin:r
   --entrypoint poseidon-core poseidon-core /my-plugin/mission.yaml /tmp/track.csv
 # docs: end fly
 
-trap 'docker compose -f "$POSEIDON/deploy/compose.yaml" down
-  rm -f "$POSEIDON/deploy/trees/winch.yaml" "$POSEIDON/deploy/config/winch-platform.yaml"' EXIT
+trap 'docker compose -f "$POSEIDON/deploy/compose.yaml" --profile team down
+  rm -f "$POSEIDON/deploy/trees/crew.yaml" "$POSEIDON/deploy/trees/winch.yaml" "$POSEIDON/deploy/config/winch-platform.yaml"' EXIT
 # docs: winch
 cp build/libposeidon_winch.so "$POSEIDON/deploy/plugins/"
 cp winch-platform.yaml "$POSEIDON/deploy/config/"
@@ -70,3 +71,18 @@ docker compose -f "$POSEIDON/deploy/compose.yaml" logs poseidon-core
 # docs: down
 docker compose -f "$POSEIDON/deploy/compose.yaml" down
 # docs: end down
+
+# docs: crew
+cp build/libposeidon_crew.so "$POSEIDON/deploy/plugins/"
+cp crew.yaml "$POSEIDON/deploy/trees/"
+export PLATFORM=platform.yaml
+docker compose -f "$POSEIDON/deploy/compose.yaml" up --detach poseidon-core
+docker compose -f "$POSEIDON/deploy/compose.yaml" run --rm poseidon take
+docker compose -f "$POSEIDON/deploy/compose.yaml" run --rm poseidon start crew
+# docs: end crew
+
+# docs: second
+docker compose -f "$POSEIDON/deploy/compose.yaml" --profile team up --detach second-core
+docker compose -f "$POSEIDON/deploy/compose.yaml" run --rm poseidon start crew --watch
+docker compose -f "$POSEIDON/deploy/compose.yaml" --profile team down
+# docs: end second

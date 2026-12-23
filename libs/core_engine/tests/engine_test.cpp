@@ -2213,6 +2213,46 @@ TEST(Engine, ACheckOnAnOptionalPortIsNotAskedOfNothing) {
   }
 }
 
+TEST(Engine, AMissionReadsTheListOfItsTeamWhichIsEmptyWithoutLinks) {
+  struct CountPeers : Action {
+    In<std::vector<team::Peer>> peers{this, "peers", "", Ref{"team.peers"}};
+    Status on_tick(TickContext& ctx) override {
+      std::string names;
+      for (const team::Peer& peer : peers(ctx)) {
+        names += peer.name + " ";
+      }
+      ctx.fault(std::format("{}{:.1f} s old", names, peers.sample(ctx).age));
+      return Status::Running;
+    }
+  };
+  Registry registry;
+  add_team(registry);
+  registry.add<CountPeers>("CountPeers", "");
+  EXPECT_EQ(unprovided(registry), std::vector<std::string>{});
+  EXPECT_TRUE(registry.types().contains("team.Peer"));
+  std::vector<std::string> said;
+  Engine engine{registry, [&said](double /*now*/, const std::vector<Event>& events) {
+                  for (const Event& event : events) {
+                    if (const auto* fault = std::get_if<Fault>(&event)) {
+                      said.push_back(fault->what);
+                    }
+                  }
+                }};
+  auto tree = compile({.name = "test", .keys = {}, .root = node("CountPeers")}, registry);
+  ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
+  engine.start(std::move(tree).value());
+  engine.tick(1);
+  engine.tick(11);
+  std::vector<team::Peer> team(1);
+  team[0].name = "auv2";
+  engine.set_team([&team] { return team; });
+  engine.tick(12);
+  team.emplace_back().name = "auv3";
+  engine.tick(13);
+  EXPECT_EQ(said, (std::vector<std::string>{"0.0 s old", "0.0 s old", "auv2 0.0 s old",
+                                            "auv2 auv3 0.0 s old"}));
+}
+
 TEST(Engine, RefusesANodeWhoseHandWrittenManifestIsNotItsClassAndStopsNothing) {
   struct Limit : Condition {
     In<double> limit{this, "limit", ""};

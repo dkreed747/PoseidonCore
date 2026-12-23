@@ -177,6 +177,11 @@ What `successes` does to a `Parallel` of three children:
   that same tick, one fault says what was missing.
   `PeersTest.ARobotOutOfReachFailsTheNodeThatNeedsItWithoutAFault`,
   `PeersTest.AMissionThatFailsForWantOfAPeerSaysSoOnce`
+- `$team.peers` always has a value: the other robots that this one has known of, by number. A robot that
+  falls silent stays in it, with the age of its last word, and that is no fault. It is empty without links.
+  `Engine.AMissionReadsTheListOfItsTeamWhichIsEmptyWithoutLinks`,
+  `ScoutAndReader.APeerIsListedWithWhatItSaidAndStaysWhenItFallsSilent`,
+  `Graph.ARobotThatOnlyOthersHearIsAPeerWithItsPathAndNotItsName`
 - No key or port of an Io, a mission or a subtree has a name that starts with `peer.`.
   `Mission.NoKeyOrPortHasTheNameOfAnotherRobotsKey`, `Registry.RejectsDuplicateAndUnusableIo`
 - `port.sample(ctx)` tells the two apart, and gives a value's age and the tick it was written in.

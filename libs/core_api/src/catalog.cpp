@@ -35,10 +35,8 @@ std::string bytes_of_uuid(const std::string& text) {
 
 bool is_one_line_of_utf8(const std::string& name) {
   const auto control = [](unsigned char byte) { return byte < 0x20 || byte == 0x7f; };
-  msg::GetIdentityReply reply;
-  reply.set_participant_name(name);
   return !name.empty() && name.size() <= kMaxNameBytes && std::ranges::none_of(name, control) &&
-         reply.ParseFromString(reply.SerializeAsString());
+         is_utf8(name);
 }
 
 void describe(msg::NodeManifest& node, const std::string& type, msg::NodeKind kind,

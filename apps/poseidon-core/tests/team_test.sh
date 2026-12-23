@@ -26,10 +26,12 @@ ask 2 take
 ask 2 start chase
 says 2 1 "valve 2"
 says 2 1 "robot 1 is auv1"
+says 2 1 "peers: auv1 in reach, not running"
 says 2 1 "no robot has the role 'scout'. Heard so far: auv1 (no role)"
 ask 1 start scout
 says 2 1 "robot 1 is auv1, with the role scout"
 says 2 1 "valve 7"
+says 2 1 "peers: auv1 the scout in reach, running"
 
 cuts=0
 if [ -d rf ]; then
@@ -37,12 +39,15 @@ if [ -d rf ]; then
   mv rf cut
   says 2 2 "valve 2"
   ask 2 state | tee /dev/stderr | grep -q "chase running.* 0 faults"
+  says 2 1 "peers: auv1 the scout out of reach, running"
   mv cut rf
   says 2 2 "valve 7"
+  says 2 2 "peers: auv1 the scout in reach, running"
 fi
 
 ask 1 stop
 says 2 2 "robot 1 is auv1"
+says 2 2 "peers: auv1 in reach, not running"
 says 2 $((cuts + 2)) "valve 2"
 ask 1 state | tee /dev/stderr | grep -q " 0 faults"
 ask 2 state | tee /dev/stderr | grep -q "chase running.* 0 faults"

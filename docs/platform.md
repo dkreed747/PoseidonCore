@@ -421,6 +421,9 @@ links:
   is reached through robot 3`, `robot 4 is reached directly`, or `robot 4 is out of reach`. Two robots of
   which only one hears the other do not reach each other directly. Values do not take these ways yet (#190).
 - Two robots with one number are named in the log, and nothing of either is read.
+- A mission reads the team from the key `team.peers`: each robot's number, ID, name and role, how long it
+  has been silent, the path to it and what it flies. It is the Core's own key, so the platform file
+  cannot have an entry `team`. How to read it: `docs/site/guide/team.rst`.
 - Every frame has the robot's name and role, and each key its plugins mark as `shared` that is younger
   than its max age, as many as fit. What does not fit goes in the next one. A key that fits in no frame
   is named once in the log, so a link with small frames carries little yet (#171).
