@@ -61,6 +61,7 @@ struct PhaseChanged {
   Cause cause = Cause::Command;
   std::shared_ptr<const Tree> took_over;
   std::optional<Fault> error;
+  Outputs outputs;
 };
 struct Edited {
   std::shared_ptr<const Tree> tree;
@@ -167,7 +168,8 @@ class Engine final {
   [[nodiscard]] std::set<std::string> required_and_unset(const Tree& tree);
   void load(Tree tree, std::vector<Live> live, Mission next, Cause why,
             std::optional<Fault> error = {});
-  void enter(Mission next, Cause why, std::optional<Fault> error = {});
+  void enter(Mission next, PhaseChanged change);
+  [[nodiscard]] Outputs outputs() const;
   [[nodiscard]] Fault blame(std::size_t before) const;
   Status tick_mission(double now);
   void forget(std::size_t index);

@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <exception>
+#include <format>
 #include <map>
 #include <string>
 #include <utility>
 
 #include "poseidon/core/api/nodes.hpp"
 #include "poseidon/core/api/reply.hpp"
+#include "poseidon/triton/values.hpp"
 
 namespace poseidon::api {
 
@@ -19,7 +21,7 @@ Flight::Flight(std::uint32_t boot, const Tree& fallback) : shapes_{Shape{}, shap
 }
 
 Flight::Shape Flight::shape_of(const Tree& tree) {
-  Shape shape{.role = tree.role, .nodes = {}};
+  Shape shape{.role = tree.role, .outputs = tree.outputs, .nodes = {}};
   shape.nodes.reserve(tree.nodes.size());
   for (const Tree::Node& node : tree.nodes) {
     shape.nodes.push_back({.path = node.path, .type = node.type, .leaf = node.children.empty()});
@@ -142,6 +144,7 @@ void Flight::show(msg::GetMissionStateReply& reply) const {
   reply.set_nodes_of_fallback(told_ == 1);
   reply.set_restart_note(restart_note_);
   reply.mutable_arguments()->Assign(arguments_.begin(), arguments_.end());
+  reply.mutable_outputs()->Assign(outputs_.begin(), outputs_.end());
   if (error_) {
     *reply.mutable_error() = *error_;
   }
@@ -167,6 +170,32 @@ msg::MissionChanged& Flight::note(msg::MissionState state, msg::MissionCause cau
   return changed;
 }
 
+void Flight::complete(const Outputs& outputs) {
+  std::size_t size = 0;
+  for (const Port& port : shapes_[0].outputs) {
+    const auto value = outputs.find(port.name);
+    if (value == outputs.end()) {
+      continue;
+    }
+    msg::PortValue sent;
+    sent.set_port(port.name);
+    triton::to_wire(value->second, port.type, *sent.mutable_value());
+    const std::size_t more = sent.ByteSizeLong();
+    if (size + more > kMaxPortValues) {
+      note(Fault{.node = {},
+                 .what = std::format("output '{}' is left out: it takes {} bytes, and {} is the "
+                                     "most for all outputs",
+                                     port.name, more, kMaxPortValues)});
+      continue;
+    }
+    size += more;
+    outputs_.push_back(std::move(sent));
+  }
+  note(msg::MISSION_STATE_SUCCEEDED, msg::MISSION_CAUSE_COMPLETED)
+      .mutable_outputs()
+      ->Assign(outputs_.begin(), outputs_.end());
+}
+
 void Flight::fail(const Fault& error) {
   msg::MissionError why;
   why.set_message(as_utf8(error.what));
@@ -185,6 +214,7 @@ void Flight::note(const PhaseChanged& changed) {
   } else if (changed.to == Phase::Mission) {
     restart_note_.clear();
     error_.reset();
+    outputs_.clear();
     note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_COMMAND);
   } else if (changed.to == Phase::Recovery) {
     fail(changed.error.value_or(Fault{}));
@@ -192,7 +222,7 @@ void Flight::note(const PhaseChanged& changed) {
   } else if (changed.from == Phase::Mission && changed.cause == Cause::Command) {
     note(msg::MISSION_STATE_STOPPED, msg::MISSION_CAUSE_COMMAND);
   } else if (changed.from == Phase::Mission && changed.cause == Cause::Completed) {
-    note(msg::MISSION_STATE_SUCCEEDED, msg::MISSION_CAUSE_COMPLETED);
+    complete(changed.outputs);
   } else if (changed.from == Phase::Mission) {
     fail(changed.error.value_or(Fault{}));
   }

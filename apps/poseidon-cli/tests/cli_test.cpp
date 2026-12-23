@@ -164,7 +164,7 @@ TEST_F(CliTest, StartsAnOlderRevisionWithItsOwnInputs) {
   done("stop");
   done("delete wait");
   const std::string deleted = done("state");
-  EXPECT_NE(deleted.find("\nthe values it was started with cannot be read: "), std::string::npos)
+  EXPECT_NE(deleted.find("\nstarted with values that cannot be read: "), std::string::npos)
       << deleted;
 }
 

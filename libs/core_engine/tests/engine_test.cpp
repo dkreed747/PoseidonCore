@@ -1810,6 +1810,26 @@ TEST_F(EngineTest, AFailedMissionNamesTheLowestNodeThatFailed) {
   EXPECT_EQ(changes[2].error.value_or(Fault{}).what, "the real reason; dropped it");
 }
 
+TEST_F(EngineTest, AMissionThatSucceedsGivesItsOutputs) {
+  const auto fly = [this](NodeDef last) {
+    const TreeDef def{.name = "test",
+                      .keys = {{"#there", Type::Bool}, {"#never", Type::Bool}},
+                      .root = node("Sequence", {},
+                                   {node("GoTo", {{"target", 0.2}, {"arrived", Ref{"#there"}}}),
+                                    std::move(last)}),
+                      .interface = {out("there", Type::Bool, "", Ref{"#there"}),
+                                    out("never", Type::Bool, "", Ref{"#never"})}};
+    engine.start(compile(def, registry).value());
+    run();
+    return seen<PhaseChanged>().back();
+  };
+  const PhaseChanged done = fly(fixed("success"));
+  EXPECT_EQ(done.cause, Cause::Completed);
+  EXPECT_EQ(done.outputs.size(), 1);
+  EXPECT_TRUE(done.outputs.at("there") == Value{true});
+  EXPECT_TRUE(fly(fixed("failure")).outputs.empty());
+}
+
 TEST_F(EngineTest, AMissionPastItsTimeLimitIsStoppedAndHasFailed) {
   engine.set_time_limit(1);
   engine.set_fallback(compiled(go_to(-5)));

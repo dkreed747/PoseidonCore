@@ -76,6 +76,11 @@ A start gives the inputs their values, so one file is a mission for any place. O
 tick. The demo, which flies a file by itself, and the fallback tree give no values. There every input needs a
 ``default``, or an ``optional`` type.
 
+A mission's ``outputs`` are what it gives when it succeeds, each as it was last written. ``poseidon state``
+and ``start --watch`` print them as ``ended with``, a flight by itself as ``output found=...``. A node gives
+an output its value by its own output port: ``ports: { margin: $margin }``. Without a value it is not there,
+and a mission that fails gives none.
+
 In flight
 ---------
 

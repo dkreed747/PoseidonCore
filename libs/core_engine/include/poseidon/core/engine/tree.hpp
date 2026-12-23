@@ -77,6 +77,7 @@ std::size_t size_of(const Binding& binding);
 std::size_t size_of(const std::map<std::string, Binding, std::less<>>& ports);
 
 using Arguments = std::map<std::string, Value, std::less<>>;
+using Outputs = std::map<std::string, Value, std::less<>>;
 
 std::expected<TreeDef, std::vector<std::string>> expand(const TreeDef& mission,
                                                         const Library& library,
@@ -112,6 +113,7 @@ struct Tree {
   bool wants_fallback = true;
   using Keys = std::map<std::string, Type, std::less<>>;
   std::shared_ptr<const Keys> keys = std::make_shared<const Keys>();
+  std::vector<Port> outputs;
   std::vector<Node> nodes;
   // NOLINTNEXTLINE(readability-redundant-member-init)
   std::string hash = {};
