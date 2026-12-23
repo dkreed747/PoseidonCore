@@ -185,8 +185,8 @@ set_tests_properties(poseidon_core_flies_in_real_time PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${beat}/plugins"
   PASS_REGULAR_EXPRESSION "lamp on\n.*mission succeeded after [.0-9]+ s\n.*lamp off")
 
-# The time that nodes see, read off two tracks: the demo's, and that of a real-time flight whose
-# every tick overruns, until its time limit.
+# The time that nodes see, read off two tracks: that of the flight past a target, and that of a
+# real-time flight whose every tick overruns, until its time limit.
 file(WRITE ${hung}/paced.yaml "core: { real_time: true, max_seconds: 2 }\n")
 add_test(NAME poseidon_core_flies_slow_ticks
   COMMAND poseidon-core trees/slow.yaml slow.csv paced.yaml WORKING_DIRECTORY ${hung})
@@ -195,7 +195,7 @@ set_tests_properties(poseidon_core_flies_slow_ticks PROPERTIES
   PASS_REGULAR_EXPRESSION "mission failed after" FIXTURES_SETUP demo_track)
 add_executable(clock_tests tests/clock_test.cpp)
 target_compile_definitions(clock_tests PRIVATE
-  TRACK="${CMAKE_CURRENT_BINARY_DIR}/track.csv" SLOW_TRACK="${hung}/slow.csv")
+  TRACK="${CMAKE_CURRENT_BINARY_DIR}/sighting.csv" SLOW_TRACK="${hung}/slow.csv")
 target_link_libraries(clock_tests PRIVATE GTest::gtest_main)
 gtest_discover_tests(clock_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
