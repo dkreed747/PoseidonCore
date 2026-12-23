@@ -376,6 +376,12 @@ foreach(named watchdog_seconds max_seconds fallback io)
     ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins")
 endforeach()
 
+add_test(NAME poseidon_core_refuses_a_track_it_cannot_write
+  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/unwritable_track_test.sh $<TARGET_FILE:poseidon-core>
+    ${sighting}/mission.yaml ${sighting}/platform.yaml)
+set_tests_properties(poseidon_core_refuses_a_track_it_cannot_write PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
+
 add_test(NAME poseidon_core_names_what_no_io_provides COMMAND poseidon-core)
 set_tests_properties(poseidon_core_names_what_no_io_provides PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_behaviors>" PASS_REGULAR_EXPRESSION
