@@ -1,18 +1,20 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "poseidon/core/engine/tree.hpp"
+#include "poseidon/core/saved_files.hpp"
 #include "poseidon/registry.hpp"
 
 namespace poseidon {
@@ -66,11 +68,6 @@ class FolderStore : public Store {
   void refuse_if_full(std::size_t bytes) const;
   std::filesystem::path folder_;
   std::uint64_t bytes_kept_free_;
-};
-
-// Why a save or a delete that is well formed cannot be done now. The library is as it was.
-struct NotNow : std::runtime_error {
-  using std::runtime_error::runtime_error;
 };
 
 // Adds the type of each node at or below this one.
@@ -131,7 +128,8 @@ class MissionLibrary {
   // Whether it is what the hand-written file of its name holds.
   [[nodiscard]] bool by_hand(const Revision& revision) const;
   // The newest tree of each name that means one.
-  [[nodiscard]] std::map<std::string, const TreeDef*> newest() const;
+  [[nodiscard]] std::optional<std::map<std::string, std::vector<Port>>> interfaces(
+      std::chrono::steady_clock::time_point until) const;
   // The tree a node's type names, as `pin` reads it, or null.
   [[nodiscard]] const TreeDef* find(const std::string& type) const;
   // The mission file of a revision that `save` returned, byte for byte what its hash is of.

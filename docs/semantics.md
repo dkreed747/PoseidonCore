@@ -21,9 +21,13 @@ flowchart LR
   nodes. So a node and an Io's `send` never overlap. A port's check is asked on the API's thread
   too, for a literal, while nodes tick: it must not touch anything they share. No test is needed:
   of the API, only `Api::apply` is given the engine, and the tick thread calls it.
-- `Engine::push` is the only call another thread may make. The latest sample per key wins.
+- `push`, on the `Ingest` an Io is made with, is the only call another thread may make. The latest
+  sample per key wins.
   `EngineThreads.LatchesTelemetryPushedFromAnotherThread`,
   `Freshness.TheLastOfTwoSamplesInOneTickIsTheOneRead`
+- An Io pushes only the telemetry it declares. Any other key, also one that another Io declares, is a
+  fault that names the Io and the key, and the value is dropped.
+  `EngineTest.AnIoPushesOnlyTheTelemetryItDeclares`
 - A node sees one time for the whole tick, `ctx.now()`. Served, it is the steady clock at the
   tick's start. Headless, it is the tick's number times 0.1 s, unless the platform file says
   `real_time`.

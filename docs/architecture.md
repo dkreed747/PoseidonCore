@@ -77,7 +77,7 @@ flowchart LR
 | API | Reads requests, checks authority, compiles, writes to disk, answers | `Exchange`, one mutex: orders one way, outcomes and a snapshot back |
 | Restart record | Writes to disk which mission flies | One mutex. The API thread waits for it before it answers a start or a stop |
 | Watchdog | Ends the process when the tick or the API thread stops beating | An atomic counter each |
-| An Io's own | Pushes telemetry | `Engine::push`, one mutex |
+| An Io's own | Pushes telemetry | Its own `Ingest`, one mutex |
 | A link's own | Asks for the next frame, hands in what it hears | `Team`, one mutex: what this robot shares one way, what others said the other |
 | Zenoh's | Receive requests, refuse what is too large or too much | `Exchange`: a stop goes straight to the tick |
 
