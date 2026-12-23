@@ -178,4 +178,21 @@ TEST(Wire, ATypeIsDescribedWithItsFieldsTheirDefaultsAndItsHash) {
   EXPECT_EQ(gait.labels(1), "Survey");
   EXPECT_EQ(gait.fields_size(), 0);
 }
+TEST(Text, IsUtf8WhereEveryCharacterIsOneOfUnicode) {
+  for (const std::string text :
+       {"", "auv 1", "Zo\xC3\xAB", "\xC2\x80", "\xE0\xA0\x80", "\xED\x9F\xBF", "\xEE\x80\x80",
+        "\xF0\x90\x80\x80", "\xF4\x8F\xBF\xBF"}) {
+    EXPECT_TRUE(triton::is_utf8(text)) << testing::PrintToString(text);
+    EXPECT_EQ(triton::as_utf8(text), text);
+  }
+  EXPECT_TRUE(triton::is_utf8(std::string_view{"a\0b", 3}));
+  for (const std::string text :
+       {"Zo\xEB", "\x80", "\xC0\x80", "\xC1\xBF", "\xC3", "\xC3(", "\xE0\x9F\xBF", "\xE2\x82",
+        "\xE2\x82(", "\xED\xA0\x80", "\xF0\x8F\xBF\xBF", "\xF0\x90\x80", "\xF4\x90\x80\x80",
+        "\xF5\x80\x80\x80", "\xFF"}) {
+    EXPECT_FALSE(triton::is_utf8(text)) << testing::PrintToString(text);
+  }
+  EXPECT_EQ(triton::as_utf8("Zo\xEB!"), "Zo?!");
+}
+
 }  // namespace

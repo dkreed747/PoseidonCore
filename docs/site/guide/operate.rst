@@ -101,10 +101,30 @@ It prints each change, by the number of the node, and ends with the mission, whi
 minute and a half. The command succeeds only if the mission does. Without ``--watch``, ``start`` returns
 at once.
 
+See where the vehicle is
+------------------------
+
+In the first terminal, list what the vehicle tells about itself, and read some of it. Each is a *key*:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: keys
+   :end-before: # docs: end keys
+
+``read`` prints each value and how old it is, such as ``engineering.battery=0.99  0.1 s old``. To follow
+them beside the tree, name them to ``watch``. Ctrl-C ends it, and the mission flies on:
+
+.. code-block:: sh
+
+   poseidon watch nav.geo_position engineering.battery
+
+It prints them once a second. ``--every=5`` in front of the names makes that every five seconds.
+A value older than a second has its age behind it.
+
 Change a leg in flight
 ----------------------
 
-While it is on its first leg, node 2, go back to the first terminal. Bring the target nearer:
+While it is still on its first leg, node 2, bring the target nearer, in the first terminal too:
 
 .. literalinclude:: ../../../demo/operate.sh
    :language: sh

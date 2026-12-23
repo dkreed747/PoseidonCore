@@ -43,6 +43,10 @@ sequenceDiagram
 | 13 | `boot` is the Unix time the Core started | It differs after a restart with no file to keep. It goes backwards if the clock does |
 | 14 | Identity is `core: { id, name }` in the platform file, and the Core will not serve without it. Zenoh is configured by the file `$ZENOH_CONFIG` names | No platform reports an identity yet. Endpoints, mode and scouting are a deployment's business |
 | 26 | Every reply has a largest size, `reply_max`, beside the largest request in the label of its operation. One function holds them all, where a reply is sent: a long error ends with how many more there are, and `UNSUPPORTED` says that any other reply is too large | A limit for each kind of error, as the YAML reader has, would have left every later one to remember it. What the errors take in memory is another matter: each repeats the whole path of its node, so `expand` counts them in the 4 MiB it has for keys, ports and paths. `compile` sees only what `expand` let through, and needs no count of its own |
+| 27 | `blackboard/read` gives what the vehicle's keys hold when a client asks, and the Core publishes no value. The client sets the rate by how often it asks | A publication at a rate that each client names needs a list of who follows what, an end for a client that has gone, and sends into a slow link what nobody waits for. A read needs none of that, and its label has its largest size (ADR 0020, row 15) |
+| 28 | Each tick leaves the API every value of the world with its age: pointers to what the blackboard stores, no copy | All values of a reply are of one tick, and a read never waits for one. The tick pays 0.3 µs for 14 keys and 10 µs for 1,000 |
+| 29 | A value goes with its key and its age, `KeyValue`. A key that a node could not read now has no value, and still says how old the last one is | "No battery for 40 s" is not "never had one", nor an optional that holds nothing. The record of a failure (#484) can send the same message |
+| 30 | `catalog/keys` lists the vehicle's keys with their types. A mission's own keys are in neither operation | A value has no field names, so a reader needs its type once, and the list stays the same until a restart. The keys of a mission change with each start |
 
 ## Control and edits
 
@@ -58,6 +62,11 @@ sequenceDiagram
 | 22 | `tree/edit` names the revision it was made against, `base_revision`, a field of `EditTreeRequest`. Any other gets `STALE_REVISION` with the latest, and changes nothing | Two clients cannot overwrite each other. A number is given once: when a save drops edits, the mission is at 1 again, and its next edit gets the number after the last one ever given |
 | 23 | The Core remembers its last replies to `tree/edit`, `library/save`, `library/delete`, `library/clean`, `execution/start` and `authority/control` that were no refusal, by principal, request ID and key: 64 and 1 MiB at most. Not to `execution/stop`: to stop again is the safe side | A retry after a lost reply got `STALE_REVISION`, read again and applied the edit twice |
 | 24 | The test is two processes: `api_tests` spawns the Core and is its client, on `tcp/127.0.0.1:17447` with scouting off | The real binary and the real transport, with no container |
+
+## Revisit when
+
+- To ask for a value costs a slow link too much (row 27): one key is two frames of sound each way (ADR 0020), and a publication would save the way there.
+- Many clients watch one Core. With 20 that ask ten times a second, 5 of 2,000 requests got `BUSY`, the slowest answer took 4.7 ms, and no tick was late.
 
 ## Small calls, confirmed by Devon on Dec 22, 2026
 

@@ -2,14 +2,43 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 
 namespace poseidon::triton {
 namespace {
+// https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/#G27506
+std::size_t character_length(std::string_view text) {
+  const auto byte = [text](std::size_t place) {
+    return place < text.size() ? static_cast<unsigned char>(text[place]) : 0U;
+  };
+  const unsigned first = byte(0);
+  if (first < 0x80) {
+    return 1;
+  }
+  const unsigned pair = first << 8U | byte(1);
+  const bool overlong = (pair >= 0xE080 && pair < 0xE0A0) || (pair >= 0xF080 && pair < 0xF090);
+  const bool surrogate = pair >= 0xEDA0 && pair < 0xEE00;
+  if (first < 0xC2 || overlong || surrogate || pair >= 0xF490) {
+    return 0;
+  }
+  const auto length = static_cast<std::size_t>(std::countl_one(static_cast<unsigned char>(first)));
+  for (std::size_t place = 1; place < length; ++place) {
+    if ((byte(place) & 0xC0U) != 0x80) {
+      return 0;
+    }
+  }
+  return length;
+}
+
 template <class... Each>
 struct Overloaded : Each... {
   using Each::operator()...;
@@ -40,6 +69,24 @@ constexpr std::array kKinds{
 static_assert(kKinds.size() == std::to_underlying(Type::Enum) + 1, "a kind was added");
 }  // namespace
 
+bool is_utf8(std::string_view text) {
+  while (!text.empty()) {
+    const std::size_t length = character_length(text);
+    if (length == 0) {
+      return false;
+    }
+    text.remove_prefix(length);
+  }
+  return true;
+}
+
+std::string as_utf8(std::string text) {
+  if (!is_utf8(text)) {
+    std::ranges::replace_if(text, [](unsigned char byte) { return byte >= 0x80; }, '?');
+  }
+  return text;
+}
+
 void to_wire(const Type& type, v1::TypeRef& sent) {
   sent.set_kind(kKinds.at(std::to_underlying(type.kind)));
   sent.set_name(type.name);
@@ -64,7 +111,14 @@ void to_wire(const Type& type, v1::TypeDescriptor& sent) {
   }
 }
 
-void to_wire(const Value& value, const Type& type, v1::Value& sent) {
+bool to_wire(const Value& value, const Type& type, v1::Value& sent, std::size_t& room) {
+  const auto spend = [&room](std::size_t bytes) {
+    const bool enough = bytes <= room;
+    room -= enough ? bytes : room;
+    return enough;
+  };
+  constexpr std::size_t kItem = 2;
+  bool fits = true;
   const Type& inner = held(type);
   std::visit(
       Overloaded{
@@ -77,8 +131,10 @@ void to_wire(const Value& value, const Type& type, v1::Value& sent) {
             const auto symbol = std::ranges::find(inner.symbols, text);
             if (symbol != inner.symbols.end()) {
               sent.set_enum_value(static_cast<std::uint32_t>(symbol - inner.symbols.begin()));
+            } else if (text.size() > room) {
+              fits = false;
             } else {
-              sent.set_string_value(text);
+              sent.set_string_value(as_utf8(text));
             }
           },
           [&sent](const Id& uuid) {
@@ -88,18 +144,26 @@ void to_wire(const Value& value, const Type& type, v1::Value& sent) {
           [&sent](const Duration& length) { sent.set_duration_ns(length.count()); },
           [&](const List& list) {
             v1::ValueList& items = *sent.mutable_list_value();
-            for (const Value& item : list) {
-              to_wire(item, item_of(inner), *items.add_items());
-            }
+            fits = std::ranges::all_of(list, [&](const Value& item) {
+              return spend(kItem) && to_wire(item, item_of(inner), *items.add_items(), room);
+            });
           },
           [&](const Record& record) {
             v1::ValueList& fields = *sent.mutable_struct_value();
-            for (std::size_t place = 0; place < record.size(); ++place) {
-              to_wire(record.at(place).value, field_of(inner, place), *fields.add_items());
+            for (std::size_t place = 0; fits && place < record.size(); ++place) {
+              fits = spend(kItem) && to_wire(record.at(place).value, field_of(inner, place),
+                                             *fields.add_items(), room);
             }
           },
       },
       static_cast<const detail::Shapes&>(value));
+  const bool holds_items = sent.has_list_value() || sent.has_struct_value();
+  return fits && (holds_items || spend(sent.ByteSizeLong()));
+}
+
+void to_wire(const Value& value, const Type& type, v1::Value& sent) {
+  std::size_t room = std::numeric_limits<std::size_t>::max();
+  std::ignore = to_wire(value, type, sent, room);
 }
 
 namespace {

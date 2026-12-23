@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "poseidon/core/authority.hpp"
+#include "poseidon/core/engine/blackboard.hpp"
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/library.hpp"
@@ -32,7 +33,8 @@ class Api {
 
   void set_restart_note(std::string note);
   void apply(Engine& engine);
-  void publish(double now, const std::vector<Event>& events);
+  void publish(double now, const std::vector<Event>& events,
+               std::vector<Latest> world_in_order_of_declared_keys);
 
  private:
   struct State;
