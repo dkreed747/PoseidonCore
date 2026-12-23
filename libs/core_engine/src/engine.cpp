@@ -271,6 +271,7 @@ void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why) {
 void Engine::enter(Mission next, Cause why) {
   events_.emplace_back(PhaseChanged{.from = mission_.phase, .to = next.phase, .cause = why});
   mission_ = std::move(next);
+  held_.clear();  // by nodes of the tree before
   if (!active()) {
     live_.clear();  // the nodes let go of what they hold, so that the next tree can have it
   }
@@ -307,6 +308,15 @@ bool Engine::edit(Tree tree) {
       halt(index, StopReason::Edited);  // its on_start may have read them
     }
   }
+  std::vector<Held> held;
+  for (Held command : held_) {
+    const std::optional<std::size_t> place = goes_to.at(command.node);
+    if (place && std::ranges::contains(tree.nodes.at(*place).ports, Tree::Bound{command.slot})) {
+      command.node = *place;
+      held.push_back(command);
+    }
+  }
+  held_ = std::move(held);
   for (std::size_t index = 0; index < tree_.nodes.size(); ++index) {
     if (const std::optional<std::size_t> place = goes_to.at(index)) {
       live.at(*place) = std::move(live_.at(index));
@@ -329,7 +339,8 @@ void Engine::stop() {
 
 std::optional<Status> Engine::tick(double now) {
   board_.advance(now);
-  commanders_.clear();
+  std::erase_if(held_,
+                [this](const Held& held) { return live_.at(held.node).status != Status::Running; });
   decltype(inbox_) inbox;
   {
     const std::scoped_lock lock{mutex_};
@@ -458,28 +469,39 @@ void Engine::set_status(std::size_t index, std::optional<Status> status) {
 }
 
 void Engine::claim(std::size_t slot, std::size_t node) {
-  const auto [commander, first] = commanders_.try_emplace(slot, node);
-  if (first) {
-    return;
-  }
-  const std::size_t before = commander->second;
-  const std::size_t parent = common(before, node);
-  // Refused while `before` runs, or is above this node and so in its own tick. Under a Parallel
-  // also when it has ended, so that the order of the children does not matter.
-  if (parent == before || live_.at(before).status == Status::Running ||
-      tree_.nodes.at(parent).manifest->name == "Parallel") {
-    const std::string& key = board_.slot(slot).key.name;
-    if (before == node) {
-      throw std::runtime_error(std::format("command key '{}' was written twice in one tick", key));
+  const Key& key = board_.slot(slot).key;
+  for (const Held& held : held_) {
+    if (held.slot != slot) {
+      continue;
     }
-    const auto named = [this](std::size_t index) {  // as the compiler names a node
-      const Tree::Node& which = tree_.nodes.at(index);
-      return std::format("node {} ({})", which.path, which.type);
-    };
-    throw std::runtime_error(std::format("{} cannot command key '{}': {} commanded it in this tick",
-                                         named(node), key, named(before)));
+    if (held.node == node) {
+      if (held.tick == board_.tick()) {
+        throw std::runtime_error(
+            std::format("command key '{}' was written twice in one tick", key.name));
+      }
+      continue;
+    }
+    // The key passes on from a node that has ended, and from one that is being preempted: it runs,
+    // but this node's branch came first in this tick. It never does from a node above this one, nor
+    // under a Parallel, where the order of the children must not matter.
+    const Live& holder = live_.at(held.node);
+    const std::size_t parent = common(held.node, node);
+    const bool passes = parent != held.node &&
+                        tree_.nodes.at(parent).manifest->name != "Parallel" &&
+                        (holder.status != Status::Running || holder.ticked != board_.tick());
+    if (!passes && board_.now() - held.written <= key.max_age_s) {
+      const auto named = [this](std::size_t index) {  // as the compiler names a node
+        const Tree::Node& which = tree_.nodes.at(index);
+        return std::format("node {} ({})", which.path, which.type);
+      };
+      throw std::runtime_error(std::format(
+          "{} cannot command key '{}': {} has it, and nodes that run together cannot share a "
+          "command",
+          named(node), key.name, named(held.node)));
+    }
   }
-  commander->second = node;
+  std::erase_if(held_, [&](const Held& held) { return held.slot == slot && held.node == node; });
+  held_.push_back({.slot = slot, .node = node, .written = board_.now(), .tick = board_.tick()});
 }
 
 std::size_t Engine::common(std::size_t one, std::size_t other) const {
