@@ -101,6 +101,8 @@ TEST_F(RestartRecordTest, TakesADamagedFileForAnUnknownMission) {
   for (const char* damaged : {"", "route", "2", "-1 route", "4 route", "99999999999 route"}) {
     std::ofstream{file} << damaged;
     EXPECT_EQ(found(), Mission{.name = "unknown"}) << damaged;
+    RestartRecord{file}.keep({}, 0);  // nothing flies
+    EXPECT_FALSE(std::filesystem::exists(file)) << damaged;
   }
 }
 

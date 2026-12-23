@@ -54,7 +54,7 @@ flowchart LR
 flowchart LR
   fly["mission flies<br/>record: 0 route"] -->|"crash, kill,<br/>watchdog"| boot["Core starts,<br/>finds the record"]
   boot -->|"restart 1 to 3"| back["fault + fallback tree<br/>record: n route"]
-  boot -->|"restart 4, or<br/>restart: idle"| idle["fault + idle<br/>record: idle, and why"]
+  boot -->|"restart 4, no count,<br/>or restart: idle"| idle["fault + idle<br/>record: idle, and why"]
   back -->|"ends, or a stop"| none["no record"]
   back -->|"up for an hour"| steady["record: 0 route"]
   back -->|"a new mission"| fresh["record: 0 other"]
@@ -69,9 +69,10 @@ flowchart LR
 | 18 | A start that finds it raises a fault, `a restart of the Core interrupted mission 'X': ...` | It says why the Core stays idle, if it does, and what to do. The fault goes out before a client can connect again, so `execution/state` has the text too, in `restart_note`, until a mission starts (#320). Not the newest fault there: a tick that overran would take its place. The state and the count of faults are in the first answer a client gets: until its first tick has ended, a Core answers only who it is |
 | 18a | A restart that leaves the Core idle puts the reason on record in place of the count, until a mission starts. Every start until then stays idle and says it again. Where the disk refuses it, the old record is removed all the same | One more restart would otherwise find nothing, and the Core could not say why it is idle. With a count that restart would fly the fallback tree of a vehicle that has been idle, perhaps on deck |
 | 19 | `restart: fallback` (the default) flies the fallback tree, `restart: idle` waits | The fallback tree if one is configured, otherwise idle |
-| 20 | **D** The fourth start in a row that finds the record stays idle. A new mission counts from 0, and a Core up for an hour starts the count again. Time switched off does not count | A tree that ends the Core within the hour must not fly forever. A vehicle told to hold keeps holding over rare restarts, days apart, as far as the Core goes: in `deploy/compose.yaml` Docker counts five over the container's life, and the sixth failure leaves no Core (#319). The price: a tree that takes more than an hour to end the Core is flown again each time. Where the count cannot be written, on a read-only card, only the container's five restarts bound it |
+| 20 | **D** The fourth start in a row that finds the record stays idle. A new mission counts from 0, and a Core up for an hour starts the count again. Time switched off does not count | A tree that ends the Core within the hour must not fly forever. A vehicle told to hold keeps holding over rare restarts, days apart. The price: a tree that takes more than an hour to end the Core is flown again each time |
+| 20a | **D** The fallback tree flies once the count is on the disk, however long that takes. `restart_note` says so while it waits. A stop, which then answers that it stopped something, or a mission ends the wait. A disk that refuses the count leaves the Core idle at the first restart | The count is the only limit (row 22): a tree that ends the Core before it is written would be flown at every start. The price: a slow disk delays the way home by as long as it takes, and with one that hangs or refuses, as a card that has become read-only does, a single crash leaves the vehicle idle |
 | 21 | SIGINT and SIGTERM remove the record of what flies, and not that of a Core left idle | The Core was told to end. Nothing was interrupted. A reboot of the computer is such an end, and must not take the reason away |
-| 22 | `deploy/compose.yaml` restarts the Core on failure, five times at most, and has a fallback tree, a time limit of an hour and a `state` volume | The abort is only useful if something follows it |
+| 22 | `deploy/compose.yaml` has `restart: unless-stopped`, a fallback tree, a time limit of an hour and a `state` volume | The abort is only useful if something follows it. Docker counts `on-failure:5` over the container's life, so the sixth failure of a long mission left no Core, and one that ended cleanly, as in a reboot, stays down under `on-failure`. The Core bounds its own loop (row 20). One that cannot start tries again, in the end once a minute |
 
 What it leaves out: #125.
 

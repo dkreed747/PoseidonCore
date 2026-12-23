@@ -1163,9 +1163,7 @@ struct RestartTest : ApiTest {
     next_core = std::make_unique<Core>(site);
     return state_where([](const msg::Summary& last) { return last.fault_count() > 0; });
   }
-  std::string note() {
-    return ask<msg::GetMissionStateReply>("execution/state").restart_note();
-  }
+  std::string note() { return ask<msg::GetMissionStateReply>("execution/state").restart_note(); }
   void fly() {
     EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);
     EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
@@ -1210,43 +1208,115 @@ TEST_F(RestartTest, CountsTheRestartsOfEachMissionByItself) {
   EXPECT_FALSE(std::filesystem::exists(kRecord));
 }
 
-// A pipe that nobody reads, in place of the file it writes first, is a disk that hangs.
-TEST_F(RestartTest, FliesTheFallbackTreeAndAnswersAStopWhileTheDiskHangs) {
+// A disk that hangs: a pipe that nobody reads, in place of the file the record is written to first.
+class HungDisk {
+ public:
+  HungDisk() {
+    std::filesystem::remove(kPipe);
+    mkfifo(kDraft.c_str(), S_IRUSR | S_IWUSR);
+  }
+  // The disk answers at last. The write that waits goes into the pipe, and this into its file.
+  void answer(const std::string& record) {
+    std::filesystem::rename(kDraft, kPipe);
+    std::ofstream{kDraft} << record;
+    freed_.open(kPipe);
+  }
+
+ private:
+  inline static const std::string kDraft = API_DIR "/state/saving.new";
+  inline static const std::string kPipe = API_DIR "/state/pipe";
+  std::fstream freed_;
+};
+
+// The count of restarts is on the disk before the fallback tree flies, however long that takes. If
+// not, one that ends the Core before the write does would be flown at every start.
+TEST_F(RestartTest, FliesTheFallbackTreeOnceASlowDiskHasTheCount) {
   fly();
-  const std::string draft = API_DIR "/state/saving.new";
-  mkfifo(draft.c_str(), S_IRUSR | S_IWUSR);
-  EXPECT_TRUE(restart(core).fallback_active());
+  HungDisk disk;
+  const msg::Summary waiting = restart(core);
+  EXPECT_FALSE(waiting.fallback_active());
+  EXPECT_EQ(waiting.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_TRUE(note().contains("and then flies by itself")) << note();
+  disk.answer("1 route\n");
+  EXPECT_TRUE(state_where([](const msg::Summary& last) {
+                return last.fallback_active();
+              }).fallback_active());
+  EXPECT_EQ(note(),
+            "a restart of the Core interrupted mission 'route': the fallback tree took over");
+}
+
+// Whoever stops a Core that waits for its disk does not see it fly once the disk answers.
+TEST_F(RestartTest, AStopEndsTheWaitForASlowDisk) {
+  fly();
+  HungDisk disk;
+  EXPECT_FALSE(restart(core).fallback_active());
   const auto asked = std::chrono::steady_clock::now();
   const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
   EXPECT_GT(std::chrono::steady_clock::now() - asked, 500ms);  // it waited for the record
-  const std::fstream freed{draft};
-  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(
+      note(),
+      "a restart of the Core interrupted mission 'route': a stop called off the fallback tree");
+  disk.answer("1 route\n");
+  const msg::Summary after =
+      state_where([](const msg::Summary&) { return !std::filesystem::exists(kRecord); });
   EXPECT_FALSE(std::filesystem::exists(kRecord));
+  EXPECT_FALSE(after.fallback_active());
+}
+
+// So does a mission.
+TEST_F(RestartTest, AMissionEndsTheWaitForASlowDisk) {
+  fly();
+  HungDisk disk;
+  EXPECT_FALSE(restart(core).fallback_active());
+  EXPECT_EQ(start(library_id("demo")).outcome(), msg::OUTCOME_APPLIED);
+  disk.answer("1 route\n");
+  const msg::Summary after = state_where([](const msg::Summary&) {
+    std::string line;
+    std::getline(std::ifstream{kRecord}, line);
+    return line == "0 demo";
+  });
+  EXPECT_FALSE(after.fallback_active());
+  EXPECT_EQ(after.state(), msg::MISSION_STATE_RUNNING);
+}
+
+// A disk that refuses the count would let a fallback tree that ends the Core fly forever. A folder
+// in place of the file it writes first is such a disk.
+TEST_F(RestartTest, StaysIdleWhenItCannotCountTheRestart) {
+  fly();
+  const std::string draft = API_DIR "/state/saving.new";
+  std::filesystem::create_directory(draft);
+  const msg::Summary back = restart(core);
   std::filesystem::remove(draft);
+  EXPECT_GE(back.fault_count(), 1);  // the serve loop may report the disk too
+  EXPECT_FALSE(back.fallback_active());
+  EXPECT_EQ(back.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_TRUE(note().contains("the restarts cannot be counted")) << note();
+  // The disk is back, and the next start finds that the Core was idle, not a count to fly by.
+  state_where([](const msg::Summary& /*any*/) {
+    std::string line;
+    std::getline(std::ifstream{kRecord}, line);
+    return line == "idle";
+  });
+  EXPECT_FALSE(restart(*next_core).fallback_active());
 }
 
 // Asked from the moment the Core can be reached. A disk that hangs holds up its first tick, so that
 // the client gets there before it.
 TEST_F(RestartTest, SaysThatAMissionWasInterruptedInTheFirstStateItGives) {
   fly();
-  const std::string draft = API_DIR "/state/saving.new";
-  mkfifo(draft.c_str(), S_IRUSR | S_IWUSR);
+  HungDisk disk;
   kill(core.pid, SIGKILL);
   core.ended();
   next_core = std::make_unique<Core>(site);
   const Client early;
   const auto first = early.call<msg::GetMissionStateReply>(kPrefix + "execution/state",
                                                            msg::GetMissionStateRequest{}, 2s, true);
-  EXPECT_EQ(first.summary().state(), msg::MISSION_STATE_FAILED);
-  EXPECT_EQ(first.summary().fault_count(), 1);
-  EXPECT_TRUE(first.summary().fallback_active());
-  const std::fstream freed{draft};
-  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
-  std::filesystem::remove(draft);
+  EXPECT_GE(first.summary().fault_count(), 1);
+  disk.answer("1 route\n");
 }
 
-// Nor does a library that cannot be read or written keep the fallback tree from flying.
+// A library that cannot be read or written does not keep the fallback tree from flying.
 TEST_F(RestartTest, FliesTheFallbackTreeWithoutTheLibrary) {
   fly();
   std::filesystem::remove_all(API_DIR "/state/library");

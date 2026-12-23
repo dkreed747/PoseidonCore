@@ -6,7 +6,6 @@
 #include <format>
 #include <fstream>
 #include <istream>
-#include <iterator>
 #include <mutex>
 #include <sstream>
 #include <stop_token>
@@ -21,8 +20,8 @@
 namespace poseidon {
 namespace {
 constexpr std::chrono::seconds kRetry{1};
-constexpr std::string_view kIdle =
-    "idle\n";  // the note follows. Another record begins with a count
+// Before the note of a Core left idle. Any other record begins with a count.
+constexpr std::string_view kIdle = "idle\n";
 }  // namespace
 
 RestartRecord::RestartRecord(std::filesystem::path file) : file_{std::move(file)} {
@@ -31,8 +30,9 @@ RestartRecord::RestartRecord(std::filesystem::path file) : file_{std::move(file)
   }
   std::error_code unseen;
   if (std::filesystem::exists(file_, unseen)) {
-    std::ifstream file{file_};
-    kept_.assign(std::istreambuf_iterator<char>{file}, {});
+    std::ostringstream text;
+    text << std::ifstream{file_}.rdbuf();  // no text where it cannot be read
+    kept_ = std::move(text).str();
     if (kept_.starts_with(kIdle)) {
       note_ = kept_.substr(kIdle.size());
     } else {
@@ -41,6 +41,7 @@ RestartRecord::RestartRecord(std::filesystem::path file) : file_{std::move(file)
           static_cast<bool>(std::getline(left >> found_.restarts >> std::ws, found_.name));
       if (!read || found_.restarts < 0 || found_.restarts > kMostRestarts) {
         found_ = {.name = "unknown"};
+        kept_ = "damaged";  // which nobody keeps, so what is kept next replaces or removes it
       }
     }
   }
@@ -71,11 +72,14 @@ void RestartRecord::keep(std::string text) {
   changed_.notify_all();
 }
 
-void RestartRecord::settle(std::chrono::duration<double> patience) {
+bool RestartRecord::settle(std::chrono::duration<double> patience) {
   std::unique_lock lock{mutex_};
-  if (!changed_.wait_for(lock, patience, [this, last = asked_] { return written_ >= last; })) {
+  const bool in_time =
+      changed_.wait_for(lock, patience, [this, last = asked_] { return written_ >= last; });
+  if (!in_time) {
     failing_ = true;
   }
+  return in_time;
 }
 
 bool RestartRecord::failing() {

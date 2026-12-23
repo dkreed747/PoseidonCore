@@ -487,8 +487,9 @@ message GetMissionStateReply {
   bool nodes_of_fallback = 5;  // that tree is the fallback tree, which tree/get does not have
   // Once a restart of the Core has interrupted a mission, and until one starts: which mission, and
   // that the fallback tree took over, or waits for a slow disk and will fly by itself, or why the
-  // Core stayed idle. For a person to read. Empty: no such restart, or the Core does not know of
-  // one, for it keeps no record without a `state` folder.
+  // Core stayed idle. For a person to read: summary.state tells FAILED, it took over, from IDLE.
+  // Empty: no such restart, or the Core does not know of one, for it keeps no record without a
+  // `state` folder.
   string restart_note = 7;
 }
 

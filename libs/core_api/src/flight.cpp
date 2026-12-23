@@ -26,9 +26,10 @@ std::vector<Flight::Shown> Flight::shape_of(const Tree& tree) {
 
 // Protobuf's reader refuses a whole reply for one string that is not UTF-8, and a damaged record or
 // what a plugin throws may be anything.
-void Flight::set_restart_note(std::string note) {
+void Flight::set_restart_note(std::string note, bool waits) {
   std::ranges::replace_if(note, [](unsigned char byte) { return byte >= 0x80; }, '?');
   restart_note_ = std::move(note);
+  waits_ = waits;
 }
 
 Taken Flight::apply(Engine& engine, Command command, const std::string& principal) {
@@ -95,7 +96,7 @@ Taken Flight::edit(Engine& engine, Edit& wanted) {
 }
 
 Taken Flight::stop(Engine& engine) {
-  const bool active = engine.active();
+  const bool active = engine.active() || std::exchange(waits_, false);
   engine.stop();
   return {.why = {}, .effect = active ? msg::OUTCOME_APPLIED : msg::OUTCOME_NO_EFFECT};
 }
@@ -144,6 +145,7 @@ void Flight::note(msg::MissionState state, msg::MissionCause cause) {
 void Flight::note(const PhaseChanged& changed) {
   if (changed.to == Phase::Mission) {
     restart_note_.clear();
+    waits_ = false;
     note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_COMMAND);
   } else if (changed.to == Phase::Recovery) {
     note(msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FAILED);

@@ -44,8 +44,9 @@ class RestartRecord {
   // The same for a Core that a restart has left idle: makes the file say why. No start that finds
   // it flies anything.
   void keep_idle(const std::string& note);
-  // Returns once what was kept before is on the disk, or has failed to be, or this has passed.
-  void settle(std::chrono::duration<double> patience);
+  // Returns once what was kept before is on the disk, or has failed to be, or this has passed: then
+  // it returns false.
+  bool settle(std::chrono::duration<double> patience);
   // Whether the file is behind what flies: the last write failed, or outlasted a `settle`. Ends
   // with the write that succeeds.
   [[nodiscard]] bool failing();
@@ -60,8 +61,8 @@ class RestartRecord {
   std::string note_;
   std::mutex mutex_;
   std::condition_variable_any changed_;
-  std::string kept_;  // what the file is to say, or empty for no file. This is guarded by mutex_,
-                      // and so are the three below
+  // What the file is to say. Empty: no file. Guarded by mutex_, and so are the three below.
+  std::string kept_;
   std::uint64_t asked_ = 0;    // how often kept_ has changed
   std::uint64_t written_ = 0;  // which of those was tried last. What came between was never written
   bool failing_ = false;

@@ -148,7 +148,7 @@ TEST_F(FlightTest, SaysWhatARestartInterruptedUntilAMissionStarts) {
     return reply.restart_note();
   };
   EXPECT_EQ(note(), "");
-  flight.set_restart_note("'route': \xff");
+  flight.set_restart_note("'route': \xff", false);
   EXPECT_EQ(note(), "'route': ?");
   engine.fault("the tick overran");
   tick();
@@ -157,6 +157,14 @@ TEST_F(FlightTest, SaysWhatARestartInterruptedUntilAMissionStarts) {
   start(5);
   tick();
   EXPECT_EQ(note(), "");
+}
+
+// Nothing flies yet, and it would soon: whoever stops it is told that it was stopped.
+TEST_F(FlightTest, AStopHasSomethingToStopWhileTheFallbackTreeWaits) {
+  const auto stop = [this] { return flight.apply(engine, api::Stop{}, "client").effect; };
+  flight.set_restart_note("it waits", true);
+  EXPECT_EQ(stop(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(stop(), msg::OUTCOME_NO_EFFECT);
 }
 
 TEST_F(FlightTest, StartsOneMissionAndTakesAnEditOnlyForTheOneThatFlies) {
