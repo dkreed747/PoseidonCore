@@ -20,7 +20,8 @@ constexpr std::size_t kFrameHead = 3;
 Roster::Roster(const Registry& registry, const Self& self, Log log)
     : number_{self.number},
       run_{self.run},
-      who_{.id = self.id, .authority = 0, .name = self.name, .role = ""},
+      who_{.id = self.id, .authority = check_of(self.operators), .name = self.name, .role = ""},
+      operators_{self.operators},
       log_{std::move(log)},
       graph_{self} {
   for (const IoManifest& platform : registry.ios()) {
@@ -51,6 +52,8 @@ void Roster::set_role(const std::string& role) {
 }
 
 void Roster::set_mission(MissionState state, double now) { graph_.set_mission(state, now); }
+
+void Roster::set_holder(std::uint8_t number, double now) { graph_.set_holder(number, now); }
 
 void Roster::tell(std::string_view key, const Value& value, double now) {
   const auto own = std::ranges::find(own_, key, [](const Own& each) { return each.key.name; });
@@ -227,6 +230,12 @@ void Roster::take(Robot& robot, const ValueId& whose, const Item& item, double s
         is_newer(robot, whose.topic, now, sent) && robot.who != who) {
       log_(std::format("robot {} is {}{}", whose.source, who->name,
                        who->role.empty() ? "" : ", with the role " + who->role));
+      if (has_other_operators(*who)) {
+        say_once(std::format(
+            "robot {} has other operators or numbers in its authority file, so who holds "
+            "control of it is known by number only. Give both robots the same",
+            whose.source));
+      }
       robot.who = std::move(who);
     }
   } else if (whose.topic == kTopicsTopic) {
@@ -378,9 +387,26 @@ std::vector<Peer> Roster::peers(double now) const {
     }
     if (const Beacon* beacon = graph_.told_by(number)) {
       peer.mission = mission_of(beacon->mission);
+      peer.holder = holder_of(robot, *beacon);
     }
   }
   return all;
+}
+
+bool Roster::has_other_operators(const Who& who) const {
+  return who.authority != 0 && who_.authority != 0 && who.authority != who_.authority;
+}
+
+std::optional<Holder> Roster::holder_of(const Robot& robot, const Beacon& beacon) const {
+  if (beacon.holder == 0) {
+    return std::nullopt;
+  }
+  Holder holder{.number = beacon.holder, .name = {}};
+  const auto known = operators_.find(beacon.holder);
+  if (known != operators_.end() && !(robot.who && has_other_operators(*robot.who))) {
+    holder.name = known->second.name;
+  }
+  return holder;
 }
 
 void Roster::say_who_is_there_instead_of(const std::string& role) {

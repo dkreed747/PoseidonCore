@@ -3,8 +3,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -40,13 +42,14 @@ std::vector<Key> five(const Type& type) {
 
 struct Robot {
   Robot(std::uint8_t number, const std::vector<Key>& keys, std::uint8_t ident = 0,
-        std::uint8_t run = 0)
+        std::uint8_t run = 0, team::Operators operators = {})
       : number{number},
         roster{sharing(keys),
                {.number = number,
                 .id = {.bytes = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, number, ident}},
                 .name = "auv" + std::to_string(number),
-                .run = run},
+                .run = run,
+                .operators = std::move(operators)},
                [this](const std::string& line) { log.push_back(line); }} {}
   team::Frame speak(double now, std::size_t room = kRoom) {
     return {.sender = number, .count = 0, .items = roster.next_items(now, "rf", room)};
@@ -458,7 +461,8 @@ TEST_F(ScoutAndReader, APeerIsListedWithWhatItSaidAndStaysWhenItFallsSilent) {
                   .silent_s = 3,
                   .direct = true,
                   .path = {},
-                  .mission = team::MissionState::Running};
+                  .mission = team::MissionState::Running,
+                  .holder = {}};
   EXPECT_EQ(reader.roster.peers(103), std::vector{peer});
   reader.roster.set_heard("rf", {}, 160);
   peer.direct = false;
@@ -475,6 +479,62 @@ TEST_F(ScoutAndReader, APeerSaysWhatItFliesAsSoonAsThatChanges) {
     reader.roster.hear(scout.speak(now), now);
     EXPECT_EQ(reader.roster.peers(now).at(0).mission, state);
   }
+}
+
+const team::Operators kTwo{{1, {.name = "station-1", .role = 1}}, {2, {.name = "lead", .role = 2}}};
+const team::Operators kSwapped{{1, {.name = "lead", .role = 2}},
+                               {2, {.name = "station-1", .role = 1}}};
+
+std::optional<team::Holder> seen(const Robot& reader) {
+  return reader.roster.peers(0).at(0).holder;
+}
+std::ptrdiff_t warnings(const Robot& robot) {
+  return std::ranges::count_if(robot.log, [](const std::string& line) {
+    return line.contains("has other operators or numbers in its authority file");
+  });
+}
+
+TEST(Roster, APeerSaysWhoHoldsControlOfItAsSoonAsThatChanges) {
+  Robot held{1, {}, 0, 0, kTwo};
+  Robot reader{2, {}, 0, 0, kTwo};
+  double now = 0;
+  const auto after = [&](std::uint8_t number) {
+    now += 0.1;
+    held.roster.set_holder(number, now);
+    reader.roster.hear(held.speak(now), now);
+    return seen(reader);
+  };
+  EXPECT_EQ(after(0), std::nullopt);
+  EXPECT_EQ(after(1), (team::Holder{.number = 1, .name = "station-1"}));
+  EXPECT_EQ(after(2), (team::Holder{.number = 2, .name = "lead"}));
+  EXPECT_EQ(after(3), (team::Holder{.number = 3, .name = ""}));
+  EXPECT_EQ(after(0), std::nullopt);
+  EXPECT_EQ(warnings(held) + warnings(reader), 0);
+}
+
+TEST(Roster, AHolderHasNoNameWhereTheAuthorityFilesDifferAndBothRobotsSaySo) {
+  Robot held{1, {}, 0, 0, kTwo};
+  Robot reader{2, {}, 0, 0, kSwapped};
+  held.roster.set_holder(1, 0);
+  for (const std::string role : {"scout", "tender"}) {
+    held.roster.set_role(role);
+    reader.roster.hear(held.speak(0), 0);
+    held.roster.hear(reader.speak(0), 0);
+    EXPECT_EQ(seen(reader), (team::Holder{.number = 1, .name = ""}));
+  }
+  EXPECT_EQ(warnings(held), 1);
+  EXPECT_EQ(warnings(reader), 1);
+}
+
+TEST(Roster, ARobotWithoutAnAuthorityFileDiffersFromNobody) {
+  Robot held{1, {}, 0, 0, kTwo};
+  Robot reader{2, {}};
+  held.roster.set_holder(1, 0);
+  reader.roster.hear(held.speak(0), 0);
+  held.roster.hear(reader.speak(0), 0);
+  EXPECT_EQ(seen(reader), (team::Holder{.number = 1, .name = ""}));
+  EXPECT_EQ(seen(held), std::nullopt);
+  EXPECT_EQ(warnings(held) + warnings(reader), 0);
 }
 
 TEST(Roster, AMissionStateThatIsNotKnownReadsAsNothing) {

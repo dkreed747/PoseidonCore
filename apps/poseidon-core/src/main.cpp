@@ -170,12 +170,40 @@ struct Config {
   Settings links;
 };
 
+std::string joined(const std::vector<std::string>& names) {
+  std::string text;
+  for (const std::string& name : names) {
+    text += (text.empty() ? "'" : ", '") + name + "'";
+  }
+  return text;
+}
+
+team::Operators operators_of(const Roster& authority) {
+  team::Operators operators;
+  std::vector<std::string> without;
+  for (const auto& [name, role] : authority.principals) {
+    if (const auto number = authority.numbers.find(name); number != authority.numbers.end()) {
+      operators[number->second] = {.name = name, .role = std::to_underlying(role)};
+    } else if (role >= Role::Operator) {
+      without.push_back(name);
+    }
+  }
+  if (!without.empty()) {
+    throw std::runtime_error(
+        "links need a 'number' from 1 to 254 for each operator and supervisor in the authority "
+        "file, the same in every robot's. Without one: " +
+        joined(without));
+  }
+  return operators;
+}
+
 Team team(const Registry& registry, const Config& config, const Identity& identity,
-          std::uint64_t start) {
+          const Roster& authority, std::uint64_t start) {
   const auto found = config.core.find("number");
   const bool numbered = found != config.core.end();
   std::int64_t number = 0;
   Id mine;
+  team::Operators operators;
   if (!config.links.empty()) {
     constexpr std::int64_t kMost = 254;
     number = numbered ? setting<std::int64_t>(*found, Type::Int) : 0;
@@ -184,6 +212,7 @@ Team team(const Registry& registry, const Config& config, const Identity& identi
           "links need the core setting 'number', from 1 to 254 and another one for each robot");
     }
     mine = setting<Id>(*config.core.find("id"), Type::Id);
+    operators = operators_of(authority);
   } else if (numbered) {
     std::cerr << "the core setting 'number' does nothing without 'links'\n";
   }
@@ -192,7 +221,8 @@ Team team(const Registry& registry, const Config& config, const Identity& identi
           {.number = static_cast<std::uint8_t>(number),
            .id = mine,
            .name = identity.name,
-           .run = static_cast<std::uint8_t>(start)},
+           .run = static_cast<std::uint8_t>(start),
+           .operators = std::move(operators)},
           [](const std::string& line) { std::cerr << line + '\n'; }};
 }
 
@@ -229,9 +259,11 @@ team::MissionState state_of(Phase phase) {
   std::unreachable();
 }
 
-void share(Team& links, const Engine& engine, const std::vector<Event>& happened) {
+void share(Team& links, const Engine& engine, std::uint8_t holder,
+           const std::vector<Event>& happened) {
   links.tell_role(engine.role());
   links.tell_mission(state_of(engine.mission().phase));
+  links.tell_holder(holder);
   for (const Event& event : happened) {
     if (const auto* written = std::get_if<KeyWritten>(&event)) {
       links.tell(written->key, *written->value);
@@ -485,14 +517,6 @@ struct Aftermath {
 constexpr std::chrono::seconds kLongestWaitForTelemetry{10};
 constexpr const char* kUncounted =
     ". This restart could not be counted: check the disk of the 'state' folder";
-
-std::string joined(const std::vector<std::string>& names) {
-  std::string text;
-  for (const std::string& name : names) {
-    text += (text.empty() ? "'" : ", '") + name + "'";
-  }
-  return text;
-}
 
 void name_unused_settings(const Config& config, UsedBy way) {
   std::vector<std::string> unused;
@@ -860,16 +884,17 @@ void serve(const Registry& loaded, const Library& library,
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
   }
+  const Roster authority = roster_of(config, path);
   Api api{registry,
           missions,
           identity,
-          roster_of(config, path),
+          authority,
           fallback,
           watchdog.limit(),
           [&watchdog] { watchdog.beat_api(); },
           [&state, patience] { state.settle(patience); }};
   watchdog.beat();
-  Team links = team(registry, config, identity, start);
+  Team links = team(registry, config, identity, authority, start);
   engine.set_peers(peers_of(links));
   engine.set_team([&links] { return links.peers(); });
   watchdog.beat();
@@ -896,7 +921,8 @@ void serve(const Registry& loaded, const Library& library,
     go_on(engine, api, fallback, after, api.apply(engine));
     now = clock.now();
     engine.tick(now);
-    share(links, engine, happened);
+    const auto holder = authority.numbers.find(api.holder());
+    share(links, engine, holder == authority.numbers.end() ? 0 : holder->second, happened);
     links.look_for_lost();
     if (after.waiting.name.empty()) {
       put_on_record();

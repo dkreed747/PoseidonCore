@@ -22,6 +22,13 @@ void Graph::set_mission(MissionState state, double now) {
   }
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+void Graph::set_holder(std::uint8_t number, double now) {
+  if (std::exchange(told_.at(number_).beacon.holder, number) != number) {
+    renew(now);
+  }
+}
+
 bool Graph::set_heard(const std::string& link, const Steps& robots, double now) {
   links_[link].hears = robots;
   Steps best;

@@ -23,6 +23,16 @@ struct Path {
 };
 POSEIDON_STRUCT(Path, "team.Path", latency_s)
 
+// Who holds control of a robot: the one operator who may start and edit its missions.
+struct Holder {
+  std::int64_t number = 0;  // in the authority file of that robot
+  // Who has that number in this robot's own authority file. Empty: nobody has, or the two files are
+  // known to differ.
+  std::string name;
+  bool operator==(const Holder&) const = default;
+};
+POSEIDON_STRUCT(Holder, "team.Holder", number, name)
+
 // Another robot of the team. The Core's own key `team.peers` is a list of them, one for each robot
 // that this one has known of since its Core started, by number. One that goes silent stays in the
 // list, as it last was. The list is empty without links, and never without a value. It is written
@@ -41,8 +51,11 @@ struct Peer {
   bool direct = false;
   std::optional<Path> path;             // empty: out of reach
   std::optional<MissionState> mission;  // empty: it has not said
+  // As it last said. One who has gone silent still holds control until another takes it. Empty:
+  // nobody does, or it has not said, and then `mission` is empty too.
+  std::optional<Holder> holder;
   bool operator==(const Peer&) const = default;
 };
-POSEIDON_STRUCT(Peer, "team.Peer", number, id, name, role, silent_s, direct, path, mission)
+POSEIDON_STRUCT(Peer, "team.Peer", number, id, name, role, silent_s, direct, path, mission, holder)
 
 }  // namespace poseidon::team

@@ -223,8 +223,8 @@ It says                                Do
 ``permission denied``                  You do not hold control. Take it with ``poseidon take``. If
                                        another operator holds it, that works only once they are silent
                                        for ten seconds. If your name is not listed as an operator, add
-                                       it to ``deploy/config/authority.yaml`` and restart the Core. A
-                                       stop needs no control
+                                       it to ``deploy/config/authority.yaml`` with a ``number`` that
+                                       nobody else has, and restart the Core. A stop needs no control
 ``was edited since``                   This revision has changes by ``set``. Start it by the number that
                                        the message gives, or save its file again to drop them
 ``is flying with edits``               You saved the file that flies, without its changes. Save it again

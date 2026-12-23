@@ -32,6 +32,7 @@ class Api {
 
   void set_restart_note(std::string note, bool waits);
   bool apply(Engine& engine);
+  [[nodiscard]] const std::string& holder() const;
   void publish(double now, const std::vector<Event>& events);
 
  private:
