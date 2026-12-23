@@ -507,9 +507,9 @@ int types(Cli& cli, Args /*args*/) {
       std::cout << "  " << symbol << '\n';
     }
     for (const poseidon::FieldSpec& field : type.fields) {
-      const std::string fallback = to_text(field.fallback);
+      const bool required = !coerce(poseidon::Record{}, Type::structure(name, {field}));
       std::cout << std::format("  {} {}{}\n", field.name, type_name(field.type),
-                               fallback == ".nan" ? ", required" : " = " + fallback);
+                               required ? ", required" : " = " + to_text(field.fallback));
     }
   }
   return 0;
