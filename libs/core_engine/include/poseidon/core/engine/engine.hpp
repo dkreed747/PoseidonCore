@@ -50,6 +50,10 @@ struct StatusChanged {
 struct KeyWritten {
   std::string key;
   std::shared_ptr<const Value> value;  // never null, and never changed after
+  double written = 0;
+};
+struct KeyCleared {
+  std::string key;
 };
 struct Fault {
   std::optional<std::size_t> node;  // empty: the engine or platform I/O
@@ -61,13 +65,17 @@ struct PhaseChanged {
   Phase from = Phase::Idle;
   Phase to = Phase::Idle;
   Cause cause = Cause::Command;
+  std::shared_ptr<const Tree> took_over;
 };
 // The running mission took an edit. Node indexes in later events are the edited tree's.
-struct Edited {};
+struct Edited {
+  std::shared_ptr<const Tree> tree;
+};
 struct Visited {
   std::vector<bool> by_node;
 };
-using Event = std::variant<StatusChanged, KeyWritten, Fault, PhaseChanged, Edited, Visited>;
+using Event =
+    std::variant<StatusChanged, KeyWritten, KeyCleared, Fault, PhaseChanged, Edited, Visited>;
 // Called once at the end of every tick, on the tick thread, so it must not block.
 using EventSink = std::function<void(double now, const std::vector<Event>& events)>;
 
@@ -155,7 +163,7 @@ class Engine final {
   // What the next tick will tick, and for which mission.
   [[nodiscard]] const Mission& mission() const { return mission_; }
   [[nodiscard]] std::string role() const {
-    return mission_.phase == Phase::Mission ? tree_.role : "";
+    return mission_.phase == Phase::Mission ? tree_->role : "";
   }
   // A mission or the fallback tree will be ticked next.
   [[nodiscard]] bool active() const { return mission_.phase != Phase::Idle; }
@@ -204,6 +212,8 @@ class Engine final {
   // The lowest node that has both in or below it.
   [[nodiscard]] std::size_t common(std::size_t one, std::size_t other) const;
   void write(std::size_t slot, Value value);
+  void clear(std::size_t slot);
+  void clear_commands();
   void follow_peers();
   void hear_peers();
 
@@ -223,8 +233,8 @@ class Engine final {
   EveryPeer team_ = [] { return std::vector<team::Peer>{}; };
   std::map<PeerKey, Followed> followed_;
   std::optional<Fault> missed_;
-  Tree tree_;
-  std::vector<Live> live_;  // parallel to tree_.nodes
+  std::shared_ptr<const Tree> tree_ = std::make_shared<const Tree>();
+  std::vector<Live> live_;  // parallel to tree_->nodes
   // By nodes that run, or have ended in this tick. Two may hold one key: a branch that came first
   // took it, and the node that had it may yet run on.
   std::vector<Held> held_;

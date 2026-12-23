@@ -45,7 +45,7 @@ flowchart LR
 | Part | Path | Owns | Links |
 | --- | --- | --- | --- |
 | Forge | `libs/forge` | The plugin contracts: `Node`, `Action`, `Condition`, `Io`, `Link`, `Port`, `Registry`, the type system | The standard library only |
-| Engine | `libs/core_engine` | The blackboard, `expand` (subtrees), `compile`, the tick, what flies (a mission, its fallback tree or nothing), the time limit, live edits, the plugin loader | Forge |
+| Engine | `libs/core_engine` | The blackboard, `expand` (subtrees), `compile`, the tick, what flies (a mission, its fallback tree or nothing), the time limit, live edits, the plugin loader, and the recorder that keeps the last minute before a mission failed | Forge |
 | Team | `libs/core_team` | The links the platform file names, who is heard over each and how much is lost, the graph of who hears whom with the shortest way to every robot, what every robot last said of itself and its shared keys, the list of peers, the frame that Cores exchange, and which of two copies of a value is newer | Forge |
 | Library | `libs/core_library` | A revision and its hash, `save` (pins subtrees, compiles), the one owner of the state folder, with the restart record | Engine, YAML, OpenSSL |
 | YAML | `libs/core_yaml` | `from_yaml`, `to_yaml`, the platform file. Strings in and out, no files | Engine, yaml-cpp |

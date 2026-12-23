@@ -61,7 +61,22 @@ Tried in a scratch copy, on the demo mission with a small battery:
 | Over sound at 100 bit/s | 2 h, or 33 min compressed. So it is for a fast link |
 | Of the 8,411 events, those not a value | 11. What costs is the values, not the tree |
 
-It also showed a gap: a node keeps its last status until it is asked again, and no event says which
+As built (`FailureRecorder` in `core_engine`), before it is on the wire:
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| 14a | Where a record begins and ends | At most 600 ticks of one mission, and not of what flew before it. The last tick ends where the mission failed, before the fallback tree has its first tick, so the record has the mission's own keys and commands as they were | The last minute of the robot, with other trees in it, and in the last tick the commands of the fallback tree |
+| 14b | What counts as a failure | A mission that fails. A stop, a success and a fallback tree that fails leave the record as it is | The fallback tree too, and its record takes the place of the one that says why it flew |
+| 14c | The limit in bytes | 32 MiB for a record, and there are two at most: the last failure's and that of the mission that flies. Past it the oldest ticks go, and the tick of the failure always stays | |
+| 14d | How it keeps a tick | The engine's events as they are, sharing each value with the blackboard | Packed as on the wire: a thirtieth of the memory, and work in every tick for what is hardly ever read |
+
+| Mission | Each tick | At a failure | Memory |
+| --- | --- | --- | --- |
+| 14 nodes, 14 keys written in each tick | 3 µs | 1.4 ms | 3 MB |
+| 1,000 nodes, 100 keys | 16 µs, of a tick of 60 | 9 ms | 22 MB |
+| 9,000 nodes, 1,000 keys | 0.4 ms, of a tick of 1.4 | 26 ms | 41 MB, at the limit: the last 10 s |
+
+The scratch copy also showed a gap: a node keeps its last status until it is asked again, and no event says which
 nodes a tick visited. A live tree would show results that are old. So the engine tells that first
 (#483).
 

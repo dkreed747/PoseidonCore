@@ -1830,7 +1830,8 @@ TEST_F(EngineTest, ALiveEditKeepsTheStateOfEveryNodeItDoesNotTouch) {
   ASSERT_EQ(seen<StatusChanged>().size(), 2);  // stopped, then started again with its new target
   EXPECT_EQ(seen<StatusChanged>().front().node, 1);
   EXPECT_EQ(seen<StatusChanged>().front().status, std::nullopt);
-  EXPECT_TRUE(std::holds_alternative<Edited>(events.at(2)));  // after the stop and its fault
+  EXPECT_TRUE(std::holds_alternative<KeyCleared>(events.at(2)));
+  EXPECT_TRUE(std::holds_alternative<Edited>(events.at(3)));
   EXPECT_EQ(platform.speed, -1.0);
   // What an edit cannot be: a tree with other keys. The mission flies on as it was.
   EXPECT_FALSE(engine.edit(compiled(legs({9}), {{"flag", Type::Bool}})));
