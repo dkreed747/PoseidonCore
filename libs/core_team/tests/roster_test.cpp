@@ -490,7 +490,7 @@ std::optional<team::Holder> seen(const Robot& reader) {
 }
 std::ptrdiff_t warnings(const Robot& robot) {
   return std::ranges::count_if(robot.log, [](const std::string& line) {
-    return line.contains("has other operators or numbers in its authority file");
+    return line.contains("has another list of operators in its authority file");
   });
 }
 

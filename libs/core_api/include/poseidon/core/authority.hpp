@@ -12,7 +12,7 @@
 
 namespace poseidon {
 
-enum class Role : std::uint8_t { Observer, Operator, Supervisor };
+enum class Role : std::uint8_t { Observer = 0, Operator = 1, Supervisor = 2 };
 
 struct Roster {
   double lease_seconds = 10;

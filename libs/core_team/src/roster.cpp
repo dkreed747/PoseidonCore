@@ -232,8 +232,9 @@ void Roster::take(Robot& robot, const ValueId& whose, const Item& item, double s
                        who->role.empty() ? "" : ", with the role " + who->role));
       if (has_other_operators(*who)) {
         say_once(std::format(
-            "robot {} has other operators or numbers in its authority file, so who holds "
-            "control of it is known by number only. Give both robots the same",
+            "robot {} has another list of operators in its authority file: a number, a name or "
+            "a role differs. So who holds control of it is known by number only. Give both "
+            "robots the same list",
             whose.source));
       }
       robot.who = std::move(who);

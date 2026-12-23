@@ -27,7 +27,8 @@ POSEIDON_STRUCT(Path, "team.Path", latency_s)
 struct Holder {
   std::int64_t number = 0;  // in the authority file of that robot
   // Who has that number in this robot's own authority file. Empty: nobody has, or the two files are
-  // known to differ.
+  // known to differ. While the peer's `id` is empty they were not compared, and the name may be
+  // wrong.
   std::string name;
   bool operator==(const Holder&) const = default;
 };

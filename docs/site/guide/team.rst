@@ -35,11 +35,15 @@ Field           Is
   fault. What it means is up to your mission.
 - **To ask whether a peer is in reach, ask for its** ``path``. ``silent_s`` alone does not tell: by sound, with
   ten robots, half a minute without a word is nothing unusual.
-- **An ID, a name or a role may be old when** ``direct`` **is false.** Other robots pass on that a peer is there
-  what it flies and who holds control of it, and not who it is: one that has taken another role since still shows the one before.
+- **An ID, a name or a role may be old when** ``direct`` **is false.** Other robots pass on that a peer is
+  there, what it flies and who holds control of it, and not who it is: one that has taken another role since
+  still shows the one before.
 - **A holder without a name** has a number that this robot's authority file does not list, or the two files are
   known to differ, which the log says. Give all robots of a team the same list. One that has gone silent
   is still the holder, until another operator takes control.
+- **A holder's name may be wrong while** ``id`` **is empty.** The two files are compared by what a robot says of
+  itself together with its ID. A robot that is heard only through others, or over a link with small
+  frames, has not said it.
 - A robot that has never been heard is not in the list. The list is empty at the start, without links, and in
   a headless flight.
 - Two robots with one ``number`` are left out, and the log names the number.
