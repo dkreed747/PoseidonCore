@@ -3,5 +3,5 @@
 poseidon: 1
 tree: come-home
 root:
-  type: MoveToWaypoint
+  type: LocalMoveToWaypoint
   ports: { target: { north: 0, east: 0 }, depth: 0 }

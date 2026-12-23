@@ -15,7 +15,9 @@ import "google/protobuf/descriptor.proto";
 
 // The label on every request: the key of its operation, and what the Core takes.
 message Operation {
-  string key = 1;  // under poseidon/<id>/v1/
+  // Under poseidon/<id>/v1/. Never `team` or below it: those keys are kept for the values that
+  // robots share with each other (ADR 0019).
+  string key = 1;
   // In bytes, with its attachment and parameters. A larger request gets INVALID_ARGUMENT and is not
   // read, except that a stop stops all the same. A message over 16 MiB gets no answer at all: Zenoh
   // drops it.
@@ -73,7 +75,7 @@ message GetIdentityReply {
   ReplyHeader header = 1;
   bytes participant_id = 2;  // a UUID, 16 bytes
   string participant_name = 3;
-  reserved 4;  // kind
+  reserved 4;  // kind, which became the role in execution/state
   string core_version = 5;
   uint32 schema_revision = 6;  // counts the additions to v1
   uint32 forge_abi_version = 7;
@@ -488,6 +490,10 @@ message GetMissionStateReply {
   // last.
   repeated NodeStatusChanged nodes = 4;
   bool nodes_of_fallback = 5;  // that tree is the fallback tree, which tree/get does not have
+  // What this robot is to its team, such as "scout": the `role` in the file of the mission that
+  // flies, or of the fallback tree while that does. 1 to 64 letters, digits, '_' and '-'. Empty:
+  // the file has none, or nothing flies. It gives no rights: who may command is another matter.
+  string role = 6;
 }
 
 // status/summary: published every second, and at once when `state` or `fallback_active` changes.

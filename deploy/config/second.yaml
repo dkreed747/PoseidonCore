@@ -5,4 +5,4 @@ core:
   fallback: second-fallback.yaml
   max_seconds: 3600
   state: /var/lib/poseidon/state
-sim: { current: [-0.1, 0.25] }
+sim: { current: [-0.1, 0.25], geo_origin: { latitude: 41.5, longitude: -71.3 } }

@@ -99,7 +99,7 @@ that matter to someone who read them.
 | The Core waits for the platform to report its identity | `id` and `name` in the platform file | No platform reports one yet |
 | `Parallel` succeeds on all, any or a subset | On all, or on as many as `successes` says. `failures` ends it on so many failures | Decided, the counts too: ADR 0009, S2 and S5 |
 | A live edit keeps a node whose chain of parents is unchanged | It keeps every node whose path and type are still there | The Core holds each node's progress |
-| Write-conflict mode is a setting | A second write to a command key in a tick is refused, unless the first writer has ended and the next step takes over (ADR 0009, row 10b) | One rule to learn |
+| Write-conflict mode is a setting | A running node keeps its command key and a second writer is refused. The next step takes over, and so does a branch that preempts (ADR 0009, rows 10b to 10e and S1) | One rule to learn |
 | A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it becomes a constraint from the platform's plugin (ADR 0006) |
 | Typed ports from a closed type system | The value form, type descriptions with defaults and a hash, typed port members, every type in a file, on the wire and in the CLI. A position is a `marine.LocalPosition2D` | Decided: ADR 0004, build order 3 |
 | An authority model with roles | One holder of control, taken by any client | Decided: ADR 0003 |
@@ -130,5 +130,5 @@ flowchart LR
 
 ## Not built
 
-Multi-agent but for the links and their frame (ADR 0002, with links and the mesh in 0019 and the API over them in 0020), the types `set`, `map` (#40) and `expected` (#39), and build order 4 to 9 but for 6.
+Multi-agent but for the links and their frame (ADR 0002, with links and the mesh in 0019, the API over them in 0020, and roles and shared places in 0021), the types `set`, `map` (#40) and `expected` (#39), and build order 4 to 9 but for 6.
 The HoloOcean adapter was built ahead of its place, after build order 3: `plugins/holoocean`.

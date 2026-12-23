@@ -236,8 +236,8 @@ msg::TreeDefinition get(Cli& cli, std::uint32_t library_id) {
   return cli.call<msg::GetTreeReply, msg::GetTreeRequest>("tree/get", request).tree();
 }
 
-// What a watcher calls the nodes of the mission it watches, by path: `8/3` is `LoiterFor/Loiter`,
-// the type of node 8 and that of node 3 in it.
+// What a watcher calls the nodes of the mission it watches, by path: `8/3` is
+// `LoiterFor/LocalLoiter`, the type of node 8 and that of node 3 in it.
 using Types = std::map<std::string, std::string>;
 void add_types(const msg::NodeDefinition& node, const std::string& inside, Types& types) {
   const std::string type = inside + std::string{poseidon::tree_name(node.type())};
@@ -247,7 +247,7 @@ void add_types(const msg::NodeDefinition& node, const std::string& inside, Types
     add_types(child, child.path().starts_with(node.path() + "/") ? type + "/" : inside, types);
   }
 }
-// `8/3 LoiterFor/Loiter`, or the path alone of a node of a tree that no client can read: the
+// `8/3 LoiterFor/LocalLoiter`, or the path alone of a node of a tree that no client can read: the
 // fallback tree.
 std::string named(const std::string& path, const Types& types) {
   const auto type = types.find(path);
@@ -280,6 +280,9 @@ msg::GetMissionStateReply mission(Cli& cli) {
 msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::string>& names) {
   auto reply = mission(cli);
   std::cout << line(reply.summary(), names) << '\n';
+  if (!reply.role().empty()) {
+    std::cout << "its role is " << reply.role() << '\n';
+  }
   if (!reply.controller().empty()) {
     std::cout << in_control(reply.controller()) << '\n';
   }

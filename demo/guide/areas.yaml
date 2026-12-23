@@ -4,11 +4,11 @@ tree: areas
 root:
   type: Sequence
   children:
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports: { target: { north: 40, east: 0 }, depth: 5, speed: 1.5 }
     - type: DriftFor
       ports: { center: { north: 40, east: 0 }, depth: 5, radius: 8, seconds: 120 }
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports: { target: { north: 0, east: 40 }, depth: 2, speed: 1.5 }
     - type: DriftFor
       ports: { center: { north: 0, east: 40 }, depth: 2, radius: 12, seconds: 60 }

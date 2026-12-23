@@ -101,7 +101,7 @@ Drive to a waypoint, or until the battery is down to half, whichever comes first
 type: Parallel
 ports: { successes: 1, failures: 1 }
 children:
-  - type: MoveToWaypoint
+  - type: LocalMoveToWaypoint
     ports: { target: { north: 500 } }
   - type: Retry
     ports: { times: 100000 }
@@ -157,13 +157,30 @@ What `successes` does to a `Parallel` of three children:
 - A value that fails the port's check fails the node with a fault. A literal is checked when the
   mission is compiled or edited, before it flies.
   `EngineTest.APortsCheckRefusesALiteralAtCompileAndAKeysValueAtTheTick`
-- In one tick, one running node commands a key. If it ends or is stopped in that tick, the next step
-  may write the key too, and the Io gets the last value. So two survey legs in a row fly.
+- A node that commands a key has it while it runs, also in the ticks in which it writes nothing. It
+  gives the key up when it ends or is stopped, or when the command is older than its `max_age_s`. A
+  live edit leaves the key with the node that has it, unless its port is now bound to another.
+  `EngineTest.ARunningNodeKeepsItsCommandInTheTicksInWhichItWritesNothing`,
+  `EngineTest.ANodeKeepsItsCommandFromTheNodesBelowIt`,
+  `EngineTest.ANodeThatEndedHasGivenItsCommandUpInTheNextTick`,
+  `EngineTest.ANodeLosesACommandThatIsTooOldToTheNextThatWritesIt`,
+  `EngineTest.ALiveEditLeavesACommandWithTheNodeThatHasIt`,
+  `EngineTest.ALiveEditThatMovesAPortToAnotherKeyGivesTheCommandUp`
+- The next step may write the key in the tick in which the one before it ends or is stopped, and the
+  Io gets the last value. So two survey legs in a row fly.
   `EngineTest.ACommandPassesToTheNextNodeInTheTickInWhichItsWriterEnds`,
   `EngineTest.ANodeThatTookACommandOverKeepsItWhileItRuns`
-- Any other second write in a tick throws, which fails the node that made it, and the fault
-  names both nodes. Two children of a `Parallel` cannot both write one setpoint, whichever comes
-  first and also if one of them has ended.
+- A branch that preempts takes the key from the node it preempts, which is stopped in that tick if
+  the branch runs on. So under `memory: false` "battery low, drive home" takes over from the survey.
+  If the branch ends and the node runs on, the node has the key as before.
+  A node that commands a key instead of ticking its child takes it over in the same way.
+  `EngineTest.ANodeThatCommandsInsteadOfTickingItsChildTakesTheCommandOver`,
+  `EngineTest.ABranchThatPreemptsTakesTheCommandOver`,
+  `EngineTest.ABranchThatEndsLeavesTheCommandWithTheNodeThatRunsOn`,
+  `EngineTest.ABranchThatPreemptsUnderAParallelLeavesNothingToASibling`
+- Any other write to a key that a node has throws, which fails the node that made it, and the fault
+  names both nodes. Two children of a `Parallel` cannot share one setpoint, whichever comes first,
+  and also in the tick in which one of them ends. Nor can a node write a key twice in a tick.
   `EngineTest.TwoChildrenOfAParallelClashOverACommandInEitherOrder`,
   `EngineTest.ANodeThatRunsOnKeepsItsCommandUnderAnyComposite`,
   `EngineTest.ANodeCommandsAKeyOnceATickHoweverOftenItIsRun`,
@@ -218,7 +235,8 @@ flowchart LR
 | --- | --- |
 | A bound on how long one node may run | The watchdog bounds the whole tick |
 | That samples pushed together are latched together | Each key is latched alone |
-| That two running nodes which command one key in alternate ticks are refused | Only the writes of one tick are compared (#241) |
-| That a clash does not depend on the order of children, in a plugin's own composite that runs them together | While a child runs, siblings ticked after it cannot command its keys. Once it has ended, also in the tick of its write, they can. Under a `Parallel` the order does not matter |
+| That a fault tells of a step that writes and ends before a running node in one tick | Under `memory: false` the step's command is sent until the node writes again, for the step could have run on. Seen only with a behavior that writes now and then |
+| That a node above another is refused at once when it takes the key and ticks its child all the same | The child is refused at its next write |
+| That a clash does not depend on the order of children, in a plugin's own composite that runs them together | While a child runs, siblings ticked after it cannot command its keys. One ticked before it takes them, as a preempting branch does, and the child is refused at its next write if that sibling runs on. Once it has ended, also in the tick of its write, they can. Under a `Parallel` the order does not matter |
 | That a node is destroyed when its run ends | It is kept until its tree has ended. Release things in `on_stop` |
 | Progress across a restart | The Core knows only that a mission was interrupted (#35) |

@@ -29,6 +29,7 @@ What the engine promises a node is `docs/semantics.md`. This is why.
 | 10b | **D** In one tick a command passes from a node that has ended to the next one that runs, and the last write is sent. Two writes are refused while the first writer runs, or when the two are under different children of one `Parallel`. Dec 22, revises "one write a tick" | A step that was over still blocked the next until the tick ended, so two legs in a row failed. Allowing only equal values leaves a hold and then a drive failing. Starting the next child a tick later slows every check |
 | 10c | The engine knows a `Parallel` by its name, as the compiler does | A child that writes and ends in its first tick looks the same under a `Sequence`. Without this, a clash would depend on which child is listed first. A plugin's own composite that runs children together has only the check on running writers |
 | 10d | **D** When a mission fails, its last commands hold until the fallback tree writes its own, for their max age at most: 1 s for the marine keys. Dec 22 | The other way releases them, so a vehicle brakes for a tick before it turns home |
+| 10e | A branch that preempts a running node takes its key. If the branch runs on, that node is stopped in the same tick. The engine sees it by the node not having been ticked yet, with no `Parallel` between the two. For the rule itself see S1 | The engine stops a preempted node after its parent's tick. Refused, "battery low, drive home" would fail when it is needed |
 | 11 | Telemetry age counts from the tick that latched it | An input has no clock to stamp with. #87 is the node's view of it |
 | 12 | A bad sample (unknown key, command key, wrong type) is a fault at the next tick | `push` never throws into a plugin's thread |
 | 13 | A world key declared by two Ios is an error at startup | No rule to pick a winner |
@@ -57,7 +58,7 @@ What the engine promises a node is `docs/semantics.md`. This is why.
 
 | # | Question | Decision | Instead of |
 | --- | --- | --- | --- |
-| S1 | A second running node writes the command of the first, in another tick | Refused at its first write, with a fault that names the node that has the key. A running node keeps its command until it ends, is stopped, or the command is older than its max age. Not built yet: #241 | Only the writes of one tick are compared, as built until then, and two behaviors steer one vehicle in turns |
+| S1 | A second running node writes the command of the first, in another tick | Refused at its first write, with a fault that names the node that has the key. A running node keeps its command until it ends, is stopped, or the command is older than its max age | Only the writes of one tick are compared, as built until then, and two behaviors steer one vehicle in turns |
 | S2 | How a `Parallel` is told "any" or "some" | A count: `successes: 1` is any, `successes: 2` is two, left out is all | A mode by name, or a list of the children that must succeed |
 | S3 | A `successes` above the number of children that comes from a key, which the compiler cannot see | The node fails at that tick, with a fault that has both numbers | Read as all |
 | S4 | Two children end in one tick, and the first decides it | The rest are not ticked in that tick | Every child is ticked, then the results are counted |
@@ -68,7 +69,7 @@ What the engine promises a node is `docs/semantics.md`. This is why.
 | # | Question | Decision | Instead of |
 | --- | --- | --- | --- |
 | S6 | Which of two plugins that clash on a name is refused | The second in path order, the plugin folder's own files before those in folders below it, so a mounted plugin is blamed and not a shipped one. The Core does not start either way, and names both files | Refuse both, though most often only one has to change |
-| S7 | A port that is a key by default, not set by the test | No value, so a node that needs it fails with a fault, as in the Core. A test of `MoveToWaypoint` sets the position and the heading too, not the target alone | 0, so a test sets less and a node that forgot its telemetry passes |
+| S7 | A port that is a key by default, not set by the test | No value, so a node that needs it fails with a fault, as in the Core. A test of `LocalMoveToWaypoint` sets the position and the heading too, not the target alone | 0, so a test sets less and a node that forgot its telemetry passes |
 | S8 | `get` on an output that the last tick did not write | Throws, and `wrote` asks. To stop a vehicle a node stops writing, so a test must see that | The last value ever written |
 | S9 | `resume` on a node that is `Running` | No `on_stop`, as when the Core dies. For a mission that failed around the node, the test calls `stop` first | It stops the node, and a crash cannot be tested |
 | S10 | `resume` on a node that had succeeded | The next tick starts a new run, as under `repeat_on_resume` | It throws, as the Core does not tick a finished node again without that setting |

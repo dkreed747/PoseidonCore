@@ -8,7 +8,7 @@ root:
     - type: Guard
       ports: { condition: $comms.connected }
       children:
-        - type: Loiter
+        - type: LocalLoiter
           ports: { center: { north: 0, east: 10 }, depth: 0 }
     - type: Retry                 # ask again in the next tick, for as long as it says no
       ports: { times: 1000000 }

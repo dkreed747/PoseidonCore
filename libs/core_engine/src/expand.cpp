@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <regex>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -53,6 +54,7 @@ class Expander {
 
   std::expected<TreeDef, std::vector<std::string>> run(const TreeDef& mission) {
     made_.name = mission.name;
+    made_.role = mission.role;
     made_.keys = mission.keys;
     if (mission.refused) {
       return std::unexpected{std::vector{mission.refused->why}};
@@ -286,6 +288,10 @@ std::string hex(std::string_view bytes) {
     text += {kDigits.at(value / 16U), kDigits.at(value % 16U)};
   }
   return text;
+}
+bool is_name(const std::string& text) {
+  static const std::regex kName{"[A-Za-z0-9_-]{1,64}"};
+  return std::regex_match(text, kName);
 }
 std::string_view tree_name(std::string_view key) { return key.substr(0, key.find('@')); }
 
