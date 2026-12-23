@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -60,6 +61,7 @@ class Flight {
  private:
   struct Shown {
     std::string path;
+    std::string type;
     bool leaf;
     msg::NodeStatus status = msg::NODE_STATUS_UNSPECIFIED;
   };
@@ -75,7 +77,8 @@ class Flight {
   [[nodiscard]] std::uint32_t flying(const Engine& engine) const;
   void note(const Event& event);
   void note(const PhaseChanged& changed);
-  void note(msg::MissionState state, msg::MissionCause cause);
+  msg::MissionChanged& note(msg::MissionState state, msg::MissionCause cause);
+  void fail(const std::optional<Fault>& error);
 
   std::array<Shape, 2> shapes_;
   Shape edited_;
@@ -83,6 +86,7 @@ class Flight {
   msg::Summary summary_;
   std::vector<msg::PortValue> arguments_;
   msg::ChangeEventBatch batch_;
+  std::optional<msg::MissionError> error_;
   std::string commander_;
   std::string restart_note_;
   bool changed_ = false;

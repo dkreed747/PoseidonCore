@@ -673,6 +673,11 @@ TEST_F(CliTest, WatchesTheFallbackTreeWithoutTheMissionsTypes) {
   EXPECT_NE(live.find("\nnode 1 LocalMoveToWaypoint running\n"), std::string::npos) << live;
   const auto fallback = live.find("\nmission hop failed (fallback)\n");
   ASSERT_NE(fallback, std::string::npos) << live;
+  EXPECT_NE(live.find("\nmission hop failed (failed): the mission ran past its time limit\n"),
+            std::string::npos)
+      << live;
+  EXPECT_NE(done("state").find("\nthe mission failed: the mission ran past its time limit\n"),
+            std::string::npos);
   EXPECT_NE(live.find("\nnode 1 success\n", fallback), std::string::npos) << live;
   const std::string after = poseidon("watch & sleep 1; kill $!; wait $!").second;
   EXPECT_NE(after.find("\nnode 1 success\nnode 2 success\n"), std::string::npos) << after;

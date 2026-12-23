@@ -22,7 +22,7 @@ Flight::Shape Flight::shape_of(const Tree& tree) {
   Shape shape{.role = tree.role, .nodes = {}};
   shape.nodes.reserve(tree.nodes.size());
   for (const Tree::Node& node : tree.nodes) {
-    shape.nodes.push_back({.path = node.path, .leaf = node.children.empty()});
+    shape.nodes.push_back({.path = node.path, .type = node.type, .leaf = node.children.empty()});
   }
   return shape;
 }
@@ -142,6 +142,9 @@ void Flight::show(msg::GetMissionStateReply& reply) const {
   reply.set_nodes_of_fallback(told_ == 1);
   reply.set_restart_note(restart_note_);
   reply.mutable_arguments()->Assign(arguments_.begin(), arguments_.end());
+  if (error_) {
+    *reply.mutable_error() = *error_;
+  }
   for (const Shown& node : shapes_.at(told_).nodes) {
     if (node.status != msg::NODE_STATUS_UNSPECIFIED) {
       msg::NodeStatusChanged& known = *reply.add_nodes();
@@ -151,7 +154,7 @@ void Flight::show(msg::GetMissionStateReply& reply) const {
   }
 }
 
-void Flight::note(msg::MissionState state, msg::MissionCause cause) {
+msg::MissionChanged& Flight::note(msg::MissionState state, msg::MissionCause cause) {
   summary_.set_state(state);
   msg::MissionChanged& changed = *batch_.add_events()->mutable_mission();
   changed.set_state(state);
@@ -161,6 +164,19 @@ void Flight::note(msg::MissionState state, msg::MissionCause cause) {
   if (cause == msg::MISSION_CAUSE_COMMAND || cause == msg::MISSION_CAUSE_EDITED) {
     changed.set_principal(commander_);
   }
+  return changed;
+}
+
+void Flight::fail(const std::optional<Fault>& error) {
+  msg::MissionError why;
+  why.set_message(error ? as_utf8(error->what) : "a restart of the Core interrupted it");
+  if (error && error->node) {
+    const Shown& node = shapes_[0].nodes.at(*error->node);
+    why.set_node(node.path);
+    why.set_type(node.type);
+  }
+  *note(msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FAILED).mutable_error() = why;
+  error_ = std::move(why);
 }
 
 void Flight::note(const PhaseChanged& changed) {
@@ -168,16 +184,17 @@ void Flight::note(const PhaseChanged& changed) {
     note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_RESTART);
   } else if (changed.to == Phase::Mission) {
     restart_note_.clear();
+    error_.reset();
     note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_COMMAND);
   } else if (changed.to == Phase::Recovery) {
-    note(msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FAILED);
+    fail(changed.error);
     note(msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FALLBACK);
   } else if (changed.from == Phase::Mission && changed.cause == Cause::Command) {
     note(msg::MISSION_STATE_STOPPED, msg::MISSION_CAUSE_COMMAND);
+  } else if (changed.from == Phase::Mission && changed.cause == Cause::Completed) {
+    note(msg::MISSION_STATE_SUCCEEDED, msg::MISSION_CAUSE_COMPLETED);
   } else if (changed.from == Phase::Mission) {
-    const bool done = changed.cause == Cause::Completed;
-    note(done ? msg::MISSION_STATE_SUCCEEDED : msg::MISSION_STATE_FAILED,
-         done ? msg::MISSION_CAUSE_COMPLETED : msg::MISSION_CAUSE_FAILED);
+    fail(changed.error);
   }
   if (changed.to != Phase::Idle) {
     told_ = changed.to == Phase::Recovery ? 1 : 0;

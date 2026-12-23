@@ -712,7 +712,20 @@ struct Recorder {
     const bool completed = ended.cause == Cause::Completed;
     succeeded = mission && completed;
     std::cout << (mission ? "mission" : "fallback") << (completed ? " succeeded" : " failed")
-              << " after " << now << " s\n";
+              << " after " << now << " s" << why(ended) << '\n';
+  }
+
+  [[nodiscard]] std::string why(const PhaseChanged& ended) const {
+    if (!ended.error) {
+      return "";
+    }
+    std::string node;
+    if (ended.error->node) {
+      const Tree& tree = trees.at(ended.from == Phase::Recovery ? 1 : 0);
+      const Tree::Node& failed = tree.nodes.at(*ended.error->node);
+      node = std::format(": node {} ({})", failed.path, failed.type);
+    }
+    return ended.error->what.empty() ? node : node + ": " + ended.error->what;
   }
 
   void warn_unwritten() const {

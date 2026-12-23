@@ -404,6 +404,9 @@ TEST_F(ApiTest, ReportsAFailedMissionAndTheFallbackTree) {
   const msg::MissionChanged failed = watch();
   EXPECT_EQ(failed.state(), msg::MISSION_STATE_FAILED);
   EXPECT_EQ(failed.cause(), msg::MISSION_CAUSE_FAILED);
+  EXPECT_EQ(failed.error().node(), "1");
+  EXPECT_EQ(failed.error().type(), "PlatformReady");
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").error().node(), "1");
   EXPECT_EQ(watch().cause(), msg::MISSION_CAUSE_FALLBACK);
   const msg::Summary recovering =
       summary_where([](const msg::Summary& last) { return last.fallback_active(); });

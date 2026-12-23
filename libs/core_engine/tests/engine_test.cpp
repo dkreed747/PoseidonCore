@@ -1774,6 +1774,39 @@ TEST_F(EngineTest, NoFallbackFollowsASuccessAStopOrAFailedFallback) {
   EXPECT_EQ(seen<PhaseChanged>().size(), 7);
 }
 
+TEST_F(EngineTest, AFailedMissionNamesTheLowestNodeThatFailed) {
+  const auto why = [this](NodeDef root) {
+    events.clear();
+    start(std::move(root));
+    EXPECT_EQ(run(), Status::Failure);
+    const Fault error = seen<PhaseChanged>().back().error.value_or(Fault{});
+    return std::to_string(error.node.value_or(99)) + " " + error.what;
+  };
+  const NodeDef fails = fixed("failure");
+  EXPECT_EQ(why(fails), "0 ");
+  EXPECT_EQ(why(node("Sequence", {}, {fixed("success"), node("Sequence", {}, {fails})})), "3 ");
+  EXPECT_EQ(why(node("Fallback", {}, {fails, fails})), "2 ");
+  EXPECT_EQ(why(node("Parallel", {{"successes", std::int64_t{1}}},
+                     {node("Sequence", {}, {go_to(0.3), fails}), fails})),
+            "3 ");
+  EXPECT_EQ(why(node("Sequence", {}, {fixed("success"), fixed("throw")})), "2 boom; fixed stopped");
+  EXPECT_EQ(why(node("Clumsy", {{"runs", false}, {"breaks", true}})),
+            "0 the real reason; dropped it");
+
+  start(go_to(0.1));
+  EXPECT_EQ(run(), Status::Success);
+  EXPECT_FALSE(seen<PhaseChanged>().back().error);
+
+  engine.set_fallback(compiled(node("Sequence", {}, {fixed("success"), fixed("throw")})));
+  events.clear();
+  start(fails);
+  EXPECT_EQ(tick(), Status::Failure);
+  const std::vector<PhaseChanged> changes = seen<PhaseChanged>();
+  ASSERT_EQ(changes.size(), 3);
+  EXPECT_EQ(changes[1].error.value_or(Fault{}).node, 0);
+  EXPECT_EQ(changes[2].error.value_or(Fault{}).node, 2);
+}
+
 TEST_F(EngineTest, AMissionPastItsTimeLimitIsStoppedAndHasFailed) {
   engine.set_time_limit(1);
   engine.set_fallback(compiled(go_to(-5)));
@@ -1781,6 +1814,9 @@ TEST_F(EngineTest, AMissionPastItsTimeLimitIsStoppedAndHasFailed) {
   EXPECT_EQ(run(), Status::Failure);
   EXPECT_NEAR(platform.pos, 1.1, 0.15);
   EXPECT_TRUE(faulted("time limit"));
+  const Fault error = seen<PhaseChanged>().back().error.value_or(Fault{.node = 99, .what = {}});
+  EXPECT_FALSE(error.node);
+  EXPECT_EQ(error.what, "the mission ran past its time limit");
   EXPECT_TRUE(faulted("stop 2"));
   EXPECT_EQ(run(30), Status::Running);
   EXPECT_LT(platform.pos, -1);

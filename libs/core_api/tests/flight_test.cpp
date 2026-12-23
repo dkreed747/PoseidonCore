@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <stdexcept>
@@ -343,6 +344,38 @@ TEST_F(FlightTest, TellsOfAFailureThatNoFallbackTreeFollows) {
   EXPECT_EQ(batch.events(batch.events_size() - 1).mission().cause(), msg::MISSION_CAUSE_FAILED);
   EXPECT_EQ(flight.summary().state(), msg::MISSION_STATE_FAILED);
   EXPECT_FALSE(flight.summary().fallback_active());
+}
+
+TEST_F(FlightTest, SaysWhyTheMissionFailed) {
+  const auto told = [this] {
+    msg::GetMissionStateReply reply;
+    flight.show(reply);
+    return reply;
+  };
+  start(5);
+  tick();
+  EXPECT_FALSE(told().has_error());
+  Leg::faulty = true;
+  Leg::what = "leg \xEB";
+  const auto batch = tick(Status::Failure);
+  const auto failed = std::ranges::find_if(batch.events(), [](const msg::ChangeEvent& event) {
+    return event.mission().cause() == msg::MISSION_CAUSE_FAILED;
+  });
+  ASSERT_NE(failed, batch.events().end());
+  const msg::MissionError& error = failed->mission().error();
+  EXPECT_EQ(error.node(), "2");
+  EXPECT_EQ(error.type(), "Leg");
+  EXPECT_EQ(error.message(), "leg ?");
+  tick(Status::Failure);
+  EXPECT_EQ(told().error().SerializeAsString(), error.SerializeAsString());
+  start(5);
+  tick();
+  EXPECT_FALSE(told().has_error());
+
+  engine.stop();
+  EXPECT_TRUE(engine.fall_back({.name = "lost", .restarts = 1}));
+  tick();
+  EXPECT_EQ(told().error().message(), "a restart of the Core interrupted it");
 }
 
 }  // namespace
