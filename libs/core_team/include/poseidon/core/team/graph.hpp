@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -69,14 +70,25 @@ class Graph {
     std::map<std::uint8_t, Item> passed_on;
   };
 
+  struct Direction {
+    std::uint8_t from = 0;
+    std::uint8_t to = 0;
+    auto operator<=>(const Direction&) const = default;
+  };
+
   static ValueId id_of(std::uint8_t source, const Told& told);
   void renew(double now);
   void find_ways();
+  void doubt_where_worse(std::uint8_t robot, const Ears& before);
+  bool believe(std::uint8_t hearer);
+  [[nodiscard]] std::optional<Ear> ear_of(Direction direction, const Ear& said) const;
   [[nodiscard]] bool is_needed(OwnLink link, std::uint8_t source, const Told& told) const;
 
   std::uint8_t number_;
   std::map<std::uint8_t, Told> told_;
   std::map<OwnLink, Link> links_;
+  std::map<std::uint8_t, std::uint8_t> heard_on_;
+  std::map<Direction, double> doubted_until_;
   std::set<std::uint8_t> in_force_;
   Ways ways_;
 };

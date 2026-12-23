@@ -1,6 +1,7 @@
 #include "poseidon/core/team/graph.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <set>
 #include <utility>
 #include <variant>
@@ -32,16 +33,20 @@ bool Graph::set_heard(OwnLink link, const Ears& robots, double now) {
   Ears best;
   for (const auto& [own, each] : links_) {
     for (const auto& [robot, ear] : each.hears) {
-      Ear& least = best.try_emplace(robot, ear).first->second;
-      least = std::min(least, ear);
+      const auto [least, is_first] = best.try_emplace(robot, ear);
+      if (is_first || ear < least->second) {
+        least->second = ear;
+        heard_on_[robot] = link_in_frame(own);
+      }
     }
   }
   Ears& hears = told_.at(number_).beacon.hears;
   if (hears == best) {
     return false;
   }
-  hears = std::move(best);
+  std::swap(hears, best);
   renew(now);
+  doubt_where_worse(number_, best);
   find_ways();
   return true;
 }
@@ -55,13 +60,17 @@ void Graph::renew(double now) {
 bool Graph::take(std::uint8_t from, const Item& item, Beacon beacon, double written) {
   const auto& whose = std::get<ValueId>(item.id);
   Told& told = told_[whose.source];
-  const bool is_changed = told.from == 0 || told.beacon != beacon;
+  const bool says_other = told.from == 0 || told.beacon != beacon;
+  const Ears before = std::move(told.beacon.hears);
   told = {.beacon = std::move(beacon),
           .run = whose.run,
           .sequence = whose.sequence,
           .written = written,
           .hops = static_cast<std::uint8_t>(item.hops - 1),
           .from = from};
+  doubt_where_worse(whose.source, before);
+  const bool is_believed_again = believe(whose.source);
+  const bool is_changed = says_other || is_believed_again;
   if (is_changed) {
     find_ways();
   }
@@ -70,6 +79,9 @@ bool Graph::take(std::uint8_t from, const Item& item, Beacon beacon, double writ
 
 bool Graph::forget(std::uint8_t robot) {
   const bool was_told = told_.erase(robot) > 0;
+  std::erase_if(doubted_until_, [&](const auto& each) {
+    return each.first.from == robot || each.first.to == robot;
+  });
   find_ways();
   return was_told;
 }
@@ -128,6 +140,41 @@ const Beacon* Graph::told_by(std::uint8_t robot) const {
   return told == told_.end() ? nullptr : &told->second.beacon;
 }
 
+void Graph::doubt_where_worse(std::uint8_t robot, const Ears& before) {
+  constexpr double kHearerNoticesWithin = 4;
+  const Told& told = told_.at(robot);
+  for (const auto& [other, ear] : before) {
+    const auto now = told.beacon.hears.find(other);
+    const bool is_worse =
+        now == told.beacon.hears.end() || (now->second.link != ear.link && now->second > ear);
+    const double until = told.written + (kHearerNoticesWithin * cost_of(ear.cost));
+    const auto hearer = told_.find(other);
+    if (is_worse && hearer != told_.end() && hearer->second.written <= until) {
+      doubted_until_[{.from = robot, .to = other}] = until;
+    }
+  }
+}
+
+bool Graph::believe(std::uint8_t hearer) {
+  const double written = told_.at(hearer).written;
+  return std::erase_if(doubted_until_, [&](const auto& each) {
+           return each.first.to == hearer && written > each.second;
+         }) > 0;
+}
+
+std::optional<Ear> Graph::ear_of(Direction direction, const Ear& said) const {
+  if (!doubted_until_.contains(direction)) {
+    return said;
+  }
+  const Ears& back = told_.at(direction.from).beacon.hears;
+  const auto ear = back.find(direction.to);
+  if (ear == back.end()) {
+    return std::nullopt;
+  }
+  return Ear{.cost = ear->second.cost,
+             .link = direction.from == number_ ? heard_on_.at(direction.to) : said.link};
+}
+
 void Graph::find_ways() {
   in_force_ = {number_};
   std::map<std::uint8_t, Ears> heard_by;
@@ -135,7 +182,9 @@ void Graph::find_ways() {
     const std::uint8_t hearer = next.back();
     next.pop_back();
     for (const auto& [speaker, ear] : told_.at(hearer).beacon.hears) {
-      heard_by[speaker].emplace(hearer, ear);
+      if (const auto real = ear_of({.from = speaker, .to = hearer}, ear)) {
+        heard_by[speaker].emplace(hearer, *real);
+      }
       if (told_.contains(speaker) && in_force_.insert(speaker).second) {
         next.push_back(speaker);
       }

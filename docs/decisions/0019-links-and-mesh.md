@@ -90,7 +90,7 @@ class Link {
 | 10 | Routes | The shortest path on that graph. It is one function, from graph and destination to the next neighbour, so a better method can replace it |
 | 11 | Flapping | A cost is one of 16 steps: 0.2 s, and each 1.8 times the last. It moves to the nearest step when the measure is off by more than three quarters of a step, a factor of 1.55. The time on the way is averaged like the loss, a tenth from each new frame, so that single late frames do not move it. Its own Core plans with the same step as everybody else. No Core holds on to an old route by itself: two that did could send a value back and forth |
 | 12 | One carrier | A frame names the neighbour that must carry it on. Whoever hears it may use it, nobody else passes it on. So two scouts do not both send one contact to the UUV |
-| 13 | A lost link | Nothing heard for three of the peer's turns, and at least 3 s, as a busy machine may hold up a fast link. Anything heard is a sign of life. Its loss is kept, and a gap counts for three missed frames at most, so a robot that was away for an hour looks good again after about 90 s by sound, and one that starts again within 3 s has a loss of 24% at first. With 20 for a gap that was 79%. A link that really loses 70% measures 56% so, which keeps the order right. Forgetting the loss was tried: by sound three misses in a row are common, each wiped the evidence, and a link that loses 70% measured 10% |
+| 13 | A lost link | Nothing heard for three of the peer's turns, and at least 3 s, as a busy machine may hold up a fast link. A link that loses frames gets more turns: as many as its measured loss leaves empty once in 100,000 times, so 5 at one in ten, 8 at one in four and 17 at one half (#494). Before it was three for all, and by sound with half of the frames lost a robot two hops away was out of reach half of the time. Anything heard is a sign of life. Its loss is kept, and a gap counts for three missed frames at most, so a robot that was away for an hour looks good again after about 90 s by sound, and one that starts again within 3 s has a loss of 24% at first. With 20 for a gap that was 79%. A link that really loses 70% measures 56% so, which keeps the order right. Forgetting the loss was tried: by sound three misses in a row are common, each wiped the evidence, and a link that loses 70% measured 10% |
 | 14 | No path | **D** The Core keeps the newest copy of each value that a peer it knows of reads, and hands it on when it meets that peer, or one with a path to it. Copies use only room that nothing else wants, and their number is capped |
 | 15 | Expiry | **D** Decides what a plain binding reads and what is sent later, not what is kept. Replaces ADR 0002's rule for store-and-forward |
 | 16 | Newest | By age where that is clear. Where the rounding of the ages leaves a doubt, by sequence number within one run of the source, and between two runs the newer run, whose number is in the frame. So neither a robot that restarts nor one whose numbers turned over while it was away is ignored. A copy already seen is dropped, and hops are limited. See "The frame" |
@@ -108,8 +108,8 @@ Decided after a second prototype. Rows 29, 30, 32 and 34 to 36 are built (#470, 
 | # | Call | Decision |
 | --- | --- | --- |
 | 29 | A direction of a link | **D** Counts on its own: it costs what its hearer says, and that nothing comes back over it is fine. Before, both directions cost what the worse end said, and there was no edge unless each had said that it hears the other (#471) |
-| 30 | Whose word counts | That of every robot whose words can still get here, by any way. So a robot that dies is noticed as in row 13, and row 35 brings a newer word of the others, so no new time limit is needed. A link that breaks both ways is noticed later than before, which has to be solved (#471, #494) |
-| 31 | A silent robot | **D** Its mission asks for it with a node, for all links to the team and for some time at most. It says so in a last beacon. The others then send to it by that word, and nothing through it. Silence ends with the mission, so a fallback tree speaks unless it asks for silence too (#472) |
+| 30 | Whose word counts | That of every robot whose words can still get here, by any way. So a robot that dies is noticed as in row 13, and row 35 brings a newer word of the others, so no new time limit is needed. One exception: when a robot no longer hears another, or only by a link that costs more, what that one said before of hearing it is in doubt. Until a newer word of it, both directions cost what the first one says, as in the two-way rule. A word is newer when it was written later than the loss by four times what the link cost, as the other may notice it a little later. So a link that breaks both ways is noticed as in row 13, and no byte of the frame moves (#471, #494) |
+| 31 | A silent robot | **D** Its mission asks for it with a node, for all links to the team and for some time at most. It says so in a last beacon. The others then send to it by that word, which is not in doubt as in row 30, and nothing through it. Silence ends with the mission, so a fallback tree speaks unless it asks for silence too (#472) |
 | 32 | How a link learns of it | `next_frame` gives no bytes, and the link sends nothing. That keeps the Core quiet and not the hardware: a modem may answer pings, and a network acknowledges. **D** True radio silence is the platform's job |
 | 33 | A command to a silent robot | **D** Is sent, and shown as "Sent, not confirmed: the robot is silent". A stop thins out to one turn in eight, as in ADR 0020 row 23 (#472) |
 | 34 | Which link | A frame says on which of its sender's links it is, by the place of its name in the alphabet: 0, 1, 2, and 3 for all the others. A beacon says for each neighbour on which of its links it was heard, the cheapest. So a sender knows the link that works, and one numbered 3 uses all that share the number |
@@ -291,10 +291,40 @@ Rows 29, 30, 34 and 35 as built (#471), with teams on a simulated clock (`graph_
 | Pass beacons on also to a robot that is heard and has not said that it hears this one | One that never hears made five others, on a slow link, pass on 1185 beacons in 1200 frames | It falls under row 35: 180, after the values, and their own beacons go out 1140 times in place of 450 |
 | Sixteen robots meet for the first time by sound, one frame in five lost | On one link 1442 s, before 2870 s. In two groups with one robot in both 1646 s, before 1694 s. In two groups without any value 687 s, before 387 s: the links take two bytes, so a beacon no longer fits beside the empty list of topics | Left, as that list goes away with #171 |
 | A robot dies, two hops by sound | Known after 79 s on average, before 67 s. Without values 34 s, as before | Row 30 |
-| Radio breaks both ways and sound is left. How long until the way goes by sound | Before 3 s, as each robot's own ears decided. Now it waits for a newer word of the other, by sound: 39 s where the two hear each other, 134 s through a third robot. Beacons that are passed on take the dead link first until then, and `latency_s` is wrong | #494, before a value picks its link (#171) |
-| What a robot said before it was no longer heard counts no more | Through a third robot 3 s again, a dive as slow as before. With 70% loss in one direction 334 changes of a way in 30 minutes, against 18 | Not taken (#494) |
+| Radio breaks both ways and sound is left. How long until the way goes by sound | Before 3 s, as each robot's own ears decided. Now it waits for a newer word of the other, by sound: 39 s where the two hear each other, 134 s through a third robot. Beacons that are passed on take the dead link first until then, and `latency_s` is wrong | Solved in #494: "What a link lost both ways taught" |
+| What a robot said before it was no longer heard counts no more | Through a third robot 3 s again, a dive as slow as before. With 70% loss in one direction 334 changes of a way in 30 minutes, against 18 | Not taken as it was. Taken in #494 with two changes |
 | A beacon that says something new goes first in every second frame | With loss there is always news. Values led in 26% of the frames, before 75%, and a beacon that said nothing new could wait for good | Not taken |
 | The same in one frame of four, with a turn of its own | No beacon waits longer than five frames beside four others. Values lead in 62% of the frames with one in five lost, and in half where a robot is in two groups. Sixteen robots meet after 659 s on one link and 807 s in two groups, or 549 s without values. A death over two hops is known after 45 s, a dive after 16 s, a break with the way left through a third robot after 70 s | Row 36 |
+
+## What a link lost both ways taught
+
+Row 30's exception and row 13's turns as built (#494), with teams on a simulated clock. A frame arrives after its time on the way. By sound a frame has 32 bytes and a turn is 9.6 s, and each robot has a value to send. Before is #471.
+
+| How long the dead radio is still taken for the best way, 40 breaks, mean and worst | Two-way rule | Before | Now |
+| --- | --- | --- | --- |
+| A dive: both hear each other by sound | 3 s, 3 s | 23 s, 42 s | 3 s, 3 s |
+| The way left goes through a third robot | 3 s, 3 s | 90 s, 118 s | 3 s, 3 s |
+| The radio lost one frame in five before | 3 s, 3 s | 23 s, 42 s | 4 s, 7 s |
+| It lost one in two | 3 s, 3 s | 23 s, 57 s | 8 s, 10 s |
+
+The tries ran with frames that arrive at once, which moves these numbers a little.
+
+| Tried | Seen | So |
+| --- | --- | --- |
+| Doubt what was said before the loss, and have no way in its place | After a dive the other is out of reach until its next word by sound | The one that lost the link still hears the other by sound. That it is heard there too is the best guess, and the other's next word confirms or corrects it |
+| The same with that guess, and a link lost after three turns whatever its loss | A dive 3 s. With 70% loss in one direction 322 changes of a way in 30 minutes, against 17: three to six empty turns are common there, and each started a doubt | How long a silence means something depends on the loss |
+| Remember for 10 minutes that a doubt was wrong, and have none meanwhile | 23 changes. But a radio that loses half of its frames is always in that state, so a dive from it took 20 s again, and 95 s through a third robot | Not taken |
+| More turns the more a link loses, 1 in 1,000, 10,000 and 100,000 by chance | 49, 25 and 17 changes | 1 in 100,000. Over 40 teams 16 changes, before 18, and with 50% loss 85, before 120 |
+| Any word that is written after the loss ends the doubt | Where a radio loses half of its frames the two notice up to some seconds apart. A word from between still names the dead radio, and it was taken for up to 47 s | Four times what the link cost |
+
+What it costs:
+
+- A robot that dies behind a link with loss is noticed later. Over two hops by radio 4.4 s in place of 3.3 s with one frame in five lost, and 8 s in place of 3 s with half. By sound 86 s in place of 67 s, and 169 s in place of 62 s. In return such a robot is no longer taken for lost while it lives: with half of the frames lost by sound it was out of reach for 48% of the time, now for 2.5%. Without loss nothing changes.
+- Where only one direction breaks, the one that is left is not used until its hearer says again that it works: 55 s on average where that word comes by sound and values wait too, 10 s where none do.
+- From 80% loss in one direction on there are more changes than before: 10 in 30 minutes, before 1, and 36 with 90%, before none, as the average of the loss does not get above three in four.
+- For about half a second after a break further on, two robots can each take the other for the way. The two-way rule had that too.
+
+What it also brings: a robot whose transmitter dies and that hears just one other by sound learns it after 33 s with three robots, before 109 s, and after 84 s with eight, before 39 minutes.
 
 ## What a mission reads of its team
 

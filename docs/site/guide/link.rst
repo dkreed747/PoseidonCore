@@ -118,8 +118,8 @@ may come. Each begins with the name of the link, and the last three come once:
    * - The Core says
      - What it means, and what to change
    * - ``no longer hears robot 3``
-     - Three of your ``turn_s`` passed in silence, and at least 3 s. That is normal for a robot out of
-       reach. If it comes and goes all the time, ``turn_s`` is shorter than that robot's turns
+     - Three of your ``turn_s`` passed in silence, more where frames are lost, and at least 3 s. That is
+       normal for a robot out of reach. If it comes and goes all the time, ``turn_s`` is shorter than that robot's turns
    * - ``got 64 bytes that are no frame of this version``
      - Your link changes frames on the way, or adds to them. Or the other Core is of another version
    * - ``hears itself, or another robot with its number 2``
