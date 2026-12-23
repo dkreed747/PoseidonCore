@@ -1,6 +1,8 @@
 #include "poseidon/core/team/team.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <format>
@@ -16,7 +18,6 @@
 
 namespace poseidon {
 namespace {
-
 // The `type` of an entry, taken out of its settings.
 const LinkManifest& taken_type(const Registry& registry, Settings& settings) {
   std::string known;
@@ -44,11 +45,30 @@ void check(const Capacity& capacity) {
 }
 }  // namespace
 
+struct Team::Shared {
+  Shared(const Registry& registry, team::Self self, const Log& log)
+      : roster{registry, std::move(self), log} {}
+  [[nodiscard]] static double now() {
+    return std::chrono::duration<double>{std::chrono::steady_clock::now().time_since_epoch()}
+        .count();
+  }
+  std::mutex mutex;
+  team::Roster roster;
+};
+
 // One link and the Core's side of it.
 class Team::Edge final : public Mesh {
  public:
-  Edge(std::string name, std::uint8_t number, Log log)
-      : name_{std::move(name)}, number_{number}, log_{std::move(log)} {}
+  Edge(Shared& shared, std::string name, std::uint8_t number, Log log)
+      : shared_{&shared}, name_{std::move(name)}, number_{number}, log_{std::move(log)} {}
+  Edge(const Edge&) = delete;
+  Edge& operator=(const Edge&) = delete;
+  Edge(Edge&&) = delete;
+  Edge& operator=(Edge&&) = delete;
+  ~Edge() override {
+    made_ = nullptr;
+    link_.reset();
+  }
 
   void open(const LinkManifest& manifest, const Settings& settings) {
     link_ = manifest.make(*this, settings);
@@ -56,17 +76,25 @@ class Team::Edge final : public Mesh {
       throw std::invalid_argument("was not made by its plugin");
     }
     check(link_->capacity());
+    made_ = link_.get();
   }
 
-  // Only that this robot is there: what a frame carries comes with the beacon (#50).
   std::vector<std::byte> next_frame() override {
-    const std::scoped_lock lock{mutex_};
-    return encode(team::Frame{.sender = number_, .count = ++count_, .items = {}});
+    const Link* link = made_;
+    const std::size_t room = link == nullptr ? 0 : link->capacity().frame;
+    const std::scoped_lock lock{mutex_, shared_->mutex};
+    team::Frame frame{.sender = number_, .count = ++count_, .items = {}};
+    if (room != 0) {
+      frame.items = shared_->roster.next_items(Shared::now(), turn_, room);
+    }
+    return encode(frame);
   }
 
   void hear(std::span<const std::byte> frame) override {
     // No link of this Core or another has a frame of more than the most, so that is not read.
     const auto heard = frame.size() > team::kMostFrame ? std::nullopt : team::decode(frame);
+    const Link* link = made_;
+    const double air_s = link == nullptr ? 0 : link->capacity().air_s;
     const std::scoped_lock lock{mutex_};
     if (!heard) {
       if (!std::exchange(said_noise_, true)) {
@@ -81,6 +109,11 @@ class Team::Edge final : public Mesh {
                          number_));
       }
       return;
+    }
+    if (link != nullptr) {
+      const double sent = Shared::now() - std::max(0.0, air_s);
+      const std::scoped_lock both{shared_->mutex};
+      shared_->roster.hear(*heard, sent);
     }
     const auto [found, first] =
         neighbours_.try_emplace(heard->sender, Neighbour{.count = heard->count, .loss = 0});
@@ -113,18 +146,22 @@ class Team::Edge final : public Mesh {
   }
 
  private:
+  Shared* shared_;
   std::string name_;
   std::uint8_t number_;
   Log log_;
   mutable std::mutex mutex_;
   std::uint8_t count_ = 0;
+  team::Turn turn_;
   bool said_noise_ = false;  // each is said once, not for every frame
   bool said_echo_ = false;
   std::map<std::uint8_t, Neighbour> neighbours_;
+  std::atomic<const Link*> made_{nullptr};
   std::unique_ptr<Link> link_;  // last, so its threads end before what they call
 };
 
-Team::Team(const Registry& registry, const Settings& links, std::uint8_t number, const Log& log) {
+Team::Team(const Registry& registry, const Settings& links, const team::Self& self, const Log& log)
+    : shared_{std::make_unique<Shared>(registry, self, log)} {
   for (const auto& [name, entry] : links) {
     try {
       Settings settings;
@@ -136,7 +173,7 @@ Team::Team(const Registry& registry, const Settings& links, std::uint8_t number,
         }
       }
       const LinkManifest& manifest = taken_type(registry, settings);
-      edges_.emplace(name, std::make_unique<Edge>(name, number, log))
+      edges_.emplace(name, std::make_unique<Edge>(*shared_, name, self.number, log))
           .first->second->open(manifest, settings);
     } catch (const std::exception& error) {
       throw std::invalid_argument(std::format("link '{}': {}", name, error.what()));
@@ -144,6 +181,22 @@ Team::Team(const Registry& registry, const Settings& links, std::uint8_t number,
   }
 }
 Team::~Team() = default;
+
+void Team::tell_role(const std::string& role) {
+  const std::scoped_lock lock{shared_->mutex};
+  shared_->roster.set_role(role);
+}
+
+void Team::tell(std::string_view key, const Value& value) {
+  const double now = Shared::now();
+  const std::scoped_lock lock{shared_->mutex};
+  shared_->roster.tell(key, value, now);
+}
+
+std::vector<team::Heard> Team::last_of(const team::Wanted& wanted) const {
+  const std::scoped_lock lock{shared_->mutex};
+  return shared_->roster.last_of(wanted, Shared::now());
+}
 
 std::map<std::uint8_t, Team::Neighbour> Team::heard(std::string_view link) const {
   const auto found = edges_.find(link);

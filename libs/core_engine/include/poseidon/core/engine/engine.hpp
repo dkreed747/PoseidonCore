@@ -146,6 +146,7 @@ class Engine final : public Ingest {
   void fault(std::string what) { events_.emplace_back(Fault{.node = {}, .what = std::move(what)}); }
   // What the next tick will tick, and for which mission.
   [[nodiscard]] const Mission& mission() const { return mission_; }
+  [[nodiscard]] std::string role() const { return active() ? tree_.role : ""; }
   // A mission or the fallback tree will be ticked next.
   [[nodiscard]] bool active() const { return mission_.phase != Phase::Idle; }
 

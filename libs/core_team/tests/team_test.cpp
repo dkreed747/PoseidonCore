@@ -28,7 +28,7 @@ struct Wire : Link {
 
 struct TeamTest : testing::Test {
   TeamTest() {
-    Wire::can = {.frame = 32, .turn_s = 1, .air_s = 0};
+    Wire::can = {.frame = 1400, .turn_s = 1, .air_s = 0};
     registry.add(LinkManifest{
         .name = "wire", .description = "", .make = [this](Mesh& mesh, const Settings& settings) {
           auto made = std::make_unique<Wire>(mesh, settings);
@@ -37,8 +37,11 @@ struct TeamTest : testing::Test {
         }});
   }
   std::unique_ptr<Team> make(const Settings& links, std::uint8_t number = 1) {
-    return std::make_unique<Team>(registry, links, number,
-                                  [this](const std::string& line) { log.push_back(line); });
+    return std::make_unique<Team>(
+        registry, links,
+        team::Self{
+            .number = number, .id = Id{.bytes = {number}}, .name = "auv" + std::to_string(number)},
+        [this](const std::string& line) { log.push_back(line); });
   }
   std::string refusal(const Settings& links) {
     try {
@@ -87,7 +90,27 @@ TEST_F(TeamTest, HearsARobotOverTheLinkItSpeaksOn) {
   EXPECT_EQ(one->heard("rf").size(), 1);
   EXPECT_TRUE(one->heard("rf").contains(2));
   EXPECT_TRUE(one->heard("sound").empty());
-  EXPECT_EQ(log, std::vector<std::string>{"link rf: hears robot 2"});
+  EXPECT_EQ(log, (std::vector<std::string>{"robot 2 is auv2", "link rf: hears robot 2"}));
+}
+
+TEST_F(TeamTest, AValueCrossesALinkWithItsTimeOnTheWay) {
+  registry.add(IoManifest{.name = "fake",
+                          .description = "",
+                          .telemetry = {shared(telemetry("example.level", Type::Float, "", 5))},
+                          .commands = {},
+                          .make = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
+                            return std::make_unique<Io>();
+                          }});
+  Wire::can.air_s = 60;
+  const auto one = make({{"rf", kWire}});
+  const auto two = make({{"rf", kWire}}, 2);
+  two->tell_role("scout");
+  two->tell("example.level", 7.0);
+  wires[0]->mesh->hear(wires[1]->mesh->next_frame());
+  const auto all = one->last_of({.role = "scout", .key = "example.level"});
+  ASSERT_EQ(all.size(), 1);
+  EXPECT_EQ(all[0].value->as<double>(), 7);
+  EXPECT_NEAR(all[0].age, 60, 1);
 }
 
 TEST_F(TeamTest, SaysOnceWhatItCannotUse) {

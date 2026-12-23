@@ -174,7 +174,7 @@ What `successes` does to a `Parallel` of three children:
   `PeersTest.ARobotOutOfReachFailsTheNodeThatNeedsItWithoutAFault`,
   `PeersTest.AMissionThatFailsForWantOfAPeerSaysSoOnce`
 - No key or port of an Io, a mission or a subtree has a name that starts with `peer.`.
-  `PeersTest.NothingElseHasTheNameOfAPeersKey`, `Registry.RejectsDuplicateAndUnusableIo`
+  `Mission.NoKeyOrPortHasTheNameOfAnotherRobotsKey`, `Registry.RejectsDuplicateAndUnusableIo`
 - `port.sample(ctx)` tells the two apart, and gives a value's age and the tick it was written in.
   A command counts as never written once the tree that wrote it has ended, unless the fallback
   tree follows. A key that a resumed mission gets back counts as written when the mission resumes.

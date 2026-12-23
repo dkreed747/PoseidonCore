@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -eu
+core=$1
+cli=$2
+cd "$3"
+rm -rf ./*.log rf cut
+trap 'kill -9 $(jobs -p) 2>/dev/null || true; cat ./*.log' EXIT
+
+serve() { ZENOH_CONFIG=$PWD/$1.json5 "$core" "$1.yaml" >"$1.log" 2>&1 & }
+ask() { ZENOH_CONFIG=$PWD/client$1.json5 "$cli" "${@:2}"; }
+says() {
+  for _ in $(seq 100); do
+    if [ "$(grep -cx "$3" "$1.log")" -ge "$2" ]; then return; fi
+    sleep 0.1
+  done
+  echo "$1 did not say $2 times: $3"
+  exit 1
+}
+
+serve 1
+serve 2
+says 1 1 "serving .*"
+says 2 1 "serving .*"
+ask 1 take
+ask 2 take
+ask 2 start chase
+says 2 1 "valve 2"
+says 2 1 "robot 1 is auv1"
+says 2 1 "no robot has the role 'scout'. Heard so far: auv1 (no role)"
+ask 1 start scout
+says 2 1 "robot 1 is auv1, with the role scout"
+says 2 1 "valve 7"
+
+mv rf cut
+says 2 2 "valve 2"
+ask 2 state | tee /dev/stderr | grep -q "chase running.* 0 faults"
+mv cut rf
+says 2 2 "valve 7"
+
+ask 1 stop
+says 2 2 "robot 1 is auv1"
+says 2 3 "valve 2"
+ask 1 state | tee /dev/stderr | grep -q " 0 faults"
+ask 2 state | tee /dev/stderr | grep -q "chase running.* 0 faults"
+if grep -E "auv|robot|link|rf" trees/chase.yaml; then exit 1; fi
