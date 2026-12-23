@@ -21,7 +21,6 @@ using namespace poseidon;
 using marine::LocalPosition2D;
 using Floats = std::vector<double>;
 
-// The behaviors and the simulator, loaded as the Core loads them, under the real engine.
 struct Behaviors : testing::Test {
   explicit Behaviors(const std::vector<const char*>& directories = {SIM_DIR, PLUGIN_DIR}) {
     for (const char* directory : directories) {
@@ -30,7 +29,6 @@ struct Behaviors : testing::Test {
     add_composites(registry);
   }
 
-  // Starts a one-node mission in an ocean with the given settings.
   void start(std::string type, std::map<std::string, Binding, std::less<>> ports,
              const Settings& ocean = {}) {
     start(NodeDef{.type = std::move(type), .ports = std::move(ports), .children = {}}, ocean);
@@ -52,7 +50,6 @@ struct Behaviors : testing::Test {
     ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
     engine->start(*std::move(tree));
   }
-  // Ticks at 10 Hz for `seconds`, or until the mission ends. `each` sees every tick.
   template <class Each = void (*)()>
   std::optional<Status> run(double seconds, Each each = [] {}) {
     std::optional<Status> status = Status::Running;
@@ -67,14 +64,13 @@ struct Behaviors : testing::Test {
   [[nodiscard]] T at(const std::string& key) const {
     return from_value<T>(seen.at(key));
   }
-  // Metres over the ground from the vehicle to a point.
   [[nodiscard]] double range(const LocalPosition2D& point) const {
     const auto here = at<LocalPosition2D>("nav.position");
     return std::hypot(point.north - here.north, point.east - here.east);
   }
 
   Registry registry;
-  std::map<std::string, Value, std::less<>> seen;  // the latest value written to each key
+  std::map<std::string, Value, std::less<>> seen;
   std::vector<std::string> faults;
   std::unique_ptr<Engine> engine;
   int ticks = 0;
@@ -83,24 +79,21 @@ struct Behaviors : testing::Test {
 constexpr double kDegree = std::numbers::pi / 180;
 constexpr double kTurn = 2 * std::numbers::pi;
 
-// A torpedo: below 0.7 m/s it neither turns nor dives, and its tightest circle is 8 m.
 Settings torpedo(double current) {
   return {{"min_speed", 0.7}, {"yaw_rate", 0.0873}, {"current", Floats{0, current}}};
 }
 
 TEST_F(Behaviors, MoveToWaypointArrivesAcrossACurrentAndAtDepth) {
   const LocalPosition2D target{.north = 50, .east = 30};
-  start("LocalMoveToWaypoint",
-        {{"target", target}, {"depth", 5.0}, {"speed", 2}},  // an int literal is a float
+  start("LocalMoveToWaypoint", {{"target", target}, {"depth", 5.0}, {"speed", 2}},
         {{"current", Floats{0, 0.3}}});
   EXPECT_EQ(run(1), Status::Running);
-  // Up-current of the bearing of 31 degrees, by asin(0.3 cos(31) / 2).
   EXPECT_NEAR(at<double>("autopilot.yaw"), (31 - 7.4) * kDegree, 0.2 * kDegree);
   EXPECT_EQ(at<double>("autopilot.speed"), 2);
   EXPECT_EQ(at<double>("autopilot.depth"), 5);
 
   EXPECT_EQ(run(120), Status::Success);
-  EXPECT_LT(ticks, 400);  // 58 m at 2 m/s, plus the turn
+  EXPECT_LT(ticks, 400);
   EXPECT_LE(range(target), 2);
   EXPECT_NEAR(at<double>("nav.depth"), 5, 2);
   EXPECT_EQ(faults, std::vector<std::string>{});
@@ -109,7 +102,7 @@ TEST_F(Behaviors, MoveToWaypointArrivesAcrossACurrentAndAtDepth) {
 TEST_F(Behaviors, MoveToWaypointWaitsOverTheTargetForTheDive) {
   const LocalPosition2D target{.north = 3, .east = 0};
   start("LocalMoveToWaypoint", {{"target", target}, {"depth", 10.0}, {"radius", 1.0}});
-  EXPECT_EQ(run(15), Status::Running);  // there in a few seconds, but 10 m takes 20 s to dive
+  EXPECT_EQ(run(15), Status::Running);
   EXPECT_LE(range(target), 1);
   EXPECT_EQ(at<double>("autopilot.speed"), 0);
   EXPECT_EQ(run(15), Status::Success);
@@ -117,10 +110,9 @@ TEST_F(Behaviors, MoveToWaypointWaitsOverTheTargetForTheDive) {
 }
 
 TEST_F(Behaviors, MoveToWaypointReachesATargetInsideItsTurningCircle) {
-  // At 10 degrees/s the vehicle turns in 5.7 m per m/s, so full speed would circle these forever.
   for (const double speed : {1.0, 2.0}) {
     for (const double east : {3.0, 5.0, 8.0, 12.0}) {
-      for (const double north : {0.0, -4.0}) {  // abeam and behind
+      for (const double north : {0.0, -4.0}) {
         const LocalPosition2D target{.north = north, .east = east};
         start("LocalMoveToWaypoint",
               {{"target", target}, {"depth", 0.0}, {"speed", speed}, {"radius", 1.0}});
@@ -145,14 +137,14 @@ TEST_F(Behaviors, DriftHoldsAnAreaSmallerThanItsTurningCircle) {
         {{"current", Floats{0, 0.5}}});
   double farthest = 0;
   EXPECT_EQ(run(600, [&] { farthest = std::max(farthest, range(center)); }), Status::Running);
-  EXPECT_LT(farthest, 4);  // the edge, plus the turn to face the center the first time
+  EXPECT_LT(farthest, 4);
 }
 
 TEST_F(Behaviors, DriftSpendsNothingInsideTheAreaAndDrivesBackWhenCarriedOut) {
   const LocalPosition2D center{.north = 0, .east = 0};
   start("LocalDrift", {{"center", center}, {"depth", 0.0}, {"radius", 20.0}},
         {{"current", Floats{0, 0.5}}});
-  run(39);  // 0.5 m/s takes 40 s to carry it 20 m
+  run(39);
   EXPECT_EQ(at<double>("autopilot.speed"), 0);
   EXPECT_NEAR(range(center), 19.5, 0.1);
 
@@ -165,17 +157,16 @@ TEST_F(Behaviors, DriftSpendsNothingInsideTheAreaAndDrivesBackWhenCarriedOut) {
                   farthest = std::max(farthest, range(center));
                   const bool driving = at<double>("autopilot.speed") > 0;
                   if (driving) {
-                    EXPECT_NEAR(at<double>("autopilot.yaw"), 0.75 * kTurn,
-                                1e-9);  // against the current
+                    EXPECT_NEAR(at<double>("autopilot.yaw"), 0.75 * kTurn, 1e-9);
                     nearest = std::min(nearest, range(center));
                   }
                   returns += static_cast<int>(driving && !returning);
                   returning = driving;
                 }),
             Status::Running);
-  EXPECT_LT(farthest, 21);  // it overshoots the edge while it gets under way
-  EXPECT_LT(nearest, 1);    // it aims up-current of the center, not at it
-  EXPECT_GE(returns, 6);    // about 40 s out, 40 s back
+  EXPECT_LT(farthest, 21);
+  EXPECT_LT(nearest, 1);
+  EXPECT_GE(returns, 6);
   EXPECT_LE(returns, 8);
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
@@ -183,7 +174,7 @@ TEST_F(Behaviors, DriftSpendsNothingInsideTheAreaAndDrivesBackWhenCarriedOut) {
 TEST_F(Behaviors, LoiterHoldsACircleInACurrentForLessPowerThanCruising) {
   const LocalPosition2D center{.north = 0, .east = 20};
   start("LocalLoiter", {{"center", center}, {"depth", 5.0}}, {{"current", Floats{0.1, 0}}});
-  run(120);  // reach the circle and settle on it
+  run(120);
   const auto charge = at<double>("engineering.battery");
   double nearest = std::numeric_limits<double>::infinity();
   double farthest = 0;
@@ -197,11 +188,10 @@ TEST_F(Behaviors, LoiterHoldsACircleInACurrentForLessPowerThanCruising) {
                   yaw = at<double>("nav.yaw");
                 }),
             Status::Running);
-  EXPECT_GT(nearest, 9.8);  // the circle is where it was asked for, not down-current
+  EXPECT_GT(nearest, 9.8);
   EXPECT_LT(farthest, 10.2);
-  EXPECT_GT(turned, 2 * kTurn);  // clockwise, a lap takes about two minutes
+  EXPECT_GT(turned, 2 * kTurn);
   EXPECT_EQ(at<double>("nav.depth"), 5);
-  // Five minutes at the simulator's 1 m/s cost 120 W. At 0.5 m/s it is 32.5 W.
   EXPECT_LT(charge - at<double>("engineering.battery"), 0.3 * 120 * 300 / 3600 / 500);
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
@@ -250,8 +240,6 @@ TEST_F(Behaviors, ABadLiteralNeverCompilesAndABadKeyValueFailsTheBehaviorBeforeA
     ASSERT_FALSE(tree.has_value()) << type;
     EXPECT_TRUE(tree.error().front().contains("must be " + why)) << tree.error().front();
   }
-  // The same checks meet a key's value when the behavior reads it: here the speed of a vehicle
-  // at rest, zero, bound as the speed to drive at.
   start("LocalMoveToWaypoint", {{"target", LocalPosition2D{.north = 9, .east = 9}},
                                 {"depth", 0.0},
                                 {"speed", Ref{"nav.speed"}}});
@@ -279,7 +267,6 @@ TEST_F(Behaviors, ANodeThatUsesTheKeysInDegreesNeverCompiles) {
                 "nothing declares"}));
 }
 
-// Left out, a depth of 0 would bring a submerged vehicle to the surface without a word.
 TEST_F(Behaviors, APlaceWithoutADepthNeverCompiles) {
   const std::map<std::string, std::string> places{
       {"LocalMoveToWaypoint", "target"}, {"LocalDrift", "center"}, {"LocalLoiter", "center"}};
@@ -304,8 +291,8 @@ TEST_F(Behaviors, MoveToWaypointMakesGoodAStraightLineAcrossTheCurrentItIsTold) 
               Status::Success);
     return off;
   };
-  EXPECT_LT(widest({}), 2);                       // set off while it gathers way
-  EXPECT_GT(widest({{"current", Value{}}}), 10);  // a platform that cannot tell the current
+  EXPECT_LT(widest({}), 2);
+  EXPECT_GT(widest({{"current", Value{}}}), 10);
 }
 
 TEST_F(Behaviors, MoveToWaypointSaysOnceThatTheCurrentHoldsItAndDrivesOn) {
@@ -366,25 +353,21 @@ TEST_F(Behaviors, MoveToWaypointWarnsAtOnceOfACurrentThatSetsItAsideAndOnlyOnce)
   const LocalPosition2D target{.north = 50, .east = 0};
   const std::vector<std::string> warning{
       "the current is too strong to reach the target at this speed"};
-  // Part of this one points at the target, but it carries the vehicle past.
   start("LocalMoveToWaypoint", {{"target", target}, {"depth", 0.0}},
         {{"current", Floats{0.6, 1.04}}});
   EXPECT_EQ(run(0.1), Status::Running);
   EXPECT_EQ(faults, warning);
   faults.clear();
-  // As fast as the vehicle, so that it is on the brink all the time.
   start("LocalMoveToWaypoint", {{"target", target}, {"depth", 0.0}}, {{"current", Floats{0, 1}}});
   EXPECT_EQ(run(300), Status::Running);
   EXPECT_EQ(faults, warning);
 }
 
 TEST_F(Behaviors, MoveToWaypointDoesNotWarnOfACurrentThatTheVehicleBeats) {
-  // The vehicle never goes slower than 0.7 m/s, whatever the mission asks for.
   start("LocalMoveToWaypoint",
         {{"target", LocalPosition2D{.north = 0, .east = -30}}, {"depth", 0.0}, {"speed", 0.2}},
         torpedo(0.3));
   EXPECT_EQ(run(300), Status::Success);
-  // Over the target it waits for the dive, wherever the current sets it.
   start("LocalMoveToWaypoint", {{"target", LocalPosition2D{}}, {"depth", 10.0}, {"radius", 50.0}},
         {{"current", Floats{0, 1.2}}});
   EXPECT_EQ(run(5), Status::Running);
@@ -396,7 +379,7 @@ TEST_F(Behaviors, DriftAndLoiterSayOnceThatTheCurrentIsTooStrongToHoldAPlace) {
       {"LocalDrift", "the current is too strong to come back to the area at this speed"},
       {"LocalLoiter", "the current is too strong to hold the circle at this speed"}};
   for (const auto& [type, what] : said) {
-    for (const double radius : {10.0, 100.0}) {  // for Loiter, too tight a turn as well, and not
+    for (const double radius : {10.0, 100.0}) {
       faults.clear();
       start(type,
             {{"center", LocalPosition2D{}}, {"depth", 0.0}, {"radius", radius}, {"speed", 0.5}},
@@ -408,7 +391,7 @@ TEST_F(Behaviors, DriftAndLoiterSayOnceThatTheCurrentIsTooStrongToHoldAPlace) {
 }
 
 TEST_F(Behaviors, DriftAndLoiterJudgeTheCurrentByTheSlowestTheVehicleGoes) {
-  for (const char* type : {"LocalDrift", "LocalLoiter"}) {  // told 0.5 m/s, it goes 0.7
+  for (const char* type : {"LocalDrift", "LocalLoiter"}) {
     start(type, {{"center", LocalPosition2D{}}, {"depth", 0.0}, {"radius", 100.0}, {"speed", 0.5}},
           torpedo(0.6));
     EXPECT_EQ(run(10), Status::Running);
@@ -421,14 +404,13 @@ TEST_F(Behaviors, MoveToWaypointIsNotAtADepthForBeingNearItOverTheGround) {
   EXPECT_EQ(run(0.5), Status::Running);
   EXPECT_EQ(run(5), Status::Success);
   EXPECT_NEAR(at<double>("nav.depth"), 1.5, 1);
-  // A radius below 1 m counts in depth too.
   start("LocalMoveToWaypoint", {{"target", LocalPosition2D{}}, {"depth", 0.8}, {"radius", 0.5}});
   EXPECT_EQ(run(0.1), Status::Running);
 }
 
 TEST_F(Behaviors, MoveToWaypointReachesEveryPointAroundAVehicleThatMustMoveToTurn) {
   for (const double current : {0.0, 0.3}) {
-    for (int place = 0; place < 48; ++place) {  // 4 to 24 m away, on 8 bearings
+    for (int place = 0; place < 48; ++place) {
       const double away = 4 + (place * 0.43);
       const double bearing = place * std::numbers::pi / 4;
       const LocalPosition2D target{.north = away * std::cos(bearing),
@@ -448,7 +430,7 @@ TEST_F(Behaviors, DriftDivesAndComesBackOnAVehicleThatMustMoveToTurn) {
   const LocalPosition2D center{.north = 0, .east = 0};
   start("LocalDrift", {{"center", center}, {"depth", 5.0}, {"radius", 20.0}}, torpedo(0.3));
   run(60);
-  EXPECT_NEAR(at<double>("nav.depth"), 5, 1);  // which it cannot reach with its propeller off
+  EXPECT_NEAR(at<double>("nav.depth"), 5, 1);
   double farthest = 0;
   int stopped = 0;
   EXPECT_EQ(run(900,
@@ -459,18 +441,18 @@ TEST_F(Behaviors, DriftDivesAndComesBackOnAVehicleThatMustMoveToTurn) {
                   stopped += static_cast<int>(speed == 0);
                 }),
             Status::Running);
-  EXPECT_LT(farthest, 20 + 16);  // the edge and, facing away from the center, a turn
+  EXPECT_LT(farthest, 20 + 16);
   EXPECT_GT(stopped, 9000 / 2);
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
 
 TEST_F(Behaviors, LoiterHoldsAPlaceUnderWaterOnAVehicleThatFloatsUpWhenItStops) {
   const LocalPosition2D center{.north = 20, .east = 0};
-  for (const double current : {0.0, 0.27}) {  // the demo's is 0.27
+  for (const double current : {0.0, 0.27}) {
     Settings ocean = torpedo(current);
     ocean.emplace("rise_rate", 0.15);
     start("LocalLoiter", {{"center", center}, {"depth", 5.0}, {"radius", 16.0}}, ocean);
-    run(60);  // the dive
+    run(60);
     EXPECT_EQ(run(600,
                   [&] {
                     EXPECT_NEAR(at<double>("nav.depth"), 5, 1);
@@ -501,13 +483,11 @@ TEST_F(Behaviors, LoiterSlowsDownForACircleInACurrentAndWarnsOfOneItCannotHold) 
   run(200);
   EXPECT_EQ(run(200, [&] { EXPECT_NEAR(range(center), 10, 0.2); }), Status::Running);
   EXPECT_EQ(faults, std::vector<std::string>{});
-  // Wide enough in still water, but the vehicle cannot turn as fast as this current asks.
   const std::vector<std::string> too_tight{
       "the vehicle cannot turn tight enough for this circle in this current: make it wider"};
   start("LocalLoiter", {{"center", center}, {"depth", 0.0}, {"radius", 10.0}}, torpedo(0.3));
   EXPECT_EQ(run(100), Status::Running);
   EXPECT_EQ(faults, too_tight);
-  // Nor is it the current's fault that 2 m slows the vehicle to 0.35 m/s, below the current.
   faults.clear();
   start("LocalLoiter", {{"center", center}, {"depth", 0.0}, {"radius", 2.0}, {"speed", 1.0}},
         {{"current", Floats{0, 0.5}}});
@@ -526,7 +506,7 @@ TEST_F(Behaviors, LoiterFliesNoFasterThanItsCircleAllowsAndRefusesOneTooTight) {
         {{"center", center}, {"depth", 0.0}, {"radius", 10.0}, {"speed", 2}, {"clockwise", false}},
         torpedo(0));
   run(200);
-  EXPECT_NEAR(at<double>("autopilot.speed"), 0.87, 0.01);  // 10 m at 5 degrees/s
+  EXPECT_NEAR(at<double>("autopilot.speed"), 0.87, 0.01);
   const auto yaw = at<double>("nav.yaw");
   EXPECT_EQ(run(5, [&] { EXPECT_NEAR(range(center), 10, 0.5); }), Status::Running);
   EXPECT_NEAR(std::remainder(at<double>("nav.yaw") - yaw, kTurn), -5 * 0.0873, 1 * kDegree);
@@ -535,12 +515,10 @@ TEST_F(Behaviors, LoiterFliesNoFasterThanItsCircleAllowsAndRefusesOneTooTight) {
   EXPECT_EQ(run(1), Status::Failure);
   EXPECT_EQ(faults, std::vector<std::string>{
                         "a radius of 8 m is too tight: this vehicle needs at least 8.1 m to turn"});
-  // The radius it names does fit.
   start("LocalLoiter", {{"center", center}, {"depth", 0.0}, {"radius", 8.1}}, torpedo(0));
   EXPECT_EQ(run(1), Status::Running);
 }
 
-// The surface build of the behaviors, on the surface build of the simulator.
 struct SurfaceBehaviors : Behaviors {
   SurfaceBehaviors() : Behaviors{{SURFACE_SIM_DIR, SURFACE_PLUGIN_DIR, BATTERY_DIR}} {}
 };
@@ -559,7 +537,6 @@ TEST_F(SurfaceBehaviors, FlyWithoutADepth) {
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
 
-// Vehicles whose local frames have different zeros, sent to one place on the Earth.
 constexpr marine::GeoPosition2D kZero{.latitude = 41.505, .longitude = -71.295};
 constexpr marine::GeoPosition2D kPlace{.latitude = 41.5072, .longitude = -71.2928};
 double metres_from_place(const Behaviors& fleet) {
@@ -607,7 +584,6 @@ TEST_F(Behaviors, APlaceInDegreesIsWholeAndOnTheEarth) {
     return tree ? std::vector<std::string>{} : tree.error();
   };
   const auto accepts = [&](const marine::GeoPosition2D& place) { return errors(place).empty(); };
-  // As a mission file gives it with a field left out: 0 would be a place far away.
   EXPECT_EQ(errors(Record{{"latitude", 41.5}}),
             std::vector<std::string>{"node 1 (GlobalMoveToWaypoint): port 'target' must be a place "
                                      "whose 'longitude' is from -180 to 180"});
@@ -631,14 +607,12 @@ TEST_F(SurfaceBehaviors, RefuseADepthInsteadOfIgnoringIt) {
   EXPECT_EQ(tree.error(), std::vector<std::string>{
                               "node 1 (LocalMoveToWaypoint): port 'depth' must be left out: a "
                               "surface vehicle has no depth"});
-  // A key's value is seen only as the behavior reads it.
   start("LocalMoveToWaypoint",
         {{"target", LocalPosition2D{.north = 9, .east = 9}}, {"depth", Ref{"nav.speed"}}});
   EXPECT_EQ(run(1), Status::Failure);
   EXPECT_FALSE(seen.contains("autopilot.speed"));
 }
 
-// The underwater behaviors where nothing reports a depth: refused, not flown without one.
 struct NoDepthSensor : Behaviors {
   NoDepthSensor() : Behaviors{{SURFACE_SIM_DIR, PLUGIN_DIR}} {}
 };
@@ -661,7 +635,6 @@ TEST_F(NoDepthSensor, TheUnderwaterBehaviorsNeverCompile) {
   }
 }
 
-// Loiter under the guard, as a mission would fly it.
 NodeDef guarded(double reserve) {
   return {
       .type = "Sequence",
@@ -682,19 +655,18 @@ TEST_F(Behaviors, PlatformReadyFailsTheMissionWhenTheOperatorStopsTheVehicle) {
   for (int idle = 0; idle < 50; ++idle) {
     EXPECT_EQ(engine->tick(++ticks * 0.1), std::nullopt);
   }
-  EXPECT_EQ(at<double>("nav.speed"), 0);  // halted
+  EXPECT_EQ(at<double>("nav.speed"), 0);
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
 
 TEST_F(Behaviors, PlatformReadyFailsTheMissionAtTheBatteryReserve) {
-  start(guarded(0.5), {{"battery_wh", 1.0}});  // 30 W or so: half of 1 Wh lasts about a minute
+  start(guarded(0.5), {{"battery_wh", 1.0}});
   EXPECT_EQ(run(30), Status::Running);
   EXPECT_EQ(run(120), Status::Failure);
   EXPECT_NEAR(at<double>("engineering.battery"), 0.5, 0.01);
-  EXPECT_TRUE(at<bool>("autopilot.engaged"));  // the vehicle can still be flown home
+  EXPECT_TRUE(at<bool>("autopilot.engaged"));
 }
 
-// A behavior under a guard, which is asked every tick.
 NodeDef under(NodeDef guard, NodeDef behavior) {
   return {.type = "Sequence",
           .ports = {{"memory", false}},
@@ -711,7 +683,7 @@ NodeDef dive_to(double depth) {
 
 TEST_F(Behaviors, InsideDepthBandFailsTheMissionAsItLeavesTheBand) {
   start(under(inside({.shallowest = {}, .deepest = 4}), dive_to(10)));
-  EXPECT_EQ(run(7), Status::Running);  // at 0.5 m/s
+  EXPECT_EQ(run(7), Status::Running);
   EXPECT_EQ(run(60), Status::Failure);
   EXPECT_NEAR(at<double>("nav.depth"), 4, 0.15);
 
@@ -725,7 +697,6 @@ TEST_F(Behaviors, InsideDepthBandFailsTheMissionAsItLeavesTheBand) {
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
 
-// A surface vehicle has a battery too, and the same plugin.
 TEST_F(SurfaceBehaviors, BatteryAboveReserveFailsTheMissionAtTheReserve) {
   start(under({.type = "BatteryAboveReserve", .ports = {{"reserve", 0.5}}, .children = {}},
               {.type = "LocalLoiter", .ports = {{"center", LocalPosition2D{}}}, .children = {}}),
@@ -736,7 +707,6 @@ TEST_F(SurfaceBehaviors, BatteryAboveReserveFailsTheMissionAtTheReserve) {
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
 
-// Unlike PlatformReady, it does not ask who is in control.
 TEST_F(Behaviors, BatteryAboveReserveHoldsWhenTheOperatorStopsTheVehicle) {
   start(under({.type = "BatteryAboveReserve", .ports = {{"reserve", 0.5}}, .children = {}},
               dive_to(10)),

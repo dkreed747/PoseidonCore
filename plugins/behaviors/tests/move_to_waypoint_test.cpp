@@ -1,4 +1,3 @@
-// The behavior on its own, with a vehicle that is only numbers.
 #include <gtest/gtest.h>
 
 #include "../src/behaviors.cpp"  // NOLINT(bugprone-suspicious-include): the nodes are private to it
@@ -9,7 +8,6 @@ using poseidon::NodeTest;
 
 // docs: behavior
 struct MoveToWaypointNode : testing::Test {
-  // At the origin on the surface, pointing north. It can turn on the spot.
   MoveToWaypointNode() {
     node.set("position", LocalPosition2D{.north = 0, .east = 0});
     node.set("vehicle_yaw", 0);
