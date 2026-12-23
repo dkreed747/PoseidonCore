@@ -95,7 +95,8 @@ second one fails, with ``cannot command key``:
 - Steps after each other may. The next one takes the command over as soon as the one before it has ended,
   so two survey legs in a row fly, each with its own ``RunPayload``.
 - With ``memory: false`` an earlier branch that begins to drive takes the command over from the one it
-  interrupts.
+  interrupts. What the interrupted one commanded beside that, such as a depth or the payload, ends in the
+  same tick.
 
 Decorators
 ----------

@@ -53,6 +53,7 @@ class Blackboard final : public Commands {
 
   // Unsets every command key: nobody commands any more.
   void release();
+  void release(std::size_t index) { slots_.at(index).value.reset(); }
 
   // The clock every read and write uses. A tick starts by advancing it.
   // It takes back what the last tick lent, so a reference into a key's value is good for one tick.

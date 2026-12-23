@@ -377,6 +377,7 @@ bool Engine::edit(Tree tree) {
       halt(index, StopReason::Edited);  // its on_start may have read them
     }
   }
+  release_stopped();
   std::vector<Held> held;
   for (Held command : held_) {
     const std::optional<std::size_t> place = goes_to.at(command.node);
@@ -453,7 +454,9 @@ std::optional<Status> Engine::tick(double now) {
         flying = tick_root();
       }
     }
-    if (flying != Status::Running) {
+    if (flying == Status::Running) {
+      release_stopped();
+    } else {
       enter({}, flying == Status::Success ? Cause::Completed : Cause::Failed);
     }
   }
@@ -546,6 +549,19 @@ void Engine::halt(std::size_t index, StopReason why) {
   Context ctx{*this, index};
   ctx.stop(why);
   set_status(index, std::nullopt);
+  for (Held& held : held_) {
+    held.stopped = held.stopped || held.node == index;
+  }
+}
+
+void Engine::release_stopped() {
+  for (const Held& held : held_) {
+    const auto last_writer = std::ranges::find_last(held_, held.slot, &Held::slot).front();
+    if (last_writer.stopped) {
+      board_.release(held.slot);
+    }
+  }
+  std::erase_if(held_, &Held::stopped);
 }
 
 void Engine::set_status(std::size_t index, std::optional<Status> status) {

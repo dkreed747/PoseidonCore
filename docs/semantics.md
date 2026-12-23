@@ -187,8 +187,14 @@ What `successes` does to a `Parallel` of three children:
   again in the same tick. A node that wants it in a later tick keeps a copy.
   `Engine.ALentValueStaysAsItIsUntilTheTickEnds`
 - To stop the platform, a node stops writing. While a tree flies, the fallback tree too, a command
-  that nothing writes is released once it is older than its `max_age_s`. An Io and a node then both
+  that nothing writes, though its node runs or has ended by itself, is released once it is older than its `max_age_s`. An Io and a node then both
   find no value. `EngineTest.ACommandThatAFlyingTreeStopsWritingIsReleasedAfterItsMaxAge`
+- A node that is stopped, by its parent or by a live edit, leaves no command: what it wrote last is
+  released before the next `send`, unless another node has written the key since. So a branch that
+  preempts need not know what the other one commanded.
+  `EngineTest.ABranchThatPreemptsLeavesNoCommandOfTheNodeItStops`,
+  `EngineTest.ANodeStoppedInTheTickInWhichItCommandedLeavesNoCommand`,
+  `EngineTest.ANodeThatALiveEditTakesOutLeavesNoCommand`
 - A stop releases every command at once: the next `send` finds only what a mission started since has
   written. `EngineTest.AStopBetweenTwoTicksReleasesEveryCommandBeforeTheNextSend`
 - When a mission fails and a fallback tree follows, every command is released and the fallback tree

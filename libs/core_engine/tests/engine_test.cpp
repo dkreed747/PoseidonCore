@@ -1060,6 +1060,40 @@ TEST_F(EngineTest, ACommandThatAFlyingTreeStopsWritingIsReleasedAfterItsMaxAge) 
   EXPECT_EQ(platform.speed, std::nullopt);
 }
 
+TEST_F(EngineTest, ABranchThatPreemptsLeavesNoCommandOfTheNodeItStops) {
+  const NodeDef low = node("Sequence", {{"memory", false}},
+                           {node("Past", {{"limit", 0.15}}), node("Drive", {{"runs", true}})});
+  start(node("Fallback", {{"memory", false}}, {low, node("Dive", {{"fails_in", 100}})}));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.depth, 50.0);
+  EXPECT_EQ(platform.speed, 2.0);
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.depth, std::nullopt);
+  EXPECT_EQ(platform.speed, 3.0);
+}
+
+TEST_F(EngineTest, ANodeStoppedInTheTickInWhichItCommandedLeavesNoCommand) {
+  start(node(
+      "Sequence", {},
+      {node("Parallel", {{"successes", 1}}, {node("Dive", {{"fails_in", 100}}), fixed("success")}),
+       fixed("running")}));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.depth, std::nullopt);
+  EXPECT_EQ(platform.speed, std::nullopt);
+}
+
+TEST_F(EngineTest, ANodeThatALiveEditTakesOutLeavesNoCommand) {
+  const NodeDef dive = named(2, node("Dive", {{"fails_in", 100}}));
+  const NodeDef drive = named(3, node("Drive", {{"runs", true}}));
+  start(named(1, node("Sequence", {}, {dive})));
+  tick();
+  EXPECT_EQ(platform.depth, 50.0);
+  ASSERT_TRUE(engine.edit(compiled(named(1, node("Sequence", {}, {drive})))));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.depth, std::nullopt);
+  EXPECT_EQ(platform.speed, 3.0);
+}
+
 TEST_F(EngineTest, NothingOfAFailedMissionIsSentOnceItHasFailed) {
   engine.set_fallback(compiled(node("Drive", {{"runs", true}})));
   for (const bool throws : {false, true}) {
