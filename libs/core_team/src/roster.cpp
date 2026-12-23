@@ -247,13 +247,17 @@ bool Roster::is_newer(Robot& robot, std::uint8_t topic, const Stamp& now, double
 
 bool Roster::is_from(std::uint8_t number, Robot& robot, std::uint32_t check, const Stamp& now,
                      double sent) {
+  if (!robot.id) {
+    robot.id = check;
+    robot.id_since = now;
+  }
   if (robot.id == check) {
     return !robot.number_is_shared;
   }
   const auto by_age_alone = [sent](const Stamp& stamp) {
     return Copy{.age = sent - stamp.written, .hops = stamp.hops};
   };
-  if (robot.id && !newer(by_age_alone(now), by_age_alone(robot.id_since))) {
+  if (!newer(by_age_alone(now), by_age_alone(robot.id_since))) {
     return false;
   }
   std::vector<std::uint32_t> before = std::move(robot.ids_before);
@@ -264,9 +268,7 @@ bool Roster::is_from(std::uint8_t number, Robot& robot, std::uint32_t check, con
                     "Core starts again. Give each robot its own",
                     number));
   }
-  if (robot.id) {
-    before.push_back(*robot.id);
-  }
+  before.push_back(*robot.id);
   robot = {};
   robot.id = check;
   robot.id_since = now;

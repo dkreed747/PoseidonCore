@@ -256,6 +256,13 @@ TEST_F(ScoutAndReader, ALateBeaconOfTheRobotThatHadTheNumberBeforeIsNoSecondRobo
   }
 }
 
+TEST_F(ScoutAndReader, WhatCameBeforeTheFirstBeaconStays) {
+  team::Frame frame = scout.speak(0);
+  std::ranges::rotate(frame.items, frame.items.begin() + 2);
+  reader.roster.hear(frame, 0);
+  EXPECT_EQ(reader.scouts(0).size(), 1);
+}
+
 TEST_F(ScoutAndReader, ItsOwnBeaconThatComesBackIsNoOtherRobot) {
   team::Frame echo = reader.speak(0);
   echo.sender = 3;
