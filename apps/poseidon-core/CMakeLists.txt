@@ -9,6 +9,18 @@ add_test(NAME poseidon_core_refuses_a_bad_plugin COMMAND poseidon-core)
 set_tests_properties(poseidon_core_refuses_a_bad_plugin PROPERTIES WILL_FAIL TRUE
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:stale_plugin>")
 
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/escape/evil.yaml
+  "poseidon: 1\ntree: evil\nblackboard: { leg: \"a\\x1b[2J\" }\nroot: { type: Sequence }\n")
+add_test(NAME poseidon_core_logs_no_control_character COMMAND poseidon-core)
+set_tests_properties(poseidon_core_logs_no_control_character PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_standard>;POSEIDON_TREES=${CMAKE_CURRENT_BINARY_DIR}/escape"
+  PASS_REGULAR_EXPRESSION "which 'a.x1b.2J' is not")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/escape/platform.txt "core: { plugins: \"no\\x1b[2J\" }\n")
+add_test(NAME poseidon_core_prints_no_control_character
+  COMMAND poseidon-core ${CMAKE_CURRENT_BINARY_DIR}/escape/platform.txt)
+set_tests_properties(poseidon_core_prints_no_control_character PROPERTIES
+  PASS_REGULAR_EXPRESSION "plugins from [^\n]*no.x1b.2J")
+
 set(sighting ${CMAKE_CURRENT_BINARY_DIR}/sighting)
 file(WRITE ${sighting}/mission.yaml
   "poseidon: 1\ntree: pass\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 80, east: 0 }, depth: 0 } }\n")
@@ -114,6 +126,13 @@ file(WRITE ${hung}/slow_start.yaml
 file(MAKE_DIRECTORY ${hung}/kept)
 file(WRITE ${hung}/keeps.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, authority: authority.yaml, state: kept }\n")
+file(WRITE ${hung}/trees/awake.yaml "poseidon: 1\ntree: awake\nroot: { type: NeedsAwake }\n")
+file(WRITE ${hung}/late.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, authority: authority.yaml, fallback: trees/awake.yaml, state: kept }\n")
+file(WRITE ${hung}/trees/awake_and_tuned.yaml
+  "poseidon: 1\ntree: awake_and_tuned\nroot: { type: Parallel, children: [{ type: NeedsAwake }, { type: NeedsAwake, ports: { awake: $example.tuned } }] }\n")
+file(WRITE ${hung}/late_for_two.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, authority: authority.yaml, fallback: trees/awake_and_tuned.yaml, state: kept }\n")
 file(COPY ${api}/core.json5 ${api}/authority.yaml ${api}/brief_authority.yaml
   DESTINATION ${hung})
 add_test(NAME poseidon_core_ends_a_hung_flight COMMAND sh -c
@@ -136,6 +155,15 @@ file(WRITE ${hung}/unready.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: trees/sneak.yaml, state: . }\n")
 file(WRITE ${hung}/bare.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, state: . }\n")
+file(MAKE_DIRECTORY ${hung}/headless)
+file(WRITE ${hung}/headless/late.yaml "core: { real_time: true, max_seconds: 1 }\n")
+add_test(NAME poseidon_core_flies_headless_once_the_platform_reports COMMAND sh -c
+  "rm -f awake; (sleep 1; touch awake) & $<TARGET_FILE:poseidon-core> ../trees/awake.yaml late.csv late.yaml 2>&1"
+  WORKING_DIRECTORY ${hung}/headless)
+set_tests_properties(poseidon_core_flies_headless_once_the_platform_reports PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins"
+  PASS_REGULAR_EXPRESSION "waits for 'example.awake', 10s at most.*time limit")
+
 foreach(named unready bare)
   add_test(NAME poseidon_core_stays_idle_when_${named} COMMAND sh -c
     "echo '0 route' > ${hung}/interrupted; timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/${named}.yaml 2>&1; echo exit $?")

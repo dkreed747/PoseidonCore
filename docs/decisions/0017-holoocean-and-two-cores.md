@@ -12,7 +12,7 @@ Picture, steps and wire: `plugins/holoocean/README.md`.
 | 4 | One bridge for all vehicles, each datagram names its own. A vehicle has its Core's name | HoloOcean takes one client per world. A second vehicle is one line in the world file and a second Core | |
 | 5 | `HoveringAUV` on its thrusters | It stops, turns on the spot and holds depth, which the behaviors ask for | `TorpedoAUV` must move to steer (#103) |
 | 6 | The bridge asks HoloOcean for a stronger current than the one set | Its current pushes far less than its damping holds: 0.004 m/s of drift in a current of 0.27 m/s | Moving the vehicle, which goes around the physics |
-| 7 | The adapter waits up to 2 s for the platform before it lets the Core start | After a restart the fallback tree flew at once, found no telemetry and failed | Waiting in the Core, the right place, for every Io (#70) |
+| 7 | The adapter does not wait for the platform. The Core does: ADR 0014, row 20b | After a restart the fallback tree flew at once, found no telemetry and failed. The adapter first waited itself, up to 2 s, until the Core could do it for every Io (#70) | A wait in each Io |
 | 8 | The CLI's compose service does not depend on the Core's | `run` replaced a flying Core when `PLATFORM` was not set the same | `--no-deps` in every command |
 | 9 | `--profile team` starts a second Core as a second service in the one compose file | One network, one CLI. `up` alone is unchanged | A compose project per Core: the Cores could not reach each other later |
 | 10 | **D** Every Core has its own Zenoh router. Cores that share a machine may share one | Two vehicles at sea cannot depend on each other to be reached (#105) | The second Core behind the first: with the first down, no client reached the second |
