@@ -321,7 +321,7 @@ target_compile_definitions(demo_tests PRIVATE
 target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
-foreach(mission first keys guard band try survey patrol until areas)
+foreach(mission first keys guard band try survey watch patrol until areas)
   add_test(NAME poseidon_core_flies_the_guides_${mission}
     COMMAND poseidon-core guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_${mission}.csv
     platform.yaml WORKING_DIRECTORY ${demo})

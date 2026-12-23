@@ -92,6 +92,8 @@ It says                                              Do
                                                      Read its log with the command above
 ``built for Forge ABI <n>, this Core is <m>``        The plugin and the Core are of two versions. Build both
                                                      images again, then the plugin
+``node 'Shuffle' is a composite``                    Only the Core has nodes with several children. Make it a
+                                                     subtree of those, or a decorator over one
 ``node 'MoveCable' is already registered``           Another plugin has that name, and the line says which.
                                                      Rename yours
 ``type 'winch.Cable' is already registered, where``  Another plugin describes it differently. The line names

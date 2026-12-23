@@ -130,6 +130,14 @@ TEST(Guide, ThePayloadIsOnAlongBothLegsAndNotBefore) {
   ended_at(flown[2], {.north = 40, .east = 50, .depth = 3});
 }
 
+TEST(Guide, TheWatchedLegsAreFlownOnceWithThePayloadOn) {
+  const auto flown = legs("watch");
+  ASSERT_EQ(names(flown), (Names{"LocalMoveToWaypoint", "LocalMoveToWaypoint"}));
+  EXPECT_TRUE(std::ranges::all_of(flown[1], &Row::payload));
+  ended_at(flown[0], {.north = 0, .east = 40, .depth = 3});
+  ended_at(flown[1], {.north = 40, .east = 40, .depth = 3});
+}
+
 TEST(Guide, ThePatrolDriftsOnItsFirstLapOnly) {
   const auto flown = legs("patrol");
   ASSERT_EQ(names(flown), (Names{"LocalMoveToWaypoint", "LocalDrift", "LocalMoveToWaypoint",
