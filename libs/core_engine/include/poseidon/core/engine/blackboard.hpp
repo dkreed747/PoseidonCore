@@ -38,6 +38,7 @@ class Blackboard final : public Commands {
   bool open(const std::map<std::string, Type, std::less<>>& keys);
 
   [[nodiscard]] std::optional<std::size_t> find(std::string_view name) const;
+  [[nodiscard]] std::size_t size() const { return slots_.size(); }
   [[nodiscard]] const Slot& slot(std::size_t index) const { return slots_.at(index); }
 
   // The one read rule: the value while it is younger than the key's max age, then null. The age and

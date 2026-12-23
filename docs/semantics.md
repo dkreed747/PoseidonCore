@@ -251,6 +251,12 @@ flowchart LR
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
 - A Core that a restart left idle is idle after further restarts too, until a mission starts.
   `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`
+- After a restart the fallback tree waits for the telemetry that its required inputs read, 10 s at
+  most. A stop ends the wait. `EngineTest.NamesTheTelemetryATreeRequiresThatHasNoValue`,
+  `LateTest.TheFallbackTreeWaitsForTheTelemetryItReadsAndForNoOther`,
+  `LateForTwoTest.NamesTheTelemetryThatIsMissingNowAndReportsOneFault`,
+  `LateTest.TheFallbackTreeFliesWithoutTelemetryAtTheEndOfTheWait`,
+  `LateTest.AStopEndsTheWaitForTelemetry`
 - A stop is taken from any client, always.
   `AuthorityTest.OneStationCommandsAndAnyoneStops`
 - A mission flies on when its operator goes silent, and when another takes control.
