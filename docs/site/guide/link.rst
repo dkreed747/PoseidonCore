@@ -123,6 +123,7 @@ may come. Each begins with the name of the link, and the last three come once:
 A headless flight leaves them closed, with ``real_time`` too: only a Core that serves the API is part of
 a team.
 
-To try two robots on one machine, use the link ``sim``, in ``docs/platform.md`` in the repository.
+To try two robots on one machine use the link ``sim``, and on a network the link ``zenoh``. Both are in
+``docs/platform.md`` in the repository.
 
 Reference: :doc:`../forge/link`.

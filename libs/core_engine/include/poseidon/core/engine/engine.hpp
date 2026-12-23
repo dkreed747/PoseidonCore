@@ -125,7 +125,7 @@ class Engine final {
   // The operator's stop: ends whatever is running, releases every command and goes idle. No
   // fallback follows.
   void stop();
-  // The tree kept ready to take over, one tick later, when a mission fails. It does not follow a
+  // The tree kept ready to take over, in the same tick, when a mission fails. It does not follow a
   // success or a stop, and nothing follows it. An empty tree: none. While a mission runs its nodes
   // are made here, and it throws as start does.
   void set_fallback(Tree tree);
@@ -148,9 +148,10 @@ class Engine final {
   [[nodiscard]] bool active() const { return mission_.phase != Phase::Idle; }
 
   // One cycle: latch telemetry, tick the tree, send commands, emit events. The caller owns the
-  // clock and the wait between ticks. Returns the status of the root it ticked, or nothing when
-  // idle. A mission ends when its root stops running. If it failed, the fallback tree is ticked
-  // from the next tick. Otherwise the engine is idle, and the next send finds nothing commanded.
+  // clock and the wait between ticks. Returns the status of the root it ticked first, or nothing
+  // when idle. A mission ends when its root stops running. If it failed, its commands are released
+  // and the fallback tree has its first tick before the send. Otherwise the engine is idle, and the
+  // next send finds nothing commanded.
   std::optional<Status> tick(double now);
 
  private:

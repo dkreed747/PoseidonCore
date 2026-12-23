@@ -26,7 +26,7 @@ flowchart LR
   tree["Trees"] <-->|"ports: values with source and age"| team["core_team<br/>peers, readers, order, routes"]
   team <-->|bytes| rf["Link plugin: RF"]
   team <-->|bytes| ac["Link plugin: sound"]
-  team <-->|"team/**"| z["Zenoh, built in"]
+  team <-->|bytes| z["Link plugin: Zenoh"]
 ```
 
 A ground station is a Zenoh client of any Core it can reach, as today. One that has only a modem
@@ -41,7 +41,7 @@ runs a Core of its own without a mission.
 | 3 | Capacity | The link reports its largest frame, the time between its turns and the time on the way. The Core measures loss from the counter in each frame, as a running average that takes one tenth from each new frame. A frame that comes late takes back that it was missed: two that keep swapping places read as a loss of one half before. Of each robot it hears 20 frames in a second and 4 more for each turn in it, so that no peer holds up the tick, which waits for the same lock |
 | 4 | Who decides when to speak | The link, as in the sketch below. So taking turns stays with the modem, and the newest value goes |
 | 5 | Too small for everything | **D** What is worth most for each byte goes first: the weight of the topic, times how much newer the reader's copy gets against the max age, times the chance to arrive, over the bytes. A newer value replaces one that waits. An expired one goes later |
-| 6 | Zenoh | The one built-in link. Clients keep using it. A value passed on to it is published under its source's key |
+| 6 | Zenoh | A link plugin like any other, `plugins/zenoh` (#444), with a session of its own. Clients keep the API's, which is built in. Before, Zenoh was to be the one built-in link, with a value published under its source's key: that is a second way for values to cross, beside the frame, and only a fast network would have had it. See "Zenoh as a link" |
 
 A link is made from its entry in the platform file, as an `Io` is, and gets a `Mesh` where an `Io`
 gets an `Ingest`. The sketch as built, with its promises, is `libs/forge/include/poseidon/link.hpp`:
@@ -65,6 +65,19 @@ class Link {
 
 - Every frame is for all who can hear it. A radio that talks to one robot at a time sends it to each, or is one link for each robot.
 - A link without turns asks at a steady pace, such as twice a second. Zenoh does so too.
+
+### Zenoh as a link
+
+| Tried | Seen | So |
+| --- | --- | --- |
+| 1400 bytes twice a second over TCP, on a network that takes 1000 byte/s | Nothing is lost. Frames wait in the network's buffers, and after 35 s one arrives 24 s late. The Core would have taken it for 10 ms old | Each frame has its sender's clock beside it. What it took longer than the fastest one from that sender is the link's time on the way (row 17), so its age is right to within the network's least delay. No clocks need to agree. Two clocks drift apart by up to 1 in 10,000 each, so the fastest time is let grow by 2 in 10,000. A sender not heard for 60 s, or four of its turns, is forgotten, since each start of a robot is a new sender, and 254 are kept: more made up by an outsider cost a Core 29% of a processor. The clock is the one that goes on while a machine sleeps |
+| The same network silent for 5 s | All 10 frames come at once, the oldest first | The same. The last is the newest |
+| One robot speaks each 0.5 s, another each 5 s | The first lost the second six times in 32 s | A frame also says how often its robot speaks, and the link's turn is the longest it hears. That is 60 s at the most: with an hour, one robot, or one frame of an outsider, hid every loss for hours. It is 0.05 s at the least, as the Core reads 20 frames a second (row 3) |
+| An outsider sends frames without a clock that can be read | Zenoh logged each one: 107 MB in 5 s | The size is checked before Zenoh reads it |
+| A port that is taken, or an address the machine does not have yet | Zenoh logs an error at each try, once a second for as long as it lasts | The pause between two tries doubles, up to 30 s |
+| Robots 2 and 3 connect to robot 1 only | They do not hear each other. If one of them listens, Zenoh tells the other of it and they connect | No setting: the mesh passes values on (#190) |
+| One robot that takes a connection and never answers | The others are heard. The end of the Core waited for it, 6.5 s | A connection is given up after 2 s |
+| A name in a `udp/` endpoint that cannot be looked up | The whole link stayed closed, to the other robots too | `udp/` takes an address only |
 
 ## Mesh
 

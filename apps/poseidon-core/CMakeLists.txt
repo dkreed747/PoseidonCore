@@ -95,48 +95,65 @@ set_tests_properties(poseidon_core_leaves_links_closed_in_a_headless_flight PROP
   PASS_REGULAR_EXPRESSION "stay closed.*mission succeeded"
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
 
-set(team ${CMAKE_CURRENT_BINARY_DIR}/team)
-set(rf "rf: { type: sim, medium: ${team}/rf, every: 0.1 }")
-set(sound "sound: { type: sim, medium: ${team}/sound, every: 0.1, frame: 32 }")
-set(links1 "${rf}")
-set(links2 "${rf}, ${sound}")
-set(links3 "${sound}")
-foreach(robot 1 2 3)
-  file(WRITE ${team}/${robot}.yaml
-    "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c4${robot}, name: auv${robot}, number: ${robot} }\nlinks: { ${links${robot}} }\nsim: {}\n")
-  file(WRITE ${team}/${robot}.json5
-    "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:1744${robot}'] } }\n")
-endforeach()
-add_test(NAME poseidon_core_loses_a_link_and_has_it_back
-  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/links_test.sh $<TARGET_FILE:poseidon-core> ${team})
-set_tests_properties(poseidon_core_loses_a_link_and_has_it_back PROPERTIES TIMEOUT 60
-  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
-
-set(slice ${CMAKE_CURRENT_BINARY_DIR}/slice)
 add_library(team_plugin MODULE tests/team_plugin.cpp)
 target_link_libraries(team_plugin PRIVATE Poseidon::forge)
-set_target_properties(team_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${slice}/plugins)
-add_custom_target(team_sim ALL COMMAND ${CMAKE_COMMAND} -E copy_if_different
-  $<TARGET_FILE:poseidon_sim> ${slice}/plugins DEPENDS poseidon_sim team_plugin)
-file(WRITE ${slice}/trees/scout.yaml
-  "poseidon: 1\ntree: scout\nrole: scout\nroot: { type: Follow, ports: { level: 1 } }\n")
-file(WRITE ${slice}/trees/chase.yaml
-  "poseidon: 1\ntree: chase\nroot: { type: Fallback, ports: { memory: false }, children: [{ type: Follow, ports: { level: $peer.scout.example.level } }, { type: Follow, ports: { level: 2 } }] }\n")
-foreach(robot 1 2)
-  math(EXPR level "9 - 2 * ${robot}")
-  file(WRITE ${slice}/${robot}.yaml
-    "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c4${robot}, name: auv${robot}, number: ${robot}, authority: authority.yaml }\nlinks: { rf: { type: sim, medium: ${slice}/rf, every: 0.1 } }\ntank: { level: ${level}.0 }\n")
-  file(WRITE ${slice}/${robot}.json5
-    "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:1745${robot}'] } }\n")
-  file(WRITE ${slice}/client${robot}.json5
-    "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:1745${robot}'] } }\n")
+set_target_properties(team_plugin PROPERTIES
+  LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/team_plugin)
+function(two_robots folder link ports more)
+  foreach(robot 1 2)
+    math(EXPR other "3 - ${robot}")
+    math(EXPR level "9 - 2 * ${robot}")
+    set(settings "medium: ${folder}/rf")
+    if(link STREQUAL "zenoh")
+      set(settings "listen: ['tcp/127.0.0.1:${ports}1${robot}'], connect: ['tcp/127.0.0.1:${ports}1${other}']")
+    endif()
+    string(CONFIGURE "${more}" io)
+    file(WRITE ${folder}/${robot}.yaml
+      "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c4${robot}, name: auv${robot}, number: ${robot}, authority: authority.yaml }\nlinks: { rf: { type: ${link}, ${settings}, every: 0.1 } }\n${io}\n")
+    file(WRITE ${folder}/${robot}.json5
+      "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:${ports}0${robot}'] } }\n")
+    file(WRITE ${folder}/client${robot}.json5
+      "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:${ports}0${robot}'] } }\n")
+  endforeach()
+  file(COPY ${api}/authority.yaml DESTINATION ${folder})
+endfunction()
+
+set(lost_ports_sim 174)
+set(slice_ports_sim 175)
+set(lost_ports_zenoh 176)
+set(slice_ports_zenoh 177)
+foreach(link sim zenoh)
+  set(lost ${CMAKE_CURRENT_BINARY_DIR}/lost_${link})
+  two_robots(${lost} ${link} ${lost_ports_${link}} "sim: {}")
+  set(sound "sound: { type: sim, medium: ${lost}/sound, every: 0.1, frame: 32 }")
+  file(READ ${lost}/2.yaml second)
+  string(REPLACE "links: {" "links: { ${sound}," second "${second}")
+  file(WRITE ${lost}/2.yaml "${second}")
+  file(WRITE ${lost}/3.yaml
+    "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c43, name: auv3, number: 3 }\nlinks: { ${sound} }\nsim: {}\n")
+  file(WRITE ${lost}/3.json5
+    "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:${lost_ports_${link}}03'] } }\n")
+  add_test(NAME poseidon_core_loses_a_${link}_link_and_has_it_back
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/links_test.sh $<TARGET_FILE:poseidon-core> ${lost})
+  set_tests_properties(poseidon_core_loses_a_${link}_link_and_has_it_back PROPERTIES TIMEOUT 60
+    ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
+
+  set(slice ${CMAKE_CURRENT_BINARY_DIR}/slice_${link})
+  two_robots(${slice} ${link} ${slice_ports_${link}} "tank: { level: @level@.0 }")
+  add_custom_target(team_${link} ALL COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    $<TARGET_FILE:team_plugin> $<TARGET_FILE:poseidon_${link}> ${slice}/plugins)
+  file(MAKE_DIRECTORY ${slice}/plugins)
+  file(WRITE ${slice}/trees/scout.yaml
+    "poseidon: 1\ntree: scout\nrole: scout\nroot: { type: Follow, ports: { level: 1 } }\n")
+  file(WRITE ${slice}/trees/chase.yaml
+    "poseidon: 1\ntree: chase\nroot: { type: Fallback, ports: { memory: false }, children: [{ type: Follow, ports: { level: $peer.scout.example.level } }, { type: Follow, ports: { level: 2 } }] }\n")
+  add_test(NAME poseidon_core_reads_another_robots_key_by_its_role_over_${link}
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/team_test.sh $<TARGET_FILE:poseidon-core>
+    $<TARGET_FILE:poseidon> ${slice})
+  set_tests_properties(poseidon_core_reads_another_robots_key_by_its_role_over_${link} PROPERTIES
+    TIMEOUT 60 ENVIRONMENT
+    "POSEIDON_PLUGINS=${slice}/plugins;POSEIDON_TREES=${slice}/trees;POSEIDON_AS=station-1")
 endforeach()
-file(COPY ${api}/authority.yaml DESTINATION ${slice})
-add_test(NAME poseidon_core_reads_another_robots_key_by_its_role
-  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/team_test.sh $<TARGET_FILE:poseidon-core>
-  $<TARGET_FILE:poseidon> ${slice})
-set_tests_properties(poseidon_core_reads_another_robots_key_by_its_role PROPERTIES TIMEOUT 60
-  ENVIRONMENT "POSEIDON_PLUGINS=${slice}/plugins;POSEIDON_TREES=${slice}/trees;POSEIDON_AS=station-1")
 
 set(hung ${CMAKE_CURRENT_BINARY_DIR}/hung)
 add_library(hung_plugin MODULE tests/hung_plugin.cpp)
@@ -248,6 +265,14 @@ add_test(NAME poseidon_core_flies_slow_ticks
 set_tests_properties(poseidon_core_flies_slow_ticks PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins"
   PASS_REGULAR_EXPRESSION "mission failed after" FIXTURES_SETUP demo_track)
+file(WRITE ${hung}/overrun.yaml "poseidon: 1\ntree: overrun\nroot: { type: Overrun }\n")
+file(WRITE ${hung}/blink.yaml "poseidon: 1\ntree: blink\nroot: { type: Blink }\n")
+file(WRITE ${hung}/handover.yaml "core: { real_time: true, fallback: blink.yaml }\n")
+add_test(NAME poseidon_core_hands_over_in_a_tick_that_overran COMMAND sh -c
+  "$<TARGET_FILE:poseidon-core> overrun.yaml overrun.csv handover.yaml >overrun.txt 2>&1; cat overrun.txt; test $(grep -c 'overran its period' overrun.txt) -eq 1 && grep -q '^[0-9.]*,fallback,1,Blink$' overrun.csv && ! grep -q mission overrun.csv"
+  WORKING_DIRECTORY ${hung})
+set_tests_properties(poseidon_core_hands_over_in_a_tick_that_overran PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins")
 add_executable(clock_tests tests/clock_test.cpp)
 target_compile_definitions(clock_tests PRIVATE
   TRACK="${CMAKE_CURRENT_BINARY_DIR}/sighting.csv" SLOW_TRACK="${hung}/slow.csv")
