@@ -50,14 +50,16 @@ enum ResultCode {
   RESULT_CODE_INVALID_ARGUMENT = 1;
   RESULT_CODE_NOT_FOUND = 2;
   RESULT_CODE_ALREADY_EXISTS = 3;
-  RESULT_CODE_STALE_REVISION = 4;     // the edit was made against another revision than the latest
-  RESULT_CODE_VALIDATION_FAILED = 5;  // the mission does not compile. `message` lists why
+  RESULT_CODE_STALE_REVISION = 4;  // the edit was made against another revision than the latest
+  // The mission does not compile. `message` lists why, a line each. A list too long for the reply
+  // ends early, and its last line says how many more there are: `and 12 more`.
+  RESULT_CODE_VALIDATION_FAILED = 5;
   // Another mission is running. Or, from any operation but a stop, too many requests wait.
   RESULT_CODE_BUSY = 6;
   RESULT_CODE_NOT_WRITABLE = 7;  // the library cannot be changed so. `message` says what to do
   RESULT_CODE_WRONG_KIND = 8;    // not sent any more: a subtree can start
-  // The request was carried out, but its reply is larger than `reply_max`. `message` has both
-  // sizes.
+  // What was asked for is larger than `reply_max`. `message` has both sizes. Only an operation that
+  // reads gets it.
   RESULT_CODE_UNSUPPORTED = 9;
   RESULT_CODE_INTERNAL = 10;
   RESULT_CODE_PERMISSION_DENIED = 11;  // for who holds control. `message` says who that is
@@ -95,7 +97,7 @@ message ListNodesRequest {
   option (operation) = {
     key: "catalog/nodes"
     request_max: 256
-    reply_max: 1048576
+    reply_max: 16777216
   };
   RequestHeader header = 1;
 }

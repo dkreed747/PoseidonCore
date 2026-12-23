@@ -44,11 +44,11 @@ std::string bytes_within_limit(const google::protobuf::Message& reply,
   if (size <= most) {
     return reply.SerializeAsString();
   }
+  const auto* field = reply.GetDescriptor()->FindFieldByNumber(1);
+  const auto& header =
+      dynamic_cast<const msg::ReplyHeader&>(reply.GetReflection()->GetMessage(reply, field));
   const std::unique_ptr<google::protobuf::Message> small{reply.New()};
-  small->CopyFrom(reply);
-  const msg::ReplyHeader& header = header_of(*small);
   if (header.code() == msg::RESULT_CODE_OK) {
-    small->Clear();
     refuse(
         header_of(*small), msg::RESULT_CODE_UNSUPPORTED,
         std::format("the reply is {} bytes, and {} sends at most {}", size, operation.key(), most));
@@ -56,10 +56,10 @@ std::string bytes_within_limit(const google::protobuf::Message& reply,
   }
   std::size_t rest = size - header.message().size();
   if (rest + kLeastMessage > most) {
-    const msg::ReplyHeader refusal = header;
-    small->Clear();
-    header_of(*small) = refusal;
-    rest = small->ByteSizeLong() - refusal.message().size();
+    header_of(*small) = header;
+    rest = small->ByteSizeLong() - header.message().size();
+  } else {
+    small->CopyFrom(reply);
   }
   msg::ReplyHeader& refusal = header_of(*small);
   if (rest + refusal.message().size() > most) {
