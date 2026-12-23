@@ -19,6 +19,7 @@
 #include <optional>
 #include <ranges>
 #include <regex>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <stop_token>
@@ -497,7 +498,7 @@ int trees(Cli& cli, Args args) {
     if (all) {
       std::cout << (tree.newest() ? "  newest" : "")
                 << (tree.by_hand() ? "  hand-written file" : "")
-                << (tree.hash().empty() ? "  does not compile" : "")
+                << (tree.hash().empty() ? "  cannot be used" : "")
                 << (tree.revision() > 1 ? "  edited" : "");
     } else if (revisions > 1) {
       std::cout << std::format("  {} older", revisions - 1);
@@ -517,11 +518,85 @@ int remove_tree(Cli& cli, Args args) {
   const auto reply =
       cli.call<msg::DeleteTreeReply, msg::DeleteTreeRequest>("library/delete", request);
   for (const msg::SavedTree& tree : reply.deleted()) {
+    if (tree.hash().empty()) {
+      cli.say() << tree.name() << " is deleted. What it meant could not be read, and its revisions "
+                << "stay in the folder 'revisions' of the Core\n";
+      return 0;
+    }
     cli.say() << key(tree)
               << (tree.revision() > 1 ? " is deleted, with its edits\n" : " is deleted\n");
   }
   std::cerr
-      << "poseidon: `poseidon get` still prints the file of each. Save one to bring it back\n";
+      << "poseidon: `poseidon get` prints the file of each until a clean-up. Save one to bring it "
+         "back\n";
+  return 0;
+}
+
+std::string kibibytes(std::uint64_t bytes) {
+  return std::format("{:.1f} KiB", static_cast<double>(bytes) / 1024);
+}
+
+void print(const std::vector<msg::UnneededTree>& unneeded, const std::set<std::string>& names) {
+  for (const msg::UnneededTree& tree : unneeded) {
+    const std::string hash = poseidon::hex(tree.hash());
+    std::cout << (tree.name().empty()
+                      ? std::format("{}  {}  its file cannot be read\n", hash,
+                                    kibibytes(tree.size()))
+                      : std::format("{}@{}  {}  {}\n", tree.name(), hash, kibibytes(tree.size()),
+                                    names.contains(tree.name()) ? "older" : "its name is deleted"));
+  }
+}
+
+void erase(Cli& cli, const std::vector<msg::UnneededTree>& unneeded) {
+  constexpr std::ptrdiff_t kAtOnce = 100;
+  std::size_t erased = 0;
+  for (const auto& some : unneeded | std::views::chunk(kAtOnce)) {
+    msg::CleanLibraryRequest request;
+    for (const msg::UnneededTree& tree : some) {
+      request.add_erase(tree.hash());
+    }
+    try {
+      erased += static_cast<std::size_t>(
+          cli.call<msg::CleanLibraryReply, msg::CleanLibraryRequest>("library/clean", request)
+              .trees_size());
+    } catch (const std::exception& error) {
+      throw std::runtime_error(
+          std::format("{}\nat least {} of {} are erased. `poseidon clean` lists "
+                      "what is left",
+                      error.what(), erased, unneeded.size()));
+    }
+  }
+  cli.say() << erased << " erased\n";
+}
+
+int clean(Cli& cli, Args args) {
+  if (!args.empty() && args[0] != "--erase") {
+    throw std::runtime_error("clean takes --erase, or nothing to only list");
+  }
+  const auto reply =
+      cli.call<msg::CleanLibraryReply, msg::CleanLibraryRequest>("library/clean", {});
+  std::vector<msg::UnneededTree> unneeded{reply.trees().begin(), reply.trees().end()};
+  if (unneeded.empty()) {
+    cli.say() << "nothing to erase: every revision is needed\n";
+    return 0;
+  }
+  std::ranges::stable_sort(unneeded, {}, &msg::UnneededTree::name);
+  std::set<std::string> names;
+  std::uint64_t bytes = 0;
+  const auto saved = cli.call<msg::ListSavedTreesReply, msg::ListSavedTreesRequest>("library/list");
+  for (const msg::SavedTree& tree : saved.trees()) {
+    names.insert(tree.name());
+  }
+  for (const msg::UnneededTree& tree : unneeded) {
+    bytes += tree.size();
+  }
+  print(unneeded, names);
+  cli.say() << std::format("nothing needs {} {}, {}{}\n", unneeded.size(),
+                           unneeded.size() == 1 ? "revision" : "revisions", kibibytes(bytes),
+                           args.empty() ? ". `poseidon clean --erase` erases them for good" : "");
+  if (!args.empty()) {
+    erase(cli, unneeded);
+  }
   return 0;
 }
 
@@ -551,9 +626,9 @@ int get_file(Cli& cli, Args args) {
     tree = cli.saved(wanted);
   }
   if (tree.hash().empty()) {
-    throw std::runtime_error("the file of '" + args[0] +
-                             "' does not compile, so it is not saved. " +
-                             "If older revisions are, `poseidon trees --all` has their name@hash");
+    throw std::runtime_error(
+        "'" + args[0] + "' cannot be used, and has no file here. " +
+        "If older revisions have one, `poseidon trees --all` has their name@hash");
   }
   msg::GetSavedTreeRequest request;
   request.set_hash(tree.hash());
@@ -904,6 +979,9 @@ constexpr std::array kCommands{
     Command{"get <tree>", get_file, "prints the mission file of a saved tree, as `save` takes it"},
     Command{"delete <name>", remove_tree,
             "deletes the name of a saved tree. Trees that use a revision of it still start"},
+    Command{"clean [--erase]", clean,
+            "lists the saved revisions that nothing needs, older ones of a name too.\n"
+            "                          --erase then erases what it listed, for good"},
     Command{"start <tree> [--watch]", start,
             "starts a saved mission, by name, name@hash or ID. --watch follows it to its end"},
     Command{"stop", stop, "stops the mission, or the fallback tree. The operator's stop"},
@@ -924,7 +1002,7 @@ constexpr std::array kCommands{
     Command{"remove <mission> <node>", remove, "removes a node with everything below it"},
     Command{"take", take,
             "takes control, for whom --as names: nobody else then starts,\n"
-            "                          edits, saves or deletes"},
+            "                          edits, saves, deletes or cleans"},
     Command{"pass <name>", pass, "passes control on to another operator"},
     Command{"release", release, "gives control up: any operator may take it"},
 };

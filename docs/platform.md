@@ -78,7 +78,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 | --- | --- | --- | --- |
 | `platform.spec` | marine.PlatformSpec | up | What the vehicle is and can do |
 | `nav.position` | marine.LocalPosition2D | up | Where the vehicle is |
-| `nav.geo_position` | marine.GeoPosition2D | up | The same place on the Earth |
+| `nav.geo_position` | marine.GeoPosition2D | up | The same place on the Earth. Shared with the other robots |
 | `nav.depth` | float | up | How deep it is. UUV only |
 | `nav.yaw` | float | up | Where the vehicle points, radians |
 | `nav.speed` | float | up | Speed over ground |
@@ -413,8 +413,16 @@ links:
 | `turns`, `turn` | 1, 1 | How many robots take turns, and which one this is. Give all of a medium the same `turns`, `frame`, `rate`, `delay` and `every` |
 | `every` | 0.5 | The least time between two of its frames, seconds |
 
-- The Core says whom it hears: `link rf: hears robot 3`. That is all links do so far: beacons (#50) and
-  shared topics (#171) come next.
+- The Core says whom it hears, `link rf: hears robot 3`, and who that is once it knows: `robot 3 is auv3,
+  with the role scout`. After three silent turns, and at least 3 s, it says `link rf: no longer hears
+  robot 3`. That is no fault.
+- Every frame has the robot's name and role, and each key its plugins mark as `shared` that is younger
+  than its max age, as many as fit. What does not fit goes in the next one. A key that fits in no frame
+  is named once in the log, so a link with small frames carries little yet (#171).
+- Another robot reads such a key as `$peer.<role>.<key>`, if a plugin of its own shares a key of that name
+  and type.
+- A shared key's max age counts on the other robot too. So it has to be longer than the time between two
+  frames of the slowest link that should do.
 - Links open in a Core that serves the API only. A headless flight leaves them closed, with
   `real_time` too.
 - `range` needs a `geo_origin` in the `sim` of every robot. One without it, or beside another platform
@@ -461,8 +469,8 @@ each declare a service. An Io is an input, an output or both.
 - **A second vehicle is a second Core**, with its own platform Io and settings (ADR 0002, item
   8). In the simulator each Core has its own ocean. In HoloOcean every Core's adapter names a
   different agent in one shared world.
-- **Peers are not platform keys.** A teammate's position will arrive as a read-only replica
-  through a port (ADR 0002), never as a second `nav.position`. Keep vehicle ids out of key names.
+- **Peers are not platform keys.** A teammate's position arrives as a read-only replica
+  through a port, `$peer.scout.nav.geo_position` (ADR 0002), never as a second `nav.position`. Keep vehicle ids out of key names.
 - A vehicle with more to offer (a sonar, a second payload) adds its own keys, in an Io of its
   own or in one it has.
 

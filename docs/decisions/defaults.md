@@ -39,6 +39,12 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | The size of a start, with its arguments | 64 KiB, as a save, also when every field is written out. A list of about 2,000 points | 256 bytes, as before (ADR 0012, S5), which is too few for a list |
 | A start of the mission that already flies, with other arguments | Refused as busy: stop it first | It answers "already running", or flies again with the new ones |
 
+## Replies
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| The largest reply of each operation | 16 MiB for what grows with the library, which has no limit of its own: the node catalog, the list and a delete. That is 256 saved trees whose interfaces are as large as a save may be, or some 140,000 revisions. 8 MiB for a tree and the mission's state, 1 MiB for the types and a file, 128 KiB for an edit, 64 KiB for a save and a start, 256 or 512 bytes for the rest | One limit for all, or pages for the long ones |
+
 ## Trees
 
 | Question | Taken | The other way |

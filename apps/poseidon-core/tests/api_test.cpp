@@ -1016,6 +1016,25 @@ TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
   EXPECT_LT(change.revision(), 16);
 }
 
+TEST_F(ApiTest, SaysHowManyMoreFaultsAnEditHasThanItsReplyHolds) {
+  msg::EditOp insert;
+  insert.mutable_insert()->set_parent("1");
+  msg::NodeDefinition& many = *insert.mutable_insert()->mutable_node();
+  many.set_type("Sequence");
+  constexpr int kFaults = 5000;
+  for (int node = 0; node < kFaults; ++node) {
+    many.add_children()->set_type("Nowhere" + std::string(100, 'x'));
+  }
+  const auto refused = edit(library_id("route"), {insert}, 1);
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_LE(refused.ByteSizeLong(), 131072);
+  const std::string& message = refused.header().message();
+  const auto told = std::ranges::count(message, '\n') - 1;
+  EXPECT_GT(told, 500);
+  EXPECT_TRUE(message.ends_with(std::format("\nand {} more\n", kFaults - told)))
+      << message.substr(message.size() - 200);
+}
+
 // A request larger than its operation takes is refused before it is read, whoever sends it, and the
 // mission flies on. A Core that read one of 139 MB took longer than its watchdog waits.
 TEST_F(ApiTest, RefusesALargeRequestWithoutReadingIt) {
@@ -1413,7 +1432,8 @@ struct RestartTest : ApiTest {
   // The site with nothing on record from the test before.
   static Site fresh(const std::string& platform) {
     std::filesystem::remove(kRecord);
-    std::filesystem::remove_all(API_DIR "/state/library");
+    std::filesystem::remove_all(API_DIR "/state/names");
+    std::filesystem::remove_all(API_DIR "/state/revisions");
     return {.dir = API_DIR, .plugins = PLUGINS, .platform = platform};
   }
   // Ends the Core, by default as a crash or the watchdog does, and starts it again. Returns its
@@ -1447,6 +1467,9 @@ TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
   EXPECT_EQ(back.fault_count(), 1);
   EXPECT_TRUE(back.fallback_active());
   EXPECT_EQ(back.state(), msg::MISSION_STATE_FAILED);
+  EXPECT_EQ(
+      ask<msg::CleanLibraryReply>("library/clean", msg::CleanLibraryRequest{}).header().code(),
+      msg::RESULT_CODE_BUSY);
 
   const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
@@ -1584,8 +1607,8 @@ TEST_F(RestartTest, SaysThatAMissionWasInterruptedInTheFirstStateItGives) {
 // A library that cannot be read or written does not keep the fallback tree from flying.
 TEST_F(RestartTest, FliesTheFallbackTreeWithoutTheLibrary) {
   fly();
-  std::filesystem::remove_all(API_DIR "/state/library");
-  std::ofstream{API_DIR "/state/library"} << "no folder";
+  std::filesystem::remove_all(API_DIR "/state/names");
+  std::ofstream{API_DIR "/state/names"} << "no folder";
   EXPECT_TRUE(restart(core).fallback_active());
 }
 
@@ -1633,24 +1656,47 @@ TEST_F(SaveTest, SavesAMissionAsTheNewestRevisionAndKeepsItOverARestart) {
   EXPECT_EQ(get(saved.tree().hash()).file(), file);
 }
 
-// Told to end while the disk holds up a save for longer than a tick may take, the Core waits for
-// it. That is no hang.
-TEST_F(SaveTest, WaitsForASlowSaveWhenItIsToldToEnd) {
+TEST_F(SaveTest, FliesOnWhileTheDiskHangsInASaveAndWaitsForItWhenToldToEnd) {
   fly();
-  const std::string draft = API_DIR "/state/library/saving.new";
-  mkfifo(draft.c_str(), S_IRUSR | S_IWUSR);  // a disk that hangs
-  msg::SaveTreeRequest request;
-  request.mutable_header()->set_principal(client);
-  request.mutable_header()->set_request_id(std::string(16, 'h'));
-  request.set_file("poseidon: 1\ntree: late\nroot: { type: PlatformReady }\n");
-  EXPECT_FALSE(query<msg::SaveTreeReply>(zenoh::KeyExpr{kPrefix + "library/save"},
-                                         request.SerializeAsString()));
+  const std::string draft = API_DIR "/state/revisions/saving.new";
+  ASSERT_EQ(mkfifo(draft.c_str(), S_IRUSR | S_IWUSR), 0);
+  std::string late = "poseidon: 1\ntree: late\nroot: { type: PlatformReady }\n";
+  const std::string gate = API_DIR "/state/gate";
+  std::filesystem::remove(gate);
+  std::filesystem::create_hard_link(draft, gate);
+  const auto refused = [&](std::chrono::milliseconds most) {
+    const auto began = std::chrono::steady_clock::now();
+    const msg::ReplyHeader header = save(late).header();
+    EXPECT_LT(std::chrono::steady_clock::now() - began, most);
+    EXPECT_EQ(header.code(), msg::RESULT_CODE_NOT_WRITABLE);
+    return header.message();
+  };
+  EXPECT_TRUE(refused(1900ms).starts_with("not confirmed: the disk of the 'state' folder"));
+  EXPECT_TRUE(refused(500ms).ends_with("Nothing changed: try again later"));
+  EXPECT_EQ(get(std::string(32, 'x')).header().code(), msg::RESULT_CODE_NOT_WRITABLE);
+  std::this_thread::sleep_for(4s);
+  EXPECT_TRUE(revisions("late").empty());
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().state(),
+            msg::MISSION_STATE_RUNNING);
+
+  std::filesystem::remove(draft);
+  std::ofstream{draft} << late;
+  const std::fstream opened{gate};
+  std::filesystem::remove(gate);
+  for (int tries = 0; tries < 100 && revisions("late").empty(); ++tries) {
+    std::this_thread::sleep_for(50ms);
+  }
+  EXPECT_EQ(revisions("late").size(), 1);
+
+  ASSERT_EQ(mkfifo(draft.c_str(), S_IRUSR | S_IWUSR), 0);
+  late = "poseidon: 1\ntree: later\nroot: { type: PlatformReady }\n";
+  EXPECT_TRUE(refused(1900ms).starts_with("not confirmed"));
   kill(core.pid, SIGTERM);
-  std::this_thread::sleep_for(4s);  // the watchdog ends a Core that has not ticked for 3 s
+  std::this_thread::sleep_for(4s);
   EXPECT_EQ(waitpid(core.pid, nullptr, WNOHANG), 0);
-  EXPECT_FALSE(std::filesystem::exists(kRecord));  // the mission has ended all the same
   const std::fstream freed{draft};
   EXPECT_EQ(core.ended(), 0);
+  EXPECT_FALSE(std::filesystem::exists(kRecord));
   std::filesystem::remove(draft);
 }
 
@@ -1676,7 +1722,7 @@ TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
   const auto refused = edit(route, {insert, insert}, 1);
   EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_EQ(refused.header().message(),
-            "the keys, ports and paths take more than 4 MiB with subtrees written out\n");
+            "the keys, ports, paths and faults take more than 4 MiB with subtrees written out\n");
   EXPECT_FALSE(refused.live());
   EXPECT_EQ(refused.revision(), 1);
   EXPECT_EQ(tree(route), before);
@@ -1690,8 +1736,8 @@ TEST_F(SaveTest, KeepsNothingOfWhatItRefuses) {
             msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_EQ(get("").header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(get("no hash").header().code(), msg::RESULT_CODE_NOT_FOUND);
-  std::filesystem::remove_all(API_DIR "/state/library");
-  std::ofstream{API_DIR "/state/library"} << "no folder";
+  std::filesystem::remove_all(API_DIR "/state/revisions");
+  std::ofstream{API_DIR "/state/revisions"} << "no folder";
   EXPECT_EQ(save(file).header().code(), msg::RESULT_CODE_INTERNAL);
   EXPECT_EQ(revisions("route").size(), 1);
   client = kOther;

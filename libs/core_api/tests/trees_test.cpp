@@ -1,13 +1,18 @@
 #include "poseidon/core/api/trees.hpp"
 
 #include <gtest/gtest.h>
+#include <sys/stat.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "poseidon/core/library.hpp"
@@ -25,7 +30,7 @@ constexpr const char* kMissionFull =
     "out";
 
 constexpr const char* kWholeFull =
-    "the keys, ports and paths take more than 4 MiB with subtrees written out\n";
+    "the keys, ports, paths and faults take more than 4 MiB with subtrees written out\n";
 
 struct Leg : Action {
   Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
@@ -67,14 +72,13 @@ Registry nodes() {
   return registry;
 }
 
-struct MemoryStore : Store {
-  void put(const Kept& next) override {
-    std::erase_if(kept, [&next](const Kept& one) { return one.revision == next.revision; });
-    kept.push_back(next);
-  }
-  [[nodiscard]] std::vector<Kept> read() const override { return kept; }
-  std::vector<Kept> kept;
-};
+std::filesystem::path empty_folder() {
+  const auto folder = std::filesystem::path{testing::TempDir()} /
+                      testing::UnitTest::GetInstance()->current_test_info()->name();
+  std::filesystem::remove_all(folder);
+  std::filesystem::create_directory(folder);
+  return folder;
+}
 
 // One saved mission: a Sequence, node 1, of one leg, node 2.
 struct TreesTest : testing::Test {
@@ -142,7 +146,8 @@ struct TreesTest : testing::Test {
   [[nodiscard]] std::uint32_t revision() const { return now().revision(); }
 
   Registry registry = nodes();
-  MemoryStore store;
+  std::filesystem::path folder = empty_folder();
+  SavedState store{folder};
   MissionLibrary library{registry, {}, &store};
   api::Trees trees{registry, library};
   std::uint32_t mission = 0;
@@ -155,6 +160,21 @@ struct TreesTest : testing::Test {
     msg::DeleteTreeReply deleted;
     trees.erase(request, deleted, flying);
     return deleted;
+  }
+  msg::CleanLibraryReply clean(const std::vector<std::string>& erase, bool flying = false) {
+    msg::CleanLibraryRequest request;
+    request.mutable_erase()->Assign(erase.begin(), erase.end());
+    msg::CleanLibraryReply cleaned;
+    trees.clean(request, cleaned, flying);
+    return cleaned;
+  }
+  void start(std::uint32_t wanted) const {
+    msg::ReplyHeader refusal;
+    if (const auto draft = trees.draft(wanted, refusal)) {
+      trees.refuse_during_a_change(*draft, wanted, 0);
+    } else {
+      ADD_FAILURE() << refusal.message();
+    }
   }
   void edit_it() {
     if (const auto edit = add_legs({"1"})) {
@@ -175,6 +195,44 @@ TEST_F(TreesTest, ChangesADraftOnlyWhenTheEditIsKept) {
   trees.keep(mission, edit->draft);
   EXPECT_EQ(revision(), 2);
   EXPECT_EQ(now().root().children_size(), 2);
+}
+
+TEST_F(TreesTest, RefusesAnEditDuringItsSaveWhichDropsTheEditsWhenItEnds) {
+  const std::string text = library.file(library.list()[0].hash).value();
+  const auto edit_it = [this] {
+    if (const auto edit = add_legs({"1"})) {
+      trees.keep(mission, edit->draft);
+    }
+  };
+  edit_it();
+  ASSERT_EQ(revision(), 2) << reply.header().message();
+  const std::filesystem::path draft = folder / "names" / "saving.new";
+  const std::filesystem::path gate = folder / "gate";
+  ASSERT_EQ(mkfifo(draft.c_str(), S_IRUSR | S_IWUSR), 0);
+  std::filesystem::create_hard_link(draft, gate);
+  library.begin_request();
+  msg::SaveTreeRequest request;
+  request.set_file(text);
+  msg::SaveTreeReply saved;
+  trees.save(request, saved, 0);
+  EXPECT_TRUE(saved.header().message().starts_with("not confirmed"));
+  EXPECT_THROW(edit_it(), NotNow);
+  EXPECT_THROW(start(mission), NotNow);
+  flown = mission;
+  edit_it();
+  flown = 0;
+  EXPECT_EQ(revision(), 3);
+
+  std::filesystem::remove(draft);
+  std::filesystem::copy_file(folder / "names" / "route", draft);
+  const std::fstream opened{gate};
+  for (int tries = 0; tries < 10000 && !library.changing().name.empty(); ++tries) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    library.begin_request();
+  }
+  EXPECT_EQ(revision(), 1);
+  edit_it();
+  EXPECT_EQ(revision(), 4);
 }
 
 TEST_F(TreesTest, AppliesAllOpsOfAnEditOrNone) {
@@ -594,6 +652,91 @@ TEST_F(TreesTest, KeepsTheEditsOfSoManyMissionsAndRefusesAnotherOne) {
   EXPECT_TRUE(edit_one(api::kMaxEdited)) << reply.header().message();
 }
 
+TEST_F(TreesTest, CleansWhatNoNameAndNoEditNeedsButNotWhileAnythingFlies) {
+  const std::string sequence = "root: { type: Sequence, children: [{ type: Leg }] }\n";
+  save("tree: hop\ninterface: { inputs: { a: { type: int, default: 1 } } }\n" + sequence, 0);
+  msg::EditTreeRequest request;
+  request.set_library_id(mission);
+  request.set_base_revision(1);
+  request.add_ops()->mutable_insert()->set_parent("1");
+  request.mutable_ops(0)->mutable_insert()->mutable_node()->set_type("hop");
+  if (const auto edit = trees.edit(request, reply, 0)) {
+    trees.keep(mission, edit->draft);
+  }
+  ASSERT_EQ(revision(), 2) << reply.header().message();
+  erase("hop");
+  save("tree: gone\n" + sequence, 0);
+  erase("gone");
+  const std::uint32_t edited = mission;
+  save("tree: route\nroot: { type: Sequence, children: [{ type: Leg }, { type: Leg }] }\n", 0);
+
+  EXPECT_EQ(clean({}, true).header().code(), msg::RESULT_CODE_BUSY);
+  const auto listed = clean({});
+  ASSERT_EQ(listed.trees_size(), 1) << listed.ShortDebugString();
+  EXPECT_EQ(listed.trees(0).name(), "gone");
+  const std::string needed = library.list()[0].hash;
+  const auto erased = clean({needed, listed.trees(0).hash()});
+  ASSERT_EQ(erased.trees_size(), 1);
+  EXPECT_EQ(erased.trees(0).hash(), listed.trees(0).hash());
+  EXPECT_EQ(clean({}).trees_size(), 0);
+  EXPECT_EQ(clean({listed.trees(0).hash()}).trees_size(), 0);
+  EXPECT_TRUE(library.file(needed));
+  msg::ReplyHeader refusal;
+  EXPECT_TRUE(trees.draft(edited, refusal)) << refusal.message();
+}
+
+TEST_F(TreesTest, RefusesAStartOrAnEditOfWhatACleanUpMayStillErase) {
+  const auto part = [this](int legs) {
+    std::string file = "tree: Part\nroot: { type: Sequence, children: [";
+    for (int leg = 0; leg < legs; ++leg) {
+      file += "{ type: Leg },";
+    }
+    return save(file + "] }\n", 0);
+  };
+  const auto user = [this] {
+    save("tree: Outer\nroot: { type: Sequence, children: [{ type: Part }] }\n", 0);
+  };
+  part(1);
+  const Revision old_part = library.list()[0];
+  const Revision old_route_tree = library.list()[1];
+  user();
+  const std::uint32_t uses_it =
+      save("tree: far\nroot: { type: Sequence, children: [{ type: Outer }] }\n", 0);
+  const std::uint32_t old_route = mission;
+  part(2);
+  user();
+  save("tree: far\nroot: { type: Sequence, children: [{ type: Leg }] }\n", 0);
+  mission = save("tree: route\nroot: { type: Sequence, children: [{ type: Part }] }\n", 0);
+  ASSERT_EQ(clean({}).trees_size(), 4);
+
+  const std::filesystem::path draft = folder / "names" / "saving.new";
+  const std::filesystem::path gate = folder / "gate";
+  ASSERT_EQ(mkfifo(draft.c_str(), S_IRUSR | S_IWUSR), 0);
+  std::filesystem::create_hard_link(draft, gate);
+  library.begin_request();
+  EXPECT_TRUE(
+      clean({old_part.hash, old_route_tree.hash}).header().message().starts_with("not confirmed"));
+  EXPECT_THROW(start(old_route), NotNow);
+  EXPECT_THROW(start(uses_it), NotNow);
+  EXPECT_THROW(change({}, 1, old_part.key()), NotNow);
+  start(mission);
+  edit_it();
+  EXPECT_EQ(revision(), 2) << reply.header().message();
+  flown = mission;
+  EXPECT_THROW(change({}, 1, old_part.key()), NotNow);
+  flown = 0;
+  mission = old_route;
+  EXPECT_THROW(edit_it(), NotNow);
+
+  std::filesystem::remove(draft);
+  const std::fstream opened{gate};
+  for (int tries = 0; tries < 10000 && !library.changing().erased.empty(); ++tries) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    library.begin_request();
+  }
+  EXPECT_TRUE(library.changing().erased.empty());
+}
+
 TEST_F(TreesTest, DeletesANameWithItsEditsButNotWhileItFlies) {
   edit_it();
   EXPECT_EQ(erase("route", mission).header().code(), msg::RESULT_CODE_BUSY);
@@ -605,8 +748,7 @@ TEST_F(TreesTest, DeletesANameWithItsEditsButNotWhileItFlies) {
   EXPECT_EQ(deleted.deleted(0).revision(), 2);
   EXPECT_TRUE(deleted.deleted(0).newest());
   EXPECT_EQ(erase("route").header().message(),
-            "no saved tree has the name 'route'. A delete takes a bare name, and deletes all its "
-            "revisions");
+            "no saved tree has the name 'route'. A delete takes a bare name");
 
   msg::ReplyHeader refusal;
   EXPECT_FALSE(trees.draft(mission, refusal));
@@ -634,6 +776,17 @@ TEST_F(TreesTest, ASubtreeThatEditsUseOutlivesItsName) {
   EXPECT_FALSE(trees.draft(two, refusal));
   EXPECT_EQ(refusal.code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_TRUE(add_legs({"1"})) << reply.header().message();
+}
+
+TEST_F(TreesTest, SaysWhyARevisionCannotBeUsed) {
+  const std::uint32_t lost = save("tree: lost\nroot: { type: Leg }\n", 0);
+  std::filesystem::remove_all(folder / "revisions");
+  MissionLibrary next{registry, {}, &store};
+  const api::Trees after{registry, next};
+  msg::ReplyHeader refusal;
+  EXPECT_FALSE(after.draft(lost, refusal));
+  EXPECT_EQ(refusal.code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_TRUE(refusal.message().contains("it is not saved here")) << refusal.message();
 }
 
 }  // namespace

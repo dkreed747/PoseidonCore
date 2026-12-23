@@ -37,11 +37,13 @@ struct Platform {
   double pos = 0;
   std::optional<double> speed;  // what the last tick sent
   bool silent = false;          // stops reporting, like a dead sensor
+  Ingest* ingest = nullptr;
 };
 
 class FakeIo : public Io {
  public:
   FakeIo(Ingest& ingest, Platform& platform) : ingest_{&ingest}, platform_{&platform} {
+    platform.ingest = &ingest;
     ingest_->push("example.pos", platform_->pos);
   }
   void send(const Commands& commands) override {
@@ -1140,7 +1142,7 @@ TEST_F(EngineTest, TheSizeOfAMissionCountsItsPathsAndTheNamesOfItsKeys) {
     return whole ? "" : whole.error().front();
   };
   const std::string full =
-      "the keys, ports and paths take more than 4 MiB with subtrees written out";
+      "the keys, ports, paths and faults take more than 4 MiB with subtrees written out";
   const TreeDef wide{.name = "0",
                      .keys = {},
                      .root = node("Sequence", {}, std::vector<NodeDef>(9000, node("Any")))};
@@ -1152,6 +1154,32 @@ TEST_F(EngineTest, TheSizeOfAMissionCountsItsPathsAndTheNamesOfItsKeys) {
   }
   EXPECT_EQ(refusal(keyed, 1), "");
   EXPECT_EQ(refusal(keyed, 90), full);
+}
+
+TEST_F(EngineTest, TheSizeOfAMissionCountsItsFaults) {
+  constexpr std::size_t kMost = std::size_t{4} << 20U;
+  const std::string longest(1000, 'x');
+  const auto faults_of = [this](const TreeDef& mission) {
+    const auto whole = expand(mission, {}, registry);
+    return whole ? std::vector<std::string>{} : whole.error();
+  };
+  TreeDef unbound{.name = "test", .keys = {}, .root = node("Any")};
+  TreeDef misnamed = unbound;
+  for (int fault = 0; fault < 9000; ++fault) {
+    unbound.root.ports.emplace(std::to_string(fault), Ref{"#" + longest});
+    misnamed.keys.emplace(std::format("#{}{}", fault, longest), Type::Int);
+  }
+  for (const TreeDef& mission : {unbound, misnamed}) {
+    const std::vector<std::string> faults = faults_of(mission);
+    std::size_t size = 0;
+    for (const std::string& fault : faults) {
+      size += fault.size();
+    }
+    EXPECT_GT(faults.size(), 1000);
+    EXPECT_LT(size, kMost + (2 * longest.size()));
+    EXPECT_EQ(faults.back(),
+              "the keys, ports, paths and faults take more than 4 MiB with subtrees written out");
+  }
 }
 
 TEST_F(EngineTest, ASubtreesPortTakesWhatANodesPortTakes) {
@@ -1208,7 +1236,7 @@ TEST_F(EngineTest, APortsCheckRefusesALiteralAtCompileAndAKeysValueAtTheTick) {
             std::vector<std::string>{"node 1 (GoTo): port 'target' must be within a kilometre"});
   start(go_to(5));
   EXPECT_EQ(tick(), Status::Running);
-  engine.push("example.pos", 5000.0);  // a navigation fix gone wild
+  platform.ingest->push("example.pos", 5000.0);  // a navigation fix gone wild
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("input port 'pos' must be within a kilometre"));
 }
@@ -1259,11 +1287,47 @@ TEST_F(EngineTest, StaleTelemetryReadsAsUnsetAndBadSamplesAreFaults) {
   EXPECT_TRUE(faulted("'pos' has no value"));
   // Bad samples are faults too.
   events.clear();
-  engine.push("cmd.speed", 1.0);                    // not telemetry
-  engine.push("example.depth", 1.0);                // unknown
-  engine.push("example.pos", std::string{"here"});  // wrong type
+  platform.ingest->push("example.pos", std::string{"here"});
   tick();
-  EXPECT_EQ(seen<Fault>().size(), 3);
+  EXPECT_EQ(seen<Fault>().size(), 1);
+}
+
+TEST_F(EngineTest, AnIoPushesOnlyTheTelemetryItDeclares) {
+  Ingest* other = nullptr;
+  registry.add(IoManifest{.name = "other",
+                          .description = "",
+                          .telemetry = {telemetry("other.depth", Type::Float, "metres")},
+                          .commands = {},
+                          .make = [&other](Ingest& ingest, const Settings& /*settings*/) {
+                            other = &ingest;
+                            return std::make_unique<Io>();
+                          }});
+  std::vector<std::string> said;
+  std::map<std::string, Value> written;
+  Engine both{registry, [&](double /*now*/, const std::vector<Event>& batch) {
+                for (const Event& event : batch) {
+                  if (const auto* fault = std::get_if<Fault>(&event)) {
+                    said.push_back(fault->what);
+                  } else if (const auto* key = std::get_if<KeyWritten>(&event)) {
+                    written.insert_or_assign(key->key, *key->value);
+                  }
+                }
+              }};
+  platform.pos = 4;
+  both.tick(0.1);
+  other->push("other.depth", 2.0);
+  other->push("example.pos", 9.0);
+  other->push("example.pos", 9.0);
+  other->push("other.dpeth", 9.0);
+  platform.ingest->push("cmd.speed", 9.0);
+  both.tick(0.2);
+  EXPECT_EQ(said, (std::vector<std::string>{
+                      "Io 'fake' pushed 'cmd.speed', which it does not declare as telemetry",
+                      "Io 'other' pushed 'example.pos', which it does not declare as telemetry",
+                      "Io 'other' pushed 'other.dpeth', which it does not declare as telemetry"}));
+  EXPECT_EQ(written, (std::map<std::string, Value>{{"example.pos", 4.0}, {"other.depth", 2.0}}));
+  both.tick(0.3);
+  EXPECT_EQ(said.size(), 3);
 }
 
 TEST_F(EngineTest, StopAndReplaceStopRunningActions) {
@@ -1345,6 +1409,7 @@ TEST_F(EngineTest, NamesTheTelemetryATreeRequiresThatHasNoValue) {
   sensors.add<Reads>("Reads", "");
   sensors.add<Raise>("Raise", "");
   sensors.add<IsTrue>("IsTrue", "");
+  Ingest* from_sensors = nullptr;
   sensors.add(IoManifest{.name = "sensors",
                          .description = "",
                          .telemetry = {telemetry("example.a", Type::Float, "", 1),
@@ -1352,7 +1417,8 @@ TEST_F(EngineTest, NamesTheTelemetryATreeRequiresThatHasNoValue) {
                                        telemetry("example.optional", Type::Float, ""),
                                        telemetry("example.unread", Type::Float, "")},
                          .commands = {command("cmd.speed", Type::Float, "", 1)},
-                         .make = [](Ingest& ingest, const Settings&) {
+                         .make = [&from_sensors](Ingest& ingest, const Settings&) {
+                           from_sensors = &ingest;
                            ingest.push("example.a", 1.0);
                            return std::make_unique<Io>();
                          }});
@@ -1370,7 +1436,7 @@ TEST_F(EngineTest, NamesTheTelemetryATreeRequiresThatHasNoValue) {
   Engine fresh{sensors};
   EXPECT_EQ(fresh.required_telemetry_without_value(*tree), Names{"example.b"});
   fresh.tick(0);
-  fresh.push("example.b", 1.0);
+  from_sensors->push("example.b", 1.0);
   EXPECT_EQ(fresh.required_telemetry_without_value(*tree), Names{});
   fresh.tick(0.5);
   EXPECT_EQ(fresh.required_telemetry_without_value(*tree), Names{});
@@ -1762,7 +1828,7 @@ TEST_F(EngineTest, EachRunOfANodeStartsWithItsStateAsDeclared) {
   for (int limit = 20; limit > 0 && !faulted("line 2"); --limit) {
     tick();
   }
-  engine.push("example.pos", 0.0);
+  platform.ingest->push("example.pos", 0.0);
   tick();  // it sees again, so the lines are preempted, for as long as the sample is fresh
   events.clear();
   for (int limit = 20; limit > 0 && !faulted("line"); --limit) {
@@ -1909,26 +1975,6 @@ TEST_F(PeersTest, AMissionThatFailsLaterForAnotherReasonSaysNothingOfAPeer) {
   EXPECT_EQ(tick(), Status::Running);
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_EQ(faults(), std::vector<std::string>{"4 fixed stopped"});
-}
-
-TEST_F(PeersTest, NothingElseHasTheNameOfAPeersKey) {
-  const std::string name = "peer.scout.example.shared";
-  const TreeDef keyed{.name = "keyed", .keys = {{name, Type::Float}}, .root = go_to(5)};
-  const TreeDef ported{.name = "ported",
-                       .keys = {},
-                       .root = go_to(5),
-                       .interface = {in(name, Type::Float, "", 1.0)}};
-  const Library library{{"keyed", keyed}, {"ported", ported}};
-  const auto refused = [&](const TreeDef& tree) {
-    const auto whole = expand(tree, library, registry);
-    return whole ? "" : whole.error().front();
-  };
-  const std::string why = "'" + name + "' starts with 'peer.', which names a key of another robot";
-  EXPECT_EQ(refused(keyed), "key " + why);
-  EXPECT_EQ(refused(ported), "port " + why);
-  for (const std::string type : {"keyed", "ported"}) {
-    EXPECT_TRUE(refused({.name = "test", .keys = {}, .root = node(type)}).ends_with(why)) << type;
-  }
 }
 
 TEST_F(PeersTest, AValueIsGoneWithTheRoleOfItsRobot) {

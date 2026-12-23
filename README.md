@@ -73,7 +73,8 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `trees [--all]` | Lists the newest revision of each saved tree, and how many older ones it has. `--all` lists them all, newest first, and says which is the hand-written file's and which have edits |
 | `save <file>` | Saves a mission file as the newest revision of its tree. It must compile. A subtree it names without a hash is pinned to the revision that is the newest now, and one written `name@hash` stays that one. In compose: `run --rm -T poseidon save /dev/stdin < demo.yaml` |
 | `get <tree>` | Prints the mission file of a saved tree, to edit and save again. Its subtrees are pinned, `LoiterFor@4c48...`: take the `@` and the hash off to use the newest. Edits by `set`, `insert` and `remove` are not in it |
-| `delete <name>` | Takes the name of a saved tree away, with the edits of its revisions. No list has them until the name is saved again, and a tree that is pinned to one still starts. It erases nothing: `get` still prints the file of each by the whole hash that `delete` names. Not while it flies, or while a file in `deploy/trees/` has the name, uses it or cannot be read |
+| `delete <name>` | Takes the name of a saved tree away, with the edits of its revisions. No list has them any more, and a tree that is pinned to one still starts. It erases nothing: until a `clean --erase`, `get` prints the file of each by the whole hash that `delete` names. Not while it flies, or while a file in `deploy/trees/` has the name, uses it or cannot be read |
+| `clean [--erase]` | Lists the saved revisions that nothing needs, with their sizes and why, and with `--erase` then erases what it listed, for good. Older revisions of a mission go too. What stays is the newest of each name, what a file in `deploy/trees/` or a mission with edits uses, and all that those are pinned to. A file put in `deploy/trees/` counts from the next start of the Core. Not while anything flies, and only for who holds control, also to list |
 | `start <tree> [--watch]` | Starts a saved mission, by name, which is its newest revision, by `name@hash`, of which the first digits do, or by library ID, which holds only until the Core restarts. `--watch` follows it to its end and exits 0 only if it succeeded |
 | `stop` | Ends the mission, or the fallback tree. It is no emergency stop: that is the platform's. With no answer it says after 2 s that the stop is not confirmed yet, and goes on trying, also when the link is gone and comes back. It gives up after about 10 s if it never reached the robot, and after 30 s if it did |
 | `state`, `watch` | Print the mission's state, the robot's role, what came of a restart that interrupted a mission, and who holds control once, or follow the summary and every change event. A node goes by its path and its type, `10/3 LoiterFor/LocalLoiter`: node 3 of the subtree that node 10 uses |
@@ -120,8 +121,8 @@ flowchart LR
 Every Core is its own Zenoh router, so each is reached when the other is down. A new Core needs its
 endpoint in `deploy/config/team.json5`, or the CLI does not find it. Without `CLIENT` the CLI knows
 the first Core only. Stop both with `--profile team down`: a plain `down` leaves the second one
-flying. A simulated radio joins the two, and each logs whom it hears: `link rf: hears robot 2`. That is
-all they do with it yet: the rest is the Team milestone (ADR 0002).
+flying. A simulated radio joins the two, and each logs whom it hears: `link rf: hears robot 2`. A mission
+reads a shared key of the other by its role, `$peer.scout.<key>`. The rest is the Team milestone (ADR 0002).
 
 | With `team.json5`, when | You see |
 | --- | --- |
@@ -152,7 +153,7 @@ Every content a saved tree ever had is a revision, `demo@3fa9c2`. A tree with an
 subtree: the node that uses it gives its inputs their values, or a start over the API does.
 Add one with `poseidon save`, or put its `.yaml` in `deploy/trees/`, mounted at
 `/var/lib/poseidon/trees`: the Core saves the files there when it starts. Revisions are kept in
-`library/` of the platform file's `state` folder. While a file is in `deploy/trees/`, its name means
+`revisions/` of the platform file's `state` folder. While a file is in `deploy/trees/`, its name means
 that file, so an older one put back is the newest again. A file that is refused or does not compile
 holds its name too: a start says what is wrong, and older revisions start by `name@hash`. A file
 whose `tree:` cannot be read has the name of the file. What you `save` over it stays the newest
@@ -162,10 +163,14 @@ revision. A headless run and the fallback tree know names only, and only the fil
 points Core at another directory. The file format is in
 `libs/core_yaml/include/poseidon/core/yaml.hpp`.
 
-`library/` keeps every revision, and the Core erases none by itself. When less than 64 MiB or 1,000
+`names/` beside it says what each name means. A `library/` there is from an older Core and is not
+read. Save again what you want from it, then take it away. In compose, `docker compose -f
+deploy/compose.yaml cp poseidon-core:/var/lib/poseidon/state/library old` copies it out. The Core
+erases no revision by itself: `poseidon clean` does when you ask. When less than 64 MiB or 1,000
 files are left on the disk of the `state` folder, a save is refused and says so: that room is for
 the record of what flies. Take a file out of `deploy/trees/`, and after the next start its name
-means nothing. Its revisions are listed by `name@hash` until `poseidon delete <name>`.
+means nothing. Its newest revision is kept, and listed by `name@hash`, until `poseidon delete
+<name>`.
 
 | Command | Does |
 | --- | --- |
@@ -221,7 +226,7 @@ has how every type is written.
 | `libs/forge/` | `libposeidon_forge.so`, the only thing a plugin links |
 | `apps/poseidon-core/` | The runtime executable |
 | `libs/core_engine/` | The engine and the plugin loader |
-| `libs/core_library/` | What outlives the Core. The mission library: revisions, pins, `save` and the folder that keeps them. The restart record |
+| `libs/core_library/` | What outlives the Core. The mission library: revisions, pins, `save` and the files that keep them. The one owner of the state folder, with the restart record |
 | `libs/core_team/` | The links to other robots, and the frame that crosses them |
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
 | `plugins/example/` | The plugins of the docs site's guide, to copy: the smallest one, a winch with its own Io, and a link. Not in the image |

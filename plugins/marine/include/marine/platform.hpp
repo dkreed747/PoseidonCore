@@ -152,8 +152,9 @@ inline Keys spec() {
 inline Keys nav() {
   return {.telemetry = {poseidon::telemetry("nav.position", poseidon::type_of<LocalPosition2D>(),
                                             "Where the vehicle is, metres north and east", kMaxAge),
-                        poseidon::telemetry("nav.geo_position", poseidon::type_of<GeoPosition2D>(),
-                                            "The same place on the Earth, degrees", kMaxAge),
+                        poseidon::shared(poseidon::telemetry(
+                            "nav.geo_position", poseidon::type_of<GeoPosition2D>(),
+                            "The same place on the Earth, degrees", kMaxAge)),
                         poseidon::telemetry("nav.yaw", poseidon::Type::Float,
                                             "Where it points, radians from true north", kMaxAge),
                         poseidon::telemetry("nav.speed", poseidon::Type::Float,
