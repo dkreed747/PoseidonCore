@@ -15,6 +15,11 @@ add_test(NAME poseidon_core_logs_no_control_character COMMAND poseidon-core)
 set_tests_properties(poseidon_core_logs_no_control_character PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_standard>;POSEIDON_TREES=${CMAKE_CURRENT_BINARY_DIR}/escape"
   PASS_REGULAR_EXPRESSION "which 'a.x1b.2J' is not")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/escape/platform.txt "core: { plugins: \"no\\x1b[2J\" }\n")
+add_test(NAME poseidon_core_prints_no_control_character
+  COMMAND poseidon-core ${CMAKE_CURRENT_BINARY_DIR}/escape/platform.txt)
+set_tests_properties(poseidon_core_prints_no_control_character PROPERTIES
+  PASS_REGULAR_EXPRESSION "plugins from [^\n]*no.x1b.2J")
 
 set(sighting ${CMAKE_CURRENT_BINARY_DIR}/sighting)
 file(WRITE ${sighting}/mission.yaml
