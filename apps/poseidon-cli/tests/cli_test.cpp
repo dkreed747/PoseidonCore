@@ -508,6 +508,29 @@ TEST_F(CliTest, SavesAMissionAndStartsIt) {
   EXPECT_EQ(poseidon("get slip").first, 1);
 }
 
+TEST_F(CliTest, PrintsNoControlCharacterOfWhatAnotherClientSaved) {
+  await("state", "idle");
+  std::filesystem::remove_all(CLI_DIR "/state/library");
+  core.reset();
+  core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+  take();
+  const std::string file = CLI_DIR "/state/evil.yaml";
+  std::ofstream{file} << R"(poseidon: 1
+tree: Evil
+interface:
+  inputs:
+    "deep\x1b[2J": { type: float, default: 1.0, description: "\x9b2J \xb0 \xdb" }
+root: { type: LocalLoiter, ports: { center: { north: 1, east: 1 }, depth: "$deep\x1b[2J" } }
+)";
+  done("save " + file);
+  const std::string nodes = done("nodes");
+  EXPECT_NE(nodes.find("\n  input deep\\x1b[2J float  \\x9b2J \u00b0 \u00db"), std::string::npos)
+      << nodes;
+  EXPECT_NE(done("tree Evil").find("depth=$deep\\x1b[2J\n"), std::string::npos);
+  EXPECT_EQ(done("get Evil").find('\x1b'), std::string::npos);
+  EXPECT_EQ(poseidon("tree '\x1b[2J'").second.find('\x1b'), std::string::npos);
+}
+
 // The steps of #148: a file is taken away, and its mission is not flown by its name again.
 TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
   await("state", "idle");
