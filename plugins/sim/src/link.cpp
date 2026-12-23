@@ -212,6 +212,7 @@ class Radio final : public poseidon::Link {
          !failed && each != std::filesystem::directory_iterator{}; each.increment(failed)) {
       std::error_code gone;
       if (each->path() == file_ || each->path().extension() != kEnding ||
+          each->path().native().size() != file_.native().size() ||  // so it fits an address too
           each->symlink_status(gone).type() != std::filesystem::file_type::socket) {
         continue;  // its own, or not a link's
       }

@@ -169,6 +169,9 @@ TEST_F(LinkTest, AnotherLinkMayBeKilledAndComeBack) {
   std::ofstream{file} << "keep";
   const std::string stranger = medium + "/my-daemon-socket";  // dead, but not a link's
   leave_socket(stranger);
+  const std::string too_long = medium + "/" + std::string(100, 'x') + ".link";  // for an address
+  leave_socket(medium + "/short");
+  std::filesystem::rename(medium + "/short", too_long);
   const std::string left = medium + "/0123456789abcdef.link";  // what a killed Core leaves
   leave_socket(left);
   EXPECT_TRUE(soon([&] { return !std::filesystem::exists(left); }));
@@ -179,6 +182,7 @@ TEST_F(LinkTest, AnotherLinkMayBeKilledAndComeBack) {
   }
   EXPECT_TRUE(std::filesystem::exists(file));
   EXPECT_TRUE(std::filesystem::exists(stranger));
+  EXPECT_TRUE(std::filesystem::exists(too_long));
   const auto asked = one.from(two.name);
   std::this_thread::sleep_for(100ms);
   EXPECT_EQ(one.from(two.name), asked);
