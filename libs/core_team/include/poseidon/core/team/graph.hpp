@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "poseidon/core/team/frame.hpp"
+#include "poseidon/core/team/operators.hpp"
 #include "poseidon/team.hpp"
 
 namespace poseidon::team {
@@ -19,6 +20,7 @@ struct Self {
   Id id;
   std::string name;
   std::uint8_t run = 0;
+  Operators operators;
 };
 
 struct Way {
@@ -46,6 +48,7 @@ class Graph {
   explicit Graph(const Self& self);
 
   void set_mission(MissionState state, double now);
+  void set_holder(std::uint8_t number, double now);
   void set_silence(std::optional<double> until, double now);
   [[nodiscard]] std::optional<double> silent_until() const { return silent_until_; }
   bool set_heard(OwnLink link, const Ears& robots, double now);

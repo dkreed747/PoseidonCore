@@ -39,6 +39,7 @@ class Roster {
 
   void set_role(const std::string& role);
   void set_mission(MissionState state, double now);
+  void set_holder(std::uint8_t number, double now);
   void set_silence(std::optional<double> until, double now);
   void tell(std::string_view key, const Value& value, double now);
   std::optional<std::vector<Item>> next_items(double now, OwnLink link, std::size_t room);
@@ -115,12 +116,15 @@ class Roster {
   bool is_from(std::uint8_t number, Robot& robot, std::uint32_t check, const Stamp& now,
                double sent);
   void match(const ValueId& whose, Robot& robot, const std::vector<Topic>& topics);
+  [[nodiscard]] bool has_other_operators(const Who& who) const;
+  [[nodiscard]] std::optional<Holder> holder_of(const Robot& robot, const Beacon& beacon) const;
   void say_who_is_there_instead_of(const std::string& role);
   void say_once(const std::string& what);
 
   std::uint8_t number_;
   std::uint8_t run_;
   Who who_;
+  Operators operators_;
   std::uint16_t roles_ = 0;
   Log log_;
   std::vector<Own> own_;

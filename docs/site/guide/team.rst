@@ -27,6 +27,8 @@ Field            Is
                  about how long a value takes to it, one way, by the best way there is
 ``mission``      ``Idle``, ``Running``, or ``Recovering`` while its fallback tree flies, as it last
                  said. Empty: it has not said
+``holder``       Who holds control of it, as it last said: the ``number`` in the authority file, and the
+                 ``name`` that this robot's own file has for it. Empty: nobody, or it has not said
 ``speaks_in_s``  It is silent on purpose, and speaks again in so many seconds at most. Empty: it is not
 ===============  =================================================================================
 
@@ -35,8 +37,15 @@ Field            Is
 - **To ask whether a peer is in reach, ask for its** ``path``. ``silent_s`` alone does not tell: by sound, with
   ten robots, half a minute without a word is nothing unusual. One with ``speaks_in_s`` keeps its ``path`` on its
   last word alone.
-- **An ID, a name or a role may be old when** ``direct`` **is false.** Other robots pass on that a peer is there
-  and what it flies, and not who it is: one that has taken another role since still shows the one before.
+- **An ID, a name or a role may be old when** ``direct`` **is false.** Other robots pass on that a peer is
+  there, what it flies and who holds control of it, and not who it is: one that has taken another role since
+  still shows the one before.
+- **A holder without a name** has a number that this robot's authority file does not list, or the two files are
+  known to differ, which the log says. Give all robots of a team the same list. One that has gone silent
+  is still the holder, until another operator takes control.
+- **A holder's name may be wrong while** ``id`` **is empty.** The two files are compared when a robot says who it
+  is. One that is heard only through others, or over a link with small frames, has not. The same holds for
+  one that has started again with another file, until it says anew who it is.
 - A robot that has never been heard is not in the list. The list is empty at the start, without links, and in
   a headless flight.
 - Two robots with one ``number`` are left out, and the log names the number.
