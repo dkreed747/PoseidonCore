@@ -38,7 +38,7 @@ sequenceDiagram
 | 9 | Stops go first, then control, then the rest as they arrive. A read passes a command that waits for the tick | With edits ahead of it, a stop waited a tick per edit: 4 s behind 40 |
 | 10 | The Api's record of the mission is the `Summary` message it publishes | One struct is the state, the reply to `execution/state` and the publication |
 | 11 | A library ID is the tree's place in name order when the Core starts, counted from 1. What is saved later gets the next number | Nothing shifts while the Core runs |
-| 12 | Start policy: refuse while busy. The same mission again is `NO_EFFECT`. The fallback tree does not block a start, and a stop ends it | The engine can replace, and nothing asks for it yet |
+| 12 | Start policy: refuse while busy. The same mission again, with the same arguments, is `NO_EFFECT`, and with others it is refused as busy. The fallback tree does not block a start, and a stop ends it | The engine can replace, and nothing asks for it yet |
 | 13 | `boot` is the Unix time the Core started | It differs after a restart with no file to keep. It goes backwards if the clock does |
 | 14 | Identity is `core: { id, name }` in the platform file, and the Core will not serve without it. Zenoh is configured by the file `$ZENOH_CONFIG` names | No platform reports an identity yet. Endpoints, mode and scouting are a deployment's business |
 
@@ -71,7 +71,7 @@ These are new, each one **D**:
 | S2 | Text forms | An enum, a time, a duration and an id also take a `string_value`, as a file writes them | The ordinal and the number only |
 | S3 | A struct field sent as nothing | Its default, unless it is an optional. Fields left off the end take their defaults | Refuse a short struct, so every client sends every field |
 | S4 | A literal for a port no node has | Held as nothing, and the compiler says "no port" or "unknown node type" | A refusal of its own at the API |
-| S5 | Size of a request | The most bytes are in a label on it in `triton.proto`: 1 MiB for an edit, 64 KiB of text for a save, 256 for the rest. The Core refuses a larger one unread | One limit for all |
+| S5 | Size of a request | The most bytes are in a label on it in `triton.proto`: 1 MiB for an edit, 64 KiB of text for a save, 256 for the rest. Changed by #31 after Devon confirmed it: a start may be as large as a save, as its arguments can be a list of points. The Core refuses a larger one unread | One limit for all |
 | S6 | A message larger than 16 MiB | Zenoh drops it, so its sender times out with no answer. Before, the Core held up to 1 GiB of it | An answer, and the memory |
 | S7 | A client that stops reading its replies | Its link is closed after half of `watchdog_seconds`, so 1 s by default, and 5 s at most, whatever the Zenoh configuration file says. A slow link pays for it: with 1 s, the 790 KB of a 9,000 node mission arrive at 4 Mbit/s and not at 2 | Zenoh's own 5 s, in which nobody else gets a reply and the watchdog ends the Core |
 | S8 | A robot's `name` | UTF-8 text of 1 to 64 bytes without control characters, so `AUV 1` is a name. The Core refuses any other at the start | The rule of tree names, which needs no quotes after `--core` and refuses `AUV 1` |

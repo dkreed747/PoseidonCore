@@ -52,10 +52,35 @@ void rename(NodeDef& node, const TreeDef& tree, const std::vector<Port>& ports) 
   }
 }
 
-// Whether the tree works by itself. A subtree is held to it with its ports as keys: its inputs are
-// written by whoever uses it. An optional input counts as given, so it may be passed on to a port
-// that needs a value: the use that leaves it out is the one refused.
-std::vector<std::string> wrong(const TreeDef& def, const Library& trees, const Registry& registry) {
+bool names(const NodeDef& node, const std::string& tree) {
+  return tree_name(node.type) == tree ||
+         std::ranges::any_of(node.children,
+                             [&tree](const NodeDef& child) { return names(child, tree); });
+}
+
+// Whether the names without a hash at or below `node` lead to that file, through other files too.
+bool leads_to(const Library& files, const NodeDef& node, const std::string& name,
+              std::set<std::string>& seen) {
+  const auto used = files.find(node.type);
+  return node.type == name ||
+         (used != files.end() && seen.insert(node.type).second &&
+          leads_to(files, used->second.root, name, seen)) ||
+         std::ranges::any_of(node.children, [&](const NodeDef& child) {
+           return leads_to(files, child, name, seen);
+         });
+}
+
+}  // namespace
+
+void collect(const NodeDef& node, std::set<std::string>& types) {
+  types.insert(node.type);
+  for (const NodeDef& child : node.children) {
+    collect(child, types);
+  }
+}
+
+std::vector<std::string> mistakes(const TreeDef& def, const Library& trees,
+                                  const Registry& registry) {
   TreeDef alone{.name = def.name, .keys = def.keys, .root = def.root};
   std::set<std::string, std::less<>> given;
   if (!def.interface.empty()) {
@@ -82,33 +107,6 @@ std::vector<std::string> wrong(const TreeDef& def, const Library& trees, const R
   }
   const auto tree = compile(*whole, registry, given);
   return tree ? std::vector<std::string>{} : tree.error();
-}
-
-bool names(const NodeDef& node, const std::string& tree) {
-  return tree_name(node.type) == tree ||
-         std::ranges::any_of(node.children,
-                             [&tree](const NodeDef& child) { return names(child, tree); });
-}
-
-// Whether the names without a hash at or below `node` lead to that file, through other files too.
-bool leads_to(const Library& files, const NodeDef& node, const std::string& name,
-              std::set<std::string>& seen) {
-  const auto used = files.find(node.type);
-  return node.type == name ||
-         (used != files.end() && seen.insert(node.type).second &&
-          leads_to(files, used->second.root, name, seen)) ||
-         std::ranges::any_of(node.children, [&](const NodeDef& child) {
-           return leads_to(files, child, name, seen);
-         });
-}
-
-}  // namespace
-
-void collect(const NodeDef& node, std::set<std::string>& types) {
-  types.insert(node.type);
-  for (const NodeDef& child : node.children) {
-    collect(child, types);
-  }
 }
 
 std::string misnamed(const std::string& name, const Registry& registry) {
@@ -416,7 +414,7 @@ std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::c
   if (!read) {
     return std::unexpected{std::move(read.error())};
   }
-  if (auto errors = wrong(*read, trees_, *registry_); !errors.empty()) {
+  if (auto errors = mistakes(*read, trees_, *registry_); !errors.empty()) {
     return std::unexpected{std::move(errors)};
   }
   const Revision revision{.name = def.name, .hash = hash_of(file)};

@@ -1,5 +1,6 @@
 #include "poseidon/core/api/flight.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <map>
 #include <string>
@@ -51,7 +52,12 @@ std::uint32_t Flight::flying(const Engine& engine) const {
 Taken Flight::start(Engine& engine, Start& wanted) {
   const std::uint32_t now = flying(engine);
   if (now == wanted.library_id) {
-    return {};
+    const auto text = [](const msg::Argument& argument) { return argument.SerializeAsString(); };
+    if (std::ranges::equal(arguments_, wanted.arguments, {}, text, text)) {
+      return {};
+    }
+    return {
+        .code = msg::RESULT_CODE_BUSY, .why = "it is running with other arguments", .running = now};
   }
   if (now != 0) {
     return {.code = msg::RESULT_CODE_BUSY, .why = "another mission is running", .running = now};
@@ -65,6 +71,7 @@ Taken Flight::start(Engine& engine, Start& wanted) {
   shapes_[0] = std::move(shape);
   summary_.set_library_id(wanted.library_id);
   summary_.set_revision(wanted.revision);
+  arguments_ = std::move(wanted.arguments);
   return {.why = {}, .effect = msg::OUTCOME_APPLIED};
 }
 
@@ -109,6 +116,7 @@ msg::ChangeEventBatch Flight::record(const std::vector<Event>& events) {
 void Flight::show(msg::GetMissionStateReply& reply) const {
   *reply.mutable_summary() = summary_;
   reply.set_nodes_of_fallback(told_ == 1);
+  reply.mutable_arguments()->Assign(arguments_.begin(), arguments_.end());
   for (const Shown& node : shapes_.at(told_)) {
     if (node.status != msg::NODE_STATUS_UNSPECIFIED) {
       msg::NodeStatusChanged& known = *reply.add_nodes();

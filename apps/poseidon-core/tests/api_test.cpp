@@ -345,7 +345,9 @@ TEST_F(ApiTest, RefusesWhatItCannotDo) {
 
   EXPECT_EQ(start(99).header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(start(0).header().code(), msg::RESULT_CODE_NOT_FOUND);
-  EXPECT_EQ(start(library_id("LoiterFor")).header().code(), msg::RESULT_CODE_WRONG_KIND);
+  const auto lacking = start(library_id("LoiterFor"));
+  EXPECT_EQ(lacking.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_EQ(lacking.header().message(), "port 'center' is required\nport 'seconds' is required\n");
   const auto broken = start(library_id("broken"));
   EXPECT_EQ(broken.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_NE(broken.header().message().find("Nowhere"), std::string::npos);
@@ -523,7 +525,6 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   EXPECT_NE(deep.header().message().find("100 levels"), std::string::npos);
   EXPECT_EQ(edit(route, {}, 2).revision(), 2);  // nothing to do is no new revision
   EXPECT_EQ(edit(99, {}, 1).header().code(), msg::RESULT_CODE_NOT_FOUND);
-  EXPECT_EQ(edit(library_id("LoiterFor"), {}, 1).header().code(), msg::RESULT_CODE_WRONG_KIND);
   EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::string>{"4", "2"}}));
 
   // The edited mission is what a start flies: 5 m north, then the first leg.
@@ -664,6 +665,37 @@ TEST_F(ApiTest, RefusesALiveEditThatLeavesAParallelTooFewChildrenAndTheMissionFl
   EXPECT_EQ(changed.cause(), msg::MISSION_CAUSE_EDITED);
   EXPECT_EQ(changed.revision(), 3);
   EXPECT_EQ(changed.state(), msg::MISSION_STATE_RUNNING);
+}
+
+// `LoiterFor` takes a place and a time. A live edit of it keeps both.
+TEST_F(ApiTest, FliesAMissionWithTheArgumentsOfItsStart) {
+  msg::StartMissionRequest request;
+  request.set_library_id(library_id("LoiterFor"));
+  const auto give = [&request](const msg::PortBinding& bound) {
+    msg::Argument& argument = *request.add_arguments();
+    argument.set_port(bound.port() == "target" ? "center" : bound.port());
+    *argument.mutable_value() = bound.literal();
+  };
+  give(target(0));
+  give(depth(0));
+  msg::PortBinding time = speed(2);
+  time.set_port("seconds");
+  give(time);
+  const auto begun = ask<msg::StartMissionReply>("execution/start", request);
+  EXPECT_EQ(begun.outcome(), msg::OUTCOME_APPLIED) << begun.header().message();
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  const auto flying = ask<msg::GetMissionStateReply>("execution/state");
+  ASSERT_EQ(flying.arguments_size(), 3);
+  EXPECT_EQ(flying.arguments(2).port(), "seconds");
+  EXPECT_EQ(flying.arguments(2).value().float_value(), 2);
+
+  msg::PortBinding radius = speed(5);
+  radius.set_port("radius");
+  const auto edited = edit(request.library_id(), {set("3", radius)}, 1);
+  EXPECT_TRUE(edited.live()) << edited.header().message();
+  EXPECT_EQ(watch().cause(), msg::MISSION_CAUSE_EDITED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_SUCCEEDED);  // after the two seconds
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").arguments_size(), 3);
 }
 
 // `LoiterFor` is a saved subtree of three nodes. A client that got no reply asks again under the

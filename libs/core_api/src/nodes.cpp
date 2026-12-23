@@ -11,6 +11,14 @@
 
 namespace poseidon::api {
 
+void show(msg::PortSpec& sent, const Port& port) {
+  sent.set_name(port.name);
+  sent.set_direction(port.direction == Port::Direction::In ? msg::PORT_DIRECTION_INPUT
+                                                           : msg::PORT_DIRECTION_OUTPUT);
+  sent.set_description(port.description);
+  triton::to_wire(port.type, *sent.mutable_type());
+}
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 const Type* Nodes::type(const std::string& node, const std::string& port) const {
   const std::vector<Port>* ports = nullptr;
@@ -32,13 +40,19 @@ std::expected<Binding, std::string> Nodes::read(const std::string& node,
   if (!sent.has_literal()) {
     return sent.has_key() ? Binding{Ref{.key = sent.key()}} : Binding{};
   }
-  const Type* wanted = type(node, sent.port());
+  return read(node, sent.port(), sent.literal());
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+std::expected<Value, std::string> Nodes::read(const std::string& node, const std::string& port,
+                                              const msg::Value& sent) const {
+  const Type* wanted = type(node, port);
   if (wanted == nullptr) {
     return Value{};
   }
-  auto value = triton::from_wire(sent.literal(), *wanted);
+  auto value = triton::from_wire(sent, *wanted);
   if (!value) {
-    return std::unexpected{std::format("port '{}' {}", sent.port(), value.error())};
+    return std::unexpected{std::format("port '{}' {}", port, value.error())};
   }
   // As its port holds it, with every field: what it is counted as. One that does not fit is the
   // compiler's to refuse.
@@ -68,6 +82,20 @@ std::expected<NodeDef, std::string> Nodes::read(const msg::NodeDefinition& sent)
   return node;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+void Nodes::show(msg::Value& sent, const std::string& node, const std::string& port,
+                 const Value& value) const {
+  const Type* wanted = type(node, port);
+  if (wanted == nullptr) {
+    return;  // sent as nothing
+  }
+  if (const auto fitted = coerce(value, *wanted)) {
+    triton::to_wire(*fitted, *wanted, sent);
+  } else {
+    sent.set_string_value(to_text(value));
+  }
+}
+
 void Nodes::show(msg::NodeDefinition& sent, const NodeDef& node, const std::string& inside) const {
   sent.set_path(inside + std::to_string(node.id));
   sent.set_type(node.type);
@@ -77,16 +105,7 @@ void Nodes::show(msg::NodeDefinition& sent, const NodeDef& node, const std::stri
     if (const auto* ref = std::get_if<Ref>(&binding)) {
       port.set_key(ref->key);
     } else if (const auto* value = std::get_if<Value>(&binding)) {
-      msg::Value& literal = *port.mutable_literal();
-      const Type* wanted = type(node.type, name);
-      if (wanted == nullptr) {
-        continue;  // sent as nothing
-      }
-      if (const auto fitted = coerce(*value, *wanted)) {
-        triton::to_wire(*fitted, *wanted, literal);
-      } else {
-        literal.set_string_value(to_text(*value));
-      }
+      show(*port.mutable_literal(), node.type, name, *value);
     }
   }
   for (const NodeDef& child : node.children) {

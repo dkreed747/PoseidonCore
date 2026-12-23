@@ -49,7 +49,7 @@ enum ResultCode {
   // Another mission is running. Or, from any operation but a stop, too many requests wait.
   RESULT_CODE_BUSY = 6;
   RESULT_CODE_NOT_WRITABLE = 7;  // the library cannot be changed so. `message` says what to do
-  RESULT_CODE_WRONG_KIND = 8;    // a subtree was started
+  RESULT_CODE_WRONG_KIND = 8;    // not sent any more: a subtree can start
   RESULT_CODE_UNSUPPORTED = 9;
   RESULT_CODE_INTERNAL = 10;
   RESULT_CODE_PERMISSION_DENIED = 11;  // another principal holds control of this Core
@@ -186,7 +186,7 @@ message ListSavedTreesRequest {
 enum TreeKind {
   TREE_KIND_UNSPECIFIED = 0;
   TREE_KIND_MISSION = 1;
-  TREE_KIND_SUBTREE = 2;  // has an interface, so it cannot start by itself
+  TREE_KIND_SUBTREE = 2;  // has an interface: a start gives its inputs their values
 }
 message SavedTree {
   uint32 library_id = 1;
@@ -305,7 +305,8 @@ message PortBinding {
 // subtree has the ports the mission binds, and one child: the root of the subtree, with the values
 // of those ports in their places. A literal is as its port holds it: every field, defaults filled.
 // One that does not fit its port, which the compiler refuses at a start, is a string_value: the
-// text a mission file would hold, `{hold: "3s", gait: "Fast"}`.
+// text a mission file would hold, `{hold: "3s", gait: "Fast"}`. A port of the mission's own
+// interface is a key, by its name: tree/get knows no start, and execution/state has the arguments.
 message NodeDefinition {
   reserved 1;  // the node as a number
   string type = 2;
@@ -318,7 +319,8 @@ message TreeDefinition {
   reserved 2;  // kind
   uint32 library_id = 3;
   uint32 revision = 4;
-  reserved 5 to 7;  // requires, interface, keys
+  reserved 5, 7;                    // requires, keys
+  repeated PortSpec interface = 6;  // inputs first. A start gives them their values
   NodeDefinition root = 8;
 }
 message GetTreeRequest {
@@ -434,20 +436,29 @@ message SetControlReply {
 // BUSY without an `active_library_id` means that too many requests wait: ask again. STOPPED means
 // that a stop came after the start. The same request ID gets it again, so a new start needs a new
 // one.
+//
+// Arguments are the values of the mission's inputs, and are checked before flight: one that is
+// missing, unknown or does not fit its port is VALIDATION_FAILED, a line each in `message`, and
+// nothing starts. They hold until the mission ends, also through a live edit. A start of the
+// mission that runs, with other arguments, is BUSY.
 enum Outcome {
   OUTCOME_UNSPECIFIED = 0;
   OUTCOME_APPLIED = 1;    // the command changed the mission state
-  OUTCOME_NO_EFFECT = 2;  // that mission was already running, or nothing was
+  OUTCOME_NO_EFFECT = 2;  // it was already running, with these arguments, or nothing was
   OUTCOME_REPLACED = 3;   // the running mission was stopped and this one started
+}
+message Argument {
+  string port = 1;  // an input of the mission's interface
+  Value value = 2;  // none of its `kind` set: nothing, for an optional
 }
 message StartMissionRequest {
   option (operation) = {
     key: "execution/start"
-    request_max: 256
+    request_max: 65600
   };
   RequestHeader header = 1;
   uint32 library_id = 2;
-  reserved 3;  // the mission's typed arguments
+  repeated Argument arguments = 3;  // an input that is left out takes its default
 }
 message StartMissionReply {
   ReplyHeader header = 1;
@@ -487,6 +498,9 @@ message GetMissionStateReply {
   // last.
   repeated NodeStatusChanged nodes = 4;
   bool nodes_of_fallback = 5;  // that tree is the fallback tree, which tree/get does not have
+  // What the running or the last mission was started with, by port. Without the inputs that were
+  // left out.
+  repeated Argument arguments = 8;
 }
 
 // status/summary: published every second, and at once when `state` or `fallback_active` changes.

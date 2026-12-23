@@ -79,6 +79,13 @@ struct NotNow : std::runtime_error {
 // Adds the type of each node at or below this one.
 void collect(const NodeDef& node, std::set<std::string>& types);
 
+// Why the tree does not work by itself, or nothing. One with an interface is held to it with its
+// ports as keys: its inputs are written by whoever runs it. An optional input counts as given, so
+// it may be passed on to a port that needs a value: the use or the start that leaves it out is the
+// one refused. `trees` has what its nodes are pinned to.
+std::vector<std::string> mistakes(const TreeDef& def, const Library& trees,
+                                  const Registry& registry);
+
 // Why no tree can be saved under this name, or nothing. The name is part of a file's name and of a
 // revision's key, and a node type's would hide that node.
 std::string misnamed(const std::string& name, const Registry& registry);

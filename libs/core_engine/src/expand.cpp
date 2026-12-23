@@ -51,23 +51,33 @@ class Expander {
   Expander(const Library& library, const Registry& registry)
       : library_{&library}, registry_{&registry}, world_{world_keys(registry)} {}
 
-  std::expected<TreeDef, std::vector<std::string>> run(const TreeDef& mission) {
+  // Without arguments the mission's own ports stay as they are written.
+  std::expected<TreeDef, std::vector<std::string>> run(const TreeDef& mission,
+                                                       const Arguments* arguments) {
     made_.name = mission.name;
     made_.keys = mission.keys;
     if (mission.refused) {
       return std::unexpected{std::vector{mission.refused->why}};
     }
-    if (!mission.interface.empty()) {
-      errors_.push_back("tree '" + mission.name +
-                        "' is a subtree: a start cannot give its ports their values");
-    }
-    for (const auto& [key, type] : mission.keys) {
-      if (key.contains('#')) {  // the mark of a subtree's own key, once expanded
-        errors_.push_back("key '" + key + "' has a '#', which a mission's key cannot");
-      }
-    }
     try {
-      made_.root = node(mission.root, {}, 1);
+      Scope scope;
+      if (arguments != nullptr) {
+        scope = open(mission.interface, {arguments->begin(), arguments->end()}, "");
+      } else {
+        for (const Port& port : mission.interface) {
+          scope.emplace(port.name, Ref{port.name});
+          kept_.insert(port.name);
+        }
+      }
+      for (const auto& [key, type] : mission.keys) {
+        if (key.contains('#')) {  // the mark of a subtree's own key, once expanded
+          errors_.push_back("key '" + key + "' has a '#', which a mission's key cannot");
+        }
+        if (scope.contains(key)) {
+          errors_.push_back("key '" + key + "' is also a port");
+        }
+      }
+      made_.root = node(mission.root, scope, 1);
     } catch (const std::length_error& error) {
       errors_.emplace_back(error.what());
     }
@@ -81,6 +91,7 @@ class Expander {
   // What a `$name` written inside one use of a subtree is outside it: the binding of an interface
   // port, or that use's copy of a private key. Nothing is an input that the use left out.
   using Scope = std::map<std::string, std::optional<Binding>, std::less<>>;
+  using Ports = std::map<std::string, Binding, std::less<>>;
 
   // Room for one more key, port or path. Every use of a subtree copies all of its, so a few lines
   // can ask for more than there is memory.
@@ -166,16 +177,16 @@ class Expander {
     return endless ? "uses itself, or is too many subtrees down" : "";
   }
 
-  // What a use binds to one interface port: what its node says, or else the port's default.
-  Binding bind(const Port& port, const NodeDef& call, const std::string& where) {
-    const auto bound = call.ports.find(port.name);
-    const Binding& binding = bound == call.ports.end() ? port.fallback : bound->second;
+  // What a use or a start binds to one interface port: what it gives, or else the port's default.
+  Binding bind(const Port& port, const Ports& given, const std::string& where) {
+    const auto bound = given.find(port.name);
+    const Binding& binding = bound == given.end() ? port.fallback : bound->second;
     spend(port.name, size_of(binding));
     const Type* type = nullptr;
     if (const auto* ref = std::get_if<Ref>(&binding)) {
       const auto& keys = world_.contains(ref->key) ? world_ : made_.keys;
       const auto key = keys.find(ref->key);
-      if (key == keys.end()) {
+      if (key == keys.end() || kept_.contains(ref->key)) {
         return binding;  // the compiler's to report, at the node that needs the key
       }
       type = &key->second;
@@ -187,6 +198,23 @@ class Expander {
     return fitted.value_or(binding);
   }
 
+  // The ports of an interface, with what a use or a start gives them.
+  Scope open(const std::vector<Port>& interface, const Ports& given, const std::string& where) {
+    Scope scope;
+    for (const auto& [name, binding] : given) {
+      if (!std::ranges::contains(interface, name, &Port::name)) {
+        errors_.push_back(std::format("{}no port '{}'", where, name));
+      }
+    }
+    for (const Port& port : interface) {
+      Binding bound = bind(port, given, where);
+      const bool left_out = port.direction == Port::Direction::In && !given.contains(port.name) &&
+                            std::holds_alternative<Unbound>(port.fallback);
+      scope.emplace(port.name, left_out ? std::nullopt : std::optional{std::move(bound)});
+    }
+    return scope;
+  }
+
   // Puts the subtree's root below the node that names it, with that node's bindings in the place of
   // the subtree's interface ports.
   void use(const TreeDef& subtree, NodeDef& call, const std::string& path, std::size_t depth) {
@@ -195,20 +223,7 @@ class Expander {
       errors_.push_back(where + std::string{refused});
       return;
     }
-    const std::vector<Port>& interface = subtree.interface;
-    Scope scope;
-    for (const auto& [name, binding] : call.ports) {
-      if (!std::ranges::contains(interface, name, &Port::name)) {
-        errors_.push_back(std::format("{}no port '{}'", where, name));
-      }
-    }
-    for (const Port& port : interface) {
-      Binding bound = bind(port, call, where);
-      const bool left_out = port.direction == Port::Direction::In &&
-                            !call.ports.contains(port.name) &&
-                            std::holds_alternative<Unbound>(port.fallback);
-      scope.emplace(port.name, left_out ? std::nullopt : std::optional{std::move(bound)});
-    }
+    Scope scope = open(subtree.interface, call.ports, where);
     const std::string prefix = std::format("{}#{}.", tree_name(call.type), path);
     for (const auto& [key, type] : subtree.keys) {
       spend(prefix + key, size_of(type));
@@ -231,6 +246,7 @@ class Expander {
   std::map<std::string, Type, std::less<>> world_;
   TreeDef made_;
   std::vector<std::string> errors_;
+  std::set<std::string> kept_;     // the mission's own ports, if they stay as they are written
   std::vector<std::string> uses_;  // the subtrees being expanded, outermost first
   std::string inside_;             // the path of the innermost of them, and a `/`
   std::size_t size_ = 0;           // of the keys and ports made
@@ -323,8 +339,15 @@ std::vector<std::string> unprovided(const Registry& registry) {
 
 std::expected<TreeDef, std::vector<std::string>> expand(const TreeDef& mission,
                                                         const Library& library,
-                                                        const Registry& registry) {
-  return Expander{library, registry}.run(mission);
+                                                        const Registry& registry,
+                                                        const Arguments& arguments) {
+  return Expander{library, registry}.run(mission, &arguments);
+}
+
+std::expected<TreeDef, std::vector<std::string>> outline(const TreeDef& mission,
+                                                         const Library& library,
+                                                         const Registry& registry) {
+  return Expander{library, registry}.run(mission, nullptr);
 }
 
 }  // namespace poseidon

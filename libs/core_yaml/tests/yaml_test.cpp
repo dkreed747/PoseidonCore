@@ -629,9 +629,49 @@ root:
                 "node 1 (Leg): port 'done' needs key 'Leg#1.halfway', which the mission does not "
                 "have",
                 "node 1 (Leg): key 'halfway' is also a port, or a key of the mission"}));
-  const auto started = expand(*from_yaml(kLeg), library, make_registry());
-  ASSERT_FALSE(started.has_value());
-  EXPECT_TRUE(any_has(started.error(), "is a subtree: a start cannot give its ports their values"));
+}
+
+// A start is held to the mission's interface as a use is to a subtree's.
+TEST(Mission, AStartGivesItsInputsTheirValues) {
+  const Registry registry = make_registry();
+  const Library library = library_of({kLeg, kLap});
+  const TreeDef leg = *from_yaml(kLeg);
+  const auto refused = [&](const Arguments& arguments) {
+    return expand(leg, library, registry, arguments).error();
+  };
+  const Value there = List{1.0, 2.0, 3.0};
+  using Errors = std::vector<std::string>;
+  EXPECT_EQ(refused({}), Errors{"port 'target' is required"});
+  EXPECT_EQ(refused({{"done", true}, {"sped", 1.0}, {"target", "north"}}),
+            (Errors{"no port 'sped'", "port 'target' holds \"north\", not the list<float> wanted",
+                    "port 'done' is an output and cannot take a literal"}));
+
+  const auto with_default = expand(leg, library, registry, {{"target", there}});
+  ASSERT_TRUE(with_default.has_value()) << with_default.error().front();
+  EXPECT_TRUE(with_default->interface.empty());
+  EXPECT_TRUE(compile(*with_default, registry).has_value());
+  const NodeDef& first = with_default->root.children.at(0);
+  EXPECT_TRUE(first.ports.at("target") == Binding{there});
+  EXPECT_TRUE(first.ports.at("speed") == Binding{Value{2.0}});
+  EXPECT_TRUE(first.ports.at("done") == Binding{Ref{"halfway"}});  // the mission's own key
+  // A whole number is a float here, as everywhere.
+  const auto fast = expand(leg, library, registry, {{"target", there}, {"speed", std::int64_t{3}}});
+  EXPECT_TRUE(fast->root.children.at(0).ports.at("speed") == Binding{Value{3.0}});
+
+  // An argument goes on into the subtrees of the mission.
+  const auto lap = expand(*from_yaml(kLap), library, registry, {{"far", there}});
+  ASSERT_TRUE(lap.has_value()) << lap.error().front();
+  const NodeDef& leg_of_lap = lap->root.children.at(0).children.at(0).children.at(0);
+  EXPECT_TRUE(leg_of_lap.ports.at("target") == Binding{there});
+}
+
+TEST(Mission, BeforeAStartItsInputsStayAsTheyAreWritten) {
+  const auto lap = outline(*from_yaml(kLap), library_of({kLeg, kLap}), make_registry());
+  ASSERT_TRUE(lap.has_value()) << lap.error().front();
+  const NodeDef& leg = lap->root.children.at(0);
+  EXPECT_TRUE(leg.ports.at("target") == Binding{Ref{"far"}});
+  EXPECT_TRUE(leg.children.at(0).children.at(0).ports.at("target") == Binding{Ref{"far"}});
+  EXPECT_TRUE(leg.children.at(0).children.at(0).ports.at("speed") == Binding{Value{3.0}});
 }
 
 // The value of a use's input, two subtrees down: what the use says, or else the default of the port
