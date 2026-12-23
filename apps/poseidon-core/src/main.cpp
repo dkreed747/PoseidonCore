@@ -417,7 +417,20 @@ struct Aftermath {
   // Why the Core stays idle. The record says so until a mission starts, and every start until then
   // says it again.
   std::string idle;
+  std::chrono::steady_clock::time_point flies_without_telemetry_at =
+      std::chrono::steady_clock::time_point::max();
+  bool said_what_telemetry_it_waits_for = false;
 };
+
+constexpr std::chrono::seconds kLongestWaitForTelemetry{10};
+
+std::string joined(const std::vector<std::string>& names) {
+  std::string text;
+  for (const std::string& name : names) {
+    text += (text.empty() ? "'" : ", '") + name + "'";
+  }
+  return text;
+}
 
 // Flies the fallback tree for the mission that a restart interrupted, unless its count could not be
 // written, and reports it. Call it once that write has ended.
@@ -439,12 +452,29 @@ Aftermath fall_back(Engine& engine, Api& api, const Mission& left, bool counted)
   return {.waiting = {}, .idle = idle.empty() ? "" : note};
 }
 
+void fall_back_once_it_has_telemetry(Engine& engine, Api& api, RestartRecord& record,
+                                     const Tree& fallback, Aftermath& after) {
+  const std::vector<std::string> missing = engine.required_telemetry_without_value(fallback);
+  if (missing.empty() || record.failing() ||
+      std::chrono::steady_clock::now() >= after.flies_without_telemetry_at) {
+    after = fall_back(engine, api, Mission{after.waiting}, !record.failing());
+  } else if (!std::exchange(after.said_what_telemetry_it_waits_for, true)) {
+    const bool waits = true;
+    report(engine, api,
+           restart_note(after.waiting,
+                        std::format("the fallback tree waits for {}, {} at most, and then flies by "
+                                    "itself. A stop or a mission ends the wait",
+                                    joined(missing), kLongestWaitForTelemetry)),
+           waits);
+  }
+}
+
 // The restart policy. If the last run of the Core ended with a mission or the fallback tree
 // flying, says so and flies the fallback tree, unless the Core is to wait, has restarted too often,
 // or cannot count its restarts. Nothing else limits them: the container's restart policy has no
 // end. So the count is on file before the fallback tree's nodes are made, as one whose constructor
 // ends the Core must run out of restarts too.
-Aftermath recover(Engine& engine, Api& api, RestartRecord& record, bool wait,
+Aftermath recover(Engine& engine, Api& api, RestartRecord& record, const Tree& fallback, bool wait,
                   std::chrono::duration<double> patience) {
   std::string note = record.note();
   Mission left = record.found();
@@ -466,6 +496,10 @@ Aftermath recover(Engine& engine, Api& api, RestartRecord& record, bool wait,
     return {.waiting = {}, .idle = note};
   }
   record.keep(left, 0);
+  Aftermath after{
+      .waiting = left,
+      .idle = {},
+      .flies_without_telemetry_at = std::chrono::steady_clock::now() + kLongestWaitForTelemetry};
   if (!record.settle(patience)) {
     report(engine, api,
            restart_note(left,
@@ -473,13 +507,15 @@ Aftermath recover(Engine& engine, Api& api, RestartRecord& record, bool wait,
                         "restarts, and then flies by itself. The disk is slow. A stop or a mission "
                         "ends the wait"),
            /*waits=*/true);
-    return {.waiting = left, .idle = {}};
+  } else {
+    fall_back_once_it_has_telemetry(engine, api, record, fallback, after);
   }
-  return fall_back(engine, api, left, !record.failing());
+  return after;
 }
 
 // Goes on from there before each tick. `stopped`: a stop came since the last one.
-void go_on(Engine& engine, Api& api, RestartRecord& record, Aftermath& after, bool stopped) {
+void go_on(Engine& engine, Api& api, RestartRecord& record, const Tree& fallback, Aftermath& after,
+           bool stopped) {
   if (engine.active()) {
     after = {};  // the fallback tree, or somebody's mission
   } else if (after.waiting.name.empty()) {
@@ -490,7 +526,7 @@ void go_on(Engine& engine, Api& api, RestartRecord& record, Aftermath& after, bo
     api.set_restart_note(note, /*waits=*/false);
     after = {};
   } else if (record.settle(std::chrono::seconds{0})) {
-    after = fall_back(engine, api, after.waiting, !record.failing());
+    fall_back_once_it_has_telemetry(engine, api, record, fallback, after);
   }
 }
 
@@ -625,6 +661,22 @@ struct Recorder {
   std::string behavior = ",,";       // the last three columns
 };
 
+void wait_for_telemetry(Engine& engine, const Tree& tree, FlightClock& clock, Watchdog& watchdog) {
+  const auto end = std::chrono::steady_clock::now() + kLongestWaitForTelemetry;
+  std::vector<std::string> missing = engine.required_telemetry_without_value(tree);
+  if (!missing.empty()) {
+    std::cerr << std::format("the mission waits for {}, {} at most\n", joined(missing),
+                             kLongestWaitForTelemetry);
+  }
+  while (!missing.empty() && std::chrono::steady_clock::now() < end) {
+    clock.wait();
+    watchdog.beat();
+    engine.tick(clock.now());
+    clock.skip_missed(engine);
+    missing = engine.required_telemetry_without_value(tree);
+  }
+}
+
 // Flies one mission to its end, and the fallback tree after it if it fails. Time is the tick
 // count, not the wall clock, so a simulated mission runs as fast as the machine allows. The core
 // setting `real_time` flies it by the clock, as a served Core does: an Io with a thread of its own
@@ -670,9 +722,12 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
     record << "---\n" << to_yaml(fallback.def);
   }
 
+  FlightClock clock{real_time};
+  if (real_time) {
+    wait_for_telemetry(engine, tree, clock, watchdog);
+  }
   engine.start(std::move(tree));
   bool succeeded = false;
-  FlightClock clock{real_time};
   while (engine.active()) {
     clock.wait();
     watchdog.beat();
@@ -750,7 +805,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   watchdog.beat();  // from here a start that hangs, in a link or a fallback node, is ended
   const Team links = team(registry, config);
   watchdog.beat();
-  Aftermath after = recover(engine, api, record, wait, patience);
+  Aftermath after = recover(engine, api, record, fallback, wait, patience);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
@@ -767,7 +822,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   while (!g_ended) {
     clock.wait();
     watchdog.beat();
-    go_on(engine, api, record, after, api.apply(engine));
+    go_on(engine, api, record, fallback, after, api.apply(engine));
     now = clock.now();
     engine.tick(now);
     if (after.waiting.name.empty()) {

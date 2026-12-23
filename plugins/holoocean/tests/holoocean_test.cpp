@@ -106,13 +106,12 @@ struct HoloOceanTest : testing::Test {
   std::unique_ptr<poseidon::Io> make(const Settings& settings) {
     return registry.ios().front().make(world, settings);
   }
-  // The same, with a bridge that answers: the adapter waits for that.
   std::unique_ptr<poseidon::Io> meet(const Settings& settings) {
-    const std::jthread answer{[this] {
-      greeting = bridge.receive();
-      bridge.reply("0 0 0 0 0 1 1 0 0");
-    }};
-    return make(settings);
+    auto adapter = make(settings);
+    adapter->send(world);
+    greeting = bridge.receive();
+    bridge.reply("0 0 0 0 0 1 1 0 0");
+    return adapter;
   }
   poseidon::Registry registry;
   World world;
@@ -120,10 +119,9 @@ struct HoloOceanTest : testing::Test {
   std::string greeting;
 };
 
-// A tree that flies from the first tick, as the fallback tree does after a restart, needs it.
-TEST_F(HoloOceanTest, HasHeardThePlatformBeforeTheFirstTick) {
+TEST_F(HoloOceanTest, HearsThePlatformOnceItHasSentItsFirstCommand) {
   const auto adapter = meet(bridge.settings());
-  const auto heard = world.wait(0);
+  const auto heard = world.wait(registry.ios().front().telemetry.size() - 2);
   // Every key but the current, which the bridge does not tell, and the one that needs an origin,
   // when none was given.
   EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 2);
@@ -171,6 +169,7 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
   Settings settings = bridge.settings();
   settings["geo_origin"] = GeoPosition2D{.latitude = 60, .longitude = 5};
   const auto adapter = meet(settings);
+  world.wait(registry.ios().front().telemetry.size() - 1);
   world.forget();
   for (const std::string_view bad : {"", "1 2 3", "1 2 nan 90 1 1 0.5 0 1", "1 2 3 90 1 7 1 0 1"}) {
     bridge.reply(bad);
@@ -195,10 +194,7 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
 TEST_F(HoloOceanTest, OutlivesABridgeThatIsNotThere) {
   Settings settings = bridge.settings();
   settings["port"] = std::int64_t{1};  // nobody listens: each send is refused
-  const auto begin = std::chrono::steady_clock::now();
   const auto adapter = make(settings);
-  const auto waited = std::chrono::steady_clock::now() - begin;
-  EXPECT_GE(waited, std::chrono::seconds{2});  // for a bridge that may be on its way
   testing::internal::CaptureStderr();
   for (int tick = 0; tick < 15; ++tick) {
     EXPECT_NO_THROW(adapter->send(world));

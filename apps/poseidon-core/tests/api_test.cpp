@@ -1181,6 +1181,51 @@ TEST_F(HungTest, LeavesTheDraftAsItWasWhenTheRunningMissionRefusesAnEdit) {
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
 }
 
+struct LateTest : ApiTest {
+  LateTest()
+      : ApiTest{{.dir = interrupted(), .plugins = HUNG_DIR "/plugins", .platform = "late.yaml"}} {}
+  static std::string interrupted() {
+    std::filesystem::remove(kAwake);
+    std::ofstream{HUNG_DIR "/kept/interrupted"} << "0 route\n";
+    return HUNG_DIR;
+  }
+  std::string note() { return ask<msg::GetMissionStateReply>("execution/state").restart_note(); }
+  static constexpr const char* kAwake = "awake";
+};
+
+TEST_F(LateTest, TheFallbackTreeWaitsForTheTelemetryItReadsAndForNoOther) {
+  EXPECT_EQ(note(),
+            "a restart of the Core interrupted mission 'route': the fallback tree waits for "
+            "'example.awake', 10s at most, and then flies by itself. A stop or a mission ends the "
+            "wait");
+  std::ofstream{kAwake} << "now";
+  const auto flies = [](const msg::Summary& last) { return last.fallback_active(); };
+  EXPECT_TRUE(state_where(flies).fallback_active());
+  std::this_thread::sleep_for(500ms);
+  EXPECT_TRUE(state_where(flies).fallback_active());
+  EXPECT_EQ(note(),
+            "a restart of the Core interrupted mission 'route': the fallback tree took over");
+  EXPECT_EQ(state_where(flies).fault_count(), 2);
+}
+
+TEST_F(LateTest, TheFallbackTreeFliesWithoutTelemetryAtTheEndOfTheWait) {
+  const auto begin = std::chrono::steady_clock::now();
+  const msg::Summary after =
+      state_where([](const msg::Summary& last) { return last.fault_count() > 2; });
+  EXPECT_GT(std::chrono::steady_clock::now() - begin, 5s);
+  EXPECT_FALSE(after.fallback_active());
+  EXPECT_TRUE(note().ends_with("the fallback tree took over")) << note();
+}
+
+TEST_F(LateTest, AStopEndsTheWaitForTelemetry) {
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+  std::ofstream{kAwake} << "now";
+  std::this_thread::sleep_for(500ms);
+  EXPECT_FALSE(state_where([](const msg::Summary&) { return true; }).fallback_active());
+  EXPECT_TRUE(note().ends_with("a stop called off the fallback tree")) << note();
+}
+
 // A Core without a `state` folder has nowhere to keep a tree.
 TEST_F(ApiTest, RefusesToSaveWithoutAFolder) {
   const auto refused = ask<msg::SaveTreeReply, msg::SaveTreeRequest>("library/save");

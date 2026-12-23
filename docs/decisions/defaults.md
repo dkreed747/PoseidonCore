@@ -20,3 +20,4 @@ Devon confirmed on Dec 22, 2026 are under "Small calls" in the ADRs.
 | A `speed` above the vehicle's top speed | The behavior drives at the top speed, with one fault in a run | The leg fails, as with a depth that is too deep |
 | How deep the simulated and the HoloOcean vehicle go | 100 m, the setting `max_depth` of `sim`. Neither world has a limit of its own, and the behaviors need a number | No limit, which `platform.spec` then has to be able to say |
 | The name of the turn rate in `platform.spec` and in the simulator's settings | `yaw_rate`, in radians/s, for `turn_rate` in degrees/s: a platform file with the old number is refused, not flown 57 times too fast | `turn_rate`, and a file of before turns too fast in silence |
+| How long a restarted Core waits for the telemetry its fallback tree reads | 10 s, fixed, and then the tree flies without it (ADR 0014, row 20b) | A setting under `core:`, or no end to the wait |

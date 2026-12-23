@@ -277,7 +277,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 - `real_time: true` under `core:` has `poseidon-core <mission.yaml> <track.csv> <platform.yaml>`
   tick ten times a second by the clock, as a Core that serves the API always does. Set it when an Io
   has a thread of its own, such as one for a real device: without it the ticks run as fast as the
-  machine, and what the device said is past its max age at once. Nobody can stop such a flight but by
+  machine, the mission does not wait for its first telemetry, and what the device said is past its max age at once. Nobody can stop such a flight but by
   ending the process, so it is for the bench and for CI, not for the water.
 - `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends itself:
   2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A client
@@ -291,8 +291,9 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   `restart: idle`. It does so for three restarts in a row. At the fourth it stays idle, and says why
   in the same places, also after further restarts. To go on from there, start a mission. The count
   begins again with a new mission, and once the Core has been up for an hour. Time switched off does
-  not count. The fallback tree flies once the count is on the disk. A slow disk delays it, and a
-  stop or a mission ends the wait. A disk that refuses the count, as a card that has become
+  not count. The fallback tree flies once the count is on the disk and each telemetry key that one of
+  its nodes needs has a value. It waits for those keys for 10 s at most, and `poseidon state` names
+  them. A slow disk can delay it longer. A stop or a mission ends the wait. A disk that refuses the count, as a card that has become
   read-only does, leaves the Core idle at the first restart.
   Without `state` the Core starts idle and remembers nothing.
 - A mission is refused while its fallback tree cannot be made, such as when a device that one of its
@@ -390,10 +391,10 @@ each declare a service. An Io is an input, an output or both.
 | Setpoints | Integrated in `send` | Forwarded in `send` to the agent's controller | Forwarded to the autopilot |
 | Settings | Table above | Which agent this Core drives, where the world is | Device addresses |
 
-- **Push every key the platform has once before the constructor returns** (all but
-  `nav.geo_position` without an origin and a `nav.current` it cannot tell), for now, with a bound on the wait. A
-  restarted Core flies the fallback tree from its first tick, and a key without a value fails it.
-  The Core should do this waiting, for every Io and for the keys the fallback tree reads: #70.
+- **Push each key as soon as the platform tells it.** Do not wait for the platform in the
+  constructor. After a restart the Core waits up to 10 s for the keys the fallback tree reads, and a
+  flight with `real_time` waits as long for those of its mission. Then the tree flies all the same, and
+  a node that reads a key without a value fails.
 - **Do what is safe for a command that nobody commands**, in `send`: see "What an Io must do while
   nobody commands". A throw there is a fault, and the other Ios still have their `send`.
 - **Report what the vehicle always reaches** in `platform.spec`: see "What the vehicle can do". One Io

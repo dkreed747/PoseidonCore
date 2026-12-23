@@ -22,8 +22,8 @@ What it must promise
 ===============================  ================================================================
 When                             An ``Io``
 ===============================  ================================================================
-It is made                       Pushes every key once before its constructor returns, and refuses
-                                 a setting it cannot use. A throw stops the Core with your words
+It is made                       Pushes what it knows, does not wait for the device, and refuses a
+                                 setting it cannot use. A throw stops the Core with your words
 Nobody commands a key            Makes the device safe. ``get`` gives null before the first write,
                                  once the last is older than the key's max age, and once no tree
                                  flies. You decide what is safe, and write it down: behaviors only

@@ -6,6 +6,7 @@
 #include <format>
 #include <iterator>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -227,6 +228,26 @@ bool Engine::fall_back(std::string mission, int restarts) {
        {.phase = Phase::Recovery, .name = std::move(mission), .restarts = restarts},
        Cause::Restart);
   return true;
+}
+
+std::vector<std::string> Engine::required_telemetry_without_value(const Tree& tree) {
+  std::set<std::string> names;
+  const std::scoped_lock lock{mutex_};
+  for (const Tree::Node& node : tree.nodes) {
+    for (std::size_t port = 0; port < node.ports.size(); ++port) {
+      const auto* index = std::get_if<std::size_t>(&node.ports[port]);
+      if (index == nullptr || *index >= board_.size() ||
+          node.manifest->ports[port].type.kind == Type::Optional) {
+        continue;
+      }
+      const Slot& slot = board_.slot(*index);
+      if (slot.role == Slot::Role::Telemetry && board_.read(*index).stored == nullptr &&
+          !inbox_.contains(slot.key.name)) {
+        names.insert(slot.key.name);
+      }
+    }
+  }
+  return {names.begin(), names.end()};
 }
 
 // A node, made. The engine binds its ports as its manifest lists them and the node reads them as

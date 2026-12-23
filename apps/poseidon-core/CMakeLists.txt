@@ -123,6 +123,9 @@ file(WRITE ${hung}/platform.yaml
 file(MAKE_DIRECTORY ${hung}/kept)
 file(WRITE ${hung}/keeps.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, state: kept }\n")
+file(WRITE ${hung}/trees/awake.yaml "poseidon: 1\ntree: awake\nroot: { type: NeedsAwake }\n")
+file(WRITE ${hung}/late.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: trees/awake.yaml, state: kept }\n")
 file(COPY ${api}/core.json5 DESTINATION ${hung})
 # The shell is there to see the signal: CTest fails a test that dies of one, whatever it printed.
 add_test(NAME poseidon_core_ends_a_hung_flight COMMAND sh -c
@@ -152,6 +155,15 @@ file(WRITE ${hung}/unready.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: trees/sneak.yaml, state: . }\n")
 file(WRITE ${hung}/bare.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, state: . }\n")
+file(MAKE_DIRECTORY ${hung}/headless)
+file(WRITE ${hung}/headless/late.yaml "core: { real_time: true, max_seconds: 1 }\n")
+add_test(NAME poseidon_core_flies_headless_once_the_platform_reports COMMAND sh -c
+  "rm -f awake; (sleep 1; touch awake) & $<TARGET_FILE:poseidon-core> ../trees/awake.yaml late.csv late.yaml 2>&1"
+  WORKING_DIRECTORY ${hung}/headless)
+set_tests_properties(poseidon_core_flies_headless_once_the_platform_reports PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins"
+  PASS_REGULAR_EXPRESSION "waits for 'example.awake', 10s at most.*time limit")
+
 foreach(named unready bare)
   add_test(NAME poseidon_core_stays_idle_when_${named} COMMAND sh -c
     "echo '0 route' > ${hung}/interrupted; timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/${named}.yaml 2>&1; echo exit $?")
