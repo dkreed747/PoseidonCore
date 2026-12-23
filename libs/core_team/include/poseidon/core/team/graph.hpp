@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -62,6 +63,7 @@ class Graph {
   struct Loss {
     double at = 0;
     std::uint8_t cost = 0;
+    std::optional<std::uint8_t> own;
   };
   struct Told {
     Beacon beacon;

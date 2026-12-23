@@ -399,6 +399,28 @@ TEST(Graph, ADiveIsNoticedAlsoWhereOnlyOneOfTheTwoHadMissedFrames) {
   }
 }
 
+TEST(Graph, AfterADiveTheSoundThatWorksIsTakenAtOnceAlsoWhereOnlyAThirdRobotHearsTheOther) {
+  World world;
+  world.join("rf", kRadio, {1, 2});
+  world.join("near", kRadio, {1, 2, 3});
+  world.join("sound", kSound, {1, 2});
+  bool is_up = true;
+  world.arrives = [&is_up](Hop hop, const std::string& medium) {
+    if (medium == "near") {
+      return (hop.from == 2 && hop.to == 3) || (hop.from == 3 && hop.to == 1);
+    }
+    return medium == "rf" ? is_up : hop.from == 1;
+  };
+  world.run(120);
+  is_up = false;
+  world.run(kNoticed + 1);
+  for (int second = 0; second < 150; ++second) {
+    world.run(1);
+    ASSERT_NEAR(world.latency({.from = 1, .to = 2}), kSoundCost, 0.01) << second;
+    ASSERT_NEAR(world.latency({.from = 3, .to = 2}), kRadioCost + kSoundCost, 0.01) << second;
+  }
+}
+
 TEST(Graph, ADirectionThatStillWorksStaysTheLastResortWhileItIsInDoubt) {
   World world;
   world.join("rf", kRadio, {1, 2});

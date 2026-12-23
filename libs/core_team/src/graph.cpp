@@ -146,7 +146,7 @@ bool Graph::doubt_own_link(OwnLink link, const Ears& before, double now) {
     }
     const auto said = told->second.beacon.hears.find(number_);
     if (said != told->second.beacon.hears.end() && said->second.link == link_in_frame(link)) {
-      told_.at(number_).lost[robot] = {.at = now, .cost = ear.cost};
+      told_.at(number_).lost[robot] = {.at = now, .cost = ear.cost, .own = said->second.link};
       starts = true;
     }
   }
@@ -158,7 +158,7 @@ void Graph::doubt_where_worse(std::uint8_t robot, const Ears& before) {
   for (const auto& [other, ear] : before) {
     const auto now = told.beacon.hears.find(other);
     if (now == told.beacon.hears.end() || (now->second.link != ear.link && now->second > ear)) {
-      told.lost[other] = {.at = told.written, .cost = ear.cost};
+      told.lost[other] = {.at = told.written, .cost = ear.cost, .own = {}};
     }
   }
 }
@@ -182,7 +182,8 @@ bool Graph::is_over(const Loss& loss, std::uint8_t speaker, const Told& hearer) 
   constexpr double kNoticesWithinWhenItMissesMore = 20;
   const Ears& hears = hearer.beacon.hears;
   const auto said = hears.find(speaker);
-  const bool misses_more = said != hears.end() && said->second.cost > loss.cost;
+  const bool misses_more =
+      said != hears.end() && said->second.link == loss.own && said->second.cost > loss.cost;
   const double wait = misses_more ? kNoticesWithinWhenItMissesMore * cost_of(said->second.cost)
                                   : kNoticesWithin * cost_of(loss.cost);
   return hearer.written > loss.at + wait;
