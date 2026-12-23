@@ -128,6 +128,7 @@ class Engine final : public Ingest {
   // `restarts`th time in a row. False, and nothing changes, if there is none or something is
   // running. Throws as start does if it cannot be made.
   bool fall_back(std::string mission, int restarts);
+  std::vector<std::string> required_telemetry_without_value(const Tree& tree);
   // The longest a mission may run, in seconds, before it is stopped and has failed. The fallback
   // tree has no limit.
   void set_time_limit(double seconds) { time_limit_ = seconds; }

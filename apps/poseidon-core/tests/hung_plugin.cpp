@@ -1,8 +1,10 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <variant>
@@ -69,6 +71,31 @@ class Lamp : public poseidon::Io {
   bool lit_ = false;
 };
 
+class Late : public poseidon::Io {
+ public:
+  explicit Late(poseidon::Ingest& ingest) : ingest_{&ingest} {}
+  void send([[maybe_unused]] const poseidon::Commands& commands) override {
+    for (const std::string name : {"awake", "tuned"}) {
+      if (std::filesystem::exists(name)) {
+        ingest_->push("example." + name, true);
+      }
+    }
+  }
+
+ private:
+  poseidon::Ingest* ingest_;
+};
+
+class NeedsAwake : public poseidon::Action {
+ public:
+  poseidon::Status on_tick(poseidon::TickContext& ctx) override {
+    return awake_(ctx) ? poseidon::Status::Running : poseidon::Status::Failure;
+  }
+
+ private:
+  poseidon::In<bool> awake_{this, "awake", "", poseidon::Ref{"example.awake"}};
+};
+
 // A node that cannot even be made: its constructor ends the process.
 class Unmakeable : public poseidon::Condition {
  public:
@@ -105,6 +132,16 @@ POSEIDON_PLUGIN(registry) {
                 .make = [](poseidon::Ingest&, const poseidon::Settings&) {
                   return std::make_unique<Lamp>();
                 }});
+  registry.add({.name = "Late",
+                .description = "Reports awake and tuned while there is a file of that name.",
+                .telemetry = {poseidon::telemetry("example.awake", poseidon::Type::Bool, "", 1),
+                              poseidon::telemetry("example.tuned", poseidon::Type::Bool, "", 1),
+                              poseidon::telemetry("example.never", poseidon::Type::Bool, "")},
+                .commands = {},
+                .make = [](poseidon::Ingest& ingest, const poseidon::Settings&) {
+                  return std::make_unique<Late>(ingest);
+                }});
+  registry.add<NeedsAwake>("NeedsAwake", "Runs while the platform says it is awake.");
   registry.add<Hang>("Hang", "Never returns from its first tick.");
   registry.add<Linger>("Linger", "Never returns from its stop.");
   registry.add<Slow>("Slow", "Takes 0.35 s a tick.");
