@@ -38,7 +38,7 @@ flowchart LR
 
 | What | Where |
 | --- | --- |
-| A decision and its reason | An ADR in `docs/decisions/`: a row in the one for its subject, or a new one |
+| A decision, its reason, and what was tried and did not work | An ADR in `docs/decisions/`: a row in the one for its subject, or a new one |
 | A default taken for Devon to confirm | A row in `docs/decisions/defaults.md` |
 | Something left out, or a pain point | An issue, `deferred` or `follow-up` |
 

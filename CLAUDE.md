@@ -16,11 +16,13 @@
   name no domain (use `example.Point`): `cmake/rules.cmake`, which also holds who may link what.
 - Rules: simple patterns, the best part is no part, small amounts of high-quality code. One
   feature per PR, under 1000 changed lines, every check green.
-- New code has no comments: names, types and tests carry the meaning, and a known gap is an issue.
-  Exempt are the reference texts in Forge's public headers and `triton.proto`, which the docs site
-  shows, and the markers a tool reads (`NOLINT`, `docs:`), with no reason beside them.
-- No ADR row or default is a hard rule. Where one makes the result worse, say how and change it,
-  its row too. A larger change goes to Devon first.
+- The only comments in code are URLs and the markers a tool reads (`NOLINT`, `docs:`), with no
+  reason beside them. Names, types and tests carry the meaning, and a known gap is an issue. Older
+  comments go when their file is next changed. Exempt is the reference text in Forge's public
+  headers and `triton.proto`, which the docs site shows.
+- An ADR shows the journey: what was tried, what did not work, what was decided next. No row or
+  default is a hard rule. Try ideas and test them. Where building shows a better way, change the
+  row and keep what it replaces. A larger change goes to Devon first.
 - The second bug of the same kind stops the patching: look for the architectural fix.
 - Work starts from a GitHub issue and a PR closes it: `CONTRIBUTING.md` has the flow, the reviews
   and the merge labels.
