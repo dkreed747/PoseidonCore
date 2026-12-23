@@ -109,7 +109,8 @@ flowchart LR
 Every Core is its own Zenoh router, so each is reached when the other is down. A new Core needs its
 endpoint in `deploy/config/team.json5`, or the CLI does not find it. Without `CLIENT` the CLI knows
 the first Core only. Stop both with `--profile team down`: a plain `down` leaves the second one
-flying. They cannot see each other yet: that is the Team milestone (ADR 0002).
+flying. A simulated radio joins the two, and each logs whom it hears: `link rf: hears robot 2`. That is
+all they do with it yet: the rest is the Team milestone (ADR 0002).
 
 | With `team.json5`, when | You see |
 | --- | --- |

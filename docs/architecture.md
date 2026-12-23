@@ -24,7 +24,7 @@ flowchart LR
   subgraph plugins["Plugins, loaded at start"]
     nodes["Nodes<br/>standard, behaviors"]
     ios["Io<br/>sim, holoocean"]
-    links["Link<br/>none yet"]
+    links["Link<br/>sim"]
   end
   cli --> api
   other --> api

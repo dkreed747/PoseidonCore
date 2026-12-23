@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "poseidon/registry.hpp"
+#include "sim/link.hpp"
 #include "sim/target.hpp"
 #include "uuv/platform.hpp"
 
@@ -217,7 +218,9 @@ class Sim final : public poseidon::Io {
 
     ingest_->push("nav.position", position_);
     if (geo_origin_) {
-      ingest_->push("nav.geo_position", marine::to_geo(*geo_origin_, position_));
+      const GeoPosition2D place = marine::to_geo(*geo_origin_, position_);
+      ingest_->push("nav.geo_position", place);
+      sim::vehicle_is_at(place);
     }
     if (kDives) {
       ingest_->push("nav.depth", depth_);
@@ -257,4 +260,5 @@ POSEIDON_PLUGIN(registry) {
       .make = [](poseidon::Ingest& ingest, const poseidon::Settings& settings) {
         return std::make_unique<Sim>(ingest, settings);
       }});
+  sim::add_link(registry);
 }
