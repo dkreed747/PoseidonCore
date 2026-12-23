@@ -9,7 +9,7 @@ Dec 15, 2026 · @Devon Reed · status: built. Agents made these calls while prot
 | 3 | Every command first asks `poseidon/*/v1/catalog/identity`, then uses literal keys under the prefix of the Core it found | The only wildcard is on a read. `--core` is needed only when several Cores answer |
 | 4 | Discovery returns at the first answer and gives up after 5 s | A lone Core answers in a tick. A query to a Core that has not declared its keys returns at once with nothing, so discovery polls |
 | 5 | `start --watch` subscribes, then starts, and follows the events to the mission's end. Exit 0 only for a success | No event is missed, and a script can wait on a mission |
-| 6 | Who asks is a name, `--as` or `$POSEIDON_AS` (ADR 0003). Without one a command reads and stops | A name is the same in every run, with no file to keep, and a stop never waits on one |
+| 6 | Who asks is a name, `--as` or `$POSEIDON_AS` (ADR 0003). Without one a command reads and stops. A console that watches renews its lease for as long as it runs | A name is the same in every run, with no file to keep, and a stop never waits on one |
 | 7 | An edit command reads the mission, then edits against that revision. Stale: it reads again, three times at most | Node IDs survive edits, so `remove demo 7` means the same node whoever edited in between |
 | 8 | One command is one atomic edit: `set` with several ports, or one `insert` of one node, or one `remove` | No edit script or tree syntax to own on a command line |
 | 9 | A binding is written as a mission file writes it, `$key`, `~` and `$$` too, read by `binding_from_yaml`. `tree` prints a value with `to_text`, and `set` takes it back. So the CLI links `core_yaml` | One spelling to learn and one reader. Copy from `tree`, paste into `set` |
