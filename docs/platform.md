@@ -234,7 +234,8 @@ to turn, such as a torpedo, from its `platform.spec`.
   turns, and is done within 0.1 radians (6 degrees) of it. It does not hold its place meanwhile: it
   coasts, and a current carries it. Out of the `radius` before it faces that way, it drives back, as often as
   it takes, and reports one fault in a run. In a current that never leaves it the time to turn it would go on
-  for ever, so give it a `Timeout`, and a `radius` wide enough for the turn. In `sim`, which turns 10 degrees/s, a `radius` of 3 m was enough for any `yaw` in 0.1 m/s, and 7 m in 0.3 m/s.
+  for ever, so give it a `Timeout`, and a `radius` wide enough for the turn. In `sim`, which turns
+  10 degrees/s, a `radius` of 3 m was enough for any `yaw` in 0.1 m/s, and 7 m in 0.3 m/s.
 - **Too strong a current.** Each behavior reports one fault in a run and drives on into it. Give it
   a `Timeout`.
 
