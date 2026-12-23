@@ -411,19 +411,32 @@ bool waits(const Config& config) {
 
 constexpr std::string_view kStaysIdle = ". The Core stays idle. Start a mission to fly again";
 
-// Says what a restart that interrupted this mission leads to, in the log and as a fault.
-void report(Engine& engine, const Mission& left, const std::string& next) {
-  const std::string what =
-      std::format("a restart of the Core interrupted mission '{}': {}", left.name, next);
-  std::cerr << what << '\n';
-  engine.fault(what);
+// What a restart that interrupted this mission leads to, as clients and the log have it.
+std::string restart_note(const Mission& left, std::string_view next) {
+  return std::format("a restart of the Core interrupted mission '{}': {}", left.name, next);
 }
+
+// Says it in the log, as a fault and to every client that asks. `waits`: see Api.
+void report(Engine& engine, Api& api, const std::string& note, bool waits = false) {
+  std::cerr << note << '\n';
+  engine.fault(note);
+  api.set_restart_note(note, waits);
+}
+
+// What a restart that found a mission interrupted has yet to do. All empty: nothing.
+struct Aftermath {
+  // The mission whose count a slow disk has not written yet, for fall_back to go on with.
+  Mission waiting;
+  // Why the Core stays idle. The record says so until a mission starts, and every start until then
+  // says it again.
+  std::string idle;
+};
 
 // Flies the fallback tree for the mission that a restart interrupted, unless its count could not be
 // written, and reports it. Call it once that write has ended.
-void fall_back(Engine& engine, RestartRecord& record, const Mission& left) {
+Aftermath fall_back(Engine& engine, Api& api, const Mission& left, bool counted) {
   std::string idle;  // why the Core stays idle, if it does
-  if (record.failing()) {
+  if (!counted) {
     idle =
         "the restarts cannot be counted, as the 'state' folder cannot be written: check its disk";
   } else {
@@ -433,39 +446,65 @@ void fall_back(Engine& engine, RestartRecord& record, const Mission& left) {
       idle = error.what();
     }
   }
-  report(engine, left, idle.empty() ? "the fallback tree flies" : idle + std::string{kStaysIdle});
+  const std::string note = restart_note(
+      left, idle.empty() ? "the fallback tree took over" : idle + std::string{kStaysIdle});
+  report(engine, api, note);
+  return {.waiting = {}, .idle = idle.empty() ? "" : note};
 }
 
 // The restart policy. If the last run of the Core ended with a mission or the fallback tree
-// flying, says so as a fault and flies the fallback tree, unless the Core is to wait, has
-// restarted too often, or cannot count its restarts. Nothing else limits them: the container's
-// restart policy has no end. So the count is on file before the fallback tree's nodes are made, as
-// one whose constructor ends the Core must run out of restarts too. Returns the mission whose count
-// a slow disk has not written yet, for fall_back to go on with, or one without a name.
-Mission recover(Engine& engine, RestartRecord& record, bool wait,
-                std::chrono::duration<double> patience) {
+// flying, says so and flies the fallback tree, unless the Core is to wait, has restarted too often,
+// or cannot count its restarts. Nothing else limits them: the container's restart policy has no
+// end. So the count is on file before the fallback tree's nodes are made, as one whose constructor
+// ends the Core must run out of restarts too.
+Aftermath recover(Engine& engine, Api& api, RestartRecord& record, bool wait,
+                  std::chrono::duration<double> patience) {
+  std::string note = record.note();
   Mission left = record.found();
-  if (left.name.empty()) {
-    return {};
-  }
-  ++left.restarts;
-  if (wait) {
-    report(engine, left, "the core setting 'restart' is idle" + std::string{kStaysIdle});
-  } else if (left.restarts > RestartRecord::kMostRestarts) {
-    report(engine, left,
-           std::format("that is restart {} in a row, with less than an hour up between them{}",
-                       left.restarts, kStaysIdle));
-  } else {
-    record.keep(left, 0);
-    if (!record.settle(patience)) {
-      report(engine, left,
-             "the fallback tree waits until the 'state' folder has the count of restarts. Its disk "
-             "is slow. A stop or a mission ends the wait");
-      return left;
+  if (note.empty()) {
+    if (left.name.empty()) {
+      return {};
     }
-    fall_back(engine, record, left);
+    ++left.restarts;
+    if (wait) {
+      note = restart_note(left, "the core setting 'restart' is idle" + std::string{kStaysIdle});
+    } else if (left.restarts > RestartRecord::kMostRestarts) {
+      note = restart_note(
+          left, std::format("that is restart {} in a row, with less than an hour up between them{}",
+                            left.restarts, kStaysIdle));
+    }
   }
-  return {};
+  if (!note.empty()) {
+    report(engine, api, note);
+    return {.waiting = {}, .idle = note};
+  }
+  record.keep(left, 0);
+  if (!record.settle(patience)) {
+    report(engine, api,
+           restart_note(left,
+                        "the fallback tree waits until the 'state' folder has the count of "
+                        "restarts, and then flies by itself. The disk is slow. A stop or a mission "
+                        "ends the wait"),
+           /*waits=*/true);
+    return {.waiting = left, .idle = {}};
+  }
+  return fall_back(engine, api, left, !record.failing());
+}
+
+// Goes on from there before each tick. `stopped`: a stop came since the last one.
+void go_on(Engine& engine, Api& api, RestartRecord& record, Aftermath& after, bool stopped) {
+  if (engine.active()) {
+    after = {};  // the fallback tree, or somebody's mission
+  } else if (after.waiting.name.empty()) {
+    return;
+  } else if (stopped) {
+    const std::string note = restart_note(after.waiting, "a stop called off the fallback tree");
+    std::cerr << note << '\n';
+    api.set_restart_note(note, /*waits=*/false);
+    after = {};
+  } else if (record.settle(std::chrono::seconds{0})) {
+    after = fall_back(engine, api, after.waiting, !record.failing());
+  }
 }
 
 // The telemetry key `name`, which the core setting `track` lists.
@@ -725,26 +764,28 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   watchdog.beat();  // from here a start that hangs, in a link or a fallback node, is ended
   const Team links = team(registry, config);
   watchdog.beat();
-  Mission waiting = recover(engine, record, wait, patience);
+  Aftermath after = recover(engine, api, record, wait, patience);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
   FlightClock clock{/*real_time=*/true};
   double now = 0;
+  const auto put_on_record = [&] {
+    if (after.idle.empty()) {
+      record.keep(engine.mission(), now);
+    } else {
+      record.keep_idle(after.idle);
+    }
+  };
   bool behind = false;  // the restart record, when last looked at
   while (!g_ended) {
     clock.wait();
     watchdog.beat();
-    const bool stopped = api.apply(engine);
-    if (stopped || engine.active()) {
-      waiting = {};
-    } else if (!waiting.name.empty() && record.settle(std::chrono::seconds{0})) {
-      fall_back(engine, record, std::exchange(waiting, {}));
-    }
+    go_on(engine, api, record, after, api.apply(engine));
     now = clock.now();
     engine.tick(now);
-    if (waiting.name.empty()) {
-      record.keep(engine.mission(), now);
+    if (after.waiting.name.empty()) {
+      put_on_record();
     }
     if (record.failing() != behind) {
       behind = !behind;
@@ -762,8 +803,9 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   }
   engine.stop();     // the vehicle first: the API may still be busy with a slow save
   engine.tick(now);  // tells every Io that nobody commands any more
-  // Told to end, the Core stopped the mission itself: that is no interruption.
-  record.keep(engine.mission(), now);
+  // Told to end, the Core stopped the mission itself: that is no interruption. One that was idle
+  // after a restart still is when it comes back.
+  put_on_record();
   watchdog.closing();
 }
 

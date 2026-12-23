@@ -1275,10 +1275,10 @@ struct RestartTest : ApiTest {
     std::filesystem::remove_all(API_DIR "/state/library");
     return {.dir = API_DIR, .plugins = PLUGINS, .platform = platform};
   }
-  // Kills the Core mid-flight, as a crash or the watchdog does, and starts it again. Returns its
+  // Ends the Core, by default as a crash or the watchdog does, and starts it again. Returns its
   // summary once it has reported the fault, or the last one if it never does.
-  msg::Summary restart(Core& running) {
-    kill(running.pid, SIGKILL);
+  msg::Summary restart(Core& running, int signal = SIGKILL) {
+    kill(running.pid, signal);
     running.ended();
     next_core = std::make_unique<Core>(site);
     const auto back = state_where([](const msg::Summary& last) { return last.fault_count() > 0; });
@@ -1286,6 +1286,7 @@ struct RestartTest : ApiTest {
     EXPECT_EQ(control(client).header().code(), msg::RESULT_CODE_OK);
     return back;
   }
+  std::string note() { return ask<msg::GetMissionStateReply>("execution/state").restart_note(); }
   void fly() {
     EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);
     EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
@@ -1358,10 +1359,13 @@ TEST_F(RestartTest, FliesTheFallbackTreeOnceASlowDiskHasTheCount) {
   const msg::Summary waiting = restart(core);
   EXPECT_FALSE(waiting.fallback_active());
   EXPECT_EQ(waiting.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_TRUE(note().contains("and then flies by itself")) << note();
   disk.answer("1 route\n");
   EXPECT_TRUE(state_where([](const msg::Summary& last) {
                 return last.fallback_active();
               }).fallback_active());
+  EXPECT_EQ(note(),
+            "a restart of the Core interrupted mission 'route': the fallback tree took over");
 }
 
 // Whoever stops a Core that waits for its disk does not see it fly once the disk answers.
@@ -1370,8 +1374,12 @@ TEST_F(RestartTest, AStopEndsTheWaitForASlowDisk) {
   HungDisk disk;
   EXPECT_FALSE(restart(core).fallback_active());
   const auto asked = std::chrono::steady_clock::now();
-  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
   EXPECT_GT(std::chrono::steady_clock::now() - asked, 500ms);  // it waited for the record
+  EXPECT_EQ(
+      note(),
+      "a restart of the Core interrupted mission 'route': a stop called off the fallback tree");
   disk.answer("1 route\n");
   const msg::Summary after =
       state_where([](const msg::Summary&) { return !std::filesystem::exists(kRecord); });
@@ -1406,6 +1414,15 @@ TEST_F(RestartTest, StaysIdleWhenItCannotCountTheRestart) {
   EXPECT_GE(back.fault_count(), 1);  // the serve loop may report the disk too
   EXPECT_FALSE(back.fallback_active());
   EXPECT_EQ(back.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_TRUE(note().contains("the restarts cannot be counted")) << note();
+  // The disk is back, and the next start finds that the Core was idle, not a count to fly by.
+  state_where([](const msg::Summary& /*any*/) {
+    std::string line;
+    std::getline(std::ifstream{kRecord}, line);
+    return line == "idle";
+  });
+  EXPECT_FALSE(restart(*next_core).fallback_active());
+  EXPECT_TRUE(note().contains("the restarts cannot be counted")) << note();
 }
 
 // Asked from the moment the Core can be reached. A disk that hangs holds up its first tick, so that
@@ -1636,7 +1653,25 @@ TEST_F(RestartTest, StaysIdleWhenTheCoreKeepsRestarting) {
   EXPECT_EQ(fourth.fault_count(), 1);
   EXPECT_FALSE(fourth.fallback_active());
   EXPECT_EQ(fourth.state(), msg::MISSION_STATE_IDLE);
-  EXPECT_FALSE(std::filesystem::exists(kRecord));
+  const std::string why =
+      "a restart of the Core interrupted mission 'route': that is restart 4 in a row, with less "
+      "than an hour up between them. The Core stays idle. Start a mission to fly again";
+  EXPECT_EQ(note(), why);
+
+  // One more restart finds an idle Core, and it is idle for the same reason. So does one that
+  // was told to end.
+  const msg::Summary fifth = restart(*next_core);
+  EXPECT_EQ(fifth.fault_count(), 1);
+  EXPECT_FALSE(fifth.fallback_active());
+  EXPECT_EQ(fifth.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_EQ(note(), why);
+  EXPECT_FALSE(restart(*next_core, SIGTERM).fallback_active());
+  EXPECT_EQ(note(), why);
+  EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);  // which counts from 0
+  EXPECT_EQ(note(), "");
+  EXPECT_TRUE(restart(*next_core).fallback_active());
+  EXPECT_EQ(note(),
+            "a restart of the Core interrupted mission 'route': the fallback tree took over");
 }
 
 // With `restart: idle` the Core reports the interrupted mission and waits for a command.
@@ -1646,5 +1681,14 @@ TEST_F(IdleRestartTest, WaitsForACommandAfterARestartWhenToldTo) {
   EXPECT_EQ(back.fault_count(), 1);
   EXPECT_FALSE(back.fallback_active());
   EXPECT_EQ(back.state(), msg::MISSION_STATE_IDLE);
+  const std::string why = note();
+  EXPECT_TRUE(why.contains("the core setting 'restart' is idle")) << why;
+
+  // It was the first restart, and still the next one flies nothing, with the setting gone too.
+  site.platform = "restart.yaml";
+  const msg::Summary again = restart(*next_core);
+  EXPECT_EQ(again.fault_count(), 1);
+  EXPECT_FALSE(again.fallback_active());
+  EXPECT_EQ(note(), why);
 }
 }  // namespace

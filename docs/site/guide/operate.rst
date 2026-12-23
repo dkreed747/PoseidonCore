@@ -175,10 +175,10 @@ seconds, and look:
    :start-after: # docs: after
    :end-before: # docs: end after
 
-The log says ``a restart of the Core interrupted mission 'first': the fallback tree flies``, and ``state``
-says ``failed``. The mission does not go on where it was: the Core flies the fallback tree, which brings
-the vehicle home. Here that is over at once, because the simulated vehicle is a part of the Core and
-begins at home again.
+``state`` says ``failed``, and under it ``a restart of the Core interrupted mission 'first': the fallback
+tree took over``. The line stays until you start a mission, and the log has it too. The mission does not
+go on where it was: the Core flies the fallback tree, which brings the vehicle home. Here that is over at
+once, because the simulated vehicle is a part of the Core and begins at home again.
 
 ===========================================  ===================================================
 After a restart                              You find
@@ -191,10 +191,10 @@ Who held control                             Nobody. Take it again before you co
 
 A start is taken while the fallback tree flies, and ends it. After three restarts in a row that each
 interrupt a flight, the next one leaves the Core idle, until you start a mission. So does the first one
-if the disk refuses the Core's count of them. The log says which it was.
+if the disk refuses the Core's count of them. ``state`` says which it was.
 
-On a slow disk the Core first waits until the count is written: ``state`` says ``idle``, and then the
-fallback tree flies by itself. ``poseidon stop`` calls that off, though it answers ``nothing is running``.
+On a slow disk the Core first waits until the count is written, and then the fallback tree flies by itself.
+``state`` says ``idle``, and under it that it waits. ``poseidon stop`` calls that off.
 
 When you are done, stop the Core. That ends a mission too, without the fallback tree. What you saved is
 there the next time:
@@ -210,6 +210,8 @@ When it does not work
 =====================================  =================================================================
 It says                                Do
 =====================================  =================================================================
+``The Core stays idle``                Read above it in the log what ended the Core before. Then start a
+                                       mission
 ``cannot read first.yaml``             Hand the file over: ``save /dev/stdin < first.yaml``
 ``no Core answers at ...``             Start the Core. If it cannot start, Docker keeps trying, and its
                                        log says why

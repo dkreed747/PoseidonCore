@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <mutex>
 #include <stop_token>
+#include <string>
 #include <thread>
 
 #include "poseidon/core/engine/engine.hpp"
@@ -35,9 +36,14 @@ class RestartRecord {
   // The mission that was flying when the last run ended, by its name and its restarts. No name:
   // none was. A file that cannot be read is a mission too, "unknown": something was flying.
   [[nodiscard]] const Mission& found() const { return found_; }
+  // Why an earlier restart left the Core idle, if no mission has started since. Then none is found.
+  [[nodiscard]] const std::string& note() const { return note_; }
   // Makes the file say this, or removes it when nothing flies. Does not wait for the disk, and
   // tries again each second while it fails. `uptime` is the Core's, in seconds.
   void keep(Mission flying, double uptime);
+  // The same for a Core that a restart has left idle: makes the file say why. No start that finds
+  // it flies anything.
+  void keep_idle(const std::string& note);
   // Returns once what was kept before is on the disk, or has failed to be, or this has passed: then
   // it returns false.
   bool settle(std::chrono::duration<double> patience);
@@ -47,13 +53,16 @@ class RestartRecord {
 
  private:
   void work(const std::stop_token& ended);
-  void write(const Mission& flying) const;
+  void keep(std::string text);
+  void write(const std::string& text) const;
 
   std::filesystem::path file_;
   Mission found_;
+  std::string note_;
   std::mutex mutex_;
   std::condition_variable_any changed_;
-  Mission kept_;               // guarded by mutex_, and so are the three below
+  // What the file is to say. Empty: no file. Guarded by mutex_, and so are the three below.
+  std::string kept_;
   std::uint64_t asked_ = 0;    // how often kept_ has changed
   std::uint64_t written_ = 0;  // which of those was tried last. What came between was never written
   bool failing_ = false;

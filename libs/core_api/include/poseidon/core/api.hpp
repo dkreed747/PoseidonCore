@@ -48,6 +48,10 @@ class Api {
   Api& operator=(Api&&) = delete;
   ~Api();
 
+  // Tells every client that asks how the mission stands what a restart of the Core interrupted and
+  // what comes of it, until a mission starts. `waits`: the fallback tree has yet to fly, so a stop
+  // has something to stop. Call before `publish` in the same tick.
+  void set_restart_note(std::string note, bool waits);
   // Applies the commands that wait, a stop first. Returns whether there was a stop, also one that
   // found nothing to stop. Call before each tick.
   bool apply(Engine& engine);
