@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <memory>
+#include <stdexcept>
 #include <string_view>
 #include <thread>
 #include <variant>
@@ -52,6 +53,28 @@ class Slow : public poseidon::Action {
         std::this_thread::sleep_for(std::chrono::milliseconds{std::get<std::int64_t>(value)});
         return std::string_view{};
       }};
+};
+
+class Late : public poseidon::Action {
+ public:
+  poseidon::Status on_tick(poseidon::TickContext& /*ctx*/) override {
+    std::this_thread::sleep_for(std::chrono::milliseconds{350});
+    throw std::runtime_error("too late");
+  }
+};
+
+class Blink : public poseidon::Action {
+ public:
+  poseidon::Status on_start(poseidon::TickContext& ctx) override {
+    lamp_.set(ctx, true);
+    return poseidon::Status::Running;
+  }
+  poseidon::Status on_tick(poseidon::TickContext& /*ctx*/) override {
+    return poseidon::Status::Success;
+  }
+
+ private:
+  poseidon::Out<bool> lamp_{this, "lamp", "", poseidon::Ref{"example.lamp"}};
 };
 
 // The vehicle's side. It leaves a file once nobody commands its lamp any more.
@@ -108,4 +131,6 @@ POSEIDON_PLUGIN(registry) {
   registry.add<Hang>("Hang", "Never returns from its first tick.");
   registry.add<Linger>("Linger", "Never returns from its stop.");
   registry.add<Slow>("Slow", "Takes 0.35 s a tick.");
+  registry.add<Late>("Late", "Throws after 0.35 s.");
+  registry.add<Blink>("Blink", "Lights the lamp, and succeeds in its second tick.");
 }

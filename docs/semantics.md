@@ -162,8 +162,7 @@ What `successes` does to a `Parallel` of three children:
   `EngineTest.StaleTelemetryReadsAsUnsetAndBadSamplesAreFaults`,
   `Freshness.APortThatNeedsAValueNamesTheKeyAndItsAge`
 - `port.sample(ctx)` tells the two apart, and gives a value's age and the tick it was written in.
-  A command counts as never written once the tree that wrote it has ended, unless the fallback
-  tree follows. A key that a resumed mission gets back counts as written when the mission resumes.
+  A command counts as never written once the tree that wrote it has ended. A key that a resumed mission gets back counts as written when the mission resumes.
   `Freshness.*`
 - A read lends the value until the tick ends. It stays as it was read, even when its key is written
   again in the same tick. A node that wants it in a later tick keeps a copy.
@@ -173,6 +172,13 @@ What `successes` does to a `Parallel` of three children:
   find no value. `EngineTest.ACommandThatAFlyingTreeStopsWritingIsReleasedAfterItsMaxAge`
 - A stop releases every command at once: the next `send` finds only what a mission started since has
   written. `EngineTest.AStopBetweenTwoTicksReleasesEveryCommandBeforeTheNextSend`
+- When a mission fails and a fallback tree follows, every command is released and the fallback tree
+  has its first tick, before that tick's `send`. So the vehicle gets nothing more of the failed
+  mission, and no tick without a command that the fallback tree gives at once. Its nodes see the
+  same `ctx.now()`, and a mission that failed by a throw or a slow tick hands over in the same way.
+  `EngineTest.NothingOfAFailedMissionIsSentOnceItHasFailed`,
+  `EngineTest.AMissionPastItsTimeLimitHandsOverWithoutATickOfItsCommands`,
+  `poseidon_core_hands_over_in_a_tick_that_overran`
 - When a tree ends and none follows, what it wrote in its last tick is still sent in that tick. The
   next `send` finds nothing. `EngineTest.WhatATreeCommandsInItsLastTickIsSentOnce`,
   `Freshness.WhatATreeCommandsInTheTickItFailsInIsSentOnce`
