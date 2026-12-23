@@ -53,6 +53,7 @@ What was in degrees has a new name, so that the old one is refused and not misre
 | `marine.GeoPosition2D` | `latitude`, `longitude` | Degrees, WGS 84. What a mission is planned in, and what vehicles with different origins agree on |
 | `marine.Contact` | `id`, `position`, `course`, `speed` | Another vessel, as a detector reports it: the reporter's own number for it, a `marine.GeoPosition2D`, radians and m/s over the ground. Its age is the key's. `course` and `speed` are optional: a vessel seen once has neither yet |
 | `marine.Velocity2D` | `north`, `east` | m/s over the ground |
+| `marine.Level` | `depth`, `altitude` | How deep to be, or how high above the seabed, in metres: one of the two. A behavior's port, not a key |
 | `marine.PlatformSpec` | `type`, `min_speed`, `max_speed`, `yaw_rate`, `max_depth` | What the vehicle is and can do: see "What the vehicle can do" |
 | `marine.VehicleType` | `Unknown`, `Surface`, `Underwater` | `Unknown` is one that was left out |
 | `uuv.DepthBand` | `shallowest`, `deepest` | Metres, both ends included. One left out sets no limit |
@@ -106,8 +107,11 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 
   ```yaml
   type: GlobalMoveToWaypoint
-  ports: { target: { latitude: 41.5072, longitude: -71.2928 }, depth: 5 }
+  ports: { target: { latitude: 41.5072, longitude: -71.2928 }, level: { depth: 5 } }
   ```
+- Under water every behavior that goes to a place needs a `level`: `{ depth: 5 }`, or
+  `{ altitude: 5 }` for metres above the seabed, which needs a platform that reports `nav.altitude`.
+  Neither or both is refused before the flight. [How an altitude is flown](#an-altitude-above-the-seabed).
 - [The platform keeps the vehicle safe](#who-keeps-the-vehicle-safe). It may ignore setpoints at any time and says so with
   `autopilot.engaged`. The Core cannot refuse.
 - There is always a way to stop the robot: the operator stops it at the platform, not through the
@@ -126,7 +130,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
   children:
     - type: RunPayload  # first: a track and `poseidon state` name the one that started last
     - type: LocalMoveToWaypoint
-      ports: { target: { north: 15, east: 73 }, depth: 5 }
+      ports: { target: { north: 15, east: 73 }, level: { depth: 5 } }
   ```
 
   It fails, with a fault, once the payload has been off, or silent, for `within` seconds (5 if
@@ -161,7 +165,7 @@ Its Io says it once, in `platform.spec`. Behaviors plan within it, so a mission 
 | `min_speed` | m/s through the water. Slower, it does not steer. 0: it turns on the spot | Never go slower while they drive |
 | `max_speed` | m/s through the water | Never go faster, and correct for a current with the speed it really has. A faster `speed` is flown at this one, with one fault in a run: `a speed of 5 m/s is too fast: this vehicle goes 2 m/s at most` |
 | `yaw_rate` | radians/s, at most π: how fast it turns at `min_speed`, loaded and to both sides, rounded down | Slow down for a turn. Too low only costs time. Too high, and the vehicle can circle a waypoint forever, without a fault |
-| `max_depth` | Metres. Left out: it cannot dive, and the underwater behaviors refuse the specification | Fail on a deeper `depth`, before they command anything: `a depth of 60 m is too deep: this vehicle goes to 50 m at most` |
+| `max_depth` | Metres. Left out: it cannot dive, and the underwater behaviors refuse the specification | Fail on a deeper `level`, before they command anything: `a depth of 60 m is too deep: this vehicle goes to 50 m at most` |
 
 ```cpp
 ingest.push("platform.spec", marine::PlatformSpec{.type = marine::VehicleType::Underwater,
@@ -210,7 +214,7 @@ core: { plugins: surface }   # left out: the default directory, an underwater ve
 | Directory in the image | `/opt/poseidon/lib/poseidon/plugins`, the default | `/opt/poseidon/lib/poseidon/surface` |
 | In a build tree | `build/dev/plugins` | `build/dev/surface` |
 | Keys of `sim` | `uuv::platform()` | `marine::platform()`: no `nav.depth`, no `autopilot.depth` |
-| A behavior's `depth` | Required | Left out. A depth is refused: `port 'depth' must be left out: a surface vehicle has no depth` |
+| A behavior's `level` | Required | Left out. One that is given is refused: `port 'level' must be left out: a surface vehicle has no depth` |
 | Nobody commands, flat battery, operator's stop | Stop and surface | Stop |
 
 ```sh
@@ -225,11 +229,11 @@ POSEIDON_PLUGINS=build/dev/plugins POSEIDON_TREES=demo/trees \
   plugin the vehicle needs in it. Nothing is loaded from the default one then.
 - `RunPayload`, `BatteryAboveReserve` and the decorators know no depth, so one build of them is in both
   directories. `InsideDepthBand` is in the underwater one only.
-- One saved subtree serves both: its `depth` input is an `optional<float>` that it passes on. An
+- One saved subtree serves both: its `level` input is an `optional<marine.Level>` that it passes on. An
   underwater vehicle still refuses the mission that leaves it out, at the behavior that needs it.
-- The fallback tree leaves `depth` out too, or the Core does not start:
+- The fallback tree leaves `level` out too, or the Core does not start:
   `deploy/config/surface-fallback.yaml`.
-- `port 'depth' is required` for a surface mission means that the underwater plugins are loaded:
+- `port 'level' is required` for a surface mission means that the underwater plugins are loaded:
   the platform file lacks `plugins: surface`. The Core prints the plugin directory as it starts.
 - A plugin of your own that a surface vehicle needs goes in or below the surface directory. Never
   load both directories: the second behavior of a name is refused, and the Core does not start.
@@ -266,11 +270,30 @@ to turn, such as a torpedo, from its `platform.spec`.
 | `Drift` | Also drives until it is at its depth. Then its propeller is off, as on any vehicle. An area smaller than its turning circle it leaves by about the width of that circle |
 | `Loiter` on a circle tighter than its own | Fails: `a radius of 5 m is too tight: this vehicle needs at least 8.1 m to turn` |
 
-`MoveToWaypoint` is at its depth within its `radius` or 1 m, whichever is less.
+`MoveToWaypoint` is at its level within its `radius` or 1 m, whichever is less.
 
 **To hold a place at depth on a torpedo, use `Loiter`.** A torpedo is slightly buoyant, so it comes up
 when it stops. `Drift` lets it rise and drives it down again, over and over. `Loiter` keeps it
 moving. When it starts from the center, the first turn may take it out past its circle.
+
+### An altitude above the seabed
+
+With `level: { altitude: 5 }` a behavior commands `autopilot.depth`, worked out anew in every tick from
+`nav.depth` and `nav.altitude`, so the vehicle follows the seabed below it.
+
+| | |
+| --- | --- |
+| `nav.altitude` has no value, from the start or for 1 s on the way: out of the sensor's range, or not measured | The behavior fails: `an altitude needs 'nav.altitude', which has no value: ...` |
+| The seabed falls away until the altitude is below `max_depth` | It fails: `an altitude of 5 m is 55.0 m deep here: this vehicle goes to 50 m at most` |
+| The water is shallower than the altitude | It drives at the surface, and that counts as there |
+
+- To go on without the seabed, put the leg in a `Fallback`, with the same leg at a depth behind it.
+- A fallback tree gives a depth. After a restart the Core does not wait for `nav.altitude`, so an altitude there
+  can fail in its first tick.
+- **It is no protection against the seabed.** The behavior knows what is below the vehicle, not the slope
+  ahead. Keeping clear of the bottom is the platform's.
+- An Io that declares its keys one by one, not with `uuv::depth()`, declares `nav.altitude` too, also
+  when it never reports it. Without it the underwater behaviors do not compile.
 
 ## The simulator
 

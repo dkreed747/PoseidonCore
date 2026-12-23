@@ -12,7 +12,7 @@ set(cli ${CMAKE_CURRENT_BINARY_DIR}/cli)
 file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${cli}/trees)
 file(COPY_FILE ${demo}/mission.yaml ${cli}/trees/demo.yaml)
 file(WRITE ${cli}/trees/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 4, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: hop\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 4, east: 0 }, level: { depth: 0 } } }\n")
 file(WRITE ${cli}/trees/slip.yaml
   "poseidon: 1\ntree: slip\nroot: { type: LocalMoveToWaypoint, ports: { sped: 2, speed: fast } }\n")
 file(WRITE ${cli}/platform.yaml
@@ -23,16 +23,16 @@ file(WRITE ${cli}/brief_authority.yaml "lease_seconds: 3\n${principals}")
 file(WRITE ${cli}/brief.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: brief_authority.yaml }\n")
 file(WRITE ${cli}/trees/again/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 9, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: hop\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 9, east: 0 }, level: { depth: 0 } } }\n")
 file(MAKE_DIRECTORY ${cli}/state)
 file(WRITE ${cli}/saving.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml, state: state }\n")
 file(WRITE ${cli}/home.yaml
-  "poseidon: 1\ntree: home\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: {}, depth: 0 } }] }\n")
+  "poseidon: 1\ntree: home\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: {}, level: { depth: 0 } } }] }\n")
 file(WRITE ${cli}/short.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml, max_seconds: 1, fallback: home.yaml }\n")
 file(WRITE ${cli}/trees/few/slow.yaml
-  "poseidon: 1\ntree: slow\nrole: scout\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: slow\nrole: scout\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, level: { depth: 0 } } }\n")
 add_library(count_plugin MODULE tests/count_plugin.cpp)
 target_link_libraries(count_plugin PRIVATE Poseidon::forge)
 set_target_properties(count_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${cli}/count/plugins)

@@ -23,7 +23,7 @@ set_tests_properties(poseidon_core_prints_no_control_character PROPERTIES
 
 set(sighting ${CMAKE_CURRENT_BINARY_DIR}/sighting)
 file(WRITE ${sighting}/mission.yaml
-  "poseidon: 1\ntree: pass\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 80, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: pass\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 80, east: 0 }, level: { depth: 0 } } }\n")
 file(WRITE ${sighting}/platform.yaml
   "core: { track: [nav.position, detector.contact] }\nsim: { geo_origin: { latitude: 60, longitude: 5 }, detector_range: 20, target: { center: { latitude: 60, longitude: 5 }, radius: 40, start: { north: 30, east: 10 }, speed: 0 } }\n")
 add_test(NAME poseidon_core_flies_past_a_target
@@ -50,7 +50,7 @@ file(WRITE ${library}/old.yaml
 add_test(NAME poseidon_core_names_the_position_types COMMAND poseidon-core ${library}/old.yaml old.csv)
 set_tests_properties(poseidon_core_names_the_position_types PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
-  "'uuv.Point' is not: .*marine.GeoPosition2D, marine.LocalPosition2D")
+  "'uuv.Point' is not: .*marine.GeoPosition2D, marine.Level, marine.LocalPosition2D")
 
 set(api ${CMAKE_CURRENT_BINARY_DIR}/api)
 set(zenoh "scouting: { multicast: { enabled: false } }")
@@ -69,9 +69,9 @@ set_tests_properties(poseidon_core_refuses_a_name_no_client_can_read PROPERTIES
   PASS_REGULAR_EXPRESSION "the Core's name must be UTF-8 text of 1 to 64 bytes.*exit 1")
 
 file(WRITE ${api}/trees/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 2, east: 0 }, depth: 0 } }] }\n")
+  "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 2, east: 0 }, level: { depth: 0 } } }] }\n")
 file(WRITE ${api}/fallback.yaml
-  "poseidon: 1\ntree: away\nrole: homing\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: away\nrole: homing\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, level: { depth: 0 } } }\n")
 set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
 set(principals "principals: [{ name: station-1, role: operator }, { name: station-2, role: operator }, { name: station-3, role: operator }, { name: lead, role: supervisor }]\nsuccession: [station-2]\n")
 file(WRITE ${api}/authority.yaml "lease_seconds: 600\n${principals}")
@@ -322,7 +322,7 @@ add_test(NAME poseidon_core_refuses_a_mission_without_a_depth
 set_tests_properties(poseidon_core_refuses_a_mission_without_a_depth PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
   PASS_REGULAR_EXPRESSION
-  "plugins from [^\n]*/plugins\n.*LocalMoveToWaypoint.: port 'depth' is required.*LocalDrift.: port 'depth' is required.*LocalLoiter.: port 'depth' is required")
+  "plugins from [^\n]*/plugins\n.*LocalMoveToWaypoint.: port 'level' is required.*LocalDrift.: port 'level' is required.*LocalLoiter.: port 'level' is required")
 
 add_test(NAME poseidon_core_takes_the_surface_configuration
   COMMAND poseidon-core ${demo}/surface.yaml shipped.csv
@@ -377,7 +377,7 @@ target_compile_definitions(demo_tests PRIVATE
 target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
-foreach(mission first keys guard band try survey watch patrol until areas)
+foreach(mission first keys guard band try survey watch patrol until areas altitude)
   add_test(NAME poseidon_core_flies_the_guides_${mission}
     COMMAND poseidon-core guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_${mission}.csv
     platform.yaml WORKING_DIRECTORY ${demo})
@@ -408,7 +408,7 @@ gtest_discover_tests(guide_tests PROPERTIES FIXTURES_REQUIRED guide_tracks)
 file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${api}/trees)
 file(COPY_FILE ${demo}/mission.yaml ${api}/trees/demo.yaml)
 file(WRITE ${api}/trees/route.yaml
-  "poseidon: 1\ntree: route\nrole: scout\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 10, east: 0 }, depth: 0, speed: 2 } }, { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0, speed: 2 } }] }\n")
+  "poseidon: 1\ntree: route\nrole: scout\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 10, east: 0 }, level: { depth: 0 }, speed: 2 } }, { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, level: { depth: 0 }, speed: 2 } }] }\n")
 file(WRITE ${api}/trees/sink.yaml
   "poseidon: 1\ntree: sink\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
 file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: Nowhere }\n")

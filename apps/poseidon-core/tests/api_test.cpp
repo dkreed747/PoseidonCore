@@ -191,8 +191,9 @@ struct ApiTest : testing::Test {
     return change;
   }
   static msg::PortBinding depth(double value) {
-    msg::PortBinding binding = speed(value);
-    binding.set_port("depth");
+    msg::PortBinding binding;
+    binding.set_port("level");
+    binding.mutable_literal()->mutable_struct_value()->add_items()->set_float_value(value);
     return binding;
   }
   static msg::PortBinding speed(double value) {
@@ -645,7 +646,7 @@ TEST_F(ApiTest, RefusesABadValueInALiveEditAndTheMissionFliesOn) {
   const std::vector<std::pair<msg::PortBinding, std::string>> bad{
       {speed(-3), "node 3 (LocalMoveToWaypoint): port 'speed' must be a number above zero"},
       {speed(std::numeric_limits<double>::infinity()), "port 'speed' must be a number above zero"},
-      {depth(-1), "port 'depth' must be at or below the surface"}};
+      {depth(-1), "port 'level' must be a 'depth' of 0 or more"}};
   for (const auto& [binding, why] : bad) {
     // Beside a good op, which is refused with it. Node 2 is the leg being flown.
     const auto refused =
@@ -1706,7 +1707,9 @@ TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
       "poseidon: 1\ntree: Wide\ninterface: { inputs: { pace: float } }\n"
       "root:\n  type: Sequence\n  children:\n";
   for (int leg = 0; leg < 40; ++leg) {
-    wide += "    - { type: LocalMoveToWaypoint, ports: { target: {}, depth: 0, speed: $pace } }\n";
+    wide +=
+        "    - { type: LocalMoveToWaypoint, ports: { target: {}, level: { depth: 0 }, speed: $pace "
+        "} }\n";
   }
   const auto saved = save(wide);
   ASSERT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
@@ -1765,7 +1768,7 @@ TEST_F(SaveTest, KeepsTheIdOfAMissionThatDidNotCompile) {
   const auto saved = save(
       "poseidon: 1\ntree: broken\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 5 "
       "}, "
-      "depth: 0 } }\n");
+      "level: { depth: 0 } } }\n");
   ASSERT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
   ASSERT_EQ(revisions("broken").size(), 2);
   EXPECT_EQ(revisions("broken")[0].library_id(), saved.tree().library_id());
@@ -1779,7 +1782,7 @@ TEST_F(SaveTest, RefusesAFileThatChangedAndIsBrokenAsBefore) {
   const auto write = [&path](std::string_view north) {
     std::ofstream{path} << "poseidon: 1\ntree: slip\nroots: { type: LocalMoveToWaypoint, ports: { "
                            "target: { north: "
-                        << north << " }, depth: 0 } }\n";
+                        << north << " }, level: { depth: 0 } } }\n";
   };
   const auto again = [this] {
     Core& running = next_core ? *next_core : core;
@@ -1794,7 +1797,7 @@ TEST_F(SaveTest, RefusesAFileThatChangedAndIsBrokenAsBefore) {
   EXPECT_EQ(start(library_id("slip")).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   const auto saved = save(
       "poseidon: 1\ntree: slip\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 5 }, "
-      "depth: 0 } }\n");
+      "level: { depth: 0 } } }\n");
   EXPECT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
   again();
   EXPECT_EQ(revisions("slip").at(0).hash(), saved.tree().hash());

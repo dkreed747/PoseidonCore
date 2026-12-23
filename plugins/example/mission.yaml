@@ -10,4 +10,4 @@ root:
     - type: Within
       ports: { value: $nav.speed, band: { low: 0, high: 3 } }
     - type: LocalMoveToWaypoint
-      ports: { target: { north: 30, east: 20 }, depth: 5, speed: 1.5 }
+      ports: { target: { north: 30, east: 20 }, level: { depth: 5 }, speed: 1.5 }

@@ -5,7 +5,7 @@ root:
   type: Sequence
   children:
     - type: LocalMoveToWaypoint
-      port: { target: { north: 40 }, depth: 3 }
+      port: { target: { north: 40 }, level: { depth: 3 } }
     - type: LocalMoveToWaypoint
-      ports: { target: { north: $nav.depth }, depth: 3 }
-    - ports: { depth: 3 }
+      ports: { target: { north: $nav.depth }, level: { depth: 3 } }
+    - ports: { level: { depth: 3 } }
