@@ -694,7 +694,7 @@ root:
 )",
                 library),
       (std::vector<std::string>{
-          "node 2 (Leg): no port 'sped'",
+          "node 2 (Leg): no port 'sped', only: target, speed, done",
           "node 2 (Leg): port 'target' holds \"north\", not the list<float> wanted",
           "node 2 (Leg): port 'done' is an output and cannot take a literal",
           "node 3 (Leg): port 'target' is required",
@@ -781,7 +781,7 @@ TEST(Mission, AStartGivesItsInputsTheirValues) {
   EXPECT_EQ(refused({}),
             Errors{"input 'target' is required: it holds nothing, not the list<float> wanted"});
   EXPECT_EQ(refused({{"done", true}, {"sped", 1.0}, {"target", "north"}}),
-            (Errors{"no input 'done'", "no input 'sped'", "the mission's inputs: target, speed",
+            (Errors{"no input 'done', 'sped', only: target, speed",
                     "input 'target' holds \"north\", not the list<float> wanted"}));
 
   const auto with_default = expand(leg, library, registry, {{"target", there}});
@@ -890,7 +890,8 @@ root: { type: Dash, ports: { target: [1, 2, 3], speed: $speed } }
   EXPECT_EQ(flown("{ type: Trip, ports: { speed: ~ } }").error(),
             Errors{"node 1/1/1 (Dash): port 'speed' is required"});
   EXPECT_EQ(flown("{ type: Go }").error(), Errors{"node 1/1 (Dash): port 'target' is required"});
-  EXPECT_EQ(flown("{ type: Typo }").error(), Errors{"node 1/1 (Go): no port 'sped'"});
+  EXPECT_EQ(flown("{ type: Typo }").error(),
+            Errors{"node 1/1 (Go): no port 'sped', only: speed, target, end"});
   EXPECT_EQ(flown("{ type: Back }").error(),
             Errors{"key 'Back#1.speed' is read but never written"});
 }

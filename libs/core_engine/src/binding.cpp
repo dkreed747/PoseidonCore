@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <format>
 #include <utility>
 
@@ -26,7 +27,6 @@ std::expected<Binding, std::string> fit_binding(const Port& port, const Binding&
     if (key == nullptr) {
       return std::unexpected{std::format("needs key '{}', which nothing declares", ref->key)};
     }
-    // An optional input also takes a key of its item, and reads nothing while that has no value.
     if (port.type != *key && !(input && optional && port.type.item.front() == *key)) {
       return std::unexpected{std::format("is a {} but key '{}' is a {}", type_name(port.type),
                                          ref->key, type_name(*key))};
@@ -36,7 +36,35 @@ std::expected<Binding, std::string> fit_binding(const Port& port, const Binding&
   if (input && !optional) {
     return std::unexpected{"is required"};
   }
-  return binding;  // an optional reads nothing, and an output is discarded
+  return binding;
+}
+
+std::string unknown_ports(std::string_view kind,
+                          const std::map<std::string, Binding, std::less<>>& given,
+                          const std::vector<Port>& ports) {
+  std::string unknown;
+  for (const auto& [name, binding] : given) {
+    if (!std::ranges::contains(ports, name, &Port::name)) {
+      unknown += std::format("{}'{}'", unknown.empty() ? "" : ", ", name);
+    }
+  }
+  if (unknown.empty()) {
+    return "";
+  }
+  std::string names;
+  std::size_t on_keys = 0;
+  for (const Port& port : ports) {
+    if (std::holds_alternative<Ref>(port.fallback)) {
+      ++on_keys;
+    } else {
+      names += (names.empty() ? "" : ", ") + port.name;
+    }
+  }
+  if (on_keys > 0) {
+    names += std::format("{}{} that default{} to a key", names.empty() ? "" : ", and ", on_keys,
+                         on_keys == 1 ? "s" : "");
+  }
+  return std::format("no {} {}, only: {}", kind, unknown, names.empty() ? "none" : names);
 }
 
 }  // namespace poseidon

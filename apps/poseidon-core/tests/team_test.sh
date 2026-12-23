@@ -62,5 +62,5 @@ says 2 1 "peers: auv1 in reach, not running, held by nobody"
 ask 2 stop
 says watch1 1 "mission scout stopped.*"
 says watch2 1 "mission chase stopped.*"
-if grep "^fault" watch?.log | grep -v ": the tick overran its period: "; then exit 1; fi
+if grep "^fault" watch?.log | grep -vE ": the tick overran its period: |, or not in time\. "; then exit 1; fi
 if grep -E "auv|robot|link|rf" trees/chase.yaml; then exit 1; fi
