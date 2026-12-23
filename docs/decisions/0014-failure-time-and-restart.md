@@ -54,7 +54,7 @@ flowchart LR
 flowchart LR
   fly["mission flies<br/>record: 0 route"] -->|"crash, kill,<br/>watchdog"| boot["Core starts,<br/>finds the record"]
   boot -->|"restart 1 to 3"| back["fault + fallback tree<br/>record: n route"]
-  boot -->|"restart 4, or<br/>restart: idle"| idle["fault + idle<br/>no record"]
+  boot -->|"restart 4, no count,<br/>or restart: idle"| idle["fault + idle<br/>no record"]
   back -->|"ends, or a stop"| none["no record"]
   back -->|"up for an hour"| steady["record: 0 route"]
   back -->|"a new mission"| fresh["record: 0 other"]
@@ -66,9 +66,10 @@ flowchart LR
 | 17 | It is there while the mission or the fallback tree after it flies. A thread of its own writes it, synced, and a start or a stop is answered once it is written, or has failed to be, which is a fault. A write that takes more than 1 s, or half of `watchdog_seconds`, counts as failed. One that failed is tried again each second, and once more when the Core is told to end. That is one fault until a write succeeds, which the log says | A slow disk does not hold up a tick. After the reply, and without that fault, a power cut finds what the client was told. The summary can be a disk write ahead of it |
 | 18 | A start that finds it raises a fault, `a restart of the Core interrupted mission 'X': ...` | The text goes out before a client can connect again, so in practice it is in the Core's log. It says why the Core stays idle, if it does, and what to do. The state and the count of faults are in the first answer a client gets: until its first tick has ended, a Core answers only who it is |
 | 19 | `restart: fallback` (the default) flies the fallback tree, `restart: idle` waits | The fallback tree if one is configured, otherwise idle |
-| 20 | **D** The fourth start in a row that finds the record stays idle. A new mission counts from 0, and a Core up for an hour starts the count again. Time switched off does not count | A tree that ends the Core within the hour must not fly forever. A vehicle told to hold keeps holding over rare restarts, days apart, as far as the Core goes: in `deploy/compose.yaml` Docker counts five over the container's life, and the sixth failure leaves no Core (#319). The price: a tree that takes more than an hour to end the Core is flown again each time. Where the count cannot be written, on a read-only card, only the container's five restarts bound it |
+| 20 | **D** The fourth start in a row that finds the record stays idle. A new mission counts from 0, and a Core up for an hour starts the count again. Time switched off does not count | A tree that ends the Core within the hour must not fly forever. A vehicle told to hold keeps holding over rare restarts, days apart. The price: a tree that takes more than an hour to end the Core is flown again each time |
+| 20a | **D** The fallback tree flies once the count is on the disk, however long that takes. A stop or a mission ends the wait. A disk that refuses the count leaves the Core idle at the first restart | The count is the only limit (row 22): a tree that ends the Core before it is written would be flown at every start. The price: a slow disk delays the way home by as long as it takes, and with one that hangs or refuses, as a card that has become read-only does, a single crash leaves the vehicle idle |
 | 21 | SIGINT and SIGTERM remove the record | The Core was told to end. Nothing was interrupted |
-| 22 | `deploy/compose.yaml` restarts the Core on failure, five times at most, and has a fallback tree, a time limit of an hour and a `state` volume | The abort is only useful if something follows it |
+| 22 | `deploy/compose.yaml` has `restart: unless-stopped`, a fallback tree, a time limit of an hour and a `state` volume | The abort is only useful if something follows it. Docker counts `on-failure:5` over the container's life, so the sixth failure of a long mission left no Core, and one that ended cleanly, as in a reboot, stays down under `on-failure`. The Core bounds its own loop (row 20). One that cannot start tries again, in the end once a minute |
 
 What it leaves out: #125.
 
