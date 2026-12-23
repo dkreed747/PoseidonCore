@@ -1,5 +1,6 @@
 #include "poseidon/core/yaml.hpp"
 
+#include <yaml-cpp/eventhandler.h>
 #include <yaml-cpp/yaml.h>
 
 #include <charconv>
@@ -9,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 #include <variant>
@@ -31,15 +33,41 @@ struct Budget {
   }
 };
 
+class OneDocument final : public YAML::EventHandler {
+ public:
+  void OnDocumentStart(const YAML::Mark& mark) override {
+    if (ended_) {
+      throw YAML::Exception(
+          mark, "a stray character or a second document after the end: one file is one document");
+    }
+  }
+  void OnDocumentEnd() override { ended_ = true; }
+  void OnNull(const YAML::Mark& /*mark*/, YAML::anchor_t /*anchor*/) override {}
+  void OnAlias(const YAML::Mark& /*mark*/, YAML::anchor_t /*anchor*/) override {}
+  void OnScalar(const YAML::Mark& /*mark*/, const std::string& /*tag*/, YAML::anchor_t /*anchor*/,
+                const std::string& /*value*/) override {}
+  void OnSequenceStart(const YAML::Mark& /*mark*/, const std::string& /*tag*/,
+                       YAML::anchor_t /*anchor*/, YAML::EmitterStyle::value /*style*/) override {}
+  void OnSequenceEnd() override {}
+  void OnMapStart(const YAML::Mark& /*mark*/, const std::string& /*tag*/, YAML::anchor_t /*anchor*/,
+                  YAML::EmitterStyle::value /*style*/) override {}
+  void OnMapEnd() override {}
+
+ private:
+  bool ended_ = false;
+};
+
 YAML::Node document(std::string_view text, std::size_t most = kMaxText) {
   if (text.size() > most) {
     throw std::length_error(std::format("the file is larger than {} bytes", most));
   }
-  std::vector<YAML::Node> all = YAML::LoadAll(std::string{text});
-  if (all.size() > 1) {
-    throw YAML::Exception(all[1].Mark(), "a second document: one file is one tree");
+  const std::string file{text};
+  std::istringstream stream{file};
+  YAML::Parser parser{stream};
+  OneDocument only;
+  while (parser.HandleNextDocument(only)) {
   }
-  return all.empty() ? YAML::Node{} : all.front();
+  return YAML::Load(file);
 }
 
 template <class... Fn>
