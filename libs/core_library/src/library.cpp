@@ -1,15 +1,13 @@
 #include "poseidon/core/library.hpp"
 
-#include <openssl/sha.h>
-
 #include <algorithm>
+#include <chrono>
 #include <exception>
 #include <format>
 #include <iterator>
 #include <limits>
 #include <set>
 #include <sstream>
-#include <stdexcept>
 #include <utility>
 #include <variant>
 
@@ -29,18 +27,6 @@ constexpr const char* kUnreadableFile = "";
 constexpr const char* kUnread =
     "this Core could not read the library when it started, so it cannot tell what a saved mission "
     "needs. Start the Core again first: its log says if it still cannot read it";
-
-// What names a mission file, here and in the store.
-std::string hash_of(const std::string& file) {
-  std::string hash(SHA256_DIGEST_LENGTH, '\0');
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): OpenSSL's bytes are unsigned
-  const auto* bytes = reinterpret_cast<const unsigned char*>(file.data());
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-  if (SHA256(bytes, file.size(), reinterpret_cast<unsigned char*>(hash.data())) == nullptr) {
-    throw std::runtime_error("OpenSSL has no SHA-256 here: check its configuration");
-  }
-  return hash;
-}
 
 // Gives the keys and ports of a subtree names that no world key has, as a use of it does.
 void rename(NodeDef& node, const TreeDef& tree, const std::vector<Port>& ports) {
@@ -140,7 +126,7 @@ MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, S
     }
   }
   for (const auto& [name, def] : files) {
-    by_hand_[name] = hash_of(def.refused ? def.refused->text : to_yaml(def));
+    by_hand_[name] = sha256(def.refused ? def.refused->text : to_yaml(def));
     std::set<std::string> types;
     collect(def.root, types);
     std::ranges::for_each(types,
@@ -176,7 +162,7 @@ void MissionLibrary::read_store() {
   for (const Store::Kept& kept : store_->read()) {
     const auto& [revision, text, over, namer] = kept;
     std::string refused = misnamed(revision.name, *registry_);
-    if (hash_of(text) != revision.hash) {
+    if (sha256(text) != revision.hash) {
       refused = "its file cannot be read, or was changed after the save";
     }
     const auto def = from_yaml(text, registry_->types());
@@ -373,7 +359,7 @@ std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::c
   if (auto errors = mistakes(*read, trees_, *registry_); !errors.empty()) {
     return std::unexpected{std::move(errors)};
   }
-  const Revision revision{.name = def.name, .hash = hash_of(file)};
+  const Revision revision{.name = def.name, .hash = sha256(file)};
   return Saved{.def = *std::move(read), .file = std::move(file), .revision = revision};
 }
 
@@ -476,15 +462,20 @@ std::vector<Revision> MissionLibrary::list() const {
   return all;
 }
 
-std::map<std::string, const TreeDef*> MissionLibrary::newest() const {
-  std::map<std::string, const TreeDef*> newest;
+std::optional<std::map<std::string, std::vector<Port>>> MissionLibrary::interfaces(
+    std::chrono::steady_clock::time_point until) const {
+  std::map<std::string, std::vector<Port>> interfaces;
   for (const auto& [name, hashes] : hashes_) {
     if (nameless_.contains(name)) {
       continue;
     }
-    newest.emplace(name, &trees_.at(Revision{.name = name, .hash = hashes.front()}.key()));
+    const Revision newest{.name = name, .hash = hashes.front()};
+    interfaces.emplace(name, trees_.at(newest.key()).interface);
+    if (std::chrono::steady_clock::now() > until) {
+      return std::nullopt;
+    }
   }
-  return newest;
+  return interfaces;
 }
 
 const std::string& MissionLibrary::file(const Revision& revision) const {
