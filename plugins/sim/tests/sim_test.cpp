@@ -93,6 +93,20 @@ TEST_F(SimTest, ReportsEveryProfileKeyFromTheStart) {
   EXPECT_EQ(world.at<double>("nav.heading"), 270);
 }
 
+TEST_F(SimTest, SaysWhatItCanDoAndDoesNoMore) {
+  make({{"min_speed", 0.7}, {"max_speed", 1.5}, {"yaw_rate", 0.1}, {"max_depth", 20.0}});
+  EXPECT_EQ(world.at<marine::PlatformSpec>("platform.spec"),
+            (marine::PlatformSpec{.type = marine::VehicleType::Underwater,
+                                  .min_speed = 0.7,
+                                  .max_speed = 1.5,
+                                  .yaw_rate = 0.1,
+                                  .max_depth = 20}));
+  world.commanded = {{"autopilot.speed", 5.0}, {"autopilot.depth", 50.0}};
+  run(60);
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 1.5);
+  EXPECT_DOUBLE_EQ(world.depth(), 20);
+}
+
 TEST_F(SimTest, DrivesAlongTheCommandedHeadingAtTheCommandedSpeed) {
   make({{"heading", 90.0}});
   world.commanded = {{"autopilot.heading", 90.0}, {"autopilot.speed", 1.0}};
@@ -133,8 +147,6 @@ TEST_F(SimTest, TurnsTheShortWayAtALimitedRate) {
 
 TEST_F(SimTest, BelowItsSlowestSteeringSpeedItNeitherTurnsNorDivesButComesUp) {
   make({{"min_speed", 0.7}, {"depth", 2.0}, {"current", Floats{0.1, -0.2}}});
-  EXPECT_EQ(world.at<double>("autopilot.min_speed"), 0.7);
-  EXPECT_EQ(world.at<double>("autopilot.turn_rate"), 10);
   EXPECT_EQ(world.at<marine::Velocity2D>("nav.current"),
             (marine::Velocity2D{.north = 0.1, .east = -0.2}));
   world.commanded = {
@@ -283,14 +295,17 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
   }
   EXPECT_THROW(make({{"current", Floats{0.5}}}), std::invalid_argument);
   for (const char* rate :
-       {"depth", "max_speed", "min_speed", "acceleration", "turn_rate", "dive_rate", "rise_rate",
-        "battery", "battery_wh", "hotel_w", "payload_w", "propulsion_w"}) {
+       {"depth", "max_speed", "min_speed", "max_depth", "acceleration", "yaw_rate", "dive_rate",
+        "rise_rate", "battery", "battery_wh", "hotel_w", "payload_w", "propulsion_w"}) {
     EXPECT_THROW(make({{rate, -1.0}}), std::invalid_argument) << rate;
   }
   EXPECT_THROW(make({{"battery", 5.0}}), std::invalid_argument);
   EXPECT_THROW(make({{"battery_wh", 0.0}}), std::invalid_argument);
-  EXPECT_THROW(make({{"turn_rate", 0.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"max_speed", 0.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"yaw_rate", 0.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"yaw_rate", 10.0}}), std::invalid_argument);  // degrees/s
   EXPECT_THROW(make({{"min_speed", 3.0}}), std::invalid_argument);  // above max_speed
+  EXPECT_THROW(make({{"depth", 21.0}, {"max_depth", 20.0}}), std::invalid_argument);
   const double nan = std::numeric_limits<double>::quiet_NaN();
   EXPECT_THROW(make({{"heading", nan}}), std::invalid_argument);
   EXPECT_THROW(make({{"start", LocalPosition2D{.north = 0, .east = nan}}}), std::invalid_argument);
@@ -326,6 +341,13 @@ TEST_F(SurfaceSimTest, HasTheKeysOfTheMarineDomainAndNoDepth) {
   EXPECT_TRUE(world.at<bool>("comms.connected"));
   EXPECT_THROW(make({{"depth", 0.0}}), std::invalid_argument);
   EXPECT_THROW(make({{"dive_rate", 1.0}}), std::invalid_argument);
+}
+
+TEST_F(SurfaceSimTest, SaysThatItCannotDive) {
+  make();
+  const auto spec = world.at<marine::PlatformSpec>("platform.spec");
+  EXPECT_EQ(spec.type, marine::VehicleType::Surface);
+  EXPECT_EQ(spec.max_depth, std::nullopt);
 }
 
 TEST_F(SurfaceSimTest, ReportsTheTargetInRange) {

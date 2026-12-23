@@ -3,6 +3,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -34,9 +35,14 @@ constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
 constexpr std::chrono::milliseconds kRetry{50};  // before a greeting that was refused goes again
 constexpr std::chrono::seconds kGreeting{2};     // the longest wait for the platform at the start
 constexpr std::chrono::seconds kLost{1};         // without telemetry before the adapter says so
-// What the bridge's HoveringAUV can do. It turns on the spot, at up to 24 degrees/s.
-constexpr double kMinSpeed = 0;
-constexpr double kTurnRate = 20;
+// What the bridge's HoveringAUV can do. It turns on the spot, at up to 0.42 radians/s. HoloOcean
+// lets it go as deep as the water is, so the depth is a choice, the simulator's.
+constexpr double kMaxDepth = 100;
+constexpr marine::PlatformSpec kSpec{.type = marine::VehicleType::Underwater,
+                                     .min_speed = 0,
+                                     .max_speed = 2,
+                                     .yaw_rate = 0.35,
+                                     .max_depth = kMaxDepth};
 
 // What the bridge is told to do. As made it is what is safe while nobody commands: stop, surface,
 // payload off, and hold the heading, which is what the bridge does with one that is no number.
@@ -136,8 +142,7 @@ class HoloOcean final : public poseidon::Io {
         bridge_{std::format("{}:{}", address.host, address.port)},
         socket_{address} {
     std::cerr << std::format("holoocean: flying {} through the bridge at {}\n", vehicle_, bridge_);
-    ingest_->push("autopilot.min_speed", kMinSpeed);
-    ingest_->push("autopilot.turn_rate", kTurnRate);
+    ingest_->push("platform.spec", kSpec);
     // The first tick must find the platform's keys: after a restart the fallback tree flies at
     // once. The bridge answers whoever commands, so this is what is safe. The wait is longer than
     // the bridge takes to let go of the Core that flew this vehicle before.
@@ -162,6 +167,7 @@ class HoloOcean final : public poseidon::Io {
     take("autopilot.heading", wanted.heading);
     take("autopilot.speed", wanted.speed);
     take("autopilot.depth", wanted.depth);
+    wanted.depth = std::min(wanted.depth, kMaxDepth);
     wanted.payload = commands.value_or("payload.enable", wanted.payload);
     command(wanted);
   }

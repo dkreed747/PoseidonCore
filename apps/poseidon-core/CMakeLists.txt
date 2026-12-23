@@ -226,7 +226,7 @@ set_tests_properties(poseidon_core_refuses_a_bad_mission PROPERTIES
 
 # The same mission on a torpedo: it steers only under way, and floats up when it stops.
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/torpedo-platform.yaml
-  "sim: { current: [-0.1, 0.25], min_speed: 0.7, turn_rate: 5, rise_rate: 0.15 }\n")
+  "sim: { current: [-0.1, 0.25], min_speed: 0.7, yaw_rate: 0.0873, rise_rate: 0.15 }\n")
 add_test(NAME poseidon_core_flies_a_torpedo
   COMMAND poseidon-core ${demo}/mission.yaml torpedo.csv torpedo-platform.yaml)
 set_tests_properties(poseidon_core_flies_a_torpedo PROPERTIES
