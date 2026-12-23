@@ -15,7 +15,8 @@
 
 namespace poseidon::api {
 
-void show(msg::KeyValue& sent, const Key& key, const Latest& latest);
+[[nodiscard]] bool show(msg::KeyValue& sent, const Key& key, const Latest& latest,
+                        std::size_t room);
 
 class Values {
  public:

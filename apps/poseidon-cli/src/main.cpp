@@ -344,8 +344,9 @@ struct Values {
   }
   msg::ReadKeysReply now() {
     auto reply = cli->call_once<msg::ReadKeysReply>("blackboard/read", request);
-    if (std::exchange(boot, reply.boot()) != reply.boot()) {
+    if (boot != reply.boot()) {
       learn();
+      boot = reply.boot();
     }
     return reply;
   }
@@ -375,7 +376,6 @@ struct Watcher {
     if (!values || Sampling::Clock::now() < next_look) {
       return;
     }
-    next_look = Sampling::Clock::now() + every;
     std::string line = "values:";
     try {
       const msg::ReadKeysReply now = values->now();
@@ -390,6 +390,7 @@ struct Watcher {
       line += std::format(" {}", error.what());
     }
     std::cout << line << '\n' << std::flush;
+    next_look = Sampling::Clock::now() + every;
   }
 
   void catch_up() {

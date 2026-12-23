@@ -14,14 +14,13 @@
 
 namespace poseidon::api {
 
-void show(msg::KeyValue& sent, const Key& key, const Latest& latest) {
+bool show(msg::KeyValue& sent, const Key& key, const Latest& latest, std::size_t room) {
   sent.set_key(key.name);
-  if (latest.in_force) {
-    triton::to_wire(latest.in_force->value(), key.type, *sent.mutable_value());
-  }
   if (std::isfinite(latest.age)) {
     sent.set_age_ms(static_cast<std::uint64_t>(std::llround(std::max(latest.age, 0.0) * 1000)));
   }
+  return !latest.in_force ||
+         triton::to_wire(latest.in_force->value(), key.type, *sent.mutable_value(), room);
 }
 
 Values::Values(const Registry& registry, std::uint32_t boot) : boot_{boot} {
@@ -52,9 +51,10 @@ void Values::read(const msg::ReadKeysRequest& request, msg::ReadKeysReply& reply
   std::size_t bytes = 0;
   for (const std::size_t place : places) {
     msg::KeyValue& sent = *reply.add_values();
-    show(sent, *keys_[place], world.in_order_of_declared_keys.at(place));
+    const bool fits =
+        show(sent, *keys_[place], world.in_order_of_declared_keys.at(place), most - bytes);
     bytes += sent.ByteSizeLong();
-    if (bytes > most) {
+    if (!fits || bytes > most) {
       const std::string key = sent.key();
       reply.clear_values();
       refuse(*reply.mutable_header(), msg::RESULT_CODE_UNSUPPORTED,

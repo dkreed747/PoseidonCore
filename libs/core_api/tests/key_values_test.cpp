@@ -167,6 +167,17 @@ TEST_F(ValuesTest, MakesNoMoreThanAReplyHoldsHoweverOftenAKeyIsAsked) {
   EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_UNSUPPORTED);
 }
 
+TEST_F(ValuesTest, StopsMakingAValueOnceItIsLargerThanItsRoom) {
+  const Key key = telemetry("example.path", type_of<std::vector<double>>(), "");
+  const auto path = std::make_shared<const Stored>(Value{List(100'000, Value{1.5})});
+  msg::KeyValue sent;
+  EXPECT_FALSE(api::show(sent, key, {.in_force = path, .age = 0}, 1100));
+  EXPECT_EQ(sent.value().list_value().items_size(), 100);
+  msg::KeyValue whole;
+  EXPECT_TRUE(api::show(whole, key, {.in_force = path, .age = 0}, 1'100'000));
+  EXPECT_EQ(whole.value().list_value().items_size(), 100'000);
+}
+
 TEST_F(ValuesTest, NamesTheKeyThatIsTooLargeAndGivesTheOthers) {
   ingest->push("example.label", Value{std::string(9'000'000, 'x')});
   tick();
