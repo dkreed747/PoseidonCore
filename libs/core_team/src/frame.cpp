@@ -2,10 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
-#include <concepts>
 #include <limits>
 #include <stdexcept>
 #include <utility>
+
+#include "poseidon/core/team/bytes.hpp"
 
 namespace poseidon::team {
 namespace {
@@ -15,55 +16,6 @@ constexpr unsigned kKindShift = 4;
 constexpr unsigned kKind = 0x3;
 constexpr unsigned kHopsMask = 0x0f;
 constexpr double kDay = 86400;
-
-class Writer {
- public:
-  template <std::unsigned_integral... T>
-  void put(T... numbers) {
-    (one(numbers), ...);
-  }
-  void put(const Bytes& more) { bytes_.insert(bytes_.end(), more.begin(), more.end()); }
-  [[nodiscard]] Bytes take() { return std::move(bytes_); }
-
- private:
-  template <std::unsigned_integral T>
-  void one(T number) {
-    for (std::size_t left = sizeof(T); left-- > 0;) {
-      bytes_.push_back(static_cast<std::byte>(number >> (8 * left)));
-    }
-  }
-  Bytes bytes_;
-};
-
-// Reads numbers off the front. Past the end it gives zeros and is no longer good.
-class Reader {
- public:
-  explicit Reader(std::span<const std::byte> bytes) : bytes_{bytes} {}
-  template <std::unsigned_integral... T>
-  void get(T&... numbers) {
-    (one(numbers), ...);
-  }
-  std::span<const std::byte> take(std::size_t count) {
-    good_ = good_ && count <= bytes_.size();
-    const auto front = bytes_.first(good_ ? count : 0);
-    bytes_ = bytes_.subspan(front.size());
-    return front;
-  }
-  [[nodiscard]] std::size_t left() const { return bytes_.size(); }
-  [[nodiscard]] bool good() const { return good_; }
-
- private:
-  template <std::unsigned_integral T>
-  void one(T& number) {
-    std::uint64_t all = 0;
-    for (const std::byte each : take(sizeof(T))) {
-      all = (all << 8U) | std::to_integer<std::uint64_t>(each);
-    }
-    number = static_cast<T>(all);
-  }
-  std::span<const std::byte> bytes_;
-  bool good_ = true;
-};
 
 // The fields of each kind, in the order they are sent, for reading and for writing.
 void fields(auto&& does, auto& whose) {
@@ -291,6 +243,66 @@ std::optional<Beacon> decode_beacon(std::span<const std::byte> bytes) {
     }
   }
   return from.good() ? std::optional{std::move(beacon)} : std::nullopt;
+}
+
+namespace {
+bool is_line(const std::string& text) {
+  constexpr std::size_t kMost = 64;
+  return text.size() <= kMost &&
+         std::ranges::none_of(text, [](unsigned char byte) { return byte < 0x20 || byte == 0x7f; });
+}
+bool in_range(const Who& who) {
+  return !who.name.empty() && is_line(who.name) && is_line(who.role);
+}
+}  // namespace
+
+Bytes encode(const Who& who) {
+  if (!in_range(who)) {
+    throw std::invalid_argument("a robot's name or role is no line of up to 64 bytes");
+  }
+  Writer out;
+  for (const std::uint8_t byte : who.id.bytes) {
+    out.put(byte);
+  }
+  out.put(who.authority, static_cast<std::uint8_t>(who.name.size()));
+  out.put(who.name);
+  out.put(who.role);
+  return out.take();
+}
+
+std::optional<Who> decode_who(std::span<const std::byte> bytes) {
+  Reader from{bytes};
+  Who who;
+  for (std::uint8_t& byte : who.id.bytes) {
+    from.get(byte);
+  }
+  std::uint8_t length = 0;
+  from.get(who.authority, length);
+  who.name = from.text(length);
+  who.role = from.text(from.left());
+  return from.good() && in_range(who) ? std::optional{std::move(who)} : std::nullopt;
+}
+
+Bytes encode(const std::vector<Topic>& topics) {
+  Writer out;
+  for (const Topic& topic : topics) {
+    out.put(topic.number, topic.name, topic.type, topic.weight, topic.max_age);
+  }
+  return out.take();
+}
+
+std::vector<Topic> decode_topics(std::span<const std::byte> bytes) {
+  Reader from{bytes};
+  std::vector<Topic> topics;
+  while (from.left() > 0) {
+    Topic topic;
+    from.get(topic.number, topic.name, topic.type, topic.weight, topic.max_age);
+    if (!from.good() || topic.number < kFirstShared) {
+      return {};
+    }
+    topics.push_back(topic);
+  }
+  return topics;
 }
 
 bool newer(const Copy& one, const Copy& other) {

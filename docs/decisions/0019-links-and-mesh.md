@@ -141,6 +141,26 @@ replaced like any other:
 - A robot has a number from 1 to 254, set in its platform file, and 0 stands for nobody. Two robots with one number are noticed by the check of the ID. Such a number then takes a stop, which both obey, and no other command.
 - An operator has a number from 1 to 254 in the authority file, the same in every robot's. 0 is one that is not listed, who can still stop.
 
+The content of a shared topic is its value, in the order of its type and big-endian:
+
+| Type | Bytes |
+| --- | --- |
+| bool | 1 |
+| int, float, time, duration | 8. A time is nanoseconds since 1970, a duration nanoseconds |
+| string | Length 4, then its bytes |
+| id | 16 |
+| optional | 1, and the value if there is one |
+| list | How many 4, then each |
+| struct | Its fields, without their names |
+| enum | The place of its symbol 2, from 0 |
+
+The hash of a name is FNV-1a with 32 bits. That of a type is the same hash of its text, with both halves
+combined by exclusive or. The text is the type's name, and in brackets the text of what it holds, its
+fields with theirs, and its symbols. So a field that is renamed, added or moved makes another type.
+
+A number is as exact as on its own robot. The 8 bytes for a position in the table above need a hint in
+the type, for which #51 is the place.
+
 ## What sound costs
 
 At 100 bit/s and 1 km a turn is about 3.2 s: 2.6 s to send and 0.7 s to travel.

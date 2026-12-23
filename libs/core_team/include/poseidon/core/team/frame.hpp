@@ -5,8 +5,11 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <string>
 #include <variant>
 #include <vector>
+
+#include "poseidon/value.hpp"
 
 // clang-format off
 // What Cores say to each other over a link: ADR 0019, "The frame". A contract between Cores, so any
@@ -29,8 +32,9 @@
 namespace poseidon::team {
 
 inline constexpr std::uint8_t kVersion = 1;
-inline constexpr std::uint8_t kHops = 8;             // the most links an item crosses
-inline constexpr std::size_t kLeastFrame = 32;       // the smallest a link may have, bytes
+inline constexpr std::uint8_t kHops = 8;        // the most links an item crosses
+inline constexpr std::size_t kLeastFrame = 32;  // the smallest a link may have, bytes
+inline constexpr std::size_t kMostFrame = 65'536;
 inline constexpr std::size_t kMostBeforeLast = 255;  // the length of an item that is not the last
 
 using Bytes = std::vector<std::byte>;
@@ -121,6 +125,31 @@ struct Beacon {
 Bytes encode(const Beacon& beacon);
 // Nothing for bytes that are no beacon, or with a robot twice or a number out of its range.
 std::optional<Beacon> decode_beacon(std::span<const std::byte> bytes);
+
+inline constexpr std::uint8_t kWhoTopic = 2;
+inline constexpr std::uint8_t kTopicsTopic = 3;
+inline constexpr std::uint8_t kFirstShared = 4;
+
+struct Who {
+  Id id;
+  std::uint32_t authority = 0;
+  std::string name;
+  std::string role;
+  bool operator==(const Who&) const = default;
+};
+Bytes encode(const Who& who);
+std::optional<Who> decode_who(std::span<const std::byte> bytes);
+
+struct Topic {
+  std::uint8_t number = 0;
+  std::uint32_t name = 0;
+  std::uint16_t type = 0;
+  std::uint8_t weight = 0;
+  std::uint8_t max_age = 0;
+  bool operator==(const Topic&) const = default;
+};
+Bytes encode(const std::vector<Topic>& topics);
+std::vector<Topic> decode_topics(std::span<const std::byte> bytes);
 
 // A copy of a value, for finding the newer of two.
 struct Copy {
