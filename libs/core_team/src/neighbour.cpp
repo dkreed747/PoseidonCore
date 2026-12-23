@@ -7,11 +7,11 @@ namespace poseidon::team {
 bool Neighbour::hear(double now, const Capacity& can, std::uint8_t count) {
   if (now - second_began_ >= 1) {
     second_began_ = now;
-    frames_in_second_began_ = 0;
+    frames_in_second_ = 0;
   }
   constexpr double kAlwaysHeard = 20;
   constexpr double kFramesForATurn = 4;
-  if (++frames_in_second_began_ > kAlwaysHeard + (kFramesForATurn / can.turn_s)) {
+  if (++frames_in_second_ > kAlwaysHeard + (kFramesForATurn / can.turn_s)) {
     return false;
   }
   last_ = now;
