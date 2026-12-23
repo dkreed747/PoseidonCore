@@ -15,7 +15,6 @@
 #include <variant>
 #include <vector>
 
-// A plugin's types, to write in a file.
 namespace survey {
 enum class Gait : std::uint8_t { Transit, Survey };
 POSEIDON_ENUM(Gait, "survey.Gait", Transit, Survey)
@@ -38,7 +37,6 @@ POSEIDON_STRUCT(Plan, "survey.Plan", route, gait, dwell, start, owner)
 namespace {
 using namespace poseidon;
 using Floats = std::vector<double>;
-// What a refusal ends with: the types a file can name, and what a port can be bound to.
 const std::string kTypes =
     "bool, int, float, string, id, time, duration, optional<T>, list<T>, "
     "or a struct or enum that a plugin declares";
@@ -50,7 +48,6 @@ struct GoTo : Node {
   Status tick(TickContext& /*ctx*/) override { return Status::Success; }
 };
 
-// Composites plus one leaf with a port of every type. Nothing here is ticked.
 std::string_view some(const Value& value) {
   return std::get<std::int64_t>(value) > 0 ? "" : "above zero";
 }
@@ -102,9 +99,9 @@ TEST(Yaml, AMissionFileBecomesADefinition) {
   EXPECT_EQ(std::get<Value>(def->root.ports.at("memory")), Value{false});
 
   const auto& first = def->root.children.at(0).ports;
-  EXPECT_EQ(std::get<Value>(first.at("target")), (Value{List{10, 0, 5.5}}));  // as written
-  EXPECT_EQ(std::get<Value>(first.at("speed")), Value{std::int64_t{2}});  // the compiler widens it
-  EXPECT_EQ(std::get<Value>(first.at("note")), Value{std::string{"5"}});  // quoted stays a string
+  EXPECT_EQ(std::get<Value>(first.at("target")), (Value{List{10, 0, 5.5}}));
+  EXPECT_EQ(std::get<Value>(first.at("speed")), Value{std::int64_t{2}});
+  EXPECT_EQ(std::get<Value>(first.at("note")), Value{std::string{"5"}});
   EXPECT_EQ(std::get<Ref>(first.at("done")).key, "arrived");
 
   const auto& second = def->root.children.at(1).ports;
@@ -128,7 +125,7 @@ TEST(Yaml, TheRoleIsThatOfTheTreeThatIsStarted) {
   flown.role = "scout";
   EXPECT_EQ(compile(expand(flown, {}, registry).value(), registry).value().role, "scout");
   const auto outer = from_yaml("poseidon: 1\ntree: outer\nroot: { type: survey }\n");
-  EXPECT_EQ(expand(*outer, {{"survey", flown}}, registry).value().role, "");  // now it is a node
+  EXPECT_EQ(expand(*outer, {{"survey", flown}}, registry).value().role, "");
 
   const std::string refused =
       "line 3: the file has a bad 'role': it is 1 to 64 letters, digits, '_' and '-'";
@@ -183,7 +180,6 @@ TEST(Yaml, AMissionRoundTripsAndStillCompiles) {
   EXPECT_EQ(tree->nodes.size(), 3);
 }
 
-// Every literal comes back with the type it left with, whatever its text looks like.
 TEST(Yaml, LiteralsKeepTheirType) {
   const std::vector<Value> values{true,
                                   std::int64_t{-7},
@@ -214,7 +210,6 @@ TEST(Yaml, LiteralsKeepTheirType) {
   }
 }
 
-// What a client prints with to_text it can send back.
 TEST(Yaml, ReadsTheTextOfAValueAsThatValue) {
   const Value deep = Record{{"words", List{"$k", "a", "$$k"}}, {"name", "$x"}};
   for (const Value& value : {Value{"$x"}, Value{"$$x"}, Value{"5"}, Value{"~"}, Value{2.0}, deep}) {
@@ -268,8 +263,6 @@ root:
   EXPECT_EQ(def->keys.at("legs"), type_of<std::vector<survey::Plan>>());
   EXPECT_EQ(def->keys.at("since"), type_of<std::optional<Time>>());
 
-  // The file holds the literal as written. compile holds it to the port's type: the fields a map
-  // leaves out are the struct's C++ defaults, and the texts are a duration, a time and an id.
   const auto tree = compile(*def, registry);
   ASSERT_TRUE(tree.has_value()) << tree.error().front();
   const Value plan = std::get<Stored>(tree->nodes.at(0).ports.at(5)).value();
@@ -280,7 +273,6 @@ root:
   EXPECT_EQ(from_value<std::optional<survey::Plan>>(plan).value_or(survey::Plan{}).dwell,
             std::chrono::seconds{90});
 
-  // Written back, as written or as typed, it reads and compiles to the same.
   TreeDef typed = *def;
   typed.root.ports.at("plan") = plan;
   for (const TreeDef& saved : {*def, typed}) {
@@ -326,8 +318,6 @@ TEST(Yaml, ALiteralThatDoesNotFitNamesTheFieldAndWhatItHeld) {
       "gait, dwell, start, owner");
   EXPECT_EQ(refused("{ start: ~, owner: ~ }"), "");
 
-  // A value nested without end is refused, not read until the stack runs out. So is a list that
-  // holds itself.
   const auto read = [](const std::string& target) {
     return from_yaml("poseidon: 1\ntree: deep\nroot: { type: GoTo, ports: { target: " + target +
                      " } }");
@@ -377,12 +367,10 @@ TEST(Yaml, ATypeIsNamedAsTheCatalogNamesIt) {
                                 kTypes, "survey.Gait, survey.Plan, survey.Point"))
         << name;
   }
-  // A plugin's type is not known to a reader that was not given the type table.
   EXPECT_FALSE(
       from_yaml("poseidon: 1\ntree: keys\nblackboard: { key: survey.Plan }\nroot: { type: GoTo }"));
 }
 
-// The parser counts nodes the way the compiler does, so both name the same node.
 TEST(Yaml, AWellFormedFileCanStillFailToCompile) {
   const auto def = from_yaml(R"(poseidon: 1
 tree: typo
@@ -422,9 +410,30 @@ TEST(Yaml, AFileThatIsNotAMissionIsRejected) {
                 "line 1: the file has no 'tree'"}));
 }
 
-// What an API client could send: each is refused, and quickly.
+TEST(Yaml, WhateverFollowsTheEndOfTheDocumentIsRefusedWithItsLine) {
+  const std::string flow = "{ poseidon: 1, tree: t, root: { type: Sequence } }";
+  ASSERT_TRUE(from_yaml(flow + "\n...\n").has_value());
+  const auto stray = [](int line, int column) {
+    return std::format(
+        "yaml-cpp: error at line {}, column {}: a stray character or a second document after the "
+        "end: one file is one document",
+        line, column);
+  };
+  using Errors = std::vector<std::string>;
+  EXPECT_EQ(from_yaml(flow + ",").error(), Errors{stray(1, 51)});
+  EXPECT_EQ(from_yaml(flow + "\n,\n").error(), Errors{stray(2, 1)});
+  EXPECT_EQ(from_yaml(flow + "\n---\n" + flow).error(), Errors{stray(2, 1)});
+  EXPECT_EQ(io_settings_from_yaml("{ sim: { rate: 1 } },").error(), Errors{stray(1, 21)});
+  EXPECT_EQ(name_from_yaml(flow + ","), "");
+  for (const std::string text :
+       {"[1, 2],", "{ x: 1 },", "\"5\",", ",", "&a ,", "!t ,", "\"5\"---\n? ", "\"5\"...\n? "}) {
+    const auto refused = binding_from_yaml(text);
+    ASSERT_FALSE(refused.has_value()) << text;
+    EXPECT_TRUE(refused.error().contains("a stray character")) << text << ": " << refused.error();
+  }
+}
+
 TEST(Yaml, AFileThatWouldCostTooMuchIsRefused) {
-  // 600 bytes whose aliases repeat one node 4^9 times over.
   std::string bomb = "poseidon: 1\ntree: bomb\nlevels:\n  - &l0 { type: GoTo }\n";
   for (int level = 1; level < 10; ++level) {
     bomb += std::format("  - &l{0} {{ type: Sequence, children: [*l{1}, *l{1}, *l{1}, *l{1}] }}\n",
@@ -438,7 +447,6 @@ TEST(Yaml, AFileThatWouldCostTooMuchIsRefused) {
   ASSERT_FALSE(endless.has_value());
   EXPECT_TRUE(any_has(endless.error(), "more than 100 deep"));
 
-  // The same trick with values instead of nodes: one 1000 number list in the port of 2000 nodes.
   std::string wide = "poseidon: 1\ntree: wide\nlist: &list [0";
   for (int item = 1; item < 1000; ++item) {
     wide += ", 0";
@@ -451,7 +459,6 @@ TEST(Yaml, AFileThatWouldCostTooMuchIsRefused) {
   ASSERT_FALSE(values.has_value());
   EXPECT_TRUE(any_has(values.error(), "more than 1048576 bytes"));
 
-  // And with text: a long string in the ports of 100 nodes, a long type, a long name in 100 errors.
   const std::string lengthy(30'000, 'x');
   const auto refused = [](const std::string& start, const std::string& again) {
     std::string file = "poseidon: 1\ntree: long\n" + start;
@@ -506,7 +513,6 @@ root:
     - { type: Leg, ports: { target: [0, 0, 0] } }
 )";
 
-// The library a storage layer would hand over: these texts, by tree name.
 Library library_of(const std::vector<std::string_view>& texts) {
   Library library;
   for (const std::string_view text : texts) {
@@ -517,7 +523,6 @@ Library library_of(const std::vector<std::string_view>& texts) {
   return library;
 }
 
-// expand, then compile: every error of the first, or else of the second.
 std::vector<std::string> errors_of(std::string_view mission, const Library& library) {
   const Registry registry = make_registry();
   const auto def = from_yaml("poseidon: 1\ntree: test\n" + std::string{mission});
@@ -563,8 +568,6 @@ root: { type: GoTo }
                              "line 7: interface has a bad field 'returns'"}));
 }
 
-// A subtree used inside a subtree: every use is a node, above the nodes of its file. Each use of
-// Leg has its own private key. The role stays the mission's, not that of Leg.
 TEST(Subtree, AMissionIsExpandedWithTheNodesOfItsSubtreesBelowTheirUses) {
   const Registry registry = make_registry();
   const auto mission = from_yaml(R"(poseidon: 1
@@ -598,7 +601,6 @@ root:
   }
   EXPECT_EQ(keys, (std::vector<std::string>{"Leg#7.halfway", "Leg#9/2.halfway", "Leg#9/3.halfway",
                                             "home"}));
-  // A literal that passed through a subtree's port is in the port's type: floats.
   const NodeDef& lap = whole->root.children.at(0);
   const NodeDef& leg = lap.children.at(0).children.at(0);
   EXPECT_TRUE(leg.ports.at("target") == (Binding{List{10.0, 0.0, 5.0}}));
@@ -608,7 +610,6 @@ root:
                                                     {"done", Ref{"Leg#9/2.halfway"}}}));
 }
 
-// The ids that a file gives stay, and a node without one gets the next above the largest.
 TEST(Yaml, ANodeHasTheIdItsFileGivesItOrTheNext) {
   const auto def = from_yaml(
       "poseidon: 1\ntree: ids\nroot:\n  type: Sequence\n  id: 3\n  children:\n"
@@ -632,7 +633,6 @@ TEST(Yaml, ANodeHasTheIdItsFileGivesItOrTheNext) {
       "  children: [{ type: GoTo }]\n");
   ASSERT_FALSE(full.has_value());
   EXPECT_TRUE(full.error().front().contains("a node without an id gets the next above"));
-  // A node copied with its id.
   const auto copied = from_yaml(
       "poseidon: 1\ntree: ids\nroot:\n  type: Sequence\n  children:\n"
       "    - { type: GoTo, id: 2 }\n    - { type: GoTo, id: 2 }\n");
@@ -642,7 +642,6 @@ TEST(Yaml, ANodeHasTheIdItsFileGivesItOrTheNext) {
                                 "of the new one"});
 }
 
-// A file from before node ids, whose `kind` says what its interface does.
 TEST(Yaml, AFileWithAKindIsReadAsTheSameFileWithoutIt) {
   std::string old{kLap};
   old.insert(old.find("interface"), "kind: subtree\n");
@@ -702,7 +701,6 @@ root:
           "node 4 (Leg): is a subtree and takes no children",
           "node 6/1/1 (Ping): uses itself, or is too many subtrees down",
           "node 7/1 (GoTo): port 'done' needs key 'home', which subtree Peek does not have"}));
-  // What expand cannot see, compile does, at the node inside the subtree.
   EXPECT_EQ(errors_of("root: { type: Leg, ports: { target: [1, 2, 3], speed: $name } }\n", library),
             std::vector<std::string>{
                 "node 1/2 (GoTo): port 'speed' needs key 'name', which nothing declares"});
@@ -739,7 +737,6 @@ root: { type: Sequence }
           "line 4: key 'peer.scout.c' starts with 'peer.', which names a key of another robot"}));
 }
 
-// The operator knows the input, not the nodes that it is passed on to.
 TEST(Mission, ANodeThatRefusesAnArgumentNamesTheInput) {
   const Library library = library_of({R"(poseidon: 1
 tree: Try
@@ -768,7 +765,6 @@ root:
                 "node 4 (Try): port 'times' holds a bool, not the int wanted (input 'on')"}));
 }
 
-// A start is held to the mission's interface as a use is to a subtree's.
 TEST(Mission, AStartGivesItsInputsTheirValues) {
   const Registry registry = make_registry();
   const Library library = library_of({kLeg, kLap});
@@ -791,8 +787,7 @@ TEST(Mission, AStartGivesItsInputsTheirValues) {
   const NodeDef& first = with_default->root.children.at(0);
   EXPECT_TRUE(first.ports.at("target") == Binding{there});
   EXPECT_TRUE(first.ports.at("speed") == Binding{Value{2.0}});
-  EXPECT_TRUE(first.ports.at("done") == Binding{Ref{"halfway"}});  // the mission's own key
-  // What the mission shows is a key of its own too, so that a node of it can read it.
+  EXPECT_TRUE(first.ports.at("done") == Binding{Ref{"halfway"}});
   const TreeDef shows = *from_yaml(R"(poseidon: 1
 tree: shows
 interface: { outputs: { seen: bool } }
@@ -807,11 +802,9 @@ root:
   EXPECT_TRUE(seen->keys.at("#seen") == Type{Type::Bool});
   EXPECT_TRUE(seen->root.children.at(1).ports.at("memory") == Binding{Ref{"#seen"}});
   EXPECT_TRUE(compile(*seen, registry).has_value());
-  // A whole number is a float here, as everywhere.
   const auto fast = expand(leg, library, registry, {{"target", there}, {"speed", std::int64_t{3}}});
   EXPECT_TRUE(fast->root.children.at(0).ports.at("speed") == Binding{Value{3.0}});
 
-  // An argument goes on into the subtrees of the mission.
   const auto lap = expand(*from_yaml(kLap), library, registry, {{"far", there}});
   ASSERT_TRUE(lap.has_value()) << lap.error().front();
   const NodeDef& leg_of_lap = lap->root.children.at(0).children.at(0).children.at(0);
@@ -820,7 +813,7 @@ root:
 
 TEST(Mission, BeforeAStartItsInputsStayAsTheyAreWritten) {
   Registry registry = make_registry();
-  registry.add(IoManifest{.name = "Sonar",  // a world key of another type with an input's name
+  registry.add(IoManifest{.name = "Sonar",
                           .description = "",
                           .telemetry = {telemetry("far", Type::Bool, "")},
                           .commands = {},
@@ -833,8 +826,6 @@ TEST(Mission, BeforeAStartItsInputsStayAsTheyAreWritten) {
   EXPECT_TRUE(leg.children.at(0).children.at(0).ports.at("speed") == Binding{Value{3.0}});
 }
 
-// The value of a use's input, two subtrees down: what the use says, or else the default of the port
-// that takes it in the end. `~` still says nothing, and an output is never written unasked.
 TEST(Subtree, AnInputLeftOutLeavesThePortItIsPassedToLeftOut) {
   const Library library = library_of({R"(poseidon: 1
 tree: Go
@@ -922,7 +913,6 @@ root:
   }
 }
 
-// Fourteen subtrees, each using the next twice, is 2^14 nodes from a handful of small files.
 TEST(Subtree, AMissionThatExpandsTooFarIsRefused) {
   Library library = library_of({"poseidon: 1\ntree: S0\nroot: { type: GoTo }\n"});
   for (int level = 1; level < 15; ++level) {
@@ -936,7 +926,6 @@ TEST(Subtree, AMissionThatExpandsTooFarIsRefused) {
       errors_of("root: { type: S14 }\n", library),
       std::vector<std::string>{"the mission has more than 10000 nodes, or is more than 100 deep"});
 
-  // A use that is refused makes no node, and still counts: 30 * 30 * 30 of them here.
   for (const auto& [name, used] : {std::pair{"R0", "R0"}, {"R1", "R0"}, {"R2", "R1"}}) {
     std::string text = std::format("poseidon: 1\ntree: {}\n", name);
     text += "root:\n  type: Sequence\n  children:\n";
