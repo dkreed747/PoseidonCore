@@ -3,10 +3,12 @@
 #include <dlfcn.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <exception>
 #include <format>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -35,7 +37,16 @@ void load(const std::filesystem::path& path, Registry& registry) {
     throw std::runtime_error(
         std::format("built for Forge ABI {}, this Core is {}", abi(), kForgeAbi));
   }
+  const std::size_t before = registry.nodes().size();
   add(registry);
+  for (const NodeManifest& node : registry.nodes() | std::views::drop(before)) {
+    if (node.kind == Kind::Composite) {
+      throw std::runtime_error(
+          std::format("node '{}' is a composite. Only the Core has those: Sequence, Fallback and "
+                      "Parallel. Build it from them as a subtree, or add a Decorator over one",
+                      node.name));
+    }
+  }
 }
 
 // Who registered each name first. A name is spelled as Forge's refusal of a second one opens:

@@ -135,7 +135,7 @@ struct Sum : Action {
 // Runs its child again whenever it has ended.
 struct Again : Decorator {
   Status tick(TickContext& ctx) override {
-    ctx.tick_child(0);
+    ctx.tick_child();
     return Status::Running;
   }
 };

@@ -313,7 +313,7 @@ gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
 # The missions of the docs site's guide, flown as it tells a reader to, and guide_tests on their
 # tracks. The two that are refused say what the guide shows, word for word.
-foreach(mission first keys guard band try survey patrol until areas)
+foreach(mission first keys guard band try survey watch patrol until areas)
   add_test(NAME poseidon_core_flies_the_guides_${mission}
     COMMAND poseidon-core guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_${mission}.csv
     platform.yaml WORKING_DIRECTORY ${demo})

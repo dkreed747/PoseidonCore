@@ -168,7 +168,7 @@ tested plugin in a running Core, `docs/site/first-plugin.rst`. In short:
 
 | To | Write |
 | --- | --- |
-| Pick the kind of node | Derive from `Action` (`on_tick`, and `on_start` and `on_stop` when it has something to set up or put back), `Condition` (`evaluate`), `Decorator` or `Composite` (`tick`, with `ctx.tick_child`) |
+| Pick the kind of node | Derive from `Action` (`on_tick`, and `on_start` and `on_stop` when it has something to set up or put back), `Condition` (`evaluate`) or `Decorator` (`tick`, with `ctx.tick_child()`). The composites are the Core's own: `Sequence`, `Fallback` and `Parallel` |
 | Declare a port | An `In<T>` or `Out<T>` member, given `this`, a name and a description. The catalog is read off the members, in the order they are declared |
 | Make an input optional | `In<std::optional<T>>`. A tree may leave it unbound, and it reads `std::nullopt` |
 | Know how fresh an input is | `const auto fix = fix_.sample(ctx)`: `fix.value` points to the value or is null, `fix.age` is in seconds, and when `fix.tick` differs from the last one this run saw, the value is new. "How fresh a value is" on the docs site has each case |

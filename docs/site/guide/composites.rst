@@ -12,6 +12,7 @@ To stop when something is no longer true           ``Sequence`` with ``memory: f
 Another way when the first one fails               ``Fallback``
 Two things at once                                 ``Parallel``
 To do one thing until another is so                ``Parallel`` with ``successes: 1, failures: 1``
+To do two things while a check holds               ``Parallel`` with ``memory: false``
 A time limit, a repeat, a turned answer            A decorator
 =================================================  =================================================
 
@@ -50,7 +51,7 @@ as soon as that no longer fails.
 ``Parallel``
 ------------
 
-It runs all its children in every tick.
+It runs all its children at once, each until it has ended.
 
 .. literalinclude:: ../../../demo/guide/survey.yaml
    :language: yaml
@@ -65,6 +66,19 @@ None                                   When all have succeeded        With the f
 =====================================  =============================  ==============================
 
 Take the last one beside a behavior that never ends.
+
+By default a child that has ended counts, and is not run again. So a check beside a drive is asked only
+until it has answered. With ``memory: false`` every child is run in every tick, and only what it answers in
+that tick counts:
+
+.. literalinclude:: ../../../demo/guide/watch.yaml
+   :language: yaml
+   :caption: demo/guide/watch.yaml
+
+- When the check no longer holds, the mission fails and both drive and payload are stopped in that tick.
+- It succeeds in a tick in which enough of its children do, here the check and the last leg.
+- A step that is done begins again while the others run. So put only one child in it that ends by itself,
+  and give the steps a ``Sequence`` of their own, as here.
 
 **One command, one node.** Two nodes cannot give the vehicle the same command at the same time. The
 second one fails, with ``cannot command key``:
