@@ -46,8 +46,8 @@ flowchart LR
 | --- | --- | --- | --- |
 | Forge | `libs/forge` | The plugin contracts: `Node`, `Action`, `Condition`, `Io`, `Link`, `Port`, `Registry`, the type system | The standard library only |
 | Engine | `libs/core_engine` | The blackboard, `expand` (subtrees), `compile`, the tick, what flies (a mission, its fallback tree or nothing), the time limit, live edits, the plugin loader | Forge |
-| Library | `libs/core_library` | A revision and its hash, `save` (pins subtrees, compiles), the files of the state folder, the restart record | Engine, YAML, OpenSSL |
 | Team | `libs/core_team` | The links the platform file names, who is heard over each and how much is lost, the graph of who hears whom with the shortest way to every robot, what every robot last said of itself and its shared keys, the frame that Cores exchange, and which of two copies of a value is newer | Forge |
+| Library | `libs/core_library` | A revision and its hash, `save` (pins subtrees, compiles), the one owner of the state folder, with the restart record | Engine, YAML, OpenSSL |
 | YAML | `libs/core_yaml` | `from_yaml`, `to_yaml`, the platform file. Strings in and out, no files | Engine, yaml-cpp |
 | Triton | `libs/triton` | The API's messages, one `.proto` file, and a Forge type or value as its message and back | Protobuf, Forge |
 | API | `libs/core_api` | The Zenoh session, the operations, the summary and events, who holds control, the reply cache | Library, YAML, Triton, Zenoh |
@@ -74,8 +74,8 @@ flowchart LR
 | Thread | Does | Meets the tick thread at |
 | --- | --- | --- |
 | Tick (main) | Applies the API's orders, ticks the tree, sends commands, publishes | |
-| API | Reads requests, checks authority, compiles, writes to disk, answers | `Exchange`, one mutex: orders one way, outcomes and a snapshot back |
-| Restart record | Writes to disk which mission flies | One mutex. The API thread waits for it before it answers a start or a stop |
+| API | Reads requests, checks authority, compiles, answers | `Exchange`, one mutex: orders one way, outcomes and a snapshot back |
+| Saved state | Does all that is done on the disk of the `state` folder: first which mission flies, then saves, deletes and reads | One mutex. The API thread waits for it, 1 s at most for what a request reads and saves, and as long again after a start or a stop for the record |
 | Watchdog | Ends the process when the tick or the API thread stops beating | An atomic counter each |
 | An Io's own | Pushes telemetry | Its own `Ingest`, one mutex |
 | A link's own | Asks for the next frame, hands in what it hears | `Team`, one mutex: what this robot shares one way, what others said the other |
