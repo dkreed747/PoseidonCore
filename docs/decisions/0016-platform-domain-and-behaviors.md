@@ -23,6 +23,7 @@ flowchart LR
 | 5 | Keys come by service: `spec()`, `nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`, each with `.telemetry` and `.commands`, and `platform()` for all of them. `detector()` is apart, as not every vehicle sees others. `uuv::depth()` is one more, and `uuv::platform()` has it | A small Io declares its part |
 | 6 | **D** A position is 2D: `LocalPosition2D {north, east}` in metres, `GeoPosition2D {latitude, longitude}` in degrees. Depth is a number of its own: the keys `nav.depth` and `autopilot.depth`, and the port `depth` beside a behavior's `target` or `center` | A surface vehicle shares the types and has no depth to leave out. The other way, a 3D type built from the 2D one, keeps a waypoint in one value |
 | 6a | **D** `nav.position` is local. `nav.geo_position` is the same place on the Earth. The platform's Io sets the local frame's origin (`geo_origin`) and converts, with `marine::to_geo` | Only the platform knows its origin, and two vehicles with different ones still agree on a geo position |
+| 6a1 | **D** A yaw and a course are radians, clockwise from true north, in missions, keys and plugins. Dec 22, replaces degrees true. The keys have new names, `nav.yaw` and `autopilot.yaw`, and so have the settings `yaw` and `yaw_rate` | How Devon plans missions. A float has no unit, so under the old name an old plugin or platform file would be misread. Under a new one it is refused |
 | 6b | A position is a struct, and a list is refused | A field has a name, so `[east, north]` cannot be written by mistake |
 | 6c | **D** A behavior that goes to a place is two: `GlobalMoveToWaypoint` takes a latitude and longitude, `LocalMoveToWaypoint` metres. So do Drift and Loiter. Each has one place, which it requires. Dec 22, revises "behaviors use only the local position" of Dec 21 | Most missions are planned in latitude and longitude, and some behaviors are about a place near the vehicle. One behavior with a port for each needed a rule that a mission gives exactly one, in Forge, the compiler and the catalog. A node that converts would cost every waypoint a second node |
 | 6d | The two are one class, made with either kind of place. The way to a latitude and longitude is measured from `nav.geo_position`, in every tick | The flat frame's error is gone by the time the vehicle is there, and no key has to say where the origin is |
@@ -58,9 +59,9 @@ flowchart LR
 | 21b1 | A depth below `max_depth` fails the behavior before its first setpoint. It is not refused with the mission | The compiler checks literals and knows no value of a key |
 | 21b2 | A `speed` above `max_speed` is flown at `max_speed`, with one fault in a run | A mission written for a faster vehicle still flies, and the operator is told. The compiler cannot refuse it, as in row 21b1 |
 | 21b3 | The specification is a closed struct. A field is added with its first reader, and then robots of one team are built anew | Every type that robots share is so: another field makes another type. The robots of one team are built from one checkout |
-| 21c | The current is telemetry, `nav.current`, and optional. Behaviors correct the heading for it. The setpoint stays a heading, not a course | The nav system estimates it. Every autopilot holds a heading, not every one a course |
+| 21c | The current is telemetry, `nav.current`, and optional. Behaviors correct the yaw for it. The setpoint stays a yaw, not a course | The nav system estimates it. Every autopilot holds a yaw, not every one a course |
 | 22 | Loiter steers by range alone: tangent on the circle, leaning in or out in proportion off it | One line, no state, and it brings the vehicle to the circle |
-| 23 | The setpoint outputs are ports (`heading_setpoint`, ...) defaulting to the domain's keys | An input and an output cannot share the name `speed` |
+| 23 | The setpoint outputs are ports (`yaw_setpoint`, ...) defaulting to the domain's keys | An input and an output cannot share the name `speed` |
 | 24 | A surface vehicle gets a second build of the behaviors and the simulator, from the same source without depth (`POSEIDON_SURFACE`), under the same names, in a plugin directory of its own: `lib/poseidon/surface` | On an underwater vehicle a missing depth key and a missing `depth` stay refused with no rule for it. Depth ports that may be absent in one build would fly an underwater vehicle whose depth sensor is not declared |
 | 24a | **D** The platform file names the plugin directory: `core: { plugins: surface }`. Dec 22, replaces choosing the vehicle by `POSEIDON_PLUGINS` | One file says which vehicle this is. With the variable forgotten, a surface platform file flew an underwater vehicle |
 | 25 | The surface build keeps a `depth` port that must be left out | A saved subtree passes its optional `depth` on, so one file serves both vehicles. A mission that asks a surface vehicle to dive is told, not ignored |
@@ -87,7 +88,7 @@ What the behaviors leave out: a speed chosen to arrive at a time or for least en
 | S6 | A platform that does not know the current | Leaves `nav.current` out, and behaviors take still water without a word | Every platform must report one, 0 if it cannot tell |
 | S7 | A behavior's `depth` left out, underwater | Refused: `port 'depth' is required`. A dive or a surfacing is always written | 0, the surface, which brings a submerged vehicle up without a word, or the depth it has, which needs state in each behavior |
 | S8 | Who owns the 1 s age of a command | The domain (`marine::kMaxAge`) | Each Io chooses, and a behavior does not know how often it must write |
-| S9 | What `sim` and `holoocean` do when only some of their commands are commanded | Each is safe on its own: a heading without a speed turns a vehicle that can turn on the spot, a speed without a depth drives at the surface | One command missing makes the whole vehicle stop |
+| S9 | What `sim` and `holoocean` do when only some of their commands are commanded | Each is safe on its own: a yaw without a speed turns a vehicle that can turn on the spot, a speed without a depth drives at the surface | One command missing makes the whole vehicle stop |
 | S10 | A setpoint that is not a number | Counts as not commanded, so a depth of `nan` surfaces. Both Ios | Hold the depth the vehicle has |
 | S11 | A command written in the last tick of a mission | Sent once, in that tick | Never sent, as nothing flies after it. A drop as the last step of a mission would be lost |
 
@@ -111,7 +112,7 @@ What the behaviors leave out: a speed chosen to arrive at a time or for least en
 | S20 | `plugins` in the platform file and `POSEIDON_PLUGINS` both given | The variable says where the default directory is, the file which one beside it is loaded. The Core prints it | Refuse to start when they differ |
 | S21 | `geo_origin` left out | No `nav.geo_position`, and a node that reads it fails | Latitude 0, longitude 0, which reads as a real place |
 | S22 | Local to geo | A flat frame on the WGS 84 ellipsoid: about 9 m off at 10 km from an origin at 45 degrees | A geodesy library in the toolchain image, once a mission is longer |
-| S23 | Track cells | Int, float and bool, which is 0 or 1, also inside nested structs. A string, a list or an optional is refused at startup | Write any value as text and leave CSV quoting to the reader |
+| S23 | Track cells | Int, float and bool, which is 0 or 1, also inside nested structs, and an optional one, whose cell is empty while it holds nothing. The optional goes beyond what Devon confirmed, which refused one at startup: a contact's course became optional (S26), and could no longer be recorded. A string or a list is refused at startup | Write any value as text and leave CSV quoting to the reader |
 | S24 | A tracked key without a value, or past its max age | Empty cells, in a row for every tick: what a node could read then | Start the rows when every key has a value, and keep the last value for good |
 | S25 | Track without the `track` setting | Time and behavior only, and the Core says so | Refuse to fly |
 
@@ -119,7 +120,7 @@ What the behaviors leave out: a speed chosen to arrive at a time or for least en
 
 | # | Question | Decision | Instead of |
 | --- | --- | --- | --- |
-| S26 | A contact's course and speed | Optional, so a vessel seen once does not read as lying still. Not built yet: #322 | Always there, as built until then: a detector that does not know them reports 0 |
+| S26 | A contact's course and speed | Optional, so a vessel seen once does not read as lying still | Always there: a detector that does not know them reports 0 |
 | S27 | A contact's `id` | A number of the reporter's own, 32 bits. Two scouts may number one ship differently, and the reader decides whether two reports are one | A UUID: 16 bytes, more than half of a 32-byte acoustic frame, and two scouts still cannot agree on it |
 | S28 | When a contact was seen | Not in `marine.Contact`, though #170 lists it. The key has an age, and a link's frame carries it. A node may not read a wall clock to compare with, two robots' clocks can disagree, and with it a contact would not fit a 32-byte acoustic frame | A `seen` in wall time |
 | S29 | How many contacts a detector reports | One, the nearest: `detector.contact` is a `marine.Contact`, which a port takes as it is | A list of all in sight, which every reader has to pick from |
