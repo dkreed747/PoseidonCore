@@ -276,7 +276,7 @@ msg::GetMissionStateReply mission(Cli& cli) {
                                                                           kCommand);
 }
 
-// Prints the state of the mission, what a restart interrupted and who holds control.
+// Prints the state of the mission, what a restart interrupted, the role and who holds control.
 msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::string>& names) {
   auto reply = mission(cli);
   std::cout << line(reply.summary(), names) << '\n';
