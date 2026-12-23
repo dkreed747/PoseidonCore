@@ -98,7 +98,9 @@ struct StandardPlugin : testing::Test {
   void start(NodeDef root) { engine.start(compiled(std::move(root))); }
   void resume(NodeDef root) {
     now += 3600;
-    engine.start(compiled(std::move(root)), true, engine.progress());
+    const Progress left = engine.progress();
+    engine.stop();
+    EXPECT_TRUE(engine.resume(compiled(std::move(root)), left, 1));
   }
   void preempt() {
     flag.flag = false;

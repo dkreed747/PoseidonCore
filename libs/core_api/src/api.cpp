@@ -79,18 +79,15 @@ struct TickSide {
     return session.declare_publisher(zenoh::KeyExpr{key}, std::move(options));
   }
 
-  bool apply(Engine& engine) {
-    bool stopped = false;
+  void apply(Engine& engine) {
     while (!flight.changed()) {
       auto order = exchange->take();
       if (!order) {
         break;
       }
-      stopped = stopped || std::holds_alternative<api::Stop>(order->command);
       order->taken = flight.apply(engine, std::move(order->command), order->principal);
       taken.push_back(*std::move(order));
     }
-    return stopped;
   }
 
   [[nodiscard]] std::shared_ptr<const msg::GetMissionStateReply> snapshot() const {
@@ -111,13 +108,11 @@ struct TickSide {
       published = summary;
       summarized = now;
     }
-    const bool changed = batch.events_size() > 0 || !taken.empty() ||
-                         std::exchange(has_new_restart_note, false) || !exchange->snapshot();
+    const bool changed = batch.events_size() > 0 || !taken.empty() || !exchange->snapshot();
     exchange->publish(std::exchange(taken, {}), changed ? snapshot() : nullptr);
   }
 
   api::Flight flight;
-  bool has_new_restart_note = false;
   std::vector<api::Order> taken;
   msg::Summary published;
   double summarized = -std::numeric_limits<double>::infinity();
@@ -534,12 +529,11 @@ Api::Api(const Registry& registry, MissionLibrary& library, const Identity& iden
 
 Api::~Api() = default;
 
-void Api::set_restart_note(std::string note, bool waits) {
-  state_->tick.flight.set_restart_note(std::move(note), waits);
-  state_->tick.has_new_restart_note = true;
+void Api::set_restart_note(std::string note) {
+  state_->tick.flight.set_restart_note(std::move(note));
 }
 
-bool Api::apply(Engine& engine) { return state_->tick.apply(engine); }
+void Api::apply(Engine& engine) { state_->tick.apply(engine); }
 
 void Api::publish(double now, const std::vector<Event>& events) {
   TickSide& tick = state_->tick;

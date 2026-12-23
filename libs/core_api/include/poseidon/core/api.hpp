@@ -30,8 +30,8 @@ class Api {
   Api& operator=(Api&&) = delete;
   ~Api();
 
-  void set_restart_note(std::string note, bool waits);
-  bool apply(Engine& engine);
+  void set_restart_note(std::string note);
+  void apply(Engine& engine);
   void publish(double now, const std::vector<Event>& events);
 
  private:
