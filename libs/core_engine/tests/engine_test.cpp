@@ -267,6 +267,23 @@ struct Unsaved : Action {
   }
 };
 
+struct Report : Action {
+  In<double> pos{this, "pos", "metres"};
+  Status on_tick(TickContext& ctx) override {
+    const double value = pos(ctx);
+    const auto sample = pos.sample(ctx);
+    ctx.fault(std::format("{} from tick {}, {:.2f} s old", value, sample.tick, sample.age));
+    return Status::Running;
+  }
+};
+struct ReadsAsItStops : Action {
+  In<double> pos{this, "pos", "metres"};
+  Status on_tick(TickContext& /*ctx*/) override { return Status::Running; }
+  void on_stop(ReadContext& ctx, StopReason /*why*/) override {
+    ctx.fault(std::to_string(pos(ctx)));
+  }
+};
+
 Registry make_registry(Platform& platform) {
   Registry registry;
   add_composites(registry);
@@ -297,6 +314,8 @@ Registry make_registry(Platform& platform) {
   registry.add<Twice>("Twice", "");
   registry.add<Unsaved>("Unsaved", "");
   registry.add<Once>("Once", "");
+  registry.add<Report>("Report", "");
+  registry.add<ReadsAsItStops>("ReadsAsItStops", "");
   return registry;
 }
 
@@ -1689,7 +1708,7 @@ struct PeersTest : EngineTest {
   PeersTest() {
     engine.set_peers([this](const PeerKey& wanted) {
       asked.push_back(wanted.name());
-      return wanted.role == "scout" ? scouts : std::vector<PeerValue>{};
+      return wanted.role == "scout" ? scouts : tenders;
     });
   }
   static PeerValue at(double pos, double age, std::uint8_t robot = 7) {
@@ -1702,12 +1721,16 @@ struct PeersTest : EngineTest {
   static NodeDef chase(const std::string& role = "scout") {
     return named(2, node("GoTo", {{"target", Ref{"peer." + role + ".example.shared"}}}));
   }
+  static NodeDef report(const std::string& role = "scout") {
+    return node("Report", {{"pos", Ref{"peer." + role + ".example.shared"}}});
+  }
   static NodeDef watch() { return node("Sees", {{"pos", Ref{"peer.scout.example.shared"}}}); }
   [[nodiscard]] std::string refusal(NodeDef root) const {
     const auto tree = compile({.name = "test", .keys = {}, .root = std::move(root)}, registry);
     return tree ? "" : tree.error().front();
   }
   std::vector<PeerValue> scouts;
+  std::vector<PeerValue> tenders;
   std::vector<std::string> asked;
 };
 
@@ -1724,15 +1747,90 @@ TEST_F(PeersTest, APortReadsTheNewestValueOfTheRobotsWithARole) {
 }
 
 TEST_F(PeersTest, AValueAgesByItsOwnAgeAndThenReadsAsNothing) {
-  start(watch());
-  EXPECT_EQ(tick(), Status::Failure);
+  now = 100;
   scouts = {at(5, 0.25)};
-  start(watch());
-  EXPECT_EQ(tick(), Status::Success);
+  start(report());
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(faults(), std::vector<std::string>{"0 5 from tick 2, 0.25 s old"});
   scouts[0].age = 0.26;
-  start(watch());
   EXPECT_EQ(tick(), Status::Failure);
-  EXPECT_TRUE(faults().empty());
+  EXPECT_EQ(
+      faults().back(),
+      "0 input port 'pos' has no value: key 'peer.scout.example.shared' was written 0.26 s ago "
+      "and is good for 0.25 s");
+}
+
+TEST_F(PeersTest, OneReportIsNewOnceAlsoWhenItsRobotDropsTheRoleInBetween) {
+  start(node("Group", {}, {report()}));
+  const PeerValue seven = at(5, 0);
+  tick();
+  scouts = {seven};
+  tick();
+  EXPECT_EQ(faults().back(), "1 5 from tick 3, 0.00 s old");
+  scouts.clear();
+  tick();
+  scouts = {seven};
+  tick();
+  EXPECT_EQ(faults().back(), "1 5 from tick 3, 0.00 s old");
+  scouts[0].source = Id{.bytes = {8}};
+  tick();
+  EXPECT_EQ(faults().back(), "1 5 from tick 6, 0.00 s old");
+}
+
+TEST_F(PeersTest, AStopCutShortForWantOfAPeerIsAFault) {
+  scouts = {at(5, 0)};
+  start(node("Sequence", {{"memory", false}},
+             {node("Once"), node("ReadsAsItStops", {{"pos", Ref{"peer.scout.example.shared"}}})}));
+  EXPECT_EQ(tick(), Status::Running);
+  scouts.clear();
+  events.clear();
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(faults(), std::vector<std::string>{"2 input port 'pos' has no value: key "
+                                               "'peer.scout.example.shared' was never written"});
+}
+
+TEST_F(PeersTest, AFallbackTreeReadsAPeersKey) {
+  scouts = {at(5, 0)};
+  engine.set_fallback(compiled(report()));
+  start(fixed("failure"));
+  tick();
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(faults(), std::vector<std::string>{"0 5 from tick 3, 0.00 s old"});
+}
+
+TEST_F(PeersTest, AMissionThatFailsForWantOfAPeerSaysSoOnce) {
+  start(node("Fallback", {}, {report("skout"), report("tender")}));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(faults(), std::vector<std::string>{
+                          "2 heard no 'example.shared' from a robot with the role 'tender'"});
+}
+
+TEST_F(PeersTest, AMissionThatFailsLaterForAnotherReasonSaysNothingOfAPeer) {
+  start(node("Fallback", {},
+             {report(), node("Sequence", {{"memory", false}}, {node("Once"), fixed("running")})}));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(faults(), std::vector<std::string>{"4 fixed stopped"});
+}
+
+TEST_F(PeersTest, NothingElseHasTheNameOfAPeersKey) {
+  const std::string name = "peer.scout.example.shared";
+  const TreeDef keyed{.name = "keyed", .keys = {{name, Type::Float}}, .root = go_to(5)};
+  const TreeDef ported{.name = "ported",
+                       .keys = {},
+                       .root = go_to(5),
+                       .interface = {in(name, Type::Float, "", 1.0)}};
+  const Library library{{"keyed", keyed}, {"ported", ported}};
+  const auto refused = [&](const TreeDef& tree) {
+    const auto whole = expand(tree, library, registry);
+    return whole ? "" : whole.error().front();
+  };
+  const std::string why = "'" + name + "' starts with 'peer.', which names a key of another robot";
+  EXPECT_EQ(refused(keyed), "key " + why);
+  EXPECT_EQ(refused(ported), "port " + why);
+  for (const std::string type : {"keyed", "ported"}) {
+    EXPECT_TRUE(refused({.name = "test", .keys = {}, .root = node(type)}).ends_with(why)) << type;
+  }
 }
 
 TEST_F(PeersTest, AValueIsGoneWithTheRoleOfItsRobot) {
@@ -1789,9 +1887,11 @@ TEST_F(PeersTest, ALiveEditToAnotherRoleStartsTheActionAgain) {
   ASSERT_TRUE(engine.edit(compiled(named(1, node("Fallback", {}, {chase()})))));
   EXPECT_TRUE(faults().empty());
   ASSERT_TRUE(engine.edit(compiled(named(1, node("Fallback", {}, {chase("tender")})))));
-  tick();
-  EXPECT_EQ(faults().front(), "1 stop " + std::to_string(std::to_underlying(StopReason::Edited)));
-  EXPECT_FALSE(engine.active());
+  tenders = {at(-5, 0)};
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.speed, -1);
+  EXPECT_EQ(faults(), std::vector<std::string>{
+                          "1 stop " + std::to_string(std::to_underlying(StopReason::Edited))});
 }
 
 TEST_F(PeersTest, ASubtreeReadsAPeersKey) {
@@ -1808,8 +1908,10 @@ TEST_F(PeersTest, TheCompilerRefusesWhatNoRobotCouldGive) {
   EXPECT_EQ(refusal(target("peer.scout.example.shared")), "");
   EXPECT_TRUE(
       refusal(target("peer.scout.example.pos"))
-          .ends_with("needs 'example.pos' of a robot with the role 'scout', and no Io shares it"));
-  EXPECT_TRUE(refusal(target("peer.scout.nowhere")).contains("needs 'nowhere' of a robot"));
+          .ends_with("needs key 'example.pos' of another robot, which is not shared: its Io has "
+                     "to mark it"));
+  EXPECT_TRUE(refusal(target("peer.scout.nowhere"))
+                  .ends_with("needs key 'nowhere' of another robot, which nothing declares here"));
   EXPECT_TRUE(refusal(target("peer.a scout.example.shared")).contains("which nothing declares"));
   EXPECT_TRUE(refusal(node("IsTrue", {{"flag", Ref{"peer.scout.example.shared"}}}))
                   .contains("is a bool but key 'peer.scout.example.shared' is a float"));
@@ -2074,6 +2176,7 @@ struct Steer : Action {
   In<double> heading{this, "heading", "degrees", Ref{"example.heading"}};
   Out<double> rudder{this, "rudder", "degrees", Ref{"helm.rudder"}};
   Out<double> log{this, "log", "degrees"};
+  In<double> leader{this, "leader", "degrees", Ref{"peer.scout.example.heading"}};
   Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
 };
 
@@ -2083,7 +2186,8 @@ TEST(Unprovided, NamesEachKeyNoIoDeclaresAndTheNodePortsThatDefaultToIt) {
   registry.add<Steer>("Hold", "");
   EXPECT_EQ(
       unprovided(registry),
-      (std::vector<std::string>{"no Io declares 'example.heading': Steer.heading, Hold.heading",
+      (std::vector<std::string>{"no Io declares 'example.heading': Steer.heading, Steer.leader, "
+                                "Hold.heading, Hold.leader",
                                 "no Io declares 'helm.rudder': Steer.rudder, Hold.rudder"}));
 
   const auto none = [](Ingest& /*ingest*/, const Settings& /*settings*/) {

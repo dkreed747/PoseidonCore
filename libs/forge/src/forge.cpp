@@ -100,6 +100,7 @@ void check(const IoManifest& manifest) {
       const std::string where = manifest.name + ": key '" + key.name + "'";
       require(names.insert(key.name).second, where + " is declared twice");
       require(malformed(key.type).empty(), where + ": " + std::string{malformed(key.type)});
+      require(!key.name.starts_with(kPeer), where + " has the name of another robot's key");
       require(key.max_age_s >= 0, where + " needs a max age of zero or more");  // false for NaN
     }
   }

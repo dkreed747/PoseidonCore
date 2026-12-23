@@ -10,6 +10,10 @@
 
 namespace poseidon {
 
+// How the name of another robot's key starts in a mission: `$peer.<role>.<key>`. No Io, mission or
+// subtree can give a key of its own such a name.
+inline constexpr std::string_view kPeer = "peer.";
+
 // A world-scope key that platform I/O provides (telemetry) or consumes (command).
 struct Key {
   std::string name;  // e.g. "example.position"

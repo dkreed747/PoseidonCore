@@ -144,9 +144,10 @@ namespace detail {
 POSEIDON_FORGE_EXPORT std::string no_value(const Port& port, const Reading& reading);
 }  // namespace detail
 
-// What a port throws that needs a value and has none. It fails the node with a fault, but for the
-// key of another robot: one that is out of reach is a normal case, and fails the node alone. A
-// Fallback above it then goes on with its next child.
+// Thrown by a port that needs a value and has none. The node fails, with a fault. If the key is
+// another robot's, the node fails without one, since being out of reach is normal: a Fallback above
+// it goes on with its next child. Only a mission that fails in that same tick says what was
+// missing.
 class POSEIDON_FORGE_EXPORT NoValue final : public std::runtime_error {
  public:
   NoValue(const Port& port, const Reading& reading)
@@ -331,7 +332,8 @@ class In : detail::Fixed {
       : In{node, in(name, type_of<T>(), description, key, check)} {}
 
   // The value now. Nothing, when T is an optional and the port is unbound or its key has no
-  // value. Any other T throws then, which fails the node with a fault.
+  // value. Any other T throws NoValue then, which fails the node, with a fault unless the key is
+  // another robot's.
   // The value is lent, not copied, and good until the tick ends, even if its key is written
   // again before that. A node that wants it in a later tick keeps a copy. A pointer, a std::span or
   // a std::string_view into it is no copy.

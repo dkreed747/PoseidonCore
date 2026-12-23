@@ -385,7 +385,8 @@ TEST(Registry, RejectsDuplicateAndUnusableIo) {
                          command("cmd.speed", Type::Float, "no age", nan),
                          command("cmd.speed", Type::Float, "never released",
                                  std::numeric_limits<double>::infinity()),
-                         command("example.speed", Type::Float, "also telemetry", 2.0)}) {
+                         command("example.speed", Type::Float, "also telemetry", 2.0),
+                         command("peer.scout.speed", Type::Float, "another robot's", 2.0)}) {
     EXPECT_THROW(registry.add(sim("bad", bad)), std::invalid_argument) << bad.description;
   }
 }

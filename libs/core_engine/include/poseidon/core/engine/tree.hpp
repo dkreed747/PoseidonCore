@@ -136,7 +136,7 @@ std::vector<std::string> unprovided(const Registry& registry);
 struct PeerKey {
   std::string role;
   std::string key;
-  [[nodiscard]] std::string name() const { return "peer." + role + "." + key; }
+  [[nodiscard]] std::string name() const { return std::string{kPeer} + role + "." + key; }
   auto operator<=>(const PeerKey&) const = default;
 };
 std::optional<PeerKey> peer_key(std::string_view name);

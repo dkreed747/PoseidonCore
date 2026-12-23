@@ -180,6 +180,7 @@ class Engine final : public Ingest {
   void load(Tree tree, std::vector<Live> live, Mission next, Cause why);
   void enter(Mission next, Cause why);
   void forget(std::size_t index);
+  Status tick_root();
   Status tick_node(std::size_t index);
   void halt(std::size_t index, StopReason why);
   void set_status(std::size_t index, std::optional<Status> status);
@@ -202,6 +203,7 @@ class Engine final : public Ingest {
   };
   LastOfEachPeer peers_;
   std::map<PeerKey, Followed> followed_;
+  std::optional<Fault> missed_;
   Tree tree_;
   std::vector<Live> live_;  // parallel to tree_.nodes
   // By nodes that run, or have ended in this tick. Two may hold one key: a branch that came first

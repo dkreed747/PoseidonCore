@@ -147,10 +147,8 @@ class Compiler {
     const auto* ref = std::get_if<Ref>(&binding);
     const std::optional<std::size_t> key = ref == nullptr ? std::nullopt : board_.find(ref->key);
     const Slot* slot = key ? &board_.slot(*key) : nullptr;
-    if (ref != nullptr && !key) {
-      if (const std::optional<PeerKey> peer = peer_key(ref->key)) {
-        return bind(port, *peer, where);
-      }
+    if (const auto peer = ref == nullptr ? std::nullopt : peer_key(ref->key)) {
+      return bind(port, *peer, where);
     }
     auto fitted = fit_binding(port, binding, slot == nullptr ? nullptr : &slot->key.type);
     if (!fitted) {
@@ -174,10 +172,13 @@ class Compiler {
 
   Tree::Bound bind(const Port& port, const PeerKey& peer, const std::string& where) {
     const std::optional<std::size_t> own = board_.find(peer.key);
-    if (!own || !board_.slot(*own).key.shared) {
-      errors_.push_back(
-          std::format("{}needs '{}' of a robot with the role '{}', and no Io shares it", where,
-                      peer.key, peer.role));
+    if (!own) {
+      errors_.push_back(std::format(
+          "{}needs key '{}' of another robot, which nothing declares here", where, peer.key));
+    } else if (!board_.slot(*own).key.shared) {
+      errors_.push_back(std::format(
+          "{}needs key '{}' of another robot, which is not shared: its Io has to mark it", where,
+          peer.key));
     } else if (port.direction == Port::Direction::Out) {
       errors_.push_back(std::format("{}cannot write '{}' of another robot", where, peer.key));
     } else if (const auto fitted = fit_binding(port, Ref{peer.name()}, &board_.slot(*own).key.type);

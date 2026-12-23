@@ -77,25 +77,32 @@ class Engine::Context final : public TickContext {
     try {
       engine_->live_.at(index_).node->stop(*this, why);
     } catch (...) {
-      report();
+      fault(what());
     }
   }
   void report() {
-    if (!misses_a_peer()) {
+    if (auto missed = missed_peer()) {
+      engine_->missed_ = Fault{.node = index_, .what = std::move(*missed)};
+    } else {
       fault(what());
     }
   }
 
  private:
-  [[nodiscard]] bool misses_a_peer() const {
+  [[nodiscard]] std::optional<std::string> missed_peer() const {
     try {
       throw;
     } catch (const NoValue& none) {
-      return std::ranges::any_of(engine_->followed_, [&none](const auto& each) {
-        return &each.second.slot.key == none.key();
-      });
+      const auto peer = none.key() == nullptr ? std::nullopt : peer_key(none.key()->name);
+      if (!peer) {
+        return std::nullopt;
+      }
+      if (engine_->followed_.at(*peer).slot.value) {
+        return none.what();
+      }
+      return std::format("heard no '{}' from a robot with the role '{}'", peer->key, peer->role);
     } catch (...) {
-      return false;
+      return std::nullopt;
     }
   }
 
@@ -390,7 +397,7 @@ std::optional<Status> Engine::tick(double now) {
       halt(0, StopReason::MissionStopped);
       result = Status::Failure;
     } else {
-      result = tick_node(0);
+      result = tick_root();
     }
     if (result == Status::Failure && !recovering) {
       left_ = progress();
@@ -414,6 +421,15 @@ std::optional<Status> Engine::tick(double now) {
     board_.release();  // what the last tick of a tree commanded was sent, and no more is
   }
   return result;
+}
+
+Status Engine::tick_root() {
+  missed_.reset();
+  const Status status = tick_node(0);
+  if (status == Status::Failure && missed_) {
+    events_.emplace_back(*missed_);
+  }
+  return status;
 }
 
 Status Engine::tick_node(std::size_t index) {
@@ -574,13 +590,12 @@ void Engine::hear_peers() {
     Slot& slot = followed.slot;
     if (newest == all.end()) {
       slot.value.reset();
-      followed.arrival = 0;
       continue;
     }
+    slot.value = newest->value;
     slot.written = board_.now() - newest->age;
-    if (newest->arrival != followed.arrival) {
+    if (newest->arrival != followed.arrival || newest->source != slot.source) {
       followed.arrival = newest->arrival;
-      slot.value = newest->value;
       slot.source = newest->source;
       slot.tick = board_.tick();
       events_.emplace_back(
