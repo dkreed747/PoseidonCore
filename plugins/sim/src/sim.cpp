@@ -217,11 +217,10 @@ class Sim final : public poseidon::Io {
     position_.east += east * step;
 
     ingest_->push("nav.position", position_);
-    // The links need a place in any case. Vehicles without an origin all have the same one.
-    const GeoPosition2D place = marine::to_geo(geo_origin_.value_or(GeoPosition2D{}), position_);
-    sim::vehicle_is_at(place);
     if (geo_origin_) {
+      const GeoPosition2D place = marine::to_geo(*geo_origin_, position_);
       ingest_->push("nav.geo_position", place);
+      sim::vehicle_is_at(place);
     }
     if (kDives) {
       ingest_->push("nav.depth", depth_);

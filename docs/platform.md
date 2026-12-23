@@ -347,8 +347,8 @@ links:
   shared topics (#171) come next.
 - Links open in a Core that serves the API only. A headless flight leaves them closed, with
   `real_time` too.
-- For `range`, give every `sim` its `geo_origin`, or none of them. Beside another platform Io the link
-  does not know where the vehicle is, and hears everybody.
+- `range` needs a `geo_origin` in the `sim` of every robot. One without it, or beside another platform
+  Io, does not say where it is: it hears everybody, and everybody hears it.
 - Containers share a volume: `deploy/compose.yaml` mounts one at `/var/lib/poseidon/links`, a folder of
   the image that its user can write in.
 - Robots that do not take turns never disturb each other, however many speak at once.

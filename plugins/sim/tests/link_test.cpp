@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "poseidon/core/engine/loader.hpp"
@@ -210,6 +211,13 @@ TEST_F(LinkTest, HearsNobodyOutOfItsRange) {
   EXPECT_TRUE(two.all().empty());
   const auto nearer = place(700);  // 922 m
   EXPECT_TRUE(soon([this] { return one.from(two.name) > 0 && two.from(one.name) > 0; }));
+  // One that does not say where it is hears everybody, and everybody hears it.
+  const auto far = place(900);
+  sim::vehicle_is_at({});
+  const auto before = std::pair{one.from(two.name), two.from(one.name)};
+  EXPECT_TRUE(soon([&] {
+    return one.from(two.name) > before.first + 5 && two.from(one.name) > before.second + 5;
+  }));
 }
 
 TEST_F(LinkTest, RefusesASettingItCannotUse) {
