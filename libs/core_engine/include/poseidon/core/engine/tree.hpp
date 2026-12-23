@@ -83,6 +83,7 @@ struct Revision {
 };
 // Bytes as text, two lowercase hex digits each.
 std::string hex(std::string_view bytes);
+std::string from_hex(const std::string& digits);
 // The name in a revision's key: `LoiterFor`. Of any other text, the text.
 std::string_view tree_name(std::string_view key);
 

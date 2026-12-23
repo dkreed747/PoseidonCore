@@ -14,3 +14,4 @@ Devon confirmed on Dec 22, 2026 are under "Small calls" in the ADRs.
 | Links of the simulator that speak at once | Do not disturb each other | Both frames are lost, as on a radio without turns |
 | An earlier branch starts to drive while a later one still drives, such as "battery low, drive home" before a survey | The earlier branch gets the command. If it runs on, the survey is stopped in the same tick (ADR 0009, row 10e) | It is refused like any second writer: it fails, or drives a tick later |
 | One child of a `Parallel` ends, and in that same tick another gives the same command for the first time | The other child fails, whichever is listed first. One tick later it may drive | It may drive at once, but only if it is listed after the one that ended |
+| What a save must leave free on the disk of the `state` folder | 64 MiB and 1,000 files, for the record of what flies | A setting in the platform file |
