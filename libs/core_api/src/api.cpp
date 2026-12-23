@@ -95,15 +95,18 @@ struct TickSide {
     return session.declare_publisher(zenoh::KeyExpr{key}, std::move(options));
   }
 
-  void apply(Engine& engine) {
+  bool apply(Engine& engine) {
+    bool stopped = false;
     while (!flight.changed()) {
       auto order = exchange->take();
       if (!order) {
         break;
       }
+      stopped = stopped || std::holds_alternative<api::Stop>(order->command);
       order->taken = flight.apply(engine, std::move(order->command), order->principal);
       taken.push_back(*std::move(order));
     }
+    return stopped;
   }
 
   [[nodiscard]] std::shared_ptr<const msg::GetMissionStateReply> snapshot() const {
@@ -510,7 +513,7 @@ Api::Api(const Registry& registry, MissionLibrary& library, const Identity& iden
 
 Api::~Api() = default;
 
-void Api::apply(Engine& engine) { state_->tick.apply(engine); }
+bool Api::apply(Engine& engine) { return state_->tick.apply(engine); }
 
 void Api::publish(double now, const std::vector<Event>& events) {
   TickSide& tick = state_->tick;
