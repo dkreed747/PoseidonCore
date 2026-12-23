@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -110,12 +111,13 @@ TEST_F(RestartRecordTest, SaysWhyThereIsNoProgressToGoOnFrom) {
 
 TEST_F(RestartRecordTest, WritesNothingWhenNothingHasChanged) {
   const Mission route{.phase = Phase::Mission, .name = "route", .hash = sha256("route")};
-  const auto progress = std::make_shared<const Progress>();
+  const Progress progress{
+      .arguments = {}, .keys = {{"left", std::numeric_limits<double>::quiet_NaN()}}, .nodes = {}};
   SavedState record{folder};
-  record.keep(route, 0, progress);
+  record.keep(route, 0, std::make_shared<const Progress>(progress));
   record.settle(1min);
   std::filesystem::remove(file);
-  record.keep(route, 0, progress);
+  record.keep(route, 0, std::make_shared<const Progress>(progress));
   record.settle(1min);
   EXPECT_FALSE(std::filesystem::exists(file));
 }
@@ -229,6 +231,23 @@ TEST_F(RestartRecordTest, WhatFliesWaitsForACountThatHangsAndIsThenWritten) {
   std::filesystem::rename(draft, gate);
   const std::fstream freed{gate};
   EXPECT_TRUE(record.settle(1min));
+}
+
+TEST_F(RestartRecordTest, IsUpToDateAgainWhileWhatFliesKeepsChanging) {
+  const std::filesystem::path draft = folder / "saving.new";
+  const std::filesystem::path gate = folder / "gate";
+  ASSERT_EQ(mkfifo(draft.c_str(), S_IRUSR | S_IWUSR), 0);
+  SavedState record{folder};
+  record.keep({.phase = Phase::Mission, .name = "route"}, 0);
+  EXPECT_FALSE(record.settle(50ms));
+  std::filesystem::rename(draft, gate);
+  const std::fstream freed{gate};
+  const auto end = std::chrono::steady_clock::now() + 10s;
+  int changes = 0;
+  while (record.behind() && std::chrono::steady_clock::now() < end) {
+    record.keep({.phase = Phase::Mission, .name = "route", .restarts = ++changes}, 0);
+  }
+  EXPECT_FALSE(record.behind());
 }
 
 TEST_F(RestartRecordTest, TriesOnceMoreWhenItEnds) {

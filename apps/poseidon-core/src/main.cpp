@@ -506,6 +506,7 @@ void report(Engine& engine, Api& api, const Mission& left, const std::string& ne
 Mission stay_idle(Engine& engine, Api& api, Mission left, const std::string& why) {
   report(engine, api, left, why + ". The Core stays idle. Start a mission to fly again");
   left.restarts = SavedState::kLeftIdle;
+  left.phase = Phase::Mission;
   return left;
 }
 

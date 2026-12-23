@@ -172,6 +172,7 @@ bool SavedState::settle(Seconds patience) {
       lock, patience, [this, last = flying_.changes] { return flying_.tried >= last; });
   if (!in_time) {
     flying_.behind = true;
+    flying_.late = flying_.changes;
   }
   return in_time;
 }
@@ -363,9 +364,16 @@ void SavedState::thread_write(Lock& lock, Kept& kept) {
   const std::function<std::string()> text = kept.text;
   const std::uint64_t now = kept.changes;
   lock.unlock();
-  const bool failed = error_of([&] { write(kept.file, text()); }) != nullptr;
+  const bool failed = error_of([&] {
+                        std::string next = text();
+                        if (kept.written != next) {
+                          kept.written.reset();
+                          write(kept.file, next);
+                          kept.written = std::move(next);
+                        }
+                      }) != nullptr;
   lock.lock();
-  kept.behind = failed || (kept.behind && kept.changes != now);
+  kept.behind = failed || (kept.behind && now < kept.late);
   kept.tried = now;
   changed_.notify_all();
 }

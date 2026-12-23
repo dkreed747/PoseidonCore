@@ -254,14 +254,14 @@ set_tests_properties(poseidon_core_flies_headless_once_the_platform_reports PROP
 
 foreach(named unready bare)
   add_test(NAME poseidon_core_stays_idle_when_${named} COMMAND sh -c
-    "echo '0 route' > ${hung}/interrupted; timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/${named}.yaml 2>&1; echo exit $?")
+    "echo '0 route' > ${hung}/interrupted; timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/${named}.yaml 2>&1; echo exit $?; cat ${hung}/interrupted")
   set_tests_properties(poseidon_core_stays_idle_when_${named} PROPERTIES RESOURCE_LOCK api_port
     ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins;POSEIDON_TREES=${hung}/trees;ZENOH_CONFIG=${hung}/core.json5")
 endforeach()
 set_tests_properties(poseidon_core_stays_idle_when_unready PROPERTIES PASS_REGULAR_EXPRESSION
-  "interrupted mission 'route': the fallback tree cannot be made: .* The Core stays idle.*serving.*exit 124")
+  "interrupted mission 'route': the fallback tree cannot be made: .* The Core stays idle.*serving.*exit 124\n4 route\n")
 set_tests_properties(poseidon_core_stays_idle_when_bare PROPERTIES PASS_REGULAR_EXPRESSION
-  "interrupted mission 'route': there is no fallback tree. The Core stays idle.*serving.*exit 124")
+  "interrupted mission 'route': there is no fallback tree. The Core stays idle.*serving.*exit 124\n4 route\n")
 
 set(twin ${CMAKE_CURRENT_BINARY_DIR}/twin)
 add_library(twin_plugin MODULE tests/twin_plugin.cpp)

@@ -199,6 +199,7 @@ class Engine final {
   std::optional<double> started_;
   bool wants_telemetry_ = false;
   std::optional<double> waits_until_;
+  bool unsaved_key_ = false;
   std::vector<Event> events_;
   std::vector<std::unique_ptr<Ingest>> inlets_;
   std::vector<std::unique_ptr<Io>> ios_;

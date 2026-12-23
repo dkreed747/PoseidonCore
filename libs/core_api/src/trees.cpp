@@ -412,8 +412,9 @@ std::expected<Tree, std::vector<std::string>> Trees::fly(const Draft& mission,
         def.keys.insert(mission.whole.keys.begin(), mission.whole.keys.end());
         return compile(std::move(def), *registry_);
       })
-      .transform([&mission](Tree tree) {
+      .transform([&](Tree tree) {
         tree.hash = mission.hash;
+        tree.arguments = arguments;
         return tree;
       });
 }

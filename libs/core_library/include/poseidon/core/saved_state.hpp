@@ -84,6 +84,8 @@ class SavedState {
     std::function<std::string()> text;
     std::uint64_t changes = 0;
     std::uint64_t tried = 0;
+    std::uint64_t late = 0;
+    std::optional<std::string> written = std::nullopt;
     bool behind = false;
   };
 

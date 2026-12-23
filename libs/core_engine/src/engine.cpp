@@ -1,6 +1,8 @@
 #include "poseidon/core/engine/engine.hpp"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstdint>
 #include <exception>
 #include <format>
@@ -14,6 +16,48 @@
 
 namespace poseidon {
 namespace {
+bool is_utf8(std::string_view bytes) {
+  while (!bytes.empty()) {
+    const auto lead = static_cast<unsigned char>(bytes.front());
+    const auto ones = static_cast<std::size_t>(std::countl_one(lead));
+    const std::size_t length = std::max<std::size_t>(ones, 1);
+    if (ones == 1 || length > 4 || length > bytes.size()) {
+      return false;
+    }
+    std::uint32_t code = lead & (0xFFU >> ones);
+    for (const char next : bytes.substr(1, length - 1)) {
+      const auto byte = static_cast<unsigned char>(next);
+      if (std::countl_one(byte) != 1) {
+        return false;
+      }
+      code = (code << 6U) | (byte & 0x3FU);
+    }
+    constexpr std::array<std::uint32_t, 5> kLeast{0, 0, 0x80, 0x800, 0x10000};
+    if (code < kLeast.at(length) || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+      return false;
+    }
+    bytes.remove_prefix(length);
+  }
+  return true;
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
+void must_be_savable(const Value& value) {
+  if (const auto* text = std::get_if<std::string>(&value); text != nullptr && !is_utf8(*text)) {
+    throw std::invalid_argument("it holds text that is not UTF-8");
+  }
+  if (const auto* list = std::get_if<List>(&value)) {
+    for (const Value& item : *list) {
+      must_be_savable(item);
+    }
+  }
+  if (const auto* record = std::get_if<Record>(&value)) {
+    for (const Field& field : *record) {
+      must_be_savable(field.value);
+    }
+  }
+}
+
 std::string what() {
   try {
     throw;
@@ -253,7 +297,14 @@ Progress Engine::progress() {
   Progress so_far{.arguments = tree_->arguments, .keys = {}, .nodes = {}};
   for (const auto& [name, type] : *tree_->keys) {
     if (const Value* value = board_.get(name)) {
-      so_far.keys.emplace(name, *value);
+      try {
+        must_be_savable(*value);
+        so_far.keys.emplace(name, *value);
+      } catch (...) {
+        if (!std::exchange(unsaved_key_, true)) {
+          fault(std::format("key '{}' cannot be saved: {}", name, what()));
+        }
+      }
     }
   }
   for (std::size_t index = 0; index < live_.size(); ++index) {
@@ -261,7 +312,9 @@ Progress Engine::progress() {
     Progress::Node& saved = so_far.nodes.emplace_back(live.result, List{});
     for (detail::AnyState* state : live.node->states()) {
       try {
-        saved.states.push_back(state->save());
+        Value value = state->save();
+        must_be_savable(value);
+        saved.states.push_back(std::move(value));
       } catch (...) {
         if (!std::exchange(live.unsaved, true)) {
           events_.emplace_back(Fault{.node = index, .what = "a State cannot be saved: " + what()});
@@ -378,6 +431,7 @@ void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why) {
   started_.reset();
   wants_telemetry_ = false;
   waits_until_.reset();
+  unsaved_key_ = false;
   enter(std::move(next), why);
   for (std::size_t index = 0; index < live_.size(); ++index) {
     set_status(index, live_.at(index).result);
