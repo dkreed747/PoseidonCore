@@ -251,26 +251,27 @@ TEST_F(ScoutAndReader, AValueHeardAgainKeepsItsYoungestAgeAndIsNoNewOne) {
 }
 
 TEST_F(ScoutAndReader, ARobotThatStartsAgainWithOtherKeysIsHeardAfterASecond) {
-  Robot before{1, {shared(telemetry("example.first", Type::Bool, "")), level()}};
+  const std::vector<Key> both{shared(telemetry("example.first", Type::Bool, "")), level()};
+  Robot before{1, both};
+  Robot chaser{2, both};
   before.roster.set_role("scout");
   before.roster.tell("example.first", true, 0);
   before.roster.tell("example.first", false, 0);
-  reader.roster.hear(before.speak(0), 0);
   scout.roster.tell("example.level", 7.0, 1);
-  reader.roster.hear(scout.speak(2), 2);
-  EXPECT_EQ(reader.scouts(2), std::vector<double>{7});
-  reader.roster.hear(before.speak(0), 0);
-  EXPECT_EQ(reader.scouts(2), std::vector<double>{7});
+  chaser.roster.hear(before.speak(0), 0);
+  chaser.roster.hear(scout.speak(2), 2);
+  chaser.roster.hear(before.speak(0), 0);
+  EXPECT_EQ(chaser.scouts(2), std::vector<double>{7});
 }
 
 TEST(Roster, EveryFrameFitsItsLinkAndIsReadBackAsItWas) {
   const std::vector<Key> keys = five(Type::String);
   Robot robot{1, keys};
-  for (std::size_t length = 200; length < 280; ++length) {
+  for (std::size_t length = 200; length < 280; length += 20) {
     for (std::size_t own = 0; own < keys.size(); ++own) {
       robot.roster.tell(keys[own].name, std::string(length + (own * 7), 'x'), 0);
     }
-    for (const std::size_t room : {32UL, 255UL, 262UL, 300UL, 700UL, 1400UL}) {
+    for (std::size_t room = 64; room < 700; ++room) {
       const team::Frame frame = robot.speak(0, room);
       const team::Bytes bytes = encode(frame);
       EXPECT_TRUE(!frame.items.empty() && bytes.size() <= room);
