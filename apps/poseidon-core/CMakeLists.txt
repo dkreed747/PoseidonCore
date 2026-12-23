@@ -225,6 +225,30 @@ set_tests_properties(poseidon_core_runs_the_io_named_sim PROPERTIES
 set_tests_properties(poseidon_core_runs_the_io_named_twin PROPERTIES
   PASS_REGULAR_EXPRESSION "io sim is loaded but does not run.*mission succeeded")
 
+foreach(seconds .nan 0 -5)
+  file(WRITE ${twin}/limit${seconds}.yaml "twin: {}\ncore: { max_seconds: ${seconds} }\n")
+  add_test(NAME poseidon_core_refuses_a_time_limit_of_${seconds}
+    COMMAND poseidon-core ${twin}/ready.yaml limit.csv ${twin}/limit${seconds}.yaml)
+  set_tests_properties(poseidon_core_refuses_a_time_limit_of_${seconds} PROPERTIES
+    ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins"
+    PASS_REGULAR_EXPRESSION "core setting 'max_seconds' must be above 0")
+endforeach()
+
+file(WRITE ${twin}/served.yaml
+  "twin: {}\ncore: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, max_seconds: 60, restart: banana }\n")
+add_test(NAME poseidon_core_names_the_settings_a_headless_flight_does_not_use
+  COMMAND poseidon-core ${twin}/ready.yaml served.csv ${twin}/served.yaml)
+set_tests_properties(poseidon_core_names_the_settings_a_headless_flight_does_not_use PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins" PASS_REGULAR_EXPRESSION
+  "do nothing in a headless flight: 'id', 'name', 'restart'\n.*mission succeeded")
+file(WRITE ${twin}/headless.yaml
+  "twin: {}\ncore: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, authority: nowhere.yaml, track: [nav.where], real_time: true, number: 3 }\n")
+add_test(NAME poseidon_core_names_the_settings_a_served_core_does_not_use
+  COMMAND poseidon-core ${twin}/headless.yaml)
+set_tests_properties(poseidon_core_names_the_settings_a_served_core_does_not_use PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins" PASS_REGULAR_EXPRESSION
+  "do nothing in a Core that serves the API: 'track', 'real_time'\nthe core setting 'number' does nothing without 'links'\n.*'authority' names no file")
+
 set(beat ${CMAKE_CURRENT_BINARY_DIR}/beat)
 add_library(beat_plugin MODULE tests/beat_plugin.cpp)
 target_link_libraries(beat_plugin PRIVATE Poseidon::forge)
