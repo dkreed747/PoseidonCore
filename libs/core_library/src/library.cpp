@@ -8,7 +8,6 @@
 #include <iterator>
 #include <limits>
 #include <ranges>
-#include <regex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -310,9 +309,8 @@ std::expected<Revision, std::string> MissionLibrary::resolve(const std::string& 
       }
     }
   }
-  static const std::regex kWhole{"[^@]+@[0-9a-f]{64}"};
-  if (fit.empty() && std::regex_match(type, kWhole)) {
-    fit.push_back({.name = name, .hash = from_hex(type.substr(name.size() + 1))});
+  if (const auto whole = revision_of(type); fit.empty() && whole) {
+    fit.push_back(*whole);
   }
   if (fit.size() == 1) {
     return fit.front();

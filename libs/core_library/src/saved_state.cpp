@@ -1,7 +1,6 @@
 #include "poseidon/core/saved_state.hpp"
 
 #include <chrono>
-#include <cstddef>
 #include <exception>
 #include <expected>
 #include <filesystem>
@@ -43,20 +42,6 @@ void refuse_unless(bool same, const std::string& name) {
         "again first",
         name)};
   }
-}
-
-std::optional<Revision> revision_of(const std::string& key) {
-  constexpr std::size_t kDigits = 64;
-  Revision revision{.name = std::string{tree_name(key)}, .hash = {}};
-  if (revision.name != key) {
-    const std::string digits = key.substr(revision.name.size() + 1);
-    if (digits.size() != kDigits ||
-        digits.find_first_not_of("0123456789abcdef") != std::string::npos) {
-      return std::nullopt;
-    }
-    revision.hash = from_hex(digits);
-  }
-  return revision.name.empty() ? std::nullopt : std::optional{revision};
 }
 
 void write(const std::filesystem::path& file, const std::string& text) {

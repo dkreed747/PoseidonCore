@@ -446,6 +446,19 @@ std::optional<PeerKey> peer_key(std::string_view name) {
                  .key = std::string{name.substr(dot + 1)}};
 }
 std::string_view tree_name(std::string_view key) { return key.substr(0, key.find('@')); }
+std::optional<Revision> revision_of(const std::string& key) {
+  constexpr std::size_t kDigits = 64;
+  Revision revision{.name = std::string{tree_name(key)}, .hash = {}};
+  if (revision.name != key) {
+    const std::string digits = key.substr(revision.name.size() + 1);
+    if (digits.size() != kDigits ||
+        digits.find_first_not_of("0123456789abcdef") != std::string::npos) {
+      return std::nullopt;
+    }
+    revision.hash = from_hex(digits);
+  }
+  return revision.name.empty() ? std::nullopt : std::optional{revision};
+}
 
 std::map<std::string, Type, std::less<>> world_keys(const Registry& registry) {
   std::map<std::string, Type, std::less<>> world;

@@ -1524,16 +1524,20 @@ class HungDisk {
   std::fstream freed_;
 };
 
-TEST_F(RestartTest, ALiveEditIsAnsweredOnceTheRecordNamesNoRevision) {
+TEST_F(RestartTest, TheRecordNamesNoRevisionOnceTheMissionHasLiveEdits) {
   fly();
   EXPECT_EQ(recorded(), "0 " + newest("route"));
+  EXPECT_TRUE(edit(library_id("route"), {set("3", target(14))}, 1).live());
+  EXPECT_EQ(recorded(), "0 route");
+}
+
+TEST_F(RestartTest, ALiveEditIsAnsweredOnceItIsOnRecord) {
+  fly();
   HungDisk disk;
   const auto asked = std::chrono::steady_clock::now();
   EXPECT_TRUE(edit(library_id("route"), {set("3", target(14))}, 1).live());
   EXPECT_GT(std::chrono::steady_clock::now() - asked, 500ms);
   disk.answer("0 route\n");
-  state_where([](const msg::Summary&) { return recorded() == "0 route"; });
-  EXPECT_EQ(recorded(), "0 route");
 }
 
 // The count of restarts is on the disk before the fallback tree flies, however long that takes. If

@@ -213,8 +213,8 @@ class Engine final {
   // By nodes that run, or have ended in this tick. Two may hold one key: a branch that came first
   // took it, and the node that had it may yet run on.
   std::vector<Held> held_;
-  Mission mission_;  // changed by enter alone
-  Progress left_;    // of the last mission, if it failed
+  Mission mission_;
+  Progress left_;  // of the last mission, if it failed
   Tree fallback_;
   std::vector<Live> ready_;  // the fallback tree's nodes, made before a mission starts
   double time_limit_ = std::numeric_limits<double>::infinity();
