@@ -17,7 +17,6 @@
 namespace {
 using namespace poseidon;
 
-// A link that is spoken over by hand.
 struct Wire : Link {
   Wire(Mesh& core, Settings settings) : mesh{&core}, given{std::move(settings)} {}
   [[nodiscard]] Capacity capacity() const override { return can; }
@@ -41,7 +40,16 @@ struct TeamTest : testing::Test {
         registry, links,
         team::Self{
             .number = number, .id = Id{.bytes = {number}}, .name = "auv" + std::to_string(number)},
-        [this](const std::string& line) { log.push_back(line); });
+        [this](const std::string& line) { log.push_back(line); }, [this] { return now; });
+  }
+  void share_a_level() {
+    registry.add(IoManifest{.name = "fake",
+                            .description = "",
+                            .telemetry = {shared(telemetry("example.level", Type::Float, "", 5))},
+                            .commands = {},
+                            .make = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
+                              return std::make_unique<Io>();
+                            }});
   }
   std::string refusal(const Settings& links) {
     try {
@@ -51,11 +59,12 @@ struct TeamTest : testing::Test {
     }
     return "";
   }
+  double now = 0;
   Registry registry;
   std::vector<Wire*> wires;
   std::vector<std::string> log;
 };
-// A link whose threads speak and listen from its first instant to its last.
+
 struct Busy : Link {
   explicit Busy(Mesh& core) {
     for (std::jthread& thread : threads) {
@@ -90,17 +99,11 @@ TEST_F(TeamTest, HearsARobotOverTheLinkItSpeaksOn) {
   EXPECT_EQ(one->heard("rf").size(), 1);
   EXPECT_TRUE(one->heard("rf").contains(2));
   EXPECT_TRUE(one->heard("sound").empty());
-  EXPECT_EQ(log, (std::vector<std::string>{"robot 2 is auv2", "link rf: hears robot 2"}));
+  EXPECT_EQ(log, (std::vector<std::string>{"link rf: hears robot 2", "robot 2 is auv2"}));
 }
 
 TEST_F(TeamTest, AValueCrossesALinkWithItsTimeOnTheWay) {
-  registry.add(IoManifest{.name = "fake",
-                          .description = "",
-                          .telemetry = {shared(telemetry("example.level", Type::Float, "", 5))},
-                          .commands = {},
-                          .make = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
-                            return std::make_unique<Io>();
-                          }});
+  share_a_level();
   Wire::can.air_s = 60;
   const auto one = make({{"rf", kWire}});
   const auto two = make({{"rf", kWire}}, 2);
@@ -115,9 +118,8 @@ TEST_F(TeamTest, AValueCrossesALinkWithItsTimeOnTheWay) {
 
 TEST_F(TeamTest, SaysOnceWhatItCannotUse) {
   const auto one = make({{"rf", kWire}});
-  wires[0]->mesh->hear(wires[0]->mesh->next_frame());  // its own echo
-  wires[0]->mesh->hear(std::vector<std::byte>(9));     // noise
-  // From robot 3, and whole, but larger than any link carries.
+  wires[0]->mesh->hear(wires[0]->mesh->next_frame());
+  wires[0]->mesh->hear(std::vector<std::byte>(9));
   const auto huge = team::encode(team::Frame{
       .sender = 3,
       .count = 1,
@@ -130,46 +132,50 @@ TEST_F(TeamTest, SaysOnceWhatItCannotUse) {
                                       "link rf: got 9 bytes that are no frame of this version"}));
 }
 
-TEST_F(TeamTest, MeasuresLossFromTheCounterAlsoWhereItTurnsOver) {
+TEST_F(TeamTest, ARobotThatWasLostComesBackWithItsLossAndASilentLinkIsNoticed) {
   const auto one = make({{"rf", kWire}});
   const auto two = make({{"rf", kWire}}, 2);
-  const auto send = [this](int frames, int each) {  // of which only every `each`th arrives
-    for (int sent = 1; sent <= frames; ++sent) {
-      const auto frame = wires[1]->mesh->next_frame();
-      if (sent % each == 0) {
-        wires[0]->mesh->hear(frame);
-        wires[0]->mesh->hear(frame);  // twice is once
-      }
-    }
-  };
-  send(600, 1);
-  EXPECT_EQ(one->heard("rf").at(2).loss, 0);
-  send(600, 2);
-  EXPECT_NEAR(one->heard("rf").at(2).loss, 0.5, 0.03);
-  send(50, 1);
-  EXPECT_LT(one->heard("rf").at(2).loss, 0.01);
-}
-
-TEST_F(TeamTest, TakesALateFrameOrARobotThatBeganAgainForNoLoss) {
-  const auto one = make({{"rf", kWire}});
-  const auto hear = [this](std::uint8_t count) {
-    wires[0]->mesh->hear(team::encode(team::Frame{.sender = 2, .count = count, .items = {}}));
-  };
-  const auto loss = [&one] { return one->heard("rf").at(2).loss; };
-  for (int count = 0; count < 260; ++count) {
-    hear(static_cast<std::uint8_t>(count));
+  for (int frame = 0; frame < 100; ++frame) {
+    now += 1;
+    static_cast<void>(wires[1]->mesh->next_frame());
+    wires[0]->mesh->hear(wires[1]->mesh->next_frame());
+    one->look_for_lost();
   }
-  hear(3 - 16);  // the count is at 3
-  hear(4);
-  EXPECT_EQ(loss(), 0);
-  hear(4 - 17);  // too far back to be late, so it counts on from there
-  hear(4 - 16);
-  EXPECT_EQ(loss(), 0);
-  hear(4 - 14);  // one was missed
-  EXPECT_NEAR(loss(), 0.09, 1e-9);
+  const double before = one->heard("rf").at(2).loss();
+  now += 60;
+  one->look_for_lost();
+  one->look_for_lost();
+  EXPECT_TRUE(one->heard("rf").empty());
+  wires[0]->mesh->hear(wires[1]->mesh->next_frame());
+  EXPECT_NEAR(one->heard("rf").at(2).loss(), before, 0.1);
+  EXPECT_EQ(log, (std::vector<std::string>{"link rf: hears robot 2", "robot 2 is auv2",
+                                           "link rf: no longer hears robot 2",
+                                           "link rf: hears robot 2"}));
 }
 
-// What ThreadSanitizer is for.
+TEST_F(TeamTest, ARobotThatSendsWithoutEndIsHeardOnlyInPart) {
+  share_a_level();
+  const auto one = make({{"rf", kWire}});
+  const auto two = make({{"rf", kWire}}, 2);
+  two->tell_role("scout");
+  const auto level = [&one] {
+    return one->last_of({.role = "scout", .key = "example.level"}).at(0).value->as<double>();
+  };
+  two->tell("example.level", 7.0);
+  for (int frame = 0; frame < 1000; ++frame) {
+    wires[0]->mesh->hear(wires[1]->mesh->next_frame());
+  }
+  EXPECT_EQ(log.back(),
+            "link rf: robot 2 sends far more frames than the link has turns, so some are dropped");
+  EXPECT_EQ(log.size(), 3);
+  two->tell("example.level", 8.0);
+  wires[0]->mesh->hear(wires[1]->mesh->next_frame());
+  EXPECT_EQ(level(), 7);
+  now += 1;
+  wires[0]->mesh->hear(wires[1]->mesh->next_frame());
+  EXPECT_EQ(level(), 8);
+}
+
 TEST_F(TeamTest, ALinkCallsFromAnyThreadUntilItIsGone) {
   registry.add(LinkManifest{
       .name = "busy", .description = "", .make = [](Mesh& mesh, const Settings& /*settings*/) {
