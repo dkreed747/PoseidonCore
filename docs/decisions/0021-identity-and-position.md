@@ -30,10 +30,10 @@ flowchart LR
 | 6 | A role that nobody has | Logged, with the roles that were heard, so a misspelled one is not silent |
 | 7 | Reading a key of several peers | **D** A binding may name a role, beside "the newest" and "one peer": with two chasers, the newest position may be the wrong robot's. A mission can also read the latest of every robot, each with its role, because the freshest is not the only good one. That is the collection port of ADR 0002 (Q3) |
 
-Served today: the role in the mission file and in `execution/state`, and in the engine a binding that
-names a role, `$peer.scout.nav.geo_position` (row 7). The rest of rows 5a to 7 comes with the peers (#384,
-#50, #49, #192). A role gives no rights: who may command is ADR 0003, where a principal's role is
-another thing.
+Served today: the role in the mission file, in `execution/state` and in what a robot says over its
+links, and a binding that names a role, `$peer.scout.nav.geo_position`, which reads the newest (rows 5a
+to 7). The latest of every robot, and one that is named, come with #49. A role gives no rights: who may
+command is ADR 0003, where a principal's role is another thing.
 
 ## Where a robot is
 
