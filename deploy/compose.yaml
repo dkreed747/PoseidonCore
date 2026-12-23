@@ -15,10 +15,12 @@ services:
     # serves a surface vehicle, and PLATFORM=holoocean.yaml flies a HoloOcean vehicle instead of the
     # simulator: see plugins/holoocean/README.md.
     command: ["/etc/poseidon/${PLATFORM:-platform.yaml}"]
-    # The Core ends itself when its tick hangs. This brings it back, and it then flies the
-    # fallback tree if a mission was interrupted. Five tries, so a Core that cannot start (a bad
-    # platform file, a plugin that always hangs) does not loop forever.
-    restart: on-failure:5
+    # The Core ends itself when its tick hangs. This brings it back, after a reboot too, until you
+    # stop it. It then flies the fallback tree if a mission was interrupted, and it counts its
+    # restarts itself: see `state` in config/platform.yaml. No limit here, as Docker would count
+    # over the container's life, and a long mission would end with no Core. A Core that cannot start
+    # (a bad platform file) says why in the log and tries again, in the end once a minute.
+    restart: unless-stopped
     environment:
       ZENOH_CONFIG: /etc/poseidon/core.json5
     ports: ["7447:7447"]
