@@ -26,7 +26,7 @@ constexpr const char* kMissionFull =
     "out";
 
 constexpr const char* kWholeFull =
-    "the keys, ports and paths take more than 4 MiB with subtrees written out\n";
+    "the keys, ports, paths and faults take more than 4 MiB with subtrees written out\n";
 
 struct Leg : Action {
   Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
