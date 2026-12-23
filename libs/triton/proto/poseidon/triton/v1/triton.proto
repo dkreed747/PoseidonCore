@@ -81,7 +81,6 @@ message GetIdentityReply {
   uint32 forge_abi_version = 7;
   uint32 boot = 8;              // differs after every Core start
   fixed64 type_table_hash = 9;  // catalog/types has the types it is of
-  fixed64 schema_hash = 10;
 }
 
 // catalog/nodes: every node type a tree can use, saved subtrees included.

@@ -11,7 +11,6 @@
 #include <utility>
 #include <vector>
 
-#include "poseidon/triton/schema.hpp"
 #include "poseidon/triton/values.hpp"
 #include "poseidon/version.hpp"
 
@@ -67,7 +66,6 @@ Catalog::Catalog(const Registry& registry, const MissionLibrary& library, const 
   whoami_.set_participant_id(uuid_bytes(identity.id));
   whoami_.set_participant_name(identity.name);
   whoami_.set_core_version(std::string{version()});
-  whoami_.set_schema_hash(triton::schema_hash(*msg::GetIdentityReply::descriptor()->file()));
   whoami_.set_forge_abi_version(kForgeAbi);
   whoami_.set_type_table_hash(type_hash(registry.types()));
   // The time of the start counts up across restarts, and needs no file to remember it.

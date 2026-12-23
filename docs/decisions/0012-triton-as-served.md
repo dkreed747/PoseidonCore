@@ -28,7 +28,7 @@ sequenceDiagram
 | 4 | A node on the wire is named by its path, `8/3` (ADR 0005, row 26). Empty means "no node" | `active_node` must tell "nothing runs" from "the root runs", and a fault can name no node |
 | 5 | A mission change to `RUNNING`, or with cause `FALLBACK`, voids every node status a reader holds and comes before the new tree's first status. So does a gap in the sequence numbers | Statuses restart with every tree |
 | 6 | The tests read the file's own descriptors: header first, a reply for every request, enum values prefixed, 0 unspecified, summary tags of one byte | They hold for a later addition without being edited |
-| 25 | `schema_hash` in `catalog/identity` is the FNV-1a hash of `triton.proto` as Protobuf holds it: names, numbers, types, labels and order, not comments. The counted `schema_revision`, field 6, is gone, and a client built for it reads 0. A client built for the hash reads 0 from an older Core | Two PRs that both changed the schema queued for the next number. A hash says "different" and not "newer", and no client of ours ever read the number. A client that needs a field looks whether it is set |
+| 25 | `catalog/identity` has no number for the schema. `schema_revision`, field 6, is gone, and a client built with it reads 0 | Nothing read it, and PRs that changed the schema queued to count it up. A hash of `triton.proto` in its place was built and tried (#381): it worked, and nothing would read that either. It can come back with its first reader |
 
 ## The server
 

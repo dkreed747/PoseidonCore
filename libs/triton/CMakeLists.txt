@@ -10,11 +10,11 @@ target_compile_options(triton PRIVATE -w)
 set_target_properties(triton PROPERTIES CXX_CLANG_TIDY "")
 
 # Its own target, so that only protoc's code goes unlinted.
-add_library(triton_values STATIC src/schema.cpp src/values.cpp)
+add_library(triton_values STATIC src/values.cpp)
 add_library(Poseidon::triton_values ALIAS triton_values)
 target_include_directories(triton_values PUBLIC include)
 target_link_libraries(triton_values PUBLIC Poseidon::triton Poseidon::forge)
 
-add_executable(triton_tests tests/schema_test.cpp tests/triton_test.cpp tests/values_test.cpp)
+add_executable(triton_tests tests/triton_test.cpp tests/values_test.cpp)
 target_link_libraries(triton_tests PRIVATE Poseidon::triton_values GTest::gtest_main)
 gtest_discover_tests(triton_tests)
