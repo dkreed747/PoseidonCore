@@ -699,8 +699,8 @@ struct Recorder {
         if (moved->from != Phase::Idle) {
           report(now, *moved);
         }
-      } else {
-        std::cerr << "fault at " << now << " s: " << std::get<Fault>(event).what << '\n';
+      } else if (const auto* fault = std::get_if<Fault>(&event)) {
+        std::cerr << "fault at " << now << " s: " << fault->what << '\n';
       }
     }
     track << now;

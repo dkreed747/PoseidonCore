@@ -63,7 +63,10 @@ struct PhaseChanged {
 };
 // The running mission took an edit. Node indexes in later events are the edited tree's.
 struct Edited {};
-using Event = std::variant<StatusChanged, KeyWritten, Fault, PhaseChanged, Edited>;
+struct Visited {
+  std::vector<bool> by_node;
+};
+using Event = std::variant<StatusChanged, KeyWritten, Fault, PhaseChanged, Edited, Visited>;
 // Called once at the end of every tick, on the tick thread, so it must not block.
 using EventSink = std::function<void(double now, const std::vector<Event>& events)>;
 

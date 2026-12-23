@@ -483,6 +483,12 @@ Status Engine::tick_root() {
   if (status == Status::Failure && missed_) {
     events_.emplace_back(*missed_);
   }
+  Visited visited;
+  visited.by_node.reserve(live_.size());
+  for (const Live& live : live_) {
+    visited.by_node.push_back(live.ticked == board_.tick());
+  }
+  events_.emplace_back(std::move(visited));
   return status;
 }
 
