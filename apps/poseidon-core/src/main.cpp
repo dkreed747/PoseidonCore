@@ -819,13 +819,13 @@ void serve(const Registry& loaded, const Library& library,
   // The fallback tree uses the hand-written subtrees only, not what was saved.
   const Tree fallback = configure(engine, config, registry, library, path).tree;
   const auto folder = state_folder(config, path);
-  std::optional<FolderStore> store;
+  std::optional<SavedFiles> saved;
   if (folder) {
-    store.emplace(*folder / "library");
+    saved.emplace(*folder);
   }
   const bool wait = waits(config);
   RestartRecord record{folder ? *folder / "interrupted" : std::filesystem::path{}};
-  MissionLibrary missions{registry, library, store ? &*store : nullptr, refused_files};
+  MissionLibrary missions{registry, library, saved ? &*saved : nullptr, refused_files};
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
   }

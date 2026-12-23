@@ -70,103 +70,75 @@ class FolderStore : public Store {
   std::uint64_t bytes_kept_free_;
 };
 
-// Adds the type of each node at or below this one.
-void collect(const NodeDef& node, std::set<std::string>& types);
-
-// Why the tree does not work by itself, or nothing. One with an interface is held to it with its
-// ports as keys: its inputs are written by whoever runs it. An optional input counts as given, so
-// it may be passed on to a port that needs a value: the use or the start that leaves it out is the
-// one refused. `trees` has what its nodes are pinned to.
 std::vector<std::string> mistakes(const TreeDef& def, const Library& trees,
                                   const Registry& registry);
-
-// Why no tree can be saved under this name, or nothing. The name is part of a file's name and of a
-// revision's key, and a node type's would hide that node.
 std::string misnamed(const std::string& name, const Registry& registry);
 
-// The saved trees of a Core. A revision's hash is of its mission file as `save` writes it: SHA-256.
-// So a file proves its own hash, on any Core and whatever its plugins. Only what compiled
-// has a hash, but the store may have it from a Core with other plugins: a start compiles it again.
 class MissionLibrary {
  public:
-  // Reads the store, then saves each of `files`, the trees someone put in a folder by hand. While
-  // a file is there, its name means that file, so an older one put back is the newest again. Only
-  // what `save` put over that very file stays the newest, until someone changes the file. One
-  // that does not compile is listed without a hash, so a start by its name says why. A name whose
-  // file is gone means nothing, unless a client saved over the file: its revisions stay and are
-  // named by their hashes, and the name is back when the file is. A store
-  // that cannot be read or written stops nothing: see report. Without a store the trees last as
-  // long as this. The registry and the store must outlive it.
-  MissionLibrary(const Registry& registry, const Library& files, Store* store = nullptr,
+  MissionLibrary(const Registry& registry, const Library& hand_written, SavedFiles* saved = nullptr,
                  const std::map<std::string, std::string>& refused_files = {});
 
-  // Saves a mission file, or says every reason it cannot be. The tree is pinned: see pin. Then it
-  // must compile, in at most 64 KiB, and is the newest of its name. Throws what the
-  // store throws, and then this library is as it was.
   std::expected<Revision, std::vector<std::string>> save(std::string_view file);
   bool remove(const std::string& name);
-  // Whether there is a store, so that what is saved outlives the Core.
-  [[nodiscard]] bool keeps() const { return store_ != nullptr; }
-  // Makes each node that names a subtree name one revision of it: the newest for a bare name, and
-  // the one it fits for the first digits of a hash. Writes each literal as its port's type has it,
-  // so `2` and `2.0` for a float are one tree. Returns why a name fits no revision, or several, or
-  // one that is not saved.
-  std::vector<std::string> pin(NodeDef& node) const;
-
-  // Every tree in name order, the revisions of a name newest first.
-  [[nodiscard]] std::vector<Revision> list() const;
-  // Every tree by its revision's key, for `expand` once a mission is pinned.
-  [[nodiscard]] const Library& trees() const { return trees_; }
-  // Why a node at or below this one names nothing though it once did, or nothing.
-  [[nodiscard]] std::string gone(const NodeDef& node) const;
-  // Why this name cannot be deleted before the Core starts again, or nothing: a hand-written file
-  // has or uses it, or this start could not read the store.
   [[nodiscard]] std::string undeletable(const std::string& name) const;
-  [[nodiscard]] bool deleted(const std::string& name) const { return deleted_.contains(name); }
-  // Whether the bare name means this revision.
+
+  [[nodiscard]] bool keeps() const { return saved_ != nullptr; }
+  [[nodiscard]] std::vector<Revision> list() const;
+  [[nodiscard]] bool lists(const Revision& revision) const;
   [[nodiscard]] bool newest(const Revision& revision) const;
-  // Whether it is what the hand-written file of its name holds.
   [[nodiscard]] bool by_hand(const Revision& revision) const;
-  // The newest tree of each name that means one.
+  [[nodiscard]] bool subtree(const Revision& revision) const;
   [[nodiscard]] std::optional<std::map<std::string, std::vector<Port>>> interfaces(
       std::chrono::steady_clock::time_point until) const;
-  // The tree a node's type names, as `pin` reads it, or null.
+
   [[nodiscard]] const TreeDef* find(const std::string& type) const;
-  // The mission file of a revision that `save` returned, byte for byte what its hash is of.
-  [[nodiscard]] const std::string& file(const Revision& revision) const;
-  [[nodiscard]] const std::string* file(const std::string& hash) const;
-  // What the constructor left out, could not do, or did in place of what was the newest.
+  [[nodiscard]] std::expected<const TreeDef*, std::string> load(const Revision& revision) const;
+  [[nodiscard]] const Library& trees() const { return trees_; }
+  std::vector<std::string> pin(NodeDef& node) const;
+  [[nodiscard]] std::string gone(const NodeDef& node) const;
+  [[nodiscard]] std::expected<std::string, std::string> file(const std::string& hash) const;
+
   [[nodiscard]] const std::vector<std::string>& report() const { return report_; }
 
  private:
-  // `room` is how many bytes of literals it may still write. At 0 it leaves the rest as they are.
-  std::vector<std::string> pin(NodeDef& node, std::size_t& room) const;
+  struct Name {
+    NameRecord record;
+    std::string gone;
+    std::string damaged;
+  };
   struct Saved {
     TreeDef def;
     std::string file;
     Revision revision;
   };
+  struct HandWritten {
+    std::string hash;
+    std::string holds;
+  };
+
+  void read_names();
+  void take(const Library& files, const std::string& name, std::set<std::string>& seen);
   [[nodiscard]] std::expected<Saved, std::vector<std::string>> canonical(TreeDef& def,
                                                                          std::size_t most) const;
-  [[nodiscard]] std::expected<std::string, std::string> resolve(const std::string& type) const;
-  void read_store();
-  void take(const Library& files, const std::string& name, std::set<std::string>& seen);
-  void add(const Saved& saved);
+  [[nodiscard]] std::expected<Revision, std::string> resolve(const std::string& type) const;
+  std::vector<std::string> pin(NodeDef& node, std::size_t& room) const;
+  void write(const Saved& tree, const NameRecord& record);
+  void refuse_if_changed(const std::string& name) const;
+  void add(const Saved& tree, NameRecord record);
+  [[nodiscard]] NameRecord with_newest(const Saved& tree, NameRecord::From from,
+                                       const std::string& over) const;
 
   const Registry* registry_;
-  Store* store_;
-  bool unread_ = false;  // the store may hold trees that are not here, and what they are pinned to
-  Library trees_;
-  std::map<std::string, std::string> files_;    // by key
-  std::map<std::string, std::string> by_hand_;  // the hash of each hand-written file, by name
-  std::map<std::string, std::string> used_;     // by what a hand-written file uses: its name
-  std::map<std::string, std::string> may_use_;
-  std::map<std::string, std::string> holds_;   // the hash of the tree each of them holds, by name
-  std::map<std::string, Store::Kept> stored_;  // the newest of each name in the store, by name
-  // By name, newest first. An empty one is the hand-written file, if it does not compile.
-  std::map<std::string, std::vector<std::string>, std::less<>> hashes_;
-  std::set<std::string, std::less<>> nameless_;  // those of hashes_ whose bare name means nothing
-  std::set<std::string, std::less<>> deleted_;
+  SavedFiles* saved_;
+  std::string unread_;
+  std::map<std::string, NameRecord> on_disk_;
+  std::map<std::string, Name, std::less<>> names_;
+  std::map<std::string, HandWritten> hand_written_;
+  std::map<std::string, std::string> used_by_;
+  std::map<std::string, std::string> maybe_used_by_;
+  std::map<std::string, std::string> unsaved_;
+  mutable Library trees_;
   std::vector<std::string> report_;
 };
 

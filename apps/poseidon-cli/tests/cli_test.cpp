@@ -296,7 +296,7 @@ TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
 
 TEST_F(CliTest, KeepsEveryRevisionOfAMissionAndStartsAnyOfThem) {
   take();
-  std::filesystem::remove_all(CLI_DIR "/state/library");
+  std::filesystem::remove_all(CLI_DIR "/state/names");
   for (const char* trees : {CLI_DIR "/trees", CLI_DIR "/trees/again"}) {
     core.reset();
     setenv("POSEIDON_TREES", trees, 1);
@@ -447,7 +447,7 @@ TEST_F(CliTest, SavesAMissionAndStartsIt) {
   EXPECT_EQ(poseidon("save " CLI_DIR "/trees/hop.yaml")
                 .second.find("poseidon: auv1: refused, not writable"),
             0);
-  std::filesystem::remove_all(CLI_DIR "/state/library");
+  std::filesystem::remove_all(CLI_DIR "/state/names");
   core.reset();
   core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
   take();
@@ -506,7 +506,7 @@ root: { type: LocalLoiter, ports: { center: { north: 1, east: 1 }, depth: "$deep
 TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
   await("state", "idle");
   const std::string trees = CLI_DIR "/trees/gone";
-  std::filesystem::remove_all(CLI_DIR "/state/library");
+  std::filesystem::remove_all(CLI_DIR "/state/names");
   std::filesystem::remove_all(trees);
   std::filesystem::create_directory(trees);
   setenv("POSEIDON_TREES", trees.c_str(), 1);
@@ -563,7 +563,7 @@ TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
 TEST_F(CliTest, StartsNoOlderRevisionOfAFileThatIsNoTree) {
   take();
   const std::string trees = CLI_DIR "/trees/typo";
-  std::filesystem::remove_all(CLI_DIR "/state/library");
+  std::filesystem::remove_all(CLI_DIR "/state/names");
   std::filesystem::remove_all(trees);
   std::filesystem::create_directory(trees);
   setenv("POSEIDON_TREES", trees.c_str(), 1);
