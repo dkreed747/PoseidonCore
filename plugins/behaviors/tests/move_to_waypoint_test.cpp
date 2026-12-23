@@ -40,6 +40,20 @@ TEST_F(MoveToWaypointNode, CommandsNothingOnceThePositionIsLost) {
 }
 // docs: end behavior
 
+TEST_F(MoveToWaypointNode, DrivesAfterATargetThatMovesAwayWhileItTurns) {
+  node.set("yaw", 3);
+  for (int move = 0; move < 3; ++move) {
+    node.set("target", LocalPosition2D{.north = 0.5});
+    EXPECT_EQ(node.tick(), Status::Running);
+    EXPECT_DOUBLE_EQ(node.get<double>("yaw_setpoint"), 3);
+    EXPECT_DOUBLE_EQ(node.get<double>("speed_setpoint"), 0);
+    node.set("target", LocalPosition2D{.north = 20});
+    EXPECT_EQ(node.tick(), Status::Running);
+    EXPECT_DOUBLE_EQ(node.get<double>("yaw_setpoint"), 0);
+    EXPECT_GT(node.get<double>("speed_setpoint"), 0);
+  }
+}
+
 TEST_F(MoveToWaypointNode, AYawInDegreesIsRefusedAndNotMisread) {
   EXPECT_EQ(direction(Value{90.0}), "in radians, from -2 pi to 2 pi");
   EXPECT_NE(direction(Value{std::numeric_limits<double>::quiet_NaN()}), "");

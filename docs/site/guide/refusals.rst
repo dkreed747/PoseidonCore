@@ -98,9 +98,10 @@ It says                                         Do
                                                 behavior a ``depth`` of no more. In the simulator it is the
                                                 setting ``max_depth``, 100 if left out
 ``a yaw at the target needs a vehicle``         This vehicle must move to turn. Leave the ``yaw`` out
-``the current carries the vehicle off``         It could not turn to its ``yaw`` in time, twice. Give
-                                                ``MoveToWaypoint`` a wider ``radius``, or leave the
-                                                ``yaw`` out
+``the vehicle leaves the target``               A warning. It coasts, or a current carries it, before it has
+                                                turned to its ``yaw``, and it drives back. Give
+                                                ``MoveToWaypoint`` a wider ``radius`` or less ``speed``,
+                                                and a ``Timeout``
 ``a speed of 5 m/s is too fast``                A warning. The vehicle drives at its top speed, which the
                                                 line says
 ``the vehicle cannot turn tight enough``        A warning. Give ``Loiter`` a larger ``radius``

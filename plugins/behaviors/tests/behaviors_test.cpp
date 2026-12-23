@@ -148,28 +148,36 @@ TEST_F(Behaviors, MoveToWaypointFacesItsYawOnArrivalInACurrent) {
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
 
-TEST_F(Behaviors, MoveToWaypointDrivesBackOnceThenFailsWhereTheCurrentLeavesNoTimeToTurn) {
+TEST_F(Behaviors, MoveToWaypointDrivesBackUntilItFacesItsYawAndWarnsOnce) {
   const LocalPosition2D target{.north = 30, .east = 0};
+  const std::vector<std::string> warning{
+      "the vehicle leaves the target before it has turned to its yaw, and drives back: a wider "
+      "radius gives it more time"};
+  int left = 0;
+  bool inside = false;
+  const auto count = [&] {
+    const bool now = range(target) <= 2;
+    left += static_cast<int>(inside && !now);
+    inside = now;
+  };
+  start("LocalMoveToWaypoint",
+        {{"target", target}, {"depth", 0.0}, {"yaw", kTurn / 2}, {"speed", 2.0}},
+        {{"current", Floats{-0.2, 0}}});
+  EXPECT_EQ(run(300, count), Status::Success);
+  EXPECT_EQ(left, 3);
+  EXPECT_NEAR(at<double>("nav.yaw"), kTurn / 2, 0.1);
+  EXPECT_EQ(faults, warning);
+
+  left = 0;
+  faults.clear();
   start("LocalMoveToWaypoint", {{"target", target}, {"depth", 0.0}, {"yaw", kTurn / 2}},
         {{"current", Floats{0, 0.5}}});
-  int carried_out = 0;
-  bool inside = false;
-  EXPECT_EQ(run(600,
-                [&] {
-                  const bool now = range(target) <= 2;
-                  carried_out += static_cast<int>(inside && !now);
-                  inside = now;
-                }),
-            Status::Failure);
-  EXPECT_EQ(carried_out, 2);
-  EXPECT_LT(ticks, 1200);
-  EXPECT_EQ(faults,
-            std::vector<std::string>{
-                "the current carries the vehicle off the target before it has turned to its "
-                "yaw: a wider radius gives it more time"});
+  EXPECT_EQ(run(300, count), Status::Running);
+  EXPECT_GT(left, 5);
+  EXPECT_EQ(faults, warning);
 }
 
-TEST_F(Behaviors, MoveToWaypointDrivesBackAsOftenAsTheDiveNeedsOnceItHasFacedItsYaw) {
+TEST_F(Behaviors, MoveToWaypointDoesNotWarnWhenItLeavesFacingItsYawWhileItDives) {
   start("LocalMoveToWaypoint",
         {{"target", LocalPosition2D{}}, {"depth", 50.0}, {"yaw", 0.0}, {"radius", 3.0}},
         {{"current", Floats{0, 0.1}}});

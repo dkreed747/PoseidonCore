@@ -87,7 +87,13 @@ A ``Global`` node takes a place as latitude and longitude, and a ``Local`` one a
 file has a ``geo_origin``.
 
 A ``yaw`` is the way the vehicle faces when it is there, and may be left out. It stops and turns, which takes
-a vehicle that can turn on the spot. A current carries it meanwhile, so give it a wider ``radius`` there.
+a vehicle that can turn on the spot. A current carries it meanwhile, and it drives back when it has left the
+``radius``. So in a current give it a wider one. This leg ends facing east:
+
+.. code-block:: yaml
+
+   type: LocalMoveToWaypoint
+   ports: { target: { north: 40, east: 20 }, depth: 3, radius: 5, yaw: 1.571 }
 
 To hold a place under water with a torpedo, take a ``Loiter``. Under a ``Drift`` it floats up when it stops, and
 dives again.

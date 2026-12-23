@@ -352,7 +352,7 @@ class MoveToWaypoint : public poseidon::Action {
       return Status::Success;
     }
     const double speed = pilot_.capped(ctx, speed_(ctx));
-    if (yaw && turns_here(leg.range, radius, faces)) {
+    if (yaw && turns_here(ctx, {.range = leg.range, .radius = radius}, faces)) {
       pilot_.stop(ctx, *yaw);
       return Status::Running;
     }
@@ -365,16 +365,17 @@ class MoveToWaypoint : public poseidon::Action {
   }
 
  private:
-  bool turns_here(double range, double radius, bool faces) {
-    if (*turning_ && range > radius && !faces) {
-      if (*carried_out_) {
-        throw std::runtime_error(
-            "the current carries the vehicle off the target before it has turned to its yaw: a "
-            "wider radius gives it more time");
-      }
-      *carried_out_ = true;
+  struct Nearness {
+    double range;
+    double radius;
+  };
+  bool turns_here(TickContext& ctx, const Nearness& near, bool faces) {
+    if (*turning_ && near.range > near.radius && !faces) {
+      pilot_.warn(ctx,
+                  "the vehicle leaves the target before it has turned to its yaw, and drives back: "
+                  "a wider radius gives it more time");
     }
-    *turning_ = range <= (*turning_ ? radius : radius / 2);
+    *turning_ = near.range <= (*turning_ ? near.radius : near.radius / 2);
     return *turning_;
   }
 
@@ -387,7 +388,6 @@ class MoveToWaypoint : public poseidon::Action {
   In<double> speed_{this, "speed", "m/s, kept between the vehicle's slowest and its top speed", 1.0,
                     above_zero};
   State<bool> turning_{this};
-  State<bool> carried_out_{this};
   Pilot pilot_{this};
 };
 
