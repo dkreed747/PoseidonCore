@@ -193,7 +193,7 @@ void MissionLibrary::forget_spare() {
 
 void MissionLibrary::read_store() {
   for (const Store::Kept& kept : store_->read()) {
-    const auto& [revision, text, over, namer] = kept;
+    const auto& [revision, text, over, namer, shut] = kept;
     if (namer == Store::Namer::Unsaved) {
       unsaved_.insert(revision.key());
       continue;
@@ -324,6 +324,12 @@ std::multimap<std::string, Revision> MissionLibrary::pinned_unseen() const {
   for (const Store::Kept& kept : store_ != nullptr ? store_->read() : std::vector<Store::Kept>{}) {
     if (files_.contains(kept.revision.key())) {
       continue;
+    }
+    if (kept.shut) {
+      throw NotNow{std::format(
+          "the file of {} in the library cannot be read, so this Core cannot tell what it needs. "
+          "Make it readable, or take it away",
+          kept.revision.key())};
     }
     // It may not parse here, so its pins are looked for in the text: a name, `@`, 64 hex digits.
     const std::string& text = kept.text;
@@ -596,9 +602,10 @@ MissionLibrary::Deleted MissionLibrary::remove(const std::string& name,
       }
       if (!files_.contains(needs.key())) {
         throw NotNow{std::format(
-            "{} needs {}, and this Core read neither when it started. Start the Core again first: "
-            "its log says what it leaves out, and why",
-            needs.key(), key)};
+            "{} needs {}, and this Core read neither when it started. If its log says what is "
+            "missing, bring that back, and start the Core again. Or take the file of '{}' out of "
+            "the library folder",
+            needs.key(), key, needs.name)};
       }
       throw NotNow{std::format("{} needs {}, which this Core cannot read. Delete '{}' first",
                                needs.key(), key, needs.name)};

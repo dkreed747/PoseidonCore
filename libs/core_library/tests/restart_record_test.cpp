@@ -35,14 +35,16 @@ TEST_F(RestartRecordTest, SaysWhatFliesForAsLongAsItFlies) {
   EXPECT_EQ(found(), Mission{});
   RestartRecord record{file};
   record.keep({.phase = Phase::Mission, .name = "survey the bay"}, 0);
-  EXPECT_EQ(record.settle(1min), "survey the bay");
+  record.settle(1min);
+  EXPECT_EQ(record.named(), "survey the bay");
   EXPECT_EQ(text(), "0 survey the bay\n");
   record.keep({.phase = Phase::Recovery, .name = "survey the bay", .restarts = 2}, 0);
   record.settle(1min);
   EXPECT_EQ(found().name, "survey the bay");
   EXPECT_EQ(found().restarts, 2);
   record.keep({}, 0);
-  EXPECT_EQ(record.settle(1min), "");
+  record.settle(1min);
+  EXPECT_EQ(record.named(), "");
   EXPECT_FALSE(std::filesystem::exists(file));
   EXPECT_FALSE(record.failing());
 }
@@ -83,7 +85,8 @@ TEST_F(RestartRecordTest, TriesAWriteThatFailedAgainUntilItSucceeds) {
   const std::filesystem::path in_the_way = folder / "saving.new";
   std::filesystem::create_directory(in_the_way);
   record.keep({.phase = Phase::Mission, .name = "route"}, 0);
-  EXPECT_EQ(record.settle(1min), std::nullopt);
+  record.settle(1min);
+  EXPECT_EQ(record.named(), std::nullopt);
   EXPECT_TRUE(record.failing());
   std::this_thread::sleep_for(1500ms);  // it fails once more
   EXPECT_TRUE(record.failing());

@@ -56,17 +56,24 @@ void RestartRecord::keep(Mission flying, double uptime) {
   changed_.notify_all();
 }
 
-std::optional<std::string> RestartRecord::settle(std::chrono::duration<double> patience) {
+bool RestartRecord::settle(std::chrono::duration<double> patience) {
   std::unique_lock lock{mutex_};
-  if (!changed_.wait_for(lock, patience, [this, last = asked_] { return written_ >= last; })) {
+  const bool in_time =
+      changed_.wait_for(lock, patience, [this, last = asked_] { return written_ >= last; });
+  if (!in_time) {
     failing_ = true;
   }
-  return failing_ || written_ != asked_ ? std::nullopt : std::optional{kept_.name};
+  return in_time;
 }
 
 bool RestartRecord::failing() {
   const std::scoped_lock lock{mutex_};
   return failing_;
+}
+
+std::optional<std::string> RestartRecord::named() {
+  const std::scoped_lock lock{mutex_};
+  return failing_ || written_ != asked_ ? std::nullopt : std::optional{kept_.name};
 }
 
 void RestartRecord::work(const std::stop_token& ended) {

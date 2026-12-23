@@ -40,12 +40,14 @@ class RestartRecord {
   // Makes the file say this, or removes it when nothing flies. Does not wait for the disk, and
   // tries again each second while it fails. `uptime` is the Core's, in seconds.
   void keep(Mission flying, double uptime);
-  // Returns once what was kept before is on the disk, or has failed to be, or this has passed.
-  // The mission that the file names now, empty for none, or nothing while the file is behind.
-  std::optional<std::string> settle(std::chrono::duration<double> patience);
+  // Returns once what was kept before is on the disk, or has failed to be, or this has passed: then
+  // it returns false.
+  bool settle(std::chrono::duration<double> patience);
   // Whether the file is behind what flies: the last write failed, or outlasted a `settle`. Ends
   // with the write that succeeds.
   [[nodiscard]] bool failing();
+  // The mission that the file names, empty for none. Nothing while the file is behind.
+  [[nodiscard]] std::optional<std::string> named();
 
  private:
   void work(const std::stop_token& ended);
