@@ -122,10 +122,13 @@ TEST_F(ZenohLinkTest, SendsNothingForASilentRobotAndGoesOnHearing) {
   const std::string endpoint = free_endpoint();
   const auto first = join(one, settings("listen", endpoint));
   const auto second = join(two, settings("connect", endpoint));
-  EXPECT_TRUE(soon([&] { return one.from(two) >= 10; }));
+  const auto turns = [this] {
+    const std::scoped_lock lock{one.mutex};
+    return one.asked.size();
+  };
+  EXPECT_TRUE(soon([&] { return turns() >= 10 && one.from(two) >= 10; }));
   {
     const std::scoped_lock both{one.mutex, two.mutex};
-    EXPECT_GE(one.asked.size(), 10);
     EXPECT_TRUE(two.heard.empty());
     one.is_silent = false;
   }
