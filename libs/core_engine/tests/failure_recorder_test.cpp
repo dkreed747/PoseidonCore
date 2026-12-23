@@ -353,7 +353,7 @@ TEST_F(FailureRecorderTest, ForgetsAStartWhoseTreeIsOverTheLimitWithTheNextTick)
   tick(60);
   tick(-1);
   ASSERT_TRUE(failure());
-  EXPECT_EQ(failure()->ticks.size(), 1);
+  ASSERT_EQ(failure()->ticks.size(), 1);
   EXPECT_EQ(failure()->before_first_tick.tree()->nodes.size(), 9002);
 }
 
