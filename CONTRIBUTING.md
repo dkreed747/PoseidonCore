@@ -34,10 +34,7 @@ flowchart LR
   so, one merge label, and `needs-human-approval` when it touches a contract's files
   (the list is in the script) or the rules (`.github/`, `cmake/rules.cmake`).
 - On a PR, clang-tidy reads what the PR reaches, and a PR of only docs builds nothing. Main checks
-  everything after each merge, so a PR can be green and main red.
-- A red main stops all merges: the status `Main is green` fails on every open PR. Look at the failed
-  run it links. If the failure is not the code's, run the failed jobs again. Otherwise fix it in a
-  PR with the label `fixes-main`, which is the only kind that merges until main is green.
+  everything after a merge, so a PR can be green and main red.
 - A deferred item built inside a larger PR is closed by that PR: `Closes #12, closes #31`.
 - A PR keeps no log. What it leaves behind has three places:
 
@@ -60,6 +57,16 @@ Each PR gets fresh reviewers that see the code and the issue, not the implemente
 
 - A reviewer sends work back at most 3 times. A fourth goes to Devon.
 - Only a reviewer merges, never the implementer.
+- Merge only when main's newest finished run is green, or when the PR fixes it. This shows it, and
+  only `success` counts:
+
+  ```sh
+  gh api 'repos/dkreed747/poseidoncore/actions/workflows/ci.yml/runs?branch=main&event=push' \
+    --jq 'first(.workflow_runs[] | select(.run_attempt > 1 or
+      (.status == "completed" and .conclusion != "cancelled"))) | .conclusion // .status, .html_url'
+  ```
+
+  If a red run is not the code's fault, run its failed jobs again.
 
 ## Classification
 
