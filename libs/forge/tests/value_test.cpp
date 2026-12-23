@@ -6,6 +6,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "poseidon/registry.hpp"
@@ -81,6 +82,10 @@ constexpr bool kListsEveryField =
     poseidon::detail::fields<T>() ==
     poseidon::detail::fields_listed<T>(poseidon_describe(static_cast<const T*>(nullptr)).members);
 static_assert(kListsEveryField<Leg> && !kListsEveryField<Detour>);
+// A field listed twice would hide one left out, as the number of them is right.
+static_assert(poseidon::detail::repeats(std::tuple{&Leg::x, &Leg::speed, &Leg::x}) &&
+              poseidon::detail::repeats(std::tuple{&Leg::to, &Leg::speed, &Leg::to}) &&
+              !poseidon::detail::repeats(std::tuple{&Leg::x, &Leg::y, &Leg::to, &Leg::from}));
 
 struct Forest {
   Tree oak;
