@@ -93,7 +93,7 @@ class Link {
 | --- | --- | --- |
 | 23 | What an author sees | **D** Peers are data that missions build on |
 | 24 | How | The key `team.peers`, a list of `team.Peer`: ID, name, role (ADR 0021), last heard, heard directly or through others, the path, mission state, who holds control. The path has `latency_s`, one way, and `throughput`, bytes/s of its slowest hop. Loss is counted in both |
-| 25 | Out of range | **D** Normal. A peer that goes silent stays in the list with its age. It raises no fault and fails no mission. What the robot then does is up to the mission's author: some robots do not care about peers, a swarm may work to keep them. An author who wants a silent peer to fail the mission marks the condition as a constraint (ADR 0006) |
+| 25 | Out of range | **D** Normal. A peer that goes silent stays in the list with its age. It raises no fault and fails no mission. What the robot then does is up to the mission's author: some robots do not care about peers, a swarm may work to keep them. An author who wants a silent peer to fail the mission asks for it in a condition (ADR 0006) |
 | 26 | Last known position | An ordinary shared topic, since the Core knows no positions. A value past its age still reads as unset, unless the binding asks for the last known one. Then it comes with its age |
 | 27 | Branching on a peer | `PeerReachable`, a condition in `plugins/standard`: a peer by name or by role (ADR 0021), with a setting for "heard directly" |
 | 28 | Two peers share one key | **D** A binding reads the newest, that of the one peer it names, or the newest from a role (ADR 0021 row 7). A collection port reads the latest of every peer, each with its role (ADR 0002 Q3) |

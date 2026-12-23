@@ -1,7 +1,7 @@
 # The demo: drive to a waypoint, drift there for four minutes, then survey the leg to a second
 # waypoint with the payload on, surface and loiter beside it.
 # DriftFor and LoiterFor are saved subtrees from the tree library, trees/.
-# PlatformReady guards all of it: asked every tick, it fails the mission the moment the platform
+# PlatformReady comes first: asked every tick, it fails the mission the moment the platform
 # takes control or the battery is down to its reserve. The Core then flies the fallback tree.
 poseidon: 1
 tree: demo

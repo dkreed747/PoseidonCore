@@ -257,8 +257,6 @@ struct ApiSide {
       }
     });
   }
-  // A stop needs neither the API thread nor a header: there is always a way to stop the robot. Only
-  // its reply does, which also says that a restart will not find the mission in flight.
   void declare_stop() {
     using Stop = api::Call<msg::StopMissionRequest, msg::StopMissionReply>;
     const std::string key = prefix + Stop::label().key();

@@ -177,8 +177,8 @@ seconds, and look:
 
 ``state`` says ``failed``, and under it ``a restart of the Core interrupted mission 'first': the fallback
 tree took over``. The line stays until you start a mission, and the log has it too. The mission does not
-go on where it was: the Core flies the fallback tree, which brings the vehicle home. Here that is over at
-once, because the simulated vehicle is a part of the Core and begins at home again.
+go on where it was: the Core flies the fallback tree, which tries to bring the vehicle home. Here that is
+over at once, because the simulated vehicle is a part of the Core and begins at home again.
 
 ===========================================  ===================================================
 After a restart                              You find
