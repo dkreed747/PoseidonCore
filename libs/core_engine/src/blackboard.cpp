@@ -1,22 +1,30 @@
 #include "poseidon/core/engine/blackboard.hpp"
 
+#include <format>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace poseidon {
 
 Blackboard::Blackboard(const Registry& registry) {
-  const auto add = [this](const std::vector<Key>& keys, Slot::Role role) {
+  std::vector<std::string_view> declared_by;
+  const auto add = [&](std::string_view name, const std::vector<Key>& keys, Slot::Role role) {
     for (const Key& key : keys) {
-      if (!index_.emplace(key.name, slots_.size()).second) {
-        throw std::invalid_argument("world key '" + key.name + "' is declared twice");
+      const auto [found, fresh] = index_.emplace(key.name, slots_.size());
+      if (!fresh) {
+        throw std::invalid_argument(
+            std::format("Io '{}' and Io '{}' both declare '{}', so only one of them can run. Name "
+                        "that one, and not the other, in the platform file",
+                        declared_by[found->second], name, key.name));
       }
       slots_.emplace_back(key, role);
+      declared_by.push_back(name);
     }
   };
   for (const IoManifest& manifest : registry.ios()) {
-    add(manifest.telemetry, Slot::Role::Telemetry);
-    add(manifest.commands, Slot::Role::Command);
+    add(manifest.name, manifest.telemetry, Slot::Role::Telemetry);
+    add(manifest.name, manifest.commands, Slot::Role::Command);
   }
 }
 
@@ -72,11 +80,11 @@ void Blackboard::advance(double now) {
   ++tick_;
   replaced_.clear();
 #ifndef NDEBUG
-  // A value that is not written again would keep its address, and a node that wrongly keeps a
-  // reference would pass its tests. In a debug build it moves, so AddressSanitizer finds the node.
   for (Slot& slot : slots_) {
     if (slot.value) {
-      slot.value = std::make_shared<const Stored>(slot.value->value());
+      auto moved_so_asan_catches_kept_references =
+          std::make_shared<const Stored>(slot.value->value());
+      slot.value = std::move(moved_so_asan_catches_kept_references);
     }
   }
 #endif

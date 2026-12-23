@@ -78,7 +78,7 @@ message GetIdentityReply {
   string participant_name = 3;
   reserved 4;  // kind, which became the role in execution/state
   string core_version = 5;
-  uint32 schema_revision = 6;  // counts the additions to v1
+  reserved 6;
   uint32 forge_abi_version = 7;
   uint32 boot = 8;              // differs after every Core start
   fixed64 type_table_hash = 9;  // catalog/types has the types it is of
@@ -151,7 +151,7 @@ message ListTypesRequest {
 message FieldSpec {
   string name = 1;
   TypeRef type = 2;
-  Value default_value = 3;  // what the field is in a value that leaves it out
+  Value default_value = 3;  // for a value that leaves it out. Not a number: required
 }
 message TypeDescriptor {
   string name = 1;                // `namespace.Name`
@@ -297,7 +297,8 @@ message Value {
     sint64 time_ns = 8;      // nanoseconds since the Unix epoch, UTC
     ValueList list_value = 9;
     // A struct: its fields' values in the order catalog/types lists them. A field that is left
-    // off the end, or sent as nothing when it is no optional, takes its default.
+    // off the end, or sent as nothing when it is no optional, takes its default, or is refused
+    // where that is not a number.
     ValueList struct_value = 10;
   }
 }

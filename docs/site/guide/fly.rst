@@ -98,5 +98,8 @@ It says                                              Do
                                                      Rename yours
 ``type 'winch.Cable' is already registered, where``  Another plugin describes it differently. The line names
                                                      the field and that plugin. Share one header
+``Io 'holoocean' and Io 'sim' both declare``         Two platforms are loaded, and no platform file says which
+                                                     flies. Name one in the file, or take the other's ``.so``
+                                                     out of ``deploy/plugins/``
 ``no saved tree is 'winch'``                         Copy it to ``deploy/trees/``, and restart the Core
 ===================================================  ==========================================================

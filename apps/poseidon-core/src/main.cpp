@@ -334,37 +334,35 @@ class Watchdog {
   std::jthread thread_;  // last, so it stops before what it reads
 };
 
-// The time of a flight, ten ticks a second. In real time a steady clock paces the ticks: tick n is
-// due n periods after this is made. If not, each is due at once, and the time is the tick count.
 class FlightClock {
  public:
   explicit FlightClock(bool real_time) : real_time_{real_time} {}
-  // In seconds. In real time a node sees the time its tick really began, so an age or a Timeout
-  // counts seconds, not ticks.
   [[nodiscard]] double now() const {
     return real_time_ ? std::chrono::duration<double>{Clock::now() - begin_}.count()
                       : static_cast<double>(tick_) * kTickSeconds;
   }
-  // Returns when the next tick is due.
   void wait() {
     ++tick_;
     if (real_time_) {
       std::this_thread::sleep_until(begin_ + tick_ * kPeriod);
     }
   }
-  // Call after each tick. One that ran past its period is reported, and the ticks it ran over are
-  // skipped: catching up would send a burst of commands built from one stale reading.
   void skip_missed(Engine& engine) {
-    const auto current = static_cast<std::int64_t>((Clock::now() - begin_) / kPeriod);
-    if (real_time_ && current > tick_) {
-      engine.fault(std::format("the tick overran its period: {} skipped", current - tick_));
-      tick_ = current;
+    if (const std::int64_t skipped = skip(); skipped > 0) {
+      engine.fault(std::format("the tick overran its period: {} skipped", skipped));
     }
   }
+  void skip_start() { skip(); }
 
  private:
   using Clock = std::chrono::steady_clock;
   static constexpr std::chrono::duration<double> kPeriod{kTickSeconds};
+
+  std::int64_t skip() {
+    const auto current = static_cast<std::int64_t>((Clock::now() - begin_) / kPeriod);
+    return real_time_ && current > tick_ ? current - std::exchange(tick_, current) : 0;
+  }
+
   bool real_time_;
   Clock::time_point begin_ = Clock::now();
   std::int64_t tick_ = 0;
@@ -793,6 +791,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
       record.keep_idle(after.idle);
     }
   };
+  bool started = false;
   bool behind = false;  // the restart record, when last looked at
   while (!g_ended) {
     clock.wait();
@@ -815,7 +814,11 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
       }
     }
     api.publish(now, happened);
-    clock.skip_missed(engine);
+    if (std::exchange(started, true)) {
+      clock.skip_missed(engine);
+    } else {
+      clock.skip_start();
+    }
   }
   engine.stop();     // the vehicle first: the API may still be busy with a slow save
   engine.tick(now);  // tells every Io that nobody commands any more

@@ -40,6 +40,9 @@
 // - A value from a file or a client may leave fields out. Each takes its C++ default, as in
 //   `Waypoint{.at = ...}`: radius is 5 and note is empty. The defaults are part of the type, so
 //   an enum field's default is a value its line lists: `Gait gait = Gait::Walk;`.
+// - A number that must be written has "not a number" as its default:
+//   `double latitude = std::numeric_limits<double>::quiet_NaN();`. A value that leaves it out is
+//   refused: "field 'latitude' is required". One that may be missing is a std::optional.
 // Then a port carries it: `In<Waypoint> target{this, "target", "Where to go"};` in a node class,
 // read in a tick as `target(ctx)`. See node.hpp.
 namespace poseidon {
@@ -200,10 +203,11 @@ POSEIDON_FORGE_EXPORT std::string_view malformed(const Type& type);
 // The value as `type`, or why it does not fit, in words that follow the name of what held it:
 // "field 'at.x' holds a string, not the float wanted". An int fits a float, and an int type only
 // within its range. A struct's fields may come in any order and one left out takes the type's
-// default, and an id, a time or a duration may come as its text. The result is in the type's own
-// form, which is what the blackboard holds and a node reads. Nothing fits a list
-// or an optional of no type. A value moved in is fitted in place: one that already is in the
-// type's form, as every value made from a C++ one is, is checked and not copied.
+// default, or is refused where that is not a number, and an id, a time or a duration may come as
+// its text. The result is in the type's own form, which is what the blackboard holds and a node
+// reads. Nothing fits a list or an optional of no type. A value moved in is fitted in place: one
+// that already is in the type's form, as every value made from a C++ one is, is checked and not
+// copied.
 POSEIDON_FORGE_EXPORT std::expected<Value, std::string> coerce(Value value, const Type& type);
 
 // A value on one line, as a mission file writes it: true, 3, 1.5, "text", [1, 2], {x: 1.0},

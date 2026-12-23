@@ -326,6 +326,18 @@ class Expander {
     }
   }
 
+  void reads(const NodeDef& node, std::set<std::string, std::less<>>& keys) const {
+    for (const auto& [port, binding] : node.ports) {
+      const auto* ref = std::get_if<Ref>(&binding);
+      if (ref != nullptr && input(node, port) != nullptr) {
+        keys.insert(ref->key);
+      }
+    }
+    for (const NodeDef& child : node.children) {
+      reads(child, keys);
+    }
+  }
+
   // Puts the subtree's root below the node that names it, with that node's bindings in the place of
   // the subtree's interface ports.
   void use(const TreeDef& subtree, NodeDef& call, const Inputs& inputs, std::size_t depth) {
@@ -344,6 +356,17 @@ class Expander {
           !made_.keys.emplace(prefix + key, type).second) {
         errors_.push_back(
             std::format("{}key '{}' is also a port, or a key of the mission", where, key));
+      }
+    }
+    std::set<std::string, std::less<>> read;
+    reads(subtree.root, read);
+    for (const Port& port : subtree.interface) {
+      std::optional<Binding>& bound = scope.at(port.name).binding;
+      if (port.direction == Port::Direction::Out && bound == Binding{Unbound{}} &&
+          read.contains(port.name)) {
+        spend(prefix + port.name, size_of(port.type));
+        made_.keys.emplace(prefix + port.name, port.type);
+        bound = Ref{prefix + port.name};
       }
     }
     uses_.push_back(call.type);
