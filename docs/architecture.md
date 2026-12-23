@@ -100,7 +100,7 @@ that matter to someone who read them.
 | `Parallel` succeeds on all, any or a subset | On all, or on as many as `successes` says. `failures` ends it on so many failures | Decided, the counts too: ADR 0009, S2 and S5 |
 | A live edit keeps a node whose chain of parents is unchanged | It keeps every node whose path and type are still there | The Core holds each node's progress |
 | Write-conflict mode is a setting | A running node keeps its command key and a second writer is refused. The next step takes over, and so does a branch that preempts (ADR 0009, rows 10b to 10e and S1) | One rule to learn |
-| A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it becomes a constraint from the platform's plugin (ADR 0006) |
+| A `PlatformReady` guard was not in the design | It is in the behaviors plugin | It is a tool for the mission's author, not a guard of the Core (ADR 0006) |
 | Typed ports from a closed type system | The value form, type descriptions with defaults and a hash, typed port members, every type in a file, on the wire and in the CLI. A position is a `marine.LocalPosition2D` | Decided: ADR 0004, build order 3 |
 | Saving trees, revisions that identify content | The files in the folder are saved under their hash. A client saves over the API. Edits have a count, not a hash, and last until the Core restarts | Decided: ADR 0005 |
 | Restart: resume, fallback or idle | Fallback or idle | Decided: ADR 0007 |
@@ -108,14 +108,14 @@ that matter to someone who read them.
 ## Build order
 
 Decided Dec 15, 2026. One PR each unless it passes 1000 lines. Each changes a contract, so each
-needs Devon's approval.
+needs the maintainer's approval.
 
 ```mermaid
 flowchart LR
   t["1 Values and types"] --> p["2 Typed port members"] --> w["3 Types in YAML and Triton"]
   w --> l["4 Library: hash, save, node paths"] --> a["5 Mission arguments and result"]
-  a --> th["6 API thread"] --> au["7 Authority"] --> g["8 Constraints"]
-  g --> sm["9 State machine, recovery, resume"]
+  a --> th["6 API thread"] --> au["7 Authority"]
+  au --> sm["9 State machine, recovery, resume"]
 ```
 
 | # | PR | ADR | Why here |
@@ -123,11 +123,11 @@ flowchart LR
 | 1 to 3 | Types. **Built**, but for `set`, `map` (#40) and `expected` (#39, with 5) | 0004 | Every later contract carries typed values |
 | 4, 5 | Mission identity. **Built**: hash, store, save over the API, node paths, the arguments of a start. Next: outputs and error (#31) | 0005 | Resume and peer tasking name a mission by hash |
 | 6 | API thread. **Built** | 0008 | Save compiles and writes to disk, which the tick must not pay for |
-| 7 | Authority. **Built** | 0003 | Constraints need a supervisor |
-| 8 | Constraints | 0006 | Removes `PlatformReady` and `max_seconds` from where they are |
-| 9 | State machine | 0007 | Needs the constraints (all hold to return) and the saved mission as flown |
+| 7 | Authority. **Built** | 0003 | Who may command comes before what a restart may fly |
+| 8 | Constraints. **Dropped**: the platform keeps the vehicle safe | 0006 | |
+| 9 | State machine | 0007 | Needs the saved mission as flown |
 
 ## Not built
 
-Multi-agent but for the links and their frame (ADR 0002, with links and the mesh in 0019, the API over them in 0020, and roles and shared places in 0021), the types `set`, `map` (#40) and `expected` (#39), and build order 4 to 9 but for 6 and 7.
+Multi-agent but for the links and their frame (ADR 0002, with links and the mesh in 0019, the API over them in 0020, and roles and shared places in 0021), the types `set`, `map` (#40) and `expected` (#39), and build order 4, 5 and 9, each as far as its row says.
 The HoloOcean adapter was built ahead of its place, after build order 3: `plugins/holoocean`.

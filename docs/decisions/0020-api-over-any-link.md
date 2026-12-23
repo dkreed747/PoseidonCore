@@ -92,8 +92,8 @@ Stops that wait for robots that are gone must not silence the rest. The contacts
 1058 s without its limits. A fresh stop to the UUV arrived after 10 s in both, at worst 29 s and 20 s.
 
 A robot out of everyone's reach cannot be stopped from outside. With the station's radio at 1.5 km,
-16 of 24 stops given at minute 20 took 20 minutes or longer. The robot's constraints, its fallback
-and its platform cover that time.
+16 of 24 stops given at minute 20 took 20 minutes or longer. Its platform, the conditions in
+its mission and its fallback tree cover that time.
 
 ## What is trusted
 

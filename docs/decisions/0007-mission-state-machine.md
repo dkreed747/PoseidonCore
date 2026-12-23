@@ -2,6 +2,9 @@
 
 Dec 15, 2026 · @Devon Reed · status: accepted Dec 16 with PR 24. Calls marked **D** were made by Devon on decision cards, the rest were defaults Devon let stand. Rows 4 and 5 replaced Dec 21 (#158)
 
+The Core has no constraints of its own any more (ADR 0006, Dec 23). What must hold before a mission
+starts again, where this page says that they do, is open: #35.
+
 Closes C1. Replaces "nothing follows the fallback tree" and the restart code in `main.cpp`.
 
 ```mermaid
