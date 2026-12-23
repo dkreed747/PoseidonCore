@@ -15,24 +15,25 @@ def clamp(value, most):
 
 @dataclass
 class State:
-    """Where the vehicle is, in Poseidon's frame: metres, degrees true, m/s, degrees/s."""
+    """Where the vehicle is, in Poseidon's frame: metres, m/s, and radians clockwise from
+    true north."""
 
     north: float
     east: float
     depth: float
-    heading: float
+    yaw: float
     v_north: float = 0.0
     v_east: float = 0.0
     v_down: float = 0.0
-    turn_rate: float = 0.0  # clockwise
-    pitch: float = 0.0  # nose up
+    yaw_rate: float = 0.0  # radians/s
+    pitch: float = 0.0  # radians, nose up
 
 
 @dataclass
 class Setpoints:
-    """What the Core wants. As made it is the stop: at the surface, the heading held (NaN)."""
+    """What the Core wants. As made it is the stop: at the surface, the yaw held (NaN)."""
 
-    heading: float = math.nan
+    yaw: float = math.nan
     speed: float = 0.0
     depth: float = 0.0
     payload: bool = False
@@ -72,7 +73,7 @@ class Vehicle:
         self.clock = time.monotonic  # not the world's: that may run slower than the Core
         self.heard = -math.inf  # when the Core last spoke
         self.setpoints = STOP
-        self.heading = math.nan  # the vehicle's when one was last commanded, held while none is
+        self.yaw = math.nan  # the vehicle's when one was last commanded, held while none is
 
     @property
     def silent(self):
@@ -95,18 +96,17 @@ class Vehicle:
         self.payload = wanted.payload
         self.connected = state.depth < RADIO_DEPTH
 
-        steered = math.isfinite(wanted.heading)
-        if steered or math.isnan(self.heading):
-            self.heading = state.heading
+        steered = math.isfinite(wanted.yaw)
+        if steered or math.isnan(self.yaw):
+            self.yaw = state.yaw
         speed = min(wanted.speed, self.MAX_SPEED) if math.isfinite(wanted.speed) else 0.0
         depth = wanted.depth if math.isfinite(wanted.depth) else 0.0
-        aim = Setpoints(heading=wanted.heading if steered else self.heading,
+        aim = Setpoints(yaw=wanted.yaw if steered else self.yaw,
                         speed=max(speed, self.MIN_SPEED) if speed > 0 else 0.0,
                         depth=max(depth, SURFACE))
 
-        heading = math.radians(state.heading)
-        ahead = ((state.v_north - self.current[0]) * math.cos(heading)
-                 + (state.v_east - self.current[1]) * math.sin(heading))  # through the water
+        ahead = ((state.v_north - self.current[0]) * math.cos(state.yaw)
+                 + (state.v_east - self.current[1]) * math.sin(state.yaw))  # through the water
         watts = self.hotel_w + self.payload_w * self.payload + self.propulsion_w * aim.speed**3
         self.battery = max(0.0, self.battery - watts * step / 3600 / self.battery_wh)
         return self.drive(state, aim, ahead, step)
@@ -141,9 +141,9 @@ class HoveringAUV(Vehicle):
     OFF = (0.0,) * 8
     MAX_THRUST = 77.5  # N, each thruster. HoloOcean clamps there
     SPEED_GAIN = 150.0  # N of thrust per m/s too slow
-    TURN_LIMIT = 20.0  # degrees: a larger turn is made no harder than this one
-    TURN_GAIN = 1.5  # N per degree still to turn
-    TURN_DAMPING = 1.2  # N per degree/s already turning
+    TURN_LIMIT = 0.35  # radians: a larger turn is made no harder than this one
+    TURN_GAIN = 86.0  # N per radian still to turn
+    TURN_DAMPING = 69.0  # N per radian/s already turning
     DIVE_GAIN = 0.5  # m/s per metre still to dive
     DIVE_RATE = 0.4  # m/s, the fastest dive or climb
     HEAVE_GAIN = 400.0  # N per m/s too slow in the dive
@@ -152,23 +152,23 @@ class HoveringAUV(Vehicle):
         # Stopped, the level thrusters only turn it, and the vehicle drifts with the water.
         surge = (0.0 if aim.speed == 0 else self.DAMPING * aim.speed + self.DRAG * aim.speed**2
                  + self.SPEED_GAIN * (aim.speed - ahead))
-        turn = clamp(math.remainder(aim.heading - state.heading, 360), self.TURN_LIMIT)
-        yaw = self.TURN_GAIN * turn - self.TURN_DAMPING * state.turn_rate
+        turn = clamp(math.remainder(aim.yaw - state.yaw, math.tau), self.TURN_LIMIT)
+        torque = self.TURN_GAIN * turn - self.TURN_DAMPING * state.yaw_rate
         dive = clamp(self.DIVE_GAIN * (aim.depth - state.depth), self.DIVE_RATE)
-        return self.thrusters(surge, yaw, self.HEAVE_GAIN * (dive - state.v_down))
+        return self.thrusters(surge, torque, self.HEAVE_GAIN * (dive - state.v_down))
 
-    def thrusters(self, surge, yaw, heave):
+    def thrusters(self, surge, torque, heave):
         """Four up, then four level ones at 45 degrees, clockwise from the front right. Turning has
         priority over driving, so a fast vehicle still steers."""
         up = clamp(-heave / 4, self.MAX_THRUST)
-        turn = clamp(yaw, self.MAX_THRUST / 2)  # clockwise
+        turn = clamp(torque, self.MAX_THRUST / 2)  # clockwise
         drive = clamp(surge / (4 * math.cos(math.pi / 4)), self.MAX_THRUST - abs(turn))
         return [up] * 4 + [drive - turn, drive + turn, drive + turn, drive - turn]
 
 
 class TorpedoAUV(Vehicle):
     """One propeller and four fins, which steer only a vehicle that moves. So a speed above 0 is
-    flown at MIN_SPEED at least. At speed 0 the propeller is off, and it holds neither heading nor
+    flown at MIN_SPEED at least. At speed 0 the propeller is off, and it holds neither yaw nor
     depth: it is a little lighter than water, and floats up until its mast is out. That is also how
     every failsafe surfaces it. To stay under water it must keep moving.
 
@@ -183,22 +183,22 @@ class TorpedoAUV(Vehicle):
     BUOYANCY = 6.0  # floats it up at about 0.15 m/s
     OFF = (0.0,) * 5
     MAX_THRUST = 100.0
-    MAX_FIN = 25.0  # degrees. HoloOcean takes 45
+    MAX_FIN = math.radians(25)  # HoloOcean takes 45 degrees
     SPEED_GAIN = 100.0  # thrust per m/s too slow
-    TURN_GAIN = 1.5  # degrees of rudder per degree still to turn
-    TURN_DAMPING = 1.5  # degrees of rudder per degree/s already turning
-    PITCH_LIMIT = 20.0  # degrees, the steepest dive or climb
-    PITCH_PER_METRE = 10.0  # degrees of pitch per metre still to dive
-    TRIM_RATE = 0.4  # degrees/s of pitch per metre off: what holds it down against its BUOYANCY
+    TURN_GAIN = 1.5  # radians of rudder per radian still to turn
+    TURN_DAMPING = 1.5  # radians of rudder per radian/s already turning
+    PITCH_LIMIT = math.radians(20)  # the steepest dive or climb
+    PITCH_PER_METRE = math.radians(10)  # of pitch per metre still to dive
+    TRIM_RATE = math.radians(0.4)  # of pitch per second, per metre off: holds it against BUOYANCY
     TRIM_NEAR = 2.0  # metres off its depth, within which it trims
-    TRIM_LIMIT = 15.0  # degrees
-    PITCH_GAIN = 2.0  # degrees of fin per degree of pitch
-    PITCH_DAMPING = 1.5  # degrees of fin per degree/s already pitching
+    TRIM_LIMIT = math.radians(15)
+    PITCH_GAIN = 2.0  # radians of fin per radian of pitch
+    PITCH_DAMPING = 1.5  # radians of fin per radian/s already pitching
 
     def __init__(self, *args, **settings):
         super().__init__(*args, **settings)
         self.pitch = math.nan  # a step ago
-        self.trim = 0.0  # degrees, nose up
+        self.trim = 0.0  # radians, nose up
 
     def drive(self, state, aim, ahead, step):
         pitching = (state.pitch - self.pitch) / step if math.isfinite(self.pitch) else 0.0
@@ -207,8 +207,8 @@ class TorpedoAUV(Vehicle):
             return list(self.OFF)
         thrust = (self.DAMPING * aim.speed + self.DRAG * aim.speed**2
                   + self.SPEED_GAIN * (aim.speed - ahead))
-        turn = math.remainder(aim.heading - state.heading, 360)
-        yaw = clamp(self.TURN_GAIN * turn - self.TURN_DAMPING * state.turn_rate, self.MAX_FIN)
+        turn = math.remainder(aim.yaw - state.yaw, math.tau)
+        rudder = clamp(self.TURN_GAIN * turn - self.TURN_DAMPING * state.yaw_rate, self.MAX_FIN)
         climb = state.depth - aim.depth
         if abs(climb) < self.TRIM_NEAR:
             self.trim = clamp(self.trim + self.TRIM_RATE * climb * step, self.TRIM_LIMIT)
@@ -216,8 +216,9 @@ class TorpedoAUV(Vehicle):
         up = clamp(self.PITCH_GAIN * (nose - state.pitch) - self.PITCH_DAMPING * pitching,
                    self.MAX_FIN)
         # Left, top, right, bottom. The signs are a guess too: positive fins lift the nose and
-        # turn clockwise.
-        return [up, yaw, up, yaw, clamp(thrust, self.MAX_THRUST)]
+        # turn clockwise. HoloOcean takes them in degrees.
+        fins = [math.degrees(each) for each in (up, rudder, up, rudder)]
+        return [*fins, clamp(thrust, self.MAX_THRUST)]
 
 
 KINDS = {kind.__name__: kind for kind in (HoveringAUV, TorpedoAUV)}

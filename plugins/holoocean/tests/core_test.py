@@ -31,7 +31,7 @@ class CoreTest(unittest.TestCase):
     def test_a_torpedo_reaches_a_waypoint_behind_it_in_the_demos_current(self):
         torpedo = json.loads((pathlib.Path(bridge.__file__).parent / "torpedo.json").read_text())
         self.comes_home({**bridge_test.world_of(
-            auv1={**torpedo["vehicles"]["auv1"], "start": [20, 0, 3], "heading": 0}),
+            auv1={**torpedo["vehicles"]["auv1"], "start": [20, 0, 3], "yaw": 0}),
             "current": torpedo["current"]})
 
     def comes_home(self, world):

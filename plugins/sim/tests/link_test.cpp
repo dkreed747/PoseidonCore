@@ -189,6 +189,19 @@ TEST_F(LinkTest, AnotherLinkMayBeKilledAndComeBack) {
   EXPECT_EQ(one.from(two.name), asked);
 }
 
+TEST_F(LinkTest, SaysSoWhenItsRangeCannotWork) {
+  const auto said = [this](const Settings& more) {
+    testing::internal::CaptureStderr();
+    join(one, more);
+    return testing::internal::GetCapturedStderr();
+  };
+  sim::vehicle_is_at({});
+  EXPECT_NE(said({{"range", 1000.0}}).find("hears everybody"), std::string::npos);
+  EXPECT_EQ(said({}), "");
+  sim::vehicle_is_at({.latitude = 60, .longitude = 5});
+  EXPECT_EQ(said({{"range", 1000.0}}), "");
+}
+
 // A second copy of the plugin is a second vehicle, with a place of its own.
 TEST_F(LinkTest, HearsNobodyOutOfItsRange) {
   poseidon::Registry other;

@@ -124,14 +124,14 @@ class Reference:
         message = path[0] == 4
         rows = [("Field", "No.", "Type", "Meaning") if message else ("Value", "No.", "Meaning")]
         for i, part in enumerate(entry.field if message else entry.value):
-            text = self.rst(self.comment((*path, 2, i))).replace("\n", " ")
+            text = self.rst(self.comment((*path, 2, i)))
             if message and part.HasField("oneof_index") and not part.proto3_optional:
                 choice = part.oneof_index
                 note = self.rst(self.comment((*path, 8, choice)))
                 notes = (f"One of ``{entry.oneof_decl[choice].name}``", note, text)
                 text = ". ".join(filter(None, notes))
             cells = (part.number, self.type_of(part)) if message else (part.number,)
-            rows.append((f"``{part.name}``", *cells, text))
+            rows.append((f"``{part.name}``", *cells, text.replace("\n", " ")))
         if not any(row[-1] for row in rows[1:]):
             rows = [row[:-1] for row in rows]
         yield from self.table(rows)

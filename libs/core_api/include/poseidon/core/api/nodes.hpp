@@ -12,6 +12,8 @@
 namespace poseidon::api {
 namespace msg = triton::v1;
 
+void show(msg::PortSpec& sent, const Port& port);
+
 // Reads and shows the nodes of a mission on the wire. A literal there carries no field names, so
 // it is read by the type of its port, on a node type or a saved subtree.
 class Nodes {
@@ -25,12 +27,19 @@ class Nodes {
   // what is wrong: no such port, or no such node type.
   [[nodiscard]] std::expected<Binding, std::string> read(const std::string& node,
                                                          const msg::PortBinding& sent) const;
+  // The same for a value alone. The reason does not name the port.
+  [[nodiscard]] std::expected<Value, std::string> read(const std::string& node,
+                                                       const std::string& port,
+                                                       const msg::Value& sent) const;
   // A node and all below it. A request's node has no path yet, whatever it says.
   [[nodiscard]] std::expected<NodeDef, std::string> read(const msg::NodeDefinition& sent) const;
   // A literal is sent as its port's type holds it: every field, in order. One that does not fit,
   // which the compiler has refused or will, is sent as the text a file would hold, and one for a
   // port no node has as nothing. `inside` is the path of the use it is in, and a `/`, if any.
   void show(msg::NodeDefinition& sent, const NodeDef& node, const std::string& inside = "") const;
+  // A literal of that port, sent the same way.
+  void show(msg::Value& sent, const std::string& node, const std::string& port,
+            const Value& value) const;
 
  private:
   // The type of a port of a node type or a saved subtree, or null if there is no such port.

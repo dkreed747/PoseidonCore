@@ -59,7 +59,7 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `port` | The UDP port. The bridge listens on this machine only |
 | `origin` | HoloOcean's `[x, y]` of the local frame's zero. HoloOcean's x is north |
 | `current` | The water's, `[north, east]` in m/s, at most 2. Optional, none by default. The demo's is set |
-| `vehicles` | By name: `start`, and if you like `kind`, below, `heading`, degrees true, and the battery's settings below |
+| `vehicles` | By name: `start`, and if you like `kind`, below, `yaw`, radians clockwise from true north, and the battery's settings below |
 
 | `kind` | Can | Cannot |
 | --- | --- | --- |
@@ -82,7 +82,7 @@ A vehicle's battery takes the simulator's settings, with the same names and defa
 
 `bridge/vehicle.py` is what a real vehicle's frontseat would be. It has the last word:
 
-- It turns heading, speed and depth into the thrust and the fins of HoloOcean's vehicle.
+- It turns yaw, speed and depth into the thrust and the fins of HoloOcean's vehicle.
 - No word from the Core for 1 s: it stops, surfaces and turns the payload off. It follows again
   when the Core is back.
 - A flat battery: the same, and `autopilot.engaged` is false for good.
@@ -95,15 +95,18 @@ A vehicle's battery takes the simulator's settings, with the same names and defa
 ## The wire
 
 One text datagram each way, fields separated by spaces, with the whole state: the next one
-replaces a lost one, and either half can restart at any time.
+replaces a lost one, and either half can restart at any time. The first word is the wire's version,
+`v3`. A half of another version is not understood: the bridge says that it refused a command, and the
+Core that it hears no telemetry. Build the adapter from the checkout that the bridge runs from. Yaw is
+in radians, clockwise from true north.
 
 | | Fields | When |
 | --- | --- | --- |
-| Core to bridge | vehicle, heading, speed, depth, payload `0` or `1` | Every tick |
-| Bridge to Core | north, east, depth, heading, speed, engaged, battery, payload, connected, slowest and top speed, yaw rate in radians/s, the current's north and east | Every tick of the world, 30 Hz |
+| Core to bridge | `v3`, vehicle, yaw, speed, depth, payload `0` or `1` | Every tick |
+| Bridge to Core | `v3`, north, east, depth, yaw, speed, engaged, battery, payload, connected, slowest and top speed, yaw rate in radians/s, the current's north and east | Every tick of the world, 30 Hz |
 
-While nobody commands, the adapter sends what is safe: `auv1 nan 0 0 0`. That is stop, surface and
-payload off, and `nan` holds the heading. Each field is so on its own, and a setpoint that is not a
+While nobody commands, the adapter sends what is safe: `v3 auv1 nan 0 0 0`. That is stop, surface and
+payload off, and `nan` holds the yaw. Each field is so on its own, and a setpoint that is not a
 number counts as not commanded.
 
 The Io adds the `max_depth` of `platform.spec`, 100 m. That is its own choice, the simulator's:

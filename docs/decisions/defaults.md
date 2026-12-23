@@ -10,6 +10,9 @@ Devon confirmed on Dec 22, 2026 are under "Small calls" in the ADRs.
 | What a `role` may be | 1 to 64 letters, digits, `_` and `-`, as a tree's name, so it can stand inside a key | Any text |
 | Whose `role` counts | That of the tree that was started. A tree used as a node adds none | A subtree with a `role` is refused |
 | Where a robot's links stand in the platform file | Under `links`, by name, each with its `type` | At the top beside the Ios, where a link and an Io could have one name |
+| A `$key` as a start's argument, such as `center=$nav.position` | Refused: an argument is a value. A key is read again at each tick, so "here" would move with the vehicle | Taken, as a node that uses a subtree may |
+| The size of a start, with its arguments | 64 KiB, as a save, also when every field is written out. A list of about 2,000 points | 256 bytes, as before (ADR 0012, S5), which is too few for a list |
+| A start of the mission that already flies, with other arguments | Refused as busy: stop it first | It answers "already running", or flies again with the new ones |
 | Links in a headless flight | Stay closed, and the Core says so. Such a flight mostly runs as fast as the machine can, and with `real_time` it is for the bench | Open when `real_time` is set |
 | Links of the simulator that speak at once | Do not disturb each other | Both frames are lost, as on a radio without turns |
 | An earlier branch starts to drive while a later one still drives, such as "battery low, drive home" before a survey | The earlier branch gets the command. If it runs on, the survey is stopped in the same tick (ADR 0009, row 10e) | It is refused like any second writer: it fails, or drives a tick later |
@@ -17,3 +20,6 @@ Devon confirmed on Dec 22, 2026 are under "Small calls" in the ADRs.
 | A `speed` above the vehicle's top speed | The behavior drives at the top speed, with one fault in a run | The leg fails, as with a depth that is too deep |
 | How deep the simulated and the HoloOcean vehicle go | 100 m, the setting `max_depth` of `sim`. Neither world has a limit of its own, and the behaviors need a number | No limit, which `platform.spec` then has to be able to say |
 | The name of the turn rate in `platform.spec` and in the simulator's settings | `yaw_rate`, in radians/s, for `turn_rate` in degrees/s: a platform file with the old number is refused, not flown 57 times too fast | `turn_rate`, and a file of before turns too fast in silence |
+| The name of a contact's course, now in radians | It stays `course`. It became optional in the same change, so the type `marine.Contact` differs, and a plugin with the old one is refused at load | A new name such as `course_over_ground`, which also tells whoever reads the column in an old track |
+| A track of a key with an optional field, such as a contact's course | Taken: an empty cell while the field holds nothing. You had confirmed that a track refuses every optional (ADR 0016, S23), but then no contact could be recorded any more | A contact cannot be listed under `track` |
+| A HoloOcean bridge and adapter of different versions | Neither understands the other: the first word of each datagram is the wire's version, now `v3`. Both say so | Take the old wire as well, and convert |
