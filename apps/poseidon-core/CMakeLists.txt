@@ -96,9 +96,14 @@ set_tests_properties(poseidon_core_leaves_links_closed_in_a_headless_flight PROP
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
 
 set(team ${CMAKE_CURRENT_BINARY_DIR}/team)
-foreach(robot 1 2)
+set(rf "rf: { type: sim, medium: ${team}/rf, every: 0.1 }")
+set(sound "sound: { type: sim, medium: ${team}/sound, every: 0.1, frame: 32 }")
+set(links1 "${rf}")
+set(links2 "${rf}, ${sound}")
+set(links3 "${sound}")
+foreach(robot 1 2 3)
   file(WRITE ${team}/${robot}.yaml
-    "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c4${robot}, name: auv${robot}, number: ${robot} }\nlinks: { rf: { type: sim, medium: ${team}/rf, every: 0.1 } }\nsim: {}\n")
+    "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c4${robot}, name: auv${robot}, number: ${robot} }\nlinks: { ${links${robot}} }\nsim: {}\n")
   file(WRITE ${team}/${robot}.json5
     "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:1744${robot}'] } }\n")
 endforeach()

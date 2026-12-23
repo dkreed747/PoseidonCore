@@ -88,7 +88,11 @@ class Team::Edge final : public Mesh {
     team::Frame frame{.sender = number_, .count = ++count_, .items = {}};
     if (link != nullptr) {
       can_ = can;
-      frame.items = shared_->roster.next_items(now, turn_, can.frame);
+      team::Steps steps;
+      for (const std::uint8_t robot : present_) {
+        steps[robot] = neighbours_.at(robot).step();
+      }
+      frame.items = shared_->roster.next_items(now, name_, steps, can.frame);
     }
     return encode(frame);
   }
@@ -164,7 +168,6 @@ class Team::Edge final : public Mesh {
   Log log_;
   mutable std::mutex mutex_;
   std::uint8_t count_ = 0;
-  team::Turn turn_;
   bool said_noise_ = false;
   bool said_echo_ = false;
   bool said_flood_ = false;
