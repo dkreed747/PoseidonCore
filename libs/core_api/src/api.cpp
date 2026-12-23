@@ -1,5 +1,9 @@
 #include "poseidon/core/api.hpp"
 
+#include <sys/socket.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -33,6 +37,18 @@
 #include "poseidon/core/engine/failure_recorder.hpp"
 #include "poseidon/triton/principal.hpp"
 #include "poseidon/triton/v1/triton.pb.h"
+
+// https://github.com/eclipse-zenoh/zenoh/pull/2934
+// NOLINTNEXTLINE(readability-identifier-length)
+extern "C" [[gnu::visibility("default")]] int setsockopt(int fd, int level, int optname,
+                                                         const void* optval,
+                                                         socklen_t optlen) noexcept {
+  if (level == SOL_SOCKET && optname == SO_LINGER) {
+    return 0;
+  }
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+  return static_cast<int>(syscall(SYS_setsockopt, fd, level, optname, optval, optlen));
+}
 
 namespace poseidon {
 namespace {

@@ -10,9 +10,9 @@ target_include_directories(core_api PUBLIC include)
 target_link_libraries(core_api PUBLIC Poseidon::core_library
   PRIVATE Poseidon::core_yaml Poseidon::triton_values zenohcxx::zenohc)
 
-add_executable(core_api_tests tests/authority_test.cpp tests/catalog_test.cpp tests/exchange_test.cpp
-  tests/failure_test.cpp tests/flight_test.cpp tests/replies_test.cpp tests/reply_test.cpp
-  tests/trees_test.cpp tests/key_values_test.cpp)
+add_executable(core_api_tests tests/api_test.cpp tests/authority_test.cpp tests/catalog_test.cpp
+  tests/exchange_test.cpp tests/failure_test.cpp tests/flight_test.cpp tests/replies_test.cpp
+  tests/reply_test.cpp tests/trees_test.cpp tests/key_values_test.cpp)
 target_link_libraries(core_api_tests PRIVATE Poseidon::core_api Poseidon::triton_values
-  GTest::gtest_main)
+  zenohcxx::zenohc GTest::gtest_main)
 gtest_discover_tests(core_api_tests)
