@@ -1,5 +1,7 @@
 # Drift in an area for a time, then go on. Drift never ends by itself, so it runs under a
 # Timeout, and ForceSuccess turns "time is up" into "go on".
+# Its center is in metres. For one in degrees, copy this file under another name, with the type
+# marine.GeoPosition2D and the node GlobalDrift.
 poseidon: 1
 tree: DriftFor
 interface:
@@ -14,5 +16,5 @@ root:
     - type: Timeout
       ports: { seconds: $seconds }
       children:
-        - type: Drift
+        - type: LocalDrift
           ports: { center: $center, depth: $depth, radius: $radius }

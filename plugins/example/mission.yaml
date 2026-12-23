@@ -9,5 +9,5 @@ root:
       ports: { value: $engineering.battery, limit: 0.3 }
     - type: Within
       ports: { value: $nav.speed, band: { low: 0, high: 3 } }
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports: { target: { north: 30, east: 20 }, depth: 5, speed: 1.5 }

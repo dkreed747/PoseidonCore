@@ -36,7 +36,7 @@ poseidon save /dev/stdin < "$POSEIDON/demo/guide/refused.yaml"
 # docs: end refused
 then exit 1; fi 2> refusal.txt
 cat refusal.txt
-grep "node 4 (MoveToWaypoint): no port 'dept'" refusal.txt
+grep "node 4 (LocalMoveToWaypoint): no port 'dept'" refusal.txt
 
 # What the reader changes in an editor.
 change() { sed "$1" first.yaml > changed.yaml && mv changed.yaml first.yaml; }
@@ -65,17 +65,17 @@ done
 
 {
 # docs: set
-poseidon set first 2 'target={north: 10}'
+poseidon set first 2 'target={latitude: 41.50009}'
 # docs: end set
 } > edit.txt
 cat edit.txt
 grep ', live' edit.txt
-grep -F 'speed=1.0 target={north: 10.0, east: 20.0}' edit.txt  # the rest stayed
+grep -F 'speed=1.0 target={latitude: 41.50009, longitude: -71.29976}' edit.txt  # the rest stayed
 wait $! || { cat flight.txt; exit 1; }  # it succeeded
 cat flight.txt
 grep edited flight.txt
 
-change 's/north: 40/north: 10/'
+change 's/41.50036/41.50009/'
 # docs: keep
 poseidon save /dev/stdin < first.yaml
 # docs: end keep
@@ -119,7 +119,7 @@ poseidon tree first
 } > after.txt
 cat after.txt
 grep "interrupted mission 'first': the fallback tree flies" after.txt
-grep -F 'speed=1.0 target={north: 10.0, east: 20.0}' after.txt  # as saved, without the edit
+grep -F 'speed=1.0 target={latitude: 41.50009, longitude: -71.29976}' after.txt  # as saved, without the edit
 
 # docs: down
 docker compose -f "$POSEIDON/deploy/compose.yaml" down

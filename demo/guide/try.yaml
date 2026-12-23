@@ -7,7 +7,7 @@ root:
     - type: Timeout
       ports: { seconds: 40 }
       children:
-        - type: MoveToWaypoint
+        - type: LocalMoveToWaypoint
           ports: { target: { north: 200, east: 0 }, depth: 3 }
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports: { target: { north: 20, east: 20 }, depth: 3 }

@@ -39,7 +39,9 @@ jobs:
           echo "VERSION=$version" >>"$GITHUB_ENV"
       - name: Build both images, then build a plugin with one and fly it in the other
         run: plugins/example/fly.sh
-      # The layers come from the cache of the step above, so what was tested is what is published.
+      - name: Every test, on the build in the images
+        run: docker build -f docker/Dockerfile --target test .
+      # The layers come from the cache of the steps above, so what was tested is what is published.
       # A version already published is left alone, so a run that stopped halfway can run again.
       - name: Publish
         env:

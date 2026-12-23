@@ -1,7 +1,7 @@
 # One file, four images: toolchain (Core dev container and CI), runtime (deployment), demo
-# (runtime plus a plot), workbench (plugin dev container). A fifth stage, docs, is the site as
-# files. Every third-party version is an ARG here, and every downloaded archive is checked against
-# a sha256 below.
+# (runtime plus a plot), workbench (plugin dev container). Two more stages are built by name:
+# test, every test on the release build, and docs, the site as files. Every third-party version is
+# an ARG here, and every downloaded archive is checked against a sha256 below.
 ARG UBUNTU=26.04
 ARG ZENOH=1.10.2
 ARG RUFF=0.17.7
@@ -76,8 +76,8 @@ RUN target=$(uname -m)-unknown-linux-gnu && mkdir -p /licenses/crates \
 
 # A tested release build installed to /opt/poseidon. Not published. It takes only what the Core is
 # made of, so an edited mission, platform file or docs page builds nothing again. The tests that
-# read demo/ and deploy/ stay out with them, or a reader's own mission would fail the build. CI's
-# presets run them all.
+# read demo/ and deploy/ stay out with them, or a reader's own mission would fail the build. The
+# `test` stage runs them.
 FROM compiler AS build
 WORKDIR /src
 COPY CMakeLists.txt CMakePresets.json LICENSE VERSION ./
@@ -87,6 +87,14 @@ COPY apps apps
 RUN cmake --preset release && cmake --build --preset release \
     && ctest --test-dir build/release -j "$(nproc)" --output-on-failure --timeout 180 \
     && cmake --install build/release
+
+# Every test, on the build that ships. No image comes from it, so only CI and a release run it:
+# docker build -f docker/Dockerfile --target test .
+FROM build AS test
+COPY . .
+# Without demo/ the configure leaves out the very tests this stage is for.
+RUN test -d demo && cmake --preset release && cmake --build --preset release \
+    && ctest --test-dir build/release -j "$(nproc)" --output-on-failure --timeout 180
 
 # Core, Forge and the prebuilt plugins. Extra plugins are mounted, see deploy/compose.yaml.
 FROM ubuntu:${UBUNTU} AS runtime

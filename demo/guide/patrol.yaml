@@ -7,7 +7,7 @@ root:
   children:
     - type: Sequence
       children:
-        - type: MoveToWaypoint
+        - type: LocalMoveToWaypoint
           ports: { target: { north: 30, east: 0 }, depth: 3 }
         - type: OneShot
           children:
@@ -16,7 +16,7 @@ root:
                 - type: Timeout
                   ports: { seconds: 60 }
                   children:
-                    - type: Drift
+                    - type: LocalDrift
                       ports: { center: { north: 30, east: 0 }, depth: 3, radius: 10 }
-        - type: MoveToWaypoint
+        - type: LocalMoveToWaypoint
           ports: { target: { north: 0, east: 0 }, depth: 3 }

@@ -37,8 +37,11 @@ What the nodes take
 It says                                 Do
 ======================================  ============================================================
 ``unknown node type``                   Check the spelling, capitals too. A subtree goes by the name in its
-                                        ``tree`` line, not by its file's, and the file ends in ``.yaml``
+                                        ``tree`` line, not by its file's, and the file ends in ``.yaml``.
+                                        After ``There is`` are types with a longer name: ``MoveToWaypoint`` is
+                                        now ``LocalMoveToWaypoint``, or ``GlobalMoveToWaypoint``
 ``no port``, ``is required``            One mistake often gives both: here ``dept`` for ``depth``
+``whose 'longitude' is from``           A place in degrees has both, ``latitude`` and ``longitude``
 ``not the float wanted``                Write a number, without a unit, or a key, with its ``$``
 ``which nothing declares``              Check the key's name in :doc:`ports`. The Core also says this when
                                         the platform has no such key
@@ -76,7 +79,9 @@ on:
 ==============================================  ====================================================
 It says                                         Do
 ==============================================  ====================================================
-``input port 'depth' has no value``             The platform does not report the key: :doc:`ports`
+``input port 'depth' has no value``             The platform does not report the key: :doc:`ports`. For the
+                                                ``position`` of a ``Global`` node, the platform file has no
+                                                ``geo_origin``
 ``cannot command key 'autopilot.heading'``      Two nodes give one command at once, and the line names
                                                 both: see ``Parallel`` in :doc:`composites`
 ``the mission ran past its time limit``         It took longer than the platform file's ``max_seconds``.
