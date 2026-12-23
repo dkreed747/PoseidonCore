@@ -46,9 +46,10 @@ class Exchange {
     std::size_t operation = 0;
     std::size_t bytes = 0;
     Turn turn = Turn::Any;
-    // Called on the API thread, with the stops that had arrived when the request did.
+    std::string principal;  // who sent it
+    // Called on the API thread, with the number of stops that had arrived when the request did.
     std::move_only_function<void(std::uint64_t stops)> answer;
-    std::uint64_t stops = 0;
+    std::uint64_t stops = 0;  // `receive` fills it in
   };
   static constexpr std::size_t kMaxWaiting = 16;               // requests, per operation
   static constexpr std::size_t kMaxReplies = 64;               // to stops, waiting to be sent
@@ -68,6 +69,9 @@ class Exchange {
   [[nodiscard]] std::optional<Work> next(const std::stop_token& ended,
                                          std::chrono::milliseconds patience);
   void send(Order order);
+  // When the holder of control last sent anything, also what still waits or found no room: a lease
+  // must not lapse for the Core's own delay. Counted from the first call with this holder.
+  [[nodiscard]] std::chrono::steady_clock::time_point heard(const std::string& holder);
   // The mission as the last tick left it, or null before the first `publish`.
   [[nodiscard]] std::shared_ptr<const msg::GetMissionStateReply> snapshot() const;
 
@@ -82,6 +86,12 @@ class Exchange {
   void close();
 
  private:
+  void hear(const std::string& principal);  // with mutex_ held
+  // With mutex_ held. No tick for over a second: the Core itself stood still, as a paused container
+  // does. What the holder sent meanwhile may not be read yet, so it counts as heard now. Asks the
+  // tick, as any client can hold up the API thread: one that does not read its replies.
+  void stood_still();
+
   mutable std::mutex mutex_;
   std::condition_variable_any ready_;  // for the API thread. All below is guarded by mutex_
   std::deque<Request> waiting_;
@@ -90,6 +100,9 @@ class Exchange {
   std::deque<Order> done_;
   std::shared_ptr<const msg::GetMissionStateReply> snapshot_;
   std::uint64_t stops_ = 0;
+  std::string holder_;
+  std::chrono::steady_clock::time_point heard_;   // the last from holder_
+  std::chrono::steady_clock::time_point ticked_;  // the end of the last tick
   bool pending_ = false;   // a command is with the tick, or its outcome waits in `done_`
   bool finished_ = false;  // the last work was to finish an order, so a request is next
   bool closed_ = false;
