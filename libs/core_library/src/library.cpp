@@ -7,6 +7,7 @@
 #include <format>
 #include <iterator>
 #include <limits>
+#include <ranges>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -62,6 +63,12 @@ void collect(const NodeDef& node, std::set<std::string>& types) {
   for (const NodeDef& child : node.children) {
     collect(child, types);
   }
+}
+
+NameRecord with_hashes(NameRecord record) {
+  std::erase_if(record.newest_first,
+                [](const NameRecord::Entry& entry) { return entry.hash.empty(); });
+  return record;
 }
 
 std::set<std::string> names_in(std::string text) {
@@ -124,13 +131,16 @@ MissionLibrary::MissionLibrary(const Registry& registry, const Library& hand_wri
   }
   for (const auto& [name, def] : hand_written) {
     HandWritten& file = hand_written_[name];
-    file.hash = sha256(def.refused ? def.refused->text : to_yaml(def));
+    const std::string said = def.refused ? def.refused->text : to_yaml(def);
+    file.hash = sha256(said);
+    pins_by_hand_.merge(pins_in(said));
     std::set<std::string> types;
     collect(def.root, types);
     std::ranges::for_each(
         types, [&](const std::string& type) { used_by_.emplace(tree_name(type), name); });
   }
   for (const auto& [file, text] : refused_files) {
+    pins_by_hand_.merge(pins_in(text));
     const auto words = names_in(text);
     std::ranges::for_each(words,
                           [&](const std::string& word) { maybe_used_by_.emplace(word, file); });
@@ -260,12 +270,9 @@ void MissionLibrary::write(const Saved& tree, const NameRecord& record,
       known != names_.end() && !known->second.damaged.empty()) {
     throw NotNow{known->second.damaged};
   }
-  NameRecord with_hashes = record;
-  std::erase_if(with_hashes.newest_first,
-                [](const NameRecord::Entry& entry) { return entry.hash.empty(); });
   std::map<std::string, std::string> revisions = unsaved_;
   revisions.emplace(tree.revision.hash, tree.file);
-  saved_->save(tree.revision.name, with_hashes, revisions, [this, tree, record, then] {
+  saved_->save(tree.revision.name, with_hashes(record), revisions, [this, tree, record, then] {
     unsaved_.clear();
     add(tree, record);
     if (then) {
@@ -477,7 +484,9 @@ void MissionLibrary::begin_request() {
   }
 }
 
-std::string MissionLibrary::changing() const { return saved_ == nullptr ? "" : saved_->changing(); }
+SavedState::Changing MissionLibrary::changing() const {
+  return saved_ == nullptr ? SavedState::Changing{} : saved_->changing();
+}
 
 std::string MissionLibrary::undeletable(const std::string& name) const {
   if (saved_ != nullptr && !saved_->unread().empty()) {
@@ -523,6 +532,52 @@ bool MissionLibrary::remove(const std::string& name, const std::function<void()>
     done();
   }
   return known;
+}
+
+std::set<std::string> MissionLibrary::with_own(std::set<std::string> needed_digits) const {
+  if (!saved_->unread().empty()) {
+    throw NotNow{saved_->unread()};
+  }
+  if (const auto file = maybe_used_by_.find(kUnreadableFile); file != maybe_used_by_.end()) {
+    throw NotNow{std::format(
+        "the hand-written file '{}' could not be read when the Core started, so nobody knows which "
+        "revisions it needs. Mend it or take it away, and start the Core again first",
+        file->second)};
+  }
+  needed_digits.insert(pins_by_hand_.begin(), pins_by_hand_.end());
+  for (const auto& [name, file] : hand_written_) {
+    if (!file.holds.empty()) {
+      needed_digits.insert(hex(file.holds));
+    }
+  }
+  for (const auto& [name, known] : names_) {
+    if (!known.record.newest_first.front().hash.empty()) {
+      needed_digits.insert(hex(known.record.newest_first.front().hash));
+    }
+  }
+  return needed_digits;
+}
+
+MissionLibrary::Unneeded MissionLibrary::unneeded(
+    const std::set<std::string>& needed_digits) const {
+  return saved_->unneeded(with_own(needed_digits));
+}
+
+MissionLibrary::Unneeded MissionLibrary::erase(const std::vector<std::string>& hashes,
+                                               const std::set<std::string>& needed_digits) {
+  const auto erased = std::make_shared<Unneeded>();
+  saved_->erase(hashes, with_own(needed_digits), [this, erased](const Unneeded& trees) {
+    std::set<std::string> gone;
+    for (const SavedFiles::Unneeded& tree : trees) {
+      gone.insert(tree.hash);
+      trees_.erase(Revision{.name = tree.name, .hash = tree.hash}.key());
+    }
+    for (auto& [name, known] : names_) {
+      forget(known.record, gone);
+    }
+    *erased = trees;
+  });
+  return *erased;
 }
 
 std::string MissionLibrary::gone(const NodeDef& node) const {

@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stop_token>
 #include <string>
@@ -19,6 +20,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "poseidon/core/disk.hpp"
 
@@ -170,9 +172,9 @@ void SavedState::begin_request() {
   }
 }
 
-std::string SavedState::changing() {
+SavedState::Changing SavedState::changing() {
   const std::scoped_lock lock{mutex_};
-  return job_ == nullptr ? "" : job_->name;
+  return job_ == nullptr ? Changing{} : job_->changes;
 }
 
 std::expected<std::string, std::string> SavedState::revision(const std::string& hash) {
@@ -190,7 +192,7 @@ std::expected<std::string, std::string> SavedState::revision(const std::string& 
                       read_.emplace(hash, **text);
                     }
                   },
-              .name = {}});
+              .changes = {}});
   return *text;
 }
 
@@ -212,7 +214,7 @@ void SavedState::save(const std::string& name, const NameRecord& record,
                              then();
                            }
                          },
-                     .name = name});
+                     .changes = {.name = name, .erased = {}}});
 }
 
 void SavedState::remove(const std::string& name, std::function<void()> then) {
@@ -228,7 +230,37 @@ void SavedState::remove(const std::string& name, std::function<void()> then) {
                              then();
                            }
                          },
-                     .name = name});
+                     .changes = {.name = name, .erased = {}}});
+}
+
+std::vector<SavedFiles::Unneeded> SavedState::unneeded(const std::set<std::string>& needed_digits) {
+  const auto found = std::make_shared<std::vector<SavedFiles::Unneeded>>();
+  ask(kSlow, {.run = [this, needed_digits, found] { *found = files_.unneeded(needed_digits); },
+              .then = [] {},
+              .changes = {}});
+  return *found;
+}
+
+void SavedState::erase(const std::vector<std::string>& hashes,
+                       const std::set<std::string>& needed_digits,
+                       const std::function<void(const std::vector<SavedFiles::Unneeded>&)>& then) {
+  const auto erased = std::make_shared<SavedFiles::Erased>();
+  const auto error = std::make_shared<std::exception_ptr>();
+  ask(kUnconfirmed,
+      {.run = [this, hashes, needed_digits, erased,
+               error] { *error = error_of([&] { files_.erase(hashes, needed_digits, *erased); }); },
+       .then =
+           [this, erased, then] {
+             for (const auto& [name, record] : erased->names) {
+               names_.insert_or_assign(name, record);
+             }
+             read_.clear();
+             then(erased->trees);
+           },
+       .changes = {.name = {}, .erased = {hashes.begin(), hashes.end()}}});
+  if (*error) {
+    std::rethrow_exception(*error);
+  }
 }
 
 std::optional<SavedFiles::Names::mapped_type> SavedState::known_as(const std::string& name) const {
