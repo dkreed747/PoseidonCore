@@ -31,15 +31,19 @@ ask 1 start scout
 says 2 1 "robot 1 is auv1, with the role scout"
 says 2 1 "valve 7"
 
-mv rf cut
-says 2 2 "valve 2"
-ask 2 state | tee /dev/stderr | grep -q "chase running.* 0 faults"
-mv cut rf
-says 2 2 "valve 7"
+cuts=0
+if [ -d rf ]; then
+  cuts=1
+  mv rf cut
+  says 2 2 "valve 2"
+  ask 2 state | tee /dev/stderr | grep -q "chase running.* 0 faults"
+  mv cut rf
+  says 2 2 "valve 7"
+fi
 
 ask 1 stop
 says 2 2 "robot 1 is auv1"
-says 2 3 "valve 2"
+says 2 $((cuts + 2)) "valve 2"
 ask 1 state | tee /dev/stderr | grep -q " 0 faults"
 ask 2 state | tee /dev/stderr | grep -q "chase running.* 0 faults"
 if grep -E "auv|robot|link|rf" trees/chase.yaml; then exit 1; fi

@@ -30,20 +30,17 @@ add_subdirectory(plugins/example)
 add_subdirectory(plugins/marine)
 add_subdirectory(plugins/uuv)
 add_subdirectory(plugins/sim)
+add_subdirectory(plugins/zenoh)
 add_subdirectory(plugins/holoocean)
 add_subdirectory(plugins/behaviors)
 add_subdirectory(apps/poseidon-core)
 add_subdirectory(apps/poseidon-cli)
 
-# The image build has only the sources: docker/Dockerfile. Its apps have no tests that need demo/
-# either.
 if(NOT EXISTS ${PROJECT_SOURCE_DIR}/demo)
   message(STATUS "No demo/: without the tests that need it, and without cmake/rules.cmake")
   return()
 endif()
 
-# A reader writes subtrees of their own in demo/trees/, and no test may take them in: the tests
-# number the saved trees. Configures a copy of the repository that has one.
 set(own ${PROJECT_BINARY_DIR}/own_subtree)
 add_test(NAME no_test_takes_in_a_readers_subtree COMMAND sh -ec
   "rm -rf ${own}; mkdir ${own}
@@ -53,5 +50,4 @@ add_test(NAME no_test_takes_in_a_readers_subtree COMMAND sh -ec
   found=$(find ${own}/build -name own.yaml); echo \"Copied to: $found\"; test -z \"$found\""
   WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
 
-# The rules of the repository, checked against everything above.
 include(cmake/rules.cmake)

@@ -221,7 +221,7 @@ has how every type is written.
 
 | Path | Holds |
 | --- | --- |
-| `libs/forge/` | `libposeidon_forge.so`, the only thing a plugin links |
+| `libs/forge/` | `libposeidon_forge.so`, the only thing a plugin of the repository links, but for the link `zenoh` |
 | `apps/poseidon-core/` | The runtime executable |
 | `libs/core_engine/` | The engine and the plugin loader |
 | `libs/core_library/` | What outlives the Core. The mission library: revisions, pins, `save` and the files that keep them. The restart record |
@@ -229,6 +229,7 @@ has how every type is written.
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
 | `plugins/example/` | The plugins of the docs site's guide, to copy: the smallest one, a winch with its own Io, and a link. Not in the image |
 | `plugins/sim/` | The simulated vehicle, underwater or on the surface, prebuilt into the image. See `docs/platform.md` |
+| `plugins/zenoh/` | The link `zenoh`: robots on a network hear each other. Prebuilt into the image. See `docs/platform.md` |
 | `plugins/holoocean/` | A vehicle in HoloOcean: the platform adapter and the bridge beside the simulator. Not in the image |
 | `plugins/marine/` | The marine domain: the header of keys and types that the plugins of every vehicle at sea share. Not loaded by the Core |
 | `plugins/uuv/` | The UUV domain: the marine one and depth. Not loaded by the Core |

@@ -413,6 +413,38 @@ links:
   the image that its user can write in.
 - Robots that do not take turns never disturb each other, however many speak at once.
 
+#### Robots on a network
+
+The type `zenoh` of `plugins/zenoh`, in the image too, joins Cores on different machines by Wi-Fi, radio or
+cable. On robot 1, at 192.168.1.11, and on robot 2:
+
+```yaml
+links:
+  wifi: { type: zenoh, listen: [tcp/0.0.0.0:7448] }
+```
+
+```yaml
+links:
+  wifi: { type: zenoh, listen: [tcp/0.0.0.0:7448], connect: [tcp/192.168.1.11:7448] }
+```
+
+| Setting | Default | |
+| --- | --- | --- |
+| `listen` | None | Where other robots reach this one: `tcp/<address>:<port>` or `udp/<address>:<port>`, a list. `0.0.0.0` is every network of the machine |
+| `connect` | None | The robots to connect to, a list. It needs this or `listen`. A `tcp/` one may have a name in place of the address |
+| `frame` | 1400 | The largest frame, bytes, 65536 at the most |
+| `every` | 0.5 | The time between two of its frames, seconds |
+
+- One of two robots has to connect to the other. If all listen, and each connects to one that is always
+  there, they find the rest through it. A robot that only connects hears only those it connects to.
+- A robot that is off is tried again and again, at least every 4 s. That it is off, or comes and goes, is
+  no fault.
+- The API's port, 7447, is another one, and `ZENOH_CONFIG` does not change a link. In a container, publish the
+  link's port too: `ports: ["7447:7447", "7448:7448"]`, with `/udp` after it for `udp/`.
+- On a network too slow for a frame each `every`, `tcp/` keeps the frames waiting, and values arrive
+  with their true age, older and older. Say less often, or use `udp/`.
+- Nothing is encrypted, and who reaches the port can speak as any robot. Use it on a network you trust.
+
 To write one: `docs/site/guide/link.rst`.
 
 ## Plugging in another platform
