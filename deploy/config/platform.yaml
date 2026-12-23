@@ -1,4 +1,4 @@
-# Its simulated ocean's current, and the Core's own settings:
+# Its simulated ocean's current, its links to other robots, and the Core's own settings:
 #   id, name      who this Core is on the network (uuidgen makes an id). The name is
 #                 UTF-8 text of 1 to 64 bytes, and a space is fine: `AUV 1`
 #   authority     the file, beside this one, that says who may command. Without it the Core only
@@ -14,12 +14,16 @@
 #   restart       `idle` makes such a Core wait for a command instead
 #   plugins       the folder of plugins to load, by its name beside the default one, `plugins`.
 #                 `surface` has a surface vehicle's: see surface.yaml
+#   number        who this Core is to the other robots, from 1 to 254
 #   track         the telemetry keys a headless flight records, a list, see docs/platform.md
 core:
   id: 7c3e1a52-4b8d-4f0e-9a61-d2f5c8b7e394
   name: auv1
   authority: authority.yaml
+  number: 1
   fallback: fallback.yaml
   max_seconds: 3600
   state: /var/lib/poseidon/state
+links:
+  rf: { type: sim, medium: /var/lib/poseidon/links/rf }
 sim: { current: [-0.1, 0.25], geo_origin: { latitude: 41.5, longitude: -71.3 } }

@@ -120,7 +120,8 @@ flowchart LR
 Every Core is its own Zenoh router, so each is reached when the other is down. A new Core needs its
 endpoint in `deploy/config/team.json5`, or the CLI does not find it. Without `CLIENT` the CLI knows
 the first Core only. Stop both with `--profile team down`: a plain `down` leaves the second one
-flying. They cannot see each other yet: that is the Team milestone (ADR 0002).
+flying. A simulated radio joins the two, and each logs whom it hears: `link rf: hears robot 2`. That is
+all they do with it yet: the rest is the Team milestone (ADR 0002).
 
 | With `team.json5`, when | You see |
 | --- | --- |
@@ -148,7 +149,7 @@ PLATFORM=surface.yaml docker compose -f deploy/compose.yaml up --build
 ```
 
 Every content a saved tree ever had is a revision, `demo@3fa9c2`. A tree with an `interface` is a
-subtree: it needs values from the node that uses it, so it cannot start by itself.
+subtree: the node that uses it gives its inputs their values, or a start over the API does.
 Add one with `poseidon save`, or put its `.yaml` in `deploy/trees/`, mounted at
 `/var/lib/poseidon/trees`: the Core saves the files there when it starts. Revisions are kept in
 `library/` of the platform file's `state` folder. While a file is in `deploy/trees/`, its name means

@@ -112,8 +112,17 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
 
 // A tree file with its subtrees expanded: the tree as it is flown.
 TreeDef whole(const Registry& registry, const Library& library, const std::string& path) {
-  const auto read = from_yaml(slurp(path), registry.types());
-  return checked(expand(checked(read, path), library, registry), path);
+  const TreeDef read = checked(from_yaml(slurp(path), registry.types()), path);
+  auto made = expand(read, library, registry);
+  const bool lacking = std::ranges::any_of(read.interface, [](const Port& port) {
+    return port.direction == Port::Direction::In && port.type.kind != Type::Optional &&
+           std::holds_alternative<Unbound>(port.fallback);
+  });
+  if (!made && lacking) {
+    made.error().emplace_back(
+        "nothing gives its inputs a value here: write each a default, or start it over the API");
+  }
+  return checked(std::move(made), path);
 }
 
 // A Core setting from the configuration file, as the type it must have.

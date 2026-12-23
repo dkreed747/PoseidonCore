@@ -34,6 +34,8 @@ services:
       - ${TREES:-./trees}:/var/lib/poseidon/trees:ro
       # Every saved mission, and the record of the one in flight. `down -v` deletes them.
       - state:/var/lib/poseidon/state
+      # Where the simulated links of all the Cores meet.
+      - links:/var/lib/poseidon/links
 
   # The second Core, with a router and a port of its own. One more is one more service like this,
   # with its own platform file, port and state volume, and its endpoint in config/team.json5.
@@ -48,6 +50,7 @@ services:
       - ./plugins:/opt/poseidon/lib/poseidon/surface/extra:ro
       - ${TREES:-./trees}:/var/lib/poseidon/trees:ro
       - second-state:/var/lib/poseidon/state
+      - links:/var/lib/poseidon/links
 
   # The command-line client, from the same image. Only `run` starts it. It must not depend on the
   # Core's service: `run` would replace a flying Core when PLATFORM or TREES is not set the same.
@@ -69,3 +72,4 @@ services:
 volumes:
   state:
   second-state:
+  links:

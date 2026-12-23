@@ -34,6 +34,7 @@ class Store {
     std::string text;  // from `read`, empty: it is there, and cannot be read
     std::string over;  // the hash of the hand-written file a client saved it over, if any
     Namer namer = Namer::Client;
+    bool shut = false;  // from `read`: it could not be opened or read through, but may be whole
   };
   Store() = default;
   Store(const Store&) = delete;
@@ -79,6 +80,13 @@ struct NotNow : std::runtime_error {
 // Adds the type of each node at or below this one.
 void collect(const NodeDef& node, std::set<std::string>& types);
 
+// Why the tree does not work by itself, or nothing. One with an interface is held to it with its
+// ports as keys: its inputs are written by whoever runs it. An optional input counts as given, so
+// it may be passed on to a port that needs a value: the use or the start that leaves it out is the
+// one refused. `trees` has what its nodes are pinned to.
+std::vector<std::string> mistakes(const TreeDef& def, const Library& trees,
+                                  const Registry& registry);
+
 // Why no tree can be saved under this name, or nothing. The name is part of a file's name and of a
 // revision's key, and a node type's would hide that node.
 std::string misnamed(const std::string& name, const Registry& registry);
@@ -107,7 +115,8 @@ class MissionLibrary {
                                                          const std::set<std::string>& held = {});
   struct Deleted {
     std::vector<Revision> gone;
-    std::map<std::string, Revision> pinned;  // what stays, by key: a tree that is pinned to it
+    std::map<std::string, Revision> pinned;  // what stays, by key: a tree that is pinned to it,
+                                             // maybe one that only the store has
   };
   // Takes away a name and its revisions, but for those that a tree of another name is pinned to.
   // They stay, named by their hashes. So do those in `users`: by key, a tree with edits that use
@@ -162,6 +171,9 @@ class MissionLibrary {
   void drop(const Revision& revision);
   // By the key of each revision that a tree is pinned to: the trees that are.
   [[nodiscard]] std::multimap<std::string, Revision> pinned() const;
+  // The same for what is in the store now and not here: a start left it out, or did not find it.
+  // Throws NotNow if one is shut, as its pins are not known.
+  [[nodiscard]] std::multimap<std::string, Revision> pinned_unseen() const;
   // The revisions that nothing needs, the oldest first. A new one of the name `replaced` comes.
   [[nodiscard]] std::vector<Revision> spare(const std::set<std::string>& needed,
                                             const std::string& replaced) const;

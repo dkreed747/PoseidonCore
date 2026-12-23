@@ -23,7 +23,7 @@ flowchart LR
 | --- | --- | --- |
 | 1 | What is its job? | **D** The mission it flies says so, `role: scout` in the mission file. A mission asks for a peer by role |
 | 2 | What is it called? | Its platform file says so (ADR 0012 row 14). For an operator, and a mission that means one robot |
-| 3 | What is it? | **D** Its platform plugin says so, as a marine type in an ordinary shared key, never the Core. Built with its first reader |
+| 3 | What is it? | **D** Its platform plugin says so, as a marine type in an ordinary shared key, never the Core. It is the `type` in `platform.spec` (ADR 0016, row 21b) |
 | 4 | What can it do? | **D** The Core works it out from what the robot shares and which missions it accepts. No list by hand. Nothing to build before tasking (#52) |
 | 5 | No mission, or the fallback tree flies | **D** The mission's role is dropped: a role announces that the robot takes part, and it no longer does. A fallback tree may give a role of its own (`defaults.md`) |
 | 5a | A peer that goes silent | It keeps the last role it was heard with |

@@ -82,7 +82,7 @@ struct Behaviors : testing::Test {
 
 // A torpedo: below 0.7 m/s it neither turns nor dives, and its tightest circle is 8 m.
 Settings torpedo(double current) {
-  return {{"min_speed", 0.7}, {"turn_rate", 5.0}, {"current", Floats{0, current}}};
+  return {{"min_speed", 0.7}, {"yaw_rate", 0.0873}, {"current", Floats{0, current}}};
 }
 
 TEST_F(Behaviors, MoveToWaypointArrivesAcrossACurrentAndAtDepth) {
@@ -294,6 +294,51 @@ TEST_F(Behaviors, MoveToWaypointSaysOnceThatTheCurrentHoldsItAndDrivesOn) {
   EXPECT_EQ(at<double>("autopilot.speed"), 1);
   EXPECT_EQ(faults, std::vector<std::string>{
                         "the current is too strong to reach the target at this speed"});
+}
+
+// Asked for 5 m/s, it corrects for the current with the 2 m/s that the vehicle has.
+TEST_F(Behaviors, ASpeedAboveTheVehiclesTopIsToldOnceAndIsNoHelpAgainstACurrent) {
+  const std::string too_fast = "a speed of 5 m/s is too fast: this vehicle goes 2 m/s at most";
+  const LocalPosition2D there{.north = 50, .east = 0};
+  const std::map<std::string, std::string> said{
+      {"LocalMoveToWaypoint", "the current is too strong to reach the target at this speed"},
+      {"LocalDrift", "the current is too strong to come back to the area at this speed"},
+      {"LocalLoiter", "the current is too strong to hold the circle at this speed"}};
+  for (const auto& [type, what] : said) {
+    faults.clear();
+    std::map<std::string, Binding, std::less<>> ports{{"depth", 0.0}, {"speed", 5.0}};
+    ports.emplace(type == "LocalMoveToWaypoint" ? "target" : "center", there);
+    ports.emplace("radius", 20.0);
+    start(type, std::move(ports), {{"current", Floats{0, 2.5}}});
+    EXPECT_EQ(run(20, [&] { EXPECT_LE(at<double>("autopilot.speed"), 2); }), Status::Running);
+    EXPECT_EQ(faults, (std::vector<std::string>{too_fast, what})) << type;
+  }
+  faults.clear();
+  start("LocalMoveToWaypoint", {{"target", there}, {"depth", 0.0}, {"speed", 5.0}},
+        {{"current", Floats{0, 1}}});
+  EXPECT_EQ(run(0.1), Status::Running);
+  EXPECT_NEAR(at<double>("autopilot.heading"), 360 - 30, 1e-9);  // asin(1 / 2)
+  EXPECT_EQ(run(60), Status::Success);
+  EXPECT_EQ(faults, std::vector<std::string>{too_fast});
+}
+
+TEST_F(Behaviors, ADepthBelowTheVehiclesDeepestFailsBeforeASetpoint) {
+  const std::map<std::string, std::string> places{
+      {"LocalMoveToWaypoint", "target"}, {"LocalDrift", "center"}, {"LocalLoiter", "center"}};
+  for (const auto& [type, place] : places) {
+    const auto dive = [&](double depth) {
+      seen.clear();
+      faults.clear();
+      start(type, {{place, LocalPosition2D{}}, {"depth", depth}, {"radius", 20.0}},
+            {{"max_depth", 30.0}});
+      return run(0.1);
+    };
+    EXPECT_EQ(dive(30), Status::Running) << type;
+    EXPECT_EQ(dive(30.5), Status::Failure) << type;
+    EXPECT_EQ(faults, std::vector<std::string>{
+                          "a depth of 30.5 m is too deep: this vehicle goes to 30 m at most"});
+    EXPECT_FALSE(seen.contains("autopilot.speed") || seen.contains("autopilot.depth")) << type;
+  }
 }
 
 TEST_F(Behaviors, MoveToWaypointWarnsAtOnceOfACurrentThatSetsItAsideAndOnlyOnce) {

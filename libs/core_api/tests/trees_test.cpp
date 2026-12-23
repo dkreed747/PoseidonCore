@@ -37,6 +37,10 @@ struct Say : Action {
   In<std::string> text{this, "text", "", std::string{}};
 };
 
+struct Wait : Action {
+  Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
+  In<double> seconds{this, "seconds", "", 0.0};
+};
 struct Spot {
   double x = 0;
   double y = 0;
@@ -53,6 +57,7 @@ Registry nodes() {
   add_composites(registry);
   registry.add<Leg>("Leg", "");
   registry.add<Say>("Say", "");
+  registry.add<Wait>("Wait", "");
   registry.add<Visit>("Visit", "");
   return registry;
 }
@@ -157,6 +162,7 @@ struct TreesTest : testing::Test {
 };
 
 TEST_F(TreesTest, ChangesADraftOnlyWhenTheEditIsKept) {
+  flown = mission;
   const auto edit = add_legs({"1"});
   if (!edit) {
     FAIL() << reply.header().message();
@@ -230,6 +236,123 @@ TEST_F(TreesTest, RefusesASmallEditWhoseSubtreesAreTooLarge) {
   EXPECT_EQ(revision(), 1);
 }
 
+// A start's arguments hold through a live edit. On the ground there are none, and an edit is held
+// to what a save is.
+TEST_F(TreesTest, AnEditOfAMissionWithInputsKeepsItsArguments) {
+  mission = save(
+      "tree: call\ninterface: { inputs: { text: string, again: { type: string, default: b }, "
+      "n: { type: int, default: 1 } } }\n"
+      "root: { type: Sequence, children: [{ type: Say, ports: { text: $text } }] }\n",
+      0);
+  EXPECT_EQ(now().interface_size(), 3);
+  EXPECT_EQ(now().interface(0).fallback_case(), msg::PortSpec::FALLBACK_NOT_SET);
+  EXPECT_EQ(now().interface(1).name(), "again");
+  EXPECT_EQ(now().interface(1).default_value().string_value(), "b");
+  EXPECT_EQ(now().root().children(0).ports(0).key(), "text");
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  const auto insert = [this](const std::string& type, const std::string& port,
+                             const std::string& key) {
+    msg::EditTreeRequest request;
+    request.set_library_id(mission);
+    request.set_base_revision(revision());
+    msg::InsertNode& node = *request.add_ops()->mutable_insert();
+    node.set_parent("1");
+    node.set_position(9);
+    node.mutable_node()->set_type(type);
+    msg::PortBinding& bound = *node.mutable_node()->add_ports();
+    bound.set_port(port);
+    bound.set_key(key);
+    reply.Clear();
+    return trees.edit(request, reply, flown);
+  };
+  const auto ground = insert("Say", "text", "again");
+  if (!ground) {
+    FAIL() << reply.header().message();
+  }
+  EXPECT_TRUE(ground->tree.nodes.empty());
+  trees.keep(mission, ground->draft);
+  EXPECT_FALSE(insert("Say", "text", "nothing"));
+  EXPECT_NE(reply.header().message().find("needs key 'nothing'"), std::string::npos);
+
+  trees.started({{"text", "a"}});
+  flown = mission;
+  // The number would fit as a literal, and then the mission could not be saved or edited later.
+  EXPECT_FALSE(insert("Wait", "seconds", "n"));
+  const auto live = insert("Say", "text", "text");
+  if (!live) {
+    FAIL() << reply.header().message();
+  }
+  std::string said;
+  for (const std::size_t place : live->tree.nodes.at(0).children) {
+    said += std::get<std::string>(std::get<Stored>(live->tree.nodes.at(place).ports.at(0)).value());
+  }
+  EXPECT_EQ(said, "aba");
+}
+
+// The key that a port has while a tree is checked alone is nobody's to write.
+TEST_F(TreesTest, AnEditCannotNameAPortByTheKeyItIsCheckedAs) {
+  mission = save(
+      "tree: call\ninterface: { inputs: { text: string } }\n"
+      "root: { type: Sequence, children: [{ type: Say, ports: { text: $text } }] }\n",
+      0);
+  msg::EditTreeRequest request;
+  request.set_library_id(mission);
+  request.set_base_revision(1);
+  msg::SetPort& set = *request.add_ops()->mutable_set();
+  set.set_node("2");
+  set.mutable_binding()->set_port("text");
+  set.mutable_binding()->set_key("call:text");
+  EXPECT_FALSE(trees.edit(request, reply, 0));
+  EXPECT_NE(reply.header().message().find("which nothing declares"), std::string::npos)
+      << reply.header().message();
+}
+
+// A struct that says nothing is small in the request and has every field in execution/state.
+TEST_F(TreesTest, RefusesArgumentsThatGrowTooLarge) {
+  msg::StartMissionRequest request;
+  request.set_library_id(
+      save("tree: tour\ninterface: { inputs: { spots: list<test.Spot> } }\n"
+           "root: { type: Visit, ports: { spots: $spots } }\n",
+           0));
+  msg::PortValue& spots = *request.add_arguments();
+  spots.set_port("spots");
+  for (int count = 0; count < 5000; ++count) {
+    spots.mutable_value()->mutable_list_value()->add_items()->mutable_struct_value();
+  }
+  EXPECT_LT(request.ByteSizeLong(), 65600);
+  msg::ReplyHeader refusal;
+  EXPECT_FALSE(trees.arguments(request, refusal));
+  EXPECT_EQ(refusal.code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_NE(refusal.message().find("and 65600 is the most"), std::string::npos);
+}
+
+TEST_F(TreesTest, ReadsArgumentsByTheirPorts) {
+  msg::StartMissionRequest request;
+  request.set_library_id(
+      save("tree: tour\ninterface: { inputs: { spots: list<test.Spot> } }\n"
+           "root: { type: Visit, ports: { spots: $spots } }\n",
+           0));
+  msg::PortValue& spots = *request.add_arguments();
+  spots.set_port("spots");
+  auto& spot = *spots.mutable_value()->mutable_list_value()->add_items();
+  spot.mutable_struct_value()->add_items()->set_int_value(3);
+  msg::ReplyHeader refusal;
+  const auto read = trees.arguments(request, refusal);
+  if (!read) {
+    FAIL() << refusal.message();
+  }
+  const auto shown = trees.show(request.library_id(), *read);
+  ASSERT_EQ(shown.size(), 1);
+  EXPECT_EQ(shown[0].value().list_value().items(0).struct_value().items(0).float_value(), 3);
+  EXPECT_EQ(shown[0].value().list_value().items(0).struct_value().items_size(), 2);  // y too
+
+  *request.add_arguments() = spots;
+  spots.mutable_value()->set_bool_value(true);
+  EXPECT_FALSE(trees.arguments(request, refusal));
+  EXPECT_EQ(refusal.code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_EQ(refusal.message().find("input 'spots' "), 0);
+}
+
 // The mission names the subtree by its hash, so an edit changes only what the mission says of it.
 TEST_F(TreesTest, EditsASubtreeThroughTheNodeThatUsesIt) {
   save(
@@ -293,7 +416,7 @@ TEST_F(TreesTest, TakesASubtreeWithKeysAwayAndNoneIn) {
   if (!edit) {
     FAIL() << reply.header().message();
   }
-  EXPECT_TRUE(edit->tree.keys.contains("Note#2.text"));
+  EXPECT_TRUE(edit->draft.whole.keys.contains("Note#2.text"));
 }
 
 TEST_F(TreesTest, CountsWhatAnEditSets) {
@@ -425,6 +548,19 @@ TEST_F(TreesTest, KeepsTheEditsOfSoManyMissionsAndRefusesAnotherOne) {
     save(route(number), 0);  // drops its edits, and so makes room
   }
   EXPECT_TRUE(edit_one(api::kMaxEdited)) << reply.header().message();
+}
+
+// A start left it out, so it is in no list: the client gets its name and hash.
+TEST_F(TreesTest, ADeleteNamesTheTreeThatOnlyTheStoreHas) {
+  save("tree: Two\nroot: { type: Leg }\n", 0);
+  const Revision two = library.list()[0];
+  const Revision lost{.name = "lost", .hash = std::string(32, 'x')};
+  store.kept.push_back({.revision = lost, .text = "root: { type: " + two.key() + " }", .over = {}});
+  const auto deleted = erase("Two");
+  ASSERT_EQ(deleted.kept_size(), 1);
+  EXPECT_EQ(deleted.kept(0).pinned_by().name(), "lost");
+  EXPECT_EQ(deleted.kept(0).pinned_by().hash(), lost.hash);
+  EXPECT_EQ(deleted.kept(0).pinned_by().library_id(), 0);
 }
 
 TEST_F(TreesTest, DeletesANameWithItsEditsButNotWhileItFlies) {
