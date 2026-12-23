@@ -102,8 +102,7 @@ void Trees::show(msg::SavedTree& listed, const Revision& tree) {
   listed.set_library_id(library_id(tree));
   listed.set_name(tree.name);
   listed.set_hash(tree.hash);
-  const bool mission = library_->trees().at(tree.key()).interface.empty();
-  listed.set_kind(mission ? msg::TREE_KIND_MISSION : msg::TREE_KIND_SUBTREE);
+  listed.set_kind(library_->subtree(tree) ? msg::TREE_KIND_SUBTREE : msg::TREE_KIND_MISSION);
   const auto draft = drafts_.find(listed.library_id());
   listed.set_revision(draft == drafts_.end() ? 1 : draft->second.revision);
   listed.set_newest(library_->newest(tree));
@@ -117,10 +116,11 @@ void Trees::list(const msg::ListSavedTreesRequest& /*request*/, msg::ListSavedTr
 }
 
 void Trees::file(const msg::GetSavedTreeRequest& request, msg::GetSavedTreeReply& reply) const {
-  if (const std::string* file = library_->file(request.hash()); file != nullptr) {
+  if (const auto file = library_->file(request.hash())) {
     reply.set_file(*file);
   } else {
-    refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_FOUND, "no saved tree has that hash");
+    refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_FOUND,
+           "no saved tree has that hash: " + file.error());
   }
 }
 
@@ -180,19 +180,18 @@ void Trees::erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& r
 }
 
 std::optional<Draft> Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusal) const {
-  const Library& trees = library_->trees();
-  const auto saved =
-      wanted - 1 < saved_.size() ? trees.find(saved_[wanted - 1].tree.key()) : trees.end();
-  if (saved == trees.end() || library_->deleted(saved->second.name)) {
+  if (wanted - 1 >= saved_.size() || !library_->lists(saved_[wanted - 1].tree)) {
     refuse(refusal, msg::RESULT_CODE_NOT_FOUND, "no saved tree has that library ID");
-  } else if (const std::string gone = library_->gone(saved->second.root); !gone.empty()) {
+  } else if (const auto saved = library_->load(saved_[wanted - 1].tree); !saved) {
+    invalid(refusal, {saved.error()});
+  } else if (const std::string gone = library_->gone((*saved)->root); !gone.empty()) {
     invalid(refusal, {gone});
   } else if (const auto found = drafts_.find(wanted); found != drafts_.end()) {
     return found->second;
-  } else if (auto whole = outline(saved->second, trees, *registry_); !whole) {
+  } else if (auto whole = outline(**saved, library_->trees(), *registry_); !whole) {
     invalid(refusal, whole.error());
   } else {
-    Draft made{.def = saved->second, .whole = *std::move(whole)};
+    Draft made{.def = **saved, .whole = *std::move(whole)};
     made.last_id = number(made.def.root);
     return made;
   }

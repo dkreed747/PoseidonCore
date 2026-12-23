@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <format>
 #include <optional>
 #include <string>
@@ -67,14 +68,13 @@ Registry nodes() {
   return registry;
 }
 
-struct MemoryStore : Store {
-  void put(const Kept& next) override {
-    std::erase_if(kept, [&next](const Kept& one) { return one.revision == next.revision; });
-    kept.push_back(next);
-  }
-  [[nodiscard]] std::vector<Kept> read() const override { return kept; }
-  std::vector<Kept> kept;
-};
+std::filesystem::path empty_folder() {
+  const auto folder = std::filesystem::path{testing::TempDir()} /
+                      testing::UnitTest::GetInstance()->current_test_info()->name();
+  std::filesystem::remove_all(folder);
+  std::filesystem::create_directory(folder);
+  return folder;
+}
 
 // One saved mission: a Sequence, node 1, of one leg, node 2.
 struct TreesTest : testing::Test {
@@ -142,7 +142,8 @@ struct TreesTest : testing::Test {
   [[nodiscard]] std::uint32_t revision() const { return now().revision(); }
 
   Registry registry = nodes();
-  MemoryStore store;
+  std::filesystem::path folder = empty_folder();
+  SavedFiles store{folder};
   MissionLibrary library{registry, {}, &store};
   api::Trees trees{registry, library};
   std::uint32_t mission = 0;
@@ -634,6 +635,17 @@ TEST_F(TreesTest, ASubtreeThatEditsUseOutlivesItsName) {
   EXPECT_FALSE(trees.draft(two, refusal));
   EXPECT_EQ(refusal.code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_TRUE(add_legs({"1"})) << reply.header().message();
+}
+
+TEST_F(TreesTest, SaysWhyARevisionCannotBeUsed) {
+  const std::uint32_t lost = save("tree: lost\nroot: { type: Leg }\n", 0);
+  std::filesystem::remove_all(folder / "revisions");
+  MissionLibrary next{registry, {}, &store};
+  const api::Trees after{registry, next};
+  msg::ReplyHeader refusal;
+  EXPECT_FALSE(after.draft(lost, refusal));
+  EXPECT_EQ(refusal.code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_TRUE(refusal.message().contains("it is not saved here")) << refusal.message();
 }
 
 }  // namespace

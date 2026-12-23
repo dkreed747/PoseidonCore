@@ -1,4 +1,4 @@
-# What outlives the Core: the mission library, with the store that keeps it, and the restart record.
+# What outlives the Core: the mission library, with the files that keep it, and the restart record.
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
 add_library(core_library STATIC src/disk.cpp src/folder.cpp src/library.cpp

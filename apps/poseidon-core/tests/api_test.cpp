@@ -1413,7 +1413,8 @@ struct RestartTest : ApiTest {
   // The site with nothing on record from the test before.
   static Site fresh(const std::string& platform) {
     std::filesystem::remove(kRecord);
-    std::filesystem::remove_all(API_DIR "/state/library");
+    std::filesystem::remove_all(API_DIR "/state/names");
+    std::filesystem::remove_all(API_DIR "/state/revisions");
     return {.dir = API_DIR, .plugins = PLUGINS, .platform = platform};
   }
   // Ends the Core, by default as a crash or the watchdog does, and starts it again. Returns its
@@ -1584,8 +1585,8 @@ TEST_F(RestartTest, SaysThatAMissionWasInterruptedInTheFirstStateItGives) {
 // A library that cannot be read or written does not keep the fallback tree from flying.
 TEST_F(RestartTest, FliesTheFallbackTreeWithoutTheLibrary) {
   fly();
-  std::filesystem::remove_all(API_DIR "/state/library");
-  std::ofstream{API_DIR "/state/library"} << "no folder";
+  std::filesystem::remove_all(API_DIR "/state/names");
+  std::ofstream{API_DIR "/state/names"} << "no folder";
   EXPECT_TRUE(restart(core).fallback_active());
 }
 
@@ -1637,7 +1638,7 @@ TEST_F(SaveTest, SavesAMissionAsTheNewestRevisionAndKeepsItOverARestart) {
 // it. That is no hang.
 TEST_F(SaveTest, WaitsForASlowSaveWhenItIsToldToEnd) {
   fly();
-  const std::string draft = API_DIR "/state/library/saving.new";
+  const std::string draft = API_DIR "/state/revisions/saving.new";
   mkfifo(draft.c_str(), S_IRUSR | S_IWUSR);  // a disk that hangs
   msg::SaveTreeRequest request;
   request.mutable_header()->set_principal(client);
@@ -1690,8 +1691,8 @@ TEST_F(SaveTest, KeepsNothingOfWhatItRefuses) {
             msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_EQ(get("").header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(get("no hash").header().code(), msg::RESULT_CODE_NOT_FOUND);
-  std::filesystem::remove_all(API_DIR "/state/library");
-  std::ofstream{API_DIR "/state/library"} << "no folder";
+  std::filesystem::remove_all(API_DIR "/state/revisions");
+  std::ofstream{API_DIR "/state/revisions"} << "no folder";
   EXPECT_EQ(save(file).header().code(), msg::RESULT_CODE_INTERNAL);
   EXPECT_EQ(revisions("route").size(), 1);
   client = kOther;
