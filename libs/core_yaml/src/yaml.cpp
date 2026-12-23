@@ -268,6 +268,11 @@ class Parser {
 
   // Calls visit(field, value) for each entry of a map. YAML lets a field repeat. A tree does not.
   void each(const YAML::Node& yaml, const std::string& what, const auto& visit) {
+    each(yaml, what, "", visit);
+  }
+
+  void each(const YAML::Node& yaml, const std::string& what, std::string_view kind,
+            const auto& visit) {
     if (!yaml.IsMap()) {
       fail(yaml, what + "is not a map");
       return;
@@ -277,6 +282,9 @@ class Parser {
     for (const auto& entry : yaml) {
       budget_.spend(entry.first.Scalar().size() + entry.second.Scalar().size());
       const auto field = entry.first.as<std::string>("");
+      if (!kind.empty() && !named(kind, field, entry.first)) {
+        continue;
+      }
       if (seen.insert(field).second) {
         visit(field, entry.second);
       } else {
@@ -348,10 +356,7 @@ class Parser {
 
   std::map<std::string, Type, std::less<>> keys(const YAML::Node& yaml) {
     std::map<std::string, Type, std::less<>> keys;
-    each(yaml, "blackboard ", [&](const std::string& key, const YAML::Node& type) {
-      if (!named("key", key, type)) {
-        return;
-      }
+    each(yaml, "blackboard ", "key", [&](const std::string& key, const YAML::Node& type) {
       if (const auto known = type_from_name(type.as<std::string>(""), *types_)) {
         keys.emplace(key, *known);
       } else {
@@ -369,10 +374,7 @@ class Parser {
         fail(listed, "interface has a bad field '" + side + "'");
         return;
       }
-      each(listed, side + " ", [&](const std::string& name, const YAML::Node& spec) {
-        if (!named("port", name, spec)) {
-          return;
-        }
+      each(listed, side + " ", "port", [&](const std::string& name, const YAML::Node& spec) {
         if (std::ranges::contains(ports, name, &Port::name)) {
           fail(spec, "port '" + name + "' is both an input and an output");
         } else if (auto made = port(side == "inputs", name, spec)) {

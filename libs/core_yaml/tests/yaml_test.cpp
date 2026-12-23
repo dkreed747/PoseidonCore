@@ -636,6 +636,16 @@ TEST(Subtree, ANameOfAPortOrAKeyIsPlain) {
     EXPECT_EQ(refused("blackboard: { " + name + ": bool }"), Errors{rule}) << name;
   }
   EXPECT_EQ(refused("blackboard: { Leg_2-b.c: bool }"), Errors{});
+  EXPECT_EQ(refused("blackboard: { " + std::string(64, 'k') + ": bool }"), Errors{});
+  EXPECT_EQ(refused("blackboard: { " + std::string(65, 'k') + ": bool }"), Errors{rule});
+  EXPECT_EQ(refused("blackboard: { a b: bool, a b: bool }"), (Errors{rule, rule}));
+
+  const std::string plain = rule.substr(rule.find(':'));
+  EXPECT_EQ(refused("interface:\n  inputs:\n    my area:\n      type: float\n    a b:\n\n"
+                    "blackboard:\n  peer.a.b:\n    float"),
+            (Errors{"line 5" + plain, "line 7" + plain,
+                    "line 10: key 'peer.a.b' starts with 'peer.', which names a key of another "
+                    "robot"}));
 }
 
 TEST(Subtree, AWrongUseNamesTheNode) {

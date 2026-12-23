@@ -140,7 +140,8 @@ Keys of your own
 
 All keys together are the *blackboard*. With plugins, one node's output can be another's input. Declare
 a key for it beside ``root``, with its type, as in ``blackboard: { found: int }``, and bind both ports to
-``$found``. The nodes above need none.
+``$found``. A key's name has at most 64 letters, digits, ``_``, ``-`` and ``.``, and does not start with
+``peer.``. The nodes above need no key of your own.
 
 When a key has no value
 -----------------------
