@@ -1142,7 +1142,7 @@ TEST_F(EngineTest, TheSizeOfAMissionCountsItsPathsAndTheNamesOfItsKeys) {
     return whole ? "" : whole.error().front();
   };
   const std::string full =
-      "the keys, ports and paths take more than 4 MiB with subtrees written out";
+      "the keys, ports, paths and faults take more than 4 MiB with subtrees written out";
   const TreeDef wide{.name = "0",
                      .keys = {},
                      .root = node("Sequence", {}, std::vector<NodeDef>(9000, node("Any")))};
@@ -1154,6 +1154,32 @@ TEST_F(EngineTest, TheSizeOfAMissionCountsItsPathsAndTheNamesOfItsKeys) {
   }
   EXPECT_EQ(refusal(keyed, 1), "");
   EXPECT_EQ(refusal(keyed, 90), full);
+}
+
+TEST_F(EngineTest, TheSizeOfAMissionCountsItsFaults) {
+  constexpr std::size_t kMost = std::size_t{4} << 20U;
+  const std::string longest(1000, 'x');
+  const auto faults_of = [this](const TreeDef& mission) {
+    const auto whole = expand(mission, {}, registry);
+    return whole ? std::vector<std::string>{} : whole.error();
+  };
+  TreeDef unbound{.name = "test", .keys = {}, .root = node("Any")};
+  TreeDef misnamed = unbound;
+  for (int fault = 0; fault < 9000; ++fault) {
+    unbound.root.ports.emplace(std::to_string(fault), Ref{"#" + longest});
+    misnamed.keys.emplace(std::format("#{}{}", fault, longest), Type::Int);
+  }
+  for (const TreeDef& mission : {unbound, misnamed}) {
+    const std::vector<std::string> faults = faults_of(mission);
+    std::size_t size = 0;
+    for (const std::string& fault : faults) {
+      size += fault.size();
+    }
+    EXPECT_GT(faults.size(), 1000);
+    EXPECT_LT(size, kMost + (2 * longest.size()));
+    EXPECT_EQ(faults.back(),
+              "the keys, ports, paths and faults take more than 4 MiB with subtrees written out");
+  }
 }
 
 TEST_F(EngineTest, ASubtreesPortTakesWhatANodesPortTakes) {

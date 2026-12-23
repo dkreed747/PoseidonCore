@@ -43,11 +43,11 @@ class Reference:
         found += [((5, i), entry) for i, entry in enumerate(file.enum_type)]
         found.sort(key=lambda one: self.places[one[0]].span[0])
         self.entries = {entry.name: (path, entry) for path, entry in found}
-        self.operations = {}  # a key: its request's name and what the request may take
+        self.operations = {}  # a key: its request's name, and the most it and its reply may have
         for name, (path, entry) in self.entries.items():
             if path[0] == 4 and entry.options.HasExtension(module.operation):
                 label = entry.options.Extensions[module.operation]
-                self.operations[label.key] = (name, label.request_max)
+                self.operations[label.key] = (name, label.request_max, label.reply_max)
         self.groups = []  # keys that one comment describes, and its text
         self.group_of = {}  # the entry which that comment stands above: its group's keys
         for name, (path, _) in self.entries.items():
@@ -112,7 +112,7 @@ class Reference:
         """The entry of a message or an enum: its comment, and a table of what it holds."""
         path, entry = self.entries[name]
         yield from self.anchored([name], name, underline)
-        requests = [request for request, _ in self.operations.values()]
+        requests = [request for request, *_ in self.operations.values()]
         if name in self.group_of:
             if name not in requests:
                 yield "See " + ", ".join(map(self.link, self.group_of[name])) + "."
@@ -146,10 +146,11 @@ class Reference:
     def lines(self):
         yield from (self.rst(self.intro.replace("\n ", "\n").strip()), "")
         yield from ("Operations", "----------", "")
-        rows = [("Key", "Request", "At most", "Reply")]
-        for key, (request, most) in self.operations.items():
+        rows = [("Key", "Request", "At most", "Reply", "At most")]
+        for key, (request, most, reply_most) in self.operations.items():
             reply = self.link(request.removesuffix("Request") + "Reply")
-            rows.append((self.link(key), self.link(request), f"{most} bytes", reply))
+            sizes = f"{most} bytes", f"{reply_most} bytes"
+            rows.append((self.link(key), self.link(request), sizes[0], reply, sizes[1]))
         yield from self.table(rows)
         placed = set()
         for keys, text in self.groups:
