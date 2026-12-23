@@ -44,7 +44,7 @@ runs a Core of its own without a mission.
 | 6 | Zenoh | The one built-in link. Clients keep using it. A value passed on to it is published under its source's key |
 
 A link is made from its entry in the platform file, as an `Io` is, and gets a `Mesh` where an `Io`
-gets an `Ingest`:
+gets an `Ingest`. The sketch as built, with its promises, is `libs/forge/include/poseidon/link.hpp`:
 
 ```cpp
 struct Capacity {
@@ -79,7 +79,7 @@ class Link {
 | 13 | A lost link | Nothing heard for three of the peer's turns. Anything heard is a sign of life |
 | 14 | No path | **D** The Core keeps the newest copy of each value that a peer it knows of reads, and hands it on when it meets that peer, or one with a path to it. Copies use only room that nothing else wants, and their number is capped |
 | 15 | Expiry | **D** Decides what a plain binding reads and what is sent later, not what is kept. Replaces ADR 0002's rule for store-and-forward |
-| 16 | Newest | By age where that is clear. Where the rounding of the ages leaves a doubt, by sequence number within one run of the source, and between two runs the newer run, whose number is in the frame. So neither a robot that restarts nor one whose numbers turned over while it was away is ignored. A copy already seen is dropped, and hops are limited |
+| 16 | Newest | By age where that is clear. Where the rounding of the ages leaves a doubt, by sequence number within one run of the source, and between two runs the newer run, whose number is in the frame. So neither a robot that restarts nor one whose numbers turned over while it was away is ignored. A copy already seen is dropped, and hops are limited. See "The frame" |
 | 17 | Age | A frame carries the value's age. Each hop adds its own wait and the link's delay, so no clocks need to agree |
 | 18 | A modem with a mesh of its own | Needs nothing special: it is a link that reaches more peers directly |
 | 19 | Lost frames | A value is sent again at growing intervals until a newer one replaces it, on fast links too |
@@ -92,22 +92,22 @@ class Link {
 | # | Call | Decision |
 | --- | --- | --- |
 | 23 | What an author sees | **D** Peers are data that missions build on |
-| 24 | How | The key `team.peers`, a list of `team.Peer`: ID, name, kind, last heard, heard directly or through others, the path, mission state, who holds control. The path has `latency_s`, one way, and `throughput`, bytes/s of its slowest hop. Loss is counted in both |
+| 24 | How | The key `team.peers`, a list of `team.Peer`: ID, name, role (ADR 0021), last heard, heard directly or through others, the path, mission state, who holds control. The path has `latency_s`, one way, and `throughput`, bytes/s of its slowest hop. Loss is counted in both |
 | 25 | Out of range | **D** Normal. A peer that goes silent stays in the list with its age. It raises no fault and fails no mission. What the robot then does is up to the mission's author: some robots do not care about peers, a swarm may work to keep them. An author who wants a silent peer to fail the mission marks the condition as a constraint (ADR 0006) |
 | 26 | Last known position | An ordinary shared topic, since the Core knows no positions. A value past its age still reads as unset, unless the binding asks for the last known one. Then it comes with its age |
-| 27 | Branching on a peer | `PeerReachable`, a condition in `plugins/standard`, with a setting for "heard directly" |
-| 28 | Two peers share one key | **D** A binding reads the newest, or that of the one peer it names. A collection port reads all (ADR 0002 Q3) |
+| 27 | Branching on a peer | `PeerReachable`, a condition in `plugins/standard`: a peer by name or by role (ADR 0021), with a setting for "heard directly" |
+| 28 | Two peers share one key | **D** A binding reads the newest, that of the one peer it names, or the newest from a role (ADR 0021 row 7). A collection port reads the latest of every peer, each with its role (ADR 0002 Q3) |
 
-Going to a peer is `MoveToWaypoint` with its target bound to that peer's last known position. Robots
-share geographic positions and behaviors steer by local ones, so the marine domain needs one node
-that converts. `Rendezvous` is a saved subtree that ships with Poseidon:
+Going to a peer is `GlobalMoveToWaypoint` with its target bound to that peer's last known position,
+as robots share geographic positions (ADR 0016, row 6c). `Rendezvous` is a saved subtree that ships with Poseidon:
 go to an agreed point or to where a peer was last, and loiter until the peer is heard directly.
 
 ## The frame
 
 One layout for every link and every step of the build. It is a contract between Cores and is
 versioned like Triton. A frame starts with 3 bytes: version, sender, and a counter that goes up by
-one with each frame of that link. Then come one or more items, as many as fit:
+one with each frame of that link. Then come the items, as many as fit. The bytes, bit by bit, are at the
+top of `libs/core_team/include/poseidon/core/team/frame.hpp`:
 
 | Bytes of an item | Value | Command | Reply |
 | --- | --- | --- | --- |
@@ -117,9 +117,14 @@ one with each frame of that link. Then come one or more items, as many as fit:
 | Content of a contact, a start | 20: ID 4, position 8, course 4, speed 4 | 18: mission hash 8, arguments 10 | |
 | With the 3 of the frame | 31 | 32 | 13 |
 
-- **Length.** One bit of the kind marks the last item. Any other has its length in a byte in front.
+- **Length.** One bit of the kind marks the last item. Any other has its length in the byte after its kind, so a reader knows from the first byte which it is. That length is 255 at most: a longer item goes last, or in parts.
 - **Age.** One byte, up to a day: 255 × ln(1 + s) / ln(86401). A step is 4.6% of the age, rounded to the nearest, so 60 s is good to about 1.4 s. Each hop rounds again and adds as much.
-- **Too large.** An item is split. Each part repeats all but the content and adds 4: its number and how many there are.
+- **How long of use.** 0 is without end. Any limit, however short or already past, is at least 1, so a command that is too late never becomes one that lasts.
+- **Too large.** An item is split. Each part repeats all but the content and adds 4: its number and how many there are. All but the last hold the same, so parts cut for two links fit together if there are as many. A robot joins the parts before it passes the item on, and drops them if some never come.
+- **Hops.** How many links an item may still cross, with the one it is sent on: 8 from its source, and one less from each robot that passes it on.
+- **Run.** The count of the Core's starts, kept in the state folder (#50). So a Core with links and no `state` folder will not start, once values travel (**D**, Dec 22): a run number from the clock is wrong on a robot without one. If the folder is wiped the count begins again, and for a while a new value can lose a doubt to an old one.
+- **Sequence.** Each topic has its own. It counts the values of the topic that the robot sends, not those it writes, so it turns over late.
+- **Newest.** Two ages are clear when they are further apart than both may be off: 2.3% for each link crossed, plus half a second. When both are a day or more, all that a byte can say, the numbers decide.
 
 The Core's own data are values too, with fixed topic numbers, so they are repeated, passed on and
 replaced like any other:
@@ -128,7 +133,7 @@ replaced like any other:
 | --- | --- |
 | 0, the beacon | Mission state 1, holder 1, a check of the full ID 3, who it hears 2, half a byte for each cost: 15 at the most, 26 bytes with all headers. A robot numbered above 16 is added with 2 bytes, number and cost, and a frame that has one is split if it must be |
 | 1, what it reads | 6 bytes for each topic: the two hashes |
-| 2, who it is | Full ID, name, kind, and a 4-byte check of its authority file |
+| 2, who it is | Full ID, name, role, and a 4-byte check of its authority file |
 | 3, its topics | 9 bytes each: number, the two hashes, weight, max age |
 | 4 to 255 | Its shared topics |
 
@@ -167,6 +172,7 @@ Zenoh or separate Cores took part. Fresh: at most 60 s old, plus 3 s for each ro
 | Overloaded link, age of a contact and of a position | worth per byte: 22 s and 61 s | strict priority 18 s and never sent, first come 52 s and 52 s |
 | Fresh values, six robots in 1.6 km | one named carrier: 89% | anyone passes it on 71% |
 | Values that a robot takes from one group to another | copies are kept: 100% arrive | not kept 0% |
+| Which of two copies is newer, 200,000 pairs up to a day old and 8 hops, of a topic sent at most once a second (measured in the build, `Newest` in `frame_test.cpp`) | row 16: none wrong | by age alone 4% wrong, by sequence number alone 13% |
 | Median time to tag a target | 28.5 min | a perfect network 27.4 min |
 | Missions that tag it within 90 min | the UUV returns to a scout when it hears nobody: 100% | it waits: 85% |
 
@@ -183,5 +189,8 @@ Zenoh or separate Cores took part. Fresh: at most 60 s old, plus 3 s for each ro
 
 ## Revisit when
 
+- A topic is sent once a second or more often, and copies of it wait for hours: with half a turn of the
+  sequence between two in doubt, row 16 can take the older. The next fresh value puts it right. With
+  every rounding the wrong way this begins at two hours for ten a second, and at 19 for one.
 - A slow link needs more than 16 robots: send what changed, or route by distance alone.
 - Robots in the middle may not be trusted with what they carry (#54).

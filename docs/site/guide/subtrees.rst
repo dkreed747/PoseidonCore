@@ -20,9 +20,10 @@ Write one
 
 1. Take a node that works out of your mission, with all below it. It becomes the ``root`` of a new file in
    ``demo/trees/``. The file's name is yours, but it ends in ``.yaml``.
-2. Add ``kind: subtree``, and as ``tree`` the name that missions will use. It has letters, digits, ``_``
-   and ``-``, and is not the name of a node.
-3. For each value that should differ, add an input, and put its ``$name`` where the value was.
+2. As ``tree``, give it the name that missions will use. It has letters, digits, ``_`` and ``-``, and is not
+   the name of a node.
+3. For each value that should differ, add an input under ``interface``, and put its ``$name`` where the value
+   was.
 
 =====================================================  =============================================
 An input                                               Is
@@ -56,7 +57,15 @@ Anything else                     Refused. A subtree does not see into the missi
 An input takes a key as any port does. With ``center: $nav.position`` in the mission, ``$center`` is that
 key inside, and is read again in every tick.
 
-A subtree can use other subtrees, but not itself. The Core puts each in its place before it flies, and
-writes the mission as it was flown to ``demo/out/track.csv.yaml``.
+A ``role`` in a subtree says nothing to the mission that uses it: the role is that of the tree that was
+started.
+
+A subtree can use other subtrees, but not itself. A mission without an ``interface`` can be used in the same
+way.
+
+In flight a use is one node, which runs as long as the subtree does and ends as it does. A node inside goes by
+both numbers: ``8/3`` is node 3 of the subtree that node 8 of the mission uses. The Core records
+what was flown, with the nodes of each subtree below its use, in ``demo/out/track.csv.yaml``. That is for
+reading: to fly again, fly your mission file.
 
 Next: :doc:`fallback`.

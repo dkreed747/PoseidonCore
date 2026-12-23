@@ -110,7 +110,7 @@ struct HoloOceanTest : testing::Test {
   std::unique_ptr<poseidon::Io> meet(const Settings& settings) {
     const std::jthread answer{[this] {
       greeting = bridge.receive();
-      bridge.reply("0 0 0 0 0 1 1 0 0 0.7 6 0 0");
+      bridge.reply("0 0 0 0 0 1 1 0 0 0.7 2 0.1 0 0");
     }};
     return make(settings);
   }
@@ -152,6 +152,9 @@ TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
                      {"autopilot.depth", std::numeric_limits<double>::quiet_NaN()}};
   adapter->send(world);
   EXPECT_EQ(bridge.receive(), "auv2 45 0 0 0");
+  world.commanded = {{"autopilot.depth", 500.0}};  // deeper than it goes
+  adapter->send(world);
+  EXPECT_EQ(bridge.receive(), "auv2 nan 0 100 0");
   world.commanded = {};
   adapter->send(world);
   EXPECT_EQ(bridge.receive(), greeting);
@@ -163,11 +166,11 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
   const auto adapter = meet(settings);
   world.forget();
   for (const std::string_view bad :
-       {"", "1 2 3", "1 2 3 90 1 1 0.5 0 1", "1 2 nan 90 1 1 0.5 0 1 0.7 6 0 0",
-        "1 2 3 90 1 7 1 0 1 0.7 6 0 0"}) {
+       {"", "1 2 3", "1 2 3 90 1 1 0.5 0 1", "1 2 nan 90 1 1 0.5 0 1 0.7 2 0.1 0 0",
+        "1 2 3 90 1 7 1 0 1 0.7 2 0.1 0 0"}) {
     bridge.reply(bad);
   }
-  bridge.reply("1.5 -2 3 90 0.75 1 0.5 0 1 0.7 6 -0.1 0.25");
+  bridge.reply("1.5 -2 3 90 0.75 1 0.5 0 1 0.7 2 0.1 -0.1 0.25");
   const std::size_t keys = registry.ios().front().telemetry.size();
   EXPECT_EQ(world.wait(keys),
             (std::map<std::string, Value, std::less<>>{
@@ -181,8 +184,11 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
                 {"engineering.battery", 0.5},
                 {"payload.active", false},
                 {"comms.connected", true},
-                {"autopilot.min_speed", 0.7},
-                {"autopilot.turn_rate", 6.0},
+                {"platform.spec", marine::PlatformSpec{.type = marine::VehicleType::Underwater,
+                                                       .min_speed = 0.7,
+                                                       .max_speed = 2,
+                                                       .yaw_rate = 0.1,
+                                                       .max_depth = 100}},
                 {"nav.current", marine::Velocity2D{.north = -0.1, .east = 0.25}}}));
 }
 

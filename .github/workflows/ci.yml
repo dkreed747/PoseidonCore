@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR ends the PR's older run. On main a started run finishes, so frequent merges
+# cannot keep main without a result, and only the newest merge waits behind it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   # Every lint and C++ step runs in the toolchain image, the same one the Core dev container uses.
   TOOLCHAIN: docker run --rm -v ${{ github.workspace }}:/src -w /src poseidon-toolchain
@@ -61,6 +67,8 @@ jobs:
   sanitizers:
     name: Sanitizers (${{ matrix.preset }})
     runs-on: ubuntu-latest
+    # About 13 minutes when all is well. A hung test ends sooner: CMakePresets.json limits each.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -91,6 +99,8 @@ jobs:
           docker compose -f deploy/compose.yaml build
           docker compose -f demo/compose.yaml build
           docker build -f docker/Dockerfile --target workbench -t poseidon-workbench .
+      - name: Every test, on the build in the images
+        run: docker build -f docker/Dockerfile --target test .
       - name: Build the example plugin out of tree, load it and fly its mission, as the docs say
         timeout-minutes: 5
         run: plugins/example/fly.sh

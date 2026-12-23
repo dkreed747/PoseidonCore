@@ -72,7 +72,7 @@ class Link:
                 f"{round(state.heading, 2) % 360:.2f} "
                 f"{math.hypot(state.v_north, state.v_east):.3f} {vehicle.engaged:d} "
                 f"{vehicle.battery:.6f} {vehicle.payload:d} {vehicle.connected:d} "
-                f"{vehicle.MIN_SPEED} {vehicle.TURN_RATE} "
+                f"{vehicle.MIN_SPEED} {vehicle.MAX_SPEED} {vehicle.YAW_RATE} "
                 f"{vehicle.current[0]} {vehicle.current[1]}")
         with contextlib.suppress(OSError):  # the Core is gone, or the network is full
             self.socket.sendto(text.encode("ascii"), self.cores[name])

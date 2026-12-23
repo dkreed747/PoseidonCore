@@ -1,7 +1,7 @@
 # One file, four images: toolchain (Core dev container and CI), runtime (deployment), demo
-# (runtime plus a plot), workbench (plugin dev container). A fifth stage, docs, is the site as
-# files. Every third-party version is an ARG here, and every downloaded archive is checked against
-# a sha256 below.
+# (runtime plus a plot), workbench (plugin dev container). Two more stages are built by name:
+# test, every test on the release build, and docs, the site as files. Every third-party version is
+# an ARG here, and every downloaded archive is checked against a sha256 below.
 ARG UBUNTU=26.04
 ARG ZENOH=1.10.2
 ARG RUFF=0.17.7
@@ -74,12 +74,27 @@ RUN target=$(uname -m)-unknown-linux-gnu && mkdir -p /licenses/crates \
         find "/licenses/crates/$name-${version#v}" -type f -size +0 | grep -q . \
             || { echo "No license text: $name $version"; exit 1; }; done
 
-# A tested release build installed to /opt/poseidon. Not published.
+# A tested release build installed to /opt/poseidon. Not published. It takes only what the Core is
+# made of, so an edited mission, platform file or docs page builds nothing again. The tests that
+# read demo/ and deploy/ stay out with them, or a reader's own mission would fail the build. The
+# `test` stage runs them.
 FROM compiler AS build
-COPY . /src
 WORKDIR /src
+COPY CMakeLists.txt CMakePresets.json LICENSE VERSION ./
+COPY libs libs
+COPY plugins plugins
+COPY apps apps
 RUN cmake --preset release && cmake --build --preset release \
-    && ctest --test-dir build/release --output-on-failure && cmake --install build/release
+    && ctest --test-dir build/release -j "$(nproc)" --output-on-failure --timeout 180 \
+    && cmake --install build/release
+
+# Every test, on the build that ships. No image comes from it, so only CI and a release run it:
+# docker build -f docker/Dockerfile --target test .
+FROM build AS test
+COPY . .
+# Without demo/ the configure leaves out the very tests this stage is for.
+RUN test -d demo && cmake --preset release && cmake --build --preset release \
+    && ctest --test-dir build/release -j "$(nproc)" --output-on-failure --timeout 180
 
 # Core, Forge and the prebuilt plugins. Extra plugins are mounted, see deploy/compose.yaml.
 FROM ubuntu:${UBUNTU} AS runtime
@@ -89,11 +104,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends libprotobuf32t6
     && rm -rf /var/lib/apt/lists/* && ldconfig
 COPY --from=build /opt/poseidon /opt/poseidon
 ENV PATH=/opt/poseidon/bin:$PATH
-# Where the Core keeps the saved missions and its restart record. deploy/compose.yaml mounts a volume here.
-RUN install -d -o ubuntu /var/lib/poseidon/state
+# Where the Core keeps the saved missions and its restart record, and where simulated links meet.
+# deploy/compose.yaml mounts a volume at each.
+RUN install -d -o ubuntu /var/lib/poseidon/state /var/lib/poseidon/links
 USER ubuntu
-# Where the CLI keeps its station's ID. deploy/compose.yaml mounts a volume here.
-RUN mkdir -p /home/ubuntu/.config/poseidon
 ENTRYPOINT ["poseidon-core"]
 
 # The runtime plus what draws a track. demo/compose.yaml mounts a mission at /demo and flies it.

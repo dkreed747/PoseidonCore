@@ -61,12 +61,12 @@ Start one. It takes a little over a minute:
    :start-after: # docs: start
    :end-before: # docs: end start
 
-It prints this. The client ID, left out here, is 16 bytes, and your library ID can be another number:
+It prints this. Your library ID can be another number:
 
 .. literalinclude:: ../../../demo/client/flight.txt
    :language: text
 
-- Node 1 is the mission's ``Sequence``, and 2 and 3 are its two ``MoveToWaypoint``.
+- Node 1 is the mission's ``Sequence``, and 2 and 3 are its two ``GlobalMoveToWaypoint``.
 - A number in front is the event's place in all that happened since the Core started.
 - The two lines without a number are how the nodes stood when the client asked, right after the start.
   They cover events 2 and 3, so the client does not print those again: no event was lost.
@@ -97,7 +97,8 @@ How a request works
 - **The key** is ``poseidon/<Core's ID>/v1/<operation>``. Each request message carries the name of its
   operation, so the client writes none by hand. :doc:`reference` lists them.
 - **The header** is the same for every operation: :ref:`RequestHeader <triton-requestheader>`. The
-  client ID says who asks. Keep it, because control of a Core is held under it.
+  ``principal`` says who asks, by name. Control of a Core is held under it, so give every client a name of
+  its own. Nothing proves a name: whoever reaches the Core can use any.
 - **The result code** is in every reply. All but ``RESULT_CODE_OK`` are refusals, and ``message`` says
   why: :ref:`ResultCode <triton-resultcode>`.
 - **A retry sends the same request ID.** If only the reply was lost, the Core sends that reply again
@@ -109,6 +110,9 @@ The Core's ID comes from ``catalog/identity``, the one operation to ask with a `
 .. literalinclude:: ../../../demo/client/client.py
    :language: python
    :pyobject: find_core
+
+A Core that has just started answers this at once, and everything else only after its first tick. That is
+soon, but a short timeout can miss it, so try again.
 
 .. warning::
 
@@ -174,7 +178,6 @@ It says                            Do
 ``RESULT_CODE_PERMISSION_DENIED``  Another client holds control. It can give it up, or yours can
                                    take it: ``authority/control``
 ``the Core went silent``           The Core or the link is down. The mission may still fly
-``badly formed ... UUID string``   The file ``client-id`` is damaged. Delete it
 ``No module named 'poseidon'``     Make the Python module, in the folder of ``client.py``
 =================================  ==============================================================
 

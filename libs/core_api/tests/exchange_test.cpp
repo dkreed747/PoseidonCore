@@ -23,6 +23,7 @@ using Turn = Exchange::Turn;
 
 // An exchange, and what each piece of work done so far wrote down.
 struct ExchangeTest : testing::Test {
+  ExchangeTest() { exchange.publish({}, std::make_shared<msg::GetMissionStateReply>()); }
   bool ask(const std::string& name, Turn turn, std::size_t operation = 0, std::size_t bytes = 0) {
     return exchange.receive({.operation = operation,
                              .bytes = bytes,
@@ -34,7 +35,7 @@ struct ExchangeTest : testing::Test {
   }
   Order order(const std::string& name, Command command, std::uint64_t stops = 0) {
     return {.command = std::move(command),
-            .client = name,
+            .principal = name,
             .stops = stops,
             .finish =
                 [this, name](const Taken& outcome) {
@@ -51,16 +52,16 @@ struct ExchangeTest : testing::Test {
     }
     return said;
   }
-  // What the tick takes until there is nothing, by client. It hands all of it back.
+  // What the tick takes until there is nothing, by who gave it. It hands all of it back.
   std::vector<std::string> tick() {
-    std::vector<std::string> clients;
+    std::vector<std::string> givers;
     std::vector<Order> taken;
     while (auto next = exchange.take()) {
-      clients.push_back(next->client);
+      givers.push_back(next->principal);
       taken.push_back(*std::move(next));
     }
     exchange.publish(std::move(taken), nullptr);
-    return clients;
+    return givers;
   }
   using Names = std::vector<std::string>;
 
@@ -79,11 +80,27 @@ TEST_F(ExchangeTest, AReadNeverWaitsForTheTickAndACommandWaitsForTheOneBefore) {
   EXPECT_EQ(tick(), Names{"start"});
   EXPECT_EQ(work(), (Names{"start", "edit"}));
   // One nobody waits for, a change of control, holds up nothing.
-  exchange.send({.command = Handoff{}, .client = "handoff", .finish = {}, .taken = {}});
+  exchange.send({.command = Handoff{}, .principal = "handoff", .finish = {}, .taken = {}});
   EXPECT_TRUE(ask("edit", Turn::Command));
   EXPECT_EQ(work(), Names{"edit"});
   EXPECT_EQ(tick(), Names{"handoff"});
   EXPECT_EQ(work(), Names{});
+}
+
+TEST(Exchange, AnswersNoRequestBeforeTheFirstTickHasEnded) {
+  Exchange exchange;
+  for (const Turn turn : {Turn::First, Turn::Any, Turn::Command}) {
+    EXPECT_TRUE(exchange.receive({.turn = turn, .answer = [](std::uint64_t) {}}));
+  }
+  std::jthread late{[&exchange] {
+    std::this_thread::sleep_for(20ms);
+    EXPECT_TRUE(exchange.receive({.answer = [](std::uint64_t) {}}));
+  }};
+  EXPECT_FALSE(exchange.next({}, 100ms));  // nor one that comes while the API thread waits
+  exchange.publish({}, std::make_shared<msg::GetMissionStateReply>());
+  for (int count = 0; count < 4; ++count) {
+    EXPECT_TRUE(exchange.next({}, 0ms));
+  }
 }
 
 TEST_F(ExchangeTest, AStopGoesFirstAndAStartFromBeforeItNeverHappens) {

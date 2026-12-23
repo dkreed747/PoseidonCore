@@ -47,7 +47,7 @@ class Vehicle:
 
     MAX_SPEED: float  # m/s through the water
     MIN_SPEED: float  # m/s, the slowest it steers at. 0: it turns on the spot
-    TURN_RATE: float  # degrees/s that it always reaches at MIN_SPEED, to both sides, rounded down
+    YAW_RATE: float  # radians/s that it always reaches at MIN_SPEED, to both sides, rounded down
     DAMPING: float  # N per m/s: what HoloOcean holds the vehicle back with
     DRAG: float  # N per (m/s)^2: the same
     SPEED_GAIN: float  # N of thrust per m/s too slow
@@ -142,7 +142,7 @@ class HoveringAUV(Vehicle):
 
     MAX_SPEED = 2.0
     MIN_SPEED = 0.0
-    TURN_RATE = 20.0  # it makes up to 24
+    YAW_RATE = 0.35  # it makes up to 0.42
     DAMPING = 31.0
     DRAG = 2.0
     OFF = (0.0,) * 8
@@ -182,7 +182,7 @@ class TorpedoAUV(Vehicle):
 
     MAX_SPEED = 2.0
     MIN_SPEED = 0.7
-    TURN_RATE = 6.0
+    YAW_RATE = 0.105
     DAMPING = 36.0
     DRAG = 2.0
     BUOYANCY = 6.0  # floats it up at about 0.15 m/s
@@ -233,7 +233,7 @@ class SurfaceVessel(Vehicle):
 
     MAX_SPEED = 2.0
     MIN_SPEED = 0.0
-    TURN_RATE = 10.0
+    YAW_RATE = 0.17
     DAMPING = 200.0
     DRAG = 2.0
     OFF = (0.0,) * 2

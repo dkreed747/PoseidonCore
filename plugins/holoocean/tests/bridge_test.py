@@ -415,7 +415,7 @@ class BridgeTest(unittest.TestCase):
         flight.run(1)
         for name, kind in ("auv0", TorpedoAUV), ("auv1", HoveringAUV), ("auv2", SurfaceVessel):
             self.assertEqual(flight.telemetry(name)[9:],
-                             [kind.MIN_SPEED, kind.TURN_RATE, -0.1, 0.25])
+                             [kind.MIN_SPEED, kind.MAX_SPEED, kind.YAW_RATE, -0.1, 0.25])
 
     def test_turns_at_least_as_fast_as_it_tells(self):
         # Climbing and diving too, for those that can.
@@ -432,7 +432,7 @@ class BridgeTest(unittest.TestCase):
                     before = flight.telemetry()[3]
                     flight.run(2)
                     turned = abs(math.remainder(flight.telemetry()[3] - before, 360))
-                    self.assertGreaterEqual(turned / 2, kind.TURN_RATE)
+                    self.assertGreaterEqual(turned / 2, math.degrees(kind.YAW_RATE))
 
     def test_a_torpedo_makes_itself_safe_on_the_surface(self):
         for fault, settings, engaged in ((silence, {}, 1), (stop, {}, 0), (nobody_commands, {}, 1),
@@ -484,7 +484,7 @@ class BridgeTest(unittest.TestCase):
         flight = self.vessel(current=(2, 0))  # at rest it falls behind the water
         flight.commands["auv0"] = "90 2 0 0"
         flight.run(5)
-        self.assertGreater(flight.telemetry()[3], 5 * SurfaceVessel.TURN_RATE / 2)
+        self.assertGreater(flight.telemetry()[3], 5 * math.degrees(SurfaceVessel.YAW_RATE) / 2)
 
     def test_a_surface_vessel_stops_and_holds_its_heading_while_it_drifts(self):
         for fault, settings, engaged in ((silence, {}, 1), (stop, {}, 0), (nobody_commands, {}, 1),

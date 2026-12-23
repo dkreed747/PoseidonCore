@@ -34,6 +34,7 @@
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/yaml.hpp"
 #include "poseidon/triton/client.hpp"
+#include "poseidon/triton/principal.hpp"
 #include "poseidon/triton/values.hpp"
 
 namespace {
@@ -43,7 +44,6 @@ using poseidon::Value;
 using poseidon::triton::Client;
 using poseidon::triton::kCommand;
 using poseidon::triton::kEdit;
-using poseidon::triton::uuid_bytes;
 using poseidon::triton::uuid_text;
 using Args = std::span<const std::string>;
 
@@ -74,40 +74,15 @@ std::optional<Number> number(std::string_view text) {
   return error == std::errc{} && end == last ? std::optional{value} : std::nullopt;
 }
 
-// This station's client: its ID is the UUID in the file $POSEIDON_STATION names, or in
-// ~/.config/poseidon/station. The first run writes it, so the station is the same in every run
-// after, and holds the control it took.
-Client station() {
-  const char* named = std::getenv("POSEIDON_STATION");
-  const char* home = std::getenv("HOME");
-  const std::filesystem::path file =
-      named != nullptr
-          ? std::filesystem::path{named}
-          : std::filesystem::path{home != nullptr ? home : "."} / ".config/poseidon/station";
-  std::string text;
-  std::string kept;
-  try {
-    kept = std::ifstream{file} >> text ? uuid_bytes(text) : "";
-  } catch (const std::runtime_error&) {  // never a reason not to stop a mission
-    std::cerr << "poseidon: " << file << " holds no station ID, so this station is a new one\n";
-  }
-  Client client{kept};
-  std::error_code failed;  // the write below says so
-  std::filesystem::create_directories(file.parent_path(), failed);
-  if (kept.empty() && !(std::ofstream{file} << uuid_text(client.id()) << '\n')) {
-    std::cerr << "poseidon: cannot write " << file << ", so this station is new at every run\n";
-  }
-  return client;
-}
-
 // A saved tree as a node names it, by its whole hash, or by its name alone if it has none.
 std::string key(const msg::SavedTree& tree) {
   return poseidon::Revision{.name = tree.name(), .hash = tree.hash()}.key();
 }
-// The same for a person: six digits of the hash.
-std::string shown(const msg::SavedTree& tree) {
-  return key(tree).substr(0, tree.name().size() + 7);
+// A key, or a node's type, for a person: six digits of the hash.
+std::string shown(const std::string& key) {
+  return key.substr(0, poseidon::tree_name(key).size() + 7);
 }
+std::string shown(const msg::SavedTree& tree) { return shown(key(tree)); }
 
 // How many endpoints the client's Zenoh file lists, one for each Core. Nothing if they are in any
 // form but a plain list.
@@ -183,10 +158,8 @@ struct Cli {
   // The saved trees' names, by library ID. A revision that is not its name's newest has its hash.
   std::map<std::uint32_t, std::string> names() {
     std::map<std::uint32_t, std::string> names;
-    std::string last;
     for (const msg::SavedTree& tree : library()) {
-      names[tree.library_id()] = tree.name() == last ? shown(tree) : tree.name();
-      last = tree.name();
+      names[tree.library_id()] = tree.newest() ? tree.name() : shown(tree);
     }
     return names;
   }
@@ -197,10 +170,15 @@ struct Cli {
     const std::vector<msg::SavedTree> all = library();
     const bool exact = poseidon::tree_name(tree) != tree;
     const auto named = [&](const msg::SavedTree& one) {
-      return one.name() == tree || std::to_string(one.library_id()) == tree ||
+      return (one.name() == tree && one.newest()) || std::to_string(one.library_id()) == tree ||
              (exact && key(one).starts_with(tree));
     };
     const auto found = std::ranges::find_if(all, named);
+    if (found == all.end() && std::ranges::contains(all, tree, &msg::SavedTree::name)) {
+      throw std::runtime_error(
+          "the name '" + tree +
+          "' is gone. `poseidon trees --all` lists its revisions: use name@hash");
+    }
     if (found == all.end()) {
       throw std::runtime_error("no saved tree is '" + tree + "'. `poseidon trees` lists them");
     }
@@ -210,23 +188,20 @@ struct Cli {
     }
     return *found;
   }
-  // A client, as an operator knows it.
-  [[nodiscard]] std::string who(const std::string& client_id) const {
-    if (client_id.empty()) {
-      return "nobody";
-    }
-    return (client_id == client.id() ? "this station, " : "station ") + uuid_text(client_id);
-  }
-
   // Says that a stop is not confirmed yet, unless it is told to end first. Made before the client,
   // because connecting is part of the wait.
   std::jthread patience;
-  Client client = station();
+  Client client;                                  // under the name --as gave
   msg::ResultCode allowed = msg::RESULT_CODE_OK;  // a refusal `call` hands back to its caller
   std::string wanted;                             // --core
   std::string prefix;
   std::string name;  // of the Core with that prefix. Empty until one is chosen
 };
+
+// Who holds control, for a person.
+std::string in_control(const std::string& holder) {
+  return "control is with " + (holder.empty() ? "nobody" : holder);
+}
 
 // An operator who stops a robot is told within the time of one send that nobody answered yet.
 void say_unconfirmed(const std::stop_token& answered) {
@@ -246,49 +221,41 @@ std::string line(const msg::Summary& summary, const std::map<std::uint32_t, std:
   return std::format(
       "{}{}{}{}, {} faults", name == names.end() ? "" : name->second + " ", word(summary.state()),
       summary.fallback_active() ? ", the fallback tree is flying" : "",
-      summary.active_node() != 0 ? std::format(", behavior is node {}", summary.active_node()) : "",
+      !summary.active_node().empty() ? std::format(", behavior is node {}", summary.active_node())
+                                     : "",
       summary.fault_count());
 }
 
 // How long a watcher goes on: for ever, or to the end of a mission yet to start, or of one flying.
 enum class Until : std::uint8_t { Killed, Started, Ended };
 
-void print(const msg::NodeStatusChanged& node) {
-  std::cout << std::format("node {} {}\n", node.node(), word(node.status()));
-}
-// Prints a batch of change events, but not the node statuses of an `old` one: newer ones are known.
-// Returns the state the awaited mission ended in, if it did.
-std::optional<msg::MissionState> print(const msg::ChangeEventBatch& batch,
-                                       const std::map<std::uint32_t, std::string>& names,
-                                       Until& until, bool old) {
-  std::optional<msg::MissionState> ended;
-  for (const msg::ChangeEvent& event : batch.events()) {
-    if (event.has_node_status()) {
-      if (!old) {
-        print(event.node_status());
-      }
-    } else if (event.has_fault()) {
-      std::cout << std::format("fault at node {}: {}\n", event.fault().node(),
-                               event.fault().description());
-    } else if (event.has_control()) {
-      const std::string& holder = event.control().holder();
-      std::cout << "control is with "
-                << (holder.empty() ? "nobody" : "station " + uuid_text(holder)) << '\n';
-    } else if (event.has_mission()) {
-      const msg::MissionChanged& mission = event.mission();
-      const auto name = names.find(mission.library_id());
-      std::cout << std::format("mission {} {} ({})\n", name != names.end() ? name->second : "?",
-                               word(mission.state()), word(mission.cause()));
-      if (mission.state() == msg::MISSION_STATE_RUNNING && until == Until::Started) {
-        until = Until::Ended;  // an end before this was of the mission before
-      } else if (mission.state() != msg::MISSION_STATE_RUNNING && until == Until::Ended) {
-        ended = mission.state();
-      }
-    }
-  }
-  return ended;
+// A mission of the Core with its nodes and every edit.
+msg::TreeDefinition get(Cli& cli, std::uint32_t library_id) {
+  msg::GetTreeRequest request;
+  request.set_library_id(library_id);
+  return cli.call<msg::GetTreeReply, msg::GetTreeRequest>("tree/get", request).tree();
 }
 
+// What a watcher calls the nodes of the mission it watches, by path: `8/3` is
+// `LoiterFor/LocalLoiter`, the type of node 8 and that of node 3 in it.
+using Types = std::map<std::string, std::string>;
+void add_types(const msg::NodeDefinition& node, const std::string& inside, Types& types) {
+  const std::string type = inside + std::string{poseidon::tree_name(node.type())};
+  types.emplace(node.path(), type);
+  for (const msg::NodeDefinition& child : node.children()) {
+    // A child whose path goes on from its parent's is the root of the subtree the parent uses.
+    add_types(child, child.path().starts_with(node.path() + "/") ? type + "/" : inside, types);
+  }
+}
+// `8/3 LoiterFor/LocalLoiter`, or the path alone of a node of a tree that no client can read: the
+// fallback tree.
+std::string named(const std::string& path, const Types& types) {
+  const auto type = types.find(path);
+  return type == types.end() ? path : path + " " + type->second;
+}
+void print(const msg::NodeStatusChanged& node, const Types& types) {
+  std::cout << std::format("node {} {}\n", named(node.node(), types), word(node.status()));
+}
 // The next sample. `to_the_end` waits five seconds at most: a Core alive sends a summary a second.
 zenoh::Sample next(const Client::Feed& feed, bool to_the_end) {
   const auto silent = std::chrono::steady_clock::now() + std::chrono::seconds{5};
@@ -309,12 +276,18 @@ msg::GetMissionStateReply mission(Cli& cli) {
                                                                           kCommand);
 }
 
-// Prints the state of the mission and who holds control.
+// Prints the state of the mission, what a restart interrupted, the role and who holds control.
 msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::string>& names) {
   auto reply = mission(cli);
   std::cout << line(reply.summary(), names) << '\n';
+  if (!reply.restart_note().empty()) {
+    std::cout << reply.restart_note() << '\n';
+  }
+  if (!reply.role().empty()) {
+    std::cout << "its role is " << reply.role() << '\n';
+  }
   if (!reply.controller().empty()) {
-    std::cout << "control is with " << cli.who(reply.controller()) << '\n';
+    std::cout << in_control(reply.controller()) << '\n';
   }
   return reply;
 }
@@ -328,8 +301,14 @@ struct Watcher {
     try {
       names = cli->names();  // library IDs are new with every boot
       msg::GetMissionStateReply now = report(*cli, names);
-      std::ranges::for_each(now.nodes(), [](const msg::NodeStatusChanged& node) { print(node); });
       seen = now.summary();
+      types.clear();
+      if (now.nodes_size() > 0 && !now.nodes_of_fallback()) {
+        learn(seen.library_id());
+      }
+      for (const msg::NodeStatusChanged& node : now.nodes()) {
+        print(node, types);
+      }
       if (until != Until::Killed && seen.state() != msg::MISSION_STATE_RUNNING) {
         ended = seen.state();
       } else if (until == Until::Started) {
@@ -358,11 +337,61 @@ struct Watcher {
     }
   }
 
+  // Reads what the nodes of the mission are. Without it their paths are printed alone.
+  void learn(std::uint32_t mission) {
+    types.clear();
+    try {
+      add_types(get(*cli, mission).root(), "", types);
+    } catch (const std::runtime_error& error) {
+      std::cout << "the types of the nodes are not known: " << error.what() << '\n';
+    }
+  }
+
+  void tell(const msg::MissionChanged& mission) {
+    const auto name = names.find(mission.library_id());
+    std::cout << std::format("mission {} {} ({})\n", name != names.end() ? name->second : "?",
+                             word(mission.state()), word(mission.cause()));
+    if (mission.cause() == msg::MISSION_CAUSE_FALLBACK) {
+      types.clear();
+    } else if (mission.state() == msg::MISSION_STATE_RUNNING) {
+      learn(mission.library_id());
+    }
+  }
+
+  // Prints a batch of change events, but not the node statuses of an `old` one: newer ones are
+  // known. Returns the state the awaited mission ended in, if it did.
+  std::optional<msg::MissionState> print_all(const msg::ChangeEventBatch& batch, bool old) {
+    std::optional<msg::MissionState> ended;
+    for (const msg::ChangeEvent& event : batch.events()) {
+      if (event.has_node_status()) {
+        if (!old) {
+          print(event.node_status(), types);
+        }
+      } else if (event.has_fault()) {
+        const std::string& node = event.fault().node();
+        std::cout << std::format("fault{}: {}\n",
+                                 node.empty() ? "" : " at node " + named(node, types),
+                                 event.fault().description());
+      } else if (event.has_control()) {
+        std::cout << in_control(event.control().holder()) << '\n';
+      } else if (event.has_mission()) {
+        const msg::MissionChanged& mission = event.mission();
+        tell(mission);
+        if (mission.state() == msg::MISSION_STATE_RUNNING && until == Until::Started) {
+          until = Until::Ended;  // an end before this was of the mission before
+        } else if (mission.state() != msg::MISSION_STATE_RUNNING && until == Until::Ended) {
+          ended = mission.state();
+        }
+      }
+    }
+    return ended;
+  }
+
   void take(const msg::ChangeEventBatch& batch) {
     const std::uint64_t before = batch.first_sequence() - 1;
     check(batch, before);
     const bool old = before < seen.latest_sequence();
-    if (const auto end = print(batch, names, until, old); !ended) {
+    if (const auto end = print_all(batch, old); !ended) {
       ended = end;
     }
     seen.set_latest_sequence(std::max(seen.latest_sequence(), before + batch.events_size()));
@@ -380,6 +409,7 @@ struct Watcher {
   Cli* cli = nullptr;
   Until until = Until::Killed;
   std::map<std::uint32_t, std::string> names;  // of the saved trees
+  Types types;                                 // of the flying mission's nodes
   msg::Summary seen;                           // as of the last event that counts as read
   bool behind = false;                         // on events that only the Core can make up for
   std::string last;  // the summary printed last, without its sequence number
@@ -484,9 +514,46 @@ int types(Cli& cli, Args /*args*/) {
   return 0;
 }
 
-int trees(Cli& cli, Args /*args*/) {
-  for (const msg::SavedTree& tree : cli.library()) {
-    std::cout << std::format("{}  {}  {}\n", tree.library_id(), word(tree.kind()), shown(tree));
+int trees(Cli& cli, Args args) {
+  const bool all = !args.empty();
+  const std::vector<msg::SavedTree> library = cli.library();
+  std::ptrdiff_t nameless = std::ssize(library);
+  for (const msg::SavedTree& tree : library) {
+    const auto revisions = std::ranges::count(library, tree.name(), &msg::SavedTree::name);
+    nameless -= tree.newest() ? revisions : 0;
+    if (!all && !tree.newest()) {
+      continue;
+    }
+    std::cout << std::format("{}  {}  {}", tree.library_id(), word(tree.kind()), shown(tree));
+    if (all) {
+      std::cout << (tree.newest() ? "  newest" : "")
+                << (tree.by_hand() ? "  hand-written file" : "")
+                << (tree.hash().empty() ? "  does not compile" : "")
+                << (tree.revision() > 1 ? "  edited" : "");
+    } else if (revisions > 1) {
+      std::cout << std::format("  {} older", revisions - 1);
+    }
+    std::cout << '\n';
+  }
+  if (!all && nameless > 0) {
+    std::cout << std::format(
+        "{} more by hash only, as their names are gone: `poseidon trees --all`\n", nameless);
+  }
+  return 0;
+}
+
+int remove_tree(Cli& cli, Args args) {
+  msg::DeleteTreeRequest request;
+  request.set_name(args[0]);
+  const auto reply =
+      cli.call<msg::DeleteTreeReply, msg::DeleteTreeRequest>("library/delete", request);
+  for (const msg::SavedTree& tree : reply.deleted()) {
+    cli.say() << shown(tree)
+              << (tree.revision() > 1 ? " is deleted, with its edits\n" : " is deleted\n");
+  }
+  for (const msg::PinnedTree& kept : reply.kept()) {
+    cli.say() << std::format("{} stays, by its hash only: {} uses it\n", shown(kept.tree()),
+                             shown(kept.pinned_by()));
   }
   return 0;
 }
@@ -500,6 +567,9 @@ int save(Cli& cli, Args args) {
   request.set_file(std::string{std::istreambuf_iterator<char>{file}, {}});
   const auto reply = cli.call<msg::SaveTreeReply, msg::SaveTreeRequest>("library/save", request);
   cli.say() << shown(reply.tree()) << " is saved\n";
+  for (const msg::SavedTree& old : reply.deleted()) {
+    cli.say() << shown(old) << " is deleted: the library was full, and nothing needed it\n";
+  }
   if (reply.tree().revision() > 1) {
     std::cerr << "poseidon: it is flying with edits, and a start flies them again. Once it has "
                  "ended, save the file again to drop them\n";
@@ -512,7 +582,7 @@ int get_file(Cli& cli, Args args) {
   if (tree.hash().empty()) {
     throw std::runtime_error("the file of '" + args[0] +
                              "' does not compile, so it is not saved. " +
-                             "If older revisions are, `poseidon trees` has their name@hash");
+                             "If older revisions are, `poseidon trees --all` has their name@hash");
   }
   msg::GetSavedTreeRequest request;
   request.set_hash(tree.hash());
@@ -712,23 +782,10 @@ std::vector<msg::PortBinding> bindings(const Catalog& catalog, const std::string
   }
   return all;
 }
-std::uint32_t node_id(const std::string& written) {
-  const auto node = number<std::uint32_t>(written);
-  if (!node) {
-    throw std::runtime_error("'" + written + "' is not a node ID. `poseidon tree` has them");
-  }
-  return *node;
-}
-
-msg::TreeDefinition get(Cli& cli, const std::string& name) {
-  msg::GetTreeRequest request;
-  request.set_library_id(cli.saved(name).library_id());
-  return cli.call<msg::GetTreeReply, msg::GetTreeRequest>("tree/get", request).tree();
-}
 
 // A node on one line, with the ports it binds.
 void print(const Catalog& catalog, const msg::NodeDefinition& node, int depth) {
-  std::cout << std::format("{:{}}{} {}", "", depth * 2, node.id(), node.type());
+  std::cout << std::format("{:{}}{} {}", "", depth * 2, node.path(), shown(node.type()));
   for (const msg::PortBinding& port : node.ports()) {
     std::string shown = "$" + port.key();
     if (!port.has_key()) {
@@ -754,15 +811,15 @@ void print_all(const Catalog& catalog, const msg::NodeDefinition& node, int dept
 }
 
 int tree(Cli& cli, Args args) {
-  const msg::TreeDefinition tree = get(cli, args[0]);
+  const msg::TreeDefinition tree = get(cli, cli.saved(args[0]).library_id());
   std::cout << std::format("{} revision {}\n", tree.name(), tree.revision());
   print_all(Catalog{cli}, tree.root());
   return 0;
 }
 
-// The node with that ID at or below `node`, or null.
-const msg::NodeDefinition* find(const msg::NodeDefinition& node, std::uint32_t wanted) {
-  const msg::NodeDefinition* found = node.id() == wanted ? &node : nullptr;
+// The node with that path at or below `node`, or null.
+const msg::NodeDefinition* find(const msg::NodeDefinition& node, const std::string& wanted) {
+  const msg::NodeDefinition* found = node.path() == wanted ? &node : nullptr;
   for (int child = 0; found == nullptr && child < node.children_size(); ++child) {
     found = find(node.children(child), wanted);
   }
@@ -775,7 +832,7 @@ const msg::NodeDefinition* find(const msg::NodeDefinition& node, std::uint32_t w
 template <class OpsFor>
 msg::EditTreeReply edit(Cli& cli, const std::string& name, const OpsFor& ops_for) {
   for (int tries = 3;; --tries) {
-    const msg::TreeDefinition tree = get(cli, name);
+    const msg::TreeDefinition tree = get(cli, cli.saved(name).library_id());
     msg::EditTreeRequest request = ops_for(tree);
     request.set_library_id(tree.library_id());
     request.set_base_revision(tree.revision());
@@ -786,7 +843,7 @@ msg::EditTreeReply edit(Cli& cli, const std::string& name, const OpsFor& ops_for
     }
     cli.say() << std::format("{} is at revision {}{}", tree.name(), reply.revision(),
                              reply.live() ? ", live" : "");
-    for (const std::uint32_t node : reply.assigned()) {
+    for (const std::string& node : reply.assigned()) {
       std::cout << ", new node " << node;
     }
     std::cout << '\n' << std::flush;
@@ -796,12 +853,18 @@ msg::EditTreeReply edit(Cli& cli, const std::string& name, const OpsFor& ops_for
 
 int set(Cli& cli, Args args) {
   const Catalog catalog{cli};
-  const std::uint32_t wanted = node_id(args[1]);
+  const std::string& wanted = args[1];
   edit(cli, args[0], [&](const msg::TreeDefinition& tree) {
     const msg::NodeDefinition* node = find(tree.root(), wanted);
     if (node == nullptr) {
       throw std::runtime_error("'" + args[0] + "' has no node " + args[1] +
                                ". `poseidon tree` has them");
+    }
+    if (const std::string user = wanted.substr(0, wanted.find('/')); user != wanted) {
+      throw std::runtime_error(std::format(
+          "node {} is inside {}, which stays as it was saved. Set node {}, which uses it: "
+          "`poseidon set {} {} <port=value>`",
+          wanted, poseidon::tree_name(find(tree.root(), user)->type()), user, args[0], user));
     }
     msg::EditTreeRequest request;
     for (msg::PortBinding& port : bindings(catalog, node->type(), args.subspan(2), node)) {
@@ -812,7 +875,7 @@ int set(Cli& cli, Args args) {
     return request;
   });
   // As the Core has it now. Another client may have removed the node since.
-  const msg::TreeDefinition tree = get(cli, args[0]);
+  const msg::TreeDefinition tree = get(cli, cli.saved(args[0]).library_id());
   if (const msg::NodeDefinition* node = find(tree.root(), wanted)) {
     print(catalog, *node, 0);
   }
@@ -822,7 +885,7 @@ int set(Cli& cli, Args args) {
 int insert(Cli& cli, Args args) {
   msg::EditTreeRequest request;
   msg::InsertNode& insert = *request.add_ops()->mutable_insert();
-  insert.set_parent(node_id(args[1]));
+  insert.set_parent(args[1]);
   const auto position = number<std::uint32_t>(args[2]);
   if (!position && args[2] != "end") {
     throw std::runtime_error("'" + args[2] + "' is not a position: a number from 0, or `end`");
@@ -835,7 +898,7 @@ int insert(Cli& cli, Args args) {
   }
   const auto reply =
       edit(cli, args[0], [&](const msg::TreeDefinition& /*tree*/) { return request; });
-  const msg::TreeDefinition tree = get(cli, args[0]);
+  const msg::TreeDefinition tree = get(cli, cli.saved(args[0]).library_id());
   if (const msg::NodeDefinition* node = find(tree.root(), reply.assigned(0))) {
     print_all(catalog, *node);
   }
@@ -844,22 +907,33 @@ int insert(Cli& cli, Args args) {
 
 int remove(Cli& cli, Args args) {
   msg::EditTreeRequest request;
-  request.add_ops()->mutable_remove()->set_node(node_id(args[1]));
+  request.add_ops()->mutable_remove()->set_node(args[1]);
   edit(cli, args[0], [&](const msg::TreeDefinition& /*tree*/) { return request; });
   return 0;
 }
 
-// Asks the Core to give control to a client, or to nobody.
+// Who asks, if no --as says so.
+std::string from_environment() {
+  const char* name = std::getenv("POSEIDON_AS");
+  return name != nullptr ? name : "";
+}
+
+// Asks the Core to give control to a principal, or to nobody.
 int control(Cli& cli, const std::string& holder) {
   msg::SetControlRequest request;
   request.set_holder(holder);
   const auto reply = cli.call<msg::SetControlReply, msg::SetControlRequest>("authority/control",
                                                                             request, kCommand);
-  cli.say() << "control is with " << cli.who(reply.holder()) << '\n';
+  cli.say() << in_control(reply.holder()) << '\n';
   return 0;
 }
-int take(Cli& cli, Args /*args*/) { return control(cli, cli.client.id()); }
-int pass(Cli& cli, Args args) { return control(cli, uuid_bytes(args[0])); }
+int take(Cli& cli, Args /*args*/) {
+  if (cli.client.principal().empty()) {
+    throw std::runtime_error("take control as whom? Name yourself with --as or $POSEIDON_AS");
+  }
+  return control(cli, cli.client.principal());
+}
+int pass(Cli& cli, Args args) { return control(cli, args[0]); }
 int release(Cli& cli, Args /*args*/) { return control(cli, {}); }
 
 // A command. Its usage holds its name and what it takes: every <argument>, perhaps each [option],
@@ -882,18 +956,20 @@ constexpr std::array kCommands{
     Command{"nodes", nodes, "lists the node types a tree can use, with their ports"},
     Command{"types", types,
             "lists the structs and enums a port takes, with their fields and defaults"},
-    Command{"trees", trees,
-            "lists the saved trees, newest revision first: library ID, which holds until the\n"
-            "                          Core restarts, kind, name@hash"},
+    Command{"trees [--all]", trees,
+            "lists the newest revision of each saved tree: library ID, which holds until the\n"
+            "                          Core restarts, kind, name@hash. --all lists every revision"},
     Command{"save <file>", save, "saves a mission file as the newest revision of its tree"},
     Command{"get <tree>", get_file, "prints the mission file of a saved tree, as `save` takes it"},
+    Command{"delete <name>", remove_tree,
+            "deletes a saved tree with all its revisions, but for those another tree uses"},
     Command{"start <tree> [--watch]", start,
             "starts a saved mission, by name, name@hash or ID. --watch follows it to its end"},
     Command{"stop", stop, "stops the mission, or the fallback tree. The operator's stop"},
     Command{"state", state, "prints the state of the mission"},
     Command{"watch", watch, "follows the summary and the change events until killed"},
     Command{"tree <mission>", tree,
-            "prints a saved mission: its revision, its nodes and their IDs"},
+            "prints a saved mission: its revision, and each node by its path"},
     Command{
         "set <mission> <node> <port=value>...", set,
         "binds ports of a node, live if the mission runs. port=$key binds a\n"
@@ -905,17 +981,27 @@ constexpr std::array kCommands{
             "                          Ports as for set, but a struct's fields left out take the\n"
             "                          type's defaults, which `poseidon types` lists"},
     Command{"remove <mission> <node>", remove, "removes a node with everything below it"},
-    Command{"take", take, "takes control for this station: no other then starts or edits"},
-    Command{"pass <station>", pass, "passes control on to another station, by its ID"},
-    Command{"release", release, "gives control up: every station commands again"},
+    Command{"take", take,
+            "takes control, for whom --as names: nobody else then starts, edits or saves"},
+    Command{"pass <name>", pass, "passes control on, by name"},
+    Command{"release", release, "gives control up: everyone commands again"},
 };
 
 // Runs a command, and prints why it was not done. Returns the exit code.
-int run(const Command& command, const std::string& wanted, Args args) {
+int run(const Command& command, std::string principal, const std::string& wanted, Args args) {
+  if (!principal.empty() && !poseidon::triton::is_principal(principal)) {
+    std::cerr << "poseidon: the name of --as or $POSEIDON_AS must be "
+              << poseidon::triton::kPrincipalRule << '\n';
+    if (command.run != stop) {
+      return 1;
+    }
+    principal.clear();  // no name is a reason not to stop
+  }
   std::optional<Cli> cli;
   try {
-    cli.emplace(command.run == stop ? std::jthread{say_unconfirmed} : std::jthread{}).wanted =
-        wanted;
+    // Before the client: the arguments of one call are made in any order.
+    std::jthread patience = command.run == stop ? std::jthread{say_unconfirmed} : std::jthread{};
+    cli.emplace(std::move(patience), Client{std::move(principal)}).wanted = wanted;
     return command.run(*cli, args);
   } catch (const std::exception& error) {
     if (cli) {
@@ -938,15 +1024,17 @@ int run(const Command& command, const std::string& wanted, Args args) {
 
 }  // namespace
 
-// poseidon [--core <name|id>] <command> [<argument>...]
+// poseidon [--core <name|id>] [--as <name>] <command> [<argument>...]
+// --as is who asks, by name, or else $POSEIDON_AS is. Without either a command cannot take control.
 // Zenoh is configured by the file $ZENOH_CONFIG names. Exits 0 when the command was done, 1 when
 // it was not, 2 when it was not a command.
 int main(int argc, char** argv) {
   const std::span<char*> words = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
   std::vector<std::string> args{words.begin(), words.end()};
   std::string wanted;
-  if (args.size() >= 2 && args[0] == "--core") {
-    wanted = args[1];
+  std::string principal = from_environment();
+  while (args.size() >= 2 && (args[0] == "--core" || args[0] == "--as")) {
+    (args[0] == "--core" ? wanted : principal) = args[1];
     args.erase(args.begin(), args.begin() + 2);
   }
   const bool help = args == std::vector<std::string>{"--help"};
@@ -962,7 +1050,8 @@ int main(int argc, char** argv) {
                           });
   if (!fits) {
     std::ostream& out = help ? std::cout : std::cerr;
-    out << "usage: poseidon [--core <name|id>] <command>\n";
+    out << "usage: poseidon [--core <name|id>] [--as <name>] <command>\n"
+           "--as says who commands, or else $POSEIDON_AS does\n";
     for (const Command& known : kCommands) {
       // A long usage has a line of its own.
       out << std::format(
@@ -971,5 +1060,5 @@ int main(int argc, char** argv) {
     }
     return help ? 0 : 2;
   }
-  return run(*command, wanted, std::span{args}.subspan(1));
+  return run(*command, principal, wanted, std::span{args}.subspan(1));
 }

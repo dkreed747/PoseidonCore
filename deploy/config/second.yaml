@@ -2,7 +2,10 @@
 core:
   id: 2f9b6d04-8e17-4c3a-b5d2-61a0e7c4f935
   name: auv2
+  number: 2
   fallback: second-fallback.yaml
   max_seconds: 3600
   state: /var/lib/poseidon/state
-sim: { current: [-0.1, 0.25] }
+links:
+  rf: { type: sim, medium: /var/lib/poseidon/links/rf }
+sim: { current: [-0.1, 0.25], geo_origin: { latitude: 41.5, longitude: -71.3 } }

@@ -13,10 +13,11 @@ docker compose -f demo/compose.yaml up --build
 ```
 
 Flies `demo/mission.yaml` headless in the simulator set up by `demo/platform.yaml`, and writes
-`demo/out/track.csv` and `demo/out/track.png`. The first build takes 10 to 15 minutes, as it tests
-the whole Core. The mission's `DriftFor` and `LoiterFor` are saved subtrees from `demo/trees/`,
-mounted as the tree library. Edit any of them and run it again without `--build`, which would build
-and test the Core again. `PLATFORM=fault.yaml` in front injects a fault: the mission fails and
+`demo/out/track.csv` and `demo/out/track.png`. The first build takes 5 to 10 minutes. The mission's
+`DriftFor` and `LoiterFor` are saved subtrees from `demo/trees/`, mounted as the tree library. Edit
+any of them and run it again: only a change in `libs/`, `plugins/` or `apps/` builds the Core again.
+That build runs the tests that do not need `demo/` or `deploy/`: `cmake --workflow --preset dev`
+runs them all. `PLATFORM=fault.yaml` in front injects a fault: the mission fails and
 `demo/fallback.yaml` brings the vehicle home.
 
 ![The demo track: a waypoint, a drift area, a survey leg with the payload on and a loiter circle](docs/demo-track.png)
@@ -29,8 +30,8 @@ MISSION=surface.yaml PLATFORM=surface-platform.yaml \
 ```
 
 `demo/live.sh` is `demo/mission.yaml` live: it serves the Core, then flies it from the `poseidon`
-CLI as two operators do. Station A moves a waypoint while the vehicle drives to it. Station B
-takes control, A's next edit is refused, and A's stop still stops.
+CLI as two operators do. One moves a waypoint while the vehicle drives to it. The other
+takes control, the first one's next edit is refused, and its stop still stops.
 
 ## Develop
 
@@ -68,24 +69,27 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `poseidon` | Does |
 | --- | --- |
 | `cores` | Lists every Core that answers, and says so when they are fewer than the client file lists. `--core <name or id>` in front of a command picks one. With one Core it is not needed |
-| `nodes`, `types`, `trees` | List the node types with their ports, the structs and enums a port can take with their fields and defaults, and the saved trees, every revision of a name, newest first |
+| `nodes`, `types` | List the node types with their ports, and the structs and enums a port can take with their fields and defaults |
+| `trees [--all]` | Lists the newest revision of each saved tree, and how many older ones it has. `--all` lists them all, newest first, and says which is the hand-written file's and which have edits |
 | `save <file>` | Saves a mission file as the newest revision of its tree. It must compile. A subtree it names without a hash is pinned to the revision that is the newest now, and one written `name@hash` stays that one. In compose: `run --rm -T poseidon save /dev/stdin < demo.yaml` |
 | `get <tree>` | Prints the mission file of a saved tree, to edit and save again. Its subtrees are pinned, `LoiterFor@4c48...`: take the `@` and the hash off to use the newest. Edits by `set`, `insert` and `remove` are not in it |
+| `delete <name>` | Deletes a saved tree with all its revisions and their edits, for good. One that another tree is pinned to stays. Not while it flies, or while a file in `deploy/trees/` has the name or uses it |
 | `start <tree> [--watch]` | Starts a saved mission, by name, which is its newest revision, by `name@hash`, of which the first digits do, or by library ID, which holds only until the Core restarts. `--watch` follows it to its end and exits 0 only if it succeeded |
 | `stop` | Ends the mission, or the fallback tree. It is no emergency stop: that is the platform's. With no answer it says after 2 s that the stop is not confirmed yet, and goes on trying, also when the link is gone and comes back. It gives up after about 10 s if it never reached the robot, and after 30 s if it did |
-| `state`, `watch` | Print the mission's state and who holds control once, or follow the summary and every change event |
-| `tree <mission>` | Prints a saved mission as the Core starts it: its revision, and every node with its ID and the ports it binds |
-| `set <mission> <node> <port=value>...` | Binds ports of a node. A value is written as in a mission file, and as `tree` prints it: `speed=2`, `'target={north: 30, east: 20}'` for a struct, `dwell=90s`. `'target=$nav.position'` binds a blackboard key (quoted, for the shell), `speed` alone or `'speed=~'` its default, and `'label=$$text'` is the string `$text`, quoted because a shell reads `$$` as its own process ID. Only the fields of a struct you name change: `'target={north: 70}'` keeps east as it is. A port on a key, or not set on the node, has no other fields to keep, so there a struct is written whole. A list is always written whole, and a field left out of one of its structs takes the type's default. Prints the node as `tree` does. A value that is not of the port's type, or a port the node lacks, is refused before anything is sent. `tree` shows a file's binding to a port its node lacks as `?`, and a value that does not fit with `(does not fit float)` after it. Live if the mission is running. A value the port does not take, `speed=-3`, is refused with the reason and changes nothing |
+| `state`, `watch` | Print the mission's state, the robot's role, what came of a restart that interrupted a mission, and who holds control once, or follow the summary and every change event. A node goes by its path and its type, `10/3 LoiterFor/LocalLoiter`: node 3 of the subtree that node 10 uses |
+| `tree <mission>` | Prints a saved mission as the Core starts it: its revision, and every node with its path and the ports it binds. Below a node that uses a subtree are the subtree's own |
+| `set <mission> <node> <port=value>...` | Binds ports of a node. A value is written as in a mission file, and as `tree` prints it: `speed=2`, `'target={north: 30, east: 20}'` for a struct, `dwell=90s`. `'target=$nav.position'` binds a blackboard key (quoted, for the shell), `speed` alone or `'speed=~'` its default, and `'label=$$text'` is the string `$text`, quoted because a shell reads `$$` as its own process ID. Only the fields of a struct you name change: `'target={north: 70}'` keeps east as it is. A port on a key, or not set on the node, has no other fields to keep, so there a struct is written whole. A list is always written whole, and a field left out of one of its structs takes the type's default. Prints the node as `tree` does. A value that is not of the port's type, or a port the node lacks, is refused before anything is sent. `tree` shows a file's binding to a port its node lacks as `?`, and a value that does not fit with `(does not fit float)` after it. Live if the mission is running. A value the port does not take, `speed=-3`, is refused with the reason and changes nothing. A node inside a subtree is set through the node that uses it, and the refusal has the command |
 | `insert <mission> <parent> <position> <type> [port=value]...` | Adds a node, or a saved subtree by its name, among a parent's children, counted from 0. `end` puts it last. A struct's fields left out take the type's defaults, as in a mission file: `poseidon types` lists them. Prints what it added |
 | `remove <mission> <node>` | Removes a node with everything below it |
-| `take`, `pass <station>`, `release` | Take control for this station, pass it to another by its ID, or give it up. While a station holds control no other starts or edits. Every station stops, always |
+| `take`, `pass <name>`, `release` | Take control, pass it on by name, or give it up. While somebody holds control nobody else starts, edits or saves. Everyone stops, always |
 
 A command that changes something names the Core it did it to: `auv1: stopped`. A refusal or a missing
 answer names it too, whatever the command: `poseidon: auv1: refused, busy: ...`.
 
-A station is the client ID the CLI wrote at its first run, to the file `POSEIDON_STATION` names or
-`~/.config/poseidon/station`. `take` prints it. In compose it is kept in the `stations` volume, and
-`STATION=b` in front of a command is a second station.
+Who you are is a name: `--as lead` in front of a command, or `POSEIDON_AS`. In compose you are
+`station-1`, and `POSEIDON_AS=station-2` in front of the whole command makes you another. Give every
+machine a name of its own: who shares a name shares control. A name is not proven: whoever reaches the
+Core can use any (#56).
 
 For two Cores, each with a vehicle of its own:
 
@@ -105,7 +109,8 @@ flowchart LR
 Every Core is its own Zenoh router, so each is reached when the other is down. A new Core needs its
 endpoint in `deploy/config/team.json5`, or the CLI does not find it. Without `CLIENT` the CLI knows
 the first Core only. Stop both with `--profile team down`: a plain `down` leaves the second one
-flying. They cannot see each other yet: that is the Team milestone (ADR 0002).
+flying. A simulated radio joins the two, and each logs whom it hears: `link rf: hears robot 2`. That is
+all they do with it yet: the rest is the Team milestone (ADR 0002).
 
 | With `team.json5`, when | You see |
 | --- | --- |
@@ -132,7 +137,8 @@ leave `depth` out (`docs/platform.md`):
 PLATFORM=surface.yaml docker compose -f deploy/compose.yaml up --build
 ```
 
-A saved tree is a mission or a subtree, and every content it ever had is a revision, `demo@3fa9c2`.
+Every content a saved tree ever had is a revision, `demo@3fa9c2`. A tree with an `interface` is a
+subtree: it needs values from the node that uses it, so it cannot start by itself.
 Add one with `poseidon save`, or put its `.yaml` in `deploy/trees/`, mounted at
 `/var/lib/poseidon/trees`: the Core saves the files there when it starts. Revisions are kept in
 `library/` of the platform file's `state` folder. While a file is in `deploy/trees/`, its name means
@@ -140,20 +146,24 @@ that file, so an older one put back is the newest again. A file that is refused 
 holds its name too: a start says what is wrong, and older revisions start by `name@hash`. A file
 whose `tree:` cannot be read has the name of the file. What you `save` over it stays the newest
 until the file changes. Edits (`set`, `insert`, `remove`) last until the Core restarts. A mission
-uses a saved subtree as a node, by its name, or by `name@hash`, as `trees` prints it, for one
+uses any saved tree as a node, by its name, or by `name@hash`, as `trees` prints it, for one
 revision. A headless run and the fallback tree know names only, and only the files. `POSEIDON_TREES`
 points Core at another directory. The file format is in
 `libs/core_yaml/include/poseidon/core/yaml.hpp`.
+
+`library/` keeps 256 revisions: the oldest that nothing needs goes. Take a file out of
+`deploy/trees/`, and after the next start its name means nothing. Its revisions are still there by
+`name@hash`, until `poseidon delete <name>` removes them.
 
 | Command | Does |
 | --- | --- |
 | `poseidon-core` | Prints the catalog of nodes, saved trees and platform I/O |
 | `poseidon-core <platform.yaml>` | Serves the API on Zenoh until stopped: a client lists the catalog and the saved trees, starts and stops a mission, and follows the summary and the change events. The file names the Core, `core: { id: <uuid>, name: auv1 }`. `ZENOH_CONFIG` names a Zenoh configuration file. Keys and messages are in `triton.proto` |
-| `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end, then the fallback tree if it failed, and records the track: the time, the keys the platform file lists with `core: { track: [nav.position, nav.depth] }`, and the running behavior. With no `track` there is no position in it. Beside it goes the mission as flown, subtrees expanded (`track.csv.yaml`). Exits 0 if the mission succeeded |
+| `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end, then the fallback tree if it failed, and records the track: the time, the keys the platform file lists with `core: { track: [nav.position, nav.depth] }`, and the running behavior. With no `track` there is no position in it. A node of the track is named as everywhere: `mission` or `fallback`, its path and its type. Beside it goes a record of the trees as flown, with the nodes of each subtree below the node that uses it (`track.csv.yaml`). It is no mission file: to fly again, fly the mission's own. Exits 0 if the mission succeeded |
 
 ## Write a plugin
 
-A plugin is a shared library that registers node classes and platform I/O in one
+A plugin is a shared library that registers node classes, platform I/O and links in one
 `POSEIDON_PLUGIN` block. It links only Forge. The docs site's guide goes from an empty folder to a
 tested plugin in a running Core, `docs/site/first-plugin.rst`. In short:
 
@@ -180,8 +190,8 @@ std::string_view above_zero(const poseidon::Value& value) {
 }
 ```
 
-The contracts are four headers in `libs/forge/include/poseidon/`: `value.hpp`, `node.hpp`,
-`io.hpp` and `registry.hpp`. `node_test.hpp` beside them is for tests. Forge knows no vehicle: the keys and types a vehicle's Ios and behaviors share are a domain header, such as `plugins/marine/include/marine/platform.hpp` with `marine::LocalPosition2D` (link `Poseidon::marine`, see `docs/platform.md`). In the Poseidon Plugins container, copy `plugins/example/` and build
+The contracts are five headers in `libs/forge/include/poseidon/`: `value.hpp`, `node.hpp`,
+`io.hpp`, `link.hpp` and `registry.hpp`. `node_test.hpp` beside them is for tests. Forge knows no vehicle: the keys and types a vehicle's Ios and behaviors share are a domain header, such as `plugins/marine/include/marine/platform.hpp` with `marine::LocalPosition2D` (link `Poseidon::marine`, see `docs/platform.md`). In the Poseidon Plugins container, copy `plugins/example/` and build
 it on its own:
 
 ```sh
@@ -200,13 +210,14 @@ has how every type is written.
 | `apps/poseidon-core/` | The runtime executable |
 | `libs/core_engine/` | The engine and the plugin loader |
 | `libs/core_library/` | What outlives the Core. The mission library: revisions, pins, `save` and the folder that keeps them. The restart record |
+| `libs/core_team/` | The links to other robots, and the frame that crosses them |
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
-| `plugins/example/` | The plugins of the docs site's guide, to copy: the smallest one, and a winch with its own Io. Not in the image |
+| `plugins/example/` | The plugins of the docs site's guide, to copy: the smallest one, a winch with its own Io, and a link. Not in the image |
 | `plugins/sim/` | The simulated vehicle, underwater or on the surface, prebuilt into the image. See `docs/platform.md` |
 | `plugins/holoocean/` | A vehicle in HoloOcean: the platform adapter and the bridge beside the simulator. Not in the image |
 | `plugins/marine/` | The marine domain: the header of keys and types that the plugins of every vehicle at sea share. Not loaded by the Core |
 | `plugins/uuv/` | The UUV domain: the marine one and depth. Not loaded by the Core |
-| `plugins/behaviors/` | MoveToWaypoint, Drift, Loiter, RunPayload and the PlatformReady guard, built for an underwater and for a surface vehicle, prebuilt into the image |
+| `plugins/behaviors/` | MoveToWaypoint, Drift and Loiter, each for a latitude and longitude (`Global...`) and for metres (`Local...`), RunPayload and the guards PlatformReady and BatteryAboveReserve, built for an underwater and for a surface vehicle, and InsideDepthBand for an underwater one, prebuilt into the image |
 | `libs/core_yaml/` | Mission and platform files |
 | `libs/triton/` | The API's messages, one `.proto` file |
 | `libs/core_api/` | The API server: Triton over Zenoh, answered on a thread of its own |
@@ -214,5 +225,5 @@ has how every type is written.
 | `apps/poseidon-cli/` | `poseidon`, the command-line client |
 | `demo/` | The demo mission, one for a surface vehicle, their subtrees, its fallback tree, its ocean, the missions of the docs site's guide, its first API client in Python and in C++ (`client/`), the plot script and the compose file that runs them |
 | `docs/site/` | The docs site: Sphinx pages, the Forge reference read from the headers and the API reference read from `triton.proto` |
-| `docker/Dockerfile` | Stages `compiler`, `toolchain`, `licenses`, `build`, `runtime`, `demo`, `workbench`, `docs` |
+| `docker/Dockerfile` | Stages `compiler`, `toolchain`, `licenses`, `build`, `test`, `runtime`, `demo`, `workbench`, `docs` |
 | `deploy/compose.yaml` | Serves the `runtime` image with the plugin and tree library mounts, and runs the CLI against it |

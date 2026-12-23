@@ -17,7 +17,7 @@ flowchart LR
 | # | Call | Decision |
 | --- | --- | --- |
 | 1 | Who does the API's work | **D** A second thread. The tick applies ready-made commands at a tick boundary |
-| 2 | Reads | Answered from an immutable snapshot, swapped when a tick changed it. Never wait for a tick |
+| 2 | Reads | Answered from an immutable snapshot, swapped when a tick changed it. Never wait for a tick, but for a Core's first (ADR 0014, row 18) |
 | 3 | Commands | One with the tick at a time, the next waits behind it. 16 requests of an operation and 8 MiB of all may wait, then `BUSY`, never a drop |
 | 4 | What crosses | Compiled trees and plain values. No locks inside the engine |
 | 5 | Authority and the reply cache | Live on the API thread |
@@ -38,3 +38,9 @@ Beacons, replicas and peer requests are network work with the same shape. They j
 ## Revisit when
 
 - A plugin crash must not take the API down: a separate process, with ADR 0001.
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+Of the rows above, this is **D** too:
+
+- Row 6: the API thread has five times `watchdog_seconds`.

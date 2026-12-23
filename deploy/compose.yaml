@@ -15,10 +15,12 @@ services:
     # serves a surface vehicle, and PLATFORM=holoocean.yaml flies a HoloOcean vehicle instead of the
     # simulator: see plugins/holoocean/README.md.
     command: ["/etc/poseidon/${PLATFORM:-platform.yaml}"]
-    # The Core ends itself when its tick hangs. This brings it back, and it then flies the
-    # fallback tree if a mission was interrupted. Five tries, so a Core that cannot start (a bad
-    # platform file, a plugin that always hangs) does not loop forever.
-    restart: on-failure:5
+    # The Core ends itself when its tick hangs. This brings it back, after a reboot too, until you
+    # stop it. It then flies the fallback tree if a mission was interrupted, and it counts its
+    # restarts itself: see `state` in config/platform.yaml. No limit here, as Docker would count
+    # over the container's life, and a long mission would end with no Core. A Core that cannot start
+    # (a bad platform file) says why in the log and tries again, in the end once a minute.
+    restart: unless-stopped
     environment:
       ZENOH_CONFIG: /etc/poseidon/core.json5
     ports: ["7447:7447"]
@@ -32,6 +34,8 @@ services:
       - ${TREES:-./trees}:/var/lib/poseidon/trees:ro
       # Every saved mission, and the record of the one in flight. `down -v` deletes them.
       - state:/var/lib/poseidon/state
+      # Where the simulated links of all the Cores meet.
+      - links:/var/lib/poseidon/links
 
   # The second Core, with a router and a port of its own. One more is one more service like this,
   # with its own platform file, port and state volume, and its endpoint in config/team.json5.
@@ -46,6 +50,7 @@ services:
       - ./plugins:/opt/poseidon/lib/poseidon/surface/extra:ro
       - ${TREES:-./trees}:/var/lib/poseidon/trees:ro
       - second-state:/var/lib/poseidon/state
+      - links:/var/lib/poseidon/links
 
   # The command-line client, from the same image. Only `run` starts it. It must not depend on the
   # Core's service: `run` would replace a flying Core when PLATFORM or TREES is not set the same.
@@ -53,16 +58,18 @@ services:
     image: poseidon-core
     profiles: [cli]
     entrypoint: poseidon
+    # Without it the client is process 1, which Linux does not let Ctrl-C end.
+    init: true
     environment:
       # The Cores it reaches: the first one, or with CLIENT=team.json5 every one listed there.
       ZENOH_CONFIG: /etc/poseidon/${CLIENT:-client.json5}
-      # The file that holds this station's ID. A second station on this machine names another.
-      POSEIDON_STATION: /home/ubuntu/.config/poseidon/${STATION:-station}
+      # Who gives the commands. Set another name on every other machine: who shares a name shares
+      # control.
+      POSEIDON_AS: ${POSEIDON_AS:-station-1}
     volumes:
       - ./config:/etc/poseidon:ro
-      - stations:/home/ubuntu/.config/poseidon
 
 volumes:
   state:
   second-state:
-  stations:
+  links:

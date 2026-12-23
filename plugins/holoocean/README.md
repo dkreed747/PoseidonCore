@@ -71,9 +71,9 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 flown only on the tests' stand-in ocean: their speeds, their gains, the signs of the torpedo's fins
 and that the vessel's propellers push backward are guesses until HoloOcean's are measured (#169).
 
-The adapter still tells the Core of a surface vessel's depth, near 0, and takes one, like an
-underwater vehicle's. So fly it with the underwater plugins and `depth: 0` in the mission, not with
-`demo/surface.yaml`, until there is a surface build of the adapter (#104).
+The adapter still tells the Core that a surface vessel is an underwater vehicle, at a depth near 0.
+So fly it with the underwater plugins and `depth: 0` in the mission, not with `demo/surface.yaml`,
+until there is a surface build of the adapter (#104).
 
 A vehicle's battery takes the simulator's settings, with the same names and defaults, such as
 `"auv1": { "start": [0, 0, 1], "battery_wh": 1000, "payload_w": 60 }`:
@@ -106,11 +106,14 @@ replaces a lost one, and either half can restart at any time.
 | | Fields | When |
 | --- | --- | --- |
 | Core to bridge | vehicle, heading, speed, depth, payload `0` or `1` | Every tick |
-| Bridge to Core | north, east, depth, heading, speed, engaged, battery, payload, connected, slowest speed, turn rate, the current's north and east | Every tick of the world, 30 Hz |
+| Bridge to Core | north, east, depth, heading, speed, engaged, battery, payload, connected, slowest and top speed, yaw rate in radians/s, the current's north and east | Every tick of the world, 30 Hz |
 
 While nobody commands, the adapter sends what is safe: `auv1 nan 0 0 0`. That is stop, surface and
 payload off, and `nan` holds the heading. Each field is so on its own, and a setpoint that is not a
 number counts as not commanded.
+
+The Io adds the `max_depth` of `platform.spec`, 100 m. That is its own choice, the simulator's:
+HoloOcean has no limit. No deeper setpoint reaches the bridge.
 
 HoloOcean has no battery or radio: the bridge stands in with the simulator's. Its own current hardly
 moves a vehicle, so the bridge asks it for a stronger one: `Vehicle.felt()` in `bridge/vehicle.py`.

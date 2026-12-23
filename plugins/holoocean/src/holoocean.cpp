@@ -3,6 +3,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -34,6 +35,8 @@ constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
 constexpr std::chrono::milliseconds kRetry{50};  // before a greeting that was refused goes again
 constexpr std::chrono::seconds kGreeting{2};     // the longest wait for the platform at the start
 constexpr std::chrono::seconds kLost{1};         // without telemetry before the adapter says so
+// HoloOcean lets a vehicle go as deep as the water is, so this is a choice, the simulator's.
+constexpr double kMaxDepth = 100;
 
 // What the bridge is told to do. As made it is what is safe while nobody commands: stop, surface,
 // payload off, and hold the heading, which is what the bridge does with one that is no number.
@@ -157,6 +160,7 @@ class HoloOcean final : public poseidon::Io {
     take("autopilot.heading", wanted.heading);
     take("autopilot.speed", wanted.speed);
     take("autopilot.depth", wanted.depth);
+    wanted.depth = std::min(wanted.depth, kMaxDepth);
     wanted.payload = commands.value_or("payload.enable", wanted.payload);
     command(wanted);
   }
@@ -198,11 +202,11 @@ class HoloOcean final : public poseidon::Io {
     bool engaged = false;
     bool payload = false;
     bool connected = false;
-    double min_speed = 0;
-    double turn_rate = 0;
+    marine::PlatformSpec spec{.type = marine::VehicleType::Underwater, .max_depth = kMaxDepth};
     marine::Velocity2D current;
     text >> position.north >> position.east >> depth >> heading >> speed >> engaged >> battery >>
-        payload >> connected >> min_speed >> turn_rate >> current.north >> current.east;
+        payload >> connected >> spec.min_speed >> spec.max_speed >> spec.yaw_rate >>
+        current.north >> current.east;
     if (!text) {
       return false;
     }
@@ -217,8 +221,7 @@ class HoloOcean final : public poseidon::Io {
     ingest_->push("engineering.battery", battery);
     ingest_->push("payload.active", payload);
     ingest_->push("comms.connected", connected);
-    ingest_->push("autopilot.min_speed", min_speed);
-    ingest_->push("autopilot.turn_rate", turn_rate);
+    ingest_->push("platform.spec", spec);
     ingest_->push("nav.current", current);
     return true;
   }

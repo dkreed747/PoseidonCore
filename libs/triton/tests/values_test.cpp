@@ -116,7 +116,16 @@ TEST(Wire, AValueOfAnotherShapeIsRefusedInWords) {
   sent.mutable_list_value()->add_items()->set_string_value("north");
   EXPECT_EQ(refusal(sent, type_of<survey::Point>()), "holds a list, not the survey.Point wanted");
   EXPECT_EQ(refusal(sent, type_of<std::vector<double>>()),
-            "field '[0]' holds \"north\", not the float wanted");
+            "item '[0]' holds \"north\", not the float wanted");
+  // One that only the wire can get wrong, however deep.
+  sent.mutable_list_value()->mutable_items(0)->set_enum_value(1);
+  sent.mutable_list_value()->add_items()->set_enum_value(2);
+  EXPECT_EQ(refusal(sent, type_of<std::vector<survey::Gait>>()),
+            "item '[1]' holds enum value 2, and survey.Gait has 2, from 0");
+  msg::Value plan;
+  plan.mutable_struct_value()->add_items()->mutable_list_value()->add_items()->set_enum_value(1);
+  EXPECT_EQ(refusal(plan, type_of<survey::Plan>()),
+            "item 'route[0]' holds enum value 1, not the survey.Point wanted");
   msg::ValueList& fields = *sent.mutable_struct_value();
   fields.add_items()->set_float_value(1);
   fields.add_items()->set_bool_value(true);

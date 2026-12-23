@@ -1,0 +1,217 @@
+Operate a mission
+=================
+
+You have a mission file and a Core that stays up. This page saves the mission on that Core, flies it,
+changes it in flight and stops it, all from the command line and without C++. The vehicle is a simulated
+one, in real time. CI follows this page.
+
+Serve a Core
+------------
+
+.. include:: /clone.inc
+
+From the clone's root, start a Core:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: serve
+   :end-before: # docs: end serve
+
+Make a short name for the command line client, which runs in a container too:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: poseidon
+   :end-before: # docs: end poseidon
+
+A new terminal needs both again, ``POSEIDON`` and this function. Your commands are given in the name
+``station-1``. On another machine set ``POSEIDON_AS`` to another name first, such as ``station-2``: who
+shares a name shares control. Now see who answers:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: cores
+   :end-before: # docs: end cores
+
+It prints the Core's name, ``auv1``, its ID and its version.
+
+Save a mission
+--------------
+
+Work in a folder of your own, beside the clone, with the mission of :doc:`mission`:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: folder
+   :end-before: # docs: end folder
+
+Save it on the Core:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: save
+   :end-before: # docs: end save
+
+The client is in a container and does not see your files, so the shell hands it the file, with ``<``. It
+prints ``auv1: first@6c0da8 is saved``. The name is the ``tree`` line's, not the file's. The digits stand
+for the content, so yours can differ, and every other content is another *revision*.
+
+The Core checks a mission when you save it, and keeps none that it cannot fly:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: refused
+   :end-before: # docs: end refused
+
+This is refused with a line for each mistake: :doc:`refusals`.
+
+In ``first.yaml``, change ``speed: 1.5`` to ``speed: 1``. Save it again, and list every revision the Core has:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: again
+   :end-before: # docs: end again
+
+Fly it and follow it
+--------------------
+
+Every node has a number, by which you follow it and change it:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: tree
+   :end-before: # docs: end tree
+
+In a second terminal, start the mission. A bare name is the newest revision:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: start
+   :end-before: # docs: end start
+
+It prints each change, by the number of the node, and ends with the mission, which takes about a
+minute and a half. The command succeeds only if the mission does. Without ``--watch``, ``start`` returns
+at once.
+
+Change a leg in flight
+----------------------
+
+While it is on its first leg, node 2, go back to the first terminal. Bring the target nearer:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: set
+   :end-before: # docs: end set
+
+It answers ``live``, and prints the node as it is now. ``longitude`` was not named, so it stays. The vehicle
+turns to the new target at once, and the mission goes on from there to its end.
+
+The ``revision 2`` in its answer is not the digits of a save. It counts edits: 1 is the mission as saved,
+and each edit adds one.
+
+- A value is written as in a mission file. Quote one with braces, for the shell.
+- One that the mission cannot fly with is refused, and the mission flies on as it was.
+- A leg that has ended is not flown again. The change is for its next run.
+
+Keep the change
+---------------
+
+The edit is on the Core, not in your file. The next ``start first`` flies it again, but a restart of the
+Core drops it. To keep it, make the same change in ``first.yaml``, here ``latitude: 41.50009`` in the
+first ``target``, and save:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: keep
+   :end-before: # docs: end keep
+
+An older revision is still there. Once the mission in the second terminal has ended, start the older one by
+its name with the digits:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: older
+   :end-before: # docs: end older
+
+Stop it
+-------
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: stop
+   :end-before: # docs: end stop
+
+``state`` says what flies, and ``stop`` ends it. The fallback tree does not follow a stop. Nobody commands
+the vehicle then, and what it does is up to its platform.
+
+.. warning::
+
+   This is no emergency stop: that is the platform's. If ``stop`` says that it is **not confirmed**, the
+   robot may still be flying. Stop it at its platform.
+
+When the Core is killed
+-----------------------
+
+Start ``first`` again and change it, but in no file. Then kill the Core, as a power cut would, and start it:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: kill
+   :end-before: # docs: end kill
+
+A Core that crashes by itself is started again by Docker, every time, until you stop it. Give it a few
+seconds, and look:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: after
+   :end-before: # docs: end after
+
+``state`` says ``failed``, and under it ``a restart of the Core interrupted mission 'first': the fallback
+tree took over``. The line stays until you start a mission, and the log has it too. The mission does not
+go on where it was: the Core flies the fallback tree, which brings the vehicle home. Here that is over at
+once, because the simulated vehicle is a part of the Core and begins at home again.
+
+===========================================  ===================================================
+After a restart                              You find
+===========================================  ===================================================
+Every revision you saved                     Kept
+A change by ``set`` that is in no file       Gone
+The mission that flew                        Failed. Start it again, from its beginning
+===========================================  ===================================================
+
+A start is taken while the fallback tree flies, and ends it. After three restarts in a row that each
+interrupt a flight, the next one leaves the Core idle, until you start a mission. So does the first one
+if the disk refuses the Core's count of them. ``state`` says which it was.
+
+On a slow disk the Core first waits until the count is written, and then the fallback tree flies by itself.
+``state`` says ``idle``, and under it that it waits. ``poseidon stop`` calls that off.
+
+When you are done, stop the Core. That ends a mission too, without the fallback tree. What you saved is
+there the next time:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: down
+   :end-before: # docs: end down
+
+When it does not work
+---------------------
+
+=====================================  =================================================================
+It says                                Do
+=====================================  =================================================================
+``The Core stays idle``                Read above it in the log what ended the Core before. Then start a
+                                       mission
+``cannot read first.yaml``             Hand the file over: ``save /dev/stdin < first.yaml``
+``no Core answers at ...``             Start the Core. If it cannot start, Docker keeps trying, and its
+                                       log says why
+``no saved tree is 'first'``           Save it. ``poseidon trees`` lists what is there
+``busy: another mission is running``   Stop that one first
+``permission denied``                  Another operator holds control. Take it with ``poseidon take``,
+                                       if it is yours to take. A stop needs no control
+``was edited since``                   This revision has changes by ``set``. Start it by the number that
+                                       the message gives, or save its file again to drop them
+``is flying with edits``               You saved the file that flies, without its changes. Save it again
+                                       once the mission has ended
+=====================================  =================================================================

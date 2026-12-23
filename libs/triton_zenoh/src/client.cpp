@@ -1,7 +1,6 @@
 #include "poseidon/triton/client.hpp"
 
 #include <algorithm>
-#include <charconv>
 #include <cstdlib>
 #include <format>
 #include <memory>
@@ -58,21 +57,6 @@ std::string uuid_text(const std::string& bytes) {
   return text;
 }
 
-std::string uuid_bytes(const std::string& text) {
-  std::string bytes;
-  for (std::size_t at = 0; at + 2 <= text.size(); at += 2) {
-    at += text[at] == '-' ? 1 : 0;
-    unsigned char byte = 0;
-    const std::string_view pair = std::string_view{text}.substr(at, 2);
-    std::from_chars(std::to_address(pair.begin()), std::to_address(pair.end()), byte, 16);
-    bytes.push_back(static_cast<char>(byte));
-  }
-  if (bytes.size() != 16 || uuid_text(bytes) != text) {
-    throw std::runtime_error("not a lowercase UUID: '" + text + "'");
-  }
-  return bytes;
-}
-
 std::string key_prefix(const v1::GetIdentityReply& core) {
   return "poseidon/" + uuid_text(core.participant_id()) + "/v1/";
 }
@@ -95,12 +79,11 @@ std::string no_core_answers() {
                      where.empty() ? "" : " at ", where);
 }
 
-Client::Client(std::string client_id)
-    : session_{open()}, id_{client_id.empty() ? random_id() : std::move(client_id)} {}
+Client::Client(std::string principal) : session_{open()}, principal_{std::move(principal)} {}
 
 v1::RequestHeader Client::header() const {
   v1::RequestHeader header;
-  header.set_client_id(id_);
+  header.set_principal(principal_);
   header.set_request_id(random_id());
   return header;
 }

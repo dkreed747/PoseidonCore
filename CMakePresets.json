@@ -54,7 +54,12 @@
     { "name": "release", "configurePreset": "release" }
   ],
   "testPresets": [
-    { "name": "dev", "configurePreset": "dev", "output": { "outputOnFailure": true } },
+    {
+      "name": "dev",
+      "configurePreset": "dev",
+      "output": { "outputOnFailure": true },
+      "execution": { "timeout": 180 }
+    },
     { "name": "ci", "inherits": "dev", "configurePreset": "ci" },
     {
       "name": "asan",
