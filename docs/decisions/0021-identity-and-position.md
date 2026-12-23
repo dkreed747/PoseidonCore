@@ -47,7 +47,8 @@ another thing.
 | 14 | How sure a position is | **D** One number in metres in a key of its own: the true place is within it 95% of the time. Left out: unknown. Built with its first reader |
 | 15 | The zero of a HoloOcean world | Once, in the bridge's world file, not in each Core's platform file |
 
-Rows 8 and 10 are built. Row 9 is #325, and row 11 is #323, with the lined-up approach in #324.
+Rows 8, 10 and 11 are built: how a vehicle turns at its waypoint is ADR 0016 rows 19a and 19b. Row 9 is #325,
+and the lined-up approach of row 11 is #324.
 
 ## Instead of
 

@@ -230,12 +230,18 @@ to turn, such as a torpedo, from its `platform.spec`.
 - **A circle in a current.** Down-current the vehicle must turn faster, so `Loiter` slows down until
   `(speed + current)² / speed` is at most yaw rate × radius. Where no speed will do,
   it reports one fault and flies as near to the circle as it can.
+- **The way it faces on arrival.** With a `yaw`, `MoveToWaypoint` drives to within half its `radius`, stops,
+  turns, and is done within 0.1 radians (6 degrees) of it. It does not hold its place meanwhile: a current
+  carries it. Out of the `radius` before it faces that way, it drives back once, and the second time it
+  fails. So the turn has to fit in the time the current takes across half the radius. In `sim`, which
+  turns 10 degrees/s, a `radius` of 3 m was enough for any `yaw` in 0.1 m/s, and 7 m in 0.3 m/s.
 - **Too strong a current.** Each behavior reports one fault in a run and drives on into it. Give it
   a `Timeout`.
 
 | On a vehicle that must move to turn | |
 | --- | --- |
 | `MoveToWaypoint`, there but not yet at its depth | Circles through the target until it is. One that turns on the spot stops and waits |
+| `MoveToWaypoint` with a `yaw` | Fails before it sets out: `a yaw at the target needs a vehicle that turns on the spot: this one steers from 0.7 m/s up`. Lining up on the way is #324 |
 | `Drift` | Also drives until it is at its depth. Then its propeller is off, as on any vehicle. An area smaller than its turning circle it leaves by about the width of that circle |
 | `Loiter` on a circle tighter than its own | Fails: `a radius of 5 m is too tight: this vehicle needs at least 8.1 m to turn` |
 

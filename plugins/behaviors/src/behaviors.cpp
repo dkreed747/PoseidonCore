@@ -173,6 +173,8 @@ class GlobalPlace {
   In<GeoPosition2D> position_;
 };
 
+constexpr double kFacing = 0.1;
+
 class Pilot {
  public:
   explicit Pilot(poseidon::Node* node)
@@ -257,8 +259,18 @@ class Pilot {
     *warned_ = true;
   }
 
-  void stop(TickContext& ctx, const Leg& leg) const {
-    command(ctx, {.yaw = leg.bearing, .speed = 0});
+  void stop(TickContext& ctx, double yaw) const { command(ctx, {.yaw = yaw, .speed = 0}); }
+
+  void refuse_a_yaw_it_cannot_turn_to(const TickContext& ctx) const {
+    if (!steers_at_rest(ctx)) {
+      throw std::runtime_error(std::format(
+          "a yaw at the target needs a vehicle that turns on the spot: this one steers from {} m/s "
+          "up",
+          spec_(ctx).min_speed));
+    }
+  }
+  [[nodiscard]] bool faces(const TickContext& ctx, double yaw) const {
+    return std::abs(marine::shortest_turn(yaw_(ctx), yaw)) <= kFacing;
   }
 
   void follow(TickContext& ctx, double course, double speed) const {
@@ -329,25 +341,53 @@ template <class Place>
 class MoveToWaypoint : public poseidon::Action {
  public:
   Status on_tick(TickContext& ctx) override {
+    const std::optional<double> yaw = yaw_(ctx);
+    if (yaw) {
+      pilot_.refuse_a_yaw_it_cannot_turn_to(ctx);
+    }
     const Leg leg = pilot_.leg(ctx, target_.way(ctx));
     const double radius = radius_(ctx);
-    if (leg.range <= radius && leg.climb <= std::min(radius, kAtDepth)) {
+    const bool faces = !yaw || pilot_.faces(ctx, *yaw);
+    if (leg.range <= radius && leg.climb <= std::min(radius, kAtDepth) && faces) {
       return Status::Success;
     }
     const double speed = pilot_.capped(ctx, speed_(ctx));
-    if (leg.range > radius && pilot_.headway(ctx, leg, speed) <= 0) {
+    if (yaw && turns_here(leg.range, radius, faces)) {
+      pilot_.stop(ctx, *yaw);
+      return Status::Running;
+    }
+    const double close = yaw ? radius / 2 : radius;
+    if (leg.range > close && pilot_.headway(ctx, leg, speed) <= 0) {
       pilot_.warn(ctx, "the current is too strong to reach the target at this speed");
     }
-    pilot_.drive(ctx, leg, {.speed = leg.range > radius ? speed : 0, .radius = radius});
+    pilot_.drive(ctx, leg, {.speed = leg.range > close ? speed : 0, .radius = close});
     return Status::Running;
   }
 
  private:
+  bool turns_here(double range, double radius, bool faces) {
+    if (*turning_ && range > radius && !faces) {
+      if (*carried_out_) {
+        throw std::runtime_error(
+            "the current carries the vehicle off the target before it has turned to its yaw: a "
+            "wider radius gives it more time");
+      }
+      *carried_out_ = true;
+    }
+    *turning_ = range <= (*turning_ ? radius : radius / 2);
+    return *turning_;
+  }
+
   Place target_{this, "target", "Where to go"};
+  In<std::optional<double>> yaw_{
+      this, "yaw", "Where to point on arrival, radians from true north. Left out: anywhere",
+      direction};
   In<double> radius_{this, "radius", "How close counts as there, metres. In depth, 1 at most", 2.0,
                      above_zero};
   In<double> speed_{this, "speed", "m/s, kept between the vehicle's slowest and its top speed", 1.0,
                     above_zero};
+  State<bool> turning_{this};
+  State<bool> carried_out_{this};
   Pilot pilot_{this};
 };
 
@@ -373,7 +413,7 @@ class Drift : public poseidon::Action {
     if (*returning_) {
       pilot_.drive(ctx, leg, {.speed = speed, .radius = close});
     } else {
-      pilot_.stop(ctx, leg);
+      pilot_.stop(ctx, leg.bearing);
     }
     return Status::Running;
   }

@@ -131,6 +131,72 @@ TEST_F(Behaviors, MoveToWaypointSucceedsAtOnceWhenAlreadyThere) {
   EXPECT_FALSE(seen.contains("autopilot.speed"));
 }
 
+TEST_F(Behaviors, MoveToWaypointFacesItsYawOnArrivalInACurrent) {
+  const LocalPosition2D target{.north = 30, .east = 0};
+  for (int eighth = 0; eighth < 8; ++eighth) {
+    for (const Floats& current : {Floats{0, 0}, Floats{0, 0.1}, Floats{-0.1, 0}, Floats{0.1, 0}}) {
+      const double yaw = eighth * kTurn / 8;
+      start("LocalMoveToWaypoint",
+            {{"target", target}, {"depth", 5.0}, {"yaw", yaw}, {"radius", 5.0}},
+            {{"current", current}});
+      EXPECT_EQ(run(120), Status::Success) << yaw << " in " << testing::PrintToString(current);
+      EXPECT_LE(std::abs(marine::shortest_turn(at<double>("nav.yaw"), yaw)), 0.1);
+      EXPECT_LE(range(target), 5);
+      EXPECT_NEAR(at<double>("nav.depth"), 5, 1);
+    }
+  }
+  EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
+TEST_F(Behaviors, MoveToWaypointDrivesBackOnceThenFailsWhereTheCurrentLeavesNoTimeToTurn) {
+  const LocalPosition2D target{.north = 30, .east = 0};
+  start("LocalMoveToWaypoint", {{"target", target}, {"depth", 0.0}, {"yaw", kTurn / 2}},
+        {{"current", Floats{0, 0.5}}});
+  int carried_out = 0;
+  bool inside = false;
+  EXPECT_EQ(run(600,
+                [&] {
+                  const bool now = range(target) <= 2;
+                  carried_out += static_cast<int>(inside && !now);
+                  inside = now;
+                }),
+            Status::Failure);
+  EXPECT_EQ(carried_out, 2);
+  EXPECT_LT(ticks, 1200);
+  EXPECT_EQ(faults,
+            std::vector<std::string>{
+                "the current carries the vehicle off the target before it has turned to its "
+                "yaw: a wider radius gives it more time"});
+}
+
+TEST_F(Behaviors, MoveToWaypointDrivesBackAsOftenAsTheDiveNeedsOnceItHasFacedItsYaw) {
+  start("LocalMoveToWaypoint",
+        {{"target", LocalPosition2D{}}, {"depth", 50.0}, {"yaw", 0.0}, {"radius", 3.0}},
+        {{"current", Floats{0, 0.1}}});
+  int carried_out = 0;
+  bool inside = true;
+  EXPECT_EQ(run(200,
+                [&] {
+                  const bool now = range({}) <= 3;
+                  carried_out += static_cast<int>(inside && !now);
+                  inside = now;
+                }),
+            Status::Success);
+  EXPECT_GE(carried_out, 2);
+  EXPECT_NEAR(at<double>("nav.depth"), 50, 1);
+  EXPECT_EQ(faults, std::vector<std::string>{});
+}
+
+TEST_F(Behaviors, AYawFailsBeforeASetpointOnAVehicleThatMustMoveToTurn) {
+  start("LocalMoveToWaypoint", {{"target", LocalPosition2D{}}, {"depth", 0.0}, {"yaw", 0.0}},
+        torpedo(0));
+  EXPECT_EQ(run(1), Status::Failure);
+  EXPECT_EQ(faults,
+            std::vector<std::string>{"a yaw at the target needs a vehicle that turns on the "
+                                     "spot: this one steers from 0.7 m/s up"});
+  EXPECT_FALSE(seen.contains("autopilot.speed"));
+}
+
 TEST_F(Behaviors, DriftHoldsAnAreaSmallerThanItsTurningCircle) {
   const LocalPosition2D center{.north = 0, .east = 0};
   start("LocalDrift", {{"center", center}, {"depth", 0.0}, {"radius", 3.0}, {"speed", 2}},
@@ -231,6 +297,9 @@ TEST_F(Behaviors, ABadLiteralNeverCompilesAndABadKeyValueFailsTheBehaviorBeforeA
       {"LocalLoiter",
        {{"center", LocalPosition2D{.north = 9, .east = 9}}, {"depth", 0.0}, {"speed", nan}},
        "a number above zero"},
+      {"LocalMoveToWaypoint",
+       {{"target", LocalPosition2D{}}, {"depth", 0.0}, {"yaw", 90.0}},
+       "in radians, from -2 pi to 2 pi"},
       {"PlatformReady", {{"reserve", 2.0}}, "from 0 to 1"},
   };
   for (const auto& [type, ports, why] : bad) {
@@ -533,6 +602,9 @@ TEST_F(SurfaceBehaviors, FlyWithoutADepth) {
     EXPECT_EQ(run(60), Status::Running);
     EXPECT_LT(range(target), 12);
   }
+  start("LocalMoveToWaypoint", {{"target", target}, {"yaw", 3.0}});
+  EXPECT_EQ(run(120), Status::Success);
+  EXPECT_NEAR(at<double>("nav.yaw"), 3, 0.1);
   EXPECT_FALSE(seen.contains("nav.depth") || seen.contains("autopilot.depth"));
   EXPECT_EQ(faults, std::vector<std::string>{});
 }
