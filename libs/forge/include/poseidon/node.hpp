@@ -458,7 +458,13 @@ class State final : public detail::AnyState {
   void clear() override { value_ = initial_; }
   [[nodiscard]] Value save() const override { return Value{value_}; }
   [[nodiscard]] Value initial() const override { return Value{initial_}; }
-  void restore(const Value& saved) override { value_ = from_value<T>(saved); }
+  void restore(const Value& saved) override {
+    const auto typed = coerce(saved, type_of<T>());
+    if (!typed) {
+      throw std::invalid_argument(typed.error());
+    }
+    value_ = from_value<T>(*typed);
+  }
 
   T value_;
   T initial_;

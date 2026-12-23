@@ -196,8 +196,9 @@ Core keeps that count on its disk. If the disk refuses it, ``state`` says so, an
 all the same. It then flies at every start of the Core, also after you stopped it, until you repair the
 disk or set ``restart: idle``.
 
-The Core first waits for the telemetry that the fallback tree reads, 10 s at most. Then the fallback tree
-flies by itself. ``state`` says ``idle``, and under it what it waits for. ``poseidon stop`` calls that off.
+The Core first waits for the telemetry that the fallback tree reads, 10 s at most. ``state`` already
+says that the fallback tree is flying, and names what it waits for. ``poseidon stop`` ends the wait and the
+flight.
 
 When you are done, stop the Core. That ends a mission too, without the fallback tree. What you saved is
 there the next time:
