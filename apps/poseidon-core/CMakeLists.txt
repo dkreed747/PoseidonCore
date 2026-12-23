@@ -69,7 +69,7 @@ file(WRITE ${api}/trees/hop.yaml
   "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 2, east: 0 }, depth: 0 } }] }\n")
 # A fallback tree that flies for minutes, so the test can find it flying and stop it.
 file(WRITE ${api}/fallback.yaml
-  "poseidon: 1\ntree: away\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: away\nrole: homing\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
 set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
 
 # A robot with links has a number, a served Core opens them, and a headless flight leaves them
@@ -348,7 +348,7 @@ gtest_discover_tests(guide_tests PROPERTIES FIXTURES_REQUIRED guide_tracks)
 file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${api}/trees)
 file(COPY_FILE ${demo}/mission.yaml ${api}/trees/demo.yaml)
 file(WRITE ${api}/trees/route.yaml
-  "poseidon: 1\ntree: route\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 10, east: 0 }, depth: 0, speed: 2 } }, { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0, speed: 2 } }] }\n")
+  "poseidon: 1\ntree: route\nrole: scout\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 10, east: 0 }, depth: 0, speed: 2 } }, { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0, speed: 2 } }] }\n")
 file(WRITE ${api}/trees/sink.yaml
   "poseidon: 1\ntree: sink\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
 file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: Nowhere }\n")

@@ -38,6 +38,10 @@ struct TreeDef {
   std::string name;
   std::map<std::string, Type, std::less<>> keys;  // the tree's private blackboard keys
   NodeDef root;
+  // What a robot that flies it is to its team, such as "scout". Empty: nothing. A tree used as a
+  // node adds none.
+  // NOLINTNEXTLINE(readability-redundant-member-init): lets `{.name = ...}` leave it out
+  std::string role = {};
   // The ports it shows a tree that uses it as a node. With any it is called a subtree, and cannot
   // start: nothing would give it their values.
   // NOLINTNEXTLINE(readability-redundant-member-init): lets `{.name = ...}` leave it out
@@ -46,6 +50,9 @@ struct TreeDef {
   std::optional<Refused> refused = std::nullopt;
   bool operator==(const TreeDef&) const = default;
 };
+
+// Whether this can be the name of a tree or a role: 1 to 64 letters, digits, '_' and '-'.
+bool is_name(const std::string& text);
 
 // The largest id a file may give a node. What is above it is left for the nodes that edits add.
 inline constexpr std::uint32_t kMaxId = 1'000'000'000;
@@ -128,7 +135,8 @@ struct Tree {
     std::string path;
     std::string type;  // the manifest's name, or the subtree that the node uses
   };
-  std::string name;  // its definition's
+  std::string name;  // its definition's, and so is the role
+  std::string role;
   std::map<std::string, Type, std::less<>> keys;
   std::vector<Node> nodes;
 };
