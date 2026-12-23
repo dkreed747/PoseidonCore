@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.28)
+project(poseidon_zenoh LANGUAGES CXX)
+
+if(NOT TARGET Poseidon::forge)
+  find_package(PoseidonForge REQUIRED)
+endif()
+find_package(zenohc REQUIRED)
+find_package(zenohcxx REQUIRED)
+
+add_library(poseidon_zenoh MODULE src/zenoh.cpp)
+target_link_libraries(poseidon_zenoh PRIVATE Poseidon::forge zenohcxx::zenohc)
+install(TARGETS poseidon_zenoh LIBRARY DESTINATION lib/poseidon/plugins)
+install(TARGETS poseidon_zenoh LIBRARY DESTINATION lib/poseidon/surface)
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/surface)
+file(CREATE_LINK ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/surface/zenoh SYMBOLIC)
+
+if(TARGET GTest::gtest_main)
+  add_executable(zenoh_tests tests/zenoh_test.cpp)
+  target_link_libraries(zenoh_tests PRIVATE Poseidon::forge zenohcxx::zenohc GTest::gtest_main)
+  gtest_discover_tests(zenoh_tests)
+endif()

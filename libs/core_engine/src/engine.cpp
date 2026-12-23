@@ -441,15 +441,20 @@ std::optional<Status> Engine::tick(double now) {
     } else {
       result = tick_root();
     }
+    std::optional<Status> flying = result;
     if (result == Status::Failure && !recovering) {
       left_ = progress();
+      if (!fallback_.nodes.empty()) {
+        Mission next = mission_;
+        next.phase = Phase::Recovery;
+        load(fallback_, std::exchange(ready_, {}), std::move(next), Cause::Failed);
+        board_.release();
+        hear_peers();
+        flying = tick_root();
+      }
     }
-    if (result == Status::Failure && !recovering && !fallback_.nodes.empty()) {
-      Mission next = mission_;
-      next.phase = Phase::Recovery;
-      load(fallback_, std::exchange(ready_, {}), std::move(next), Cause::Failed);
-    } else if (result != Status::Running) {
-      enter({}, result == Status::Success ? Cause::Completed : Cause::Failed);
+    if (flying != Status::Running) {
+      enter({}, flying == Status::Success ? Cause::Completed : Cause::Failed);
     }
   }
 
