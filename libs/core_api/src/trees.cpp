@@ -330,7 +330,12 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
   }
   // engine.edit takes the same keys: those of a node taken out stay.
   whole->keys.insert(next.whole.keys.begin(), next.whole.keys.end());
-  const bool new_keys = whole->keys != next.whole.keys;
+  std::string added;
+  for (const auto& entry : whole->keys) {
+    if (added.empty() && !std::ranges::contains(next.whole.keys, entry)) {
+      added = entry.first;
+    }
+  }
   next.whole = *std::move(whole);
   // Also in flight: it is to fly again, with other arguments.
   if (const auto wrong = mistakes(next.def, library_->trees(), *registry_); !wrong.empty()) {
@@ -340,9 +345,15 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
   if (!tree) {
     return rejected(reply, tree.error());
   }
-  if (new_keys) {
-    refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
-           "insert: a subtree with keys of its own cannot be inserted yet");
+  if (!added.empty()) {
+    const std::string name = added.substr(added.find('.', added.find('#')) + 1);
+    refuse(
+        *reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
+        std::format("the nodes of a subtree would share a new key, '{}', which an edit cannot add "
+                    "yet. If '{}' is an output of the node that you insert or set, bind it to a "
+                    "key of the mission. If "
+                    "not, make the change in the mission's file and save it",
+                    added, name));
     reply.clear_assigned();
     return std::nullopt;
   }
