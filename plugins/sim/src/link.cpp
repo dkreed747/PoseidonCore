@@ -32,14 +32,13 @@
 
 namespace sim {
 namespace {
-using Clock = std::chrono::steady_clock;  // one for all processes of a machine, so turns agree
+using Clock = std::chrono::steady_clock;
 using Seconds = std::chrono::duration<double>;
 
-// Where this vehicle is. A frame carries it in front of itself, from one simulated link to another.
 using Place = marine::GeoPosition2D;
 struct Here {
   std::mutex mutex;
-  Place place;  // no number until the vehicle knows it
+  Place place;
 };
 Here& here() {
   static Here one;
@@ -51,15 +50,15 @@ Place place_now() {
 }
 
 struct Settings {
-  std::string medium;         // a folder. The links that share it hear each other
-  std::int64_t frame = 1400;  // the largest frame, bytes
-  double rate = 1e6;          // bit/s
-  double delay = 0;           // on the way, seconds
-  double loss = 0;            // the share of frames that a hearer misses, 0 to 1
-  double range = 0;           // metres. 0: no limit
-  std::int64_t turns = 1;     // how many links take turns
-  std::int64_t turn = 1;      // which of them this is, from 1
-  double every = 0.5;         // the least time between two of its frames, seconds
+  std::string medium;
+  std::int64_t frame = 1400;
+  double rate = 1e6;
+  double delay = 0;
+  double loss = 0;
+  double range = 0;
+  std::int64_t turns = 1;
+  std::int64_t turn = 1;
+  double every = 0.5;
 };
 POSEIDON_STRUCT(Settings, "sim.Link", medium, frame, rate, delay, loss, range, turns, turn, every)
 
@@ -95,9 +94,8 @@ Settings checked(const poseidon::Settings& given) {
   return set;
 }
 
-constexpr std::string_view kEnding = ".link";  // of the name of a link's socket
+constexpr std::string_view kEnding = ".link";
 
-// The address of a socket file. A path has little room there, so say so rather than cut it.
 sockaddr_un address(const std::filesystem::path& file) {
   sockaddr_un named{};
   named.sun_family = AF_UNIX;
@@ -110,13 +108,10 @@ sockaddr_un address(const std::filesystem::path& file) {
   return named;
 }
 const sockaddr* plain(const sockaddr_un& named) {
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): how sockets take an address.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
   return reinterpret_cast<const sockaddr*>(&named);
 }
 
-// Joins the Cores of one machine. Every link has a socket in the folder that is its medium, and
-// sends each frame to all the others there. Every frame takes as long as the largest would, as in a
-// modem whose frames have one length.
 class Radio final : public poseidon::Link {
  public:
   Radio(poseidon::Mesh& mesh, const Settings& set)
@@ -145,7 +140,7 @@ class Radio final : public poseidon::Link {
   Radio(Radio&&) = delete;
   Radio& operator=(Radio&&) = delete;
   ~Radio() override {
-    speaks_ = {};  // ends it and waits
+    speaks_ = {};
     hears_ = {};
     close(socket_);
     std::error_code gone;
@@ -159,23 +154,20 @@ class Radio final : public poseidon::Link {
  private:
   void open() {
     std::filesystem::create_directories(set_.medium);
-    std::random_device random;  // not a process id: two containers may share the folder
+    std::random_device random;
     const std::filesystem::path making =
         std::filesystem::path{set_.medium} / std::format("{:08x}{:08x}", random(), random());
     file_ = making.string() + std::string{kEnding};
-    static_cast<void>(address(file_));  // whether it has room
+    static_cast<void>(address(file_));
     const sockaddr_un mine = address(making);
-    constexpr timeval kWait{.tv_sec = 0, .tv_usec = 100'000};  // then looks if it should end
+    constexpr timeval kWait{.tv_sec = 0, .tv_usec = 100'000};
     if (socket_ < 0 || bind(socket_, plain(mine), sizeof mine) != 0 ||
         setsockopt(socket_, SOL_SOCKET, SO_RCVTIMEO, &kWait, sizeof kWait) != 0) {
       throw std::system_error(errno, std::generic_category(), "cannot join " + set_.medium);
     }
-    // Named as a link's only now. A socket refuses frames while it is bound, and another link would
-    // take it for a dead one and remove it.
     std::filesystem::rename(making, file_);
   }
 
-  // Its turns come round with the machine's clock, so links that never spoke agree on them.
   void speak(const std::stop_token& stop) {
     std::mutex mutex;
     std::condition_variable_any ended;
@@ -189,8 +181,6 @@ class Radio final : public poseidon::Link {
         cycle_ * static_cast<double>(set_.turn - 1) / static_cast<double>(set_.turns);
     double turn = 0;
     while (true) {
-      // The next turn, also if the last frame took a moment of it: without a pause between two, it
-      // always does. Later than half its part of the cycle, it is missed.
       const double now = Seconds{Clock::now().time_since_epoch()}.count();
       const double due = (now - offset) / cycle_;
       const double late = 0.5 / static_cast<double>(set_.turns);
@@ -200,6 +190,9 @@ class Radio final : public poseidon::Link {
         return;
       }
       const std::vector<std::byte> frame = mesh_->next_frame();
+      if (frame.empty()) {
+        continue;
+      }
       if (!wait_until(begins + air_)) {
         return;
       }
@@ -217,26 +210,24 @@ class Radio final : public poseidon::Link {
          !failed && each != std::filesystem::directory_iterator{}; each.increment(failed)) {
       std::error_code gone;
       if (each->path() == file_ || each->path().extension() != kEnding ||
-          each->path().native().size() != file_.native().size() ||  // so it fits an address too
+          each->path().native().size() != file_.native().size() ||
           each->symlink_status(gone).type() != std::filesystem::file_type::socket) {
-        continue;  // its own, or not a link's
+        continue;
       }
       const sockaddr_un other = address(each->path());
-      // One that does not keep up misses it, as on the air.
       if (sendto(socket_, sent.data(), sent.size(), MSG_DONTWAIT, plain(other), sizeof other) < 0 &&
           errno == ECONNREFUSED) {
-        std::filesystem::remove(each->path(), gone);  // its Core was killed and left it
+        std::filesystem::remove(each->path(), gone);
       }
     }
   }
 
   void listen(const std::stop_token& stop) {
     std::mt19937 random{std::random_device{}()};
-    std::uniform_real_distribution<double> chance;  // from 0, below 1
+    std::uniform_real_distribution<double> chance;
     std::vector<std::byte> bytes(sizeof(Place) + static_cast<std::size_t>(set_.frame));
     while (!stop.stop_requested()) {
       const ssize_t size = recv(socket_, bytes.data(), bytes.size(), MSG_TRUNC);
-      // One larger than this link carries would come cut, so it is not heard.
       if (std::cmp_less(size, sizeof(Place)) || std::cmp_greater(size, bytes.size()) ||
           chance(random) < set_.loss) {
         continue;
@@ -249,7 +240,6 @@ class Radio final : public poseidon::Link {
     }
   }
 
-  // Heard also when either does not know where it is.
   [[nodiscard]] bool in_range(const Place& from) const {
     const auto way = marine::to_local(place_now(), from);
     return set_.range == 0 || !(std::hypot(way.north, way.east) > set_.range);
@@ -259,7 +249,7 @@ class Radio final : public poseidon::Link {
   Settings set_;
   double air_;
   double cycle_;
-  std::filesystem::path file_;  // its socket's
+  std::filesystem::path file_;
   int socket_;
   std::jthread speaks_;
   std::jthread hears_;

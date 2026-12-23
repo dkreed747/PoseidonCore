@@ -122,7 +122,8 @@ Every Core is its own Zenoh router, so each is reached when the other is down. A
 endpoint in `deploy/config/team.json5`, or the CLI does not find it. Without `CLIENT` the CLI knows
 the first Core only. Stop both with `--profile team down`: a plain `down` leaves the second one
 flying. A simulated radio joins the two, and each logs whom it hears: `link rf: hears robot 2`. A mission
-reads a shared key of the other by its role, `$peer.scout.<key>`. The rest is the Team milestone (ADR 0002).
+reads a shared key of the other by its role, `$peer.scout.<key>`, and who is in the team from
+`$team.peers`. The rest is the Team milestone (ADR 0002).
 
 | With `team.json5`, when | You see |
 | --- | --- |

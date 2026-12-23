@@ -14,7 +14,8 @@ a winch, that this page and the next four build in the folder of :doc:`../first-
 - ``Ref`` binds a port to a key of the platform unless the mission says otherwise. The keys here are
   the winch's, from :doc:`io`.
 - **A command holds only for a short time, so write it in every tick.** To let go, stop writing: the
-  ``Io`` then makes the winch safe. So a behavior that is interrupted has nothing to clean up. Do not
+  ``Io`` then makes the winch safe, once the command is older than the key's max age. When a behavior is
+  interrupted, its commands end at once. So it has nothing to clean up. Do not
   write a command in ``on_stop``.
 - **A command belongs to one behavior.** It keeps the command until it ends, or until it has not written
   it for the key's max age. A second behavior that writes it while the first one runs fails, and the

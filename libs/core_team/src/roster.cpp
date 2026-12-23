@@ -49,6 +49,8 @@ void Roster::set_role(const std::string& role) {
   }
 }
 
+void Roster::set_mission(MissionState state, double now) { graph_.set_mission(state, now); }
+
 void Roster::tell(std::string_view key, const Value& value, double now) {
   const auto own = std::ranges::find(own_, key, [](const Own& each) { return each.key.name; });
   if (own != own_.end()) {
@@ -157,6 +159,8 @@ void Roster::hear(const Frame& frame, double sent) {
       take(robot, *whose, item, sent);
     }
   }
+  double& heard = robots_[frame.sender].heard;
+  heard = std::max(heard, sent);
 }
 
 void Roster::take_beacon(std::uint8_t from, Robot& robot, const Item& item, double sent) {
@@ -175,9 +179,11 @@ void Roster::take_beacon(std::uint8_t from, Robot& robot, const Item& item, doub
   const Stamp now{
       .sequence = whose.sequence, .hops = item.hops, .written = sent - age_of(item.age)};
   if (is_from(whose.source, robot, beacon->id, now, sent) &&
-      is_newer(robot, kBeaconTopic, now, sent) &&
-      graph_.take(from, item, *std::move(beacon), now.written)) {
-    find_ways();
+      is_newer(robot, kBeaconTopic, now, sent)) {
+    robot.heard = std::max(robot.heard, now.written);
+    if (graph_.take(from, item, *std::move(beacon), now.written)) {
+      find_ways();
+    }
   }
 }
 
@@ -328,6 +334,31 @@ std::vector<Heard> Roster::last_of(const Wanted& wanted, double now) {
   }
   if (!has_robot) {
     say_who_is_there_instead_of(wanted.role);
+  }
+  return all;
+}
+
+std::vector<Peer> Roster::peers(double now) const {
+  std::vector<Peer> all;
+  for (const auto& [number, robot] : robots_) {
+    if (!robot.id || robot.number_is_shared) {
+      continue;
+    }
+    Peer& peer = all.emplace_back();
+    peer.number = number;
+    peer.silent_s = now - robot.heard;
+    if (robot.who) {
+      peer.id = robot.who->id;
+      peer.name = robot.who->name;
+      peer.role = robot.who->role;
+    }
+    peer.direct = graph_.told_by(number_)->hears.contains(number);
+    if (const auto way = ways_.find(number); way != ways_.end()) {
+      peer.path = Path{.latency_s = way->second.latency_s};
+    }
+    if (const Beacon* beacon = graph_.told_by(number)) {
+      peer.mission = mission_of(beacon->mission);
+    }
   }
   return all;
 }
