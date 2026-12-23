@@ -588,6 +588,34 @@ TEST_F(ApiTest, ListsItsTypesAndTakesAStructByItsFieldsInOrder) {
       << refused.header().message();
 }
 
+TEST_F(ApiTest, AClientWithoutANameFollowsTheVehicleByItsKeys) {
+  start(library_id("demo"));
+  client.clear();
+  msg::ReadKeysRequest request;
+  request.add_keys("nav.position");
+  request.add_keys("nav.depth");
+  const auto first = ask<msg::ReadKeysReply>("blackboard/read", request);
+  ASSERT_EQ(first.values_size(), 2);
+  EXPECT_EQ(first.boot(), ask<msg::GetIdentityReply>("catalog/identity").boot());
+  auto later = first;
+  for (int tries = 0; tries < 100 && later.values(0).value().SerializeAsString() ==
+                                         first.values(0).value().SerializeAsString();
+       ++tries) {
+    std::this_thread::sleep_for(100ms);
+    later = ask<msg::ReadKeysReply>("blackboard/read", request);
+  }
+  EXPECT_GT(later.tick(), first.tick());
+  EXPECT_NE(later.values(0).value().SerializeAsString(),
+            first.values(0).value().SerializeAsString());
+  EXPECT_LT(later.values(0).age_ms(), 1000);
+
+  const auto listed = ask<msg::ListKeysReply>("catalog/keys");
+  EXPECT_EQ(ask<msg::ReadKeysReply>("blackboard/read").values_size(), listed.keys_size());
+  request.add_keys("nav.dept");
+  EXPECT_EQ(ask<msg::ReadKeysReply>("blackboard/read", request).header().code(),
+            msg::RESULT_CODE_NOT_FOUND);
+}
+
 TEST_F(ApiTest, RefusesAStructWithoutAFieldThatIsRequired) {
   msg::EditOp insert;
   insert.mutable_insert()->set_parent("1");

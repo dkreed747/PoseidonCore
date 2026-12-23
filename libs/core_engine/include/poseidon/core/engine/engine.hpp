@@ -127,6 +127,10 @@ class Engine final {
   }
   [[nodiscard]] bool active() const { return mission_.phase != Phase::Idle; }
 
+  [[nodiscard]] std::vector<Latest> world_in_order_of_declared_keys() const {
+    return board_.world_in_order_of_declared_keys();
+  }
+
   std::optional<Status> tick(double now);
 
  private:

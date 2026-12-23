@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "poseidon/core/api/flight.hpp"
+#include "poseidon/core/engine/blackboard.hpp"
 #include "poseidon/triton/v1/triton.pb.h"
 
 namespace poseidon::api {
@@ -28,6 +29,11 @@ struct Order {
   std::move_only_function<void(const Taken&)> finish;
   Taken taken;
   std::size_t bytes = 0;  // of a stop, held until it is answered
+};
+
+struct World {
+  std::uint64_t tick = 0;
+  std::vector<Latest> in_order_of_declared_keys;
 };
 
 // Where the three kinds of threads meet: Zenoh's bring requests, the API thread answers them, and
@@ -74,13 +80,15 @@ class Exchange {
   [[nodiscard]] std::chrono::steady_clock::time_point heard(const std::string& holder);
   // The mission as the last tick left it, or null before the first `publish`.
   [[nodiscard]] std::shared_ptr<const msg::GetMissionStateReply> snapshot() const;
+  [[nodiscard]] std::shared_ptr<const World> world() const;
 
   // The tick thread. The next order to apply, a stop before any other. A start that a stop has
   // overtaken never gets here: whoever stops the vehicle does not see it start again.
   [[nodiscard]] std::optional<Order> take();
   // The tick has ended: `taken` go back to be finished, after the snapshot is the new one. Null:
   // nothing has changed since the last one. The first tick has one.
-  void publish(std::vector<Order> taken, std::shared_ptr<const msg::GetMissionStateReply> snapshot);
+  void publish(std::vector<Order> taken, std::shared_ptr<const msg::GetMissionStateReply> snapshot,
+               std::shared_ptr<const World> world);
 
   // Drops all that waits, and takes no more of anything.
   void close();
@@ -99,6 +107,7 @@ class Exchange {
   std::deque<Order> urgent_;  // stops
   std::deque<Order> done_;
   std::shared_ptr<const msg::GetMissionStateReply> snapshot_;
+  std::shared_ptr<const World> world_;
   std::uint64_t stops_ = 0;
   std::string holder_;
   std::chrono::steady_clock::time_point heard_;   // the last from holder_

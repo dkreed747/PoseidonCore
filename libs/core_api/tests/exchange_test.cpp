@@ -23,7 +23,7 @@ using Turn = Exchange::Turn;
 
 // An exchange, and what each piece of work done so far wrote down.
 struct ExchangeTest : testing::Test {
-  ExchangeTest() { exchange.publish({}, std::make_shared<msg::GetMissionStateReply>()); }
+  ExchangeTest() { exchange.publish({}, std::make_shared<msg::GetMissionStateReply>(), nullptr); }
   bool ask(const std::string& name, Turn turn, std::size_t operation = 0, std::size_t bytes = 0) {
     return exchange.receive({.operation = operation,
                              .bytes = bytes,
@@ -61,7 +61,7 @@ struct ExchangeTest : testing::Test {
       givers.push_back(next->principal);
       taken.push_back(*std::move(next));
     }
-    exchange.publish(std::move(taken), nullptr);
+    exchange.publish(std::move(taken), nullptr, nullptr);
     return givers;
   }
   using Names = std::vector<std::string>;
@@ -113,10 +113,10 @@ TEST_F(ExchangeTest, TheHolderCountsAsHeardWhenTheCoreStoodStill) {
   EXPECT_EQ(exchange.heard("holder"), std::chrono::steady_clock::time_point{});
   EXPECT_TRUE(ask("holder", Turn::Any));
   const auto last = exchange.heard("holder");
-  exchange.publish({}, nullptr);
+  exchange.publish({}, nullptr, nullptr);
   EXPECT_EQ(exchange.heard("holder"), last);
   std::this_thread::sleep_for(1100ms);
-  exchange.publish({}, nullptr);  // whether the tick or the API thread wakes first
+  exchange.publish({}, nullptr, nullptr);  // whether the tick or the API thread wakes first
   const auto woken = exchange.heard("holder");
   EXPECT_GT(woken, last + 1s);
   EXPECT_EQ(exchange.heard("holder"), woken);
@@ -132,7 +132,7 @@ TEST(Exchange, AnswersNoRequestBeforeTheFirstTickHasEnded) {
     EXPECT_TRUE(exchange.receive({.principal = {}, .answer = [](std::uint64_t) {}}));
   }};
   EXPECT_FALSE(exchange.next({}, 100ms));  // nor one that comes while the API thread waits
-  exchange.publish({}, std::make_shared<msg::GetMissionStateReply>());
+  exchange.publish({}, std::make_shared<msg::GetMissionStateReply>(), nullptr);
   for (int count = 0; count < 4; ++count) {
     EXPECT_TRUE(exchange.next({}, 0ms));
   }
@@ -177,7 +177,7 @@ TEST_F(ExchangeTest, AStopThatIsDoneLetsNoCommandGoAhead) {
   if (auto stop = exchange.take()) {
     taken.push_back(*std::move(stop));
   }
-  exchange.publish(std::move(taken), nullptr);
+  exchange.publish(std::move(taken), nullptr, nullptr);
   EXPECT_EQ(work(), Names{"stop"});
   EXPECT_EQ(tick(), Names{"edit"});
   EXPECT_EQ(work(), (Names{"edit", "next"}));
@@ -223,7 +223,7 @@ TEST_F(ExchangeTest, DropsAllThatWaitsOnceClosedAndNotUnderItsLock) {
   EXPECT_EQ(tick(), Names{});
   std::vector<Order> taken;
   taken.push_back(order("late", Edit{}));
-  exchange.publish(std::move(taken), nullptr);
+  exchange.publish(std::move(taken), nullptr, nullptr);
   EXPECT_EQ(work(), Names{});
 }
 
@@ -261,11 +261,11 @@ TEST_F(ExchangeTest, AReplyComesAfterTheSnapshotOfItsTick) {
   EXPECT_EQ(work(), Names{});  // taken, and the tick has not ended
   auto snapshot = std::make_shared<msg::GetMissionStateReply>();
   snapshot->mutable_summary()->set_library_id(7);
-  exchange.publish(std::move(taken), std::move(snapshot));
+  exchange.publish(std::move(taken), std::move(snapshot), nullptr);
   EXPECT_EQ(exchange.snapshot()->summary().library_id(), 7);
   EXPECT_TRUE(ask("read", Turn::Any));
   EXPECT_EQ(work(), (Names{"start", "read"}));
-  exchange.publish({}, nullptr);  // a tick that changed nothing
+  exchange.publish({}, nullptr, nullptr);  // a tick that changed nothing
   EXPECT_EQ(exchange.snapshot()->summary().library_id(), 7);
 }
 

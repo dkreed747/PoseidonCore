@@ -38,19 +38,6 @@ std::string shortened(std::string_view text, std::size_t most) {
 }
 }  // namespace
 
-bool is_utf8(const std::string& text) {
-  msg::ReplyHeader header;
-  header.set_message(text);
-  return header.ParseFromString(header.SerializeAsString());
-}
-
-std::string as_utf8(std::string text) {
-  if (!is_utf8(text)) {
-    std::ranges::replace_if(text, [](unsigned char byte) { return byte >= 0x80; }, '?');
-  }
-  return text;
-}
-
 std::string bytes_within_limit(const google::protobuf::Message& reply,
                                const msg::Operation& operation) {
   const std::size_t size = reply.ByteSizeLong();

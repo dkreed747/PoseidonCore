@@ -132,7 +132,21 @@ struct Cli {
   template <class Reply, class Request>
   Reply call(const std::string& operation, const Request& request = {},
              std::chrono::milliseconds timeout = kEdit, bool hold_on = false) {
-    auto reply = client.call<Reply>(core() + operation, request, timeout, hold_on);
+    return accepted(client.call<Reply>(core() + operation, request, timeout, hold_on));
+  }
+  template <class Reply, class Request>
+  Reply call_once(const std::string& operation, Request request) {
+    *request.mutable_header() = client.header();
+    const auto answers =
+        client.get(core() + operation, request.SerializeAsString(), std::chrono::seconds{1});
+    Reply reply;
+    if (answers.empty() || !answers.front().ok || !reply.ParseFromString(answers.front().payload)) {
+      throw std::runtime_error("no answer");
+    }
+    return accepted(std::move(reply));
+  }
+  template <class Reply>
+  [[nodiscard]] Reply accepted(Reply reply) const {
     if (reply.header().code() != msg::RESULT_CODE_OK && reply.header().code() != allowed) {
       throw std::runtime_error(
           std::format("refused, {}: {}", word(reply.header().code()), reply.header().message()));
@@ -230,9 +244,10 @@ std::string named(const std::string& path, const Types& types) {
 void print(const msg::NodeStatusChanged& node, const Types& types) {
   std::cout << std::format("node {} {}\n", named(node.node(), types), word(node.status()));
 }
-zenoh::Sample next(const Client::Feed& feed, bool to_the_end) {
+zenoh::Sample next(const Client::Feed& feed, bool to_the_end, const auto& between) {
   const auto silent = std::chrono::steady_clock::now() + std::chrono::seconds{5};
   for (;;) {
+    between();
     auto got = feed.handler().try_recv();
     if (std::holds_alternative<zenoh::Sample>(got)) {
       return std::get<zenoh::Sample>(std::move(got));
@@ -274,7 +289,110 @@ void keep_control(const Cli& cli, const msg::Summary& now) {
                                std::chrono::seconds{1});
 }
 
+struct Sampling {
+  explicit Sampling(Args args) {
+    constexpr std::string_view kEvery = "--every=";
+    for (const std::string& arg : args) {
+      if (!arg.starts_with("--")) {
+        keys.push_back(arg);
+        continue;
+      }
+      const double seconds =
+          arg.starts_with(kEvery) ? number<double>(arg.substr(kEvery.size())).value_or(0) : 0;
+      const bool fits = seconds >= 0.1 && seconds <= 3600;
+      if (!fits) {
+        throw std::runtime_error("'" + arg +
+                                 "' is not --every=<seconds>, with a number from 0.1 to 3600");
+      }
+      every = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>{seconds});
+    }
+  }
+  using Clock = std::chrono::steady_clock;
+  Clock::duration every = std::chrono::seconds{1};
+  std::vector<std::string> keys;
+};
+
+std::string age(const msg::KeyValue& sent) {
+  return std::format("{:.1f} s old", static_cast<double>(sent.age_ms()) / 1000);
+}
+
+struct Values {
+  Values(Cli& core, const std::vector<std::string>& names) : cli{&core} {
+    request.mutable_keys()->Assign(names.begin(), names.end());
+    learn();
+  }
+  void learn() {
+    const auto known = poseidon::triton::from_wire(
+        cli->call<msg::ListTypesReply, msg::ListTypesRequest>("catalog/types").types());
+    listed = cli->call<msg::ListKeysReply, msg::ListKeysRequest>("catalog/keys");
+    types.clear();
+    for (const msg::KeySpec& key : listed.keys()) {
+      if (auto type = poseidon::triton::from_wire(key.type(), known)) {
+        types.emplace(key.name(), *std::move(type));
+      }
+    }
+    for (const std::string& name : request.keys()) {
+      std::ignore = type(name);
+    }
+  }
+  [[nodiscard]] const Type& type(const std::string& key) const {
+    const auto found = types.find(key);
+    if (found == types.end()) {
+      throw std::runtime_error("no key '" + key + "'. `poseidon keys` lists them");
+    }
+    return found->second;
+  }
+  msg::ReadKeysReply now() {
+    auto reply = cli->call_once<msg::ReadKeysReply>("blackboard/read", request);
+    if (boot != reply.boot()) {
+      learn();
+      boot = reply.boot();
+    }
+    return reply;
+  }
+  [[nodiscard]] std::optional<Value> value(const msg::KeyValue& sent) const {
+    if (!sent.has_value()) {
+      return std::nullopt;
+    }
+    const Type& its = type(sent.key());
+    auto read = poseidon::triton::from_wire(sent.value(), its).and_then([&its](const Value& value) {
+      return coerce(value, its);
+    });
+    if (!read) {
+      throw std::runtime_error("key '" + sent.key() + "' " + read.error());
+    }
+    return *std::move(read);
+  }
+
+  Cli* cli;
+  msg::ReadKeysRequest request;
+  msg::ListKeysReply listed;
+  std::map<std::string, Type> types;
+  std::uint32_t boot = 0;
+};
+
 struct Watcher {
+  void look() {
+    if (!values || Sampling::Clock::now() < next_look) {
+      return;
+    }
+    std::string line = "values:";
+    try {
+      const msg::ReadKeysReply now = values->now();
+      for (const msg::KeyValue& sent : now.values()) {
+        const auto value = values->value(sent);
+        line += std::format(" {}={}", sent.key(), value ? to_text(*value) : "?");
+        if (sent.age_ms() > 1000) {
+          line += std::format(" ({})", age(sent));
+        }
+      }
+    } catch (const std::runtime_error& error) {
+      line += std::format(" {}", error.what());
+    }
+    std::cout << line << '\n' << std::flush;
+    next_look = Sampling::Clock::now() + every;
+  }
+
   void catch_up() {
     try {
       names = cli->names();
@@ -389,12 +507,16 @@ struct Watcher {
   bool behind = false;
   std::string last;
   std::optional<msg::MissionState> ended;
+  std::optional<Values> values;
+  Sampling::Clock::duration every{};
+  Sampling::Clock::time_point next_look;
 };
 
 int follow(const Client::Feed& feed, Watcher watcher) {
   while (!watcher.ended) {
     std::cout << std::flush;
-    const zenoh::Sample sample = next(feed, watcher.until != Until::Killed);
+    const zenoh::Sample sample =
+        next(feed, watcher.until != Until::Killed, [&watcher] { watcher.look(); });
     const std::string payload = sample.get_payload().as_string();
     msg::Summary summary;
     msg::ChangeEventBatch batch;
@@ -680,13 +802,44 @@ int state(Cli& cli, Args /*args*/) {
   return 0;
 }
 
-int watch(Cli& cli, Args /*args*/) {
+int watch(Cli& cli, Args args) {
+  Sampling sampling{args};
   const Client::Feed feed = cli.client.subscribe(cli.core() + "status/*");
   Watcher watcher;
   watcher.cli = &cli;
   watcher.behind = true;
+  if (!sampling.keys.empty()) {
+    watcher.values.emplace(cli, sampling.keys);
+    watcher.every = sampling.every;
+  }
   watcher.catch_up();
   return follow(feed, std::move(watcher));
+}
+
+int keys(Cli& cli, Args /*args*/) {
+  const Values vehicle{cli, {}};
+  for (const msg::KeySpec& key : vehicle.listed.keys()) {
+    const auto type = vehicle.types.find(key.name());
+    std::cout << std::format("{} {} {}  {}\n", word(key.role()), key.name(),
+                             type == vehicle.types.end() ? "?" : type_name(type->second),
+                             key.description());
+  }
+  return 0;
+}
+
+int read(Cli& cli, Args args) {
+  const Values values{cli, {args.begin(), args.end()}};
+  const auto now = cli.call<msg::ReadKeysReply>("blackboard/read", values.request, kCommand);
+  for (const msg::KeyValue& sent : now.values()) {
+    const auto value = values.value(sent);
+    if (value) {
+      std::cout << std::format("{}={}  {}\n", sent.key(), to_text(*value), age(sent));
+    } else {
+      std::cout << sent.key() << " has no value"
+                << (sent.has_age_ms() ? ": the last is " + age(sent) : "") << '\n';
+    }
+  }
+  return 0;
 }
 
 std::string hint(std::string_view text, const Type& type, std::string_view port) {
@@ -988,7 +1141,11 @@ constexpr std::array kCommands{
             "starts a saved mission, by name, name@hash or ID. --watch follows it to its end"},
     Command{"stop", stop, "stops the mission, or the fallback tree. The operator's stop"},
     Command{"state", state, "prints the state of the mission"},
-    Command{"watch", watch, "follows the summary and the change events until killed"},
+    Command{"watch [--every=seconds] [key]...", watch,
+            "follows the summary and the change events until killed. With keys, also what they\n"
+            "                          hold, once a second or as often as --every says"},
+    Command{"keys", keys, "lists the vehicle's telemetry and commands, each a key with its type"},
+    Command{"read [key]...", read, "prints what these keys hold now, or all of them"},
     Command{"tree <mission>", tree,
             "prints a saved mission: its revision, and each node by its path"},
     Command{

@@ -1,6 +1,8 @@
+#include <memory>
 #include <optional>
 #include <string>
 
+#include "poseidon/io.hpp"
 #include "poseidon/registry.hpp"
 
 namespace sign {
@@ -38,6 +40,15 @@ class Post : public poseidon::Condition {
 }  // namespace
 
 POSEIDON_PLUGIN(registry) {
+  registry.add(poseidon::IoManifest{
+      .name = "counter",
+      .description = "Counts once, and never again.",
+      .telemetry = {poseidon::telemetry("count.first", poseidon::Type::Int, "A count.")},
+      .commands = {},
+      .make = [](poseidon::Ingest& ingest, const poseidon::Settings& /*settings*/) {
+        ingest.push("count.first", 7);
+        return std::make_unique<poseidon::Io>();
+      }});
   registry.add<Count>("Count", "Succeeds while n is above zero.");
   registry.add<Post>("Post", "Succeeds if the sign has a text.");
 }

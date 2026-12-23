@@ -68,6 +68,16 @@ until grep 'mission first running' flight.txt; do
 done
 
 {
+# docs: keys
+poseidon keys
+poseidon read nav.geo_position engineering.battery
+# docs: end keys
+} > keys.txt
+cat keys.txt
+grep '^telemetry engineering.battery float  ' keys.txt
+grep '^nav.geo_position={latitude: 41.5' keys.txt
+
+{
 # docs: set
 poseidon set first 2 'target={latitude: 41.50009}'
 # docs: end set
