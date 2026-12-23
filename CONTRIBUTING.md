@@ -67,6 +67,8 @@ Each PR gets fresh reviewers that see the code and the issue, not the implemente
   ```
 
   If a red run is not the code's fault, run its failed jobs again.
+- What a person can write works, is refused, or is named once at the start. A sentence in the docs
+  that it has no effect is none of the three.
 
 ## Classification
 

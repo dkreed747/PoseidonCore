@@ -17,11 +17,9 @@
 
 namespace poseidon::api {
 namespace {
-constexpr std::size_t kMaxName = 64;           // bytes
-constexpr std::uint32_t kSchemaRevision = 13;  // 13: a start has arguments
+constexpr std::size_t kMaxNameBytes = 64;
 
-// The 16 bytes of a UUID written as text.
-std::string uuid_bytes(const std::string& text) {
+std::string bytes_of_uuid(const std::string& text) {
   if (!std::regex_match(text, std::regex{"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"})) {
     throw std::invalid_argument("the Core's id is not a lowercase UUID: '" + text + "'");
   }
@@ -33,14 +31,11 @@ std::string uuid_bytes(const std::string& text) {
   return bytes;
 }
 
-// Whether every client can read this name and print it on one line. Protobuf's own reader is asked
-// about the encoding: it refuses a reply with a string that is not UTF-8, so no client would find
-// this Core, not even to stop it.
-bool readable(const std::string& name) {
+bool is_one_line_of_utf8(const std::string& name) {
   const auto control = [](unsigned char byte) { return byte < 0x20 || byte == 0x7f; };
   msg::GetIdentityReply reply;
   reply.set_participant_name(name);
-  return !name.empty() && name.size() <= kMaxName && std::ranges::none_of(name, control) &&
+  return !name.empty() && name.size() <= kMaxNameBytes && std::ranges::none_of(name, control) &&
          reply.ParseFromString(reply.SerializeAsString());
 }
 
@@ -56,17 +51,16 @@ void describe(msg::NodeManifest& node, const std::string& type, msg::NodeKind ki
 
 Catalog::Catalog(const Registry& registry, const MissionLibrary& library, const Identity& identity)
     : registry_{&registry}, library_{&library} {
-  if (!readable(identity.name)) {
+  if (!is_one_line_of_utf8(identity.name)) {
     throw std::invalid_argument("the Core's name must be UTF-8 text of 1 to " +
-                                std::to_string(kMaxName) + " bytes, without control characters");
+                                std::to_string(kMaxNameBytes) +
+                                " bytes, without control characters");
   }
-  whoami_.set_participant_id(uuid_bytes(identity.id));
+  whoami_.set_participant_id(bytes_of_uuid(identity.id));
   whoami_.set_participant_name(identity.name);
   whoami_.set_core_version(std::string{version()});
-  whoami_.set_schema_revision(kSchemaRevision);
   whoami_.set_forge_abi_version(kForgeAbi);
   whoami_.set_type_table_hash(type_hash(registry.types()));
-  // The time of the start counts up across restarts, and needs no file to remember it.
   whoami_.set_boot(
       static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(
                                      std::chrono::system_clock::now().time_since_epoch())
@@ -79,12 +73,12 @@ void Catalog::identity(const msg::GetIdentityRequest& /*request*/,
 }
 
 void Catalog::nodes(const msg::ListNodesRequest& /*request*/, msg::ListNodesReply& reply) const {
-  static constexpr std::array kKinds{msg::NODE_KIND_ACTION, msg::NODE_KIND_CONDITION,
-                                     msg::NODE_KIND_DECORATOR,
-                                     msg::NODE_KIND_COMPOSITE};  // in the order of Kind
+  static constexpr std::array kKindsInOrderOfKind{msg::NODE_KIND_ACTION, msg::NODE_KIND_CONDITION,
+                                                  msg::NODE_KIND_DECORATOR,
+                                                  msg::NODE_KIND_COMPOSITE};
   for (const NodeManifest& node : registry_->nodes()) {
     msg::NodeManifest& listed = *reply.add_nodes();
-    describe(listed, node.name, kKinds.at(std::to_underlying(node.kind)), node.ports);
+    describe(listed, node.name, kKindsInOrderOfKind.at(std::to_underlying(node.kind)), node.ports);
     listed.set_description(node.description);
   }
   for (const auto& [name, tree] : library_->newest()) {

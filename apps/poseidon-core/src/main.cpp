@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "poseidon/core/api.hpp"
+#include "poseidon/core/authority.hpp"
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/loader.hpp"
 #include "poseidon/core/engine/tree.hpp"
@@ -135,9 +136,9 @@ T setting(const Settings::value_type& entry, const Type& type) {
 }
 
 // Every setting the `core` map may hold.
-constexpr std::array<std::string_view, 11> kCoreSettings{
-    "id",    "name",    "fallback",  "max_seconds", "watchdog_seconds", "state", "restart",
-    "track", "plugins", "real_time", "number"};
+constexpr std::array<std::string_view, 12> kCoreSettings{
+    "authority", "id",      "name",  "fallback", "max_seconds", "watchdog_seconds",
+    "state",     "restart", "track", "plugins",  "real_time",   "number"};
 
 // The configuration file: the settings of each Io under its name, the Core's under `core`, and
 // those of each link, by the name the file gives it, under `links`.
@@ -333,37 +334,35 @@ class Watchdog {
   std::jthread thread_;  // last, so it stops before what it reads
 };
 
-// The time of a flight, ten ticks a second. In real time a steady clock paces the ticks: tick n is
-// due n periods after this is made. If not, each is due at once, and the time is the tick count.
 class FlightClock {
  public:
   explicit FlightClock(bool real_time) : real_time_{real_time} {}
-  // In seconds. In real time a node sees the time its tick really began, so an age or a Timeout
-  // counts seconds, not ticks.
   [[nodiscard]] double now() const {
     return real_time_ ? std::chrono::duration<double>{Clock::now() - begin_}.count()
                       : static_cast<double>(tick_) * kTickSeconds;
   }
-  // Returns when the next tick is due.
   void wait() {
     ++tick_;
     if (real_time_) {
       std::this_thread::sleep_until(begin_ + tick_ * kPeriod);
     }
   }
-  // Call after each tick. One that ran past its period is reported, and the ticks it ran over are
-  // skipped: catching up would send a burst of commands built from one stale reading.
   void skip_missed(Engine& engine) {
-    const auto current = static_cast<std::int64_t>((Clock::now() - begin_) / kPeriod);
-    if (real_time_ && current > tick_) {
-      engine.fault(std::format("the tick overran its period: {} skipped", current - tick_));
-      tick_ = current;
+    if (const std::int64_t skipped = skip(); skipped > 0) {
+      engine.fault(std::format("the tick overran its period: {} skipped", skipped));
     }
   }
+  void skip_start() { skip(); }
 
  private:
   using Clock = std::chrono::steady_clock;
   static constexpr std::chrono::duration<double> kPeriod{kTickSeconds};
+
+  std::int64_t skip() {
+    const auto current = static_cast<std::int64_t>((Clock::now() - begin_) / kPeriod);
+    return real_time_ && current > tick_ ? current - std::exchange(tick_, current) : 0;
+  }
+
   bool real_time_;
   Clock::time_point begin_ = Clock::now();
   std::int64_t tick_ = 0;
@@ -382,6 +381,27 @@ std::optional<std::filesystem::path> state_folder(const Config& config, const st
     throw std::runtime_error("core setting 'state' is not a directory: " + folder.string());
   }
   return folder;
+}
+
+// Who may command this Core: the authority file, which the core setting `authority` names, beside
+// the configuration file. Without one, nobody.
+Roster roster_of(const Config& config, const std::string& path) {
+  const auto named = config.core.find("authority");
+  if (named == config.core.end()) {
+    std::cerr << "no core setting 'authority' names an authority file: this Core takes reads and "
+                 "stops only\n";
+    return {};
+  }
+  const std::string file =
+      std::filesystem::path{path}.replace_filename(setting<std::string>(*named, Type::String));
+  if (!std::filesystem::is_regular_file(file)) {
+    throw std::runtime_error("the core setting 'authority' names no file: " + file);
+  }
+  auto roster = roster_from_yaml(slurp(file));
+  if (!roster) {
+    throw std::runtime_error(file + " " + roster.error());
+  }
+  return *std::move(roster);
 }
 
 // Whether the core setting `restart` says to wait after a restart that interrupted a mission, and
@@ -750,6 +770,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   Api api{registry,
           missions,
           identity,
+          roster_of(config, path),
           fallback,
           watchdog.limit(),
           [&watchdog] { watchdog.beat_api(); },
@@ -770,6 +791,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
       record.keep_idle(after.idle);
     }
   };
+  bool started = false;
   bool behind = false;  // the restart record, when last looked at
   while (!g_ended) {
     clock.wait();
@@ -792,7 +814,11 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
       }
     }
     api.publish(now, happened);
-    clock.skip_missed(engine);
+    if (std::exchange(started, true)) {
+      clock.skip_missed(engine);
+    } else {
+      clock.skip_start();
+    }
   }
   engine.stop();     // the vehicle first: the API may still be busy with a slow save
   engine.tick(now);  // tells every Io that nobody commands any more

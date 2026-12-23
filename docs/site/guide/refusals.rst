@@ -41,11 +41,11 @@ It says                                 Do
                                         After ``There is`` are types with a longer name: ``MoveToWaypoint`` is
                                         now ``LocalMoveToWaypoint``, or ``GlobalMoveToWaypoint``
 ``no port``, ``is required``            One mistake often gives both: here ``dept`` for ``depth``
+``field 'longitude' is required``       A place in degrees has both, ``latitude`` and ``longitude``
 ``heading``, ``turn_rate``              Were in degrees. They are now ``yaw``, or ``vehicle_yaw`` for a
                                         port, and ``yaw_rate``, in radians: multiply by 0.017453. A plugin
                                         reads ``nav.yaw`` for ``nav.heading``
 ``in radians``                          The number is in degrees: multiply by 0.017453
-``whose 'longitude' is from``           A place in degrees has both, ``latitude`` and ``longitude``
 ``not the float wanted``                Write a number, without a unit, or a key, with its ``$``
 ``which nothing declares``              Check the key's name in :doc:`ports`. The Core also says this when
                                         the platform has no such key

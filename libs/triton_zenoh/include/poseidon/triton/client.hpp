@@ -41,8 +41,8 @@ class Client {
 
   // Opens the Zenoh session, configured by the file $ZENOH_CONFIG names if it is set. Tries for
   // ten seconds, since the Core may still be starting, and then throws std::runtime_error once the
-  // try it is in has ended, at most Zenoh's open_timeout later. The principal is who asks, by
-  // name. Without one it cannot take control.
+  // try it is in has ended, at most Zenoh's open_timeout later. The principal is who asks, a
+  // name in the Core's authority file. Without one it may read and stop.
   explicit Client(std::string principal = {});
   [[nodiscard]] const std::string& principal() const { return principal_; }
   [[nodiscard]] const zenoh::Session& session() const { return session_; }

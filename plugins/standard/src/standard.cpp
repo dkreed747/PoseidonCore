@@ -28,7 +28,7 @@ template <Status on_success, Status on_failure>
 class Final : public poseidon::Decorator {
  public:
   Status tick(TickContext& ctx) override {
-    switch (ctx.tick_child(0)) {
+    switch (ctx.tick_child()) {
       case Status::Success:
         return on_success;
       case Status::Failure:
@@ -46,7 +46,7 @@ template <Status again>
 class Loop : public poseidon::Decorator {
  public:
   Status tick(TickContext& ctx) override {
-    const Status status = ctx.tick_child(0);
+    const Status status = ctx.tick_child();
     if (status == again) {
       if (++*runs_ < times_(ctx)) {
         return Status::Running;
@@ -75,7 +75,7 @@ class Timeout : public poseidon::Decorator {
     if (over) {
       *ran_ = 0;  // a mission that resumes after this gets the whole time again
     }
-    const Status status = over ? Status::Failure : ctx.tick_child(0);
+    const Status status = over ? Status::Failure : ctx.tick_child();
     if (status != Status::Running) {
       started_.reset();
     }
@@ -93,7 +93,7 @@ class Timeout : public poseidon::Decorator {
 class Guard : public poseidon::Decorator {
  public:
   Status tick(TickContext& ctx) override {
-    return condition_(ctx) ? ctx.tick_child(0) : Status::Failure;
+    return condition_(ctx) ? ctx.tick_child() : Status::Failure;
   }
 
  private:
@@ -107,7 +107,7 @@ class OneShot : public poseidon::Decorator {
     if (const std::optional<bool> succeeded = *succeeded_) {
       return *succeeded ? Status::Success : Status::Failure;
     }
-    const Status status = ctx.tick_child(0);
+    const Status status = ctx.tick_child();
     if (status != Status::Running) {
       *succeeded_ = status == Status::Success;
     }
