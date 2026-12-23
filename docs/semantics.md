@@ -207,6 +207,8 @@ flowchart LR
   `EngineTest.TheNodesOfATreeAreGoneOnceTheEngineIsIdle`
 - Nothing follows the fallback tree. Idle means that nobody commands the platform.
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
+- A Core that a restart left idle is idle after further restarts too, until a mission starts.
+  `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`
 - A stop is taken from any client, always.
   `ApiTest.HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops`
 - The time limit and a restart are held by `EngineTest.AMissionPastItsTimeLimitIsStoppedAndHasFailed`,
@@ -214,8 +216,6 @@ flowchart LR
   `RestartTest.StaysIdleWhenTheCoreKeepsRestarting` and
   `RestartTest.StaysIdleWhenItCannotCountTheRestart`. On a slow disk
   `RestartTest.FliesTheFallbackTreeOnceASlowDiskHasTheCount` and the two tests after it.
-  `RestartTest.StaysIdleWhenTheCoreKeepsRestarting` holds too that a Core which a restart left idle
-  is idle after one more, until a mission starts.
 
 ## A live edit
 
