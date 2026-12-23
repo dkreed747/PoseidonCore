@@ -33,6 +33,11 @@ flowchart LR
   changed lines unless Devon adds the label `size-approved`, `Closes #N` in the body, written just
   so, one merge label, and `needs-human-approval` when it touches a contract's files
   (the list is in the script) or the rules (`.github/`, `cmake/rules.cmake`).
+- On a PR, clang-tidy reads what the PR reaches, and a PR of only docs builds nothing. Main checks
+  everything after each merge, so a PR can be green and main red.
+- A red main stops all merges: the status `Main is green` fails on every open PR. Look at the failed
+  run it links. If the failure is not the code's, run the failed jobs again. Otherwise fix it in a
+  PR with the label `fixes-main`, which is the only kind that merges until main is green.
 - A deferred item built inside a larger PR is closed by that PR: `Closes #12, closes #31`.
 - A PR keeps no log. What it leaves behind has three places:
 
