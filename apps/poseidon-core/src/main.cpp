@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -53,7 +54,6 @@ std::string slurp(const std::string& path) {
   return {std::istreambuf_iterator<char>{file}, {}};
 }
 
-// The value of a parse or a compile, or all of its errors as one exception.
 template <class T>
 T checked(std::expected<T, std::vector<std::string>> result, const std::string& what) {
   if (!result) {
@@ -66,15 +66,10 @@ T checked(std::expected<T, std::vector<std::string>> result, const std::string& 
   return *std::move(result);
 }
 
-// The trees someone put in the directory by hand: those of its .yaml files, by name. An entry that
-// cannot be read or is not a tree is reported, and still takes its name, or its file's if it has
-// none, unless another file is a tree of that name: a start of it must not fly an older revision. A
-// tree with the name of a node type or of an earlier tree, or with a name the library cannot save,
-// is reported and left out.
 Library load_library(const std::filesystem::path& trees, const Registry& registry,
                      std::map<std::string, std::string>& refused_files) {
   Library library;
-  std::map<std::string, std::string> files;  // which one each tree of the library is from
+  std::map<std::string, std::string> files;
   for (const auto& file : std::set<std::filesystem::path>{
            std::filesystem::directory_iterator{trees}, std::filesystem::directory_iterator{}}) {
     if (file.extension() != ".yaml") {
@@ -99,7 +94,7 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
     if (refused.empty()) {
       const auto [first, added] = library.emplace(tree.name, tree);
       if (added || (first->second.refused && !tree.refused)) {
-        first->second = tree;  // a broken copy beside it must not take its name
+        first->second = tree;
         files[tree.name] = file.filename().string();
       } else {
         refused = std::format("a second '{}'. The one in {} is used", tree.name, files[tree.name]);
@@ -114,7 +109,6 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
   return library;
 }
 
-// A tree file with its subtrees expanded: the tree as it is flown.
 TreeDef whole(const Registry& registry, const Library& library, const std::string& path) {
   const TreeDef read = checked(from_yaml(slurp(path), registry.types()), path);
   auto made = expand(read, library, registry);
@@ -129,7 +123,6 @@ TreeDef whole(const Registry& registry, const Library& library, const std::strin
   return checked(std::move(made), path);
 }
 
-// A Core setting from the configuration file, as the type it must have.
 template <class T>
 T setting(const Settings::value_type& entry, const Type& type) {
   const auto fitted = coerce(entry.second, type);
@@ -155,8 +148,6 @@ constexpr std::array<std::pair<std::string_view, UsedBy>, 12> kCoreSettings{
      {"track", UsedBy::Headless},
      {"real_time", UsedBy::Headless}}};
 
-// The configuration file: the settings of each Io under its name, the Core's under `core`, and
-// those of each link, by the name the file gives it, under `links`.
 struct Config {
   explicit Config(const std::string& path)
       : ios{path.empty() ? IoSettings{} : checked(io_settings_from_yaml(slurp(path)), path)},
@@ -179,7 +170,6 @@ struct Config {
   Settings links;
 };
 
-// The links of the platform file, which speak from now on.
 Team team(const Registry& registry, const Config& config, const Identity& identity) {
   const auto found = config.core.find("number");
   const bool numbered = found != config.core.end();
@@ -237,9 +227,6 @@ void share(Team& links, const Engine& engine, const std::vector<Event>& happened
   }
 }
 
-// The folder whose plugins this Core loads: $POSEIDON_PLUGINS, or lib/poseidon/plugins beside the
-// installed bin/. The core setting `plugins` names another folder beside that one, so the platform
-// file alone says which vehicle this is, installed or in a build tree. Says which one it is.
 std::filesystem::path plugin_folder(const Config& config) {
   const char* given = std::getenv("POSEIDON_PLUGINS");
   std::filesystem::path folder =
@@ -261,16 +248,12 @@ std::filesystem::path plugin_folder(const Config& config) {
   return folder;
 }
 
-// Says which nodes this platform cannot run as they are: see unprovided.
 void warn_unprovided(const Registry& registry) {
   for (const std::string& line : unprovided(registry)) {
     std::cerr << "warning: " << line << '\n';
   }
 }
 
-// The registry the Core flies with: every node, and the Ios the configuration file names. A file
-// that names none, or no file, runs every Io. So a second platform adapter can be mounted beside
-// the simulator, and the file says which of the two runs. Each Io left out is reported.
 Registry chosen(const Registry& loaded, const Config& config) {
   Registry named;
   for (const NodeManifest& node : loaded.nodes()) {
@@ -279,7 +262,7 @@ Registry chosen(const Registry& loaded, const Config& config) {
   for (const IoManifest& platform : loaded.ios()) {
     if (config.ios.empty() || config.ios.contains(platform.name) || platform.name == kTeamIo) {
       named.add(platform);
-    } else {  // said aloud: a mounted adapter the file forgot would otherwise just not run
+    } else {
       std::cerr << "io " << platform.name
                 << " is loaded but does not run: the platform file names others\n";
     }
@@ -292,12 +275,10 @@ Registry chosen(const Registry& loaded, const Config& config) {
 }
 
 struct Fallback {
-  TreeDef def;  // expanded
-  Tree tree;    // without a node if there is none
+  TreeDef def;
+  Tree tree;
 };
 
-// Gives the engine the Core's settings that are its own, and returns the fallback tree, empty if
-// there is none. `path` is the configuration file: the fallback is a mission file beside it.
 Fallback configure(Engine& engine, const Config& config, const Registry& registry,
                    const Library& library, const std::string& path) {
   Fallback fallback;
@@ -328,27 +309,22 @@ Fallback configure(Engine& engine, const Config& config, const Registry& registr
 
 class Watchdog {
  public:
-  // `config` may set the limit, in seconds without a tick, as the core setting `watchdog_seconds`.
   explicit Watchdog(const Config& config) {
     const auto found = config.core.find("watchdog_seconds");
     limit_ = found == config.core.end() ? 2.0 : setting<double>(*found, Type::Float);
-    const bool fits = limit_ >= kLeast && limit_ <= kMost;  // false for NaN
+    const bool fits = limit_ >= kLeast && limit_ <= kMost;
     if (!fits) {
       throw std::runtime_error("core setting 'watchdog_seconds' must be from 0.5 to 3600");
     }
     thread_ = std::jthread{[this](const std::stop_token& stop) { watch(stop); }};
   }
-  // In seconds.
   [[nodiscard]] double limit() const { return limit_; }
-  // Call once a tick.
   void beat() { ++tick_; }
-  // Call on the API's thread, between two requests. A headless flight never does.
   void beat_api() { ++api_; }
-  // Call once the vehicle is told that nobody commands. From here on no beat is due.
   void closing() { closing_ = true; }
 
  private:
-  static constexpr double kLeast = 5 * kTickSeconds;  // a look must span several ticks
+  static constexpr double kLeast = 5 * kTickSeconds;
   static constexpr double kMost = 3600;
   static constexpr int kDiskLooks = 10;
 
@@ -359,13 +335,13 @@ class Watchdog {
     struct Watched {
       const std::atomic<std::uint64_t>* beats;
       std::string_view name;
-      int most;  // looks in a row, half a limit apart, that may find no new beat
+      int most;
       std::uint64_t seen = 0;
       int missed = 0;
     };
     std::array watched{Watched{.beats = &tick_, .name = "tick", .most = 2},
                        Watched{.beats = &api_, .name = "API", .most = kDiskLooks}};
-    int closing = 0;  // looks since the Core began to close
+    int closing = 0;
     while (!ended.wait_for(lock, stop, std::chrono::duration<double>{limit_ / 2},
                            [&stop] { return stop.stop_requested(); })) {
       if (closing_) {
@@ -393,7 +369,7 @@ class Watchdog {
   std::atomic<std::uint64_t> tick_{0};
   std::atomic<std::uint64_t> api_{0};
   std::atomic<bool> closing_{false};
-  std::jthread thread_;  // last, so it stops before what it reads
+  std::jthread thread_;
 };
 
 class FlightClock {
@@ -430,8 +406,6 @@ class FlightClock {
   std::int64_t tick_ = 0;
 };
 
-// The folder for what must outlive the Core, which the core setting `state` names, or nothing.
-// `path` is the configuration file: a relative folder is beside it.
 std::optional<std::filesystem::path> state_folder(const Config& config, const std::string& path) {
   const auto state = config.core.find("state");
   if (state == config.core.end()) {
@@ -445,8 +419,6 @@ std::optional<std::filesystem::path> state_folder(const Config& config, const st
   return folder;
 }
 
-// Who may command this Core: the authority file, which the core setting `authority` names, beside
-// the configuration file. Without one, nobody.
 Roster roster_of(const Config& config, const std::string& path) {
   const auto named = config.core.find("authority");
   if (named == config.core.end()) {
@@ -466,8 +438,6 @@ Roster roster_of(const Config& config, const std::string& path) {
   return *std::move(roster);
 }
 
-// Whether the core setting `restart` says to wait after a restart that interrupted a mission, and
-// not to fly the fallback tree.
 bool waits(const Config& config) {
   const auto policy = config.core.find("restart");
   const auto chosen =
@@ -480,25 +450,20 @@ bool waits(const Config& config) {
 
 constexpr std::string_view kStaysIdle = ". The Core stays idle. Start a mission to fly again";
 
-// What a restart that interrupted this mission leads to, as clients and the log have it.
 std::string restart_note(const Mission& left, std::string_view next) {
   return std::format("a restart of the Core interrupted mission '{}': {}", left.name, next);
 }
 
-// Says it in the log, as a fault and to every client that asks. `waits`: see Api.
 void report(Engine& engine, Api& api, const std::string& note, bool waits = false) {
   std::cerr << note << '\n';
   engine.fault(note);
   api.set_restart_note(note, waits);
 }
 
-// What a restart that found a mission interrupted has yet to do. All empty: nothing.
 struct Aftermath {
-  // The mission whose count a slow disk has not written yet, for fall_back to go on with.
   Mission waiting;
-  // Why the Core stays idle. The record says so until a mission starts, and every start until then
-  // says it again.
-  std::string idle;
+  Mission idle;
+  bool counted = true;
   std::chrono::steady_clock::time_point flies_without_telemetry_at =
       std::chrono::steady_clock::time_point::max();
   // NOLINTNEXTLINE(readability-redundant-member-init)
@@ -506,6 +471,8 @@ struct Aftermath {
 };
 
 constexpr std::chrono::seconds kLongestWaitForTelemetry{10};
+constexpr const char* kUncounted =
+    ". This restart could not be counted: check the disk of the 'state' folder";
 
 std::string joined(const std::vector<std::string>& names) {
   std::string text;
@@ -529,32 +496,31 @@ void name_unused_settings(const Config& config, UsedBy way) {
   }
 }
 
-// Flies the fallback tree for the mission that a restart interrupted, unless its count could not be
-// written, and reports it. Call it once that write has ended.
-Aftermath fall_back(Engine& engine, Api& api, const Mission& left, bool counted) {
-  std::string idle;  // why the Core stays idle, if it does
-  if (!counted) {
-    idle =
-        "the restarts cannot be counted, as the 'state' folder cannot be written: check its disk";
-  } else {
-    try {
-      idle = engine.fall_back(left) ? "" : "there is no fallback tree";
-    } catch (const std::exception& error) {
-      idle = error.what();
-    }
-  }
-  const std::string note = restart_note(
-      left, idle.empty() ? "the fallback tree took over" : idle + std::string{kStaysIdle});
-  report(engine, api, note);
-  return {.waiting = {}, .idle = idle.empty() ? "" : note};
+Aftermath stay_idle(Engine& engine, Api& api, Mission left, std::string_view why) {
+  report(engine, api, restart_note(left, std::string{why} + std::string{kStaysIdle}));
+  left.restarts = SavedState::kLeftIdle;
+  return {.waiting = {}, .idle = std::move(left)};
 }
 
-void fall_back_once_it_has_telemetry(Engine& engine, Api& api, SavedState& state,
-                                     const Tree& fallback, Aftermath& after) {
+Aftermath fall_back(Engine& engine, Api& api, const Mission& left, bool counted) {
+  try {
+    if (!engine.fall_back(left)) {
+      return stay_idle(engine, api, left, "there is no fallback tree");
+    }
+  } catch (const std::exception& error) {
+    return stay_idle(engine, api, left, error.what());
+  }
+  report(
+      engine, api,
+      restart_note(left, std::string{"the fallback tree took over"} + (counted ? "" : kUncounted)));
+  return {};
+}
+
+void fall_back_once_it_has_telemetry(Engine& engine, Api& api, const Tree& fallback,
+                                     Aftermath& after) {
   const std::vector<std::string> missing = engine.required_telemetry_without_value(fallback);
-  if (missing.empty() || state.behind() ||
-      std::chrono::steady_clock::now() >= after.flies_without_telemetry_at) {
-    after = fall_back(engine, api, Mission{after.waiting}, !state.behind());
+  if (missing.empty() || std::chrono::steady_clock::now() >= after.flies_without_telemetry_at) {
+    after = fall_back(engine, api, Mission{after.waiting}, after.counted);
   } else if (missing != after.telemetry_said_to_be_missing) {
     const bool waits = true;
     const std::string note = restart_note(
@@ -571,57 +537,42 @@ void fall_back_once_it_has_telemetry(Engine& engine, Api& api, SavedState& state
   }
 }
 
-// The restart policy. If the last run of the Core ended with a mission or the fallback tree
-// flying, says so and flies the fallback tree, unless the Core is to wait, has restarted too often,
-// or cannot count its restarts. Nothing else limits them: the container's restart policy has no
-// end. So the count is on file before the fallback tree's nodes are made, as one whose constructor
-// ends the Core must run out of restarts too.
 Aftermath recover(Engine& engine, Api& api, SavedState& state, const Tree& fallback, bool wait,
-                  std::chrono::duration<double> patience) {
-  std::string note = state.idle_since();
+                  const std::function<void()>& settle) {
   Mission left = state.interrupted();
-  if (note.empty()) {
-    if (left.name.empty()) {
-      return {};
-    }
-    ++left.restarts;
-    if (wait) {
-      note = restart_note(left, "the core setting 'restart' is idle" + std::string{kStaysIdle});
-    } else if (left.restarts > SavedState::kMostRestarts) {
-      note = restart_note(
-          left, std::format("that is restart {} in a row, with less than an hour up between them{}",
-                            left.restarts, kStaysIdle));
-    } else if (!left.wants_fallback) {
-      note = restart_note(left, "it wants no fallback tree" + std::string{kStaysIdle});
-    }
+  if (left.name.empty()) {
+    return {};
   }
-  if (!note.empty()) {
-    report(engine, api, note);
-    return {.waiting = {}, .idle = note};
+  if (left.restarts == SavedState::kLeftIdle) {
+    return stay_idle(engine, api, left, "an earlier start left it idle, and its log says why");
+  }
+  ++left.restarts;
+  if (wait) {
+    return stay_idle(engine, api, left, "the core setting 'restart' is idle");
+  }
+  if (left.restarts > SavedState::kMostRestarts) {
+    return stay_idle(
+        engine, api, left,
+        std::format("that is restart {} in a row, with less than an hour up between them",
+                    left.restarts));
+  }
+  if (!left.wants_fallback) {
+    return stay_idle(engine, api, left, "it wants no fallback tree");
   }
   state.keep(left, 0);
+  settle();
   Aftermath after{
       .waiting = left,
       .idle = {},
+      .counted = !state.behind(),
       .flies_without_telemetry_at = std::chrono::steady_clock::now() + kLongestWaitForTelemetry};
-  if (!state.settle(patience)) {
-    report(engine, api,
-           restart_note(left,
-                        "the fallback tree waits until the 'state' folder has the count of "
-                        "restarts, and then flies by itself. The disk is slow. A stop or a mission "
-                        "ends the wait"),
-           /*waits=*/true);
-  } else {
-    fall_back_once_it_has_telemetry(engine, api, state, fallback, after);
-  }
+  fall_back_once_it_has_telemetry(engine, api, fallback, after);
   return after;
 }
 
-// Goes on from there before each tick. `stopped`: a stop came since the last one.
-void go_on(Engine& engine, Api& api, SavedState& state, const Tree& fallback, Aftermath& after,
-           bool stopped) {
+void go_on(Engine& engine, Api& api, const Tree& fallback, Aftermath& after, bool stopped) {
   if (engine.active()) {
-    after = {};  // the fallback tree, or somebody's mission
+    after = {};
   } else if (after.waiting.name.empty()) {
     return;
   } else if (stopped) {
@@ -629,12 +580,11 @@ void go_on(Engine& engine, Api& api, SavedState& state, const Tree& fallback, Af
     std::cerr << note << '\n';
     api.set_restart_note(note, /*waits=*/false);
     after = {};
-  } else if (state.settle(std::chrono::seconds{0})) {
-    fall_back_once_it_has_telemetry(engine, api, state, fallback, after);
+  } else {
+    fall_back_once_it_has_telemetry(engine, api, fallback, after);
   }
 }
 
-// The telemetry key `name`, which the core setting `track` lists.
 const Key& tracked_key(const Registry& registry, const std::string& name) {
   for (const IoManifest& platform : registry.ios()) {
     const auto found = std::ranges::find(platform.telemetry, name, &Key::name);
@@ -645,10 +595,7 @@ const Key& tracked_key(const Registry& registry, const std::string& name) {
   throw std::runtime_error("core setting 'track': no Io declares telemetry key '" + name + "'");
 }
 
-// Adds the track's columns for a value of this type: `name`, or `name.field` for each field of a
-// struct, at any depth. A cell is a number, a bool's 0 or 1, so that the file stays one any CSV
-// reader takes.
-// NOLINTNEXTLINE(misc-no-recursion): as deep as the type
+// NOLINTNEXTLINE(misc-no-recursion)
 void add_columns(const Type& type, const std::string& name, std::vector<std::string>& columns) {
   if (type.kind == Type::Struct) {
     for (const FieldSpec& field : type.fields) {
@@ -666,11 +613,6 @@ void add_columns(const Type& type, const std::string& name, std::vector<std::str
   }
 }
 
-// The track: a row per tick with the time, the values of telemetry keys, and the behavior
-// (the node without children) that started running last: whether it is of the `mission` or of the
-// `fallback` tree, its path and its type. The core setting `track` lists the keys. A key without a
-// value, or with one past its max age, which no node could read either, has empty cells. Without
-// the setting there is no such column.
 struct Recorder {
   Recorder(const Config& config, const Registry& registry) {
     if (const auto named = config.core.find("track"); named != config.core.end()) {
@@ -691,7 +633,6 @@ struct Recorder {
     }
     track << ",tree,node,behavior\n";
   }
-  // Call for the mission, then for the fallback tree.
   void add(const Tree& tree) { trees.push_back(tree); }
   void note(double now, const KeyWritten& written) {
     for (Tracked& tracked : keys) {
@@ -736,7 +677,6 @@ struct Recorder {
               << " after " << now << " s\n";
   }
 
-  // Call at the end: names each key whose columns are empty all the way down.
   void warn_unwritten() const {
     for (const Tracked& tracked : keys) {
       if (tracked.value == nullptr) {
@@ -769,17 +709,17 @@ struct Recorder {
 
   struct Tracked {
     const Key* key;
-    std::shared_ptr<const Value> value = nullptr;  // the latest. Null: it never had one
+    std::shared_ptr<const Value> value = nullptr;
     double written = 0;
   };
 
   std::ofstream track;
   std::vector<Tracked> keys;
-  std::vector<std::string> columns;  // the keys', in order
-  std::vector<Tree> trees;           // the mission, and the fallback tree
-  bool fallback = false;             // it is the one that flies
+  std::vector<std::string> columns;
+  std::vector<Tree> trees;
+  bool fallback = false;
   bool succeeded = false;
-  std::string behavior = ",,";  // the last three columns
+  std::string behavior = ",,";
 };
 
 void wait_for_telemetry(Engine& engine, const Tree& tree, FlightClock& clock, Watchdog& watchdog) {
@@ -798,15 +738,10 @@ void wait_for_telemetry(Engine& engine, const Tree& tree, FlightClock& clock, Wa
   }
 }
 
-// Flies one mission to its end, and the fallback tree after it if it fails. Time is the tick
-// count, not the wall clock, so a simulated mission runs as fast as the machine allows. The core
-// setting `real_time` flies it by the clock, as a served Core does: an Io with a thread of its own
-// can then keep up. Beside the track goes a record of what was flown, for whoever looks up a node
-// of the track: the mission, then the fallback tree, with the nodes of each subtree below its use.
 bool fly(const Registry& loaded, const Library& library, const Config& config,
          const std::span<char*> paths) {
   const std::string flown = std::string{paths[1]} + ".yaml";
-  for (std::size_t read = 0; read < paths.size(); read += 2) {  // the mission, the platform file
+  for (std::size_t read = 0; read < paths.size(); read += 2) {
     for (const std::string& written : {std::string{paths[1]}, flown}) {
       if (std::filesystem::weakly_canonical(written) ==
           std::filesystem::weakly_canonical(paths[read])) {
@@ -862,16 +797,10 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
   return recorder.succeeded;
 }
 
-// Set by SIGINT and SIGTERM. Atomic, as the signal may arrive on any thread: the watchdog's or
-// one of Zenoh's, while the tick thread reads it.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::atomic<bool> g_ended{false};
 static_assert(std::atomic<bool>::is_always_lock_free, "a signal handler may only set a lock-free");
 
-// Serves the API until a signal ends the process: missions start and stop when a client says so.
-// Time is a steady clock, ten ticks a second. The file's `core` map names the Core: `id`, a UUID,
-// and `name`. A tick that hangs ends the process: see Watchdog. What the next start then does:
-// see recover.
 void serve(const Registry& loaded, const Library& library,
            const std::map<std::string, std::string>& refused_files, const Config& config,
            const std::string& path) {
@@ -892,7 +821,6 @@ void serve(const Registry& loaded, const Library& library,
       registry,
       [&happened](double /*now*/, const std::vector<Event>& events) { happened = events; },
       config.ios};
-  // The fallback tree uses the hand-written subtrees only, not what was saved.
   const Tree fallback = configure(engine, config, registry, library, path).tree;
   const auto folder = state_folder(config, path);
   const std::chrono::duration<double> patience{std::min(watchdog.limit() / 2, 1.0)};
@@ -910,30 +838,29 @@ void serve(const Registry& loaded, const Library& library,
           watchdog.limit(),
           [&watchdog] { watchdog.beat_api(); },
           [&state, patience] { state.settle(patience); }};
-  watchdog.beat();  // from here a start that hangs, in a link or a fallback node, is ended
+  watchdog.beat();
   Team links = team(registry, config, identity);
   engine.set_peers(peers_of(links));
   engine.set_team([&links] { return links.peers(); });
   watchdog.beat();
-  Aftermath after = recover(engine, api, state, fallback, wait, patience);
+  Aftermath after = recover(engine, api, state, fallback, wait, [&] {
+    state.settle(patience);
+    watchdog.beat();
+  });
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
   FlightClock clock{/*real_time=*/true};
   double now = 0;
   const auto put_on_record = [&] {
-    if (after.idle.empty()) {
-      state.keep(engine.mission(), now);
-    } else {
-      state.keep_idle(after.idle);
-    }
+    state.keep(after.idle.name.empty() ? engine.mission() : after.idle, now);
   };
   bool started = false;
-  bool behind = false;  // the restart record, when last looked at
+  bool behind = false;
   while (!g_ended) {
     clock.wait();
     watchdog.beat();
-    go_on(engine, api, state, fallback, after, api.apply(engine));
+    go_on(engine, api, fallback, after, api.apply(engine));
     now = clock.now();
     engine.tick(now);
     share(links, engine, happened);
@@ -959,22 +886,14 @@ void serve(const Registry& loaded, const Library& library,
       clock.skip_start();
     }
   }
-  engine.stop();     // the vehicle first: the API may still be busy with a slow save
-  engine.tick(now);  // tells every Io that nobody commands any more
-  // Told to end, the Core stopped the mission itself: that is no interruption. One that was idle
-  // after a restart still is when it comes back.
+  engine.stop();
+  engine.tick(now);
   put_on_record();
   watchdog.closing();
 }
 
 }  // namespace
 
-// poseidon-core <platform.yaml>                       then serves the API on Zenoh until stopped
-// poseidon-core                                       loads every plugin and prints the catalog
-// poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]   then flies the mission, and exits
-//                                                     0 only if the mission itself succeeded
-// The plugin directory: see plugin_folder.
-// The tree library is $POSEIDON_TREES, or /var/lib/poseidon/trees.
 int main(int argc, char** argv) {
   const ControlsEscaped output{std::cout};
   const ControlsEscaped errors{std::cerr};
@@ -985,7 +904,6 @@ int main(int argc, char** argv) {
       throw std::runtime_error(
           "usage: poseidon-core [<platform.yaml> | <mission.yaml> <track.csv> [<platform.yaml>]]");
     }
-    // Read before the plugins, as it may name their folder.
     const Config config{paths.size() == 1 || paths.size() == 3 ? paths.back() : ""};
     Registry registry;
     add_composites(registry);
@@ -995,7 +913,7 @@ int main(int argc, char** argv) {
       std::cerr << "plugin refused: " << error << '\n';
     }
     if (!refused.empty()) {
-      return 1;  // a Core missing a behavior must not start
+      return 1;
     }
     const char* trees = std::getenv("POSEIDON_TREES");
     if (trees != nullptr && !std::filesystem::is_directory(trees)) {
