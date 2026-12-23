@@ -18,7 +18,7 @@ struct Robot : poseidon::Mesh {
   std::vector<std::byte> next_frame() override {
     const std::scoped_lock lock{mutex};
     asked.push_back(now());
-    return std::vector(size, name);
+    return std::vector(is_silent ? 0 : size, name);
   }
   void hear(std::span<const std::byte> frame) override {
     const std::scoped_lock lock{mutex};
@@ -44,6 +44,7 @@ struct Robot : poseidon::Mesh {
   std::byte name;
   std::size_t size;
   std::mutex mutex;
+  bool is_silent = false;
   const poseidon::Link* link = nullptr;
   std::vector<double> asked;
   std::vector<Heard> heard;
@@ -114,6 +115,24 @@ TEST_F(ZenohLinkTest, CarriesFramesBothWaysAndNotToItself) {
     EXPECT_EQ(first->capacity().frame, 65'536);
     EXPECT_EQ(first->capacity().turn_s, 0.05);
   }
+}
+
+TEST_F(ZenohLinkTest, SendsNothingForASilentRobotAndGoesOnHearing) {
+  one.is_silent = true;
+  const std::string endpoint = free_endpoint();
+  const auto first = join(one, settings("listen", endpoint));
+  const auto second = join(two, settings("connect", endpoint));
+  const auto turns = [this] {
+    const std::scoped_lock lock{one.mutex};
+    return one.asked.size();
+  };
+  EXPECT_TRUE(soon([&] { return turns() >= 10 && one.from(two) >= 10; }));
+  {
+    const std::scoped_lock both{one.mutex, two.mutex};
+    EXPECT_TRUE(two.heard.empty());
+    one.is_silent = false;
+  }
+  EXPECT_TRUE(soon([&] { return two.from(one) > 0; }));
 }
 
 TEST_F(ZenohLinkTest, OfTwoRobotsThatKnowAThirdOneHasToListen) {

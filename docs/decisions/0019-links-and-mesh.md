@@ -54,7 +54,7 @@ struct Capacity {
 };
 class Mesh {  // the Core's side. Both calls: from any thread of the link, never waiting for a tick
  public:
-  virtual std::vector<std::byte> next_frame() = 0;            // my turn: what do I send? Never empty
+  virtual std::vector<std::byte> next_frame() = 0;            // my turn: what do I send? Empty: nothing
   virtual void hear(std::span<const std::byte> frame) = 0;  // whole frames only: drop damaged ones
 };
 class Link {
@@ -99,6 +99,25 @@ class Link {
 | 20 | What travels | **D** A topic marked as shared, while a tree that runs somewhere reads it, a mission or its fallback |
 | 21 | Where a topic is declared | Where its key is: in a plugin's `Key`, or in the mission's `blackboard`. `shared` takes the weight, and the max age is the key's own. So a plugin's author and a mission's author can both share |
 | 22 | Its number | Each robot numbers its own topics, and tells for each: a 4-byte hash of the name, a 2-byte hash of the type with its fields, weight and max age. Nobody hands out numbers. A reader asks by the two hashes. If only the type differs the value is not sent, and both Cores log it |
+
+### One-way links and silent robots
+
+Decided after a second prototype. None of it is built but row 32. Until #471 is, row 9 stands.
+
+| # | Call | Decision |
+| --- | --- | --- |
+| 29 | A direction of a link | **D** Counts on its own: it costs what its hearer says, and that nothing comes back over it is fine. Replaces "the worse end" in row 9 (#471) |
+| 30 | Whose word counts | That of every robot whose words can still get here, by any way. So a robot that dies is noticed as in row 13, and no new time limit is needed (#471) |
+| 31 | A silent robot | **D** Its mission asks for it with a node, for all links to the team and for some time at most. It says so in a last beacon. The others then send to it by that word, and nothing through it. Silence ends with the mission, so a fallback tree speaks unless it asks for silence too (#472) |
+| 32 | How a link learns of it | `next_frame` gives no bytes, and the link sends nothing. That keeps the Core quiet and not the hardware: a modem may answer pings, and a network acknowledges. **D** True radio silence is the platform's job |
+| 33 | A command to a silent robot | **D** Is sent, and shown as "Sent, not confirmed: the robot is silent". A stop thins out to one turn in eight, as in ADR 0020 row 23 (#472) |
+
+| Tried | Seen | So |
+| --- | --- | --- |
+| Six in ten links work one way, 150 random teams | The two-way rule finds 77% of the ways there are, at 1.8 times the cost. Each direction on its own finds all, at the best cost. Neither has loops | Row 29 |
+| Pass beacons on only over links where somebody is known to listen | A ring of one-way links never finds itself: each waits to be told who hears it | Whoever hears words and knows no way back passes beacons on everywhere, in room that is left |
+| A robot goes silent without a word, and only it reads a value | Nobody sends it any more: 0% fresh. With a last word 62%, and 87% while it speaks | Row 31 |
+| A stop to a silent robot, repeated each turn | It takes 34% of a sound link for good, and other values are 890 s old. Thinned out 6%, and 15 s | Row 33 |
 
 ## Peers in a mission
 
@@ -242,7 +261,7 @@ Step 2 of the map (#50, #442), with teams on a simulated clock (`graph_test.cpp`
 | Tried | Seen | So |
 | --- | --- | --- |
 | Where two ends of an edge differ, the newer beacon is right (row 9 before, and the prototype) | Where only one hears the other, there is an edge after each beacon of the one and none after each of the other: 1072 changes of a way in 10 minutes. With 70% loss one way, 3876 in 30 minutes | The worse end is right, and an end that hears nothing is the worst: 0 and 36 changes |
-| Each direction costs what its hearer says | It is as calm, with 0 and 18 changes, and a link that works one way stays of use | Not taken, as a robot cannot tell by itself that such a link delivers: nothing comes back over it, while a stop waits to be confirmed (ADR 0020). It is the one to try if one-way links turn out to be common |
+| Each direction costs what its hearer says | It is as calm, with 0 and 18 changes, and a link that works one way stays of use | Not taken, as a robot cannot tell by itself that such a link delivers: nothing comes back over it, while a stop waits to be confirmed (ADR 0020). It is the one to try if one-way links turn out to be common. Taken after all in row 29: the sender learns of it by any other way back, and a stop that nobody can confirm thins out (row 33) |
 | Two links that each work one way, opposite ways | There is an edge, but beacons are passed on over the link where the other is deaf. The robots behind stay unknown to it | Open (#443): a beacon does not say over which link its sender hears |
 | Pass a beacon on where somebody does not hear its source | Six robots on one radio, one of which also hears a seventh by sound: for each 10 beacons that this one passes on, the other five repeat them 50 times | Ask whether somebody has no edge to the robot it came from. Only the neighbour speaks |
 
