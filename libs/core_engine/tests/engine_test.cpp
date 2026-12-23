@@ -115,19 +115,16 @@ struct Fixed : Node {
   }
   void stop(ReadContext& ctx, StopReason /*why*/) override { ctx.fault("fixed stopped"); }
 };
-// Ticks every child, then runs on or throws. Reports its stop.
-struct Group : Composite {
+struct Frame : Decorator {
   In<bool> throws{this, "throws", "", false};
   Status tick(TickContext& ctx) override {
-    for (std::size_t child = 0; child < ctx.child_count(); ++child) {
-      ctx.tick_child(child);
-    }
+    ctx.tick_child();
     if (throws(ctx)) {
       throw std::runtime_error("boom");
     }
     return Status::Running;
   }
-  void stop(ReadContext& ctx, StopReason /*why*/) override { ctx.fault("group stopped"); }
+  void stop(ReadContext& ctx, StopReason /*why*/) override { ctx.fault("frame stopped"); }
 };
 // Reports the time it sees in its tick and in its stop.
 struct Clock : Action {
@@ -200,7 +197,7 @@ struct Lead : Decorator {
     if (!std::exchange(led, true)) {
       speed.set(ctx, 1);
     }
-    return ctx.tick_child(0);
+    return ctx.tick_child();
   }
 };
 // Runs its child until the platform is further out than 0.15 metres. Then it commands 0 itself.
@@ -209,10 +206,18 @@ struct Leash : Decorator {
   In<double> pos{this, "pos", "metres", Ref{"example.pos"}};
   Status tick(TickContext& ctx) override {
     if (pos(ctx) < 0.15) {
-      return ctx.tick_child(0);
+      return ctx.tick_child();
     }
     speed.set(ctx, 0);
     return Status::Running;
+  }
+};
+struct Trail : Decorator {
+  Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
+  Status tick(TickContext& ctx) override {
+    const Status status = ctx.tick_child();
+    speed.set(ctx, 0);
+    return status;
   }
 };
 // True once the platform is further out than `limit`: stands for a battery that got low.
@@ -246,8 +251,8 @@ struct Raise : Condition {
 // Runs its child twice in one tick.
 struct Twice : Decorator {
   Status tick(TickContext& ctx) override {
-    ctx.tick_child(0);
-    return ctx.tick_child(0);
+    ctx.tick_child();
+    return ctx.tick_child();
   }
 };
 // True the first time this object is asked, then false.
@@ -281,7 +286,7 @@ Registry make_registry(Platform& platform) {
   registry.add<IsTrue>("IsTrue", "");
   registry.add<Fixed>("Fixed", "");
   registry.add<Sees>("Sees", "");
-  registry.add<Group>("Group", "");
+  registry.add<Frame>("Frame", "");
   registry.add<Clock>("Clock", "");
   registry.add<Count>("Count", "");
   registry.add<Clumsy>("Clumsy", "");
@@ -290,6 +295,7 @@ Registry make_registry(Platform& platform) {
   registry.add<Nudge>("Nudge", "");
   registry.add<Lead>("Lead", "");
   registry.add<Leash>("Leash", "");
+  registry.add<Trail>("Trail", "");
   registry.add<Past>("Past", "");
   registry.add<Lines>("Lines", "");
   registry.add<Raise>("Raise", "");
@@ -531,6 +537,49 @@ TEST_F(EngineTest, AParallelFailsWithAsManyFailuresAsItIsToldAndStopsTheRest) {
   EXPECT_EQ(ends(9, {fixed("failure"), fixed("failure")}), Status::Failure);
 }
 
+TEST_F(EngineTest, AParallelWithoutMemoryAsksEveryChildAgainInEveryTick) {
+  const auto together = [this](std::vector<NodeDef> children,
+                               std::map<std::string, Binding, std::less<>> ports = {}) {
+    ports.emplace("memory", false);
+    events.clear();
+    start(node("Parallel", std::move(ports), std::move(children)));
+  };
+  together({node("Raise"), lines(2)});
+  EXPECT_EQ(run(), Status::Success);
+  EXPECT_EQ(faults(),
+            (std::vector<std::string>{"1 raised", "2 start", "2 line 1", "1 raised", "2 line 2"}));
+  together({node("Count"), fixed("running"), node("Count")},
+           {{"successes", std::int64_t{1}}, {"failures", std::int64_t{3}}});
+  EXPECT_EQ(run(5), Status::Running);
+  EXPECT_TRUE(faulted("tick 5"));
+  EXPECT_FALSE(faulted("fixed stopped"));
+}
+
+TEST_F(EngineTest, AParallelWithoutMemorySucceedsInATickInWhichEnoughChildrenDo) {
+  for (const auto& [memory, ticks] : {std::pair{true, 3}, {false, 6}}) {
+    start(node("Parallel", {{"memory", memory}}, {lines(2), lines(3)}));
+    for (int before = 1; before < ticks; ++before) {
+      EXPECT_EQ(tick(), Status::Running);
+    }
+    EXPECT_EQ(tick(), Status::Success);
+  }
+}
+
+TEST_F(EngineTest, AParallelWithoutMemoryFailsWhenACheckNoLongerHolds) {
+  for (const auto& [memory, result] :
+       {std::pair{true, Status::Running}, {false, Status::Failure}}) {
+    platform.silent = false;
+    engine.stop();
+    tick();
+    tick();
+    start(node("Parallel", {{"memory", memory}},
+               {node("Sees", {{"pos", Ref{"example.pos"}}}), fixed("running")}));
+    EXPECT_EQ(tick(), Status::Running);
+    platform.silent = true;
+    EXPECT_EQ(run(10), result);
+  }
+}
+
 TEST_F(EngineTest, ACountThatAParallelCannotReachIsRefusedAtCompileAndFromAKeyAtTheTick) {
   const auto needs = [](Binding successes, std::vector<NodeDef> children) {
     return named(1, node("Parallel", {{"successes", std::move(successes)}}, std::move(children)));
@@ -618,17 +667,16 @@ TEST_F(EngineTest, TwoChildrenOfAParallelClashOverACommandInEitherOrder) {
 
 TEST_F(EngineTest, ANodeThatTookACommandOverKeepsItWhileItRuns) {
   const NodeDef once = node("Drive", {{"runs", false}});
-  start(node("Sequence", {}, {once, node("Group", {}, {go_to(5), go_to(-5)})}));
-  tick();
+  start(node("Sequence", {}, {once, node("Parallel", {{"successes", 1}}, {go_to(5), go_to(-5)})}));
+  EXPECT_EQ(tick(), Status::Running);
   EXPECT_TRUE(faulted("cannot command key"));
   EXPECT_EQ(platform.speed, 1.0);
 }
 
-// Group stands for a plugin's own composite that runs children together.
-TEST_F(EngineTest, ANodeThatRunsOnKeepsItsCommandUnderAnyComposite) {
-  start(node("Group", {}, {go_to(5), go_to(-5)}));
-  tick();
-  EXPECT_TRUE(faulted("cannot command key"));
+TEST_F(EngineTest, ADecoratorCannotCommandWhatItsRunningChildDoes) {
+  start(node("Trail", {}, {go_to(5)}));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_TRUE(faulted("node 1 (Trail) cannot command key 'cmd.speed': node 2 (GoTo) has it"));
   EXPECT_EQ(platform.speed, 1.0);
 }
 
@@ -660,16 +708,6 @@ TEST_F(EngineTest, ARunningNodeKeepsItsCommandInTheTicksInWhichItWritesNothing) 
     EXPECT_TRUE(faulted("cannot command key"));
     EXPECT_EQ(platform.speed, 1.0);
   }
-  // Under a composite that the engine does not know, the one listed first gets the key, and the
-  // node that had it is refused at its next write.
-  events.clear();
-  start(node("Group", {}, {other, one}));
-  tick();
-  tick();
-  EXPECT_FALSE(faulted("cannot command key"));
-  tick();
-  EXPECT_TRUE(faulted("cannot command key"));
-  EXPECT_EQ(platform.speed, 2.0);
 }
 
 TEST_F(EngineTest, ANodeKeepsItsCommandFromTheNodesBelowIt) {
@@ -713,10 +751,10 @@ TEST_F(EngineTest, ANodeThatWritesInEveryTickKeepsItsCommandPastTheMaxAge) {
 }
 
 TEST_F(EngineTest, ANodeThatEndedHasGivenItsCommandUpInTheNextTick) {
-  NodeDef again = nudge(1, 1, 100);  // ends in tick 1. Group runs it again, and it writes nothing
+  NodeDef again = nudge(1, 1, 100);
   again.ports["ends"] = 1;
   for (const NodeDef& ended : {node("Sequence", {}, {node("Drive", {{"runs", false}}), lines(9)}),
-                               node("Group", {}, {again})}) {
+                               node("Frame", {}, {again})}) {
     events.clear();
     start(node("Parallel", {}, {ended, nudge(2, 2)}));
     EXPECT_EQ(tick(), Status::Running);
@@ -876,18 +914,19 @@ TEST_F(EngineTest, EveryNodeSeesTheTicksOneTime) {
 }
 
 TEST_F(EngineTest, ChildrenStopBeforeTheirParentUnlessItThrew) {
-  const std::vector<NodeDef> children{node("Group", {}, {fixed("running")}), fixed("running")};
-  start(node("Group", {}, children));
+  const NodeDef both =
+      node("Parallel", {}, {node("Frame", {}, {fixed("running")}), fixed("running")});
+  start(node("Frame", {}, {both}));
   tick();
   engine.stop();
   tick();
-  EXPECT_EQ(faults(), (std::vector<std::string>{"2 fixed stopped", "1 group stopped",
-                                                "3 fixed stopped", "0 group stopped"}));
+  EXPECT_EQ(faults(), (std::vector<std::string>{"3 fixed stopped", "2 frame stopped",
+                                                "4 fixed stopped", "0 frame stopped"}));
   events.clear();
-  start(node("Group", {{"throws", true}}, children));
+  start(node("Frame", {{"throws", true}}, {both}));
   EXPECT_EQ(tick(), Status::Failure);
-  EXPECT_EQ(faults(), (std::vector<std::string>{"0 boom", "0 group stopped", "2 fixed stopped",
-                                                "1 group stopped", "3 fixed stopped"}));
+  EXPECT_EQ(faults(), (std::vector<std::string>{"0 boom", "0 frame stopped", "3 fixed stopped",
+                                                "2 frame stopped", "4 fixed stopped"}));
 }
 
 TEST_F(EngineTest, AThrowFromAStopIsAFaultAndTheStopCounts) {
@@ -1586,6 +1625,15 @@ TEST_F(ResumeTest, AParallelCountsTheChildrenThatHadEndedBeforeTheInterruption) 
             (std::vector<std::string>{"3 start", "3 line 3", "4 start", "4 line 3", "3 line 4"}));
 }
 
+TEST_F(ResumeTest, AParallelWithoutMemoryAsksAFinishedChildAgain) {
+  const NodeDef root = node("Parallel", {{"memory", false}}, {node("Raise"), lines(9)});
+  start(root);
+  run(2);
+  resume(root);
+  EXPECT_EQ(run_second(1), Status::Running);
+  EXPECT_EQ(faults(), (std::vector<std::string>{"1 raised", "2 start", "2 line 3"}));
+}
+
 TEST_F(ResumeTest, AParallelThatFailedTriesItsFailedChildrenAgainAndKeepsTheRest) {
   const NodeDef root = node(
       "Parallel", {{"successes", std::int64_t{3}}},
@@ -1888,7 +1936,7 @@ TEST(Engine, ALentValueStaysAsItIsUntilTheTickEnds) {
       const Route& commanded = command(ctx);
       const std::string& label = name(ctx);
       const Route& bound = literal(ctx);
-      ctx.tick_child(0);
+      ctx.tick_child();
       EXPECT_EQ(held.legs, std::vector{1.0});
       EXPECT_EQ(commanded.legs, std::vector{1.0});
       EXPECT_EQ(label, "old");

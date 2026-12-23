@@ -611,6 +611,30 @@ TEST_F(ApiTest, ListsItsTypesAndTakesAStructByItsFieldsInOrder) {
       << refused.header().message();
 }
 
+TEST_F(ApiTest, RefusesAStructWithoutAFieldThatIsRequired) {
+  msg::EditOp insert;
+  insert.mutable_insert()->set_parent("1");
+  msg::NodeDefinition& leg = *insert.mutable_insert()->mutable_node();
+  leg.set_type("GlobalMoveToWaypoint");
+  *leg.add_ports() = depth(0);
+  msg::PortBinding& sent = *leg.add_ports();
+  sent.set_port("target");
+  msg::ValueList& place = *sent.mutable_literal()->mutable_struct_value();
+  place.add_items()->set_float_value(41.5);
+  const std::uint32_t route = library_id("route");
+  const auto refusal = [&] {
+    const auto refused = edit(route, {insert}, 1);
+    EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+    return refused.header().message();
+  };
+  constexpr std::string_view kWhy = "port 'target' field 'longitude' is required";
+  EXPECT_TRUE(refusal().contains(kWhy)) << refusal();
+  place.add_items();
+  EXPECT_TRUE(refusal().contains(kWhy)) << refusal();
+  place.mutable_items(1)->set_float_value(-71.3);
+  EXPECT_EQ(edit(route, {insert}, 1).header().code(), msg::RESULT_CODE_OK);
+}
+
 // A value its port's check refuses never reaches the vehicle: the edit is refused whole, with the
 // reason, and the mission flies on as it was.
 TEST_F(ApiTest, RefusesABadValueInALiveEditAndTheMissionFliesOn) {
@@ -1114,6 +1138,9 @@ TEST_F(BusyLeaseTest, ASilentHolderLosesControlWhileTheApiThreadIsBusy) {
 struct SlowSaveTest : HungTest {
   SlowSaveTest() : HungTest{"keeps.yaml"} {}
 };
+struct SlowStartTest : HungTest {
+  SlowStartTest() : HungTest{"slow_start.yaml"} {}
+};
 
 // A hung tick answers nobody, a stop included. The watchdog ends the process, so that the
 // platform's command timeout and the container's restart policy can act.
@@ -1270,6 +1297,13 @@ TEST_F(HungTest, ReportsATickThatOverrunsAndFliesOn) {
   EXPECT_GE(std::stoi(fault.substr(said.size())), 3) << fault;
   const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+}
+
+TEST_F(SlowStartTest, IsNoFault) {
+  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  const auto after_a_later_tick = ask<msg::GetMissionStateReply>("execution/state").summary();
+  EXPECT_EQ(after_a_later_tick.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_EQ(after_a_later_tick.fault_count(), 0);
 }
 
 // A node that cannot be made is a tree that cannot start: the client is told why, and the Core

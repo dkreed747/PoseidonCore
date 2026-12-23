@@ -180,14 +180,14 @@ tested plugin in a running Core, `docs/site/first-plugin.rst`. In short:
 
 | To | Write |
 | --- | --- |
-| Pick the kind of node | Derive from `Action` (`on_tick`, and `on_start` and `on_stop` when it has something to set up or put back), `Condition` (`evaluate`), `Decorator` or `Composite` (`tick`, with `ctx.tick_child`) |
+| Pick the kind of node | Derive from `Action` (`on_tick`, and `on_start` and `on_stop` when it has something to set up or put back), `Condition` (`evaluate`) or `Decorator` (`tick`, with `ctx.tick_child()`). The composites are the Core's own: `Sequence`, `Fallback` and `Parallel` |
 | Declare a port | An `In<T>` or `Out<T>` member, given `this`, a name and a description. The catalog is read off the members, in the order they are declared |
 | Make an input optional | `In<std::optional<T>>`. A tree may leave it unbound, and it reads `std::nullopt` |
 | Know how fresh an input is | `const auto fix = fix_.sample(ctx)`: `fix.value` points to the value or is null, `fix.age` is in seconds, and when `fix.tick` differs from the last one this run saw, the value is new. "How fresh a value is" on the docs site has each case |
 | Read every sample, not only the latest | The Io declares the key as a list and pushes once per tick. "Every sample" on the docs site has the code |
 | Give a default | A fourth argument: a `T` (`In<double> speed_{this, "speed", "m/s", 1.0}`), or a key (`poseidon::Ref{"nav.speed"}`). An `Out` takes only a key |
 | Refuse a bad value | A check as the last argument: `In<double> radius_{this, "radius", "metres", above_zero}`. The Core asks it before the node reads, and never of an empty optional |
-| Carry your own type | A plain struct or enum, then `POSEIDON_STRUCT` or `POSEIDON_ENUM`. A field a mission leaves out takes its C++ default (`double high = 0;`), also when the port has a default of its own: a literal replaces the port's default whole. The rules are at the top of `value.hpp` |
+| Carry your own type | A plain struct or enum, then `POSEIDON_STRUCT` or `POSEIDON_ENUM`. A field a mission leaves out takes its C++ default (`double high = 0;`), also when the port has a default of its own: a literal replaces the port's default whole. A number whose default is `quiet_NaN()` must be written. The rules are at the top of `value.hpp` |
 | Remember what is done | A `State<T>` member: `State<int> line_{this};`, then `++*line_`. The Core clears it for each run, and keeps it when a mission is edited or picks up after a failure. Anything else goes in a plain member that `on_start` sets |
 | Share ports between nodes | A plain class with a `Node*` constructor that holds the ports, kept as a member. See `Pilot` in `plugins/behaviors` |
 | Test a node | `NodeTest<AtLeast> node;`, from `poseidon/node_test.hpp`, sets its inputs, ticks it and reads its outputs without a Core: `plugins/example/tests/node_test.cpp`. "Testing a node" on the docs site has more |

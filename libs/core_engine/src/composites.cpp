@@ -8,18 +8,16 @@
 #include <utility>
 #include <variant>
 
+#include "poseidon/core/engine/composite.hpp"
 #include "poseidon/core/engine/tree.hpp"
 
 namespace poseidon {
 namespace {
 
-// Sequence and Fallback: ticks children in order while they return `pass`. With memory it goes past
-// those that have, without it every tick starts from the first child.
 template <Status pass>
 class Chain : public Composite {
  public:
-  Status tick(TickContext& ctx) override {
-    // Only the first tick of a mission that resumes finds children that have ended before it.
+  Status tick_children(CompositeContext& ctx) override {
     if (!std::exchange(ticked_, true) && repeat_on_resume_(ctx)) {
       ctx.clear_child_results();
     }
@@ -49,23 +47,21 @@ std::string_view at_least_one(const Value& value) {
   return std::get<std::int64_t>(value) >= 1 ? "" : "1 or more";
 }
 
-// Ticks every unfinished child each tick, until enough have succeeded, or enough have failed,
-// or too few can still succeed.
 class Parallel : public Composite {
  public:
-  Status tick(TickContext& ctx) override {
+  Status tick_children(CompositeContext& ctx) override {
     const auto children = static_cast<std::int64_t>(ctx.child_count());
     const std::int64_t needed = successes_(ctx).value_or(children);
-    if (needed > children) {  // from a key: the compiler refuses such a literal
+    if (needed > children) {
       throw std::runtime_error(
           std::format("port 'successes' is {}, with {} children", needed, children));
     }
-    // This many failures end it: `failures`, or sooner if they leave too few that can succeed.
     const std::int64_t enough = std::min(failures_(ctx).value_or(children), children - needed + 1);
+    const bool memory = memory_(ctx);
     std::int64_t succeeded = 0;
     std::int64_t failed = 0;
     for (std::size_t child = 0; child < ctx.child_count(); ++child) {
-      const std::optional<Status> ended = ctx.child_result(child);
+      const std::optional<Status> ended = memory ? ctx.child_result(child) : std::nullopt;
       const Status status = ended ? *ended : ctx.tick_child(child);
       if (status == Status::Success && ++succeeded == needed) {
         return Status::Success;
@@ -84,6 +80,10 @@ class Parallel : public Composite {
       this, "failures",
       "How many failed children fail it. Left out: as many as leave too few that can succeed.",
       at_least_one};
+  In<bool> memory_{this, "memory",
+                   "A child that has ended counts and is not run again. False: every child runs in "
+                   "every tick, and only what it returns in that tick counts.",
+                   true};
 };
 
 }  // namespace
