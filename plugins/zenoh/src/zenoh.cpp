@@ -266,7 +266,9 @@ class ZenohLink final : public poseidon::Link {
     while (!stop.stop_requested()) {
       zenoh::Publisher::PutOptions stamped;
       stamped.attachment = zenoh::ext::serialize(Stamp{now(), set_.every});
-      air.put(frame(), std::move(stamped));
+      if (auto next = frame(); !next.empty()) {
+        air.put(std::move(next), std::move(stamped));
+      }
       wait(stop, set_.every);
     }
   }
