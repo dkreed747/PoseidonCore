@@ -496,6 +496,25 @@ TEST(Graph, ALastWordThatOneRobotMissesReachesItThroughTheOthers) {
   EXPECT_TRUE(peers.at(1).path);
 }
 
+TEST(Graph, ALastWordHeardFromAThirdRobotHoldsAlsoWhenThatOneIsGone) {
+  World world;
+  world.join("rf", kRadio, {1, 2, 3});
+  world.run(10);
+  world.arrives = [](Hop hop, const std::string&) { return hop.to != 3; };
+  world.robots.at(2).roster.set_silence(world.now + 100, world.now);
+  world.run(10);
+  world.arrives = [](Hop, const std::string&) { return true; };
+  world.run(10);
+  world.robots.erase(1);
+  world.run(70);
+  EXPECT_EQ(world.next({3, 1}), 0);
+  EXPECT_EQ(world.next({3, 2}), 2);
+  world.robots.erase(2);
+  world.run(15);
+  EXPECT_EQ(world.next({3, 2}), 0);
+  EXPECT_EQ(world.robots.at(3).log.back(), "robot 2 is out of reach");
+}
+
 TEST(Graph, OnASlowLinkTheOthersPassABeaconOnInOneFrameOfSixteenOnly) {
   World world;
   constexpr Capacity kSmall{.frame = 32, .turn_s = 0.5, .air_s = 0.01};

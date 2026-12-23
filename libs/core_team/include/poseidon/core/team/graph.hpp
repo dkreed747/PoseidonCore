@@ -51,6 +51,7 @@ class Graph {
   void set_holder(std::uint8_t number, double now);
   void set_silence(std::optional<double> until, double now);
   [[nodiscard]] std::optional<double> silent_until() const { return silent_until_; }
+  [[nodiscard]] double silent_until(std::uint8_t robot) const;
   bool set_heard(OwnLink link, const Ears& robots, double now);
   bool take(std::uint8_t from, const Item& item, Beacon beacon, double written);
   bool forget(std::uint8_t robot);
@@ -80,6 +81,7 @@ class Graph {
   static Item item_of(std::uint8_t source, const Told& told, double now);
   void renew(double now);
   [[nodiscard]] bool passes_on(std::uint8_t robot) const;
+  void put_silent_in_force();
   void find_ways();
   [[nodiscard]] bool is_needed(OwnLink link, std::uint8_t source, const Told& told) const;
 
@@ -88,6 +90,8 @@ class Graph {
   std::map<OwnLink, Link> links_;
   std::set<std::uint8_t> in_force_;
   std::optional<double> silent_until_;
+  double now_ = 0;
+  double first_silence_ends_ = std::numeric_limits<double>::infinity();
   Ways ways_;
 };
 

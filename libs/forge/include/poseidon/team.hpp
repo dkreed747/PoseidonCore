@@ -11,8 +11,9 @@ namespace poseidon::team {
 
 // The Core's own command key: while a tree gives it, this robot sends nothing to its team, over no
 // link, and goes on hearing. Its value is when that ends at the latest, on the clock of
-// TickContext::now(). Before, the robot says one last word on each link. A new value is said in a
-// new one. The node StaySilent gives it.
+// TickContext::now(). Before, the robot says one last word on each link. So give the same value
+// in every tick: each new one is a new last word, and a robot whose value moves with the clock
+// never stops speaking. The node StaySilent gives it.
 inline constexpr std::string_view kSilentUntil = "team.silent_until";
 
 // What flies on a robot.

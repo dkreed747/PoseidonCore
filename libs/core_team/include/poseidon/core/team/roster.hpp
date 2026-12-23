@@ -46,7 +46,7 @@ class Roster {
 
   void set_heard(OwnLink link, const Ears& robots, double now);
   void hear(const Frame& frame, double sent);
-  [[nodiscard]] double silent_until(std::uint8_t robot) const;
+  [[nodiscard]] double silent_until(std::uint8_t robot) const { return graph_.silent_until(robot); }
   [[nodiscard]] std::vector<Heard> last_of(const Wanted& wanted);
   [[nodiscard]] const Ways& ways() const { return graph_.ways(); }
   [[nodiscard]] std::vector<Peer> peers(double now) const;
@@ -74,7 +74,6 @@ class Roster {
     std::optional<std::uint32_t> id;
     Stamp id_since;
     double heard = -std::numeric_limits<double>::infinity();
-    double silent_until = -std::numeric_limits<double>::infinity();
     std::vector<std::uint32_t> ids_before;
     std::optional<Who> who;
     bool number_is_shared = false;
@@ -108,8 +107,7 @@ class Roster {
   [[nodiscard]] std::vector<Candidate> values(double now) const;
   std::uint8_t fill(Space& space, std::vector<Candidate> all, std::uint8_t first);
   void take_beacon(std::uint8_t from, Robot& robot, const Item& item, double sent);
-  void take_silence(std::uint8_t number, Robot& robot, const Beacon& beacon, double written,
-                    double sent);
+  void take_silence(std::uint8_t number, const Beacon& beacon, const Stamp& now, double sent);
   void say_new_ways();
   void take(Robot& robot, const ValueId& whose, const Item& item, double sent);
   static bool is_newer(Robot& robot, std::uint8_t topic, const Stamp& now, double sent);

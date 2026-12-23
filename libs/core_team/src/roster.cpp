@@ -240,30 +240,23 @@ void Roster::take_beacon(std::uint8_t from, Robot& robot, const Item& item, doub
     log_(std::format("robot {} has started again", whose.source));
   }
   robot.heard = std::max(robot.heard, now.written);
-  take_silence(whose.source, robot, *beacon, now.written, sent);
+  take_silence(whose.source, *beacon, now, sent);
   if (graph_.take(from, item, *std::move(beacon), now.written)) {
     say_new_ways();
   }
 }
 
-void Roster::take_silence(std::uint8_t number, Robot& robot, const Beacon& beacon, double written,
+void Roster::take_silence(std::uint8_t number, const Beacon& beacon, const Stamp& now,
                           double sent) {
-  const bool was_silent = written < robot.silent_until;
+  const bool was_silent = now.written < silent_until(number);
   if (beacon.silence) {
-    robot.silent_until = written + limit_of(*beacon.silence);
-    if (!was_silent && sent < robot.silent_until) {
+    if (!was_silent && sent < now.written + limit_of(*beacon.silence)) {
       log_(std::format("robot {} goes silent for {:.0f} s at most, and only listens", number,
                        limit_of(*beacon.silence)));
     }
   } else if (was_silent) {
-    robot.silent_until = written;
     log_(std::format("robot {} speaks again", number));
   }
-}
-
-double Roster::silent_until(std::uint8_t robot) const {
-  const auto found = robots_.find(robot);
-  return found == robots_.end() ? Robot{}.silent_until : found->second.silent_until;
 }
 
 void Roster::say_new_ways() {
@@ -451,8 +444,8 @@ std::vector<Peer> Roster::peers(double now) const {
     if (const auto way = ways().find(number); way != ways().end()) {
       peer.path = Path{.latency_s = way->second.latency_s};
     }
-    if (now < robot.silent_until) {
-      peer.speaks_in_s = robot.silent_until - now;
+    if (const double until = silent_until(number); now < until) {
+      peer.speaks_in_s = until - now;
     }
     if (const Beacon* beacon = graph_.told_by(number)) {
       peer.mission = mission_of(beacon->mission);

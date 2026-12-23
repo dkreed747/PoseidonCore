@@ -51,6 +51,7 @@ struct Team::Shared {
   const Clock now;
   std::mutex mutex;
   team::Roster roster;
+  bool may_speak = false;
 };
 
 class Team::Edge final : public Mesh {
@@ -86,14 +87,17 @@ class Team::Edge final : public Mesh {
 
   std::vector<std::byte> next_frame() override {
     const Link* link = made_;
-    const Capacity can = link == nullptr ? Capacity{} : link->capacity();
+    if (link == nullptr) {
+      return {};
+    }
+    const Capacity can = link->capacity();
     const double now = shared_->now();
     const std::scoped_lock lock{mutex_, shared_->mutex};
-    std::optional<std::vector<team::Item>> items{std::in_place};
-    if (link != nullptr) {
-      can_ = can;
-      items = shared_->roster.next_items(now, place_, can.frame);
+    can_ = can;
+    if (!shared_->may_speak) {
+      return {};
     }
+    auto items = shared_->roster.next_items(now, place_, can.frame);
     if (!items) {
       return {};
     }
@@ -253,6 +257,7 @@ void Team::tell_silence(std::optional<double> until) {
   const double now = shared_->now();
   const std::scoped_lock lock{shared_->mutex};
   shared_->roster.set_silence(until, now);
+  shared_->may_speak = true;
 }
 
 void Team::tell(std::string_view key, const Value& value) {

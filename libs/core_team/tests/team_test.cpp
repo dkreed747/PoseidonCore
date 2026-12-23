@@ -39,6 +39,11 @@ struct TeamTest : testing::Test {
         }});
   }
   std::unique_ptr<Team> make(const Settings& links, std::uint8_t number = 1) {
+    auto team = make_mute(links, number);
+    team->tell_silence(std::nullopt);
+    return team;
+  }
+  std::unique_ptr<Team> make_mute(const Settings& links, std::uint8_t number) {
     return std::make_unique<Team>(
         registry, links,
         team::Self{.number = number,
@@ -178,6 +183,39 @@ TEST_F(TeamTest, ARobotThatWasLostComesBackWithItsLossAndASilentLinkIsNoticed) {
   EXPECT_EQ(log, (std::vector<std::string>{"link rf: hears robot 2", "robot 2 is auv2",
                                            "link rf: no longer hears robot 2",
                                            "link rf: hears robot 2"}));
+}
+
+TEST_F(TeamTest, NoLinkSpeaksBeforeTheCoreHasSaidWhetherTheRobotIsSilent) {
+  const auto team = make_mute({{"rf", kWire}}, 1);
+  EXPECT_TRUE(wires[0]->mesh->next_frame().empty());
+  team->tell_silence(now + 100);
+  EXPECT_FALSE(wires[0]->mesh->next_frame().empty());
+  EXPECT_TRUE(wires[0]->mesh->next_frame().empty());
+}
+
+struct Closing : Link {
+  Closing(Mesh& mesh, std::size_t& bytes) : core{&mesh}, last{&bytes} {}
+  Closing(const Closing&) = delete;
+  Closing& operator=(const Closing&) = delete;
+  Closing(Closing&&) = delete;
+  Closing& operator=(Closing&&) = delete;
+  ~Closing() override { *last = core->next_frame().size(); }
+  [[nodiscard]] Capacity capacity() const override {
+    return {.frame = 32, .turn_s = 1, .air_s = 0};
+  }
+  Mesh* core;
+  std::size_t* last;
+};
+
+TEST_F(TeamTest, ALinkThatIsClosedGetsNoFrame) {
+  std::size_t bytes = 1;
+  registry.add(LinkManifest{.name = "closing",
+                            .description = "",
+                            .make = [&bytes](Mesh& mesh, const Settings& /*settings*/) {
+                              return std::make_unique<Closing>(mesh, bytes);
+                            }});
+  make({{"rf", Record{{"type", "closing"}}}}).reset();
+  EXPECT_EQ(bytes, 0);
 }
 
 TEST_F(TeamTest, ASilentRobotGivesItsLinksNothingAndIsNotLost) {

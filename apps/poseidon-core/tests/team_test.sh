@@ -19,6 +19,7 @@ says() {
 }
 
 serve 1
+first=$!
 serve 2
 says 1 1 "serving .*"
 says 2 1 "serving .*"
@@ -79,3 +80,15 @@ says watch1 1 "mission scout stopped.*"
 says watch2 1 "mission chase stopped.*"
 if grep "^fault" watch?.log | grep -vE ": the tick overran its period: |, or not in time\. "; then exit 1; fi
 if grep -E "auv|robot|link|rf" trees/chase.yaml; then exit 1; fi
+
+ask 1 take
+ask 1 start hush
+says 2 3 "peers: auv1 in reach, running, held by 1 station-1, silent"
+spoke=$(grep -c "robot 1 speaks again" 2.log)
+kill -9 "$first"
+wait "$first" || true
+mv quiet_fallback.yaml fallback.yaml
+serve 1
+says 2 1 "robot 1 has started again"
+says 1 1 "goes silent for .*"
+[ "$(grep -c "robot 1 speaks again" 2.log)" -eq "$spoke" ]

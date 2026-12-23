@@ -166,6 +166,8 @@ foreach(link sim zenoh)
   file(WRITE ${slice}/1.yaml "${first}")
   file(WRITE ${slice}/fallback.yaml
     "poseidon: 1\ntree: surface\nroot: { type: Follow, ports: { level: 3 } }\n")
+  file(WRITE ${slice}/quiet_fallback.yaml
+    "poseidon: 1\ntree: lurk\nroot: { type: StaySilent, ports: { at_most: 60 } }\n")
   add_custom_target(team_${link} ALL COMMAND ${CMAKE_COMMAND} -E copy_if_different
     $<TARGET_FILE:team_plugin> $<TARGET_FILE:poseidon_${link}> $<TARGET_FILE:poseidon_standard>
     ${slice}/plugins)

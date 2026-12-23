@@ -515,7 +515,7 @@ each declare a service. An Io is an input, an output or both.
 - **Push each key as soon as the platform tells it.** Do not wait for the platform in the
   constructor. After a restart the Core waits up to 10 s for the keys the fallback tree reads, and a
   flight with `real_time` waits as long for those of its mission. Then the tree flies all the same, and
-  a node that reads a key without a value fails.
+  a node that reads a key without a value fails. The links send nothing until it does.
 - **Do what is safe for a command that nobody commands**, in `send`: see "What an Io must do while
   nobody commands". A throw there is a fault, and the other Ios still have their `send`.
 - **Report what the vehicle always reaches** in `platform.spec`: see "What the vehicle can do". One Io

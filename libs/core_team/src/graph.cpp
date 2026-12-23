@@ -49,11 +49,13 @@ bool Graph::set_heard(OwnLink link, const Ears& robots, double now) {
     }
   }
   Ears& hears = told_.at(number_).beacon.hears;
-  if (hears == best) {
+  now_ = now;
+  if (hears != best) {
+    hears = std::move(best);
+    renew(now);
+  } else if (now < first_silence_ends_) {
     return false;
   }
-  hears = std::move(best);
-  renew(now);
   find_ways();
   return true;
 }
@@ -131,9 +133,7 @@ BeaconsToSend Graph::to_send(OwnLink link, double now) {
     const auto passed = passed_on.find(source);
     const bool is_passed_on =
         passed != passed_on.end() && std::get<ValueId>(passed->second.id) == id_of(source, told);
-    const bool is_silent =
-        told.beacon.silence && now < told.written + limit_of(*told.beacon.silence);
-    const bool is_done = told.hops == 0 || (is_passed_on && !is_silent);
+    const bool is_done = told.hops == 0 || (is_passed_on && now >= silent_until(source));
     if (is_done && !is_own) {
       continue;
     }
@@ -154,15 +154,33 @@ const Beacon* Graph::told_by(std::uint8_t robot) const {
   return told == told_.end() ? nullptr : &told->second.beacon;
 }
 
+double Graph::silent_until(std::uint8_t robot) const {
+  const auto told = told_.find(robot);
+  return told == told_.end() || !told->second.beacon.silence
+             ? -std::numeric_limits<double>::infinity()
+             : told->second.written + limit_of(*told->second.beacon.silence);
+}
+
 bool Graph::passes_on(std::uint8_t robot) const {
   const Beacon* told = told_by(robot);
   return robot == number_ || told == nullptr || !told->silence;
 }
 
+void Graph::put_silent_in_force() {
+  first_silence_ends_ = std::numeric_limits<double>::infinity();
+  for (const auto& [robot, told] : told_) {
+    if (const double until = silent_until(robot); robot != number_ && now_ < until) {
+      in_force_.insert(robot);
+      first_silence_ends_ = std::min(first_silence_ends_, until);
+    }
+  }
+}
+
 void Graph::find_ways() {
   in_force_ = {number_};
+  put_silent_in_force();
   std::map<std::uint8_t, Ears> heard_by;
-  for (std::vector<std::uint8_t> next{number_}; !next.empty();) {
+  for (std::vector<std::uint8_t> next{in_force_.begin(), in_force_.end()}; !next.empty();) {
     const std::uint8_t hearer = next.back();
     next.pop_back();
     for (const auto& [speaker, ear] : told_.at(hearer).beacon.hears) {
