@@ -12,11 +12,13 @@
 #include <vector>
 
 #include "poseidon/core/api/nodes.hpp"
+#include "poseidon/core/api/reply.hpp"
 #include "poseidon/triton/values.hpp"
 #include "poseidon/version.hpp"
 
 namespace poseidon::api {
 namespace {
+constexpr std::chrono::milliseconds kPatience{500};
 constexpr std::size_t kMaxNameBytes = 64;
 
 std::string bytes_of_uuid(const std::string& text) {
@@ -81,8 +83,15 @@ void Catalog::nodes(const msg::ListNodesRequest& /*request*/, msg::ListNodesRepl
     describe(listed, node.name, kKindsInOrderOfKind.at(std::to_underlying(node.kind)), node.ports);
     listed.set_description(node.description);
   }
-  for (const auto& [name, tree] : library_->newest()) {
-    describe(*reply.add_nodes(), name, msg::NODE_KIND_SUBTREE, tree->interface);
+  const auto saved = library_->interfaces(std::chrono::steady_clock::now() + kPatience);
+  if (!saved) {
+    reply.clear_nodes();
+    refuse(*reply.mutable_header(), msg::RESULT_CODE_BUSY,
+           "the Core has not read every saved subtree yet: ask again");
+    return;
+  }
+  for (const auto& [name, ports] : *saved) {
+    describe(*reply.add_nodes(), name, msg::NODE_KIND_SUBTREE, ports);
   }
 }
 

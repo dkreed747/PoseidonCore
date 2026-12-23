@@ -84,7 +84,8 @@ message GetIdentityReply {
   fixed64 type_table_hash = 9;  // catalog/types has the types it is of
 }
 
-// catalog/nodes: every node type a tree can use, saved subtrees included.
+// catalog/nodes: every node type a tree can use, saved subtrees included. BUSY until the Core has
+// read those: with thousands of them, ask again.
 message ListNodesRequest {
   option (operation) = {
     key: "catalog/nodes"
