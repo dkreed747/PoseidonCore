@@ -71,7 +71,7 @@ set_tests_properties(poseidon_core_refuses_a_name_no_client_can_read PROPERTIES
 file(WRITE ${api}/trees/hop.yaml
   "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 2, east: 0 }, depth: 0 } }] }\n")
 file(WRITE ${api}/fallback.yaml
-  "poseidon: 1\ntree: away\nrole: homing\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: away\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
 set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
 set(principals "principals: [{ name: station-1, role: operator }, { name: station-2, role: operator }, { name: station-3, role: operator }, { name: lead, role: supervisor }]\nsuccession: [station-2]\n")
 file(WRITE ${api}/authority.yaml "lease_seconds: 600\n${principals}")
@@ -154,7 +154,7 @@ foreach(link sim zenoh)
   file(WRITE ${slice}/trees/scout.yaml
     "poseidon: 1\ntree: scout\nrole: scout\nroot: { type: Follow, ports: { level: 1 } }\n")
   file(WRITE ${slice}/trees/chase.yaml
-    "poseidon: 1\ntree: chase\nroot: { type: Fallback, ports: { memory: false }, children: [{ type: Follow, ports: { level: $peer.scout.example.level } }, { type: Follow, ports: { level: 2 } }] }\n")
+    "poseidon: 1\ntree: chase\nroot: { type: Parallel, children: [{ type: RollCall }, { type: Fallback, ports: { memory: false }, children: [{ type: Follow, ports: { level: $peer.scout.example.level } }, { type: Follow, ports: { level: 2 } }] }] }\n")
   add_test(NAME poseidon_core_reads_another_robots_key_by_its_role_over_${link}
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/team_test.sh $<TARGET_FILE:poseidon-core>
     $<TARGET_FILE:poseidon> ${slice})
@@ -162,6 +162,28 @@ foreach(link sim zenoh)
     TIMEOUT 60 ENVIRONMENT
     "POSEIDON_PLUGINS=${slice}/plugins;POSEIDON_TREES=${slice}/trees;POSEIDON_AS=station-1")
 endforeach()
+
+set(alone ${CMAKE_CURRENT_BINARY_DIR}/alone)
+file(WRITE ${alone}/alone.yaml "poseidon: 1\ntree: alone\nroot: { type: RollCall }\n")
+file(WRITE ${alone}/alone_platform.yaml "core: { max_seconds: 1 }\ntank: { level: 1.0 }\n")
+file(WRITE ${alone}/team_platform.yaml "tank: { level: 1.0 }\nteam: {}\n")
+file(WRITE ${alone}/sim_platform.yaml "sim: {}\n")
+add_test(NAME poseidon_core_has_no_peers_in_a_headless_flight
+  COMMAND poseidon-core ${alone}/alone.yaml alone.csv ${alone}/alone_platform.yaml)
+set_tests_properties(poseidon_core_has_no_peers_in_a_headless_flight PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${CMAKE_CURRENT_BINARY_DIR}/team_plugin"
+  PASS_REGULAR_EXPRESSION "peers:\n.*time limit" FAIL_REGULAR_EXPRESSION "has no value|io team")
+add_test(NAME poseidon_core_gives_up_waiting_for_a_crew
+  COMMAND poseidon-core ${PROJECT_SOURCE_DIR}/plugins/example/crew.yaml crew.csv
+  ${alone}/sim_platform.yaml)
+set_tests_properties(poseidon_core_gives_up_waiting_for_a_crew PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+  PASS_REGULAR_EXPRESSION "mission failed after 60 s" FAIL_REGULAR_EXPRESSION "has no value")
+add_test(NAME poseidon_core_refuses_settings_for_the_team
+  COMMAND poseidon-core ${alone}/alone.yaml refused.csv ${alone}/team_platform.yaml)
+set_tests_properties(poseidon_core_refuses_settings_for_the_team PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${CMAKE_CURRENT_BINARY_DIR}/team_plugin"
+  PASS_REGULAR_EXPRESSION "'team' in the platform file is no Io to choose or set")
 
 set(hung ${CMAKE_CURRENT_BINARY_DIR}/hung)
 add_library(hung_plugin MODULE tests/hung_plugin.cpp)
@@ -201,9 +223,16 @@ file(WRITE ${hung}/loop.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: unmakeable.yaml, state: . }\n")
 add_test(NAME poseidon_core_runs_out_of_restarts COMMAND sh -c
   "echo '0 route' > ${hung}/interrupted; for n in 1 2 3; do $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; test $? -eq 134 || exit 1; done; timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; test $? -eq 124")
-add_test(NAME poseidon_core_counts_before_it_flies COMMAND sh -c
-  "echo '0 route' > ${hung}/interrupted; rm -f ${hung}/saving.new; mkfifo ${hung}/saving.new; timeout -s KILL 4 $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; ended=$?; rm ${hung}/saving.new; test $ended -eq 124 -o $ended -eq 137")
-set_tests_properties(poseidon_core_runs_out_of_restarts poseidon_core_counts_before_it_flies
+add_test(NAME poseidon_core_flies_uncounted_on_a_hung_disk COMMAND sh -c
+  "echo '0 route' > ${hung}/interrupted; rm -f ${hung}/saving.new; mkfifo ${hung}/saving.new; timeout -s KILL 6 $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; ended=$?; rm ${hung}/saving.new; test $ended -eq 134")
+file(WRITE ${hung}/slow_to_make.yaml "poseidon: 1\ntree: slow_to_make\nroot: { type: SlowToMake }\n")
+file(WRITE ${hung}/patient.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: slow_to_make.yaml, state: ., watchdog_seconds: 2 }\n")
+add_test(NAME poseidon_core_makes_a_slow_fallback_tree_on_a_hung_disk COMMAND sh -c
+  "echo '0 route' > ${hung}/interrupted; rm -f ${hung}/saving.new; mkfifo ${hung}/saving.new; timeout -s KILL 5 $<TARGET_FILE:poseidon-core> ${hung}/patient.yaml; ended=$?; rm ${hung}/saving.new; test $ended -eq 124 -o $ended -eq 137")
+set_tests_properties(poseidon_core_runs_out_of_restarts
+  poseidon_core_flies_uncounted_on_a_hung_disk
+  poseidon_core_makes_a_slow_fallback_tree_on_a_hung_disk
   PROPERTIES TIMEOUT 60 RESOURCE_LOCK api_port
   ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins;POSEIDON_TREES=${hung}/trees;ZENOH_CONFIG=${hung}/core.json5")
 
@@ -333,6 +362,16 @@ add_test(NAME poseidon_core_leaves_no_file_of_a_refused_track COMMAND sh -c
   "$<TARGET_FILE:poseidon-core> ${twin}/ready.yaml none.csv ${twin}/untracked.yaml; test $? -eq 1 && test ! -e none.csv && test ! -e none.csv.yaml")
 set_tests_properties(poseidon_core_leaves_no_file_of_a_refused_track PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins")
+file(WRITE ${twin}/refused_watchdog_seconds.yaml "twin: {}\ncore: { watchdog_seconds: 0 }\n")
+file(WRITE ${twin}/refused_max_seconds.yaml "twin: {}\ncore: { max_seconds: 0 }\n")
+file(WRITE ${twin}/refused_fallback.yaml "twin: {}\ncore: { fallback: nowhere.yaml }\n")
+file(WRITE ${twin}/refused_io.yaml "sim: { depth: -1 }\n")
+foreach(named watchdog_seconds max_seconds fallback io)
+  add_test(NAME poseidon_core_keeps_the_last_track_when_it_refuses_${named} COMMAND sh -c
+    "echo old >kept_${named}.csv; echo old >kept_${named}.csv.yaml; $<TARGET_FILE:poseidon-core> ${twin}/ready.yaml kept_${named}.csv ${twin}/refused_${named}.yaml; test $? -eq 1 && test \"$(cat kept_${named}.csv kept_${named}.csv.yaml)\" = \"$(printf 'old\\nold')\"")
+  set_tests_properties(poseidon_core_keeps_the_last_track_when_it_refuses_${named} PROPERTIES
+    ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins")
+endforeach()
 
 add_test(NAME poseidon_core_names_what_no_io_provides COMMAND poseidon-core)
 set_tests_properties(poseidon_core_names_what_no_io_provides PROPERTIES
@@ -357,6 +396,14 @@ set_tests_properties(poseidon_core_flies_the_demo poseidon_core_flies_the_demo_h
   PASS_REGULAR_EXPRESSION "mission succeeded" FIXTURES_SETUP demo_track)
 set_tests_properties(poseidon_core_refuses_a_bad_mission PROPERTIES
   PASS_REGULAR_EXPRESSION "has no 'root'")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/role/fallback.yaml
+  "poseidon: 1\ntree: home\nrole: homing\nroot: { type: PlatformReady }\n")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/role/platform.yaml "core: { fallback: fallback.yaml }\n")
+add_test(NAME poseidon_core_refuses_a_fallback_tree_with_a_role
+  COMMAND poseidon-core ${demo}/mission.yaml role.csv role/platform.yaml)
+set_tests_properties(poseidon_core_refuses_a_fallback_tree_with_a_role PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION "role/fallback.yaml: the fallback tree has a 'role'")
 add_test(NAME poseidon_core_refuses_a_missing_argument
   COMMAND poseidon-core ${demo}/trees/loiter_for.yaml loiter.csv ${demo}/platform.yaml)
 set_tests_properties(poseidon_core_refuses_a_missing_argument PROPERTIES
@@ -451,6 +498,12 @@ add_test(NAME poseidon_core_flies_the_guides_fallback
 set_tests_properties(poseidon_core_flies_the_guides_fallback PROPERTIES
   PASS_REGULAR_EXPRESSION "past its time limit.*mission failed after 180[0-9.]* s\n.*fallback succeeded")
 list(APPEND guide_flights poseidon_core_flies_the_guides_fallback)
+add_test(NAME poseidon_core_flies_the_guides_mission_alone
+  COMMAND poseidon-core guide/alone.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_alone.csv fault.yaml
+  WORKING_DIRECTORY ${demo})
+set_tests_properties(poseidon_core_flies_the_guides_mission_alone PROPERTIES
+  PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s\ntrack in")
+list(APPEND guide_flights poseidon_core_flies_the_guides_mission_alone)
 add_test(NAME poseidon_core_turns_the_guides_mission_for_home
   COMMAND poseidon-core guide/home.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_low.csv fault.yaml
   WORKING_DIRECTORY ${demo})
@@ -487,6 +540,11 @@ file(WRITE ${api}/trees/route.yaml
   "poseidon: 1\ntree: route\nrole: scout\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 10, east: 0 }, depth: 0, speed: 2 } }, { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0, speed: 2 } }] }\n")
 file(WRITE ${api}/trees/sink.yaml
   "poseidon: 1\ntree: sink\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
+file(READ ${api}/trees/route.yaml route)
+string(REPLACE "tree: route" "tree: route-alone\nfallback: none" route "${route}")
+file(WRITE ${api}/trees/route-alone.yaml "${route}")
+file(WRITE ${api}/trees/sink-alone.yaml
+  "poseidon: 1\ntree: sink-alone\nfallback: none\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
 file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: Nowhere }\n")
 file(WRITE ${api}/platform.yaml "core: { ${named}, authority: authority.yaml }\n")
 file(WRITE ${api}/brief.yaml "core: { ${named}, authority: brief_authority.yaml }\n")

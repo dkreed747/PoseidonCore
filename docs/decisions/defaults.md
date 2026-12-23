@@ -10,7 +10,6 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| A fallback tree with a `role` of its own | The robot has that role while it flies | None, whatever the tree says: ADR 0021 row 5 drops the mission's role, and this one could go too |
 | What a `role` may be | 1 to 64 letters, digits, `_` and `-`, as a tree's name, so it can stand inside a key | Any text |
 | Whose `role` counts | That of the tree that was started. A tree used as a node adds none | A subtree with a `role` is refused |
 
@@ -22,6 +21,8 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | How it will name one robot, and any robot (#49) | `$peer.@auv1.<key>` and `$peer.*.<key>`. A role cannot have `@` or `*`, so neither can be mistaken for one. Both are refused until they are built | A word before each, such as `$peer.role.scout.<key>` and `$peer.name.auv1.<key>` |
 | Which keys of another robot a mission can read | Those that an Io of this robot shares too, as that gives the type. A vehicle that only listens to contacts has to declare them as shared as well | The type comes from the port, and the first value that does not fit is a fault |
 | A robot whose mission ends, while another reads its key by role | The key reads as nothing in the next tick, as the robot has no role any more | It stays until its max age |
+| Which robots `team.peers` lists | Every one that has said who it is since this Core started, in reach or not, and two with one number not at all. One that only others hear has its number, its path and what it flies, but no name or role yet | Only those whose name is known |
+| What a robot says of its mission | Idle, running or recovering | How the last one ended too, so that a team knows a scout that has succeeded from one that failed |
 
 ## Links
 

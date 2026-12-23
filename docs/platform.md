@@ -190,8 +190,10 @@ chooses and says in its own document.
 
 - In `send`, `commands.value_or("autopilot.speed", 0.0)` is the setpoint, or 0 while nobody commands
   it. `commands.get(key)` is null then, so it needs a test before each use.
-- Nobody commands a key 1 s after a flying tree last wrote it, and nobody commands any key from the
-  first tick after a stop, or after a tree that ended with none to follow it.
+- Nobody commands a key:
+  - 1 s after a flying tree last wrote it;
+  - once the node that wrote it last is stopped, such as by a branch that takes over;
+  - from the first tick after a stop, or after a tree that ended with none to follow it.
 - A Core that ends in order calls `send` once more, with nobody commanding. One that is killed cannot.
 - In both, each command is safe on its own. A yaw without a speed turns a vehicle whose
   `min_speed` is 0 on the spot, and a speed without a depth drives it at the surface.
@@ -310,9 +312,10 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   mounted beside it, name the one to run. A file that names none runs every loaded Io. The Core prints each loaded
   Io that it leaves out.
 - The same file holds the Core's own settings under `core:`. `fallback` names the mission file,
-  beside it, that takes over when the mission fails. `max_seconds` is the longest a mission may
-  run, above 0. Without it a mission has no limit. One file can serve both a headless flight and a
-  Core that serves the API: each says at its start which settings only the other one uses.
+  beside it, that takes over when a mission fails, unless the mission says `fallback: none`.
+  `max_seconds` is the longest a mission may run, above 0. Without it a mission has no limit. One file
+  can serve both a headless flight and a Core that serves the API: each says at its start which
+  settings only the other one uses.
 - `track` under `core:` lists the telemetry keys that `poseidon-core <mission.yaml> <track.csv>`
   records every tick: `track: [nav.position, nav.depth]`. A key is a number, a bool,
   written 0 or 1, or a struct of them with a column per field, at any depth: `nav.position.north`.
@@ -334,14 +337,17 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   would otherwise leave a Core that answers nobody, a stop included.
 - `state` under `core:` is a folder, beside the file unless absolute, where the Core records the
   mission in flight. A Core that starts and finds the record was interrupted: it raises a fault,
-  names the mission in its log and in `poseidon state`, and flies the fallback tree, or waits with
-  `restart: idle`. It does so for three restarts in a row. At the fourth it stays idle, and says why
-  in the same places, also after further restarts. To go on from there, start a mission. The count
-  begins again with a new mission, and once the Core has been up for an hour. Time switched off does
-  not count. The fallback tree flies once the count is on the disk and each telemetry key that one of
-  its nodes needs has a value. It waits for those keys for 10 s at most, and `poseidon state` names
-  them. A slow disk can delay it longer. A stop or a mission ends the wait. A disk that refuses the count, as a card that has become
-  read-only does, leaves the Core idle at the first restart.
+  names the mission in its log and in `poseidon state`, and flies the fallback tree. With
+  `restart: idle`, or after a mission with `fallback: none`, it stays idle. The fallback tree flies at
+  up to three restarts in a row. At the fourth the Core stays idle, and says why in the same places. It
+  is idle after further restarts too. To go on from there, start a mission. The count begins again
+  with a new mission, and once the Core has been up for an hour. Time switched off does not count. The
+  fallback tree flies once each telemetry key that one of its nodes needs has a value. It waits for
+  those keys for 10 s at most, and `poseidon state` names them. A stop or a mission ends the wait. A
+  disk that is slow or refuses the count, as a card that has become read-only does, holds it up for a
+  second at most. The Core then cannot count, and says so in `poseidon state`. Nor can it remove the
+  record: **every later start flies the fallback tree, also after a stop and a clean end, and perhaps
+  on deck.** Repair the disk, or set `restart: idle`.
   Without `state` the Core starts idle and remembers nothing.
 - A mission is refused while its fallback tree cannot be made, such as when a device that one of its
   nodes opens is missing. The refusal says which node and why.
@@ -426,6 +432,9 @@ links:
   is reached through robot 3`, `robot 4 is reached directly`, or `robot 4 is out of reach`. Two robots of
   which only one hears the other do not reach each other directly. Values do not take these ways yet (#190).
 - Two robots with one number are named in the log, and nothing of either is read.
+- A mission reads the team from the key `team.peers`: each robot's number, ID, name and role, how long it
+  has been silent, the path to it and what it flies. It is the Core's own key, so the platform file
+  cannot have an entry `team`. How to read it: `docs/site/guide/team.rst`.
 - Every frame has the robot's name and role, and each key its plugins mark as `shared` that is younger
   than its max age, as many as fit. What does not fit goes in the next one. A key that fits in no frame
   is named once in the log, so a link with small frames carries little yet (#171).

@@ -46,6 +46,18 @@ TEST_F(RestartRecordTest, SaysWhatFliesForAsLongAsItFlies) {
   EXPECT_FALSE(record.behind());
 }
 
+TEST_F(RestartRecordTest, KnowsThatAMissionWantsNoFallbackTree) {
+  for (const std::string& hash : {sha256("route"), std::string{}}) {
+    for (const bool wants : {false, true}) {
+      SavedState record{folder};
+      const Mission route{.name = "route", .hash = hash, .wants_fallback = wants};
+      record.keep(route, 0);
+      record.settle(1min);
+      EXPECT_EQ(found(), route) << text();
+    }
+  }
+}
+
 TEST_F(RestartRecordTest, NamesTheRevisionThatFlies) {
   const std::string hash = sha256("route");
   for (const Revision& revision :
@@ -80,51 +92,19 @@ TEST_F(RestartRecordTest, CountsFromZeroOnceTheCoreHasBeenUpForAnHour) {
   EXPECT_EQ(text(), "0 hold\n");
 }
 
-TEST_F(RestartRecordTest, SaysWhyARestartLeftTheCoreIdleUntilAMissionFlies) {
-  const std::string note = "node type 'Winch' cannot be made:\n  no device";
-  std::ofstream{file} << "2 hold\n";
+TEST_F(RestartRecordTest, KeepsThatARestartLeftTheCoreIdleHoweverLongItIsUp) {
+  const Mission idle{.name = "hold", .restarts = SavedState::kLeftIdle};
   SavedState record{folder};
-  record.keep_idle(note);
+  record.keep(idle, 3600.1);
   record.settle(1min);
-  EXPECT_EQ(SavedState{folder}.idle_since(), note);
-  EXPECT_EQ(found(), Mission{});
-  SavedState{folder}.keep_idle(note);
-  EXPECT_EQ(SavedState{folder}.idle_since(), note);
-  record.keep({.phase = Phase::Mission, .name = "hold"}, 0);
-  record.settle(1min);
-  EXPECT_EQ(SavedState{folder}.idle_since(), "");
-  EXPECT_EQ(text(), "0 hold\n");
-}
-
-TEST_F(RestartRecordTest, LeavesNoOldCountWhereTheDiskRefusesToSayThatTheCoreIsIdle) {
-  std::ofstream{file} << "0 route\n";
-  SavedState record{folder};
-  std::filesystem::create_directory(folder / "saving.new");
-  record.keep_idle("no count");
-  record.settle(1min);
-  EXPECT_TRUE(record.behind());
-  EXPECT_FALSE(std::filesystem::exists(file));
-}
-
-TEST_F(RestartRecordTest, KeepsTheOldCountUntilTheDiskHasWhyTheCoreIsIdle) {
-  std::ofstream{file} << "2 hold\n";
-  SavedState record{folder};
-  const std::filesystem::path draft = folder / "saving.new";
-  ASSERT_EQ(mkfifo(draft.c_str(), S_IRUSR | S_IWUSR), 0);
-  record.keep_idle("no device");
-  EXPECT_FALSE(record.settle(100ms));
-  EXPECT_EQ(text(), "2 hold\n");
-  const std::filesystem::path gate = folder / "gate";
-  std::filesystem::rename(draft, gate);
-  const std::fstream freed{gate};
-  EXPECT_TRUE(record.settle(1min));
+  EXPECT_EQ(found(), idle);
 }
 
 TEST_F(RestartRecordTest, TakesADamagedFileForAnUnknownMission) {
   const std::string digits(63, 'a');
   for (const std::string& damaged :
        {std::string{}, std::string{"route"}, std::string{"2"}, std::string{"-1 route"},
-        std::string{"4 route"}, std::string{"99999999999 route"}, std::string{"0 route@"},
+        std::string{"5 route"}, std::string{"99999999999 route"}, std::string{"0 route@"},
         "0 @" + digits + "a", "0 route@" + digits, "0 route@" + digits + "A",
         "0 route@" + digits + "aa"}) {
     std::ofstream{file} << damaged;

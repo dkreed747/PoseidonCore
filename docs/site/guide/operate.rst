@@ -178,7 +178,8 @@ seconds, and look:
 ``state`` says ``failed``, and under it ``a restart of the Core interrupted mission 'first': the fallback
 tree took over``. The line stays until you start a mission, and the log has it too. The mission does not
 go on where it was: the Core flies the fallback tree, which tries to bring the vehicle home. Here that is
-over at once, because the simulated vehicle is a part of the Core and begins at home again.
+over at once, because the simulated vehicle is a part of the Core and begins at home again. After a mission
+with ``fallback: none`` nothing flies, and the Core stays idle.
 
 ===========================================  ===================================================
 After a restart                              You find
@@ -190,12 +191,13 @@ Who held control                             Nobody. Take it again before you co
 ===========================================  ===================================================
 
 A start is taken while the fallback tree flies, and ends it. After three restarts in a row that each
-interrupt a flight, the next one leaves the Core idle, until you start a mission. So does the first one
-if the disk refuses the Core's count of them. ``state`` says which it was.
+interrupt a flight, the next one leaves the Core idle, until you start a mission. ``state`` says so. The
+Core keeps that count on its disk. If the disk refuses it, ``state`` says so, and the fallback tree flies
+all the same. It then flies at every start of the Core, also after you stopped it, until you repair the
+disk or set ``restart: idle``.
 
-The Core first waits for the telemetry that the fallback tree reads, 10 s at most, and on a slow disk until
-the count is written. Then the fallback tree flies by itself. ``state`` says ``idle``, and under it what it
-waits for. ``poseidon stop`` calls that off.
+The Core first waits for the telemetry that the fallback tree reads, 10 s at most. Then the fallback tree
+flies by itself. ``state`` says ``idle``, and under it what it waits for. ``poseidon stop`` calls that off.
 
 When you are done, stop the Core. That ends a mission too, without the fallback tree. What you saved is
 there the next time:
