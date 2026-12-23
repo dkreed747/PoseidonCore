@@ -57,6 +57,9 @@ Anything else                     Refused. A subtree does not see into the missi
 An input takes a key as any port does. With ``center: $nav.position`` in the mission, ``$center`` is that
 key inside, and is read again in every tick.
 
+A ``role`` in a subtree says nothing to the mission that uses it: the role is that of the tree that was
+started.
+
 A subtree can use other subtrees, but not itself. A mission without an ``interface`` can be used in the same
 way.
 

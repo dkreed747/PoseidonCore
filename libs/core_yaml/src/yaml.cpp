@@ -298,16 +298,12 @@ class Parser {
       } else if (field == "kind" && value.IsScalar() &&
                  (value.Scalar() == "subtree" || value.Scalar() == "mission")) {
         // Files had it until node ids came. It says no more than the interface does.
+      } else if (field == "role") {
+        def.role = role(value);
       } else if (field == "interface") {
         def.interface = interface(value);
       } else if (field == "blackboard") {
-        each(value, "blackboard ", [&](const std::string& key, const YAML::Node& type) {
-          if (const auto known = type_from_name(type.as<std::string>(""), *types_)) {
-            def.keys.emplace(key, *known);
-          } else {
-            fail(type, std::format("key '{}' {}", key, no_type(type.as<std::string>(""))));
-          }
-        });
+        def.keys = keys(value);
       } else if (field == "root") {
         def.root = node(value);
       } else {
@@ -325,6 +321,26 @@ class Parser {
                                      kMaxId));
     }
     return def;
+  }
+
+  std::string role(const YAML::Node& yaml) {
+    std::string role = yaml.IsScalar() ? yaml.Scalar() : "";
+    if (!is_name(role)) {
+      fail(yaml, "the file has a bad 'role': it is 1 to 64 letters, digits, '_' and '-'");
+    }
+    return role;
+  }
+
+  std::map<std::string, Type, std::less<>> keys(const YAML::Node& yaml) {
+    std::map<std::string, Type, std::less<>> keys;
+    each(yaml, "blackboard ", [&](const std::string& key, const YAML::Node& type) {
+      if (const auto known = type_from_name(type.as<std::string>(""), *types_)) {
+        keys.emplace(key, *known);
+      } else {
+        fail(type, std::format("key '{}' {}", key, no_type(type.as<std::string>(""))));
+      }
+    });
+    return keys;
   }
 
   // A subtree's ports, inputs first.
@@ -537,6 +553,9 @@ std::string to_yaml(const TreeDef& def) {
   YAML::Emitter out;
   out << YAML::BeginMap << YAML::Key << "poseidon" << YAML::Value << kFormat;
   out << YAML::Key << "tree" << YAML::Value << def.name;
+  if (!def.role.empty()) {
+    out << YAML::Key << "role" << YAML::Value << def.role;
+  }
   if (!def.interface.empty()) {
     out << YAML::Key << "interface" << YAML::Value << YAML::BeginMap;
     for (const Port::Direction side : {Port::Direction::In, Port::Direction::Out}) {

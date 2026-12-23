@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -42,9 +43,11 @@ Registry nodes() {
   return registry;
 }
 // A Sequence, node 1, of legs with these node IDs.
-Tree route(const Registry& registry, const std::vector<std::uint32_t>& legs) {
+Tree route(const Registry& registry, const std::vector<std::uint32_t>& legs,
+           const std::string& role = "") {
   TreeDef def;
   def.name = "route";
+  def.role = role;
   def.root.type = "Sequence";
   def.root.id = 1;
   for (const std::uint32_t leg : legs) {
@@ -67,12 +70,14 @@ struct FlightTest : testing::Test {
   api::Taken start(std::uint32_t library_id) {
     return flight.apply(
         engine,
-        api::Start{.library_id = library_id, .revision = 1, .tree = route(registry, {2, 3})},
+        api::Start{
+            .library_id = library_id, .revision = 1, .tree = route(registry, {2, 3}, "scout")},
         "client");
   }
   api::Taken edit(std::uint32_t library_id, const std::vector<std::uint32_t>& legs) {
     return flight.apply(
-        engine, api::Edit{.library_id = library_id, .revision = 2, .tree = route(registry, legs)},
+        engine,
+        api::Edit{.library_id = library_id, .revision = 2, .tree = route(registry, legs, "relay")},
         "client");
   }
   msg::ChangeEventBatch tick(Status next = Status::Running) {
@@ -95,7 +100,13 @@ struct FlightTest : testing::Test {
   std::vector<Event> happened;
   Engine engine{registry,
                 [this](double /*now*/, const std::vector<Event>& events) { happened = events; }};
-  api::Flight flight{7, route(registry, {7})};
+  [[nodiscard]] std::string role() const {
+    msg::GetMissionStateReply reply;
+    flight.show(reply);
+    return reply.role();
+  }
+
+  api::Flight flight{7, route(registry, {7}, "homing")};
   double now = 0;
 };
 
@@ -167,6 +178,24 @@ TEST_F(FlightTest, TellsOfTheFallbackTreeOnceItHasTakenOver) {
   msg::GetMissionStateReply reply;
   flight.show(reply);
   EXPECT_TRUE(reply.nodes_of_fallback());
+}
+
+TEST_F(FlightTest, TellsTheRoleOfTheTreeThatFlies) {
+  EXPECT_EQ(role(), "");
+  start(5);
+  tick();
+  EXPECT_EQ(role(), "scout");
+  edit(5, {2, 3});
+  tick();
+  EXPECT_EQ(role(), "relay");
+  tick(Status::Failure);
+  EXPECT_EQ(role(), "homing");  // the fallback tree's own
+  tick(Status::Success);
+  EXPECT_EQ(role(), "");
+  start(5);
+  tick();
+  tick(Status::Success);
+  EXPECT_EQ(role(), "");  // a mission that has ended gives none
 }
 
 TEST_F(FlightTest, StartsOneMissionAndTakesAnEditOnlyForTheOneThatFlies) {

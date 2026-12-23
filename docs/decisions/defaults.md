@@ -6,6 +6,9 @@ Devon confirmed on Dec 22, 2026 are under "Small calls" in the ADRs.
 
 | Question | Taken | The other way |
 | --- | --- | --- |
+| A fallback tree with a `role` of its own | The robot has that role while it flies | None, whatever the tree says: ADR 0021 row 5 drops the mission's role, and this one could go too |
+| What a `role` may be | 1 to 64 letters, digits, `_` and `-`, as a tree's name, so it can stand inside a key | Any text |
+| Whose `role` counts | That of the tree that was started. A tree used as a node adds none | A subtree with a `role` is refused |
 | Where a robot's links stand in the platform file | Under `links`, by name, each with its `type` | At the top beside the Ios, where a link and an Io could have one name |
 | A `$key` as a start's argument, such as `center=$nav.position` | Refused: an argument is a value. A key is read again at each tick, so "here" would move with the vehicle | Taken, as a node that uses a subtree may |
 | The size of a start, with its arguments | 64 KiB, as a save, also when every field is written out. A list of about 2,000 points | 256 bytes, as before (ADR 0012, S5), which is too few for a list |

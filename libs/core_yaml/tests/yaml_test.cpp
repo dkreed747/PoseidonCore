@@ -114,6 +114,33 @@ TEST(Yaml, AMissionFileBecomesADefinition) {
   EXPECT_TRUE(std::holds_alternative<Unbound>(second.at("done")));
 }
 
+TEST(Yaml, TheRoleIsThatOfTheTreeThatIsStarted) {
+  const auto read = [](const std::string& fields) {
+    return from_yaml("poseidon: 1\ntree: search\n" + fields + "\nroot: { type: Sequence }\n");
+  };
+  const auto def = read("role: scout");
+  ASSERT_TRUE(def.has_value());
+  EXPECT_EQ(def->role, "scout");
+  EXPECT_TRUE(from_yaml(to_yaml(*def)) == def) << to_yaml(*def);
+  EXPECT_EQ(read("")->role, "");
+  const Registry registry = make_registry();
+  TreeDef flown = from_yaml(kSurvey).value();
+  flown.role = "scout";
+  EXPECT_EQ(compile(expand(flown, {}, registry).value(), registry).value().role, "scout");
+  const auto outer = from_yaml("poseidon: 1\ntree: outer\nroot: { type: survey }\n");
+  EXPECT_EQ(expand(*outer, {{"survey", flown}}, registry).value().role, "");  // now it is a node
+
+  const std::string refused =
+      "line 3: the file has a bad 'role': it is 1 to 64 letters, digits, '_' and '-'";
+  for (const std::string& bad :
+       {std::string{"a b"}, std::string{"''"}, std::string{"~"}, std::string{"[scout]"},
+        std::string{"sp\xe4her"}, std::string(65, 'x')}) {
+    const auto none = read("role: " + bad);
+    ASSERT_FALSE(none.has_value()) << bad;
+    EXPECT_EQ(none.error(), std::vector{refused}) << bad;
+  }
+}
+
 TEST(Yaml, AMissionRoundTripsAndStillCompiles) {
   const auto def = from_yaml(kSurvey);
   ASSERT_TRUE(def.has_value());
@@ -428,6 +455,7 @@ TEST(Yaml, AFileThatWouldCostTooMuchIsRefused) {
 
 constexpr std::string_view kLeg = R"(poseidon: 1
 tree: Leg
+role: leg
 interface:
   outputs: { done: bool }
   inputs:
@@ -483,6 +511,7 @@ TEST(Subtree, ASubtreeFileHasAnInterfaceAndRoundTrips) {
   const auto loaded = from_yaml(to_yaml(*leg));
   ASSERT_TRUE(loaded.has_value()) << loaded.error().front();
   EXPECT_TRUE(*loaded == *leg) << to_yaml(*leg);
+  EXPECT_EQ(leg->role, "leg");
   EXPECT_TRUE(from_yaml(kSurvey)->interface.empty());
 
   const auto bad = from_yaml(R"(poseidon: 1
@@ -507,11 +536,12 @@ root: { type: GoTo }
 }
 
 // A subtree used inside a subtree: every use is a node, above the nodes of its file. Each use of
-// Leg has its own private key.
+// Leg has its own private key. The role stays the mission's, not that of Leg.
 TEST(Subtree, AMissionIsExpandedWithTheNodesOfItsSubtreesBelowTheirUses) {
   const Registry registry = make_registry();
   const auto mission = from_yaml(R"(poseidon: 1
 tree: laps
+role: scout
 blackboard: { home: bool }
 root:
   type: Sequence
@@ -524,6 +554,7 @@ root:
   ASSERT_TRUE(whole.has_value()) << whole.error().front();
   const auto tree = compile(*whole, registry);
   ASSERT_TRUE(tree.has_value()) << tree.error().front();
+  EXPECT_EQ(tree->role, "scout");
   std::vector<std::string> nodes;
   for (const Tree::Node& node : tree->nodes) {
     nodes.push_back(node.path + " " + node.type);

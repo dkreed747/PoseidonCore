@@ -62,6 +62,9 @@ In front of the command         Says
                                 and the fallback tree. Left out, it is ``platform.yaml``
 ==============================  ====================================================================
 
+A mission for a robot in a team can also say what that robot is to the others: ``role: scout``, beside
+``tree``. ``poseidon state`` prints it.
+
 For a vehicle on the surface, leave every ``depth`` out of the mission, and fly it with the platform
 file of such a vehicle. Its ``core: { plugins: surface }`` picks the behaviors that know no depth:
 
