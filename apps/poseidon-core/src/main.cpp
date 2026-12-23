@@ -164,7 +164,7 @@ struct Config {
 };
 
 // The links of the platform file, which speak from now on.
-Team team(const Registry& registry, const Config& config) {
+Team team(const Registry& registry, const Config& config, const Identity& identity) {
   std::int64_t number = 0;
   if (const auto found = config.core.find("number"); found != config.core.end()) {
     number = setting<std::int64_t>(*found, Type::Int);
@@ -175,8 +175,36 @@ Team team(const Registry& registry, const Config& config) {
     throw std::runtime_error(
         "links need the core setting 'number', from 1 to 254 and another one for each robot");
   }
-  return {registry, config.links, static_cast<std::uint8_t>(number),
+  Id mine;
+  if (!config.links.empty()) {
+    mine = setting<Id>(*config.core.find("id"), Type::Id);
+  }
+  return {registry,
+          config.links,
+          {.number = static_cast<std::uint8_t>(number), .id = mine, .name = identity.name},
           [](const std::string& line) { std::cerr << line + '\n'; }};
+}
+
+LastOfEachPeer peers_of(const Team& links) {
+  return [&links](const PeerKey& wanted) {
+    std::vector<PeerValue> all;
+    for (team::Heard& heard : links.last_of({.role = wanted.role, .key = wanted.key})) {
+      all.push_back({.source = heard.source,
+                     .arrival = heard.arrival,
+                     .value = std::move(heard.value),
+                     .age = heard.age});
+    }
+    return all;
+  };
+}
+
+void share(Team& links, const Engine& engine, const std::vector<Event>& happened) {
+  links.tell_role(engine.role());
+  for (const Event& event : happened) {
+    if (const auto* written = std::get_if<KeyWritten>(&event)) {
+      links.tell(written->key, *written->value);
+    }
+  }
 }
 
 // The folder whose plugins this Core loads: $POSEIDON_PLUGINS, or lib/poseidon/plugins beside the
@@ -841,7 +869,8 @@ void serve(const Registry& loaded, const Library& library,
           [&watchdog] { watchdog.beat_api(); },
           [&record, patience] { record.settle(patience); }};
   watchdog.beat();  // from here a start that hangs, in a link or a fallback node, is ended
-  const Team links = team(registry, config);
+  Team links = team(registry, config, identity);
+  engine.set_peers(peers_of(links));
   watchdog.beat();
   Aftermath after = recover(engine, api, record, fallback, wait, patience);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
@@ -864,6 +893,7 @@ void serve(const Registry& loaded, const Library& library,
     go_on(engine, api, record, fallback, after, api.apply(engine));
     now = clock.now();
     engine.tick(now);
+    share(links, engine, happened);
     if (after.waiting.name.empty()) {
       put_on_record();
     }
