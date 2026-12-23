@@ -655,8 +655,6 @@ void add_columns(const Type& type, const std::string& name, std::vector<std::str
 // value, or with one past its max age, which no node could read either, has empty cells. Without
 // the setting there is no such column.
 struct Recorder {
-  // The file is made by open, so that a setting that is refused leaves no file. The registry must
-  // outlive the recorder.
   Recorder(const Config& config, const Registry& registry) {
     if (const auto named = config.core.find("track"); named != config.core.end()) {
       for (const Value& name : setting<List>(*named, type_of<std::vector<std::string>>())) {
@@ -810,7 +808,6 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
   const auto paced = config.core.find("real_time");
   const bool real_time = paced != config.core.end() && setting<bool>(*paced, Type::Bool);
   Recorder recorder{config, registry};
-  recorder.open(paths[1]);
   recorder.add(tree);
   Watchdog watchdog{config};
   Engine engine{
@@ -819,6 +816,7 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
       config.ios};
   const Fallback fallback = configure(engine, config, registry, library, platform);
   recorder.add(fallback.tree);
+  recorder.open(paths[1]);
   std::ofstream record{flown};
   record << "# What was flown, with the nodes of each subtree below the node that uses it, and "
             "paths for\n"
