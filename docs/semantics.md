@@ -199,7 +199,7 @@ flowchart LR
   mission -->|"the same, and none is set"| idle
   fallback -->|"ends, or stop"| idle
   boot["Core starts on a record"] -->|"restart: fallback"| fallback
-  boot -->|"restart: idle, restart 4 in a row,<br/>or no fallback tree that can be made"| idle
+  boot -->|"restart: idle, restart 4 in a row,<br/>a count that cannot be written,<br/>or no fallback tree that can be made"| idle
 ```
 
 - A start is refused while a mission runs. The fallback tree never blocks a start.
@@ -213,9 +213,11 @@ flowchart LR
 - A stop is taken from any client, always.
   `ApiTest.HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops`
 - The time limit and a restart are held by `EngineTest.AMissionPastItsTimeLimitIsStoppedAndHasFailed`,
-  `RestartTest.FliesTheFallbackTreeAfterARestartInterruptsAMission` and
-  `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`. The other ways to idle after a restart are held
-  by `IdleRestartTest.WaitsForACommandAfterARestartWhenToldTo`,
+  `RestartTest.FliesTheFallbackTreeAfterARestartInterruptsAMission`,
+  `RestartTest.StaysIdleWhenTheCoreKeepsRestarting` and
+  `RestartTest.StaysIdleWhenItCannotCountTheRestart`. On a slow disk
+  `RestartTest.FliesTheFallbackTreeOnceASlowDiskHasTheCount` and the two tests after it. The other
+  ways to idle after a restart are held by `IdleRestartTest.WaitsForACommandAfterARestartWhenToldTo`,
   `poseidon_core_stays_idle_when_bare` and `poseidon_core_stays_idle_when_unready`.
 
 ## A live edit
