@@ -16,6 +16,9 @@ a winch, that this page and the next four build in the folder of :doc:`../first-
 - **A command holds only for a short time, so write it in every tick.** To let go, stop writing: the
   ``Io`` then makes the winch safe. So a behavior that is interrupted has nothing to clean up. Do not
   write a command in ``on_stop``.
+- **A command belongs to one behavior.** It keeps the command until it ends, or until it has not written
+  it for the key's max age. A second behavior that writes it while the first one runs fails, and the
+  fault names both.
 - A read of a key with no value fails the behavior, with a fault that names the key. A silent winch
   needs no code here.
 

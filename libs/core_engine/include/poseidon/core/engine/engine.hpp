@@ -155,6 +155,14 @@ class Engine final : public Ingest {
     bool begun = false;  // it, or a node below it, may hold progress that forget would clear
   };
 
+  // A command key that a node has written in its present run.
+  struct Held {
+    std::size_t slot = 0;
+    std::size_t node = 0;
+    double written = 0;  // by this node: the time and the tick number
+    std::uint64_t tick = 0;
+  };
+
   void send();  // to every Io. A throw is a fault, and the others still have theirs
   static Live make(const Tree::Node& node);
   static std::vector<Live> make(const Tree& tree);
@@ -166,8 +174,8 @@ class Engine final : public Ingest {
   Status tick_node(std::size_t index);
   void halt(std::size_t index, StopReason why);
   void set_status(std::size_t index, std::optional<Status> status);
-  // A node is about to write a command key. Throws std::runtime_error if that is a second write in
-  // this tick and not a handover from a node that has ended.
+  // A node is about to write a command key. Throws std::runtime_error if it has written it in this
+  // tick, or if another node has the key and runs together with this one.
   void claim(std::size_t slot, std::size_t node);
   // The lowest node that has both in or below it.
   [[nodiscard]] std::size_t common(std::size_t one, std::size_t other) const;
@@ -178,10 +186,12 @@ class Engine final : public Ingest {
   std::mutex mutex_;
   std::map<std::string, Value, std::less<>> inbox_;  // guarded by mutex_
   Tree tree_;
-  std::vector<Live> live_;                         // parallel to tree_.nodes
-  std::map<std::size_t, std::size_t> commanders_;  // of each command key, who wrote it this tick
-  Mission mission_;                                // changed by enter alone
-  Progress left_;                                  // of the last mission, if it failed
+  std::vector<Live> live_;  // parallel to tree_.nodes
+  // By nodes that run, or have ended in this tick. Two may hold one key: a branch that came first
+  // took it, and the node that had it may yet run on.
+  std::vector<Held> held_;
+  Mission mission_;  // changed by enter alone
+  Progress left_;    // of the last mission, if it failed
   Tree fallback_;
   std::vector<Live> ready_;  // the fallback tree's nodes, made before a mission starts
   double time_limit_ = std::numeric_limits<double>::infinity();
