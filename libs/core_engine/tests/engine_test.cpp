@@ -1383,6 +1383,7 @@ TEST_F(EngineTest, NamesTheTelemetryATreeRequiresThatHasNoValue) {
   sensors.add<Reads>("Reads", "");
   sensors.add<Raise>("Raise", "");
   sensors.add<IsTrue>("IsTrue", "");
+  Ingest* from_sensors = nullptr;
   sensors.add(IoManifest{.name = "sensors",
                          .description = "",
                          .telemetry = {telemetry("example.a", Type::Float, "", 1),
@@ -1390,7 +1391,8 @@ TEST_F(EngineTest, NamesTheTelemetryATreeRequiresThatHasNoValue) {
                                        telemetry("example.optional", Type::Float, ""),
                                        telemetry("example.unread", Type::Float, "")},
                          .commands = {command("cmd.speed", Type::Float, "", 1)},
-                         .make = [](Ingest& ingest, const Settings&) {
+                         .make = [&from_sensors](Ingest& ingest, const Settings&) {
+                           from_sensors = &ingest;
                            ingest.push("example.a", 1.0);
                            return std::make_unique<Io>();
                          }});
@@ -1408,7 +1410,7 @@ TEST_F(EngineTest, NamesTheTelemetryATreeRequiresThatHasNoValue) {
   Engine fresh{sensors};
   EXPECT_EQ(fresh.required_telemetry_without_value(*tree), Names{"example.b"});
   fresh.tick(0);
-  fresh.push("example.b", 1.0);
+  from_sensors->push("example.b", 1.0);
   EXPECT_EQ(fresh.required_telemetry_without_value(*tree), Names{});
   fresh.tick(0.5);
   EXPECT_EQ(fresh.required_telemetry_without_value(*tree), Names{});

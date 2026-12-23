@@ -288,7 +288,7 @@ std::vector<std::string> Engine::required_telemetry_without_value(const Tree& tr
       }
       const Slot& slot = board_.slot(*index);
       if (slot.role == Slot::Role::Telemetry && board_.read(*index).stored == nullptr &&
-          !inbox_.contains(slot.key.name)) {
+          !inbox_.samples.contains(slot.key.name)) {
         names.insert(slot.key.name);
       }
     }
