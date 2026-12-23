@@ -375,6 +375,8 @@ NodeDef legs(const std::vector<double>& targets, std::string type = "Sequence") 
   return route;
 }
 
+using Visits = std::vector<std::vector<std::size_t>>;
+
 struct EngineTest : testing::Test {
   [[nodiscard]] Tree compiled(NodeDef root,
                               std::map<std::string, Type, std::less<>> keys = {}) const {
@@ -412,8 +414,8 @@ struct EngineTest : testing::Test {
                                [what](const Fault& fault) { return fault.what.contains(what); });
   }
 
-  [[nodiscard]] std::vector<std::vector<std::size_t>> visits() const {
-    std::vector<std::vector<std::size_t>> found;
+  [[nodiscard]] Visits visits() const {
+    Visits found;
     for (const Visited& visited : seen<Visited>()) {
       std::vector<std::size_t>& nodes = found.emplace_back();
       for (std::size_t node = 0; node < visited.by_node.size(); ++node) {
@@ -542,8 +544,6 @@ TEST_F(EngineTest, FallbackWithoutMemoryPreemptsWhenAnEarlierChildSucceeds) {
   EXPECT_TRUE(faulted("fixed stopped"));
 }
 
-using Visits = std::vector<std::vector<std::size_t>>;
-
 TEST_F(EngineTest, EachTickTellsWhichNodesItVisitedAlsoOfABranchLeftAndTakenAgain) {
   const auto tick_at = [this](double shared) {
     events.clear();
@@ -612,6 +612,7 @@ TEST_F(EngineTest, ParallelFailsFastAndTheEngineStopsItsRunningChildren) {
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("stop 1"));
   EXPECT_EQ(seen<StatusChanged>().back().status, Status::Failure);  // the root, last
+  EXPECT_EQ(visits(), (Visits{{0, 1, 2}}));
 }
 
 TEST_F(EngineTest, ParallelSucceedsOnAsManyChildrenAsItIsToldAndStopsTheRest) {
