@@ -55,6 +55,20 @@ says 2 2 "robot 1 is auv1"
 says 2 2 "peers: auv1 in reach, not running"
 says 2 $((cuts + 2)) "valve 2"
 ask 2 state | tee /dev/stderr | grep -q "chase running"
+
+lost=$(grep -c "no longer hears robot 1" 2.log || true)
+ask 1 start hush
+says 2 1 "peers: auv1 in reach, running, silent"
+sleep 4
+grep "^peers" 2.log | tail -n 1 | grep -x "peers: auv1 in reach, running, silent"
+[ "$(grep -c "no longer hears robot 1" 2.log || true)" -eq "$lost" ]
+ask 1 stop
+says 2 3 "peers: auv1 in reach, not running"
+says 2 1 "robot 1 speaks again"
+ask 1 start flop
+says 2 2 "peers: auv1 in reach, running, silent"
+says 2 1 "peers: auv1 in reach, recovering"
+ask 1 stop
 ask 2 stop
 says watch1 1 "mission scout stopped.*"
 says watch2 1 "mission chase stopped.*"

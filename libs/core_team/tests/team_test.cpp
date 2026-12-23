@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -175,6 +176,35 @@ TEST_F(TeamTest, ARobotThatWasLostComesBackWithItsLossAndASilentLinkIsNoticed) {
   EXPECT_EQ(log, (std::vector<std::string>{"link rf: hears robot 2", "robot 2 is auv2",
                                            "link rf: no longer hears robot 2",
                                            "link rf: hears robot 2"}));
+}
+
+TEST_F(TeamTest, ASilentRobotGivesItsLinksNothingAndIsNotLost) {
+  const auto one = make({{"rf", kWire}});
+  const auto two = make({{"rf", kWire}}, 2);
+  const auto turn = [&] {
+    now += 1;
+    wires[1]->mesh->hear(wires[0]->mesh->next_frame());
+    const auto frame = wires[1]->mesh->next_frame();
+    if (!frame.empty()) {
+      wires[0]->mesh->hear(frame);
+    }
+    one->look_for_lost();
+    two->look_for_lost();
+    return frame.size();
+  };
+  turn();
+  turn();
+  two->tell_silence(now + 100);
+  EXPECT_GT(turn(), 0);
+  for (int silent = 0; silent < 90; ++silent) {
+    EXPECT_EQ(turn(), 0);
+  }
+  EXPECT_TRUE(one->heard("rf").contains(2) && one->peers().at(0).path);
+  EXPECT_TRUE(two->heard("rf").contains(1));
+  two->tell_silence(std::nullopt);
+  EXPECT_GT(turn(), 0);
+  EXPECT_EQ(one->heard("rf").at(2).loss(), 0);
+  EXPECT_EQ(std::ranges::count(log, "link rf: no longer hears robot 2"), 0);
 }
 
 TEST_F(TeamTest, ARobotIsOutOfReachAlsoWhereTheLinkNeverAsksForAFrameAgain) {

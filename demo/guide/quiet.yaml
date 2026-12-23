@@ -1,0 +1,11 @@
+# Drives a leg and sends nothing to its team meanwhile, for ten minutes at the most.
+poseidon: 1
+tree: quiet
+root:
+  type: Parallel
+  ports: { successes: 1, failures: 1 }  # over when the leg is
+  children:
+    - type: StaySilent                  # never ends by itself
+      ports: { at_most: 600 }
+    - type: LocalMoveToWaypoint
+      ports: { target: { north: 0, east: 40 }, depth: 3 }

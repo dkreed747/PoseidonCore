@@ -52,6 +52,22 @@ void Roster::set_role(const std::string& role) {
 
 void Roster::set_mission(MissionState state, double now) { graph_.set_mission(state, now); }
 
+void Roster::set_silence(std::optional<double> until, double now) {
+  if (until == silent_until_) {
+    return;
+  }
+  if (until && !silent_until_) {
+    log_(std::format("goes silent for {:.0f} s at most, and only listens", *until - now));
+  } else if (!until) {
+    log_("speaks again");
+  }
+  silent_until_ = until;
+  for (auto& [link, turn] : turns_) {
+    turn.said_last_word = false;
+  }
+  graph_.set_silence(until, now);
+}
+
 void Roster::tell(std::string_view key, const Value& value, double now) {
   const auto own = std::ranges::find(own_, key, [](const Own& each) { return each.key.name; });
   if (own != own_.end()) {
@@ -118,11 +134,19 @@ std::uint8_t Roster::fill(Space& space, std::vector<Candidate> all, std::uint8_t
   return left_out.value_or(first);
 }
 
-std::vector<Item> Roster::next_items(double now, OwnLink link, std::size_t room) {
+std::optional<std::vector<Item>> Roster::next_items(double now, OwnLink link, std::size_t room) {
   constexpr std::size_t kBeaconsLeadOneIn = 4;
   constexpr std::size_t kSpareLeadsOneIn = 16;
   Turn& turn = turns_[link];
   Space space{.room = room, .used = kFrameHead, .items = {}};
+  if (silent_until_ && now < *silent_until_) {
+    if (std::exchange(turn.said_last_word, true)) {
+      return std::nullopt;
+    }
+    fill(space, beacons({graph_.own(now)}), 0);
+    turn.next_value = fill(space, values(now), turn.next_value);
+    return std::move(space.items);
+  }
   const bool beacons_lead = turn.frame % kBeaconsLeadOneIn == 0;
   const bool spare_leads = turn.frame % kSpareLeadsOneIn == 0;
   const bool news_leads = turn.frame % kBeaconsLeadOneIn == kBeaconsLeadOneIn / 2;
@@ -210,9 +234,29 @@ void Roster::take_beacon(std::uint8_t from, Robot& robot, const Item& item, doub
     log_(std::format("robot {} has started again", whose.source));
   }
   robot.heard = std::max(robot.heard, now.written);
+  take_silence(whose.source, robot, *beacon, now.written);
   if (graph_.take(from, item, *std::move(beacon), now.written)) {
     say_new_ways();
   }
+}
+
+void Roster::take_silence(std::uint8_t number, Robot& robot, const Beacon& beacon, double written) {
+  const bool was_silent = written < robot.silent_until;
+  if (beacon.silence) {
+    robot.silent_until = written + limit_of(*beacon.silence);
+    if (!was_silent) {
+      log_(std::format("robot {} goes silent for {:.0f} s at most, and only listens", number,
+                       limit_of(*beacon.silence)));
+    }
+  } else if (was_silent) {
+    robot.silent_until = written;
+    log_(std::format("robot {} speaks again", number));
+  }
+}
+
+double Roster::silent_until(std::uint8_t robot) const {
+  const auto found = robots_.find(robot);
+  return found == robots_.end() ? Robot{}.silent_until : found->second.silent_until;
 }
 
 void Roster::say_new_ways() {
@@ -392,6 +436,9 @@ std::vector<Peer> Roster::peers(double now) const {
     peer.direct = graph_.told_by(number_)->hears.contains(number);
     if (const auto way = ways().find(number); way != ways().end()) {
       peer.path = Path{.latency_s = way->second.latency_s};
+    }
+    if (now < robot.silent_until) {
+      peer.speaks_in_s = robot.silent_until - now;
     }
     if (const Beacon* beacon = graph_.told_by(number)) {
       peer.mission = mission_of(beacon->mission);

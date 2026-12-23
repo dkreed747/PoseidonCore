@@ -103,15 +103,15 @@ class Link {
 
 ### One-way links and silent robots
 
-Decided after a second prototype. Rows 29, 30, 32 and 34 to 36 are built (#470, #471), and rows 31 and 33 are not (#472).
+Decided after a second prototype. All are built but row 33 (#470, #471, #472), which waits for commands that cross links (#191). How row 31 is built: see "What silence taught".
 
 | # | Call | Decision |
 | --- | --- | --- |
 | 29 | A direction of a link | **D** Counts on its own: it costs what its hearer says, and that nothing comes back over it is fine. Before, both directions cost what the worse end said, and there was no edge unless each had said that it hears the other (#471) |
 | 30 | Whose word counts | That of every robot whose words can still get here, by any way. So a robot that dies is noticed as in row 13, and row 35 brings a newer word of the others, so no new time limit is needed. A link that breaks both ways is noticed later than before, which has to be solved (#471, #494) |
-| 31 | A silent robot | **D** Its mission asks for it with a node, for all links to the team and for some time at most. It says so in a last beacon. The others then send to it by that word, and nothing through it. Silence ends with the mission, so a fallback tree speaks unless it asks for silence too (#472) |
+| 31 | A silent robot | **D** Its mission asks for it with a node, for all links to the team and for some time at most. It says so in a last beacon. The others then send to it by that word, and nothing through it. Silence ends with the mission, so a fallback tree speaks unless it asks for silence too (#472). That they go on sending it what it reads waits for #51: today every shared value goes out anyway |
 | 32 | How a link learns of it | `next_frame` gives no bytes, and the link sends nothing. That keeps the Core quiet and not the hardware: a modem may answer pings, and a network acknowledges. **D** True radio silence is the platform's job |
-| 33 | A command to a silent robot | **D** Is sent, and shown as "Sent, not confirmed: the robot is silent". A stop thins out to one turn in eight, as in ADR 0020 row 23 (#472) |
+| 33 | A command to a silent robot | **D** Is sent, and shown as "Sent, not confirmed: the robot is silent". A stop thins out to one turn in eight, as in ADR 0020 row 23 (#191) |
 | 34 | Which link | A frame says on which of its sender's links it is, by the place of its name in the alphabet: 0, 1, 2, and 3 for all the others. A beacon says for each neighbour on which of its links it was heard, the cheapest. So a sender knows the link that works, and one numbered 3 uses all that share the number |
 | 35 | Beacons that nobody here is known to need | Are passed on too, over every link: in room that is left, and first in one frame of 16. So a ring of one-way links finds itself, and what a robot says no longer counts for good where it was the last word to arrive. Before, this was only for a robot to which no way was known |
 | 36 | A beacon that says something new | Goes first in one frame of four, beside the one of four in which beacons lead in turn. So values lead in half of the frames at the least, and in three of four when nothing is new. An agent's default, in `defaults.md` |
@@ -142,8 +142,8 @@ go to an agreed point or to where a peer was last, and loiter until the peer is 
 
 One layout for every link and every step of the build. It is a contract between Cores and is
 versioned like Triton. A frame starts with 3 bytes: version and link, sender, and a counter that goes up by
-one with each frame of that link. Then come the items, as many as fit. This is version 2: version 1
-had no links. The bytes, bit by bit, are at the top of `libs/core_team/include/poseidon/core/team/frame.hpp`:
+one with each frame of that link. Then come the items, as many as fit. This is version 3: version 1
+had no links, and version 2 no last word. The bytes, bit by bit, are at the top of `libs/core_team/include/poseidon/core/team/frame.hpp`:
 
 | Bytes of an item | Value | Command | Reply |
 | --- | --- | --- | --- |
@@ -168,7 +168,7 @@ replaced like any other:
 
 | Topic | Content |
 | --- | --- |
-| 0, the beacon | Mission state 1 (0 not said, 1 idle, 2 a mission runs, 3 its fallback tree flies), holder 1, a check of the full ID 3, who it hears 2, half a byte for each cost, and two bits for each link if one is not 0: 15 at the most, 26 bytes with all headers, and 30 with links. A robot numbered above 16 is added with 2 bytes, number and cost, and a frame that has one is split if it must be |
+| 0, the beacon | Mission state 1 (0 not said, 1 idle, 2 a mission runs, 3 its fallback tree flies), holder 1, a check of the full ID 3, who it hears 2, half a byte for each cost, and two bits for each link if one is not 0: 15 at the most, 26 bytes with all headers, and 30 with links. One more for a last word: how long the robot is silent at most. A robot numbered above 16 is added with 2 bytes, number and cost, and a frame that has one is split if it must be |
 | 1, what it reads | 6 bytes for each topic: the two hashes |
 | 2, who it is | Full ID 16, a check of its authority file 4, the length of its name 1, the name, and the role to the end. The name has 1 to 64 bytes and the role up to 64, with no control character |
 | 3, its topics | 9 bytes each: number 1, hash of the name 4, hash of the type 2, weight 1, max age 1, coded as the time that a command is of use. A number is there once |
@@ -295,6 +295,24 @@ Rows 29, 30, 34 and 35 as built (#471), with teams on a simulated clock (`graph_
 | What a robot said before it was no longer heard counts no more | Through a third robot 3 s again, a dive as slow as before. With 70% loss in one direction 334 changes of a way in 30 minutes, against 18 | Not taken (#494) |
 | A beacon that says something new goes first in every second frame | With loss there is always news. Values led in 26% of the frames, before 75%, and a beacon that said nothing new could wait for good | Not taken |
 | The same in one frame of four, with a turn of its own | No beacon waits longer than five frames beside four others. Values lead in 62% of the frames with one in five lost, and in half where a robot is in two groups. Sixteen robots meet after 659 s on one link and 807 s in two groups, or 549 s without values. A death over two hops is known after 45 s, a dive after 16 s, a break with the way left through a third robot after 70 s | Row 36 |
+
+## What silence taught
+
+Row 31 as built (#472): the command key `team.silent_until` of the Core, given by the node `StaySilent`.
+
+| Tried | Seen | So |
+| --- | --- | --- |
+| Keep a silent robot in the graph and only lead no way through it | A robot that died beside it stayed in reach for as long as the silence, up to a day: the silent one had said that it hears it, and that never got old | What it heard still shows the way to it, and no longer that others are there. So no way leads through it, and the word of a robot that only it hears does not count |
+| Pass the last word on once, as any beacon | It is the last, so who misses it is told by nobody: with half of the frames lost, one robot in ten never knew. Such a robot takes the silent one for a way | It is passed on again and again |
+| Pass it on again like the beacon of a robot that somebody does not hear | Six robots by sound, 30% of the frames lost: it is in 19% of all frames, as who missed it does not hear the robot any more, and all the others try to help | The first time like any beacon, then as row 35 does, in room that is left and first in one frame of 16. It is in 2.5% of the frames, and as many robots know it: 98% after 2 minutes |
+| How long it lasts, in one byte as for a command | Rounded to the nearest it can end 2% too early for the others, and they take the robot for lost while it is still silent | Rounded up, to a day at the most |
+| A silent robot whose time is over | It needs a turn to speak again, and is not lost before | Row 13 counts from the end of the silence |
+
+| Question | Taken | Instead of |
+| --- | --- | --- |
+| What the key holds | Until when, by the Core's clock. It stays the same from tick to tick, so a later one is a new silence with a last word of its own | The seconds that are left, which change in each tick |
+| What the last frame of a link holds | The beacon first, then as many values as fit | The beacon alone |
+| What `team.peers` says | `speaks_in_s`, the seconds until it speaks again at the latest, and empty for all others. The rest stays as at the last word | A time of day (row 17) |
 
 ## What a mission reads of its team
 

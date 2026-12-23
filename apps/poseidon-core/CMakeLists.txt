@@ -151,11 +151,23 @@ foreach(link sim zenoh)
 
   set(slice ${CMAKE_CURRENT_BINARY_DIR}/slice_${link})
   two_robots(${slice} ${link} ${slice_ports_${link}} "tank: { level: @level@.0 }")
+  file(READ ${slice}/1.yaml first)
+  string(REPLACE "core: {" "core: { fallback: fallback.yaml," first "${first}")
+  file(WRITE ${slice}/1.yaml "${first}")
+  file(WRITE ${slice}/fallback.yaml
+    "poseidon: 1\ntree: surface\nroot: { type: Follow, ports: { level: 3 } }\n")
   add_custom_target(team_${link} ALL COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    $<TARGET_FILE:team_plugin> $<TARGET_FILE:poseidon_${link}> ${slice}/plugins)
+    $<TARGET_FILE:team_plugin> $<TARGET_FILE:poseidon_${link}> $<TARGET_FILE:poseidon_standard>
+    ${slice}/plugins)
   file(MAKE_DIRECTORY ${slice}/plugins)
   file(WRITE ${slice}/trees/scout.yaml
     "poseidon: 1\ntree: scout\nrole: scout\nroot: { type: Follow, ports: { level: 1 } }\n")
+  foreach(mission hush flop)
+    set(seconds_hush 600)
+    set(seconds_flop 1)
+    file(WRITE ${slice}/trees/${mission}.yaml
+      "poseidon: 1\ntree: ${mission}\nroot: { type: Parallel, children: [{ type: StaySilent, ports: { at_most: 60 } }, { type: Timeout, ports: { seconds: ${seconds_${mission}} }, children: [{ type: Follow, ports: { level: 1 } }] }] }\n")
+  endforeach()
   file(WRITE ${slice}/trees/chase.yaml
     "poseidon: 1\ntree: chase\nroot: { type: Parallel, children: [{ type: RollCall }, { type: Fallback, ports: { memory: false }, children: [{ type: Follow, ports: { level: $peer.scout.example.level } }, { type: Follow, ports: { level: 2 } }] }] }\n")
   add_test(NAME poseidon_core_reads_another_robots_key_by_its_role_over_${link}
@@ -513,7 +525,7 @@ target_compile_definitions(demo_tests PRIVATE
 target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
-foreach(mission first keys guard home band try survey watch patrol until areas)
+foreach(mission first keys guard home band try survey watch patrol until areas quiet)
   add_test(NAME poseidon_core_flies_the_guides_${mission}
     COMMAND poseidon-core guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_${mission}.csv
     platform.yaml WORKING_DIRECTORY ${demo})

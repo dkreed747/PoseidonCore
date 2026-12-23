@@ -49,7 +49,9 @@ struct Robot {
                 .run = run},
                [this](const std::string& line) { log.push_back(line); }} {}
   team::Frame speak(double now, std::size_t room = kRoom) {
-    return {.sender = number, .count = 0, .items = roster.next_items(now, {0}, room)};
+    return {.sender = number,
+            .count = 0,
+            .items = roster.next_items(now, {0}, room).value_or(std::vector<team::Item>{})};
   }
   std::vector<team::Heard> last() {
     return roster.last_of({.role = "scout", .key = "example.level"});
@@ -523,7 +525,8 @@ TEST_F(ScoutAndReader, APeerIsListedWithWhatItSaidAndStaysWhenItFallsSilent) {
                   .silent_s = 3,
                   .direct = true,
                   .path = {},
-                  .mission = team::MissionState::Running};
+                  .mission = team::MissionState::Running,
+                  .speaks_in_s = {}};
   EXPECT_EQ(reader.roster.peers(103), std::vector{peer});
   reader.roster.set_heard({0}, {}, 160);
   peer.direct = false;
@@ -543,7 +546,7 @@ TEST_F(ScoutAndReader, APeerSaysWhatItFliesAsSoonAsThatChanges) {
 }
 
 TEST(Roster, AMissionStateThatIsNotKnownReadsAsNothing) {
-  for (const std::uint8_t code : {0, 4, 127}) {
+  for (const std::uint8_t code : {0, 4, 63}) {
     Robot reader{2, {}};
     reader.roster.hear({.sender = 1,
                         .items = {{.id = team::ValueId{.source = 1},
@@ -577,6 +580,32 @@ TEST_F(ScoutAndReader, ABeaconPassedOnEndsTheSilenceAtTheTimeItWasWritten) {
   EXPECT_NEAR(pass_on(10, 14), 4, 0.2);
   reader.roster.hear({.sender = 1, .items = {}}, 20);
   EXPECT_EQ(pass_on(18, 21), 1);
+}
+
+TEST_F(ScoutAndReader, TheLastWordComesFirstOnceOnEachLinkAndThenNothing) {
+  const auto word = [this](double now, team::OwnLink link) {
+    const auto items = scout.roster.next_items(now, link, team::kLeastFrame);
+    return items ? team::decode_beacon(items->at(0).content).value().silence : std::nullopt;
+  };
+  scout.roster.next_items(0, {0}, team::kLeastFrame);
+  scout.log.clear();
+  scout.roster.set_silence(100, 0);
+  EXPECT_EQ(word(0, {0}), team::code_silence(100));
+  EXPECT_EQ(word(50, {1}), team::code_silence(50));
+  EXPECT_FALSE(scout.roster.next_items(51, {0}, kRoom));
+  EXPECT_FALSE(scout.roster.next_items(51, {1}, kRoom));
+  scout.roster.set_silence(100, 52);
+  EXPECT_FALSE(scout.roster.next_items(52, {0}, kRoom));
+  scout.roster.set_silence(200, 60);
+  EXPECT_EQ(word(60, {0}), team::code_silence(140));
+  EXPECT_FALSE(scout.roster.next_items(61, {0}, kRoom));
+  EXPECT_TRUE(scout.roster.next_items(200, {0}, kRoom));
+  scout.roster.set_silence(std::nullopt, 201);
+  scout.roster.set_silence(200, 100);
+  EXPECT_EQ(word(100, {0}), team::code_silence(100));
+  EXPECT_EQ(scout.log, (std::vector<std::string>{
+                           "goes silent for 100 s at most, and only listens", "speaks again",
+                           "goes silent for 100 s at most, and only listens"}));
 }
 
 TEST_F(ScoutAndReader, OnlyARobotThatHasSaidWhoItIsIsAPeer) {

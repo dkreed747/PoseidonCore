@@ -89,13 +89,18 @@ class Team::Edge final : public Mesh {
     const Capacity can = link == nullptr ? Capacity{} : link->capacity();
     const double now = shared_->now();
     const std::scoped_lock lock{mutex_, shared_->mutex};
-    team::Frame frame{
-        .sender = number_, .link = team::link_in_frame(place_), .count = ++count_, .items = {}};
+    std::optional<std::vector<team::Item>> items{std::in_place};
     if (link != nullptr) {
       can_ = can;
-      frame.items = shared_->roster.next_items(now, place_, can.frame);
+      items = shared_->roster.next_items(now, place_, can.frame);
     }
-    return encode(frame);
+    if (!items) {
+      return {};
+    }
+    return encode(team::Frame{.sender = number_,
+                              .link = team::link_in_frame(place_),
+                              .count = ++count_,
+                              .items = *std::move(items)});
   }
 
   void hear(std::span<const std::byte> bytes) override {
@@ -132,16 +137,16 @@ class Team::Edge final : public Mesh {
 
   void look_for_lost() {
     const double now = shared_->now();
-    const std::scoped_lock lock{mutex_};
+    const std::scoped_lock lock{mutex_, shared_->mutex};
     std::erase_if(present_, [&](const auto& each) {
       const std::uint8_t robot = each.first;
-      const bool is_lost = neighbours_.at(robot).is_lost(now, can_);
+      const bool is_lost =
+          neighbours_.at(robot).is_lost(now, can_, shared_->roster.silent_until(robot));
       if (is_lost) {
         say(std::format("no longer hears robot {}", robot));
       }
       return is_lost;
     });
-    const std::scoped_lock both{shared_->mutex};
     shared_->roster.set_heard(place_, ears(), now);
   }
 
@@ -236,6 +241,12 @@ void Team::tell_mission(team::MissionState state) {
   const double now = shared_->now();
   const std::scoped_lock lock{shared_->mutex};
   shared_->roster.set_mission(state, now);
+}
+
+void Team::tell_silence(std::optional<double> until) {
+  const double now = shared_->now();
+  const std::scoped_lock lock{shared_->mutex};
+  shared_->roster.set_silence(until, now);
 }
 
 void Team::tell(std::string_view key, const Value& value) {

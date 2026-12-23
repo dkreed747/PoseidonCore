@@ -848,6 +848,8 @@ void serve(const Registry& loaded, const Library& library,
     now = clock.now();
     engine.tick(now);
     share(links, engine, happened);
+    links.tell_silence(
+        engine.silent_until().transform([&clock](double until) { return until + clock.start(); }));
     links.look_for_lost();
     put_on_record();
     if (state.behind() != behind) {

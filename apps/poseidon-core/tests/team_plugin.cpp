@@ -1,5 +1,6 @@
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,14 @@ class Follow : public poseidon::Action {
   poseidon::Out<double> valve_{this, "valve", "", poseidon::Ref{"example.valve"}};
 };
 
+std::string flies(std::optional<poseidon::team::MissionState> mission) {
+  using enum poseidon::team::MissionState;
+  if (mission == Recovering) {
+    return ", recovering";
+  }
+  return mission == Running ? ", running" : ", not running";
+}
+
 class RollCall : public poseidon::Action {
  public:
   poseidon::Status on_tick(poseidon::TickContext& ctx) override {
@@ -26,7 +35,8 @@ class RollCall : public poseidon::Action {
     for (const poseidon::team::Peer& peer : peers_(ctx)) {
       all += " " + peer.name + (peer.role.empty() ? "" : " the " + peer.role);
       all += peer.path && peer.direct ? " in reach" : " out of reach";
-      all += peer.mission == poseidon::team::MissionState::Running ? ", running" : ", not running";
+      all += flies(peer.mission);
+      all += peer.speaks_in_s ? ", silent" : "";
     }
     if (all != said_) {
       std::cout << all << '\n' << std::flush;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 
 #include "poseidon/link.hpp"
@@ -12,7 +13,8 @@ double cost_of(std::uint8_t step);
 class Neighbour {
  public:
   bool hear(double now, const Capacity& can, std::uint8_t count);
-  [[nodiscard]] bool is_lost(double now, const Capacity& can) const;
+  [[nodiscard]] bool is_lost(double now, const Capacity& can,
+                             double silent_until = -std::numeric_limits<double>::infinity()) const;
   [[nodiscard]] double loss() const;
   [[nodiscard]] std::uint8_t step() const { return step_; }
 

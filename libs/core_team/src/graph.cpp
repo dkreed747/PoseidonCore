@@ -27,6 +27,12 @@ void Graph::set_mission(MissionState state, double now) {
   }
 }
 
+void Graph::set_silence(std::optional<double> until, double now) {
+  if (std::exchange(silent_until_, until) != until) {
+    renew(now);
+  }
+}
+
 bool Graph::set_heard(OwnLink link, const Ears& robots, double now) {
   links_[link].hears = robots;
   Ears best;
@@ -50,6 +56,8 @@ void Graph::renew(double now) {
   Told& own = told_.at(number_);
   own.written = now;
   ++own.sequence;
+  own.beacon.silence =
+      silent_until_.transform([now](double until) { return code_silence(until - now); });
 }
 
 bool Graph::take(std::uint8_t from, const Item& item, Beacon beacon, double written) {
@@ -78,6 +86,14 @@ ValueId Graph::id_of(std::uint8_t source, const Told& told) {
   return {.source = source, .run = told.run, .sequence = told.sequence, .topic = kBeaconTopic};
 }
 
+Item Graph::item_of(std::uint8_t source, const Told& told, double now) {
+  return {.id = id_of(source, told),
+          .hops = told.hops,
+          .age = code_age(now - told.written),
+          .part = {},
+          .content = encode(told.beacon)};
+}
+
 bool Graph::is_needed(OwnLink link, std::uint8_t source, const Told& told) const {
   return std::ranges::any_of(in_force_, [&](std::uint8_t robot) {
     if (robot == number_ || robot == source || robot == told.from) {
@@ -90,28 +106,29 @@ bool Graph::is_needed(OwnLink link, std::uint8_t source, const Told& told) const
   });
 }
 
-BeaconsToSend Graph::to_send(OwnLink link, double now) {
+Item Graph::own(double now) {
   constexpr double kRenewedAfter = 1;
-  if (now - told_.at(number_).written >= kRenewedAfter) {
+  const Told& told = told_.at(number_);
+  if (now - told.written >= kRenewedAfter) {
     renew(now);
   }
+  return item_of(number_, told, now);
+}
+
+BeaconsToSend Graph::to_send(OwnLink link, double now) {
   const auto& passed_on = links_[link].passed_on;
   BeaconsToSend beacons;
   for (const auto& [source, told] : told_) {
     const bool is_own = source == number_;
+    Item item = is_own ? own(now) : item_of(source, told, now);
     const auto passed = passed_on.find(source);
-    const bool is_done =
-        told.hops == 0 ||
-        (passed != passed_on.end() && std::get<ValueId>(passed->second.id) == id_of(source, told));
+    const bool is_passed_on =
+        passed != passed_on.end() && std::get<ValueId>(passed->second.id) == id_of(source, told);
+    const bool is_done = told.hops == 0 || (is_passed_on && !told.beacon.silence);
     if (is_done && !is_own) {
       continue;
     }
-    const bool is_for_somebody = is_own || is_needed(link, source, told);
-    Item item{.id = id_of(source, told),
-              .hops = told.hops,
-              .age = code_age(now - told.written),
-              .part = {},
-              .content = encode(told.beacon)};
+    const bool is_for_somebody = is_own || (!is_passed_on && is_needed(link, source, told));
     const bool is_news = passed == passed_on.end() || passed->second.content != item.content;
     std::vector<Item>& wanted = is_news ? beacons.news : beacons.repeats;
     (is_for_somebody ? wanted : beacons.spare).push_back(std::move(item));
@@ -128,6 +145,11 @@ const Beacon* Graph::told_by(std::uint8_t robot) const {
   return told == told_.end() ? nullptr : &told->second.beacon;
 }
 
+bool Graph::passes_on(std::uint8_t robot) const {
+  const Beacon* told = told_by(robot);
+  return robot == number_ || told == nullptr || !told->silence;
+}
+
 void Graph::find_ways() {
   in_force_ = {number_};
   std::map<std::uint8_t, Ears> heard_by;
@@ -136,7 +158,7 @@ void Graph::find_ways() {
     next.pop_back();
     for (const auto& [speaker, ear] : told_.at(hearer).beacon.hears) {
       heard_by[speaker].emplace(hearer, ear);
-      if (told_.contains(speaker) && in_force_.insert(speaker).second) {
+      if (passes_on(hearer) && told_.contains(speaker) && in_force_.insert(speaker).second) {
         next.push_back(speaker);
       }
     }
@@ -145,6 +167,9 @@ void Graph::find_ways() {
   std::set<std::pair<double, std::uint8_t>> open{{0, number_}};
   while (!open.empty()) {
     const std::uint8_t speaker = open.extract(open.begin()).value().second;
+    if (!passes_on(speaker)) {
+      continue;
+    }
     const Way way = ways_.at(speaker);
     for (const auto& [hearer, ear] : heard_by[speaker]) {
       const bool is_first_hop = speaker == number_;

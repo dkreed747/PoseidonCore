@@ -125,6 +125,7 @@ class Engine final {
   [[nodiscard]] std::string role() const {
     return mission_.phase == Phase::Mission ? tree_->role : "";
   }
+  [[nodiscard]] std::optional<double> silent_until() const;
   [[nodiscard]] bool active() const { return mission_.phase != Phase::Idle; }
 
   [[nodiscard]] std::vector<Latest> world_in_order_of_declared_keys() const {

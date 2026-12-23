@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -45,10 +46,12 @@ class Graph {
   explicit Graph(const Self& self);
 
   void set_mission(MissionState state, double now);
+  void set_silence(std::optional<double> until, double now);
   bool set_heard(OwnLink link, const Ears& robots, double now);
   bool take(std::uint8_t from, const Item& item, Beacon beacon, double written);
   bool forget(std::uint8_t robot);
 
+  [[nodiscard]] Item own(double now);
   [[nodiscard]] BeaconsToSend to_send(OwnLink link, double now);
   void sent(OwnLink link, const Item& item);
 
@@ -70,7 +73,9 @@ class Graph {
   };
 
   static ValueId id_of(std::uint8_t source, const Told& told);
+  static Item item_of(std::uint8_t source, const Told& told, double now);
   void renew(double now);
+  [[nodiscard]] bool passes_on(std::uint8_t robot) const;
   void find_ways();
   [[nodiscard]] bool is_needed(OwnLink link, std::uint8_t source, const Told& told) const;
 
@@ -78,6 +83,7 @@ class Graph {
   std::map<std::uint8_t, Told> told_;
   std::map<OwnLink, Link> links_;
   std::set<std::uint8_t> in_force_;
+  std::optional<double> silent_until_;
   Ways ways_;
 };
 

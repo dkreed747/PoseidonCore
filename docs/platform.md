@@ -437,6 +437,12 @@ links:
 - A mission reads the team from the key `team.peers`: each robot's number, ID, name and role, how long it
   has been silent, the path to it and what it flies. It is the Core's own key, so the platform file
   cannot have an entry `team`. How to read it: `docs/site/guide/team.rst`.
+- A mission can make the robot silent, with the node `StaySilent`: its links send nothing and go on hearing.
+  The Core says `goes silent for 600 s at most, and only listens`, and the other Cores `robot 3 goes silent for
+  612 s at most, and only listens`, as the time is rounded up on the way. They keep it in reach and send nothing
+  through it. **This is not a switch for the radio.** The Core hands out no frames, and that is all: a modem may
+  answer pings, and the link `zenoh` keeps its connections alive. Clients of the API still get their answers.
+  True radio silence is the platform's job, as the emergency stop is.
 - Every frame has the robot's name and role, and each key its plugins mark as `shared` that is younger
   than its max age, as many as fit. What does not fit goes in the next one. A key that fits in no frame
   is named once in the log, so a link with small frames carries little yet (#171).
