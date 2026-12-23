@@ -54,7 +54,7 @@ The nodes that come with the Core
 Type                      Ports, with their defaults            Does
 ========================  ====================================  ============================================
 ``GlobalMoveToWaypoint``  ``target``, ``depth``, ``speed`` 1,   Drives there. Succeeds within ``radius``
-                          ``radius`` 2
+                          ``radius`` 2, ``yaw``                 and, given a ``yaw``, facing that way
 ``LocalMoveToWaypoint``   The same                              The same, with ``target`` in metres
 ``GlobalDrift``           ``center``, ``radius``, ``depth``,    Drifts in the area, and drives back when the
                           ``speed`` 1                           current has carried it out. Never ends
@@ -85,6 +85,15 @@ and come up after it. Each ``MoveToWaypoint`` is done within 1 m of its depth.
 A ``Global`` node takes a place as latitude and longitude, and a ``Local`` one as metres north and east. A
 ``Global`` one needs a platform that knows where on the Earth it is. The simulator does when its platform
 file has a ``geo_origin``.
+
+A ``yaw`` is the way the vehicle faces when it is there, and may be left out. It stops and turns, which takes
+a vehicle that can turn on the spot. A current carries it meanwhile, and it drives back when it has left the
+``radius``. So in a current give it a wider one. This leg ends facing east:
+
+.. code-block:: yaml
+
+   type: LocalMoveToWaypoint
+   ports: { target: { north: 40, east: 20 }, depth: 3, radius: 5, yaw: 1.571 }
 
 To hold a place under water with a torpedo, take a ``Loiter``. Under a ``Drift`` it floats up when it stops, and
 dives again.

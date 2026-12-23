@@ -1,4 +1,3 @@
-// The behavior on its own, with a vehicle that is only numbers.
 #include <gtest/gtest.h>
 
 #include "../src/behaviors.cpp"  // NOLINT(bugprone-suspicious-include): the nodes are private to it
@@ -9,7 +8,6 @@ using poseidon::NodeTest;
 
 // docs: behavior
 struct MoveToWaypointNode : testing::Test {
-  // At the origin on the surface, pointing north. It can turn on the spot.
   MoveToWaypointNode() {
     node.set("position", LocalPosition2D{.north = 0, .east = 0});
     node.set("vehicle_yaw", 0);
@@ -41,6 +39,20 @@ TEST_F(MoveToWaypointNode, CommandsNothingOnceThePositionIsLost) {
   EXPECT_FALSE(node.wrote("speed_setpoint"));
 }
 // docs: end behavior
+
+TEST_F(MoveToWaypointNode, DrivesAfterATargetThatMovesAwayWhileItTurns) {
+  node.set("yaw", 3);
+  for (int move = 0; move < 3; ++move) {
+    node.set("target", LocalPosition2D{.north = 0.5});
+    EXPECT_EQ(node.tick(), Status::Running);
+    EXPECT_DOUBLE_EQ(node.get<double>("yaw_setpoint"), 3);
+    EXPECT_DOUBLE_EQ(node.get<double>("speed_setpoint"), 0);
+    node.set("target", LocalPosition2D{.north = 20});
+    EXPECT_EQ(node.tick(), Status::Running);
+    EXPECT_DOUBLE_EQ(node.get<double>("yaw_setpoint"), 0);
+    EXPECT_GT(node.get<double>("speed_setpoint"), 0);
+  }
+}
 
 TEST_F(MoveToWaypointNode, AYawInDegreesIsRefusedAndNotMisread) {
   EXPECT_EQ(direction(Value{90.0}), "in radians, from -2 pi to 2 pi");
