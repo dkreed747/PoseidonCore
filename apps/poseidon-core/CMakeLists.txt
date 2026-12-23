@@ -9,6 +9,13 @@ add_test(NAME poseidon_core_refuses_a_bad_plugin COMMAND poseidon-core)
 set_tests_properties(poseidon_core_refuses_a_bad_plugin PROPERTIES WILL_FAIL TRUE
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:stale_plugin>")
 
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/escape/evil.yaml
+  "poseidon: 1\ntree: evil\nblackboard: { leg: \"a\\x1b[2J\" }\nroot: { type: Sequence }\n")
+add_test(NAME poseidon_core_logs_no_control_character COMMAND poseidon-core)
+set_tests_properties(poseidon_core_logs_no_control_character PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_standard>;POSEIDON_TREES=${CMAKE_CURRENT_BINARY_DIR}/escape"
+  PASS_REGULAR_EXPRESSION "which 'a.x1b.2J' is not")
+
 set(sighting ${CMAKE_CURRENT_BINARY_DIR}/sighting)
 file(WRITE ${sighting}/mission.yaml
   "poseidon: 1\ntree: pass\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 80, east: 0 }, depth: 0 } }\n")

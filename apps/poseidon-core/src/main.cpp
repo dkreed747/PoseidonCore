@@ -31,6 +31,7 @@
 #include "poseidon/core/authority.hpp"
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/loader.hpp"
+#include "poseidon/core/engine/terminal.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/library.hpp"
 #include "poseidon/core/restart_record.hpp"
@@ -837,6 +838,8 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
 // The plugin directory: see plugin_folder.
 // The tree library is $POSEIDON_TREES, or /var/lib/poseidon/trees.
 int main(int argc, char** argv) {
+  const ControlsEscaped output{std::cout};
+  const ControlsEscaped errors{std::cerr};
   try {
     std::cout << "poseidon-core " << version() << '\n';
     const std::span<char*> paths = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
