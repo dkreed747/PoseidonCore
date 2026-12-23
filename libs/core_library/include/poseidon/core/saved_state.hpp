@@ -27,6 +27,7 @@ namespace poseidon {
 class SavedState {
  public:
   static constexpr int kMostRestarts = 3;
+  static constexpr int kLeftIdle = kMostRestarts + 1;
   static constexpr double kSteadySeconds = 3600;
   static constexpr std::size_t kMostRead = 64;
   using Seconds = std::chrono::duration<double>;
@@ -41,9 +42,7 @@ class SavedState {
   ~SavedState() = default;
 
   [[nodiscard]] const Mission& interrupted() const { return interrupted_; }
-  [[nodiscard]] const std::string& idle_since() const { return idle_since_; }
   void keep(Mission flying, double uptime);
-  void keep_idle(const std::string& why);
   [[nodiscard]] std::uint64_t next_start() const;
   void count_start(std::uint64_t start);
   bool settle(Seconds patience);
@@ -106,7 +105,6 @@ class SavedState {
   std::map<std::string, std::string> read_;
   Seconds left_for_request_ = std::chrono::years{1};
   Mission interrupted_;
-  std::string idle_since_;
 
   std::mutex mutex_;
   std::condition_variable_any changed_;
