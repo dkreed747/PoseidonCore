@@ -35,6 +35,8 @@ TEST(Triton, EveryRequestHasItsLabelItsHeaderAndItsReply) {
     if (request) {
       const msg::Operation& label = message.options().GetExtension(msg::operation);
       EXPECT_NE(label.key(), "") << name;
+      EXPECT_FALSE((label.key() + "/").starts_with("team/")) << name << ": kept for shared values";
+      EXPECT_FALSE(label.key().contains('*')) << name << ": would take the keys of others";
       EXPECT_GT(label.request_max(), 0) << name;
       EXPECT_TRUE(keys.insert(label.key()).second) << name << ": two operations on one key";
     }

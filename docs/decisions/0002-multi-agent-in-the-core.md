@@ -30,7 +30,7 @@ flowchart LR
 | Q1 | Where it lives | Core components. Protocol in Triton, so any participant can speak it |
 | Q2 | Who writes shared data | One owner per instance. Peers hold read-only, aged replicas |
 | Q3 | Many sources, one port | Keyed instances, as in DDS: source participant + instance key. A collection port delivers every instance in reach, tagged with source and age. Source filter on the binding. A node picks one if needed |
-| Q4 | What a peer is | A participant: `poseidon/<participant_id>/v1/`, with a `kind` and capabilities. Non-Core participants serve a minimum subset |
+| Q4 | What a peer is | A participant: `poseidon/<participant_id>/v1/`, with a role from its mission and abilities that the Core works out (ADR 0021). Non-Core participants serve a minimum subset |
 | Q5 | Multi-hop | The Core builds the participant graph from beacons and passes values on, below the tree (ADR 0019) |
 | Q6 | What a link exposes | Capacity only: throughput and latency, with loss counted in, and last heard (ADR 0019 row 24). Never the bearer |
 | Q7 | State or messages | Topics carry state only. Commanding a peer is a client API call under the peer's authority |
@@ -72,7 +72,7 @@ Need-to-know: relays see every packet, so it needs payload encryption to an audi
 
 | # | Change | Where |
 | --- | --- | --- |
-| 1 | `vehicle_id` becomes `participant_id`. Identity gains `kind` | ICD, glossary, identity profile |
+| 1 | `vehicle_id` becomes `participant_id`. Identity gained `kind`, which ADR 0021 replaced by the role in the mission | ICD, glossary, identity profile |
 | 2 | New terms | Glossary |
 | 3 | Reserve `team/**`, `StartMission` arguments, Core principals with a delegation chain | ICD |
 | 4 | Ports-only and state-only rules | Architecture |

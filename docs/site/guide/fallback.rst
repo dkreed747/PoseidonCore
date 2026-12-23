@@ -60,6 +60,7 @@ Write your own
 - **It must not need what has just failed.** It asks ``PlatformReady`` without a ``reserve``: with the
   mission's own, it would fail at once.
 - Keep it short and simple. It may use saved subtrees.
+- While it flies, the robot has the ``role`` that this tree gives, or none, and not the failed mission's.
 - One that is refused stops the Core before the mission flies.
 
 Next: :doc:`refusals`.

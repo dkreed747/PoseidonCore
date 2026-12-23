@@ -66,7 +66,8 @@ class Flight {
   msg::ChangeEventBatch record(const std::vector<Event>& events);
   // As of the last tick.
   [[nodiscard]] const msg::Summary& summary() const { return summary_; }
-  // The summary, and the status of every node a reader of all the events so far would know.
+  // The summary, the role of the tree that flies, and the status of every node a reader of all the
+  // events so far would know.
   void show(msg::GetMissionStateReply& reply) const;
 
  private:
@@ -76,7 +77,11 @@ class Flight {
     bool leaf;                                              // a behavior: a node without children
     msg::NodeStatus status = msg::NODE_STATUS_UNSPECIFIED;  // as the events told it, if they did
   };
-  static std::vector<Shown> shape_of(const Tree& tree);
+  struct Shape {
+    std::string role;
+    std::vector<Shown> nodes;
+  };
+  static Shape shape_of(const Tree& tree);
   Taken start(Engine& engine, Start& wanted);
   Taken edit(Engine& engine, Edit& wanted);
   static Taken stop(Engine& engine);
@@ -86,9 +91,9 @@ class Flight {
   void note(const PhaseChanged& changed);
   void note(msg::MissionState state, msg::MissionCause cause);
 
-  std::array<std::vector<Shown>, 2> shapes_;  // of the mission, of the fallback tree
-  std::vector<Shown> edited_;  // of the mission once the engine reports the edit it has taken
-  std::size_t told_ = 0;       // which of shapes_ the events are of
+  std::array<Shape, 2> shapes_;  // of the mission, of the fallback tree
+  Shape edited_;                 // of the mission once the engine reports the edit it has taken
+  std::size_t told_ = 0;         // which of shapes_ the events are of
   msg::Summary summary_;
   msg::ChangeEventBatch batch_;  // the events since the last tick
   std::string commander_;        // the principal whose command last changed the mission
