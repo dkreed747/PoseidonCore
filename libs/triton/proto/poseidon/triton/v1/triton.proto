@@ -593,7 +593,7 @@ message GetMissionStateReply {
   // the file has none, or nothing flies. It gives no rights: who may command is another matter.
   string role = 6;
   // Once a restart of the Core has interrupted a mission, and until one starts: which mission, and
-  // that the fallback tree took over, or waits for a slow disk and will fly by itself, or why the
+  // that the fallback tree took over, or waits for telemetry and will fly by itself, or why the
   // Core stayed idle. For a person to read: summary.state tells FAILED, it took over, from IDLE.
   // Empty: no such restart, or the Core does not know of one, for it keeps no record without a
   // `state` folder.

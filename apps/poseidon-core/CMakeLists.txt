@@ -201,9 +201,10 @@ file(WRITE ${hung}/loop.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: unmakeable.yaml, state: . }\n")
 add_test(NAME poseidon_core_runs_out_of_restarts COMMAND sh -c
   "echo '0 route' > ${hung}/interrupted; for n in 1 2 3; do $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; test $? -eq 134 || exit 1; done; timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; test $? -eq 124")
-add_test(NAME poseidon_core_counts_before_it_flies COMMAND sh -c
-  "echo '0 route' > ${hung}/interrupted; rm -f ${hung}/saving.new; mkfifo ${hung}/saving.new; timeout -s KILL 4 $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; ended=$?; rm ${hung}/saving.new; test $ended -eq 124 -o $ended -eq 137")
-set_tests_properties(poseidon_core_runs_out_of_restarts poseidon_core_counts_before_it_flies
+add_test(NAME poseidon_core_flies_uncounted_on_a_hung_disk COMMAND sh -c
+  "echo '0 route' > ${hung}/interrupted; rm -f ${hung}/saving.new; mkfifo ${hung}/saving.new; timeout -s KILL 6 $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; ended=$?; rm ${hung}/saving.new; test $ended -eq 134")
+set_tests_properties(poseidon_core_runs_out_of_restarts
+  poseidon_core_flies_uncounted_on_a_hung_disk
   PROPERTIES TIMEOUT 60 RESOURCE_LOCK api_port
   ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins;POSEIDON_TREES=${hung}/trees;ZENOH_CONFIG=${hung}/core.json5")
 
