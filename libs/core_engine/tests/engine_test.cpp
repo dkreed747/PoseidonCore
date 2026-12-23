@@ -203,6 +203,18 @@ struct Lead : Decorator {
     return ctx.tick_child(0);
   }
 };
+// Runs its child until the platform is further out than 0.15 metres. Then it commands 0 itself.
+struct Leash : Decorator {
+  Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
+  In<double> pos{this, "pos", "metres", Ref{"example.pos"}};
+  Status tick(TickContext& ctx) override {
+    if (pos(ctx) < 0.15) {
+      return ctx.tick_child(0);
+    }
+    speed.set(ctx, 0);
+    return Status::Running;
+  }
+};
 // True once the platform is further out than `limit`: stands for a battery that got low.
 struct Past : Condition {
   In<double> limit{this, "limit", "metres"};
@@ -277,6 +289,7 @@ Registry make_registry(Platform& platform) {
   registry.add<Survey>("Survey", "");
   registry.add<Nudge>("Nudge", "");
   registry.add<Lead>("Lead", "");
+  registry.add<Leash>("Leash", "");
   registry.add<Past>("Past", "");
   registry.add<Lines>("Lines", "");
   registry.add<Raise>("Raise", "");
@@ -713,6 +726,21 @@ TEST_F(EngineTest, ALiveEditLeavesACommandWithTheNodeThatHasIt) {
   EXPECT_EQ(platform.speed, 2.0);
 }
 
+TEST_F(EngineTest, ALiveEditThatMovesAPortToAnotherKeyGivesTheCommandUp) {
+  const std::map<std::string, Type, std::less<>> keys{{"other", Type::Float}};
+  const auto led = [](std::map<std::string, Binding, std::less<>> ports) {
+    return named(1, node("Parallel", {},
+                         {named(2, node("Lead", std::move(ports), {named(3, fixed("running"))})),
+                          named(4, nudge(2, 2))}));
+  };
+  start(led({}), keys);
+  tick();
+  ASSERT_TRUE(engine.edit(compiled(led({{"speed", Ref{"other"}}}), keys)));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_FALSE(faulted("cannot command key"));
+  EXPECT_EQ(platform.speed, 2.0);
+}
+
 // Surveys at 1 m/s until the platform is too far out, in tick 3. Then the first branch takes over,
 // at 3 m/s, while the survey still runs.
 NodeDef survey_until_low() {
@@ -735,6 +763,45 @@ TEST_F(EngineTest, ABranchThatPreemptsTakesTheCommandOver) {
   EXPECT_EQ(faults(), std::vector<std::string>{stopped});
   tick();  // the new one writes nothing, and the stop of the old one took nothing away
   EXPECT_EQ(platform.speed, 3.0);
+}
+
+TEST_F(EngineTest, ABranchThatEndsLeavesTheCommandWithTheNodeThatRunsOn) {
+  const NodeDef once = node("Drive", {{"runs", false}});  // writes in every tick, and ends
+  const NodeDef lost = node("Sequence", {}, {once, fixed("failure")});
+  for (const auto& [type, step] : {std::pair{"Sequence", once}, {"Fallback", lost}}) {
+    const auto behind = [&](std::vector<NodeDef> children) {
+      return node(type, {{"memory", false}},
+                  {step, node("Parallel", {{"failures", 1}}, std::move(children))});
+    };
+    for (const auto& children :
+         {std::vector{nudge(1, 1), nudge(2, 2)}, std::vector{nudge(2, 2), nudge(1, 1)}}) {
+      events.clear();
+      start(behind(children));
+      EXPECT_EQ(tick(), Status::Running);
+      EXPECT_FALSE(faulted("cannot command key"));
+      EXPECT_EQ(tick(), Status::Failure);
+      EXPECT_TRUE(faulted("cannot command key"));
+    }
+    // The age is that of the node's own command, not of the step's.
+    events.clear();
+    start(behind({nudge(1, 1, 100), nudge(2, 5)}));
+    for (int ticks = 0; ticks < 5; ++ticks) {
+      EXPECT_EQ(tick(), Status::Running);
+    }
+    EXPECT_FALSE(faulted("cannot command key"));
+    EXPECT_EQ(platform.speed, 2.0);
+  }
+}
+
+TEST_F(EngineTest, ANodeThatCommandsInsteadOfTickingItsChildTakesTheCommandOver) {
+  start(node("Leash", {}, {go_to(5)}));
+  tick();
+  tick();
+  EXPECT_EQ(platform.speed, 1.0);
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.speed, 0.0);
+  EXPECT_EQ(faults(), std::vector<std::string>{
+                          std::format("1 stop {}", std::to_underlying(StopReason::Preempted))});
 }
 
 TEST_F(EngineTest, ABranchThatPreemptsUnderAParallelLeavesNothingToASibling) {
