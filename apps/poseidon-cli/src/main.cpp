@@ -23,6 +23,7 @@
 #include <span>
 #include <stdexcept>
 #include <stop_token>
+#include <streambuf>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -508,8 +509,9 @@ int types(Cli& cli, Args /*args*/) {
       std::cout << "  " << symbol << '\n';
     }
     for (const poseidon::FieldSpec& field : type.fields) {
-      std::cout << std::format("  {} {} = {}\n", field.name, type_name(field.type),
-                               to_text(field.fallback));
+      const bool required = !coerce(poseidon::Record{}, Type::structure(name, {field}));
+      std::cout << std::format("  {} {}{}\n", field.name, type_name(field.type),
+                               required ? ", required" : " = " + to_text(field.fallback));
     }
   }
   return 0;
@@ -695,11 +697,13 @@ Value merged(const Value& written, const Value& now) {
   if (fields == nullptr || held == nullptr) {
     return written;
   }
-  poseidon::Record whole = *held;
-  for (poseidon::Field& field : whole) {
-    const auto given = std::ranges::find(*fields, field.name, &poseidon::Field::name);
-    if (given != fields->end()) {
-      field.value = merged(given->value, field.value);
+  poseidon::Record whole = *fields;
+  for (const poseidon::Field& field : *held) {
+    const auto given = std::ranges::find(whole, field.name, &poseidon::Field::name);
+    if (given == whole.end()) {
+      whole.push_back(field);
+    } else {
+      given->value = merged(given->value, field.value);
     }
   }
   return whole;
@@ -761,14 +765,12 @@ msg::PortBinding binding(const Catalog& catalog, const std::string& node, std::s
   if (const auto* key = std::get_if<poseidon::Ref>(&*read)) {
     binding.set_key(key->key);
   } else if (const auto* literal = std::get_if<Value>(&*read)) {
-    auto wanted = coerce(*literal, *type);
+    const bool partial = now != nullptr && in_part(*literal, *type);
+    const auto wanted = coerce(partial ? completed(*literal, bound, *type) : *literal, *type);
     if (!wanted) {
       throw refusal(wanted.error());
     }
-    if (now != nullptr && in_part(*literal, *type)) {
-      wanted = coerce(completed(*literal, bound, *type), *type);
-    }
-    poseidon::triton::to_wire(wanted.value(), *type, *binding.mutable_literal());
+    poseidon::triton::to_wire(*wanted, *type, *binding.mutable_literal());
   }
   return binding;
 }
@@ -1026,6 +1028,45 @@ int run(const Command& command, std::string principal, const std::string& wanted
   }
 }
 
+std::string controls_escaped(std::string_view text) {
+  std::string shown;
+  for (const char each : text) {
+    const auto byte = static_cast<unsigned char>(each);
+    const bool ascii_control = (byte < 0x20 && each != '\n' && each != '\t') || byte == 0x7f;
+    const bool latin_control = byte >= 0x80 && byte < 0xa0 && shown.ends_with('\xc2');
+    if (latin_control) {
+      shown.pop_back();
+    }
+    shown += ascii_control || latin_control ? std::format("\\x{:02x}", byte) : std::string{each};
+  }
+  return shown;
+}
+
+class ControlsEscaped : public std::streambuf {
+ public:
+  explicit ControlsEscaped(std::ostream& out) : out_{&out}, to_{out.rdbuf(this)} {}
+  ~ControlsEscaped() override { out_->rdbuf(to_); }
+  ControlsEscaped(const ControlsEscaped&) = delete;
+  ControlsEscaped& operator=(const ControlsEscaped&) = delete;
+  ControlsEscaped(ControlsEscaped&&) = delete;
+  ControlsEscaped& operator=(ControlsEscaped&&) = delete;
+
+ private:
+  std::streamsize xsputn(const char* text, std::streamsize size) override {
+    const std::string shown = controls_escaped({text, static_cast<std::size_t>(size)});
+    const auto length = static_cast<std::streamsize>(shown.size());
+    return to_->sputn(shown.data(), length) == length ? size : 0;
+  }
+  int_type overflow(int_type next) override {
+    const char each = traits_type::to_char_type(next);
+    return xsputn(&each, 1) == 1 ? next : traits_type::eof();
+  }
+  int sync() override { return to_->pubsync(); }
+
+  std::ostream* out_;
+  std::streambuf* to_;
+};
+
 }  // namespace
 
 // poseidon [--core <name|id>] [--as <name>] <command> [<argument>...]
@@ -1034,6 +1075,8 @@ int run(const Command& command, std::string principal, const std::string& wanted
 // Zenoh is configured by the file $ZENOH_CONFIG names. Exits 0 when the command was done, 1 when
 // it was not, 2 when it was not a command.
 int main(int argc, char** argv) {
+  const ControlsEscaped output{std::cout};
+  const ControlsEscaped errors{std::cerr};
   const std::span<char*> words = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
   std::vector<std::string> args{words.begin(), words.end()};
   std::string wanted;

@@ -843,8 +843,34 @@ root: { type: Dash, ports: { target: [1, 2, 3], speed: $speed } }
             Errors{"node 1/1/1 (Dash): port 'speed' is required"});
   EXPECT_EQ(flown("{ type: Go }").error(), Errors{"node 1/1 (Dash): port 'target' is required"});
   EXPECT_EQ(flown("{ type: Typo }").error(), Errors{"node 1/1 (Go): no port 'sped'"});
-  // An output that nobody takes holds nothing, for a node inside that reads it too.
-  EXPECT_EQ(flown("{ type: Back }").error(), Errors{"node 1/1 (Dash): port 'speed' is required"});
+  EXPECT_EQ(flown("{ type: Back }").error(),
+            Errors{"key 'Back#1.speed' is read but never written"});
+}
+
+TEST(Subtree, ReadsItsOwnOutputWhereTheUseLeavesItOut) {
+  const Registry registry = make_registry();
+  const Library library = library_of({R"(poseidon: 1
+tree: Shows
+interface: { outputs: { seen: bool, told: bool } }
+root:
+  type: Sequence
+  children:
+    - { type: GoTo, ports: { target: [], done: $seen } }
+    - { type: GoTo, ports: { target: [], done: $told } }
+    - { type: Sequence, ports: { memory: $seen }, children: [{ type: GoTo, ports: { target: [] } }] }
+)"});
+  for (const char* use : {"{ type: Shows }", "{ type: Shows, ports: { seen: ~ } }"}) {
+    const auto mission =
+        expand(*from_yaml(std::string{"poseidon: 1\ntree: trip\nroot: "} + use), library, registry);
+    ASSERT_TRUE(mission.has_value()) << mission.error().front();
+    EXPECT_TRUE(compile(*mission, registry).has_value());
+    ASSERT_EQ(mission->keys.size(), 1);
+    const Binding seen = Ref{mission->keys.begin()->first};
+    const auto& nodes = mission->root.children.at(0).children;
+    EXPECT_TRUE(nodes.at(0).ports.at("done") == seen);
+    EXPECT_TRUE(nodes.at(1).ports.at("done") == Binding{Unbound{}});
+    EXPECT_TRUE(nodes.at(2).ports.at("memory") == seen);
+  }
 }
 
 // Fourteen subtrees, each using the next twice, is 2^14 nodes from a handful of small files.

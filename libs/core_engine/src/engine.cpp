@@ -33,10 +33,12 @@ class Engine::Context final : public CompositeContext {
   [[nodiscard]] Reading input(std::size_t port) const override {
     const Tree::Bound& bound = node_->ports.at(port);
     const auto* slot = std::get_if<std::size_t>(&bound);
-    if (slot == nullptr) {
+    const auto* peer = std::get_if<PeerKey>(&bound);
+    if (slot == nullptr && peer == nullptr) {
       return {.stored = std::get_if<Stored>(&bound)};  // a literal, which the compiler has checked
     }
-    const Reading reading = engine_->board_.read(*slot);
+    const Reading reading = peer == nullptr ? engine_->board_.read(*slot)
+                                            : engine_->followed_.at(*peer).slot.read(now());
     const Port& spec = node_->manifest->ports.at(port);
     if (const std::string_view wanted =
             reading.stored != nullptr ? unmet(spec, reading.stored->value()) : "";
@@ -81,8 +83,32 @@ class Engine::Context final : public CompositeContext {
       fault(what());
     }
   }
+  void report() {
+    if (auto missed = missed_peer()) {
+      engine_->missed_ = Fault{.node = index_, .what = std::move(*missed)};
+    } else {
+      fault(what());
+    }
+  }
 
  private:
+  [[nodiscard]] std::optional<std::string> missed_peer() const {
+    try {
+      throw;
+    } catch (const NoValue& none) {
+      const auto peer = none.key() == nullptr ? std::nullopt : peer_key(none.key()->name);
+      if (!peer) {
+        return std::nullopt;
+      }
+      if (engine_->followed_.at(*peer).slot.value) {
+        return none.what();
+      }
+      return std::format("heard no '{}' from a robot with the role '{}'", peer->key, peer->role);
+    } catch (...) {
+      return std::nullopt;
+    }
+  }
+
   Engine* engine_;
   std::size_t index_;
   const Tree::Node* node_;
@@ -264,6 +290,7 @@ void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why) {
   live_ = std::move(live);
   tree_ = std::move(tree);
   board_.open(tree_.keys);
+  follow_peers();
   started_.reset();
   enter(std::move(next), why);
   for (std::size_t index = 0; index < live_.size(); ++index) {
@@ -276,6 +303,7 @@ void Engine::enter(Mission next, Cause why) {
   mission_ = std::move(next);
   held_.clear();  // by nodes of the tree before
   if (!active()) {
+    followed_.clear();
     live_.clear();  // the nodes let go of what they hold, so that the next tree can have it
   }
 }
@@ -327,6 +355,7 @@ bool Engine::edit(Tree tree) {
   }
   tree_ = std::move(tree);
   live_ = std::move(live);
+  follow_peers();
   events_.emplace_back(Edited{});
   return true;
 }
@@ -360,6 +389,7 @@ std::optional<Status> Engine::tick(double now) {
       events_.emplace_back(Fault{.node = {}, .what = error.what()});
     }
   }
+  hear_peers();
 
   std::optional<Status> result;
   if (active()) {
@@ -370,7 +400,7 @@ std::optional<Status> Engine::tick(double now) {
       halt(0, StopReason::MissionStopped);
       result = Status::Failure;
     } else {
-      result = tick_node(0);
+      result = tick_root();
     }
     if (result == Status::Failure && !recovering) {
       left_ = progress();
@@ -396,6 +426,15 @@ std::optional<Status> Engine::tick(double now) {
   return result;
 }
 
+Status Engine::tick_root() {
+  missed_.reset();
+  const Status status = tick_node(0);
+  if (status == Status::Failure && missed_) {
+    events_.emplace_back(*missed_);
+  }
+  return status;
+}
+
 Status Engine::tick_node(std::size_t index) {
   Live& live = live_.at(index);
   if (live.status != Status::Running && live.ticked == board_.tick()) {
@@ -407,7 +446,7 @@ Status Engine::tick_node(std::size_t index) {
   try {
     status = live.node->tick(ctx);
   } catch (...) {
-    ctx.fault(what());
+    ctx.report();
     ctx.stop(StopReason::Completed);  // a throw ends the node like a failure does
   }
   for (const std::size_t child : tree_.nodes.at(index).children) {
@@ -525,6 +564,47 @@ void Engine::write(std::size_t slot, Value value) {
   const std::shared_ptr<const Stored> stored = board_.write(slot, std::move(value));
   events_.emplace_back(
       KeyWritten{.key = board_.slot(slot).key.name, .value = {stored, &stored->value()}});
+}
+
+void Engine::follow_peers() {
+  std::map<PeerKey, Followed> next;
+  for (const Tree::Node& node : tree_.nodes) {
+    for (const Tree::Bound& bound : node.ports) {
+      const auto* peer = std::get_if<PeerKey>(&bound);
+      if (peer == nullptr || next.contains(*peer)) {
+        continue;
+      }
+      if (auto known = followed_.extract(*peer)) {
+        next.insert(std::move(known));
+        continue;
+      }
+      Key key = board_.slot(board_.find(peer->key).value_or(0)).key;
+      key.name = peer->name();
+      next.emplace(*peer, Followed{.slot = Slot(std::move(key), Slot::Role::Telemetry)});
+    }
+  }
+  followed_ = std::move(next);
+}
+
+void Engine::hear_peers() {
+  for (auto& [peer, followed] : followed_) {
+    const std::vector<PeerValue> all = peers_ ? peers_(peer) : std::vector<PeerValue>{};
+    const auto newest = std::ranges::min_element(all, {}, &PeerValue::age);
+    Slot& slot = followed.slot;
+    if (newest == all.end()) {
+      slot.value.reset();
+      continue;
+    }
+    slot.value = newest->value;
+    slot.written = board_.now() - newest->age;
+    if (newest->arrival != followed.arrival || newest->source != slot.source) {
+      followed.arrival = newest->arrival;
+      slot.source = newest->source;
+      slot.tick = board_.tick();
+      events_.emplace_back(
+          KeyWritten{.key = slot.key.name, .value = {slot.value, &slot.value->value()}});
+    }
+  }
 }
 
 }  // namespace poseidon

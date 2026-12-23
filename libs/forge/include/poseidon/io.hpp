@@ -10,6 +10,10 @@
 
 namespace poseidon {
 
+// How the name of another robot's key starts in a mission: `$peer.<role>.<key>`. No Io, mission or
+// subtree can give a key of its own such a name.
+inline constexpr std::string_view kPeer = "peer.";
+
 // A world-scope key that platform I/O provides (telemetry) or consumes (command).
 struct Key {
   std::string name;  // e.g. "example.position"
@@ -18,7 +22,17 @@ struct Key {
   // How long a value stays in force after it was written. An older one reads as unset. A command
   // needs an end, or a tree that has stopped writing it would go on commanding.
   double max_age_s = std::numeric_limits<double>::infinity();
+  // Whether the other robots of the team get its values. A mission there reads the newest one of
+  // the robot with a role as `$peer.<role>.<name>`, where the Core has a shared key of that name
+  // too.
+  bool shared = false;
 };
+
+// The key, for the other robots too: `shared(telemetry("example.position", ...))`.
+inline Key shared(Key key) {
+  key.shared = true;
+  return key;
+}
 
 inline Key telemetry(std::string name, Type type, std::string description,
                      double max_age_s = std::numeric_limits<double>::infinity()) {

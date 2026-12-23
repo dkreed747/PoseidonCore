@@ -36,6 +36,11 @@ struct Say : Action {
   In<std::string> text{this, "text", "", std::string{}};
 };
 
+struct Tell : Action {
+  Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
+  Out<std::string> text{this, "text", ""};
+};
+
 struct Wait : Action {
   Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
   In<double> seconds{this, "seconds", "", 0.0};
@@ -56,6 +61,7 @@ Registry nodes() {
   add_composites(registry);
   registry.add<Leg>("Leg", "");
   registry.add<Say>("Say", "");
+  registry.add<Tell>("Tell", "");
   registry.add<Wait>("Wait", "");
   registry.add<Visit>("Visit", "");
   return registry;
@@ -406,13 +412,55 @@ TEST_F(TreesTest, TakesASubtreeWithKeysAwayAndNoneIn) {
   mission =
       save("tree: song\nroot: { type: Sequence, children: [{ type: Note }, { type: Leg }] }\n", 0);
   EXPECT_FALSE(change({}, 1, "Note"));
-  EXPECT_EQ(reply.header().message(),
-            "insert: a subtree with keys of its own cannot be inserted yet");
+  EXPECT_EQ(
+      reply.header().message(),
+      "the nodes of a subtree would share a new key, 'Note#4.text', which an edit cannot add "
+      "yet. If 'text' is an output of the node that you insert or set, bind it to a key of the "
+      "mission. If not, make the change in the mission's file and save it");
   const auto edit = change({"2"}, 0, "");
   if (!edit) {
     FAIL() << reply.header().message();
   }
   EXPECT_TRUE(edit->draft.whole.keys.contains("Note#2.text"));
+}
+
+TEST_F(TreesTest, SaysWhatToDoWithAnOutputThatItsSubtreeReadsAndAnEditLeavesOut) {
+  save(
+      "tree: Shows\ninterface: { outputs: { seen: string } }\nroot: { type: Sequence, children: [{ "
+      "type: Tell, ports: { text: $seen } }, { type: Say, ports: { text: $seen } }] }\n",
+      0);
+  mission = save(
+      "tree: song\nblackboard: { k: string }\nroot: { type: Sequence, children: [{ type: Shows, "
+      "ports: { seen: $k } }] }\n",
+      0);
+  const std::string bind =
+      "If 'seen' is an output of the node that you insert or set, bind it to a key of the mission";
+  for (const std::uint32_t flying : {std::uint32_t{0}, mission}) {
+    flown = flying;
+    msg::EditTreeRequest request;
+    request.set_library_id(mission);
+    request.set_base_revision(revision());
+    msg::SetPort& set = *request.add_ops()->mutable_set();
+    set.set_node("2");
+    set.mutable_binding()->set_port("seen");
+    reply.Clear();
+    EXPECT_FALSE(trees.edit(request, reply, flown));
+    EXPECT_TRUE(reply.header().message().contains("'Shows#2.seen'")) << reply.header().message();
+    EXPECT_TRUE(reply.header().message().contains(bind)) << reply.header().message();
+
+    EXPECT_FALSE(change({}, 1, "Shows"));
+    EXPECT_TRUE(reply.header().message().contains("'Shows#3.seen'")) << reply.header().message();
+
+    request.clear_ops();
+    msg::InsertNode& insert = *request.add_ops()->mutable_insert();
+    insert.set_parent("1");
+    insert.mutable_node()->set_type("Shows");
+    msg::PortBinding& bound = *insert.mutable_node()->add_ports();
+    bound.set_port("seen");
+    bound.set_key("k");
+    reply.Clear();
+    EXPECT_TRUE(trees.edit(request, reply, flown)) << reply.header().message();
+  }
 }
 
 TEST_F(TreesTest, CountsWhatAnEditSets) {

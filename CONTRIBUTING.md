@@ -55,6 +55,8 @@ Each PR gets fresh reviewers that see the code and the issue, not the implemente
 
 - A reviewer sends work back at most 3 times. A fourth goes to Devon.
 - Only a reviewer merges, never the implementer.
+- What a person can write works, is refused, or is named once at the start. A sentence in the docs
+  that it has no effect is none of the three.
 
 ## Classification
 

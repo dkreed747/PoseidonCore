@@ -399,6 +399,19 @@ TEST_F(CliTest, SetsOnlyTheFieldsNamed) {
                   .ends_with("\n1 Post sign={text: \"go\", at: {x: 5.0, y: 6.0}, next: ~}\n"));
 }
 
+TEST_F(CliTest, SetsOneOfTwoFieldsThatAreRequired) {
+  take();
+  EXPECT_TRUE(done("types").contains("\n  position marine.GeoPosition2D, required\n"));
+  EXPECT_TRUE(done("types").contains(
+      "struct marine.GeoPosition2D\n  latitude float, required\n  longitude float, required\n"));
+  done("insert demo 3 end GlobalMoveToWaypoint depth=0 'target={latitude: 41.5, longitude: -71}'");
+  EXPECT_TRUE(done("set demo 10 'target={latitude: 41.6}'")
+                  .ends_with(" target={latitude: 41.6, longitude: -71.0}\n"));
+  const auto [code, printed] = poseidon("set demo 10 'target={latitude: 41.7, longitud: 5}'");
+  EXPECT_EQ(code, 1);
+  EXPECT_TRUE(printed.contains("port 'target' holds a field 'longitud', not one of ")) << printed;
+}
+
 // A subtree is a node with a name, a path and a status, and an operator changes it as a whole.
 TEST_F(CliTest, WatchesASubtreeByNameAndSetsItThroughTheNodeThatUsesIt) {
   take();
@@ -493,6 +506,29 @@ TEST_F(CliTest, SavesAMissionAndStartsIt) {
                 .second.find("poseidon: auv1: refused, validation failed: "),
             0);
   EXPECT_EQ(poseidon("get slip").first, 1);
+}
+
+TEST_F(CliTest, PrintsNoControlCharacterOfWhatAnotherClientSaved) {
+  await("state", "idle");
+  std::filesystem::remove_all(CLI_DIR "/state/library");
+  core.reset();
+  core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+  take();
+  const std::string file = CLI_DIR "/state/evil.yaml";
+  std::ofstream{file} << R"(poseidon: 1
+tree: Evil
+interface:
+  inputs:
+    "deep\x1b[2J": { type: float, default: 1.0, description: "\x9b2J \xb0 \xdb" }
+root: { type: LocalLoiter, ports: { center: { north: 1, east: 1 }, depth: "$deep\x1b[2J" } }
+)";
+  done("save " + file);
+  const std::string nodes = done("nodes");
+  EXPECT_NE(nodes.find("\n  input deep\\x1b[2J float  \\x9b2J \u00b0 \u00db"), std::string::npos)
+      << nodes;
+  EXPECT_NE(done("tree Evil").find("depth=$deep\\x1b[2J\n"), std::string::npos);
+  EXPECT_EQ(done("get Evil").find('\x1b'), std::string::npos);
+  EXPECT_EQ(poseidon("tree '\x1b[2J'").second.find('\x1b'), std::string::npos);
 }
 
 // The steps of #148: a file is taken away, and its mission is not flown by its name again.
@@ -609,7 +645,7 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
                            "binds ports"),
               std::string::npos);
   }
-  const std::array<std::pair<const char*, const char*>, 26> refused{{
+  const std::array<std::pair<const char*, const char*>, 27> refused{{
       {"set hop 1 speed=-3",
        "poseidon: auv1: refused, validation failed: node 1 (LocalMoveToWaypoint): port "
        "'speed' must be a number above zero"},
@@ -651,6 +687,8 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
       {"set hop 9 speed=2", "poseidon: auv1: 'hop' has no node 9. `poseidon tree` has them"},
       {"insert demo 3 end Within 'band={hi: 2}'",
        "poseidon: auv1: port 'band' holds a field 'hi', not one of example.Band: low, high"},
+      {"insert demo 3 end GlobalMoveToWaypoint depth=0 'target={latitude: 41.5}'",
+       "poseidon: auv1: port 'target' field 'longitude' is required"},
       {"insert demo 3 end Within 'band={low: [}'", "poseidon: auv1: port 'band' is no value: "},
       {"insert demo 3 end Whitin value=1",
        "poseidon: auv1: no node type 'Whitin'. `poseidon nodes`"},
