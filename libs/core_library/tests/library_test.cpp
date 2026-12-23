@@ -672,20 +672,27 @@ struct LeftOutTest : LibraryTest {
     plugged.add<Sail>("Sail", "");
     MissionLibrary library{plugged, {}, &store};
     slow = library.save(leg("1")).value();
+    std::string other = leg("1");
+    other.replace(other.find("Leg"), 3, "Leg-2");
+    slow2 = library.save(other).value();
     trip = library
-               .save("poseidon: 1\ntree: trip\nblackboard: { wind: test.Wind }\nroot: { " +
-                     std::string{kUse} + " }\n")
+               .save(
+                   "poseidon: 1\ntree: trip\nblackboard: { wind: test.Wind }\n"
+                   "root: { type: Sequence, children: [{ " +
+                   std::string{kUse} + " }, { type: Leg-2, ports: { to: {} } }] }\n")
                .value();
   }
   void expect_kept() {
     const MissionLibrary next{plugged, {}, &store};
     EXPECT_NE(next.find(trip.key()), nullptr);
     EXPECT_NE(next.find(slow.key()), nullptr);
+    EXPECT_NE(next.find(slow2.key()), nullptr);
   }
 
   Registry plugged;
   FolderStore store{folder};
   Revision slow;
+  Revision slow2;
   Revision trip;
 };
 
@@ -696,6 +703,7 @@ TEST_F(LeftOutTest, ADeleteKeepsWhatItIsPinnedTo) {
   const auto deleted = library.remove("Leg");
   EXPECT_EQ(deleted.gone, std::vector{fast});
   EXPECT_EQ(deleted.pinned, (std::map<std::string, Revision>{{slow.key(), trip}}));
+  EXPECT_TRUE(library.remove("Leg-2").gone.empty());
   expect_kept();
 }
 
@@ -715,6 +723,29 @@ TEST_F(LeftOutTest, TheCutAtAStartKeepsWhatItIsPinnedTo) {
     store.put({.revision = tree, .text = other.file(tree), .over = {}});
   }
   EXPECT_EQ((MissionLibrary{registry, {}, &store}.list().size()), kMaxKept);
+  expect_kept();
+}
+
+// As with a link to a disk that is not mounted. An empty file would never be whole again.
+TEST_F(LeftOutTest, NothingGoesWhileAFileCannotBeOpened) {
+  std::filesystem::path file;
+  for (const auto& entry : std::filesystem::directory_iterator{folder}) {
+    if (entry.path().filename().string().starts_with("trip.")) {
+      file = entry.path();
+    }
+  }
+  const std::filesystem::path aside = folder.string() + ".aside";
+  std::filesystem::remove_all(aside);
+  std::filesystem::rename(file, aside);
+  std::filesystem::create_symlink(folder / "nowhere", file);
+  MissionLibrary library{registry, {}, &store};
+  try {
+    library.remove("Leg");
+    FAIL() << "deleted";
+  } catch (const NotNow& error) {
+    EXPECT_TRUE(std::string{error.what()}.starts_with("the file of " + trip.key()));
+  }
+  std::filesystem::rename(aside, file);
   expect_kept();
 }
 
