@@ -625,6 +625,22 @@ void add_columns(const Type& type, const std::string& name, std::vector<std::str
   }
 }
 
+void refuse_unwritable(const std::string& path) {
+  const bool is_new = !std::filesystem::exists(std::filesystem::symlink_status(path));
+  if (!std::ofstream{path, std::ios::app}) {
+    throw std::runtime_error("cannot write " + path);
+  }
+  if (is_new) {
+    std::filesystem::remove(path);
+  }
+}
+
+void flush(std::ofstream& file, const std::string& path) {
+  if (!file.flush()) {
+    throw std::runtime_error("cannot write " + path);
+  }
+}
+
 struct Recorder {
   Recorder(const Config& config, const Registry& registry) {
     if (const auto named = config.core.find("track"); named != config.core.end()) {
@@ -644,6 +660,7 @@ struct Recorder {
       track << ',' << column;
     }
     track << ",tree,node,behavior\n";
+    flush(track, path);
   }
   void add(const Tree& tree) { trees.push_back(tree); }
   void note(double now, const KeyWritten& written) {
@@ -669,8 +686,8 @@ struct Recorder {
         if (moved->from != Phase::Idle) {
           report(now, *moved);
         }
-      } else {
-        std::cerr << "fault at " << now << " s: " << std::get<Fault>(event).what << '\n';
+      } else if (const auto* fault = std::get_if<Fault>(&event)) {
+        std::cerr << "fault at " << now << " s: " << fault->what << '\n';
       }
     }
     track << now;
@@ -780,7 +797,7 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
       config.ios};
   const Fallback fallback = configure(engine, config, registry, library, platform);
   recorder.add(fallback.tree);
-  recorder.open(paths[1]);
+  refuse_unwritable(paths[1]);
   std::ofstream record{flown};
   record << "# What was flown, with the nodes of each subtree below the node that uses it, and "
             "paths for\n"
@@ -789,6 +806,8 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
   if (mission.wants_fallback && !fallback.tree.nodes.empty()) {
     record << "---\n" << to_yaml(fallback.def);
   }
+  flush(record, flown);
+  recorder.open(paths[1]);
 
   FlightClock clock{real_time};
   if (real_time) {
@@ -801,9 +820,7 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
     engine.tick(clock.now());
     clock.skip_missed(engine);
   }
-  if (!recorder.track.flush()) {
-    throw std::runtime_error(std::string{"cannot write "} + paths[1]);
-  }
+  flush(recorder.track, paths[1]);
   std::cout << "track in " << paths[1] << '\n';
   recorder.warn_unwritten();
   return recorder.succeeded;

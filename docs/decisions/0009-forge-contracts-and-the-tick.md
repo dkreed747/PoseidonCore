@@ -41,6 +41,7 @@ What the engine promises a node is `docs/semantics.md`. This is why.
 | 14 | Sequence and Fallback are one class, and `memory` defaults to true | They differ by one status. Without memory a list of waypoints restarts its first leg forever |
 | 14a | **D** `Parallel` has `memory` too. With false it ticks every child in every tick and counts only what they return in it. Dec 23 | With memory a check beside a drive is asked until it has answered once, and may stop holding unseen |
 | 15 | Events are a batch per tick to one `std::function` sink | The smallest thing a recorder or the API can consume |
+| 15a | Each time a tree is ticked, one `Visited` event says for every node whether that tick reached it. It comes before the `PhaseChanged` of a handover, so its indexes are those of the tree that ticked. Dec 23 (#483) | A node keeps its last status until it is asked again, so a condition that no branch reaches any more looks as if it still holds. An event for each visited node was the other candidate: in a tree of 1,000 nodes that is 1,000 events a tick, and a recorder keeps 600 ticks. A bit for each node is 125 bytes, and costs that tick about 2 µs |
 | 16 | `TreeDef`, the compiler and the composites live in `core_engine` | The registry is in Forge. A library per file is a part with no job |
 
 ## Loader and the standard plugin
