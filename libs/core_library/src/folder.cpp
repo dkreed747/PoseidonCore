@@ -73,7 +73,7 @@ void FolderStore::refuse_if_full(std::size_t bytes) const {
       (counts_files && disk.f_favail < kFilesKeptFree)) {
     throw NotNow{std::format(
         "the disk of the 'state' folder is nearly full. The last {} MiB and {} files are kept for "
-        "the record of what flies. Make room on it first",
+        "the record of what flies. Make room on it first: a delete frees none",
         bytes_kept_free_ >> 20U, kFilesKeptFree)};
   }
 }

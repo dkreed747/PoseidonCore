@@ -17,8 +17,7 @@
 
 namespace poseidon {
 
-// Where revisions are kept: a folder, a database. It knows no trees, only text under a revision,
-// and erases none.
+// Where revisions are kept: a folder, a database. It knows no trees, only text under a revision.
 // Every call throws std::runtime_error if it cannot be done.
 class Store {
  public:
@@ -97,10 +96,7 @@ class MissionLibrary {
   // must compile, in at most 64 KiB, and is the newest of its name. Throws what the
   // store throws, and then this library is as it was.
   std::expected<Revision, std::vector<std::string>> save(std::string_view file);
-  // Takes away a name, and returns the revisions that it had. They stay, named by their hashes, and
-  // are in no list. Nothing if there is no such name. Throws NotNow while `undeletable` has a
-  // reason, and what the store throws.
-  std::vector<Revision> remove(const std::string& name);
+  bool remove(const std::string& name);
   // Whether there is a store, so that what is saved outlives the Core.
   [[nodiscard]] bool keeps() const { return store_ != nullptr; }
   // Makes each node that names a subtree name one revision of it: the newest for a bare name, and
@@ -109,14 +105,14 @@ class MissionLibrary {
   // one that is not saved.
   std::vector<std::string> pin(NodeDef& node) const;
 
-  // Every tree whose name was not deleted, in name order, the revisions of a name newest first.
+  // Every tree in name order, the revisions of a name newest first.
   [[nodiscard]] std::vector<Revision> list() const;
   // Every tree by its revision's key, for `expand` once a mission is pinned.
   [[nodiscard]] const Library& trees() const { return trees_; }
   // Why a node at or below this one names nothing though it once did, or nothing.
   [[nodiscard]] std::string gone(const NodeDef& node) const;
   // Why this name cannot be deleted before the Core starts again, or nothing: a hand-written file
-  // has it, uses it or cannot be read, or this start could not read the store.
+  // has or uses it, or this start could not read the store.
   [[nodiscard]] std::string undeletable(const std::string& name) const;
   [[nodiscard]] bool deleted(const std::string& name) const { return deleted_.contains(name); }
   // Whether the bare name means this revision.
@@ -150,13 +146,14 @@ class MissionLibrary {
 
   const Registry* registry_;
   Store* store_;
-  bool unread_ = false;  // the store may hold trees that are not here, and what they are pinned to
+  bool unread_ = false;  // the store may hold trees that are not here
   Library trees_;
   std::map<std::string, std::string> files_;    // by key
   std::map<std::string, std::string> by_hand_;  // the hash of each hand-written file, by name
   std::map<std::string, std::string> used_;     // by what a hand-written file uses: its name
-  std::map<std::string, std::string> holds_;    // the hash of the tree each of them holds, by name
-  std::map<std::string, Store::Kept> stored_;   // the newest of each name in the store, by name
+  std::map<std::string, std::string> may_use_;
+  std::map<std::string, std::string> holds_;   // the hash of the tree each of them holds, by name
+  std::map<std::string, Store::Kept> stored_;  // the newest of each name in the store, by name
   // By name, newest first. An empty one is the hand-written file, if it does not compile.
   std::map<std::string, std::vector<std::string>, std::less<>> hashes_;
   std::set<std::string, std::less<>> nameless_;  // those of hashes_ whose bare name means nothing

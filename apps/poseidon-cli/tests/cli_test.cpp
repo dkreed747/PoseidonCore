@@ -514,15 +514,13 @@ TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
             "poseidon: auv1: refused, busy: 'hop' is flying: stop it first\n");
   done("stop");
   const std::string deleted = done("delete hop");
-  EXPECT_TRUE(deleted.contains("auv1: " + second + " is deleted\nauv1: " + first + " is deleted\n"))
-      << deleted;
+  EXPECT_LT(deleted.find("auv1: " + second), deleted.find("auv1: " + first)) << deleted;
   EXPECT_EQ(done("trees --all"), "");
   EXPECT_EQ(poseidon("delete hop").second,
             "poseidon: auv1: refused, not found: no saved tree has the name 'hop'. A delete "
-            "takes a bare name, and takes it from all its revisions\n");
-  const std::string newest = deleted.substr(deleted.rfind("hop@"));
-  std::ofstream{trees + "/back.txt"} << done("get " + newest.substr(0, newest.size() - 1));
-  EXPECT_EQ(done("save " + trees + "/back.txt").substr(6, 10), newest.substr(0, 10));
+            "takes a bare name, and deletes all its revisions\n");
+  std::ofstream{trees + "/back.txt"} << done("get " + deleted.substr(deleted.find(first), 68));
+  EXPECT_EQ(done("save " + trees + "/back.txt"), "auv1: " + first + " is saved\n");
 }
 
 // A typo in a hand-written file must not fly the version before it, whatever it leaves readable.

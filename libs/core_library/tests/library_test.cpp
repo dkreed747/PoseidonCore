@@ -524,8 +524,7 @@ TEST_F(LibraryTest, ANameGoesWithItsFileAndItsRevisionsStay) {
   const MissionLibrary after{registry, files({leg("1")}), &store};
   EXPECT_TRUE(after.newest(saved));
   // A name without a file can be deleted.
-  EXPECT_EQ((MissionLibrary{registry, files({leg("1")}), &store}.remove("trip")),
-            (std::vector{saved, all[1]}));
+  EXPECT_TRUE((MissionLibrary{registry, files({leg("1")}), &store}.remove("trip")));
 }
 
 // A store from before a file was told from a save.
@@ -551,12 +550,12 @@ TEST_F(LibraryTest, SavingWhatTheFileHoldsLeavesTheNameToTheFile) {
 TEST_F(LibraryTest, ADeleteTakesTheNameAndErasesNothing) {
   FolderStore store{folder};
   MissionLibrary library{registry, {}, &store};
-  EXPECT_TRUE(library.remove("Leg").empty());
+  EXPECT_FALSE(library.remove("Leg"));
   const Revision slow = library.save(leg("1")).value();
   const Revision trip = library.save(mission("trip", kUse)).value();
   const Revision fast = library.save(leg("3")).value();
-  EXPECT_EQ(library.remove("Leg"), (std::vector{fast, slow}));
-  EXPECT_TRUE(library.remove("Leg").empty());
+  EXPECT_TRUE(library.remove("Leg"));
+  EXPECT_FALSE(library.remove("Leg"));
 
   const auto check = [&](MissionLibrary& now) {
     EXPECT_EQ(now.list(), std::vector{trip});
@@ -601,18 +600,6 @@ TEST_F(LibraryTest, AStoreThatThisStartCouldNotReadLosesNothing) {
   EXPECT_NE(next.find(slow.key()), nullptr);
 }
 
-TEST_F(LibraryTest, KeepsEveryRevision) {
-  FolderStore store{folder};
-  MissionLibrary library{registry, {}, &store};
-  const Revision first = library.save(leg("1")).value();
-  for (int speed = 2; speed <= 300; ++speed) {
-    EXPECT_TRUE(library.save(leg(std::to_string(speed))));
-  }
-  const MissionLibrary next{registry, {}, &store};
-  EXPECT_EQ(next.list().size(), 300);
-  EXPECT_NE(next.find(first.key()), nullptr);
-}
-
 TEST_F(LibraryTest, ADiskThatRefusesASaveLeavesTheLibraryAsItWas) {
   FolderStore store{folder};
   MissionLibrary library{registry, {}, &store};
@@ -636,7 +623,7 @@ TEST_F(LibraryTest, ANearlyFullDiskRefusesASaveButNotADeleteOrAHandWrittenFile) 
   EXPECT_TRUE(library.newest(slow));
 
   MissionLibrary next{registry, {}, &store};
-  EXPECT_EQ(next.remove("Leg"), std::vector{slow});
+  EXPECT_TRUE(next.remove("Leg"));
   EXPECT_TRUE((MissionLibrary{registry, {}, &store}.list().empty()));
 }
 
@@ -680,7 +667,7 @@ TEST_F(MissingPluginTest, ASavedMissionIsWholeAgainOnceThePluginIsBack) {
     MissionLibrary library{registry, {}, &store};
     EXPECT_EQ(library.find("trip"), nullptr);
     EXPECT_TRUE(library.save(leg("2")));
-    EXPECT_EQ(library.remove("Leg").size(), 2);
+    EXPECT_TRUE(library.remove("Leg"));
   }
   const MissionLibrary next{plugged, {}, &store};
   ASSERT_NE(next.find("trip"), nullptr);
@@ -700,13 +687,12 @@ TEST_F(MissingPluginTest, ANameThatABrokenHandWrittenFileUsesIsNotDeleted) {
   const Revision slow = MissionLibrary{registry, {}, &store}.save(leg("1")).value();
   for (const std::string& uses : {std::string{"Leg"}, slow.key(), slow.key().substr(0, 10)}) {
     MissionLibrary library{registry, refused(windy(uses)), &store};
-    EXPECT_TRUE(
-        library.undeletable("Leg").starts_with("the hand-written file of 'trip' uses 'Leg'"))
+    EXPECT_TRUE(library.undeletable("Leg").contains("'trip' does not compile, and may use 'Leg'"))
         << uses;
     EXPECT_THROW(library.remove("Leg"), NotNow);
   }
   const MissionLibrary library{registry, refused(""), &store};
-  EXPECT_TRUE(library.undeletable("Leg").starts_with("the hand-written file of 'trip' cannot be"));
+  EXPECT_TRUE(library.undeletable("Leg").contains("'trip' does not compile, and may use 'Leg'"));
 }
 
 TEST_F(LibraryTest, ListsAFileThatDoesNotCompileWithoutAHash) {

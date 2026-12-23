@@ -548,13 +548,11 @@ int remove_tree(Cli& cli, Args args) {
   const auto reply =
       cli.call<msg::DeleteTreeReply, msg::DeleteTreeRequest>("library/delete", request);
   for (const msg::SavedTree& tree : reply.deleted()) {
-    cli.say() << shown(tree)
+    cli.say() << key(tree)
               << (tree.revision() > 1 ? " is deleted, with its edits\n" : " is deleted\n");
   }
-  if (reply.deleted_size() > 0) {
-    std::cerr << std::format("poseidon: to bring it back, save what this prints: poseidon get {}\n",
-                             key(reply.deleted(0)));
-  }
+  std::cerr
+      << "poseidon: `poseidon get` still prints the file of each. Save one to bring it back\n";
   return 0;
 }
 

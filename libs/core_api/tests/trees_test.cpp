@@ -434,13 +434,12 @@ TEST_F(TreesTest, DeletesANameWithItsEditsButNotWhileItFlies) {
   EXPECT_EQ(deleted.deleted(0).revision(), 2);
   EXPECT_TRUE(deleted.deleted(0).newest());
   EXPECT_EQ(erase("route").header().message(),
-            "no saved tree has the name 'route'. A delete takes a bare name, and takes it from all "
-            "its revisions");
+            "no saved tree has the name 'route'. A delete takes a bare name, and deletes all its "
+            "revisions");
 
   msg::ReplyHeader refusal;
   EXPECT_FALSE(trees.draft(mission, refusal));
   EXPECT_EQ(refusal.code(), msg::RESULT_CODE_NOT_FOUND);
-  // Its file is still there by its hash. Saved again, it has its library ID, without the edits.
   msg::GetSavedTreeRequest request;
   request.set_hash(deleted.deleted(0).hash());
   msg::GetSavedTreeReply got;

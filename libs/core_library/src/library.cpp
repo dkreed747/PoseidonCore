@@ -24,7 +24,7 @@ constexpr std::size_t kMaxFile = 65536;
 constexpr std::string_view kNameLetters =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
 
-constexpr const char* kUnknown = "";  // what a file uses that cannot be read
+constexpr const char* kUnreadableFile = "";
 // Why no name is deleted from a store that this start could not read.
 constexpr const char* kUnread =
     "this Core could not read the library when it started, so it does not know the names in it. "
@@ -144,10 +144,11 @@ MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, S
     if (!def.refused) {
       collect(def.root, types);
     } else if (types = names_in(def.refused->text); types.empty()) {
-      types.insert(kUnknown);
+      types.insert(kUnreadableFile);
     }
-    std::ranges::for_each(types,
-                          [&](const std::string& type) { used_.emplace(tree_name(type), name); });
+    std::ranges::for_each(types, [&](const std::string& type) {
+      (def.refused ? may_use_ : used_).emplace(tree_name(type), name);
+    });
   }
   for (const auto& [name, kept] : stored_) {
     if (kept.namer != Store::Namer::Client && !files.contains(name)) {
@@ -250,7 +251,7 @@ void MissionLibrary::take(const Library& files, const std::string& name,
                    .namer = Store::Namer::File});
     }
   } catch (const std::exception& error) {  // no reason not to fly it
-    report_.push_back(tree->revision.key() + " is lost at the next start: " + error.what());
+    report_.push_back(tree->revision.key() + " is not saved: " + error.what());
   }
   add(*tree);
 }
@@ -404,40 +405,40 @@ std::string MissionLibrary::undeletable(const std::string& name) const {
         "away and start the Core again: then its name is gone, and can be deleted",
         name);
   }
-  const auto user = used_.find(name);
-  const auto closed = used_.find(kUnknown);
-  if (user == used_.end() && closed != used_.end()) {
+  if (const auto user = used_.find(name); user != used_.end()) {
     return std::format(
-        "the hand-written file of '{}' cannot be read, so the Core cannot tell whether it uses "
-        "'{}'. Mend that file or take it away, and start the Core again first",
-        closed->second, name);
+        "the hand-written file of '{}' uses '{}', and would not start after the next start of the "
+        "Core. Take that file away and start the Core again first",
+        user->second, name);
   }
-  return user == used_.end()
-             ? ""
-             : std::format(
-                   "the hand-written file of '{}' uses '{}', and would not start after the next "
-                   "start of the Core. Take that file away and start the Core again first",
-                   user->second, name);
+  for (const std::string& word : {name, std::string{kUnreadableFile}}) {
+    if (const auto user = may_use_.find(word); user != may_use_.end()) {
+      return std::format(
+          "the hand-written file of '{}' does not compile, and may use '{}'. Mend it or take it "
+          "away, and start the Core again first",
+          user->second, name);
+    }
+  }
+  return "";
 }
 
-std::vector<Revision> MissionLibrary::remove(const std::string& name) {
+bool MissionLibrary::remove(const std::string& name) {
   if (const std::string why = undeletable(name); !why.empty()) {
     throw NotNow{why};
   }
-  std::vector<Revision> gone = list();
-  std::erase_if(gone, [&name](const Revision& tree) { return tree.name != name; });
-  if (gone.empty()) {
-    return gone;
+  const auto known = hashes_.find(name);
+  if (known == hashes_.end() || deleted_.contains(name)) {
+    return false;
   }
-  if (store_ != nullptr) {
-    store_->put({.revision = gone.front(),
-                 .text = files_.at(gone.front().key()),
+  if (const Revision newest{.name = name, .hash = known->second.front()}; store_ != nullptr) {
+    store_->put({.revision = newest,
+                 .text = files_.at(newest.key()),
                  .over = {},
                  .namer = Store::Namer::Nobody});
   }
   nameless_.insert(name);
   deleted_.insert(name);
-  return gone;
+  return true;
 }
 
 std::string MissionLibrary::gone(const NodeDef& node) const {
