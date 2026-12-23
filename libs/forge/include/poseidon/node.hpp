@@ -145,6 +145,20 @@ namespace detail {
 POSEIDON_FORGE_EXPORT std::string no_value(const Port& port, const Reading& reading);
 }  // namespace detail
 
+// Thrown by a port that needs a value and has none. The node fails, with a fault. If the key is
+// another robot's, the node fails without one, since being out of reach is normal: a Fallback above
+// it goes on with its next child. Only a mission that fails in that same tick says what was
+// missing.
+class POSEIDON_FORGE_EXPORT NoValue final : public std::runtime_error {
+ public:
+  NoValue(const Port& port, const Reading& reading)
+      : std::runtime_error{detail::no_value(port, reading)}, key_{reading.key} {}
+  [[nodiscard]] const Key* key() const { return key_; }
+
+ private:
+  const Key* key_;
+};
+
 // What a node can reach at any time, also while it is stopped: its input ports and the time. A
 // helper that only reads takes this one, so that on_stop can call it too.
 class ReadContext {
@@ -310,7 +324,8 @@ class In : detail::Fixed {
       : In{node, in(name, type_of<T>(), description, key, check)} {}
 
   // The value now. Nothing, when T is an optional and the port is unbound or its key has no
-  // value. Any other T throws then, which fails the node with a fault.
+  // value. Any other T throws NoValue then, which fails the node, with a fault unless the key is
+  // another robot's.
   // The value is lent, not copied, and good until the tick ends, even if its key is written
   // again before that. A node that wants it in a later tick keeps a copy. A pointer, a std::span or
   // a std::string_view into it is no copy.
@@ -324,7 +339,7 @@ class In : detail::Fixed {
     if constexpr (detail::kIsOptional<T>) {
       return detail::kNothing<T>;
     } else {
-      throw std::runtime_error(detail::no_value(node_->ports_[index_], now));
+      throw NoValue{node_->ports_[index_], now};
     }
   }
 

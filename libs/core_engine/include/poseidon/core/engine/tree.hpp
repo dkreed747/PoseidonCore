@@ -1,5 +1,6 @@
 #pragma once
 
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -132,14 +133,22 @@ std::map<std::string, Type, std::less<>> world_keys(const Registry& registry);
 // leaves such a port unbound does not compile, and one that binds it to something else flies.
 std::vector<std::string> unprovided(const Registry& registry);
 
+struct PeerKey {
+  std::string role;
+  std::string key;
+  [[nodiscard]] std::string name() const { return std::string{kPeer} + role + "." + key; }
+  auto operator<=>(const PeerKey&) const = default;
+};
+std::optional<PeerKey> peer_key(std::string_view name);
+
 // A validated tree, flat and immutable. A node is named by its index, in depth-first order from
 // the root at 0. Its `path` is what people, clients and a live edit know it by: its id, after
 // the ids of the nodes that use the subtrees it is in, outermost first: `8/3` is node 3 of the
 // subtree that node 8 of the mission uses. Manifests point into the registry, which must outlive
 // the tree.
 struct Tree {
-  // What a port resolved to: nothing, a literal, or a blackboard slot index.
-  using Bound = std::variant<Unbound, Stored, std::size_t>;
+  // What a port resolved to: nothing, a literal, a blackboard slot index, or another robot's key.
+  using Bound = std::variant<Unbound, Stored, std::size_t, PeerKey>;
   struct Node {
     const NodeManifest* manifest = nullptr;
     std::vector<Bound> ports;  // parallel to manifest->ports

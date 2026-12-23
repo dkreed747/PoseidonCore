@@ -30,8 +30,9 @@ flowchart LR
 | 6 | A role that nobody has | Logged, with the roles that were heard, so a misspelled one is not silent |
 | 7 | Reading a key of several peers | **D** A binding may name a role, beside "the newest" and "one peer": with two chasers, the newest position may be the wrong robot's. A mission can also read the latest of every robot, each with its role, because the freshest is not the only good one. That is the collection port of ADR 0002 (Q3) |
 
-Served today: the role in the mission file and in `execution/state`. Rows 5a to 7 come with the peers
-(#50, #49, #192). A role gives no rights: who may command is ADR 0003, where a principal's role is
+Served today: the role in the mission file and in `execution/state`, and in the engine a binding that
+names a role, `$peer.scout.nav.geo_position` (row 7). The rest of rows 5a to 7 comes with the peers (#384,
+#50, #49, #192). A role gives no rights: who may command is ADR 0003, where a principal's role is
 another thing.
 
 ## Where a robot is
@@ -47,7 +48,8 @@ another thing.
 | 14 | How sure a position is | **D** One number in metres in a key of its own: the true place is within it 95% of the time. Left out: unknown. Built with its first reader |
 | 15 | The zero of a HoloOcean world | Once, in the bridge's world file, not in each Core's platform file |
 
-Rows 8 and 10 are built. Row 9 is #325, and row 11 is #323, with the lined-up approach in #324.
+Rows 8, 10 and 11 are built: how a vehicle turns at its waypoint is ADR 0016 rows 19a and 19b. Row 9 is #325,
+and the lined-up approach of row 11 is #324.
 
 ## Instead of
 

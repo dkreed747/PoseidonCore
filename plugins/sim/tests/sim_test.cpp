@@ -301,6 +301,14 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
                  "its fields are north, east");
   }
   EXPECT_THROW(make({{"current", Floats{0.5}}}), std::invalid_argument);
+  const auto platform =
+      poseidon::io_settings_from_yaml("sim: { geo_origin: { latitude: 41.5 } }").value();
+  try {
+    make(platform.at("sim"));
+    ADD_FAILURE();
+  } catch (const std::invalid_argument& refusal) {
+    EXPECT_STREQ(refusal.what(), "sim: setting 'geo_origin' field 'longitude' is required");
+  }
   for (const char* rate :
        {"depth", "max_speed", "min_speed", "max_depth", "acceleration", "yaw_rate", "dive_rate",
         "rise_rate", "battery", "battery_wh", "hotel_w", "payload_w", "propulsion_w"}) {
