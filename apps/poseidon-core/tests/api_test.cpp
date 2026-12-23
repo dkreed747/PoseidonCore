@@ -886,6 +886,30 @@ TEST_F(LeaseTest, ASuccessorTakesOverFromAStationThatWentSilentAndTheMissionFlie
   EXPECT_EQ(now().state(), msg::MISSION_STATE_RUNNING);
 }
 
+// It is no change of control to be refused it, and whoever asked is not named, by any name.
+TEST_F(LeaseTest, ALapseNamesNobodyWhoeverIsRefusedMeanwhile) {
+  EXPECT_EQ(handoff().principal(), kClient);
+  for (int tries = 0; tries < 80; ++tries) {  // four seconds, past the lease
+    hand("x\nauv1: stopped", kThird);
+    std::this_thread::sleep_for(50ms);
+  }
+  const msg::ControlChanged lapsed = handoff();
+  EXPECT_EQ(lapsed.lease(), msg::LEASE_LAPSED);
+  EXPECT_EQ(lapsed.principal(), "");
+}
+
+// As a container that is paused: what the holder sent meanwhile waits in the socket.
+TEST_F(LeaseTest, ACoreThatStoodStillTakesControlFromNobody) {
+  EXPECT_EQ(handoff().lease(), msg::LEASE_HELD);
+  kill(core.pid, SIGSTOP);
+  std::this_thread::sleep_for(4s);
+  kill(core.pid, SIGCONT);
+  EXPECT_EQ(hand(kOther, kOther), msg::RESULT_CODE_PERMISSION_DENIED);
+  const msg::Summary after = now();
+  EXPECT_EQ(after.holder(), kClient);
+  EXPECT_EQ(after.lease(), msg::LEASE_HELD);
+}
+
 TEST_F(LeaseTest, TheHolderComesBackIfNobodyTookOver) {
   EXPECT_EQ(handoff().lease(), msg::LEASE_HELD);
   EXPECT_EQ(handoff().lease(), msg::LEASE_LAPSED);

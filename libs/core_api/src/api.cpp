@@ -39,6 +39,8 @@ using api::refuse;
 
 constexpr double kSummaryPeriod = 1.0;               // seconds
 constexpr std::chrono::milliseconds kPatience{100};  // the API thread beats this often, or faster
+constexpr std::chrono::seconds kStall{
+    1};  // between two beats, which only a Core that stood still takes
 
 // Zenoh makes sure that a callback is made before it is called, and dropped after. It does so in a
 // library that ThreadSanitizer cannot see into. This lock, taken at each of the three, it can see.
@@ -169,8 +171,7 @@ struct ApiSide {
     declare_stop();
     declare_identity();
     command(&ApiSide::control, From::Anyone, Exchange::Turn::First);
-    read<msg::RenewControlRequest, msg::RenewControlReply>(*this, &ApiSide::renew,
-                                                           Exchange::Turn::First);
+    read<msg::RenewControlRequest, msg::RenewControlReply>(*this, &ApiSide::renew);
     read<msg::ListNodesRequest, msg::ListNodesReply>(*catalog, &api::Catalog::nodes);
     read<msg::ListTypesRequest, msg::ListTypesReply>(*catalog, &api::Catalog::types);
     read<msg::ListSavedTreesRequest, msg::ListSavedTreesReply>(trees, &api::Trees::list);
@@ -305,10 +306,13 @@ struct ApiSide {
     return false;
   }
 
-  // The time now, with the holder of control heard for all that arrived before it.
+  // The time now, with the holder of control heard for all that arrived before it. This is asked at
+  // every beat. If the last time is long ago the Core itself stood still, as a paused container
+  // does, and what the holder sent meanwhile may not be read yet: then it counts as heard now.
   Authority::Time caught_up() {
     const Authority::Time now = std::chrono::steady_clock::now();
-    authority.heard(authority.holder(), exchange->heard(authority.holder()));
+    const bool stalled = now - std::exchange(asked, now) > kStall;
+    authority.heard(authority.holder(), stalled ? now : exchange->heard(authority.holder()));
     return now;
   }
 
@@ -455,8 +459,9 @@ struct ApiSide {
     if (const std::string why = authority.hand(sender, request.holder(), caught_up());
         !why.empty()) {
       refuse(*reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED, why);
+    } else {
+      announce(sender);
     }
-    announce(sender);
     show_holder(reply);
     return std::nullopt;  // the reply need not wait for the event
   }
@@ -508,6 +513,7 @@ struct ApiSide {
   const api::Catalog* catalog;
   api::Trees trees;
   Authority authority;
+  Authority::Time asked = std::chrono::steady_clock::now();          // the last time in `caught_up`
   api::Handoff announced{.holder = {}, .lease = msg::LEASE_UNHELD};  // what the tick was told last
   api::Replies replies;  // by principal + request ID + key
   // Shared with the callbacks, one of which may still run when its queryable is gone.

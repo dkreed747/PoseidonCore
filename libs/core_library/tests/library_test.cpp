@@ -557,7 +557,7 @@ TEST_F(LibraryTest, ANameGoesWithItsFileAndItsRevisionsStay) {
   MissionLibrary half{registry, files({mission("trip", kUse)}), &store};
   EXPECT_TRUE(half.gone(half.find("trip")->root).starts_with("the name 'Leg' is gone"));
   EXPECT_EQ(half.gone(bare.find(all[1].key())->root), "");  // pinned by its hash
-  EXPECT_TRUE(half.kept_by_file("Leg").starts_with("the hand-written file of 'trip' uses 'Leg'"));
+  EXPECT_TRUE(half.undeletable("Leg").starts_with("the hand-written file of 'trip' uses 'Leg'"));
   EXPECT_THROW(half.remove("Leg"), NotNow);
   // The file is back, and so is the name.
   const MissionLibrary back{registry, both, &store};
@@ -616,6 +616,67 @@ TEST_F(LibraryTest, ADeletedNameDoesNotComeBackWithWhatWasLeftOut) {
   // The mark of a deleted name counts, though its file is damaged.
   store.put({.revision = slow, .text = "", .over = {}, .namer = Store::Namer::Nobody});
   EXPECT_EQ((MissionLibrary{registry, {}, &store}.find("Leg")), nullptr);
+}
+
+// The library knows nothing of the trees in it, nor what they are pinned to.
+TEST_F(LibraryTest, AStoreThatThisStartCouldNotReadLosesNothing) {
+  FolderStore store{folder};
+  const std::filesystem::path aside = folder.string() + ".aside";
+  std::filesystem::remove_all(aside);
+  Revision slow;
+  {
+    MissionLibrary library{registry, {}, &store};
+    slow = library.save(leg("1")).value();
+    EXPECT_TRUE(library.save(mission("trip", kUse)));
+  }
+  std::filesystem::rename(folder, aside);
+  std::ofstream{folder} << "no folder";
+  MissionLibrary library{registry, {}, &store};
+  ASSERT_EQ(library.report().size(), 1);
+  std::filesystem::remove(folder);
+  std::filesystem::rename(aside, folder);
+
+  EXPECT_TRUE(library.save(leg("2")));
+  EXPECT_TRUE(library.undeletable("Leg").contains("Start the Core again first"));
+  EXPECT_THROW(library.remove("Leg"), NotNow);
+  // Nor does a save take it, once it is the oldest here and there is no room for one more.
+  EXPECT_EQ(library.save(leg("1")), slow);
+  for (std::size_t number = 2; number < kMaxKept; ++number) {
+    EXPECT_TRUE(library.save(leg(std::to_string(number + 1))));
+  }
+  EXPECT_THROW(refusal(library, leg("0")), NotNow);
+  EXPECT_EQ(library.list().size(), kMaxKept);
+  EXPECT_TRUE(library.save(leg("2")));  // which needs no room
+
+  MissionLibrary next{registry, {}, &store};
+  EXPECT_NE(next.find("trip"), nullptr);
+  EXPECT_NE(next.find(slow.key()), nullptr);
+  EXPECT_TRUE(next.remove("Leg").pinned.contains(slow.key()));
+}
+
+TEST_F(LibraryTest, ARefusedDeleteNamesTheTreeToDeleteFirst) {
+  FolderStore store{folder};
+  {
+    MissionLibrary library{registry, {}, &store};
+    const Revision slow = library.save(leg("1")).value();
+    EXPECT_TRUE(library.save(
+        "poseidon: 1\ntree: Leg\nkind: subtree\nroot: { type: Leg, ports: { to: {} } }\n"));
+    EXPECT_TRUE(library.save(mission("trip", "type: Leg")));
+    store.put({.revision = slow, .text = "", .over = {}});
+  }
+  MissionLibrary library{registry, {}, &store};
+  const auto refused = [&library]() -> std::string {
+    try {
+      library.remove("Leg");
+    } catch (const NotNow& error) {
+      return error.what();
+    }
+    return "";
+  };
+  EXPECT_TRUE(refused().ends_with("which this Core cannot read. Delete 'trip' first"));
+  library.remove("trip");
+  EXPECT_EQ(refused(), "");
+  EXPECT_TRUE(std::filesystem::is_empty(folder));
 }
 
 TEST_F(LibraryTest, RefusesASaveThatNoStartWouldSee) {

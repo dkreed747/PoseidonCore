@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <string>
 #include <utility>
@@ -45,14 +46,17 @@ struct Call {
                        label().request_max()));
     return false;
   }
-  // Who asks, or nobody if the payload cannot be read. Reads the header alone, which every request
-  // has as its first field.
+  // Who asks, or nobody if the payload does not begin with a header. Reads no more than that.
   [[nodiscard]] std::string principal() const {
     static_assert(Request::kHeaderFieldNumber == 1);
-    msg::GetIdentityRequest any;
     const auto payload = query.get_payload();
-    return payload && any.ParseFromString(payload->get().as_string()) ? any.header().principal()
-                                                                      : std::string{};
+    if (!payload) {
+      return {};
+    }
+    std::string start(kHeaderMax, '\0');
+    zenoh::Bytes::Reader reader = payload->get().reader();
+    start.resize(reader.read(reinterpret_cast<std::uint8_t*>(start.data()), start.size()));
+    return sender_in(start);
   }
   // Reads the payload into `request`. False, and an error is sent, if it is no such message.
   bool read() {

@@ -1,11 +1,12 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
 #include "poseidon/triton/v1/triton.pb.h"
 
-// How every subject of the API says no.
+// Who asks, and how every subject of the API says no.
 namespace poseidon::api {
 namespace msg = triton::v1;
 
@@ -21,5 +22,11 @@ inline void invalid(msg::ReplyHeader& header, const std::vector<std::string>& wh
   }
   refuse(header, msg::RESULT_CODE_VALIDATION_FAILED, errors);
 }
+
+// Who sent a request, by its first bytes: `kHeaderMax` are enough. Nobody, if they do not begin
+// with the header, which is every request's first field, or it is longer than that. Zenoh's threads
+// ask this of every request, so it costs the same however large the rest is.
+constexpr std::size_t kHeaderMax = 256;
+std::string sender_in(const std::string& start);
 
 }  // namespace poseidon::api
