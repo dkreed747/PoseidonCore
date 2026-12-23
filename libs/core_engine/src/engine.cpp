@@ -305,7 +305,7 @@ bool Engine::hold_for_telemetry(double now) {
   if (!wants_telemetry_) {
     return false;
   }
-  const std::vector<std::string> missing = required_telemetry_without_value(tree_);
+  const std::set<std::string> missing = required_and_unset(tree_);
   waits_until_ = waits_until_.value_or(now + kLongestWaitForTelemetry);
   wants_telemetry_ = !missing.empty() && now < *waits_until_;
   if (!missing.empty() && !wants_telemetry_) {
@@ -320,8 +320,14 @@ bool Engine::hold_for_telemetry(double now) {
 }
 
 std::vector<std::string> Engine::required_telemetry_without_value(const Tree& tree) {
-  std::set<std::string> names;
+  std::set<std::string> names = required_and_unset(tree);
   const std::scoped_lock lock{mutex_};
+  std::erase_if(names, [this](const std::string& name) { return inbox_.samples.contains(name); });
+  return {names.begin(), names.end()};
+}
+
+std::set<std::string> Engine::required_and_unset(const Tree& tree) {
+  std::set<std::string> names;
   for (const Tree::Node& node : tree.nodes) {
     for (std::size_t port = 0; port < node.ports.size(); ++port) {
       const auto* index = std::get_if<std::size_t>(&node.ports[port]);
@@ -331,12 +337,12 @@ std::vector<std::string> Engine::required_telemetry_without_value(const Tree& tr
       }
       const Slot& slot = board_.slot(*index);
       if (slot.role == Slot::Role::Telemetry && board_.read(*index).stored == nullptr &&
-          slot.key.name != kPeers && !inbox_.samples.contains(slot.key.name)) {
+          slot.key.name != kPeers) {
         names.insert(slot.key.name);
       }
     }
   }
-  return {names.begin(), names.end()};
+  return names;
 }
 
 Engine::Live Engine::make(const Tree::Node& node) {

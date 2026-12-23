@@ -1283,15 +1283,14 @@ struct LateForTwoTest : LateTest {
 };
 
 TEST_F(LateForTwoTest, NamesAllTheTelemetryThatIsMissing) {
-  EXPECT_TRUE(note().ends_with(
-      "It starts once 'example.awake', 'example.tuned' has a value, or after 10 s"))
+  EXPECT_TRUE(note().ends_with("held at first for 'example.awake', 'example.tuned', 10 s at most"))
       << note();
 }
 
 TEST_F(LateTest, TheFallbackTreeWaitsForTheTelemetryItReadsAndForNoOther) {
   EXPECT_EQ(note(),
-            "a restart of the Core interrupted mission 'route': the fallback tree took over. It "
-            "starts once 'example.awake' has a value, or after 10 s");
+            "a restart of the Core interrupted mission 'route': the fallback tree took over, held "
+            "at first for 'example.awake', 10 s at most");
   std::this_thread::sleep_for(500ms);
   const auto last = [](const msg::Summary&) { return true; };
   EXPECT_TRUE(state_where(last).fallback_active());

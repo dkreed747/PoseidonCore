@@ -298,6 +298,7 @@ flowchart LR
   `LateTest.TheFallbackTreeWaitsForTheTelemetryItReadsAndForNoOther`,
   `LateForTwoTest.NamesAllTheTelemetryThatIsMissing`,
   `ResumeTest.WaitsForTheTelemetryItNeedsTenSecondsAtMost`,
+  `ResumeTest.TelemetryThatArrivesDuringATickEndsTheWaitAtTheNext`,
   `LateTest.TheFallbackTreeFliesWithoutTelemetryAtTheEndOfTheWait`,
   `LateTest.AStopEndsTheWaitForTelemetry`
 - A stop is taken from any client, always.

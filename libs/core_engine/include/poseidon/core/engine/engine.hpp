@@ -144,6 +144,7 @@ class Engine final {
   static std::vector<Live> make_fallback(const Tree& tree);
   void begin(Tree tree, std::vector<Live> live, int restarts, Cause why);
   [[nodiscard]] bool hold_for_telemetry(double now);
+  [[nodiscard]] std::set<std::string> required_and_unset(const Tree& tree);
   void load(Tree tree, std::vector<Live> live, Mission next, Cause why);
   void enter(Mission next, Cause why);
   void forget(std::size_t index);

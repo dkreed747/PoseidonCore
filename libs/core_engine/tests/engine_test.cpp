@@ -1983,6 +1983,25 @@ TEST_F(ResumeTest, WaitsForTheTelemetryItNeedsTenSecondsAtMost) {
   }
 }
 
+TEST_F(ResumeTest, TelemetryThatArrivesDuringATickEndsTheWaitAtTheNext) {
+  add_team(registry);
+  platform.silent = true;
+  Engine later{registry};
+  bool arrives = false;
+  later.set_team([&] {
+    if (arrives) {
+      platform.ingest->push("example.pos", 0.0);
+    }
+    return std::vector<team::Peer>{};
+  });
+  later.set_fallback(compiled(go_to(5)));
+  EXPECT_TRUE(later.fall_back({.phase = Phase::Mission, .name = "x"}));
+  EXPECT_EQ(later.tick(100), std::nullopt);
+  arrives = true;
+  EXPECT_EQ(later.tick(100.1), std::nullopt);
+  EXPECT_EQ(later.tick(100.2), Status::Running);
+}
+
 TEST_F(EngineTest, EachRunOfANodeStartsWithItsStateAsDeclared) {
   start(node("Parallel", {},
              {fixed("running"),

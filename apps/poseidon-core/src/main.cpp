@@ -473,10 +473,10 @@ void name_unused_settings(const Config& config, UsedBy way) {
 constexpr const char* kUncounted =
     ". This restart could not be counted: check the disk of the 'state' folder";
 
-std::string wait_for(const std::vector<std::string>& telemetry) {
+std::string held_for(const std::vector<std::string>& telemetry) {
   return telemetry.empty() ? ""
-                           : std::format(". It starts once {} has a value, or after {} s",
-                                         joined(telemetry), Engine::kLongestWaitForTelemetry);
+                           : std::format(", held at first for {}, {} s at most", joined(telemetry),
+                                         Engine::kLongestWaitForTelemetry);
 }
 
 void report(Engine& engine, Api& api, const Mission& left, const std::string& next) {
@@ -526,7 +526,7 @@ Mission recover(Engine& engine, Api& api, SavedState& state, bool wait,
     return stay_idle(engine, api, left, error.what());
   }
   report(engine, api, left,
-         "the fallback tree took over" + uncounted + wait_for(engine.telemetry_waited_for()));
+         "the fallback tree took over" + held_for(engine.telemetry_waited_for()) + uncounted);
   return {};
 }
 
