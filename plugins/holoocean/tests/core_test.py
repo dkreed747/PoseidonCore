@@ -25,7 +25,6 @@ root:
 
 
 def shipped(file, start):
-    """The world of a shipped file, with its auv1 at `start` and pointing north."""
     world = json.loads((pathlib.Path(bridge.__file__).parent / file).read_text())
     return {**bridge_test.world_of(auv1={**world["vehicles"]["auv1"], "start": start,
                                          "yaw": 0}), "current": world["current"]}

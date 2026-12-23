@@ -25,13 +25,12 @@ class FakeOcean:
     """Stands in for HoloOcean: its interface and frames, and its HoveringAUV's mass, drag and
     thruster layout, as measured in HoloOcean 2.4.1, without its engine. Its TorpedoAUV is made up,
     until #169 has measured it: a hull that follows its nose, turned by fins that work with the
-    square of the speed, and that by itself neither floats up nor sinks. Its SurfaceVessel is made
-    up too: a hull that glides sideways as easily as ahead, and stays at the depth it starts at."""
+    square of the speed, and that by itself neither floats up nor sinks."""
 
     MASS, INERTIA = 31.0, 2.5
     TORPEDO_MASS = 36.0
     VESSEL_MASS, VESSEL_INERTIA = 200.0, 480.0
-    VESSEL_BEAM = 1.0  # metres from the middle to each propeller
+    VESSEL_PROPELLER_OFFSET = 1.0
     def __init__(self, scenario, seconds=math.inf):
         # [x, y, z, yaw, vx, vy, vz, yaw rate, pitch, pitch rate], metres, radians, z up,
         # counterclockwise, nose down
@@ -89,15 +88,16 @@ class FakeOcean:
 
     def sail(self, body, force, current):
         left, right = force
-        self.push(body, (left + right, 0, 0), (right - left) * self.VESSEL_BEAM, current,
-                  self.VESSEL_MASS, self.VESSEL_INERTIA)
+        torque = (right - left) * self.VESSEL_PROPELLER_OFFSET
+        self.push(body, (left + right, 0, 0), torque, current, self.VESSEL_MASS,
+                  self.VESSEL_INERTIA)
 
     def push(self, body, force, torque, current, mass, inertia):
-        """Moves a level hull, by a force that is forward, left and up."""
         yaw = body[3]
-        thrust = (force[0] * math.cos(yaw) - force[1] * math.sin(yaw),
-                  force[0] * math.sin(yaw) + force[1] * math.cos(yaw),
-                  force[2])
+        forward, left, up = force
+        thrust = (forward * math.cos(yaw) - left * math.sin(yaw),
+                  forward * math.sin(yaw) + left * math.cos(yaw),
+                  up)
         water = [current[axis] - body[4 + axis] for axis in range(3)]
         for axis in range(3):
             drag = 2 * math.hypot(*water) * water[axis] - mass * body[4 + axis]
@@ -179,7 +179,6 @@ class Flight:
             each.close()
 
 
-# What makes a vehicle stop, for good or until the Core commands again.
 def silence(flight):
     flight.commands.clear()
 
@@ -189,11 +188,11 @@ def stop(flight):
         bridge.listen(flight.link.vehicles, ["stop\n"])
 
 
-def nothing(_flight):
-    """For a battery that runs flat by itself."""
+def wait_for_the_flat_battery(_flight):
+    pass
 
 
-def nobody_commands(flight):  # what a Core sends once no behavior writes a setpoint
+def nobody_commands(flight):
     flight.commands["auv0"] = "nan 0 0 0"
 
 
@@ -421,7 +420,6 @@ class BridgeTest(unittest.TestCase):
                              [kind.MIN_SPEED, kind.MAX_SPEED, kind.YAW_RATE, -0.1, 0.25])
 
     def test_turns_at_least_as_fast_as_it_tells(self):
-        # Climbing and diving too, for those that can.
         for kind, start, depths in ((TorpedoAUV, 10, (2, 10, 20)), (HoveringAUV, 10, (2, 10, 20)),
                                     (SurfaceVessel, 0, (0,))):
             for yaw, depth in itertools.product((-3, 3), depths):
@@ -439,7 +437,7 @@ class BridgeTest(unittest.TestCase):
 
     def test_a_torpedo_makes_itself_safe_on_the_surface(self):
         for fault, settings, engaged in ((silence, {}, 1), (stop, {}, 0), (nobody_commands, {}, 1),
-                                         (nothing, {"battery": 0.004}, 0)):
+                                         (wait_for_the_flat_battery, {"battery": 0.004}, 0)):
             with self.subTest(fault.__name__):
                 flight = self.torpedo(start=[0, 0, 15], **settings)
                 flight.commands["auv0"] = f"{EAST} 1.5 15 1"
@@ -467,7 +465,7 @@ class BridgeTest(unittest.TestCase):
                 flight = self.vessel()
                 flight.commands["auv0"] = f"{wanted} {speed} {depth} 1"
                 flight.run(60)
-                for _ in range(20):  # and holds them
+                for _ in range(20):
                     flight.run(1)
                     _, _, deep, yaw, over_ground, engaged, _, payload, connected = (
                         flight.telemetry()[:9])
@@ -485,21 +483,21 @@ class BridgeTest(unittest.TestCase):
         self.assertLess(math.hypot(north, east), 0.1)
 
     def test_a_surface_vessel_that_needs_all_its_thrust_still_turns(self):
-        flight = self.vessel(current=(2, 0))  # at rest it falls behind the water
+        flight = self.vessel(current=(2, 0))
         flight.commands["auv0"] = f"{EAST} 2 0 0"
         flight.run(5)
         self.assertGreater(flight.telemetry()[3], 5 * SurfaceVessel.YAW_RATE / 2)
 
     def test_a_surface_vessel_stops_and_holds_its_yaw_while_it_drifts(self):
         for fault, settings, engaged in ((silence, {}, 1), (stop, {}, 0), (nobody_commands, {}, 1),
-                                         (nothing, {"battery": 0.004}, 0)):
+                                         (wait_for_the_flat_battery, {"battery": 0.004}, 0)):
             with self.subTest(fault.__name__):
                 flight = self.vessel(current=(0, 0.3), **settings)
                 flight.commands["auv0"] = f"{2 * EAST} 1.5 0 1"
                 flight.run(30)
                 fault(flight)
                 flight.run(60)
-                flight.commands.setdefault("auv0", "nan 0 0 0")  # it is back, and is told
+                flight.commands.setdefault("auv0", "nan 0 0 0")
                 flight.run(0.5)
                 before = flight.telemetry()
                 flight.run(10)

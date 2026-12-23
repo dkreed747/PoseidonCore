@@ -51,7 +51,7 @@ class Vehicle:
     YAW_RATE: float  # radians/s that it always reaches at MIN_SPEED, to both sides, rounded down
     DAMPING: float  # N per m/s: what HoloOcean holds the vehicle back with
     DRAG: float  # N per (m/s)^2: the same
-    SPEED_GAIN: float  # N of thrust per m/s too slow
+    SPEED_GAIN: float
     BUOYANCY = 0.0  # N, up, that the bridge adds to what HoloOcean's vehicle has: see felt()
     OFF: tuple  # the action that pushes nothing
 
@@ -60,8 +60,6 @@ class Vehicle:
         raise NotImplementedError
 
     def surge(self, speed, ahead):
-        """The thrust, N, that keeps `speed` and makes up what `ahead` lacks of it. None at speed 0:
-        the vehicle drifts with the water."""
         return (0.0 if speed == 0 else self.DAMPING * speed + self.DRAG * speed**2
                 + self.SPEED_GAIN * (speed - ahead))
 
@@ -225,31 +223,25 @@ class TorpedoAUV(Vehicle):
 
 
 class SurfaceVessel(Vehicle):
-    """Two propellers side by side at the stern, which turn it by pushing unequally, also on the
-    spot. It has no depth to fly to, so it ignores the one commanded.
-
-    Every number here is a guess that flies the stand-in of tests/bridge_test.py, until #169 has
-    measured HoloOcean's. So is that a propeller also pushes backward: without that it cannot turn
-    on the spot, and MIN_SPEED is not 0."""
-
     MAX_SPEED = 2.0
     MIN_SPEED = 0.0
     YAW_RATE = 0.17
     DAMPING = 200.0
     DRAG = 2.0
     OFF = (0.0,) * 2
-    MAX_THRUST = 1000.0  # N, each propeller
+    MAX_THRUST = 1000.0
     SPEED_GAIN = 400.0
-    TURN_LIMIT = 0.52  # radians: a larger turn is made no harder than this one
-    TURN_GAIN = 230.0  # N on each side per radian still to turn
-    TURN_DAMPING = 200.0  # N on each side per radian/s already turning
+    TURN_LIMIT = 0.52
+    TURN_GAIN = 230.0
+    TURN_DAMPING = 200.0
 
     def drive(self, state, aim, ahead, _step):
         turn = clamp(math.remainder(aim.yaw - state.yaw, math.tau), self.TURN_LIMIT)
-        # Clockwise. It has priority over driving, so a fast vessel still steers.
-        side = clamp(self.TURN_GAIN * turn - self.TURN_DAMPING * state.yaw_rate, self.MAX_THRUST)
-        drive = clamp(self.surge(aim.speed, ahead) / 2, self.MAX_THRUST - abs(side))
-        return [drive + side, drive - side]  # left, right
+        clockwise = clamp(self.TURN_GAIN * turn - self.TURN_DAMPING * state.yaw_rate,
+                          self.MAX_THRUST)
+        ahead_each = clamp(self.surge(aim.speed, ahead) / 2, self.MAX_THRUST - abs(clockwise))
+        port, starboard = ahead_each + clockwise, ahead_each - clockwise
+        return [port, starboard]
 
 
 KINDS = {kind.__name__: kind for kind in (HoveringAUV, TorpedoAUV, SurfaceVessel)}

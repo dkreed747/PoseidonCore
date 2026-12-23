@@ -17,7 +17,7 @@ from vehicle import KINDS, Setpoints, State, SurfaceVessel
 WIRE_VERSION = "v3"
 TICKS = 30  # per second, of the world and of the autopilots
 MAX_CURRENT = 2.0  # m/s
-KIND = "HoveringAUV"  # when a world file does not say. Only this one has flown in HoloOcean
+KIND = "HoveringAUV"  # when a world file does not say. A torpedo has not flown in HoloOcean
 LOADS = ("hotel_w", "payload_w", "propulsion_w")
 BATTERY = ("battery", "battery_wh", *LOADS)  # a vehicle's settings, named as in the simulator
 
@@ -134,7 +134,7 @@ def state_of(dynamics, origin):
 
 
 def scenario_of(world):
-    """The HoloOcean scenario for a world file: an agent per vehicle, on its thrusters or fins."""
+    """The HoloOcean scenario for a world file: an agent per vehicle, on its thrusters and fins."""
     origin = world["origin"]
     return {
         "name": "poseidon",
