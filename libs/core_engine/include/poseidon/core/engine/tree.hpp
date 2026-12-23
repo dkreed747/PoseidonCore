@@ -100,6 +100,10 @@ using Library = std::map<std::string, TreeDef, std::less<>>;
 std::expected<Binding, std::string> fit_binding(const Port& port, const Binding& binding,
                                                 const Type* key);
 
+std::string unknown_ports(std::string_view kind,
+                          const std::map<std::string, Binding, std::less<>>& given,
+                          const std::vector<Port>& ports);
+
 // About what a binding takes in memory: 16 bytes for each value in it, and its text
 // or its key's name.
 std::size_t size_of(const Binding& binding);
