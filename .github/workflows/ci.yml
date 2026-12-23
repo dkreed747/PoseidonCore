@@ -1,15 +1,15 @@
 name: CI
 on:
   push:
-    branches: [main, claude/project-thread-v7g2ve]
+    branches: [main]
   pull_request:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.sha }}
-  cancel-in-progress: ${{ github.ref == 'as main' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   TOOLCHAIN: docker run --rm -v ${{ github.workspace }}:/src -w /src poseidon-toolchain
@@ -17,7 +17,7 @@ env:
 jobs:
   changes:
     name: What a PR changes
-    if: github.ref == 'as main'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     outputs:
       docs_only: ${{ steps.docs.outputs.only }}
@@ -62,21 +62,21 @@ jobs:
       - name: shellcheck
         run: git ls-files '*.sh' | xargs $TOOLCHAIN shellcheck
       - name: Clang build, clang-tidy and unit tests
-        if: github.ref != 'as main'
+        if: github.event_name == 'push'
         run: $TOOLCHAIN cmake --workflow --preset ci
       - name: Clang build
-        if: github.ref == 'as main'
+        if: github.event_name == 'pull_request'
         run: |
           $TOOLCHAIN cmake --preset ci -DCMAKE_CXX_CLANG_TIDY=
           $TOOLCHAIN cmake --build --preset ci
       - name: clang-tidy on what the PR reaches
-        if: github.ref == 'as main'
+        if: github.event_name == 'pull_request'
         run: |
           $TOOLCHAIN python3 .github/affected_test.py
           $TOOLCHAIN python3 .github/affected.py build/ci >lint.txt
           $TOOLCHAIN xargs -r -a lint.txt -n 1 -P 4 clang-tidy --quiet -p build/ci
       - name: Unit tests
-        if: github.ref == 'as main'
+        if: github.event_name == 'pull_request'
         run: $TOOLCHAIN ctest --preset ci
 
   docs:

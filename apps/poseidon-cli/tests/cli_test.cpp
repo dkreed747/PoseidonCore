@@ -653,8 +653,8 @@ TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {
   }
   EXPECT_EQ(done("--core " TWIN_A " start hop"), "auv2: hop started\n");
   await("--core " TWIN_A " state", "hop succeeded");
-  EXPECT_TRUE(done("--core " TWIN_B " state").starts_with("idle, "));
-  EXPECT_TRUE(done("--core auv1 state").starts_with("idle, "));
+  EXPECT_EQ(done("--core " TWIN_B " state"), "idle, 0 faults\n");  // the twin flew, nobody else
+  EXPECT_EQ(done("--core auv1 state"), "idle, 0 faults\n");
   // Chosen by its ID, it still goes by its name, also when it refuses.
   EXPECT_EQ(poseidon("--core " TWIN_A " start nowhere").second,
             "poseidon: auv2: no saved tree is 'nowhere'. `poseidon trees` lists them\n");
