@@ -21,7 +21,7 @@ bool Neighbour::hear(double now, const Capacity& can, std::uint8_t count) {
     missed_ &= ~(1ULL << static_cast<unsigned>(-ahead));
     return true;
   }
-  constexpr int kMostMissed = 8;
+  constexpr int kMostMissed = 3;
   const auto missed = static_cast<unsigned>(std::clamp(ahead - 1, 0, kMostMissed));
   missed_ = (missed_ << (missed + 1)) | (((1ULL << missed) - 1) << 1U);
   count_ = count;

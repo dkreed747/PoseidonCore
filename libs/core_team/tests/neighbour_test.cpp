@@ -45,6 +45,13 @@ TEST_F(NeighbourTest, FramesThatSwapPlacesAreNoLoss) {
   EXPECT_EQ(robot.loss(), 0);
 }
 
+TEST_F(NeighbourTest, AFrameIsLateUpToSixteenBack) {
+  hear(1);
+  hear(1 - 16);
+  hear(2);
+  EXPECT_EQ(robot.loss(), 0);
+}
+
 TEST_F(NeighbourTest, ACountFarBackIsARobotThatBeganAgainAndNoLoss) {
   hear(1);
   hear(1 - 17);
@@ -54,9 +61,14 @@ TEST_F(NeighbourTest, ACountFarBackIsARobotThatBeganAgainAndNoLoss) {
   EXPECT_NEAR(robot.loss(), 0.09, 1e-9);
 }
 
-TEST_F(NeighbourTest, ALongAbsenceIsTakenForEightLostFrames) {
+TEST_F(NeighbourTest, AnAbsenceOrAQuickRestartIsTakenForThreeLostFrames) {
   hear(100);
-  EXPECT_NEAR(robot.loss(), 0.9 * (1 - 0.4305), 0.001);
+  EXPECT_NEAR(robot.loss(), 0.2439, 1e-9);
+  for (int count = 101; count <= 200; ++count) {
+    hear(count);
+  }
+  hear(1);
+  EXPECT_NEAR(robot.loss(), 0.2439, 1e-4);
 }
 
 TEST_F(NeighbourTest, AWorseLinkNeverMeasuresBetter) {

@@ -42,6 +42,15 @@ struct TeamTest : testing::Test {
             .number = number, .id = Id{.bytes = {number}}, .name = "auv" + std::to_string(number)},
         [this](const std::string& line) { log.push_back(line); }, [this] { return now; });
   }
+  void share_a_level() {
+    registry.add(IoManifest{.name = "fake",
+                            .description = "",
+                            .telemetry = {shared(telemetry("example.level", Type::Float, "", 5))},
+                            .commands = {},
+                            .make = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
+                              return std::make_unique<Io>();
+                            }});
+  }
   std::string refusal(const Settings& links) {
     try {
       make(links);
@@ -94,13 +103,7 @@ TEST_F(TeamTest, HearsARobotOverTheLinkItSpeaksOn) {
 }
 
 TEST_F(TeamTest, AValueCrossesALinkWithItsTimeOnTheWay) {
-  registry.add(IoManifest{.name = "fake",
-                          .description = "",
-                          .telemetry = {shared(telemetry("example.level", Type::Float, "", 5))},
-                          .commands = {},
-                          .make = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
-                            return std::make_unique<Io>();
-                          }});
+  share_a_level();
   Wire::can.air_s = 60;
   const auto one = make({{"rf", kWire}});
   const auto two = make({{"rf", kWire}}, 2);
@@ -151,14 +154,26 @@ TEST_F(TeamTest, ARobotThatWasLostComesBackWithItsLossAndASilentLinkIsNoticed) {
 }
 
 TEST_F(TeamTest, ARobotThatSendsWithoutEndIsHeardOnlyInPart) {
+  share_a_level();
   const auto one = make({{"rf", kWire}});
   const auto two = make({{"rf", kWire}}, 2);
+  two->tell_role("scout");
+  const auto level = [&one] {
+    return one->last_of({.role = "scout", .key = "example.level"}).at(0).value->as<double>();
+  };
+  two->tell("example.level", 7.0);
   for (int frame = 0; frame < 1000; ++frame) {
     wires[0]->mesh->hear(wires[1]->mesh->next_frame());
   }
   EXPECT_EQ(log.back(),
             "link rf: robot 2 sends far more frames than the link has turns, so some are dropped");
   EXPECT_EQ(log.size(), 3);
+  two->tell("example.level", 8.0);
+  wires[0]->mesh->hear(wires[1]->mesh->next_frame());
+  EXPECT_EQ(level(), 7);
+  now += 1;
+  wires[0]->mesh->hear(wires[1]->mesh->next_frame());
+  EXPECT_EQ(level(), 8);
 }
 
 TEST_F(TeamTest, ALinkCallsFromAnyThreadUntilItIsGone) {
