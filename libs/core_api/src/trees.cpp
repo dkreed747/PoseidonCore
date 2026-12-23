@@ -22,6 +22,9 @@ struct Room {
   std::size_t bytes = kMaxSize;  // of port bindings. No edit adds a key
 };
 namespace {
+// Of a start's arguments, in bytes with every field written out: what a request may have. The tick
+// thread copies them for execution/state.
+constexpr std::size_t kMaxArguments = 65600;
 constexpr int kMaxOps = 256;  // in one edit, each of which walks the tree while other requests wait
 
 std::string too_much(std::string_view whose) {
@@ -182,13 +185,11 @@ std::optional<Draft> Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusa
       wanted - 1 < saved_.size() ? trees.find(saved_[wanted - 1].tree.key()) : trees.end();
   if (saved == trees.end() || library_->deleted(saved->second.name)) {
     refuse(refusal, msg::RESULT_CODE_NOT_FOUND, "no saved tree has that library ID");
-  } else if (!saved->second.interface.empty()) {
-    refuse(refusal, msg::RESULT_CODE_WRONG_KIND, "'" + saved->second.name + "' is a subtree");
   } else if (const std::string gone = library_->gone(saved->second.root); !gone.empty()) {
     invalid(refusal, {gone});
   } else if (const auto found = drafts_.find(wanted); found != drafts_.end()) {
     return found->second;
-  } else if (auto whole = expand(saved->second, trees, *registry_); !whole) {
+  } else if (auto whole = outline(saved->second, trees, *registry_); !whole) {
     invalid(refusal, whole.error());
   } else {
     Draft made{.def = saved->second, .whole = *std::move(whole)};
@@ -212,9 +213,21 @@ void Trees::get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) co
     reply.mutable_tree()->set_name(mission->def.name);
     reply.mutable_tree()->set_library_id(request.library_id());
     reply.mutable_tree()->set_revision(mission->revision);
+    for (const Port& port : mission->def.interface) {
+      api::show(*reply.mutable_tree()->add_interface(), port);
+    }
     nodes_.show(*reply.mutable_tree()->mutable_root(), mission->whole.root);
   }
 }
+
+namespace {
+// An edit that leaves a tree which cannot fly: it changes nothing.
+std::nullopt_t rejected(msg::EditTreeReply& reply, const std::vector<std::string>& errors) {
+  invalid(*reply.mutable_header(), errors);
+  reply.clear_assigned();
+  return std::nullopt;
+}
+}  // namespace
 
 std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
                                        msg::EditTreeReply& reply, std::uint32_t flying) {
@@ -260,26 +273,78 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
       return std::nullopt;
     }
   }
-  auto whole = expand(next.def, library_->trees(), *registry_);
-  auto tree = whole.and_then([&](TreeDef& def) {
-    // engine.edit takes the same keys: those of a node taken out stay.
-    def.keys.insert(next.whole.keys.begin(), next.whole.keys.end());
-    return compile(def, *registry_);
-  });
+  auto whole = outline(next.def, library_->trees(), *registry_);
+  if (!whole) {
+    return rejected(reply, whole.error());
+  }
+  // engine.edit takes the same keys: those of a node taken out stay.
+  whole->keys.insert(next.whole.keys.begin(), next.whole.keys.end());
+  const bool new_keys = whole->keys != next.whole.keys;
+  next.whole = *std::move(whole);
+  // Also in flight: it is to fly again, with other arguments.
+  if (const auto wrong = mistakes(next.def, library_->trees(), *registry_); !wrong.empty()) {
+    return rejected(reply, wrong);
+  }
+  auto tree = request.library_id() == flying ? fly(next, started_) : Tree{};
   if (!tree) {
-    invalid(*reply.mutable_header(), tree.error());
-  } else if (whole->keys != next.whole.keys) {
+    return rejected(reply, tree.error());
+  }
+  if (new_keys) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
            "insert: a subtree with keys of its own cannot be inserted yet");
-    tree = std::unexpected{std::vector<std::string>{}};
-  }
-  if (!tree) {
     reply.clear_assigned();
     return std::nullopt;
   }
-  next.whole = *std::move(whole);
   next.revision = saved_[request.library_id() - 1].last + 1;
   return Edit{.draft = std::move(next), .tree = *std::move(tree)};
+}
+
+std::optional<Arguments> Trees::arguments(const msg::StartMissionRequest& request,
+                                          msg::ReplyHeader& refusal) const {
+  Arguments arguments;
+  std::vector<std::string> wrong;
+  const std::string mission = saved_.at(request.library_id() - 1).tree.key();
+  for (const msg::PortValue& sent : request.arguments()) {
+    auto value = nodes_.read(mission, sent.port(), sent.value());
+    if (!value) {
+      wrong.push_back(std::format("input '{}' {}", sent.port(), value.error()));
+    } else if (!arguments.emplace(sent.port(), *std::move(value)).second) {
+      wrong.push_back("input '" + sent.port() + "' is given twice");
+    }
+  }
+  std::size_t size = 0;
+  for (const msg::PortValue& shown : show(request.library_id(), arguments)) {
+    size += shown.ByteSizeLong();
+  }
+  if (size > kMaxArguments) {
+    wrong.push_back(
+        std::format("the arguments take {} bytes with every field written out, and {} is the most",
+                    size, kMaxArguments));
+  }
+  if (!wrong.empty()) {
+    invalid(refusal, wrong);
+    return std::nullopt;
+  }
+  return arguments;
+}
+
+std::vector<msg::PortValue> Trees::show(std::uint32_t library_id,
+                                        const Arguments& arguments) const {
+  std::vector<msg::PortValue> shown;
+  for (const auto& [port, value] : arguments) {
+    msg::PortValue& sent = shown.emplace_back();
+    sent.set_port(port);
+    nodes_.show(*sent.mutable_value(), saved_.at(library_id - 1).tree.key(), port, value);
+  }
+  return shown;
+}
+
+std::expected<Tree, std::vector<std::string>> Trees::fly(const Draft& mission,
+                                                         const Arguments& arguments) const {
+  return expand(mission.def, library_->trees(), *registry_, arguments).and_then([&](TreeDef def) {
+    def.keys.insert(mission.whole.keys.begin(), mission.whole.keys.end());  // of nodes edited out
+    return compile(std::move(def), *registry_);
+  });
 }
 
 void Trees::keep(std::uint32_t library_id, Draft draft) {

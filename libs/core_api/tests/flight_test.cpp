@@ -110,6 +110,37 @@ struct FlightTest : testing::Test {
   double now = 0;
 };
 
+// Two starts of one mission are one only if both ask for the same.
+TEST_F(FlightTest, RefusesASecondStartWithOtherArguments) {
+  const auto start = [this](double speed) {
+    msg::PortValue argument;
+    argument.set_port("speed");
+    argument.mutable_value()->set_float_value(speed);
+    return flight.apply(
+        engine,
+        api::Start{
+            .library_id = 5, .revision = 1, .tree = route(registry, {2}), .arguments = {argument}},
+        "client");
+  };
+  EXPECT_EQ(start(2).effect, msg::OUTCOME_APPLIED);
+  tick();
+  const api::Taken same = start(2);
+  EXPECT_EQ(same.code, msg::RESULT_CODE_OK);
+  EXPECT_EQ(same.effect, msg::OUTCOME_NO_EFFECT);
+  const api::Taken other = start(3);
+  EXPECT_EQ(other.code, msg::RESULT_CODE_BUSY);
+  EXPECT_EQ(other.running, 5);
+  msg::GetMissionStateReply now;
+  flight.show(now);
+  ASSERT_EQ(now.arguments_size(), 1);
+  EXPECT_EQ(now.arguments(0).value().float_value(), 2);
+
+  engine.stop();
+  EXPECT_EQ(start(3).effect, msg::OUTCOME_APPLIED);
+  flight.show(now);
+  EXPECT_EQ(now.arguments(now.arguments_size() - 1).value().float_value(), 3);
+}
+
 TEST_F(FlightTest, TellsALateClientEachNodesLastStatus) {
   EXPECT_EQ(told(), Statuses{});
   EXPECT_EQ(start(5).effect, msg::OUTCOME_APPLIED);

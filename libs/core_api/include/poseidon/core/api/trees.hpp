@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <map>
 #include <optional>
 #include <string>
@@ -19,7 +20,7 @@ namespace poseidon::api {
 // A mission as a client has edited it.
 struct Draft {
   TreeDef def;    // as a file says it: a subtree is one node, which names it by its hash
-  TreeDef whole;  // as the Core starts it: expanded
+  TreeDef whole;  // the same expanded, its own ports as they are written: a start has the values
   std::uint32_t revision = 1;  // 1: as it was saved. An edit gives the next number of its mission
   std::uint32_t last_id = 0;   // the largest a node has had, so that no id is given twice
 };
@@ -41,7 +42,7 @@ class Trees {
   // An edit that compiles and is not kept yet: a running mission must take it first.
   struct Edit {
     Draft draft;
-    Tree tree;
+    Tree tree;  // with the arguments it flies with. Without a node if it is not flying
   };
 
   // Both must outlive this.
@@ -52,7 +53,7 @@ class Trees {
   // `flying` is the library ID of the running mission, or 0. Any other starts as it was saved,
   // without the edits made here. A flying one keeps them, and its revision in the reply says so.
   void save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply, std::uint32_t flying);
-  // Deletes a name, with the edits made here of its revisions. Not while one of them flies.
+  // Deletes a name and its revisions, with the edits made here. Not while one of them flies.
   void erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& reply,
              std::uint32_t flying);
   void get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) const;
@@ -60,6 +61,20 @@ class Trees {
   // nothing to keep.
   std::optional<Edit> edit(const msg::EditTreeRequest& request, msg::EditTreeReply& reply,
                            std::uint32_t flying);
+  // The arguments of a start of that mission, whose draft there is. Nothing, and the reply says
+  // why, if one is given twice or its value is not of the shape its port takes. Whether they fit is
+  // for `fly` to say.
+  std::optional<Arguments> arguments(const msg::StartMissionRequest& request,
+                                     msg::ReplyHeader& refusal) const;
+  // The same for a client to read, each with every field.
+  [[nodiscard]] std::vector<msg::PortValue> show(std::uint32_t library_id,
+                                                 const Arguments& arguments) const;
+  // The mission as the engine takes it, for a start or a live edit: compiled, with these arguments
+  // in the place of its ports. Or every reason it cannot fly with them.
+  [[nodiscard]] std::expected<Tree, std::vector<std::string>> fly(const Draft& mission,
+                                                                  const Arguments& arguments) const;
+  // A mission has started with these. A live edit keeps them.
+  void started(Arguments arguments) { started_ = std::move(arguments); }
   // Makes it the draft of that mission.
   void keep(std::uint32_t library_id, Draft draft);
 
@@ -87,6 +102,7 @@ class Trees {
   Nodes nodes_;
   std::vector<Saved> saved_;                  // by library ID - 1
   std::map<std::string, std::uint32_t> ids_;  // the library ID of a revision, by its key
+  Arguments started_;                         // of the mission that started last
   std::map<std::uint32_t, Draft> drafts_;     // by library ID: at most kMaxEditedFlying
 };
 

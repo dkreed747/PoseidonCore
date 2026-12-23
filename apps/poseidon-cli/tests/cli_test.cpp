@@ -513,6 +513,11 @@ TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
   EXPECT_EQ(poseidon("delete hop").second,
             "poseidon: auv1: refused, busy: 'hop' is flying: stop it first\n");
   done("stop");
+  std::ofstream{trees + "/a trip.yaml"} << "root: { type: hop";
+  serve();
+  EXPECT_TRUE(poseidon("delete hop").second.contains("'a trip.yaml' was refused when the Core"));
+  std::filesystem::remove(trees + "/a trip.yaml");
+  serve();
   const std::string deleted = done("delete hop");
   EXPECT_LT(deleted.find("auv1: " + second), deleted.find("auv1: " + first)) << deleted;
   EXPECT_EQ(done("trees --all"), "");
@@ -627,7 +632,8 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
       {"remove hop one", "poseidon: auv1: refused, invalid argument: remove: no such node"},
       {"pass me", "poseidon: auv1: refused, permission denied: only the holder"},
       {"start nowhere", "poseidon: auv1: no saved tree is 'nowhere'"},
-      {"start LoiterFor", "poseidon: auv1: refused, wrong kind: 'LoiterFor' is a subtree"},
+      {"start LoiterFor",
+       "poseidon: auv1: refused, validation failed: input 'center' is required: it holds "},
       {"--core auv2 trees", "poseidon: no Core is 'auv2'. There is auv1 (5b0c7a2e-"},
   }};
   for (const auto& [arguments, why] : refused) {
@@ -659,7 +665,7 @@ TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {
   EXPECT_EQ(poseidon("--core " TWIN_A " start nowhere").second,
             "poseidon: auv2: no saved tree is 'nowhere'. `poseidon trees` lists them\n");
   EXPECT_EQ(poseidon("--core " TWIN_B " start LoiterFor")
-                .second.find("poseidon: auv2: refused, wrong kind: "),
+                .second.find("poseidon: auv2: refused, validation failed: "),
             0);
 }
 

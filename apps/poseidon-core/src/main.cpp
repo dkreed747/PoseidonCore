@@ -68,7 +68,8 @@ T checked(std::expected<T, std::vector<std::string>> result, const std::string& 
 // none, unless another file is a tree of that name: a start of it must not fly an older revision. A
 // tree with the name of a node type or of an earlier tree, or with a name the library cannot save,
 // is reported and left out.
-Library load_library(const std::filesystem::path& trees, const Registry& registry) {
+Library load_library(const std::filesystem::path& trees, const Registry& registry,
+                     std::map<std::string, std::string>& refused_files) {
   Library library;
   std::map<std::string, std::string> files;  // which one each tree of the library is from
   for (const auto& file : std::set<std::filesystem::path>{
@@ -102,6 +103,7 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
       }
     }
     if (tree.refused || !refused.empty()) {
+      refused_files.emplace(file.filename().string(), text);
       std::cerr << "tree refused: " << file.string() << ": "
                 << (tree.refused ? tree.refused->why : refused) << '\n';
     }
@@ -111,8 +113,17 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
 
 // A tree file with its subtrees expanded: the tree as it is flown.
 TreeDef whole(const Registry& registry, const Library& library, const std::string& path) {
-  const auto read = from_yaml(slurp(path), registry.types());
-  return checked(expand(checked(read, path), library, registry), path);
+  const TreeDef read = checked(from_yaml(slurp(path), registry.types()), path);
+  auto made = expand(read, library, registry);
+  const bool lacking = std::ranges::any_of(read.interface, [](const Port& port) {
+    return port.direction == Port::Direction::In && port.type.kind != Type::Optional &&
+           std::holds_alternative<Unbound>(port.fallback);
+  });
+  if (!made && lacking) {
+    made.error().emplace_back(
+        "nothing gives its inputs a value here: write each a default, or start it over the API");
+  }
+  return checked(std::move(made), path);
 }
 
 // A Core setting from the configuration file, as the type it must have.
@@ -696,7 +707,8 @@ static_assert(std::atomic<bool>::is_always_lock_free, "a signal handler may only
 // Time is a steady clock, ten ticks a second. The file's `core` map names the Core: `id`, a UUID,
 // and `name`. A tick that hangs ends the process: see Watchdog. What the next start then does:
 // see recover.
-void serve(const Registry& loaded, const Library& library, const Config& config,
+void serve(const Registry& loaded, const Library& library,
+           const std::map<std::string, std::string>& refused_files, const Config& config,
            const std::string& path) {
   const Registry registry = chosen(loaded, config);
   Identity identity;
@@ -724,7 +736,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   }
   const bool wait = waits(config);
   RestartRecord record{folder ? *folder / "interrupted" : std::filesystem::path{}};
-  MissionLibrary missions{registry, library, store ? &*store : nullptr};
+  MissionLibrary missions{registry, library, store ? &*store : nullptr, refused_files};
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
   }
@@ -818,10 +830,12 @@ int main(int argc, char** argv) {
       throw std::runtime_error(std::string{"POSEIDON_TREES is not a directory: "} + trees);
     }
     const std::filesystem::path saved = trees != nullptr ? trees : "/var/lib/poseidon/trees";
-    const Library library =
-        std::filesystem::is_directory(saved) ? load_library(saved, registry) : Library{};
+    std::map<std::string, std::string> refused_files;
+    const Library library = std::filesystem::is_directory(saved)
+                                ? load_library(saved, registry, refused_files)
+                                : Library{};
     if (paths.size() == 1) {
-      serve(registry, library, config, paths[0]);
+      serve(registry, library, refused_files, config, paths[0]);
       return 0;
     }
     if (!paths.empty()) {

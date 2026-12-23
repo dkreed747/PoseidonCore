@@ -647,12 +647,6 @@ struct MissingPluginTest : LibraryTest {
     return "poseidon: 1\ntree: trip\nblackboard: { wind: test.Wind }\nroot: { type: " + uses +
            ", ports: { to: {} } }\n";
   }
-  static Library refused(const std::string& text) {
-    return {{"trip", TreeDef{.name = "trip",
-                             .keys = {},
-                             .root = {},
-                             .refused = Refused{.why = "a plugin is missing", .text = text}}}};
-  }
   Registry plugged;
   FolderStore store{folder};
 };
@@ -685,14 +679,15 @@ TEST_F(LibraryTest, RefusesASaveThatNoStartWouldSee) {
 
 TEST_F(MissingPluginTest, ANameThatABrokenHandWrittenFileUsesIsNotDeleted) {
   const Revision slow = MissionLibrary{registry, {}, &store}.save(leg("1")).value();
-  for (const std::string& uses : {std::string{"Leg"}, slow.key(), slow.key().substr(0, 10)}) {
-    MissionLibrary library{registry, refused(windy(uses)), &store};
-    EXPECT_TRUE(library.undeletable("Leg").contains("'trip' does not compile, and may use 'Leg'"))
-        << uses;
+  const std::string short_key = slow.key().substr(0, 10);
+  for (const std::string& text : {windy("Leg"), windy(slow.key()), windy(short_key), std::string{},
+                                  std::string{"L\0e\0g\0", 6}}) {
+    MissionLibrary library{registry, {}, &store, {{"a trip.yaml", text}}};
+    EXPECT_TRUE(library.undeletable("Leg").starts_with(
+        "the hand-written file 'a trip.yaml' was refused when the Core started, and may use 'Leg'"))
+        << text;
     EXPECT_THROW(library.remove("Leg"), NotNow);
   }
-  const MissionLibrary library{registry, refused(""), &store};
-  EXPECT_TRUE(library.undeletable("Leg").contains("'trip' does not compile, and may use 'Leg'"));
 }
 
 TEST_F(LibraryTest, ListsAFileThatDoesNotCompileWithoutAHash) {

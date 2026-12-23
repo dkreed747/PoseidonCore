@@ -51,8 +51,9 @@ namespace poseidon {
 //
 // Any tree can be a node of another one, by its name, or by `Leg@3fa9c2` for one saved revision of
 // it. One with an interface is a subtree: whoever uses it binds its ports, and inside it `$speed`
-// is the port. It cannot start by itself. Only a served Core has revisions: a headless run and the
-// fallback tree use bare names.
+// is the port. A start gives its inputs their values in the same way. A headless run and the
+// fallback tree give none, so there each input needs a default or an optional type. They have no
+// revisions either, and use bare names.
 //
 //   tree: Leg
 //   interface:

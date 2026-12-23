@@ -73,6 +73,16 @@ struct NotNow : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// Adds the type of each node at or below this one.
+void collect(const NodeDef& node, std::set<std::string>& types);
+
+// Why the tree does not work by itself, or nothing. One with an interface is held to it with its
+// ports as keys: its inputs are written by whoever runs it. An optional input counts as given, so
+// it may be passed on to a port that needs a value: the use or the start that leaves it out is the
+// one refused. `trees` has what its nodes are pinned to.
+std::vector<std::string> mistakes(const TreeDef& def, const Library& trees,
+                                  const Registry& registry);
+
 // Why no tree can be saved under this name, or nothing. The name is part of a file's name and of a
 // revision's key, and a node type's would hide that node.
 std::string misnamed(const std::string& name, const Registry& registry);
@@ -90,7 +100,8 @@ class MissionLibrary {
   // named by their hashes, and the name is back when the file is. A store
   // that cannot be read or written stops nothing: see report. Without a store the trees last as
   // long as this. The registry and the store must outlive it.
-  MissionLibrary(const Registry& registry, const Library& files, Store* store = nullptr);
+  MissionLibrary(const Registry& registry, const Library& files, Store* store = nullptr,
+                 const std::map<std::string, std::string>& refused_files = {});
 
   // Saves a mission file, or says every reason it cannot be. The tree is pinned: see pin. Then it
   // must compile, in at most 64 KiB, and is the newest of its name. Throws what the
@@ -146,7 +157,7 @@ class MissionLibrary {
 
   const Registry* registry_;
   Store* store_;
-  bool unread_ = false;  // the store may hold trees that are not here
+  bool unread_ = false;  // the store may hold trees that are not here, and what they are pinned to
   Library trees_;
   std::map<std::string, std::string> files_;    // by key
   std::map<std::string, std::string> by_hand_;  // the hash of each hand-written file, by name

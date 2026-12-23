@@ -25,10 +25,10 @@ constexpr std::string_view kNameLetters =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
 
 constexpr const char* kUnreadableFile = "";
-// Why no name is deleted from a store that this start could not read.
+// Why nothing is taken from a store that this start could not read.
 constexpr const char* kUnread =
-    "this Core could not read the library when it started, so it does not know the names in it. "
-    "Start the Core again first: its log says if it still cannot read it";
+    "this Core could not read the library when it started, so it cannot tell what a saved mission "
+    "needs. Start the Core again first: its log says if it still cannot read it";
 
 // What names a mission file, here and in the store.
 std::string hash_of(const std::string& file) {
@@ -49,6 +49,8 @@ void rename(NodeDef& node, const TreeDef& tree, const std::vector<Port>& ports) 
         ref != nullptr &&
         (tree.keys.contains(ref->key) || std::ranges::contains(ports, ref->key, &Port::name))) {
       ref->key = tree.name + ":" + ref->key;
+    } else if (ref != nullptr && ref->key.starts_with(tree.name + ":")) {
+      ref->key = ":" + ref->key;  // written by hand, so it is none of them and nothing declares it
     }
   }
   for (NodeDef& child : node.children) {
@@ -56,10 +58,41 @@ void rename(NodeDef& node, const TreeDef& tree, const std::vector<Port>& ports) 
   }
 }
 
-// Whether the tree works by itself. A subtree is held to it with its ports as keys: its inputs are
-// written by whoever uses it. An optional input counts as given, so it may be passed on to a port
-// that needs a value: the use that leaves it out is the one refused.
-std::vector<std::string> wrong(const TreeDef& def, const Library& trees, const Registry& registry) {
+bool names(const NodeDef& node, const std::string& tree) {
+  return tree_name(node.type) == tree ||
+         std::ranges::any_of(node.children,
+                             [&tree](const NodeDef& child) { return names(child, tree); });
+}
+
+std::set<std::string> names_in(std::string text) {
+  std::ranges::replace_if(text, [](char letter) { return !kNameLetters.contains(letter); }, ' ');
+  std::istringstream words{text};
+  return {std::istream_iterator<std::string>{words}, {}};
+}
+
+// Whether the names without a hash at or below `node` lead to that file, through other files too.
+bool leads_to(const Library& files, const NodeDef& node, const std::string& name,
+              std::set<std::string>& seen) {
+  const auto used = files.find(node.type);
+  return node.type == name ||
+         (used != files.end() && seen.insert(node.type).second &&
+          leads_to(files, used->second.root, name, seen)) ||
+         std::ranges::any_of(node.children, [&](const NodeDef& child) {
+           return leads_to(files, child, name, seen);
+         });
+}
+
+}  // namespace
+
+void collect(const NodeDef& node, std::set<std::string>& types) {
+  types.insert(node.type);
+  for (const NodeDef& child : node.children) {
+    collect(child, types);
+  }
+}
+
+std::vector<std::string> mistakes(const TreeDef& def, const Library& trees,
+                                  const Registry& registry) {
   TreeDef alone{.name = def.name, .keys = def.keys, .root = def.root};
   std::set<std::string, std::less<>> given;
   if (!def.interface.empty()) {
@@ -88,39 +121,6 @@ std::vector<std::string> wrong(const TreeDef& def, const Library& trees, const R
   return tree ? std::vector<std::string>{} : tree.error();
 }
 
-bool names(const NodeDef& node, const std::string& tree) {
-  return tree_name(node.type) == tree ||
-         std::ranges::any_of(node.children,
-                             [&tree](const NodeDef& child) { return names(child, tree); });
-}
-
-std::set<std::string> names_in(std::string text) {
-  std::ranges::replace_if(text, [](char letter) { return !kNameLetters.contains(letter); }, ' ');
-  std::istringstream words{text};
-  return {std::istream_iterator<std::string>{words}, {}};
-}
-
-// Whether the names without a hash at or below `node` lead to that file, through other files too.
-bool leads_to(const Library& files, const NodeDef& node, const std::string& name,
-              std::set<std::string>& seen) {
-  const auto used = files.find(node.type);
-  return node.type == name ||
-         (used != files.end() && seen.insert(node.type).second &&
-          leads_to(files, used->second.root, name, seen)) ||
-         std::ranges::any_of(node.children, [&](const NodeDef& child) {
-           return leads_to(files, child, name, seen);
-         });
-}
-
-void collect(const NodeDef& node, std::set<std::string>& types) {
-  types.insert(node.type);
-  for (const NodeDef& child : node.children) {
-    collect(child, types);
-  }
-}
-
-}  // namespace
-
 std::string misnamed(const std::string& name, const Registry& registry) {
   if (!is_name(name)) {
     return "'" + name + "' is no name for a tree: 1 to 64 letters, digits, '_' and '-' are";
@@ -128,7 +128,8 @@ std::string misnamed(const std::string& name, const Registry& registry) {
   return registry.find_node(name) != nullptr ? "'" + name + "' is the name of a node type" : "";
 }
 
-MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, Store* store)
+MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, Store* store,
+                               const std::map<std::string, std::string>& refused_files)
     : registry_{&registry}, store_{store} {
   if (store_ != nullptr) {
     try {
@@ -141,14 +142,16 @@ MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, S
   for (const auto& [name, def] : files) {
     by_hand_[name] = hash_of(def.refused ? def.refused->text : to_yaml(def));
     std::set<std::string> types;
-    if (!def.refused) {
-      collect(def.root, types);
-    } else if (types = names_in(def.refused->text); types.empty()) {
-      types.insert(kUnreadableFile);
+    collect(def.root, types);
+    std::ranges::for_each(types,
+                          [&](const std::string& type) { used_.emplace(tree_name(type), name); });
+  }
+  for (const auto& [file, text] : refused_files) {
+    const auto words = names_in(text);
+    std::ranges::for_each(words, [&](const std::string& word) { may_use_.emplace(word, file); });
+    if (words.empty() || text.contains('\0')) {
+      may_use_.emplace(kUnreadableFile, file);
     }
-    std::ranges::for_each(types, [&](const std::string& type) {
-      (def.refused ? may_use_ : used_).emplace(tree_name(type), name);
-    });
   }
   for (const auto& [name, kept] : stored_) {
     if (kept.namer != Store::Namer::Client && !files.contains(name)) {
@@ -367,7 +370,7 @@ std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::c
   if (!read) {
     return std::unexpected{std::move(read.error())};
   }
-  if (auto errors = wrong(*read, trees_, *registry_); !errors.empty()) {
+  if (auto errors = mistakes(*read, trees_, *registry_); !errors.empty()) {
     return std::unexpected{std::move(errors)};
   }
   const Revision revision{.name = def.name, .hash = hash_of(file)};
@@ -407,15 +410,15 @@ std::string MissionLibrary::undeletable(const std::string& name) const {
   }
   if (const auto user = used_.find(name); user != used_.end()) {
     return std::format(
-        "the hand-written file of '{}' uses '{}', and would not start after the next start of the "
-        "Core. Take that file away and start the Core again first",
+        "the hand-written file of '{}' uses '{}'. Take that file away and start the Core again "
+        "first",
         user->second, name);
   }
   for (const std::string& word : {name, std::string{kUnreadableFile}}) {
     if (const auto user = may_use_.find(word); user != may_use_.end()) {
       return std::format(
-          "the hand-written file of '{}' does not compile, and may use '{}'. Mend it or take it "
-          "away, and start the Core again first",
+          "the hand-written file '{}' was refused when the Core started, and may use '{}'. Mend it "
+          "or take it away, and start the Core again first",
           user->second, name);
     }
   }
