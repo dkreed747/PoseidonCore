@@ -180,6 +180,35 @@ TEST_F(FlightTest, TellsOfTheFallbackTreeOnceItHasTakenOver) {
   EXPECT_TRUE(reply.nodes_of_fallback());
 }
 
+// Faults come and go in the meantime, and the reply still says why the Core is idle. What the text
+// is made of may be no UTF-8, and then no client could read the reply.
+TEST_F(FlightTest, SaysWhatARestartInterruptedUntilAMissionStarts) {
+  const auto note = [this] {
+    msg::GetMissionStateReply reply;
+    flight.show(reply);
+    EXPECT_TRUE(msg::GetMissionStateReply{}.ParseFromString(reply.SerializeAsString()));
+    return reply.restart_note();
+  };
+  EXPECT_EQ(note(), "");
+  flight.set_restart_note("'route': \xff", false);
+  EXPECT_EQ(note(), "'route': ?");
+  engine.fault("the tick overran");
+  tick();
+  EXPECT_EQ(flight.summary().fault_count(), 1);
+  EXPECT_EQ(note(), "'route': ?");
+  start(5);
+  tick();
+  EXPECT_EQ(note(), "");
+}
+
+// Nothing flies yet, and it would soon: whoever stops it is told that it was stopped.
+TEST_F(FlightTest, AStopHasSomethingToStopWhileTheFallbackTreeWaits) {
+  const auto stop = [this] { return flight.apply(engine, api::Stop{}, "client").effect; };
+  flight.set_restart_note("it waits", true);
+  EXPECT_EQ(stop(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(stop(), msg::OUTCOME_NO_EFFECT);
+}
+
 TEST_F(FlightTest, TellsTheRoleOfTheTreeThatFlies) {
   EXPECT_EQ(role(), "");
   start(5);
