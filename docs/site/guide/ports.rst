@@ -124,6 +124,8 @@ Key                         Type                        Is
 ``nav.position``            ``marine.LocalPosition2D``  Where the vehicle is, ``north`` and ``east``
 ``nav.geo_position``        ``marine.GeoPosition2D``    The same place, ``latitude`` and ``longitude``
 ``nav.depth``               ``float``                   How deep. Not on a surface vehicle
+``nav.altitude``            ``float``                   How high above the seabed, where the platform can
+                                                        tell. Not on a surface vehicle
 ``nav.yaw``                 ``float``                   Where it points, radians from true north
 ``nav.speed``               ``float``                   Over the ground
 ``engineering.battery``     ``float``                   What is left of it, 0 to 1

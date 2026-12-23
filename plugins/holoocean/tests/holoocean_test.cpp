@@ -116,15 +116,16 @@ struct HoloOceanTest : testing::Test {
 
 TEST_F(HoloOceanTest, HearsThePlatformOnceItHasSentItsFirstCommand) {
   const auto adapter = meet(bridge.settings());
-  const auto heard = world.wait(registry.ios().front().telemetry.size() - 2);
-  EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 2);
+  const auto heard = world.wait(registry.ios().front().telemetry.size() - 3);
+  EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 3);
   EXPECT_EQ(from_value<marine::PlatformSpec>(heard.at("platform.spec")),
             (marine::PlatformSpec{.type = marine::VehicleType::Underwater,
                                   .min_speed = 0,
                                   .max_speed = 2,
                                   .yaw_rate = 0.35,
                                   .max_depth = 100}));
-  EXPECT_FALSE(heard.contains("nav.geo_position") || heard.contains("nav.current"));
+  EXPECT_FALSE(heard.contains("nav.geo_position") || heard.contains("nav.current") ||
+               heard.contains("nav.altitude"));
 }
 
 TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
@@ -168,7 +169,7 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
     bridge.reply(bad);
   }
   bridge.reply("v2 1.5 -2 3 1.25 0.75 1 0.5 0 1");
-  const std::size_t keys = registry.ios().front().telemetry.size() - 2;
+  const std::size_t keys = registry.ios().front().telemetry.size() - 3;
   EXPECT_EQ(world.wait(keys),
             (std::map<std::string, Value, std::less<>>{
                 {"nav.position", LocalPosition2D{.north = 1.5, .east = -2}},

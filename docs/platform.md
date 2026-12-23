@@ -80,6 +80,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 | `nav.position` | marine.LocalPosition2D | up | Where the vehicle is |
 | `nav.geo_position` | marine.GeoPosition2D | up | The same place on the Earth. Shared with the other robots |
 | `nav.depth` | float | up | How deep it is. UUV only |
+| `nav.altitude` | float | up | How high above the seabed. UUV only. A platform that cannot tell, or is out of its sensor's range, leaves it out |
 | `nav.yaw` | float | up | Where the vehicle points, radians |
 | `nav.speed` | float | up | Speed over ground |
 | `nav.current` | marine.Velocity2D | up | How the water moves. A platform that cannot tell leaves it out |
@@ -289,6 +290,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 | `min_speed` | 0 | m/s through the water. Slower than this the vehicle neither turns nor dives, but it floats up when told to. A torpedo: 0.7 |
 | `yaw_rate`, `dive_rate` | 0.1745, 0.5 | radians/s, m/s. The first is 10 degrees/s. `dive_rate` is underwater only |
 | `max_depth` | 100 | Metres. It goes no deeper, whatever it is told. Underwater only |
+| `seabed` | none | Metres: how deep a flat seabed is. The vehicle goes no deeper, and reports `nav.altitude`. Without it there is none to report. Underwater only |
 | `rise_rate` | 0 | m/s. How fast it floats up while it is slower than `min_speed`, whatever depth it is told. A torpedo: 0.15. Needs a `min_speed` above 0. Underwater only |
 | `battery`, `battery_wh` | 1, 500 | Starting charge, capacity |
 | `hotel_w`, `payload_w`, `propulsion_w` | 20, 30, 100 | Watts. Propulsion is at 1 m/s and grows with speed cubed |
@@ -342,7 +344,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   nodes opens is missing. The refusal says which node and why.
 - `comms.connected` is true within 1 m of the surface, so always on a surface vehicle.
 - An unknown setting, a value of the wrong shape, a negative depth, rate, power or capacity, a
-  `yaw_rate` of 0 or above π, a `max_speed` of 0, a `min_speed` above `max_speed`, a `depth` of more than `max_depth`, or a `battery` outside 0 to 1 fails at startup.
+  `yaw_rate` of 0 or above π, a `max_speed` of 0, a `min_speed` above `max_speed`, a `depth` of more than `max_depth` or `seabed`, a `seabed` of 0, or a `battery` outside 0 to 1 fails at startup.
   So does a setting that would do nothing without another: the table says what needs what.
 
 ### A target to detect

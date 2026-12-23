@@ -8,7 +8,9 @@ namespace uuv {
 
 inline marine::Keys depth() {
   return {.telemetry = {poseidon::telemetry("nav.depth", poseidon::Type::Float,
-                                            "Metres, 0 is the surface", marine::kMaxAge)},
+                                            "Metres, 0 is the surface", marine::kMaxAge),
+                        poseidon::telemetry("nav.altitude", poseidon::Type::Float,
+                                            "Metres above the seabed", marine::kMaxAge)},
           .commands = {poseidon::command("autopilot.depth", poseidon::Type::Float,
                                          "Metres, 0 is the surface", marine::kMaxAge)}};
 }
