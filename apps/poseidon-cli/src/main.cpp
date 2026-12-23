@@ -23,6 +23,7 @@
 #include <span>
 #include <stdexcept>
 #include <stop_token>
+#include <streambuf>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -1022,6 +1023,45 @@ int run(const Command& command, std::string principal, const std::string& wanted
   }
 }
 
+std::string controls_escaped(std::string_view text) {
+  std::string shown;
+  for (const char each : text) {
+    const auto byte = static_cast<unsigned char>(each);
+    const bool ascii_control = (byte < 0x20 && each != '\n' && each != '\t') || byte == 0x7f;
+    const bool latin_control = byte >= 0x80 && byte < 0xa0 && shown.ends_with('\xc2');
+    if (latin_control) {
+      shown.pop_back();
+    }
+    shown += ascii_control || latin_control ? std::format("\\x{:02x}", byte) : std::string{each};
+  }
+  return shown;
+}
+
+class ControlsEscaped : public std::streambuf {
+ public:
+  explicit ControlsEscaped(std::ostream& out) : out_{&out}, to_{out.rdbuf(this)} {}
+  ~ControlsEscaped() override { out_->rdbuf(to_); }
+  ControlsEscaped(const ControlsEscaped&) = delete;
+  ControlsEscaped& operator=(const ControlsEscaped&) = delete;
+  ControlsEscaped(ControlsEscaped&&) = delete;
+  ControlsEscaped& operator=(ControlsEscaped&&) = delete;
+
+ private:
+  std::streamsize xsputn(const char* text, std::streamsize size) override {
+    const std::string shown = controls_escaped({text, static_cast<std::size_t>(size)});
+    const auto length = static_cast<std::streamsize>(shown.size());
+    return to_->sputn(shown.data(), length) == length ? size : 0;
+  }
+  int_type overflow(int_type next) override {
+    const char each = traits_type::to_char_type(next);
+    return xsputn(&each, 1) == 1 ? next : traits_type::eof();
+  }
+  int sync() override { return to_->pubsync(); }
+
+  std::ostream* out_;
+  std::streambuf* to_;
+};
+
 }  // namespace
 
 // poseidon [--core <name|id>] [--as <name>] <command> [<argument>...]
@@ -1029,6 +1069,8 @@ int run(const Command& command, std::string principal, const std::string& wanted
 // Zenoh is configured by the file $ZENOH_CONFIG names. Exits 0 when the command was done, 1 when
 // it was not, 2 when it was not a command.
 int main(int argc, char** argv) {
+  const ControlsEscaped output{std::cout};
+  const ControlsEscaped errors{std::cerr};
   const std::span<char*> words = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
   std::vector<std::string> args{words.begin(), words.end()};
   std::string wanted;
