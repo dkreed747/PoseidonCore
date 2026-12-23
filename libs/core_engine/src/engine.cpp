@@ -250,7 +250,7 @@ Progress Engine::progress() {
   if (mission_.phase != Phase::Mission) {
     return left_;
   }
-  Progress so_far;
+  Progress so_far{.arguments = tree_->arguments, .keys = {}, .nodes = {}};
   for (const auto& [name, type] : *tree_->keys) {
     if (const Value* value = board_.get(name)) {
       so_far.keys.emplace(name, *value);

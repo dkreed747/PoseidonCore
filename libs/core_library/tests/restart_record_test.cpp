@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -45,8 +46,7 @@ TEST_F(RestartRecordTest, SaysWhatFliesForAsLongAsItFlies) {
   EXPECT_EQ(text(), "0 survey the bay\n");
   record.keep({.phase = Phase::Recovery, .name = "survey the bay", .restarts = 2}, 0);
   record.settle(1min);
-  EXPECT_EQ(found().name, "survey the bay");
-  EXPECT_EQ(found().restarts, 2);
+  EXPECT_EQ(found(), (Mission{.phase = Phase::Recovery, .name = "survey the bay", .restarts = 2}));
   record.keep({}, 0);
   record.settle(1min);
   EXPECT_FALSE(std::filesystem::exists(file));
@@ -57,7 +57,8 @@ TEST_F(RestartRecordTest, KnowsThatAMissionWantsNoFallbackTree) {
   for (const std::string& hash : {sha256("route"), std::string{}}) {
     for (const bool wants : {false, true}) {
       SavedState record{folder};
-      const Mission route{.name = "route", .hash = hash, .wants_fallback = wants};
+      const Mission route{
+          .phase = Phase::Mission, .name = "route", .hash = hash, .wants_fallback = wants};
       record.keep(route, 0);
       record.settle(1min);
       EXPECT_EQ(found(), route) << text();
@@ -78,6 +79,24 @@ TEST_F(RestartRecordTest, NamesTheRevisionThatFlies) {
   }
 }
 
+TEST_F(RestartRecordTest, SaysHowFarTheMissionThatFliesHasCome) {
+  const Mission route{.phase = Phase::Mission, .name = "route", .hash = sha256("route")};
+  const Progress first{.arguments = {{"speed", 2.0}}, .keys = {}, .nodes = {{}, {}}};
+  Progress second = first;
+  second.nodes.at(1).result = Status::Success;
+  SavedState record{folder};
+  for (const Progress& progress : {first, second}) {
+    record.keep(route, 0, std::make_shared<const Progress>(progress));
+    record.settle(1min);
+    const SavedState next{folder};
+    EXPECT_EQ(next.interrupted(), route);
+    EXPECT_EQ(next.interrupted_at(), progress);
+  }
+  record.keep(route, 0);
+  record.settle(1min);
+  EXPECT_FALSE(SavedState{folder}.interrupted_at().has_value());
+}
+
 TEST_F(RestartRecordTest, WritesWhatWasKeptLastBeforeItEnds) {
   {
     SavedState record{folder};
@@ -93,14 +112,14 @@ TEST_F(RestartRecordTest, CountsFromZeroOnceTheCoreHasBeenUpForAnHour) {
   SavedState record{folder};
   record.keep(third, 3600);
   record.settle(1min);
-  EXPECT_EQ(text(), "3 hold\n");
+  EXPECT_EQ(text(), "3 hold fallback\n");
   record.keep(third, 3600.1);
   record.settle(1min);
-  EXPECT_EQ(text(), "0 hold\n");
+  EXPECT_EQ(text(), "0 hold fallback\n");
 }
 
 TEST_F(RestartRecordTest, KeepsThatARestartLeftTheCoreIdleHoweverLongItIsUp) {
-  const Mission idle{.name = "hold", .restarts = SavedState::kLeftIdle};
+  const Mission idle{.phase = Phase::Mission, .name = "hold", .restarts = SavedState::kLeftIdle};
   SavedState record{folder};
   record.keep(idle, 3600.1);
   record.settle(1min);
@@ -115,7 +134,7 @@ TEST_F(RestartRecordTest, TakesADamagedFileForAnUnknownMission) {
         "0 @" + digits + "a", "0 route@" + digits, "0 route@" + digits + "A",
         "0 route@" + digits + "aa"}) {
     std::ofstream{file} << damaged;
-    EXPECT_EQ(found(), Mission{.name = "unknown"}) << damaged;
+    EXPECT_EQ(found(), (Mission{.phase = Phase::Mission, .name = "unknown"})) << damaged;
     SavedState{folder}.keep({}, 0);
     EXPECT_FALSE(std::filesystem::exists(file)) << damaged;
   }

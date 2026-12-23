@@ -554,6 +554,12 @@ std::expected<IoSettings, std::vector<std::string>> io_settings_from_yaml(std::s
   return std::unexpected{std::move(errors)};
 }
 
+std::string to_yaml(const Value& value) {
+  YAML::Emitter out;
+  emit(out, value);
+  return std::string{out.c_str()} + "\n";
+}
+
 std::string to_yaml(const TreeDef& def) {
   YAML::Emitter out;
   out << YAML::BeginMap << YAML::Key << "poseidon" << YAML::Value << kFormat;

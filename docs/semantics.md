@@ -100,8 +100,11 @@ their own. Here a mission is interrupted in its survey, at line 3:
 | sonar on, `Sequence` [leg 1, leg 2, survey], sonar off | Sonar on, the survey from line 3, sonar off |
 | sonar on, leg 1, leg 2, survey, sonar off | Sonar on, **legs 1 and 2 again**, the survey from line 3, sonar off |
 
-Today only a caller of the engine can resume a mission. The Core does not yet write progress to disk
-or recover by itself (#35).
+The Core keeps the progress of a mission in the `state` folder. It looks at it each second, and at once
+when a node has ended if the last change is a second old, so a crash can take back the last second.
+Today only a caller of the engine can resume from it: the Core does not yet recover by itself (#35).
+`LatestProgressTest.IsLookedAtEachSecondAndWhenANodeHasEnded`,
+`SavedProgressTest.ReadsBackWhatItWrote`
 
 ## Composites
 
@@ -338,4 +341,4 @@ flowchart LR
 | That a fault tells of a step that writes and ends before a running node in one tick | Under `memory: false` the step's command is sent until the node writes again, for the step could have run on. Seen only with a behavior that writes now and then |
 | That a node above another is refused at once when it takes the key and ticks its child all the same | The child is refused at its next write |
 | That a node is destroyed when its run ends | It is kept until its tree has ended. Release things in `on_stop` |
-| Progress across a restart | The Core knows which mission was interrupted, and which revision of it. Not how far it was, nor what its start gave its inputs (#35) |
+| Progress across a restart | It is on the disk, with what the start gave the mission. The Core does not go on from it yet (#35) |

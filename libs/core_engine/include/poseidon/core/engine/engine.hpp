@@ -90,6 +90,7 @@ struct Progress {
     List states;
     bool operator==(const Node&) const = default;
   };
+  Arguments arguments;
   std::map<std::string, Value, std::less<>> keys;
   std::vector<Node> nodes;
   bool operator==(const Progress&) const = default;

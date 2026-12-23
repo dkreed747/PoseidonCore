@@ -1363,6 +1363,10 @@ struct RestartTest : ApiTest {
     EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);
     EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
   }
+  static std::string record() {
+    std::ifstream file{kRecord};
+    return {std::istreambuf_iterator<char>{file}, {}};
+  }
   static constexpr const char* kTookOver =
       "a restart of the Core interrupted mission 'route': the fallback tree took over";
   static constexpr const char* kUncounted =
@@ -1393,10 +1397,18 @@ TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
   EXPECT_FALSE(std::filesystem::exists(kRecord));
 }
 
+TEST_F(RestartTest, TheRecordSaysWhichLegsAreDone) {
+  fly();
+  const auto saved = [] { return record().contains("success"); };
+  state_where([&saved](const msg::Summary&) { return saved(); });
+  EXPECT_TRUE(saved()) << record();
+  EXPECT_EQ(recorded(), "0 " + newest("route"));
+}
+
 TEST_F(RestartTest, CountsTheRestartsOfEachMissionByItself) {
   fly();
   EXPECT_TRUE(restart(core).fallback_active());
-  EXPECT_EQ(recorded(), "1 " + newest("route"));
+  EXPECT_EQ(recorded(), "1 " + newest("route") + " fallback");
   EXPECT_EQ(start(library_id("demo")).outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(recorded(), "0 " + newest("demo"));
   kill(next_core->pid, SIGTERM);
@@ -1440,7 +1452,7 @@ TEST_F(RestartTest, ALiveEditIsAnsweredOnceItIsOnRecord) {
 
 TEST_F(RestartTest, FliesTheFallbackTreeWhileTheDiskHangs) {
   fly();
-  const std::string counted = "1 " + newest("route");
+  const std::string counted = "1 " + newest("route") + " fallback";
   HungDisk disk;
   EXPECT_TRUE(restart(core).fallback_active());
   EXPECT_EQ(note(), std::string{kTookOver} + kUncounted);
@@ -1457,7 +1469,7 @@ TEST_F(RestartTest, FliesTheFallbackTreeAtEachRestartWhileTheDiskRefusesTheCount
   EXPECT_TRUE(restart(*next_core).fallback_active());
   EXPECT_EQ(recorded(), "0 " + newest("route"));
   std::filesystem::remove(draft);
-  const std::string counted = "1 " + newest("route");
+  const std::string counted = "1 " + newest("route") + " fallback";
   state_where([&counted](const msg::Summary&) { return recorded() == counted; });
   EXPECT_EQ(recorded(), counted);
 }

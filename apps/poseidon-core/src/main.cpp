@@ -36,6 +36,7 @@
 #include "poseidon/core/engine/terminal.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/library.hpp"
+#include "poseidon/core/saved_progress.hpp"
 #include "poseidon/core/saved_state.hpp"
 #include "poseidon/core/team/team.hpp"
 #include "poseidon/core/yaml.hpp"
@@ -530,6 +531,7 @@ Mission recover(Engine& engine, Api& api, SavedState& state, bool wait,
   if (!left.wants_fallback) {
     return stay_idle(engine, api, left, "it wants no fallback tree");
   }
+  left.phase = Phase::Recovery;
   state.keep(left, 0);
   settle();
   const std::string uncounted = state.behind() ? kUncounted : "";
@@ -833,11 +835,13 @@ void serve(const Registry& loaded, const Library& library,
   FlightClock clock{/*real_time=*/true};
   engine.set_peers(peers_of(links, clock.start()));
   double now = 0;
+  LatestProgress progress;
   const auto put_on_record = [&] {
     if (engine.active()) {
       idle = {};
     }
-    state.keep(idle.name.empty() ? engine.mission() : idle, now);
+    state.keep(idle.name.empty() ? engine.mission() : idle, now,
+               progress.after(engine, happened, now));
   };
   bool started = false;
   bool behind = false;
