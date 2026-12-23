@@ -40,7 +40,7 @@ flowchart LR
 | --- | --- |
 | A decision and its reason | An ADR in `docs/decisions/`: a row in the one for its subject, or a new one |
 | A default taken for Devon to confirm | A row in `docs/decisions/defaults.md` |
-| Something left out, a known gap or a pain point | An issue, `deferred` or `follow-up`, not a code comment |
+| Something left out, or a pain point | An issue, `deferred` or `follow-up` |
 
 ## Review
 
@@ -50,7 +50,7 @@ Each PR gets fresh reviewers that see the code and the issue, not the implemente
 | --- | --- | --- |
 | Security | Can this be misused or made to fail unsafe? | When the classification calls for it |
 | Usability | Is it obvious to whoever uses it: a plugin author, an API client, another agent? | Always |
-| Quality | Is it clean, by the rules in `CLAUDE.md`, a fix of the root cause instead of another patch, and easier to navigate after the merge? | Always |
+| Quality | Is it clean, by the rules in `CLAUDE.md`, an architectural fix instead of another patch where bugs repeat, and easier to navigate after the merge? | Always |
 | Correctness | Is the issue really done, sensibly, with tests or reproducible criteria that prove it? | Always |
 
 - A reviewer sends work back at most 3 times. A fourth goes to Devon.

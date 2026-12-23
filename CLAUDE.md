@@ -18,9 +18,9 @@
   feature per PR, under 1000 changed lines, every check green.
 - New code has no comments: names, types and tests carry the meaning, and a known gap is an issue.
   Exempt are the reference texts in Forge's public headers and `triton.proto`, which the docs site
-  shows, and what a tool reads (`NOLINT`, `docs:` markers).
-- No ADR row or default is a hard rule. Where one hurts, say how and propose the change. A larger
-  one goes to Devon first.
-- The second bug of the same kind stops the patching: find the root cause.
+  shows, and the markers a tool reads (`NOLINT`, `docs:`), with no reason beside them.
+- No ADR row or default is a hard rule. Where one makes the result worse, say how and change it,
+  its row too. A larger change goes to Devon first.
+- The second bug of the same kind stops the patching: look for the architectural fix.
 - Work starts from a GitHub issue and a PR closes it: `CONTRIBUTING.md` has the flow, the reviews
   and the merge labels.
