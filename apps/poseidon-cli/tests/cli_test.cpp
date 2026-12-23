@@ -836,6 +836,7 @@ TEST_F(CliTest, SaysWhyTheCoreStayedIdleAfterARestart) {
   await("state",
         "idle, 1 faults\na restart of the Core interrupted mission 'slow': that is restart 4 in a "
         "row, with less than an hour up between them. The Core stays idle. ");
+  take();
   done("start hop");
   EXPECT_EQ(done("state").find("interrupted"), std::string::npos);
 }
