@@ -17,7 +17,7 @@ flowchart LR
 
 | # | Decision | Why |
 | --- | --- | --- |
-| 1 | `engine.set_fallback(tree)` keeps a compiled tree. A failed mission hands over to it on the next tick. Its nodes are made before the mission starts, and a mission whose fallback tree cannot be made is refused | No disk, no compile and no constructor that can fail at the moment it is needed |
+| 1 | `engine.set_fallback(tree)` keeps a compiled tree. A failed mission hands over to it in the same tick, and nothing the mission commanded is sent any more (ADR 0009, row 10d). Its nodes are made before the mission starts, and a mission whose fallback tree cannot be made is refused | No disk, no compile and no constructor that can fail at the moment it is needed. On the next tick, as built until Dec 23, the vehicle still got the commands of the mission that had failed |
 | 2 | Nothing follows the fallback tree, a success or `engine.stop()` | The last rung is idle: nobody commands, and each Io does what is safe |
 | 2a | **D** Dec 23: a mission file can say `fallback: none`, and then its failure leaves the Core idle. It is the only value, and a mission used as a node adds nothing. Before, only the platform file could do without a fallback tree, for every mission on it (#453) | The fallback tree is one simple tree for a disaster that nobody planned for. What can be planned for goes in the mission, and some missions are better off with the platform alone. A mission that names its own tree would be a second plan in a second file |
 | 3 | `engine.start(tree, replace)` returns false while a mission runs, unless `replace`. The fallback tree never blocks a start | The start policy is one argument. An operator's new mission is the way out of the fallback |

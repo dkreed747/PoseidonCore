@@ -243,6 +243,14 @@ add_test(NAME poseidon_core_flies_slow_ticks
 set_tests_properties(poseidon_core_flies_slow_ticks PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins"
   PASS_REGULAR_EXPRESSION "mission failed after" FIXTURES_SETUP demo_track)
+file(WRITE ${hung}/overrun.yaml "poseidon: 1\ntree: overrun\nroot: { type: Overrun }\n")
+file(WRITE ${hung}/blink.yaml "poseidon: 1\ntree: blink\nroot: { type: Blink }\n")
+file(WRITE ${hung}/handover.yaml "core: { real_time: true, fallback: blink.yaml }\n")
+add_test(NAME poseidon_core_hands_over_in_a_tick_that_overran COMMAND sh -c
+  "$<TARGET_FILE:poseidon-core> overrun.yaml overrun.csv handover.yaml >overrun.txt 2>&1; cat overrun.txt; test $(grep -c 'overran its period' overrun.txt) -eq 1 && grep -q '^[0-9.]*,fallback,1,Blink$' overrun.csv && ! grep -q mission overrun.csv"
+  WORKING_DIRECTORY ${hung})
+set_tests_properties(poseidon_core_hands_over_in_a_tick_that_overran PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins")
 add_executable(clock_tests tests/clock_test.cpp)
 target_compile_definitions(clock_tests PRIVATE
   TRACK="${CMAKE_CURRENT_BINARY_DIR}/sighting.csv" SLOW_TRACK="${hung}/slow.csv")

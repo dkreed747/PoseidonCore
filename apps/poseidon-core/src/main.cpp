@@ -666,6 +666,9 @@ struct Recorder {
         }
       } else if (const auto* moved = std::get_if<PhaseChanged>(&event)) {
         fallback = moved->to == Phase::Recovery;
+        if (moved->from != Phase::Idle) {
+          report(now, *moved);
+        }
       } else {
         std::cerr << "fault at " << now << " s: " << std::get<Fault>(event).what << '\n';
       }
@@ -676,6 +679,14 @@ struct Recorder {
       write(tracked.key->type, in_force ? tracked.value.get() : nullptr);
     }
     track << ',' << behavior << '\n';
+  }
+
+  void report(double now, const PhaseChanged& ended) {
+    const bool mission = ended.from == Phase::Mission;
+    const bool completed = ended.cause == Cause::Completed;
+    succeeded = mission && completed;
+    std::cout << (mission ? "mission" : "fallback") << (completed ? " succeeded" : " failed")
+              << " after " << now << " s\n";
   }
 
   // Call at the end: names each key whose columns are empty all the way down.
@@ -720,7 +731,8 @@ struct Recorder {
   std::vector<std::string> columns;  // the keys', in order
   std::vector<Tree> trees;           // the mission, and the fallback tree
   bool fallback = false;             // it is the one that flies
-  std::string behavior = ",,";       // the last three columns
+  bool succeeded = false;
+  std::string behavior = ",,";  // the last three columns
 };
 
 void wait_for_telemetry(Engine& engine, const Tree& tree, FlightClock& clock, Watchdog& watchdog) {
@@ -789,19 +801,10 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
     wait_for_telemetry(engine, tree, clock, watchdog);
   }
   engine.start(std::move(tree));
-  bool succeeded = false;
   while (engine.active()) {
     clock.wait();
     watchdog.beat();
-    const bool mission_flies = engine.mission().phase == Phase::Mission;
-    const double now = clock.now();
-    const std::optional<Status> status = engine.tick(now);
-    if (status != Status::Running) {
-      succeeded = mission_flies && status == Status::Success;
-      std::cout << (mission_flies ? "mission" : "fallback")
-                << (status == Status::Success ? " succeeded" : " failed") << " after " << now
-                << " s\n";
-    }
+    engine.tick(clock.now());
     clock.skip_missed(engine);
   }
   if (!recorder.track.flush()) {
@@ -809,7 +812,7 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
   }
   std::cout << "track in " << paths[1] << '\n';
   recorder.warn_unwritten();
-  return succeeded;
+  return recorder.succeeded;
 }
 
 // Set by SIGINT and SIGTERM. Atomic, as the signal may arrive on any thread: the watchdog's or
