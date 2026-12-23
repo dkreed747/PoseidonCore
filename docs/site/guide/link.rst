@@ -96,9 +96,11 @@ A Core that serves the API opens them, and says whom it hears:
 
    link rf: hears robot 3
 
-This page's modem reaches only its own process, so with it a Core hears nobody. With yours, two more
-lines may come, each once: ``got 64 bytes that are no frame of this version``, for a link that changes
-frames on the way, and ``hears itself, or another robot with its number 2``.
+This page's modem reaches only its own process, so with it a Core hears nobody. With yours, ``link
+rf: no longer hears robot 3`` comes after three silent turns, and at least 3 s. Three more lines may come,
+each once: ``got 64 bytes that are no frame of this version``, for a link that changes frames on the way,
+``hears itself, or another robot with its number 2``, and ``robot 3 sends far more frames than the link
+has turns, so some are dropped``, where ``turn_s`` is longer than the link's real turns.
 
 A headless flight leaves them closed, with ``real_time`` too: only a Core that serves the API is part of
 a team.

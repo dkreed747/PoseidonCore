@@ -18,7 +18,6 @@
 
 namespace poseidon {
 namespace {
-// The `type` of an entry, taken out of its settings.
 const LinkManifest& taken_type(const Registry& registry, Settings& settings) {
   std::string known;
   const auto type = settings.extract("type");
@@ -56,7 +55,6 @@ struct Team::Shared {
   team::Roster roster;
 };
 
-// One link and the Core's side of it.
 class Team::Edge final : public Mesh {
  public:
   Edge(Shared& shared, std::string name, std::uint8_t number, Log log)
@@ -81,71 +79,77 @@ class Team::Edge final : public Mesh {
 
   std::vector<std::byte> next_frame() override {
     const Link* link = made_;
-    const std::size_t room = link == nullptr ? 0 : link->capacity().frame;
+    const Capacity can = link == nullptr ? Capacity{} : link->capacity();
+    const double now = Shared::now();
     const std::scoped_lock lock{mutex_, shared_->mutex};
     team::Frame frame{.sender = number_, .count = ++count_, .items = {}};
-    if (room != 0) {
-      frame.items = shared_->roster.next_items(Shared::now(), turn_, room);
+    if (link != nullptr) {
+      drop_lost(now, can);
+      frame.items = shared_->roster.next_items(now, turn_, can.frame);
     }
     return encode(frame);
   }
 
-  void hear(std::span<const std::byte> frame) override {
-    // No link of this Core or another has a frame of more than the most, so that is not read.
-    const auto heard = frame.size() > team::kMostFrame ? std::nullopt : team::decode(frame);
+  void hear(std::span<const std::byte> bytes) override {
     const Link* link = made_;
-    const double air_s = link == nullptr ? 0 : link->capacity().air_s;
+    if (link == nullptr) {
+      return;
+    }
+    const Capacity can = link->capacity();
+    const auto frame = bytes.size() > team::kMostFrame ? std::nullopt : team::decode(bytes);
+    const double now = Shared::now();
     const std::scoped_lock lock{mutex_};
-    if (!heard) {
-      if (!std::exchange(said_noise_, true)) {
-        log_(std::format("link {}: got {} bytes that are no frame of this version", name_,
-                         frame.size()));
-      }
-      return;
-    }
-    if (heard->sender == number_) {
-      if (!std::exchange(said_echo_, true)) {
-        log_(std::format("link {}: hears itself, or another robot with its number {}", name_,
-                         number_));
-      }
-      return;
-    }
-    if (link != nullptr) {
-      const double sent = Shared::now() - std::max(0.0, air_s);
+    if (!frame) {
+      say_once(said_noise_,
+               std::format("got {} bytes that are no frame of this version", bytes.size()));
+    } else if (frame->sender == number_) {
+      say_once(said_echo_,
+               std::format("hears itself, or another robot with its number {}", number_));
+    } else if (meet(*frame, now, can)) {
       const std::scoped_lock both{shared_->mutex};
-      shared_->roster.hear(*heard, sent);
+      shared_->roster.hear(*frame, now - std::max(0.0, can.air_s));
     }
-    const auto [found, first] =
-        neighbours_.try_emplace(heard->sender, Neighbour{.count = heard->count, .loss = 0});
-    if (first) {
-      log_(std::format("link {}: hears robot {}", name_, heard->sender));
-      return;
-    }
-    Neighbour& from = found->second;
-    // The shorter way round, as the count turns over.
-    const auto gap = static_cast<std::int8_t>(heard->count - from.count);
-    constexpr int kMostLate = 16;
-    if (gap <= 0 && gap >= -kMostLate) {  // the same frame again, or one that comes late
-      return;
-    }
-    // Each frame counts for a tenth: one that was missed as lost, then this one as not. A robot
-    // that was away is not known to have lost more than a few, and one that began again, further
-    // back than a frame is late, none.
-    constexpr double kShare = 0.1;
-    constexpr int kMostMissed = 20;
-    for (int missed = std::min(gap - 1, kMostMissed); missed > 0; --missed) {
-      from.loss += kShare * (1 - from.loss);
-    }
-    from.loss -= kShare * from.loss;
-    from.count = heard->count;
   }
 
-  [[nodiscard]] std::map<std::uint8_t, Neighbour> heard() const {
+  [[nodiscard]] std::map<std::uint8_t, team::Neighbour> heard() const {
     const std::scoped_lock lock{mutex_};
     return neighbours_;
   }
 
  private:
+  void say(const std::string& what) { log_(std::format("link {}: {}", name_, what)); }
+  void say_once(bool& said, const std::string& what) {
+    if (!std::exchange(said, true)) {
+      say(what);
+    }
+  }
+
+  void drop_lost(double now, const Capacity& can) {
+    std::erase_if(neighbours_, [&](const auto& each) {
+      const bool is_lost = each.second.is_lost(now, can);
+      if (is_lost) {
+        say(std::format("no longer hears robot {}", each.first));
+      }
+      return is_lost;
+    });
+  }
+
+  bool meet(const team::Frame& frame, double now, const Capacity& can) {
+    drop_lost(now, can);
+    const auto [found, first] = neighbours_.try_emplace(frame.sender);
+    if (first) {
+      say(std::format("hears robot {}", frame.sender));
+    }
+    const bool is_heard = found->second.hear(now, can, frame.count);
+    if (!is_heard) {
+      say_once(said_flood_,
+               std::format("robot {} sends far more frames than the link has turns, so "
+                           "some are dropped",
+                           frame.sender));
+    }
+    return is_heard;
+  }
+
   Shared* shared_;
   std::string name_;
   std::uint8_t number_;
@@ -153,9 +157,10 @@ class Team::Edge final : public Mesh {
   mutable std::mutex mutex_;
   std::uint8_t count_ = 0;
   team::Turn turn_;
-  bool said_noise_ = false;  // each is said once, not for every frame
+  bool said_noise_ = false;
   bool said_echo_ = false;
-  std::map<std::uint8_t, Neighbour> neighbours_;
+  bool said_flood_ = false;
+  std::map<std::uint8_t, team::Neighbour> neighbours_;
   std::atomic<const Link*> made_{nullptr};
   std::unique_ptr<Link> link_;
 };
@@ -198,7 +203,7 @@ std::vector<team::Heard> Team::last_of(const team::Wanted& wanted) const {
   return shared_->roster.last_of(wanted, Shared::now());
 }
 
-std::map<std::uint8_t, Team::Neighbour> Team::heard(std::string_view link) const {
+std::map<std::uint8_t, team::Neighbour> Team::heard(std::string_view link) const {
   const auto found = edges_.find(link);
   if (found == edges_.end()) {
     throw std::out_of_range("no link " + std::string{link});

@@ -38,7 +38,7 @@ runs a Core of its own without a mission.
 | --- | --- | --- |
 | 1 | What a link is | **D** A new plugin kind in Forge, beside nodes and `Io`. It moves frames of bytes and reports its capacity. It knows no topic, type or route |
 | 2 | How many | **D** Any number per robot, each a named entry in the platform file. The name appears in logs, never in a key, a port or a mission |
-| 3 | Capacity | The link reports its largest frame, the time between its turns and the time on the way. The Core measures loss from the counter in each frame, as a running average that takes one tenth from each new frame |
+| 3 | Capacity | The link reports its largest frame, the time between its turns and the time on the way. The Core measures loss from the counter in each frame, as a running average that takes one tenth from each new frame. A frame that comes late takes back that it was missed: two that keep swapping places read as a loss of one half before. Of each robot it hears 20 frames in a second and 4 more for each turn in it, so that no peer keeps a Core busy |
 | 4 | Who decides when to speak | The link, as in the sketch below. So taking turns stays with the modem, and the newest value goes |
 | 5 | Too small for everything | **D** What is worth most for each byte goes first: the weight of the topic, times how much newer the reader's copy gets against the max age, times the chance to arrive, over the bytes. A newer value replaces one that waits. An expired one goes later |
 | 6 | Zenoh | The one built-in link. Clients keep using it. A value passed on to it is published under its source's key |
@@ -76,7 +76,7 @@ class Link {
 | 10 | Routes | The shortest path on that graph. It is one function, from graph and destination to the next neighbour, so a better method can replace it |
 | 11 | Flapping | A cost is one of 16 steps: 0.2 s, and each 1.8 times the last. It moves to the nearest step when the measure is off by more than three quarters of a step, a factor of 1.55. Its own Core plans with the same step as everybody else. No Core holds on to an old route by itself: two that did could send a value back and forth |
 | 12 | One carrier | A frame names the neighbour that must carry it on. Whoever hears it may use it, nobody else passes it on. So two scouts do not both send one contact to the UUV |
-| 13 | A lost link | Nothing heard for three of the peer's turns. Anything heard is a sign of life |
+| 13 | A lost link | Nothing heard for three of the peer's turns, and at least 3 s, as a busy machine may hold up a fast link. Anything heard is a sign of life. The robot's loss is then forgotten: one that comes back over a slow link would need ten minutes to look good again |
 | 14 | No path | **D** The Core keeps the newest copy of each value that a peer it knows of reads, and hands it on when it meets that peer, or one with a path to it. Copies use only room that nothing else wants, and their number is capped |
 | 15 | Expiry | **D** Decides what a plain binding reads and what is sent later, not what is kept. Replaces ADR 0002's rule for store-and-forward |
 | 16 | Newest | By age where that is clear. Where the rounding of the ages leaves a doubt, by sequence number within one run of the source, and between two runs the newer run, whose number is in the frame. So neither a robot that restarts nor one whose numbers turned over while it was away is ignored. A copy already seen is dropped, and hops are limited. See "The frame" |

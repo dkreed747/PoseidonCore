@@ -395,7 +395,8 @@ links:
 | `every` | 0.5 | The least time between two of its frames, seconds |
 
 - The Core says whom it hears, `link rf: hears robot 3`, and who that is once it knows: `robot 3 is auv3,
-  with the role scout`.
+  with the role scout`. After three silent turns, and at least 3 s, it says `link rf: no longer hears
+  robot 3`. That is no fault.
 - Every frame has the robot's name and role, and each key its plugins mark as `shared` that is younger
   than its max age, as many as fit. What does not fit goes in the next one. A key that fits in no frame
   is named once in the log, so a link with small frames carries little yet (#171).
