@@ -1,5 +1,3 @@
-// What a port read tells of a value's age, through the real engine. The docs site shows the marked
-// parts.
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -23,23 +21,22 @@ using poseidon::Ref;
 using poseidon::Status;
 
 // docs: sample
-// Counts the fixes it was given. Fails once the last one is too old to use.
 class CountFixes : public poseidon::Action {
  public:
   Status on_start(poseidon::TickContext& ctx) override {
-    last_ = 0;  // so that each run counts the fix it finds
+    last_ = 0;
     return on_tick(ctx);
   }
   Status on_tick(poseidon::TickContext& ctx) override {
     const auto fix = fix_.sample(ctx);
     if (fix.value == nullptr) {
       if (fix.tick == 0) {
-        return Status::Running;  // none yet
+        return Status::Running;
       }
       ctx.fault(std::format("no fix for {:.1f} s", fix.age));
       return Status::Failure;
     }
-    if (fix.tick != last_) {  // new since the last read
+    if (fix.tick != last_) {
       last_ = fix.tick;
       count_.set(ctx, ++*counted_);
     }
@@ -55,25 +52,19 @@ class CountFixes : public poseidon::Action {
 // docs: end sample
 
 // docs: batch
-// A sonar that pings faster than the Core ticks. Its key is a list: the pings since the last tick.
 class Sonar : public poseidon::Io {
  public:
-  // An empty list to begin with, so that a mission's first tick finds one.
   explicit Sonar(poseidon::Ingest& ingest) : ingest_{&ingest} { push({}); }
 
-  // The key, for the `telemetry` of its IoManifest.
   static poseidon::Key pings_key() {
     return poseidon::telemetry("example.pings", poseidon::type_of<std::vector<double>>(),
                                "metres, each ping since the last tick");
   }
 
-  // Called by the sonar's own thread for each ping.
   void heard(double range) {
     const std::scoped_lock lock{mutex_};
     pings_.push_back(range);
   }
-  // Called by the Core after every tick. An empty list is pushed too, or the next tick would read
-  // the last pings again.
   void send(const poseidon::Commands& /*commands*/) override {
     std::vector<double> batch;
     {
@@ -87,13 +78,12 @@ class Sonar : public poseidon::Io {
   void push(const std::vector<double>& batch) { ingest_->push(pings_key().name, batch); }
   poseidon::Ingest* ingest_;
   std::mutex mutex_;
-  std::vector<double> pings_;  // guarded by mutex_
+  std::vector<double> pings_;
 };
 // docs: end batch
 
 using namespace poseidon;
 
-// Reports each part of its sample as text, so a test sees what the node saw.
 struct Look : Action {
   In<std::optional<double>> at{this, "at", ""};
   Status on_tick(TickContext& ctx) override {
@@ -104,7 +94,6 @@ struct Look : Action {
     return Status::Running;
   }
 };
-// Commands once.
 struct Command : Condition {
   Out<double> speed{this, "speed", "", Ref{"example.speed"}};
   bool evaluate(TickContext& ctx) override {
@@ -132,7 +121,6 @@ struct Sum : Action {
   }
 };
 
-// Runs its child again whenever it has ended.
 struct Again : Decorator {
   Status tick(TickContext& ctx) override {
     ctx.tick_child();
@@ -140,7 +128,6 @@ struct Again : Decorator {
   }
 };
 
-// Keeps the speed of the last send.
 struct Helm : Io {
   explicit Helm(std::optional<double>& speed) : sent{&speed} {}
   void send(const Commands& commands) override {
@@ -185,12 +172,11 @@ struct Freshness : testing::Test {
             if (const auto* fault = std::get_if<Fault>(&event)) {
               said = fault->what;
             } else if (const auto* written = std::get_if<KeyWritten>(&event)) {
-              keys.insert_or_assign(written->key, *written->value);
+              keys.insert_or_assign(written->key, written->value->value());
             }
           }
         });
   }
-  // A tree whose root has the id 1, so that a live edit knows it again.
   [[nodiscard]] Tree compiled(std::string type, std::map<std::string, Binding, std::less<>> ports,
                               std::vector<NodeDef> children = {}) const {
     auto tree = compile({.name = "test",
@@ -208,7 +194,6 @@ struct Freshness : testing::Test {
     ASSERT_TRUE(
         engine->start(compiled(std::move(type), std::move(ports), std::move(children)), true));
   }
-  // One tick a second. What the node, or the engine for it, said in it.
   std::string tick() {
     said.clear();
     result = engine->tick(++now);
@@ -218,7 +203,7 @@ struct Freshness : testing::Test {
   Registry registry;
   Sonar* sonar = nullptr;
   Ingest* ingest = nullptr;
-  std::optional<double> sent;  // the speed, in the last tick
+  std::optional<double> sent;
   std::unique_ptr<Engine> engine;
   std::string said;
   std::map<std::string, Value, std::less<>> keys;
@@ -228,12 +213,12 @@ struct Freshness : testing::Test {
 
 TEST_F(Freshness, ASampleSaysHowOldAValueIsAndTellsStaleFromUnset) {
   start("Look", {{"at", Ref{"example.fix"}}});
-  EXPECT_EQ(tick(), "- age inf tick 0");  // the first tick is number 2
+  EXPECT_EQ(tick(), "- age inf tick 0");
   ingest->push("example.fix", 7.0);
   EXPECT_EQ(tick(), "7 age 0.0 tick 3");
   EXPECT_EQ(tick(), "7 age 1.0 tick 3");
-  EXPECT_EQ(tick(), "- age 2.0 tick 3");  // too old
-  ingest->push("example.fix", 7.0);       // the same number is a new value
+  EXPECT_EQ(tick(), "- age 2.0 tick 3");
+  ingest->push("example.fix", 7.0);
   EXPECT_EQ(tick(), "7 age 0.0 tick 6");
 }
 
@@ -261,7 +246,7 @@ TEST_F(Freshness, ACommandReadsLikeAnyKeyUntilAStopReleasesIt) {
   EXPECT_EQ(tick(), "3 age 0.0 tick 2");
   EXPECT_EQ(tick(), "3 age 1.0 tick 2");
   EXPECT_EQ(tick(), "- age 2.0 tick 2");
-  start("Look", {{"at", Ref{"example.speed"}}});  // the mission before it was stopped
+  start("Look", {{"at", Ref{"example.speed"}}});
   EXPECT_EQ(tick(), "- age inf tick 0");
 }
 
@@ -287,7 +272,7 @@ TEST_F(Freshness, AKeyWrittenBeforeTheFirstTickIsNotTakenForUnset) {
       registry);
   ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
   const Progress saved{.keys = {{"total", 4.0}}, .nodes = std::vector<Progress::Node>(3)};
-  ASSERT_TRUE(engine->start(*std::move(tree), false, saved));  // as after a restart
+  ASSERT_TRUE(engine->resume(*std::move(tree), saved, 1));
   EXPECT_EQ(tick(), "4 age 1.0 tick 1");
 }
 
@@ -327,7 +312,7 @@ TEST_F(Freshness, EachRunCountsFromNothingAndTakesTheFixItFinds) {
   tick();
   EXPECT_EQ(keys.at("count"), Value{2});
   tick();
-  EXPECT_EQ(tick(), "no fix for 2.0 s");  // the run ends
+  EXPECT_EQ(tick(), "no fix for 2.0 s");
   ingest->push("example.fix", 7.0);
   tick();
   EXPECT_EQ(keys.at("count"), Value{1});
@@ -358,10 +343,10 @@ TEST_F(Freshness, ABatchGivesEveryPingToOneTick) {
       tick();
     }
   }
-  tick();  // sends what is left
+  tick();
   tick();
   EXPECT_EQ(keys.at("total"), Value{sent});
   tick();
-  EXPECT_EQ(keys.at("total"), Value{sent});  // and gives none again
+  EXPECT_EQ(keys.at("total"), Value{sent});
 }
 }  // namespace

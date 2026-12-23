@@ -329,7 +329,7 @@ void Roster::match(const ValueId& whose, Robot& robot, const std::vector<Topic>&
   }
 }
 
-std::vector<Heard> Roster::last_of(const Wanted& wanted, double now) {
+std::vector<Heard> Roster::last_of(const Wanted& wanted) {
   std::vector<Heard> all;
   const auto own =
       std::ranges::find(own_, wanted.key, [](const Own& each) { return each.key.name; });
@@ -349,7 +349,7 @@ std::vector<Heard> Roster::last_of(const Wanted& wanted, double now) {
       all.push_back({.source = robot.who->id,
                      .arrival = last.arrival,
                      .value = last.value,
-                     .age = now - last.written});
+                     .written = last.written});
     }
   }
   if (!has_robot) {

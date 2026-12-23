@@ -86,14 +86,6 @@ const Value* Blackboard::get(std::string_view key) const {
   return stored != nullptr ? &stored->value() : nullptr;
 }
 
-void Blackboard::release() {
-  for (Slot& slot : slots_) {
-    if (slot.role == Slot::Role::Command) {
-      slot.value.reset();
-    }
-  }
-}
-
 void Blackboard::advance(double now) {
   now_ = now;
   ++tick_;

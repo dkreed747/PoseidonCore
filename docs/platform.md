@@ -340,7 +340,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   is idle after further restarts too. To go on from there, start a mission. The count begins again
   with a new mission, and once the Core has been up for an hour. Time switched off does not count. The
   fallback tree flies once each telemetry key that one of its nodes needs has a value. It waits for
-  those keys for 10 s at most, and `poseidon state` names them. A stop or a mission ends the wait. A
+  those keys for 10 s at most, and `poseidon state` names them. A key that never came is a fault. A stop or a mission ends the wait. A
   disk that is slow or refuses the count, as a card that has become read-only does, holds it up for a
   second at most. The Core then cannot count, and says so in `poseidon state`. Nor can it remove the
   record: **every later start flies the fallback tree, also after a stop and a clean end, and perhaps
