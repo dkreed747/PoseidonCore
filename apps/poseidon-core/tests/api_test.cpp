@@ -996,6 +996,9 @@ struct HungTest : ApiTest {
 struct SlowSaveTest : HungTest {
   SlowSaveTest() : HungTest{"keeps.yaml"} {}
 };
+struct SlowStartTest : HungTest {
+  SlowStartTest() : HungTest{"slow_start.yaml"} {}
+};
 
 // A hung tick answers nobody, a stop included. The watchdog ends the process, so that the
 // platform's command timeout and the container's restart policy can act.
@@ -1152,6 +1155,13 @@ TEST_F(HungTest, ReportsATickThatOverrunsAndFliesOn) {
   EXPECT_GE(std::stoi(fault.substr(said.size())), 3) << fault;
   const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+}
+
+TEST_F(SlowStartTest, IsNoFault) {
+  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  const auto after_a_later_tick = ask<msg::GetMissionStateReply>("execution/state").summary();
+  EXPECT_EQ(after_a_later_tick.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_EQ(after_a_later_tick.fault_count(), 0);
 }
 
 // A node that cannot be made is a tree that cannot start: the client is told why, and the Core

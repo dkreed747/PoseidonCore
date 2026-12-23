@@ -30,10 +30,11 @@ flowchart LR
   `EngineTest.EveryNodeSeesTheTicksOneTime`,
   `Clock.HeadlessItIsTheTicksNumberTimesATenthOfASecond`, `poseidon_core_flies_in_real_time`
 - The served Core ticks ten times a second, and so does a headless one with `real_time`. A tick that
-  runs over its period skips the ticks it ran over and raises a fault. A tick that never returns ends
-  the process (`watchdog_seconds`).
-  `HungTest.ReportsATickThatOverrunsAndFliesOn`, `HungTest.EndsTheCoreWhoseTickHangs`,
-  `Clock.InRealTimeATickThatOverranIsFollowedByTheNextOneDue`
+  runs over its period skips the ticks it ran over and raises a fault. The first tick of a served
+  Core is part of its start, so it raises none. A tick that never returns ends the process
+  (`watchdog_seconds`).
+  `HungTest.ReportsATickThatOverrunsAndFliesOn`, `SlowStartTest.IsNoFault`,
+  `HungTest.EndsTheCoreWhoseTickHangs`, `Clock.InRealTimeATickThatOverranIsFollowedByTheNextOneDue`
 
 ## A node's life
 

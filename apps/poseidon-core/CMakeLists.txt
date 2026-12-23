@@ -120,6 +120,8 @@ file(WRITE ${hung}/trees/crawl.yaml
 file(WRITE ${hung}/trees/sneak.yaml "poseidon: 1\ntree: sneak\nroot: { type: Mislabelled }\n")
 file(WRITE ${hung}/platform.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, watchdog_seconds: 2 }\n")
+file(WRITE ${hung}/slow_start.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1 }\nLamp: { slow_start: true }\n")
 file(MAKE_DIRECTORY ${hung}/kept)
 file(WRITE ${hung}/keeps.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, state: kept }\n")
