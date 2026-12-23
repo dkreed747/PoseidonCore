@@ -41,9 +41,10 @@ then goes by the clock, as in a served Core.
 Serve it
 --------
 
-Start the Core, and start the mission from the command line as an operator does. ``--watch`` follows it
-to its end, which takes about 30 seconds. It names each node by its number and its type, as
-``poseidon tree winch`` does:
+Start the Core, take control of it, and start the mission from the command line as an operator does. Who
+may take control is in ``deploy/config/authority.yaml``. ``--watch`` follows the mission to its end,
+which takes about 30 seconds. It names each node by its number and its type, as ``poseidon tree winch``
+does:
 
 .. literalinclude:: ../../../plugins/example/fly.sh
    :language: sh
