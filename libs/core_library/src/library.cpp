@@ -115,6 +115,30 @@ void collect(const NodeDef& node, std::set<std::string>& types) {
   }
 }
 
+// Every name in the text, with the digits of a hash if it has them: `Leg`, `Leg@ea35`.
+std::set<std::string> words(const std::string& text) {
+  std::set<std::string> words;
+  for (std::size_t first = text.find_first_of(kNameLetters); first != std::string::npos;) {
+    std::size_t last = std::min(text.find_first_not_of(kNameLetters, first), text.size());
+    if (last < text.size() && text[last] == '@') {
+      last = std::min(text.find_first_not_of(kHexDigits, last + 1), text.size());
+    }
+    words.insert(text.substr(first, last - first));
+    first = text.find_first_of(kNameLetters, last);
+  }
+  return words;
+}
+
+// What the nodes of a tree name. Of a file that does not parse, all it may name.
+std::set<std::string> types_of(const TreeDef& def) {
+  if (def.refused) {
+    return words(def.refused->text);
+  }
+  std::set<std::string> types;
+  collect(def.root, types);
+  return types;
+}
+
 std::string misnamed(const std::string& name, const Registry& registry) {
   if (!is_name(name)) {
     return "'" + name + "' is no name for a tree: 1 to 64 letters, digits, '_' and '-' are";
@@ -134,9 +158,8 @@ MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, S
   }
   for (const auto& [name, def] : files) {
     by_hand_[name] = hash_of(def.refused ? def.refused->text : to_yaml(def));
-    std::set<std::string> types;
-    collect(def.root, types);
-    std::ranges::for_each(types, [&](const std::string& type) { used_.emplace(type, name); });
+    std::ranges::for_each(types_of(def),
+                          [&](const std::string& type) { used_.emplace(type, name); });
   }
   for (const auto& [name, kept] : stored_) {
     if (kept.namer != Store::Namer::Client && !files.contains(name)) {
@@ -300,11 +323,9 @@ void MissionLibrary::drop(const Revision& revision) {
 std::multimap<std::string, Revision> MissionLibrary::pinned() const {
   std::multimap<std::string, Revision> pinned;
   for (const Revision& tree : list()) {
-    std::set<std::string> types;
-    collect(trees_.at(tree.key()).root, types);
-    for (const std::string& type : types) {
-      if (tree_name(type) != type) {
-        pinned.emplace(type, tree);
+    for (const std::string& type : types_of(trees_.at(tree.key()))) {
+      if (tree_name(type) != type) {  // a hand-written one may have the first digits only
+        pinned.emplace(resolve(type).value_or(type), tree);
       }
     }
   }
@@ -323,14 +344,9 @@ std::multimap<std::string, Revision> MissionLibrary::pinned_unseen() const {
           "Make it readable, or take it away",
           kept.revision.key())};
     }
-    // It may not parse here, so its pins are looked for in the text: a name, `@`, 64 hex digits.
-    const std::string& text = kept.text;
-    for (std::size_t at = text.find('@'); at != std::string::npos; at = text.find('@', at + 1)) {
-      const std::size_t before = text.find_last_not_of(kNameLetters, at - 1);
-      const std::size_t first = at == 0 || before == std::string::npos ? 0 : before + 1;
-      const std::size_t last = std::min(text.find_first_not_of(kHexDigits, at + 1), text.size());
-      if (last - at - 1 == std::size_t{2} * SHA256_DIGEST_LENGTH) {
-        pinned.emplace(text.substr(first, last - first), kept.revision);
+    for (const std::string& type : words(kept.text)) {  // it may not parse here
+      if (type.size() == tree_name(type).size() + 1 + (std::size_t{2} * SHA256_DIGEST_LENGTH)) {
+        pinned.emplace(type, kept.revision);
       }
     }
   }
@@ -553,7 +569,7 @@ MissionLibrary::Deleted MissionLibrary::remove(const std::string& name,
       while (needs.name == name) {
         needs = deleted.pinned.at(needs.key());
       }
-      if (!files_.contains(needs.key())) {
+      if (!trees_.contains(needs.key())) {
         throw NotNow{std::format(
             "{} needs {}, and this Core read neither when it started. If its log says what is "
             "missing, bring that back, and start the Core again. Or take the file of '{}' out of "

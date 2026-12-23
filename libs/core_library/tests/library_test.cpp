@@ -764,6 +764,68 @@ TEST_F(LeftOutTest, AFolderThatWasNotThereAtTheStartKeepsWhatItsMissionsArePinne
   expect_kept();
 }
 
+// A hand-written file that does not parse, as it has a key of a missing plugin's type.
+struct BrokenFileTest : LibraryTest {
+  static Library trip(const std::string& uses) {
+    const std::string text = "tree: trip\nblackboard: { w: a.B }\nroot: { type: " + uses + " }\n";
+    return {{"trip", TreeDef{.name = "trip",
+                             .keys = {},
+                             .root = {},
+                             .refused = Refused{.why = "no type 'a.B'", .text = text}}}};
+  }
+  // `Leg@` and the first digits of its hash.
+  [[nodiscard]] std::string by_hash() const { return slow.key().substr(0, 12); }
+
+  FolderStore store{folder};
+  Revision slow = MissionLibrary{registry, {}, &store}.save(leg("1")).value();
+};
+
+TEST_F(BrokenFileTest, KeepsANameItUsesFromADelete) {
+  MissionLibrary library{registry, trip("Leg"), &store};
+  EXPECT_TRUE(library.undeletable("Leg").starts_with("the hand-written file of 'trip' uses 'Leg'"));
+  EXPECT_THROW(library.remove("Leg"), NotNow);
+  // Another name that has this one in it is no use of it.
+  EXPECT_EQ((MissionLibrary{registry, trip("Leg-2"), &store}.remove("Leg").gone),
+            std::vector{slow});
+}
+
+TEST_F(BrokenFileTest, KeepsARevisionItNamesByItsHash) {
+  MissionLibrary library{registry, trip(by_hash()), &store};
+  const Revision fast = library.save(leg("2")).value();
+  const auto deleted = library.remove("Leg");
+  EXPECT_EQ(deleted.gone, std::vector{fast});
+  EXPECT_EQ(deleted.pinned.at(slow.key()).name, "trip");
+  for (std::size_t number = 1; number <= kMaxKept; ++number) {
+    EXPECT_TRUE(library.save(leg(std::to_string(number + 1))));
+  }
+  EXPECT_NE(library.find(slow.key()), nullptr);
+
+  MissionLibrary one{registry, {}};
+  const Revision more = one.save(leg("0")).value();
+  store.put({.revision = more, .text = one.file(more), .over = {}});
+  const MissionLibrary cut{registry, trip(by_hash()), &store};
+  EXPECT_NE(cut.find(slow.key()), nullptr);
+}
+
+// It parses, and does not compile.
+TEST_F(BrokenFileTest, KeepsARevisionThatAFileWithAnUnknownNodeNamesByItsHash) {
+  const std::string text =
+      mission("trip", "type: Sequence, children: [{ type: Nowhere }, { type: " + by_hash() +
+                          ", ports: { to: {} } }]");
+  MissionLibrary library{registry, files({text}), &store};
+  EXPECT_EQ(library.remove("Leg").pinned.at(slow.key()).name, "trip");
+  // With no such revision, the file is what stands in the way.
+  std::string other = text;
+  other.replace(other.find(by_hash()), by_hash().size(), "Leg@" + std::string(64, '0'));
+  MissionLibrary missing{registry, files({other}), &store};
+  try {
+    missing.remove("Leg");
+    FAIL() << "deleted";
+  } catch (const NotNow& error) {
+    EXPECT_TRUE(std::string{error.what()}.ends_with("cannot read. Delete 'trip' first"));
+  }
+}
+
 TEST_F(LibraryTest, ARefusedDeleteNamesTheTreeToDeleteFirst) {
   FolderStore store{folder};
   {
