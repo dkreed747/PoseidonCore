@@ -121,6 +121,19 @@ them beside the tree, name them to ``watch``. Ctrl-C ends it, and the mission fl
 It prints them once a second. ``--every=5`` in front of the names makes that every five seconds.
 A value older than a second has its age behind it.
 
+To keep the flight, write it to a file. Do this in a third terminal, in the same folder, while the mission
+flies or before you start it:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: track
+   :end-before: # docs: end track
+
+``track.csv`` gets a row a second: the time, the keys, and the behavior that runs. The command ends with the
+flight. After a failure that is the end of the fallback flight, or your next ``start``. No client is told the
+types in the fallback tree, so its rows have none, and the picture says "fallback tree". If the Core
+does not answer for a while, the track has a gap and goes on.
+
 Change a leg in flight
 ----------------------
 
@@ -152,6 +165,23 @@ first ``target``, and save:
    :language: sh
    :start-after: # docs: keep
    :end-before: # docs: end keep
+
+Draw the flight
+---------------
+
+Once the mission has ended, so has the track. The demo's script draws it over the mission as it is saved now:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: plot
+   :end-before: # docs: end plot
+
+The picture is ``demo/out/flown.png`` in the clone. The script needs ``nav.position`` in the track, and draws
+the depth if ``nav.depth`` is there too. If you are not user 1000 of your machine, put
+``DEMO_UID=$(id -u)`` in front of ``docker``.
+
+Fly an older revision
+---------------------
 
 An older revision is still there. Once the mission in the second terminal has ended, start the older one by
 its name with the digits:

@@ -220,6 +220,90 @@ TEST_F(CliTest, AFrozenCoreHoldsUpTheValuesNoLongerThanOneTry) {
       << watched;
 }
 
+TEST_F(CliTest, PrintsTheTrackOfTheNextMissionToItsEnd) {
+  take();
+  auto tracker =
+      std::async(std::launch::async, poseidon, "track nav.position nav.depth --every=0.2");
+  std::this_thread::sleep_for(std::chrono::seconds{2});
+  done("start hop");
+  const auto [code, printed] = tracker.get();
+  EXPECT_EQ(code, 0);
+  const std::string header =
+      "time,nav.position.north,nav.position.east,nav.depth,tree,node,behavior\n";
+  EXPECT_TRUE(std::regex_match(
+      printed,
+      std::regex{header + "0.00,[-0-9.e]+,[-0-9.e]+,[-0-9.e]+,mission,1,LocalMoveToWaypoint\n"
+                          "([0-9.]+,[-0-9.e]+,[-0-9.e]+,[-0-9.e]+,mission,1,LocalMoveToWaypoint\n"
+                          "){3,}"}))
+      << printed;
+}
+
+TEST_F(CliTest, GoesOnWithATrackAfterACoreThatWasSilent) {
+  take();
+  auto tracker = std::async(std::launch::async, poseidon, "track nav.depth --every=0.5");
+  done("start 3");
+  std::this_thread::sleep_for(std::chrono::seconds{2});
+  kill(core->pid, SIGSTOP);
+  std::this_thread::sleep_for(std::chrono::seconds{3});
+  kill(core->pid, SIGCONT);
+  std::this_thread::sleep_for(std::chrono::seconds{2});
+  await("stop", "auv1: stopped");
+  const auto [code, printed] = tracker.get();
+  EXPECT_EQ(code, 1);
+  EXPECT_TRUE(std::regex_match(
+      printed, std::regex{"time,nav.depth,tree,node,behavior\n"
+                          "([0-9.]+,[-0-9.e]+,mission,4,LocalMoveToWaypoint\n){2,}"
+                          "poseidon: the track has a gap: no answer\n"
+                          "([0-9.]+,[-0-9.e]+,mission,4,LocalMoveToWaypoint\n){2,}"}))
+      << printed;
+  EXPECT_EQ(
+      poseidon("track --every=1"),
+      std::pair(1, std::string{"poseidon: a track needs a key. `poseidon keys` lists them\n"}));
+}
+
+TEST_F(CliTest, EndsATrackWithItsOwnFlight) {
+  await("state", "idle");
+  core.reset();
+  setenv("POSEIDON_TREES", CLI_DIR "/trees/short", 1);
+  core = std::make_unique<Core>("away.yaml", CLI_DIR "/core.json5");
+  take();
+  const auto track_of = [](const char* every) {
+    auto tracker =
+        std::async(std::launch::async, poseidon, std::string{"track nav.depth "} + every);
+    std::this_thread::sleep_for(std::chrono::seconds{2});
+    return tracker;
+  };
+
+  auto recovered = track_of("--every=0.1");
+  done("start hop");
+  await("state", "hop failed, the fallback tree is flying");
+  std::this_thread::sleep_for(std::chrono::milliseconds{500});
+  done("start hop");
+  const auto [failed, flight] = recovered.get();
+  EXPECT_EQ(failed, 1);
+  EXPECT_TRUE(std::regex_match(flight, std::regex{"time,nav.depth,tree,node,behavior\n"
+                                                  "([0-9.]+,[-0-9.e]+,mission,1,LocalMove.*\n)+"
+                                                  "([0-9.]+,[-0-9.e]+,fallback,1,\n)+"}))
+      << flight;
+  poseidon("stop");
+
+  auto stopped = track_of("--every=30");
+  done("start hop");
+  done("stop");
+  done("start hop");
+  EXPECT_EQ(stopped.get().first, 1);
+  poseidon("stop");
+
+  auto brief = track_of("--every=30");
+  done("start blink");
+  EXPECT_EQ(brief.get().first, 1);
+}
+
+TEST_F(CliTest, SaysThatATrackCannotBeWritten) {
+  EXPECT_EQ(poseidon("track nav.depth 2>&1 > /dev/full; exit $?"),
+            std::pair(1, std::string{"poseidon: auv1: cannot write the track\n"}));
+}
+
 TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
   take();
   auto watcher = std::async(std::launch::async, poseidon, "start 3 --watch");
