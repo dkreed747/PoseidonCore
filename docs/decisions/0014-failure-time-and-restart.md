@@ -17,7 +17,7 @@ flowchart LR
 
 | # | Decision | Why |
 | --- | --- | --- |
-| 1 | `engine.set_fallback(tree)` keeps a compiled tree. A failed mission hands over to it in the same tick, and nothing the mission commanded is sent any more (ADR 0009, row 10d). Its nodes are made before the mission starts, and a mission whose fallback tree cannot be made is refused | No disk, no compile and no constructor that can fail at the moment it is needed. On the next tick, as built until Dec 23, the vehicle still got the commands of the mission that had failed |
+| 1 | `engine.set_fallback(tree)` keeps a compiled tree. A failed mission hands over to it on the next tick. Its nodes are made before the mission starts, and a mission whose fallback tree cannot be made is refused | No disk, no compile and no constructor that can fail at the moment it is needed |
 | 2 | Nothing follows the fallback tree, a success or `engine.stop()` | The last rung is idle: nobody commands, and each Io does what is safe |
 | 3 | `engine.start(tree, replace)` returns false while a mission runs, unless `replace`. The fallback tree never blocks a start | The start policy is one argument. An operator's new mission is the way out of the fallback |
 | 4 | `engine.set_time_limit(seconds)` stops a mission that overstays, and it has failed. The fallback tree has no limit | A mission with no Timeout must still end. "Hold here until told" is a fair fallback |

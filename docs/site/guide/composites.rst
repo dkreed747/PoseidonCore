@@ -79,7 +79,7 @@ that tick counts:
 - **A check that holds is a success, so count it.** Here ``successes: 2`` is the check and the legs. With
   ``successes: 1`` the check alone is enough, and the mission succeeds in its first tick without a drive.
 - When the check no longer holds, the mission fails and both behaviors are stopped in that tick. If a
-  fallback tree follows, it takes over in the same tick, and only its commands reach the vehicle.
+  fallback tree follows, their last commands may hold for up to 1 s more, until it gives its own.
 - It succeeds in a tick in which enough of its children do, here the check and the last leg.
 - A step that is done begins again while the others run. So put only one child in it that ends by itself,
   and give the steps a ``Sequence`` of their own, as here.
