@@ -49,43 +49,13 @@ void rename(NodeDef& node, const TreeDef& tree, const std::vector<Port>& ports) 
         ref != nullptr &&
         (tree.keys.contains(ref->key) || std::ranges::contains(ports, ref->key, &Port::name))) {
       ref->key = tree.name + ":" + ref->key;
+    } else if (ref != nullptr && ref->key.starts_with(tree.name + ":")) {
+      ref->key = ":" + ref->key;  // written by hand, so it is none of them and nothing declares it
     }
   }
   for (NodeDef& child : node.children) {
     rename(child, tree, ports);
   }
-}
-
-// Whether the tree works by itself. A subtree is held to it with its ports as keys: its inputs are
-// written by whoever uses it. An optional input counts as given, so it may be passed on to a port
-// that needs a value: the use that leaves it out is the one refused.
-std::vector<std::string> wrong(const TreeDef& def, const Library& trees, const Registry& registry) {
-  TreeDef alone{.name = def.name, .keys = def.keys, .root = def.root};
-  std::set<std::string, std::less<>> given;
-  if (!def.interface.empty()) {
-    rename(alone.root, def, def.interface);
-    alone.keys.clear();
-    for (const auto& [key, type] : def.keys) {
-      alone.keys.emplace(def.name + ":" + key, type);
-    }
-    for (const Port& port : def.interface) {
-      const std::string key = def.name + ":" + port.name;
-      const bool input = port.direction == Port::Direction::In;
-      const bool optional = input && port.type.kind == Type::Optional;
-      if (!alone.keys.emplace(key, optional ? port.type.item.front() : port.type).second) {
-        return {"key '" + port.name + "' is also a port"};
-      }
-      if (input) {
-        given.insert(key);
-      }
-    }
-  }
-  const auto whole = expand(alone, trees, registry);
-  if (!whole) {
-    return whole.error();
-  }
-  const auto tree = compile(*whole, registry, given);
-  return tree ? std::vector<std::string>{} : tree.error();
 }
 
 bool names(const NodeDef& node, const std::string& tree) {
@@ -113,6 +83,36 @@ void collect(const NodeDef& node, std::set<std::string>& types) {
   for (const NodeDef& child : node.children) {
     collect(child, types);
   }
+}
+
+std::vector<std::string> mistakes(const TreeDef& def, const Library& trees,
+                                  const Registry& registry) {
+  TreeDef alone{.name = def.name, .keys = def.keys, .root = def.root};
+  std::set<std::string, std::less<>> given;
+  if (!def.interface.empty()) {
+    rename(alone.root, def, def.interface);
+    alone.keys.clear();
+    for (const auto& [key, type] : def.keys) {
+      alone.keys.emplace(def.name + ":" + key, type);
+    }
+    for (const Port& port : def.interface) {
+      const std::string key = def.name + ":" + port.name;
+      const bool input = port.direction == Port::Direction::In;
+      const bool optional = input && port.type.kind == Type::Optional;
+      if (!alone.keys.emplace(key, optional ? port.type.item.front() : port.type).second) {
+        return {"key '" + port.name + "' is also a port"};
+      }
+      if (input) {
+        given.insert(key);
+      }
+    }
+  }
+  const auto whole = expand(alone, trees, registry);
+  if (!whole) {
+    return whole.error();
+  }
+  const auto tree = compile(*whole, registry, given);
+  return tree ? std::vector<std::string>{} : tree.error();
 }
 
 std::string misnamed(const std::string& name, const Registry& registry) {
@@ -450,7 +450,7 @@ std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::c
   if (!read) {
     return std::unexpected{std::move(read.error())};
   }
-  if (auto errors = wrong(*read, trees_, *registry_); !errors.empty()) {
+  if (auto errors = mistakes(*read, trees_, *registry_); !errors.empty()) {
     return std::unexpected{std::move(errors)};
   }
   const Revision revision{.name = def.name, .hash = hash_of(file)};

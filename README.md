@@ -138,7 +138,7 @@ PLATFORM=surface.yaml docker compose -f deploy/compose.yaml up --build
 ```
 
 Every content a saved tree ever had is a revision, `demo@3fa9c2`. A tree with an `interface` is a
-subtree: it needs values from the node that uses it, so it cannot start by itself.
+subtree: the node that uses it gives its inputs their values, or a start over the API does.
 Add one with `poseidon save`, or put its `.yaml` in `deploy/trees/`, mounted at
 `/var/lib/poseidon/trees`: the Core saves the files there when it starts. Revisions are kept in
 `library/` of the platform file's `state` folder. While a file is in `deploy/trees/`, its name means
