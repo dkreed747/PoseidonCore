@@ -115,6 +115,8 @@ Fly it
 ------
 
 ``mission.yaml`` asks both conditions again every tick. When one fails, so does the mission.
+That keeps this first one short. A real mission plans for a low battery and gives it a way home, as in
+:doc:`guide/composites`.
 
 .. literalinclude:: ../../plugins/example/mission.yaml
    :language: yaml

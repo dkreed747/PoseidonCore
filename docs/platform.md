@@ -148,8 +148,8 @@ The platform does. Poseidon is the layer above it, and plans.
 - **A condition is a tool, not a guarantee.** `InsideDepthBand` holds while the tree asks it, ten times a
   second at most, and ends in what the tree says. A depth the vehicle must never pass is the platform's.
 - **The Core does not know that the platform has taken over.** The platform says so in
-  `autopilot.engaged`, and a condition such as `PlatformReady` has to read it. A mission without one goes
-  on, and its commands move nothing.
+  `autopilot.engaged`, and a guard or a condition has to read it. A mission without one goes on, and its
+  commands move nothing.
 - **A platform without a fence has none**, unless its Io adds one. An Io may limit a command before it
   sends it on, as those here limit the depth.
 

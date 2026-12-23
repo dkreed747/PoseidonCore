@@ -24,7 +24,7 @@ flowchart LR
 | 5 | A `PhaseChanged` event marks each handover | Node indexes restart with every tree, so a recorder must know whose they are |
 | 6 | The guard is a Condition, `PlatformReady`, first in a Sequence without memory. Behaviors do not fail by themselves when the platform disengages | One node covers takeover and low battery, with no engine rule to learn. A tree without the guard keeps its meaning |
 | 6a | **D** What can be planned for goes in the main tree, a low battery too. The fallback tree is one simple tree for a disaster that nobody planned for. Dec 23, replaces the low battery in row 6: until then it failed the demo's mission, and the fallback tree came home (#455) | A plan can go on, or choose the place to go to. The fallback tree knows nothing of the mission, so it is no place for what the mission expects |
-| 7 | The operator's stop in the simulator is the setting `stop_at`: from that second the platform halts, surfaces and disengages. Fault injection is the platform file: a small `battery`, or `stop_at` | The same override path as a flat battery, and a headless run has no operator |
+| 7 | The operator's stop in the simulator is the setting `stop_at`: from that second the platform halts, surfaces and disengages. Fault injection is the platform file: a small `battery`, a low `max_speed`, or `stop_at` | The same override path as a flat battery, and a headless run has no operator |
 | 8 | The platform file's `core:` map holds the Core's settings | It is already the one configuration file |
 | 9 | `max_seconds` is a `core:` setting | Every mission flown on that file shares it |
 | 10 | The headless flight exits 0 only if the mission itself succeeded | A script must tell "flew the plan" from "came home" |

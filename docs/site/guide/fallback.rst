@@ -60,7 +60,8 @@ Write your own
 1. Write it like a mission, as ``demo/my-fallback.yaml``.
 2. Copy ``demo/slow.yaml`` to ``demo/my-platform.yaml``, and write ``fallback: my-fallback.yaml`` in it.
    The Core looks for it beside the platform file.
-3. Fly a mission that fails, with ``PLATFORM=my-platform.yaml``.
+3. Fly ``MISSION=guide/home.yaml PLATFORM=my-platform.yaml``. The mission fails after three minutes, and your
+   tree flies.
 
 - **It must not need what has just failed.** This one asks ``PlatformReady`` without a ``reserve``, so it comes
   home on a low battery too.
