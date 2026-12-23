@@ -86,6 +86,8 @@ It says                                         Do
 ``input port 'depth' has no value``             The platform does not report the key: :doc:`ports`. For the
                                                 ``position`` of a ``Global`` node, the platform file has no
                                                 ``geo_origin``
+``heard no 'nav.geo_position' from a robot``    No robot in reach has the role, or it does not share the
+                                                key. The Core's log says who was heard, and with which role
 ``cannot command key 'autopilot.yaw'``          Two nodes give one command at once, and the line names
                                                 both: see ``Parallel`` in :doc:`composites`
 ``the mission ran past its time limit``         It took longer than the platform file's ``max_seconds``.

@@ -62,6 +62,7 @@ class Expander {
     if (mission.refused) {
       return std::unexpected{std::vector{mission.refused->why}};
     }
+    refuse_peer_names(mission, "");
     try {
       Scope scope;
       if (arguments != nullptr) {
@@ -310,6 +311,22 @@ class Expander {
     return scope;
   }
 
+  void refuse_peer_names(const TreeDef& tree, const std::string& where) {
+    const auto refuse = [this, &where](std::string_view kind, const std::string& name) {
+      if (name.starts_with(kPeer)) {
+        errors_.push_back(
+            std::format("{}{} '{}' starts with '{}', which names a key of another robot", where,
+                        kind, name, kPeer));
+      }
+    };
+    for (const auto& [key, type] : tree.keys) {
+      refuse("key", key);
+    }
+    for (const Port& port : tree.interface) {
+      refuse("port", port.name);
+    }
+  }
+
   void reads(const NodeDef& node, std::set<std::string, std::less<>>& keys) const {
     for (const auto& [port, binding] : node.ports) {
       const auto* ref = std::get_if<Ref>(&binding);
@@ -331,6 +348,7 @@ class Expander {
       errors_.push_back(where + std::string{refused});
       return;
     }
+    refuse_peer_names(subtree, where);
     Scope scope = open(subtree.interface, call.ports, where, inputs);
     const std::string prefix = std::format("{}#{}.", tree_name(call.type), path);
     for (const auto& [key, type] : subtree.keys) {

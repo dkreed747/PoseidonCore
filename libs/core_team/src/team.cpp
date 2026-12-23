@@ -157,7 +157,7 @@ class Team::Edge final : public Mesh {
   bool said_echo_ = false;
   std::map<std::uint8_t, Neighbour> neighbours_;
   std::atomic<const Link*> made_{nullptr};
-  std::unique_ptr<Link> link_;  // last, so its threads end before what they call
+  std::unique_ptr<Link> link_;
 };
 
 Team::Team(const Registry& registry, const Settings& links, const team::Self& self, const Log& log)

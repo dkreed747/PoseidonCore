@@ -55,6 +55,9 @@ A push                  ``ingest_->push("winch.state", T{...})``
 ``send``                ``poseidon::from_value<T>(*value)``, once ``value`` is not null
 ======================  ====================================================================
 
+For the other robots of a team, wrap the declaration, on each robot that sends or reads the key:
+``poseidon::shared(poseidon::telemetry("winch.line", ...))``. How a mission reads it is in :doc:`ports`.
+
 Test it
 -------
 

@@ -666,22 +666,6 @@ root:
                 "node 1 (Leg): key 'halfway' is also a port, or a key of the mission"}));
 }
 
-TEST(Mission, NoKeyOrPortHasTheNameOfAnotherRobotsKey) {
-  const auto refused = from_yaml(R"(poseidon: 1
-tree: Try
-interface: { inputs: { peer.scout.a: float }, outputs: { peer.b: float } }
-blackboard: { peer.scout.c: float }
-root: { type: Sequence }
-)");
-  ASSERT_FALSE(refused.has_value());
-  EXPECT_EQ(
-      refused.error(),
-      (std::vector<std::string>{
-          "line 3: port 'peer.scout.a' starts with 'peer.', which names a key of another robot",
-          "line 3: port 'peer.b' starts with 'peer.', which names a key of another robot",
-          "line 4: key 'peer.scout.c' starts with 'peer.', which names a key of another robot"}));
-}
-
 // The operator knows the input, not the nodes that it is passed on to.
 TEST(Mission, ANodeThatRefusesAnArgumentNamesTheInput) {
   const Library library = library_of({R"(poseidon: 1

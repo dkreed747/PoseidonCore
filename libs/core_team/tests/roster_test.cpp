@@ -91,6 +91,16 @@ TEST(Roster, ARoleThatNoRobotHasIsLoggedWithTheRolesThatWereHeard) {
                 "no robot has the role 'skout'. Heard so far: auv1 (scout), auv2 (no role)"}));
 }
 
+TEST(Roster, ARobotWithTheRoleThatDoesNotShareTheKeyIsNamedOnce) {
+  Robot scout{1, {telemetry("example.level", Type::Float, "")}};
+  Robot reader{2, {level()}};
+  scout.roster.set_role("scout");
+  reader.roster.hear(scout.speak(0), 0);
+  EXPECT_TRUE(reader.scouts(0).empty() && reader.scouts(1).empty());
+  EXPECT_EQ(reader.log.back(), "auv1 has the role 'scout' and does not share 'example.level'");
+  EXPECT_EQ(reader.log.size(), 2);
+}
+
 TEST(Roster, EveryRobotWithARoleHasItsOwnLastValue) {
   Robot one{1, {level()}};
   Robot two{2, {level()}};

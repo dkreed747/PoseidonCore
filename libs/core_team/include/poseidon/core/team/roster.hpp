@@ -68,8 +68,9 @@ class Roster {
   };
   struct Robot {
     std::optional<Who> who;
-    std::optional<Id> before;
-    bool is_two = false;
+    std::optional<Id> id_before;
+    bool number_is_shared_by_two = false;
+    bool has_told_topics = false;
     std::map<std::uint8_t, std::size_t> topics;
     std::map<std::size_t, Copy> values;
   };

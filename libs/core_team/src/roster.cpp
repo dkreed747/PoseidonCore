@@ -4,6 +4,7 @@
 #include <format>
 #include <iterator>
 #include <limits>
+#include <ranges>
 #include <stdexcept>
 #include <utility>
 #include <variant>
@@ -62,11 +63,9 @@ std::vector<Item> Roster::next_items(double now, Turn& turn, std::size_t room) {
                 .content = std::move(content)};
   };
   std::vector<Candidate> all{{.item = value(kWhoTopic, 0, 0, encode(who_)), .what = "its name"}};
-  if (!own_.empty()) {
-    std::vector<Topic> topics;
-    std::ranges::transform(own_, std::back_inserter(topics), &Own::topic);
-    all.push_back({.item = value(kTopicsTopic, 0, 0, encode(topics)), .what = "its topics"});
-  }
+  std::vector<Topic> topics;
+  std::ranges::transform(own_, std::back_inserter(topics), &Own::topic);
+  all.push_back({.item = value(kTopicsTopic, 0, 0, encode(topics)), .what = "its topics"});
   for (const Own& own : own_) {
     if (own.content && now - own.written <= own.key.max_age_s) {
       all.push_back({.item = value(own.topic.number, own.sequence, now - own.written, *own.content),
@@ -114,7 +113,7 @@ void Roster::take(const Item& item, double sent) {
     return;
   }
   Robot& robot = robots_[whose->source];
-  if (robot.is_two) {
+  if (robot.number_is_shared_by_two) {
     return;
   }
   if (whose->topic == kWhoTopic) {
@@ -136,15 +135,19 @@ void Roster::meet(std::uint8_t number, Robot& robot, Who who) {
     return;
   }
   if (robot.who && robot.who->id != who.id) {
-    const bool is_two = robot.before == who.id;
-    if (is_two) {
+    const bool shared_by_two = robot.id_before == who.id;
+    if (shared_by_two) {
       log_(
           std::format("{} and {} both have the number {}, so nothing of either is read until this "
                       "Core starts again. Give each robot its own",
                       robot.who->name, who.name, number));
     }
-    robot = {.who = {}, .before = robot.who->id, .is_two = is_two, .topics = {}, .values = {}};
-    if (is_two) {
+    robot = {.who = {},
+             .id_before = robot.who->id,
+             .number_is_shared_by_two = shared_by_two,
+             .topics = {},
+             .values = {}};
+    if (shared_by_two) {
       return;
     }
   }
@@ -155,6 +158,7 @@ void Roster::meet(std::uint8_t number, Robot& robot, Who who) {
 
 void Roster::match(std::uint8_t number, Robot& robot, const std::vector<Topic>& topics) {
   robot.topics.clear();
+  robot.has_told_topics = true;
   for (const Topic& topic : topics) {
     for (std::size_t own = 0; own < own_.size(); ++own) {
       if (own_.at(own).topic.name_hash != topic.name_hash) {
@@ -186,26 +190,30 @@ void Roster::keep(Copy& copy, const Type& type, const Item& item, double written
 }
 
 std::vector<Heard> Roster::last_of(const Wanted& wanted, double now) {
-  if (std::ranges::none_of(robots_, [&wanted](const auto& each) {
-        return each.second.who && each.second.who->role == wanted.role;
-      })) {
-    say_who_is_there_instead_of(wanted.role);
-    return {};
-  }
   std::vector<Heard> all;
   const auto own =
       std::ranges::find(own_, wanted.key, [](const Own& each) { return each.key.name; });
   const auto place = static_cast<std::size_t>(std::distance(own_.begin(), own));
+  bool has_robot = false;
   for (const auto& [number, robot] : robots_) {
-    const auto found = robot.values.find(place);
-    if (robot.who && robot.who->role == wanted.role && found != robot.values.end() &&
-        found->second.value) {
+    if (!robot.who || robot.who->role != wanted.role) {
+      continue;
+    }
+    has_robot = true;
+    if (robot.has_told_topics && !std::ranges::contains(robot.topics | std::views::values, place)) {
+      say_once(std::format("{} has the role '{}' and does not share '{}'", robot.who->name,
+                           wanted.role, wanted.key));
+    }
+    if (const auto found = robot.values.find(place); found != robot.values.end()) {
       const Copy& copy = found->second;
       all.push_back({.source = robot.who->id,
                      .arrival = copy.arrival,
                      .value = copy.value,
                      .age = now - copy.written});
     }
+  }
+  if (!has_robot) {
+    say_who_is_there_instead_of(wanted.role);
   }
   return all;
 }
