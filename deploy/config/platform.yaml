@@ -9,7 +9,9 @@
 #                 mid-mission finds it, reports it and flies the fallback tree, for three
 #                 restarts in a row. Then it stays idle until someone starts a mission. The
 #                 count begins again once the Core has been up for an hour. Its
-#                 `revisions/` keeps every saved revision of a mission
+#                 `revisions/` keeps every saved revision of a mission. A Core with `links`
+#                 needs this folder: it counts its starts there, so that other robots can tell
+#                 a restart from an old message
 #   restart       `idle` makes such a Core wait for a command instead
 #   plugins       the folder of plugins to load, by its name beside the default one, `plugins`.
 #                 `surface` has a surface vehicle's: see surface.yaml

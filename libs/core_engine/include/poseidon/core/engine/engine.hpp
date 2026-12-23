@@ -57,7 +57,10 @@ struct PhaseChanged {
   Cause cause = Cause::Command;
 };
 struct Edited {};
-using Event = std::variant<StatusChanged, KeyWritten, Fault, PhaseChanged, Edited>;
+struct Visited {
+  std::vector<bool> by_node;
+};
+using Event = std::variant<StatusChanged, KeyWritten, Fault, PhaseChanged, Edited, Visited>;
 using EventSink = std::function<void(double now, const std::vector<Event>& events)>;
 
 struct PeerValue {

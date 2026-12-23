@@ -170,7 +170,8 @@ struct Config {
   Settings links;
 };
 
-Team team(const Registry& registry, const Config& config, const Identity& identity) {
+Team team(const Registry& registry, const Config& config, const Identity& identity,
+          std::uint64_t start) {
   const auto found = config.core.find("number");
   const bool numbered = found != config.core.end();
   std::int64_t number = 0;
@@ -188,8 +189,19 @@ Team team(const Registry& registry, const Config& config, const Identity& identi
   }
   return {registry,
           config.links,
-          {.number = static_cast<std::uint8_t>(number), .id = mine, .name = identity.name},
+          {.number = static_cast<std::uint8_t>(number),
+           .id = mine,
+           .name = identity.name,
+           .run = static_cast<std::uint8_t>(start)},
           [](const std::string& line) { std::cerr << line + '\n'; }};
+}
+
+std::uint64_t start_for_links(bool has_folder, const SavedState& state) {
+  if (!has_folder) {
+    throw std::runtime_error(
+        "links need the core setting 'state', a folder where this Core counts its starts");
+  }
+  return state.next_start();
 }
 
 LastOfEachPeer peers_of(const Team& links) {
@@ -558,6 +570,22 @@ void add_columns(const Type& type, const std::string& name, std::vector<std::str
   }
 }
 
+void refuse_unwritable(const std::string& path) {
+  const bool is_new = !std::filesystem::exists(std::filesystem::symlink_status(path));
+  if (!std::ofstream{path, std::ios::app}) {
+    throw std::runtime_error("cannot write " + path);
+  }
+  if (is_new) {
+    std::filesystem::remove(path);
+  }
+}
+
+void flush(std::ofstream& file, const std::string& path) {
+  if (!file.flush()) {
+    throw std::runtime_error("cannot write " + path);
+  }
+}
+
 struct Recorder {
   Recorder(const Config& config, const Registry& registry) {
     if (const auto named = config.core.find("track"); named != config.core.end()) {
@@ -577,6 +605,7 @@ struct Recorder {
       track << ',' << column;
     }
     track << ",tree,node,behavior\n";
+    flush(track, path);
   }
   void add(const Tree& tree) { trees.push_back(tree); }
   void note(double now, const KeyWritten& written) {
@@ -602,8 +631,8 @@ struct Recorder {
         if (moved->from != Phase::Idle) {
           report(now, *moved);
         }
-      } else {
-        std::cerr << "fault at " << now << " s: " << std::get<Fault>(event).what << '\n';
+      } else if (const auto* fault = std::get_if<Fault>(&event)) {
+        std::cerr << "fault at " << now << " s: " << fault->what << '\n';
       }
     }
     track << now;
@@ -713,7 +742,7 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
       config.ios};
   const Fallback fallback = configure(engine, config, registry, library, platform);
   recorder.add(fallback.tree);
-  recorder.open(paths[1]);
+  refuse_unwritable(paths[1]);
   std::ofstream record{flown};
   record << "# What was flown, with the nodes of each subtree below the node that uses it, and "
             "paths for\n"
@@ -722,6 +751,8 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
   if (mission.wants_fallback && !fallback.tree.nodes.empty()) {
     record << "---\n" << to_yaml(fallback.def);
   }
+  flush(record, flown);
+  recorder.open(paths[1]);
 
   FlightClock clock{real_time};
   if (real_time) {
@@ -734,9 +765,7 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
     engine.tick(clock.now());
     clock.skip_missed(engine);
   }
-  if (!recorder.track.flush()) {
-    throw std::runtime_error(std::string{"cannot write "} + paths[1]);
-  }
+  flush(recorder.track, paths[1]);
   std::cout << "track in " << paths[1] << '\n';
   recorder.warn_unwritten();
   return recorder.succeeded;
@@ -770,6 +799,7 @@ void serve(const Registry& loaded, const Library& library,
   const auto folder = state_folder(config, path);
   const std::chrono::duration<double> patience{std::min(watchdog.limit() / 2, 1.0)};
   SavedState state{folder.value_or(std::filesystem::path{}), patience};
+  const std::uint64_t start = config.links.empty() ? 0 : start_for_links(folder.has_value(), state);
   const bool wait = waits(config);
   MissionLibrary missions{registry, library, folder ? &state : nullptr, refused_files};
   for (const std::string& line : missions.report()) {
@@ -784,7 +814,7 @@ void serve(const Registry& loaded, const Library& library,
           [&watchdog] { watchdog.beat_api(); },
           [&state, patience] { state.settle(patience); }};
   watchdog.beat();
-  Team links = team(registry, config, identity);
+  Team links = team(registry, config, identity, start);
   engine.set_peers(peers_of(links));
   engine.set_team([&links] { return links.peers(); });
   watchdog.beat();
@@ -792,6 +822,9 @@ void serve(const Registry& loaded, const Library& library,
     state.settle(patience);
     watchdog.beat();
   });
+  if (!config.links.empty()) {
+    state.count_start(start);
+  }
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
@@ -817,9 +850,10 @@ void serve(const Registry& loaded, const Library& library,
     if (state.behind() != behind) {
       behind = !behind;
       const std::string what =
-          behind ? "cannot write the restart record in the 'state' folder, or not in time. The "
-                   "Core keeps trying: until it is written, a restart would not know what flies now"
-                 : "the restart record is up to date again";
+          behind
+              ? "cannot write in the 'state' folder, or not in time. The Core keeps trying: until "
+                "it can, a restart may not know what flew, and other robots may not notice it"
+              : "the 'state' folder is up to date again";
       std::cerr << what << '\n';
       if (behind) {
         engine.fault(what);

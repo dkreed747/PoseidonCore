@@ -43,6 +43,8 @@ class SavedState {
 
   [[nodiscard]] const Mission& interrupted() const { return interrupted_; }
   void keep(Mission flying, double uptime);
+  [[nodiscard]] std::uint64_t next_start() const;
+  void count_start(std::uint64_t start);
   bool settle(Seconds patience);
   [[nodiscard]] bool behind();
 
@@ -76,7 +78,8 @@ class SavedState {
   };
   using Lock = std::unique_lock<std::mutex>;
 
-  struct Flying {
+  struct Kept {
+    std::filesystem::path file;
     std::string text;
     std::uint64_t changes = 0;
     std::uint64_t tried = 0;
@@ -85,15 +88,15 @@ class SavedState {
 
   void read_interrupted();
   void read_names();
+  void keep(Kept& kept, std::string text);
   void ask(std::string_view slow, Job wanted);
   [[nodiscard]] std::optional<SavedFiles::Names::mapped_type> known_as(
       const std::string& name) const;
 
   void thread_main(const std::stop_token& ended);
-  void thread_write_flying(Lock& lock);
+  void thread_write(Lock& lock, Kept& kept);
   void thread_do_job(Lock& lock);
 
-  std::filesystem::path file_;
   Seconds patience_;
   SavedFiles files_;
   SavedFiles::Names names_;
@@ -105,7 +108,8 @@ class SavedState {
 
   std::mutex mutex_;
   std::condition_variable_any changed_;
-  Flying flying_;
+  Kept flying_;
+  Kept starts_;
   std::shared_ptr<Job> job_;
   std::jthread thread_;
 };

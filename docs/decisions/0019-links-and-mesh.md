@@ -29,8 +29,9 @@ flowchart LR
   team <-->|bytes| z["Link plugin: Zenoh"]
 ```
 
-A ground station is a Zenoh client of any Core it can reach, as today. One that has only a modem
-runs a Core of its own without a mission.
+A ground station takes part in the mesh with its own links and has no engine: Poseidon C2, ADR 0022.
+At first it was to be a Zenoh client, or a Core without a mission where it has only a modem. Until
+it has its links, it reaches each Core over Zenoh, as any client.
 
 ## Links
 
@@ -154,7 +155,8 @@ top of `libs/core_team/include/poseidon/core/team/frame.hpp`:
 - **How long of use.** 0 is without end. Any limit, however short or already past, is at least 1, so a command that is too late never becomes one that lasts.
 - **Too large.** An item is split. Each part repeats all but the content and adds 4: its number and how many there are. All but the last hold the same, so parts cut for two links fit together if there are as many. A robot joins the parts before it passes the item on, and drops them if some never come.
 - **Hops.** How many links an item may still cross, with the one it is sent on: 8 from its source, and one less from each robot that passes it on.
-- **Run.** The count of the Core's starts, kept in the state folder (#50). So a Core with links and no `state` folder will not start, once values travel (**D**, Dec 22): a run number from the clock is wrong on a robot without one. If the folder is wiped the count begins again, and for a while a new value can lose a doubt to an old one.
+- **Run.** The count of the Core's starts, kept in the state folder (#469, ADR 0014 row 17b). So a Core with links and no `state` folder does not start (**D**, Dec 22): a run number from the clock is wrong on a robot without one. If the folder is wiped the count begins again, and for about a second, longer over slow links, a new value can lose a doubt to an old one. The same holds where a disk never took the last count, as two starts then have one number.
+- **Topics of a run.** The numbers of a robot's topics are those of one run, so a value is read only by the list of topics from its own run. One that comes before that list is dropped. The last value from before the start stays, with its age, for as long as its robot shares the key. Only where a list of the same run gives other numbers does every value go: that is a start whose count no disk took, and one of them may have been read as another key.
 - **Sequence.** Each topic has its own. It counts the values of the topic that the robot sends, not those it writes, so it turns over late.
 - **Newest.** Two ages are clear when they are further apart than both may be off: 2.3% for each link crossed, plus half a second. When both are a day or more, all that a byte can say, the numbers decide.
 

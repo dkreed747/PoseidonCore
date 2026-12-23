@@ -19,12 +19,6 @@
 
 namespace poseidon::team {
 
-struct Self {
-  std::uint8_t number = 0;
-  Id id;
-  std::string name;
-};
-
 struct Wanted {
   std::string role;
   std::string key;
@@ -41,7 +35,7 @@ class Roster {
  public:
   using Log = std::function<void(const std::string&)>;
 
-  Roster(const Registry& registry, Self self, Log log);
+  Roster(const Registry& registry, const Self& self, Log log);
 
   void set_role(const std::string& role);
   void set_mission(MissionState state, double now);
@@ -63,6 +57,7 @@ class Roster {
     std::optional<Bytes> content;
   };
   struct Stamp {
+    std::uint8_t run = 0;
     std::uint16_t sequence = 0;
     std::uint8_t hops = kHops;
     double written = 0;
@@ -79,7 +74,7 @@ class Roster {
     std::vector<std::uint32_t> ids_before;
     std::optional<Who> who;
     bool number_is_shared = false;
-    bool has_told_topics = false;
+    std::optional<std::uint8_t> topics_run;
     std::map<std::uint8_t, Stamp> stamps;
     std::map<std::uint8_t, std::size_t> topics;
     std::map<std::size_t, Last> values;
@@ -111,11 +106,12 @@ class Roster {
   static bool is_newer(Robot& robot, std::uint8_t topic, const Stamp& now, double sent);
   bool is_from(std::uint8_t number, Robot& robot, std::uint32_t check, const Stamp& now,
                double sent);
-  void match(std::uint8_t number, Robot& robot, const std::vector<Topic>& topics);
+  void match(const ValueId& whose, Robot& robot, const std::vector<Topic>& topics);
   void say_who_is_there_instead_of(const std::string& role);
   void say_once(const std::string& what);
 
   std::uint8_t number_;
+  std::uint8_t run_;
   Who who_;
   std::uint16_t roles_ = 0;
   Log log_;
