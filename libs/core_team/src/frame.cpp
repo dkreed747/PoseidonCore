@@ -245,6 +245,14 @@ std::optional<Beacon> decode_beacon(std::span<const std::byte> bytes) {
   return from.good() ? std::optional{std::move(beacon)} : std::nullopt;
 }
 
+std::uint32_t check_of(const Id& robot) {
+  Reader from{std::as_bytes(std::span{robot.bytes}.last<3>())};
+  std::uint8_t high = 0;
+  std::uint16_t low = 0;
+  from.get(high, low);
+  return (std::uint32_t{high} << 16U) | low;
+}
+
 namespace {
 bool is_line(const std::string& text) {
   constexpr std::size_t kMost = 64;

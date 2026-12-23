@@ -125,6 +125,14 @@ set(slice_ports_zenoh 177)
 foreach(link sim zenoh)
   set(lost ${CMAKE_CURRENT_BINARY_DIR}/lost_${link})
   two_robots(${lost} ${link} ${lost_ports_${link}} "sim: {}")
+  set(sound "sound: { type: sim, medium: ${lost}/sound, every: 0.1, frame: 32 }")
+  file(READ ${lost}/2.yaml second)
+  string(REPLACE "links: {" "links: { ${sound}," second "${second}")
+  file(WRITE ${lost}/2.yaml "${second}")
+  file(WRITE ${lost}/3.yaml
+    "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c43, name: auv3, number: 3 }\nlinks: { ${sound} }\nsim: {}\n")
+  file(WRITE ${lost}/3.json5
+    "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:${lost_ports_${link}}03'] } }\n")
   add_test(NAME poseidon_core_loses_a_${link}_link_and_has_it_back
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/links_test.sh $<TARGET_FILE:poseidon-core> ${lost})
   set_tests_properties(poseidon_core_loses_a_${link}_link_and_has_it_back PROPERTIES TIMEOUT 60
@@ -407,7 +415,7 @@ target_compile_definitions(demo_tests PRIVATE
 target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
-foreach(mission first keys guard band try survey watch patrol until areas)
+foreach(mission first keys guard home band try survey watch patrol until areas)
   add_test(NAME poseidon_core_flies_the_guides_${mission}
     COMMAND poseidon-core guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_${mission}.csv
     platform.yaml WORKING_DIRECTORY ${demo})
@@ -427,6 +435,22 @@ add_test(NAME poseidon_core_flies_the_guides_mission_alone
 set_tests_properties(poseidon_core_flies_the_guides_mission_alone PROPERTIES
   PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s\ntrack in")
 list(APPEND guide_flights poseidon_core_flies_the_guides_mission_alone)
+add_test(NAME poseidon_core_turns_the_guides_mission_for_home
+  COMMAND poseidon-core guide/home.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_low.csv fault.yaml
+  WORKING_DIRECTORY ${demo})
+set_tests_properties(poseidon_core_turns_the_guides_mission_for_home PROPERTIES
+  PASS_REGULAR_EXPRESSION "mission succeeded")
+list(APPEND guide_flights poseidon_core_turns_the_guides_mission_for_home)
+foreach(seconds 20 90)
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/takeover_${seconds}.yaml
+    "sim: { battery_wh: 20, battery: 0.6, stop_at: ${seconds} }\ncore: { max_seconds: 1800, track: [nav.position, nav.depth, payload.active] }\n")
+  add_test(NAME poseidon_core_ends_the_guides_mission_on_a_takeover_at_${seconds}
+    COMMAND poseidon-core guide/home.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_takeover_${seconds}.csv
+    ${CMAKE_CURRENT_BINARY_DIR}/takeover_${seconds}.yaml WORKING_DIRECTORY ${demo})
+  set_tests_properties(poseidon_core_ends_the_guides_mission_on_a_takeover_at_${seconds} PROPERTIES
+    PASS_REGULAR_EXPRESSION "mission failed after ${seconds}[ .]")
+  list(APPEND guide_flights poseidon_core_ends_the_guides_mission_on_a_takeover_at_${seconds})
+endforeach()
 foreach(mission unread refused)
   add_test(NAME poseidon_core_answers_the_guides_${mission} COMMAND sh -c
     "$<TARGET_FILE:poseidon-core> guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/no.csv platform.yaml 2>&1 | sed -n '/is not valid/,$p' | diff guide/${mission}.txt -"
