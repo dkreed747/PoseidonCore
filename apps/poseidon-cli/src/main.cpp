@@ -588,19 +588,29 @@ struct Catalog {
   msg::ListNodesReply nodes;
 };
 
+void print(const google::protobuf::RepeatedPtrField<msg::PortSpec>& ports,
+           const poseidon::TypeTable& types) {
+  for (const msg::PortSpec& port : ports) {
+    std::string description = port.description();
+    std::ranges::replace(description, '\n', ' ');
+    const auto type = poseidon::triton::from_wire(port.type(), types);
+    std::string fallback = port.has_default_key() ? " = $" + port.default_key() : "";
+    if (port.has_default_value()) {
+      const auto value = type ? poseidon::triton::from_wire(port.default_value(), *type)
+                              : std::unexpected{std::string{}};
+      fallback = " = " + value.transform(poseidon::to_text).value_or("?");
+    }
+    std::cout << std::format("  {} {} {}{}  {}\n", word(port.direction()), port.name(),
+                             type.transform(poseidon::type_name).value_or("?"), fallback,
+                             description);
+  }
+}
+
 int nodes(Cli& cli, Args /*args*/) {
   const Catalog catalog{cli};
   for (const msg::NodeManifest& node : catalog.nodes.nodes()) {
     std::cout << std::format("{} {}  {}\n", word(node.kind()), node.type(), node.description());
-    for (const msg::PortSpec& port : node.ports()) {
-      std::string description = port.description();
-      std::ranges::replace(description, '\n', ' ');
-      std::cout << std::format("  {} {} {}  {}\n", word(port.direction()), port.name(),
-                               poseidon::triton::from_wire(port.type(), catalog.types)
-                                   .transform(poseidon::type_name)
-                                   .value_or("?"),
-                               description);
-    }
+    print(node.ports(), catalog.types);
   }
   return 0;
 }
@@ -778,40 +788,11 @@ int get_file(Cli& cli, Args args) {
   return 0;
 }
 
-int start(Cli& cli, Args args) {
-  msg::StartMissionRequest request;
-  const msg::SavedTree tree = cli.saved(args[0]);
-  if (poseidon::tree_name(args[0]) != args[0] && tree.revision() != 1) {
-    throw std::runtime_error(shown(tree) + " was edited since. `start " +
-                             std::to_string(tree.library_id()) + "` flies it with the edits");
-  }
-  request.set_library_id(tree.library_id());
-  const Client::Feed feed = cli.client.subscribe(cli.core() + "status/*");
-  const bool watched = args.size() > 1;
-  Watcher watcher;
-  watcher.cli = &cli;
-  if (watched) {
-    watcher.names = cli.names();
-    watcher.seen = mission(cli).summary();
-  }
-  const auto reply = cli.call<msg::StartMissionReply, msg::StartMissionRequest>("execution/start",
-                                                                                request, kCommand);
-  const bool flying = reply.outcome() == msg::OUTCOME_NO_EFFECT;
-  cli.say() << args[0] << (flying ? " is already running\n" : " started\n") << std::flush;
-  watcher.until = flying ? Until::Ended : Until::Started;
-  return watched ? follow(feed, std::move(watcher)) : 0;
-}
-
 int stop(Cli& cli, Args /*args*/) {
   const auto reply = cli.call<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop", {},
                                                                               kCommand, true);
   cli.patience = {};
   cli.say() << (reply.outcome() == msg::OUTCOME_APPLIED ? "stopped\n" : "nothing is running\n");
-  return 0;
-}
-
-int state(Cli& cli, Args /*args*/) {
-  report(cli, cli.names());
   return 0;
 }
 
@@ -1118,6 +1099,105 @@ std::vector<msg::PortBinding> bindings(const Catalog& catalog, const std::string
   return all;
 }
 
+struct Inputs {
+  Inputs(Cli& cli, msg::TreeDefinition tree)
+      : mission{std::move(tree)},
+        types{poseidon::triton::from_wire(
+            cli.call<msg::ListTypesReply, msg::ListTypesRequest>("catalog/types").types())} {}
+
+  [[nodiscard]] std::optional<Type> type(const std::string& port) const {
+    const auto found = std::ranges::find(mission.interface(), port, &msg::PortSpec::name);
+    return found == mission.interface().end() ? std::nullopt
+                                              : poseidon::triton::from_wire(found->type(), types);
+  }
+  [[nodiscard]] msg::PortValue read(const std::string& written) const {
+    const std::size_t equals = written.find('=');
+    if (equals == std::string::npos) {
+      throw std::runtime_error("'" + written + "' is no argument: port=value");
+    }
+    msg::PortValue argument;
+    argument.set_port(written.substr(0, equals));
+    const auto wanted = type(argument.port());
+    if (!wanted) {
+      throw std::runtime_error(std::format("'{}' has no input '{}'. `poseidon tree {}` lists them",
+                                           mission.name(), argument.port(), mission.name()));
+    }
+    const std::string_view text = std::string_view{written}.substr(equals + 1);
+    const auto refusal = [&](const std::string& why) {
+      return std::runtime_error(std::format("port '{}' {}{}", argument.port(), why,
+                                            hint(text, *wanted, argument.port())));
+    };
+    const auto bound = poseidon::binding_from_yaml(text);
+    if (!bound) {
+      throw refusal(bound.error());
+    }
+    if (std::holds_alternative<poseidon::Ref>(*bound)) {
+      throw std::runtime_error("port '" + argument.port() +
+                               "' takes a value at a start, not a key. Write a string that starts "
+                               "with $ as $$");
+    }
+    const auto* literal = std::get_if<Value>(&*bound);
+    const auto value = coerce(literal != nullptr ? *literal : Value{}, *wanted);
+    if (!value) {
+      throw refusal(value.error());
+    }
+    poseidon::triton::to_wire(*value, *wanted, *argument.mutable_value());
+    return argument;
+  }
+  [[nodiscard]] std::string line(const auto& arguments) const {
+    std::string line;
+    for (const msg::PortValue& argument : arguments) {
+      const auto wanted = type(argument.port());
+      const auto value = !wanted ? std::unexpected{std::string{}}
+                                 : poseidon::triton::from_wire(argument.value(), *wanted);
+      line +=
+          std::format(" {}={}", argument.port(), value.transform(poseidon::to_text).value_or("?"));
+    }
+    return line;
+  }
+
+  msg::TreeDefinition mission;
+  poseidon::TypeTable types;
+};
+
+int start(Cli& cli, Args args) {
+  msg::StartMissionRequest request;
+  const msg::SavedTree tree = cli.saved(args[0]);
+  if (poseidon::tree_name(args[0]) != args[0] && tree.revision() != 1) {
+    throw std::runtime_error(shown(tree) + " was edited since. `start " +
+                             std::to_string(tree.library_id()) + "` flies it with the edits");
+  }
+  request.set_library_id(tree.library_id());
+  bool watched = false;
+  std::vector<std::string> given;
+  for (const std::string& word : args.subspan(1)) {
+    if (word == "--watch") {
+      watched = true;
+    } else {
+      given.push_back(word);
+    }
+  }
+  if (!given.empty()) {
+    const Inputs inputs{cli, get(cli, tree.library_id())};
+    for (const std::string& word : given) {
+      *request.add_arguments() = inputs.read(word);
+    }
+  }
+  const Client::Feed feed = cli.client.subscribe(cli.core() + "status/*");
+  Watcher watcher;
+  watcher.cli = &cli;
+  if (watched) {
+    watcher.names = cli.names();
+    watcher.seen = mission(cli).summary();
+  }
+  const auto reply = cli.call<msg::StartMissionReply, msg::StartMissionRequest>("execution/start",
+                                                                                request, kCommand);
+  const bool flying = reply.outcome() == msg::OUTCOME_NO_EFFECT;
+  cli.say() << args[0] << (flying ? " is already running\n" : " started\n") << std::flush;
+  watcher.until = flying ? Until::Ended : Until::Started;
+  return watched ? follow(feed, std::move(watcher)) : 0;
+}
+
 void print(const Catalog& catalog, const msg::NodeDefinition& node, int depth) {
   std::cout << std::format("{:{}}{} {}", "", depth * 2, node.path(), shown(node.type()));
   for (const msg::PortBinding& port : node.ports()) {
@@ -1144,7 +1224,23 @@ void print_all(const Catalog& catalog, const msg::NodeDefinition& node, int dept
 int tree(Cli& cli, Args args) {
   const msg::TreeDefinition tree = get(cli, cli.saved(args[0]).library_id());
   std::cout << std::format("{} revision {}\n", tree.name(), tree.revision());
-  print_all(Catalog{cli}, tree.root());
+  const Catalog catalog{cli};
+  print(tree.interface(), catalog.types);
+  print_all(catalog, tree.root());
+  return 0;
+}
+
+int state(Cli& cli, Args /*args*/) {
+  const auto now = report(cli, cli.names());
+  if (now.arguments_size() == 0) {
+    return 0;
+  }
+  try {
+    const Inputs inputs{cli, get(cli, now.summary().library_id())};
+    std::cout << "started with" << inputs.line(now.arguments()) << '\n';
+  } catch (const std::runtime_error& error) {
+    std::cout << "the values it was started with cannot be read: " << error.what() << '\n';
+  }
   return 0;
 }
 
@@ -1444,8 +1540,9 @@ constexpr std::array kCommands{
     Command{"clean [--erase]", clean,
             "lists the saved revisions that nothing needs, older ones of a name too.\n"
             "                          --erase then erases what it listed, for good"},
-    Command{"start <tree> [--watch]", start,
-            "starts a saved mission, by name, name@hash or ID. --watch follows it to its end"},
+    Command{"start <tree> [port=value]... [--watch]", start,
+            "starts a saved tree, by name, name@hash or ID, with values for its inputs, which\n"
+            "                          `poseidon tree` lists. --watch follows it to its end"},
     Command{"stop", stop, "stops the mission, or the fallback tree. The operator's stop"},
     Command{"state", state, "prints the state of the mission"},
     Command{"watch [--every=seconds] [key]...", watch,
@@ -1461,7 +1558,7 @@ constexpr std::array kCommands{
         "prints the last minute of the last mission that failed: each node that changed\n"
         "                          and what its ports held then. --ticks: only the last so many"},
     Command{"tree <mission>", tree,
-            "prints a saved mission: its revision, and each node by its path"},
+            "prints a saved mission: its revision, its inputs, and each node by its path"},
     Command{
         "set <mission> <node> <port=value>...", set,
         "binds ports of a node, live if the mission runs. port=$key binds a\n"
@@ -1534,8 +1631,9 @@ int main(int argc, char** argv) {
       std::ranges::all_of(
           args.begin() + 1 + static_cast<std::ptrdiff_t>(command->least), args.end(),
           [command](const std::string& option) {
-            return command->usage.contains("...") || command->usage.contains("[" + option + "]") ||
-                   command->usage.contains("[" + option.substr(0, option.find('=')) + "=");
+            return command->usage.contains("[" + option + "]") ||
+                   command->usage.contains("[" + option.substr(0, option.find('=')) + "=") ||
+                   (command->usage.contains("...") && !option.starts_with("--"));
           });
   if (!fits) {
     std::ostream& out = help ? std::cout : std::cerr;

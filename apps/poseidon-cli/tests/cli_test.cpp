@@ -122,6 +122,20 @@ TEST_F(CliTest, StartsAMissionAndWatchesItToItsEnd) {
   EXPECT_EQ(done("state"), "hop succeeded, 0 faults\ncontrol is with station-a\n");
 }
 
+TEST_F(CliTest, StartsAMissionWithValuesForItsInputs) {
+  take();
+  const std::string tree = done("tree LoiterFor");
+  EXPECT_NE(tree.find("LoiterFor revision 1\n  input center marine.Local"), std::string::npos);
+  EXPECT_NE(tree.find("\n  input radius float = 10.0  metres\n"), std::string::npos) << tree;
+  const std::string flown =
+      done("start LoiterFor 'center={north: 5}' seconds=1 --watch 'level={depth: 2}'");
+  EXPECT_NE(flown.find("mission LoiterFor succeeded (completed)\n"), std::string::npos) << flown;
+  EXPECT_EQ(
+      done("state"),
+      "LoiterFor succeeded, 0 faults\ncontrol is with station-a\n"
+      "started with center={north: 5.0, east: 0.0} level={depth: 2.0, altitude: ~} seconds=1.0\n");
+}
+
 TEST_F(CliTest, WatchesAMissionToItsEndWithNoneOfItsEvents) {
   take();
   setenv("ZENOH_CONFIG", CLI_DIR "/lossy.json5", 1);
@@ -458,7 +472,8 @@ TEST_F(CliTest, ListsTheTypesAndWritesAStructAsAMissionFileWould) {
   take();
   EXPECT_NE(done("types").find("struct example.Band\n  low float = 0.0\n  high float = 0.0\n"),
             std::string::npos);
-  EXPECT_NE(done("nodes").find("\n  input band example.Band  "), std::string::npos);
+  EXPECT_NE(done("nodes").find("\n  input band example.Band = {low: 0.0, high: 1.0}  "),
+            std::string::npos);
   EXPECT_EQ(
       done("insert demo 4 end Within value=1 'band={high: 2}'"),
       "auv1: demo is at revision 2, new node 12\n12 Within band={low: 0.0, high: 2.0} value=1.0\n");
@@ -795,8 +810,9 @@ root: { type: LocalLoiter, ports: { center: { north: 1, east: 1 }, level: { dept
 )";
   done("save " + file);
   const std::string nodes = done("nodes");
-  EXPECT_NE(nodes.find("\n  input deep float  \\x1b[2J \\x9b2J \u00b0 \u00db auv1: stopped\n"),
-            std::string::npos)
+  EXPECT_NE(
+      nodes.find("\n  input deep float = 1.0  \\x1b[2J \\x9b2J \u00b0 \u00db auv1: stopped\n"),
+      std::string::npos)
       << nodes;
   EXPECT_EQ(done("get Evil").find('\x1b'), std::string::npos);
   EXPECT_EQ(poseidon("tree '\x1b[2J'").second.find('\x1b'), std::string::npos);
@@ -925,13 +941,14 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
     const auto [code, printed] = poseidon(wrong);
     EXPECT_EQ(code, 2) << wrong;
     EXPECT_EQ(printed.find("usage: poseidon"), 0);
-    EXPECT_NE(printed.find("\n  start <tree> [--watch]  starts a saved mission"),
+    EXPECT_NE(printed.find("\n  start <tree> [port=value]... [--watch]\n" + std::string(26, ' ') +
+                           "starts a saved tree"),
               std::string::npos);
     EXPECT_NE(printed.find("\n  set <mission> <node> <port=value>...\n" + std::string(26, ' ') +
                            "binds ports"),
               std::string::npos);
   }
-  const std::array<std::pair<const char*, const char*>, 27> refused{{
+  const std::array<std::pair<const char*, const char*>, 31> refused{{
       {"set hop 1 speed=-3",
        "poseidon: auv1: refused, validation failed: node 1 (LocalMoveToWaypoint): port "
        "'speed' must be a number above zero"},
@@ -986,6 +1003,13 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
       {"start nowhere", "poseidon: auv1: no saved tree is 'nowhere'"},
       {"start LoiterFor",
        "poseidon: auv1: refused, validation failed: input 'center' is required: it holds "},
+      {"start LoiterFor seconds=soon",
+       "poseidon: auv1: port 'seconds' holds \"soon\", not the float wanted"},
+      {"start LoiterFor 'center=$nav.position'",
+       "poseidon: auv1: port 'center' takes a value at a start, not a key"},
+      {"start LoiterFor second=1",
+       "poseidon: auv1: 'LoiterFor' has no input 'second'. `poseidon tree LoiterFor` lists them\n"},
+      {"start hop now", "poseidon: auv1: 'now' is no argument: port=value"},
       {"--core auv2 trees", "poseidon: no Core is 'auv2'. There is auv1 (5b0c7a2e-"},
   }};
   for (const auto& [arguments, why] : refused) {

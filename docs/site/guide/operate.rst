@@ -210,6 +210,29 @@ the vehicle then, and what it does is up to its platform.
    This is no emergency stop: that is the platform's. If ``stop`` says that it is **not confirmed**, the
    robot may still be flying. Stop it at its platform.
 
+Give a mission its values
+-------------------------
+
+A mission with an ``interface`` leaves values open, such as where to circle and for how long:
+:doc:`subtrees` shows how to write one. Save this one, and see what it takes:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: inputs
+   :end-before: # docs: end inputs
+
+Each ``input`` line is a value to give. Start it with them:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: values
+   :end-before: # docs: end values
+
+- ``state`` prints what it was started with.
+- An input left out takes its default. If it has none and needs a value, or a value does not fit, the start
+  is refused with a line for each, and nothing flies.
+- The values are of this start only. A change in flight keeps them.
+
 See why a mission failed
 ------------------------
 
@@ -327,6 +350,8 @@ It says                                Do
                                        log says why
 ``no saved tree is 'first'``           Save it. ``poseidon trees`` lists what is there
 ``busy: another mission is running``   Stop that one first
+``running with other arguments``       So is this one, with other values. Stop it first
+``input 'center' is required``         Give the start a value for it: ``'center={north: 30}'``
 ``permission denied``                  You do not hold control. Take it with ``poseidon take``. If
                                        another operator holds it, that works only once they are silent
                                        for ten seconds. If your name is not listed as an operator, add

@@ -134,6 +134,24 @@ cat stop.txt
 grep "$older running" stop.txt
 grep 'stopped' stop.txt
 
+{
+# docs: inputs
+poseidon save /dev/stdin < "$POSEIDON/demo/trees/loiter_for.yaml"
+poseidon tree LoiterFor
+# docs: end inputs
+} > inputs.txt
+cat inputs.txt
+grep 'input seconds float' inputs.txt
+{
+# docs: values
+poseidon start LoiterFor 'center={north: 30}' 'level={depth: 3}' seconds=300
+poseidon state
+poseidon stop
+# docs: end values
+} > values.txt
+cat values.txt
+grep -F 'started with center={north: 30.0, east: 0.0} level={depth: 3.0, altitude: ~} seconds=300.0' values.txt
+
 # docs: guarded
 poseidon save /dev/stdin < "$POSEIDON/demo/guide/guarded.yaml"
 poseidon start guarded
