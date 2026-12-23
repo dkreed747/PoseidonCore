@@ -34,6 +34,7 @@ class Store {
     std::string text;  // from `read`, empty: it is there, and cannot be read
     std::string over;  // the hash of the hand-written file a client saved it over, if any
     Namer namer = Namer::Client;
+    bool shut = false;  // from `read`: it could not be opened or read through, but may be whole
   };
   Store() = default;
   Store(const Store&) = delete;
@@ -107,7 +108,8 @@ class MissionLibrary {
                                                          const std::set<std::string>& held = {});
   struct Deleted {
     std::vector<Revision> gone;
-    std::map<std::string, Revision> pinned;  // what stays, by key: a tree that is pinned to it
+    std::map<std::string, Revision> pinned;  // what stays, by key: a tree that is pinned to it,
+                                             // maybe one that only the store has
   };
   // Takes away a name and its revisions, but for those that a tree of another name is pinned to.
   // They stay, named by their hashes. So do those in `users`: by key, a tree with edits that use
@@ -162,6 +164,9 @@ class MissionLibrary {
   void drop(const Revision& revision);
   // By the key of each revision that a tree is pinned to: the trees that are.
   [[nodiscard]] std::multimap<std::string, Revision> pinned() const;
+  // The same for what is in the store now and not here: a start left it out, or did not find it.
+  // Throws NotNow if one is shut, as its pins are not known.
+  [[nodiscard]] std::multimap<std::string, Revision> pinned_unseen() const;
   // The revisions that nothing needs, the oldest first. A new one of the name `replaced` comes.
   [[nodiscard]] std::vector<Revision> spare(const std::set<std::string>& needed,
                                             const std::string& replaced) const;

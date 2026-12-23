@@ -71,7 +71,7 @@ std::vector<FolderStore::File> FolderStore::files() const {
 }
 
 void FolderStore::put(const Kept& kept) {
-  const auto& [revision, text, over, namer] = kept;
+  const auto& [revision, text, over, namer, shut] = kept;
   if (std::filesystem::create_directories(folder_)) {
     sync(std::filesystem::absolute(folder_).parent_path());
   }
@@ -130,12 +130,19 @@ std::vector<Store::Kept> FolderStore::read() const {
   for (const File& file : files()) {
     std::ostringstream text;
     std::error_code bad;  // then this one is left out, and not all
-    if (std::filesystem::is_regular_file(file.path, bad) &&  // to open a pipe would wait for ever
-        std::filesystem::file_size(file.path, bad) <= kMaxText) {
-      text << std::ifstream{file.path}.rdbuf();
+    bool shut = true;
+    if (std::filesystem::is_regular_file(file.path, bad)) {  // to open a pipe would wait for ever
+      const std::uintmax_t size = std::filesystem::file_size(file.path, bad);
+      if (size <= kMaxText) {
+        text << std::ifstream{file.path}.rdbuf();
+      }
+      shut = bad || (size <= kMaxText && text.view().size() < size);
     }
-    all.push_back(
-        {.revision = file.revision, .text = text.str(), .over = file.over, .namer = file.namer});
+    all.push_back({.revision = file.revision,
+                   .text = text.str(),
+                   .over = file.over,
+                   .namer = file.namer,
+                   .shut = shut});
   }
   return all;
 }

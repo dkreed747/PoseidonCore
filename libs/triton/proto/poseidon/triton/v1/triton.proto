@@ -250,7 +250,8 @@ message DeleteTreeRequest {
 }
 message PinnedTree {
   SavedTree tree = 1;
-  SavedTree pinned_by = 2;
+  SavedTree pinned_by = 2;  // only its name and hash if this Core has it in its folder and could
+                            // not read it at the start: library/list does not have it either
 }
 message DeleteTreeReply {
   ReplyHeader header = 1;

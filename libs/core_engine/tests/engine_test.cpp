@@ -668,8 +668,8 @@ TEST_F(EngineTest, TwoChildrenOfAParallelClashOverACommandInEitherOrder) {
 
 TEST_F(EngineTest, ANodeThatTookACommandOverKeepsItWhileItRuns) {
   const NodeDef once = node("Drive", {{"runs", false}});
-  start(node("Sequence", {}, {once, node("Parallel", {}, {go_to(5), go_to(-5)})}));
-  tick();
+  start(node("Sequence", {}, {once, node("Parallel", {{"successes", 1}}, {go_to(5), go_to(-5)})}));
+  EXPECT_EQ(tick(), Status::Running);
   EXPECT_TRUE(faulted("cannot command key"));
   EXPECT_EQ(platform.speed, 1.0);
 }
@@ -739,6 +739,16 @@ TEST_F(EngineTest, ANodeLosesACommandThatIsTooOldToTheNextThatWritesIt) {
       }
     }
   }
+}
+
+TEST_F(EngineTest, ANodeThatWritesInEveryTickKeepsItsCommandPastTheMaxAge) {
+  start(node("Parallel", {}, {nudge(2, 7), nudge(1, 1, 1)}));
+  for (int before = 1; before < 7; ++before) {
+    EXPECT_EQ(tick(), Status::Running);
+  }
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_TRUE(faulted("cannot command key"));
+  EXPECT_EQ(platform.speed, 1.0);
 }
 
 TEST_F(EngineTest, ANodeThatEndedHasGivenItsCommandUpInTheNextTick) {

@@ -213,7 +213,12 @@ void Trees::erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& r
       msg::PinnedTree& kept = *reply.add_kept();
       *kept.mutable_tree() = before.at(key);
       kept.mutable_tree()->set_newest(false);
-      *kept.mutable_pinned_by() = before.at(user.key());
+      if (const auto listed = before.find(user.key()); listed != before.end()) {
+        *kept.mutable_pinned_by() = listed->second;
+      } else {  // this start left it out
+        kept.mutable_pinned_by()->set_name(user.name);
+        kept.mutable_pinned_by()->set_hash(user.hash);
+      }
     }
   } catch (const NotNow& error) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_WRITABLE, error.what());

@@ -140,6 +140,16 @@ struct Again : Decorator {
   }
 };
 
+// Keeps the speed of the last send.
+struct Helm : Io {
+  explicit Helm(std::optional<double>& speed) : sent{&speed} {}
+  void send(const Commands& commands) override {
+    const Value* speed = commands.get("example.speed");
+    *sent = speed == nullptr ? std::nullopt : std::optional{std::get<double>(*speed)};
+  }
+  std::optional<double>* sent;
+};
+
 struct Freshness : testing::Test {
   Freshness() {
     add_composites(registry);
@@ -147,7 +157,7 @@ struct Freshness : testing::Test {
         .name = "sonar",
         .description = "",
         .telemetry = {telemetry("example.fix", Type::Float, "", 1.5), Sonar::pings_key()},
-        .commands = {command("example.speed", Type::Float, "", 1.5)},
+        .commands = {},
         .make =
             [this](Ingest& ingest, const Settings& /*settings*/) {
               auto made = std::make_unique<Sonar>(ingest);
@@ -155,6 +165,13 @@ struct Freshness : testing::Test {
               return made;
             },
     });
+    registry.add(IoManifest{.name = "helm",
+                            .description = "",
+                            .telemetry = {},
+                            .commands = {command("example.speed", Type::Float, "", 1.5)},
+                            .make = [this](Ingest& /*ingest*/, const Settings& /*settings*/) {
+                              return std::make_unique<Helm>(sent);
+                            }});
     registry.add<CountFixes>("CountFixes", "");
     registry.add<Again>("Again", "");
     registry.add<Command>("Command", "");
@@ -199,6 +216,7 @@ struct Freshness : testing::Test {
 
   Registry registry;
   Sonar* sonar = nullptr;
+  std::optional<double> sent;  // the speed, in the last tick
   std::unique_ptr<Engine> engine;
   std::string said;
   std::map<std::string, Value, std::less<>> keys;
@@ -215,6 +233,13 @@ TEST_F(Freshness, ASampleSaysHowOldAValueIsAndTellsStaleFromUnset) {
   EXPECT_EQ(tick(), "- age 2.0 tick 3");  // too old
   engine->push("example.fix", 7.0);       // the same number is a new value
   EXPECT_EQ(tick(), "7 age 0.0 tick 6");
+}
+
+TEST_F(Freshness, TheLastOfTwoSamplesInOneTickIsTheOneRead) {
+  start("Look", {{"at", Ref{"example.fix"}}});
+  engine->push("example.fix", 7.0);
+  engine->push("example.fix", 8.0);
+  EXPECT_EQ(tick(), "8 age 0.0 tick 2");
 }
 
 TEST_F(Freshness, ALiteralIsAlwaysFreshAndAnUnsetCommandWasNeverWritten) {
@@ -236,6 +261,17 @@ TEST_F(Freshness, ACommandReadsLikeAnyKeyUntilAStopReleasesIt) {
   EXPECT_EQ(tick(), "- age 2.0 tick 2");
   start("Look", {{"at", Ref{"example.speed"}}});  // the mission before it was stopped
   EXPECT_EQ(tick(), "- age inf tick 0");
+}
+
+TEST_F(Freshness, WhatATreeCommandsInTheTickItFailsInIsSentOnce) {
+  start("Sequence", {},
+        {{.type = "Command", .ports = {}, .children = {}},
+         {.type = "Needs", .ports = {{"at", Ref{"example.fix"}}}, .children = {}}});
+  tick();
+  EXPECT_EQ(result, Status::Failure);
+  EXPECT_EQ(sent, 3);
+  tick();
+  EXPECT_EQ(sent, std::nullopt);
 }
 
 TEST_F(Freshness, AKeyWrittenBeforeTheFirstTickIsNotTakenForUnset) {

@@ -324,19 +324,37 @@ const marine::LocalPosition2D there{.north = here.north + way.north, .east = her
 ### Links to other robots
 
 `links` in the platform file names the ways to other robots, any number of them, each with a `type`
-from a plugin and that link's own settings. Trees never see them.
+from a plugin and that link's own settings. Trees never see them. `plugins/sim` has the type `sim`: a
+radio or a sound modem between the Cores of one machine. Two that share a `medium` hear each other.
 
 ```yaml
 core: { number: 2 }   # with its id and name. From 1 to 254, another one for each robot
 links:
-  rf: { type: modem, every: 0.5 }
+  rf: { type: sim, medium: /tmp/rf, range: 1500 }
+  sound: { type: sim, medium: /tmp/sound, frame: 32, rate: 100, delay: 0.67, turns: 3, turn: 2 }
 ```
+
+| Setting | Default | |
+| --- | --- | --- |
+| `medium` | Required | The whole path of a folder that the Cores share, made if it is not there. At most 85 characters. Who can write in it can speak as any robot, so give it a folder of its own that only the user of the Cores can write in |
+| `frame`, `rate` | 1400, 1e6 | The largest frame, bytes, and bit/s. Every frame takes as long as the largest |
+| `delay` | 0 | Seconds on the way. The next frame waits for it too, as it does where robots take turns |
+| `loss` | 0 | The share of frames that this robot misses, 0 to 1 |
+| `range` | 0 | Metres over the ground beyond which this robot hears nobody. 0 is no limit |
+| `turns`, `turn` | 1, 1 | How many robots take turns, and which one this is. Give all of a medium the same `turns`, `frame`, `rate`, `delay` and `every` |
+| `every` | 0.5 | The least time between two of its frames, seconds |
 
 - The Core says whom it hears: `link rf: hears robot 3`. That is all links do so far: beacons (#50) and
   shared topics (#171) come next.
 - Links open in a Core that serves the API only. A headless flight leaves them closed, with
   `real_time` too.
-- To write one: `docs/site/guide/link.rst`.
+- `range` needs a `geo_origin` in the `sim` of every robot. One without it, or beside another platform
+  Io, does not say where it is: it hears everybody, and everybody hears it.
+- Containers share a volume: `deploy/compose.yaml` mounts one at `/var/lib/poseidon/links`, a folder of
+  the image that its user can write in.
+- Robots that do not take turns never disturb each other, however many speak at once.
+
+To write one: `docs/site/guide/link.rst`.
 
 ## Plugging in another platform
 

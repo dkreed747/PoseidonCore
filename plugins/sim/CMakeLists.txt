@@ -6,7 +6,7 @@ if(NOT TARGET Poseidon::uuv)
   find_package(PoseidonUuv REQUIRED)
 endif()
 
-set(sources src/sim.cpp src/target.cpp)
+set(sources src/link.cpp src/sim.cpp src/target.cpp)
 add_library(poseidon_sim MODULE ${sources})
 target_include_directories(poseidon_sim PRIVATE include)
 target_link_libraries(poseidon_sim PRIVATE Poseidon::uuv)
@@ -24,7 +24,7 @@ install(TARGETS poseidon_sim_surface LIBRARY DESTINATION lib/poseidon/surface)
 
 if(TARGET GTest::gtest_main)  # in-tree only
   # The plugin's source is compiled into the test, so the test calls its registration directly.
-  add_executable(sim_tests tests/sim_test.cpp tests/target_test.cpp ${sources})
+  add_executable(sim_tests tests/link_test.cpp tests/sim_test.cpp tests/target_test.cpp ${sources})
   target_include_directories(sim_tests PRIVATE include)
   target_compile_definitions(sim_tests PRIVATE
     SURFACE_DIR="$<TARGET_FILE_DIR:poseidon_sim_surface>")
