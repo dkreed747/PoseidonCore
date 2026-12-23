@@ -30,7 +30,7 @@ class Compiler {
       : registry_{&registry}, board_{registry} {
     tree_.name = def.name;
     tree_.role = def.role;
-    tree_.fallback = def.fallback;
+    tree_.wants_fallback = def.wants_fallback;
     tree_.keys = def.keys;
     if (!board_.open(def.keys)) {
       errors_.emplace_back("a private key has the name of a world key");

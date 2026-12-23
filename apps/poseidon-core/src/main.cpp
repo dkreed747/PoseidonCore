@@ -542,7 +542,7 @@ Aftermath recover(Engine& engine, Api& api, SavedState& state, const Tree& fallb
       note = restart_note(
           left, std::format("that is restart {} in a row, with less than an hour up between them{}",
                             left.restarts, kStaysIdle));
-    } else if (!left.fallback) {
+    } else if (!left.wants_fallback) {
       note = restart_note(left, "it wants no fallback tree" + std::string{kStaysIdle});
     }
   }
@@ -792,7 +792,7 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
             "paths for\n"
             "# ids. It is no mission file. To fly it again, fly the mission's own.\n"
          << to_yaml(mission);
-  if (mission.fallback && !fallback.tree.nodes.empty()) {
+  if (mission.wants_fallback && !fallback.tree.nodes.empty()) {
     record << "---\n" << to_yaml(fallback.def);
   }
 

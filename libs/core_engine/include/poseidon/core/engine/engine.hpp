@@ -35,7 +35,7 @@ struct Mission {
   Phase phase = Phase::Idle;
   std::string name;  // of the mission that flies, or whose fallback does. Idle: empty
   int restarts = 0;  // how many starts of the Core in a row have found it interrupted
-  bool fallback = true;
+  bool wants_fallback = true;
   bool operator==(const Mission&) const = default;
 };
 

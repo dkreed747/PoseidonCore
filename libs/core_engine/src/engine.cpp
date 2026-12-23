@@ -177,12 +177,12 @@ bool Engine::start(Tree tree, bool replace, const Progress& from) {
     restore(tree, live, from);
   }
   std::vector<Live> ready;
-  if (tree.fallback) {
+  if (tree.wants_fallback) {
     ready = ready_.empty() ? make_fallback(fallback_) : std::exchange(ready_, {});
   }
   stop();
   ready_ = std::move(ready);
-  Mission next{.phase = Phase::Mission, .name = tree.name, .fallback = tree.fallback};
+  Mission next{.phase = Phase::Mission, .name = tree.name, .wants_fallback = tree.wants_fallback};
   load(std::move(tree), std::move(live), std::move(next), Cause::Command);
   for (const auto& [key, value] : from.keys) {
     if (const auto slot = board_.find(key)) {  // always: restore has looked
@@ -253,7 +253,7 @@ Progress Engine::progress() {
 void Engine::set_fallback(Tree tree) {
   // First: a tree that cannot be made changes nothing.
   std::vector<Live> ready;
-  if (mission_.phase == Phase::Mission && mission_.fallback) {
+  if (mission_.phase == Phase::Mission && mission_.wants_fallback) {
     ready = make_fallback(tree);
   }
   fallback_ = std::move(tree);
@@ -351,7 +351,7 @@ void Engine::enter(Mission next, Cause why) {
 
 bool Engine::edit(Tree tree) {
   if (mission_.phase != Phase::Mission || tree.nodes.empty() || tree.keys != tree_.keys ||
-      tree.fallback != tree_.fallback) {
+      tree.wants_fallback != tree_.wants_fallback) {
     return false;
   }
   std::map<std::string_view, std::size_t> places;  // of each path in the running tree

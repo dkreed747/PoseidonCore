@@ -1566,7 +1566,7 @@ TEST_F(EngineTest, TheNodesOfATreeAreGoneOnceTheEngineIsIdle) {
 
   engine.stop();
   Tree alone = compiled(node("Holder"));
-  alone.fallback = false;
+  alone.wants_fallback = false;
   EXPECT_TRUE(engine.start(std::move(alone)));
 }
 
@@ -1587,7 +1587,7 @@ TEST_F(EngineTest, NoFallbackFollowsAMissionThatWantsNone) {
   const Tree last_resort = compiled(node("Fragile", {{"says", "running"}}));
   const auto alone = [this](NodeDef root) {
     Tree tree = compiled(std::move(root));
-    tree.fallback = false;
+    tree.wants_fallback = false;
     return tree;
   };
   engine.set_fallback(last_resort);

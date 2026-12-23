@@ -147,17 +147,17 @@ TEST(Yaml, OnlyTheMissionThatIsStartedSaysThatItWantsNoFallbackTree) {
   };
   const auto alone = read("fallback: none");
   ASSERT_TRUE(alone.has_value());
-  EXPECT_FALSE(alone->fallback);
+  EXPECT_FALSE(alone->wants_fallback);
   EXPECT_TRUE(from_yaml(to_yaml(*alone)) == alone) << to_yaml(*alone);
-  EXPECT_TRUE(read("")->fallback);
+  EXPECT_TRUE(read("")->wants_fallback);
   EXPECT_FALSE(to_yaml(*read("")).contains("fallback"));
 
   const Registry registry = make_registry();
   TreeDef flown = from_yaml(kSurvey).value();
-  flown.fallback = false;
-  EXPECT_FALSE(compile(expand(flown, {}, registry).value(), registry).value().fallback);
+  flown.wants_fallback = false;
+  EXPECT_FALSE(compile(expand(flown, {}, registry).value(), registry).value().wants_fallback);
   const auto outer = from_yaml("poseidon: 1\ntree: outer\nroot: { type: survey }\n");
-  EXPECT_TRUE(expand(*outer, {{"survey", flown}}, registry).value().fallback);
+  EXPECT_TRUE(expand(*outer, {{"survey", flown}}, registry).value().wants_fallback);
 
   for (const std::string bad : {"come-home.yaml", "~", "''", "false", "[none]", "{ none: 1 }"}) {
     const auto refused = read("fallback: " + bad);

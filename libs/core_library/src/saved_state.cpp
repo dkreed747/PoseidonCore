@@ -104,7 +104,7 @@ void SavedState::read_interrupted() {
     flying_.text = "damaged";
   } else if (interrupted_.name.ends_with(kNoFallback)) {
     interrupted_.name.resize(interrupted_.name.size() - kNoFallback.size());
-    interrupted_.fallback = false;
+    interrupted_.wants_fallback = false;
   }
 }
 
@@ -114,7 +114,7 @@ void SavedState::keep(Mission flying, double uptime) {
   }
   keep(flying.name.empty() ? ""
                            : std::format("{} {}{}\n", flying.restarts, flying.name,
-                                         flying.fallback ? "" : kNoFallback));
+                                         flying.wants_fallback ? "" : kNoFallback));
 }
 
 void SavedState::keep_idle(const std::string& why) { keep(std::string{kIdle} + why); }

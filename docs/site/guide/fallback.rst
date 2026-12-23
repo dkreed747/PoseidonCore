@@ -38,9 +38,9 @@ It prints ``mission failed`` and ``fallback succeeded``. The command itself fail
 The mission                                    Then
 =============================================  =====================================================
 Fails                                          The fallback tree flies
-Fails, and says ``fallback: none``             Nothing flies
 Runs for longer than ``max_seconds``           It is stopped, and the fallback tree flies
-Succeeds, or an operator stops it              It does not
+Does either, and says ``fallback: none``       Nothing flies
+Succeeds, or an operator stops it              Nothing flies
 =============================================  =====================================================
 
 Nothing follows the fallback tree, whether it succeeds or fails.
@@ -48,8 +48,10 @@ Nothing follows the fallback tree, whether it succeeds or fails.
 Fly without one
 ---------------
 
-The fallback tree is for what nobody planned for. What you can plan for goes in the mission. A mission that
-is better off with the platform alone says ``fallback: none``, beside ``tree``:
+The fallback tree is for what nobody planned for. What you can plan for goes in the mission. A mission for
+which that one tree is wrong says ``fallback: none``, beside ``tree``. This one is a one-way trip to a boat
+200 m north. If it fails, the crew picks the vehicle up where it comes up, and a tree that drives it home
+would take it away from them:
 
 .. literalinclude:: ../../../demo/guide/alone.yaml
    :language: yaml
@@ -60,12 +62,16 @@ is better off with the platform alone says ``fallback: none``, beside ``tree``:
    MISSION=guide/alone.yaml PLATFORM=fault.yaml \
      docker compose -f demo/compose.yaml run --rm demo
 
-The platform file still names a fallback tree, and any other mission on it still has one. This one fails when
-the battery is down to its reserve, and it prints ``mission failed`` and nothing after that. Nobody commands
-the vehicle then, and the platform does what is safe.
+The battery is down to its reserve on the way. It prints ``mission failed``, and no fallback after it. The
+flight and its track end there, so you do not see the rest: nobody commands the vehicle, and nothing brings
+it home.
 
+- **The simulated vehicle** stops, comes up and drifts with the current.
+- **Yours does what its platform's document says.** Read that before you write the line. :doc:`io` has what
+  every platform must promise.
 - ``none`` is all that ``fallback`` can say in a mission. Which tree flies is for the platform file to say.
-- The mission that you start decides. The line in a mission that it uses as a node says nothing.
+- The mission that you start decides. The line in a mission that it uses as a node does not count.
+- A platform file that has no ``fallback`` line gives none of its missions a fallback tree.
 
 .. note::
 

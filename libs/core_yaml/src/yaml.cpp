@@ -282,7 +282,7 @@ class Parser {
       } else if (field == "role") {
         def.role = role(value);
       } else if (field == "fallback") {
-        def.fallback = false;
+        def.wants_fallback = false;
         if (!value.IsScalar() || value.Scalar() != "none") {
           fail(value, where +
                           "has a bad 'fallback': `none` is all it can say. The platform file names "
@@ -547,7 +547,7 @@ std::string to_yaml(const TreeDef& def) {
   if (!def.role.empty()) {
     out << YAML::Key << "role" << YAML::Value << def.role;
   }
-  if (!def.fallback) {
+  if (!def.wants_fallback) {
     out << YAML::Key << "fallback" << YAML::Value << "none";
   }
   if (!def.interface.empty()) {

@@ -57,7 +57,7 @@ class Expander {
                                                        const Arguments* arguments) {
     made_.name = mission.name;
     made_.role = mission.role;
-    made_.fallback = mission.fallback;
+    made_.wants_fallback = mission.wants_fallback;
     made_.keys = mission.keys;
     if (mission.refused) {
       return std::unexpected{std::vector{mission.refused->why}};
