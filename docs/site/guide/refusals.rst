@@ -109,7 +109,7 @@ It says                                         Do
 ``an altitude needs 'nav.altitude'``            The seabed is out of the sensor's range, or the platform
                                                 does not measure it. Give a ``depth``, or in the simulator a
                                                 ``seabed``
-``an altitude of 5 m is 55.0 m deep here``      The seabed is deeper than this vehicle can follow: give a
+``an altitude of 5 m is too low here``          The seabed is deeper than this vehicle can follow: give a
                                                 larger ``altitude``, or a ``depth``
 ``a yaw at the target needs a vehicle``         This vehicle must move to turn. Leave the ``yaw`` out
 ``the vehicle leaves the target``               A warning. It coasts, or a current carries it, before it has

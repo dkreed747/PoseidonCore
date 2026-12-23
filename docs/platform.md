@@ -284,9 +284,11 @@ With `level: { altitude: 5 }` a behavior commands `autopilot.depth`, worked out 
 | | |
 | --- | --- |
 | `nav.altitude` has no value, from the start or for 1 s on the way: out of the sensor's range, or not measured | The behavior fails: `an altitude needs 'nav.altitude', which has no value: ...` |
-| The seabed falls away until the altitude is below `max_depth` | It fails: `an altitude of 5 m is 55.0 m deep here: this vehicle goes to 50 m at most` |
+| The seabed falls away until the altitude is below `max_depth` | It fails: `an altitude of 5 m is too low here: the seabed is 60.0 m deep, and this vehicle goes to 50 m at most` |
 | The water is shallower than the altitude | It drives at the surface, and that counts as there. One fault in a run says so |
 
+- Push `nav.altitude` as often as `nav.depth`. The two are added, so with an old altitude a diving vehicle goes
+  too low, by its dive rate times the age, and a value up to 1 s old is taken.
 - At the surface the seabed can be out of range. Then dive with a leg at a depth first.
 - To go on without the seabed, put the leg in a `Fallback`, with the same leg at a depth behind it.
 - A fallback tree gives a depth. After a restart the Core does not wait for `nav.altitude`, so an altitude there

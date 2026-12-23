@@ -111,8 +111,31 @@ TEST_F(MoveToWaypointNode, AnAltitudeFailsWhereTheSeabedIsTooDeepToFollow) {
   EXPECT_EQ(node.tick(), Status::Failure);
   EXPECT_FALSE(node.wrote("depth_setpoint"));
   EXPECT_EQ(node.faults(),
-            std::vector<std::string>{
-                "an altitude of 5 m is 55.0 m deep here: this vehicle goes to 50 m at most"});
+            std::vector<std::string>{"an altitude of 5 m is too low here: the seabed is 60.0 m "
+                                     "deep, and this vehicle goes to 50 m at most"});
+}
+
+TEST_F(MoveToWaypointNode, AnAltitudeAtTheDeepestOrAtTheSurfaceIsNotFailedByRounding) {
+  node.set("spec", PlatformSpec{.type = marine::VehicleType::Underwater,
+                                .min_speed = 0,
+                                .max_speed = 2,
+                                .yaw_rate = 0.17,
+                                .max_depth = 30.2});
+  node.set("level", Level{.altitude = 5});
+  node.set("vehicle_altitude", 35.2);
+  EXPECT_EQ(node.tick(), Status::Running);
+  node.set("level", Level{.altitude = 0.3});
+  node.set("vehicle_depth", 0.1);
+  node.set("vehicle_altitude", 0.2 - 1e-12);
+  EXPECT_EQ(node.tick(), Status::Running);
+  EXPECT_EQ(node.faults(), std::vector<std::string>{});
+}
+
+TEST_F(MoveToWaypointNode, AnAltitudeThatIsNoNumberFailsAndDoesNotSurface) {
+  node.set("level", Level{.altitude = 5});
+  node.set("vehicle_altitude", std::numeric_limits<double>::quiet_NaN());
+  EXPECT_EQ(node.tick(), Status::Failure);
+  EXPECT_FALSE(node.wrote("depth_setpoint"));
 }
 
 TEST_F(MoveToWaypointNode, ALevelIsOneOfTheTwo) {

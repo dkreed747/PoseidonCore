@@ -109,6 +109,8 @@ class Depth {
   In<std::optional<Level>> level_;
 };
 #else
+constexpr double kRounding = 1e-6;
+
 std::string_view one_of_the_two(const Value& value) {
   const auto level = from_value<Level>(value);
   if (level.depth && level.altitude) {
@@ -141,16 +143,18 @@ class Depth {
   [[nodiscard]] double climb(TickContext& ctx, const PlatformSpec& spec) {
     const double deepest = spec.max_depth.value_or(0);
     const double wanted = setpoint(ctx);
-    if (wanted > deepest) {
+    if (wanted > deepest + kRounding) {
       const std::optional<double> altitude = level_(ctx).altitude;
       throw std::runtime_error(
-          altitude ? std::format("an altitude of {} m is {:.1f} m deep here: this vehicle goes to "
-                                 "{} m at most",
-                                 *altitude, wanted, deepest)
-                   : std::format("a depth of {} m is too deep: this vehicle goes to {} m at most",
-                                 wanted, deepest));
+          altitude
+              ? std::format(
+                    "an altitude of {} m is too low here: the seabed is {:.1f} m deep, and this "
+                    "vehicle goes to {} m at most",
+                    *altitude, wanted + *altitude, deepest)
+              : std::format("a depth of {} m is too deep: this vehicle goes to {} m at most",
+                            wanted, deepest));
     }
-    if (wanted < 0 && !*told_shallow_) {
+    if (wanted < -kRounding && !*told_shallow_) {
       ctx.fault(std::format(
           "the water is shallower than an altitude of {} m: the vehicle drives at the surface",
           level_(ctx).altitude.value_or(0)));
