@@ -395,6 +395,12 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   `state` folder.
 - **A vehicle that lost power at sea goes on with its mission when it is next switched on, also on
   deck.** Before you switch it on there, set `restart: idle` or delete that file.
+- **A `state` folder that cannot be written is a fault at each start,** in the log and in
+  `poseidon state`, before any mission. The Core starts all the same. See to the disk before you fly.
+- **Where to put `state`.** A Docker volume, as in `deploy/compose.yaml`, keeps the folder when the
+  container is replaced. It is still a folder on the disk of the computer, so it is full or read-only
+  when that disk is. A partition of its own keeps logs and images from filling it. A drive of its own
+  also outlives trouble with the system disk.
 - A mission is refused while its fallback tree cannot be made, such as when a device that one of its
   nodes opens is missing. The refusal says which node and why.
 - `comms.connected` is true within 1 m of the surface, so always on a surface vehicle.
@@ -481,7 +487,7 @@ links:
   a `latency_s` of 1350, until robot 3 says again that it still hears this one there.
   Values do not take these ways yet (#190).
 - Two robots with one number are named in the log, and nothing of either is read.
-- Links need the `state` folder. The Core counts its starts there, in the file `starts`, and by that count the
+- Links need the `state` folder. Each Core counts its starts there, in the file `starts`, and by that count the
   others tell a robot that started again from a message that was long on its way: `robot 3 has started again`. A disk
   that is full or slow does not keep the links closed. If you empty the folder the count begins again,
   which can cost the others about a second of what the robot says.

@@ -319,6 +319,8 @@ flowchart LR
   `ResumeTest.TheFallbackTreeAfterAResumedMissionHasRestartsOfItsOwn`
 - A Core that a restart left idle is idle after further restarts too, until a mission starts.
   `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`
+- A `state` folder that cannot be written is a fault at the start of the Core, before any mission.
+  `UnwritableTest.ACoreThatCannotWriteItsStateFolderSaysSoAtTheStart`
 - A disk that hangs in the write of the count of restarts, or refuses it, does not keep the Core idle
   after a restart. It tries for a second at most, and then has all of `watchdog_seconds` to make the
   tree. The fallback tree flies then, as the record may be of a mission that was stopped. A disk that

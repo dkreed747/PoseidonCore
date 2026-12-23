@@ -1571,6 +1571,24 @@ TEST_F(RestartTest, ACoreToldToEndWhileItStartsForgetsTheMission) {
   EXPECT_FALSE(std::filesystem::exists(kRecord));
 }
 
+struct UnwritableTest : ApiTest {
+  UnwritableTest() : ApiTest{unwritable()} {}
+  static Site unwritable() {
+    Site site = RestartTest::fresh("restart.yaml");
+    std::filesystem::create_directory(kDraft);
+    return site;
+  }
+  void TearDown() override { std::filesystem::remove(kDraft); }
+  static constexpr const char* kDraft = API_DIR "/state/saving.new";
+};
+
+TEST_F(UnwritableTest, ACoreThatCannotWriteItsStateFolderSaysSoAtTheStart) {
+  const auto seen = state_where([](const msg::Summary& last) { return last.fault_count() > 0; });
+  EXPECT_EQ(seen.fault_count(), 1);
+  EXPECT_EQ(seen.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);
+}
+
 TEST_F(RestartTest, SaysThatAMissionWasInterruptedInTheFirstStateItGives) {
   fly();
   HungDisk disk;

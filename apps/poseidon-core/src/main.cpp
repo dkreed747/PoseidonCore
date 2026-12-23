@@ -229,14 +229,6 @@ Team team(const Registry& registry, const Config& config, const Identity& identi
           [](const std::string& line) { std::cerr << line + '\n'; }};
 }
 
-std::uint64_t start_for_links(bool has_folder, const SavedState& state) {
-  if (!has_folder) {
-    throw std::runtime_error(
-        "links need the core setting 'state', a folder where this Core counts its starts");
-  }
-  return state.next_start();
-}
-
 LastOfEachPeer peers_of(const Team& links, double start_of_clock) {
   return [&links, start_of_clock](const PeerKey& wanted) {
     std::vector<PeerValue> all;
@@ -866,9 +858,13 @@ void serve(const Registry& loaded, const Library& library,
   const auto folder = state_folder(config, path);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
+  if (!folder && !config.links.empty()) {
+    throw std::runtime_error(
+        "links need the core setting 'state', a folder where this Core counts its starts");
+  }
   const std::chrono::duration<double> patience{std::min(watchdog.limit() / 2, 1.0)};
   SavedState state{folder.value_or(std::filesystem::path{}), patience};
-  const std::uint64_t start = config.links.empty() ? 0 : start_for_links(folder.has_value(), state);
+  const std::uint64_t start = state.next_start();
   const bool idles = stays_idle(config);
   MissionLibrary missions{registry, library, folder ? &state : nullptr, refused_files};
   for (const std::string& line : missions.report()) {
@@ -895,9 +891,7 @@ void serve(const Registry& loaded, const Library& library,
     watchdog.beat();
   };
   Mission idle = recover({engine, api, state, settle}, state.interrupted(), left_at, idles);
-  if (!config.links.empty()) {
-    state.count_start(start);
-  }
+  state.count_start(start);
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
   FlightClock clock{/*real_time=*/true};
   engine.set_peers(peers_of(links, clock.start()));
