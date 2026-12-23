@@ -130,6 +130,14 @@ TEST(Guide, WithASmallBatteryTheGuardFailsTheMissionAndTheFallbackTreeComesHome)
   ended_at(flown[3], {.north = 0, .east = 0, .depth = 0});
 }
 
+TEST(Guide, TheMissionThatWantsNoFallbackTreeEndsWhereItFails) {
+  const auto flown = legs("alone");
+  ASSERT_EQ(names(flown), (Names{"LocalMoveToWaypoint"}));
+  EXPECT_EQ(flown[0].front().tree, "mission");
+  EXPECT_GT(flown[0].back().north, 60);
+  EXPECT_LT(flown[0].back().north, 190);
+}
+
 TEST(Guide, TheFallbackGivesUpOnTheFarPointAfterItsTimeAndTakesTheNearOne) {
   const auto flown = legs("try");
   ASSERT_EQ(flown.size(), 2);

@@ -257,7 +257,7 @@ bool Roster::is_newer(Robot& robot, std::uint8_t topic, const Stamp& now, double
     last = now;
     return true;
   }
-  if (now.run == last.run && now.sequence == last.sequence && topic >= kFirstShared) {
+  if (now.sequence == last.sequence && topic >= kFirstShared) {
     last.written = std::max(last.written, now.written);
   }
   return false;

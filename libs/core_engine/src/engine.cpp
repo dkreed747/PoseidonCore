@@ -176,11 +176,16 @@ bool Engine::start(Tree tree, bool replace, const Progress& from) {
   if (!from.nodes.empty()) {
     restore(tree, live, from);
   }
-  if (ready_.empty()) {
-    ready_ = make_fallback(fallback_);
+  std::vector<Live> ready;
+  if (tree.wants_fallback) {
+    ready = ready_.empty() ? make_fallback(fallback_) : std::exchange(ready_, {});
   }
   stop();
-  Mission next{.phase = Phase::Mission, .name = tree.name, .hash = tree.hash};
+  ready_ = std::move(ready);
+  Mission next{.phase = Phase::Mission,
+               .name = tree.name,
+               .hash = tree.hash,
+               .wants_fallback = tree.wants_fallback};
   load(std::move(tree), std::move(live), std::move(next), Cause::Command);
   for (const auto& [key, value] : from.keys) {
     if (const auto slot = board_.find(key)) {  // always: restore has looked
@@ -251,7 +256,7 @@ Progress Engine::progress() {
 void Engine::set_fallback(Tree tree) {
   // First: a tree that cannot be made changes nothing.
   std::vector<Live> ready;
-  if (mission_.phase == Phase::Mission) {
+  if (mission_.phase == Phase::Mission && mission_.wants_fallback) {
     ready = make_fallback(tree);
   }
   fallback_ = std::move(tree);
@@ -341,12 +346,14 @@ void Engine::enter(Mission next, Cause why) {
   held_.clear();  // by nodes of the tree before
   if (!active()) {
     followed_.clear();
+    ready_.clear();
     live_.clear();  // the nodes let go of what they hold, so that the next tree can have it
   }
 }
 
 bool Engine::edit(Tree tree) {
-  if (mission_.phase != Phase::Mission || tree.nodes.empty() || tree.keys != tree_.keys) {
+  if (mission_.phase != Phase::Mission || tree.nodes.empty() || tree.keys != tree_.keys ||
+      tree.wants_fallback != tree_.wants_fallback) {
     return false;
   }
   std::map<std::string_view, std::size_t> places;  // of each path in the running tree
@@ -444,7 +451,7 @@ std::optional<Status> Engine::tick(double now) {
     std::optional<Status> flying = result;
     if (result == Status::Failure && !recovering) {
       left_ = progress();
-      if (!fallback_.nodes.empty()) {
+      if (!ready_.empty()) {
         Mission next = mission_;
         next.phase = Phase::Recovery;
         load(fallback_, std::exchange(ready_, {}), std::move(next), Cause::Failed);

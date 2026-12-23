@@ -44,7 +44,8 @@ class SavedState {
   [[nodiscard]] const std::string& idle_since() const { return idle_since_; }
   void keep(Mission flying, double uptime);
   void keep_idle(const std::string& why);
-  std::uint64_t count_start();
+  [[nodiscard]] std::uint64_t next_start() const;
+  void count_start(std::uint64_t start);
   bool settle(Seconds patience);
   [[nodiscard]] bool behind();
 

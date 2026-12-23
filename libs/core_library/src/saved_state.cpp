@@ -28,6 +28,7 @@
 namespace poseidon {
 namespace {
 constexpr std::chrono::seconds kRetry{1};
+constexpr std::string_view kNoFallback = " none";
 constexpr std::string_view kIdle = "idle\n";
 constexpr std::string_view kSlow =
     "the disk of the 'state' folder does not answer in time. Nothing changed: try again later";
@@ -99,6 +100,10 @@ void SavedState::read_interrupted() {
   std::istringstream left{flying_.text};
   std::string key;
   std::getline(left >> interrupted_.restarts >> std::ws, key);
+  if (key.ends_with(kNoFallback)) {
+    key.resize(key.size() - kNoFallback.size());
+    interrupted_.wants_fallback = false;
+  }
   const auto mission = left ? revision_of(key) : std::nullopt;
   if (!mission || interrupted_.restarts < 0 || interrupted_.restarts > kMostRestarts) {
     interrupted_ = {.name = "unknown"};
@@ -109,20 +114,22 @@ void SavedState::read_interrupted() {
   interrupted_.hash = mission->hash;
 }
 
-std::uint64_t SavedState::count_start() {
-  std::uint64_t start = 0;
-  std::ifstream{starts_.file} >> start;
-  ++start;
-  keep(starts_, std::format("{}\n", start));
-  return start;
+std::uint64_t SavedState::next_start() const {
+  std::uint64_t last = 0;
+  std::ifstream{starts_.file} >> last;
+  return last + 1;
 }
+
+void SavedState::count_start(std::uint64_t start) { keep(starts_, std::format("{}\n", start)); }
 
 void SavedState::keep(Mission flying, double uptime) {
   if (uptime > kSteadySeconds) {
     flying.restarts = 0;
   }
   const Revision revision{.name = flying.name, .hash = flying.hash};
-  keep(flying_, flying.name.empty() ? "" : std::format("{} {}\n", flying.restarts, revision.key()));
+  keep(flying_, flying.name.empty() ? ""
+                                    : std::format("{} {}{}\n", flying.restarts, revision.key(),
+                                                  flying.wants_fallback ? "" : kNoFallback));
 }
 
 void SavedState::keep_idle(const std::string& why) { keep(flying_, std::string{kIdle} + why); }
@@ -323,8 +330,8 @@ void SavedState::thread_main(const std::stop_token& ended) {
       return;
     }
     const bool last = ended.stop_requested();
-    thread_write(lock, starts_);
     thread_write(lock, flying_);
+    thread_write(lock, starts_);
     thread_do_job(lock);
     if (last) {
       return;

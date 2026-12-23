@@ -15,7 +15,7 @@
 namespace poseidon {
 namespace {
 
-constexpr std::size_t kEntry = 16;  // bytes, about, of a value that is empty
+constexpr std::size_t kEntry = 16;
 
 std::size_t size_of(const Value& value);
 std::size_t size_of(const Type& type) {
@@ -53,11 +53,11 @@ class Expander {
   Expander(const Library& library, const Registry& registry)
       : library_{&library}, registry_{&registry}, world_{world_keys(registry)} {}
 
-  // Without arguments the mission's own ports stay as they are written.
   std::expected<TreeDef, std::vector<std::string>> run(const TreeDef& mission,
                                                        const Arguments* arguments) {
     made_.name = mission.name;
     made_.role = mission.role;
+    made_.wants_fallback = mission.wants_fallback;
     made_.keys = mission.keys;
     if (mission.refused) {
       return std::unexpected{std::vector{mission.refused->why}};
@@ -66,12 +66,12 @@ class Expander {
       Scope scope;
       if (arguments != nullptr) {
         scope = begin(mission.interface, {arguments->begin(), arguments->end()});
-        if (!errors_.empty()) {  // each would come again at every node the input is passed to
+        if (!errors_.empty()) {
           return std::unexpected{std::move(errors_)};
         }
         for (const Port& port : mission.interface) {
-          if (port.direction == Port::Direction::Out) {  // a node of the mission may read it too
-            const Ref key{"#" + port.name};              // no key in a file has a '#'
+          if (port.direction == Port::Direction::Out) {
+            const Ref key{"#" + port.name};
             made_.keys.emplace(key.key, port.type);
             scope.at(port.name).binding = key;
           }
@@ -98,19 +98,14 @@ class Expander {
   }
 
  private:
-  // What a `$name` written inside one use of a subtree is outside it: the binding of an interface
-  // port, or that use's copy of a private key. Nothing is an input that the use left out. `input`
-  // is the one of the mission that it comes from, once there is a start.
   struct Given {
     std::optional<Binding> binding;
     std::string input;
   };
   using Scope = std::map<std::string, Given, std::less<>>;
   using Ports = std::map<std::string, Binding, std::less<>>;
-  using Inputs = std::map<std::string, std::string, std::less<>>;  // of the mission, by port
+  using Inputs = std::map<std::string, std::string, std::less<>>;
 
-  // Room for one more key, port or path. Every use of a subtree copies all of its, so a few lines
-  // can ask for more than there is memory.
   void spend(const std::string& name, std::size_t size) {
     size_ += name.size() + size;
     if (size_ > kMaxSize) {
@@ -124,7 +119,6 @@ class Expander {
     spend(errors_.back(), 0);
   }
 
-  // The input of this name that the type or subtree has which the node names, or null.
   [[nodiscard]] const Port* input(const NodeDef& node, const std::string& name) const {
     const NodeManifest* manifest = registry_->find_node(node.type);
     const auto saved = library_->find(node.type);
@@ -136,12 +130,10 @@ class Expander {
     return port != ports.end() && port->direction == Port::Direction::In ? &*port : nullptr;
   }
 
-  // How an error begins.
   static std::string named(const std::string& path, const std::string& type) {
     return std::format("node {} ({}): ", path, type);
   }
 
-  // What the binding of that port is outside: what its name stands for, or else itself.
   Given look_up(const Binding& binding, const Scope& scope, const std::string& where,
                 const std::string& port) {
     const auto* ref = std::get_if<Ref>(&binding);
@@ -149,7 +141,6 @@ class Expander {
     if (outer != scope.end()) {
       return outer->second;
     }
-    // A mission cannot name a subtree's own key, and a subtree cannot name a mission's.
     if (ref != nullptr && (uses_.empty() ? ref->key.contains('#')
                                          : !world_.contains(ref->key) && !peer_key(ref->key))) {
       fail(std::format("{}port '{}' needs key '{}', which {} does not have", where, port, ref->key,
@@ -158,8 +149,6 @@ class Expander {
     return {.binding = binding, .input = {}};
   }
 
-  // Reports a value that the port refuses. The compiler would, but only here is it known which
-  // input of the mission it came from.
   void trace(const Port& port, const Binding& value, const std::string& where,
              const std::string& input) {
     if (std::holds_alternative<Ref>(value)) {
@@ -170,22 +159,20 @@ class Expander {
     }
   }
 
-  // The node as the mission sees it, with the nodes of the subtree it names below it.
   NodeDef node(const NodeDef& def, const Scope& scope, std::size_t depth) {
-    if (++visits_ > kMaxNodes || depth > kMaxDepth) {  // a refused use is a visit too
+    if (++visits_ > kMaxNodes || depth > kMaxDepth) {
       throw std::length_error(std::format(
           "the mission has more than {} nodes, or is more than {} deep", kMaxNodes, kMaxDepth));
     }
     const std::string path = inside_ + std::to_string(def.id);
     const std::string where = named(path, def.type);
-    spend(path, 0);  // it goes into every event of the node, and grows with each use around it
+    spend(path, 0);
     NodeDef made{.type = def.type, .ports = {}, .children = {}, .id = def.id};
     Inputs inputs;
     for (const auto& [port, binding] : def.ports) {
       const Given given = look_up(binding, scope, where, port);
       const Port* wanted = input(def, port);
       const bool left_out = !given.binding && wanted != nullptr;
-      // An output is discarded instead: its default can be a key, which nobody asked to write.
       Binding bound = given.binding.value_or(Unbound{});
       spend(port, size_of(bound));
       if (wanted != nullptr && !given.input.empty()) {
@@ -193,7 +180,7 @@ class Expander {
         trace(*wanted, left_out ? wanted->fallback : bound, where, given.input);
       }
       if (left_out) {
-        continue;  // left out here too, so this port's own default counts
+        continue;
       }
       made.ports.emplace(port, std::move(bound));
     }
@@ -212,7 +199,6 @@ class Expander {
     return made;
   }
 
-  // Why this node cannot be a use of a subtree, or nothing.
   [[nodiscard]] std::string_view refusal(const NodeDef& call) const {
     if (registry_->find_node(call.type) != nullptr) {
       return "is both a node type and a saved tree";
@@ -224,8 +210,6 @@ class Expander {
     return endless ? "uses itself, or is too many subtrees down" : "";
   }
 
-  // What a use or a start binds to one interface port, in the port's type, and why the port does
-  // not take it, if so. Nothing is an input that is left out and has no default.
   std::pair<std::optional<Binding>, std::string> bind(const Port& port, const Ports& given) {
     const auto found = given.find(port.name);
     const Binding& binding = found == given.end() ? port.fallback : found->second;
@@ -235,7 +219,7 @@ class Expander {
       const auto& keys = world_.contains(ref->key) ? world_ : made_.keys;
       const auto key = keys.find(ref->key);
       if (key == keys.end() || kept_.contains(ref->key)) {
-        return {binding, ""};  // the compiler's to report, at the node that needs the key
+        return {binding, ""};
       }
       type = &key->second;
     }
@@ -246,8 +230,6 @@ class Expander {
             fitted ? "" : fitted.error()};
   }
 
-  // Reports what a use or a start gives that the interface does not take. A start is nowhere, and
-  // takes no output.
   void strays(const std::vector<Port>& interface, const Ports& given, const std::string& where) {
     const bool start = where.empty();
     const auto before = errors_.size();
@@ -259,7 +241,7 @@ class Expander {
         fail(std::format("{}no {} '{}'", where, start ? "input" : "port", name));
       }
     }
-    if (start && errors_.size() > before) {  // once, however many there are
+    if (start && errors_.size() > before) {
       fail("the mission's inputs: " + inputs_of(interface));
     }
   }
@@ -273,7 +255,6 @@ class Expander {
     return names.empty() ? "none" : names;
   }
 
-  // The inputs of the mission, with what a start gives them.
   Scope begin(const std::vector<Port>& interface, const Ports& given) {
     strays(interface, given, "");
     Scope scope;
@@ -289,7 +270,6 @@ class Expander {
     return scope;
   }
 
-  // The ports of a subtree, with what a use gives them. `inputs` says which of it a start gave.
   Scope open(const std::vector<Port>& interface, const Ports& given, const std::string& where,
              const Inputs& inputs) {
     strays(interface, given, where);
@@ -298,10 +278,9 @@ class Expander {
       const auto from = inputs.find(port.name);
       const bool traced = from != inputs.end();
       auto [bound, why] = bind(port, given);
-      if (!why.empty() && !traced) {  // else `trace` has said it
+      if (!why.empty() && !traced) {
         fail(std::format("{}port '{}' {}", where, port.name, why));
       }
-      // One line for a value is enough, so one that is refused is traced no further.
       scope.emplace(port.name, Given{.binding = std::move(bound),
                                      .input = traced && why.empty() ? from->second : ""});
     }
@@ -320,8 +299,6 @@ class Expander {
     }
   }
 
-  // Puts the subtree's root below the node that names it, with that node's bindings in the place of
-  // the subtree's interface ports.
   void use(const TreeDef& subtree, NodeDef& call, const Inputs& inputs, std::size_t depth) {
     const std::string path = inside_ + std::to_string(call.id);
     const std::string where = named(path, call.type);
@@ -362,11 +339,11 @@ class Expander {
   std::map<std::string, Type, std::less<>> world_;
   TreeDef made_;
   std::vector<std::string> errors_;
-  std::set<std::string> kept_;     // the mission's own ports, if they stay as they are written
-  std::vector<std::string> uses_;  // the subtrees being expanded, outermost first
-  std::string inside_;             // the path of the innermost of them, and a `/`
-  std::size_t size_ = 0;           // of the keys and ports made
-  std::size_t visits_ = 0;         // nodes looked at
+  std::set<std::string> kept_;
+  std::vector<std::string> uses_;
+  std::string inside_;
+  std::size_t size_ = 0;
+  std::size_t visits_ = 0;
 };
 
 std::uint32_t largest_id(const NodeDef& node) {
@@ -378,7 +355,7 @@ std::uint32_t largest_id(const NodeDef& node) {
 }
 void number(NodeDef& node, std::uint32_t& last) {
   node.id = node.id != 0 ? node.id : ++last;
-  if (!node.subtree) {  // what is below has the ids of another file
+  if (!node.subtree) {
     for (NodeDef& child : node.children) {
       number(child, last);
     }
@@ -471,7 +448,7 @@ std::map<std::string, Type, std::less<>> world_keys(const Registry& registry) {
 
 std::vector<std::string> unprovided(const Registry& registry) {
   const auto world = world_keys(registry);
-  std::map<std::string, std::string, std::less<>> wanted;  // by key: the ports that default to it
+  std::map<std::string, std::string, std::less<>> wanted;
   for (const NodeManifest& node : registry.nodes()) {
     for (const Port& port : node.ports) {
       const auto* needed = std::get_if<Ref>(&port.fallback);

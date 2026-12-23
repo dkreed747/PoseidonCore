@@ -37,6 +37,7 @@ struct Mission {
   int restarts = 0;  // how many starts of the Core in a row have found it interrupted
   // NOLINTNEXTLINE(readability-redundant-member-init)
   std::string hash = {};
+  bool wants_fallback = true;
   bool operator==(const Mission&) const = default;
 };
 
@@ -106,12 +107,12 @@ class Engine final {
   // Starts a mission. The start policy: while another mission is running the start is refused
   // (false), unless `replace` says to stop that one first. The fallback tree never blocks a
   // start. The tree must have been compiled against this engine's registry. An empty one is
-  // refused. start and edit make the tree's nodes first, and start those of the fallback tree too,
-  // so that a handover has nothing left that can fail. If one cannot be made (its constructor
-  // throws, or a manifest written by hand is not its class) they throw, and nothing has changed.
-  // `from` is where the mission picks up: what has finished stays finished and what had not starts
-  // again, each node with its State as saved. Throws std::invalid_argument, and nothing has
-  // changed, if it is the progress of another tree.
+  // refused. start and edit make the tree's nodes first, and start those of the fallback tree too
+  // if the mission wants one, so that a handover has nothing left that can fail. If one cannot be
+  // made (its constructor throws, or a manifest written by hand is not its class) they throw, and
+  // nothing has changed. `from` is where the mission picks up: what has finished stays finished and
+  // what had not starts again, each node with its State as saved. Throws std::invalid_argument, and
+  // nothing has changed, if it is the progress of another tree.
   bool start(Tree tree, bool replace = false, const Progress& from = {});
   // How far the running mission has come, or how far the last one had when it failed. Empty after
   // a success or a stop, and while there was no mission. A node whose State cannot be saved is a
@@ -122,14 +123,15 @@ class Engine final {
   // is a running action whose ports changed, it is stopped with the reason Edited and starts again
   // with the State it had. A node that is gone is stopped the same way, with all below it. An edit
   // does not move a node to another parent: it is removed, and another is inserted with a new id.
-  // False, and nothing changes, unless a mission is running and `tree` declares the same keys.
+  // False, and nothing changes, unless a mission is running and `tree` declares the same keys
+  // and wants a fallback tree if that one did.
   bool edit(Tree tree);
   // The operator's stop: ends whatever is running, releases every command and goes idle. No
   // fallback follows.
   void stop();
-  // The tree kept ready to take over, in the same tick, when a mission fails. It does not follow a
-  // success or a stop, and nothing follows it. An empty tree: none. While a mission runs its nodes
-  // are made here, and it throws as start does.
+  // The tree kept ready to take over, in the same tick, when a mission that wants one fails. It
+  // does not follow a success or a stop, and nothing follows it. An empty tree: none. While a
+  // mission runs its nodes are made here, and it throws as start does.
   void set_fallback(Tree tree);
   bool fall_back(Mission interrupted);
   std::vector<std::string> required_telemetry_without_value(const Tree& tree);
@@ -142,15 +144,17 @@ class Engine final {
   void fault(std::string what) { events_.emplace_back(Fault{.node = {}, .what = std::move(what)}); }
   // What the next tick will tick, and for which mission.
   [[nodiscard]] const Mission& mission() const { return mission_; }
-  [[nodiscard]] std::string role() const { return active() ? tree_.role : ""; }
+  [[nodiscard]] std::string role() const {
+    return mission_.phase == Phase::Mission ? tree_.role : "";
+  }
   // A mission or the fallback tree will be ticked next.
   [[nodiscard]] bool active() const { return mission_.phase != Phase::Idle; }
 
   // One cycle: latch telemetry, tick the tree, send commands, emit events. The caller owns the
   // clock and the wait between ticks. Returns the status of the root it ticked first, or nothing
-  // when idle. A mission ends when its root stops running. If it failed, its commands are released
-  // and the fallback tree has its first tick before the send. Otherwise the engine is idle, and the
-  // next send finds nothing commanded.
+  // when idle. A mission ends when its root stops running. If it failed and wants a fallback tree,
+  // its commands are released and that tree has its first tick before the send. Otherwise the
+  // engine is idle, and the next send finds nothing commanded.
   std::optional<Status> tick(double now);
 
  private:
@@ -216,7 +220,7 @@ class Engine final {
   Mission mission_;
   Progress left_;  // of the last mission, if it failed
   Tree fallback_;
-  std::vector<Live> ready_;  // the fallback tree's nodes, made before a mission starts
+  std::vector<Live> ready_;  // the fallback tree's nodes, while a mission that wants it flies
   double time_limit_ = std::numeric_limits<double>::infinity();
   std::optional<double> started_;  // the time of the running tree's first tick
   std::vector<Event> events_;
