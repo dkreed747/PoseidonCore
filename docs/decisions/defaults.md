@@ -43,6 +43,7 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Question | Taken | The other way |
 | --- | --- | --- |
 | The largest reply of each operation | 16 MiB for what grows with the library, which has no limit of its own: the node catalog, the list and a delete. That is 256 saved trees whose interfaces are as large as a save may be, or some 140,000 revisions. 8 MiB for a tree and the mission's state, 1 MiB for the types and a file, 128 KiB for an edit, 64 KiB for a save and a start, 256 or 512 bytes for the rest | One limit for all, or pages for the long ones |
+| What the refusal of an unknown port lists (#467) | The ports that a mission gives, by name, and how many more default to a key: `no port 'dept', only: target, yaw, radius, speed, depth, and 8 that default to a key`. All unknown ports of a node are on one line, and a start says the same of its inputs | Every port by name: 13 for that node, and the one looked for is among eight that a mission seldom gives |
 
 ## Trees
 
