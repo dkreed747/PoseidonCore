@@ -1,9 +1,11 @@
+#include <sys/statvfs.h>
+
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <functional>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -24,15 +26,6 @@ namespace {
 constexpr std::string_view kFile = "file";
 constexpr std::string_view kNobody = "nobody";
 constexpr std::uint64_t kMaxPlace = 999'999'999'999'999'999;  // the 18 digits that `files` reads
-
-// The bytes that `hex` wrote.
-std::string from_hex(const std::string& text) {
-  std::string bytes;
-  for (std::size_t at = 0; at < text.size(); at += 2) {
-    bytes += static_cast<char>(std::stoi(text.substr(at, 2), nullptr, 16));
-  }
-  return bytes;
-}
 
 }  // namespace
 
@@ -70,10 +63,28 @@ std::vector<FolderStore::File> FolderStore::files() const {
   return found;
 }
 
+void FolderStore::refuse_if_full(std::size_t bytes) const {
+  struct statvfs disk{};
+  if (::statvfs(folder_.c_str(), &disk) != 0) {
+    throw std::runtime_error("cannot tell how much room is left for " + folder_.string());
+  }
+  const bool counts_files = disk.f_files != 0;
+  if (disk.f_bavail * disk.f_frsize < bytes_kept_free_ + bytes ||
+      (counts_files && disk.f_favail < kFilesKeptFree)) {
+    throw NotNow{std::format(
+        "the disk of the 'state' folder is nearly full. The last {} MiB and {} files are kept for "
+        "the record of what flies. Make room on it first: a delete frees none",
+        bytes_kept_free_ >> 20U, kFilesKeptFree)};
+  }
+}
+
 void FolderStore::put(const Kept& kept) {
-  const auto& [revision, text, over, namer, shut] = kept;
+  const auto& [revision, text, over, namer] = kept;
   if (std::filesystem::create_directories(folder_)) {
     sync(std::filesystem::absolute(folder_).parent_path());
+  }
+  if (namer != Namer::Nobody) {
+    refuse_if_full(text.size());
   }
   const std::vector<File> before = files();
   const std::uint64_t next = before.empty() ? 1 : before.back().place + 1;
@@ -113,15 +124,6 @@ void FolderStore::put(const Kept& kept) {
   }
 }
 
-void FolderStore::remove(const std::function<bool(const Revision&)>& gone) {
-  for (const File& file : files()) {
-    if (gone(file.revision)) {
-      std::filesystem::remove(file.path);
-    }
-  }
-  sync(folder_);
-}
-
 std::vector<Store::Kept> FolderStore::read() const {
   std::vector<Kept> all;
   if (!std::filesystem::exists(folder_)) {
@@ -130,19 +132,12 @@ std::vector<Store::Kept> FolderStore::read() const {
   for (const File& file : files()) {
     std::ostringstream text;
     std::error_code bad;  // then this one is left out, and not all
-    bool shut = true;
-    if (std::filesystem::is_regular_file(file.path, bad)) {  // to open a pipe would wait for ever
-      const std::uintmax_t size = std::filesystem::file_size(file.path, bad);
-      if (size <= kMaxText) {
-        text << std::ifstream{file.path}.rdbuf();
-      }
-      shut = bad || (size <= kMaxText && text.view().size() < size);
+    if (std::filesystem::is_regular_file(file.path, bad) &&  // to open a pipe would wait for ever
+        std::filesystem::file_size(file.path, bad) <= kMaxText) {
+      text << std::ifstream{file.path}.rdbuf();
     }
-    all.push_back({.revision = file.revision,
-                   .text = text.str(),
-                   .over = file.over,
-                   .namer = file.namer,
-                   .shut = shut});
+    all.push_back(
+        {.revision = file.revision, .text = text.str(), .over = file.over, .namer = file.namer});
   }
   return all;
 }

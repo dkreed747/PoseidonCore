@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -441,6 +442,13 @@ std::string hex(std::string_view bytes) {
 bool is_name(const std::string& text) {
   static const std::regex kName{"[A-Za-z0-9_-]{1,64}"};
   return std::regex_match(text, kName);
+}
+std::string from_hex(const std::string& digits) {
+  std::string bytes;
+  for (std::size_t at = 0; at < digits.size(); at += 2) {
+    bytes += static_cast<char>(std::stoi(digits.substr(at, 2), nullptr, 16));
+  }
+  return bytes;
 }
 std::optional<PeerKey> peer_key(std::string_view name) {
   if (!name.starts_with(kPeer)) {

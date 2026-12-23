@@ -517,13 +517,11 @@ int remove_tree(Cli& cli, Args args) {
   const auto reply =
       cli.call<msg::DeleteTreeReply, msg::DeleteTreeRequest>("library/delete", request);
   for (const msg::SavedTree& tree : reply.deleted()) {
-    cli.say() << shown(tree)
+    cli.say() << key(tree)
               << (tree.revision() > 1 ? " is deleted, with its edits\n" : " is deleted\n");
   }
-  for (const msg::PinnedTree& kept : reply.kept()) {
-    cli.say() << std::format("{} stays, by its hash only: {} uses it\n", shown(kept.tree()),
-                             shown(kept.pinned_by()));
-  }
+  std::cerr
+      << "poseidon: `poseidon get` still prints the file of each. Save one to bring it back\n";
   return 0;
 }
 
@@ -536,9 +534,6 @@ int save(Cli& cli, Args args) {
   request.set_file(std::string{std::istreambuf_iterator<char>{file}, {}});
   const auto reply = cli.call<msg::SaveTreeReply, msg::SaveTreeRequest>("library/save", request);
   cli.say() << shown(reply.tree()) << " is saved\n";
-  for (const msg::SavedTree& old : reply.deleted()) {
-    cli.say() << shown(old) << " is deleted: the library was full, and nothing needed it\n";
-  }
   if (reply.tree().revision() > 1) {
     std::cerr << "poseidon: it is flying with edits, and a start flies them again. Once it has "
                  "ended, save the file again to drop them\n";
@@ -547,7 +542,14 @@ int save(Cli& cli, Args args) {
 }
 
 int get_file(Cli& cli, Args args) {
-  const msg::SavedTree tree = cli.saved(args[0]);
+  const std::string& wanted = args[0];
+  static const std::regex kWhole{"[A-Za-z0-9_-]+@[0-9a-f]{64}"};
+  msg::SavedTree tree;
+  if (std::regex_match(wanted, kWhole) && !std::ranges::contains(cli.library(), wanted, key)) {
+    tree.set_hash(poseidon::from_hex(wanted.substr(wanted.find('@') + 1)));
+  } else {
+    tree = cli.saved(wanted);
+  }
   if (tree.hash().empty()) {
     throw std::runtime_error("the file of '" + args[0] +
                              "' does not compile, so it is not saved. " +
@@ -901,7 +903,7 @@ constexpr std::array kCommands{
     Command{"save <file>", save, "saves a mission file as the newest revision of its tree"},
     Command{"get <tree>", get_file, "prints the mission file of a saved tree, as `save` takes it"},
     Command{"delete <name>", remove_tree,
-            "deletes a saved tree with all its revisions, but for those another tree uses"},
+            "deletes the name of a saved tree. Trees that use a revision of it still start"},
     Command{"start <tree> [--watch]", start,
             "starts a saved mission, by name, name@hash or ID. --watch follows it to its end"},
     Command{"stop", stop, "stops the mission, or the fallback tree. The operator's stop"},
