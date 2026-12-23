@@ -252,9 +252,8 @@ TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
                     "    - &n { type: GoTo, ports: { to: {}, speed: $pace } }\n" +
                         repeat("    - *n\n", 499)),
             "saved");
-  EXPECT_TRUE(refusal(library, "poseidon: 1\ntree: trip\nblackboard:\n  ? " + key +
-                                   "\n  : float\nroot: { type: Pace, ports: { pace: $" + key +
-                                   " } }\n")
+  EXPECT_TRUE(refusal(library, "poseidon: 1\ntree: trip\nroot: { type: Pace, ports: { pace: $" +
+                                   key + " } }\n")
                   .contains("keys, ports, paths and faults take more than 4 MiB"));
   // Few keys, each of a large type.
   const std::string lists = repeat("list<", 15) + "test.Spot" + repeat(">", 15);
@@ -817,15 +816,17 @@ TEST_F(MissingPluginTest, ANameThatABrokenHandWrittenFileUsesIsNotDeleted) {
 }
 
 TEST_F(LibraryTest, ListsAFileThatDoesNotCompileWithoutAHash) {
+  registry.add(IoManifest{.name = "Nav",
+                          .description = "",
+                          .telemetry = {{"a#b", type_of<Spot>(), "", 1.0}},
+                          .commands = {},
+                          .make = [](Ingest&, const Settings&) { return std::unique_ptr<Io>{}; }});
   MissionLibrary library{registry,
                          files({mission("slip", "type: Nowhere"), mission("user", "type: slip")})};
   EXPECT_EQ(library.list(),
             (std::vector<Revision>{{.name = "slip", .hash = {}}, {.name = "user", .hash = {}}}));
   EXPECT_EQ(library.report().size(), 2);
-  // `Odd` is refused by itself, for its key, but works in a mission: that must not get a hash.
-  const std::string odd =
-      "poseidon: 1\ntree: Odd\nblackboard: { 'a#b': test.Spot }\n"
-      "root: { type: GoTo, ports: { to: {} } }\n";
+  const std::string odd = "poseidon: 1\ntree: Odd\nroot: { type: GoTo, ports: { to: $a#b } }\n";
   MissionLibrary uses{registry, files({odd})};
   EXPECT_EQ(uses.list(), (std::vector<Revision>{{.name = "Odd", .hash = {}}}));
   EXPECT_EQ(refusal(uses, mission("trip", "type: Odd")), "it uses 'Odd', which is not saved");
