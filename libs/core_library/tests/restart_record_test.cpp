@@ -1,6 +1,5 @@
-#include "poseidon/core/restart_record.hpp"
-
 #include <gtest/gtest.h>
+#include <sys/stat.h>
 
 #include <chrono>
 #include <filesystem>
@@ -8,6 +7,8 @@
 #include <iterator>
 #include <string>
 #include <thread>
+
+#include "poseidon/core/saved_state.hpp"
 
 namespace {
 using namespace poseidon;
@@ -22,8 +23,7 @@ struct RestartRecordTest : testing::Test {
     std::ifstream left{file};
     return {std::istreambuf_iterator<char>{left}, {}};
   }
-  // What a Core that starts now finds.
-  [[nodiscard]] Mission found() const { return RestartRecord{file}.found(); }
+  [[nodiscard]] Mission found() const { return SavedState{folder}.interrupted(); }
 
   std::filesystem::path folder = std::filesystem::path{testing::TempDir()} /
                                  testing::UnitTest::GetInstance()->current_test_info()->name();
@@ -32,7 +32,7 @@ struct RestartRecordTest : testing::Test {
 
 TEST_F(RestartRecordTest, SaysWhatFliesForAsLongAsItFlies) {
   EXPECT_EQ(found(), Mission{});
-  RestartRecord record{file};
+  SavedState record{folder};
   record.keep({.phase = Phase::Mission, .name = "survey the bay"}, 0);
   record.settle(1min);
   EXPECT_EQ(text(), "0 survey the bay\n");
@@ -43,23 +43,22 @@ TEST_F(RestartRecordTest, SaysWhatFliesForAsLongAsItFlies) {
   record.keep({}, 0);
   record.settle(1min);
   EXPECT_FALSE(std::filesystem::exists(file));
-  EXPECT_FALSE(record.failing());
+  EXPECT_FALSE(record.behind());
 }
 
 TEST_F(RestartRecordTest, WritesWhatWasKeptLastBeforeItEnds) {
   {
-    RestartRecord record{file};
-    for (int restarts = 0; restarts <= RestartRecord::kMostRestarts; ++restarts) {
+    SavedState record{folder};
+    for (int restarts = 0; restarts <= SavedState::kMostRestarts; ++restarts) {
       record.keep({.phase = Phase::Recovery, .name = "route", .restarts = restarts}, 0);
     }
   }
-  EXPECT_EQ(found().restarts, RestartRecord::kMostRestarts);
+  EXPECT_EQ(found().restarts, SavedState::kMostRestarts);
 }
 
-// A crash loop with minutes between its restarts still runs out of them.
 TEST_F(RestartRecordTest, CountsFromZeroOnceTheCoreHasBeenUpForAnHour) {
   const Mission third{.phase = Phase::Recovery, .name = "hold", .restarts = 3};
-  RestartRecord record{file};
+  SavedState record{folder};
   record.keep(third, 3600);
   record.settle(1min);
   EXPECT_EQ(text(), "3 hold\n");
@@ -68,56 +67,66 @@ TEST_F(RestartRecordTest, CountsFromZeroOnceTheCoreHasBeenUpForAnHour) {
   EXPECT_EQ(text(), "0 hold\n");
 }
 
-// One more restart must find why, and nothing to fly the fallback tree for.
 TEST_F(RestartRecordTest, SaysWhyARestartLeftTheCoreIdleUntilAMissionFlies) {
   const std::string note = "node type 'Winch' cannot be made:\n  no device";
   std::ofstream{file} << "2 hold\n";
-  RestartRecord record{file};
+  SavedState record{folder};
   record.keep_idle(note);
   record.settle(1min);
-  EXPECT_EQ(RestartRecord{file}.note(), note);
+  EXPECT_EQ(SavedState{folder}.idle_since(), note);
   EXPECT_EQ(found(), Mission{});
-  RestartRecord{file}.keep_idle(note);  // as every tick does
-  EXPECT_EQ(RestartRecord{file}.note(), note);
+  SavedState{folder}.keep_idle(note);  // as every tick does
+  EXPECT_EQ(SavedState{folder}.idle_since(), note);
   record.keep({.phase = Phase::Mission, .name = "hold"}, 0);
   record.settle(1min);
-  EXPECT_EQ(RestartRecord{file}.note(), "");
+  EXPECT_EQ(SavedState{folder}.idle_since(), "");
   EXPECT_EQ(text(), "0 hold\n");
 }
 
-// A full disk takes a removal and no new file.
 TEST_F(RestartRecordTest, LeavesNoOldCountWhereTheDiskRefusesToSayThatTheCoreIsIdle) {
   std::ofstream{file} << "0 route\n";
-  RestartRecord record{file};
+  SavedState record{folder};
   std::filesystem::create_directory(folder / "saving.new");
   record.keep_idle("no count");
   record.settle(1min);
-  EXPECT_TRUE(record.failing());
+  EXPECT_TRUE(record.behind());
   EXPECT_FALSE(std::filesystem::exists(file));
 }
 
-// Something was flying, whatever the file says. A count the Core never writes is no count.
+TEST_F(RestartRecordTest, KeepsTheOldCountUntilTheDiskHasWhyTheCoreIsIdle) {
+  std::ofstream{file} << "2 hold\n";
+  SavedState record{folder};
+  const std::filesystem::path draft = folder / "saving.new";
+  ASSERT_EQ(mkfifo(draft.c_str(), S_IRUSR | S_IWUSR), 0);
+  record.keep_idle("no device");
+  EXPECT_FALSE(record.settle(100ms));
+  EXPECT_EQ(text(), "2 hold\n");
+  const std::filesystem::path gate = folder / "gate";
+  std::filesystem::rename(draft, gate);
+  const std::fstream freed{gate};
+  EXPECT_TRUE(record.settle(1min));
+}
+
 TEST_F(RestartRecordTest, TakesADamagedFileForAnUnknownMission) {
   for (const char* damaged : {"", "route", "2", "-1 route", "4 route", "99999999999 route"}) {
     std::ofstream{file} << damaged;
     EXPECT_EQ(found(), Mission{.name = "unknown"}) << damaged;
-    RestartRecord{file}.keep({}, 0);  // nothing flies
+    SavedState{folder}.keep({}, 0);  // nothing flies
     EXPECT_FALSE(std::filesystem::exists(file)) << damaged;
   }
 }
 
-// The mission flies on, so a restart must know of it as soon as the disk works again.
 TEST_F(RestartRecordTest, TriesAWriteThatFailedAgainUntilItSucceeds) {
-  RestartRecord record{file};
+  SavedState record{folder};
   const std::filesystem::path in_the_way = folder / "saving.new";
   std::filesystem::create_directory(in_the_way);
   record.keep({.phase = Phase::Mission, .name = "route"}, 0);
   record.settle(1min);
-  EXPECT_TRUE(record.failing());
+  EXPECT_TRUE(record.behind());
   std::this_thread::sleep_for(1500ms);  // it fails once more
-  EXPECT_TRUE(record.failing());
+  EXPECT_TRUE(record.behind());
   std::filesystem::remove(in_the_way);
-  for (int tries = 0; tries < 1000 && record.failing(); ++tries) {
+  for (int tries = 0; tries < 1000 && record.behind(); ++tries) {
     std::this_thread::sleep_for(10ms);
   }
   EXPECT_EQ(text(), "0 route\n");
@@ -126,14 +135,13 @@ TEST_F(RestartRecordTest, TriesAWriteThatFailedAgainUntilItSucceeds) {
   EXPECT_FALSE(std::filesystem::exists(file)) << "it goes on writing what it has written";
 }
 
-// A mission that was stopped is not interrupted, also when the Core ends before the next try.
 TEST_F(RestartRecordTest, TriesOnceMoreWhenItEnds) {
   std::filesystem::create_directories(file / "in the way");
   {
-    RestartRecord record{file};
+    SavedState record{folder};
     record.keep({}, 0);
     record.settle(1min);
-    EXPECT_TRUE(record.failing());
+    EXPECT_TRUE(record.behind());
     std::filesystem::remove(file / "in the way");
   }
   EXPECT_FALSE(std::filesystem::exists(file));
