@@ -16,7 +16,6 @@
 
 namespace poseidon {
 namespace {
-constexpr std::size_t kMostFrame = 65'536;
 
 // The `type` of an entry, taken out of its settings.
 const LinkManifest& taken_type(const Registry& registry, Settings& settings) {
@@ -33,9 +32,9 @@ const LinkManifest& taken_type(const Registry& registry, Settings& settings) {
 }
 
 void check(const Capacity& capacity) {
-  if (capacity.frame < team::kLeastFrame || capacity.frame > kMostFrame) {
+  if (capacity.frame < team::kLeastFrame || capacity.frame > team::kMostFrame) {
     throw std::invalid_argument(std::format("carries {} bytes in a frame, not from {} to {}",
-                                            capacity.frame, team::kLeastFrame, kMostFrame));
+                                            capacity.frame, team::kLeastFrame, team::kMostFrame));
   }
   const bool timed = std::isfinite(capacity.turn_s) && capacity.turn_s > 0 &&
                      std::isfinite(capacity.air_s) && capacity.air_s >= 0;
@@ -67,7 +66,7 @@ class Team::Edge final : public Mesh {
 
   void hear(std::span<const std::byte> frame) override {
     // No link of this Core or another has a frame of more than the most, so that is not read.
-    const auto heard = frame.size() > kMostFrame ? std::nullopt : team::decode(frame);
+    const auto heard = frame.size() > team::kMostFrame ? std::nullopt : team::decode(frame);
     const std::scoped_lock lock{mutex_};
     if (!heard) {
       if (!std::exchange(said_noise_, true)) {

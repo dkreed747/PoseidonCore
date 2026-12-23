@@ -559,7 +559,9 @@ TEST_F(LibraryTest, ADeleteTakesTheNameAndErasesNothing) {
 
   const auto check = [&](MissionLibrary& now) {
     EXPECT_EQ(now.list(), std::vector{trip});
-    EXPECT_EQ(now.newest().size(), 1);
+    const auto now_is = std::chrono::steady_clock::now();
+    EXPECT_TRUE(now.interfaces(now_is + std::chrono::hours{1}));
+    EXPECT_FALSE(now.interfaces(now_is - std::chrono::seconds{1}));
     EXPECT_EQ(now.find("Leg"), nullptr);
     EXPECT_TRUE(expand(*now.find("trip"), now.trees(), registry));
     EXPECT_TRUE(refusal(now, mission("other", kUse)).contains("the name 'Leg' is gone"));
