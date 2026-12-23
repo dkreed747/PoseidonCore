@@ -8,6 +8,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -242,10 +243,10 @@ TEST_F(RestartRecordTest, IsUpToDateAgainWhileWhatFliesKeepsChanging) {
   EXPECT_FALSE(record.settle(50ms));
   std::filesystem::rename(draft, gate);
   const std::fstream freed{gate};
-  const auto end = std::chrono::steady_clock::now() + 10s;
-  int changes = 0;
-  while (record.behind() && std::chrono::steady_clock::now() < end) {
-    record.keep({.phase = Phase::Mission, .name = "route", .restarts = ++changes}, 0);
+  std::set<std::string> landed;
+  for (int changes = 1; record.behind() && landed.size() < 10; ++changes) {
+    record.keep({.phase = Phase::Mission, .name = "route", .restarts = changes}, 0);
+    landed.insert(text());
   }
   EXPECT_FALSE(record.behind());
 }
