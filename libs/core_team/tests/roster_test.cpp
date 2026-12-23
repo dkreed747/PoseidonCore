@@ -51,12 +51,12 @@ struct Robot {
   team::Frame speak(double now, std::size_t room = kRoom) {
     return {.sender = number, .count = 0, .items = roster.next_items(now, {0}, room)};
   }
-  std::vector<team::Heard> last(double now) {
-    return roster.last_of({.role = "scout", .key = "example.level"}, now);
+  std::vector<team::Heard> last() {
+    return roster.last_of({.role = "scout", .key = "example.level"});
   }
-  std::vector<double> scouts(double now) {
+  std::vector<double> scouts() {
     std::vector<double> values;
-    for (const team::Heard& heard : last(now)) {
+    for (const team::Heard& heard : last()) {
       values.push_back(heard.value->as<double>());
     }
     return values;
@@ -82,13 +82,13 @@ TEST(Roster, AValueIsReadByTheRoleOfItsRobotWithItsAge) {
   scout.roster.tell("example.own", 1.0, 0);
   scout.roster.tell("example.level", 7.0, 10);
   chaser.roster.hear(scout.speak(12), 100);
-  const auto all = chaser.roster.last_of({.role = "scout", .key = "example.level"}, 101);
+  const auto all = chaser.roster.last_of({.role = "scout", .key = "example.level"});
   ASSERT_EQ(all.size(), 1);
   EXPECT_EQ(all[0].value->as<double>(), 7);
   EXPECT_EQ(all[0].source, (Id{.bytes = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}}));
-  EXPECT_NEAR(all[0].age, 3, 0.1);
-  EXPECT_TRUE(chaser.roster.last_of({.role = "tender", .key = "example.level"}, 101).empty());
-  EXPECT_TRUE(chaser.roster.last_of({.role = "scout", .key = "example.own"}, 101).empty());
+  EXPECT_NEAR(all[0].written, 98, 0.1);
+  EXPECT_TRUE(chaser.roster.last_of({.role = "tender", .key = "example.level"}).empty());
+  EXPECT_TRUE(chaser.roster.last_of({.role = "scout", .key = "example.own"}).empty());
   EXPECT_EQ(chaser.log.front(), "robot 1 is auv1, with the role scout");
 }
 
@@ -97,7 +97,7 @@ TEST(Roster, ARoleThatNoRobotHasIsLoggedWithTheRolesThatWereHeard) {
   Robot two{2, {level()}};
   Robot reader{3, {level()}};
   const auto look = [&reader] {
-    return reader.roster.last_of({.role = "skout", .key = "example.level"}, 0).size();
+    return reader.roster.last_of({.role = "skout", .key = "example.level"}).size();
   };
   EXPECT_EQ(look() + look(), 0);
   one.roster.set_role("scout");
@@ -116,7 +116,9 @@ TEST(Roster, ARobotWithTheRoleThatDoesNotShareTheKeyIsNamedOnce) {
   Robot reader{2, {level()}};
   scout.roster.set_role("scout");
   reader.roster.hear(scout.speak(0), 0);
-  EXPECT_TRUE(reader.scouts(0).empty() && reader.scouts(1).empty());
+  for (int look = 0; look < 2; ++look) {
+    EXPECT_TRUE(reader.scouts().empty());
+  }
   EXPECT_EQ(reader.log.back(), "auv1 has the role 'scout' and does not share 'example.level'");
   EXPECT_EQ(reader.log.size(), 2);
 }
@@ -130,17 +132,17 @@ TEST(Roster, EveryRobotWithARoleHasItsOwnLastValue) {
     robot->roster.tell("example.level", static_cast<double>(robot->number), 0);
     reader.roster.hear(robot->speak(0), 0);
   }
-  EXPECT_EQ(reader.scouts(0), (std::vector<double>{1, 2}));
+  EXPECT_EQ(reader.scouts(), (std::vector<double>{1, 2}));
   two.roster.set_role("");
   reader.roster.hear(two.speak(0), 0);
-  EXPECT_EQ(reader.scouts(0), std::vector<double>{1});
+  EXPECT_EQ(reader.scouts(), std::vector<double>{1});
 }
 
 TEST_F(ScoutAndReader, AValuePastItsMaxAgeIsNotSentAndTheLastOneStaysWithItsAge) {
   EXPECT_EQ(scout.speak(5).items.size(), 4);
   EXPECT_EQ(scout.speak(5.1).items.size(), 3);
   reader.roster.hear(scout.speak(0), 0);
-  EXPECT_NEAR(reader.last(60).at(0).age, 60, 0.1);
+  EXPECT_NEAR(reader.last().at(0).written, 0, 0.1);
 }
 
 TEST(Roster, AKeyOfAnotherTypeIsSaidOnceAndNotRead) {
@@ -150,7 +152,7 @@ TEST(Roster, AKeyOfAnotherTypeIsSaidOnceAndNotRead) {
   scout.roster.tell("example.level", std::int64_t{7}, 0);
   reader.roster.hear(scout.speak(0), 0);
   reader.roster.hear(scout.speak(0), 0);
-  EXPECT_TRUE(reader.scouts(0).empty());
+  EXPECT_TRUE(reader.scouts().empty());
   EXPECT_EQ(
       std::ranges::count(
           reader.log, "robot 1 has another type for 'example.level', so its values are not read"),
@@ -162,7 +164,7 @@ TEST_F(ScoutAndReader, AnotherRobotUnderTheSameNumberStartsWithNothing) {
   Robot other{1, {level()}, 9};
   other.roster.set_role("scout");
   reader.roster.hear(other.speak(2), 2);
-  EXPECT_TRUE(reader.scouts(0).empty());
+  EXPECT_TRUE(reader.scouts().empty());
 }
 
 TEST(Roster, WhatDoesNotFitOneFrameTakesTurns) {
@@ -178,7 +180,7 @@ TEST(Roster, WhatDoesNotFitOneFrameTakesTurns) {
     reader.roster.hear(scout.speak(0, kSmall), 0);
   }
   for (const Key& key : keys) {
-    EXPECT_EQ(reader.roster.last_of({.role = "scout", .key = key.name}, 0).size(), 1) << key.name;
+    EXPECT_EQ(reader.roster.last_of({.role = "scout", .key = key.name}).size(), 1) << key.name;
   }
 }
 
@@ -285,7 +287,7 @@ TEST(Roster, RobotsWithOneNumberAreSaidOnceAndNotRead) {
   for (Robot* robot : {&one, &other, &third}) {
     now += 1.5;
     reader.roster.hear(robot->speak(now), now);
-    EXPECT_EQ(reader.scouts(now).size(), 1);
+    EXPECT_EQ(reader.scouts().size(), 1);
     EXPECT_TRUE(reader.roster.ways().contains(1));
   }
   const std::size_t before = reader.log.size();
@@ -300,7 +302,7 @@ TEST(Roster, RobotsWithOneNumberAreSaidOnceAndNotRead) {
   EXPECT_EQ(reader.log.back(), "robot 1 is out of reach");
   EXPECT_TRUE(reader.roster.ways().empty());
   EXPECT_TRUE(reader.roster.peers(now).empty());
-  EXPECT_TRUE(reader.scouts(0).empty());
+  EXPECT_TRUE(reader.scouts().empty());
 }
 
 TEST_F(ScoutAndReader, ALateBeaconOfTheRobotThatHadTheNumberBeforeIsNoSecondRobot) {
@@ -318,7 +320,7 @@ TEST_F(ScoutAndReader, ALateBeaconOfTheRobotThatHadTheNumberBeforeIsNoSecondRobo
     late.items.at(0).age = team::code_age(6);
     chaser.roster.hear(late, 11);
     chaser.roster.hear(other.speak(12), 12);
-    EXPECT_EQ(chaser.scouts(12), std::vector<double>{8});
+    EXPECT_EQ(chaser.scouts(), std::vector<double>{8});
   }
 }
 
@@ -326,7 +328,7 @@ TEST_F(ScoutAndReader, WhatCameBeforeTheFirstBeaconStays) {
   team::Frame frame = scout.speak(0);
   std::ranges::rotate(frame.items, frame.items.begin() + 2);
   reader.roster.hear(frame, 0);
-  EXPECT_EQ(reader.scouts(0).size(), 1);
+  EXPECT_EQ(reader.scouts().size(), 1);
 }
 
 TEST_F(ScoutAndReader, ItsOwnBeaconThatComesBackIsNoOtherRobot) {
@@ -342,24 +344,24 @@ TEST_F(ScoutAndReader, AFrameThatComesLateBringsNothingOldBack) {
   const team::Frame second = scout.speak(0.1);
   reader.roster.hear(second, 0.1);
   reader.roster.hear(first, 0);
-  EXPECT_EQ(reader.scouts(1), std::vector<double>{8});
+  EXPECT_EQ(reader.scouts(), std::vector<double>{8});
   scout.roster.set_role("");
   reader.roster.hear(scout.speak(0.2), 0.2);
   reader.roster.hear(second, 0.1);
-  EXPECT_TRUE(reader.scouts(1).empty());
+  EXPECT_TRUE(reader.scouts().empty());
 }
 
 TEST_F(ScoutAndReader, AValueHeardAgainKeepsItsYoungestAgeAndIsNoNewOne) {
   reader.roster.hear(scout.speak(3), 3);
-  const team::Heard before = reader.last(4).at(0);
+  const team::Heard before = reader.last().at(0);
   for (const double sent : {3.2, 3.0}) {
     reader.roster.hear(scout.speak(3), sent);
-    EXPECT_NEAR(reader.last(4).at(0).age, before.age - 0.2, 1e-6);
-    EXPECT_EQ(reader.last(4).at(0).arrival, before.arrival);
+    EXPECT_NEAR(reader.last().at(0).written, before.written + 0.2, 1e-6);
+    EXPECT_EQ(reader.last().at(0).arrival, before.arrival);
   }
   scout.roster.tell("example.level", 7.0, 4);
   reader.roster.hear(scout.speak(4), 4);
-  EXPECT_NE(reader.last(4).at(0).arrival, before.arrival);
+  EXPECT_NE(reader.last().at(0).arrival, before.arrival);
 }
 
 TEST_F(ScoutAndReader, KeysMatchByNameAlsoAfterAStartWithOtherOnes) {
@@ -373,7 +375,7 @@ TEST_F(ScoutAndReader, KeysMatchByNameAlsoAfterAStartWithOtherOnes) {
   chaser.roster.hear(before.speak(0), 0);
   chaser.roster.hear(scout.speak(2), 2);
   chaser.roster.hear(before.speak(0), 0);
-  EXPECT_EQ(chaser.scouts(2), std::vector<double>{7});
+  EXPECT_EQ(chaser.scouts(), std::vector<double>{7});
 }
 
 TEST_F(ScoutAndReader, ARobotThatStartsAgainAtOnceLosesItsOldRole) {
@@ -383,7 +385,7 @@ TEST_F(ScoutAndReader, ARobotThatStartsAgainAtOnceLosesItsOldRole) {
   for (int tenth = 1; tenth < 20; ++tenth) {
     reader.roster.hear(again.speak(tenth / 10.0), tenth / 10.0);
   }
-  EXPECT_TRUE(reader.scouts(2).empty());
+  EXPECT_TRUE(reader.scouts().empty());
 }
 
 team::Frame only(team::Frame frame, std::uint8_t topic) {
@@ -408,9 +410,9 @@ TEST(Roster, AMessageFromBeforeAStartIsOlderThanTheFirstOnesAfterIt) {
     const team::Frame late = before.speak(0);
     reader.roster.hear(late, 0);
     reader.roster.hear(again.speak(0.1), 0.1);
-    EXPECT_EQ(reader.scouts(0.1), std::vector<double>{8});
+    EXPECT_EQ(reader.scouts(), std::vector<double>{8});
     reader.roster.hear(late, 0);
-    EXPECT_EQ(reader.scouts(0.1), std::vector<double>{8});
+    EXPECT_EQ(reader.scouts(), std::vector<double>{8});
     EXPECT_EQ(reader.log, (std::vector<std::string>{"robot 1 is auv1, with the role scout",
                                                     "robot 1 has started again"}));
   }
@@ -431,12 +433,12 @@ TEST(Roster, AValueSentAfterAStartIsReadByTheTopicsOfThatStartOnly) {
   again.roster.tell("example.level", 8.0, 10);
   const team::Frame frame = again.speak(10);
   reader.roster.hear(only(frame, team::kFirstShared + 1), 10);
-  EXPECT_EQ(reader.scouts(10), std::vector<double>{7});
-  EXPECT_NEAR(reader.last(10).at(0).age, 10, 0.1);
+  EXPECT_EQ(reader.scouts(), std::vector<double>{7});
+  EXPECT_NEAR(reader.last().at(0).written, 0, 0.1);
   reader.roster.hear(only(frame, team::kTopicsTopic), 10);
-  EXPECT_EQ(reader.scouts(10), std::vector<double>{7});
+  EXPECT_EQ(reader.scouts(), std::vector<double>{7});
   reader.roster.hear(only(frame, team::kFirstShared), 10);
-  EXPECT_EQ(reader.scouts(10), std::vector<double>{8});
+  EXPECT_EQ(reader.scouts(), std::vector<double>{8});
 }
 
 TEST(Roster, NoValueStaysWhenTheTopicsOfOneRunGetOtherNumbers) {
@@ -451,9 +453,9 @@ TEST(Roster, NoValueStaysWhenTheTopicsOfOneRunGetOtherNumbers) {
   reader.roster.hear(before.speak(0), 0);
   const team::Frame frame = again.speak(10);
   reader.roster.hear(only(frame, team::kFirstShared + 1), 10);
-  EXPECT_EQ(reader.scouts(10), std::vector<double>{2});
+  EXPECT_EQ(reader.scouts(), std::vector<double>{2});
   reader.roster.hear(only(frame, team::kTopicsTopic), 10);
-  EXPECT_TRUE(reader.scouts(10).empty());
+  EXPECT_TRUE(reader.scouts().empty());
 }
 
 TEST(Roster, TheLastValueStaysWhenItsRobotStartsAgain) {
@@ -465,8 +467,8 @@ TEST(Roster, TheLastValueStaysWhenItsRobotStartsAgain) {
   before.roster.tell("example.level", 7.0, 0);
   reader.roster.hear(before.speak(0), 0);
   reader.roster.hear(again.speak(10), 10);
-  EXPECT_EQ(reader.scouts(10), std::vector<double>{7});
-  EXPECT_NEAR(reader.last(10).at(0).age, 10, 0.1);
+  EXPECT_EQ(reader.scouts(), std::vector<double>{7});
+  EXPECT_NEAR(reader.last().at(0).written, 0, 0.1);
 }
 
 TEST(Roster, EveryFrameFitsItsLinkAndIsReadBackAsItWas) {
@@ -495,7 +497,7 @@ TEST_F(ScoutAndReader, ADamagedListOfTopicsChangesNothing) {
     }
   }
   reader.roster.hear(frame, 0);
-  EXPECT_EQ(reader.scouts(0), std::vector<double>{8});
+  EXPECT_EQ(reader.scouts(), std::vector<double>{8});
 }
 
 TEST_F(ScoutAndReader, APartAndAnItemOfAnotherSourceThanItsFrameAreNotTaken) {
@@ -506,7 +508,7 @@ TEST_F(ScoutAndReader, APartAndAnItemOfAnotherSourceThanItsFrameAreNotTaken) {
   frame.sender = 1;
   frame.items.back().part = team::Part{.number = 0, .of = 2};
   reader.roster.hear(frame, 0);
-  EXPECT_TRUE(reader.scouts(0).empty());
+  EXPECT_TRUE(reader.scouts().empty());
 }
 
 TEST_F(ScoutAndReader, APeerIsListedWithWhatItSaidAndStaysWhenItFallsSilent) {

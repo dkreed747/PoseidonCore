@@ -28,7 +28,7 @@ struct Heard {
   Id source;
   std::uint64_t arrival = 0;
   std::shared_ptr<const Stored> value;
-  double age = 0;
+  double written = 0;
 };
 
 class Roster {
@@ -44,7 +44,7 @@ class Roster {
 
   void set_heard(OwnLink link, const Ears& robots, double now);
   void hear(const Frame& frame, double sent);
-  [[nodiscard]] std::vector<Heard> last_of(const Wanted& wanted, double now);
+  [[nodiscard]] std::vector<Heard> last_of(const Wanted& wanted);
   [[nodiscard]] const Ways& ways() const { return graph_.ways(); }
   [[nodiscard]] std::vector<Peer> peers(double now) const;
 
