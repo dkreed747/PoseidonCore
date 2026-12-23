@@ -23,6 +23,7 @@ class Replay {
 
   explicit Replay(const Registry& registry);
   void apply(const std::vector<Event>& events);
+  void apply(const Event& event);
   [[nodiscard]] const Keys& keys() const { return keys_; }
   [[nodiscard]] const std::shared_ptr<const Tree>& tree() const { return tree_; }
   [[nodiscard]] const std::vector<std::optional<Status>>& status_by_node() const {
@@ -30,7 +31,6 @@ class Replay {
   }
 
  private:
-  void apply(const Event& event);
   void take_over(std::shared_ptr<const Tree> tree);
   void edit(std::shared_ptr<const Tree> tree);
   void follow_peers_of(const Tree& tree);

@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "poseidon/core/api/failure.hpp"
 #include "poseidon/core/api/flight.hpp"
 #include "poseidon/core/engine/blackboard.hpp"
 #include "poseidon/triton/v1/triton.pb.h"
@@ -34,6 +35,7 @@ struct Order {
 struct World {
   std::uint64_t tick = 0;
   std::vector<Latest> in_order_of_declared_keys;
+  std::shared_ptr<const Failure> last_failure = nullptr;
 };
 
 // Where the three kinds of threads meet: Zenoh's bring requests, the API thread answers them, and
