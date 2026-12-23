@@ -31,6 +31,7 @@
 #include "poseidon/core/authority.hpp"
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/loader.hpp"
+#include "poseidon/core/engine/terminal.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/library.hpp"
 #include "poseidon/core/restart_record.hpp"
@@ -69,7 +70,8 @@ T checked(std::expected<T, std::vector<std::string>> result, const std::string& 
 // none, unless another file is a tree of that name: a start of it must not fly an older revision. A
 // tree with the name of a node type or of an earlier tree, or with a name the library cannot save,
 // is reported and left out.
-Library load_library(const std::filesystem::path& trees, const Registry& registry) {
+Library load_library(const std::filesystem::path& trees, const Registry& registry,
+                     std::map<std::string, std::string>& refused_files) {
   Library library;
   std::map<std::string, std::string> files;  // which one each tree of the library is from
   for (const auto& file : std::set<std::filesystem::path>{
@@ -103,6 +105,7 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
       }
     }
     if (tree.refused || !refused.empty()) {
+      refused_files.emplace(file.filename().string(), text);
       std::cerr << "tree refused: " << file.string() << ": "
                 << (tree.refused ? tree.refused->why : refused) << '\n';
     }
@@ -437,7 +440,21 @@ struct Aftermath {
   // Why the Core stays idle. The record says so until a mission starts, and every start until then
   // says it again.
   std::string idle;
+  std::chrono::steady_clock::time_point flies_without_telemetry_at =
+      std::chrono::steady_clock::time_point::max();
+  // NOLINTNEXTLINE(readability-redundant-member-init)
+  std::vector<std::string> telemetry_said_to_be_missing = {};
 };
+
+constexpr std::chrono::seconds kLongestWaitForTelemetry{10};
+
+std::string joined(const std::vector<std::string>& names) {
+  std::string text;
+  for (const std::string& name : names) {
+    text += (text.empty() ? "'" : ", '") + name + "'";
+  }
+  return text;
+}
 
 // Flies the fallback tree for the mission that a restart interrupted, unless its count could not be
 // written, and reports it. Call it once that write has ended.
@@ -459,12 +476,34 @@ Aftermath fall_back(Engine& engine, Api& api, const Mission& left, bool counted)
   return {.waiting = {}, .idle = idle.empty() ? "" : note};
 }
 
+void fall_back_once_it_has_telemetry(Engine& engine, Api& api, RestartRecord& record,
+                                     const Tree& fallback, Aftermath& after) {
+  const std::vector<std::string> missing = engine.required_telemetry_without_value(fallback);
+  if (missing.empty() || record.failing() ||
+      std::chrono::steady_clock::now() >= after.flies_without_telemetry_at) {
+    after = fall_back(engine, api, Mission{after.waiting}, !record.failing());
+  } else if (missing != after.telemetry_said_to_be_missing) {
+    const bool waits = true;
+    const std::string note = restart_note(
+        after.waiting, std::format("the fallback tree waits for {}, {} at most, and then flies by "
+                                   "itself. A stop or a mission ends the wait",
+                                   joined(missing), kLongestWaitForTelemetry));
+    if (after.telemetry_said_to_be_missing.empty()) {
+      report(engine, api, note, waits);
+    } else {
+      std::cerr << note << '\n';
+      api.set_restart_note(note, waits);
+    }
+    after.telemetry_said_to_be_missing = missing;
+  }
+}
+
 // The restart policy. If the last run of the Core ended with a mission or the fallback tree
 // flying, says so and flies the fallback tree, unless the Core is to wait, has restarted too often,
 // or cannot count its restarts. Nothing else limits them: the container's restart policy has no
 // end. So the count is on file before the fallback tree's nodes are made, as one whose constructor
 // ends the Core must run out of restarts too.
-Aftermath recover(Engine& engine, Api& api, RestartRecord& record, bool wait,
+Aftermath recover(Engine& engine, Api& api, RestartRecord& record, const Tree& fallback, bool wait,
                   std::chrono::duration<double> patience) {
   std::string note = record.note();
   Mission left = record.found();
@@ -486,6 +525,10 @@ Aftermath recover(Engine& engine, Api& api, RestartRecord& record, bool wait,
     return {.waiting = {}, .idle = note};
   }
   record.keep(left, 0);
+  Aftermath after{
+      .waiting = left,
+      .idle = {},
+      .flies_without_telemetry_at = std::chrono::steady_clock::now() + kLongestWaitForTelemetry};
   if (!record.settle(patience)) {
     report(engine, api,
            restart_note(left,
@@ -493,13 +536,15 @@ Aftermath recover(Engine& engine, Api& api, RestartRecord& record, bool wait,
                         "restarts, and then flies by itself. The disk is slow. A stop or a mission "
                         "ends the wait"),
            /*waits=*/true);
-    return {.waiting = left, .idle = {}};
+  } else {
+    fall_back_once_it_has_telemetry(engine, api, record, fallback, after);
   }
-  return fall_back(engine, api, left, !record.failing());
+  return after;
 }
 
 // Goes on from there before each tick. `stopped`: a stop came since the last one.
-void go_on(Engine& engine, Api& api, RestartRecord& record, Aftermath& after, bool stopped) {
+void go_on(Engine& engine, Api& api, RestartRecord& record, const Tree& fallback, Aftermath& after,
+           bool stopped) {
   if (engine.active()) {
     after = {};  // the fallback tree, or somebody's mission
   } else if (after.waiting.name.empty()) {
@@ -510,7 +555,7 @@ void go_on(Engine& engine, Api& api, RestartRecord& record, Aftermath& after, bo
     api.set_restart_note(note, /*waits=*/false);
     after = {};
   } else if (record.settle(std::chrono::seconds{0})) {
-    after = fall_back(engine, api, after.waiting, !record.failing());
+    fall_back_once_it_has_telemetry(engine, api, record, fallback, after);
   }
 }
 
@@ -652,6 +697,22 @@ struct Recorder {
   std::string behavior = ",,";       // the last three columns
 };
 
+void wait_for_telemetry(Engine& engine, const Tree& tree, FlightClock& clock, Watchdog& watchdog) {
+  const auto end = std::chrono::steady_clock::now() + kLongestWaitForTelemetry;
+  std::vector<std::string> missing = engine.required_telemetry_without_value(tree);
+  if (!missing.empty()) {
+    std::cerr << std::format("the mission waits for {}, {} at most\n", joined(missing),
+                             kLongestWaitForTelemetry);
+  }
+  while (!missing.empty() && std::chrono::steady_clock::now() < end) {
+    clock.wait();
+    watchdog.beat();
+    engine.tick(clock.now());
+    clock.skip_missed(engine);
+    missing = engine.required_telemetry_without_value(tree);
+  }
+}
+
 // Flies one mission to its end, and the fallback tree after it if it fails. Time is the tick
 // count, not the wall clock, so a simulated mission runs as fast as the machine allows. The core
 // setting `real_time` flies it by the clock, as a served Core does: an Io with a thread of its own
@@ -697,9 +758,12 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
     record << "---\n" << to_yaml(fallback.def);
   }
 
+  FlightClock clock{real_time};
+  if (real_time) {
+    wait_for_telemetry(engine, tree, clock, watchdog);
+  }
   engine.start(std::move(tree));
   bool succeeded = false;
-  FlightClock clock{real_time};
   while (engine.active()) {
     clock.wait();
     watchdog.beat();
@@ -732,7 +796,8 @@ static_assert(std::atomic<bool>::is_always_lock_free, "a signal handler may only
 // Time is a steady clock, ten ticks a second. The file's `core` map names the Core: `id`, a UUID,
 // and `name`. A tick that hangs ends the process: see Watchdog. What the next start then does:
 // see recover.
-void serve(const Registry& loaded, const Library& library, const Config& config,
+void serve(const Registry& loaded, const Library& library,
+           const std::map<std::string, std::string>& refused_files, const Config& config,
            const std::string& path) {
   const Registry registry = chosen(loaded, config);
   Identity identity;
@@ -760,7 +825,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   }
   const bool wait = waits(config);
   RestartRecord record{folder ? *folder / "interrupted" : std::filesystem::path{}};
-  MissionLibrary missions{registry, library, store ? &*store : nullptr};
+  MissionLibrary missions{registry, library, store ? &*store : nullptr, refused_files};
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
   }
@@ -778,7 +843,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   watchdog.beat();  // from here a start that hangs, in a link or a fallback node, is ended
   const Team links = team(registry, config);
   watchdog.beat();
-  Aftermath after = recover(engine, api, record, wait, patience);
+  Aftermath after = recover(engine, api, record, fallback, wait, patience);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
@@ -796,7 +861,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   while (!g_ended) {
     clock.wait();
     watchdog.beat();
-    go_on(engine, api, record, after, api.apply(engine));
+    go_on(engine, api, record, fallback, after, api.apply(engine));
     now = clock.now();
     engine.tick(now);
     if (after.waiting.name.empty()) {
@@ -837,6 +902,8 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
 // The plugin directory: see plugin_folder.
 // The tree library is $POSEIDON_TREES, or /var/lib/poseidon/trees.
 int main(int argc, char** argv) {
+  const ControlsEscaped output{std::cout};
+  const ControlsEscaped errors{std::cerr};
   try {
     std::cout << "poseidon-core " << version() << '\n';
     const std::span<char*> paths = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
@@ -860,10 +927,12 @@ int main(int argc, char** argv) {
       throw std::runtime_error(std::string{"POSEIDON_TREES is not a directory: "} + trees);
     }
     const std::filesystem::path saved = trees != nullptr ? trees : "/var/lib/poseidon/trees";
-    const Library library =
-        std::filesystem::is_directory(saved) ? load_library(saved, registry) : Library{};
+    std::map<std::string, std::string> refused_files;
+    const Library library = std::filesystem::is_directory(saved)
+                                ? load_library(saved, registry, refused_files)
+                                : Library{};
     if (paths.size() == 1) {
-      serve(registry, library, config, paths[0]);
+      serve(registry, library, refused_files, config, paths[0]);
       return 0;
     }
     if (!paths.empty()) {

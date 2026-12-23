@@ -5,7 +5,6 @@
 #include <expected>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -87,12 +86,6 @@ class Trees {
   // The ID of a revision, given at its first use.
   std::uint32_t library_id(const Revision& tree);
   void show(msg::SavedTree& listed, const Revision& tree);
-  // Every saved tree as it is shown now, by key: for what a change is about to delete.
-  std::map<std::string, msg::SavedTree> known();
-  // The keys of the revisions whose loss would lose what flies, or an edit.
-  [[nodiscard]] std::set<std::string> held(std::uint32_t flying) const;
-  // By the type of each node of a draft: the tree that has those edits.
-  [[nodiscard]] std::multimap<std::string, Revision> edits_use() const;
   // The missions that have edits, as a person names them.
   [[nodiscard]] std::string edited() const;
   std::string apply(Draft& next, const msg::EditOp& change, Room& room,

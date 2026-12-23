@@ -132,11 +132,13 @@ struct TickSide {
     }
     // Not every order that changes the mission makes an event: a stop just before the fallback
     // tree's first tick makes none.
-    const bool changed = batch.events_size() > 0 || !taken.empty() || !exchange->snapshot();
+    const bool changed = batch.events_size() > 0 || !taken.empty() ||
+                         std::exchange(has_new_restart_note, false) || !exchange->snapshot();
     exchange->publish(std::exchange(taken, {}), changed ? snapshot() : nullptr);
   }
 
   api::Flight flight;
+  bool has_new_restart_note = false;
   std::vector<api::Order> taken;  // since the last tick
   msg::Summary published;         // the last one sent
   double summarized = -std::numeric_limits<double>::infinity();
@@ -559,6 +561,7 @@ Api::~Api() = default;
 
 void Api::set_restart_note(std::string note, bool waits) {
   state_->tick.flight.set_restart_note(std::move(note), waits);
+  state_->tick.has_new_restart_note = true;
 }
 
 bool Api::apply(Engine& engine) { return state_->tick.apply(engine); }

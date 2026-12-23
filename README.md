@@ -73,7 +73,7 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `trees [--all]` | Lists the newest revision of each saved tree, and how many older ones it has. `--all` lists them all, newest first, and says which is the hand-written file's and which have edits |
 | `save <file>` | Saves a mission file as the newest revision of its tree. It must compile. A subtree it names without a hash is pinned to the revision that is the newest now, and one written `name@hash` stays that one. In compose: `run --rm -T poseidon save /dev/stdin < demo.yaml` |
 | `get <tree>` | Prints the mission file of a saved tree, to edit and save again. Its subtrees are pinned, `LoiterFor@4c48...`: take the `@` and the hash off to use the newest. Edits by `set`, `insert` and `remove` are not in it |
-| `delete <name>` | Deletes a saved tree with all its revisions and their edits, for good. One that another tree is pinned to stays. Not while it flies, or while a file in `deploy/trees/` has the name or uses it |
+| `delete <name>` | Takes the name of a saved tree away, with the edits of its revisions. No list has them until the name is saved again, and a tree that is pinned to one still starts. It erases nothing: `get` still prints the file of each by the whole hash that `delete` names. Not while it flies, or while a file in `deploy/trees/` has the name, uses it or cannot be read |
 | `start <tree> [--watch]` | Starts a saved mission, by name, which is its newest revision, by `name@hash`, of which the first digits do, or by library ID, which holds only until the Core restarts. `--watch` follows it to its end and exits 0 only if it succeeded |
 | `stop` | Ends the mission, or the fallback tree. It is no emergency stop: that is the platform's. With no answer it says after 2 s that the stop is not confirmed yet, and goes on trying, also when the link is gone and comes back. It gives up after about 10 s if it never reached the robot, and after 30 s if it did |
 | `state`, `watch` | Print the mission's state, the robot's role, what came of a restart that interrupted a mission, and who holds control once, or follow the summary and every change event. A node goes by its path and its type, `10/3 LoiterFor/LocalLoiter`: node 3 of the subtree that node 10 uses |
@@ -96,8 +96,8 @@ proven: whoever reaches the Core can use any (#56).
 | A `supervisor` | The same, and take control from an operator at any time |
 
 A holder that comes back has control as before, unless somebody took it. Every command but `cores`
-renews the lease, `watch` only when it starts. A Core whose platform file names no `authority` file
-takes reads and stops only.
+renews the lease, and `watch` and `start --watch` do for as long as they run. A Core whose platform
+file names no `authority` file takes reads and stops only.
 
 A command that changes something names the Core it did it to: `auv1: stopped`. A refusal or a missing
 answer names it too, whatever the command: `poseidon: auv1: refused, busy: ...`.
@@ -162,9 +162,10 @@ revision. A headless run and the fallback tree know names only, and only the fil
 points Core at another directory. The file format is in
 `libs/core_yaml/include/poseidon/core/yaml.hpp`.
 
-`library/` keeps 256 revisions: the oldest that nothing needs goes. Take a file out of
-`deploy/trees/`, and after the next start its name means nothing. Its revisions are still there by
-`name@hash`, until `poseidon delete <name>` removes them.
+`library/` keeps every revision, and the Core erases none by itself. When less than 64 MiB or 1,000
+files are left on the disk of the `state` folder, a save is refused and says so: that room is for
+the record of what flies. Take a file out of `deploy/trees/`, and after the next start its name
+means nothing. Its revisions are listed by `name@hash` until `poseidon delete <name>`.
 
 | Command | Does |
 | --- | --- |

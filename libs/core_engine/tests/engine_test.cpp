@@ -1370,6 +1370,52 @@ TEST_F(EngineTest, FliesTheFallbackTreeOnItsOwnWhenNothingRuns) {
   EXPECT_EQ(engine.mission(), Mission{});
 }
 
+TEST_F(EngineTest, NamesTheTelemetryATreeRequiresThatHasNoValue) {
+  struct Reads : Condition {
+    In<double> needed{this, "needed", ""};
+    In<std::optional<double>> optional{this, "optional", "", Ref{"example.optional"}};
+    In<double> commanded{this, "commanded", "", Ref{"cmd.speed"}};
+    In<bool> flag{this, "flag", "", true};
+    bool evaluate([[maybe_unused]] TickContext& ctx) override { return true; }
+  };
+  Registry sensors;
+  add_composites(sensors);
+  sensors.add<Reads>("Reads", "");
+  sensors.add<Raise>("Raise", "");
+  sensors.add<IsTrue>("IsTrue", "");
+  sensors.add(IoManifest{.name = "sensors",
+                         .description = "",
+                         .telemetry = {telemetry("example.a", Type::Float, "", 1),
+                                       telemetry("example.b", Type::Float, "", 1),
+                                       telemetry("example.optional", Type::Float, ""),
+                                       telemetry("example.unread", Type::Float, "")},
+                         .commands = {command("cmd.speed", Type::Float, "", 1)},
+                         .make = [](Ingest& ingest, const Settings&) {
+                           ingest.push("example.a", 1.0);
+                           return std::make_unique<Io>();
+                         }});
+  const auto tree = compile({.name = "reads",
+                             .keys = {{"flag", Type::Bool}},
+                             .root = node("Sequence", {},
+                                          {node("Raise", {{"flag", Ref{"flag"}}}),
+                                           node("IsTrue", {{"flag", Ref{"flag"}}}),
+                                           node("Reads", {{"needed", Ref{"example.b"}}}),
+                                           node("Reads", {{"needed", Ref{"example.a"}}}),
+                                           node("Reads", {{"needed", Ref{"example.b"}}})})},
+                            sensors);
+  ASSERT_TRUE(tree) << testing::PrintToString(tree.error());
+  using Names = std::vector<std::string>;
+  Engine fresh{sensors};
+  EXPECT_EQ(fresh.required_telemetry_without_value(*tree), Names{"example.b"});
+  fresh.tick(0);
+  fresh.push("example.b", 1.0);
+  EXPECT_EQ(fresh.required_telemetry_without_value(*tree), Names{});
+  fresh.tick(0.5);
+  EXPECT_EQ(fresh.required_telemetry_without_value(*tree), Names{});
+  fresh.tick(1.2);
+  EXPECT_EQ(fresh.required_telemetry_without_value(*tree), Names{"example.a"});
+}
+
 // The fallback tree's nodes are made before the mission starts, so none is made at the handover.
 TEST_F(EngineTest, AMissionIsRefusedWhileItsFallbackTreeCannotBeMade) {
   bool broken = false;

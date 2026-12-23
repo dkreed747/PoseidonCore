@@ -4,9 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
-#include <functional>
 #include <map>
-#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -34,7 +32,6 @@ class Store {
     std::string text;  // from `read`, empty: it is there, and cannot be read
     std::string over;  // the hash of the hand-written file a client saved it over, if any
     Namer namer = Namer::Client;
-    bool shut = false;  // from `read`: it could not be opened or read through, but may be whole
   };
   Store() = default;
   Store(const Store&) = delete;
@@ -45,9 +42,6 @@ class Store {
   // Keeps the text, and makes it the newest of its name, also if it was there already. Once it
   // returns, the text outlives a power cut.
   virtual void put(const Kept& kept) = 0;
-  // Forgets each that is `gone`, also one that cannot be read. Once it returns, a power cut brings
-  // none back.
-  virtual void remove(const std::function<bool(const Revision&)>& gone) = 0;
   // All there is, the oldest first.
   [[nodiscard]] virtual std::vector<Kept> read() const = 0;
 };
@@ -58,19 +52,21 @@ class Store {
 // first `put` makes the folder.
 class FolderStore : public Store {
  public:
-  explicit FolderStore(std::filesystem::path folder) : folder_{std::move(folder)} {}
+  static constexpr std::uint64_t kBytesKeptFree = 64UL << 20U;
+  static constexpr std::uint64_t kFilesKeptFree = 1000;
+
+  explicit FolderStore(std::filesystem::path folder, std::uint64_t bytes_kept_free = kBytesKeptFree)
+      : folder_{std::move(folder)}, bytes_kept_free_{bytes_kept_free} {}
   void put(const Kept& kept) override;
-  void remove(const std::function<bool(const Revision&)>& gone) override;
   [[nodiscard]] std::vector<Kept> read() const override;
 
  private:
   struct File;
   [[nodiscard]] std::vector<File> files() const;  // the highest <n> last
+  void refuse_if_full(std::size_t bytes) const;
   std::filesystem::path folder_;
+  std::uint64_t bytes_kept_free_;
 };
-
-// The most revisions a library keeps, over all names. Every start reads them all.
-inline constexpr std::size_t kMaxKept = 256;
 
 // Why a save or a delete that is well formed cannot be done now. The library is as it was.
 struct NotNow : std::runtime_error {
@@ -104,26 +100,14 @@ class MissionLibrary {
   // named by their hashes, and the name is back when the file is. A store
   // that cannot be read or written stops nothing: see report. Without a store the trees last as
   // long as this. The registry and the store must outlive it.
-  MissionLibrary(const Registry& registry, const Library& files, Store* store = nullptr);
+  MissionLibrary(const Registry& registry, const Library& files, Store* store = nullptr,
+                 const std::map<std::string, std::string>& refused_files = {});
 
   // Saves a mission file, or says every reason it cannot be. The tree is pinned: see pin. Then it
-  // must compile, in at most 64 KiB, and is the newest of its name. Of more than kMaxKept the
-  // oldest goes that nothing needs: not the newest of a name, one a tree is pinned to, or one whose
-  // key is `held`. Throws NotNow if all are needed, or this start could not read the store,
-  // and what the store throws, and then this library is as it was.
-  std::expected<Revision, std::vector<std::string>> save(std::string_view file,
-                                                         const std::set<std::string>& held = {});
-  struct Deleted {
-    std::vector<Revision> gone;
-    std::map<std::string, Revision> pinned;  // what stays, by key: a tree that is pinned to it,
-                                             // maybe one that only the store has
-  };
-  // Takes away a name and its revisions, but for those that a tree of another name is pinned to.
-  // They stay, named by their hashes. So do those in `users`: by key, a tree with edits that use
-  // it. Deletes nothing if there is no such name. Throws NotNow while `undeletable` has a
-  // reason, or a tree is pinned to a revision of it that the store cannot give back, and what the
-  // store throws: some revisions may be gone then.
-  Deleted remove(const std::string& name, const std::multimap<std::string, Revision>& users = {});
+  // must compile, in at most 64 KiB, and is the newest of its name. Throws what the
+  // store throws, and then this library is as it was.
+  std::expected<Revision, std::vector<std::string>> save(std::string_view file);
+  bool remove(const std::string& name);
   // Whether there is a store, so that what is saved outlives the Core.
   [[nodiscard]] bool keeps() const { return store_ != nullptr; }
   // Makes each node that names a subtree name one revision of it: the newest for a bare name, and
@@ -141,6 +125,7 @@ class MissionLibrary {
   // Why this name cannot be deleted before the Core starts again, or nothing: a hand-written file
   // has or uses it, or this start could not read the store.
   [[nodiscard]] std::string undeletable(const std::string& name) const;
+  [[nodiscard]] bool deleted(const std::string& name) const { return deleted_.contains(name); }
   // Whether the bare name means this revision.
   [[nodiscard]] bool newest(const Revision& revision) const;
   // Whether it is what the hand-written file of its name holds.
@@ -151,6 +136,7 @@ class MissionLibrary {
   [[nodiscard]] const TreeDef* find(const std::string& type) const;
   // The mission file of a revision that `save` returned, byte for byte what its hash is of.
   [[nodiscard]] const std::string& file(const Revision& revision) const;
+  [[nodiscard]] const std::string* file(const std::string& hash) const;
   // What the constructor left out, could not do, or did in place of what was the newest.
   [[nodiscard]] const std::vector<std::string>& report() const { return report_; }
 
@@ -168,16 +154,6 @@ class MissionLibrary {
   void read_store();
   void take(const Library& files, const std::string& name, std::set<std::string>& seen);
   void add(const Saved& saved);
-  void drop(const Revision& revision);
-  // By the key of each revision that a tree is pinned to: the trees that are.
-  [[nodiscard]] std::multimap<std::string, Revision> pinned() const;
-  // The same for what is in the store now and not here: a start left it out, or did not find it.
-  // Throws NotNow if one is shut, as its pins are not known.
-  [[nodiscard]] std::multimap<std::string, Revision> pinned_unseen() const;
-  // The revisions that nothing needs, the oldest first. A new one of the name `replaced` comes.
-  [[nodiscard]] std::vector<Revision> spare(const std::set<std::string>& needed,
-                                            const std::string& replaced) const;
-  void forget_spare();
 
   const Registry* registry_;
   Store* store_;
@@ -186,13 +162,13 @@ class MissionLibrary {
   std::map<std::string, std::string> files_;    // by key
   std::map<std::string, std::string> by_hand_;  // the hash of each hand-written file, by name
   std::map<std::string, std::string> used_;     // by what a hand-written file uses: its name
-  std::map<std::string, std::string> holds_;    // the hash of the tree each of them holds, by name
-  std::map<std::string, Store::Kept> stored_;   // the newest of each name in the store, by name
-  std::map<std::string, std::uint64_t> ages_;   // by key: the higher, the newer
-  std::uint64_t added_ = 0;
+  std::map<std::string, std::string> may_use_;
+  std::map<std::string, std::string> holds_;   // the hash of the tree each of them holds, by name
+  std::map<std::string, Store::Kept> stored_;  // the newest of each name in the store, by name
   // By name, newest first. An empty one is the hand-written file, if it does not compile.
   std::map<std::string, std::vector<std::string>, std::less<>> hashes_;
   std::set<std::string, std::less<>> nameless_;  // those of hashes_ whose bare name means nothing
+  std::set<std::string, std::less<>> deleted_;
   std::vector<std::string> report_;
 };
 
