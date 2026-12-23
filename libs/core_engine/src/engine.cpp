@@ -553,6 +553,11 @@ void Engine::halt(std::size_t index, StopReason why) {
   Context ctx{*this, index};
   ctx.stop(why);
   set_status(index, std::nullopt);
+  for (const Held& held : held_) {
+    if (held.node == index && held.tick == board_.slot(held.slot).tick) {
+      board_.release(held.slot);
+    }
+  }
 }
 
 void Engine::set_status(std::size_t index, std::optional<Status> status) {
