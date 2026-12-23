@@ -21,7 +21,7 @@ namespace triton = poseidon::triton::v1;
 using namespace std::chrono_literals;
 using Feed = zenoh::Subscriber<zenoh::channels::FifoHandler<zenoh::Sample>>;
 
-const std::string kName = "my-client";  // who asks. Who shares a name shares control
+const std::string kName = "my-client";  // who asks: an operator in the Core's authority file
 
 // Opens a Zenoh session to the Core that deploy/compose.yaml serves.
 zenoh::Session connect() {
@@ -172,7 +172,7 @@ triton::MissionState follow(const zenoh::Session& session, const std::string& co
   throw std::runtime_error("another mission was started");
 }
 
-// Starts a mission and follows it to its end. Returns the state it ended in.
+// Takes control, starts a mission and follows it to its end. Returns the state it ended in.
 triton::MissionState start(const zenoh::Session& session, const std::string& core,
                            const std::string& name) {
   const auto saved = missions(session, core);
@@ -183,6 +183,9 @@ triton::MissionState start(const zenoh::Session& session, const std::string& cor
   // What the Core publishes, from before the start.
   const Feed feed = session.declare_subscriber("poseidon/" + core + "/v1/status/*",
                                                zenoh::channels::FifoChannel{1024});
+  triton::SetControlRequest control;
+  control.set_holder(kName);
+  ask<triton::SetControlReply>(session, core, control);
   triton::StartMissionRequest request;
   request.set_library_id(found->library_id());
   const auto reply = ask<triton::StartMissionReply>(session, core, request);
