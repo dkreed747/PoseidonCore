@@ -13,7 +13,7 @@ package poseidon.triton.v1;
 
 import "google/protobuf/descriptor.proto";
 
-// The label on every request: the key of its operation, and what the Core takes.
+// The label on every request: the key of its operation, and the most the Core takes and sends.
 message Operation {
   // Under poseidon/<id>/v1/. Never `team` or below it: those keys are kept for the values that
   // robots share with each other (ADR 0019).
@@ -23,6 +23,9 @@ message Operation {
   // drops it.
   uint32 request_max = 2;
   reserved 3, 4;  // what the operation needs of a slow link (#131)
+  // In bytes, of the whole reply, errors too. The `message` of an error that is longer ends early
+  // and says how much is left out. In the place of any other larger reply comes UNSUPPORTED.
+  uint32 reply_max = 5;
 }
 extend google.protobuf.MessageOptions {
   Operation operation = 50000;
@@ -53,6 +56,8 @@ enum ResultCode {
   RESULT_CODE_BUSY = 6;
   RESULT_CODE_NOT_WRITABLE = 7;  // the library cannot be changed so. `message` says what to do
   RESULT_CODE_WRONG_KIND = 8;    // not sent any more: a subtree can start
+  // The request was carried out, but its reply is larger than `reply_max`. `message` has both
+  // sizes.
   RESULT_CODE_UNSUPPORTED = 9;
   RESULT_CODE_INTERNAL = 10;
   RESULT_CODE_PERMISSION_DENIED = 11;  // for who holds control. `message` says who that is
@@ -69,6 +74,7 @@ message GetIdentityRequest {
   option (operation) = {
     key: "catalog/identity"
     request_max: 256
+    reply_max: 256
   };
   RequestHeader header = 1;
 }
@@ -89,6 +95,7 @@ message ListNodesRequest {
   option (operation) = {
     key: "catalog/nodes"
     request_max: 256
+    reply_max: 1048576
   };
   RequestHeader header = 1;
 }
@@ -145,6 +152,7 @@ message ListTypesRequest {
   option (operation) = {
     key: "catalog/types"
     request_max: 256
+    reply_max: 1048576
   };
   RequestHeader header = 1;
 }
@@ -189,6 +197,7 @@ message ListSavedTreesRequest {
   option (operation) = {
     key: "library/list"
     request_max: 256
+    reply_max: 1048576
   };
   RequestHeader header = 1;
 }
@@ -230,6 +239,7 @@ message SaveTreeRequest {
   option (operation) = {
     key: "library/save"
     request_max: 65600
+    reply_max: 65600
   };
   RequestHeader header = 1;
   string file = 2;  // the text of a mission file, as yaml.hpp describes it. At most 64 KiB,
@@ -251,6 +261,7 @@ message DeleteTreeRequest {
   option (operation) = {
     key: "library/delete"
     request_max: 256
+    reply_max: 1048576
   };
   RequestHeader header = 1;
   string name = 2;
@@ -272,6 +283,7 @@ message GetSavedTreeRequest {
   option (operation) = {
     key: "library/get"
     request_max: 256
+    reply_max: 1048640
   };
   RequestHeader header = 1;
   bytes hash = 2;
@@ -338,6 +350,7 @@ message GetTreeRequest {
   option (operation) = {
     key: "tree/get"
     request_max: 256
+    reply_max: 8388608
   };
   RequestHeader header = 1;
   uint32 library_id = 2;
@@ -401,6 +414,7 @@ message EditTreeRequest {
   option (operation) = {
     key: "tree/edit"
     request_max: 1048576
+    reply_max: 131072
   };
   RequestHeader header = 1;
   uint32 library_id = 2;
@@ -445,6 +459,7 @@ message SetControlRequest {
   option (operation) = {
     key: "authority/control"
     request_max: 256
+    reply_max: 512
   };
   RequestHeader header = 1;
   string holder = 2;  // the principal to hold control from now on. Empty: nobody
@@ -459,6 +474,7 @@ message RenewControlRequest {
   option (operation) = {
     key: "authority/renew"
     request_max: 256
+    reply_max: 512
   };
   RequestHeader header = 1;
 }
@@ -498,6 +514,7 @@ message StartMissionRequest {
   option (operation) = {
     key: "execution/start"
     request_max: 65600
+    reply_max: 65600
   };
   RequestHeader header = 1;
   uint32 library_id = 2;
@@ -515,6 +532,7 @@ message StopMissionRequest {
   option (operation) = {
     key: "execution/stop"
     request_max: 256
+    reply_max: 256
   };
   RequestHeader header = 1;
 }
@@ -526,6 +544,7 @@ message GetMissionStateRequest {
   option (operation) = {
     key: "execution/state"
     request_max: 256
+    reply_max: 8388608
   };
   RequestHeader header = 1;
 }

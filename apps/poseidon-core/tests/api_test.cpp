@@ -1016,6 +1016,25 @@ TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
   EXPECT_LT(change.revision(), 16);
 }
 
+TEST_F(ApiTest, SaysHowManyMoreFaultsAnEditHasThanItsReplyHolds) {
+  msg::EditOp insert;
+  insert.mutable_insert()->set_parent("1");
+  msg::NodeDefinition& many = *insert.mutable_insert()->mutable_node();
+  many.set_type("Sequence");
+  constexpr int kFaults = 5000;
+  for (int node = 0; node < kFaults; ++node) {
+    many.add_children()->set_type("Nowhere" + std::string(100, 'x'));
+  }
+  const auto refused = edit(library_id("route"), {insert}, 1);
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_LE(refused.ByteSizeLong(), 131072);
+  const std::string& message = refused.header().message();
+  const auto told = std::ranges::count(message, '\n') - 1;
+  EXPECT_GT(told, 500);
+  EXPECT_TRUE(message.ends_with(std::format("\nand {} more\n", kFaults - told)))
+      << message.substr(message.size() - 200);
+}
+
 // A request larger than its operation takes is refused before it is read, whoever sends it, and the
 // mission flies on. A Core that read one of 139 MB took longer than its watchdog waits.
 TEST_F(ApiTest, RefusesALargeRequestWithoutReadingIt) {

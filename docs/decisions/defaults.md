@@ -16,6 +16,7 @@ Devon confirmed on Dec 22, 2026 are under "Small calls" in the ADRs.
 | Where a robot's links stand in the platform file | Under `links`, by name, each with its `type` | At the top beside the Ios, where a link and an Io could have one name |
 | A `$key` as a start's argument, such as `center=$nav.position` | Refused: an argument is a value. A key is read again at each tick, so "here" would move with the vehicle | Taken, as a node that uses a subtree may |
 | The size of a start, with its arguments | 64 KiB, as a save, also when every field is written out. A list of about 2,000 points | 256 bytes, as before (ADR 0012, S5), which is too few for a list |
+| The largest reply of each operation | 8 MiB for a tree and the mission's state, 1 MiB for a list, the catalog and a file, 128 KiB for an edit, 64 KiB for a save and a start, 256 or 512 bytes for the rest. All that one edit can insert fits, and a list has room for some 9,000 revisions | One limit for all, or pages for the long ones |
 | A start of the mission that already flies, with other arguments | Refused as busy: stop it first | It answers "already running", or flies again with the new ones |
 | Links in a headless flight | Stay closed, and the Core says so. Such a flight mostly runs as fast as the machine can, and with `real_time` it is for the bench | Open when `real_time` is set |
 | Links of the simulator that speak at once | Do not disturb each other | Both frames are lost, as on a radio without turns |

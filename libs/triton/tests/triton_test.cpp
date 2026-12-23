@@ -12,8 +12,6 @@ namespace msg = poseidon::triton::v1;
 using google::protobuf::Descriptor;
 using google::protobuf::FileDescriptor;
 
-// These read the file's descriptors, so an operation or an enum added later is held to the same
-// rules without a change here.
 TEST(Triton, EveryRequestHasItsLabelItsHeaderAndItsReply) {
   const FileDescriptor& file = *msg::RequestHeader::descriptor()->file();
   std::set<std::string> keys;
@@ -29,7 +27,6 @@ TEST(Triton, EveryRequestHasItsLabelItsHeaderAndItsReply) {
     EXPECT_EQ(header->name(), "header") << name;
     ASSERT_NE(header->message_type(), nullptr) << name;
     EXPECT_EQ(header->message_type()->name(), request ? "RequestHeader" : "ReplyHeader") << name;
-    // Every request has its reply, so a client can always be told what happened.
     const std::string stem = name.substr(0, name.size() - (request ? 7 : 5));
     EXPECT_NE(file.FindMessageTypeByName(stem + (request ? "Reply" : "Request")), nullptr) << name;
     if (request) {
@@ -38,6 +35,7 @@ TEST(Triton, EveryRequestHasItsLabelItsHeaderAndItsReply) {
       EXPECT_FALSE((label.key() + "/").starts_with("team/")) << name << ": kept for shared values";
       EXPECT_FALSE(label.key().contains('*')) << name << ": would take the keys of others";
       EXPECT_GT(label.request_max(), 0) << name;
+      EXPECT_GE(label.reply_max(), 256) << name << ": too small for a refusal in words";
       EXPECT_TRUE(keys.insert(label.key()).second) << name << ": two operations on one key";
     }
   }
@@ -64,7 +62,7 @@ TEST(Triton, EnumValuesCarryTheirEnumsNameAndOnlyResultCodeGivesZeroAMeaning) {
 TEST(Triton, TheSummaryStaysSmall) {
   const Descriptor& summary = *msg::Summary::descriptor();
   for (int index = 0; index < summary.field_count(); ++index) {
-    EXPECT_LT(summary.field(index)->number(), 16) << summary.field(index)->name();  // one-byte tags
+    EXPECT_LT(summary.field(index)->number(), 16) << summary.field(index)->name();
     EXPECT_EQ(summary.field(index)->message_type(), nullptr);
   }
   msg::Summary idle;
@@ -77,7 +75,7 @@ TEST(Triton, AStopIsAFewBytes) {
   msg::StopMissionRequest stop;
   stop.mutable_header()->set_principal("station-1");
   stop.mutable_header()->set_request_id(std::string(16, 'r'));
-  EXPECT_EQ(stop.ByteSizeLong(), 31);  // one frame of an acoustic link holds it
+  EXPECT_EQ(stop.ByteSizeLong(), 31);
   msg::StopMissionRequest read;
   ASSERT_TRUE(read.ParseFromString(stop.SerializeAsString()));
   EXPECT_EQ(read.header().request_id(), stop.header().request_id());

@@ -42,6 +42,7 @@ sequenceDiagram
 | 12 | Start policy: refuse while busy. The same mission again, with the same arguments, is `NO_EFFECT`, and with others it is refused as busy. The fallback tree does not block a start, and a stop ends it | The engine can replace, and nothing asks for it yet |
 | 13 | `boot` is the Unix time the Core started | It differs after a restart with no file to keep. It goes backwards if the clock does |
 | 14 | Identity is `core: { id, name }` in the platform file, and the Core will not serve without it. Zenoh is configured by the file `$ZENOH_CONFIG` names | No platform reports an identity yet. Endpoints, mode and scouting are a deployment's business |
+| 26 | Every reply has a largest size, `reply_max`, beside the largest request in the label of its operation. One function holds them all, where a reply is sent: a long error ends with how many more there are, and `UNSUPPORTED` says that any other reply is too large | A limit for each kind of error, as the YAML reader has, would have left `expand`, `compile` and every later one to remember it. They still list every fault: the worst edit of 1 MiB we tried made 24 MB of them in half a second, on the API thread |
 
 ## Control and edits
 
