@@ -13,6 +13,7 @@
 
 #include "poseidon/core/api/nodes.hpp"
 #include "poseidon/core/api/reply.hpp"
+#include "poseidon/core/engine/utf8.hpp"
 #include "poseidon/triton/values.hpp"
 #include "poseidon/version.hpp"
 

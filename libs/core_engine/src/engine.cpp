@@ -1,9 +1,6 @@
 #include "poseidon/core/engine/engine.hpp"
 
 #include <algorithm>
-#include <array>
-#include <bit>
-#include <cstdint>
 #include <exception>
 #include <format>
 #include <iterator>
@@ -13,34 +10,10 @@
 #include <utility>
 
 #include "poseidon/core/engine/composite.hpp"
+#include "poseidon/core/engine/utf8.hpp"
 
 namespace poseidon {
 namespace {
-bool is_utf8(std::string_view bytes) {
-  while (!bytes.empty()) {
-    const auto lead = static_cast<unsigned char>(bytes.front());
-    const auto ones = static_cast<std::size_t>(std::countl_one(lead));
-    const std::size_t length = std::max<std::size_t>(ones, 1);
-    if (ones == 1 || length > 4 || length > bytes.size()) {
-      return false;
-    }
-    std::uint32_t code = lead & (0xFFU >> ones);
-    for (const char next : bytes.substr(1, length - 1)) {
-      const auto byte = static_cast<unsigned char>(next);
-      if (std::countl_one(byte) != 1) {
-        return false;
-      }
-      code = (code << 6U) | (byte & 0x3FU);
-    }
-    constexpr std::array<std::uint32_t, 5> kLeast{0, 0, 0x80, 0x800, 0x10000};
-    if (code < kLeast.at(length) || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
-      return false;
-    }
-    bytes.remove_prefix(length);
-  }
-  return true;
-}
-
 // NOLINTNEXTLINE(misc-no-recursion)
 void must_be_savable(const Value& value) {
   if (const auto* text = std::get_if<std::string>(&value); text != nullptr && !is_utf8(*text)) {
@@ -301,7 +274,7 @@ Progress Engine::progress() {
         must_be_savable(*value);
         so_far.keys.emplace(name, *value);
       } catch (...) {
-        if (!std::exchange(unsaved_key_, true)) {
+        if (unsaved_keys_.insert(name).second) {
           fault(std::format("key '{}' cannot be saved: {}", name, what()));
         }
       }
@@ -431,7 +404,7 @@ void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why) {
   started_.reset();
   wants_telemetry_ = false;
   waits_until_.reset();
-  unsaved_key_ = false;
+  unsaved_keys_.clear();
   enter(std::move(next), why);
   for (std::size_t index = 0; index < live_.size(); ++index) {
     set_status(index, live_.at(index).result);

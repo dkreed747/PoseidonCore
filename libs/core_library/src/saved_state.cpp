@@ -162,6 +162,7 @@ void SavedState::keep(Kept& kept, std::function<std::string()> text) {
     const std::scoped_lock lock{mutex_};
     kept.text = std::move(text);
     ++kept.changes;
+    kept.waiting = kept.waiting.value_or(std::chrono::steady_clock::now());
   }
   changed_.notify_all();
 }
@@ -172,14 +173,17 @@ bool SavedState::settle(Seconds patience) {
       lock, patience, [this, last = flying_.changes] { return flying_.tried >= last; });
   if (!in_time) {
     flying_.behind = true;
-    flying_.late = flying_.changes;
   }
   return in_time;
 }
 
+bool SavedState::late(const Kept& kept) const {
+  return kept.waiting && std::chrono::steady_clock::now() - *kept.waiting > patience_;
+}
+
 bool SavedState::behind() {
   const std::scoped_lock lock{mutex_};
-  return flying_.behind || starts_.behind;
+  return flying_.behind || starts_.behind || late(flying_) || late(starts_);
 }
 
 void SavedState::read_names() {
@@ -373,7 +377,9 @@ void SavedState::thread_write(Lock& lock, Kept& kept) {
                         }
                       }) != nullptr;
   lock.lock();
-  kept.behind = failed || (kept.behind && now < kept.late);
+  const bool more = kept.changes != now;
+  kept.behind = failed || (more && late(kept));
+  kept.waiting = more ? std::optional{std::chrono::steady_clock::now()} : std::nullopt;
   kept.tried = now;
   changed_.notify_all();
 }

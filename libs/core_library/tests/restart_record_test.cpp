@@ -123,6 +123,21 @@ TEST_F(RestartRecordTest, WritesNothingWhenNothingHasChanged) {
   EXPECT_FALSE(std::filesystem::exists(file));
 }
 
+TEST_F(RestartRecordTest, WritesTheSameAgainAfterAWriteThatFailed) {
+  SavedState record{folder};
+  record.keep({.phase = Phase::Mission, .name = "route"}, 0);
+  record.settle(1min);
+  std::filesystem::remove(file);
+  std::filesystem::create_directories(file / "in the way");
+  record.keep({.phase = Phase::Mission, .name = "hold"}, 0);
+  record.settle(1min);
+  EXPECT_TRUE(record.behind());
+  std::filesystem::remove_all(file);
+  record.keep({.phase = Phase::Mission, .name = "route"}, 0);
+  record.settle(1min);
+  EXPECT_EQ(text(), "0 route\n");
+}
+
 TEST_F(RestartRecordTest, WritesWhatWasKeptLastBeforeItEnds) {
   {
     SavedState record{folder};
@@ -249,6 +264,27 @@ TEST_F(RestartRecordTest, IsUpToDateAgainWhileWhatFliesKeepsChanging) {
     landed.insert(text());
   }
   EXPECT_FALSE(record.behind());
+}
+
+TEST_F(RestartRecordTest, ADiskThatHangsIsBehindThoughNobodyWaitsForIt) {
+  const std::filesystem::path draft = folder / "saving.new";
+  const std::filesystem::path gate = folder / "gate";
+  const auto comes = [](const auto& wanted) {
+    for (int tries = 0; tries < 1000 && !wanted(); ++tries) {
+      std::this_thread::sleep_for(10ms);
+    }
+    return wanted();
+  };
+  SavedState record{folder, 200ms};
+  record.keep({.phase = Phase::Mission, .name = "route"}, 0);
+  ASSERT_TRUE(record.settle(1min));
+  ASSERT_EQ(mkfifo(draft.c_str(), S_IRUSR | S_IWUSR), 0);
+  record.keep({.phase = Phase::Mission, .name = "hold"}, 0);
+  EXPECT_FALSE(record.behind());
+  EXPECT_TRUE(comes([&] { return record.behind(); }));
+  std::filesystem::rename(draft, gate);
+  const std::fstream freed{gate};
+  EXPECT_TRUE(comes([&] { return !record.behind(); }));
 }
 
 TEST_F(RestartRecordTest, TriesOnceMoreWhenItEnds) {

@@ -11,7 +11,6 @@
 namespace poseidon::api {
 namespace msg = triton::v1;
 
-bool is_utf8(const std::string& text);
 std::string as_utf8(std::string text);
 
 inline void refuse(msg::ReplyHeader& header, msg::ResultCode code, const std::string& message) {

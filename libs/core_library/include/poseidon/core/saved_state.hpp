@@ -84,7 +84,7 @@ class SavedState {
     std::function<std::string()> text;
     std::uint64_t changes = 0;
     std::uint64_t tried = 0;
-    std::uint64_t late = 0;
+    std::optional<std::chrono::steady_clock::time_point> waiting = std::nullopt;
     std::optional<std::string> written = std::nullopt;
     bool behind = false;
   };
@@ -92,6 +92,7 @@ class SavedState {
   void read_interrupted();
   void read_names();
   void keep(Kept& kept, std::function<std::string()> text);
+  [[nodiscard]] bool late(const Kept& kept) const;
   void ask(std::string_view slow, Job wanted);
   [[nodiscard]] std::optional<SavedFiles::Names::mapped_type> known_as(
       const std::string& name) const;
