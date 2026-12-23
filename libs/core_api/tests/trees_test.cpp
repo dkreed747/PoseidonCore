@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -70,11 +69,8 @@ Registry nodes() {
 
 struct MemoryStore : Store {
   void put(const Kept& next) override {
-    remove([&next](const Revision& tree) { return tree == next.revision; });
+    std::erase_if(kept, [&next](const Kept& one) { return one.revision == next.revision; });
     kept.push_back(next);
-  }
-  void remove(const std::function<bool(const Revision&)>& gone) override {
-    std::erase_if(kept, [&gone](const Kept& one) { return gone(one.revision); });
   }
   [[nodiscard]] std::vector<Kept> read() const override { return kept; }
   std::vector<Kept> kept;
@@ -598,19 +594,6 @@ TEST_F(TreesTest, KeepsTheEditsOfSoManyMissionsAndRefusesAnotherOne) {
   EXPECT_TRUE(edit_one(api::kMaxEdited)) << reply.header().message();
 }
 
-// A start left it out, so it is in no list: the client gets its name and hash.
-TEST_F(TreesTest, ADeleteNamesTheTreeThatOnlyTheStoreHas) {
-  save("tree: Two\nroot: { type: Leg }\n", 0);
-  const Revision two = library.list()[0];
-  const Revision lost{.name = "lost", .hash = std::string(32, 'x')};
-  store.kept.push_back({.revision = lost, .text = "root: { type: " + two.key() + " }", .over = {}});
-  const auto deleted = erase("Two");
-  ASSERT_EQ(deleted.kept_size(), 1);
-  EXPECT_EQ(deleted.kept(0).pinned_by().name(), "lost");
-  EXPECT_EQ(deleted.kept(0).pinned_by().hash(), lost.hash);
-  EXPECT_EQ(deleted.kept(0).pinned_by().library_id(), 0);
-}
-
 TEST_F(TreesTest, DeletesANameWithItsEditsButNotWhileItFlies) {
   edit_it();
   EXPECT_EQ(erase("route", mission).header().code(), msg::RESULT_CODE_BUSY);
@@ -620,12 +603,11 @@ TEST_F(TreesTest, DeletesANameWithItsEditsButNotWhileItFlies) {
   EXPECT_EQ(deleted.header().code(), msg::RESULT_CODE_OK);
   ASSERT_EQ(deleted.deleted_size(), 1);
   EXPECT_EQ(deleted.deleted(0).revision(), 2);
-  EXPECT_EQ(deleted.kept_size(), 0);
+  EXPECT_TRUE(deleted.deleted(0).newest());
   EXPECT_EQ(erase("route").header().message(),
             "no saved tree has the name 'route'. A delete takes a bare name, and deletes all its "
             "revisions");
 
-  // Its library ID and its hash are of nothing now.
   msg::ReplyHeader refusal;
   EXPECT_FALSE(trees.draft(mission, refusal));
   EXPECT_EQ(refusal.code(), msg::RESULT_CODE_NOT_FOUND);
@@ -633,7 +615,7 @@ TEST_F(TreesTest, DeletesANameWithItsEditsButNotWhileItFlies) {
   request.set_hash(deleted.deleted(0).hash());
   msg::GetSavedTreeReply got;
   trees.file(request, got);
-  EXPECT_EQ(got.header().code(), msg::RESULT_CODE_NOT_FOUND);
+  EXPECT_TRUE(got.file().contains("tree: route"));
   // Saved again, it is the same revision under the same ID, without the edits.
   const std::uint32_t before = mission;
   save(0);
@@ -641,72 +623,17 @@ TEST_F(TreesTest, DeletesANameWithItsEditsButNotWhileItFlies) {
   EXPECT_EQ(revision(), 1);
 }
 
-TEST_F(TreesTest, SaysWhichRevisionStaysAndWhatIsPinnedToIt) {
-  save("tree: Two\nroot: { type: Sequence, children: [{ type: Leg }] }\n", 0);
-  const std::uint32_t user = save("tree: trip\nroot: { type: Two }\n", 0);
-  save("tree: Two\nroot: { type: Leg }\n", 0);
-  const auto deleted = erase("Two");
-  ASSERT_EQ(deleted.deleted_size(), 1);
-  EXPECT_TRUE(deleted.deleted(0).newest());
-  ASSERT_EQ(deleted.kept_size(), 1);
-  EXPECT_EQ(deleted.kept(0).tree().name(), "Two");
-  EXPECT_FALSE(deleted.kept(0).tree().newest());
-  EXPECT_EQ(deleted.kept(0).pinned_by().name(), "trip");
-  mission = user;
-  EXPECT_EQ(now().root().children_size(), 1);
-}
-
-// Only the edits name it: no saved tree is pinned to it.
-TEST_F(TreesTest, ASubtreeThatEditsUseOutlivesItsNameAndAFullLibrary) {
-  save("tree: Two\nroot: { type: Sequence, children: [{ type: Leg }] }\n", 0);
+TEST_F(TreesTest, ASubtreeThatEditsUseOutlivesItsName) {
+  const std::uint32_t two =
+      save("tree: Two\nroot: { type: Sequence, children: [{ type: Leg }] }\n", 0);
   if (const auto edit = change({}, 1, "Two")) {
     trees.keep(mission, edit->draft);
   }
-
-  const auto deleted = erase("Two");
-  EXPECT_EQ(deleted.deleted_size(), 0);
-  ASSERT_EQ(deleted.kept_size(), 1);
-  EXPECT_EQ(deleted.kept(0).pinned_by().name(), "route");
-  EXPECT_EQ(deleted.kept(0).pinned_by().revision(), 2);
-  for (int number = 0; number < 300; ++number) {
-    save(std::format("tree: other\nroot: {{ type: Say, ports: {{ text: \"{}\" }} }}\n", number), 0);
-  }
-  EXPECT_TRUE(add_legs({"1"})) << reply.header().message();
-
-  save(0);  // drops the edits, so nothing needs it
   EXPECT_EQ(erase("Two").deleted_size(), 1);
-}
-
-// The library keeps 256. What flies and what has edits is not what makes room.
-TEST_F(TreesTest, AFullLibraryKeepsWhatFliesAndWhatHasEdits) {
-  const std::uint32_t flying = mission;
-  const auto save_other = [this](int number, std::uint32_t flown) {
-    mission =
-        save(std::format("tree: route\nroot: {{ type: Say, ports: {{ text: \"{}\" }} }}\n", number),
-             flown);
-  };
-  save("tree: route\nroot: { type: Sequence, children: [{ type: Leg }, { type: Leg }] }\n", flying);
-  mission = 2;
-  edit_it();
-  ASSERT_EQ(revision(), 2);
-  save_other(0, flying);
-  const std::uint32_t third = mission;
-  for (int number = 1; number < 300; ++number) {
-    save_other(number, flying);
-  }
-  EXPECT_EQ(library.list().size(), kMaxKept);
   msg::ReplyHeader refusal;
-  EXPECT_TRUE(trees.draft(flying, refusal));
-  EXPECT_TRUE(trees.draft(2, refusal));
-  EXPECT_FALSE(trees.draft(third, refusal));
-  // The save that needs the room says what went.
-  msg::SaveTreeRequest request;
-  request.set_file("poseidon: 1\ntree: route\nroot: { type: Leg }\n");
-  msg::SaveTreeReply saved;
-  trees.save(request, saved, flying);
-  ASSERT_EQ(saved.deleted_size(), 1);
-  EXPECT_GT(saved.deleted(0).library_id(), third);
-  EXPECT_FALSE(trees.draft(saved.deleted(0).library_id(), refusal));
+  EXPECT_FALSE(trees.draft(two, refusal));
+  EXPECT_EQ(refusal.code(), msg::RESULT_CODE_NOT_FOUND);
+  EXPECT_TRUE(add_legs({"1"})) << reply.header().message();
 }
 
 }  // namespace
