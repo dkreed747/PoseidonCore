@@ -1219,12 +1219,18 @@ TEST_F(EngineTest, TheSizeOfAMissionCountsItsFaults) {
     return whole ? std::vector<std::string>{} : whole.error();
   };
   TreeDef unbound{.name = "test", .keys = {}, .root = node("Any")};
-  TreeDef misnamed = unbound;
+  TreeDef doubled = unbound;
   for (int fault = 0; fault < 9000; ++fault) {
     unbound.root.ports.emplace(std::to_string(fault), Ref{"#" + longest});
-    misnamed.keys.emplace(std::format("#{}{}", fault, longest), Type::Int);
+    const std::string name = std::to_string(fault) + longest;
+    doubled.keys.emplace(name, Type::Int);
+    doubled.interface.push_back({.name = name,
+                                 .direction = Port::Direction::In,
+                                 .type = Type::Int,
+                                 .description = "",
+                                 .fallback = {}});
   }
-  for (const TreeDef& mission : {unbound, misnamed}) {
+  for (const TreeDef& mission : {unbound, doubled}) {
     const std::vector<std::string> faults = faults_of(mission);
     std::size_t size = 0;
     for (const std::string& fault : faults) {
@@ -1430,26 +1436,43 @@ TEST_F(EngineTest, AFailedMissionHandsOverToTheFallbackTree) {
 // What a restarted Core does: the fallback tree, for a mission it knows by its name. However long
 // that flies, the restart still counts. A new mission has a count of its own.
 TEST_F(EngineTest, FliesTheFallbackTreeOnItsOwnWhenNothingRuns) {
-  EXPECT_FALSE(engine.fall_back("lost", 1));  // there is none
+  EXPECT_FALSE(engine.fall_back({.name = "lost", .restarts = 1}));
   engine.set_fallback(compiled(go_to(0.3)));
   start(go_to(5));
   EXPECT_EQ(tick(), Status::Running);
-  EXPECT_FALSE(engine.fall_back("lost", 1));  // a mission is flying
+  EXPECT_FALSE(engine.fall_back({.name = "lost", .restarts = 1}));
   engine.stop();
-  EXPECT_TRUE(engine.fall_back("lost", 1));
+  EXPECT_TRUE(engine.fall_back({.name = "lost", .restarts = 1}));
   EXPECT_EQ(run(), Status::Success);
   EXPECT_EQ(seen<PhaseChanged>().at(2).cause, Cause::Restart);
   EXPECT_FALSE(engine.active());  // and nothing follows it
 
   engine.set_fallback(compiled(fixed("running")));
-  EXPECT_TRUE(engine.fall_back("lost", 2));
+  EXPECT_TRUE(engine.fall_back({.name = "lost", .restarts = 2, .hash = "three"}));
   EXPECT_EQ(run(200), Status::Running);
-  EXPECT_EQ(engine.mission(), (Mission{Phase::Recovery, "lost", 2}));
+  EXPECT_EQ(engine.mission(), (Mission{Phase::Recovery, "lost", 2, "three"}));
   start(go_to(5));
   EXPECT_FALSE(engine.start({}, true));  // no tree is no mission
   EXPECT_EQ(engine.mission(), (Mission{Phase::Mission, "test", 0}));
   engine.stop();
   EXPECT_EQ(engine.mission(), Mission{});
+}
+
+TEST_F(EngineTest, KnowsWhichRevisionFliesUntilAnEditMakesItAnother) {
+  Tree saved = compiled(go_to(5));
+  saved.hash = "one";
+  engine.set_fallback(compiled(go_to(5)));
+  engine.start(saved);
+  tick();
+  EXPECT_EQ(engine.mission().hash, "one");
+  EXPECT_TRUE(engine.edit(compiled(fixed("failure"))));
+  EXPECT_EQ(engine.mission().hash, "");
+  engine.stop();
+  saved = compiled(fixed("failure"));
+  saved.hash = "two";
+  engine.start(saved);
+  tick();
+  EXPECT_EQ(engine.mission(), (Mission{Phase::Recovery, "test", 0, "two"}));
 }
 
 TEST_F(EngineTest, NamesTheTelemetryATreeRequiresThatHasNoValue) {
@@ -1528,7 +1551,7 @@ TEST_F(EngineTest, AMissionIsRefusedWhileItsFallbackTreeCannotBeMade) {
   EXPECT_EQ(tick(), Status::Running);  // and what flew flies on
   engine.stop();
   try {
-    engine.fall_back("lost", 1);
+    engine.fall_back({.name = "lost"});
     ADD_FAILURE();
   } catch (const std::runtime_error& error) {
     EXPECT_STREQ(error.what(),
@@ -1537,7 +1560,7 @@ TEST_F(EngineTest, AMissionIsRefusedWhileItsFallbackTreeCannotBeMade) {
   }
   EXPECT_EQ(engine.mission(), Mission{});
   broken = false;
-  EXPECT_TRUE(engine.fall_back("lost", 1));
+  EXPECT_TRUE(engine.fall_back({.name = "lost"}));
 }
 
 // A device that one node at a time can hold, taken in a constructor: a stop frees it.
@@ -1556,7 +1579,7 @@ TEST_F(EngineTest, TheNodesOfATreeAreGoneOnceTheEngineIsIdle) {
          return std::make_unique<Holder>(device);
        }});
   engine.set_fallback(compiled(node("Holder")));
-  EXPECT_TRUE(engine.fall_back("lost", 1));
+  EXPECT_TRUE(engine.fall_back({.name = "lost"}));
   EXPECT_EQ(tick(), Status::Running);
   EXPECT_THROW(start(go_to(5)), std::runtime_error);  // it flies on, and still holds the device
   EXPECT_EQ(engine.mission().phase, Phase::Recovery);

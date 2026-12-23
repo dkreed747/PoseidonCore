@@ -311,7 +311,8 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   Io that it leaves out.
 - The same file holds the Core's own settings under `core:`. `fallback` names the mission file,
   beside it, that takes over when the mission fails. `max_seconds` is the longest a mission may
-  run.
+  run, above 0. Without it a mission has no limit. One file can serve both a headless flight and a
+  Core that serves the API: each says at its start which settings only the other one uses.
 - `track` under `core:` lists the telemetry keys that `poseidon-core <mission.yaml> <track.csv>`
   records every tick: `track: [nav.position, nav.depth]`. A key is a number, a bool,
   written 0 or 1, or a struct of them with a column per field, at any depth: `nav.position.north`.
@@ -319,7 +320,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   A key's cells are empty while it has no value or one past its max age, and the Core
   names each key that had none in the whole flight. Without `track` the
   track has the time and the running behavior only, the Core says so, and `demo/plot.py` has no
-  position to draw. A Core that serves the API ignores it.
+  position to draw.
 - `real_time: true` under `core:` has `poseidon-core <mission.yaml> <track.csv> <platform.yaml>`
   tick ten times a second by the clock, as a Core that serves the API always does. Set it when an Io
   has a thread of its own, such as one for a real device: without it the ticks run as fast as the

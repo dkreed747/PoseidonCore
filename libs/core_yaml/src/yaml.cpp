@@ -268,6 +268,11 @@ class Parser {
 
   // Calls visit(field, value) for each entry of a map. YAML lets a field repeat. A tree does not.
   void each(const YAML::Node& yaml, const std::string& what, const auto& visit) {
+    each(yaml, what, "", visit);
+  }
+
+  void each(const YAML::Node& yaml, const std::string& what, std::string_view kind,
+            const auto& visit) {
     if (!yaml.IsMap()) {
       fail(yaml, what + "is not a map");
       return;
@@ -277,6 +282,9 @@ class Parser {
     for (const auto& entry : yaml) {
       budget_.spend(entry.first.Scalar().size() + entry.second.Scalar().size());
       const auto field = entry.first.as<std::string>("");
+      if (!kind.empty() && !named(kind, field, entry.first)) {
+        continue;
+      }
       if (seen.insert(field).second) {
         visit(field, entry.second);
       } else {
@@ -331,17 +339,24 @@ class Parser {
     return role;
   }
 
-  void refuse_peer_name(std::string_view kind, const std::string& name, const YAML::Node& where) {
+  bool named(std::string_view kind, const std::string& name, const YAML::Node& where) {
+    std::string plain = name;
+    std::ranges::replace(plain, '.', '_');
+    if (!is_name(plain)) {
+      fail(where, "a port or key has a bad name: it is 1 to 64 letters, digits, '_', '-' and '.'");
+      return false;
+    }
     if (name.starts_with(kPeer)) {
       fail(where, std::format("{} '{}' starts with '{}', which names a key of another robot", kind,
                               name, kPeer));
+      return false;
     }
+    return true;
   }
 
   std::map<std::string, Type, std::less<>> keys(const YAML::Node& yaml) {
     std::map<std::string, Type, std::less<>> keys;
-    each(yaml, "blackboard ", [&](const std::string& key, const YAML::Node& type) {
-      refuse_peer_name("key", key, type);
+    each(yaml, "blackboard ", "key", [&](const std::string& key, const YAML::Node& type) {
       if (const auto known = type_from_name(type.as<std::string>(""), *types_)) {
         keys.emplace(key, *known);
       } else {
@@ -359,8 +374,7 @@ class Parser {
         fail(listed, "interface has a bad field '" + side + "'");
         return;
       }
-      each(listed, side + " ", [&](const std::string& name, const YAML::Node& spec) {
-        refuse_peer_name("port", name, spec);
+      each(listed, side + " ", "port", [&](const std::string& name, const YAML::Node& spec) {
         if (std::ranges::contains(ports, name, &Port::name)) {
           fail(spec, "port '" + name + "' is both an input and an output");
         } else if (auto made = port(side == "inputs", name, spec)) {

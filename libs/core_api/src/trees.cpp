@@ -16,26 +16,21 @@
 #include "poseidon/core/yaml.hpp"
 
 namespace poseidon::api {
-// What a mission may have, and what all the ops of one edit may add, also if a later one takes it
-// away: every op costs time while other requests wait.
 struct Room {
   std::size_t nodes = kMaxNodes;
-  std::size_t bytes = kMaxSize;  // of port bindings. No edit adds a key
+  std::size_t bytes = kMaxSize;
 };
 namespace {
-// Of a start's arguments, in bytes with every field written out: what a request may have. The tick
-// thread copies them for execution/state.
 constexpr std::size_t kMaxArguments = 65600;
 constexpr std::string_view kNoFolder =
     "this Core has no folder to save in: its platform file has no core setting 'state'";
-constexpr int kMaxOps = 256;  // in one edit, each of which walks the tree while other requests wait
+constexpr int kMaxOps = 256;
 
 std::string too_much(std::string_view whose) {
   return std::format(
       "{} at most {} nodes, {} levels and {} MiB of port bindings, subtrees written out", whose,
       kMaxNodes, kMaxDepth, kMaxSize >> 20U);
 }
-// Gives an ID to every node at or below `node`, depth first.
 void number(NodeDef& node, Draft& draft, msg::EditTreeReply& reply) {
   node.id = ++draft.last_id;
   reply.add_assigned(std::to_string(node.id));
@@ -43,7 +38,6 @@ void number(NodeDef& node, Draft& draft, msg::EditTreeReply& reply) {
     number(child, draft, reply);
   }
 }
-// Whether the tree at `node` is within kMaxDepth and fits in `room`, which it uses up.
 bool fits(const NodeDef& node, Room& room, std::size_t depth = 1) {
   const std::size_t bytes = size_of(node.ports);
   if (room.nodes == 0 || bytes > room.bytes || depth > kMaxDepth) {
@@ -54,7 +48,6 @@ bool fits(const NodeDef& node, Room& room, std::size_t depth = 1) {
   return std::ranges::all_of(
       node.children, [&room, depth](const NodeDef& child) { return fits(child, room, depth + 1); });
 }
-// The node with that path at or below `node`, or null.
 NodeDef* find(NodeDef& node, const std::string& wanted) {
   NodeDef* found = std::to_string(node.id) == wanted ? &node : nullptr;
   for (std::size_t child = 0; found == nullptr && child < node.children.size(); ++child) {
@@ -62,7 +55,6 @@ NodeDef* find(NodeDef& node, const std::string& wanted) {
   }
   return found;
 }
-// Takes the node with that path, and all below it, out from under `node`.
 bool remove(NodeDef& node, const std::string& wanted) {
   if (std::erase_if(node.children, [&wanted](const NodeDef& child) {
         return std::to_string(child.id) == wanted;
@@ -72,7 +64,6 @@ bool remove(NodeDef& node, const std::string& wanted) {
   return std::ranges::any_of(node.children,
                              [&wanted](NodeDef& child) { return remove(child, wanted); });
 }
-// Why an op cannot name this node, which is not in the mission's own file.
 std::string missing(NodeDef& root, const std::string& path) {
   const std::string outer = path.substr(0, path.find('/'));
   const NodeDef* user = outer == path ? nullptr : find(root, outer);
@@ -172,7 +163,7 @@ void Trees::save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply,
     }
   } catch (const NotNow& full) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_WRITABLE, full.what());
-  } catch (const std::exception& error) {  // the disk is full, or gone: nothing changed
+  } catch (const std::exception& error) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_INTERNAL, error.what());
   }
 }
@@ -180,8 +171,6 @@ void Trees::save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply,
 void Trees::erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& reply,
                   std::uint32_t flying) {
   const std::string& name = request.name();
-  // What takes a new start of the Core is the longer way round, so it is said before anybody stops
-  // a mission for nothing.
   if (flying != 0 && saved_[flying - 1].tree.name == name && library_->undeletable(name).empty()) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_BUSY,
            "'" + name + "' is flying: stop it first");
@@ -209,7 +198,7 @@ void Trees::erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& r
     }
   } catch (const NotNow& error) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_WRITABLE, error.what());
-  } catch (const std::exception& error) {  // the disk failed: nothing changed
+  } catch (const std::exception& error) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_INTERNAL, error.what());
   }
 }
@@ -260,7 +249,7 @@ std::optional<Draft> Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusa
   } else if (auto whole = outline(**saved, library_->trees(), *registry_); !whole) {
     invalid(refusal, whole.error());
   } else {
-    Draft made{.def = **saved, .whole = *std::move(whole)};
+    Draft made{.def = **saved, .whole = *std::move(whole), .hash = saved_[wanted - 1].tree.hash};
     made.last_id = number(made.def.root);
     return made;
   }
@@ -289,7 +278,6 @@ void Trees::get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) co
 }
 
 namespace {
-// An edit that leaves a tree which cannot fly: it changes nothing.
 std::nullopt_t rejected(msg::EditTreeReply& reply, const std::vector<std::string>& errors) {
   invalid(*reply.mutable_header(), errors);
   reply.clear_assigned();
@@ -303,13 +291,13 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
   if (!mission) {
     return std::nullopt;
   }
-  reply.set_revision(mission->revision);  // unless the edit applies: also the one to read
+  reply.set_revision(mission->revision);
   if (request.base_revision() != mission->revision) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_STALE_REVISION,
            "the mission is at another revision");
     return std::nullopt;
   }
-  if (request.ops_size() == 0) {  // nothing to do is no new revision
+  if (request.ops_size() == 0) {
     return std::nullopt;
   }
   if (request.ops_size() > kMaxOps) {
@@ -328,10 +316,10 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
     return std::nullopt;
   }
   Draft next = *std::move(mission);
+  next.hash.clear();
   Room room;
   for (const msg::EditOp& change : request.ops()) {
     std::string wrong = apply(next, change, room, reply);
-    // At each op and not left to the compiler, so that no later op walks an oversize tree.
     if (Room most; wrong.empty() && !fits(next.def.root, most)) {
       wrong = too_much("a mission has");
     }
@@ -345,7 +333,6 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
   if (!whole) {
     return rejected(reply, whole.error());
   }
-  // engine.edit takes the same keys: those of a node taken out stay.
   whole->keys.insert(next.whole.keys.begin(), next.whole.keys.end());
   std::string added;
   for (const auto& entry : whole->keys) {
@@ -355,7 +342,6 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
   }
   next.whole = *std::move(whole);
   refuse_during_a_change(next, request.library_id(), flying);
-  // Also in flight: it is to fly again, with other arguments.
   if (const auto wrong = mistakes(next.def, library_->trees(), *registry_); !wrong.empty()) {
     return rejected(reply, wrong);
   }
@@ -421,10 +407,15 @@ std::vector<msg::PortValue> Trees::show(std::uint32_t library_id,
 
 std::expected<Tree, std::vector<std::string>> Trees::fly(const Draft& mission,
                                                          const Arguments& arguments) const {
-  return expand(mission.def, library_->trees(), *registry_, arguments).and_then([&](TreeDef def) {
-    def.keys.insert(mission.whole.keys.begin(), mission.whole.keys.end());  // of nodes edited out
-    return compile(std::move(def), *registry_);
-  });
+  return expand(mission.def, library_->trees(), *registry_, arguments)
+      .and_then([&](TreeDef def) {
+        def.keys.insert(mission.whole.keys.begin(), mission.whole.keys.end());
+        return compile(std::move(def), *registry_);
+      })
+      .transform([&mission](Tree tree) {
+        tree.hash = mission.hash;
+        return tree;
+      });
 }
 
 void Trees::keep(std::uint32_t library_id, Draft draft) {
@@ -432,8 +423,6 @@ void Trees::keep(std::uint32_t library_id, Draft draft) {
   drafts_[library_id] = std::move(draft);
 }
 
-// One op on the draft. An insert uses up `room`, before it is in the draft. Returns what is wrong
-// with it, or nothing.
 std::string Trees::apply(Draft& next, const msg::EditOp& change, Room& room,
                          msg::EditTreeReply& reply) const {
   NodeDef& root = next.def.root;
