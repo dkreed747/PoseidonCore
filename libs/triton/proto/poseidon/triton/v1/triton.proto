@@ -445,7 +445,8 @@ message SetControlReply {
 //
 // Arguments are the values of the mission's inputs, and are checked before flight: one that is
 // missing, unknown or does not fit its port is VALIDATION_FAILED, a line each in `message`, and
-// nothing starts. They hold until the mission ends, also through a live edit. A start of the
+// nothing starts. Values of another shape than their port's, as a list for a number, are told first
+// and alone. They hold until the mission ends, also through a live edit. A start of the
 // mission that runs, with other arguments, is BUSY.
 enum Outcome {
   OUTCOME_UNSPECIFIED = 0;

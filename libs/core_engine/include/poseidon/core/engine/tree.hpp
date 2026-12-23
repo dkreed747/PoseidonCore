@@ -102,10 +102,10 @@ using Arguments = std::map<std::string, Value, std::less<>>;
 // reason it cannot be. The result is for compile. A start is held to the mission's interface as a
 // use is to a subtree's, and its arguments are in the place of the ports, as literals: a value that
 // a port refuses is refused here or by compile, before flight. An output that the mission shows is
-// discarded. Inside a subtree a `$name` is one of its
-// interface ports, one of its own keys or a world key. When a use leaves out an input that has no
-// default, the input it is passed to is left out too. Each use gets its own copy of the subtree's
-// keys, named `<subtree>#<path of the use>.<key>`, without the hash.
+// a key of its own, `#found`. Inside a subtree a `$name` is one of its interface ports, one of its
+// own keys or a world key. When a use leaves out an input that has no default, the input it is
+// passed to is left out too. Each use gets its own copy of the subtree's keys, named
+// `<subtree>#<path of the use>.<key>`, without the hash.
 std::expected<TreeDef, std::vector<std::string>> expand(const TreeDef& mission,
                                                         const Library& library,
                                                         const Registry& registry,

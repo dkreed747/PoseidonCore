@@ -266,6 +266,15 @@ void Trees::get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) co
   }
 }
 
+namespace {
+// An edit that leaves a tree which cannot fly: it changes nothing.
+std::nullopt_t rejected(msg::EditTreeReply& reply, const std::vector<std::string>& errors) {
+  invalid(*reply.mutable_header(), errors);
+  reply.clear_assigned();
+  return std::nullopt;
+}
+}  // namespace
+
 std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
                                        msg::EditTreeReply& reply, std::uint32_t flying) {
   auto mission = draft(request.library_id(), *reply.mutable_header());
@@ -311,34 +320,29 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
     }
   }
   auto whole = outline(next.def, library_->trees(), *registry_);
-  std::vector<std::string> wrong = whole ? std::vector<std::string>{} : whole.error();
-  Tree tree;
-  bool new_keys = false;
-  if (whole) {
-    // engine.edit takes the same keys: those of a node taken out stay.
-    whole->keys.insert(next.whole.keys.begin(), next.whole.keys.end());
-    new_keys = whole->keys != next.whole.keys;
-    next.whole = *std::move(whole);
-    if (request.library_id() != flying) {
-      wrong = mistakes(next.def, library_->trees(), *registry_);
-    } else if (auto flown = fly(next, started_)) {
-      tree = *std::move(flown);
-    } else {
-      wrong = std::move(flown.error());
-    }
+  if (!whole) {
+    return rejected(reply, whole.error());
   }
-  if (!wrong.empty()) {
-    invalid(*reply.mutable_header(), wrong);
-  } else if (new_keys) {
+  // engine.edit takes the same keys: those of a node taken out stay.
+  whole->keys.insert(next.whole.keys.begin(), next.whole.keys.end());
+  const bool new_keys = whole->keys != next.whole.keys;
+  next.whole = *std::move(whole);
+  // Also in flight: it is to fly again, with other arguments.
+  if (const auto wrong = mistakes(next.def, library_->trees(), *registry_); !wrong.empty()) {
+    return rejected(reply, wrong);
+  }
+  auto tree = request.library_id() == flying ? fly(next, started_) : Tree{};
+  if (!tree) {
+    return rejected(reply, tree.error());
+  }
+  if (new_keys) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
            "insert: a subtree with keys of its own cannot be inserted yet");
-  }
-  if (!wrong.empty() || new_keys) {
     reply.clear_assigned();
     return std::nullopt;
   }
   next.revision = saved_[request.library_id() - 1].last + 1;
-  return Edit{.draft = std::move(next), .tree = std::move(tree)};
+  return Edit{.draft = std::move(next), .tree = *std::move(tree)};
 }
 
 std::optional<Arguments> Trees::arguments(const msg::StartMissionRequest& request,
@@ -349,9 +353,9 @@ std::optional<Arguments> Trees::arguments(const msg::StartMissionRequest& reques
   for (const msg::PortValue& sent : request.arguments()) {
     auto value = nodes_.read(mission, sent.port(), sent.value());
     if (!value) {
-      wrong.push_back(std::move(value.error()));
+      wrong.push_back(std::format("input '{}' {}", sent.port(), value.error()));
     } else if (!arguments.emplace(sent.port(), *std::move(value)).second) {
-      wrong.push_back("port '" + sent.port() + "' is given twice");
+      wrong.push_back("input '" + sent.port() + "' is given twice");
     }
   }
   std::size_t size = 0;

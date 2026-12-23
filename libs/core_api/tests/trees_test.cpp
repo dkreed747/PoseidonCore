@@ -37,6 +37,10 @@ struct Say : Action {
   In<std::string> text{this, "text", "", std::string{}};
 };
 
+struct Wait : Action {
+  Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
+  In<double> seconds{this, "seconds", "", 0.0};
+};
 struct Spot {
   double x = 0;
   double y = 0;
@@ -53,6 +57,7 @@ Registry nodes() {
   add_composites(registry);
   registry.add<Leg>("Leg", "");
   registry.add<Say>("Say", "");
+  registry.add<Wait>("Wait", "");
   registry.add<Visit>("Visit", "");
   return registry;
 }
@@ -235,40 +240,45 @@ TEST_F(TreesTest, RefusesASmallEditWhoseSubtreesAreTooLarge) {
 // to what a save is.
 TEST_F(TreesTest, AnEditOfAMissionWithInputsKeepsItsArguments) {
   mission = save(
-      "tree: call\ninterface: { inputs: { text: string, again: { type: string, default: b } } }\n"
+      "tree: call\ninterface: { inputs: { text: string, again: { type: string, default: b }, "
+      "n: { type: int, default: 1 } } }\n"
       "root: { type: Sequence, children: [{ type: Say, ports: { text: $text } }] }\n",
       0);
-  EXPECT_EQ(now().interface_size(), 2);
+  EXPECT_EQ(now().interface_size(), 3);
   EXPECT_EQ(now().interface(0).fallback_case(), msg::PortSpec::FALLBACK_NOT_SET);
   EXPECT_EQ(now().interface(1).name(), "again");
   EXPECT_EQ(now().interface(1).default_value().string_value(), "b");
   EXPECT_EQ(now().root().children(0).ports(0).key(), "text");
-  const auto say = [this](const std::string& key) {
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  const auto insert = [this](const std::string& type, const std::string& port,
+                             const std::string& key) {
     msg::EditTreeRequest request;
     request.set_library_id(mission);
     request.set_base_revision(revision());
-    msg::InsertNode& insert = *request.add_ops()->mutable_insert();
-    insert.set_parent("1");
-    insert.set_position(9);
-    insert.mutable_node()->set_type("Say");
-    msg::PortBinding& text = *insert.mutable_node()->add_ports();
-    text.set_port("text");
-    text.set_key(key);
+    msg::InsertNode& node = *request.add_ops()->mutable_insert();
+    node.set_parent("1");
+    node.set_position(9);
+    node.mutable_node()->set_type(type);
+    msg::PortBinding& bound = *node.mutable_node()->add_ports();
+    bound.set_port(port);
+    bound.set_key(key);
     reply.Clear();
     return trees.edit(request, reply, flown);
   };
-  const auto ground = say("again");
+  const auto ground = insert("Say", "text", "again");
   if (!ground) {
     FAIL() << reply.header().message();
   }
   EXPECT_TRUE(ground->tree.nodes.empty());
   trees.keep(mission, ground->draft);
-  EXPECT_FALSE(say("nothing"));
+  EXPECT_FALSE(insert("Say", "text", "nothing"));
   EXPECT_NE(reply.header().message().find("needs key 'nothing'"), std::string::npos);
 
   trees.started({{"text", "a"}});
   flown = mission;
-  const auto live = say("text");
+  // The number would fit as a literal, and then the mission could not be saved or edited later.
+  EXPECT_FALSE(insert("Wait", "seconds", "n"));
+  const auto live = insert("Say", "text", "text");
   if (!live) {
     FAIL() << reply.header().message();
   }
@@ -340,7 +350,7 @@ TEST_F(TreesTest, ReadsArgumentsByTheirPorts) {
   spots.mutable_value()->set_bool_value(true);
   EXPECT_FALSE(trees.arguments(request, refusal));
   EXPECT_EQ(refusal.code(), msg::RESULT_CODE_VALIDATION_FAILED);
-  EXPECT_EQ(refusal.message().find("port 'spots' "), 0);
+  EXPECT_EQ(refusal.message().find("input 'spots' "), 0);
 }
 
 // The mission names the subtree by its hash, so an edit changes only what the mission says of it.

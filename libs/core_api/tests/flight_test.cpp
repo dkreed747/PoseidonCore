@@ -123,6 +123,11 @@ TEST_F(FlightTest, RefusesASecondStartWithOtherArguments) {
   flight.show(now);
   ASSERT_EQ(now.arguments_size(), 1);
   EXPECT_EQ(now.arguments(0).value().float_value(), 2);
+
+  engine.stop();
+  EXPECT_EQ(start(3).effect, msg::OUTCOME_APPLIED);
+  flight.show(now);
+  EXPECT_EQ(now.arguments(now.arguments_size() - 1).value().float_value(), 3);
 }
 
 TEST_F(FlightTest, TellsALateClientEachNodesLastStatus) {

@@ -409,11 +409,11 @@ struct ApiSide {
     if (!mission) {
       return std::nullopt;
     }
+    reply.set_revision(mission->revision);
     auto arguments = trees.arguments(request, *reply.mutable_header());
     if (!arguments) {
       return std::nullopt;
     }
-    reply.set_revision(mission->revision);
     auto tree = trees.fly(*mission, *arguments);
     if (!tree) {
       invalid(*reply.mutable_header(), tree.error());

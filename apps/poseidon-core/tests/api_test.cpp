@@ -693,6 +693,11 @@ TEST_F(ApiTest, FliesAMissionWithTheArgumentsOfItsStart) {
   EXPECT_EQ(flying.arguments(2).port(), "seconds");
   EXPECT_EQ(flying.arguments(2).value().float_value(), 2);
 
+  // Refused, so the edit below flies on with the two seconds.
+  msg::StartMissionRequest longer = request;
+  longer.mutable_arguments(2)->mutable_value()->set_float_value(500);
+  EXPECT_EQ(ask<msg::StartMissionReply>("execution/start", longer).header().code(),
+            msg::RESULT_CODE_BUSY);
   msg::PortBinding radius = speed(5);
   radius.set_port("radius");
   const auto edited = edit(request.library_id(), {set("3", radius)}, 1);

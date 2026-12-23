@@ -27,7 +27,7 @@ class Nodes {
   // what is wrong: no such port, or no such node type.
   [[nodiscard]] std::expected<Binding, std::string> read(const std::string& node,
                                                          const msg::PortBinding& sent) const;
-  // The same for a value alone.
+  // The same for a value alone. The reason does not name the port.
   [[nodiscard]] std::expected<Value, std::string> read(const std::string& node,
                                                        const std::string& port,
                                                        const msg::Value& sent) const;

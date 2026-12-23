@@ -47,7 +47,9 @@ std::expected<Binding, std::string> Nodes::read(const std::string& node,
   if (!sent.has_literal()) {
     return sent.has_key() ? Binding{Ref{.key = sent.key()}} : Binding{};
   }
-  return read(node, sent.port(), sent.literal());
+  return read(node, sent.port(), sent.literal()).transform_error([&sent](const std::string& why) {
+    return std::format("port '{}' {}", sent.port(), why);
+  });
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
@@ -59,7 +61,7 @@ std::expected<Value, std::string> Nodes::read(const std::string& node, const std
   }
   auto value = triton::from_wire(sent, *wanted);
   if (!value) {
-    return std::unexpected{std::format("port '{}' {}", port, value.error())};
+    return std::unexpected{std::move(value.error())};
   }
   // As its port holds it, with every field: what it is counted as. One that does not fit is the
   // compiler's to refuse.

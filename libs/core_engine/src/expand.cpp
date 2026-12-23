@@ -66,6 +66,13 @@ class Expander {
         if (!errors_.empty()) {  // each would come again at every node the input is passed to
           return std::unexpected{std::move(errors_)};
         }
+        for (const Port& port : mission.interface) {
+          if (port.direction == Port::Direction::Out) {  // a node of the mission may read it too
+            const Ref key{"#" + port.name};              // no key in a file has a '#'
+            made_.keys.emplace(key.key, port.type);
+            scope.at(port.name).binding = key;
+          }
+        }
       } else {
         for (const Port& port : mission.interface) {
           scope.emplace(port.name, Given{.binding = Ref{port.name}, .input = {}});
@@ -242,7 +249,7 @@ class Expander {
     for (const auto& [name, binding] : given) {
       const auto port = std::ranges::find(interface, name, &Port::name);
       const bool taken =
-          port != interface.end() && !(start && port->direction == Port::Direction::Out);
+          port != interface.end() && (!start || port->direction == Port::Direction::In);
       if (!taken) {
         errors_.push_back(start ? std::format("no input '{}'. The mission's inputs: {}", name,
                                               inputs_of(interface))

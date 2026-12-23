@@ -689,6 +689,21 @@ TEST(Mission, AStartGivesItsInputsTheirValues) {
   EXPECT_TRUE(first.ports.at("target") == Binding{there});
   EXPECT_TRUE(first.ports.at("speed") == Binding{Value{2.0}});
   EXPECT_TRUE(first.ports.at("done") == Binding{Ref{"halfway"}});  // the mission's own key
+  // What the mission shows is a key of its own too, so that a node of it can read it.
+  const TreeDef shows = *from_yaml(R"(poseidon: 1
+tree: shows
+interface: { outputs: { seen: bool } }
+root:
+  type: Sequence
+  children:
+    - { type: GoTo, ports: { target: [], done: $seen } }
+    - { type: Sequence, ports: { memory: $seen }, children: [{ type: GoTo, ports: { target: [] } }] }
+)");
+  const auto seen = expand(shows, library, registry);
+  ASSERT_TRUE(seen.has_value()) << seen.error().front();
+  EXPECT_TRUE(seen->keys.at("#seen") == Type{Type::Bool});
+  EXPECT_TRUE(seen->root.children.at(1).ports.at("memory") == Binding{Ref{"#seen"}});
+  EXPECT_TRUE(compile(*seen, registry).has_value());
   // A whole number is a float here, as everywhere.
   const auto fast = expand(leg, library, registry, {{"target", there}, {"speed", std::int64_t{3}}});
   EXPECT_TRUE(fast->root.children.at(0).ports.at("speed") == Binding{Value{3.0}});
