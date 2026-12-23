@@ -1,6 +1,7 @@
 #include "poseidon/core/engine/failure_recorder.hpp"
 
 #include <functional>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -32,7 +33,8 @@ std::size_t heap_bytes(const Value& value) {
 }
 
 std::size_t bytes_of(const Tree& tree) {
-  std::size_t bytes = sizeof(Tree) + (tree.nodes.capacity() * sizeof(Tree::Node));
+  std::size_t bytes = sizeof(Tree) + tree.name.capacity() + tree.role.capacity() +
+                      tree.hash.capacity() + (tree.nodes.capacity() * sizeof(Tree::Node));
   for (const Tree::Node& node : tree.nodes) {
     bytes += (node.ports.capacity() * sizeof(Tree::Bound)) +
              (node.children.capacity() * sizeof(std::size_t)) + node.path.capacity() +
@@ -52,6 +54,8 @@ std::size_t bytes_of(const Event& event) {
   std::size_t bytes = sizeof(Event);
   if (const auto* written = std::get_if<KeyWritten>(&event)) {
     bytes += written->key.capacity() + sizeof(Stored) + heap_bytes(written->value->value());
+  } else if (const auto* cleared = std::get_if<KeyCleared>(&event)) {
+    bytes += cleared->key.capacity();
   } else if (const auto* fault = std::get_if<Fault>(&event)) {
     bytes += fault->what.capacity();
   } else if (const auto* visited = std::get_if<Visited>(&event)) {
@@ -104,7 +108,7 @@ void Replay::take_over(std::shared_ptr<const Tree> tree) {
   std::erase_if(keys_, [](const auto& entry) {
     return entry.first.starts_with(kPeer) || entry.second.role == Slot::Role::Private;
   });
-  for (const auto& [name, type] : tree->keys) {
+  for (const auto& [name, type] : *tree->keys) {
     keys_.emplace(name, Slot{.key = telemetry(name, type, ""), .value = nullptr, .source = {}});
   }
   follow_peers_of(*tree);
@@ -140,9 +144,10 @@ void Replay::follow_peers_of(const Tree& tree) {
       }
     }
   }
-  std::erase_if(keys_, [&followed](const auto& entry) {
-    return entry.first.starts_with(kPeer) && !followed.contains(entry.first);
-  });
+  auto key = keys_.lower_bound(kPeer);
+  while (key != keys_.end() && key->first.starts_with(kPeer)) {
+    key = followed.contains(key->first) ? std::next(key) : keys_.erase(key);
+  }
 }
 
 void FailureRecorder::record(double now, const std::vector<Event>& events) {

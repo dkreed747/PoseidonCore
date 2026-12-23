@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -162,7 +163,8 @@ struct Tree {
   std::string name;  // its definition's, and so are the next two
   std::string role;
   bool wants_fallback = true;
-  std::map<std::string, Type, std::less<>> keys;
+  using Keys = std::map<std::string, Type, std::less<>>;
+  std::shared_ptr<const Keys> keys = std::make_shared<const Keys>();
   std::vector<Node> nodes;
   // NOLINTNEXTLINE(readability-redundant-member-init)
   std::string hash = {};

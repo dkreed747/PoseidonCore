@@ -214,8 +214,8 @@ void Engine::restore(const Tree& tree, std::vector<Live>& live, const Progress& 
                                             from.nodes.size(), live.size()));
   }
   for (const auto& [name, value] : from.keys) {
-    const auto key = tree.keys.find(name);
-    if (key == tree.keys.end() || !coerce(value, key->second)) {
+    const auto key = tree.keys->find(name);
+    if (key == tree.keys->end() || !coerce(value, key->second)) {
       throw std::invalid_argument("the progress has a key '" + name + "' that the tree has not");
     }
   }
@@ -244,7 +244,7 @@ Progress Engine::progress() {
     return left_;
   }
   Progress so_far;
-  for (const auto& [name, type] : tree_->keys) {
+  for (const auto& [name, type] : *tree_->keys) {
     if (const Value* value = board_.get(name)) {
       so_far.keys.emplace(name, *value);
     }
@@ -343,7 +343,7 @@ std::vector<Engine::Live> Engine::make(const Tree& tree) {
 void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why) {
   live_ = std::move(live);
   tree_ = std::make_shared<const Tree>(std::move(tree));
-  board_.open(tree_->keys);
+  board_.open(*tree_->keys);
   follow_peers();
   started_.reset();
   enter(std::move(next), why);
@@ -367,7 +367,7 @@ void Engine::enter(Mission next, Cause why) {
 }
 
 bool Engine::edit(Tree tree) {
-  if (mission_.phase != Phase::Mission || tree.nodes.empty() || tree.keys != tree_->keys ||
+  if (mission_.phase != Phase::Mission || tree.nodes.empty() || *tree.keys != *tree_->keys ||
       tree.wants_fallback != tree_->wants_fallback) {
     return false;
   }
@@ -412,6 +412,7 @@ bool Engine::edit(Tree tree) {
       live.at(*place) = std::move(live_.at(index));
     }
   }
+  tree.keys = tree_->keys;
   tree_ = std::make_shared<const Tree>(std::move(tree));
   live_ = std::move(live);
   mission_.hash = tree_->hash;

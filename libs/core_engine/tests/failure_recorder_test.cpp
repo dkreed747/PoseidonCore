@@ -332,7 +332,7 @@ TEST_F(FailureRecorderTest, KeepsFewerTicksWhereValuesAreLarge) {
   }
 }
 
-TEST_F(FailureRecorderTest, KeepsFewerTicksWhereEditsBringLargeTrees) {
+TEST_F(FailureRecorderTest, KeepsFewerTicksWhereEditsBringLargeTreesAndTheirKeysOnce) {
   const auto mission = [this](double limit) {
     return compiled(drive_after(std::vector(500, above(limit))));
   };
@@ -346,6 +346,12 @@ TEST_F(FailureRecorderTest, KeepsFewerTicksWhereEditsBringLargeTrees) {
   ASSERT_TRUE(failure());
   EXPECT_GE(failure()->ticks.size(), 3);
   EXPECT_LE(failure()->ticks.size(), 20);
+  Replay replay = failure()->before_first_tick;
+  const std::shared_ptr<const Tree::Keys> keys = replay.tree()->keys;
+  for (const FailureRecord::Tick& kept : failure()->ticks) {
+    replay.apply(kept.events);
+    EXPECT_EQ(replay.tree()->keys, keys);
+  }
 }
 
 TEST_F(FailureRecorderTest, ForgetsAStartWhoseTreeIsOverTheLimitWithTheNextTick) {

@@ -31,7 +31,7 @@ class Compiler {
     tree_.name = def.name;
     tree_.role = def.role;
     tree_.wants_fallback = def.wants_fallback;
-    tree_.keys = def.keys;
+    tree_.keys = std::make_shared<const Tree::Keys>(def.keys);
     if (!board_.open(def.keys)) {
       errors_.emplace_back("a private key has the name of a world key");
     }

@@ -204,6 +204,19 @@ std::uint64_t start_for_links(bool has_folder, const SavedState& state) {
   return state.next_start();
 }
 
+LastOfEachPeer peers_of(const Team& links, double start_of_clock) {
+  return [&links, start_of_clock](const PeerKey& wanted) {
+    std::vector<PeerValue> all;
+    for (team::Heard& heard : links.last_of({.role = wanted.role, .key = wanted.key})) {
+      all.push_back({.source = heard.source,
+                     .arrival = heard.arrival,
+                     .value = std::move(heard.value),
+                     .written = heard.written - start_of_clock});
+    }
+    return all;
+  };
+}
+
 team::MissionState state_of(Phase phase) {
   switch (phase) {
     case Phase::Idle:
@@ -378,8 +391,8 @@ class FlightClock {
     return real_time_ ? std::chrono::duration<double>{Clock::now() - begin_}.count()
                       : static_cast<double>(tick_) * kTickSeconds;
   }
-  [[nodiscard]] double since_start(double steady_seconds) const {
-    return steady_seconds - std::chrono::duration<double>{begin_.time_since_epoch()}.count();
+  [[nodiscard]] double start() const {
+    return std::chrono::duration<double>{begin_.time_since_epoch()}.count();
   }
   void wait() {
     ++tick_;
@@ -407,19 +420,6 @@ class FlightClock {
   Clock::time_point begin_ = Clock::now();
   std::int64_t tick_ = 0;
 };
-
-LastOfEachPeer peers_of(const Team& links, const FlightClock& clock) {
-  return [&links, &clock](const PeerKey& wanted) {
-    std::vector<PeerValue> all;
-    for (team::Heard& heard : links.last_of({.role = wanted.role, .key = wanted.key})) {
-      all.push_back({.source = heard.source,
-                     .arrival = heard.arrival,
-                     .value = std::move(heard.value),
-                     .written = clock.since_start(heard.written)});
-    }
-    return all;
-  };
-}
 
 std::optional<std::filesystem::path> state_folder(const Config& config, const std::string& path) {
   const auto state = config.core.find("state");
@@ -886,7 +886,7 @@ void serve(const Registry& loaded, const Library& library,
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
   FlightClock clock{/*real_time=*/true};
-  engine.set_peers(peers_of(links, clock));
+  engine.set_peers(peers_of(links, clock.start()));
   double now = 0;
   const auto put_on_record = [&] {
     state.keep(after.idle.name.empty() ? engine.mission() : after.idle, now);
