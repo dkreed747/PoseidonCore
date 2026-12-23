@@ -46,8 +46,8 @@ void check(const Capacity& capacity) {
 }  // namespace
 
 struct Team::Shared {
-  Shared(const Registry& registry, team::Self self, const Log& log, Clock clock)
-      : now{std::move(clock)}, roster{registry, std::move(self), log} {}
+  Shared(const Registry& registry, const team::Self& self, const Log& log, Clock clock)
+      : now{std::move(clock)}, roster{registry, self, log} {}
   const Clock now;
   std::mutex mutex;
   team::Roster roster;

@@ -3,7 +3,8 @@ set -eu
 core=$1
 cli=$2
 cd "$3"
-rm -rf ./*.log rf cut
+rm -rf ./*.log rf cut state?
+mkdir state1 state2
 trap 'kill -9 $(jobs -p) 2>/dev/null || true; cat ./*.log' EXIT
 
 serve() { ZENOH_CONFIG=$PWD/$1.json5 "$core" "$1.yaml" >"$1.log" 2>&1 & }

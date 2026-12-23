@@ -74,12 +74,14 @@ std::exception_ptr error_of(const std::function<void()>& run) {
 SavedState::SavedState(const std::filesystem::path& folder, Seconds patience,
                        std::uint64_t bytes_kept_free)
     : file_{folder.empty() ? std::filesystem::path{} : folder / "interrupted"},
+      starts_file_{folder / "starts"},
       patience_{patience},
       files_{folder, bytes_kept_free} {
   if (file_.empty()) {
     return;
   }
   read_interrupted();
+  read_starts();
   read_names();
   thread_ = std::jthread{[this](const std::stop_token& ended) { thread_main(ended); }};
 }
@@ -107,6 +109,22 @@ void SavedState::read_interrupted() {
   }
   interrupted_.name = mission->name;
   interrupted_.hash = mission->hash;
+}
+
+void SavedState::read_starts() {
+  if (!(std::ifstream{starts_file_} >> starts_)) {
+    starts_ = 0;
+  }
+}
+
+std::uint64_t SavedState::count_start() {
+  const std::uint64_t start = starts_ + 1;
+  {
+    const std::scoped_lock lock{mutex_};
+    uncounted_start_ = std::format("{}\n", start);
+  }
+  changed_.notify_all();
+  return start;
 }
 
 void SavedState::keep(Mission flying, double uptime) {
@@ -146,7 +164,7 @@ bool SavedState::settle(Seconds patience) {
 
 bool SavedState::behind() {
   const std::scoped_lock lock{mutex_};
-  return flying_.behind;
+  return flying_.behind || start_failed_;
 }
 
 void SavedState::read_names() {
@@ -304,21 +322,37 @@ void SavedState::ask(std::string_view slow, Job wanted) {
 
 void SavedState::thread_main(const std::stop_token& ended) {
   const auto waits = [this] {
-    return flying_.tried != flying_.changes || (job_ != nullptr && !job_->done);
+    return flying_.tried != flying_.changes || (job_ != nullptr && !job_->done) ||
+           (!uncounted_start_.empty() && !start_failed_);
   };
   Lock lock{mutex_};
   while (true) {
-    if (flying_.behind) {
+    if (flying_.behind || start_failed_) {
       changed_.wait_for(lock, ended, kRetry, waits);
     } else if (!changed_.wait(lock, ended, waits)) {
       return;
     }
     const bool last = ended.stop_requested();
+    thread_count_start(lock);
     thread_write_flying(lock);
     thread_do_job(lock);
     if (last) {
       return;
     }
+  }
+}
+
+void SavedState::thread_count_start(Lock& lock) {
+  if (uncounted_start_.empty()) {
+    return;
+  }
+  const std::string start = uncounted_start_;
+  lock.unlock();
+  const bool failed = error_of([&] { write(starts_file_, start); }) != nullptr;
+  lock.lock();
+  start_failed_ = failed;
+  if (!failed) {
+    uncounted_start_.clear();
   }
 }
 

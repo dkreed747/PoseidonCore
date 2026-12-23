@@ -44,6 +44,7 @@ class SavedState {
   [[nodiscard]] const std::string& idle_since() const { return idle_since_; }
   void keep(Mission flying, double uptime);
   void keep_idle(const std::string& why);
+  std::uint64_t count_start();
   bool settle(Seconds patience);
   [[nodiscard]] bool behind();
 
@@ -85,6 +86,7 @@ class SavedState {
   };
 
   void read_interrupted();
+  void read_starts();
   void read_names();
   void keep(std::string text);
   void ask(std::string_view slow, Job wanted);
@@ -92,10 +94,12 @@ class SavedState {
       const std::string& name) const;
 
   void thread_main(const std::stop_token& ended);
+  void thread_count_start(Lock& lock);
   void thread_write_flying(Lock& lock);
   void thread_do_job(Lock& lock);
 
   std::filesystem::path file_;
+  std::filesystem::path starts_file_;
   Seconds patience_;
   SavedFiles files_;
   SavedFiles::Names names_;
@@ -105,10 +109,13 @@ class SavedState {
   Seconds left_for_request_ = std::chrono::years{1};
   Mission interrupted_;
   std::string idle_since_;
+  std::uint64_t starts_ = 0;
 
   std::mutex mutex_;
   std::condition_variable_any changed_;
   Flying flying_;
+  std::string uncounted_start_;
+  bool start_failed_ = false;
   std::shared_ptr<Job> job_;
   std::jthread thread_;
 };

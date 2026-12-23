@@ -2,6 +2,7 @@
 #include <sys/stat.h>
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -151,6 +152,54 @@ TEST_F(RestartRecordTest, TriesAWriteThatFailedAgainUntilItSucceeds) {
   std::filesystem::remove(file);
   std::this_thread::sleep_for(1500ms);
   EXPECT_FALSE(std::filesystem::exists(file)) << "it goes on writing what it has written";
+}
+
+TEST_F(RestartRecordTest, CountsTheStartsOfACoreThatAsksForIt) {
+  {
+    const SavedState quiet{folder};
+  }
+  EXPECT_FALSE(std::filesystem::exists(folder / "starts"));
+  for (const std::uint64_t start : {1, 2, 3}) {
+    EXPECT_EQ(SavedState{folder}.count_start(), start);
+  }
+  for (const std::string damaged : {"", "many"}) {
+    std::ofstream{folder / "starts"} << damaged;
+    EXPECT_EQ(SavedState{folder}.count_start(), 1);
+    EXPECT_EQ(SavedState{folder}.count_start(), 2);
+  }
+}
+
+TEST_F(RestartRecordTest, ADiskThatRefusesTheCountOfStartsHoldsNothingUp) {
+  std::filesystem::create_directory(folder / "starts");
+  SavedState record{folder};
+  EXPECT_EQ(record.count_start(), 1);
+  record.keep({.phase = Phase::Mission, .name = "route"}, 0);
+  EXPECT_TRUE(record.settle(1min));
+  EXPECT_EQ(text(), "0 route\n");
+  EXPECT_TRUE(record.behind());
+  std::filesystem::remove(folder / "starts");
+  for (int tries = 0; tries < 1000 && record.behind(); ++tries) {
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_FALSE(record.behind());
+  EXPECT_EQ(SavedState{folder}.count_start(), 2);
+}
+
+TEST_F(RestartRecordTest, ADiskThatHangsGivesTheNumberOfThisStartAtOnce) {
+  std::ofstream{folder / "starts"} << "6\n";
+  const std::filesystem::path draft = folder / "saving.new";
+  ASSERT_EQ(mkfifo(draft.c_str(), S_IRUSR | S_IWUSR), 0);
+  SavedState record{folder};
+  const auto began = std::chrono::steady_clock::now();
+  EXPECT_EQ(record.count_start(), 7);
+  EXPECT_LT(std::chrono::steady_clock::now() - began, 500ms);
+  record.keep({.phase = Phase::Mission, .name = "route"}, 0);
+  EXPECT_FALSE(record.settle(100ms));
+  EXPECT_TRUE(record.behind());
+  const std::filesystem::path gate = folder / "gate";
+  std::filesystem::rename(draft, gate);
+  const std::fstream freed{gate};
+  EXPECT_TRUE(record.settle(1min));
 }
 
 TEST_F(RestartRecordTest, TriesOnceMoreWhenItEnds) {

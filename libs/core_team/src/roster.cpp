@@ -17,11 +17,12 @@ constexpr std::size_t kMostShared = std::numeric_limits<std::uint8_t>::max() - k
 constexpr std::size_t kFrameHead = 3;
 }  // namespace
 
-Roster::Roster(const Registry& registry, Self self, Log log)
+Roster::Roster(const Registry& registry, const Self& self, Log log)
     : number_{self.number},
-      who_{.id = self.id, .authority = 0, .name = std::move(self.name), .role = ""},
+      run_{self.run},
+      who_{.id = self.id, .authority = 0, .name = self.name, .role = ""},
       log_{std::move(log)},
-      graph_{number_, check_of(self.id)} {
+      graph_{self} {
   for (const IoManifest& platform : registry.ios()) {
     for (const auto* keys : {&platform.telemetry, &platform.commands}) {
       for (const Key& key : *keys) {
@@ -71,7 +72,7 @@ std::vector<Roster::Candidate> Roster::beacons(double now, const std::string& li
 
 std::vector<Roster::Candidate> Roster::values(double now) const {
   const auto value = [this](std::uint8_t topic, std::uint16_t sequence, double age, Bytes content) {
-    return Item{.id = ValueId{.source = number_, .run = 0, .sequence = sequence, .topic = topic},
+    return Item{.id = ValueId{.source = number_, .run = run_, .sequence = sequence, .topic = topic},
                 .age = code_age(age),
                 .part = {},
                 .content = std::move(content)};
@@ -172,11 +173,22 @@ void Roster::take_beacon(std::uint8_t from, Robot& robot, const Item& item, doub
     }
     return;
   }
-  const Stamp now{
-      .sequence = whose.sequence, .hops = item.hops, .written = sent - age_of(item.age)};
-  if (is_from(whose.source, robot, beacon->id, now, sent) &&
-      is_newer(robot, kBeaconTopic, now, sent) &&
-      graph_.take(from, item, *std::move(beacon), now.written)) {
+  const Stamp now{.run = whose.run,
+                  .sequence = whose.sequence,
+                  .hops = item.hops,
+                  .written = sent - age_of(item.age)};
+  if (!is_from(whose.source, robot, beacon->id, now, sent)) {
+    return;
+  }
+  const auto last = robot.stamps.find(kBeaconTopic);
+  const bool has_restarted = last != robot.stamps.end() && last->second.run != now.run;
+  if (!is_newer(robot, kBeaconTopic, now, sent)) {
+    return;
+  }
+  if (has_restarted) {
+    log_(std::format("robot {} has started again", whose.source));
+  }
+  if (graph_.take(from, item, *std::move(beacon), now.written)) {
     find_ways();
   }
 }
@@ -200,8 +212,10 @@ void Roster::find_ways() {
 }
 
 void Roster::take(Robot& robot, const ValueId& whose, const Item& item, double sent) {
-  const Stamp now{
-      .sequence = whose.sequence, .hops = item.hops, .written = sent - age_of(item.age)};
+  const Stamp now{.run = whose.run,
+                  .sequence = whose.sequence,
+                  .hops = item.hops,
+                  .written = sent - age_of(item.age)};
   if (whose.topic == kWhoTopic) {
     auto who = decode_who(item.content);
     if (who && is_from(whose.source, robot, check_of(who->id), now, sent) &&
@@ -213,9 +227,11 @@ void Roster::take(Robot& robot, const ValueId& whose, const Item& item, double s
   } else if (whose.topic == kTopicsTopic) {
     const auto topics = decode_topics(item.content);
     if (topics && is_newer(robot, whose.topic, now, sent)) {
+      robot.topics_run = whose.run;
       match(whose.source, robot, *topics);
     }
-  } else if (const auto known = robot.topics.find(whose.topic); known != robot.topics.end()) {
+  } else if (const auto known = robot.topics.find(whose.topic);
+             known != robot.topics.end() && robot.topics_run == whose.run) {
     auto value = unpack(item.content, own_.at(known->second).key.type);
     if (!value) {
       return;
@@ -233,13 +249,16 @@ bool Roster::is_newer(Robot& robot, std::uint8_t topic, const Stamp& now, double
   const auto [found, first] = robot.stamps.try_emplace(topic, now);
   Stamp& last = found->second;
   const auto copy = [sent](const Stamp& stamp) {
-    return Copy{.age = sent - stamp.written, .hops = stamp.hops, .sequence = stamp.sequence};
+    return Copy{.age = sent - stamp.written,
+                .hops = stamp.hops,
+                .run = stamp.run,
+                .sequence = stamp.sequence};
   };
   if (first || newer(copy(now), copy(last))) {
     last = now;
     return true;
   }
-  if (now.sequence == last.sequence && topic >= kFirstShared) {
+  if (now.run == last.run && now.sequence == last.sequence && topic >= kFirstShared) {
     last.written = std::max(last.written, now.written);
   }
   return false;
@@ -295,7 +314,6 @@ void Roster::match(std::uint8_t number, Robot& robot, const std::vector<Topic>& 
       }
     }
   }
-  robot.has_told_topics = true;
   if (robot.topics != found) {
     robot.topics = std::move(found);
     robot.values.clear();
@@ -314,7 +332,7 @@ std::vector<Heard> Roster::last_of(const Wanted& wanted, double now) {
       continue;
     }
     has_robot = true;
-    if (robot.has_told_topics && !std::ranges::contains(robot.topics | std::views::values, place)) {
+    if (robot.topics_run && !std::ranges::contains(robot.topics | std::views::values, place)) {
       say_once(std::format("{} has the role '{}' and does not share '{}'", robot.who->name,
                            wanted.role, wanted.key));
     }

@@ -272,7 +272,7 @@ TEST(Graph, BeaconsPassAlongALineOnTheSlowestLinks) {
 }
 
 TEST(Graph, ARobotThatHasSentNoBeaconIsNotReachedYet) {
-  Graph graph{1, 0};
+  Graph graph{{.number = 1, .id = {}, .name = ""}};
   graph.set_heard("rf", {{2, 0}}, 0);
   EXPECT_TRUE(graph.ways().empty());
   const Item item{.id = ValueId{.source = 2}, .part = {}, .content = {}};
@@ -282,7 +282,7 @@ TEST(Graph, ARobotThatHasSentNoBeaconIsNotReachedYet) {
 
 TEST(Graph, ABeaconThatHasCrossedAllItsLinksGoesNoFurther) {
   for (const std::uint8_t hops : {1, 2}) {
-    Graph graph{1, 0};
+    Graph graph{{.number = 1, .id = {}, .name = ""}};
     graph.set_heard("rf", {{2, 0}, {3, 0}}, 0);
     const Item item{.id = ValueId{.source = 4}, .hops = hops, .part = {}, .content = {}};
     graph.take(2, item, {}, 0);
@@ -290,6 +290,24 @@ TEST(Graph, ABeaconThatHasCrossedAllItsLinksGoesNoFurther) {
     EXPECT_EQ(items.size(), hops);
     EXPECT_EQ(items.back().hops, hops == 1 ? kHops : 1);
   }
+}
+
+TEST(Graph, TheFirstBeaconAfterAStartIsPassedOnThoughItsSequenceWasBefore) {
+  Graph graph{{.number = 1, .id = {}, .name = ""}};
+  std::vector<std::uint8_t> passed_on;
+  graph.set_heard("rf", {{2, 0}, {3, 0}}, 0);
+  for (const std::uint8_t run : {1, 1, 2}) {
+    const Item item{
+        .id = ValueId{.source = 4, .run = run, .sequence = 1}, .part = {}, .content = {}};
+    graph.take(2, item, {}, 0);
+    for (const Item& next : graph.to_send("rf", 0)) {
+      graph.sent("rf", next);
+      if (const auto& whose = std::get<ValueId>(next.id); whose.source == 4) {
+        passed_on.push_back(whose.run);
+      }
+    }
+  }
+  EXPECT_EQ(passed_on, (std::vector<std::uint8_t>{1, 2}));
 }
 
 TEST(Graph, TwoRobotsWithOneNumberAreNoticedByTheirBeaconsAlone) {

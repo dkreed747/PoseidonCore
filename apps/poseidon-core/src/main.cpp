@@ -164,7 +164,8 @@ struct Config {
 };
 
 // The links of the platform file, which speak from now on.
-Team team(const Registry& registry, const Config& config, const Identity& identity) {
+Team team(const Registry& registry, const Config& config, const Identity& identity,
+          std::uint64_t start) {
   std::int64_t number = 0;
   if (const auto found = config.core.find("number"); found != config.core.end()) {
     number = setting<std::int64_t>(*found, Type::Int);
@@ -181,7 +182,10 @@ Team team(const Registry& registry, const Config& config, const Identity& identi
   }
   return {registry,
           config.links,
-          {.number = static_cast<std::uint8_t>(number), .id = mine, .name = identity.name},
+          {.number = static_cast<std::uint8_t>(number),
+           .id = mine,
+           .name = identity.name,
+           .run = static_cast<std::uint8_t>(start)},
           [](const std::string& line) { std::cerr << line + '\n'; }};
 }
 
@@ -842,6 +846,14 @@ void serve(const Registry& loaded, const Library& library,
   const auto folder = state_folder(config, path);
   const std::chrono::duration<double> patience{std::min(watchdog.limit() / 2, 1.0)};
   SavedState state{folder.value_or(std::filesystem::path{}), patience};
+  std::uint64_t start = 0;
+  if (!config.links.empty()) {
+    if (!folder) {
+      throw std::runtime_error(
+          "links need the core setting 'state', a folder where this Core counts its starts");
+    }
+    start = state.count_start();
+  }
   const bool wait = waits(config);
   MissionLibrary missions{registry, library, folder ? &state : nullptr, refused_files};
   for (const std::string& line : missions.report()) {
@@ -856,7 +868,7 @@ void serve(const Registry& loaded, const Library& library,
           [&watchdog] { watchdog.beat_api(); },
           [&state, patience] { state.settle(patience); }};
   watchdog.beat();  // from here a start that hangs, in a link or a fallback node, is ended
-  Team links = team(registry, config, identity);
+  Team links = team(registry, config, identity, start);
   engine.set_peers(peers_of(links));
   watchdog.beat();
   Aftermath after = recover(engine, api, state, fallback, wait, patience);
@@ -888,9 +900,10 @@ void serve(const Registry& loaded, const Library& library,
     if (state.behind() != behind) {
       behind = !behind;
       const std::string what =
-          behind ? "cannot write the restart record in the 'state' folder, or not in time. The "
-                   "Core keeps trying: until it is written, a restart would not know what flies now"
-                 : "the restart record is up to date again";
+          behind
+              ? "cannot write in the 'state' folder, or not in time. The Core keeps trying: until "
+                "it can, a restart would not know what flies now, nor other robots of the restart"
+              : "the 'state' folder is up to date again";
       std::cerr << what << '\n';
       if (behind) {
         engine.fault(what);

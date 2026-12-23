@@ -83,11 +83,12 @@ Use it
 ------
 
 The platform file names each link of the robot, and says what kind it is. The rest is for your
-constructor. Every robot has a ``number`` of its own, by which the others know it:
+constructor. Every robot has a ``number`` of its own, by which the others know it,
+and a ``state`` folder, made beforehand, where it counts its starts:
 
 .. code-block:: yaml
 
-   core: { id: 7c3e1a52-4b8d-4f0e-9a61-d2f5c8b7e394, name: scout, number: 2 }
+   core: { id: 7c3e1a52-4b8d-4f0e-9a61-d2f5c8b7e394, name: scout, number: 2, state: state }
    links:
      rf: { type: modem, every: 0.5 }
      sound: { type: modem, every: 10 }
@@ -100,7 +101,8 @@ A Core that serves the API opens them, and says whom it hears:
    robot 3 is reached directly
 
 The second line means that robot 3 hears this one too. ``robot 4 is reached through robot 3`` names a robot
-that only others hear.
+that only others hear. ``robot 3 has started again`` says that its Core did, and what it said before is
+old.
 
 This page's modem reaches only its own process, so with it a Core hears nobody. With yours, more lines
 may come. Each begins with the name of the link, and the last three come once:

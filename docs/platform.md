@@ -398,7 +398,7 @@ from a plugin and that link's own settings. Trees never see them. `plugins/sim` 
 radio or a sound modem between the Cores of one machine. Two that share a `medium` hear each other.
 
 ```yaml
-core: { number: 2 }   # with its id and name. From 1 to 254, another one for each robot
+core: { number: 2, state: state }   # with its id and name. The number is from 1 to 254, another one for each robot
 links:
   rf: { type: sim, medium: /tmp/rf, range: 1500 }
   sound: { type: sim, medium: /tmp/sound, frame: 32, rate: 100, delay: 0.67, turns: 3, turn: 2 }
@@ -422,6 +422,10 @@ links:
   is reached through robot 3`, `robot 4 is reached directly`, or `robot 4 is out of reach`. Two robots of
   which only one hears the other do not reach each other directly. Values do not take these ways yet (#190).
 - Two robots with one number are named in the log, and nothing of either is read.
+- Links need the `state` folder. The Core counts its starts there, in the file `starts`, and by that count the
+  others tell a robot that started again from a message that was long on its way: `robot 3 has started again`. A disk
+  that is full or slow does not keep the links closed. If you empty the folder the count begins again,
+  which can cost the others about a second of what the robot says.
 - Every frame has the robot's name and role, and each key its plugins mark as `shared` that is younger
   than its max age, as many as fit. What does not fit goes in the next one. A key that fits in no frame
   is named once in the log, so a link with small frames carries little yet (#171).
