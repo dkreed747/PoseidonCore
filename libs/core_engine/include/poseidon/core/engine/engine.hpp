@@ -171,7 +171,6 @@ class Engine final {
     std::size_t node = 0;
     double written = 0;  // by this node: the time and the tick number
     std::uint64_t tick = 0;
-    bool stopped = false;
   };
 
   void send();  // to every Io. A throw is a fault, and the others still have theirs
@@ -185,7 +184,6 @@ class Engine final {
   Status tick_root();
   Status tick_node(std::size_t index);
   void halt(std::size_t index, StopReason why);
-  void release_stopped();
   void set_status(std::size_t index, std::optional<Status> status);
   // A node is about to write a command key. Throws std::runtime_error if it has written it in this
   // tick, or if another node has the key and runs together with this one.

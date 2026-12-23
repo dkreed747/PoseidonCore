@@ -119,6 +119,9 @@ Type              Ports            Use it to
 ``Guard``         ``condition``    Run the child only while a ``bool`` key is true
 ================  ===============  ===============================================================
 
+If ``Retry`` or ``Repeat`` starts a child again that was cut off, such as by a ``Timeout``, nobody commands for
+at least one tick in between. A drive hardly shows it, but a payload goes off and on again.
+
 Twice there and back, with a stop on the first lap:
 
 .. literalinclude:: ../../../demo/guide/patrol.yaml

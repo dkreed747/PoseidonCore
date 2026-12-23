@@ -22,9 +22,13 @@ The Core says which commands somebody commands now. What the platform does with 
    :start-after: // docs: safe
    :end-before: // docs: end safe
 
-Nobody commands a key that a flying tree has not written for its max age, nor one whose last writer was
-stopped, such as by a branch that takes over, nor any key from the first
-tick after a stop. ``get`` is null then, so an ``Io`` that uses it tests it first. Give each command a safe action of its own, and write down what it is:
+Nobody commands a key:
+
+- that a flying tree has not written for its max age,
+- whose last writer was stopped, such as by a branch that takes over,
+- from the first tick after a stop.
+
+``get`` is null then, so an ``Io`` that uses it tests it first. Give each command a safe action of its own, and write down what it is:
 to stop the vehicle, a behavior only stops writing.
 
 Every sample

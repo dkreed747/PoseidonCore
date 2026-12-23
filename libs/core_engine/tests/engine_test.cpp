@@ -722,7 +722,7 @@ TEST_F(EngineTest, ADecoratorCannotCommandWhatItsRunningChildDoes) {
   start(node("Trail", {}, {go_to(5)}));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("node 1 (Trail) cannot command key 'cmd.speed': node 2 (GoTo) has it"));
-  EXPECT_EQ(platform.speed, 1.0);
+  EXPECT_EQ(platform.speed, std::nullopt);
 }
 
 TEST_F(EngineTest, ANodeCommandsAKeyOnceATickHoweverOftenItIsRun) {
@@ -751,7 +751,7 @@ TEST_F(EngineTest, ARunningNodeKeepsItsCommandInTheTicksInWhichItWritesNothing) 
     EXPECT_EQ(tick(), Status::Running);
     EXPECT_EQ(tick(), Status::Failure);
     EXPECT_TRUE(faulted("cannot command key"));
-    EXPECT_EQ(platform.speed, 1.0);
+    EXPECT_EQ(platform.speed, std::nullopt);
   }
 }
 
@@ -774,7 +774,7 @@ TEST_F(EngineTest, ANodeLosesACommandThatIsTooOldToTheNextThatWritesIt) {
         EXPECT_EQ(tick(), Status::Running);
       }
       EXPECT_EQ(tick(), taken ? Status::Running : Status::Failure);
-      EXPECT_EQ(platform.speed, taken ? 2.0 : 1.0);
+      EXPECT_EQ(platform.speed, taken ? std::optional{2.0} : std::nullopt);
       EXPECT_EQ(faulted("cannot command key"), !taken);
       if (taken) {
         EXPECT_EQ(tick(), Status::Running);
@@ -792,7 +792,7 @@ TEST_F(EngineTest, ANodeThatWritesInEveryTickKeepsItsCommandPastTheMaxAge) {
   }
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("cannot command key"));
-  EXPECT_EQ(platform.speed, 1.0);
+  EXPECT_EQ(platform.speed, std::nullopt);
 }
 
 TEST_F(EngineTest, ANodeThatEndedHasGivenItsCommandUpInTheNextTick) {
@@ -1080,6 +1080,30 @@ TEST_F(EngineTest, ANodeStoppedInTheTickInWhichItCommandedLeavesNoCommand) {
   EXPECT_EQ(tick(), Status::Running);
   EXPECT_EQ(platform.depth, std::nullopt);
   EXPECT_EQ(platform.speed, std::nullopt);
+}
+
+TEST_F(EngineTest, ANodeStoppedAsTheMissionEndsLeavesNoCommand) {
+  for (const auto& [says, ends] :
+       {std::pair{"success", Status::Success}, {"failure", Status::Failure}}) {
+    start(node("Parallel", {{"successes", 1}, {"failures", 1}},
+               {node("Dive", {{"fails_in", 100}}), fixed(says)}));
+    EXPECT_EQ(tick(), ends);
+    EXPECT_EQ(platform.depth, std::nullopt);
+  }
+}
+
+TEST_F(EngineTest, AStoppedNodeLeavesWhatAnotherHasWrittenSince) {
+  const NodeDef over =
+      node("Sequence", {{"memory", false}}, {node("Past", {{"limit", 0.2}}), fixed("running")});
+  const NodeDef legs =
+      node("Sequence", {{"memory", false}}, {node("Drive", {{"runs", false}}), nudge(1, 1, 100)});
+  start(node("Fallback", {{"memory", false}}, {over, legs}));
+  tick();
+  EXPECT_EQ(platform.speed, 1.0);
+  tick();
+  EXPECT_EQ(platform.speed, 3.0);
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.speed, 3.0);
 }
 
 TEST_F(EngineTest, ANodeThatALiveEditTakesOutLeavesNoCommand) {

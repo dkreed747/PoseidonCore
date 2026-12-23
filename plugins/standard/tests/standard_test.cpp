@@ -178,6 +178,34 @@ TEST_F(StandardPlugin, RetryCountsAfreshEachTimeItStarts) {
   EXPECT_EQ(tick(Failure), Failure);
 }
 
+struct Lamp : Io {
+  explicit Lamp(std::vector<bool>& commanded) : commanded{&commanded} {}
+  void send(const Commands& commands) override {
+    commanded->push_back(commands.get("example.lamp") != nullptr);
+  }
+  std::vector<bool>* commanded;
+};
+
+TEST_F(StandardPlugin, ARetryOfAChildThatTimedOutHasOneTickWithoutItsCommand) {
+  std::vector<bool> commanded;
+  registry.add(IoManifest{.name = "lamp",
+                          .description = "",
+                          .telemetry = {},
+                          .commands = {command("example.lamp", Type::Bool, "", 10)},
+                          .make = [&](Ingest& /*ingest*/, const Settings& /*settings*/) {
+                            return std::make_unique<Lamp>(commanded);
+                          }});
+  Engine lit{registry};
+  lit.start(compiled(node(
+      "Retry", {{"times", times(3)}},
+      {node("Timeout", {{"seconds", 1.0}}, {node("Child", {{"flag", Ref{"example.lamp"}}})})})));
+  child.says = Running;
+  for (int second = 1; second <= 6; ++second) {
+    EXPECT_EQ(lit.tick(second), Running);
+  }
+  EXPECT_EQ(commanded, (std::vector{true, true, false, true, true, false}));
+}
+
 TEST_F(StandardPlugin, RetryAndRepeatCountAfreshAfterBeingPreempted) {
   start(preemptable(over_child("Retry", {{"times", times(2)}})));
   EXPECT_EQ(tick(Failure), Running);

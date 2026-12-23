@@ -187,9 +187,10 @@ chooses and says in its own document.
 
 - In `send`, `commands.value_or("autopilot.speed", 0.0)` is the setpoint, or 0 while nobody commands
   it. `commands.get(key)` is null then, so it needs a test before each use.
-- Nobody commands a key 1 s after a flying tree last wrote it, or once the node that wrote it last is
-  stopped, such as by a branch that takes over. And nobody commands any key from the
-  first tick after a stop, or after a tree that ended with none to follow it.
+- Nobody commands a key:
+  - 1 s after a flying tree last wrote it;
+  - once the node that wrote it last is stopped, such as by a branch that takes over;
+  - from the first tick after a stop, or after a tree that ended with none to follow it.
 - A Core that ends in order calls `send` once more, with nobody commanding. One that is killed cannot.
 - In both, each command is safe on its own. A yaw without a speed turns a vehicle whose
   `min_speed` is 0 on the spot, and a speed without a depth drives it at the surface.
