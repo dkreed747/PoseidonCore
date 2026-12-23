@@ -99,7 +99,7 @@ struct PayloadTest : testing::Test {
         registry, [this](double /*now*/, const std::vector<Event>& events) {
           for (const Event& event : events) {
             if (const auto* written = std::get_if<KeyWritten>(&event)) {
-              seen.insert_or_assign(written->key, std::get<bool>(*written->value));
+              seen.insert_or_assign(written->key, written->value->as<bool>());
             } else if (const auto* fault = std::get_if<Fault>(&event)) {
               faults.push_back(fault->what);
             }
