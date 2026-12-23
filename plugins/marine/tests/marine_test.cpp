@@ -41,10 +41,15 @@ TEST(Wrapped, IsTheSameDirectionInOneTurn) {
   EXPECT_DOUBLE_EQ(wrapped((2 * kTurn) + 1), 1);
   EXPECT_EQ(wrapped(0), 0);
   EXPECT_EQ(wrapped(kTurn), 0);
-  EXPECT_EQ(wrapped(-1e-20), 0);  // which a whole turn added to makes a whole turn
-  EXPECT_EQ(wrapped(6120 * std::numbers::pi / 180), 0);  // 17 turns, and a hair less as a double
-  EXPECT_TRUE(std::isnan(wrapped(std::nan(""))));        // no direction, and not north
 }
+
+TEST(Wrapped, StaysBelowOneTurnAndAboveZeroWhereADoubleRounds) {
+  const double seventeen_turns = 6120 * std::numbers::pi / 180;
+  EXPECT_EQ(wrapped(-1e-20), 0);
+  EXPECT_EQ(wrapped(seventeen_turns), 0);
+}
+
+TEST(Wrapped, LeavesNoNumberAsNoNumber) { EXPECT_TRUE(std::isnan(wrapped(std::nan("")))); }
 
 TEST(ShortestTurn, GoesAcrossNorth) {
   EXPECT_NEAR(shortest_turn(6, 0.5), (2 * std::numbers::pi) - 5.5, 1e-12);

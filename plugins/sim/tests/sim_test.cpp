@@ -26,7 +26,7 @@ using poseidon::Settings;
 using poseidon::Value;
 using Floats = std::vector<double>;
 
-constexpr double kDegree = std::numbers::pi / 180;  // in radians
+constexpr double kDegree = std::numbers::pi / 180;
 constexpr double kEast = std::numbers::pi / 2;
 
 // The engine as the simulator sees it: where telemetry lands and what the tree commands.
@@ -283,9 +283,14 @@ TEST_F(SimTest, TheSameTicksGiveTheSameTrack) {
   EXPECT_NEAR(std::get<double>(first.at("nav.depth")), 4, 1e-6);
 }
 
+TEST_F(SimTest, RefusesAnAngleInDegrees) {
+  EXPECT_THROW(make({{"heading", 90.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"yaw", 90.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"yaw_rate", 10.0}}), std::invalid_argument);
+}
+
 TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
   EXPECT_THROW(make({{"curent", Floats{0, 0.5}}}), std::invalid_argument);
-  EXPECT_THROW(make({{"heading", 90.0}}), std::invalid_argument);  // in degrees, of before `yaw`
   EXPECT_THROW(make({{"current", 0.5}}), std::invalid_argument);
   try {  // a platform file written before a position was a point is told what one is
     make({{"start", Floats{0, 0, 0}}});
@@ -305,12 +310,10 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
   EXPECT_THROW(make({{"battery_wh", 0.0}}), std::invalid_argument);
   EXPECT_THROW(make({{"max_speed", 0.0}}), std::invalid_argument);
   EXPECT_THROW(make({{"yaw_rate", 0.0}}), std::invalid_argument);
-  EXPECT_THROW(make({{"yaw_rate", 10.0}}), std::invalid_argument);  // degrees/s
   EXPECT_THROW(make({{"min_speed", 3.0}}), std::invalid_argument);  // above max_speed
   EXPECT_THROW(make({{"depth", 21.0}, {"max_depth", 20.0}}), std::invalid_argument);
   const double nan = std::numeric_limits<double>::quiet_NaN();
   EXPECT_THROW(make({{"yaw", nan}}), std::invalid_argument);
-  EXPECT_THROW(make({{"yaw", 90.0}}), std::invalid_argument);  // degrees
   EXPECT_THROW(make({{"start", LocalPosition2D{.north = 0, .east = nan}}}), std::invalid_argument);
   EXPECT_THROW(make({{"current", Floats{nan, 0}}}), std::invalid_argument);
   EXPECT_THROW(make({{"geo_origin", GeoPosition2D{.latitude = 90, .longitude = 0}}}),

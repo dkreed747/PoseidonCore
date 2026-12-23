@@ -76,7 +76,6 @@ TEST_F(MoveToWaypointNode, ASpecThatNoVehicleHasFailsItBeforeASetpoint) {
     EXPECT_NE(capable(Value{bad}), "");
   }
   EXPECT_EQ(capable(Value{good}), "");
-  // The mission's author is told that the platform left it out, not that the dive is too deep.
   node.set("depth", 5);
   node.set("spec", no_depth);
   EXPECT_EQ(node.tick(), Status::Failure);

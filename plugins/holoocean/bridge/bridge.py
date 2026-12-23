@@ -14,7 +14,7 @@ import threading
 
 from vehicle import MAX_SPEED, Setpoints, State, Vehicle, felt
 
-WIRE = "v2"  # the first word of every datagram: see kWire in the adapter
+WIRE_VERSION = "v2"
 TICKS = 30  # per second, of the world and of the autopilots
 LOADS = ("hotel_w", "payload_w", "propulsion_w")
 BATTERY = ("battery", "battery_wh", *LOADS)  # a vehicle's settings, named as in the simulator
@@ -42,7 +42,7 @@ class Link:
                 continue
             try:
                 wire, name, yaw, speed, depth, payload = datagram.decode("ascii").split()
-                if wire != WIRE:
+                if wire != WIRE_VERSION:
                     raise ValueError(wire)
                 setpoints = Setpoints(float(yaw), float(speed), float(depth), payload == "1")
             except ValueError:
@@ -69,8 +69,7 @@ class Link:
         vehicle = self.vehicles[name]
         if vehicle.silent:
             return
-        # With six decimals a yaw below a whole turn stays below it.
-        text = (f"{WIRE} {state.north:.3f} {state.east:.3f} {state.depth:.3f} "
+        text = (f"{WIRE_VERSION} {state.north:.3f} {state.east:.3f} {state.depth:.3f} "
                 f"{state.yaw:.6f} "
                 f"{math.hypot(state.v_north, state.v_east):.3f} {vehicle.engaged:d} "
                 f"{vehicle.battery:.6f} {vehicle.payload:d} {vehicle.connected:d}")

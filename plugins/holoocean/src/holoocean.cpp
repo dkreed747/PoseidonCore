@@ -31,16 +31,12 @@ using marine::GeoPosition2D;
 using poseidon::Value;
 using Clock = std::chrono::steady_clock;
 
-// The first word of every datagram, both ways: its version. Another one's numbers may mean
-// something else, so neither half takes them. A change to a field makes it the next, here and in
-// bridge.py.
-constexpr std::string_view kWire{"v2"};
+constexpr std::string_view kWireVersion{"v2"};
 constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
 constexpr std::chrono::milliseconds kRetry{50};  // before a greeting that was refused goes again
 constexpr std::chrono::seconds kGreeting{2};     // the longest wait for the platform at the start
 constexpr std::chrono::seconds kLost{1};         // without telemetry before the adapter says so
-// What the bridge's HoveringAUV can do. It turns on the spot, at up to 0.42 radians/s. HoloOcean
-// lets it go as deep as the water is, so the depth is a choice, the simulator's.
+// What the bridge's HoveringAUV can do. It turns on the spot, at up to 0.42 radians/s.
 constexpr double kMaxDepth = 100;
 constexpr marine::PlatformSpec kSpec{.type = marine::VehicleType::Underwater,
                                      .min_speed = 0,
@@ -178,8 +174,8 @@ class HoloOcean final : public poseidon::Io {
 
  private:
   void command(const Setpoints& wanted) const {
-    socket_.send(std::format("{} {} {} {} {} {:d}", kWire, vehicle_, wanted.yaw, wanted.speed,
-                             wanted.depth, wanted.payload));
+    socket_.send(std::format("{} {} {} {} {} {:d}", kWireVersion, vehicle_, wanted.yaw,
+                             wanted.speed, wanted.depth, wanted.payload));
   }
 
   // Passes the telemetry on, and says when it stops and when it is back.
@@ -216,7 +212,7 @@ class HoloOcean final : public poseidon::Io {
     bool connected = false;
     text >> wire >> position.north >> position.east >> depth >> yaw >> speed >> engaged >>
         battery >> payload >> connected;
-    if (!text || wire != kWire) {
+    if (!text || wire != kWireVersion) {
       return false;
     }
     ingest_->push("nav.position", position);

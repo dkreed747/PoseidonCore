@@ -56,14 +56,12 @@ std::string_view capable(const Value& value) {
   if (spec.type == marine::VehicleType::Unknown) {
     return "a vehicle whose 'type' is Surface or Underwater";
   }
-  // Written so that no NaN passes.
   const bool drives = std::isfinite(spec.max_speed) && spec.max_speed > 0 && spec.min_speed >= 0 &&
                       spec.min_speed <= spec.max_speed;
   if (!drives) {
     return "a vehicle whose 'max_speed' is a number above zero and whose 'min_speed' is from 0 to "
            "that";
   }
-  // Half a circle in a second is more than any vessel turns, and less than most rates in degrees.
   const bool turns = spec.yaw_rate > 0 && spec.yaw_rate <= std::numbers::pi;
   if (!turns) {
     return "a vehicle whose 'yaw_rate' is in radians/s, above zero and at most pi";
@@ -140,8 +138,7 @@ class Depth {
         vehicle_depth_{node, "vehicle_depth", "How deep the vehicle is, metres", Ref{"nav.depth"},
                        real},
         depth_setpoint_{node, "depth_setpoint", "Metres", Ref{"autopilot.depth"}} {}
-  // Metres still to change, never negative. Fails the behavior on a depth out of the vehicle's
-  // reach.
+  // Metres still to change, never negative.
   [[nodiscard]] double climb(const TickContext& ctx, const PlatformSpec& spec) const {
     const double depth = depth_(ctx);
     const double deepest = spec.max_depth.value_or(0);
@@ -213,7 +210,7 @@ class Pilot {
         yaw_setpoint_{node, "yaw_setpoint", "Radians from true north", Ref{"autopilot.yaw"}},
         speed_setpoint_{node, "speed_setpoint", "m/s", Ref{"autopilot.speed"}},
         warned_{node},
-        capped_{node} {}
+        told_too_fast_{node} {}
 
   // The leg to a point that is so far north and east of the vehicle.
   [[nodiscard]] Leg leg(const TickContext& ctx, const LocalPosition2D& way) const {
@@ -228,24 +225,20 @@ class Pilot {
   [[nodiscard]] bool steers_at_rest(const TickContext& ctx) const {
     return spec_(ctx).min_speed == 0;
   }
-  // The speed nearest to `speed` that the vehicle steers at. What a behavior plans with: to correct
-  // for a current with a speed that the vehicle does not reach corrects too little.
   [[nodiscard]] double reachable(const TickContext& ctx, double speed) const {
     const PlatformSpec& spec = spec_(ctx);
     return std::clamp(speed, spec.min_speed, spec.max_speed);
   }
-  // The speed that a mission asks for, or the vehicle's top speed if that is less. The operator is
-  // told once in a run: the mission may have been written for a faster vehicle.
-  [[nodiscard]] double asked(TickContext& ctx, double speed) {
+  [[nodiscard]] double capped(TickContext& ctx, double speed) {
     const double top = spec_(ctx).max_speed;
     if (speed <= top) {
       return speed;
     }
-    if (!*capped_) {
+    if (!*told_too_fast_) {
       ctx.fault(std::format("a speed of {} m/s is too fast: this vehicle goes {} m/s at most",
                             speed, top));
     }
-    *capped_ = true;
+    *told_too_fast_ = true;
     return top;
   }
   // The radius in metres of the circle the vehicle flies when it turns as it can, at a speed. At
@@ -380,8 +373,8 @@ class Pilot {
   In<std::optional<Velocity2D>> current_;
   Out<double> yaw_setpoint_;
   Out<double> speed_setpoint_;
-  State<bool> warned_;  // of the current
-  State<bool> capped_;  // and of a speed above the top
+  State<bool> warned_;
+  State<bool> told_too_fast_;
 };
 
 // Metres off its depth at which a vehicle is still at it.
@@ -399,7 +392,7 @@ class MoveToWaypoint : public poseidon::Action {
     if (leg.range <= radius && leg.climb <= std::min(radius, kAtDepth)) {
       return Status::Success;
     }
-    const double speed = pilot_.asked(ctx, speed_(ctx));
+    const double speed = pilot_.capped(ctx, speed_(ctx));
     if (leg.range > radius && pilot_.headway(ctx, leg, speed) <= 0) {
       pilot_.warn(ctx, "the current is too strong to reach the target at this speed");
     }
@@ -435,7 +428,7 @@ class Drift : public poseidon::Action {
     const bool dive = !pilot_.steers_at_rest(ctx) && leg.climb > kAtDepth;
     *returning_ =
         dive || (*returning_ ? leg.range > close : pilot_.leg(ctx, center).range > radius);
-    const double speed = pilot_.asked(ctx, speed_(ctx));
+    const double speed = pilot_.capped(ctx, speed_(ctx));
     if (pilot_.overpowered(ctx, speed)) {
       pilot_.warn(ctx, "the current is too strong to come back to the area at this speed");
     }
@@ -471,7 +464,7 @@ class Loiter : public poseidon::Action {
           std::format("a radius of {} m is too tight: this vehicle needs at least {:.1f} m to turn",
                       radius, (std::floor(tightest * 10) + 1) / 10));
     }
-    const double asked = pilot_.asked(ctx, speed_(ctx));
+    const double asked = pilot_.capped(ctx, speed_(ctx));
     const auto [speed, fits] = pilot_.circling(ctx, {.radius = radius, .speed = asked});
     // By the speed asked for: one slowed down for a small circle is not the current's fault.
     if (pilot_.overpowered(ctx, asked)) {

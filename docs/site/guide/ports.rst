@@ -43,9 +43,9 @@ A string          ``survey``, ``"5"``                             Quote one that
 A ``$key`` is a whole port, never a field in one: ``{ north: $nav.depth }`` is refused.
 
 Units are the same everywhere: metres, m/s, seconds, and radians clockwise from true north, so east is
-1.571, south 3.142 and west 4.712: degrees times 0.017453. Latitude and longitude are degrees, negative to the south and west. North and east are counted
-from the platform's origin, which is where the simulator starts. Depth is positive down. A share, such
-as the battery's, is from 0 to 1.
+1.571, south 3.142 and west 4.712: degrees times 0.017453. Latitude and longitude are degrees, negative
+to the south and west. North and east are counted from the platform's origin, which is where the
+simulator starts. Depth is positive down. A share, such as the battery's, is from 0 to 1.
 
 The nodes that come with the Core
 ---------------------------------
@@ -133,8 +133,8 @@ a key for it beside ``root``, with its type, as in ``blackboard: { found: int }`
 When a key has no value
 -----------------------
 
-A key of the platform is good for one second, but ``platform.spec`` for good. When the platform has never reported it, or not for longer
-than that:
+A key of the platform is good for one second, but ``platform.spec`` for good. When the platform has
+never reported it, or not for longer than that:
 
 - A port that needs a value **fails its node**. The Core prints ``input port 'depth' has no value``, with
   the key. What then happens is up to the node's parent, as after any other failure.

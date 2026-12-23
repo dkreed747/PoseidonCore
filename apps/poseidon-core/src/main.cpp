@@ -498,7 +498,7 @@ const Key& tracked_key(const Registry& registry, const std::string& name) {
 
 // Adds the track's columns for a value of this type: `name`, or `name.field` for each field of a
 // struct, at any depth. A cell is a number, a bool's 0 or 1, so that the file stays one any CSV
-// reader takes. It is empty where an optional holds nothing.
+// reader takes.
 // NOLINTNEXTLINE(misc-no-recursion): as deep as the type
 void add_columns(const Type& type, const std::string& name, std::vector<std::string>& columns) {
   if (type.kind == Type::Struct) {
@@ -588,11 +588,10 @@ struct Recorder {
     }
   }
 
-  // The cells of the columns that add_columns made of the type. Null: empty ones.
-  // NOLINTNEXTLINE(misc-no-recursion): as deep as the type
+  // NOLINTNEXTLINE(misc-no-recursion)
   void write(const Type& type, const Value* value) {
     if (value != nullptr && std::holds_alternative<std::monostate>(*value)) {
-      value = nullptr;  // an optional that holds nothing
+      value = nullptr;
     }
     if (type.kind == Type::Optional) {
       write(type.item.front(), value);

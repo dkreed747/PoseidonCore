@@ -159,7 +159,7 @@ TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
                      {"autopilot.depth", std::numeric_limits<double>::quiet_NaN()}};
   adapter->send(world);
   EXPECT_EQ(bridge.receive(), "v2 auv2 0.75 0 0 0");
-  world.commanded = {{"autopilot.depth", 500.0}};  // deeper than it goes
+  world.commanded = {{"autopilot.depth", 500.0}};
   adapter->send(world);
   EXPECT_EQ(bridge.receive(), "v2 auv2 nan 0 100 0");
   world.commanded = {};
@@ -172,9 +172,9 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
   settings["geo_origin"] = GeoPosition2D{.latitude = 60, .longitude = 5};
   const auto adapter = meet(settings);
   world.forget();
-  // The last is whole, but of the version that had its heading in degrees.
-  for (const std::string_view bad : {"", "v2 1 2 3", "v2 1 2 nan 1.5 1 1 0.5 0 1",
-                                     "v2 1 2 3 1.5 1 7 1 0 1", "1.5 -2 3 90 0.75 1 0.5 0 1"}) {
+  constexpr const char* kInDegrees = "1.5 -2 3 90 0.75 1 0.5 0 1";
+  for (const std::string_view bad :
+       {"", "v2 1 2 3", "v2 1 2 nan 1.5 1 1 0.5 0 1", "v2 1 2 3 1.5 1 7 1 0 1", kInDegrees}) {
     bridge.reply(bad);
   }
   bridge.reply("v2 1.5 -2 3 1.25 0.75 1 0.5 0 1");

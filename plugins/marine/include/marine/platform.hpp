@@ -20,17 +20,14 @@
 // in degrees.
 namespace marine {
 
-// The same direction in [0, 2 pi), for one of any size.
 inline double wrapped(double radians) {
   constexpr double kTurn = 2 * std::numbers::pi;
   const double rest = radians - (kTurn * std::floor(radians / kTurn));
-  return rest < 0 || rest >= kTurn ? 0 : rest;  // near a whole turn it rounds to either side
+  return rest < 0 || rest >= kTurn ? 0 : rest;
 }
-// The short way from one yaw to another, radians, clockwise above zero: from -pi to pi.
 inline double shortest_turn(double now, double wanted) {
   return std::remainder(wanted - now, 2 * std::numbers::pi);
 }
-// Whether it can be a yaw in radians: at most one turn either way. Most numbers in degrees are not.
 inline bool is_yaw(double radians) { return std::abs(radians) <= 2 * std::numbers::pi; }
 
 // A place in the platform's local frame, in metres from its origin. A mission file and the API call
@@ -106,30 +103,21 @@ struct Contact {
   // number one vessel differently: whether two contacts are one is for the reader to say.
   std::int32_t id = 0;
   GeoPosition2D position;
-  // The way it moves, radians, and how fast, m/s over ground. Nothing: the reporter cannot tell
-  // yet, as of a vessel it has seen once. That is not a vessel that lies still, whose speed is 0.
   std::optional<double> course = std::nullopt;
   std::optional<double> speed = std::nullopt;
   bool operator==(const Contact&) const = default;
 };
 POSEIDON_STRUCT(Contact, "marine.Contact", id, position, course, speed)
 
-// Unknown is what an Io that forgets it reports, and the behaviors refuse it.
 enum class VehicleType : std::uint8_t { Unknown, Surface, Underwater };
 POSEIDON_ENUM(VehicleType, "marine.VehicleType", Unknown, Surface, Underwater)
 
-// What a vehicle is and what it can do, as its own platform says it. A behavior plans within it, so
-// one behavior and one mission fit every vehicle. A number left out is no number, which the
-// behaviors refuse: only the platform knows it.
 struct PlatformSpec {
   VehicleType type = VehicleType::Unknown;
-  // Through the water, m/s. Slower than `min_speed` it does not steer. 0: it turns on the spot.
   double min_speed = std::numeric_limits<double>::quiet_NaN();
   double max_speed = std::numeric_limits<double>::quiet_NaN();
-  // How fast it always turns at `min_speed`, radians/s, rounded down. With `min_speed` it is the
-  // tightest circle that the vehicle can fly.
   double yaw_rate = std::numeric_limits<double>::quiet_NaN();
-  std::optional<double> max_depth = std::nullopt;  // metres. Nothing: it cannot dive
+  std::optional<double> max_depth = std::nullopt;
   bool operator==(const PlatformSpec&) const = default;
 };
 POSEIDON_STRUCT(PlatformSpec, "marine.PlatformSpec", type, min_speed, max_speed, yaw_rate,
@@ -152,7 +140,6 @@ inline Keys operator+(Keys sum, const Keys& more) {
   return sum;
 }
 
-// The vehicle's own specification. It does not age: an Io may report it once.
 inline Keys spec() {
   return {.telemetry = {poseidon::telemetry("platform.spec", poseidon::type_of<PlatformSpec>(),
                                             "What the vehicle is and what it can do")},

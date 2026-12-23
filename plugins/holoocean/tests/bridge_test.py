@@ -318,13 +318,23 @@ class BridgeTest(unittest.TestCase):
         flight.run(0.5)
         self.assertTrue(flight.link.vehicles["auv0"].payload)
 
+    def test_a_yaw_just_short_of_a_whole_turn_is_not_rounded_past_it(self):
+        flight = self.fly(world_of(auv0={"start": [0, 0, 3]}))
+        flight.commands["auv0"] = "nan 0 3 0"
+        a_hair_left_of_north = 1e-9
+        flight.ocean.bodies["auv0"][3] = a_hair_left_of_north
+        flight.run(0.1)
+        yaw = flight.telemetry()[3]
+        self.assertTrue(6 < yaw < math.tau, yaw)
+
     def test_refuses_what_is_not_a_command_and_says_so_once(self):
         flight = self.fly(world_of(auv0={"start": [0, 0, 3]}))
         self.assertEqual(flight.link.socket.getsockname()[0], "127.0.0.1")
+        in_degrees = b"auv0 90 0 0 0"
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
             for bad in (b"", b"v2 auv0 1 2", b"v2 auv0 x 0 0 0", b"\xff", b"x" * 2000,
-                        b"auv0 90 0 0 0",  # of the version that had its heading in degrees
+                        in_degrees,
                         b"v2 auv9 0 0 0 0"):
                 flight.cores["auv0"].send(bad)
                 flight.run(0.1)

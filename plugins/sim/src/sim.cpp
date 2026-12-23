@@ -27,7 +27,7 @@ using marine::VehicleType;
 using poseidon::Value;
 using Floats = std::vector<double>;
 
-constexpr double kYawRate = std::numbers::pi / 18;  // radians/s, 10 degrees/s
+constexpr double kTenDegrees = std::numbers::pi / 18;
 
 // Every setting and its default. Anything else, or a value of another type, is refused.
 poseidon::Settings defaults() {
@@ -40,7 +40,7 @@ poseidon::Settings defaults() {
       {"max_speed", 2.0},         // m/s through the water
       {"acceleration", 0.5},      // m/s^2
       {"min_speed", 0.0},         // m/s: slower than this it neither turns nor dives
-      {"yaw_rate", kYawRate},     // radians/s
+      {"yaw_rate", kTenDegrees},  // radians/s
       {"battery", 1.0},           // starting charge, 0 to 1
       {"battery_wh", 500.0},      // capacity
       {"hotel_w", 20.0},          // drawn all the time
@@ -52,10 +52,10 @@ poseidon::Settings defaults() {
       {"detector_range", 0.0},  // how far the vehicle sees it, metres. 0: it has no detector
   };
   if (kDives) {
-    all.emplace("depth", 0.0);        // how deep it is at first, metres
-    all.emplace("max_depth", 100.0);  // metres: the deepest it goes, whatever it is told
-    all.emplace("dive_rate", 0.5);    // m/s
-    all.emplace("rise_rate", 0.0);    // m/s: how fast it floats up while slower than min_speed
+    all.emplace("depth", 0.0);  // how deep it is at first, metres
+    all.emplace("max_depth", 100.0);
+    all.emplace("dive_rate", 0.5);  // m/s
+    all.emplace("rise_rate", 0.0);  // m/s: how fast it floats up while slower than min_speed
   }
   return all;
 }
@@ -86,9 +86,7 @@ bool finite(const Value& value) {  // NOLINT(misc-no-recursion): as deep as a se
   return number == nullptr || std::isfinite(*number);
 }
 
-// Refuses a number that the setting cannot be. Depth, rates, powers and capacity are never
-// negative, and only the yaw may be.
-void check(const std::string& name, double number) {
+void refuse_out_of_range(const std::string& name, double number) {
   if (name == "yaw_rate" && (number <= 0 || number > std::numbers::pi)) {
     throw std::invalid_argument(
         "sim: setting 'yaw_rate' must be in radians/s, above 0 and at most pi");
@@ -124,7 +122,7 @@ poseidon::Settings merged(const poseidon::Settings& given) {
       throw std::invalid_argument("sim: setting '" + name + "' is out of range");
     }
     if (const auto* number = std::get_if<double>(&*fitted); number != nullptr) {
-      check(name, *number);
+      refuse_out_of_range(name, *number);
     }
     known->second = *std::move(fitted);
   }

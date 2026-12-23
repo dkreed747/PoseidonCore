@@ -231,7 +231,6 @@ set_tests_properties(poseidon_core_refuses_the_track_key_untracked PROPERTIES
   PASS_REGULAR_EXPRESSION "core setting 'track': no Io declares telemetry key 'nav.where'")
 set_tests_properties(poseidon_core_refuses_the_track_key_unplottable PROPERTIES
   PASS_REGULAR_EXPRESSION "core setting 'track': 'twin.label' is a string, not a number")
-# A field that holds nothing has an empty cell, and keeps its column.
 file(WRITE ${twin}/once.yaml "twin: {}\ncore: { track: [twin.contact] }\n")
 add_test(NAME poseidon_core_tracks_a_contact_without_a_course COMMAND sh -c
   "$<TARGET_FILE:poseidon-core> ${twin}/ready.yaml once.csv ${twin}/once.yaml && cat once.csv")

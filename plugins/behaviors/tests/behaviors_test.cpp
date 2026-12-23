@@ -80,7 +80,7 @@ struct Behaviors : testing::Test {
   int ticks = 0;
 };
 
-constexpr double kDegree = std::numbers::pi / 180;  // in radians
+constexpr double kDegree = std::numbers::pi / 180;
 constexpr double kTurn = 2 * std::numbers::pi;
 
 // A torpedo: below 0.7 m/s it neither turns nor dives, and its tightest circle is 8 m.
@@ -261,8 +261,6 @@ TEST_F(Behaviors, ABadLiteralNeverCompilesAndABadKeyValueFailsTheBehaviorBeforeA
                seen.contains("autopilot.depth"));
 }
 
-// A plugin of before the radians reads and writes degrees. The old names are gone, so its mission
-// is refused, and no number is taken for the other unit.
 TEST_F(Behaviors, ANodeThatUsesTheKeysInDegreesNeverCompiles) {
   struct OldPilot : Action {
     In<double> heading{this, "heading", "Degrees true", Ref{"nav.heading"}};
@@ -320,7 +318,6 @@ TEST_F(Behaviors, MoveToWaypointSaysOnceThatTheCurrentHoldsItAndDrivesOn) {
                         "the current is too strong to reach the target at this speed"});
 }
 
-// Asked for 5 m/s, it corrects for the current with the 2 m/s that the vehicle has.
 TEST_F(Behaviors, ASpeedAboveTheVehiclesTopIsToldOnceAndIsNoHelpAgainstACurrent) {
   const std::string too_fast = "a speed of 5 m/s is too fast: this vehicle goes 2 m/s at most";
   const LocalPosition2D there{.north = 50, .east = 0};
