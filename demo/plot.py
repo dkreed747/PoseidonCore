@@ -71,6 +71,7 @@ def at(ports):
     if not zero:
         return None
     north, east = (place.get(name, 0) - zero.get(name, 0) for name in ("latitude", "longitude"))
+    east = math.remainder(east, 360)  # the short way round, across 180 degrees too
     return north * 111195, east * 111195 * math.cos(math.radians(zero.get("latitude", 0)))
 
 

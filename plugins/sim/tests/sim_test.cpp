@@ -300,7 +300,8 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
   EXPECT_THROW(make({{"detector_range", 100.0}}), std::invalid_argument);  // no geo_origin
   EXPECT_THROW(make({{"target", 5.0}}), std::invalid_argument);
   EXPECT_THROW(make({{"target", sim::Target{}}}), std::invalid_argument);  // no center
-  EXPECT_THROW(make({{"target", sim::Target{.center = GeoPosition2D{}, .speed = nan}}}),
+  EXPECT_THROW(make({{"target", sim::Target{.center = GeoPosition2D{.latitude = 0, .longitude = 0},
+                                            .speed = nan}}}),
                std::invalid_argument);
 }
 

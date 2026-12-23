@@ -116,11 +116,12 @@ class Compiler {
     return room;
   }
 
-  // The node types that this one is the end of, as when a type was split in two and renamed.
+  // The node types that end in this one, a word or more, as when a type was split and renamed.
   [[nodiscard]] std::string longer_names(const std::string& type) const {
+    const bool word = !type.empty() && type.front() >= 'A' && type.front() <= 'Z';
     std::string names;
     for (const NodeManifest& node : registry_->nodes()) {
-      if (!type.empty() && node.name.ends_with(type)) {
+      if (word && node.name.ends_with(type)) {
         names += (names.empty() ? ". There is " : ", ") + node.name;
       }
     }

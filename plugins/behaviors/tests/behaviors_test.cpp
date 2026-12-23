@@ -532,13 +532,22 @@ TEST_F(Behaviors, APlaceInDegreesFailsWhereThePlatformDoesNotKnowWhereItIs) {
   EXPECT_TRUE(faults.front().contains("'position' has no value")) << faults.front();
 }
 
-TEST_F(Behaviors, APlaceInDegreesIsOnTheEarth) {
-  const auto accepts = [this](const marine::GeoPosition2D& place) {
+TEST_F(Behaviors, APlaceInDegreesIsWholeAndOnTheEarth) {
+  const auto errors = [this](const Value& place) {
     const NodeDef node{.type = "GlobalMoveToWaypoint",
                        .ports = {{"target", place}, {"depth", 0.0}},
                        .children = {}};
-    return compile({.name = "place", .keys = {}, .root = node}, registry).has_value();
+    const auto tree = compile({.name = "place", .keys = {}, .root = node}, registry);
+    return tree ? std::vector<std::string>{} : tree.error();
   };
+  const auto accepts = [&](const marine::GeoPosition2D& place) { return errors(place).empty(); };
+  // As a mission file gives it with a field left out: 0 would be a place far away.
+  EXPECT_EQ(errors(Record{{"latitude", 41.5}}),
+            std::vector<std::string>{"node 1 (GlobalMoveToWaypoint): port 'target' must be a place "
+                                     "whose 'longitude' is from -180 to 180"});
+  EXPECT_EQ(errors(Record{{"longitude", -71.3}}),
+            std::vector<std::string>{"node 1 (GlobalMoveToWaypoint): port 'target' must be a place "
+                                     "whose 'latitude' is from -90 to 90"});
   const double nan = std::numeric_limits<double>::quiet_NaN();
   EXPECT_TRUE(accepts(kPlace));
   EXPECT_FALSE(accepts({.latitude = -90.1, .longitude = 0}));

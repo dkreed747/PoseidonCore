@@ -35,7 +35,8 @@ TEST(Domain, AnIoForTwoServicesAddsThem) {
 
 // The lengths of a degree on the WGS 84 ellipsoid, from its published tables.
 TEST(ToGeo, ADegreeIsAsLongAsOnTheEllipsoid) {
-  const GeoPosition2D equator = to_geo({}, {.north = 110574.3, .east = 111319.5});
+  const GeoPosition2D equator =
+      to_geo({.latitude = 0, .longitude = 0}, {.north = 110574.3, .east = 111319.5});
   EXPECT_NEAR(equator.latitude, 1, 1e-5);
   EXPECT_NEAR(equator.longitude, 1, 1e-5);
   const GeoPosition2D south =

@@ -30,7 +30,8 @@ Type              Written                                         Note
 A number          ``5``, ``1.5``                                  No unit: ``5m`` is refused
 A bool            ``true``, ``false``                             Not ``yes`` or ``on``
 A struct          ``{ latitude: 41.5, longitude: -71.3 }``        A field left out takes its default,
-                  ``{ north: 40, east: 20 }``                     which is 0 for a position
+                  ``{ north: 40, east: 20 }``                     which is 0 for metres. A latitude and a
+                                                                  longitude have none: write both
 A list            ``[1, 2.5]``
 A duration        ``90s``, ``1500ms``, ``2h``                     Only where a port's type is
                                                                   ``duration``. ``seconds`` is a number

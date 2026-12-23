@@ -359,8 +359,9 @@ TEST_F(EngineTest, AnUnknownTypeIsAnsweredWithTheLongerNamesThatEndInIt) {
   const auto error = [this](const std::string& type) {
     return compile({.name = "old", .keys = {}, .root = node(type)}, registry).error();
   };
-  EXPECT_EQ(error("oTo"),
-            std::vector<std::string>{"node 1 (oTo): unknown node type. There is GoTo, FarGoTo"});
+  EXPECT_EQ(error("To"),
+            std::vector<std::string>{"node 1 (To): unknown node type. There is GoTo, FarGoTo"});
+  EXPECT_EQ(error("oTo"), std::vector<std::string>{"node 1 (oTo): unknown node type"});
   EXPECT_EQ(error("Go"), std::vector<std::string>{"node 1 (Go): unknown node type"});
   EXPECT_EQ(error(""), std::vector<std::string>{"node 1 (): unknown node type"});
 }

@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <vector>
@@ -17,9 +18,8 @@
 // Frames and units: metres in a local frame, headings in degrees true in [0, 360), speeds in m/s.
 namespace marine {
 
-// A place in the platform's local frame, in metres from its origin. A
-// mission file and the API call it `marine.LocalPosition2D`. A type is named for the domain, a key
-// for its service.
+// A place in the platform's local frame, in metres from its origin. A mission file and the API call
+// it `marine.LocalPosition2D`. A type is named for the domain, a key for its service.
 struct LocalPosition2D {
   double north = 0;
   double east = 0;
@@ -28,10 +28,11 @@ struct LocalPosition2D {
 POSEIDON_STRUCT(LocalPosition2D, "marine.LocalPosition2D", north, east)
 
 // A place on the Earth, in degrees, WGS 84. North and east are positive. What a mission is planned
-// in, and what robots tell each other.
+// in, and what robots tell each other. A field left out is no number, which every check of a place
+// refuses: as 0 it would be a real place, thousands of kilometres away.
 struct GeoPosition2D {
-  double latitude = 0;
-  double longitude = 0;
+  double latitude = std::numeric_limits<double>::quiet_NaN();
+  double longitude = std::numeric_limits<double>::quiet_NaN();
   bool operator==(const GeoPosition2D&) const = default;
 };
 POSEIDON_STRUCT(GeoPosition2D, "marine.GeoPosition2D", latitude, longitude)
