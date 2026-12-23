@@ -786,7 +786,6 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
   const Fallback fallback = configure(engine, config, registry, library, platform);
   recorder.add(fallback.tree);
   refuse_unwritable(paths[1]);
-  refuse_unwritable(flown);
   std::ofstream record{flown};
   record << "# What was flown, with the nodes of each subtree below the node that uses it, and "
             "paths for\n"
