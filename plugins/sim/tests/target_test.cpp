@@ -27,6 +27,7 @@ using sim::Target;
 using sim::Track;
 
 constexpr GeoPosition2D kCenter{.latitude = 60, .longitude = 5};
+constexpr double kTurn = 2 * std::numbers::pi;
 constexpr double kEverywhere = 1e6;  // a detector's range, metres
 
 double metres(const GeoPosition2D& here, const GeoPosition2D& there) {
@@ -51,12 +52,10 @@ TEST(Track, KeepsItsSpeedAndItsCourseBetweenTurnsAndStaysInItsArea) {
     const Track::Point next = track.at(second);
     const LocalPosition2D way = marine::to_local(last.position, next.position);
     EXPECT_NEAR(std::hypot(way.north, way.east), 1.5, 1e-3) << second;
-    EXPECT_NEAR(std::remainder(
-                    (std::atan2(way.east, way.north) * 180 / std::numbers::pi) - last.course, 360),
-                0, 1e-2)
+    EXPECT_NEAR(std::remainder(std::atan2(way.east, way.north) - last.course, kTurn), 0, 2e-4)
         << second;
     EXPECT_LE(metres(kCenter, next.position), 50.001) << second;
-    EXPECT_TRUE(next.course >= 0 && next.course < 360) << next.course;
+    EXPECT_TRUE(next.course >= 0 && next.course < kTurn) << next.course;
     if (next.course != last.course) {
       EXPECT_EQ(second % 10, 0);
       ++turns;

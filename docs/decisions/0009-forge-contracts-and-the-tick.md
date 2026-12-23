@@ -69,7 +69,7 @@ What the engine promises a node is `docs/semantics.md`. This is why.
 | # | Question | Decision | Instead of |
 | --- | --- | --- | --- |
 | S6 | Which of two plugins that clash on a name is refused | The second in path order, the plugin folder's own files before those in folders below it, so a mounted plugin is blamed and not a shipped one. The Core does not start either way, and names both files | Refuse both, though most often only one has to change |
-| S7 | A port that is a key by default, not set by the test | No value, so a node that needs it fails with a fault, as in the Core. A test of `LocalMoveToWaypoint` sets the position and the heading too, not the target alone | 0, so a test sets less and a node that forgot its telemetry passes |
+| S7 | A port that is a key by default, not set by the test | No value, so a node that needs it fails with a fault, as in the Core. A test of `LocalMoveToWaypoint` sets the position and the yaw too, not the target alone | 0, so a test sets less and a node that forgot its telemetry passes |
 | S8 | `get` on an output that the last tick did not write | Throws, and `wrote` asks. To stop a vehicle a node stops writing, so a test must see that | The last value ever written |
 | S9 | `resume` on a node that is `Running` | No `on_stop`, as when the Core dies. For a mission that failed around the node, the test calls `stop` first | It stops the node, and a crash cannot be tested |
 | S10 | `resume` on a node that had succeeded | The next tick starts a new run, as under `repeat_on_resume` | It throws, as the Core does not tick a finished node again without that setting |

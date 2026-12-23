@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "poseidon/core/api.hpp"
+#include "poseidon/core/authority.hpp"
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/loader.hpp"
 #include "poseidon/core/engine/tree.hpp"
@@ -111,8 +112,17 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
 
 // A tree file with its subtrees expanded: the tree as it is flown.
 TreeDef whole(const Registry& registry, const Library& library, const std::string& path) {
-  const auto read = from_yaml(slurp(path), registry.types());
-  return checked(expand(checked(read, path), library, registry), path);
+  const TreeDef read = checked(from_yaml(slurp(path), registry.types()), path);
+  auto made = expand(read, library, registry);
+  const bool lacking = std::ranges::any_of(read.interface, [](const Port& port) {
+    return port.direction == Port::Direction::In && port.type.kind != Type::Optional &&
+           std::holds_alternative<Unbound>(port.fallback);
+  });
+  if (!made && lacking) {
+    made.error().emplace_back(
+        "nothing gives its inputs a value here: write each a default, or start it over the API");
+  }
+  return checked(std::move(made), path);
 }
 
 // A Core setting from the configuration file, as the type it must have.
@@ -126,9 +136,9 @@ T setting(const Settings::value_type& entry, const Type& type) {
 }
 
 // Every setting the `core` map may hold.
-constexpr std::array<std::string_view, 11> kCoreSettings{
-    "id",    "name",    "fallback",  "max_seconds", "watchdog_seconds", "state", "restart",
-    "track", "plugins", "real_time", "number"};
+constexpr std::array<std::string_view, 12> kCoreSettings{
+    "authority", "id",      "name",  "fallback", "max_seconds", "watchdog_seconds",
+    "state",     "restart", "track", "plugins",  "real_time",   "number"};
 
 // The configuration file: the settings of each Io under its name, the Core's under `core`, and
 // those of each link, by the name the file gives it, under `links`.
@@ -375,6 +385,27 @@ std::optional<std::filesystem::path> state_folder(const Config& config, const st
   return folder;
 }
 
+// Who may command this Core: the authority file, which the core setting `authority` names, beside
+// the configuration file. Without one, nobody.
+Roster roster_of(const Config& config, const std::string& path) {
+  const auto named = config.core.find("authority");
+  if (named == config.core.end()) {
+    std::cerr << "no core setting 'authority' names an authority file: this Core takes reads and "
+                 "stops only\n";
+    return {};
+  }
+  const std::string file =
+      std::filesystem::path{path}.replace_filename(setting<std::string>(*named, Type::String));
+  if (!std::filesystem::is_regular_file(file)) {
+    throw std::runtime_error("the core setting 'authority' names no file: " + file);
+  }
+  auto roster = roster_from_yaml(slurp(file));
+  if (!roster) {
+    throw std::runtime_error(file + " " + roster.error());
+  }
+  return *std::move(roster);
+}
+
 // Whether the core setting `restart` says to wait after a restart that interrupted a mission, and
 // not to fly the fallback tree.
 bool waits(const Config& config) {
@@ -505,11 +536,14 @@ void add_columns(const Type& type, const std::string& name, std::vector<std::str
     for (const FieldSpec& field : type.fields) {
       add_columns(field.type, name + "." + field.name, columns);
     }
+  } else if (type.kind == Type::Optional) {
+    add_columns(type.item.front(), name, columns);
   } else if (type.kind == Type::Int || type.kind == Type::Float || type.kind == Type::Bool) {
     columns.push_back(name);
   } else {
     throw std::runtime_error(
-        std::format("core setting 'track': '{}' is a {}, not a number, a bool or a struct of them",
+        std::format("core setting 'track': '{}' is a {}, not a number, a bool, or a struct or an "
+                    "optional of them",
                     name, type_name(type)));
   }
 }
@@ -526,9 +560,8 @@ struct Recorder {
     if (const auto named = config.core.find("track"); named != config.core.end()) {
       for (const Value& name : setting<List>(*named, type_of<std::vector<std::string>>())) {
         const Key& key = tracked_key(registry, std::get<std::string>(name));
-        const std::size_t before = columns.size();
         add_columns(key.type, key.name, columns);
-        keys.push_back({.key = &key, .cells = columns.size() - before});
+        keys.push_back({.key = &key});
       }
     } else {
       std::cerr << "the track has no position: no core setting 'track' lists its keys\n";
@@ -570,11 +603,8 @@ struct Recorder {
     }
     track << now;
     for (const Tracked& tracked : keys) {
-      if (tracked.value && now - tracked.written <= tracked.key->max_age_s) {
-        write(*tracked.value);
-      } else {
-        track << std::string(tracked.cells, ',');
-      }
+      const bool in_force = now - tracked.written <= tracked.key->max_age_s;
+      write(tracked.key->type, in_force ? tracked.value.get() : nullptr);
     }
     track << ',' << behavior << '\n';
   }
@@ -589,21 +619,29 @@ struct Recorder {
     }
   }
 
-  // NOLINTNEXTLINE(misc-no-recursion): as deep as the type
-  void write(const Value& value) {
-    if (const auto* fields = std::get_if<poseidon::Record>(&value)) {
-      for (const Field& field : *fields) {
-        write(field.value);
-      }
-      return;
+  // NOLINTNEXTLINE(misc-no-recursion)
+  void write(const Type& type, const Value* value) {
+    if (value != nullptr && std::holds_alternative<std::monostate>(*value)) {
+      value = nullptr;
     }
-    const bool* flag = std::get_if<bool>(&value);
-    track << ',' << (flag != nullptr ? std::string{*flag ? "1" : "0"} : to_text(value));
+    if (type.kind == Type::Optional) {
+      write(type.item.front(), value);
+    } else if (type.kind == Type::Struct) {
+      const auto* fields = std::get_if<poseidon::Record>(value);
+      for (std::size_t i = 0; i < type.fields.size(); ++i) {
+        write(type.fields[i].type, fields != nullptr ? &(*fields)[i].value : nullptr);
+      }
+    } else {
+      const bool* flag = std::get_if<bool>(value);
+      track << ',';
+      if (value != nullptr) {
+        track << (flag != nullptr ? std::string{*flag ? "1" : "0"} : to_text(*value));
+      }
+    }
   }
 
   struct Tracked {
     const Key* key;
-    std::size_t cells;                             // how many columns it has
     std::shared_ptr<const Value> value = nullptr;  // the latest. Null: it never had one
     double written = 0;
   };
@@ -734,6 +772,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   Api api{registry,
           missions,
           identity,
+          roster_of(config, path),
           fallback,
           watchdog.limit(),
           [&watchdog] { watchdog.beat_api(); },

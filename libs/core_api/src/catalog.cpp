@@ -11,13 +11,14 @@
 #include <utility>
 #include <vector>
 
+#include "poseidon/core/api/nodes.hpp"
 #include "poseidon/triton/values.hpp"
 #include "poseidon/version.hpp"
 
 namespace poseidon::api {
 namespace {
 constexpr std::size_t kMaxName = 64;           // bytes
-constexpr std::uint32_t kSchemaRevision = 12;  // 12: execution/state has `restart_note`
+constexpr std::uint32_t kSchemaRevision = 14;  // 14: the lease of who holds control
 
 // The 16 bytes of a UUID written as text.
 std::string uuid_bytes(const std::string& text) {
@@ -48,12 +49,7 @@ void describe(msg::NodeManifest& node, const std::string& type, msg::NodeKind ki
   node.set_type(type);
   node.set_kind(kind);
   for (const Port& port : ports) {
-    msg::PortSpec& spec = *node.add_ports();
-    spec.set_name(port.name);
-    spec.set_direction(port.direction == Port::Direction::In ? msg::PORT_DIRECTION_INPUT
-                                                             : msg::PORT_DIRECTION_OUTPUT);
-    spec.set_description(port.description);
-    triton::to_wire(port.type, *spec.mutable_type());
+    show(*node.add_ports(), port);
   }
 }
 }  // namespace

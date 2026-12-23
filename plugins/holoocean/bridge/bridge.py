@@ -14,6 +14,7 @@ import threading
 
 from vehicle import KINDS, Setpoints, State, SurfaceVessel
 
+WIRE_VERSION = "v3"
 TICKS = 30  # per second, of the world and of the autopilots
 MAX_CURRENT = 2.0  # m/s
 KIND = "HoveringAUV"  # when a world file does not say. Only this one has flown in HoloOcean
@@ -42,10 +43,12 @@ class Link:
             except OSError:  # Windows: one longer than that, or an earlier reply found no Core
                 continue
             try:
-                name, heading, speed, depth, payload = datagram.decode("ascii").split()
-                setpoints = Setpoints(float(heading), float(speed), float(depth), payload == "1")
+                wire, name, yaw, speed, depth, payload = datagram.decode("ascii").split()
+                if wire != WIRE_VERSION:
+                    raise ValueError(wire)
+                setpoints = Setpoints(float(yaw), float(speed), float(depth), payload == "1")
             except ValueError:
-                self.refuse(core, "not a command")
+                self.refuse(core, "not a command. Are the bridge and the Core's adapter of one version?")
                 continue
             vehicle = self.vehicles.get(name)
             if vehicle is None:
@@ -68,8 +71,8 @@ class Link:
         vehicle = self.vehicles[name]
         if vehicle.silent:
             return
-        text = (f"{state.north:.3f} {state.east:.3f} {state.depth:.3f} "
-                f"{round(state.heading, 2) % 360:.2f} "
+        text = (f"{WIRE_VERSION} {state.north:.3f} {state.east:.3f} {state.depth:.3f} "
+                f"{state.yaw:.6f} "
                 f"{math.hypot(state.v_north, state.v_east):.3f} {vehicle.engaged:d} "
                 f"{vehicle.battery:.6f} {vehicle.payload:d} {vehicle.connected:d} "
                 f"{vehicle.MIN_SPEED} {vehicle.MAX_SPEED} {vehicle.YAW_RATE} "
@@ -108,9 +111,11 @@ def check(world):
         need(settings.get("kind") != SurfaceVessel.__name__ or settings["start"][2] == 0,
              f"{name}: a SurfaceVessel starts at depth 0")
         for key, value in settings.items():
-            need(key in ("start", "kind", "heading", *BATTERY), f"{name} has an unknown '{key}'")
+            need(key in ("start", "kind", "yaw", *BATTERY), f"{name} has an unknown '{key}'")
             need(key in ("start", "kind") or numbers([value], 1),
                  f"{name}: '{key}' must be a number")
+        need(abs(settings.get("yaw", 0)) <= math.tau,
+             f"{name}: 'yaw' must be in radians, from -2 pi to 2 pi")
         need(0 <= settings.get("battery", 1) <= 1, f"{name}: 'battery' must be 0 to 1")
         need(settings.get("battery_wh", 1) > 0, f"{name}: 'battery_wh' must be more than 0")
         for load in LOADS:
@@ -118,12 +123,14 @@ def check(world):
 
 
 def state_of(dynamics, origin):
-    """HoloOcean's DynamicsSensor, north-west-up and counterclockwise, in Poseidon's frame."""
+    """HoloOcean's DynamicsSensor in Poseidon's frame. HoloOcean's is north-west-up, and its yaw is
+    in degrees, counterclockwise."""
     vx, vy, vz, x, y, z = (float(each) for each in dynamics[3:9])
     return State(north=x - origin[0], east=origin[1] - y, depth=-z,
-                 heading=-float(dynamics[17]) % 360, v_north=vx, v_east=-vy, v_down=-vz,
-                 turn_rate=-math.degrees(float(dynamics[14])),
-                 pitch=-float(dynamics[16]))  # nose down in HoloOcean, a guess until #169
+                 yaw=-math.radians(float(dynamics[17])) % math.tau,
+                 v_north=vx, v_east=-vy, v_down=-vz,
+                 yaw_rate=-float(dynamics[14]),
+                 pitch=-math.radians(float(dynamics[16])))  # nose down there, a guess until #169
 
 
 def scenario_of(world):
@@ -143,7 +150,7 @@ def scenario_of(world):
                 "control_scheme": 0,
                 "location": [origin[0] + vehicle["start"][0], origin[1] - vehicle["start"][1],
                              -vehicle["start"][2]],
-                "rotation": [0, 0, -vehicle.get("heading", 0)],
+                "rotation": [0, 0, -math.degrees(vehicle.get("yaw", 0))],
                 "sensors": [{"sensor_type": "DynamicsSensor"}],
             }
             for name, vehicle in world["vehicles"].items()

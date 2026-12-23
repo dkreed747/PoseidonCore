@@ -2,7 +2,7 @@
 
 Dec 15, 2026 · @Devon Reed · status: built. Agents made these calls while prototyping and Devon has not reviewed them, but for those marked **D**, which are his
 
-ADR 0008 replaced row 7. ADR 0003 replaces rows 15 to 18, and ADR 0005 row 11, when they are built.
+ADR 0008 replaced row 7 and ADR 0003 rows 15 to 18. ADR 0005 replaces row 11 when it is built.
 
 ```mermaid
 sequenceDiagram
@@ -38,7 +38,7 @@ sequenceDiagram
 | 9 | Stops go first, then control, then the rest as they arrive. A read passes a command that waits for the tick | With edits ahead of it, a stop waited a tick per edit: 4 s behind 40 |
 | 10 | The Api's record of the mission is the `Summary` message it publishes | One struct is the state, the reply to `execution/state` and the publication |
 | 11 | A library ID is the tree's place in name order when the Core starts, counted from 1. What is saved later gets the next number | Nothing shifts while the Core runs |
-| 12 | Start policy: refuse while busy. The same mission again is `NO_EFFECT`. The fallback tree does not block a start, and a stop ends it | The engine can replace, and nothing asks for it yet |
+| 12 | Start policy: refuse while busy. The same mission again, with the same arguments, is `NO_EFFECT`, and with others it is refused as busy. The fallback tree does not block a start, and a stop ends it | The engine can replace, and nothing asks for it yet |
 | 13 | `boot` is the Unix time the Core started | It differs after a restart with no file to keep. It goes backwards if the clock does |
 | 14 | Identity is `core: { id, name }` in the platform file, and the Core will not serve without it. Zenoh is configured by the file `$ZENOH_CONFIG` names | No platform reports an identity yet. Endpoints, mode and scouting are a deployment's business |
 
@@ -46,13 +46,13 @@ sequenceDiagram
 
 | # | Decision | Why |
 | --- | --- | --- |
-| 15 | One operation, `authority/control`, with one field: who should hold control. Take, pass and give up are the same request | One handler and one event cover all three |
-| 16 | Who asks is a name in the request header, and nothing is signed. Without one a client cannot take control. The Core refuses a command under a name that is not 1 to 64 letters, digits, `_` and `-`, or is `nobody`, but never a stop | Control here stops accidents between honest stations, not an attacker (#56) |
-| 17 | Anyone can take control at any time | A holder out of reach must not strand the vehicle. Devon: not a good default, hence ADR 0003 |
-| 18 | Nobody holds control after boot, and then every client commands | One station needs no ceremony |
+| 15 | One operation, `authority/control`, with one field: who should hold control. Take, pass and give up are the same request. `authority/renew` only says that the holder is there | One handler and one event cover all three. Any request of the holder renews its lease, so most clients never send the other |
+| 16 | Who asks is a name in the request header, looked up in the Core's authority file. Nothing is signed | ADR 0003. Control here stops accidents between honest stations, not an attacker (#56) |
+| 17 | Who may take control and when: `Authority`, a class without a clock or a network. The holder is heard when its request arrives, not when it is answered | The API thread may have been busy for longer than a lease, and that must not cost the holder its control. Nor must a Core that stood still, as a paused container does: it counts the holder as heard when it goes on |
+| 18 | Nobody holds control after boot, and then nobody commands before it takes control | **D** ADR 0003 S1: to command is a deliberate act |
 | 19 | **D** `execution/stop` is never refused. It needs no header: an empty payload stops, and so does one too large or unreadable | There is always a way to stop the robot. One that comes late through other robots: ADR 0020 row 25 |
 | 20 | The check is one line in the request pipeline, on the operations declared as a command: `tree/edit`, `library/save`, `library/delete` and `execution/start` | An operation added later is guarded by how it is declared, not by remembering to check |
-| 21 | A change of control is a `ControlChanged` event, and `execution/state` names the holder and has the last status of every node. The summary has neither | The summary goes out every second on the weakest link, and has no room for what seldom changes. A client that joins late or missed events asks once and goes on from `latest_sequence` |
+| 21 | A change of control, a lapse of its lease and the return of its holder are a `ControlChanged` event. The summary has the holder and the lease | ADR 0003: whoever may take over must see that it can. A name is a few bytes |
 | 22 | `tree/edit` names the revision it was made against, `base_revision`, a field of `EditTreeRequest`. Any other gets `STALE_REVISION` with the latest, and changes nothing | Two clients cannot overwrite each other. A number is given once: when a save drops edits, the mission is at 1 again, and its next edit gets the number after the last one ever given |
 | 23 | The Core remembers its last replies to `tree/edit`, `library/save`, `library/delete`, `execution/start` and `authority/control` that were no refusal, by principal, request ID and key: 64 and 1 MiB at most. Not to `execution/stop`: to stop again is the safe side | A retry after a lost reply got `STALE_REVISION`, read again and applied the edit twice |
 | 24 | The test is two processes: `api_tests` spawns the Core and is its client, on `tcp/127.0.0.1:17447` with scouting off | The real binary and the real transport, with no container |
@@ -71,7 +71,7 @@ These are new, each one **D**:
 | S2 | Text forms | An enum, a time, a duration and an id also take a `string_value`, as a file writes them | The ordinal and the number only |
 | S3 | A struct field sent as nothing | Its default, unless it is an optional. Fields left off the end take their defaults | Refuse a short struct, so every client sends every field |
 | S4 | A literal for a port no node has | Held as nothing, and the compiler says "no port" or "unknown node type" | A refusal of its own at the API |
-| S5 | Size of a request | The most bytes are in a label on it in `triton.proto`: 1 MiB for an edit, 64 KiB of text for a save, 256 for the rest. The Core refuses a larger one unread | One limit for all |
+| S5 | Size of a request | The most bytes are in a label on it in `triton.proto`: 1 MiB for an edit, 64 KiB of text for a save, 256 for the rest. A start may be as large as a save since #31, as its arguments can be a list of points: Devon confirmed the 256 for it and has not seen this one. The Core refuses a larger one unread | One limit for all |
 | S6 | A message larger than 16 MiB | Zenoh drops it, so its sender times out with no answer. Before, the Core held up to 1 GiB of it | An answer, and the memory |
 | S7 | A client that stops reading its replies | Its link is closed after half of `watchdog_seconds`, so 1 s by default, and 5 s at most, whatever the Zenoh configuration file says. A slow link pays for it: with 1 s, the 790 KB of a 9,000 node mission arrive at 4 Mbit/s and not at 2 | Zenoh's own 5 s, in which nobody else gets a reply and the watchdog ends the Core |
 | S8 | A robot's `name` | UTF-8 text of 1 to 64 bytes without control characters, so `AUV 1` is a name. The Core refuses any other at the start | The rule of tree names, which needs no quotes after `--core` and refuses `AUV 1` |

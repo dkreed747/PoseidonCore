@@ -20,6 +20,9 @@ struct Start {
   std::uint32_t library_id;
   std::uint32_t revision;
   Tree tree;
+  // That `tree` was made with, by port.
+  // NOLINTNEXTLINE(readability-redundant-member-init): lets `{.tree = ...}` leave it out
+  std::vector<msg::PortValue> arguments = {};
 };
 // A live edit. Nothing for the tick to do if that mission has ended since.
 struct Edit {
@@ -28,9 +31,11 @@ struct Edit {
   Tree tree;
 };
 struct Stop {};
-// Control went to this principal. The engine does not care, and the events say it in their order.
+// Who holds control has changed, or whether it is heard from. The engine does not care, and the
+// events say it in their order.
 struct Handoff {
   std::string holder;
+  msg::Lease lease;
 };
 using Command = std::variant<Start, Edit, Stop, Handoff>;
 
@@ -96,10 +101,11 @@ class Flight {
   Shape edited_;                 // of the mission once the engine reports the edit it has taken
   std::size_t told_ = 0;         // which of shapes_ the events are of
   msg::Summary summary_;
-  msg::ChangeEventBatch batch_;  // the events since the last tick
-  std::string commander_;        // the principal whose command last changed the mission
-  std::string restart_note_;     // empty once a mission has started
-  bool waits_ = false;           // the fallback tree flies later, unless a stop comes first
+  std::vector<msg::PortValue> arguments_;  // of the mission in summary_
+  msg::ChangeEventBatch batch_;            // the events since the last tick
+  std::string commander_;                  // the principal whose command last changed the mission
+  std::string restart_note_;               // empty once a mission has started
+  bool waits_ = false;  // the fallback tree flies later, unless a stop comes first
   bool changed_ = false;
 };
 

@@ -34,8 +34,12 @@ using poseidon::triton::Client;
 using namespace std::chrono_literals;
 
 const std::string kPrefix = "poseidon/0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41/v1/";
+// Who the site's authority file lists: two operators, of whom the second succeeds, and a
+// supervisor.
 const std::string kClient = "station-1";
 const std::string kOther = "station-2";
+const std::string kThird = "station-3";  // an operator who is not in the succession
+const std::string kLead = "lead";
 
 // The Core as a child process, for as long as this lives.
 // Where a Core finds its files: `dir` holds its platform.yaml, core.json5 and trees.
@@ -78,8 +82,12 @@ struct Core {
 };
 
 struct ApiTest : testing::Test {
-  explicit ApiTest(const Site& site = {}) : core{site} {
+  // `holds`: the client has control from the start.
+  explicit ApiTest(const Site& site = {}, bool holds = true) : core{site} {
     state_where([](const msg::Summary& /*any*/) { return true; });
+    if (holds) {
+      EXPECT_EQ(control(client).header().code(), msg::RESULT_CODE_OK);
+    }
   }
   // The Core's summary once it answers and `met` holds for it, asked for fifteen seconds at most.
   msg::Summary state_where(const std::function<bool(const msg::Summary&)>& met) {
@@ -345,13 +353,20 @@ TEST_F(ApiTest, RefusesWhatItCannotDo) {
 
   EXPECT_EQ(start(99).header().code(), msg::RESULT_CODE_NOT_FOUND);
   EXPECT_EQ(start(0).header().code(), msg::RESULT_CODE_NOT_FOUND);
-  EXPECT_EQ(start(library_id("LoiterFor")).header().code(), msg::RESULT_CODE_WRONG_KIND);
+  const auto lacking = start(library_id("LoiterFor"));
+  EXPECT_EQ(lacking.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_EQ(
+      lacking.header().message(),
+      "input 'center' is required: it holds nothing, not the marine.LocalPosition2D wanted: its "
+      "fields are north, east\ninput 'seconds' is required: it holds nothing, not the float "
+      "wanted\n");
   const auto broken = start(library_id("broken"));
   EXPECT_EQ(broken.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_NE(broken.header().message().find("Nowhere"), std::string::npos);
-  const auto idle = ask<msg::GetMissionStateReply>("execution/state");
-  EXPECT_EQ(idle.summary().state(), msg::MISSION_STATE_IDLE);  // none of them started anything
-  EXPECT_EQ(idle.summary().latest_sequence(), 0);
+  // None of them started anything: the one event is that this client took control.
+  const auto idle = state_where([](const msg::Summary& now) { return now.latest_sequence() > 0; });
+  EXPECT_EQ(idle.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_EQ(idle.latest_sequence(), 1);
 }
 
 TEST_F(ApiTest, StartsAMissionAndWatchesItToItsEnd) {
@@ -525,7 +540,6 @@ TEST_F(ApiTest, EditsAMissionInSmallStepsAndRefusesWhatDoesNotCompile) {
   EXPECT_NE(deep.header().message().find("100 levels"), std::string::npos);
   EXPECT_EQ(edit(route, {}, 2).revision(), 2);  // nothing to do is no new revision
   EXPECT_EQ(edit(99, {}, 1).header().code(), msg::RESULT_CODE_NOT_FOUND);
-  EXPECT_EQ(edit(library_id("LoiterFor"), {}, 1).header().code(), msg::RESULT_CODE_WRONG_KIND);
   EXPECT_EQ(tree(route), (std::pair{2U, std::vector<std::string>{"4", "2"}}));
 
   // The edited mission is what a start flies: 5 m north, then the first leg.
@@ -668,6 +682,42 @@ TEST_F(ApiTest, RefusesALiveEditThatLeavesAParallelTooFewChildrenAndTheMissionFl
   EXPECT_EQ(changed.state(), msg::MISSION_STATE_RUNNING);
 }
 
+// `LoiterFor` takes a place and a time. A live edit of it keeps both.
+TEST_F(ApiTest, FliesAMissionWithTheArgumentsOfItsStart) {
+  msg::StartMissionRequest request;
+  request.set_library_id(library_id("LoiterFor"));
+  const auto give = [&request](const msg::PortBinding& bound) {
+    msg::PortValue& argument = *request.add_arguments();
+    argument.set_port(bound.port() == "target" ? "center" : bound.port());
+    *argument.mutable_value() = bound.literal();
+  };
+  give(target(0));
+  give(depth(0));
+  msg::PortBinding time = speed(2);
+  time.set_port("seconds");
+  give(time);
+  const auto begun = ask<msg::StartMissionReply>("execution/start", request);
+  EXPECT_EQ(begun.outcome(), msg::OUTCOME_APPLIED) << begun.header().message();
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  const auto flying = ask<msg::GetMissionStateReply>("execution/state");
+  ASSERT_EQ(flying.arguments_size(), 3);
+  EXPECT_EQ(flying.arguments(2).port(), "seconds");
+  EXPECT_EQ(flying.arguments(2).value().float_value(), 2);
+
+  // Refused, so the edit below flies on with the two seconds.
+  msg::StartMissionRequest longer = request;
+  longer.mutable_arguments(2)->mutable_value()->set_float_value(500);
+  EXPECT_EQ(ask<msg::StartMissionReply>("execution/start", longer).header().code(),
+            msg::RESULT_CODE_BUSY);
+  msg::PortBinding radius = speed(5);
+  radius.set_port("radius");
+  const auto edited = edit(request.library_id(), {set("3", radius)}, 1);
+  EXPECT_TRUE(edited.live()) << edited.header().message();
+  EXPECT_EQ(watch().cause(), msg::MISSION_CAUSE_EDITED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_SUCCEEDED);  // after the two seconds
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").arguments_size(), 3);
+}
+
 // `LoiterFor` is a saved subtree of three nodes. A client that got no reply asks again under the
 // same request ID, and gets the first reply: the edit is not applied a second time.
 TEST_F(ApiTest, InsertsASavedSubtreeLiveAndAnswersARepeatedEditFromMemory) {
@@ -720,113 +770,195 @@ TEST_F(ApiTest, TellsAClientThatJoinsLateWhereEachNodeIs) {
                                                           {"2", msg::NODE_STATUS_RUNNING}}));
 }
 
-// A station that got no reply sends its request again. Meanwhile another has taken control, and
-// keeps it.
+// A station that got no reply sends its request again. Meanwhile the supervisor has taken control,
+// and keeps it.
 TEST_F(ApiTest, ChangesControlOnceForARequestSentTwice) {
+  const int first = asked;
   EXPECT_EQ(control(kClient).holder(), kClient);
-  client = kOther;
-  EXPECT_EQ(control(kOther).holder(), kOther);
+  client = kLead;
+  EXPECT_EQ(control(kLead).holder(), kLead);
   client = kClient;
-  asked = 0;                                      // so the next request has the ID of the first
+  asked = first;                                  // so the next request has the ID of the first
   EXPECT_EQ(control(kClient).holder(), kClient);  // what the first was told
-  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").controller(), kOther);
-  client = kOther;
-  for (const int first = asked; const bool again : {false, true}) {  // it passes control on
-    asked = first;
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().holder(), kLead);
+  client = kLead;
+  for (const int last = asked; const bool again : {false, true}) {  // it passes control on
+    asked = last;
     EXPECT_EQ(control(kClient).header().code(), msg::RESULT_CODE_OK) << again;
   }
 }
 
+// What the Core says to a station that starts and edits: nothing, if it may.
+struct AuthorityTest : ApiTest {
+  explicit AuthorityTest(const std::string& platform = "platform.yaml", bool holds = false)
+      : ApiTest{{.dir = API_DIR, .plugins = PLUGINS, .platform = platform}, holds} {}
+  std::string denied(const std::string& name) {
+    client = name;
+    const auto started = start(route);
+    msg::EditOp nearer = set("3", target(14));
+    const auto edited = edit(route, {nearer}, 1);
+    const bool refused = started.header().code() == msg::RESULT_CODE_PERMISSION_DENIED;
+    EXPECT_EQ(edited.header().code() == msg::RESULT_CODE_PERMISSION_DENIED, refused);
+    return refused ? started.header().message() : "";
+  }
+  // Asks as `name` that `holder` holds control.
+  msg::ResultCode hand(std::string_view name, const std::string& holder) {
+    client = name;
+    return control(holder).header().code();
+  }
+  msg::Summary now() { return ask<msg::GetMissionStateReply>("execution/state").summary(); }
+  // The next change of control, past all else.
+  msg::ControlChanged handoff() {
+    for (;;) {
+      while (at < batch.events_size()) {
+        if (const msg::ChangeEvent& event = batch.events(at++); event.has_control()) {
+          return event.control();
+        }
+      }
+      batch = next<msg::ChangeEventBatch>(events);
+      at = 0;
+      if (batch.events_size() == 0) {
+        return {};
+      }
+    }
+  }
+  std::uint32_t route = library_id("route");
+};
+
+TEST_F(AuthorityTest, OneStationCommandsAndAnyoneStops) {
+  EXPECT_EQ(now().lease(), msg::LEASE_UNHELD);
+  EXPECT_EQ(denied(kClient), "nobody holds control of this Core: take it first");
+  EXPECT_EQ(hand(kClient, kClient), msg::RESULT_CODE_OK);
+  EXPECT_EQ(denied(kClient), "");
+  EXPECT_EQ(watch().principal(), kClient);
+  EXPECT_TRUE(
+      denied(kOther).starts_with("'station-1' holds control of this Core. It can pass it on"));
+  EXPECT_EQ(hand(kOther, kOther), msg::RESULT_CODE_PERMISSION_DENIED);
+  EXPECT_EQ(hand(kOther, ""), msg::RESULT_CODE_PERMISSION_DENIED);
+  EXPECT_EQ(now().holder(), kClient);
+
+  // The supervisor takes control at any time. Whoever lost it still stops the vehicle, and so does
+  // whoever the file does not list.
+  EXPECT_EQ(hand(kLead, kLead), msg::RESULT_CODE_OK);
+  EXPECT_NE(denied(kClient), "");
+  for (const std::string& name : {kClient, std::string{"stranger"}, std::string{}}) {
+    client = kLead;
+    EXPECT_EQ(start(route).header().code(), msg::RESULT_CODE_OK);
+    client = name;
+    const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+    EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED) << name;
+  }
+  EXPECT_EQ(now().holder(), kLead);  // and a stop gives nobody control
+
+  EXPECT_EQ(hand(kLead, kOther), msg::RESULT_CODE_OK);  // passed on
+  EXPECT_EQ(hand(kOther, ""), msg::RESULT_CODE_OK);     // given up
+  EXPECT_NE(denied(kOther), "");
+  // Every watcher sees control change hands.
+  at = batch.events_size();
+  for (const auto& [holder, principal] :
+       {std::pair{kLead, kLead}, {kOther, kLead}, {std::string{}, kOther}}) {
+    const msg::ControlChanged seen = handoff();
+    EXPECT_EQ(seen.holder(), holder);
+    EXPECT_EQ(seen.principal(), principal);
+    EXPECT_EQ(seen.lease(), holder.empty() ? msg::LEASE_UNHELD : msg::LEASE_HELD);
+  }
+}
+
+TEST_F(AuthorityTest, WhoIsNotListedReadsAndNoMore) {
+  for (const std::string& name : {std::string{"stranger"}, std::string{}}) {
+    EXPECT_NE(denied(name).find("may read and stop only"), std::string::npos);
+    EXPECT_EQ(hand(name, name.empty() ? kClient : name), msg::RESULT_CODE_PERMISSION_DENIED);
+    EXPECT_EQ(ask<msg::ListNodesReply>("catalog/nodes").header().code(), msg::RESULT_CODE_OK);
+  }
+}
+
 // Every watcher sees a name, so it is a short word. And no name, good or bad, holds up a stop.
-TEST_F(ApiTest, TakesNoCommandUnderABadNameButAStop) {
-  const std::uint32_t route = library_id("route");
-  client = "";  // it cannot hand out control that nobody holds
-  EXPECT_EQ(control(kOther).header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
-  client = kClient;
-  EXPECT_EQ(control("x\nauv1: stopped").header().code(), msg::RESULT_CODE_INVALID_ARGUMENT);
+TEST_F(AuthorityTest, ANameThatIsNoneStopsAndIsNotRepeated) {
+  EXPECT_EQ(hand(kClient, kClient), msg::RESULT_CODE_OK);
+  EXPECT_EQ(hand(kClient, "x\nauv1: stopped"), msg::RESULT_CODE_PERMISSION_DENIED);
   EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
-  for (const std::string& bad : {std::string{"x\nauv1: stopped"}, std::string{"station 1"},
-                                 std::string{"nobody"}, std::string(65, 'x')}) {
-    client = bad;
-    EXPECT_EQ(control(bad).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT) << bad;
-    EXPECT_EQ(start(route).header().code(), msg::RESULT_CODE_INVALID_ARGUMENT) << bad;
-  }
-  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").controller(), "");
-  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
-  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(denied("x\nauv1: stopped").find("the principal of the request is not listed"), 0);
+  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   const msg::MissionChanged ended = watch();
   EXPECT_EQ(ended.state(), msg::MISSION_STATE_STOPPED);
   EXPECT_EQ(ended.principal(), "");
 }
 
-// Two stations, each with a name of its own, and one Core.
-TEST_F(ApiTest, HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops) {
-  const std::uint32_t route = library_id("route");
-  const std::uint32_t hop = library_id("hop");
-  msg::EditOp nearer;
-  nearer.mutable_set()->set_node("3");
-  *nearer.mutable_set()->mutable_binding() = target(14);
-  const auto denied = [this, route, hop, &nearer] {  // what the Core says to this station
-    EXPECT_EQ(start(hop).header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
-    EXPECT_EQ(start(route).outcome(), msg::OUTCOME_UNSPECIFIED);
-    return edit(route, {nearer}, 1).header().code() == msg::RESULT_CODE_PERMISSION_DENIED;
-  };
+// A platform file that names no authority file.
+struct UnlistedTest : AuthorityTest {
+  UnlistedTest() : AuthorityTest{"unlisted.yaml"} {}
+};
+TEST_F(UnlistedTest, ACoreWithoutAnAuthorityFileTakesReadsAndStopsOnly) {
+  EXPECT_EQ(hand(kLead, kLead), msg::RESULT_CODE_PERMISSION_DENIED);
+  EXPECT_TRUE(denied(kLead).starts_with("this Core has no authority file"));
+  EXPECT_EQ((ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop").header().code()),
+            msg::RESULT_CODE_OK);
+}
 
-  // Station A takes control and starts a mission. Station B can watch, and no more.
-  EXPECT_EQ(control(kClient).holder(), kClient);
-  EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
-  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
-  client = kOther;
-  EXPECT_TRUE(denied());
-  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").controller(), kClient);
-  const auto grabbed = control("");  // nor can it give away what it does not hold
-  EXPECT_EQ(grabbed.header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
-  EXPECT_EQ(grabbed.holder(), kClient);
-  client = "";  // nor can who has no name
-  EXPECT_EQ(control("").header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
-  client = kOther;
+// The lease of this site is three seconds.
+struct LeaseTest : AuthorityTest {
+  LeaseTest() : AuthorityTest{"brief.yaml", true} {}
+};
+TEST_F(LeaseTest, ASuccessorTakesOverFromAStationThatWentSilentAndTheMissionFliesOn) {
+  EXPECT_EQ(handoff().lease(), msg::LEASE_HELD);
+  EXPECT_EQ(denied(kClient), "");
+  for (int renewal = 0; renewal < 5; ++renewal) {  // longer than the lease
+    std::this_thread::sleep_for(800ms);
+    const auto kept = ask<msg::RenewControlReply, msg::RenewControlRequest>("authority/renew");
+    EXPECT_EQ(kept.header().code(), msg::RESULT_CODE_OK);
+    EXPECT_EQ(kept.lease_ms(), 3000);
+  }
+  EXPECT_EQ(hand(kOther, kOther), msg::RESULT_CODE_PERMISSION_DENIED);
 
-  // B takes control, without A's leave: A may be out of reach. Now A is the one refused.
-  const auto taken = control(kOther);
-  EXPECT_EQ(taken.header().code(), msg::RESULT_CODE_OK);
-  EXPECT_EQ(taken.holder(), kOther);
+  const msg::ControlChanged lapsed = handoff();  // nobody asks for anything meanwhile
+  EXPECT_EQ(lapsed.lease(), msg::LEASE_LAPSED);
+  EXPECT_EQ(lapsed.holder(), kClient);
+  EXPECT_EQ(lapsed.principal(), "");
+  EXPECT_EQ(summary_where([](const msg::Summary& last) {
+              return last.lease() == msg::LEASE_LAPSED;
+            }).state(),
+            msg::MISSION_STATE_RUNNING);
+  EXPECT_EQ(hand(kThird, kThird), msg::RESULT_CODE_PERMISSION_DENIED);  // not in the succession
+  EXPECT_TRUE(denied(kOther).ends_with("has gone silent: take it first"));
+  EXPECT_EQ(hand(kOther, kOther), msg::RESULT_CODE_OK);
   client = kClient;
-  EXPECT_TRUE(denied());
-  client = kOther;
-  EXPECT_TRUE(edit(route, {nearer}, 1).live());  // the running mission is B's to edit
-  const msg::MissionChanged edited = watch();
-  EXPECT_EQ(edited.cause(), msg::MISSION_CAUSE_EDITED);
-  EXPECT_EQ(edited.principal(), kOther);
-  ASSERT_EQ(handoffs.size(), 2);  // every watcher saw control change hands
-  EXPECT_EQ(handoffs[0].holder(), kClient);
-  EXPECT_EQ(handoffs[1].holder(), kOther);
-  EXPECT_EQ(handoffs[1].principal(), kOther);
+  const auto lost = ask<msg::RenewControlReply, msg::RenewControlRequest>("authority/renew");
+  EXPECT_EQ(lost.header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+  EXPECT_EQ(lost.holder(), kOther);
+  EXPECT_EQ(now().state(), msg::MISSION_STATE_RUNNING);
+}
 
-  // A stop is never refused: A, without control, stops the vehicle.
-  client = kClient;
-  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
-  EXPECT_EQ(stopped.header().code(), msg::RESULT_CODE_OK);
-  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
-  const msg::MissionChanged ended = watch();
-  EXPECT_EQ(ended.state(), msg::MISSION_STATE_STOPPED);
-  EXPECT_EQ(ended.principal(), kClient);
-  EXPECT_TRUE(denied());  // and that gave it nothing back
+// It is no change of control to be refused it, and whoever asked is not named, by any name.
+TEST_F(LeaseTest, ALapseNamesNobodyWhoeverIsRefusedMeanwhile) {
+  EXPECT_EQ(handoff().principal(), kClient);
+  for (int tries = 0; tries < 80; ++tries) {  // four seconds, past the lease
+    hand("x\nauv1: stopped", kThird);
+    std::this_thread::sleep_for(50ms);
+  }
+  const msg::ControlChanged lapsed = handoff();
+  EXPECT_EQ(lapsed.lease(), msg::LEASE_LAPSED);
+  EXPECT_EQ(lapsed.principal(), "");
+}
 
-  // B passes control to A, and A gives it up: then any station commands, as after boot.
-  client = kOther;
-  EXPECT_EQ(control(kClient).holder(), kClient);
-  EXPECT_TRUE(denied());
-  client = kClient;
-  EXPECT_EQ(control("").holder(), "");
-  client = kOther;
-  EXPECT_EQ(start(hop).outcome(), msg::OUTCOME_APPLIED);
-  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
-  ASSERT_EQ(handoffs.size(), 4);
-  EXPECT_EQ(handoffs[2].holder(), kClient);  // passed
-  EXPECT_EQ(handoffs[2].principal(), kOther);
-  EXPECT_EQ(handoffs[3].holder(), "");  // given up
-  EXPECT_EQ(handoffs[3].principal(), kClient);
+// As a container that is paused: what the holder sent meanwhile waits in the socket.
+TEST_F(LeaseTest, ACoreThatStoodStillTakesControlFromNobody) {
+  EXPECT_EQ(handoff().lease(), msg::LEASE_HELD);
+  kill(core.pid, SIGSTOP);
+  std::this_thread::sleep_for(4s);
+  kill(core.pid, SIGCONT);
+  EXPECT_EQ(hand(kOther, kOther), msg::RESULT_CODE_PERMISSION_DENIED);
+  const msg::Summary after = now();
+  EXPECT_EQ(after.holder(), kClient);
+  EXPECT_EQ(after.lease(), msg::LEASE_HELD);
+}
+
+TEST_F(LeaseTest, TheHolderComesBackIfNobodyTookOver) {
+  EXPECT_EQ(handoff().lease(), msg::LEASE_HELD);
+  EXPECT_EQ(handoff().lease(), msg::LEASE_LAPSED);
+  EXPECT_EQ(denied(kClient), "");
+  EXPECT_EQ(handoff().lease(), msg::LEASE_HELD);
+  EXPECT_EQ(hand(kOther, kOther), msg::RESULT_CODE_PERMISSION_DENIED);
 }
 
 // A live edit holds the requests behind it for a tick, a tenth of a second. A stop is not behind.
@@ -952,6 +1084,33 @@ struct HungTest : ApiTest {
                                            trap(13).SerializeAsString()));
   }
 };
+// The lease of this site is three seconds.
+struct BusyLeaseTest : HungTest {
+  BusyLeaseTest() : HungTest{"brief.yaml"} {}
+};
+// A request for control goes ahead of all that waits, but the holder that sent one of those in time
+// has been heard.
+TEST_F(BusyLeaseTest, NobodyTakesControlFromAHolderWhoseRequestStillWaits) {
+  const auto held = send("tree/edit", trap(4000));
+  std::this_thread::sleep_for(2s);
+  msg::ListNodesRequest read;
+  read.mutable_header()->set_principal(kClient);
+  read.mutable_header()->set_request_id(std::string(16, 'r'));
+  const auto waits = send("catalog/nodes", read);
+  std::this_thread::sleep_for(1500ms);  // longer than the lease since the edit
+  client = kOther;
+  EXPECT_EQ(control(kOther).header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+  EXPECT_EQ(received<msg::ListNodesReply>(waits).header().code(), msg::RESULT_CODE_OK);
+}
+
+// A busy API thread is no reason to count a silent holder as heard: any client can keep it busy.
+TEST_F(BusyLeaseTest, ASilentHolderLosesControlWhileTheApiThreadIsBusy) {
+  const auto held = send("tree/edit", trap(4000));
+  std::this_thread::sleep_for(3200ms);  // longer than the lease
+  client = kOther;
+  EXPECT_EQ(control(kOther).header().code(), msg::RESULT_CODE_OK);
+}
+
 struct SlowSaveTest : HungTest {
   SlowSaveTest() : HungTest{"keeps.yaml"} {}
 };
@@ -1163,7 +1322,10 @@ struct RestartTest : ApiTest {
     kill(running.pid, signal);
     running.ended();
     next_core = std::make_unique<Core>(site);
-    return state_where([](const msg::Summary& last) { return last.fault_count() > 0; });
+    const auto back = state_where([](const msg::Summary& last) { return last.fault_count() > 0; });
+    EXPECT_EQ(back.holder(), "");  // nobody holds control after a restart, so the station takes it
+    EXPECT_EQ(control(client).header().code(), msg::RESULT_CODE_OK);
+    return back;
   }
   std::string note() { return ask<msg::GetMissionStateReply>("execution/state").restart_note(); }
   void fly() {
@@ -1433,8 +1595,6 @@ TEST_F(SaveTest, KeepsNothingOfWhatItRefuses) {
   EXPECT_EQ(save(file).header().code(), msg::RESULT_CODE_INTERNAL);
   EXPECT_EQ(revisions("route").size(), 1);
   client = kOther;
-  control(kOther);
-  client = kClient;
   EXPECT_EQ(save(file).header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
 }
 
@@ -1481,6 +1641,7 @@ TEST_F(SaveTest, RefusesAFileThatChangedAndIsBrokenAsBefore) {
     EXPECT_EQ(running.ended(), 0);
     next_core = std::make_unique<Core>(site);
     state_where([](const msg::Summary& /*any*/) { return true; });
+    control(client);
   };
   write("5");
   again();
@@ -1513,11 +1674,11 @@ TEST_F(SaveTest, DeletesAMissionUnlessItFliesOrHasAFile) {
   EXPECT_EQ(start(saved.tree().library_id()).outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(erase("tour").header().code(), msg::RESULT_CODE_BUSY);
   ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
-  client = kOther;
-  control(kOther);
+  client = kLead;
+  control(kLead);
   client = kClient;
   EXPECT_EQ(erase("tour").header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
-  client = kOther;
+  client = kLead;
   const auto deleted = erase("tour");
   EXPECT_EQ(deleted.header().code(), msg::RESULT_CODE_OK) << deleted.header().message();
   EXPECT_EQ(deleted.deleted_size(), 1);

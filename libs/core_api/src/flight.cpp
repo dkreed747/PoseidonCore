@@ -11,6 +11,7 @@ namespace poseidon::api {
 Flight::Flight(std::uint32_t boot, const Tree& fallback) : shapes_{Shape{}, shape_of(fallback)} {
   summary_.set_boot(boot);
   summary_.set_state(msg::MISSION_STATE_IDLE);
+  summary_.set_lease(msg::LEASE_UNHELD);
   batch_.set_boot(boot);
 }
 
@@ -36,7 +37,10 @@ Taken Flight::apply(Engine& engine, Command command, const std::string& principa
   if (const auto* handoff = std::get_if<Handoff>(&command)) {
     msg::ControlChanged& changed = *batch_.add_events()->mutable_control();
     changed.set_holder(handoff->holder);
+    changed.set_lease(handoff->lease);
     changed.set_principal(principal);
+    summary_.set_holder(handoff->holder);
+    summary_.set_lease(handoff->lease);
   } else if (auto* wanted = std::get_if<Start>(&command)) {
     taken = start(engine, *wanted);
   } else if (auto* wanted = std::get_if<Edit>(&command)) {
@@ -59,7 +63,13 @@ std::uint32_t Flight::flying(const Engine& engine) const {
 Taken Flight::start(Engine& engine, Start& wanted) {
   const std::uint32_t now = flying(engine);
   if (now == wanted.library_id) {
-    return {};
+    const auto text = [](const msg::PortValue& argument) { return argument.SerializeAsString(); };
+    if (std::ranges::equal(arguments_, wanted.arguments, {}, text, text)) {
+      return {};
+    }
+    return {.code = msg::RESULT_CODE_BUSY,
+            .why = "it is running with other arguments: stop it first",
+            .running = now};
   }
   if (now != 0) {
     return {.code = msg::RESULT_CODE_BUSY, .why = "another mission is running", .running = now};
@@ -73,6 +83,7 @@ Taken Flight::start(Engine& engine, Start& wanted) {
   shapes_[0] = std::move(shape);
   summary_.set_library_id(wanted.library_id);
   summary_.set_revision(wanted.revision);
+  arguments_ = std::move(wanted.arguments);
   return {.why = {}, .effect = msg::OUTCOME_APPLIED};
 }
 
@@ -123,6 +134,7 @@ void Flight::show(msg::GetMissionStateReply& reply) const {
   }
   reply.set_nodes_of_fallback(told_ == 1);
   reply.set_restart_note(restart_note_);
+  reply.mutable_arguments()->Assign(arguments_.begin(), arguments_.end());
   for (const Shown& node : shapes_.at(told_).nodes) {
     if (node.status != msg::NODE_STATUS_UNSPECIFIED) {
       msg::NodeStatusChanged& known = *reply.add_nodes();
