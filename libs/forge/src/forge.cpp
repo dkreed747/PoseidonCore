@@ -506,12 +506,27 @@ std::string stray(const Record& record, const Type& type) {
   return "holds a field too many";
 }
 
+std::string required(const Value& fallback) {
+  if (const auto* number = std::get_if<double>(&fallback)) {
+    return std::isnan(*number) ? "is required" : "";
+  }
+  if (const auto* record = std::get_if<Record>(&fallback)) {
+    for (const Field& field : *record) {
+      if (const std::string missing = required(field.value); !missing.empty()) {
+        return detail::in_field(field.name, missing);
+      }
+    }
+  }
+  return "";
+}
+
 // The type's fields in their order, each as given or else its default.
 std::string fit(Record& record, const Type& type) {
   if (!std::ranges::equal(record, type.fields, {}, &Field::name, &FieldSpec::name)) {
     Record ordered;
     ordered.reserve(type.fields.size());
     std::size_t used = 0;
+    std::string missing;
     for (const FieldSpec& field : type.fields) {
       ordered.push_back({.name = field.name, .value = {}});
       if (const auto given = std::ranges::find(record, field.name, &Field::name);
@@ -520,12 +535,19 @@ std::string fit(Record& record, const Type& type) {
         ++used;
       } else {
         ordered.back().value = field.fallback;
+        if (const std::string wanted = required(field.fallback);
+            missing.empty() && !wanted.empty()) {
+          missing = detail::in_field(field.name, wanted);
+        }
       }
     }
     // A field that does not fit is told before one too many.
     std::string wrong = fit(ordered, type);
     if (wrong.empty() && used != record.size()) {
       wrong = stray(record, type);
+    }
+    if (wrong.empty()) {
+      wrong = std::move(missing);
     }
     record = std::move(ordered);
     return wrong;

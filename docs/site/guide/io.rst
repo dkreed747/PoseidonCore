@@ -24,6 +24,8 @@ When                             An ``Io``
 ===============================  ================================================================
 It is made                       Pushes what it knows, does not wait for the device, and refuses a
                                  setting it cannot use. A throw stops the Core with your words
+A setting has no effect          Refuses it, or says so once when it is made, such as a range without
+                                 the position it needs. A sentence in your docs is not enough
 Nobody commands a key            Makes the device safe. ``get`` gives null before the first write,
                                  once the last is older than the key's max age, and once no tree
                                  flies. You decide what is safe, and write it down: behaviors only
@@ -69,7 +71,11 @@ For a vehicle
 
 A winch has keys of its own. A vehicle declares the keys that the shipped behaviors steer by, such as
 ``nav.position`` and ``autopilot.speed``, from ``marine/platform.hpp`` or ``uuv/platform.hpp``, and then
-they fly it unchanged. They also need ``platform.spec``, which says how slow, how fast, how tight and how
+they fly it unchanged. For the headers, ``CMakeLists.txt`` needs
+``find_package(PoseidonMarine REQUIRED)`` and links ``Poseidon::marine`` in place of ``Poseidon::forge``.
+For a vehicle that dives, that is ``PoseidonUuv`` and ``Poseidon::uuv``.
+
+The behaviors also need ``platform.spec``, which says how slow, how fast, how tight and how
 deep the vehicle goes. Push it once, in the constructor:
 
 .. code-block:: cpp
