@@ -606,8 +606,7 @@ TEST_F(TreesTest, DeletesANameWithItsEditsButNotWhileItFlies) {
   EXPECT_EQ(deleted.deleted(0).revision(), 2);
   EXPECT_TRUE(deleted.deleted(0).newest());
   EXPECT_EQ(erase("route").header().message(),
-            "no saved tree has the name 'route'. A delete takes a bare name, and deletes all its "
-            "revisions");
+            "no saved tree has the name 'route'. A delete takes a bare name");
 
   msg::ReplyHeader refusal;
   EXPECT_FALSE(trees.draft(mission, refusal));

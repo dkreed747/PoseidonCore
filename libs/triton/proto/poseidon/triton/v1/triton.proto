@@ -216,8 +216,9 @@ message SavedTree {
   uint32 revision = 4;  // counts the edits since boot, from 1: at 1 it is what was saved
   reserved 5;           // the hash in 64 bits
   // SHA-256, 32 bytes, of the file library/get gives, its subtrees pinned by their own hashes.
-  // Empty: it is not saved, as it or a subtree it uses does not compile by itself. A person sees
-  // the first six of its 64 hex digits: `patrol@3fa9c2`.
+  // Empty: it is not saved, as it or a subtree it uses does not compile by itself, or what is saved
+  // under the name cannot be read. A person sees the first six of its 64 hex digits:
+  // `patrol@3fa9c2`.
   bytes hash = 6;
   // The bare name means this revision. No revision of a name is it once the name was deleted, or
   // once its hand-written file was gone at a start: a node or a person then names the hash.

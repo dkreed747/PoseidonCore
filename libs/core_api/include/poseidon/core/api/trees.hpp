@@ -53,7 +53,6 @@ class Trees {
   // `flying` is the library ID of the running mission, or 0. Any other starts as it was saved,
   // without the edits made here. A flying one keeps them, and its revision in the reply says so.
   void save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply, std::uint32_t flying);
-  // Deletes a name and its revisions, with the edits made here. Not while one of them flies.
   void erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& reply,
              std::uint32_t flying);
   void get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) const;

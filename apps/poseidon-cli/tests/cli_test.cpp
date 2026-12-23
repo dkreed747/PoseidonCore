@@ -555,7 +555,7 @@ TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
   EXPECT_EQ(done("trees --all"), "");
   EXPECT_EQ(poseidon("delete hop").second,
             "poseidon: auv1: refused, not found: no saved tree has the name 'hop'. A delete "
-            "takes a bare name, and deletes all its revisions\n");
+            "takes a bare name\n");
   std::ofstream{trees + "/back.txt"} << done("get " + deleted.substr(deleted.find(first), 68));
   EXPECT_EQ(done("save " + trees + "/back.txt"), "auv1: " + first + " is saved\n");
 }

@@ -644,6 +644,22 @@ TEST_F(LibraryTest, ListsWhatANodeMayUseWithoutReadingAMissionAndStopsInTime) {
   EXPECT_EQ(next.trees().size(), 1);
 }
 
+TEST_F(LibraryTest, AStartReadsNoRevision) {
+  SavedFiles store{folder};
+  std::vector<Revision> legs;
+  {
+    MissionLibrary library{registry, {}, &store};
+    for (int speed = 1; speed <= 300; ++speed) {
+      legs.push_back(library.save(leg(std::to_string(speed))).value());
+    }
+  }
+  MissionLibrary next{registry, {}, &store};
+  EXPECT_EQ(next.list().size(), 300);
+  EXPECT_TRUE(next.trees().empty());
+  EXPECT_EQ(next.find(legs[7].key().substr(0, 14))->root.ports.at("speed"), Binding{Value{8.0}});
+  EXPECT_EQ(next.trees().size(), 1);
+}
+
 struct Wind {
   double speed = 0;
 };

@@ -18,7 +18,7 @@ flowchart LR
     api["core_api<br/>Triton over Zenoh"]
     engine["core_engine<br/>blackboard, compiler, tick"]
     yaml["core_yaml<br/>mission and platform files"]
-    library["core_library<br/>revisions, save, the store"]
+    library["core_library<br/>revisions, save, the state folder"]
     team["core_team<br/>links, frames"]
   end
   subgraph plugins["Plugins, loaded at start"]
@@ -46,7 +46,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | Forge | `libs/forge` | The plugin contracts: `Node`, `Action`, `Condition`, `Io`, `Link`, `Port`, `Registry`, the type system | The standard library only |
 | Engine | `libs/core_engine` | The blackboard, `expand` (subtrees), `compile`, the tick, what flies (a mission, its fallback tree or nothing), the time limit, live edits, the plugin loader | Forge |
-| Library | `libs/core_library` | A revision and its hash, `save` (pins subtrees, compiles), the store interface and the folder behind it, the restart record | Engine, YAML, OpenSSL |
+| Library | `libs/core_library` | A revision and its hash, `save` (pins subtrees, compiles), the files of the state folder, the restart record | Engine, YAML, OpenSSL |
 | Team | `libs/core_team` | The links the platform file names, who is heard over each and how much is lost, what every robot last said of itself and its shared keys, the frame that Cores exchange, and which of two copies of a value is newer | Forge |
 | YAML | `libs/core_yaml` | `from_yaml`, `to_yaml`, the platform file. Strings in and out, no files | Engine, yaml-cpp |
 | Triton | `libs/triton` | The API's messages, one `.proto` file, and a Forge type or value as its message and back | Protobuf, Forge |
@@ -93,7 +93,7 @@ that matter to someone who read them.
 | Design | Built | Why |
 | --- | --- | --- |
 | An executor with its own thread and tick source | `Engine::tick(now)`, called by a loop in `main.cpp` | Time is passed in, so a headless flight is repeatable and as fast as the machine |
-| A `core_model` library and a tree store | `TreeDef` in the engine, a `Store` of two calls that keeps text under a revision | The store knows no trees, so a database is one more class |
+| A `core_model` library and a tree store | `TreeDef` in the engine, `SavedFiles` for the names and the revisions | It knows no trees, so a database would take the place of one class |
 | Subtree expansion inside the compiler | `expand` runs before `compile` | The compiler sees one tree, in which a use is a node with one child |
 | A configuration component, settings over the API | The platform file's `core:` map, read at start | No client has needed to change a setting live |
 | The Core waits for the platform to report its identity | `id` and `name` in the platform file | No platform reports one yet |
