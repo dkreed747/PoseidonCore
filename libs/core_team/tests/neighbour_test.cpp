@@ -185,6 +185,17 @@ TEST_F(DelayTest, OtherTurnsCountAtOnce) {
   EXPECT_EQ(other.step(), 4);
 }
 
+TEST_F(DelayTest, OtherTurnsLeaveTheTimeOnTheWayAsItIs) {
+  constexpr Capacity kSlow{.frame = 200, .turn_s = 0.5, .air_s = 3};
+  constexpr Capacity kSlowAndSeldom{.frame = 200, .turn_s = 5, .air_s = 3};
+  Neighbour other;
+  for (int frame = 0; frame < 100; ++frame) {
+    const Capacity& can = frame / 10 % 2 == 0 ? kSlow : kSlowAndSeldom;
+    other.hear(frame, can, static_cast<std::uint8_t>(frame));
+    EXPECT_EQ(other.step(), 5) << frame;
+  }
+}
+
 TEST_F(DelayTest, ALinkThatOnceSaysNoNumberIsMeasuredAgain) {
   step_after(0.01);
   for (const double none : {std::numeric_limits<double>::infinity(), -1.0, std::nan("")}) {

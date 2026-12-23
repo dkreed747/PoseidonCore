@@ -250,8 +250,9 @@ Later, with one neighbour that speaks each 0.5 s and made-up times on the way (#
 
 | Tried | Seen | So |
 | --- | --- | --- |
-| Take that time as it comes | One frame in twenty 0.1 to 0.6 s late: 82 changes of a step in 10 minutes. A network stuck for 1 s in every 10: 119. Two steps up, a direct way costs more than two good hops | Average its logarithm, as a share of the wait for a turn: 0 and 2 changes. A network too slow for its frames costs more after 1.7 s in place of 0.9 s |
+| Take that time as it comes | One frame in twenty 0.1 to 0.6 s late: 82 changes of a step in 10 minutes. A network stuck for 1 s in every 10: 119. Two steps up, a direct way costs more than two good hops | Average its logarithm, of 1 and the time over 0.2 s: 0 and 2 changes. A network too slow for its frames costs more after 1.7 s in place of 0.9 s |
 | Average the time itself | As calm with the rare late frames, but a single one 3 s late takes the cost two steps up, and the logarithm one | The logarithm |
+| Average its logarithm as a share of the wait for a turn | An average made with one wait is multiplied by the next. With 3 s on the way all along, and a robot that speaks each 5 s there for 30 s of each minute: 57 changes in 10 minutes | A fixed share, the 0.2 s of the first step, and the wait is added to the average: 0 changes |
 | Average the wait for a turn too | A robot that speaks each 5 s and is there for 30 s of each minute: 58 changes in 10 minutes, as each real one is walked in several steps | The wait is what the link states and no measure. It counts at once: 19 changes |
 
 ## Revisit when
