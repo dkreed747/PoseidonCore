@@ -177,19 +177,20 @@ struct Config {
 
 // The links of the platform file, which speak from now on.
 Team team(const Registry& registry, const Config& config, const Identity& identity) {
+  const auto found = config.core.find("number");
+  const bool numbered = found != config.core.end();
   std::int64_t number = 0;
-  if (const auto found = config.core.find("number"); found != config.core.end()) {
-    number = setting<std::int64_t>(*found, Type::Int);
-  }
-  constexpr std::int64_t kMost = 254;
-  const std::int64_t least = config.links.empty() ? 0 : 1;
-  if (number < least || number > kMost) {
-    throw std::runtime_error(
-        "links need the core setting 'number', from 1 to 254 and another one for each robot");
-  }
   Id mine;
   if (!config.links.empty()) {
+    constexpr std::int64_t kMost = 254;
+    number = numbered ? setting<std::int64_t>(*found, Type::Int) : 0;
+    if (number < 1 || number > kMost) {
+      throw std::runtime_error(
+          "links need the core setting 'number', from 1 to 254 and another one for each robot");
+    }
     mine = setting<Id>(*config.core.find("id"), Type::Id);
+  } else if (numbered) {
+    std::cerr << "the core setting 'number' does nothing without 'links'\n";
   }
   return {registry,
           config.links,
@@ -498,14 +499,10 @@ void name_unused_settings(const Config& config, UsedBy way) {
       unused.emplace_back(name);
     }
   }
-  const bool served = way == UsedBy::Served;
   if (!unused.empty()) {
     std::cerr << "core settings that do nothing in a "
-              << (served ? "Core that serves the API: " : "headless flight: ") << joined(unused)
-              << '\n';
-  }
-  if (served && config.links.empty() && config.core.contains("number")) {
-    std::cerr << "the core setting 'number' does nothing without 'links'\n";
+              << (way == UsedBy::Served ? "Core that serves the API: " : "headless flight: ")
+              << joined(unused) << '\n';
   }
 }
 

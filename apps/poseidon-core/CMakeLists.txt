@@ -89,6 +89,14 @@ foreach(file words IN ZIP_LISTS refused why)
     RESOURCE_LOCK api_port PASS_REGULAR_EXPRESSION "${words}"
     ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;ZENOH_CONFIG=${api}/core.json5")
 endforeach()
+set_tests_properties(poseidon_core_refuses_links_laser PROPERTIES
+  FAIL_REGULAR_EXPRESSION "does nothing without")
+file(WRITE ${api}/unlinked.yaml "core: { ${named}, number: 999 }\n")
+add_test(NAME poseidon_core_names_a_number_without_links COMMAND sh -c
+  "timeout 3 $<TARGET_FILE:poseidon-core> ${api}/unlinked.yaml 2>&1; echo exit $?")
+set_tests_properties(poseidon_core_names_a_number_without_links PROPERTIES RESOURCE_LOCK api_port
+  PASS_REGULAR_EXPRESSION "'number' does nothing without 'links'\n.*serving.*exit 124"
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;ZENOH_CONFIG=${api}/core.json5")
 add_test(NAME poseidon_core_leaves_links_closed_in_a_headless_flight
   COMMAND poseidon-core ${api}/trees/hop.yaml closed.csv ${api}/unnumbered.yaml)
 set_tests_properties(poseidon_core_leaves_links_closed_in_a_headless_flight PROPERTIES
@@ -235,19 +243,19 @@ foreach(seconds .nan 0 -5)
 endforeach()
 
 file(WRITE ${twin}/served.yaml
-  "twin: {}\ncore: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, max_seconds: 60, restart: banana }\n")
+  "twin: {}\ncore: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, authority: nowhere.yaml, number: 999, state: nowhere, max_seconds: 60, restart: banana }\n")
 add_test(NAME poseidon_core_names_the_settings_a_headless_flight_does_not_use
   COMMAND poseidon-core ${twin}/ready.yaml served.csv ${twin}/served.yaml)
 set_tests_properties(poseidon_core_names_the_settings_a_headless_flight_does_not_use PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins" PASS_REGULAR_EXPRESSION
-  "do nothing in a headless flight: 'id', 'name', 'restart'\n.*mission succeeded")
+  "do nothing in a headless flight: 'authority', 'id', 'name', 'number', 'state', 'restart'\n.*mission succeeded")
 file(WRITE ${twin}/headless.yaml
-  "twin: {}\ncore: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, authority: nowhere.yaml, track: [nav.where], real_time: true, number: 3 }\n")
+  "twin: {}\ncore: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, authority: nowhere.yaml, track: [nav.where], real_time: true }\n")
 add_test(NAME poseidon_core_names_the_settings_a_served_core_does_not_use
   COMMAND poseidon-core ${twin}/headless.yaml)
 set_tests_properties(poseidon_core_names_the_settings_a_served_core_does_not_use PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins" PASS_REGULAR_EXPRESSION
-  "do nothing in a Core that serves the API: 'track', 'real_time'\nthe core setting 'number' does nothing without 'links'\n.*'authority' names no file")
+  "do nothing in a Core that serves the API: 'track', 'real_time'\n.*'authority' names no file")
 
 set(beat ${CMAKE_CURRENT_BINARY_DIR}/beat)
 add_library(beat_plugin MODULE tests/beat_plugin.cpp)
