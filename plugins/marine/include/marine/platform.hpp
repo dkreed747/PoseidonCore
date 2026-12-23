@@ -28,8 +28,8 @@ struct LocalPosition2D {
 POSEIDON_STRUCT(LocalPosition2D, "marine.LocalPosition2D", north, east)
 
 // A place on the Earth, in degrees, WGS 84. North and east are positive. What a mission is planned
-// in, and what robots tell each other. A field left out is no number, which every check of a place
-// refuses: as 0 it would be a real place, thousands of kilometres away.
+// in, and what robots tell each other. A value has both fields: as 0, one left out would be a real
+// place, thousands of kilometres away.
 struct GeoPosition2D {
   double latitude = std::numeric_limits<double>::quiet_NaN();
   double longitude = std::numeric_limits<double>::quiet_NaN();

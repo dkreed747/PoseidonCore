@@ -586,13 +586,12 @@ TEST_F(Behaviors, APlaceInDegreesIsWholeAndOnTheEarth) {
     return tree ? std::vector<std::string>{} : tree.error();
   };
   const auto accepts = [&](const marine::GeoPosition2D& place) { return errors(place).empty(); };
-  // As a mission file gives it with a field left out: 0 would be a place far away.
   EXPECT_EQ(errors(Record{{"latitude", 41.5}}),
-            std::vector<std::string>{"node 1 (GlobalMoveToWaypoint): port 'target' must be a place "
-                                     "whose 'longitude' is from -180 to 180"});
+            std::vector<std::string>{"node 1 (GlobalMoveToWaypoint): port 'target' field "
+                                     "'longitude' is required"});
   EXPECT_EQ(errors(Record{{"longitude", -71.3}}),
-            std::vector<std::string>{"node 1 (GlobalMoveToWaypoint): port 'target' must be a place "
-                                     "whose 'latitude' is from -90 to 90"});
+            std::vector<std::string>{"node 1 (GlobalMoveToWaypoint): port 'target' field "
+                                     "'latitude' is required"});
   const double nan = std::numeric_limits<double>::quiet_NaN();
   EXPECT_TRUE(accepts(kPlace));
   EXPECT_FALSE(accepts({.latitude = -90.1, .longitude = 0}));

@@ -507,8 +507,9 @@ int types(Cli& cli, Args /*args*/) {
       std::cout << "  " << symbol << '\n';
     }
     for (const poseidon::FieldSpec& field : type.fields) {
-      std::cout << std::format("  {} {} = {}\n", field.name, type_name(field.type),
-                               to_text(field.fallback));
+      const std::string fallback = to_text(field.fallback);
+      std::cout << std::format("  {} {}{}\n", field.name, type_name(field.type),
+                               fallback == ".nan" ? ", required" : " = " + fallback);
     }
   }
   return 0;
@@ -692,11 +693,13 @@ Value merged(const Value& written, const Value& now) {
   if (fields == nullptr || held == nullptr) {
     return written;
   }
-  poseidon::Record whole = *held;
-  for (poseidon::Field& field : whole) {
-    const auto given = std::ranges::find(*fields, field.name, &poseidon::Field::name);
-    if (given != fields->end()) {
-      field.value = merged(given->value, field.value);
+  poseidon::Record whole = *fields;
+  for (const poseidon::Field& field : *held) {
+    const auto given = std::ranges::find(whole, field.name, &poseidon::Field::name);
+    if (given == whole.end()) {
+      whole.push_back(field);
+    } else {
+      given->value = merged(given->value, field.value);
     }
   }
   return whole;
@@ -758,14 +761,12 @@ msg::PortBinding binding(const Catalog& catalog, const std::string& node, std::s
   if (const auto* key = std::get_if<poseidon::Ref>(&*read)) {
     binding.set_key(key->key);
   } else if (const auto* literal = std::get_if<Value>(&*read)) {
-    auto wanted = coerce(*literal, *type);
+    const bool partial = now != nullptr && in_part(*literal, *type);
+    const auto wanted = coerce(partial ? completed(*literal, bound, *type) : *literal, *type);
     if (!wanted) {
       throw refusal(wanted.error());
     }
-    if (now != nullptr && in_part(*literal, *type)) {
-      wanted = coerce(completed(*literal, bound, *type), *type);
-    }
-    poseidon::triton::to_wire(wanted.value(), *type, *binding.mutable_literal());
+    poseidon::triton::to_wire(*wanted, *type, *binding.mutable_literal());
   }
   return binding;
 }

@@ -150,7 +150,7 @@ message ListTypesRequest {
 message FieldSpec {
   string name = 1;
   TypeRef type = 2;
-  Value default_value = 3;  // what the field is in a value that leaves it out
+  Value default_value = 3;  // for a value that leaves it out. Not a number: required
 }
 message TypeDescriptor {
   string name = 1;                // `namespace.Name`
@@ -296,7 +296,8 @@ message Value {
     sint64 time_ns = 8;      // nanoseconds since the Unix epoch, UTC
     ValueList list_value = 9;
     // A struct: its fields' values in the order catalog/types lists them. A field that is left
-    // off the end, or sent as nothing when it is no optional, takes its default.
+    // off the end, or sent as nothing when it is no optional, takes its default, or is refused
+    // where that is not a number.
     ValueList struct_value = 10;
   }
 }

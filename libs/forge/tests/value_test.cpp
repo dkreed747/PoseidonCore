@@ -101,7 +101,7 @@ struct Forest {
 };
 POSEIDON_STRUCT(Forest, "example.Forest", oak)
 
-// Defaults an author may well write: not a number for "not set", a default the enum's line left
+// Defaults an author may well write: not a number for "required", a default the enum's line left
 // out, a nested struct that differs from its own type's default, one that differs every time.
 inline int made = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 struct Ticket {
@@ -456,13 +456,36 @@ TEST(Coerce, AFieldLeftOutTakesItsCppDefault) {
   // A nested struct left out is the outer struct's default for it. One given in part is filled
   // from its own type. An optional with a default takes it, unless the value says nothing.
   const Type fix = type_of<example::Fix2d>();
-  const auto filled = coerce(Value{Record{}}, fix).value_or(Value{});
+  const auto filled = coerce(Value{Record{{"heading", 0}}}, fix).value_or(Value{});
   EXPECT_EQ(from_value<example::Fix2d>(filled).at, (Point{.x = 1, .y = 2, .z = 3}));
   EXPECT_EQ(from_value<example::Fix2d>(filled).error, 0.5);
-  const auto partly = coerce(Value{Record{{"at", Record{{"y", 9}}}, {"error", Value{}}}}, fix);
+  const auto partly =
+      coerce(Value{Record{{"heading", 0}, {"at", Record{{"y", 9}}}, {"error", Value{}}}}, fix);
   EXPECT_EQ(from_value<example::Fix2d>(partly.value_or(Value{})).at,
             (Point{.x = 0, .y = 9, .z = 0}));
   EXPECT_EQ(from_value<example::Fix2d>(partly.value_or(Value{})).error, std::nullopt);
+}
+
+TEST(Coerce, AFieldWhoseDefaultIsNotANumberIsRequired) {
+  const Type fix = type_of<example::Fix2d>();
+  const Type track = type_of<example::Track>();
+  const auto refusal = [](const Value& value, const Type& type) {
+    return coerce(value, type).error_or("fits");
+  };
+  EXPECT_EQ(refusal(Record{{"error", 1}}, fix), "field 'heading' is required");
+  EXPECT_EQ(refusal(Record{{"heading", 90}}, track), "field 'from.heading' is required");
+  EXPECT_EQ(refusal(Record{{"heading", 90}, {"from", Record{}}}, track),
+            "field 'from.heading' is required");
+  EXPECT_EQ(refusal(List{Record{{"heading", 1}}, Record{}}, {Type::List, fix}),
+            "field '[1].heading' is required");
+  EXPECT_EQ(refusal(Record{{"haeding", 90}}, fix),
+            "holds a field 'haeding', not one of example.Fix2d: heading, at, error");
+  EXPECT_EQ(refusal(Record{{"at", 1}}, fix),
+            "field 'at' holds an int, not the example.Point wanted: its fields are x, y, z");
+  EXPECT_EQ(refusal(Value{example::Fix2d{}}, fix), "fits");
+  EXPECT_EQ(refusal(Record{{"heading", std::numeric_limits<double>::quiet_NaN()}}, fix), "fits");
+  EXPECT_EQ(refusal(Value{}, {Type::Optional, fix}), "fits");
+  EXPECT_EQ(malformed(track), "");
 }
 
 TEST(Coerce, ARefusalNamesTheFieldAndWhatItHeld) {

@@ -376,6 +376,18 @@ TEST_F(CliTest, SetsOnlyTheFieldsNamed) {
                   .ends_with("\n1 Post sign={text: \"go\", at: {x: 5.0, y: 6.0}, next: ~}\n"));
 }
 
+TEST_F(CliTest, SetsOneOfTwoFieldsThatAreRequired) {
+  await("state", "idle");
+  EXPECT_TRUE(done("types").contains(
+      "struct marine.GeoPosition2D\n  latitude float, required\n  longitude float, required\n"));
+  done("insert demo 3 end GlobalMoveToWaypoint depth=0 'target={latitude: 41.5, longitude: -71}'");
+  EXPECT_TRUE(done("set demo 10 'target={latitude: 41.6}'")
+                  .ends_with(" target={latitude: 41.6, longitude: -71.0}\n"));
+  const auto [code, printed] = poseidon("set demo 10 'target={latitude: 41.7, longitud: 5}'");
+  EXPECT_EQ(code, 1);
+  EXPECT_TRUE(printed.contains("port 'target' holds a field 'longitud', not one of ")) << printed;
+}
+
 // A subtree is a node with a name, a path and a status, and an operator changes it as a whole.
 TEST_F(CliTest, WatchesASubtreeByNameAndSetsItThroughTheNodeThatUsesIt) {
   await("state", "idle");
@@ -577,7 +589,7 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
                            "binds ports"),
               std::string::npos);
   }
-  const std::array<std::pair<const char*, const char*>, 26> refused{{
+  const std::array<std::pair<const char*, const char*>, 27> refused{{
       {"set hop 1 speed=-3",
        "poseidon: auv1: refused, validation failed: node 1 (LocalMoveToWaypoint): port "
        "'speed' must be a number above zero"},
@@ -619,6 +631,8 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
       {"set hop 9 speed=2", "poseidon: auv1: 'hop' has no node 9. `poseidon tree` has them"},
       {"insert demo 3 end Within 'band={hi: 2}'",
        "poseidon: auv1: port 'band' holds a field 'hi', not one of example.Band: low, high"},
+      {"insert demo 3 end GlobalMoveToWaypoint depth=0 'target={latitude: 41.5}'",
+       "poseidon: auv1: port 'target' field 'longitude' is required"},
       {"insert demo 3 end Within 'band={low: [}'", "poseidon: auv1: port 'band' is no value: "},
       {"insert demo 3 end Whitin value=1",
        "poseidon: auv1: no node type 'Whitin'. `poseidon nodes`"},
