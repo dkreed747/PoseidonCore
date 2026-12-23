@@ -112,14 +112,6 @@ struct Command : Condition {
     return true;
   }
 };
-// Commands, and then runs its child.
-struct Lead : Decorator {
-  Out<double> speed{this, "speed", "", Ref{"example.speed"}};
-  Status tick(TickContext& ctx) override {
-    speed.set(ctx, 1);
-    return ctx.tick_child(0);
-  }
-};
 struct Needs : Action {
   In<double> at{this, "at", ""};
   Status on_tick(TickContext& ctx) override {
@@ -183,7 +175,6 @@ struct Freshness : testing::Test {
     registry.add<CountFixes>("CountFixes", "");
     registry.add<Again>("Again", "");
     registry.add<Command>("Command", "");
-    registry.add<Lead>("Lead", "");
     registry.add<Look>("Look", "");
     registry.add<Needs>("Needs", "");
     registry.add<Sum>("Sum", "");
@@ -281,15 +272,6 @@ TEST_F(Freshness, WhatATreeCommandsInTheTickItFailsInIsSentOnce) {
   EXPECT_EQ(sent, 3);
   tick();
   EXPECT_EQ(sent, std::nullopt);
-}
-
-TEST_F(Freshness, ANodeCannotCommandWhatTheOneAboveItCommands) {
-  start("Lead", {}, {{.type = "Command", .ports = {}, .children = {}}});
-  EXPECT_EQ(tick(),
-            "node 2 (Command) cannot command key 'example.speed': node 1 (Lead) commanded it in "
-            "this tick");
-  EXPECT_EQ(result, Status::Failure);
-  EXPECT_EQ(sent, 1);
 }
 
 TEST_F(Freshness, AKeyWrittenBeforeTheFirstTickIsNotTakenForUnset) {

@@ -690,6 +690,16 @@ TEST_F(EngineTest, ANodeLosesACommandThatIsTooOldToTheNextThatWritesIt) {
   }
 }
 
+TEST_F(EngineTest, ANodeThatWritesInEveryTickKeepsItsCommandPastTheMaxAge) {
+  start(node("Parallel", {}, {nudge(2, 7), nudge(1, 1, 1)}));
+  for (int before = 1; before < 7; ++before) {
+    EXPECT_EQ(tick(), Status::Running);
+  }
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_TRUE(faulted("cannot command key"));
+  EXPECT_EQ(platform.speed, 1.0);
+}
+
 TEST_F(EngineTest, ANodeThatEndedHasGivenItsCommandUpInTheNextTick) {
   NodeDef again = nudge(1, 1, 100);  // ends in tick 1. Group runs it again, and it writes nothing
   again.ports["ends"] = 1;

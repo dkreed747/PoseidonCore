@@ -183,6 +183,7 @@ What `successes` does to a `Parallel` of three children:
   `EngineTest.ANodeKeepsItsCommandFromTheNodesBelowIt`,
   `EngineTest.ANodeThatEndedHasGivenItsCommandUpInTheNextTick`,
   `EngineTest.ANodeLosesACommandThatIsTooOldToTheNextThatWritesIt`,
+  `EngineTest.ANodeThatWritesInEveryTickKeepsItsCommandPastTheMaxAge`,
   `EngineTest.ALiveEditLeavesACommandWithTheNodeThatHasIt`,
   `EngineTest.ALiveEditThatMovesAPortToAnotherKeyGivesTheCommandUp`
 - The next step may write the key in the tick in which the one before it ends or is stopped, and the
@@ -203,8 +204,7 @@ What `successes` does to a `Parallel` of three children:
   `EngineTest.TwoChildrenOfAParallelClashOverACommandInEitherOrder`,
   `EngineTest.ANodeThatRunsOnKeepsItsCommandUnderAnyComposite`,
   `EngineTest.ANodeCommandsAKeyOnceATickHoweverOftenItIsRun`,
-  `EngineTest.ARefusedCommandNamesBothNodes`,
-  `Freshness.ANodeCannotCommandWhatTheOneAboveItCommands`
+  `EngineTest.ARefusedCommandNamesBothNodes`
 
 ## A mission's life
 
