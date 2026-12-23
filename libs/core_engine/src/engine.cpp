@@ -180,7 +180,8 @@ bool Engine::start(Tree tree, bool replace) {
     return false;
   }
   std::vector<Live> live = make(tree);
-  return begin(std::move(tree), std::move(live), 0, Cause::Command);
+  begin(std::move(tree), std::move(live), 0, Cause::Command);
+  return true;
 }
 
 bool Engine::resume(Tree tree, const Progress& from, int restarts) {
@@ -199,7 +200,7 @@ bool Engine::resume(Tree tree, const Progress& from, int restarts) {
   return true;
 }
 
-bool Engine::begin(Tree tree, std::vector<Live> live, int restarts, Cause why) {
+void Engine::begin(Tree tree, std::vector<Live> live, int restarts, Cause why) {
   std::vector<Live> ready;
   if (tree.wants_fallback) {
     ready = ready_.empty() ? make_fallback(fallback_) : std::exchange(ready_, {});
@@ -212,7 +213,6 @@ bool Engine::begin(Tree tree, std::vector<Live> live, int restarts, Cause why) {
                .hash = tree.hash,
                .wants_fallback = tree.wants_fallback};
   load(std::move(tree), std::move(live), std::move(next), why);
-  return true;
 }
 
 void Engine::restore(const Tree& tree, std::vector<Live>& live, const Progress& from) {
@@ -301,10 +301,20 @@ bool Engine::fall_back(Mission interrupted) {
   return true;
 }
 
-bool Engine::waits(double now) {
-  if (wants_telemetry_) {
-    waits_until_ = waits_until_.value_or(now + kLongestWaitForTelemetry);
-    wants_telemetry_ = now < *waits_until_ && !required_telemetry_without_value(tree_).empty();
+bool Engine::hold_for_telemetry(double now) {
+  if (!wants_telemetry_) {
+    return false;
+  }
+  const std::vector<std::string> missing = required_telemetry_without_value(tree_);
+  waits_until_ = waits_until_.value_or(now + kLongestWaitForTelemetry);
+  wants_telemetry_ = !missing.empty() && now < *waits_until_;
+  if (!missing.empty() && !wants_telemetry_) {
+    std::string names;
+    for (const std::string& name : missing) {
+      names += (names.empty() ? "'" : ", '") + name + "'";
+    }
+    fault(std::format("the tree starts without a value of {}, after a wait of {} s", names,
+                      kLongestWaitForTelemetry));
   }
   return wants_telemetry_;
 }
@@ -464,7 +474,7 @@ std::optional<Status> Engine::tick(double now) {
   hear_peers();
 
   std::optional<Status> result;
-  if (active() && !waits(now)) {
+  if (active() && !hold_for_telemetry(now)) {
     const bool recovering = mission_.phase == Phase::Recovery;
     started_ = started_.value_or(now);
     if (!recovering && now - *started_ > time_limit_) {

@@ -475,8 +475,8 @@ constexpr const char* kUncounted =
 
 std::string wait_for(const std::vector<std::string>& telemetry) {
   return telemetry.empty() ? ""
-                           : std::format(". First it waits for {}, {} s at most", joined(telemetry),
-                                         Engine::kLongestWaitForTelemetry);
+                           : std::format(". It starts once {} has a value, or after {} s",
+                                         joined(telemetry), Engine::kLongestWaitForTelemetry);
 }
 
 void report(Engine& engine, Api& api, const Mission& left, const std::string& next) {

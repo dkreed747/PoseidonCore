@@ -1283,15 +1283,15 @@ struct LateForTwoTest : LateTest {
 };
 
 TEST_F(LateForTwoTest, NamesAllTheTelemetryThatIsMissing) {
-  EXPECT_TRUE(note().ends_with("First it waits for 'example.awake', 'example.tuned', 10 s at most"))
+  EXPECT_TRUE(note().ends_with(
+      "It starts once 'example.awake', 'example.tuned' has a value, or after 10 s"))
       << note();
 }
 
 TEST_F(LateTest, TheFallbackTreeWaitsForTheTelemetryItReadsAndForNoOther) {
-  EXPECT_EQ(
-      note(),
-      "a restart of the Core interrupted mission 'route': the fallback tree took over. First it "
-      "waits for 'example.awake', 10 s at most");
+  EXPECT_EQ(note(),
+            "a restart of the Core interrupted mission 'route': the fallback tree took over. It "
+            "starts once 'example.awake' has a value, or after 10 s");
   std::this_thread::sleep_for(500ms);
   const auto last = [](const msg::Summary&) { return true; };
   EXPECT_TRUE(state_where(last).fallback_active());
@@ -1306,7 +1306,7 @@ TEST_F(LateTest, TheFallbackTreeWaitsForTheTelemetryItReadsAndForNoOther) {
 TEST_F(LateTest, TheFallbackTreeFliesWithoutTelemetryAtTheEndOfTheWait) {
   const auto begin = std::chrono::steady_clock::now();
   const msg::Summary after =
-      state_where([](const msg::Summary& last) { return last.fault_count() > 1; });
+      state_where([](const msg::Summary& last) { return last.fault_count() > 2; });
   EXPECT_GT(std::chrono::steady_clock::now() - begin, 5s);
   EXPECT_FALSE(after.fallback_active());
 }

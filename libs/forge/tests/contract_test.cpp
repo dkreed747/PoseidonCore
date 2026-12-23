@@ -102,6 +102,8 @@ TEST(State, IsClearedSavedAndRestoredInThePlaceItWasDeclared) {
   EXPECT_EQ(*next.line, 7);
   EXPECT_EQ(*next.seen, std::vector{true});
   EXPECT_EQ(*next.depth, 2.5);
+  next.states().at(2)->restore(Value{std::int64_t{3}});
+  EXPECT_EQ(*next.depth, 3.0);
   EXPECT_THROW(next.states().at(0)->restore(Value{"seven"}), std::invalid_argument);
 
   next.states().at(0)->clear();

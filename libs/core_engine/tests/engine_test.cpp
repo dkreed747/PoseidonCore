@@ -403,9 +403,10 @@ struct EngineTest : testing::Test {
   Registry registry = make_registry(platform);
   std::vector<Event> events;
   double now = 0;
-  Engine engine{registry, [this](double /*now*/, const std::vector<Event>& batch) {
-                  events.insert(events.end(), batch.begin(), batch.end());
-                }};
+  EventSink keep = [this](double /*now*/, const std::vector<Event>& batch) {
+    events.insert(events.end(), batch.begin(), batch.end());
+  };
+  Engine engine{registry, keep};
 };
 
 TEST_F(EngineTest, CompilerReportsEveryMistake) {
@@ -1966,7 +1967,8 @@ TEST_F(ResumeTest, WaitsForTheTelemetryItNeedsTenSecondsAtMost) {
     engine.stop();
     tick();
     platform.silent = true;
-    Engine later{registry};
+    events.clear();
+    Engine later{registry, keep};
     EXPECT_TRUE(later.resume(compiled(go_to(5)), left, 1));
     EXPECT_EQ(later.telemetry_waited_for(), std::vector<std::string>{"example.pos"});
     EXPECT_EQ(later.tick(100), std::nullopt);
@@ -1977,6 +1979,7 @@ TEST_F(ResumeTest, WaitsForTheTelemetryItNeedsTenSecondsAtMost) {
     }
     EXPECT_EQ(later.tick(comes ? 109.95 : 110), comes ? Status::Running : Status::Failure);
     EXPECT_TRUE(later.telemetry_waited_for().empty());
+    EXPECT_NE(comes, faulted("the tree starts without a value of 'example.pos'"));
   }
 }
 
