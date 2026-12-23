@@ -27,9 +27,9 @@ It is made                       Pushes what it knows, does not wait for the dev
 A setting has no effect          Refuses it, or says so once when it is made, such as a range without
                                  the position it needs. A sentence in your docs is not enough
 Nobody commands a key            Makes the device safe. ``get`` gives null before the first write,
-                                 once the last is older than the key's max age, and once no tree
-                                 flies. You decide what is safe, and write it down: behaviors only
-                                 stop writing
+                                 once the last is older than the key's max age, once the behavior
+                                 that gave it is interrupted, and once no tree flies. You decide
+                                 what is safe, and write it down: behaviors only stop writing
 A command makes no sense         Limits it, or takes it as no command
 The device is silent             Pushes nothing. Never push the last value again: it would look new
 The device is slow               Never waits in ``send``, which holds up the whole Core. Give the

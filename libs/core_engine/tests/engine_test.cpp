@@ -742,7 +742,7 @@ TEST_F(EngineTest, ADecoratorCannotCommandWhatItsRunningChildDoes) {
   start(node("Trail", {}, {go_to(5)}));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("node 1 (Trail) cannot command key 'cmd.speed': node 2 (GoTo) has it"));
-  EXPECT_EQ(platform.speed, 1.0);
+  EXPECT_EQ(platform.speed, std::nullopt);
 }
 
 TEST_F(EngineTest, ANodeCommandsAKeyOnceATickHoweverOftenItIsRun) {
@@ -771,7 +771,7 @@ TEST_F(EngineTest, ARunningNodeKeepsItsCommandInTheTicksInWhichItWritesNothing) 
     EXPECT_EQ(tick(), Status::Running);
     EXPECT_EQ(tick(), Status::Failure);
     EXPECT_TRUE(faulted("cannot command key"));
-    EXPECT_EQ(platform.speed, 1.0);
+    EXPECT_EQ(platform.speed, std::nullopt);
   }
 }
 
@@ -794,7 +794,7 @@ TEST_F(EngineTest, ANodeLosesACommandThatIsTooOldToTheNextThatWritesIt) {
         EXPECT_EQ(tick(), Status::Running);
       }
       EXPECT_EQ(tick(), taken ? Status::Running : Status::Failure);
-      EXPECT_EQ(platform.speed, taken ? 2.0 : 1.0);
+      EXPECT_EQ(platform.speed, taken ? std::optional{2.0} : std::nullopt);
       EXPECT_EQ(faulted("cannot command key"), !taken);
       if (taken) {
         EXPECT_EQ(tick(), Status::Running);
@@ -812,7 +812,7 @@ TEST_F(EngineTest, ANodeThatWritesInEveryTickKeepsItsCommandPastTheMaxAge) {
   }
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("cannot command key"));
-  EXPECT_EQ(platform.speed, 1.0);
+  EXPECT_EQ(platform.speed, std::nullopt);
 }
 
 TEST_F(EngineTest, ANodeThatEndedHasGivenItsCommandUpInTheNextTick) {
@@ -1078,6 +1078,64 @@ TEST_F(EngineTest, ACommandThatAFlyingTreeStopsWritingIsReleasedAfterItsMaxAge) 
   }
   EXPECT_EQ(tick(), Status::Running);
   EXPECT_EQ(platform.speed, std::nullopt);
+}
+
+TEST_F(EngineTest, ABranchThatPreemptsLeavesNoCommandOfTheNodeItStops) {
+  const NodeDef low = node("Sequence", {{"memory", false}},
+                           {node("Past", {{"limit", 0.15}}), node("Drive", {{"runs", true}})});
+  start(node("Fallback", {{"memory", false}}, {low, node("Dive", {{"fails_in", 100}})}));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.depth, 50.0);
+  EXPECT_EQ(platform.speed, 2.0);
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.depth, std::nullopt);
+  EXPECT_EQ(platform.speed, 3.0);
+}
+
+TEST_F(EngineTest, ANodeStoppedInTheTickInWhichItCommandedLeavesNoCommand) {
+  start(node(
+      "Sequence", {},
+      {node("Parallel", {{"successes", 1}}, {node("Dive", {{"fails_in", 100}}), fixed("success")}),
+       fixed("running")}));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.depth, std::nullopt);
+  EXPECT_EQ(platform.speed, std::nullopt);
+}
+
+TEST_F(EngineTest, ANodeStoppedAsTheMissionEndsLeavesNoCommand) {
+  for (const auto& [says, ends] :
+       {std::pair{"success", Status::Success}, {"failure", Status::Failure}}) {
+    start(node("Parallel", {{"successes", 1}, {"failures", 1}},
+               {node("Dive", {{"fails_in", 100}}), fixed(says)}));
+    EXPECT_EQ(tick(), ends);
+    EXPECT_EQ(platform.depth, std::nullopt);
+  }
+}
+
+TEST_F(EngineTest, AStoppedNodeLeavesWhatAnotherHasWrittenSince) {
+  const NodeDef over =
+      node("Sequence", {{"memory", false}}, {node("Past", {{"limit", 0.2}}), fixed("running")});
+  const NodeDef legs =
+      node("Sequence", {{"memory", false}}, {node("Drive", {{"runs", false}}), nudge(1, 1, 100)});
+  start(node("Fallback", {{"memory", false}}, {over, legs}));
+  tick();
+  EXPECT_EQ(platform.speed, 1.0);
+  tick();
+  EXPECT_EQ(platform.speed, 3.0);
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.speed, 3.0);
+}
+
+TEST_F(EngineTest, ANodeThatALiveEditTakesOutLeavesNoCommand) {
+  const NodeDef dive = named(2, node("Dive", {{"fails_in", 100}}));
+  const NodeDef drive = named(3, node("Drive", {{"runs", true}}));
+  start(named(1, node("Sequence", {}, {dive})));
+  tick();
+  EXPECT_EQ(platform.depth, 50.0);
+  ASSERT_TRUE(engine.edit(compiled(named(1, node("Sequence", {}, {drive})))));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.depth, std::nullopt);
+  EXPECT_EQ(platform.speed, 3.0);
 }
 
 TEST_F(EngineTest, NothingOfAFailedMissionIsSentOnceItHasFailed) {
@@ -2310,6 +2368,46 @@ TEST(Engine, ACheckOnAnOptionalPortIsNotAskedOfNothing) {
     engine.start(std::move(tree).value());
     EXPECT_EQ(engine.tick(1), Status::Success);
   }
+}
+
+TEST(Engine, AMissionReadsTheListOfItsTeamWhichIsEmptyWithoutLinks) {
+  struct CountPeers : Action {
+    In<std::vector<team::Peer>> peers{this, "peers", "", Ref{"team.peers"}};
+    Status on_tick(TickContext& ctx) override {
+      std::string names;
+      for (const team::Peer& peer : peers(ctx)) {
+        names += peer.name + " ";
+      }
+      ctx.fault(std::format("{}{:.1f} s old", names, peers.sample(ctx).age));
+      return Status::Running;
+    }
+  };
+  Registry registry;
+  add_team(registry);
+  registry.add<CountPeers>("CountPeers", "");
+  EXPECT_EQ(unprovided(registry), std::vector<std::string>{});
+  EXPECT_TRUE(registry.types().contains("team.Peer"));
+  std::vector<std::string> said;
+  Engine engine{registry, [&said](double /*now*/, const std::vector<Event>& events) {
+                  for (const Event& event : events) {
+                    if (const auto* fault = std::get_if<Fault>(&event)) {
+                      said.push_back(fault->what);
+                    }
+                  }
+                }};
+  auto tree = compile({.name = "test", .keys = {}, .root = node("CountPeers")}, registry);
+  ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
+  engine.start(std::move(tree).value());
+  engine.tick(1);
+  engine.tick(11);
+  std::vector<team::Peer> team(1);
+  team[0].name = "auv2";
+  engine.set_team([&team] { return team; });
+  engine.tick(12);
+  team.emplace_back().name = "auv3";
+  engine.tick(13);
+  EXPECT_EQ(said, (std::vector<std::string>{"0.0 s old", "0.0 s old", "auv2 0.0 s old",
+                                            "auv2 auv3 0.0 s old"}));
 }
 
 TEST(Engine, RefusesANodeWhoseHandWrittenManifestIsNotItsClassAndStopsNothing) {

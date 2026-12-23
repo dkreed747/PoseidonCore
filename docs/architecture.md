@@ -46,7 +46,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | Forge | `libs/forge` | The plugin contracts: `Node`, `Action`, `Condition`, `Io`, `Link`, `Port`, `Registry`, the type system | The standard library only |
 | Engine | `libs/core_engine` | The blackboard, `expand` (subtrees), `compile`, the tick, what flies (a mission, its fallback tree or nothing), the time limit, live edits, the plugin loader | Forge |
-| Team | `libs/core_team` | The links the platform file names, who is heard over each and how much is lost, the graph of who hears whom with the shortest way to every robot, what every robot last said of itself and its shared keys, the frame that Cores exchange, and which of two copies of a value is newer | Forge |
+| Team | `libs/core_team` | The links the platform file names, who is heard over each and how much is lost, the graph of who hears whom with the shortest way to every robot, what every robot last said of itself and its shared keys, the list of peers, the frame that Cores exchange, and which of two copies of a value is newer | Forge |
 | Library | `libs/core_library` | A revision and its hash, `save` (pins subtrees, compiles), the one owner of the state folder, with the restart record | Engine, YAML, OpenSSL |
 | YAML | `libs/core_yaml` | `from_yaml`, `to_yaml`, the platform file. Strings in and out, no files | Engine, yaml-cpp |
 | Triton | `libs/triton` | The API's messages, one `.proto` file, and a Forge type or value as its message and back | Protobuf, Forge |
@@ -129,5 +129,6 @@ flowchart LR
 
 ## Not built
 
-Multi-agent but for the links, their frame and the ways to every robot (ADR 0002, with links and the mesh in 0019, the API over them in 0020, and roles and shared places in 0021), the types `set`, `map` (#40) and `expected` (#39), and build order 4, 5 and 9, each as far as its row says.
+Multi-agent but for the links, their frame, the ways to every robot and the list of peers (ADR 0002, with links and the mesh in 0019, the API over them in 0020, and roles and shared places in 0021), the types `set`, `map` (#40) and `expected` (#39), and build order 4, 5 and 9, each as far as its row says.
+Poseidon C2, the operator station (ADR 0022).
 The HoloOcean adapter was built ahead of its place, after build order 3: `plugins/holoocean`.

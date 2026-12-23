@@ -177,6 +177,11 @@ What `successes` does to a `Parallel` of three children:
   that same tick, one fault says what was missing.
   `PeersTest.ARobotOutOfReachFailsTheNodeThatNeedsItWithoutAFault`,
   `PeersTest.AMissionThatFailsForWantOfAPeerSaysSoOnce`
+- `$team.peers` always has a value: the other robots that this one has known of, by number. A robot that
+  falls silent stays in it, with the age of its last word, and that is no fault. It is empty without links.
+  `Engine.AMissionReadsTheListOfItsTeamWhichIsEmptyWithoutLinks`,
+  `ScoutAndReader.APeerIsListedWithWhatItSaidAndStaysWhenItFallsSilent`,
+  `Graph.ARobotThatOnlyOthersHearIsAPeerWithItsPathAndNotItsName`
 - No key or port of an Io, a mission or a subtree has a name that starts with `peer.`.
   `Mission.NoKeyOrPortHasTheNameOfAnotherRobotsKey`, `Registry.RejectsDuplicateAndUnusableIo`
 - `port.sample(ctx)` tells the two apart, and gives a value's age and the tick it was written in.
@@ -187,8 +192,22 @@ What `successes` does to a `Parallel` of three children:
   again in the same tick. A node that wants it in a later tick keeps a copy.
   `Engine.ALentValueStaysAsItIsUntilTheTickEnds`
 - To stop the platform, a node stops writing. While a tree flies, the fallback tree too, a command
-  that nothing writes is released once it is older than its `max_age_s`. An Io and a node then both
-  find no value. `EngineTest.ACommandThatAFlyingTreeStopsWritingIsReleasedAfterItsMaxAge`
+  that nothing writes is released once it is older than its `max_age_s`. That is so while its node
+  runs on, and after the node has ended by itself, by a throw too. An Io and a node then both find
+  no value. `EngineTest.ACommandThatAFlyingTreeStopsWritingIsReleasedAfterItsMaxAge`
+- A node that is stopped before it has ended leaves no command, whether its parent, a live edit or
+  the end of the mission stops it: what it wrote last is released in the stop, unless another node
+  has written the key since. A step of a preempted branch that had already ended by itself is not
+  stopped, so its command stays for the key's max age.
+  `EngineTest.ABranchThatPreemptsLeavesNoCommandOfTheNodeItStops`,
+  `EngineTest.ANodeStoppedInTheTickInWhichItCommandedLeavesNoCommand`,
+  `EngineTest.ANodeStoppedAsTheMissionEndsLeavesNoCommand`,
+  `EngineTest.ANodeThatALiveEditTakesOutLeavesNoCommand`,
+  `EngineTest.AStoppedNodeLeavesWhatAnotherHasWrittenSince`
+- `Retry` and `Repeat` run their child again in the next tick. If a node below them was stopped, such
+  as by a `Timeout`, nobody commands its keys for that one tick, or for longer if what runs next
+  writes them later. So a payload under a `Repeat` goes off and on again between two rounds.
+  `StandardPlugin.ARetryOfAChildThatTimedOutHasOneTickWithoutItsCommand`
 - A stop releases every command at once: the next `send` finds only what a mission started since has
   written. `EngineTest.AStopBetweenTwoTicksReleasesEveryCommandBeforeTheNextSend`
 - When a mission fails and a fallback tree follows, every command is released and the fallback tree
@@ -198,8 +217,9 @@ What `successes` does to a `Parallel` of three children:
   `EngineTest.NothingOfAFailedMissionIsSentOnceItHasFailed`,
   `EngineTest.AMissionPastItsTimeLimitHandsOverWithoutATickOfItsCommands`,
   `poseidon_core_hands_over_in_a_tick_that_overran`
-- When a tree ends and none follows, what it wrote in its last tick is still sent in that tick. The
-  next `send` finds nothing. `EngineTest.WhatATreeCommandsInItsLastTickIsSentOnce`,
+- When a tree ends and none follows, what its nodes that ended by themselves wrote in the last tick
+  is still sent in that tick. The next `send` finds nothing.
+  `EngineTest.WhatATreeCommandsInItsLastTickIsSentOnce`,
   `Freshness.WhatATreeCommandsInTheTickItFailsInIsSentOnce`
 - An engine that ends stops its tree and sends once more, so every Io hears that nobody commands.
   `EngineTest.AnEngineThatEndsTellsEveryIoThatNobodyCommands`
@@ -249,7 +269,7 @@ flowchart LR
   mission -->|"the same, and it has none"| idle
   fallback -->|"ends, or stop"| idle
   boot["Core starts on a record"] -->|"restart: fallback"| fallback
-  boot -->|"restart: idle, restart 4 in a row,<br/>a count that cannot be written,<br/>a mission with fallback: none,<br/>or no fallback tree that can be made"| idle
+  boot -->|"restart: idle, restart 4 in a row,<br/>a mission with fallback: none,<br/>or no fallback tree that can be made"| idle
 ```
 
 - A start is refused while a mission runs. The fallback tree never blocks a start.
@@ -266,6 +286,12 @@ flowchart LR
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
 - A Core that a restart left idle is idle after further restarts too, until a mission starts.
   `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`
+- A disk that hangs in the write of the count of restarts, or refuses it, keeps no tree from flying
+  after a restart. The Core tries for a second at most, and then has all of `watchdog_seconds` to make
+  the tree. One that hangs when the record is read keeps the Core from starting (ADR 0014, row 17a).
+  `poseidon_core_makes_a_slow_fallback_tree_on_a_hung_disk`,
+  `RestartTest.FliesTheFallbackTreeWhileTheDiskHangs`,
+  `RestartTest.FliesTheFallbackTreeAtEachRestartWhileTheDiskRefusesTheCount`
 - After a restart the fallback tree waits for the telemetry that its required inputs read, 10 s at
   most. A stop ends the wait. `EngineTest.NamesTheTelemetryATreeRequiresThatHasNoValue`,
   `LateTest.TheFallbackTreeWaitsForTheTelemetryItReadsAndForNoOther`,
@@ -277,10 +303,8 @@ flowchart LR
 - A mission flies on when its operator goes silent, and when another takes control.
   `LeaseTest.ASuccessorTakesOverFromAStationThatWentSilentAndTheMissionFliesOn`
 - The time limit and a restart are held by `EngineTest.AMissionPastItsTimeLimitIsStoppedAndHasFailed`,
-  `RestartTest.FliesTheFallbackTreeAfterARestartInterruptsAMission`,
-  `RestartTest.StaysIdleWhenTheCoreKeepsRestarting` and
-  `RestartTest.StaysIdleWhenItCannotCountTheRestart`. On a slow disk
-  `RestartTest.FliesTheFallbackTreeOnceASlowDiskHasTheCount` and the two tests after it. The other
+  `RestartTest.FliesTheFallbackTreeAfterARestartInterruptsAMission` and
+  `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`. The other
   ways to idle after a restart are held by `IdleRestartTest.WaitsForACommandAfterARestartWhenToldTo`,
   `poseidon_core_stays_idle_when_bare` and `poseidon_core_stays_idle_when_unready`.
 
