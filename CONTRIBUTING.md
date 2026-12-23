@@ -50,7 +50,7 @@ Each PR gets fresh reviewers that see the code and the issue, not the implemente
 | --- | --- | --- |
 | Security | Can this be misused or made to fail unsafe? | When the classification calls for it |
 | Usability | Is it obvious to whoever uses it: a plugin author, an API client, another agent? | Always |
-| Quality | Is it clean, by the rules in `CLAUDE.md`, an architectural fix instead of another patch where bugs repeat, and easier to navigate after the merge? | Always |
+| Quality | Is it clean, by the rules in `CLAUDE.md`, a deeper fix instead of another patch, and easier to navigate after the merge? | Always |
 | Correctness | Is the issue really done, sensibly, with tests or reproducible criteria that prove it? | Always |
 
 - A reviewer sends work back at most 3 times. A fourth goes to Devon.
