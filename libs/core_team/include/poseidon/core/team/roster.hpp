@@ -41,12 +41,12 @@ class Roster {
   void set_mission(MissionState state, double now);
   void set_holder(std::uint8_t number, double now);
   void tell(std::string_view key, const Value& value, double now);
-  std::vector<Item> next_items(double now, const std::string& link, std::size_t room);
+  std::vector<Item> next_items(double now, OwnLink link, std::size_t room);
 
-  void set_heard(const std::string& link, const Steps& robots, double now);
+  void set_heard(OwnLink link, const Ears& robots, double now);
   void hear(const Frame& frame, double sent);
   [[nodiscard]] std::vector<Heard> last_of(const Wanted& wanted);
-  [[nodiscard]] const Ways& ways() const { return ways_; }
+  [[nodiscard]] const Ways& ways() const { return graph_.ways(); }
   [[nodiscard]] std::vector<Peer> peers(double now) const;
 
  private:
@@ -83,7 +83,9 @@ class Roster {
 
   struct Turn {
     std::size_t frame = 0;
+    std::uint8_t next_news = 0;
     std::uint8_t next_beacon = 0;
+    std::uint8_t next_spare = 0;
     std::uint8_t next_value = 0;
   };
   struct Candidate {
@@ -98,11 +100,11 @@ class Roster {
     std::vector<Item> items;
   };
 
-  [[nodiscard]] std::vector<Candidate> beacons(double now, const std::string& link);
+  static std::vector<Candidate> beacons(std::vector<Item> items);
   [[nodiscard]] std::vector<Candidate> values(double now) const;
   std::uint8_t fill(Space& space, std::vector<Candidate> all, std::uint8_t first);
   void take_beacon(std::uint8_t from, Robot& robot, const Item& item, double sent);
-  void find_ways();
+  void say_new_ways();
   void take(Robot& robot, const ValueId& whose, const Item& item, double sent);
   static bool is_newer(Robot& robot, std::uint8_t topic, const Stamp& now, double sent);
   bool is_from(std::uint8_t number, Robot& robot, std::uint32_t check, const Stamp& now,
@@ -120,9 +122,9 @@ class Roster {
   std::uint16_t roles_ = 0;
   Log log_;
   std::vector<Own> own_;
-  std::map<std::string, Turn> turns_;
+  std::map<OwnLink, Turn> turns_;
   Graph graph_;
-  Ways ways_;
+  Ways said_ways_;
   std::map<std::uint8_t, Robot> robots_;
   std::uint64_t arrivals_ = 0;
   std::set<std::string> said_;

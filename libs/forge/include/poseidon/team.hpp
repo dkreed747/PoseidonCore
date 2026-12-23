@@ -47,8 +47,8 @@ struct Peer {
   std::string name;
   std::string role;     // of what it flew then. Empty: none, or not known
   double silent_s = 0;  // the age of the last word from it, directly or through others
-  // This robot hears it itself, on one link at least. That is not in reach: while it does not hear
-  // this robot, `path` is empty.
+  // This robot hears it itself, on one link at least. That is not in reach: while no word from
+  // here gets to it, `path` is empty.
   bool direct = false;
   std::optional<Path> path;             // empty: out of reach
   std::optional<MissionState> mission;  // empty: it has not said

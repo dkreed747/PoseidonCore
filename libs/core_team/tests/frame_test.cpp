@@ -51,9 +51,16 @@ Frame frame(std::vector<Item> items) {
 Beacon beacon(std::uint8_t neighbours) {
   Beacon all{.mission = 2, .holder = 1, .id = 0xabcdef, .hears = {}};
   for (std::uint8_t robot = 2; robot < 2 + neighbours; ++robot) {
-    all.hears[robot] = robot % 16;
+    all.hears[robot] = {.cost = static_cast<std::uint8_t>(robot % 16)};
   }
   return all;
+}
+
+Beacon on_all_links(Beacon beacon) {
+  for (auto& [robot, ear] : beacon.hears) {
+    ear.link = robot % (kMostLink + 1);
+  }
+  return beacon;
 }
 
 TEST(Frame, IsTheseBytes) {
@@ -61,20 +68,31 @@ TEST(Frame, IsTheseBytes) {
   part.part = {.number = 1, .of = 0x0203};
   Item command = start();
   command.content = bytes({0xdd});
-  const Frame all = frame({part, command, reply()});
+  Frame all = frame({part, command, reply()});
+  all.link = 2;
   // clang-format off
-  const Bytes sent = bytes({1, 2, 255,
+  const Bytes sent = bytes({0x82, 2, 255,
                             0x43, 12, 5, 90, 2, 7, 1, 2, 4, 0, 1, 2, 3, 0xee,
                             0x18, 11, 0, 0, 1, 3, 0xa1, 0xb2, 0xc3, 0xd4, 9, 60, 0xdd,
                             0xa8, 0, 0, 3, 1, 0xa1, 0xb2, 0xc3, 0xd4, 1});
   // clang-format on
   EXPECT_EQ(encode(all), sent);
   EXPECT_EQ(decode(sent), all);
-  const Beacon heard{
-      .mission = 2, .holder = 1, .id = 0xabcdef, .hears = {{1, 4}, {3, 15}, {16, 2}, {40, 6}}};
-  const Bytes told = bytes({2, 1, 0xab, 0xcd, 0xef, 0x80, 0x05, 0x4f, 0x20, 40, 6});
+  Beacon heard{
+      .mission = 2,
+      .holder = 1,
+      .id = 0xabcdef,
+      .hears = {
+          {1, {.cost = 4}}, {3, {.cost = 15}}, {16, {.cost = 2}}, {40, {.cost = 6, .link = 3}}}};
+  const Bytes told = bytes({2, 1, 0xab, 0xcd, 0xef, 0x80, 0x05, 0x4f, 0x20, 40, 0x36});
   EXPECT_EQ(encode(heard), told);
   EXPECT_EQ(decode_beacon(told), heard);
+  heard.hears[3].link = 1;
+  heard.hears[16].link = 3;
+  const Bytes with_links =
+      bytes({0x82, 1, 0xab, 0xcd, 0xef, 0x80, 0x05, 0x4f, 0x20, 0x1c, 40, 0x36});
+  EXPECT_EQ(encode(heard), with_links);
+  EXPECT_EQ(decode_beacon(with_links), heard);
 }
 
 TEST(Frame, AContactAStartAReplyAndABeaconWith15NeighboursEachFitIn32Bytes) {
@@ -82,6 +100,7 @@ TEST(Frame, AContactAStartAReplyAndABeaconWith15NeighboursEachFitIn32Bytes) {
   EXPECT_EQ(encode(frame({start()})).size(), 32);
   EXPECT_EQ(encode(frame({reply()})).size(), 13);
   EXPECT_EQ(encode(frame({value(encode(beacon(15)))})).size(), 26);
+  EXPECT_EQ(encode(frame({value(encode(on_all_links(beacon(15))))})).size(), 30);
 }
 
 TEST(Frame, ComesBackAsItWasSent) {
@@ -91,7 +110,9 @@ TEST(Frame, ComesBackAsItWasSent) {
   EXPECT_EQ(decode(encode(sent)), sent);
   EXPECT_EQ(decode(encode(frame({}))), frame({}));
   for (const std::uint8_t neighbours : {0, 1, 2, 15, 30}) {
-    EXPECT_EQ(decode_beacon(encode(beacon(neighbours))), beacon(neighbours));
+    for (const Beacon& told : {beacon(neighbours), on_all_links(beacon(neighbours))}) {
+      EXPECT_EQ(decode_beacon(encode(told)), told);
+    }
   }
 }
 
@@ -112,15 +133,16 @@ TEST(Frame, IsNothingWhenItIsCutOrOfAnotherVersion) {
   Bytes other = whole;
   other[0] = std::byte{kVersion + 1};
   EXPECT_FALSE(decode(other));
-  EXPECT_FALSE(decode(bytes({1, 0, 9})));
-  EXPECT_FALSE(decode(bytes({1, 2, 9, 0xb0, 0, 0, 1, 1, 1, 1, 1})));
+  EXPECT_FALSE(decode(bytes({kVersion, 0, 9})));
+  EXPECT_FALSE(decode(bytes({kVersion, 2, 9, 0xb0, 0, 0, 1, 1, 1, 1, 1})));
 }
 
 TEST(Frame, HasNoNumberOutOfItsRange) {
   EXPECT_THROW(encode(Frame{.sender = 0, .count = 1, .items = {}}), std::invalid_argument);
   EXPECT_THROW(encode(Frame{.sender = 255, .count = 1, .items = {}}), std::invalid_argument);
-  EXPECT_FALSE(decode(bytes({1, 0, 1})));
-  EXPECT_FALSE(decode(bytes({1, 255, 1})));
+  EXPECT_THROW(encode(Frame{.sender = 1, .link = 4, .items = {}}), std::invalid_argument);
+  EXPECT_FALSE(decode(bytes({kVersion, 0, 1})));
+  EXPECT_FALSE(decode(bytes({kVersion, 255, 1})));
   EXPECT_THROW(encode(Beacon{.holder = 255, .hears = {}}), std::invalid_argument);
   EXPECT_FALSE(decode_beacon(bytes({2, 255, 0, 0, 0, 0, 0})));
   EXPECT_TRUE(decode_beacon(bytes({2, 254, 0, 0, 0, 0, 0})));
@@ -144,24 +166,31 @@ TEST(Frame, HasNoNumberOutOfItsRange) {
   part.part = {.number = 1, .of = 2};
   refused(part, [](Item& item) { item.part = {.number = 2, .of = 2}; }, 12, 2);
 
-  for (const auto& [robot, cost] : {std::pair{0, 1}, {255, 1}, {2, 16}, {40, 16}}) {
-    EXPECT_THROW(encode(Beacon{.hears = {{robot, cost}}}), std::invalid_argument) << robot;
+  for (const auto& [robot, ear] : {std::pair{0, Ear{}},
+                                   {255, {}},
+                                   {2, {.cost = 16}},
+                                   {40, {.cost = 16}},
+                                   {2, {.link = 4}},
+                                   {40, {.link = 4}}}) {
+    EXPECT_THROW(encode(Beacon{.hears = {{robot, ear}}}), std::invalid_argument) << robot;
   }
+  EXPECT_THROW(encode(Beacon{.mission = 128, .hears = {}}), std::invalid_argument);
   const Bytes none = encode(Beacon{});
-  for (const auto& more : {bytes({0, 1}), bytes({255, 1}), bytes({3, 1}), bytes({40, 16}),
+  for (const auto& more : {bytes({0, 1}), bytes({255, 1}), bytes({3, 1}), bytes({40, 0x40}),
                            bytes({40, 1, 40, 2}), bytes({40})}) {
     Bytes told = none;
     told.insert(told.end(), more.begin(), more.end());
     EXPECT_FALSE(decode_beacon(told));
   }
-  const Bytes whole = encode(beacon(15));
-  for (std::size_t length = 0; length < whole.size(); ++length) {
-    EXPECT_FALSE(decode_beacon(std::span{whole}.first(length))) << length;
+  for (const Bytes& whole : {encode(beacon(15)), encode(on_all_links(beacon(15)))}) {
+    for (std::size_t length = 0; length < whole.size(); ++length) {
+      EXPECT_FALSE(decode_beacon(std::span{whole}.first(length))) << length;
+    }
   }
 }
 
 TEST(Frame, OfAnyBytesIsReadWithoutHarm) {
-  std::mt19937 random{1};  // NOLINT(cert-msc32-c,cert-msc51-cpp): the same bytes each time
+  std::mt19937 random{1};  // NOLINT(cert-msc32-c,cert-msc51-cpp)
   for (int round = 0; round < 100'000; ++round) {
     Bytes noise(random() % 64);
     std::ranges::generate(noise, [&random] { return static_cast<std::byte>(random()); });
@@ -229,7 +258,7 @@ TEST(Limit, IsWithoutEndOnlyWhenItIsToldSo) {
 }
 
 TEST(Newest, IsRightWhateverTheAgesTheRestartsAndTheNumbersThatTurnOver) {
-  std::mt19937 random{1};  // NOLINT(cert-msc32-c,cert-msc51-cpp): the same case each time
+  std::mt19937 random{1};  // NOLINT(cert-msc32-c,cert-msc51-cpp)
   const auto between = [&random](double least, double most) {
     return std::uniform_real_distribution{least, most}(random);
   };

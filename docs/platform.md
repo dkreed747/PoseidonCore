@@ -426,8 +426,9 @@ links:
   robot 3`. That is no fault.
 - Each robot tells the others whom it hears and at what cost, and passes on what a neighbour
   may not have heard. So every Core has the same map of the team, and says by it how it reaches a robot: `robot 4
-  is reached through robot 3`, `robot 4 is reached directly`, or `robot 4 is out of reach`. Two robots of
-  which only one hears the other do not reach each other directly. Values do not take these ways yet (#190).
+  is reached through robot 3`, `robot 4 is reached directly`, or `robot 4 is out of reach`. Each direction
+  counts on its own: a robot can be reached by radio while it is heard by sound only, or through a third.
+  Values do not take these ways yet (#190).
 - Two robots with one number are named in the log, and nothing of either is read.
 - Links need the `state` folder. The Core counts its starts there, in the file `starts`, and by that count the
   others tell a robot that started again from a message that was long on its way: `robot 3 has started again`. A disk

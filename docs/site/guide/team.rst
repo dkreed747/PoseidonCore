@@ -21,8 +21,8 @@ Field           Is
 ``name``,       as this robot last heard them directly, over a link whose frames have room for
 ``role``        them: about 40 bytes, and more for a long name. Empty until then
 ``silent_s``    Seconds since it last said anything, directly or through others
-``direct``      This robot hears it itself. That is not in reach: ``path`` stays empty while the other
-                does not hear this one
+``direct``      This robot hears it itself. That is not in reach: ``path`` stays empty while no
+                word from here gets to it
 ``path``        Empty while it is out of reach, which each link finds in its own time. ``latency_s`` is
                 about how long a value takes to it, one way, by the best way there is
 ``mission``     ``Idle``, ``Running``, or ``Recovering`` while its fallback tree flies, as it last
