@@ -5,6 +5,7 @@ cli=$2
 cd "$3"
 rm -rf ./*.log rf cut state?
 mkdir state1 state2
+cp surface.yaml fallback.yaml
 trap 'kill -9 $(jobs -p) 2>/dev/null || true; cat ./*.log' EXIT
 
 serve() { ZENOH_CONFIG=$PWD/$1.json5 "$core" "$1.yaml" >"$1.log" 2>&1 & }
@@ -83,11 +84,11 @@ if grep -E "auv|robot|link|rf" trees/chase.yaml; then exit 1; fi
 
 ask 1 take
 ask 1 start hush
-says 2 3 "peers: auv1 in reach, running, held by 1 station-1, silent"
+says 2 3 "robot 1 goes silent for .*"
 spoke=$(grep -c "robot 1 speaks again" 2.log)
 kill -9 "$first"
 wait "$first" || true
-mv quiet_fallback.yaml fallback.yaml
+cp lurk.yaml fallback.yaml
 serve 1
 says 2 1 "robot 1 has started again"
 says 1 1 "goes silent for .*"
