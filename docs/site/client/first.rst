@@ -66,7 +66,7 @@ It prints this. Your library ID can be another number:
 .. literalinclude:: ../../../demo/client/flight.txt
    :language: text
 
-- Node 1 is the mission's ``Sequence``, and 2 and 3 are its two ``MoveToWaypoint``.
+- Node 1 is the mission's ``Sequence``, and 2 and 3 are its two ``GlobalMoveToWaypoint``.
 - A number in front is the event's place in all that happened since the Core started.
 - The two lines without a number are how the nodes stood when the client asked, right after the start.
   They cover events 2 and 3, so the client does not print those again: no event was lost.

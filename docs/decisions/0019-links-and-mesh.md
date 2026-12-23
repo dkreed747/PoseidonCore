@@ -98,8 +98,8 @@ class Link {
 | 27 | Branching on a peer | `PeerReachable`, a condition in `plugins/standard`: a peer by name or by role (ADR 0021), with a setting for "heard directly" |
 | 28 | Two peers share one key | **D** A binding reads the newest, that of the one peer it names, or the newest from a role (ADR 0021 row 7). A collection port reads the latest of every peer, each with its role (ADR 0002 Q3) |
 
-Going to a peer is `MoveToWaypoint` with its target bound to that peer's last known position. Robots
-share geographic positions, and a behavior will take one as it is (ADR 0021, #317). `Rendezvous` is a saved subtree that ships with Poseidon:
+Going to a peer is `GlobalMoveToWaypoint` with its target bound to that peer's last known position,
+as robots share geographic positions (ADR 0016, row 6c). `Rendezvous` is a saved subtree that ships with Poseidon:
 go to an agreed point or to where a peer was last, and loiter until the peer is heard directly.
 
 ## The frame

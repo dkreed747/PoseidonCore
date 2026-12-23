@@ -101,7 +101,7 @@ Drive to a waypoint, or until the battery is down to half, whichever comes first
 type: Parallel
 ports: { successes: 1, failures: 1 }
 children:
-  - type: MoveToWaypoint
+  - type: LocalMoveToWaypoint
     ports: { target: { north: 500 } }
   - type: Retry
     ports: { times: 100000 }
