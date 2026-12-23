@@ -332,7 +332,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   mission in flight. A Core that starts and finds the record was interrupted: it raises a fault,
   names the mission in its log and in `poseidon state`, and flies the fallback tree. With
   `restart: idle`, or after a mission with `fallback: none`, it stays idle. The fallback tree flies
-  after three restarts in a row. At the fourth the Core stays idle, and says why
+  at up to three restarts in a row. At the fourth the Core stays idle, and says why
   in the same places, also after further restarts. To go on from there, start a mission. The count
   begins again with a new mission, and once the Core has been up for an hour. Time switched off does
   not count. The fallback tree flies once the count is on the disk and each telemetry key that one of
