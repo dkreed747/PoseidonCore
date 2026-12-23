@@ -92,15 +92,14 @@ class Link {
 | # | Call | Decision |
 | --- | --- | --- |
 | 23 | What an author sees | **D** Peers are data that missions build on |
-| 24 | How | The key `team.peers`, a list of `team.Peer`: ID, name, kind, last heard, heard directly or through others, the path, mission state, who holds control. The path has `latency_s`, one way, and `throughput`, bytes/s of its slowest hop. Loss is counted in both |
+| 24 | How | The key `team.peers`, a list of `team.Peer`: ID, name, role (ADR 0021), last heard, heard directly or through others, the path, mission state, who holds control. The path has `latency_s`, one way, and `throughput`, bytes/s of its slowest hop. Loss is counted in both |
 | 25 | Out of range | **D** Normal. A peer that goes silent stays in the list with its age. It raises no fault and fails no mission. What the robot then does is up to the mission's author: some robots do not care about peers, a swarm may work to keep them. An author who wants a silent peer to fail the mission marks the condition as a constraint (ADR 0006) |
 | 26 | Last known position | An ordinary shared topic, since the Core knows no positions. A value past its age still reads as unset, unless the binding asks for the last known one. Then it comes with its age |
-| 27 | Branching on a peer | `PeerReachable`, a condition in `plugins/standard`, with a setting for "heard directly" |
-| 28 | Two peers share one key | **D** A binding reads the newest, or that of the one peer it names. A collection port reads all (ADR 0002 Q3) |
+| 27 | Branching on a peer | `PeerReachable`, a condition in `plugins/standard`: a peer by name or by role (ADR 0021), with a setting for "heard directly" |
+| 28 | Two peers share one key | **D** A binding reads the newest, that of the one peer it names, or the newest from a role (ADR 0021 row 7). A collection port reads the latest of every peer, each with its role (ADR 0002 Q3) |
 
 Going to a peer is `MoveToWaypoint` with its target bound to that peer's last known position. Robots
-share geographic positions and behaviors steer by local ones, so the marine domain needs one node
-that converts. `Rendezvous` is a saved subtree that ships with Poseidon:
+share geographic positions, and a behavior will take one as it is (ADR 0021, #317). `Rendezvous` is a saved subtree that ships with Poseidon:
 go to an agreed point or to where a peer was last, and loiter until the peer is heard directly.
 
 ## The frame
@@ -134,7 +133,7 @@ replaced like any other:
 | --- | --- |
 | 0, the beacon | Mission state 1, holder 1, a check of the full ID 3, who it hears 2, half a byte for each cost: 15 at the most, 26 bytes with all headers. A robot numbered above 16 is added with 2 bytes, number and cost, and a frame that has one is split if it must be |
 | 1, what it reads | 6 bytes for each topic: the two hashes |
-| 2, who it is | Full ID, name, kind, and a 4-byte check of its authority file |
+| 2, who it is | Full ID, name, role, and a 4-byte check of its authority file |
 | 3, its topics | 9 bytes each: number, the two hashes, weight, max age |
 | 4 to 255 | Its shared topics |
 

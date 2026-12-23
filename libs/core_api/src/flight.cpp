@@ -8,18 +8,17 @@
 
 namespace poseidon::api {
 
-Flight::Flight(std::uint32_t boot, const Tree& fallback)
-    : shapes_{std::vector<Shown>{}, shape_of(fallback)} {
+Flight::Flight(std::uint32_t boot, const Tree& fallback) : shapes_{Shape{}, shape_of(fallback)} {
   summary_.set_boot(boot);
   summary_.set_state(msg::MISSION_STATE_IDLE);
   batch_.set_boot(boot);
 }
 
-std::vector<Flight::Shown> Flight::shape_of(const Tree& tree) {
-  std::vector<Shown> shape;
-  shape.reserve(tree.nodes.size());
+Flight::Shape Flight::shape_of(const Tree& tree) {
+  Shape shape{.role = tree.role, .nodes = {}};
+  shape.nodes.reserve(tree.nodes.size());
   for (const Tree::Node& node : tree.nodes) {
-    shape.push_back({.path = node.path, .leaf = node.children.empty()});
+    shape.nodes.push_back({.path = node.path, .leaf = node.children.empty()});
   }
   return shape;
 }
@@ -65,7 +64,7 @@ Taken Flight::start(Engine& engine, Start& wanted) {
   if (now != 0) {
     return {.code = msg::RESULT_CODE_BUSY, .why = "another mission is running", .running = now};
   }
-  std::vector<Shown> shape = shape_of(wanted.tree);
+  Shape shape = shape_of(wanted.tree);
   try {
     engine.start(std::move(wanted.tree));
   } catch (const std::exception& error) {  // a node that cannot be made: nothing changed
@@ -81,7 +80,7 @@ Taken Flight::edit(Engine& engine, Edit& wanted) {
   if (flying(engine) != wanted.library_id) {
     return {};
   }
-  std::vector<Shown> shape = shape_of(wanted.tree);
+  Shape shape = shape_of(wanted.tree);
   try {
     if (!engine.edit(std::move(wanted.tree))) {  // no op changes a key: a bug in the Core
       return {.code = msg::RESULT_CODE_INTERNAL,
@@ -117,9 +116,14 @@ msg::ChangeEventBatch Flight::record(const std::vector<Event>& events) {
 
 void Flight::show(msg::GetMissionStateReply& reply) const {
   *reply.mutable_summary() = summary_;
+  if (summary_.fallback_active()) {
+    reply.set_role(shapes_[1].role);
+  } else if (summary_.state() == msg::MISSION_STATE_RUNNING) {
+    reply.set_role(shapes_[0].role);
+  }
   reply.set_nodes_of_fallback(told_ == 1);
   reply.set_restart_note(restart_note_);
-  for (const Shown& node : shapes_.at(told_)) {
+  for (const Shown& node : shapes_.at(told_).nodes) {
     if (node.status != msg::NODE_STATUS_UNSPECIFIED) {
       msg::NodeStatusChanged& known = *reply.add_nodes();
       known.set_node(node.path);
@@ -159,7 +163,7 @@ void Flight::note(const PhaseChanged& changed) {
   }
   if (changed.to != Phase::Idle) {
     told_ = changed.to == Phase::Recovery ? 1 : 0;
-    for (Shown& node : shapes_.at(told_)) {
+    for (Shown& node : shapes_.at(told_).nodes) {
       node.status = msg::NODE_STATUS_UNSPECIFIED;
     }
   }
@@ -172,7 +176,7 @@ void Flight::note(const Event& event) {
   static constexpr std::array kStatuses{msg::NODE_STATUS_SUCCESS, msg::NODE_STATUS_FAILURE,
                                         msg::NODE_STATUS_RUNNING};  // in the order of Status
   if (const auto* changed = std::get_if<StatusChanged>(&event)) {
-    Shown& node = shapes_.at(told_).at(changed->node);
+    Shown& node = shapes_.at(told_).nodes.at(changed->node);
     msg::NodeStatusChanged& status = *batch_.add_events()->mutable_node_status();
     status.set_node(node.path);
     status.set_status(changed->status ? kStatuses.at(std::to_underlying(*changed->status))
@@ -185,16 +189,16 @@ void Flight::note(const Event& event) {
     }
   } else if (const auto* fault = std::get_if<Fault>(&event)) {
     msg::FaultRaised& raised = *batch_.add_events()->mutable_fault();
-    raised.set_node(fault->node ? shapes_.at(told_).at(*fault->node).path : "");
+    raised.set_node(fault->node ? shapes_.at(told_).nodes.at(*fault->node).path : "");
     raised.set_description(fault->what);
     summary_.set_fault_count(summary_.fault_count() + 1);
   } else if (std::holds_alternative<Edited>(event)) {
     std::map<std::string, msg::NodeStatus> known;
-    for (const Shown& node : shapes_[0]) {
+    for (const Shown& node : shapes_[0].nodes) {
       known.emplace(node.path, node.status);
     }
     shapes_[0] = std::move(edited_);  // the events before it named the nodes as they were
-    for (Shown& node : shapes_[0]) {
+    for (Shown& node : shapes_[0].nodes) {
       node.status = known[node.path];
     }
     note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_EDITED);

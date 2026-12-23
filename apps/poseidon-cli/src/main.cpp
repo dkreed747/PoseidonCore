@@ -283,6 +283,9 @@ msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::st
   if (!reply.restart_note().empty()) {
     std::cout << reply.restart_note() << '\n';
   }
+  if (!reply.role().empty()) {
+    std::cout << "its role is " << reply.role() << '\n';
+  }
   if (!reply.controller().empty()) {
     std::cout << in_control(reply.controller()) << '\n';
   }

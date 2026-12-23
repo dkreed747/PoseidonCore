@@ -788,6 +788,7 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
   EXPECT_EQ(code, 1);
   EXPECT_EQ(printed, "auv1: slow is already running\nposeidon: auv1: the Core went silent\n");
   await("state", "slow running");  // awake again: ThreadSanitizer loses a SIGTERM sent too early
+  EXPECT_TRUE(done("state").ends_with("\nits role is scout\n"));
 }
 
 TEST_F(CliTest, SaysWhyTheCoreStayedIdleAfterARestart) {
