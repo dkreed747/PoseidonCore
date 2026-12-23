@@ -47,13 +47,28 @@ TEST_F(RestartRecordTest, SaysWhatFliesForAsLongAsItFlies) {
 }
 
 TEST_F(RestartRecordTest, KnowsThatAMissionWantsNoFallbackTree) {
-  SavedState record{folder};
-  record.keep({.phase = Phase::Mission, .name = "route", .wants_fallback = false}, 0);
-  record.settle(1min);
-  EXPECT_EQ(found(), (Mission{.name = "route", .wants_fallback = false}));
-  record.keep({.phase = Phase::Mission, .name = "route"}, 0);
-  record.settle(1min);
-  EXPECT_EQ(found(), (Mission{.name = "route"}));
+  for (const std::string& hash : {sha256("route"), std::string{}}) {
+    for (const bool wants : {false, true}) {
+      SavedState record{folder};
+      const Mission route{.name = "route", .hash = hash, .wants_fallback = wants};
+      record.keep(route, 0);
+      record.settle(1min);
+      EXPECT_EQ(found(), route) << text();
+    }
+  }
+}
+
+TEST_F(RestartRecordTest, NamesTheRevisionThatFlies) {
+  const std::string hash = sha256("route");
+  for (const Revision& revision :
+       {Revision{.name = "route", .hash = hash}, Revision{.name = "route", .hash = ""}}) {
+    SavedState record{folder};
+    record.keep({.phase = Phase::Mission, .name = revision.name, .hash = revision.hash}, 0);
+    record.settle(1min);
+    EXPECT_EQ(text(), "0 " + revision.key() + "\n");
+    EXPECT_EQ(found().name, revision.name);
+    EXPECT_EQ(found().hash, revision.hash);
+  }
 }
 
 TEST_F(RestartRecordTest, WritesWhatWasKeptLastBeforeItEnds) {
@@ -85,7 +100,7 @@ TEST_F(RestartRecordTest, SaysWhyARestartLeftTheCoreIdleUntilAMissionFlies) {
   record.settle(1min);
   EXPECT_EQ(SavedState{folder}.idle_since(), note);
   EXPECT_EQ(found(), Mission{});
-  SavedState{folder}.keep_idle(note);  // as every tick does
+  SavedState{folder}.keep_idle(note);
   EXPECT_EQ(SavedState{folder}.idle_since(), note);
   record.keep({.phase = Phase::Mission, .name = "hold"}, 0);
   record.settle(1min);
@@ -118,10 +133,15 @@ TEST_F(RestartRecordTest, KeepsTheOldCountUntilTheDiskHasWhyTheCoreIsIdle) {
 }
 
 TEST_F(RestartRecordTest, TakesADamagedFileForAnUnknownMission) {
-  for (const char* damaged : {"", "route", "2", "-1 route", "4 route", "99999999999 route"}) {
+  const std::string digits(63, 'a');
+  for (const std::string& damaged :
+       {std::string{}, std::string{"route"}, std::string{"2"}, std::string{"-1 route"},
+        std::string{"4 route"}, std::string{"99999999999 route"}, std::string{"0 route@"},
+        "0 @" + digits + "a", "0 route@" + digits, "0 route@" + digits + "A",
+        "0 route@" + digits + "aa"}) {
     std::ofstream{file} << damaged;
     EXPECT_EQ(found(), Mission{.name = "unknown"}) << damaged;
-    SavedState{folder}.keep({}, 0);  // nothing flies
+    SavedState{folder}.keep({}, 0);
     EXPECT_FALSE(std::filesystem::exists(file)) << damaged;
   }
 }
@@ -133,7 +153,7 @@ TEST_F(RestartRecordTest, TriesAWriteThatFailedAgainUntilItSucceeds) {
   record.keep({.phase = Phase::Mission, .name = "route"}, 0);
   record.settle(1min);
   EXPECT_TRUE(record.behind());
-  std::this_thread::sleep_for(1500ms);  // it fails once more
+  std::this_thread::sleep_for(1500ms);
   EXPECT_TRUE(record.behind());
   std::filesystem::remove(in_the_way);
   for (int tries = 0; tries < 1000 && record.behind(); ++tries) {

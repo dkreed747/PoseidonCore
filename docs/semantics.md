@@ -311,4 +311,4 @@ flowchart LR
 | That a fault tells of a step that writes and ends before a running node in one tick | Under `memory: false` the step's command is sent until the node writes again, for the step could have run on. Seen only with a behavior that writes now and then |
 | That a node above another is refused at once when it takes the key and ticks its child all the same | The child is refused at its next write |
 | That a node is destroyed when its run ends | It is kept until its tree has ended. Release things in `on_stop` |
-| Progress across a restart | The Core knows only that a mission was interrupted (#35) |
+| Progress across a restart | The Core knows which mission was interrupted, and which revision of it. Not how far it was, nor what its start gave its inputs (#35) |

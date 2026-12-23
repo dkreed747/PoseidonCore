@@ -88,6 +88,7 @@ std::string hex(std::string_view bytes);
 std::string from_hex(const std::string& digits);
 // The name in a revision's key: `LoiterFor`. Of any other text, the text.
 std::string_view tree_name(std::string_view key);
+std::optional<Revision> revision_of(const std::string& key);
 
 // Saved trees by what a node names them by, a name or a revision's key. Where they are kept (files,
 // a database) is the caller's business.
@@ -163,6 +164,8 @@ struct Tree {
   bool wants_fallback = true;
   std::map<std::string, Type, std::less<>> keys;
   std::vector<Node> nodes;
+  // NOLINTNEXTLINE(readability-redundant-member-init)
+  std::string hash = {};
 };
 
 // The tree, or every reason it cannot run: an unknown node type or port, a wrong child count, a

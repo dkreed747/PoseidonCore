@@ -182,7 +182,10 @@ bool Engine::start(Tree tree, bool replace, const Progress& from) {
   }
   stop();
   ready_ = std::move(ready);
-  Mission next{.phase = Phase::Mission, .name = tree.name, .wants_fallback = tree.wants_fallback};
+  Mission next{.phase = Phase::Mission,
+               .name = tree.name,
+               .hash = tree.hash,
+               .wants_fallback = tree.wants_fallback};
   load(std::move(tree), std::move(live), std::move(next), Cause::Command);
   for (const auto& [key, value] : from.keys) {
     if (const auto slot = board_.find(key)) {  // always: restore has looked
@@ -268,13 +271,12 @@ std::vector<Engine::Live> Engine::make_fallback(const Tree& tree) {
   }
 }
 
-bool Engine::fall_back(std::string mission, int restarts) {
+bool Engine::fall_back(Mission interrupted) {
   if (active() || fallback_.nodes.empty()) {
     return false;
   }
-  load(fallback_, make_fallback(fallback_),
-       {.phase = Phase::Recovery, .name = std::move(mission), .restarts = restarts},
-       Cause::Restart);
+  interrupted.phase = Phase::Recovery;
+  load(fallback_, make_fallback(fallback_), std::move(interrupted), Cause::Restart);
   return true;
 }
 
@@ -397,6 +399,7 @@ bool Engine::edit(Tree tree) {
   }
   tree_ = std::move(tree);
   live_ = std::move(live);
+  mission_.hash = tree_.hash;
   follow_peers();
   events_.emplace_back(Edited{});
   return true;

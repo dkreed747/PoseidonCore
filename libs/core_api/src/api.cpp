@@ -37,34 +37,23 @@ using api::Exchange;
 using api::invalid;
 using api::refuse;
 
-constexpr double kSummaryPeriod = 1.0;               // seconds
-constexpr std::chrono::milliseconds kPatience{100};  // the API thread beats this often, or faster
+constexpr double kSummaryPeriod = 1.0;
+constexpr std::chrono::milliseconds kPatience{100};
 
-// Zenoh makes sure that a callback is made before it is called, and dropped after. It does so in a
-// library that ThreadSanitizer cannot see into. This lock, taken at each of the three, it can see.
-// Recursive: a declaration that fails drops its callback at once.
 std::recursive_mutex& handover() {
   static std::recursive_mutex lock;
   return lock;
 }
 void hand_over() { const std::scoped_lock seen{handover()}; }
 
-// The Zenoh session, configured by the file $ZENOH_CONFIG names if it is set. Zenoh logs its
-// errors, or what $RUST_LOG asks for.
 zenoh::Session open(double watchdog_seconds) {
-  // A client that has stopped reading holds one of Zenoh's threads that receive, and one of those
-  // that send, until its link closes. By default there are two and one, and a stop would wait.
   setenv("ZENOH_RUNTIME", "(rx: (worker_threads: 16), tx: (worker_threads: 16))", 0);
   zenoh::init_log_from_env_or("error");
   zenoh::Config config = std::getenv("ZENOH_CONFIG") != nullptr ? zenoh::Config::from_env()
                                                                 : zenoh::Config::create_default();
-  // A client that has stopped reading blocks whoever replies to it once megabytes wait. Zenoh then
-  // closes its link, by default after 5 s. That must come before the watchdog ends the Core. A
-  // client on a slow link needs the time: it reads too, only not fast enough.
   const double wait = std::min(watchdog_seconds / 2, 5.0);
   config.insert_json5("transport/link/tx/queue/congestion_control/block/wait_before_close",
-                      std::format("{:.0f}", wait * 1e6));  // microseconds
-  // What Zenoh takes in before an operation's own limit is looked at. By default it is 1 GiB.
+                      std::format("{:.0f}", wait * 1e6));
   config.insert_json5("transport/link/rx/max_message_size", "16777216");
   return zenoh::Session::open(std::move(config));
 }
@@ -75,11 +64,6 @@ zenoh::Session::QueryableOptions complete() {
   return options;
 }
 
-// Three kinds of threads run this. Zenoh's receive requests and put them in the exchange. The API
-// thread answers them, and the tick thread applies orders and publishes. The two have a half each,
-// which the other cannot reach.
-
-// The tick thread's half, with the flight.
 struct TickSide {
   TickSide(std::uint32_t boot, const Tree& fallback, const zenoh::Session& session,
            const std::string& prefix, std::shared_ptr<Exchange> meeting)
@@ -88,7 +72,6 @@ struct TickSide {
         summaries{publisher(session, prefix + "status/summary", msg::Summary{})},
         events{publisher(session, prefix + "status/events", msg::ChangeEventBatch{})} {}
 
-  // Both have one priority, so that Zenoh keeps the order: a summary comes after what it sums up.
   static zenoh::Publisher publisher(const zenoh::Session& session, const std::string& key,
                                     const google::protobuf::Message& message) {
     zenoh::Session::PublisherOptions options;
@@ -115,8 +98,6 @@ struct TickSide {
     flight.show(*now);
     return now;
   }
-  // Sends the tick's change events if it has any, and the summary if it is due. Then the clients
-  // whose orders it took get their replies, so that what they read next is at least as new.
   void publish(double now, const msg::ChangeEventBatch& batch) {
     if (batch.events_size() > 0) {
       events.put(batch.SerializeAsString());
@@ -130,8 +111,6 @@ struct TickSide {
       published = summary;
       summarized = now;
     }
-    // Not every order that changes the mission makes an event: a stop just before the fallback
-    // tree's first tick makes none.
     const bool changed = batch.events_size() > 0 || !taken.empty() ||
                          std::exchange(has_new_restart_note, false) || !exchange->snapshot();
     exchange->publish(std::exchange(taken, {}), changed ? snapshot() : nullptr);
@@ -139,21 +118,17 @@ struct TickSide {
 
   api::Flight flight;
   bool has_new_restart_note = false;
-  std::vector<api::Order> taken;  // since the last tick
-  msg::Summary published;         // the last one sent
+  std::vector<api::Order> taken;
+  msg::Summary published;
   double summarized = -std::numeric_limits<double>::infinity();
   std::shared_ptr<Exchange> exchange;
   zenoh::Publisher summaries;
   zenoh::Publisher events;
 };
 
-// The API thread's half: the trees, who holds control and the replies it gave. What it knows of the
-// flight is the snapshot that the last tick left in the exchange.
 struct ApiSide {
   template <class Reply>
   using Then = std::move_only_function<void(const api::Taken&, Reply&)>;
-  // What a command still needs once its request is checked: the tick, and then what completes the
-  // reply.
   template <class Reply>
   struct Step {
     api::Command command;
@@ -197,10 +172,9 @@ struct ApiSide {
     thread.request_stop();
     thread.join();
     operations.clear();
-    exchange->close();  // a query must not outlive the session
+    exchange->close();
   }
 
-  // The API thread. A request that throws is answered with nothing, and the next one is served.
   void answer(const std::stop_token& ended, const std::function<void()>& beat) {
     while (!ended.stop_requested()) {
       beat();
@@ -217,7 +191,6 @@ struct ApiSide {
     }
   }
 
-  // Declares an operation: Zenoh calls back on a thread of its own.
   void listen(const std::string& key, auto callback) {
     const std::scoped_lock making{handover()};
     operations.push_back(session->declare_queryable(
@@ -229,10 +202,6 @@ struct ApiSide {
         },
         [] { hand_over(); }, complete()));
   }
-  // Declares the operation of that request, whose label in triton.proto has its key and the size it
-  // takes. `handle` gets a call whose request is read, on the API thread. A request too large, or
-  // one too many, is refused on Zenoh's thread, which reads no more than who asks: a stop may come
-  // behind on the same connection.
   template <class Request, class Reply, class Handle>
   void declare(Exchange::Turn turn, Handle handle) {
     const std::string key = prefix + api::Call<Request, Reply>::label().key();
@@ -266,7 +235,6 @@ struct ApiSide {
       Stop call{query.clone(), key};
       call.read_or_clear();
       const std::size_t bytes = call.bytes();
-      // Whoever it says it is, it stops. The event repeats no name that is not one.
       std::string principal = call.request.header().principal();
       if (!triton::is_principal(principal)) {
         principal.clear();
@@ -284,7 +252,6 @@ struct ApiSide {
     });
   }
 
-  // Answered on Zenoh's thread as well: a client asks this first, also one that wants to stop.
   void declare_identity() {
     using Identity = api::Call<msg::GetIdentityRequest, msg::GetIdentityReply>;
     const std::string key = prefix + Identity::label().key();
@@ -299,7 +266,6 @@ struct ApiSide {
     });
   }
 
-  // Whether the header has a request ID. If not, says so to the client.
   static bool has_id(auto& call) {
     if (call.request.header().request_id().size() == 16) {
       return true;
@@ -308,7 +274,6 @@ struct ApiSide {
     return false;
   }
 
-  // The time now, with the holder of control heard for all that arrived before it.
   Authority::Time caught_up() {
     const Authority::Time now = std::chrono::steady_clock::now();
     authority.heard(authority.holder(), exchange->heard(authority.holder()));
@@ -325,7 +290,6 @@ struct ApiSide {
     }
   }
 
-  // An operation that needs no tick and changes nothing, for every client.
   template <class Request, class Reply, class Subject, class Handle>
   void read(Subject& subject, Handle handle) {
     declare<Request, Reply>(
@@ -338,9 +302,6 @@ struct ApiSide {
         });
   }
 
-  // An operation that changes something. One for the holder of control is refused to all others. A
-  // client that got no reply sends its command again, under the same request ID: it then gets the
-  // reply the first got, and nothing is done twice.
   enum class From : std::uint8_t { Anyone, Holder };
   template <class Request, class Reply>
   void command(std::optional<Step<Reply>> (ApiSide::*handle)(const Request&, Reply&),
@@ -381,8 +342,6 @@ struct ApiSide {
                           .taken = {}});
         });
   }
-  // Sends the reply, and remembers it if doing the same again would do more. A refusal left all as
-  // it was, but for a start that a stop overtook: that one must not start on its second try.
   void conclude(std::string asked, const auto& call) {
     const msg::ResultCode code = call.reply.header().code();
     if (code == msg::RESULT_CODE_OK || code == msg::RESULT_CODE_STOPPED) {
@@ -391,10 +350,8 @@ struct ApiSide {
     call.send();
   }
 
-  // A running mission takes the edit first, or nothing changes.
   std::optional<Step<msg::EditTreeReply>> edit(const msg::EditTreeRequest& request,
                                                msg::EditTreeReply& reply) {
-    // Only a start makes a mission run, and none is under way: no other command is.
     const std::uint32_t flying = api::running(exchange->snapshot()->summary());
     auto made = trees.edit(request, reply, flying);
     if (!made) {
@@ -411,6 +368,9 @@ struct ApiSide {
         answer.clear_assigned();
         return;
       }
+      if (taken.effect == msg::OUTCOME_APPLIED) {
+        recorded();
+      }
       answer.set_live(taken.effect == msg::OUTCOME_APPLIED);
       answer.set_revision(draft.revision);
       trees.keep(mission, std::move(draft));
@@ -422,7 +382,7 @@ struct ApiSide {
     return Step<msg::EditTreeReply>{.command = std::move(live), .then = std::move(then)};
   }
 
-  // NOLINTNEXTLINE(readability-make-member-function-const): `command` takes one that may change it
+  // NOLINTNEXTLINE(readability-make-member-function-const)
   std::optional<Step<msg::StartMissionReply>> start(const msg::StartMissionRequest& request,
                                                     msg::StartMissionReply& reply) {
     const auto mission = trees.draft(request.library_id(), *reply.mutable_header());
@@ -458,7 +418,6 @@ struct ApiSide {
         }};
   }
 
-  // Compiled, and synced to disk, here: the tick takes no part in it.
   std::optional<Step<msg::SaveTreeReply>> save(const msg::SaveTreeRequest& request,
                                                msg::SaveTreeReply& reply) {
     trees.save(request, reply, api::running(exchange->snapshot()->summary()));
@@ -478,7 +437,6 @@ struct ApiSide {
     return std::nullopt;
   }
 
-  // Control goes to the principal the request names, if the rules let it.
   std::optional<Step<msg::SetControlReply>> control(const msg::SetControlRequest& request,
                                                     msg::SetControlReply& reply) {
     const std::string& sender = request.header().principal();
@@ -489,10 +447,9 @@ struct ApiSide {
       announce(sender);
     }
     show_holder(reply);
-    return std::nullopt;  // the reply need not wait for the event
+    return std::nullopt;
   }
 
-  // To be heard from is all that a renewal is.
   void renew(const msg::RenewControlRequest& request, msg::RenewControlReply& reply) {
     if (const std::string why = authority.refused(request.header().principal(), caught_up());
         !why.empty()) {
@@ -518,8 +475,6 @@ struct ApiSide {
     }
     std::unreachable();
   }
-  // Tells the tick, and by it every client, if control has changed hands, or its lease has lapsed
-  // or is renewed again. `sender` asked for it, or nobody did.
   void announce(const std::string& sender) {
     api::Handoff now{.holder = authority.holder(), .lease = lease()};
     if (now.holder == announced.holder && now.lease == announced.lease) {
@@ -531,7 +486,7 @@ struct ApiSide {
 
   void state(const msg::GetMissionStateRequest& /*request*/, msg::GetMissionStateReply& reply) {
     reply = *exchange->snapshot();
-    reply.mutable_summary()->set_holder(authority.holder());  // the tick may not know yet
+    reply.mutable_summary()->set_holder(authority.holder());
     reply.mutable_summary()->set_lease(lease());
   }
 
@@ -539,9 +494,8 @@ struct ApiSide {
   MissionLibrary* library;
   api::Trees trees;
   Authority authority;
-  api::Handoff announced{.holder = {}, .lease = msg::LEASE_UNHELD};  // what the tick was told last
-  api::Replies replies;  // by principal + request ID + key
-  // Shared with the callbacks, one of which may still run when its queryable is gone.
+  api::Handoff announced{.holder = {}, .lease = msg::LEASE_UNHELD};
+  api::Replies replies;
   std::shared_ptr<Exchange> exchange;
   std::function<void()> recorded;
   std::string prefix;
