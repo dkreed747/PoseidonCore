@@ -1,8 +1,8 @@
 # ADR 0022: Poseidon C2, the operator station, is a program without an engine
 
 Dec 23, 2026 · status: accepted, not built. Rows marked **D** are the maintainer's calls, the
-answers to the questions of the design page. The rest was on that page, and the maintainer raised nothing
-against it
+answers to the questions of the design page. The rest was on that page, and the maintainer raised
+nothing against it, but for row 5, which is a default added here
 
 One operator sees every robot that anyone can reach, gives it work, and understands what went
 wrong. Poseidon C2 is the most capable client of Poseidon, and no robot depends on it.
