@@ -469,6 +469,22 @@ Aftermath recover(Engine& engine, Api& api, RestartRecord& record, bool wait,
   return fall_back(engine, api, left, !record.failing());
 }
 
+// Goes on from there before each tick. `stopped`: a stop came since the last one.
+void go_on(Engine& engine, Api& api, RestartRecord& record, Aftermath& after, bool stopped) {
+  if (engine.active()) {
+    after = {};  // the fallback tree, or somebody's mission
+  } else if (after.waiting.name.empty()) {
+    return;
+  } else if (stopped) {
+    const std::string note = restart_note(after.waiting, "a stop called off the fallback tree");
+    std::cerr << note << '\n';
+    api.set_restart_note(note, /*waits=*/false);
+    after = {};
+  } else if (record.settle(std::chrono::seconds{0})) {
+    after = fall_back(engine, api, after.waiting, !record.failing());
+  }
+}
+
 // The telemetry key `name`, which the core setting `track` lists.
 const Key& tracked_key(const Registry& registry, const std::string& name) {
   for (const IoManifest& platform : registry.ios()) {
@@ -742,17 +758,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   while (!g_ended) {
     clock.wait();
     watchdog.beat();
-    const bool stopped = api.apply(engine);
-    if (engine.active()) {
-      after = {};
-    } else if (stopped && !after.waiting.name.empty()) {
-      const std::string note = restart_note(after.waiting, "a stop called off the fallback tree");
-      std::cerr << note << '\n';
-      api.set_restart_note(note, /*waits=*/false);
-      after = {};
-    } else if (!after.waiting.name.empty() && record.settle(std::chrono::seconds{0})) {
-      after = fall_back(engine, api, after.waiting, !record.failing());
-    }
+    go_on(engine, api, record, after, api.apply(engine));
     now = clock.now();
     engine.tick(now);
     if (after.waiting.name.empty()) {
