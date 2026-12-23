@@ -69,7 +69,18 @@ For a vehicle
 
 A winch has keys of its own. A vehicle declares the keys that the shipped behaviors steer by, such as
 ``nav.position`` and ``autopilot.speed``, from ``marine/platform.hpp`` or ``uuv/platform.hpp``, and then
-they fly it unchanged. The table of keys is in ``docs/platform.md`` in the repository, and
+they fly it unchanged. They also need ``platform.spec``, which says how slow, how fast, how tight and how
+deep the vehicle goes. Push it once, in the constructor:
+
+.. code-block:: cpp
+
+   ingest.push("platform.spec", marine::PlatformSpec{.type = marine::VehicleType::Underwater,
+                                                     .min_speed = 0.7,  // m/s. 0: turns on the spot
+                                                     .max_speed = 2.5,
+                                                     .yaw_rate = 0.08,  // radians/s, not degrees
+                                                     .max_depth = 200});
+
+The table of keys is in ``docs/platform.md`` in the repository, and
 ``plugins/sim`` is a whole one.
 
 Reference: :doc:`../forge/io`.
