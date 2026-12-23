@@ -50,7 +50,7 @@ flowchart LR
 | 14 | The simulator steps inside `send`, to the tick's time. No thread, and no clock but for a target with a `starts`, which reads the wall clock once | Deterministic at any speed |
 | 15 | The simulator's override is a flat battery: stop, surface, disengage | A real reason for the platform to take over, with no test-only side channel |
 | 16 | An area is a center and a radius | Enough for Drift. A polygon waits for a mission that needs one |
-| 17 | No behavior writes on stop or on success | The last setpoints hold for 1 s while a tree flies, and the next node writes within that second. Without one the Io stops the vehicle (ADR 0009, row 6a) |
+| 17 | No behavior writes on stop or on success | After a success the last setpoints hold for 1 s while a tree flies, and the next node writes within that second. Without one the Io stops the vehicle (ADR 0009, row 6a). The setpoints of a behavior that is stopped end at once (ADR 0009, row 10f) |
 | 18 | A behavior's inputs are checked by its ports: a point in real numbers, a depth of 0 or more, a radius and a speed above zero | No setpoint is built from a NaN, and a typo in a sign does not read as "surface" |
 | 19 | Over the target but not at its depth, MoveToWaypoint commands speed 0 and waits. A vehicle that needs way on circles through the target | Diving is slower than driving, and not every vehicle dives at rest |
 | 19a | With a `yaw`, MoveToWaypoint lets go at half its radius and turns on the spot. Out of the radius before it faces that way, it drives back, as often as it takes, with one fault in a run | Letting go at the edge left a current no way to go: it was out again at once. Failing the second time was tried. It ended legs that a third try finishes, as in a current of 0.2 m/s, and took a target that a live edit had moved for a current |
@@ -72,6 +72,7 @@ flowchart LR
 | 26 | `RunPayload` is a plugin of its own beside the others, over `Poseidon::marine`, and the same file is in both plugin directories | It knows no depth, so there is nothing to build twice |
 | 27 | `RunPayload` fails when the payload has been off for `within` seconds at any time, not only at its start. One that reports nothing counts as off | A payload that dies half way through a survey is as missing as one that never came on, and one may be silent until it has power |
 | 28 | `BatteryAboveReserve` and `InsideDepthBand` are plugins of their own in `plugins/behaviors`, not in `plugins/uuv` as an earlier ADR 0006 had it. The type `uuv.DepthBand` is in the domain | `plugins/uuv` has headers only. The battery is every vehicle's, so its one build is in both plugin directories. Depth is an underwater vehicle's alone |
+| 28a | `PlatformReady` and `BatteryAboveReserve` stay beside the guards of ADR 0009, row 21a (#454) | They are conditions, so an `Inverter`, a `Retry` or a `Parallel` can use one with no child to run. `BatteryAboveReserve` also refuses a battery reported in percent, which is above any limit until it is flat |
 | 29 | A depth band is one port, a struct with two optional ends, not two ports | A port's check sees one value, so only this way is a band that is upside down refused before the mission flies |
 
 What the behaviors leave out: a speed chosen to arrive at a time or for least energy (#220).

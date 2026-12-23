@@ -1,5 +1,6 @@
-# The plugins of the docs site's guide: the smallest one, a winch and a modem. Builds in-tree and,
-# unchanged, out of tree against the installed SDK. Copy this directory to start a plugin.
+# The plugins of the docs site's guide: the smallest one, a winch, a modem and a check of the team.
+# Builds in-tree and, unchanged, out of tree against the installed SDK. Copy this directory to
+# start a plugin.
 # docs: build
 cmake_minimum_required(VERSION 3.28)
 project(poseidon_example LANGUAGES CXX)
@@ -35,6 +36,14 @@ add_executable(${PROJECT_NAME}_modem_tests tests/modem_test.cpp)
 target_link_libraries(${PROJECT_NAME}_modem_tests PRIVATE Poseidon::forge GTest::gtest_main)
 gtest_discover_tests(${PROJECT_NAME}_modem_tests)
 # docs: end modem
+
+# docs: crew
+add_library(poseidon_crew MODULE src/crew.cpp)
+target_link_libraries(poseidon_crew PRIVATE Poseidon::forge)
+add_executable(${PROJECT_NAME}_crew_tests tests/crew_test.cpp)
+target_link_libraries(${PROJECT_NAME}_crew_tests PRIVATE Poseidon::forge GTest::gtest_main)
+gtest_discover_tests(${PROJECT_NAME}_crew_tests)
+# docs: end crew
 
 if(TARGET Poseidon::core_engine)  # in-tree only: the test runs the plugin in the real engine
   add_executable(${PROJECT_NAME}_tests tests/example_test.cpp)

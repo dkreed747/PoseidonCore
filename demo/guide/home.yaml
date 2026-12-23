@@ -1,0 +1,25 @@
+# Drives a square while more than 30 % of the battery is left, and turns for home when it is not.
+# Fails, and commands nothing more, once the platform has taken control.
+poseidon: 1
+tree: home
+root:
+  type: Guard                      # around all of it, so the way home stops too
+  ports: { condition: $autopilot.engaged }
+  children:
+    - type: Fallback
+      children:
+        - type: GuardAbove
+          ports: { value: $engineering.battery, limit: 0.3 }
+          children:
+            - type: Sequence
+              children:
+                - type: LocalMoveToWaypoint
+                  ports: { target: { north: 40, east: 0 }, level: { depth: 3 }, speed: 1.5 }
+                - type: LocalMoveToWaypoint
+                  ports: { target: { north: 40, east: 40 }, level: { depth: 3 }, speed: 1.5 }
+                - type: LocalMoveToWaypoint
+                  ports: { target: { north: 0, east: 40 }, level: { depth: 3 }, speed: 1.5 }
+                - type: LocalMoveToWaypoint
+                  ports: { target: { north: 0, east: 0 }, level: { depth: 0 }, speed: 1.5 }
+        - type: LocalMoveToWaypoint  # or else: home
+          ports: { target: { north: 0, east: 0 }, level: { depth: 0 } }

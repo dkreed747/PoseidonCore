@@ -88,7 +88,7 @@ class Team::Edge final : public Mesh {
     team::Frame frame{.sender = number_, .count = ++count_, .items = {}};
     if (link != nullptr) {
       can_ = can;
-      frame.items = shared_->roster.next_items(now, turn_, can.frame);
+      frame.items = shared_->roster.next_items(now, name_, can.frame);
     }
     return encode(frame);
   }
@@ -111,6 +111,7 @@ class Team::Edge final : public Mesh {
                std::format("hears itself, or another robot with its number {}", number_));
     } else if (meet(*frame, now)) {
       const std::scoped_lock both{shared_->mutex};
+      shared_->roster.set_heard(name_, steps(), now);
       shared_->roster.hear(*frame, now - std::max(0.0, can.air_s));
     }
   }
@@ -134,9 +135,19 @@ class Team::Edge final : public Mesh {
       }
       return is_lost;
     });
+    const std::scoped_lock both{shared_->mutex};
+    shared_->roster.set_heard(name_, steps(), now);
   }
 
  private:
+  [[nodiscard]] team::Steps steps() const {
+    team::Steps steps;
+    for (const std::uint8_t robot : present_) {
+      steps[robot] = neighbours_.at(robot).step();
+    }
+    return steps;
+  }
+
   void say(const std::string& what) { log_(std::format("link {}: {}", name_, what)); }
   void say_once(bool& said, const std::string& what) {
     if (!std::exchange(said, true)) {
@@ -164,7 +175,6 @@ class Team::Edge final : public Mesh {
   Log log_;
   mutable std::mutex mutex_;
   std::uint8_t count_ = 0;
-  team::Turn turn_;
   bool said_noise_ = false;
   bool said_echo_ = false;
   bool said_flood_ = false;
@@ -213,10 +223,21 @@ void Team::tell_role(const std::string& role) {
   shared_->roster.set_role(role);
 }
 
+void Team::tell_mission(team::MissionState state) {
+  const double now = shared_->now();
+  const std::scoped_lock lock{shared_->mutex};
+  shared_->roster.set_mission(state, now);
+}
+
 void Team::tell(std::string_view key, const Value& value) {
   const double now = shared_->now();
   const std::scoped_lock lock{shared_->mutex};
   shared_->roster.tell(key, value, now);
+}
+
+std::vector<team::Peer> Team::peers() const {
+  const std::scoped_lock lock{shared_->mutex};
+  return shared_->roster.peers(shared_->now());
 }
 
 std::vector<team::Heard> Team::last_of(const team::Wanted& wanted) const {

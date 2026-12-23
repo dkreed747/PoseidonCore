@@ -330,7 +330,7 @@ TEST_F(ApiTest, ListsWhoItIsAndWhatItCanDo) {
   EXPECT_EQ(nodes["demo"].ports_size(), 0);
 
   const auto listed = ask<msg::ListSavedTreesReply>("library/list");
-  ASSERT_EQ(listed.trees_size(), 7);  // in name order
+  ASSERT_EQ(listed.trees_size(), 9);
   EXPECT_EQ(listed.trees(0).name(), "DriftFor");
   EXPECT_EQ(listed.trees(0).kind(), msg::TREE_KIND_SUBTREE);
   EXPECT_EQ(listed.trees(3).name(), "demo");
@@ -435,13 +435,30 @@ TEST_F(ApiTest, ReportsAFailedMissionAndTheFallbackTree) {
   const msg::Summary recovering =
       summary_where([](const msg::Summary& last) { return last.fallback_active(); });
   EXPECT_EQ(recovering.state(), msg::MISSION_STATE_FAILED);
-  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").role(), "homing");
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").role(), "");
   // The fallback tree does not block a start, and a stop ends it.
   const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(summary_where([](const msg::Summary& last) { return !last.fallback_active(); }).state(),
             msg::MISSION_STATE_FAILED);
   EXPECT_FALSE(ask<msg::GetMissionStateReply>("execution/state").summary().fallback_active());
+}
+
+TEST_F(ApiTest, NoFallbackTreeFollowsAFailedMissionThatWantsNone) {
+  EXPECT_EQ(start(library_id("sink-alone")).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  EXPECT_EQ(watch().cause(), msg::MISSION_CAUSE_FAILED);
+  std::this_thread::sleep_for(500ms);
+  const auto idle = ask<msg::GetMissionStateReply>("execution/state");
+  EXPECT_EQ(idle.summary().state(), msg::MISSION_STATE_FAILED);
+  EXPECT_FALSE(idle.summary().fallback_active());
+  const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(stopped.outcome(), msg::OUTCOME_NO_EFFECT);
+
+  EXPECT_EQ(start(library_id("sink")).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_TRUE(summary_where([](const msg::Summary& last) {
+                return last.fallback_active();
+              }).fallback_active());
 }
 
 // The mission `route` is a Sequence, node 1, of two legs, nodes 2 and 3. The second is 500 m long.
@@ -1449,6 +1466,22 @@ struct RestartTest : ApiTest {
     return back;
   }
   std::string note() { return ask<msg::GetMissionStateReply>("execution/state").restart_note(); }
+  static std::string recorded() {
+    std::string line;
+    std::getline(std::ifstream{kRecord}, line);
+    return line;
+  }
+  std::string newest(const std::string& name) {
+    const auto listed = ask<msg::ListSavedTreesReply>("library/list");
+    const auto found = std::ranges::find_if(listed.trees(), [&name](const msg::SavedTree& tree) {
+      return tree.name() == name && tree.newest();
+    });
+    std::string key = name + "@";
+    for (const char byte : found == listed.trees().end() ? "" : found->hash()) {
+      key += std::format("{:02x}", static_cast<unsigned char>(byte));
+    }
+    return key;
+  }
   void fly() {
     EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);
     EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
@@ -1478,19 +1511,12 @@ TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
   EXPECT_FALSE(std::filesystem::exists(kRecord));
 }
 
-// The start's reply comes once the mission is on record, with a count of its own: the restart was
-// another's. A Core that is told to end interrupts nothing.
 TEST_F(RestartTest, CountsTheRestartsOfEachMissionByItself) {
-  const auto recorded = [] {
-    std::string line;
-    std::getline(std::ifstream{kRecord}, line);
-    return line;
-  };
   fly();
   EXPECT_TRUE(restart(core).fallback_active());
-  EXPECT_EQ(recorded(), "1 route");
+  EXPECT_EQ(recorded(), "1 " + newest("route"));
   EXPECT_EQ(start(library_id("demo")).outcome(), msg::OUTCOME_APPLIED);
-  EXPECT_EQ(recorded(), "0 demo");
+  EXPECT_EQ(recorded(), "0 " + newest("demo"));
   kill(next_core->pid, SIGTERM);
   EXPECT_EQ(next_core->ended(), 0);
   EXPECT_FALSE(std::filesystem::exists(kRecord));
@@ -1515,6 +1541,22 @@ class HungDisk {
   inline static const std::string kPipe = API_DIR "/state/pipe";
   std::fstream freed_;
 };
+
+TEST_F(RestartTest, TheRecordNamesNoRevisionOnceTheMissionHasLiveEdits) {
+  fly();
+  EXPECT_EQ(recorded(), "0 " + newest("route"));
+  EXPECT_TRUE(edit(library_id("route"), {set("3", target(14))}, 1).live());
+  EXPECT_EQ(recorded(), "0 route");
+}
+
+TEST_F(RestartTest, ALiveEditIsAnsweredOnceItIsOnRecord) {
+  fly();
+  HungDisk disk;
+  const auto asked = std::chrono::steady_clock::now();
+  EXPECT_TRUE(edit(library_id("route"), {set("3", target(14))}, 1).live());
+  EXPECT_GT(std::chrono::steady_clock::now() - asked, 500ms);
+  disk.answer("0 route\n");
+}
 
 // The count of restarts is on the disk before the fallback tree flies, however long that takes. If
 // not, one that ends the Core before the write does would be flown at every start.
@@ -1559,11 +1601,9 @@ TEST_F(RestartTest, AMissionEndsTheWaitForASlowDisk) {
   EXPECT_FALSE(restart(core).fallback_active());
   EXPECT_EQ(start(library_id("demo")).outcome(), msg::OUTCOME_APPLIED);
   disk.answer("1 route\n");
-  const msg::Summary after = state_where([](const msg::Summary&) {
-    std::string line;
-    std::getline(std::ifstream{kRecord}, line);
-    return line == "0 demo";
-  });
+  const std::string demo = "0 " + newest("demo");
+  const msg::Summary after =
+      state_where([&demo](const msg::Summary&) { return recorded() == demo; });
   EXPECT_FALSE(after.fallback_active());
   EXPECT_EQ(after.state(), msg::MISSION_STATE_RUNNING);
 }
@@ -1581,11 +1621,7 @@ TEST_F(RestartTest, StaysIdleWhenItCannotCountTheRestart) {
   EXPECT_EQ(back.state(), msg::MISSION_STATE_IDLE);
   EXPECT_TRUE(note().contains("the restarts cannot be counted")) << note();
   // The disk is back, and the next start finds that the Core was idle, not a count to fly by.
-  state_where([](const msg::Summary& /*any*/) {
-    std::string line;
-    std::getline(std::ifstream{kRecord}, line);
-    return line == "idle";
-  });
+  state_where([](const msg::Summary& /*any*/) { return recorded() == "idle"; });
   EXPECT_FALSE(restart(*next_core).fallback_active());
   EXPECT_TRUE(note().contains("the restarts cannot be counted")) << note();
 }
@@ -1603,6 +1639,18 @@ TEST_F(RestartTest, SaysThatAMissionWasInterruptedInTheFirstStateItGives) {
                                                            msg::GetMissionStateRequest{}, 2s, true);
   EXPECT_GE(first.summary().fault_count(), 1);
   disk.answer("1 route\n");
+}
+
+TEST_F(RestartTest, StaysIdleForAMissionThatWantsNoFallbackTree) {
+  EXPECT_EQ(start(library_id("route-alone")).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  EXPECT_FALSE(restart(core).fallback_active());
+  const std::string why =
+      "a restart of the Core interrupted mission 'route-alone': it wants no fallback tree. The "
+      "Core stays idle. Start a mission to fly again";
+  EXPECT_EQ(note(), why);
+  EXPECT_FALSE(restart(*next_core).fallback_active());
+  EXPECT_EQ(note(), why);
 }
 
 // A library that cannot be read or written does not keep the fallback tree from flying.

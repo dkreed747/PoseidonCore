@@ -18,6 +18,7 @@ A port is given             It reads
 ``$peer.<role>.<key>``      The key of another robot, as in ``$peer.scout.nav.geo_position``: the newest
                             from those whose mission says ``role: scout``. It reads nothing once that is
                             older than the key's max age. The plugin that has the key says if it is shared
+``$team.peers``             Every other robot of the team, for a plugin that takes the list: :doc:`team`
 Nothing: it is left out     Its default. A port without one is required, and the Core says so before it
                             flies, but for an optional port, which then reads nothing
 ``speed: ~``                Nothing, even where the port has a default. In a mission file, a port that
@@ -79,7 +80,8 @@ Type                      Ports, with their defaults            Does
 ========================  ====================================  ============================================
 
 The last three are checks. Put one first in a ``Sequence`` with ``memory: false``, or it is asked only
-once: :doc:`composites` has examples. They fail too when nobody reports what they check.
+once: :doc:`composites` has examples. They fail too when nobody reports what they check. That page
+also has the guards, which ask about any key that is a ``bool`` or a ``float``.
 
 A band is ``{ shallowest: 2, deepest: 20 }``, or has only one end. The surface is outside a band with a
 ``shallowest``. So dive before the ``Sequence`` that has the check, to at least 1 m below ``shallowest``,
@@ -154,7 +156,8 @@ Keys of your own
 
 All keys together are the *blackboard*. With plugins, one node's output can be another's input. Declare
 a key for it beside ``root``, with its type, as in ``blackboard: { found: int }``, and bind both ports to
-``$found``. The nodes above need none.
+``$found``. A key's name has at most 64 letters, digits, ``_``, ``-`` and ``.``, and does not start with
+``peer.``. The nodes above need no key of your own.
 
 When a key has no value
 -----------------------

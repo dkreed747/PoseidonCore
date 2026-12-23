@@ -23,10 +23,12 @@
 #include <vector>
 
 #include "poseidon/core/disk.hpp"
+#include "poseidon/core/engine/tree.hpp"
 
 namespace poseidon {
 namespace {
 constexpr std::chrono::seconds kRetry{1};
+constexpr std::string_view kNoFallback = " none";
 constexpr std::string_view kIdle = "idle\n";
 constexpr std::string_view kSlow =
     "the disk of the 'state' folder does not answer in time. Nothing changed: try again later";
@@ -96,19 +98,30 @@ void SavedState::read_interrupted() {
     return;
   }
   std::istringstream left{flying_.text};
-  const bool read =
-      static_cast<bool>(std::getline(left >> interrupted_.restarts >> std::ws, interrupted_.name));
-  if (!read || interrupted_.restarts < 0 || interrupted_.restarts > kMostRestarts) {
+  std::string key;
+  std::getline(left >> interrupted_.restarts >> std::ws, key);
+  if (key.ends_with(kNoFallback)) {
+    key.resize(key.size() - kNoFallback.size());
+    interrupted_.wants_fallback = false;
+  }
+  const auto mission = left ? revision_of(key) : std::nullopt;
+  if (!mission || interrupted_.restarts < 0 || interrupted_.restarts > kMostRestarts) {
     interrupted_ = {.name = "unknown"};
     flying_.text = "damaged";
+    return;
   }
+  interrupted_.name = mission->name;
+  interrupted_.hash = mission->hash;
 }
 
 void SavedState::keep(Mission flying, double uptime) {
   if (uptime > kSteadySeconds) {
     flying.restarts = 0;
   }
-  keep(flying.name.empty() ? "" : std::format("{} {}\n", flying.restarts, flying.name));
+  const Revision revision{.name = flying.name, .hash = flying.hash};
+  keep(flying.name.empty() ? ""
+                           : std::format("{} {}{}\n", flying.restarts, revision.key(),
+                                         flying.wants_fallback ? "" : kNoFallback));
 }
 
 void SavedState::keep_idle(const std::string& why) { keep(std::string{kIdle} + why); }

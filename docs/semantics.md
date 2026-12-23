@@ -177,6 +177,11 @@ What `successes` does to a `Parallel` of three children:
   that same tick, one fault says what was missing.
   `PeersTest.ARobotOutOfReachFailsTheNodeThatNeedsItWithoutAFault`,
   `PeersTest.AMissionThatFailsForWantOfAPeerSaysSoOnce`
+- `$team.peers` always has a value: the other robots that this one has known of, by number. A robot that
+  falls silent stays in it, with the age of its last word, and that is no fault. It is empty without links.
+  `Engine.AMissionReadsTheListOfItsTeamWhichIsEmptyWithoutLinks`,
+  `ScoutAndReader.APeerIsListedWithWhatItSaidAndStaysWhenItFallsSilent`,
+  `Graph.ARobotThatOnlyOthersHearIsAPeerWithItsPathAndNotItsName`
 - No key or port of an Io, a mission or a subtree has a name that starts with `peer.`.
   `Mission.NoKeyOrPortHasTheNameOfAnotherRobotsKey`, `Registry.RejectsDuplicateAndUnusableIo`
 - `port.sample(ctx)` tells the two apart, and gives a value's age and the tick it was written in.
@@ -187,8 +192,22 @@ What `successes` does to a `Parallel` of three children:
   again in the same tick. A node that wants it in a later tick keeps a copy.
   `Engine.ALentValueStaysAsItIsUntilTheTickEnds`
 - To stop the platform, a node stops writing. While a tree flies, the fallback tree too, a command
-  that nothing writes is released once it is older than its `max_age_s`. An Io and a node then both
-  find no value. `EngineTest.ACommandThatAFlyingTreeStopsWritingIsReleasedAfterItsMaxAge`
+  that nothing writes is released once it is older than its `max_age_s`. That is so while its node
+  runs on, and after the node has ended by itself, by a throw too. An Io and a node then both find
+  no value. `EngineTest.ACommandThatAFlyingTreeStopsWritingIsReleasedAfterItsMaxAge`
+- A node that is stopped before it has ended leaves no command, whether its parent, a live edit or
+  the end of the mission stops it: what it wrote last is released in the stop, unless another node
+  has written the key since. A step of a preempted branch that had already ended by itself is not
+  stopped, so its command stays for the key's max age.
+  `EngineTest.ABranchThatPreemptsLeavesNoCommandOfTheNodeItStops`,
+  `EngineTest.ANodeStoppedInTheTickInWhichItCommandedLeavesNoCommand`,
+  `EngineTest.ANodeStoppedAsTheMissionEndsLeavesNoCommand`,
+  `EngineTest.ANodeThatALiveEditTakesOutLeavesNoCommand`,
+  `EngineTest.AStoppedNodeLeavesWhatAnotherHasWrittenSince`
+- `Retry` and `Repeat` run their child again in the next tick. If a node below them was stopped, such
+  as by a `Timeout`, nobody commands its keys for that one tick, or for longer if what runs next
+  writes them later. So a payload under a `Repeat` goes off and on again between two rounds.
+  `StandardPlugin.ARetryOfAChildThatTimedOutHasOneTickWithoutItsCommand`
 - A stop releases every command at once: the next `send` finds only what a mission started since has
   written. `EngineTest.AStopBetweenTwoTicksReleasesEveryCommandBeforeTheNextSend`
 - When a mission fails and a fallback tree follows, every command is released and the fallback tree
@@ -198,8 +217,9 @@ What `successes` does to a `Parallel` of three children:
   `EngineTest.NothingOfAFailedMissionIsSentOnceItHasFailed`,
   `EngineTest.AMissionPastItsTimeLimitHandsOverWithoutATickOfItsCommands`,
   `poseidon_core_hands_over_in_a_tick_that_overran`
-- When a tree ends and none follows, what it wrote in its last tick is still sent in that tick. The
-  next `send` finds nothing. `EngineTest.WhatATreeCommandsInItsLastTickIsSentOnce`,
+- When a tree ends and none follows, what its nodes that ended by themselves wrote in the last tick
+  is still sent in that tick. The next `send` finds nothing.
+  `EngineTest.WhatATreeCommandsInItsLastTickIsSentOnce`,
   `Freshness.WhatATreeCommandsInTheTickItFailsInIsSentOnce`
 - An engine that ends stops its tree and sends once more, so every Io hears that nobody commands.
   `EngineTest.AnEngineThatEndsTellsEveryIoThatNobodyCommands`
@@ -245,11 +265,11 @@ What `successes` does to a `Parallel` of three children:
 flowchart LR
   idle["Idle"] -->|"start"| mission["Mission"]
   mission -->|"root succeeds, or stop"| idle
-  mission -->|"root fails, or the time limit,<br/>and a fallback tree is set"| fallback["Fallback tree"]
-  mission -->|"the same, and none is set"| idle
+  mission -->|"root fails, or the time limit,<br/>and it has a fallback tree"| fallback["Fallback tree"]
+  mission -->|"the same, and it has none"| idle
   fallback -->|"ends, or stop"| idle
   boot["Core starts on a record"] -->|"restart: fallback"| fallback
-  boot -->|"restart: idle, restart 4 in a row,<br/>a count that cannot be written,<br/>or no fallback tree that can be made"| idle
+  boot -->|"restart: idle, restart 4 in a row,<br/>a count that cannot be written,<br/>a mission with fallback: none,<br/>or no fallback tree that can be made"| idle
 ```
 
 - A start is refused while a mission runs. The fallback tree never blocks a start.
@@ -258,6 +278,10 @@ flowchart LR
   `EngineTest.AMissionIsRefusedWhileItsFallbackTreeCannotBeMade`. If what it needs is held by the
   fallback tree that flies now, a stop frees it:
   `EngineTest.TheNodesOfATreeAreGoneOnceTheEngineIsIdle`
+- A mission with `fallback: none` has no fallback tree, whatever the platform file names, and none
+  is made for it. `EngineTest.NoFallbackFollowsAMissionThatWantsNone`,
+  `ApiTest.NoFallbackTreeFollowsAFailedMissionThatWantsNone`,
+  `RestartTest.StaysIdleForAMissionThatWantsNoFallbackTree`
 - Nothing follows the fallback tree. Idle means that nobody commands the platform.
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
 - A Core that a restart left idle is idle after further restarts too, until a mission starts.
@@ -307,4 +331,4 @@ flowchart LR
 | That a fault tells of a step that writes and ends before a running node in one tick | Under `memory: false` the step's command is sent until the node writes again, for the step could have run on. Seen only with a behavior that writes now and then |
 | That a node above another is refused at once when it takes the key and ticks its child all the same | The child is refused at its next write |
 | That a node is destroyed when its run ends | It is kept until its tree has ended. Release things in `on_stop` |
-| Progress across a restart | The Core knows only that a mission was interrupted (#35) |
+| Progress across a restart | The Core knows which mission was interrupted, and which revision of it. Not how far it was, nor what its start gave its inputs (#35) |

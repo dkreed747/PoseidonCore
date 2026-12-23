@@ -43,11 +43,11 @@ struct Robot {
       : number{number},
         roster{sharing(keys),
                {.number = number,
-                .id = Id{.bytes = {number, ident}},
+                .id = {.bytes = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, number, ident}},
                 .name = "auv" + std::to_string(number)},
                [this](const std::string& line) { log.push_back(line); }} {}
   team::Frame speak(double now, std::size_t room = kRoom) {
-    return {.sender = number, .count = 0, .items = roster.next_items(now, turn, room)};
+    return {.sender = number, .count = 0, .items = roster.next_items(now, "rf", room)};
   }
   std::vector<team::Heard> last(double now) {
     return roster.last_of({.role = "scout", .key = "example.level"}, now);
@@ -61,7 +61,6 @@ struct Robot {
   }
   std::uint8_t number;
   std::vector<std::string> log;
-  team::Turn turn;
   team::Roster roster;
 };
 
@@ -84,7 +83,7 @@ TEST(Roster, AValueIsReadByTheRoleOfItsRobotWithItsAge) {
   const auto all = chaser.roster.last_of({.role = "scout", .key = "example.level"}, 101);
   ASSERT_EQ(all.size(), 1);
   EXPECT_EQ(all[0].value->as<double>(), 7);
-  EXPECT_EQ(all[0].source, (Id{.bytes = {1}}));
+  EXPECT_EQ(all[0].source, (Id{.bytes = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}}));
   EXPECT_NEAR(all[0].age, 3, 0.1);
   EXPECT_TRUE(chaser.roster.last_of({.role = "tender", .key = "example.level"}, 101).empty());
   EXPECT_TRUE(chaser.roster.last_of({.role = "scout", .key = "example.own"}, 101).empty());
@@ -136,8 +135,8 @@ TEST(Roster, EveryRobotWithARoleHasItsOwnLastValue) {
 }
 
 TEST_F(ScoutAndReader, AValuePastItsMaxAgeIsNotSentAndTheLastOneStaysWithItsAge) {
-  EXPECT_EQ(scout.speak(5).items.size(), 3);
-  EXPECT_EQ(scout.speak(5.1).items.size(), 2);
+  EXPECT_EQ(scout.speak(5).items.size(), 4);
+  EXPECT_EQ(scout.speak(5.1).items.size(), 3);
   reader.roster.hear(scout.speak(0), 0);
   EXPECT_NEAR(reader.last(60).at(0).age, 60, 0.1);
 }
@@ -160,7 +159,7 @@ TEST_F(ScoutAndReader, AnotherRobotUnderTheSameNumberStartsWithNothing) {
   reader.roster.hear(scout.speak(0), 0);
   Robot other{1, {level()}, 9};
   other.roster.set_role("scout");
-  reader.roster.hear(other.speak(0), 0);
+  reader.roster.hear(other.speak(2), 2);
   EXPECT_TRUE(reader.scouts(0).empty());
 }
 
@@ -181,12 +180,27 @@ TEST(Roster, WhatDoesNotFitOneFrameTakesTurns) {
   }
 }
 
+TEST(Roster, OneFrameInFourLeadsWithABeaconHoweverMuchThereIsToSay) {
+  const std::vector<Key> keys = five(Type::Float);
+  Robot robot{1, keys};
+  for (const Key& key : keys) {
+    robot.roster.tell(key.name, 7.0, 0);
+  }
+  constexpr std::size_t kSmall = 32;
+  int beacons = 0;
+  for (int turn = 0; turn < 40; ++turn) {
+    const team::Frame frame = robot.speak(0, kSmall);
+    beacons += std::get<team::ValueId>(frame.items.at(0).id).topic == team::kBeaconTopic ? 1 : 0;
+  }
+  EXPECT_EQ(beacons, 10);
+}
+
 TEST(Roster, WhatNoFrameHasRoomForIsSaidOnceAndTheRestIsSent) {
   Robot scout{1, {level(), shared(telemetry("example.text", Type::String, ""))}};
   scout.roster.tell("example.level", 7.0, 0);
   scout.roster.tell("example.text", std::string(2000, 'a'), 0);
-  EXPECT_EQ(scout.speak(0).items.size(), 3);
-  EXPECT_EQ(scout.speak(0).items.size(), 3);
+  EXPECT_EQ(scout.speak(0).items.size(), 4);
+  EXPECT_EQ(scout.speak(0).items.size(), 4);
   EXPECT_EQ(scout.log, std::vector<std::string>{"'example.text' does not fit in a frame of 1400 "
                                                 "bytes, so no robot gets it there"});
 }
@@ -199,19 +213,62 @@ TEST(Roster, RobotsWithOneNumberAreSaidOnceAndNotRead) {
   for (Robot* robot : {&one, &other, &third}) {
     robot->roster.set_role("scout");
     robot->roster.tell("example.level", 7.0, 0);
+    robot->roster.set_heard("rf", {{2, 0}}, 0);
   }
+  reader.roster.set_heard("rf", {{1, 0}}, 0);
+  double now = 0;
   for (Robot* robot : {&one, &other, &third}) {
-    reader.roster.hear(robot->speak(0), 0);
-    EXPECT_EQ(reader.scouts(0).size(), 1);
+    now += 1.5;
+    reader.roster.hear(robot->speak(now), now);
+    EXPECT_EQ(reader.scouts(now).size(), 1);
+    EXPECT_TRUE(reader.roster.ways().contains(1));
   }
   const std::size_t before = reader.log.size();
   for (int turn = 0; turn < 3; ++turn) {
-    reader.roster.hear(one.speak(0), 0);
-    reader.roster.hear(third.speak(0), 0);
+    for (Robot* robot : {&one, &third}) {
+      now += 1.5;
+      reader.roster.hear(robot->speak(now), now);
+    }
   }
-  EXPECT_EQ(reader.log.size(), before + 1);
-  EXPECT_TRUE(reader.log.back().contains("both have the number 1"));
+  EXPECT_EQ(reader.log.size(), before + 2);
+  EXPECT_TRUE(reader.log.at(before).contains("two robots have the number 1"));
+  EXPECT_EQ(reader.log.back(), "robot 1 is out of reach");
+  EXPECT_TRUE(reader.roster.ways().empty());
+  EXPECT_TRUE(reader.roster.peers(now).empty());
   EXPECT_TRUE(reader.scouts(0).empty());
+}
+
+TEST_F(ScoutAndReader, ALateBeaconOfTheRobotThatHadTheNumberBeforeIsNoSecondRobot) {
+  for (const std::size_t first : {0, 1}) {
+    Robot chaser{2, {level()}};
+    chaser.roster.hear(scout.speak(0), 0);
+    Robot other{1, {level()}, 9};
+    other.roster.set_role("scout");
+    other.roster.tell("example.level", 8.0, 10);
+    team::Frame begin = other.speak(10);
+    begin.items = {begin.items.at(first)};
+    chaser.roster.hear(begin, 10);
+    team::Frame late = Robot{1, {level()}}.speak(5);
+    late.sender = 3;
+    late.items.at(0).age = team::code_age(6);
+    chaser.roster.hear(late, 11);
+    chaser.roster.hear(other.speak(12), 12);
+    EXPECT_EQ(chaser.scouts(12), std::vector<double>{8});
+  }
+}
+
+TEST_F(ScoutAndReader, WhatCameBeforeTheFirstBeaconStays) {
+  team::Frame frame = scout.speak(0);
+  std::ranges::rotate(frame.items, frame.items.begin() + 2);
+  reader.roster.hear(frame, 0);
+  EXPECT_EQ(reader.scouts(0).size(), 1);
+}
+
+TEST_F(ScoutAndReader, ItsOwnBeaconThatComesBackIsNoOtherRobot) {
+  team::Frame echo = reader.speak(0);
+  echo.sender = 3;
+  reader.roster.hear(echo, 5);
+  EXPECT_TRUE(reader.log.empty());
 }
 
 TEST_F(ScoutAndReader, AFrameThatComesLateBringsNothingOldBack) {
@@ -302,5 +359,78 @@ TEST_F(ScoutAndReader, APartAndAnItemOfAnotherSourceThanItsFrameAreNotTaken) {
   frame.items.back().part = team::Part{.number = 0, .of = 2};
   reader.roster.hear(frame, 0);
   EXPECT_TRUE(reader.scouts(0).empty());
+}
+
+TEST_F(ScoutAndReader, APeerIsListedWithWhatItSaidAndStaysWhenItFallsSilent) {
+  scout.roster.set_mission(team::MissionState::Running, 0);
+  EXPECT_TRUE(reader.roster.peers(0).empty());
+  reader.roster.set_heard("rf", {{1, 0}}, 100);
+  reader.roster.hear(scout.speak(0), 100);
+  team::Peer peer{.number = 1,
+                  .id = Id{.bytes = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}},
+                  .name = "auv1",
+                  .role = "scout",
+                  .silent_s = 3,
+                  .direct = true,
+                  .path = {},
+                  .mission = team::MissionState::Running};
+  EXPECT_EQ(reader.roster.peers(103), std::vector{peer});
+  reader.roster.set_heard("rf", {}, 160);
+  peer.direct = false;
+  peer.silent_s = 60;
+  EXPECT_EQ(reader.roster.peers(160), std::vector{peer});
+}
+
+TEST_F(ScoutAndReader, APeerSaysWhatItFliesAsSoonAsThatChanges) {
+  using enum team::MissionState;
+  double now = 0;
+  for (const auto state : {Idle, Running, Recovering, Idle}) {
+    now += 0.1;
+    scout.roster.set_mission(state, now);
+    reader.roster.hear(scout.speak(now), now);
+    EXPECT_EQ(reader.roster.peers(now).at(0).mission, state);
+  }
+}
+
+TEST(Roster, AMissionStateThatIsNotKnownReadsAsNothing) {
+  for (const std::uint8_t code : {0, 4, 255}) {
+    Robot reader{2, {}};
+    reader.roster.hear({.sender = 1,
+                        .items = {{.id = team::ValueId{.source = 1},
+                                   .part = {},
+                                   .content = encode(team::Beacon{.mission = code, .hears = {}})}}},
+                       0);
+    ASSERT_EQ(reader.roster.peers(0).size(), 1);
+    EXPECT_EQ(reader.roster.peers(0)[0].mission, std::nullopt);
+  }
+}
+
+TEST_F(ScoutAndReader, AnyFrameEndsTheSilenceAndALateOneDoesNotBringItBack) {
+  reader.roster.hear(scout.speak(0), 0);
+  reader.roster.hear({.sender = 1, .items = {}}, 9);
+  reader.roster.hear({.sender = 1, .items = {}}, 8);
+  EXPECT_EQ(reader.roster.peers(10).at(0).silent_s, 1);
+}
+
+TEST_F(ScoutAndReader, ABeaconPassedOnEndsTheSilenceAtTheTimeItWasWritten) {
+  reader.roster.hear(scout.speak(0), 0);
+  const auto pass_on = [this](double written, double sent) {
+    team::Frame frame = scout.speak(written);
+    frame.sender = 3;
+    std::erase_if(frame.items, [](const team::Item& item) {
+      return std::get<team::ValueId>(item.id).topic != team::kBeaconTopic;
+    });
+    frame.items.at(0).age = team::code_age(sent - written);
+    reader.roster.hear(frame, sent);
+    return reader.roster.peers(sent).at(0).silent_s;
+  };
+  EXPECT_NEAR(pass_on(10, 14), 4, 0.2);
+  reader.roster.hear({.sender = 1, .items = {}}, 20);
+  EXPECT_EQ(pass_on(18, 21), 1);
+}
+
+TEST_F(ScoutAndReader, OnlyARobotThatHasSaidWhoItIsIsAPeer) {
+  reader.roster.hear({.sender = 1, .items = {}}, 0);
+  EXPECT_TRUE(reader.roster.peers(0).empty());
 }
 }  // namespace

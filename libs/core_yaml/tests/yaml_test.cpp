@@ -141,6 +141,34 @@ TEST(Yaml, TheRoleIsThatOfTheTreeThatIsStarted) {
   }
 }
 
+TEST(Yaml, OnlyTheMissionThatIsStartedSaysThatItWantsNoFallbackTree) {
+  const auto read = [](const std::string& fields) {
+    return from_yaml("poseidon: 1\ntree: search\n" + fields + "\nroot: { type: Sequence }\n");
+  };
+  const auto alone = read("fallback: none");
+  ASSERT_TRUE(alone.has_value());
+  EXPECT_FALSE(alone->wants_fallback);
+  EXPECT_TRUE(from_yaml(to_yaml(*alone)) == alone) << to_yaml(*alone);
+  EXPECT_TRUE(read("")->wants_fallback);
+  EXPECT_FALSE(to_yaml(*read("")).contains("fallback"));
+
+  const Registry registry = make_registry();
+  TreeDef flown = from_yaml(kSurvey).value();
+  flown.wants_fallback = false;
+  EXPECT_FALSE(compile(expand(flown, {}, registry).value(), registry).value().wants_fallback);
+  const auto outer = from_yaml("poseidon: 1\ntree: outer\nroot: { type: survey }\n");
+  EXPECT_TRUE(expand(*outer, {{"survey", flown}}, registry).value().wants_fallback);
+
+  for (const std::string bad : {"come-home.yaml", "~", "''", "false", "[none]", "{ none: 1 }"}) {
+    const auto refused = read("fallback: " + bad);
+    ASSERT_FALSE(refused.has_value()) << bad;
+    EXPECT_EQ(refused.error(),
+              std::vector<std::string>{"line 3: the file has a bad 'fallback': `none` is all it "
+                                       "can say. The platform file names the fallback tree"})
+        << bad;
+  }
+}
+
 TEST(Yaml, AMissionRoundTripsAndStillCompiles) {
   const auto def = from_yaml(kSurvey);
   ASSERT_TRUE(def.has_value());
@@ -439,7 +467,7 @@ TEST(Yaml, AFileThatWouldCostTooMuchIsRefused) {
   EXPECT_TRUE(
       any_has(refused(root + "    - { type: " + lengthy + " }\n", ""), "longer than 200 bytes"));
   EXPECT_TRUE(
-      any_has(refused("interface:\n  inputs:\n    ? " + lengthy + "\n    :\n", "      f: 1\n"),
+      any_has(refused(root + "    - &n { type: GoTo, ? " + lengthy + " : 1 }\n", "    - *n\n"),
               "more than 1048576 bytes"));
 
   EXPECT_TRUE(any_has(from_yaml(std::string(2'000'000, '#')).error(), "larger than"));
@@ -621,6 +649,33 @@ TEST(Yaml, AFileWithAKindIsReadAsTheSameFileWithoutIt) {
   EXPECT_TRUE(from_yaml(old).value() == from_yaml(kLap).value());
 }
 
+TEST(Subtree, ANameOfAPortOrAKeyIsPlain) {
+  const auto refused = [](const std::string& written) {
+    const auto def = from_yaml("poseidon: 1\ntree: t\n" + written + "\nroot: { type: GoTo }\n");
+    return def ? std::vector<std::string>{} : def.error();
+  };
+  using Errors = std::vector<std::string>;
+  const std::string rule =
+      "line 3: a port or key has a bad name: it is 1 to 64 letters, digits, '_', '-' and '.'";
+  for (const std::string name :
+       {R"("a\nauv1: stopped")", R"("a\x1b[2J")", R"("a\u202e")", "a b", "'a#b'", "''"}) {
+    EXPECT_EQ(refused("interface: { inputs: { " + name + ": bool } }"), Errors{rule}) << name;
+    EXPECT_EQ(refused("interface: { outputs: { " + name + ": bool } }"), Errors{rule}) << name;
+    EXPECT_EQ(refused("blackboard: { " + name + ": bool }"), Errors{rule}) << name;
+  }
+  EXPECT_EQ(refused("blackboard: { Leg_2-b.c: bool }"), Errors{});
+  EXPECT_EQ(refused("blackboard: { " + std::string(64, 'k') + ": bool }"), Errors{});
+  EXPECT_EQ(refused("blackboard: { " + std::string(65, 'k') + ": bool }"), Errors{rule});
+  EXPECT_EQ(refused("blackboard: { a b: bool, a b: bool }"), (Errors{rule, rule}));
+
+  const std::string plain = rule.substr(rule.find(':'));
+  EXPECT_EQ(refused("interface:\n  inputs:\n    my area:\n      type: float\n    a b:\n\n"
+                    "blackboard:\n  peer.a.b:\n    float"),
+            (Errors{"line 5" + plain, "line 7" + plain,
+                    "line 10: key 'peer.a.b' starts with 'peer.', which names a key of another "
+                    "robot"}));
+}
+
 TEST(Subtree, AWrongUseNamesTheNode) {
   const Library library =
       library_of({kLeg, kLap, kSurvey, "poseidon: 1\ntree: Ping\nroot: { type: Pong }\n",
@@ -656,14 +711,16 @@ root:
   EXPECT_EQ(errors_of("root: { type: Sequence, children: [{ type: Fallback }] }\n",
                       library_of({"poseidon: 1\ntree: Fallback\nroot: {type: GoTo}\n"})),
             std::vector<std::string>{"node 2 (Fallback): is both a node type and a saved tree"});
-  EXPECT_EQ(errors_of("blackboard: { Leg#1.halfway: bool }\n"
-                      "root: { type: Leg, ports: { target: [1, 2, 3], done: $Leg#1.halfway } }\n",
+  EXPECT_EQ(errors_of("root: { type: Leg, ports: { target: [1, 2, 3], done: $Leg#1.halfway } }\n",
                       library),
-            (std::vector<std::string>{
-                "key 'Leg#1.halfway' has a '#', which a mission's key cannot",
+            std::vector<std::string>{
                 "node 1 (Leg): port 'done' needs key 'Leg#1.halfway', which the mission does not "
-                "have",
-                "node 1 (Leg): key 'halfway' is also a port, or a key of the mission"}));
+                "have"});
+  EXPECT_EQ(
+      errors_of("root: { type: Both }\n",
+                library_of({"poseidon: 1\ntree: Both\ninterface: { outputs: { k: bool } }\n"
+                            "blackboard: { k: bool }\nroot: { type: Sequence }\n"})),
+      std::vector<std::string>{"node 1 (Both): key 'k' is also a port, or a key of the mission"});
 }
 
 TEST(Mission, NoKeyOrPortHasTheNameOfAnotherRobotsKey) {
@@ -709,31 +766,6 @@ root:
                 "node 2/1 (GoTo): port 'tries' must be above zero (input 'runs')",
                 "node 3 (GoTo): port 'target' is required (input 'far')",
                 "node 4 (Try): port 'times' holds a bool, not the int wanted (input 'on')"}));
-}
-
-// A name written once in the mission would come back at each of 500 nodes.
-TEST(Mission, ALongInputNameDoesNotFillTheRefusal) {
-  std::string many = R"(poseidon: 1
-tree: Many
-interface: { inputs: { times: int } }
-root:
-  type: Sequence
-  children:
-    - &n { type: GoTo, ports: { target: [], tries: $times } }
-)";
-  for (int use = 1; use < 500; ++use) {
-    many += "    - *n\n";
-  }
-  const std::string name(20'000, 'n');
-  const auto mission =
-      from_yaml("poseidon: 1\ntree: trip\ninterface:\n  inputs:\n    ? " + name +
-                "\n    : int\nroot: { type: Many, ports: { times: $" + name + " } }\n");
-  ASSERT_TRUE(mission.has_value()) << mission.error().front();
-  const auto refused =
-      expand(*mission, library_of({many}), make_registry(), {{name, std::int64_t{0}}});
-  ASSERT_FALSE(refused.has_value());
-  EXPECT_LT(refused.error().size(), 250);  // of 10 MB
-  EXPECT_TRUE(refused.error().back().contains("take more than 4 MiB")) << refused.error().back();
 }
 
 // A start is held to the mission's interface as a use is to a subtree's.

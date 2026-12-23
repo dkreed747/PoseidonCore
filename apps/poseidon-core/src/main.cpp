@@ -16,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -138,10 +139,21 @@ T setting(const Settings::value_type& entry, const Type& type) {
   return std::get<T>(*fitted);
 }
 
-// Every setting the `core` map may hold.
-constexpr std::array<std::string_view, 12> kCoreSettings{
-    "authority", "id",      "name",  "fallback", "max_seconds", "watchdog_seconds",
-    "state",     "restart", "track", "plugins",  "real_time",   "number"};
+enum class UsedBy : std::uint8_t { Both, Served, Headless };
+
+constexpr std::array<std::pair<std::string_view, UsedBy>, 12> kCoreSettings{
+    {{"authority", UsedBy::Served},
+     {"id", UsedBy::Served},
+     {"name", UsedBy::Served},
+     {"number", UsedBy::Served},
+     {"state", UsedBy::Served},
+     {"restart", UsedBy::Served},
+     {"fallback", UsedBy::Both},
+     {"max_seconds", UsedBy::Both},
+     {"watchdog_seconds", UsedBy::Both},
+     {"plugins", UsedBy::Both},
+     {"track", UsedBy::Headless},
+     {"real_time", UsedBy::Headless}}};
 
 // The configuration file: the settings of each Io under its name, the Core's under `core`, and
 // those of each link, by the name the file gives it, under `links`.
@@ -152,8 +164,12 @@ struct Config {
         links{std::exchange(ios["links"], {})} {
     ios.erase("core");
     ios.erase("links");
+    if (ios.contains(kTeamIo)) {
+      throw std::runtime_error(std::format(
+          "'{}' in the platform file is no Io to choose or set: the Core always runs it", kTeamIo));
+    }
     for (const auto& entry : core) {
-      if (!std::ranges::contains(kCoreSettings, entry.first)) {
+      if (!std::ranges::contains(kCoreSettings | std::views::keys, entry.first)) {
         throw std::runtime_error("unknown core setting '" + entry.first + "'");
       }
     }
@@ -165,19 +181,20 @@ struct Config {
 
 // The links of the platform file, which speak from now on.
 Team team(const Registry& registry, const Config& config, const Identity& identity) {
+  const auto found = config.core.find("number");
+  const bool numbered = found != config.core.end();
   std::int64_t number = 0;
-  if (const auto found = config.core.find("number"); found != config.core.end()) {
-    number = setting<std::int64_t>(*found, Type::Int);
-  }
-  constexpr std::int64_t kMost = 254;
-  const std::int64_t least = config.links.empty() ? 0 : 1;
-  if (number < least || number > kMost) {
-    throw std::runtime_error(
-        "links need the core setting 'number', from 1 to 254 and another one for each robot");
-  }
   Id mine;
   if (!config.links.empty()) {
+    constexpr std::int64_t kMost = 254;
+    number = numbered ? setting<std::int64_t>(*found, Type::Int) : 0;
+    if (number < 1 || number > kMost) {
+      throw std::runtime_error(
+          "links need the core setting 'number', from 1 to 254 and another one for each robot");
+    }
     mine = setting<Id>(*config.core.find("id"), Type::Id);
+  } else if (numbered) {
+    std::cerr << "the core setting 'number' does nothing without 'links'\n";
   }
   return {registry,
           config.links,
@@ -198,8 +215,21 @@ LastOfEachPeer peers_of(const Team& links) {
   };
 }
 
+team::MissionState state_of(Phase phase) {
+  switch (phase) {
+    case Phase::Idle:
+      return team::MissionState::Idle;
+    case Phase::Mission:
+      return team::MissionState::Running;
+    case Phase::Recovery:
+      return team::MissionState::Recovering;
+  }
+  std::unreachable();
+}
+
 void share(Team& links, const Engine& engine, const std::vector<Event>& happened) {
   links.tell_role(engine.role());
+  links.tell_mission(state_of(engine.mission().phase));
   for (const Event& event : happened) {
     if (const auto* written = std::get_if<KeyWritten>(&event)) {
       links.tell(written->key, *written->value);
@@ -247,7 +277,7 @@ Registry chosen(const Registry& loaded, const Config& config) {
     named.add(node);
   }
   for (const IoManifest& platform : loaded.ios()) {
-    if (config.ios.empty() || config.ios.contains(platform.name)) {
+    if (config.ios.empty() || config.ios.contains(platform.name) || platform.name == kTeamIo) {
       named.add(platform);
     } else {  // said aloud: a mounted adapter the file forgot would otherwise just not run
       std::cerr << "io " << platform.name
@@ -276,10 +306,21 @@ Fallback configure(Engine& engine, const Config& config, const Registry& registr
       const std::string file =
           std::filesystem::path{path}.replace_filename(setting<std::string>(entry, Type::String));
       fallback.def = whole(registry, library, file);
+      if (!fallback.def.role.empty()) {
+        throw std::runtime_error(
+            file +
+            ": the fallback tree has a 'role'. Take it out: a robot whose mission failed "
+            "takes no part in a team");
+      }
       fallback.tree = checked(compile(fallback.def, registry), file);
       engine.set_fallback(fallback.tree);
     } else if (entry.first == "max_seconds") {
-      engine.set_time_limit(setting<double>(entry, Type::Float));
+      const auto limit = setting<double>(entry, Type::Float);
+      const bool ends = limit > 0;
+      if (!ends) {
+        throw std::runtime_error("core setting 'max_seconds' must be above 0");
+      }
+      engine.set_time_limit(limit);
     }
   }
   return fallback;
@@ -474,6 +515,20 @@ std::string joined(const std::vector<std::string>& names) {
   return text;
 }
 
+void name_unused_settings(const Config& config, UsedBy way) {
+  std::vector<std::string> unused;
+  for (const auto& [name, used_by] : kCoreSettings) {
+    if (used_by != UsedBy::Both && used_by != way && config.core.contains(name)) {
+      unused.emplace_back(name);
+    }
+  }
+  if (!unused.empty()) {
+    std::cerr << "core settings that do nothing in a "
+              << (way == UsedBy::Served ? "Core that serves the API: " : "headless flight: ")
+              << joined(unused) << '\n';
+  }
+}
+
 // Flies the fallback tree for the mission that a restart interrupted, unless its count could not be
 // written, and reports it. Call it once that write has ended.
 Aftermath fall_back(Engine& engine, Api& api, const Mission& left, bool counted) {
@@ -483,7 +538,7 @@ Aftermath fall_back(Engine& engine, Api& api, const Mission& left, bool counted)
         "the restarts cannot be counted, as the 'state' folder cannot be written: check its disk";
   } else {
     try {
-      idle = engine.fall_back(left.name, left.restarts) ? "" : "there is no fallback tree";
+      idle = engine.fall_back(left) ? "" : "there is no fallback tree";
     } catch (const std::exception& error) {
       idle = error.what();
     }
@@ -536,6 +591,8 @@ Aftermath recover(Engine& engine, Api& api, SavedState& state, const Tree& fallb
       note = restart_note(
           left, std::format("that is restart {} in a row, with less than an hour up between them{}",
                             left.restarts, kStaysIdle));
+    } else if (!left.wants_fallback) {
+      note = restart_note(left, "it wants no fallback tree" + std::string{kStaysIdle});
     }
   }
   if (!note.empty()) {
@@ -615,8 +672,6 @@ void add_columns(const Type& type, const std::string& name, std::vector<std::str
 // value, or with one past its max age, which no node could read either, has empty cells. Without
 // the setting there is no such column.
 struct Recorder {
-  // The file is made by open, so that a setting that is refused leaves no file. The registry must
-  // outlive the recorder.
   Recorder(const Config& config, const Registry& registry) {
     if (const auto named = config.core.find("track"); named != config.core.end()) {
       for (const Value& name : setting<List>(*named, type_of<std::vector<std::string>>())) {
@@ -770,7 +825,6 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
   const auto paced = config.core.find("real_time");
   const bool real_time = paced != config.core.end() && setting<bool>(*paced, Type::Bool);
   Recorder recorder{config, registry};
-  recorder.open(paths[1]);
   recorder.add(tree);
   Watchdog watchdog{config};
   Engine engine{
@@ -779,12 +833,13 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
       config.ios};
   const Fallback fallback = configure(engine, config, registry, library, platform);
   recorder.add(fallback.tree);
+  recorder.open(paths[1]);
   std::ofstream record{flown};
   record << "# What was flown, with the nodes of each subtree below the node that uses it, and "
             "paths for\n"
             "# ids. It is no mission file. To fly it again, fly the mission's own.\n"
          << to_yaml(mission);
-  if (!fallback.tree.nodes.empty()) {
+  if (mission.wants_fallback && !fallback.tree.nodes.empty()) {
     record << "---\n" << to_yaml(fallback.def);
   }
 
@@ -858,6 +913,7 @@ void serve(const Registry& loaded, const Library& library,
   watchdog.beat();  // from here a start that hangs, in a link or a fallback node, is ended
   Team links = team(registry, config, identity);
   engine.set_peers(peers_of(links));
+  engine.set_team([&links] { return links.peers(); });
   watchdog.beat();
   Aftermath after = recover(engine, api, state, fallback, wait, patience);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
@@ -933,6 +989,7 @@ int main(int argc, char** argv) {
     const Config config{paths.size() == 1 || paths.size() == 3 ? paths.back() : ""};
     Registry registry;
     add_composites(registry);
+    add_team(registry);
     const std::vector<std::string> refused = load_plugins(plugin_folder(config), registry);
     for (const std::string& error : refused) {
       std::cerr << "plugin refused: " << error << '\n';
@@ -950,10 +1007,12 @@ int main(int argc, char** argv) {
                                 ? load_library(saved, registry, refused_files)
                                 : Library{};
     if (paths.size() == 1) {
+      name_unused_settings(config, UsedBy::Served);
       serve(registry, library, refused_files, config, paths[0]);
       return 0;
     }
     if (!paths.empty()) {
+      name_unused_settings(config, UsedBy::Headless);
       return fly(registry, library, config, paths) ? 0 : 1;
     }
     warn_unprovided(registry);

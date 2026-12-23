@@ -40,6 +40,8 @@ Its modem is absent or fails     Takes that as hearing nobody, and tries again f
 It may speak                     Calls ``next_frame`` then and not before, and sends what it gets
                                  whole. A modem that takes turns asks at the start of its turn. One
                                  without turns asks at a steady pace, such as twice a second
+It is given no bytes             Sends nothing at all, goes on hearing, and asks again at its next
+                                 turn. The robot is silent
 A frame came in                  Calls ``hear`` with the bytes as they were sent, without what a modem
                                  fills a frame up with. It drops a damaged one. Late or twice does no
                                  harm
@@ -48,7 +50,10 @@ The Core asks for its capacity   Says what it does now, from any thread. The Cor
                                  so a link that promises too much gets commands that come too late.
                                  It need not say how much is lost: the Core counts. ``turn_s``
                                  holds for every robot on the medium, also for those that speak
-                                 less often than this one: who is silent for three of them is lost
+                                 less often than this one: who is silent for three of them is lost.
+                                 A fixed ``air_s`` is fine. A link that measures it says, while it
+                                 calls ``hear``, what that frame took, not an average: the age of its
+                                 values is reckoned with it
 The Core ends                    Ends its threads in its destructor
 ===============================  ================================================================
 
@@ -97,6 +102,10 @@ A Core that serves the API opens them, and says whom it hears:
 .. code-block:: text
 
    link rf: hears robot 3
+   robot 3 is reached directly
+
+The second line means that robot 3 hears this one too. ``robot 4 is reached through robot 3`` names a robot
+that only others hear.
 
 This page's modem reaches only its own process, so with it a Core hears nobody. With yours, more lines
 may come. Each begins with the name of the link, and the last three come once:

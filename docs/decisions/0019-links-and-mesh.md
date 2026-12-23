@@ -54,7 +54,7 @@ struct Capacity {
 };
 class Mesh {  // the Core's side. Both calls: from any thread of the link, never waiting for a tick
  public:
-  virtual std::vector<std::byte> next_frame() = 0;            // my turn: what do I send? Never empty
+  virtual std::vector<std::byte> next_frame() = 0;            // my turn: what do I send? Empty: nothing
   virtual void hear(std::span<const std::byte> frame) = 0;  // whole frames only: drop damaged ones
 };
 class Link {
@@ -85,9 +85,9 @@ class Link {
 | --- | --- | --- |
 | 7 | Which link it takes | **D** The best one: the earliest expected arrival. A command that may come too late that way takes every link and path (ADR 0020 row 17). A value never does, since a newer one follows |
 | 8 | Who passes a value on | **D** The Core, below the tree. Only the Core holds both the RF and the sound link |
-| 9 | Beacons | **D** Each carries its sender's ID and mission state, who it hears and what each link costs: half the wait for a turn plus the time on the way, over the share of frames that arrive. The robot that hears measures it, for its best link to that neighbour, and both directions use it. When two ends differ the newer beacon is right. It is passed on where somebody does not hear its source, so every Core holds the same graph |
+| 9 | Beacons | **D** Each carries its sender's ID and mission state, who it hears and what each link costs: half the wait for a turn plus the time on the way, over the share of frames that arrive. The robot that hears measures it, for its best link to that neighbour. Both directions cost what the worse end says, and there is no edge unless each end has said that it hears the other. It is new when what it says changes, and after a second at the latest. It is passed on, each once, on a link where somebody has no edge to the robot it came from, so every Core holds the same graph |
 | 10 | Routes | The shortest path on that graph. It is one function, from graph and destination to the next neighbour, so a better method can replace it |
-| 11 | Flapping | A cost is one of 16 steps: 0.2 s, and each 1.8 times the last. It moves to the nearest step when the measure is off by more than three quarters of a step, a factor of 1.55. Its own Core plans with the same step as everybody else. No Core holds on to an old route by itself: two that did could send a value back and forth |
+| 11 | Flapping | A cost is one of 16 steps: 0.2 s, and each 1.8 times the last. It moves to the nearest step when the measure is off by more than three quarters of a step, a factor of 1.55. The time on the way is averaged like the loss, a tenth from each new frame, so that single late frames do not move it. Its own Core plans with the same step as everybody else. No Core holds on to an old route by itself: two that did could send a value back and forth |
 | 12 | One carrier | A frame names the neighbour that must carry it on. Whoever hears it may use it, nobody else passes it on. So two scouts do not both send one contact to the UUV |
 | 13 | A lost link | Nothing heard for three of the peer's turns, and at least 3 s, as a busy machine may hold up a fast link. Anything heard is a sign of life. Its loss is kept, and a gap counts for three missed frames at most, so a robot that was away for an hour looks good again after about 90 s by sound, and one that starts again within 3 s has a loss of 24% at first. With 20 for a gap that was 79%. A link that really loses 70% measures 56% so, which keeps the order right. Forgetting the loss was tried: by sound three misses in a row are common, each wiped the evidence, and a link that loses 70% measured 10% |
 | 14 | No path | **D** The Core keeps the newest copy of each value that a peer it knows of reads, and hands it on when it meets that peer, or one with a path to it. Copies use only room that nothing else wants, and their number is capped |
@@ -100,12 +100,31 @@ class Link {
 | 21 | Where a topic is declared | Where its key is: in a plugin's `Key`, or in the mission's `blackboard`. `shared` takes the weight, and the max age is the key's own. So a plugin's author and a mission's author can both share |
 | 22 | Its number | Each robot numbers its own topics, and tells for each: a 4-byte hash of the name, a 2-byte hash of the type with its fields, weight and max age. Nobody hands out numbers. A reader asks by the two hashes. If only the type differs the value is not sent, and both Cores log it |
 
+### One-way links and silent robots
+
+Decided after a second prototype. None of it is built but row 32. Until #471 is, row 9 stands.
+
+| # | Call | Decision |
+| --- | --- | --- |
+| 29 | A direction of a link | **D** Counts on its own: it costs what its hearer says, and that nothing comes back over it is fine. Replaces "the worse end" in row 9 (#471) |
+| 30 | Whose word counts | That of every robot whose words can still get here, by any way. So a robot that dies is noticed as in row 13, and no new time limit is needed (#471) |
+| 31 | A silent robot | **D** Its mission asks for it with a node, for all links to the team and for some time at most. It says so in a last beacon. The others then send to it by that word, and nothing through it. Silence ends with the mission, so a fallback tree speaks unless it asks for silence too (#472) |
+| 32 | How a link learns of it | `next_frame` gives no bytes, and the link sends nothing. That keeps the Core quiet and not the hardware: a modem may answer pings, and a network acknowledges. **D** True radio silence is the platform's job |
+| 33 | A command to a silent robot | **D** Is sent, and shown as "Sent, not confirmed: the robot is silent". A stop thins out to one turn in eight, as in ADR 0020 row 23 (#472) |
+
+| Tried | Seen | So |
+| --- | --- | --- |
+| Six in ten links work one way, 150 random teams | The two-way rule finds 77% of the ways there are, at 1.8 times the cost. Each direction on its own finds all, at the best cost. Neither has loops | Row 29 |
+| Pass beacons on only over links where somebody is known to listen | A ring of one-way links never finds itself: each waits to be told who hears it | Whoever hears words and knows no way back passes beacons on everywhere, in room that is left |
+| A robot goes silent without a word, and only it reads a value | Nobody sends it any more: 0% fresh. With a last word 62%, and 87% while it speaks | Row 31 |
+| A stop to a silent robot, repeated each turn | It takes 34% of a sound link for good, and other values are 890 s old. Thinned out 6%, and 15 s | Row 33 |
+
 ## Peers in a mission
 
 | # | Call | Decision |
 | --- | --- | --- |
 | 23 | What an author sees | **D** Peers are data that missions build on |
-| 24 | How | The key `team.peers`, a list of `team.Peer`: ID, name, role (ADR 0021), last heard, heard directly or through others, the path, mission state, who holds control. The path has `latency_s`, one way, and `throughput`, bytes/s of its slowest hop. Loss is counted in both |
+| 24 | How | The key `team.peers`, a list of `team.Peer`: ID, name, role (ADR 0021), last heard, heard directly or through others, the path, mission state, who holds control. The path has `latency_s`, one way, and `throughput`, bytes/s of its slowest hop. Loss is counted in both. Built so far: see "What a mission reads of its team" |
 | 25 | Out of range | **D** Normal. A peer that goes silent stays in the list with its age. It raises no fault and fails no mission. What the robot then does is up to the mission's author: some robots do not care about peers, a swarm may work to keep them. An author who wants a silent peer to fail the mission asks for it in a condition (ADR 0006) |
 | 26 | Last known position | An ordinary shared topic, since the Core knows no positions. A value past its age still reads as unset, unless the binding asks for the last known one. Then it comes with its age |
 | 27 | Branching on a peer | `PeerReachable`, a condition in `plugins/standard`: a peer by name or by role (ADR 0021), with a setting for "heard directly" |
@@ -144,7 +163,7 @@ replaced like any other:
 
 | Topic | Content |
 | --- | --- |
-| 0, the beacon | Mission state 1, holder 1, a check of the full ID 3, who it hears 2, half a byte for each cost: 15 at the most, 26 bytes with all headers. A robot numbered above 16 is added with 2 bytes, number and cost, and a frame that has one is split if it must be |
+| 0, the beacon | Mission state 1 (0 not said, 1 idle, 2 a mission runs, 3 its fallback tree flies), holder 1, a check of the full ID 3, who it hears 2, half a byte for each cost: 15 at the most, 26 bytes with all headers. A robot numbered above 16 is added with 2 bytes, number and cost, and a frame that has one is split if it must be |
 | 1, what it reads | 6 bytes for each topic: the two hashes |
 | 2, who it is | Full ID 16, a check of its authority file 4, the length of its name 1, the name, and the role to the end. The name has 1 to 64 bytes and the role up to 64, with no control character |
 | 3, its topics | 9 bytes each: number 1, hash of the name 4, hash of the type 2, weight 1, max age 1, coded as the time that a command is of use. A number is there once |
@@ -186,7 +205,8 @@ At 100 bit/s and 1 km a turn is about 3.2 s: 2.6 s to send and 0.7 s to travel.
 
 - One frame in four is kept for beacons, a robot's own and those it passes on. A turn with nothing to say sends one too. Topics cannot starve them.
 - With ten robots that is one beacon frame every two minutes each, and more where there is room to spare.
-- Topics 1 to 3 are sent at the first meeting and when they change, not with every beacon.
+- Topics 1 to 3 are sent at the first meeting and when they change, not with every beacon (#171). Until then they take turns with the values.
+- A beacon that fits in no frame of a link, as it has robots above 16, is not sent there until parts are (#171). So its sender is not reached over that link.
 
 ## What else it costs
 
@@ -233,6 +253,41 @@ Two Cores, one link and one key read by role (#384), before the graph and the ro
 | A behavior's required port, bound to a peer | The first lost frame was a fault and ended the mission, against row 25 | The node fails without a fault, and a `Fallback` decides |
 | The key's own max age, for a peer too | `nav.geo_position` is good for 1 s, as its own vehicle steers by it. With a frame every 0.5 s, two lost in a row end it. By sound, every 10 s, it never lasts to be read | Open: `shared` takes an age of its own (#51) |
 | Numbers as they are, 8 bytes each | A position takes 16 bytes, not the 8 of the table above. A robot's name takes 40, which is more than a frame by sound has | Shorter numbers need a hint in the type (#51), names need parts (#171) |
+
+## What the graph taught
+
+Step 2 of the map (#50, #442), with teams on a simulated clock (`graph_test.cpp`):
+
+| Tried | Seen | So |
+| --- | --- | --- |
+| Where two ends of an edge differ, the newer beacon is right (row 9 before, and the prototype) | Where only one hears the other, there is an edge after each beacon of the one and none after each of the other: 1072 changes of a way in 10 minutes. With 70% loss one way, 3876 in 30 minutes | The worse end is right, and an end that hears nothing is the worst: 0 and 36 changes |
+| Each direction costs what its hearer says | It is as calm, with 0 and 18 changes, and a link that works one way stays of use | Not taken, as a robot cannot tell by itself that such a link delivers: nothing comes back over it, while a stop waits to be confirmed (ADR 0020). It is the one to try if one-way links turn out to be common. Taken after all in row 29: the sender learns of it by any other way back, and a stop that nobody can confirm thins out (row 33) |
+| Two links that each work one way, opposite ways | There is an edge, but beacons are passed on over the link where the other is deaf. The robots behind stay unknown to it | Open (#443): a beacon does not say over which link its sender hears |
+| Pass a beacon on where somebody does not hear its source | Six robots on one radio, one of which also hears a seventh by sound: for each 10 beacons that this one passes on, the other five repeat them 50 times | Ask whether somebody has no edge to the robot it came from. Only the neighbour speaks |
+
+Later, with one neighbour that speaks each 0.5 s and made-up times on the way (#449), as the Zenoh link says what each frame really took:
+
+| Tried | Seen | So |
+| --- | --- | --- |
+| Take that time as it comes | One frame in twenty 0.1 to 0.6 s late: 82 changes of a step in 10 minutes. A network stuck for 1 s in every 10: 119. Two steps up, a direct way costs more than two good hops | Average its logarithm, of 1 and the time over 0.2 s: 0 and 2 changes. A network too slow for its frames costs more after 1.7 s in place of 0.9 s |
+| Average the time itself | As calm with the rare late frames, but a single one 3 s late takes the cost two steps up, and the logarithm one | The logarithm |
+| Average its logarithm as a share of the wait for a turn | An average made with one wait is multiplied by the next. With 3 s on the way all along, and a robot that speaks each 5 s there for 30 s of each minute: 57 changes in 10 minutes | A fixed share, the 0.2 s of the first step, and the wait is added to the average: 0 changes |
+| Average the wait for a turn too | A robot that speaks each 5 s and is there for 30 s of each minute: 58 changes in 10 minutes, as each real one is walked in several steps | The wait is what the link states and no measure. It counts at once: 19 changes |
+
+## What a mission reads of its team
+
+Step 3 of the map (#50, #445): the key `team.peers`.
+
+| Question | Taken | Instead of |
+| --- | --- | --- |
+| Which robots are in it | Every one that has said who it is since this Core started, by number. Two with one number are left out, as nothing of either is read | Only those in reach: then a mission cannot tell a silent robot from none (row 25) |
+| Heard directly, and the way | Two fields. `direct`: this robot hears it itself. `path`: the best way, empty when there is none. A robot heard by sound may be reached faster through another | One field for both |
+| Last heard | `silent_s`, the age of the last word from it. Any frame of its own counts, and a beacon of it that another robot passes on, with the time that took. The list is written in every tick, so the age is right to a tick | A time of day, for which clocks would have to agree (row 17) |
+| Its ID, name and role | From topic 2, so as last heard directly on a link with room for them, and maybe old when `direct` is false. Its number is always there | Left out of the list until they are known |
+| Its mission state | Idle, running or recovering: what flies (ADR 0007), with the next frame after it changed. A number that this Core does not know reads as nothing | How the last mission ended. The byte has values left for it, when a reader comes |
+| The throughput of the path | Not built: a beacon says what a hop costs, and not how much it carries (#131) | A field that is empty for every robot further on |
+| Who holds control | Not built: an operator has no number yet | A field that is always empty |
+| How it gets to a tree | As the telemetry of an Io of the Core's own, `team`. So the compiler, the catalog of types and the defaults of ports know it as they know any key, and it is empty where no links are open | A fourth kind of key |
 
 ## Revisit when
 

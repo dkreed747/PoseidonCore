@@ -90,6 +90,31 @@ TEST(Guide, TheGuardedMissionDrivesItsSquareOnce) {
   ended_at(flown[3], {.north = 0, .east = 0, .depth = 0});
 }
 
+TEST(Guide, TheMissionThatTurnsForHomeDrivesItsSquareWithAFullBattery) {
+  const auto flown = legs("home");
+  ASSERT_EQ(flown.size(), 4);
+  ended_at(flown[2], {.north = 0, .east = 40, .depth = 3});
+  ended_at(flown[3], {.north = 0, .east = 0, .depth = 0});
+}
+
+TEST(Guide, WithASmallBatteryItTurnsForHomeByItsOwnTree) {
+  const auto flown = legs("low");
+  ASSERT_EQ(flown.size(), 4);
+  EXPECT_GT(flown[2].back().north, 5);
+  ended_at(flown[3], {.north = 0, .east = 0, .depth = 0});
+  EXPECT_EQ(flown[3].back().tree, "mission");
+}
+
+TEST(Guide, ATakeoverEndsTheSquareAndTheWayHomeAlike) {
+  const auto early = legs("takeover_20");
+  ASSERT_EQ(early.size(), 1);
+  EXPECT_NEAR(early[0].back().seconds, 20, 0.3);
+  const auto late = legs("takeover_90");
+  ASSERT_EQ(late.size(), 4);
+  EXPECT_NEAR(late[3].back().seconds, 90, 0.3);
+  EXPECT_GT(late[3].back().north, 5);
+}
+
 TEST(Guide, TheMissionInADepthBandDivesBeforeTheCheckAndComesUpAfterIt) {
   const auto flown = legs("band");
   ASSERT_EQ(flown.size(), 3);
@@ -103,6 +128,14 @@ TEST(Guide, WithASmallBatteryTheGuardFailsTheMissionAndTheFallbackTreeComesHome)
   ASSERT_EQ(flown.size(), 4);
   EXPECT_GT(flown[2].back().north, 5);
   ended_at(flown[3], {.north = 0, .east = 0, .depth = 0});
+}
+
+TEST(Guide, TheMissionThatWantsNoFallbackTreeEndsWhereItFails) {
+  const auto flown = legs("alone");
+  ASSERT_EQ(names(flown), (Names{"LocalMoveToWaypoint"}));
+  EXPECT_EQ(flown[0].front().tree, "mission");
+  EXPECT_GT(flown[0].back().north, 60);
+  EXPECT_LT(flown[0].back().north, 190);
 }
 
 TEST(Guide, TheFallbackGivesUpOnTheFarPointAfterItsTimeAndTakesTheNearOne) {

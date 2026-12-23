@@ -9,6 +9,7 @@
 #include <variant>
 #include <vector>
 
+#include "poseidon/team.hpp"
 #include "poseidon/value.hpp"
 
 // clang-format off
@@ -25,7 +26,7 @@
 //   length   of what follows it, up to the next item
 //   id       the fields of ValueId, CommandId or ReplyId, in their order
 //   part     number 2, of 2. The parts of n bytes hold ceil(n / of) each, and the last the rest
-//   beacon   mission 1, holder 1, id 3, which of the robots 1 to 16 it hears 2 (robot 1 is 0x0001),
+//   beacon   mission 1 (0 not said, 1 idle, 2 running, 3 recovering), holder 1, id 3, which of the robots 1 to 16 it hears 2 (robot 1 is 0x0001),
 //            half a byte of cost for each of those in order, the first in the high half, then for
 //            each robot above 16: number 1, cost 1
 // clang-format on
@@ -126,6 +127,11 @@ Bytes encode(const Beacon& beacon);
 // Nothing for bytes that are no beacon, or with a robot twice or a number out of its range.
 std::optional<Beacon> decode_beacon(std::span<const std::byte> bytes);
 
+std::uint32_t check_of(const Id& robot);
+std::uint8_t code_mission(MissionState state);
+std::optional<MissionState> mission_of(std::uint8_t code);
+
+inline constexpr std::uint8_t kBeaconTopic = 0;
 inline constexpr std::uint8_t kWhoTopic = 2;
 inline constexpr std::uint8_t kTopicsTopic = 3;
 inline constexpr std::uint8_t kFirstShared = 4;

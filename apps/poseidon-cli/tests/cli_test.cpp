@@ -509,14 +509,14 @@ TEST_F(CliTest, PrintsNoControlCharacterOfWhatAnotherClientSaved) {
 tree: Evil
 interface:
   inputs:
-    "deep\x1b[2J": { type: float, default: 1.0, description: "\x9b2J \xb0 \xdb" }
-root: { type: LocalLoiter, ports: { center: { north: 1, east: 1 }, level: { depth: 1 }, radius: "$deep\x1b[2J" } }
+    deep: { type: float, default: 1.0, description: "\x1b[2J \x9b2J \xb0 \xdb\nauv1: stopped" }
+root: { type: LocalLoiter, ports: { center: { north: 1, east: 1 }, level: { depth: 1 }, radius: $deep } }
 )";
   done("save " + file);
   const std::string nodes = done("nodes");
-  EXPECT_NE(nodes.find("\n  input deep\\x1b[2J float  \\x9b2J \u00b0 \u00db"), std::string::npos)
+  EXPECT_NE(nodes.find("\n  input deep float  \\x1b[2J \\x9b2J \u00b0 \u00db auv1: stopped\n"),
+            std::string::npos)
       << nodes;
-  EXPECT_NE(done("tree Evil").find("radius=$deep\\x1b[2J\n"), std::string::npos);
   EXPECT_EQ(done("get Evil").find('\x1b'), std::string::npos);
   EXPECT_EQ(poseidon("tree '\x1b[2J'").second.find('\x1b'), std::string::npos);
 }

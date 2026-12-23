@@ -8,6 +8,7 @@
 #include <format>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "poseidon/core/engine/tree.hpp"
@@ -111,6 +112,21 @@ TEST(Limit, HoldsForEveryOperation) {
         << whole.header.message();
   }
   EXPECT_GT(operations, 0);
+}
+
+TEST(Refusal, IsReadableWhateverItQuotes) {
+  for (const auto& [text, shown] :
+       std::vector<std::pair<std::string, std::string>>{{"no leg", "no leg"},
+                                                        {"Zo\u00eb", "Zo\u00eb"},
+                                                        {"Zo\xeb", "Zo?"},
+                                                        {"Zo\u00eb \xff", "Zo?? ?"}}) {
+    msg::StopMissionReply reply;
+    poseidon::api::refuse(*reply.mutable_header(), msg::RESULT_CODE_INTERNAL, text);
+    EXPECT_EQ(answered(reply, msg::StopMissionRequest::descriptor()->options().GetExtension(
+                                  msg::operation))
+                  .header.message(),
+              shown);
+  }
 }
 
 TEST(Limit, LeavesAReplyThatFitsAsItIs) {
