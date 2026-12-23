@@ -28,7 +28,7 @@ def ask(session, core, request, reply):
     operation = request.DESCRIPTOR.GetOptions().Extensions[triton.operation]
     request.header.principal = NAME
     request.header.request_id = uuid.uuid4().bytes
-    for timeout in (2, 4, 8):  # seconds. Every try sends the same request ID
+    for timeout in (2, 4, 8):
         for answer in session.get(
             f"poseidon/{core}/v1/{operation.key}",
             payload=request.SerializeToString(),
@@ -62,7 +62,7 @@ def start(session, core, name):
     found = [one for one in missions(session, core) if one.name == name]
     if not found:
         sys.exit(f"no saved mission is '{name}'")
-    feed = queue.Queue()  # what the Core publishes, from before the start
+    feed = queue.Queue()
     session.declare_subscriber(f"poseidon/{core}/v1/status/*", feed.put)
     ask(session, core, triton.SetControlRequest(holder=NAME), triton.SetControlReply())
     request = triton.StartMissionRequest(library_id=found[0].library_id)
@@ -74,12 +74,12 @@ def start(session, core, name):
 def follow(session, core, feed, library_id):
     """Prints the events of a mission until it ends. Returns the state it ended in."""
     now = catch_up(session, core)
-    read = 0  # the number of the last event that the feed brought
+    read = 0
     while now.library_id == library_id:
         if now.state != RUNNING and read >= now.latest_sequence:
             return now.state
         try:
-            sample = feed.get(timeout=5)  # a Core sends a summary every second
+            sample = feed.get(timeout=5)
         except queue.Empty:
             sys.exit("the Core went silent")
         if str(sample.key_expr).endswith("/summary"):

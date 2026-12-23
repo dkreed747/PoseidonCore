@@ -1,4 +1,3 @@
-// A first client of a Poseidon Core: lists missions, flies one, or stops it.
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -21,9 +20,8 @@ namespace triton = poseidon::triton::v1;
 using namespace std::chrono_literals;
 using Feed = zenoh::Subscriber<zenoh::channels::FifoHandler<zenoh::Sample>>;
 
-const std::string kName = "my-client";  // who asks: an operator in the Core's authority file
+const std::string kName = "my-client";
 
-// Opens a Zenoh session to the Core that deploy/compose.yaml serves.
 zenoh::Session connect() {
   zenoh::Config config = zenoh::Config::create_default();
   config.insert_json5("mode", R"("client")");
@@ -36,7 +34,6 @@ zenoh::Session connect() {
   }
 }
 
-// 16 random bytes, which is what a UUID is on the wire.
 std::string new_id() {
   std::random_device random;
   std::string bytes(16, '\0');
@@ -44,7 +41,6 @@ std::string new_id() {
   return bytes;
 }
 
-// The message that a payload holds.
 template <class Message>
 Message read_as(const zenoh::Bytes& payload) {
   Message message;
@@ -54,14 +50,13 @@ Message read_as(const zenoh::Bytes& payload) {
   return message;
 }
 
-// Sends a request to a Core and returns its reply.
 template <class Reply, class Request>
 Reply ask(const zenoh::Session& session, const std::string& core, Request request) {
   const std::string& operation =
       Request::descriptor()->options().GetExtension(triton::operation).key();
   request.mutable_header()->set_principal(kName);
   request.mutable_header()->set_request_id(new_id());
-  for (const auto timeout : {2s, 4s, 8s}) {  // every try sends the same request ID
+  for (const auto timeout : {2s, 4s, 8s}) {
     zenoh::Session::GetOptions options;
     options.payload = request.SerializeAsString();
     options.timeout_ms = std::chrono::milliseconds{timeout}.count();
@@ -85,7 +80,6 @@ Reply ask(const zenoh::Session& session, const std::string& core, Request reques
   throw std::runtime_error(operation + ": no answer");
 }
 
-// The ID of the Core that answers, as text: 8-4-4-4-12 hexadecimal digits.
 std::string find_core(const zenoh::Session& session) {
   const auto core = ask<triton::GetIdentityReply>(session, "*", triton::GetIdentityRequest{});
   std::cout << std::format("Core {}, version {}\n", core.participant_name(), core.core_version());
@@ -99,7 +93,6 @@ std::string find_core(const zenoh::Session& session) {
   return text;
 }
 
-// The saved missions, the newest revision of a name first.
 std::vector<triton::SavedTree> missions(const zenoh::Session& session, const std::string& core) {
   const auto reply =
       ask<triton::ListSavedTreesReply>(session, core, triton::ListSavedTreesRequest{});
@@ -109,7 +102,6 @@ std::vector<triton::SavedTree> missions(const zenoh::Session& session, const std
   return found;
 }
 
-// Prints the last status of every node, and returns the summary.
 triton::Summary catch_up(const zenoh::Session& session, const std::string& core) {
   const auto reply =
       ask<triton::GetMissionStateReply>(session, core, triton::GetMissionStateRequest{});
@@ -119,8 +111,6 @@ triton::Summary catch_up(const zenoh::Session& session, const std::string& core)
   return reply.summary();
 }
 
-// The next message that the Core publishes. It sends a summary every second. Zenoh's own recv()
-// waits without a limit, so this asks again and again.
 zenoh::Sample next(const Feed& feed) {
   const auto silent = std::chrono::steady_clock::now() + 5s;
   while (std::chrono::steady_clock::now() < silent) {
@@ -132,11 +122,10 @@ zenoh::Sample next(const Feed& feed) {
   throw std::runtime_error("the Core went silent");
 }
 
-// Prints the events of a mission until it ends. Returns the state it ended in.
 triton::MissionState follow(const zenoh::Session& session, const std::string& core,
                             const Feed& feed, std::uint32_t library_id) {
   triton::Summary now = catch_up(session, core);
-  std::uint64_t read = 0;  // the number of the last event that the feed brought
+  std::uint64_t read = 0;
   while (now.library_id() == library_id) {
     if (now.state() != triton::MISSION_STATE_RUNNING && read >= now.latest_sequence()) {
       return now.state();
@@ -144,7 +133,6 @@ triton::MissionState follow(const zenoh::Session& session, const std::string& co
     const zenoh::Sample sample = next(feed);
     triton::ChangeEventBatch batch;
     if (sample.get_keyexpr().as_string_view().ends_with("/summary")) {
-      // Taken as a batch without events.
       const auto summary = read_as<triton::Summary>(sample.get_payload());
       batch.set_boot(summary.boot());
       batch.set_first_sequence(summary.latest_sequence() + 1);
@@ -172,7 +160,6 @@ triton::MissionState follow(const zenoh::Session& session, const std::string& co
   throw std::runtime_error("another mission was started");
 }
 
-// Takes control, starts a mission and follows it to its end. Returns the state it ended in.
 triton::MissionState start(const zenoh::Session& session, const std::string& core,
                            const std::string& name) {
   const auto saved = missions(session, core);
@@ -180,7 +167,6 @@ triton::MissionState start(const zenoh::Session& session, const std::string& cor
   if (found == saved.end()) {
     throw std::runtime_error("no saved mission is '" + name + "'");
   }
-  // What the Core publishes, from before the start.
   const Feed feed = session.declare_subscriber("poseidon/" + core + "/v1/status/*",
                                                zenoh::channels::FifoChannel{1024});
   triton::SetControlRequest control;
@@ -193,7 +179,6 @@ triton::MissionState start(const zenoh::Session& session, const std::string& cor
   return follow(session, core, feed, request.library_id());
 }
 
-// Stops whatever flies.
 void stop(const zenoh::Session& session, const std::string& core) {
   const auto reply = ask<triton::StopMissionReply>(session, core, triton::StopMissionRequest{});
   std::cout << triton::Outcome_Name(reply.outcome()) << '\n';

@@ -1,4 +1,3 @@
-// Three processes: this test starts the Core, and runs the `poseidon` client against it.
 #include <gtest/gtest.h>
 #include <sys/wait.h>
 
@@ -21,8 +20,6 @@
 
 namespace {
 
-// What a stop says when nobody answered for two seconds, and what it adds when it never got to
-// the point of sending.
 constexpr const char* kWaiting =
     "poseidon: the stop is not confirmed yet. Still trying. The platform's own stop works without "
     "the Core\n";
@@ -30,13 +27,12 @@ constexpr const char* kNotSent =
     "poseidon: no stop was sent. The robot may still be flying. If you cannot reach it, stop it at "
     "its platform\n";
 
-// A Core for as long as this lives: the shell prints its process ID and becomes the Core.
 struct Core {
   Core(const std::string& platform, const char* zenoh, const char* plugins = PLUGINS) {
     setenv("POSEIDON_PLUGINS", plugins, 1);
     setenv("ZENOH_CONFIG", zenoh, 1);
     out = popen(("echo $$; exec " CORE " " CLI_DIR "/" + platform).c_str(), "r");
-    setenv("ZENOH_CONFIG", CLI_DIR "/client.json5", 1);  // from here on, for the client
+    setenv("ZENOH_CONFIG", CLI_DIR "/client.json5", 1);
     std::array<char, 32> line{};
     if (out != nullptr && fgets(line.data(), line.size(), out) != nullptr) {
       pid = std::atoi(line.data());
@@ -47,9 +43,8 @@ struct Core {
   Core& operator=(const Core&) = delete;
   Core(Core&&) = delete;
   Core& operator=(Core&&) = delete;
-  // The Core ends cleanly on SIGTERM.
   ~Core() {
-    if (pid > 0) {  // 0 would signal this process and its whole group
+    if (pid > 0) {
       kill(pid, SIGTERM);
     }
     EXPECT_EQ(out != nullptr ? pclose(out) : -1, 0);
@@ -59,7 +54,6 @@ struct Core {
 };
 
 struct CliTest : testing::Test {
-  // Runs `poseidon` with the arguments. Returns its exit code and what it printed.
   static std::pair<int, std::string> poseidon(const std::string& arguments) {
     FILE* out = popen((POSEIDON " " + arguments + " 2>&1").c_str(), "r");
     std::string printed;
@@ -70,14 +64,12 @@ struct CliTest : testing::Test {
     const int status = out != nullptr ? pclose(out) : -1;
     return {WIFEXITED(status) ? WEXITSTATUS(status) : -1, printed};
   }
-  // What a command prints when it is done.
   static std::string done(const std::string& arguments) {
     const auto [code, printed] = poseidon(arguments);
     EXPECT_EQ(code, 0) << arguments << ": " << printed;
     return printed;
   }
-  // Asks until the answer starts as it should, for as long as a Core takes to start.
-  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a command, then what it prints
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   static std::string await(const std::string& arguments, const std::string& start) {
     std::string printed;
     const auto late = std::chrono::steady_clock::now() + std::chrono::seconds{10};
@@ -88,17 +80,15 @@ struct CliTest : testing::Test {
     return printed;
   }
 
-  // Takes control of that Core, once it is up.
   static void take(const std::string& core = "", const std::string& name = "auv1") {
     await(core + "take", name + ": control is with station-a\n");
   }
 
-  // The same from a second station.
   static std::pair<int, std::string> other(const std::string& arguments) {
     return poseidon("--as station-b " + arguments);
   }
 
-  int library = setenv("POSEIDON_TREES", CLI_DIR "/trees", 1);  // before the Core starts
+  int library = setenv("POSEIDON_TREES", CLI_DIR "/trees", 1);
   int station = setenv("POSEIDON_AS", "station-a", 1);
   std::unique_ptr<Core> core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5");
 };
@@ -139,13 +129,12 @@ TEST_F(CliTest, WatchesAMissionToItsEndWithNoneOfItsEvents) {
       << flown;
 }
 
-// Events that the state already covers: old news of a node, but a fault that nothing else reports.
 TEST_F(CliTest, PrintsAFaultThatComesAfterTheState) {
   take();
   namespace msg = poseidon::triton::v1;
   done("start hop --watch");
   auto watcher = std::async(std::launch::async, poseidon, "watch & sleep 4; kill $!; wait $!");
-  std::this_thread::sleep_for(std::chrono::seconds{2});  // the watcher has seen the state
+  std::this_thread::sleep_for(std::chrono::seconds{2});
   const poseidon::triton::Client client{""};
   const std::string prefix = poseidon::triton::key_prefix(client.cores().at(0));
   const auto now = client.call<msg::GetMissionStateReply>(
@@ -161,7 +150,6 @@ TEST_F(CliTest, PrintsAFaultThatComesAfterTheState) {
   EXPECT_EQ(watched.find("node 99"), std::string::npos) << watched;
 }
 
-// It can also be too busy to say, or the link too weak.
 TEST_F(CliTest, GoesOnWatchingACoreThatDoesNotSayHowTheMissionStands) {
   take();
   setenv("ZENOH_CONFIG", CLI_DIR "/stateless.json5", 1);
@@ -175,14 +163,12 @@ TEST_F(CliTest, GoesOnWatchingACoreThatDoesNotSayHowTheMissionStands) {
 
 TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
   take();
-  auto watcher = std::async(std::launch::async, poseidon, "start 3 --watch");  // demo, by its ID
+  auto watcher = std::async(std::launch::async, poseidon, "start 3 --watch");
   await("state", "demo running, behavior is node 4, 0 faults");
   EXPECT_EQ(done("start demo"), "auv1: demo is already running\n");
   const auto [busy, why] = poseidon("start hop");
   EXPECT_EQ(busy, 1);
   EXPECT_EQ(why, "poseidon: auv1: refused, busy: another mission is running\n");
-  // `watch` never ends by itself. It opens with the state and the nodes as they are, which it was
-  // not there to see change, then prints what it is sent.
   const auto [killed, watched] = poseidon("watch & sleep 2; kill $!; wait $!");
   EXPECT_EQ(watched.find("demo running, behavior is node 4, 0 faults\ncontrol is with "
                          "station-a\nnode 1 Sequence running\n"),
@@ -190,11 +176,11 @@ TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
       << watched;
   EXPECT_NE(watched.find("\nnode 4 LocalMoveToWaypoint running\n"), std::string::npos) << watched;
   EXPECT_EQ(watched.find("summary: demo running, behavior is node 4, 0 faults"), std::string::npos)
-      << watched;  // the state said so already
+      << watched;
 
   EXPECT_EQ(done("stop"), "auv1: stopped\n");
   const auto [code, flown] = watcher.get();
-  EXPECT_EQ(code, 1);  // the mission did not succeed
+  EXPECT_EQ(code, 1);
   EXPECT_NE(flown.find("mission demo stopped (command)\n"), std::string::npos) << flown;
   EXPECT_EQ(done("stop"), "auv1: nothing is running\n");
   EXPECT_EQ(done("state"), "demo stopped, 0 faults\ncontrol is with station-a\n");
@@ -225,13 +211,10 @@ TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
       std::string::npos);
   EXPECT_TRUE(tree.ends_with(" LocalMoveToWaypoint depth=0.0 target=$nav.position\n")) << tree;
   EXPECT_EQ(done("remove demo " + line.str(1)), "auv1: demo is at revision 4, live\n");
-  // The speed goes back to its default. Of the target only the field named changes.
   EXPECT_EQ(done("set demo 4 speed 'target={north: 70}'"),
             "auv1: demo is at revision 5, live\n"
             "4 LocalMoveToWaypoint depth=5.0 target={north: 70.0, east: 20.0}\n");
 
-  // A second station cannot take control. The supervisor can, and then the first is refused all but
-  // a stop.
   EXPECT_EQ(
       other("take").second.find("poseidon: auv1: refused, permission denied: 'station-a' holds"),
       0);
@@ -239,7 +222,7 @@ TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
   const auto [refused, why] = poseidon("set demo 4 speed=1");
   EXPECT_EQ(refused, 1);
   EXPECT_TRUE(why.starts_with("poseidon: auv1: refused, permission denied: 'lead' holds")) << why;
-  EXPECT_EQ(poseidon("pass station-b").first, 1);  // only the holder passes control on
+  EXPECT_EQ(poseidon("pass station-b").first, 1);
   EXPECT_TRUE(done("state").ends_with("\ncontrol is with lead\n"));
   EXPECT_EQ(done("stop"), "auv1: stopped\n");
   EXPECT_EQ(done("--as lead pass station-b"), "auv1: control is with station-b\n");
@@ -247,15 +230,12 @@ TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
   EXPECT_EQ(other("release").second, "auv1: control is with nobody\n");
   EXPECT_NE(other("start hop").second.find("take it first"), std::string::npos);
 
-  // Who names nobody still stops.
   unsetenv("POSEIDON_AS");
   EXPECT_EQ(poseidon("stop").first, 0);
   EXPECT_EQ(poseidon("take").second,
             "poseidon: take control as whom? Name yourself with --as or $POSEIDON_AS\n");
 }
 
-// The first is Latin-1, which no Core can read, and the second is more than it takes to ask who it
-// is.
 TEST_F(CliTest, StopsUnderANameThatIsNoneAndDoesNoMore) {
   take();
   const std::string why =
@@ -269,7 +249,6 @@ TEST_F(CliTest, StopsUnderANameThatIsNoneAndDoesNoMore) {
   }
 }
 
-// `Within` is the example plugin's node, with a port of its struct `example.Band{low, high}`.
 TEST_F(CliTest, ListsTheTypesAndWritesAStructAsAMissionFileWould) {
   take();
   EXPECT_NE(done("types").find("struct example.Band\n  low float = 0.0\n  high float = 0.0\n"),
@@ -278,7 +257,6 @@ TEST_F(CliTest, ListsTheTypesAndWritesAStructAsAMissionFileWould) {
   EXPECT_EQ(
       done("insert demo 3 end Within value=1 'band={high: 2}'"),
       "auv1: demo is at revision 2, new node 10\n10 Within band={low: 0.0, high: 2.0} value=1.0\n");
-  // Printed as it is written: every field, and what `set` takes back.
   EXPECT_NE(done("tree demo").find(" 10 Within band={low: 0.0, high: 2.0} value=1.0\n"),
             std::string::npos);
   EXPECT_EQ(done("set demo 10 'band={low: 0.0, high: 2.0}' value=3"),
@@ -287,7 +265,6 @@ TEST_F(CliTest, ListsTheTypesAndWritesAStructAsAMissionFileWould) {
             std::string::npos);
 }
 
-// `tree` shows the file the operator must mend, and `set` mends it.
 TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
   take();
   EXPECT_EQ(done("tree slip"),
@@ -299,14 +276,11 @@ TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
   EXPECT_EQ(done("set slip 1 sped speed 'target={north: 4, east: 0}' depth=0"),
             "auv1: slip is at revision 2\n1 LocalMoveToWaypoint depth=0.0 target={north: 4.0, "
             "east: 0.0}\n");
-  // A key and a default are written as a file writes them.
   EXPECT_EQ(done("set slip 1 'speed=$nav.speed' 'radius=~'"),
             "auv1: slip is at revision 3\n1 LocalMoveToWaypoint depth=0.0 speed=$nav.speed "
             "target={north: 4.0, east: 0.0}\n");
 }
 
-// A changed file is a new revision after a restart. The newest goes by its name, an older one by
-// its hash.
 TEST_F(CliTest, KeepsEveryRevisionOfAMissionAndStartsAnyOfThem) {
   take();
   std::filesystem::remove_all(CLI_DIR "/state/library");
@@ -327,18 +301,14 @@ TEST_F(CliTest, KeepsEveryRevisionOfAMissionAndStartsAnyOfThem) {
   const std::string old = lines[1];
   EXPECT_NE(done("tree " + old).find("north: 4.0"), std::string::npos);
   EXPECT_EQ(done("start " + old + " --watch").find("auv1: " + old + " started\n"), 0);
-  EXPECT_EQ(
-      done("state"),
-      old + " succeeded, 0 faults\ncontrol is with station-a\n");  // not the newest, so by its hash
-  // A hash names what was saved. Edited, it is that no more.
+  EXPECT_EQ(done("state"), old + " succeeded, 0 faults\ncontrol is with station-a\n");
   EXPECT_TRUE(done("set " + old + " 1 speed=2").starts_with("auv1: hop is at revision 2\n"));
   EXPECT_EQ(poseidon("start " + old).second.find("poseidon: auv1: " + old + " was edited"), 0);
   EXPECT_EQ(done("start hop"), "auv1: hop started\n");
 }
 
-// `Count` is a node of a test plugin, and its port `n` is a C++ int.
 TEST_F(CliTest, PrintsAnIntTooLargeForItsPortAndSaysTheRange) {
-  take();  // a Core that is not up yet does not end cleanly
+  take();
   core.reset();
   setenv("POSEIDON_TREES", CLI_DIR "/count", 1);
   core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5", CLI_DIR "/count/plugins");
@@ -354,22 +324,18 @@ TEST_F(CliTest, PrintsAnIntTooLargeForItsPortAndSaysTheRange) {
   EXPECT_EQ(done("set large 1 n=3"), "auv1: large is at revision 2\n1 Count n=3\n");
 }
 
-// `Post` is the test plugin's other node. Its port `sign` is a struct with structs inside.
 TEST_F(CliTest, SetsOnlyTheFieldsNamed) {
   take();
   core.reset();
   setenv("POSEIDON_TREES", CLI_DIR "/count", 1);
   core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5", CLI_DIR "/count/plugins");
   take();
-  // A string that starts with $ is printed as it is written.
   await("tree signs",
         "signs revision 1\n1 Post sign={text: \"$$5\", at: {x: 2.0, y: 3.0}, next: ~}\n");
   const std::array<std::pair<const char*, const char*>, 7> edits{{
       {"{at: {y: 4}}", "{text: \"$$5\", at: {x: 2.0, y: 4.0}, next: ~}"},
-      // There is no `next` yet, so what it leaves out is the type's default.
       {"{next: {x: 7}}", "{text: \"$$5\", at: {x: 2.0, y: 4.0}, next: {x: 7.0, y: 0.0}}"},
       {"{next: {y: 8}}", "{text: \"$$5\", at: {x: 2.0, y: 4.0}, next: {x: 7.0, y: 8.0}}"},
-      // Every field written, but for one of the struct in the optional.
       {"{text: \"$$5\", at: {x: 2, y: 4}, next: {y: 9}}",
        "{text: \"$$5\", at: {x: 2.0, y: 4.0}, next: {x: 7.0, y: 9.0}}"},
       {"{text: \"$$x\", next: ~}", "{text: \"$$x\", at: {x: 2.0, y: 4.0}, next: ~}"},
@@ -381,13 +347,10 @@ TEST_F(CliTest, SetsOnlyTheFieldsNamed) {
               "auv1: signs is at revision " + std::to_string(revision++) + "\n1 Post sign=" + held +
                   "\n");
   }
-  // Edits at the same time keep each other's fields: one made against an old revision is made
-  // again.
   done("set signs 1 'sign={text: a}' & " POSEIDON " set signs 1 'sign={at: {x: 1}}' & " POSEIDON
        " set signs 1 'sign={at: {y: 2}}'; wait");
   EXPECT_EQ(done("tree signs"),
             "signs revision 11\n1 Post sign={text: \"a\", at: {x: 1.0, y: 2.0}, next: ~}\n");
-  // A field left out would be a guess where the node holds no value of its own.
   EXPECT_TRUE(done("set signs 1 sign").ends_with("\n1 Post\n"));
   const std::string why =
       "poseidon: auv1: port 'sign' is not set on this node, so there are no other fields to keep. "
@@ -399,7 +362,6 @@ TEST_F(CliTest, SetsOnlyTheFieldsNamed) {
                   .ends_with("\n1 Post sign={text: \"go\", at: {x: 5.0, y: 6.0}, next: ~}\n"));
 }
 
-// A subtree is a node with a name, a path and a status, and an operator changes it as a whole.
 TEST_F(CliTest, WatchesASubtreeByNameAndSetsItThroughTheNodeThatUsesIt) {
   take();
   EXPECT_NE(done("insert demo 3 0 LoiterFor 'center={north: 2}' depth=0 seconds=100")
@@ -424,7 +386,6 @@ TEST_F(CliTest, WatchesASubtreeByNameAndSetsItThroughTheNodeThatUsesIt) {
   EXPECT_EQ(done("stop"), "auv1: stopped\n");
 }
 
-// The types are the mission's, and no client can read the fallback tree's.
 TEST_F(CliTest, WatchesTheFallbackTreeWithoutTheMissionsTypes) {
   await("state", "idle");
   core.reset();
@@ -440,7 +401,6 @@ TEST_F(CliTest, WatchesTheFallbackTreeWithoutTheMissionsTypes) {
   EXPECT_NE(after.find("\nnode 1 success\nnode 2 success\n"), std::string::npos) << after;
 }
 
-// By the text `trees` prints, as in a mission file.
 TEST_F(CliTest, InsertsOneRevisionOfASubtree) {
   take();
   const std::string trees = done("trees");
@@ -455,7 +415,6 @@ TEST_F(CliTest, InsertsOneRevisionOfASubtree) {
             std::string::npos);
 }
 
-// get, change, save, start, and the newest is still that after a restart.
 TEST_F(CliTest, SavesAMissionAndStartsIt) {
   take();
   const std::string file = CLI_DIR "/hop-again.yaml";
@@ -495,7 +454,6 @@ TEST_F(CliTest, SavesAMissionAndStartsIt) {
   EXPECT_EQ(poseidon("get slip").first, 1);
 }
 
-// The steps of #148: a file is taken away, and its mission is not flown by its name again.
 TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
   await("state", "idle");
   const std::string trees = CLI_DIR "/trees/gone";
@@ -525,7 +483,6 @@ TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
   EXPECT_EQ(done("trees"), "2  mission  " + second + "  1 older\n");
   EXPECT_EQ(done("trees --all"), "2  mission  " + second + "  newest  edited\n1  mission  " +
                                      first + "  hand-written file\n");
-  // Back to the file, which is then taken away.
   std::ofstream{trees + "/hop.yaml"} << hop(5);
   serve();
   std::filesystem::remove(trees + "/hop.yaml");
@@ -549,7 +506,6 @@ TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
             "takes a bare name, and deletes all its revisions\n");
 }
 
-// A typo in a hand-written file must not fly the version before it, whatever it leaves readable.
 TEST_F(CliTest, StartsNoOlderRevisionOfAFileThatIsNoTree) {
   take();
   const std::string trees = CLI_DIR "/trees/typo";
@@ -573,18 +529,15 @@ TEST_F(CliTest, StartsNoOlderRevisionOfAFileThatIsNoTree) {
   EXPECT_EQ(refused.find("poseidon: auv1: refused, validation failed: "), 0) << refused;
   EXPECT_NE(refused.find("roots"), std::string::npos) << refused;
   EXPECT_EQ(poseidon("get hop").first, 1);
-  // Another typo is a change of the file too, so it is not what a client saved over the first.
   std::ofstream{trees + "/save.txt"} << "poseidon: 1\ntree: hop\nroot" + root;
   EXPECT_EQ(done("save " + trees + "/save.txt"), "auv1: " + old + " is saved\n");
   EXPECT_EQ(poseidon("get hop").first, 0);
   serve("north.yaml", "poseidon: 1\ntree: hop\nrooot" + root);
   EXPECT_EQ(poseidon("start hop").first, 1);
-  // A broken copy, first in the folder, does not take the name of a file that is a tree.
   std::ofstream{trees + "/a-copy.yaml"} << "poseidon: 1\ntree: hop\nroots" + root;
   serve("north.yaml", "poseidon: 1\ntree: hop\nroot" + root);
   EXPECT_EQ(poseidon("get hop").first, 0);
   std::filesystem::remove(trees + "/a-copy.yaml");
-  // With no name to read, it is the file's.
   serve("hop.yaml", "tree: { hop");
   EXPECT_EQ(poseidon("start hop").first, 1);
   EXPECT_EQ(done("start " + old), "auv1: " + old + " started\n");
@@ -667,25 +620,24 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
 
 TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {
   take();
-  const Core twin{"twin.yaml", CLI_DIR "/peer.json5"};  // two more, with one name
+  const Core twin{"twin.yaml", CLI_DIR "/peer.json5"};
   const Core other{"other.yaml", CLI_DIR "/peer.json5"};
   await("--core " TWIN_A " state", "idle");
   await("--core " TWIN_B " state", "idle");
-  await("--core auv1 state", "idle");  // a router takes a second to know them all
+  await("--core auv1 state", "idle");
   for (const char* several : {"trees", "--core auv2 stop"}) {
     const auto [code, printed] = poseidon(several);
     EXPECT_EQ(code, 1);
     EXPECT_TRUE(printed.starts_with("poseidon: several Cores answer. Choose one with --core"));
     for (const char* each : {" auv1 (5b0c7a2e-", " auv2 (" TWIN_A ")", " auv2 (" TWIN_B ")"}) {
-      EXPECT_NE(printed.find(each), std::string::npos) << printed;  // in the order they answer
+      EXPECT_NE(printed.find(each), std::string::npos) << printed;
     }
   }
   take("--core " TWIN_A " ", "auv2");
   EXPECT_EQ(done("--core " TWIN_A " start hop"), "auv2: hop started\n");
   await("--core " TWIN_A " state", "hop succeeded");
-  EXPECT_EQ(done("--core " TWIN_B " state"), "idle, 0 faults\n");  // the twin flew, nobody else
+  EXPECT_EQ(done("--core " TWIN_B " state"), "idle, 0 faults\n");
   EXPECT_EQ(done("--core auv1 state"), "idle, 0 faults\ncontrol is with station-a\n");
-  // Chosen by its ID, it still goes by its name, also when it refuses.
   EXPECT_EQ(poseidon("--core " TWIN_A " start nowhere").second,
             "poseidon: auv2: no saved tree is 'nowhere'. `poseidon trees` lists them\n");
   EXPECT_EQ(poseidon("--core " TWIN_B " start hop")
@@ -693,7 +645,6 @@ TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {
             0);
 }
 
-// The files deploy/ ships for a team: each Core its own router, and a client that lists both.
 TEST_F(CliTest, ReachesEachCoreWhenTheOtherIsDown) {
   const Core second{"twin.yaml", CLI_DIR "/second.json5"};
   setenv("ZENOH_CONFIG", CLI_DIR "/team.json5", 1);
@@ -708,7 +659,7 @@ TEST_F(CliTest, ReachesEachCoreWhenTheOtherIsDown) {
   EXPECT_NE(both.find("auv2  " TWIN_A "  core "), std::string::npos) << both;
   EXPECT_EQ(both.find("poseidon: "), std::string::npos) << both;
 
-  kill(core->pid, SIGSTOP);  // out of reach, as a robot is that answers nothing
+  kill(core->pid, SIGSTOP);
   const std::string one = done("cores");
   EXPECT_TRUE(one.starts_with("auv2  " TWIN_A "  core ")) << one;
   EXPECT_TRUE(one.ends_with(missing)) << one;
@@ -716,14 +667,13 @@ TEST_F(CliTest, ReachesEachCoreWhenTheOtherIsDown) {
   EXPECT_EQ(done("--core auv2 state"), "idle, 0 faults\n");
   EXPECT_LT(std::chrono::steady_clock::now() - asked, std::chrono::seconds{7});
   kill(core->pid, SIGCONT);
-  await("--core auv1 state", "idle");  // awake again before it is told to end
+  await("--core auv1 state", "idle");
 
   core.reset();
   take("--core auv2 ", "auv2");
   EXPECT_EQ(done("--core auv2 start hop"), "auv2: hop started\n");
   await("--core auv2 state", "hop succeeded");
   EXPECT_TRUE(poseidon("--core auv1 state").second.starts_with("poseidon: no Core is 'auv1'"));
-  // The one that answers is not the one there is: this stop may be meant for the other.
   const auto [code, printed] = poseidon("stop");
   EXPECT_EQ(code, 1);
   EXPECT_TRUE(printed.ends_with(
@@ -734,7 +684,6 @@ TEST_F(CliTest, ReachesEachCoreWhenTheOtherIsDown) {
       << printed;
 }
 
-// The Core is there, but the stop never gets to it.
 TEST_F(CliTest, SaysThatItKeepsTryingAStopThatGetsNoAnswer) {
   await("state", "idle");
   setenv("ZENOH_CONFIG", CLI_DIR "/stopless.json5", 1);
@@ -777,7 +726,6 @@ TEST_F(CliTest, HoldsOnToARequestWhileTheLinkIsGone) {
   EXPECT_EQ(held.get().header().code(), msg::RESULT_CODE_OK);
 }
 
-// The client of one robot, and that one frozen: its port still takes a connection.
 TEST_F(CliTest, SaysSoonThatAStopIsNotConfirmed) {
   await("state", "idle");
   kill(core->pid, SIGSTOP);
@@ -791,25 +739,25 @@ TEST_F(CliTest, SaysSoonThatAStopIsNotConfirmed) {
                          "log says why\n" +
                          kNotSent);
   EXPECT_LT(took, std::chrono::seconds{15});
-  await("state", "idle");  // awake again before it is told to end
+  await("state", "idle");
 }
 
 TEST_F(CliTest, WaitsForTheCoreItNames) {
   take();
   setenv("ZENOH_CONFIG", CLI_DIR "/team.json5", 1);
   auto late = std::async(std::launch::async, poseidon, "--core auv2 state");
-  std::this_thread::sleep_for(std::chrono::seconds{2});  // auv1 has answered, and is not it
+  std::this_thread::sleep_for(std::chrono::seconds{2});
   const Core second{"twin.yaml", CLI_DIR "/second.json5"};
   EXPECT_EQ(late.get().second, "idle, 0 faults\n");
 }
 
 TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
   auto watcher = std::async(std::launch::async, poseidon, "watch & sleep 10; kill $!; wait $!");
-  std::this_thread::sleep_for(std::chrono::seconds{2});  // the watcher has seen a summary
+  std::this_thread::sleep_for(std::chrono::seconds{2});
   core.reset();
-  setenv("POSEIDON_TREES", CLI_DIR "/trees/few", 1);  // library IDs are new with a boot
+  setenv("POSEIDON_TREES", CLI_DIR "/trees/few", 1);
   core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5");
-  std::this_thread::sleep_for(std::chrono::seconds{4});  // the watcher takes two to connect again
+  std::this_thread::sleep_for(std::chrono::seconds{4});
   take();
   await("start slow", "auv1: slow started");
   const std::string watched = watcher.get().second;
@@ -820,19 +768,19 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
 
   watcher = std::async(std::launch::async, poseidon, "start slow --watch");
   std::this_thread::sleep_for(std::chrono::seconds{2});
-  kill(core->pid, SIGSTOP);  // a Core that says nothing more
+  kill(core->pid, SIGSTOP);
   const auto [code, printed] = watcher.get();
   kill(core->pid, SIGCONT);
   EXPECT_EQ(code, 1);
   EXPECT_EQ(printed, "auv1: slow is already running\nposeidon: auv1: the Core went silent\n");
-  await("state", "slow running");  // awake again: ThreadSanitizer loses a SIGTERM sent too early
+  await("state", "slow running");
   EXPECT_TRUE(done("state").ends_with("\nits role is scout\ncontrol is with station-a\n"));
 }
 
 TEST_F(CliTest, SaysWhyTheCoreStayedIdleAfterARestart) {
   await("state", "idle");
   core.reset();
-  std::ofstream{CLI_DIR "/state/interrupted"} << "3 slow\n";  // as the third restart leaves it
+  std::ofstream{CLI_DIR "/state/interrupted"} << "3 slow\n";
   core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
   await("state",
         "idle, 1 faults\na restart of the Core interrupted mission 'slow': that is restart 4 in a "
@@ -844,14 +792,14 @@ TEST_F(CliTest, SaysWhyTheCoreStayedIdleAfterARestart) {
 
 TEST(Cli, SaysThatNoCoreAnswers) {
   setenv("POSEIDON_AS", "station-a", 1);
-  setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);  // a router of nobody: it opens, and is alone
+  setenv("ZENOH_CONFIG", CLI_DIR "/core.json5", 1);
   EXPECT_EQ(CliTest::poseidon("trees").second,
             "poseidon: no Core answers. It may have ended: its log says why\n");
-  setenv("ZENOH_CONFIG", CLI_DIR "/client.json5", 1);  // a client of a Core that is not there
+  setenv("ZENOH_CONFIG", CLI_DIR "/client.json5", 1);
   EXPECT_EQ(CliTest::poseidon("trees").second,
             "poseidon: no Core answers at tcp/127.0.0.1:17448. It may have ended: its log says "
             "why\n");
-  setenv("ZENOH_CONFIG", CLI_DIR "/team.json5", 1);  // it opens, with nobody there
+  setenv("ZENOH_CONFIG", CLI_DIR "/team.json5", 1);
   EXPECT_EQ(CliTest::poseidon("trees").second,
             "poseidon: no Core answers at tcp/127.0.0.1:17448,tcp/127.0.0.1:17449. It may have "
             "ended: its log says why\n");
