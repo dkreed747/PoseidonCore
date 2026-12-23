@@ -6,10 +6,9 @@
 
 namespace poseidon::api {
 
-std::string sender_in(const std::string& start) {
+std::string sender_in(std::span<const std::uint8_t> start) {
   constexpr std::uint32_t kHeader = 1U << 3U | 2U;  // the tag of field 1, a message
-  google::protobuf::io::CodedInputStream wire{reinterpret_cast<const std::uint8_t*>(start.data()),
-                                              static_cast<int>(start.size())};
+  google::protobuf::io::CodedInputStream wire{start.data(), static_cast<int>(start.size())};
   std::uint32_t size = 0;
   std::string bytes;
   msg::RequestHeader header;

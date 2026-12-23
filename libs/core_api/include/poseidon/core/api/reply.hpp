@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -27,6 +29,6 @@ inline void invalid(msg::ReplyHeader& header, const std::vector<std::string>& wh
 // with the header, which is every request's first field, or it is longer than that. Zenoh's threads
 // ask this of every request, so it costs the same however large the rest is.
 constexpr std::size_t kHeaderMax = 256;
-std::string sender_in(const std::string& start);
+std::string sender_in(std::span<const std::uint8_t> start);
 
 }  // namespace poseidon::api

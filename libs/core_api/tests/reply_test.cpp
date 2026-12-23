@@ -2,12 +2,17 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace {
 namespace msg = poseidon::triton::v1;
 using poseidon::api::kHeaderMax;
-using poseidon::api::sender_in;
+
+std::string sender_in(const std::string& start) {
+  return poseidon::api::sender_in(std::vector<std::uint8_t>{start.begin(), start.end()});
+}
 
 std::string sent_by(const std::string& name) {
   msg::EditTreeRequest request;
