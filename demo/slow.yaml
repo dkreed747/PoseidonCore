@@ -1,0 +1,5 @@
+# The demo's ocean with a fouled propeller: the vehicle makes 0.6 m/s at most. No mission here has a
+# plan for that. The guide's square takes two minutes, so it is stopped after three and has failed,
+# and fallback.yaml brings the vehicle home. Run it with MISSION=guide/home.yaml PLATFORM=slow.yaml.
+sim: { current: [-0.1, 0.25], geo_origin: { latitude: 41.5, longitude: -71.3 }, max_speed: 0.6 }
+core: { fallback: fallback.yaml, max_seconds: 180, track: [nav.position, nav.depth, payload.active] }

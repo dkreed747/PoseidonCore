@@ -131,9 +131,15 @@ guard fails.
    :language: yaml
    :caption: demo/guide/home.yaml
 
-- ``GuardAbove`` is around the square only. When it fails, the ``Fallback`` goes on with the way home. That
-  mission has **succeeded** when the vehicle is home.
+- ``GuardAbove`` is around the square only. When it fails, the ``Fallback`` goes on with the way home. **A low
+  battery can be planned for, so it is part of the mission**, and not left to the fallback tree of
+  :doc:`fallback`.
+- **A mission that came home early has succeeded**, for its tree did. The Core prints ``mission succeeded``
+  also when half of the square is missing.
 - The ``Fallback`` turns for home when a leg fails too, whatever the reason.
+- **Leave out** ``memory: false`` **on this** ``Fallback``. With it the square is tried again in every tick. A leg
+  that ran out of time starts again a tick later, and so does the square when the battery swings back over its
+  limit, so the vehicle may never come home. Without it, a vehicle on its way home stays on it.
 - ``Guard`` is around the whole mission. **Around the square alone it would not be enough**: the way home
   would go on commanding a platform that no longer follows.
 - At the limit itself a guard fails. It fails too when nobody reports the number, and the Core says which key.
@@ -142,8 +148,6 @@ guard fails.
   ``Retry``.
 - A guard knows no units. The battery is a share from 0 to 1, so its limit is 0.3 and not 30. A platform that
   reports it in percent would pass this guard until it is flat. ``BatteryAboveReserve`` refuses such a battery.
-- A number may swing around its limit. This ``Fallback`` has memory, so the vehicle stays on its way home. With
-  ``memory: false``, or in a ``Retry``, the child starts again each time the number is back.
 - Two things to ask are two guards, one in the other. ``GuardAbove`` over ``GuardBelow`` keeps a number
   between two limits.
 
@@ -153,6 +157,10 @@ To see it turn for home, fly it on the ocean with a small battery:
 
    MISSION=guide/home.yaml PLATFORM=fault.yaml \
      docker compose -f demo/compose.yaml run --rm demo
+
+.. image:: home-track.png
+   :width: 480
+   :alt: The track: two sides of the square, the start of the third, and a straight line home
 
 To see a takeover, copy ``demo/fault.yaml`` to ``demo/takeover.yaml`` and add ``stop_at: 90`` to its ``sim``
 settings. The platform takes control after 90 s, on the way home, and the mission fails.

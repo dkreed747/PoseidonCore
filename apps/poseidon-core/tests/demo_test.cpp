@@ -26,10 +26,7 @@ void flatten(const NodeDef& node, std::vector<const NodeDef*>& nodes) {
   }
 }
 
-// Which node of the flown trees a row of the track means: `mission 5/3` is the seventh.
 using Places = std::map<std::string, std::size_t, std::less<>>;
-// The trees of a `<track>.yaml`, one text each, with the nodes' places for their paths, because
-// from_yaml takes no path. Puts the paths in `places`.
 std::vector<std::string> flown_trees(const std::string& path, Places& places) {
   std::vector<std::string> texts{""};
   std::ifstream file{path};
@@ -51,8 +48,6 @@ T port(const NodeDef& node, const std::string& name, const Type& type) {
   return from_value<T>(coerce(std::get<Value>(node.ports.at(name)), type).value_or(Value{}));
 }
 
-// A recorded track held against the trees that were flown, the mission and then any fallback:
-// metres over the ground from the behavior's target or center, tick by tick, per node.
 struct Flight {
   explicit Flight(const std::string& track_path) {
     Places places;
@@ -90,20 +85,19 @@ struct Flight {
       ranges[last].push_back(std::hypot(north - point.north, east - point.east));
     }
   }
-  std::list<TreeDef> trees;  // a list: the nodes point into them
+  std::list<TreeDef> trees;
   std::vector<const NodeDef*> nodes;
   std::map<std::size_t, std::vector<double>> ranges;
   struct Row {
     double seconds;
     std::size_t node;
-    bool payload;  // it was on
+    bool payload;
   };
   std::vector<Row> rows;
-  double seconds = 0;    // the time of the last row
-  std::size_t last = 0;  // the node of the last row
+  double seconds = 0;
+  std::size_t last = 0;
 };
 
-// Every behavior must have done its job, not merely ended. `count` is how many of each flew.
 void did_its_job(const Flight& flight, const std::map<std::string, int, std::less<>>& count) {
   const auto& [trees, nodes, ranges, rows, seconds, last] = flight;
 
@@ -113,7 +107,6 @@ void did_its_job(const Flight& flight, const std::map<std::string, int, std::les
     const double furthest = std::ranges::max(range);
     ++flown[behavior.type];
     if (behavior.type == "LocalMoveToWaypoint") {
-      // Its last row is the tick before it arrived within its 2 m: the next node has the row after.
       EXPECT_LT(range.back(), 2.5) << "node " << node << " ended away from its target";
     } else if (behavior.type == "LocalDrift") {
       const auto radius = port<double>(behavior, "radius", Type::Float);
@@ -122,7 +115,6 @@ void did_its_job(const Flight& flight, const std::map<std::string, int, std::les
       EXPECT_LT(range.back(), radius);
     } else if (behavior.type == "LocalLoiter") {
       const auto radius = port<double>(behavior, "radius", Type::Float);
-      // It starts wherever the behavior before it ended. The second half is flown on the circle.
       const auto half = static_cast<std::ptrdiff_t>(range.size() / 2);
       const auto [nearest, widest] = std::ranges::minmax(range | std::views::drop(half));
       EXPECT_NEAR(nearest, radius, 0.5) << "it did not hold its circle";
@@ -132,22 +124,18 @@ void did_its_job(const Flight& flight, const std::map<std::string, int, std::les
   EXPECT_EQ(flown, count);
 }
 
-// The track poseidon_core_flies_the_demo recorded.
 TEST(Demo, EveryBehaviorDidWhatTheMissionAsked) {
   did_its_job(Flight{TRACK}, {{"LocalDrift", 1}, {"LocalLoiter", 1}, {"LocalMoveToWaypoint", 2}});
 }
 
-// The track poseidon_core_flies_a_surface_vehicle recorded.
 TEST(Demo, EveryBehaviorDidTheSameOnASurfaceVehicle) {
   did_its_job(Flight{SURFACE_TRACK},
               {{"LocalDrift", 1}, {"LocalLoiter", 1}, {"LocalMoveToWaypoint", 1}});
 }
 
-// The survey leg is the one flown beside a RunPayload. The payload is on from its second tick, and
-// off again once the command it left has aged out.
 void surveyed_its_leg(const Flight& flight) {
   bool surveying = false;
-  double changed = -marine::kMaxAge;  // when the leg began or ended. Before the start: long ago
+  double changed = -marine::kMaxAge;
   int surveyed = 0;
   for (const auto& [seconds, node, payload] : flight.rows) {
     if (surveying != (flight.nodes.at(node - 1)->type == "RunPayload")) {
@@ -159,7 +147,7 @@ void surveyed_its_leg(const Flight& flight) {
     }
     surveyed += static_cast<int>(surveying && payload);
   }
-  EXPECT_GT(surveyed, 300);  // ticks: 50 m at 1.5 m/s
+  EXPECT_GT(surveyed, 300);
   EXPECT_FALSE(surveying) << "the leg never ended";
 }
 
@@ -168,19 +156,16 @@ TEST(Demo, ThePayloadIsOnDuringTheSurveyLegAndOffEverywhereElse) {
   surveyed_its_leg(Flight{SURFACE_TRACK});
 }
 
-// The track poseidon_core_flies_the_fallback recorded, with a battery too small for the mission:
-// the mission was cut short, and the fallback tree's LocalMoveToWaypoint brought the vehicle home.
-TEST(Demo, AFaultHandsOverToTheFallbackTreeWhichBringsTheVehicleHome) {
+TEST(Demo, WithASmallBatteryItsOwnTreeBringsTheVehicleHome) {
   const Flight flight{FAULT_TRACK};
-  ASSERT_EQ(flight.last, flight.nodes.size() - 1) << "the fallback tree did not fly last";
-  EXPECT_EQ(flight.nodes.at(flight.last)->type, "LocalMoveToWaypoint");
+  std::vector<const NodeDef*> mission;
+  flatten(flight.trees.front().root, mission);
+  ASSERT_EQ(flight.nodes.at(flight.last), mission.back()) << "the way home was not flown last";
   EXPECT_LT(flight.ranges.at(flight.last).back(), 2.5) << "it did not come home";
-  EXPECT_GT(flight.ranges.at(flight.last).front(), 30) << "the mission failed before it left";
-  EXPECT_LT(flight.ranges.size(), 5) << "the mission was not cut short";
+  EXPECT_GT(flight.ranges.at(flight.last).front(), 30) << "it turned for home before it left";
+  EXPECT_LT(flight.ranges.size(), 5) << "the plan was not cut short";
 }
 
-// The track poseidon_core_flies_past_a_target recorded. The target lies 30 m north and 10 m east of
-// the start and is seen within 20 m. A report ages out, so the last one stays a while longer.
 TEST(Demo, TheTrackHasAContactOnlyWhileItIsInSight) {
   std::ifstream track{SIGHTING_TRACK};
   std::string line;
@@ -189,7 +174,7 @@ TEST(Demo, TheTrackHasAContactOnlyWhileItIsInSight) {
             "time,nav.position.north,nav.position.east,detector.contact.id,"
             "detector.contact.position.latitude,detector.contact.position.longitude,"
             "detector.contact.course,detector.contact.speed,tree,node,behavior");
-  double seen = -2 * marine::kMaxAge;  // when it was last in range. Before the start: long ago
+  double seen = -2 * marine::kMaxAge;
   int with = 0;
   int before = 0;
   int after = 0;
@@ -206,7 +191,7 @@ TEST(Demo, TheTrackHasAContactOnlyWhileItIsInSight) {
     }
     const auto contact = cells | std::views::drop(3) | std::views::take(5);
     if (std::ranges::all_of(contact, &std::string::empty)) {
-      EXPECT_GE(range, 19.5) << line;  // the report of one tick is in the next one's row
+      EXPECT_GE(range, 19.5) << line;
       ++(with == 0 ? before : after);
     } else {
       EXPECT_LE(seconds - seen, marine::kMaxAge + 0.15) << line;

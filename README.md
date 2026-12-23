@@ -17,8 +17,9 @@ Flies `demo/mission.yaml` headless in the simulator set up by `demo/platform.yam
 `DriftFor` and `LoiterFor` are saved subtrees from `demo/trees/`, mounted as the tree library. Edit
 any of them and run it again: only a change in `libs/`, `plugins/` or `apps/` builds the Core again.
 That build runs the tests that do not need `demo/` or `deploy/`: `cmake --workflow --preset dev`
-runs them all. `PLATFORM=fault.yaml` in front injects a fault: the mission fails and
-`demo/fallback.yaml` brings the vehicle home.
+runs them all. `PLATFORM=fault.yaml` in front gives it a small battery: the mission turns for home by
+its own tree. `MISSION=guide/home.yaml PLATFORM=slow.yaml` is a failure that no mission here plans for:
+it runs out of time, and the fallback tree `demo/fallback.yaml` brings the vehicle home.
 
 ![The demo track: a waypoint, a drift area, a survey leg with the payload on and a loiter circle](docs/demo-track.png)
 

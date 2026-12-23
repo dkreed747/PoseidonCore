@@ -164,18 +164,18 @@ TEST_F(CliTest, GoesOnWatchingACoreThatDoesNotSayHowTheMissionStands) {
 TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
   take();
   auto watcher = std::async(std::launch::async, poseidon, "start 3 --watch");
-  await("state", "demo running, behavior is node 4, 0 faults");
+  await("state", "demo running, behavior is node 5, 0 faults");
   EXPECT_EQ(done("start demo"), "auv1: demo is already running\n");
   const auto [busy, why] = poseidon("start hop");
   EXPECT_EQ(busy, 1);
   EXPECT_EQ(why, "poseidon: auv1: refused, busy: another mission is running\n");
   const auto [killed, watched] = poseidon("watch & sleep 2; kill $!; wait $!");
-  EXPECT_EQ(watched.find("demo running, behavior is node 4, 0 faults\ncontrol is with "
-                         "station-a\nnode 1 Sequence running\n"),
+  EXPECT_EQ(watched.find("demo running, behavior is node 5, 0 faults\ncontrol is with "
+                         "station-a\nnode 1 Guard running\n"),
             0)
       << watched;
-  EXPECT_NE(watched.find("\nnode 4 LocalMoveToWaypoint running\n"), std::string::npos) << watched;
-  EXPECT_EQ(watched.find("summary: demo running, behavior is node 4, 0 faults"), std::string::npos)
+  EXPECT_NE(watched.find("\nnode 5 LocalMoveToWaypoint running\n"), std::string::npos) << watched;
+  EXPECT_EQ(watched.find("summary: demo running, behavior is node 5, 0 faults"), std::string::npos)
       << watched;
 
   EXPECT_EQ(done("stop"), "auv1: stopped\n");
@@ -191,11 +191,11 @@ TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
   EXPECT_EQ(done("tree hop"),
             "hop revision 1\n1 LocalMoveToWaypoint depth=0.0 target={north: 4.0, east: 0.0}\n");
   EXPECT_EQ(done("start demo"), "auv1: demo started\n");
-  EXPECT_EQ(done("set demo 4 'target={north: 30, east: 20}' speed=2"),
+  EXPECT_EQ(done("set demo 5 'target={north: 30, east: 20}' speed=2"),
             "auv1: demo is at revision 2, live\n"
-            "4 LocalMoveToWaypoint depth=5.0 speed=2.0 target={north: 30.0, east: 20.0}\n");
+            "5 LocalMoveToWaypoint depth=5.0 speed=2.0 target={north: 30.0, east: 20.0}\n");
   const std::string added =
-      done("insert 3 3 end LocalMoveToWaypoint 'target=$nav.position' depth=0");
+      done("insert 3 4 end LocalMoveToWaypoint 'target=$nav.position' depth=0");
   std::smatch line;
   ASSERT_TRUE(
       std::regex_match(added, line,
@@ -204,22 +204,23 @@ TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
       << added;
   EXPECT_EQ(line[1], line[2]);
   const std::string tree = done("tree demo");
-  EXPECT_EQ(tree.find("demo revision 3\n1 Sequence memory=false\n  2 PlatformReady"), 0) << tree;
-  EXPECT_NE(
-      tree.find(
-          "\n    4 LocalMoveToWaypoint depth=5.0 speed=2.0 target={north: 30.0, east: 20.0}\n"),
-      std::string::npos);
-  EXPECT_TRUE(tree.ends_with(" LocalMoveToWaypoint depth=0.0 target=$nav.position\n")) << tree;
+  EXPECT_EQ(tree.find("demo revision 3\n1 Guard condition=$autopilot.engaged\n  2 Fallback"), 0)
+      << tree;
+  EXPECT_NE(tree.find("\n        5 LocalMoveToWaypoint depth=5.0 speed=2.0 target={north: 30.0, "
+                      "east: 20.0}\n"),
+            std::string::npos);
+  EXPECT_TRUE(tree.contains("\n        12 LocalMoveToWaypoint depth=0.0 target=$nav.position\n"))
+      << tree;
   EXPECT_EQ(done("remove demo " + line.str(1)), "auv1: demo is at revision 4, live\n");
-  EXPECT_EQ(done("set demo 4 speed 'target={north: 70}'"),
+  EXPECT_EQ(done("set demo 5 speed 'target={north: 70}'"),
             "auv1: demo is at revision 5, live\n"
-            "4 LocalMoveToWaypoint depth=5.0 target={north: 70.0, east: 20.0}\n");
+            "5 LocalMoveToWaypoint depth=5.0 target={north: 70.0, east: 20.0}\n");
 
   EXPECT_EQ(
       other("take").second.find("poseidon: auv1: refused, permission denied: 'station-a' holds"),
       0);
   EXPECT_EQ(done("--as lead take"), "auv1: control is with lead\n");
-  const auto [refused, why] = poseidon("set demo 4 speed=1");
+  const auto [refused, why] = poseidon("set demo 5 speed=1");
   EXPECT_EQ(refused, 1);
   EXPECT_TRUE(why.starts_with("poseidon: auv1: refused, permission denied: 'lead' holds")) << why;
   EXPECT_EQ(poseidon("pass station-b").first, 1);
@@ -268,13 +269,13 @@ TEST_F(CliTest, ListsTheTypesAndWritesAStructAsAMissionFileWould) {
             std::string::npos);
   EXPECT_NE(done("nodes").find("\n  input band example.Band  "), std::string::npos);
   EXPECT_EQ(
-      done("insert demo 3 end Within value=1 'band={high: 2}'"),
-      "auv1: demo is at revision 2, new node 10\n10 Within band={low: 0.0, high: 2.0} value=1.0\n");
-  EXPECT_NE(done("tree demo").find(" 10 Within band={low: 0.0, high: 2.0} value=1.0\n"),
+      done("insert demo 4 end Within value=1 'band={high: 2}'"),
+      "auv1: demo is at revision 2, new node 12\n12 Within band={low: 0.0, high: 2.0} value=1.0\n");
+  EXPECT_NE(done("tree demo").find(" 12 Within band={low: 0.0, high: 2.0} value=1.0\n"),
             std::string::npos);
-  EXPECT_EQ(done("set demo 10 'band={low: 0.0, high: 2.0}' value=3"),
-            "auv1: demo is at revision 3\n10 Within band={low: 0.0, high: 2.0} value=3.0\n");
-  EXPECT_NE(done("tree demo").find(" 10 Within band={low: 0.0, high: 2.0} value=3.0\n"),
+  EXPECT_EQ(done("set demo 12 'band={low: 0.0, high: 2.0}' value=3"),
+            "auv1: demo is at revision 3\n12 Within band={low: 0.0, high: 2.0} value=3.0\n");
+  EXPECT_NE(done("tree demo").find(" 12 Within band={low: 0.0, high: 2.0} value=3.0\n"),
             std::string::npos);
 }
 
@@ -380,34 +381,34 @@ TEST_F(CliTest, SetsOneOfTwoFieldsThatAreRequired) {
   EXPECT_TRUE(done("types").contains("\n  position marine.GeoPosition2D, required\n"));
   EXPECT_TRUE(done("types").contains(
       "struct marine.GeoPosition2D\n  latitude float, required\n  longitude float, required\n"));
-  done("insert demo 3 end GlobalMoveToWaypoint depth=0 'target={latitude: 41.5, longitude: -71}'");
-  EXPECT_TRUE(done("set demo 10 'target={latitude: 41.6}'")
+  done("insert demo 4 end GlobalMoveToWaypoint depth=0 'target={latitude: 41.5, longitude: -71}'");
+  EXPECT_TRUE(done("set demo 12 'target={latitude: 41.6}'")
                   .ends_with(" target={latitude: 41.6, longitude: -71.0}\n"));
-  const auto [code, printed] = poseidon("set demo 10 'target={latitude: 41.7, longitud: 5}'");
+  const auto [code, printed] = poseidon("set demo 12 'target={latitude: 41.7, longitud: 5}'");
   EXPECT_EQ(code, 1);
   EXPECT_TRUE(printed.contains("port 'target' holds a field 'longitud', not one of ")) << printed;
 }
 
 TEST_F(CliTest, WatchesASubtreeByNameAndSetsItThroughTheNodeThatUsesIt) {
   take();
-  EXPECT_NE(done("insert demo 3 0 LoiterFor 'center={north: 2}' depth=0 seconds=100")
-                .find("new node 10\n10 LoiterFor@"),
+  EXPECT_NE(done("insert demo 4 0 LoiterFor 'center={north: 2}' depth=0 seconds=100")
+                .find("new node 12\n12 LoiterFor@"),
             std::string::npos);
   EXPECT_EQ(done("start demo"), "auv1: demo started\n");
-  await("state", "demo running, behavior is node 10/3, 0 faults");
+  await("state", "demo running, behavior is node 12/3, 0 faults");
   const std::string watched = poseidon("watch & sleep 2; kill $!; wait $!").second;
   EXPECT_NE(watched.find(
-                "\nnode 10 LoiterFor running\nnode 10/1 LoiterFor/ForceSuccess running\n"
-                "node 10/2 LoiterFor/Timeout running\nnode 10/3 LoiterFor/LocalLoiter running\n"),
+                "\nnode 12 LoiterFor running\nnode 12/1 LoiterFor/ForceSuccess running\n"
+                "node 12/2 LoiterFor/Timeout running\nnode 12/3 LoiterFor/LocalLoiter running\n"),
             std::string::npos)
       << watched;
 
-  EXPECT_EQ(poseidon("set demo 10/3 radius=15 speed=2").second,
-            "poseidon: auv1: node 10/3 is inside LoiterFor, which stays as it was saved. Set node "
-            "10, which uses it: `poseidon set demo 10 <port=value>`\n");
-  EXPECT_TRUE(done("set demo 10 radius=15").starts_with("auv1: demo is at revision 3, live\n10 "));
+  EXPECT_EQ(poseidon("set demo 12/3 radius=15 speed=2").second,
+            "poseidon: auv1: node 12/3 is inside LoiterFor, which stays as it was saved. Set node "
+            "12, which uses it: `poseidon set demo 12 <port=value>`\n");
+  EXPECT_TRUE(done("set demo 12 radius=15").starts_with("auv1: demo is at revision 3, live\n12 "));
   EXPECT_NE(done("tree demo")
-                .find(" 10/3 LocalLoiter center={north: 2.0, east: 0.0} depth=0.0 radius=15.0\n"),
+                .find(" 12/3 LocalLoiter center={north: 2.0, east: 0.0} depth=0.0 radius=15.0\n"),
             std::string::npos);
   EXPECT_EQ(done("stop"), "auv1: stopped\n");
 }
@@ -434,9 +435,9 @@ TEST_F(CliTest, InsertsOneRevisionOfASubtree) {
   ASSERT_TRUE(std::regex_search(trees, line, std::regex{"LoiterFor@[0-9a-f]{6}"})) << trees;
   const std::string ports = " 'center={north: 2}' depth=0 seconds=1";
   EXPECT_TRUE(
-      done("insert demo 1 end " + line.str() + ports).starts_with("auv1: demo is at revision 2"));
+      done("insert demo 4 end " + line.str() + ports).starts_with("auv1: demo is at revision 2"));
   EXPECT_NE(done("tree demo").find("LocalLoiter center={north: 2.0,"), std::string::npos);
-  EXPECT_NE(poseidon("insert demo 1 end LoiterFor@00000000" + ports)
+  EXPECT_NE(poseidon("insert demo 4 end LoiterFor@00000000" + ports)
                 .second.find("no revision 'LoiterFor@00000000' is saved here"),
             std::string::npos);
 }
@@ -622,7 +623,7 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
   take();
   EXPECT_TRUE(done("--help").starts_with("usage: poseidon"));
   for (const char* wrong :
-       {"", "fly", "start", "stop now", "start hop --now", "set demo 4", "pass"}) {
+       {"", "fly", "start", "stop now", "start hop --now", "set demo 5", "pass"}) {
     const auto [code, printed] = poseidon(wrong);
     EXPECT_EQ(code, 2) << wrong;
     EXPECT_EQ(printed.find("usage: poseidon"), 0);
@@ -655,14 +656,14 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
       {"set hop 1 target={north: 60}", "poseidon: auv1: port 'target' is no value: "},
       {"set hop 1 'target={north: 1}' 'target={east: 2}'",
        "poseidon: auv1: port 'target' is given twice"},
-      {"insert demo 3 end LocalMoveToWaypoint 'target={north: 1}' 'target={east: 2}'",
+      {"insert demo 4 end LocalMoveToWaypoint 'target={north: 1}' 'target={east: 2}'",
        "poseidon: auv1: port 'target' is given twice"},
       {"set slip 1 'target={north: 4}'",
        "poseidon: auv1: port 'target' is not set on this node, so there are no other fields to "
        "keep. "
        "Write every field of marine.LocalPosition2D: north, east\n"},
-      {"set demo 4 'target=$nav.position' && " POSEIDON " set demo 4 'target={north: 4}'",
-       "auv1: demo is at revision 2\n4 LocalMoveToWaypoint depth=5.0 speed=1.5 "
+      {"set demo 5 'target=$nav.position' && " POSEIDON " set demo 5 'target={north: 4}'",
+       "auv1: demo is at revision 2\n5 LocalMoveToWaypoint depth=5.0 speed=1.5 "
        "target=$nav.position\n"
        "poseidon: auv1: port 'target' is bound to $nav.position, so there are no other fields to "
        "keep. "
@@ -672,12 +673,12 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
        "north, "
        "east"},
       {"set hop 9 speed=2", "poseidon: auv1: 'hop' has no node 9. `poseidon tree` has them"},
-      {"insert demo 3 end Within 'band={hi: 2}'",
+      {"insert demo 4 end Within 'band={hi: 2}'",
        "poseidon: auv1: port 'band' holds a field 'hi', not one of example.Band: low, high"},
-      {"insert demo 3 end GlobalMoveToWaypoint depth=0 'target={latitude: 41.5}'",
+      {"insert demo 4 end GlobalMoveToWaypoint depth=0 'target={latitude: 41.5}'",
        "poseidon: auv1: port 'target' field 'longitude' is required"},
-      {"insert demo 3 end Within 'band={low: [}'", "poseidon: auv1: port 'band' is no value: "},
-      {"insert demo 3 end Whitin value=1",
+      {"insert demo 4 end Within 'band={low: [}'", "poseidon: auv1: port 'band' is no value: "},
+      {"insert demo 4 end Whitin value=1",
        "poseidon: auv1: no node type 'Whitin'. `poseidon nodes`"},
       {"insert hop 1 edn Loiter", "poseidon: 'edn' is not a position"},
       {"tree nowhere", "poseidon: auv1: no saved tree is 'nowhere'"},

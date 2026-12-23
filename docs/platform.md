@@ -111,8 +111,10 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
   `autopilot.engaged`. The Core cannot refuse.
 - There is always a way to stop the robot: the operator stops it at the platform, not through the
   tree. The platform halts, reports `autopilot.engaged = false`, and no setpoint moves it.
-- A mission reacts with the `PlatformReady` guard: it fails once the platform has taken control
-  or the battery is down to the mission's `reserve`, and the Core flies the fallback tree.
+- A mission reacts with a guard on `autopilot.engaged` around all of it, as in `demo/mission.yaml`: it
+  fails once the platform has taken control. A guard on `engineering.battery` around the plan, in a
+  `Fallback`, turns it for home.
+  The check `PlatformReady` asks about both, for where there is no child to stop.
   `BatteryAboveReserve` asks about the battery alone, and `InsideDepthBand` about the depth.
   The decorators `Guard`, `GuardAbove` and `GuardBelow` ask about any `bool` or `float` key, and stop their child.
 - A platform must also make itself safe when the Core goes silent. A dead Core calls no Io.
@@ -301,8 +303,9 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   `poseidon-core <mission.yaml> <track.csv> <platform.yaml>` reads it. See `demo/platform.yaml`.
 - The simulator's frontseat override: on a flat battery, or from `stop_at` on, it stops, surfaces
   and reports `autopilot.engaged = false`, whatever the tree commands, for good.
-- To inject a fault, edit the platform file: a small `battery` trips a mission's reserve, and
-  `stop_at` takes the vehicle away from it. See `demo/fault.yaml`.
+- To inject a fault, edit the platform file: a small `battery` turns the demo for home,
+  `stop_at` takes the vehicle away from it, and a low `max_speed` makes it too slow for its time limit.
+  See `demo/fault.yaml` and `demo/slow.yaml`.
 - The file names the Ios that run. With two platform adapters loaded, say the simulator and one
   mounted beside it, name the one to run. A file that names none runs every loaded Io. The Core prints each loaded
   Io that it leaves out.
