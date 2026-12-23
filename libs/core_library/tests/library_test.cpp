@@ -761,8 +761,8 @@ TEST_F(LibraryTest, ARefusedDeleteNamesTheTreeToDeleteFirst) {
 // A mission with edits, on disk while it flies. The start after a crash finds it.
 struct UnsavedTest : LibraryTest {
   // Keeps `trip` with a leg to that x.
-  std::string keep(MissionLibrary& library, int x) const {
-    const std::string use = std::format("type: Leg, ports: {{ to: {{ x: {} }} }}", x);
+  std::string keep(MissionLibrary& library, int spot) const {
+    const std::string use = std::format("type: Leg, ports: {{ to: {{ x: {} }} }}", spot);
     return library.keep_unsaved(from_yaml(mission("trip", use), registry.types()).value());
   }
   // The keys of what the store has, the unsaved ones only.
@@ -814,8 +814,9 @@ TEST_F(UnsavedTest, GoesOnceTheRecordNamesAnother) {
 TEST_F(UnsavedTest, ASaveMakesItATreeOfTheLibraryWhichStaysWhileTheRecordNamesIt) {
   const std::string edited = keep(library, 6);
   library.set_recorded(edited);
-  const auto save = [this](int x) {
-    return library.save(mission("trip", std::format("type: Leg, ports: {{ to: {{ x: {} }} }}", x)))
+  const auto save = [this](int spot) {
+    return library
+        .save(mission("trip", std::format("type: Leg, ports: {{ to: {{ x: {} }} }}", spot)))
         .value();
   };
   EXPECT_EQ(save(6).key(), edited);

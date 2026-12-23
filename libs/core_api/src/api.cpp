@@ -373,7 +373,7 @@ struct ApiSide {
 
   // Tells the library what the restart record names. False if the record is behind: then it may
   // name what flew before, too.
-  bool look_at_record() {
+  [[nodiscard]] bool look_at_record() const {
     const auto named = recorded();
     if (named) {
       library->set_recorded(*named);
@@ -464,14 +464,14 @@ struct ApiSide {
   // Compiled, and synced to disk, here: the tick takes no part in it.
   std::optional<Step<msg::SaveTreeReply>> save(const msg::SaveTreeRequest& request,
                                                msg::SaveTreeReply& reply) {
-    look_at_record();
+    static_cast<void>(look_at_record());
     trees.save(request, reply, api::running(exchange->snapshot()->summary()));
     return std::nullopt;
   }
 
   std::optional<Step<msg::DeleteTreeReply>> remove(const msg::DeleteTreeRequest& request,
                                                    msg::DeleteTreeReply& reply) {
-    look_at_record();
+    static_cast<void>(look_at_record());
     trees.erase(request, reply, api::running(exchange->snapshot()->summary()));
     return std::nullopt;
   }
