@@ -99,7 +99,7 @@ class Depth {
  public:
   explicit Depth(poseidon::Node* node)
       : level_{node, "level", "Leave it out: a surface vehicle has no depth", left_out} {}
-  [[nodiscard]] double climb(const TickContext& ctx, const PlatformSpec& /*spec*/) const {
+  [[nodiscard]] double climb(TickContext& ctx, const PlatformSpec& /*spec*/) const {
     static_cast<void>(level_(ctx));
     return 0;
   }
@@ -111,8 +111,12 @@ class Depth {
 #else
 std::string_view one_of_the_two(const Value& value) {
   const auto level = from_value<Level>(value);
-  if (level.depth.has_value() == level.altitude.has_value()) {
-    return "one of 'depth' and 'altitude', with the other left out or ~";
+  if (level.depth && level.altitude) {
+    return "a 'depth' or an 'altitude', not both: take one away with ~, as in { altitude: 5, "
+           "depth: ~ }";
+  }
+  if (!level.depth && !level.altitude) {
+    return "a 'depth' or an 'altitude'";
   }
   if (level.depth) {
     return std::isfinite(*level.depth) && *level.depth >= 0 ? "" : "a 'depth' of 0 or more";
@@ -132,8 +136,9 @@ class Depth {
         vehicle_altitude_{node, "vehicle_altitude",
                           "How high above the seabed the vehicle is, metres. Only for an altitude",
                           Ref{"nav.altitude"}, real},
-        depth_setpoint_{node, "depth_setpoint", "Metres", Ref{"autopilot.depth"}} {}
-  [[nodiscard]] double climb(const TickContext& ctx, const PlatformSpec& spec) const {
+        depth_setpoint_{node, "depth_setpoint", "Metres", Ref{"autopilot.depth"}},
+        told_shallow_{node} {}
+  [[nodiscard]] double climb(TickContext& ctx, const PlatformSpec& spec) {
     const double deepest = spec.max_depth.value_or(0);
     const double wanted = setpoint(ctx);
     if (wanted > deepest) {
@@ -145,9 +150,15 @@ class Depth {
                    : std::format("a depth of {} m is too deep: this vehicle goes to {} m at most",
                                  wanted, deepest));
     }
-    return std::abs(wanted - vehicle_depth_(ctx));
+    if (wanted < 0 && !*told_shallow_) {
+      ctx.fault(std::format(
+          "the water is shallower than an altitude of {} m: the vehicle drives at the surface",
+          level_(ctx).altitude.value_or(0)));
+      *told_shallow_ = true;
+    }
+    return std::abs(std::max(0.0, wanted) - vehicle_depth_(ctx));
   }
-  void hold(TickContext& ctx) const { depth_setpoint_.set(ctx, setpoint(ctx)); }
+  void hold(TickContext& ctx) const { depth_setpoint_.set(ctx, std::max(0.0, setpoint(ctx))); }
 
  private:
   [[nodiscard]] double setpoint(const TickContext& ctx) const {
@@ -161,13 +172,14 @@ class Depth {
           "an altitude needs 'nav.altitude', which has no value: the seabed is out of the sensor's "
           "range, or this platform does not measure it");
     }
-    return std::max(0.0, vehicle_depth_(ctx) + *above_seabed - level.altitude.value_or(0));
+    return vehicle_depth_(ctx) + *above_seabed - level.altitude.value_or(0);
   }
 
   In<Level> level_;
   In<double> vehicle_depth_;
   In<std::optional<double>> vehicle_altitude_;
   Out<double> depth_setpoint_;
+  State<bool> told_shallow_;
 };
 #endif
 
@@ -221,7 +233,7 @@ class Pilot {
         warned_{node},
         told_too_fast_{node} {}
 
-  [[nodiscard]] Leg leg(const TickContext& ctx, const LocalPosition2D& way) const {
+  [[nodiscard]] Leg leg(TickContext& ctx, const LocalPosition2D& way) {
     return {.range = std::hypot(way.north, way.east),
             .bearing = std::atan2(way.east, way.north),
             .climb = depth_.climb(ctx, spec_(ctx))};

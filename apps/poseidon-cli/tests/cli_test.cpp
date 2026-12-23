@@ -302,8 +302,7 @@ TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
             "speed=$nav.speed "
             "target={north: 4.0, east: 0.0}\n");
   EXPECT_NE(poseidon("set slip 1 'level={altitude: 5}'")
-                .second.find("port 'level' must be one of 'depth' and 'altitude', with the other "
-                             "left out or ~"),
+                .second.find("port 'level' must be a 'depth' or an 'altitude', not both"),
             std::string::npos);
   EXPECT_NE(
       done("set slip 1 'level={altitude: 5, depth: ~}'").find(" level={depth: ~, altitude: 5.0} "),

@@ -485,11 +485,12 @@ TEST_F(Behaviors, ALevelThatIsNoneOrBothIsRefusedBeforeTheFlight) {
     const auto tree = compile({.name = "level", .keys = {}, .root = node}, registry);
     return tree ? std::vector<std::string>{} : tree.error();
   };
-  const std::vector<std::string> one{
-      port + "must be one of 'depth' and 'altitude', with the other left out or ~"};
   EXPECT_EQ(errors({}), std::vector<std::string>{port + "is required"});
-  EXPECT_EQ(errors({{"level", Record{}}}), one);
-  EXPECT_EQ(errors({{"level", Level{.depth = 5, .altitude = 5}}}), one);
+  EXPECT_EQ(errors({{"level", Record{}}}),
+            std::vector<std::string>{port + "must be a 'depth' or an 'altitude'"});
+  EXPECT_EQ(errors({{"level", Level{.depth = 5, .altitude = 5}}}),
+            std::vector<std::string>{port + "must be a 'depth' or an 'altitude', not both: take "
+                                            "one away with ~, as in { altitude: 5, depth: ~ }"});
   EXPECT_EQ(errors({{"level", Level{.altitude = 0}}}),
             std::vector<std::string>{port + "must be an 'altitude' above 0"});
 }

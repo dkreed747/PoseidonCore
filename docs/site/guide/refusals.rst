@@ -41,8 +41,11 @@ It says                                 Do
                                         After ``There is`` are types with a longer name: ``MoveToWaypoint`` is
                                         now ``LocalMoveToWaypoint``, or ``GlobalMoveToWaypoint``
 ``no port``, ``is required``            One mistake often gives both: here ``levl`` for ``level``. Older
-                                        missions have ``depth: 5``, which is now ``level: { depth: 5 }``
-``one of 'depth' and 'altitude'``       A ``level`` is a depth or an altitude, not both and not neither. With
+                                        missions have ``depth: 5``, which is now ``level: { depth: 5 }``. In a
+                                        subtree, an input of its own for the depth becomes a
+                                        ``marine.Level``, passed on as ``level: $level``: a number cannot be
+                                        put into ``{ depth: $down }``
+``a 'depth' or an 'altitude'``          A ``level`` is one of the two, not both and not neither. With
                                         ``poseidon set``, take the old one away: ``'level={altitude: 5,
                                         depth: ~}'``
 ``field 'longitude' is required``       A place in degrees has both, ``latitude`` and ``longitude``
@@ -113,6 +116,8 @@ It says                                         Do
                                                 turned to its ``yaw``, and it drives back. Give
                                                 ``MoveToWaypoint`` a wider ``radius`` or less ``speed``,
                                                 and a ``Timeout``
+``the water is shallower than an altitude``     A warning. The vehicle drives at the surface, and that counts
+                                                as there. Give a smaller ``altitude``
 ``a speed of 5 m/s is too fast``                A warning. The vehicle drives at its top speed, which the
                                                 line says
 ``the vehicle cannot turn tight enough``        A warning. Give ``Loiter`` a larger ``radius``

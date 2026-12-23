@@ -81,7 +81,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 | `nav.position` | marine.LocalPosition2D | up | Where the vehicle is |
 | `nav.geo_position` | marine.GeoPosition2D | up | The same place on the Earth. Shared with the other robots |
 | `nav.depth` | float | up | How deep it is. UUV only |
-| `nav.altitude` | float | up | How high above the seabed. UUV only. A platform that cannot tell, or is out of its sensor's range, leaves it out |
+| `nav.altitude` | float | up | How high above the seabed. UUV only. An Io always declares it, and pushes nothing while it cannot tell, such as out of its sensor's range |
 | `nav.yaw` | float | up | Where the vehicle points, radians |
 | `nav.speed` | float | up | Speed over ground |
 | `nav.current` | marine.Velocity2D | up | How the water moves. A platform that cannot tell leaves it out |
@@ -285,8 +285,9 @@ With `level: { altitude: 5 }` a behavior commands `autopilot.depth`, worked out 
 | --- | --- |
 | `nav.altitude` has no value, from the start or for 1 s on the way: out of the sensor's range, or not measured | The behavior fails: `an altitude needs 'nav.altitude', which has no value: ...` |
 | The seabed falls away until the altitude is below `max_depth` | It fails: `an altitude of 5 m is 55.0 m deep here: this vehicle goes to 50 m at most` |
-| The water is shallower than the altitude | It drives at the surface, and that counts as there |
+| The water is shallower than the altitude | It drives at the surface, and that counts as there. One fault in a run says so |
 
+- At the surface the seabed can be out of range. Then dive with a leg at a depth first.
 - To go on without the seabed, put the leg in a `Fallback`, with the same leg at a depth behind it.
 - A fallback tree gives a depth. After a restart the Core does not wait for `nav.altitude`, so an altitude there
   can fail in its first tick.

@@ -12,7 +12,7 @@ root:
     - type: LocalMoveToWaypoint
       ports: { target: { north: 40 }, level: { depth: 3m }, speed: 0 }
     - type: LocalMoveToWaypoint
-      ports: { target: { north: 40 }, level: $nav.dept }
+      ports: { target: { north: 40 }, level: { depth: 3 }, speed: $nav.sped }
     - type: LocalMoveToWaypoint
       ports: { target: $nav.depth, level: { depth: 3 } }
     - type: Timeout

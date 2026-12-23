@@ -76,7 +76,7 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | A track of a key with an optional field, such as a contact's course | Taken: an empty cell while the field holds nothing. You had confirmed that a track refuses every optional (ADR 0016, S23), but then no contact could be recorded any more | A contact cannot be listed under `track` |
 | A HoloOcean bridge and adapter of different versions | Neither understands the other: the first word of each datagram is the wire's version, now `v2`. Both say so | Take the old wire as well, and convert |
 | How near a waypoint's `yaw` counts as facing it | Within 0.1 radians, about 6 degrees. No port for it, as for depth | A port `yaw_tolerance` |
-| Water shallower than the `altitude` a leg asks for | The vehicle drives at the surface, and that counts as there | The leg fails |
+| Water shallower than the `altitude` a leg asks for | The vehicle drives at the surface with one fault in a run, and that counts as there | The leg fails |
 | The height above the seabed is lost, or the seabed is deeper than the vehicle can follow | The leg fails, and says why. The tree decides what then | Hold the last depth, and warn |
 | The simulator's seabed | None unless `seabed` is set, then flat, and it reports `nav.altitude` at any distance | A sensor's range, and a slope |
 | A vehicle that leaves the radius before it has turned to its `yaw` | It drives back as often as it takes, with one fault in a run that says to widen the radius. A `Timeout` ends it | The leg fails after a number of tries |

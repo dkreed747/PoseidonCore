@@ -89,11 +89,13 @@ A ``Global`` node takes a place as latitude and longitude, and a ``Local`` one a
 ``Global`` one needs a platform that knows where on the Earth it is. The simulator does when its platform
 file has a ``geo_origin``.
 
-A ``level`` is ``{ depth: 5 }``, metres down from the surface, or ``{ altitude: 5 }``, metres up from the seabed.
-It is one of the two, and only a surface vehicle leaves it out. At an altitude the vehicle follows the seabed
-below it. The leg fails where the platform cannot tell how far that is, and in water shallower than the
-altitude the vehicle drives at the surface. The simulator has a seabed when its platform file has a
-``seabed``. The one of this guide is 30 m down, so this mission dives to 10 m, and then to 25 m:
+A ``level`` is ``{ depth: 5 }``, metres down from the surface, or ``{ altitude: 5 }``, metres up from the
+seabed. It is one of the two, and only a surface vehicle leaves it out. At an altitude the vehicle follows the
+seabed below it. The leg fails where the platform cannot tell how far that is, and in water shallower than the
+altitude the vehicle drives at the surface, and warns. At the surface the seabed can be out of the sensor's
+range, and an altitude then fails at once: dive with a leg at a ``depth`` first. The simulator has a seabed
+when its platform file has a ``seabed``. The one of this guide is 30 m down, so this mission dives to 10 m,
+and then to 25 m:
 
 .. literalinclude:: ../../../demo/guide/altitude.yaml
    :language: yaml

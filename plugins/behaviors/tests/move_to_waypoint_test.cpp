@@ -86,6 +86,9 @@ TEST_F(MoveToWaypointNode, AnAltitudeAboveTheSurfaceIsTheSurface) {
   node.set("vehicle_depth", 0);
   node.set("vehicle_altitude", 12);
   EXPECT_EQ(node.tick(), Status::Success);
+  EXPECT_EQ(node.faults(),
+            std::vector<std::string>{"the water is shallower than an altitude of 20 m: the vehicle "
+                                     "drives at the surface"});
 }
 
 TEST_F(MoveToWaypointNode, AnAltitudeFailsOnceTheSeabedIsOutOfRange) {
@@ -114,10 +117,10 @@ TEST_F(MoveToWaypointNode, AnAltitudeFailsWhereTheSeabedIsTooDeepToFollow) {
 
 TEST_F(MoveToWaypointNode, ALevelIsOneOfTheTwo) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
-  EXPECT_EQ(one_of_the_two(Value{Level{}}),
-            "one of 'depth' and 'altitude', with the other left out or ~");
+  EXPECT_EQ(one_of_the_two(Value{Level{}}), "a 'depth' or an 'altitude'");
   EXPECT_EQ(one_of_the_two(Value{Level{.depth = 5, .altitude = 5}}),
-            "one of 'depth' and 'altitude', with the other left out or ~");
+            "a 'depth' or an 'altitude', not both: take one away with ~, as in { altitude: 5, "
+            "depth: ~ }");
   EXPECT_EQ(one_of_the_two(Value{Level{.depth = -1}}), "a 'depth' of 0 or more");
   EXPECT_EQ(one_of_the_two(Value{Level{.altitude = 0}}), "an 'altitude' above 0");
   EXPECT_NE(one_of_the_two(Value{Level{.altitude = nan}}), "");
