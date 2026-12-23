@@ -207,6 +207,44 @@ the vehicle then, and what it does is up to its platform.
    This is no emergency stop: that is the platform's. If ``stop`` says that it is **not confirmed**, the
    robot may still be flying. Stop it at its platform.
 
+See why a mission failed
+------------------------
+
+The Core always keeps the last minute before a mission fails. To see one, fly a mission whose guard asks
+for more battery than there is:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: guarded
+   :end-before: # docs: end guarded
+
+``state`` soon says that it failed, and that the fallback tree is flying. Now look back:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: failure
+   :end-before: # docs: end failure
+
+It prints every node that changed, with the seconds before the failure, and what its ports held at
+that moment. Look for the failure at 0.0 s that has ports. The ones without, such as a ``Sequence``, only
+pass it on:
+
+.. code-block:: text
+
+      0.0 s  node 2 PlatformReady failure
+               reserve=1.0
+               engaged=true  ($autopilot.engaged)
+               battery=0.9999733332332222  ($engineering.battery)
+
+- In brackets is the key that the port reads or writes, with its age where the value is not of that tick.
+- A ``?`` stands for a key that had no value then. A node that needs one fails without it.
+  It also stands for a key that the node writes too, as what it read is then not known.
+- ``poseidon failure --ticks=20`` prints only the last 20 ticks, two seconds.
+- A node that failed in the tick before too is not repeated. So under a ``Retry`` the condition stands where it
+  first failed, and ``--ticks=1`` prints it at the end.
+
+The record stays until the next mission fails or the Core ends. A stop is no failure.
+
 When the Core is killed
 -----------------------
 
