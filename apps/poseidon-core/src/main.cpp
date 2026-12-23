@@ -16,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -138,10 +139,21 @@ T setting(const Settings::value_type& entry, const Type& type) {
   return std::get<T>(*fitted);
 }
 
-// Every setting the `core` map may hold.
-constexpr std::array<std::string_view, 12> kCoreSettings{
-    "authority", "id",      "name",  "fallback", "max_seconds", "watchdog_seconds",
-    "state",     "restart", "track", "plugins",  "real_time",   "number"};
+enum class UsedBy : std::uint8_t { Both, Served, Headless };
+
+constexpr std::array<std::pair<std::string_view, UsedBy>, 12> kCoreSettings{
+    {{"authority", UsedBy::Served},
+     {"id", UsedBy::Served},
+     {"name", UsedBy::Served},
+     {"number", UsedBy::Served},
+     {"state", UsedBy::Served},
+     {"restart", UsedBy::Served},
+     {"fallback", UsedBy::Both},
+     {"max_seconds", UsedBy::Both},
+     {"watchdog_seconds", UsedBy::Both},
+     {"plugins", UsedBy::Both},
+     {"track", UsedBy::Headless},
+     {"real_time", UsedBy::Headless}}};
 
 // The configuration file: the settings of each Io under its name, the Core's under `core`, and
 // those of each link, by the name the file gives it, under `links`.
@@ -153,7 +165,7 @@ struct Config {
     ios.erase("core");
     ios.erase("links");
     for (const auto& entry : core) {
-      if (!std::ranges::contains(kCoreSettings, entry.first)) {
+      if (!std::ranges::contains(kCoreSettings | std::views::keys, entry.first)) {
         throw std::runtime_error("unknown core setting '" + entry.first + "'");
       }
     }
@@ -165,19 +177,20 @@ struct Config {
 
 // The links of the platform file, which speak from now on.
 Team team(const Registry& registry, const Config& config, const Identity& identity) {
+  const auto found = config.core.find("number");
+  const bool numbered = found != config.core.end();
   std::int64_t number = 0;
-  if (const auto found = config.core.find("number"); found != config.core.end()) {
-    number = setting<std::int64_t>(*found, Type::Int);
-  }
-  constexpr std::int64_t kMost = 254;
-  const std::int64_t least = config.links.empty() ? 0 : 1;
-  if (number < least || number > kMost) {
-    throw std::runtime_error(
-        "links need the core setting 'number', from 1 to 254 and another one for each robot");
-  }
   Id mine;
   if (!config.links.empty()) {
+    constexpr std::int64_t kMost = 254;
+    number = numbered ? setting<std::int64_t>(*found, Type::Int) : 0;
+    if (number < 1 || number > kMost) {
+      throw std::runtime_error(
+          "links need the core setting 'number', from 1 to 254 and another one for each robot");
+    }
     mine = setting<Id>(*config.core.find("id"), Type::Id);
+  } else if (numbered) {
+    std::cerr << "the core setting 'number' does nothing without 'links'\n";
   }
   return {registry,
           config.links,
@@ -279,7 +292,12 @@ Fallback configure(Engine& engine, const Config& config, const Registry& registr
       fallback.tree = checked(compile(fallback.def, registry), file);
       engine.set_fallback(fallback.tree);
     } else if (entry.first == "max_seconds") {
-      engine.set_time_limit(setting<double>(entry, Type::Float));
+      const auto limit = setting<double>(entry, Type::Float);
+      const bool ends = limit > 0;
+      if (!ends) {
+        throw std::runtime_error("core setting 'max_seconds' must be above 0");
+      }
+      engine.set_time_limit(limit);
     }
   }
   return fallback;
@@ -472,6 +490,20 @@ std::string joined(const std::vector<std::string>& names) {
     text += (text.empty() ? "'" : ", '") + name + "'";
   }
   return text;
+}
+
+void name_unused_settings(const Config& config, UsedBy way) {
+  std::vector<std::string> unused;
+  for (const auto& [name, used_by] : kCoreSettings) {
+    if (used_by != UsedBy::Both && used_by != way && config.core.contains(name)) {
+      unused.emplace_back(name);
+    }
+  }
+  if (!unused.empty()) {
+    std::cerr << "core settings that do nothing in a "
+              << (way == UsedBy::Served ? "Core that serves the API: " : "headless flight: ")
+              << joined(unused) << '\n';
+  }
 }
 
 // Flies the fallback tree for the mission that a restart interrupted, unless its count could not be
@@ -950,10 +982,12 @@ int main(int argc, char** argv) {
                                 ? load_library(saved, registry, refused_files)
                                 : Library{};
     if (paths.size() == 1) {
+      name_unused_settings(config, UsedBy::Served);
       serve(registry, library, refused_files, config, paths[0]);
       return 0;
     }
     if (!paths.empty()) {
+      name_unused_settings(config, UsedBy::Headless);
       return fly(registry, library, config, paths) ? 0 : 1;
     }
     warn_unprovided(registry);
