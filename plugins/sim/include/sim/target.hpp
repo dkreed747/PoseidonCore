@@ -32,7 +32,7 @@ class Track {
 
   struct Point {
     marine::GeoPosition2D position;
-    double course = 0;  // degrees true
+    double course = 0;  // radians
     double speed = 0;   // m/s
   };
   // Where it is `elapsed` seconds after it set out. Not earlier than the last time asked for.
@@ -47,7 +47,7 @@ class Track {
   std::mt19937_64 random_;
   marine::LocalPosition2D from_;  // where the present leg began, metres from the center
   double began_ = 0;              // and when
-  double course_ = 0;             // degrees true
+  double course_ = 0;             // radians
 };
 
 // Sees the target nearer than `range` metres, over the ground, and reports it as it is, without
