@@ -34,7 +34,8 @@
 #include "poseidon/core/engine/terminal.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/library.hpp"
-#include "poseidon/core/restart_record.hpp"
+#include "poseidon/core/saved_files.hpp"
+#include "poseidon/core/saved_state.hpp"
 #include "poseidon/core/team/team.hpp"
 #include "poseidon/core/yaml.hpp"
 #include "poseidon/version.hpp"
@@ -285,16 +286,6 @@ Fallback configure(Engine& engine, const Config& config, const Registry& registr
   return fallback;
 }
 
-// Ends the process when the tick thread stops ticking, or the API's thread stops serving. A node or
-// an output that blocks would otherwise leave a Core that commands nothing and stops for nobody,
-// while it still looks alive. The abort hands over to what can act: the platform's command timeout
-// and the container's restart policy. It looks twice, half the limit apart, so a process that was
-// itself suspended and has just woken is not taken for a hung tick: the abort comes 1 to 1.5 limits
-// after the last tick. The API's thread has five times as long: it waits for the disk, which may be
-// slow, and the mission flies on and can be stopped without it. A Core that closes has as long too:
-// it waits for the same disk, and for each Io to let go of its device. Make it before the engine.
-// It then waits for the first tick, so a slow start is not a hang, and it still watches while the
-// engine stops its nodes on the way out.
 class Watchdog {
  public:
   // `config` may set the limit, in seconds without a tick, as the core setting `watchdog_seconds`.
@@ -319,7 +310,7 @@ class Watchdog {
  private:
   static constexpr double kLeast = 5 * kTickSeconds;  // a look must span several ticks
   static constexpr double kMost = 3600;
-  static constexpr int kDiskLooks = 10;  // for whoever may wait for the disk
+  static constexpr int kDiskLooks = 10;
 
   void watch(const std::stop_token& stop) const {
     std::mutex mutex;
@@ -504,12 +495,12 @@ Aftermath fall_back(Engine& engine, Api& api, const Mission& left, bool counted)
   return {.waiting = {}, .idle = idle.empty() ? "" : note};
 }
 
-void fall_back_once_it_has_telemetry(Engine& engine, Api& api, RestartRecord& record,
+void fall_back_once_it_has_telemetry(Engine& engine, Api& api, SavedState& state,
                                      const Tree& fallback, Aftermath& after) {
   const std::vector<std::string> missing = engine.required_telemetry_without_value(fallback);
-  if (missing.empty() || record.failing() ||
+  if (missing.empty() || state.behind() ||
       std::chrono::steady_clock::now() >= after.flies_without_telemetry_at) {
-    after = fall_back(engine, api, Mission{after.waiting}, !record.failing());
+    after = fall_back(engine, api, Mission{after.waiting}, !state.behind());
   } else if (missing != after.telemetry_said_to_be_missing) {
     const bool waits = true;
     const std::string note = restart_note(
@@ -531,10 +522,10 @@ void fall_back_once_it_has_telemetry(Engine& engine, Api& api, RestartRecord& re
 // or cannot count its restarts. Nothing else limits them: the container's restart policy has no
 // end. So the count is on file before the fallback tree's nodes are made, as one whose constructor
 // ends the Core must run out of restarts too.
-Aftermath recover(Engine& engine, Api& api, RestartRecord& record, const Tree& fallback, bool wait,
+Aftermath recover(Engine& engine, Api& api, SavedState& state, const Tree& fallback, bool wait,
                   std::chrono::duration<double> patience) {
-  std::string note = record.note();
-  Mission left = record.found();
+  std::string note = state.idle_since();
+  Mission left = state.interrupted();
   if (note.empty()) {
     if (left.name.empty()) {
       return {};
@@ -542,7 +533,7 @@ Aftermath recover(Engine& engine, Api& api, RestartRecord& record, const Tree& f
     ++left.restarts;
     if (wait) {
       note = restart_note(left, "the core setting 'restart' is idle" + std::string{kStaysIdle});
-    } else if (left.restarts > RestartRecord::kMostRestarts) {
+    } else if (left.restarts > SavedState::kMostRestarts) {
       note = restart_note(
           left, std::format("that is restart {} in a row, with less than an hour up between them{}",
                             left.restarts, kStaysIdle));
@@ -552,12 +543,12 @@ Aftermath recover(Engine& engine, Api& api, RestartRecord& record, const Tree& f
     report(engine, api, note);
     return {.waiting = {}, .idle = note};
   }
-  record.keep(left, 0);
+  state.keep(left, 0);
   Aftermath after{
       .waiting = left,
       .idle = {},
       .flies_without_telemetry_at = std::chrono::steady_clock::now() + kLongestWaitForTelemetry};
-  if (!record.settle(patience)) {
+  if (!state.settle(patience)) {
     report(engine, api,
            restart_note(left,
                         "the fallback tree waits until the 'state' folder has the count of "
@@ -565,13 +556,13 @@ Aftermath recover(Engine& engine, Api& api, RestartRecord& record, const Tree& f
                         "ends the wait"),
            /*waits=*/true);
   } else {
-    fall_back_once_it_has_telemetry(engine, api, record, fallback, after);
+    fall_back_once_it_has_telemetry(engine, api, state, fallback, after);
   }
   return after;
 }
 
 // Goes on from there before each tick. `stopped`: a stop came since the last one.
-void go_on(Engine& engine, Api& api, RestartRecord& record, const Tree& fallback, Aftermath& after,
+void go_on(Engine& engine, Api& api, SavedState& state, const Tree& fallback, Aftermath& after,
            bool stopped) {
   if (engine.active()) {
     after = {};  // the fallback tree, or somebody's mission
@@ -582,8 +573,8 @@ void go_on(Engine& engine, Api& api, RestartRecord& record, const Tree& fallback
     std::cerr << note << '\n';
     api.set_restart_note(note, /*waits=*/false);
     after = {};
-  } else if (record.settle(std::chrono::seconds{0})) {
-    fall_back_once_it_has_telemetry(engine, api, record, fallback, after);
+  } else if (state.settle(std::chrono::seconds{0})) {
+    fall_back_once_it_has_telemetry(engine, api, state, fallback, after);
   }
 }
 
@@ -852,7 +843,7 @@ void serve(const Registry& loaded, const Library& library,
     saved.emplace(*folder);
   }
   const bool wait = waits(config);
-  RestartRecord record{folder ? *folder / "interrupted" : std::filesystem::path{}};
+  SavedState state{folder.value_or(std::filesystem::path{})};
   MissionLibrary missions{registry, library, saved ? &*saved : nullptr, refused_files};
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
@@ -867,12 +858,12 @@ void serve(const Registry& loaded, const Library& library,
           fallback,
           watchdog.limit(),
           [&watchdog] { watchdog.beat_api(); },
-          [&record, patience] { record.settle(patience); }};
+          [&state, patience] { state.settle(patience); }};
   watchdog.beat();  // from here a start that hangs, in a link or a fallback node, is ended
   Team links = team(registry, config, identity);
   engine.set_peers(peers_of(links));
   watchdog.beat();
-  Aftermath after = recover(engine, api, record, fallback, wait, patience);
+  Aftermath after = recover(engine, api, state, fallback, wait, patience);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
@@ -880,9 +871,9 @@ void serve(const Registry& loaded, const Library& library,
   double now = 0;
   const auto put_on_record = [&] {
     if (after.idle.empty()) {
-      record.keep(engine.mission(), now);
+      state.keep(engine.mission(), now);
     } else {
-      record.keep_idle(after.idle);
+      state.keep_idle(after.idle);
     }
   };
   bool started = false;
@@ -890,14 +881,14 @@ void serve(const Registry& loaded, const Library& library,
   while (!g_ended) {
     clock.wait();
     watchdog.beat();
-    go_on(engine, api, record, fallback, after, api.apply(engine));
+    go_on(engine, api, state, fallback, after, api.apply(engine));
     now = clock.now();
     engine.tick(now);
     share(links, engine, happened);
     if (after.waiting.name.empty()) {
       put_on_record();
     }
-    if (record.failing() != behind) {
+    if (state.behind() != behind) {
       behind = !behind;
       const std::string what =
           behind ? "cannot write the restart record in the 'state' folder, or not in time. The "
