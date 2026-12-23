@@ -266,8 +266,11 @@ flowchart LR
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
 - A Core that a restart left idle is idle after further restarts too, until a mission starts.
   `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`
-- A disk that hangs or refuses the count of restarts keeps no tree from flying after a restart. The
-  Core tries for a second at most. `RestartTest.FliesTheFallbackTreeWhileTheDiskHangs`,
+- A disk that hangs in the write of the count of restarts, or refuses it, keeps no tree from flying
+  after a restart. The Core tries for a second at most, and then has all of `watchdog_seconds` to make
+  the tree. One that hangs when the record is read keeps the Core from starting (ADR 0014, row 17a).
+  `poseidon_core_makes_a_slow_fallback_tree_on_a_hung_disk`,
+  `RestartTest.FliesTheFallbackTreeWhileTheDiskHangs`,
   `RestartTest.FliesTheFallbackTreeAtEachRestartWhileTheDiskRefusesTheCount`
 - After a restart the fallback tree waits for the telemetry that its required inputs read, 10 s at
   most. A stop ends the wait. `EngineTest.NamesTheTelemetryATreeRequiresThatHasNoValue`,

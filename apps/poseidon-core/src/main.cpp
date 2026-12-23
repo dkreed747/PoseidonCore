@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -520,7 +521,7 @@ void fall_back_once_it_has_telemetry(Engine& engine, Api& api, const Tree& fallb
 }
 
 Aftermath recover(Engine& engine, Api& api, SavedState& state, const Tree& fallback, bool wait,
-                  std::chrono::duration<double> patience) {
+                  const std::function<void()>& settle) {
   Mission left = state.interrupted();
   if (left.name.empty()) {
     return {};
@@ -542,7 +543,7 @@ Aftermath recover(Engine& engine, Api& api, SavedState& state, const Tree& fallb
     return stay_idle(engine, api, left, "it wants no fallback tree");
   }
   state.keep(left, 0);
-  state.settle(patience);
+  settle();
   Aftermath after{
       .waiting = left,
       .idle = {},
@@ -824,7 +825,10 @@ void serve(const Registry& loaded, const Library& library,
   Team links = team(registry, config, identity);
   engine.set_peers(peers_of(links));
   watchdog.beat();
-  Aftermath after = recover(engine, api, state, fallback, wait, patience);
+  Aftermath after = recover(engine, api, state, fallback, wait, [&] {
+    state.settle(patience);
+    watchdog.beat();
+  });
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;

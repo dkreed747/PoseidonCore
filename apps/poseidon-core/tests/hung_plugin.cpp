@@ -121,6 +121,12 @@ class NeedsAwake : public poseidon::Action {
   poseidon::In<bool> awake_{this, "awake", "", poseidon::Ref{"example.awake"}};
 };
 
+class SlowToMake : public poseidon::Condition {
+ public:
+  SlowToMake() { std::this_thread::sleep_for(std::chrono::milliseconds{1500}); }
+  bool evaluate(poseidon::TickContext& /*ctx*/) override { return true; }
+};
+
 class Unmakeable : public poseidon::Condition {
  public:
   Unmakeable() { std::abort(); }
@@ -137,6 +143,11 @@ class Mislabelled : public poseidon::Condition {
 }  // namespace
 
 POSEIDON_PLUGIN(registry) {
+  registry.add({.name = "SlowToMake",
+                .kind = poseidon::Kind::Condition,
+                .description = "Takes 1.5 s to be made.",
+                .ports = {},
+                .make = poseidon::make<SlowToMake>});
   registry.add({.name = "Unmakeable",
                 .kind = poseidon::Kind::Condition,
                 .description = "Ends the process when it is made.",
