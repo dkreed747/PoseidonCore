@@ -30,7 +30,7 @@ Key level(double max_age_s = 5) {
   return shared(telemetry("example.level", Type::Float, "", max_age_s));
 }
 
-std::vector<Key> five(Type type) {
+std::vector<Key> five(const Type& type) {
   std::vector<Key> keys;
   for (const std::string name : {"a", "b", "c", "d", "e"}) {
     keys.push_back(shared(telemetry(name, type, "")));

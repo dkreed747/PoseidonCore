@@ -79,7 +79,7 @@ class Roster {
   };
 
   void take(const ValueId& whose, const Item& item, double sent);
-  static bool is_newer(Robot& robot, const ValueId& whose, double written, double sent);
+  static bool is_newer(Robot& robot, std::uint8_t topic, const Stamp& now, double sent);
   bool is_another(std::uint8_t number, Robot& robot, const Who& who);
   void match(std::uint8_t number, Robot& robot, const std::vector<Topic>& topics);
   void say_who_is_there_instead_of(const std::string& role);

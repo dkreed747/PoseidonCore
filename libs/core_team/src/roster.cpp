@@ -119,10 +119,10 @@ void Roster::take(const ValueId& whose, const Item& item, double sent) {
   if (robot.number_is_shared) {
     return;
   }
-  const double written = sent - age_of(item.age);
+  const Stamp now{.sequence = whose.sequence, .written = sent - age_of(item.age)};
   if (whose.topic == kWhoTopic) {
     auto who = decode_who(item.content);
-    if (who && !is_another(whose.source, robot, *who) && is_newer(robot, whose, written, sent) &&
+    if (who && !is_another(whose.source, robot, *who) && is_newer(robot, whose.topic, now, sent) &&
         robot.who != who) {
       log_(std::format("robot {} is {}{}", whose.source, who->name,
                        who->role.empty() ? "" : ", with the role " + who->role));
@@ -130,7 +130,7 @@ void Roster::take(const ValueId& whose, const Item& item, double sent) {
     }
   } else if (whose.topic == kTopicsTopic) {
     const auto topics = decode_topics(item.content);
-    if (topics && is_newer(robot, whose, written, sent)) {
+    if (topics && is_newer(robot, whose.topic, now, sent)) {
       match(whose.source, robot, *topics);
     }
   } else if (const auto known = robot.topics.find(whose.topic); known != robot.topics.end()) {
@@ -139,7 +139,7 @@ void Roster::take(const ValueId& whose, const Item& item, double sent) {
       return;
     }
     Last& last = robot.values[known->second];
-    if (is_newer(robot, whose, written, sent)) {
+    if (is_newer(robot, whose.topic, now, sent)) {
       last.arrival = ++arrivals_;
       last.value = std::make_shared<const Stored>(*std::move(value));
     }
@@ -147,9 +147,8 @@ void Roster::take(const ValueId& whose, const Item& item, double sent) {
   }
 }
 
-bool Roster::is_newer(Robot& robot, const ValueId& whose, double written, double sent) {
-  const Stamp now{.sequence = whose.sequence, .written = written};
-  const auto [found, first] = robot.stamps.try_emplace(whose.topic, now);
+bool Roster::is_newer(Robot& robot, std::uint8_t topic, const Stamp& now, double sent) {
+  const auto [found, first] = robot.stamps.try_emplace(topic, now);
   Stamp& last = found->second;
   const auto copy = [sent](const Stamp& stamp) {
     return Copy{.age = sent - stamp.written, .sequence = stamp.sequence};
