@@ -73,26 +73,24 @@ std::exception_ptr error_of(const std::function<void()>& run) {
 
 SavedState::SavedState(const std::filesystem::path& folder, Seconds patience,
                        std::uint64_t bytes_kept_free)
-    : file_{folder.empty() ? std::filesystem::path{} : folder / "interrupted"},
-      starts_file_{folder / "starts"},
-      patience_{patience},
-      files_{folder, bytes_kept_free} {
-  if (file_.empty()) {
+    : patience_{patience}, files_{folder, bytes_kept_free} {
+  if (folder.empty()) {
     return;
   }
+  flying_.file = folder / "interrupted";
+  starts_.file = folder / "starts";
   read_interrupted();
-  read_starts();
   read_names();
   thread_ = std::jthread{[this](const std::stop_token& ended) { thread_main(ended); }};
 }
 
 void SavedState::read_interrupted() {
   std::error_code unseen;
-  if (!std::filesystem::exists(file_, unseen)) {
+  if (!std::filesystem::exists(flying_.file, unseen)) {
     return;
   }
   std::ostringstream text;
-  text << std::ifstream{file_}.rdbuf();
+  text << std::ifstream{flying_.file}.rdbuf();
   flying_.text = std::move(text).str();
   if (flying_.text.starts_with(kIdle)) {
     idle_since_ = flying_.text.substr(kIdle.size());
@@ -111,19 +109,11 @@ void SavedState::read_interrupted() {
   interrupted_.hash = mission->hash;
 }
 
-void SavedState::read_starts() {
-  if (!(std::ifstream{starts_file_} >> starts_)) {
-    starts_ = 0;
-  }
-}
-
 std::uint64_t SavedState::count_start() {
-  const std::uint64_t start = starts_ + 1;
-  {
-    const std::scoped_lock lock{mutex_};
-    uncounted_start_ = std::format("{}\n", start);
-  }
-  changed_.notify_all();
+  std::uint64_t start = 0;
+  std::ifstream{starts_.file} >> start;
+  ++start;
+  keep(starts_, std::format("{}\n", start));
   return start;
 }
 
@@ -132,22 +122,22 @@ void SavedState::keep(Mission flying, double uptime) {
     flying.restarts = 0;
   }
   const Revision revision{.name = flying.name, .hash = flying.hash};
-  keep(flying.name.empty() ? "" : std::format("{} {}\n", flying.restarts, revision.key()));
+  keep(flying_, flying.name.empty() ? "" : std::format("{} {}\n", flying.restarts, revision.key()));
 }
 
-void SavedState::keep_idle(const std::string& why) { keep(std::string{kIdle} + why); }
+void SavedState::keep_idle(const std::string& why) { keep(flying_, std::string{kIdle} + why); }
 
-void SavedState::keep(std::string text) {
-  if (file_.empty()) {
+void SavedState::keep(Kept& kept, std::string text) {
+  if (kept.file.empty()) {
     return;
   }
   {
     const std::scoped_lock lock{mutex_};
-    if (text == flying_.text) {
+    if (text == kept.text) {
       return;
     }
-    flying_.text = std::move(text);
-    ++flying_.changes;
+    kept.text = std::move(text);
+    ++kept.changes;
   }
   changed_.notify_all();
 }
@@ -164,7 +154,7 @@ bool SavedState::settle(Seconds patience) {
 
 bool SavedState::behind() {
   const std::scoped_lock lock{mutex_};
-  return flying_.behind || start_failed_;
+  return flying_.behind || starts_.behind;
 }
 
 void SavedState::read_names() {
@@ -322,19 +312,19 @@ void SavedState::ask(std::string_view slow, Job wanted) {
 
 void SavedState::thread_main(const std::stop_token& ended) {
   const auto waits = [this] {
-    return flying_.tried != flying_.changes || (job_ != nullptr && !job_->done) ||
-           (!uncounted_start_.empty() && !start_failed_);
+    return flying_.tried != flying_.changes || starts_.tried != starts_.changes ||
+           (job_ != nullptr && !job_->done);
   };
   Lock lock{mutex_};
   while (true) {
-    if (flying_.behind || start_failed_) {
+    if (flying_.behind || starts_.behind) {
       changed_.wait_for(lock, ended, kRetry, waits);
     } else if (!changed_.wait(lock, ended, waits)) {
       return;
     }
     const bool last = ended.stop_requested();
-    thread_count_start(lock);
-    thread_write_flying(lock);
+    thread_write(lock, starts_);
+    thread_write(lock, flying_);
     thread_do_job(lock);
     if (last) {
       return;
@@ -342,31 +332,17 @@ void SavedState::thread_main(const std::stop_token& ended) {
   }
 }
 
-void SavedState::thread_count_start(Lock& lock) {
-  if (uncounted_start_.empty()) {
+void SavedState::thread_write(Lock& lock, Kept& kept) {
+  if (!kept.behind && kept.tried == kept.changes) {
     return;
   }
-  const std::string start = uncounted_start_;
+  const std::string text = kept.text;
+  const std::uint64_t now = kept.changes;
   lock.unlock();
-  const bool failed = error_of([&] { write(starts_file_, start); }) != nullptr;
+  const bool failed = error_of([&] { write(kept.file, text); }) != nullptr;
   lock.lock();
-  start_failed_ = failed;
-  if (!failed) {
-    uncounted_start_.clear();
-  }
-}
-
-void SavedState::thread_write_flying(Lock& lock) {
-  if (!flying_.behind && flying_.tried == flying_.changes) {
-    return;
-  }
-  const std::string text = flying_.text;
-  const std::uint64_t now = flying_.changes;
-  lock.unlock();
-  const bool failed = error_of([&] { write(file_, text); }) != nullptr;
-  lock.lock();
-  flying_.behind = failed || (flying_.behind && flying_.changes != now);
-  flying_.tried = now;
+  kept.behind = failed || (kept.behind && kept.changes != now);
+  kept.tried = now;
   changed_.notify_all();
 }
 

@@ -78,7 +78,8 @@ class SavedState {
   };
   using Lock = std::unique_lock<std::mutex>;
 
-  struct Flying {
+  struct Kept {
+    std::filesystem::path file;
     std::string text;
     std::uint64_t changes = 0;
     std::uint64_t tried = 0;
@@ -86,20 +87,16 @@ class SavedState {
   };
 
   void read_interrupted();
-  void read_starts();
   void read_names();
-  void keep(std::string text);
+  void keep(Kept& kept, std::string text);
   void ask(std::string_view slow, Job wanted);
   [[nodiscard]] std::optional<SavedFiles::Names::mapped_type> known_as(
       const std::string& name) const;
 
   void thread_main(const std::stop_token& ended);
-  void thread_count_start(Lock& lock);
-  void thread_write_flying(Lock& lock);
+  void thread_write(Lock& lock, Kept& kept);
   void thread_do_job(Lock& lock);
 
-  std::filesystem::path file_;
-  std::filesystem::path starts_file_;
   Seconds patience_;
   SavedFiles files_;
   SavedFiles::Names names_;
@@ -109,13 +106,11 @@ class SavedState {
   Seconds left_for_request_ = std::chrono::years{1};
   Mission interrupted_;
   std::string idle_since_;
-  std::uint64_t starts_ = 0;
 
   std::mutex mutex_;
   std::condition_variable_any changed_;
-  Flying flying_;
-  std::string uncounted_start_;
-  bool start_failed_ = false;
+  Kept flying_;
+  Kept starts_;
   std::shared_ptr<Job> job_;
   std::jthread thread_;
 };

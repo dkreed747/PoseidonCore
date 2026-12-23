@@ -227,8 +227,7 @@ void Roster::take(Robot& robot, const ValueId& whose, const Item& item, double s
   } else if (whose.topic == kTopicsTopic) {
     const auto topics = decode_topics(item.content);
     if (topics && is_newer(robot, whose.topic, now, sent)) {
-      robot.topics_run = whose.run;
-      match(whose.source, robot, *topics);
+      match(whose, robot, *topics);
     }
   } else if (const auto known = robot.topics.find(whose.topic);
              known != robot.topics.end() && robot.topics_run == whose.run) {
@@ -299,7 +298,7 @@ bool Roster::is_from(std::uint8_t number, Robot& robot, std::uint32_t check, con
   return !is_shared;
 }
 
-void Roster::match(std::uint8_t number, Robot& robot, const std::vector<Topic>& topics) {
+void Roster::match(const ValueId& whose, Robot& robot, const std::vector<Topic>& topics) {
   std::map<std::uint8_t, std::size_t> found;
   for (const Topic& topic : topics) {
     for (std::size_t own = 0; own < own_.size(); ++own) {
@@ -310,13 +309,17 @@ void Roster::match(std::uint8_t number, Robot& robot, const std::vector<Topic>& 
         found.emplace(topic.number, own);
       } else {
         say_once(std::format("robot {} has another type for '{}', so its values are not read",
-                             number, own_.at(own).key.name));
+                             whose.source, own_.at(own).key.name));
       }
     }
   }
+  const bool is_same_run = robot.topics_run == whose.run;
+  robot.topics_run = whose.run;
   if (robot.topics != found) {
     robot.topics = std::move(found);
-    robot.values.clear();
+    std::erase_if(robot.values, [&](const auto& each) {
+      return is_same_run || !std::ranges::contains(robot.topics | std::views::values, each.first);
+    });
     std::erase_if(robot.stamps, [](const auto& each) { return each.first >= kFirstShared; });
   }
 }

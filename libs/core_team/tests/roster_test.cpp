@@ -370,8 +370,26 @@ TEST(Roster, AValueSentAfterAStartIsReadByTheTopicsOfThatStartOnly) {
   EXPECT_EQ(reader.scouts(10), std::vector<double>{7});
   EXPECT_NEAR(reader.last(10).at(0).age, 10, 0.1);
   reader.roster.hear(only(frame, team::kTopicsTopic), 10);
+  EXPECT_EQ(reader.scouts(10), std::vector<double>{7});
   reader.roster.hear(only(frame, team::kFirstShared), 10);
   EXPECT_EQ(reader.scouts(10), std::vector<double>{8});
+}
+
+TEST(Roster, NoValueStaysWhenTheTopicsOfOneRunGetOtherNumbers) {
+  const Key other = shared(telemetry("example.other", Type::Float, "", 5));
+  Robot before{1, {other, level()}, 0, 1};
+  Robot again{1, {level(), other}, 0, 1};
+  Robot reader{2, {level()}};
+  before.roster.set_role("scout");
+  again.roster.set_role("scout");
+  before.roster.tell("example.level", 7.0, 0);
+  again.roster.tell("example.other", 2.0, 10);
+  reader.roster.hear(before.speak(0), 0);
+  const team::Frame frame = again.speak(10);
+  reader.roster.hear(only(frame, team::kFirstShared + 1), 10);
+  EXPECT_EQ(reader.scouts(10), std::vector<double>{2});
+  reader.roster.hear(only(frame, team::kTopicsTopic), 10);
+  EXPECT_TRUE(reader.scouts(10).empty());
 }
 
 TEST(Roster, TheLastValueStaysWhenItsRobotStartsAgain) {

@@ -101,7 +101,7 @@ class Roster {
   static bool is_newer(Robot& robot, std::uint8_t topic, const Stamp& now, double sent);
   bool is_from(std::uint8_t number, Robot& robot, std::uint32_t check, const Stamp& now,
                double sent);
-  void match(std::uint8_t number, Robot& robot, const std::vector<Topic>& topics);
+  void match(const ValueId& whose, Robot& robot, const std::vector<Topic>& topics);
   void say_who_is_there_instead_of(const std::string& role);
   void say_once(const std::string& what);
 

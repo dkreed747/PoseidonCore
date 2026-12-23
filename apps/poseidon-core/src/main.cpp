@@ -917,7 +917,7 @@ void serve(const Registry& loaded, const Library& library,
     }
   };
   bool started = false;
-  bool behind = false;  // the restart record, when last looked at
+  bool behind = false;
   while (!g_ended) {
     clock.wait();
     watchdog.beat();
@@ -934,7 +934,7 @@ void serve(const Registry& loaded, const Library& library,
       const std::string what =
           behind
               ? "cannot write in the 'state' folder, or not in time. The Core keeps trying: until "
-                "it can, a restart would not know what flies now, nor other robots of the restart"
+                "it can, a restart may not know what flew, and other robots may not notice it"
               : "the 'state' folder is up to date again";
       std::cerr << what << '\n';
       if (behind) {
