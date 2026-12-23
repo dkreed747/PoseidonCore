@@ -54,9 +54,29 @@ TEST_F(NeighbourTest, ACountFarBackIsARobotThatBeganAgainAndNoLoss) {
   EXPECT_NEAR(robot.loss(), 0.09, 1e-9);
 }
 
-TEST_F(NeighbourTest, ALongAbsenceIsTakenForTwentyLostFrames) {
+TEST_F(NeighbourTest, ALongAbsenceIsTakenForEightLostFrames) {
   hear(100);
-  EXPECT_NEAR(robot.loss(), 0.9 * (1 - 0.1216), 0.001);
+  EXPECT_NEAR(robot.loss(), 0.9 * (1 - 0.4305), 0.001);
+}
+
+TEST_F(NeighbourTest, AWorseLinkNeverMeasuresBetter) {
+  constexpr int kTurns = 20'000;
+  constexpr std::uint64_t kPrime = 2'147'483'647;
+  double least = 0;
+  std::uint64_t random = 1;
+  for (const double real : {0.1, 0.3, 0.5, 0.7, 0.9}) {
+    Neighbour other;
+    double sum = 0;
+    for (int turn = 0; turn < kTurns; ++turn) {
+      random = random * 48'271 % kPrime;
+      if (static_cast<double>(random) > real * static_cast<double>(kPrime)) {
+        other.hear(turn * kSound.turn_s, kSound, static_cast<std::uint8_t>(turn));
+      }
+      sum += other.loss();
+    }
+    EXPECT_GT(sum / kTurns, least + 0.05) << real;
+    least = sum / kTurns;
+  }
 }
 
 TEST_F(NeighbourTest, IsLostAfterThreeSilentTurnsAndAtLeastThreeSeconds) {

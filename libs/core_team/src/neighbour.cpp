@@ -5,13 +5,13 @@
 namespace poseidon::team {
 
 bool Neighbour::hear(double now, const Capacity& can, std::uint8_t count) {
-  if (now - second_ >= 1) {
-    second_ = now;
-    frames_in_second_ = 0;
+  if (now - second_began_ >= 1) {
+    second_began_ = now;
+    frames_in_second_began_ = 0;
   }
   constexpr double kAlwaysHeard = 20;
   constexpr double kFramesForATurn = 4;
-  if (++frames_in_second_ > kAlwaysHeard + (kFramesForATurn / can.turn_s)) {
+  if (++frames_in_second_began_ > kAlwaysHeard + (kFramesForATurn / can.turn_s)) {
     return false;
   }
   last_ = now;
@@ -21,7 +21,7 @@ bool Neighbour::hear(double now, const Capacity& can, std::uint8_t count) {
     missed_ &= ~(1ULL << static_cast<unsigned>(-ahead));
     return true;
   }
-  constexpr int kMostMissed = 20;
+  constexpr int kMostMissed = 8;
   const auto missed = static_cast<unsigned>(std::clamp(ahead - 1, 0, kMostMissed));
   missed_ = (missed_ << (missed + 1)) | (((1ULL << missed) - 1) << 1U);
   count_ = count;

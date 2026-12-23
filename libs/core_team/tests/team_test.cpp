@@ -40,7 +40,7 @@ struct TeamTest : testing::Test {
         registry, links,
         team::Self{
             .number = number, .id = Id{.bytes = {number}}, .name = "auv" + std::to_string(number)},
-        [this](const std::string& line) { log.push_back(line); });
+        [this](const std::string& line) { log.push_back(line); }, [this] { return now; });
   }
   std::string refusal(const Settings& links) {
     try {
@@ -50,6 +50,7 @@ struct TeamTest : testing::Test {
     }
     return "";
   }
+  double now = 0;
   Registry registry;
   std::vector<Wire*> wires;
   std::vector<std::string> log;
@@ -126,6 +127,27 @@ TEST_F(TeamTest, SaysOnceWhatItCannotUse) {
   EXPECT_EQ(log,
             (std::vector<std::string>{"link rf: hears itself, or another robot with its number 1",
                                       "link rf: got 9 bytes that are no frame of this version"}));
+}
+
+TEST_F(TeamTest, ARobotThatWasLostComesBackWithItsLossAndASilentLinkIsNoticed) {
+  const auto one = make({{"rf", kWire}});
+  const auto two = make({{"rf", kWire}}, 2);
+  for (int frame = 0; frame < 100; ++frame) {
+    now += 1;
+    static_cast<void>(wires[1]->mesh->next_frame());
+    wires[0]->mesh->hear(wires[1]->mesh->next_frame());
+    one->look_for_lost();
+  }
+  const double before = one->heard("rf").at(2).loss();
+  now += 60;
+  one->look_for_lost();
+  one->look_for_lost();
+  EXPECT_TRUE(one->heard("rf").empty());
+  wires[0]->mesh->hear(wires[1]->mesh->next_frame());
+  EXPECT_NEAR(one->heard("rf").at(2).loss(), before, 0.1);
+  EXPECT_EQ(log, (std::vector<std::string>{"link rf: hears robot 2", "robot 2 is auv2",
+                                           "link rf: no longer hears robot 2",
+                                           "link rf: hears robot 2"}));
 }
 
 TEST_F(TeamTest, ARobotThatSendsWithoutEndIsHeardOnlyInPart) {

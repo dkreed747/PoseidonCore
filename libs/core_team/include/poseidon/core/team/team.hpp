@@ -17,8 +17,10 @@ namespace poseidon {
 class Team {
  public:
   using Log = std::function<void(const std::string&)>;
+  using Clock = std::function<double()>;
 
-  Team(const Registry& registry, const Settings& links, const team::Self& self, const Log& log);
+  Team(const Registry& registry, const Settings& links, const team::Self& self, const Log& log,
+       Clock clock = steady_seconds);
   Team(const Team&) = delete;
   Team& operator=(const Team&) = delete;
   Team(Team&&) = delete;
@@ -27,11 +29,14 @@ class Team {
 
   [[nodiscard]] std::map<std::uint8_t, team::Neighbour> heard(std::string_view link) const;
 
+  void look_for_lost();
   void tell_role(const std::string& role);
   void tell(std::string_view key, const Value& value);
   [[nodiscard]] std::vector<team::Heard> last_of(const team::Wanted& wanted) const;
 
  private:
+  static double steady_seconds();
+
   struct Shared;
   class Edge;
   std::unique_ptr<Shared> shared_;

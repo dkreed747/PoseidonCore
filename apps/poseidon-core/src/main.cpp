@@ -894,6 +894,7 @@ void serve(const Registry& loaded, const Library& library,
     now = clock.now();
     engine.tick(now);
     share(links, engine, happened);
+    links.look_for_lost();
     if (after.waiting.name.empty()) {
       put_on_record();
     }

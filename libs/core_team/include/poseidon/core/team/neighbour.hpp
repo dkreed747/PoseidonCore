@@ -17,8 +17,8 @@ class Neighbour {
   double last_ = 0;
   std::optional<std::uint8_t> count_;
   std::uint64_t missed_ = 0;
-  double second_ = 0;
-  int frames_in_second_ = 0;
+  double second_began_ = 0;
+  int frames_in_second_began_ = 0;
 };
 
 }  // namespace poseidon::team

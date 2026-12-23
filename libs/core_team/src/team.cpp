@@ -8,6 +8,7 @@
 #include <format>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <utility>
@@ -45,12 +46,9 @@ void check(const Capacity& capacity) {
 }  // namespace
 
 struct Team::Shared {
-  Shared(const Registry& registry, team::Self self, const Log& log)
-      : roster{registry, std::move(self), log} {}
-  [[nodiscard]] static double now() {
-    return std::chrono::duration<double>{std::chrono::steady_clock::now().time_since_epoch()}
-        .count();
-  }
+  Shared(const Registry& registry, team::Self self, const Log& log, Clock clock)
+      : now{std::move(clock)}, roster{registry, std::move(self), log} {}
+  const Clock now;
   std::mutex mutex;
   team::Roster roster;
 };
@@ -73,18 +71,23 @@ class Team::Edge final : public Mesh {
     if (link_ == nullptr) {
       throw std::invalid_argument("was not made by its plugin");
     }
-    check(link_->capacity());
+    const Capacity can = link_->capacity();
+    check(can);
+    {
+      const std::scoped_lock lock{mutex_};
+      can_ = can;
+    }
     made_ = link_.get();
   }
 
   std::vector<std::byte> next_frame() override {
     const Link* link = made_;
     const Capacity can = link == nullptr ? Capacity{} : link->capacity();
-    const double now = Shared::now();
+    const double now = shared_->now();
     const std::scoped_lock lock{mutex_, shared_->mutex};
     team::Frame frame{.sender = number_, .count = ++count_, .items = {}};
     if (link != nullptr) {
-      drop_lost(now, can);
+      can_ = can;
       frame.items = shared_->roster.next_items(now, turn_, can.frame);
     }
     return encode(frame);
@@ -97,15 +100,16 @@ class Team::Edge final : public Mesh {
     }
     const Capacity can = link->capacity();
     const auto frame = bytes.size() > team::kMostFrame ? std::nullopt : team::decode(bytes);
-    const double now = Shared::now();
+    const double now = shared_->now();
     const std::scoped_lock lock{mutex_};
+    can_ = can;
     if (!frame) {
       say_once(said_noise_,
                std::format("got {} bytes that are no frame of this version", bytes.size()));
     } else if (frame->sender == number_) {
       say_once(said_echo_,
                std::format("hears itself, or another robot with its number {}", number_));
-    } else if (meet(*frame, now, can)) {
+    } else if (meet(*frame, now)) {
       const std::scoped_lock both{shared_->mutex};
       shared_->roster.hear(*frame, now - std::max(0.0, can.air_s));
     }
@@ -113,7 +117,23 @@ class Team::Edge final : public Mesh {
 
   [[nodiscard]] std::map<std::uint8_t, team::Neighbour> heard() const {
     const std::scoped_lock lock{mutex_};
-    return neighbours_;
+    std::map<std::uint8_t, team::Neighbour> heard;
+    for (const std::uint8_t robot : present_) {
+      heard.emplace(robot, neighbours_.at(robot));
+    }
+    return heard;
+  }
+
+  void look_for_lost() {
+    const double now = shared_->now();
+    const std::scoped_lock lock{mutex_};
+    std::erase_if(present_, [&](std::uint8_t robot) {
+      const bool is_lost = neighbours_.at(robot).is_lost(now, can_);
+      if (is_lost) {
+        say(std::format("no longer hears robot {}", robot));
+      }
+      return is_lost;
+    });
   }
 
  private:
@@ -124,23 +144,11 @@ class Team::Edge final : public Mesh {
     }
   }
 
-  void drop_lost(double now, const Capacity& can) {
-    std::erase_if(neighbours_, [&](const auto& each) {
-      const bool is_lost = each.second.is_lost(now, can);
-      if (is_lost) {
-        say(std::format("no longer hears robot {}", each.first));
-      }
-      return is_lost;
-    });
-  }
-
-  bool meet(const team::Frame& frame, double now, const Capacity& can) {
-    drop_lost(now, can);
-    const auto [found, first] = neighbours_.try_emplace(frame.sender);
-    if (first) {
+  bool meet(const team::Frame& frame, double now) {
+    if (present_.insert(frame.sender).second) {
       say(std::format("hears robot {}", frame.sender));
     }
-    const bool is_heard = found->second.hear(now, can, frame.count);
+    const bool is_heard = neighbours_[frame.sender].hear(now, can_, frame.count);
     if (!is_heard) {
       say_once(said_flood_,
                std::format("robot {} sends far more frames than the link has turns, so "
@@ -160,13 +168,16 @@ class Team::Edge final : public Mesh {
   bool said_noise_ = false;
   bool said_echo_ = false;
   bool said_flood_ = false;
+  Capacity can_{};
   std::map<std::uint8_t, team::Neighbour> neighbours_;
+  std::set<std::uint8_t> present_;
   std::atomic<const Link*> made_{nullptr};
   std::unique_ptr<Link> link_;
 };
 
-Team::Team(const Registry& registry, const Settings& links, const team::Self& self, const Log& log)
-    : shared_{std::make_unique<Shared>(registry, self, log)} {
+Team::Team(const Registry& registry, const Settings& links, const team::Self& self, const Log& log,
+           Clock clock)
+    : shared_{std::make_unique<Shared>(registry, self, log, std::move(clock))} {
   for (const auto& [name, entry] : links) {
     try {
       Settings settings;
@@ -187,20 +198,30 @@ Team::Team(const Registry& registry, const Settings& links, const team::Self& se
 }
 Team::~Team() = default;
 
+double Team::steady_seconds() {
+  return std::chrono::duration<double>{std::chrono::steady_clock::now().time_since_epoch()}.count();
+}
+
+void Team::look_for_lost() {
+  for (const auto& [name, edge] : edges_) {
+    edge->look_for_lost();
+  }
+}
+
 void Team::tell_role(const std::string& role) {
   const std::scoped_lock lock{shared_->mutex};
   shared_->roster.set_role(role);
 }
 
 void Team::tell(std::string_view key, const Value& value) {
-  const double now = Shared::now();
+  const double now = shared_->now();
   const std::scoped_lock lock{shared_->mutex};
   shared_->roster.tell(key, value, now);
 }
 
 std::vector<team::Heard> Team::last_of(const team::Wanted& wanted) const {
   const std::scoped_lock lock{shared_->mutex};
-  return shared_->roster.last_of(wanted, Shared::now());
+  return shared_->roster.last_of(wanted, shared_->now());
 }
 
 std::map<std::uint8_t, team::Neighbour> Team::heard(std::string_view link) const {
