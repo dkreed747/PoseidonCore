@@ -182,6 +182,9 @@ What `successes` does to a `Parallel` of three children:
   `Engine.AMissionReadsTheListOfItsTeamWhichIsEmptyWithoutLinks`,
   `ScoutAndReader.APeerIsListedWithWhatItSaidAndStaysWhenItFallsSilent`,
   `Graph.ARobotThatOnlyOthersHearIsAPeerWithItsPathAndNotItsName`
+- A peer's `holder` follows a take, a pass and a release with the next frame. It has no name where the two
+  authority files are known to differ. `Roster.APeerSaysWhoHoldsControlOfItAsSoonAsThatChanges`,
+  `Roster.AHolderHasNoNameWhereTheAuthorityFilesDifferAndBothRobotsSaySo`
 - No key or port of an Io, a mission or a subtree has a name that starts with `peer.`.
   `Mission.NoKeyOrPortHasTheNameOfAnotherRobotsKey`, `Registry.RejectsDuplicateAndUnusableIo`
 - `port.sample(ctx)` tells the two apart, and gives a value's age and the tick it was written in.
@@ -269,7 +272,7 @@ flowchart LR
   mission -->|"the same, and it has none"| idle
   fallback -->|"ends, or stop"| idle
   boot["Core starts on a record"] -->|"restart: fallback"| fallback
-  boot -->|"restart: idle, restart 4 in a row,<br/>a count that cannot be written,<br/>a mission with fallback: none,<br/>or no fallback tree that can be made"| idle
+  boot -->|"restart: idle, restart 4 in a row,<br/>a mission with fallback: none,<br/>or no fallback tree that can be made"| idle
 ```
 
 - A start is refused while a mission runs. The fallback tree never blocks a start.
@@ -286,10 +289,19 @@ flowchart LR
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
 - A Core that a restart left idle is idle after further restarts too, until a mission starts.
   `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`
-- After a restart the fallback tree waits for the telemetry that its required inputs read, 10 s at
-  most. A stop ends the wait. `EngineTest.NamesTheTelemetryATreeRequiresThatHasNoValue`,
+- A disk that hangs in the write of the count of restarts, or refuses it, keeps no tree from flying
+  after a restart. The Core tries for a second at most, and then has all of `watchdog_seconds` to make
+  the tree. One that hangs when the record is read keeps the Core from starting (ADR 0014, row 17a).
+  `poseidon_core_makes_a_slow_fallback_tree_on_a_hung_disk`,
+  `RestartTest.FliesTheFallbackTreeWhileTheDiskHangs`,
+  `RestartTest.FliesTheFallbackTreeAtEachRestartWhileTheDiskRefusesTheCount`
+- After a restart the engine holds the fallback tree until it has the telemetry that its required
+  inputs read, 10 s at most. Then it starts without, and a fault names what is missing. A stop ends
+  the wait. `EngineTest.NamesTheTelemetryATreeRequiresThatHasNoValue`,
   `LateTest.TheFallbackTreeWaitsForTheTelemetryItReadsAndForNoOther`,
-  `LateForTwoTest.NamesTheTelemetryThatIsMissingNowAndReportsOneFault`,
+  `LateForTwoTest.NamesAllTheTelemetryThatIsMissing`,
+  `ResumeTest.WaitsForTheTelemetryItNeedsTenSecondsAtMost`,
+  `ResumeTest.TelemetryThatArrivesDuringATickEndsTheWaitAtTheNext`,
   `LateTest.TheFallbackTreeFliesWithoutTelemetryAtTheEndOfTheWait`,
   `LateTest.AStopEndsTheWaitForTelemetry`
 - A stop is taken from any client, always.
@@ -297,10 +309,8 @@ flowchart LR
 - A mission flies on when its operator goes silent, and when another takes control.
   `LeaseTest.ASuccessorTakesOverFromAStationThatWentSilentAndTheMissionFliesOn`
 - The time limit and a restart are held by `EngineTest.AMissionPastItsTimeLimitIsStoppedAndHasFailed`,
-  `RestartTest.FliesTheFallbackTreeAfterARestartInterruptsAMission`,
-  `RestartTest.StaysIdleWhenTheCoreKeepsRestarting` and
-  `RestartTest.StaysIdleWhenItCannotCountTheRestart`. On a slow disk
-  `RestartTest.FliesTheFallbackTreeOnceASlowDiskHasTheCount` and the two tests after it. The other
+  `RestartTest.FliesTheFallbackTreeAfterARestartInterruptsAMission` and
+  `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`. The other
   ways to idle after a restart are held by `IdleRestartTest.WaitsForACommandAfterARestartWhenToldTo`,
   `poseidon_core_stays_idle_when_bare` and `poseidon_core_stays_idle_when_unready`.
 

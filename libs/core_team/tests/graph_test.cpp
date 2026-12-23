@@ -7,8 +7,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <map>
+#include <random>
+#include <ranges>
+#include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -37,11 +42,17 @@ struct World {
         : roster{poseidon::Registry{},
                  {.number = number,
                   .id = {.bytes = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, number, ident}},
-                  .name = "r" + std::to_string(number)},
+                  .name = "r" + std::to_string(number),
+                  .operators = {{7, {.name = "lead", .role = 2}}}},
                  [this](const std::string& line) { log.push_back(line); }} {}
     std::vector<std::string> log;
     Roster roster;
+    OwnLink place(const std::string& medium) {
+      return places.try_emplace(medium, OwnLink{places.size()}).first->second;
+    }
+    std::map<std::string, OwnLink> places;
     std::map<std::string, std::map<std::uint8_t, Neighbour>> near;
+    std::map<std::string, std::map<std::uint8_t, std::uint8_t>> their_link;
     std::map<std::string, std::uint8_t> counts;
   };
   struct Medium {
@@ -55,7 +66,7 @@ struct World {
             const std::vector<std::uint8_t>& numbers) {
     Medium medium{.name = name, .can = can, .robots = numbers, .next = {}};
     for (const std::uint8_t number : numbers) {
-      robots.try_emplace(number, number, 0);
+      robots.try_emplace(number, number, 0).first->second.place(name);
       medium.next.push_back(can.turn_s * static_cast<double>(medium.next.size()) /
                             static_cast<double>(numbers.size()));
     }
@@ -63,9 +74,11 @@ struct World {
   }
   Frame speak(std::uint8_t number, const Medium& medium) {
     Robot& robot = robots.at(number);
+    const OwnLink place = robot.place(medium.name);
     Frame frame{.sender = number,
+                .link = link_in_frame(place),
                 .count = ++robot.counts[medium.name],
-                .items = robot.roster.next_items(now, medium.name, medium.can.frame)};
+                .items = robot.roster.next_items(now, place, medium.can.frame)};
     EXPECT_LE(encode(frame).size(), medium.can.frame);
     return frame;
   }
@@ -75,13 +88,14 @@ struct World {
         if (!robots.contains(number)) {
           continue;
         }
-        Steps steps;
-        for (const auto& [other, neighbour] : robots.at(number).near[medium.name]) {
+        Robot& robot = robots.at(number);
+        Ears ears;
+        for (const auto& [other, neighbour] : robot.near[medium.name]) {
           if (!neighbour.is_lost(now, medium.can)) {
-            steps[other] = neighbour.step();
+            ears[other] = {.cost = neighbour.step(), .link = robot.their_link[medium.name][other]};
           }
         }
-        robots.at(number).roster.set_heard(medium.name, steps, now);
+        robot.roster.set_heard(robot.place(medium.name), ears, now);
       }
     }
   }
@@ -105,6 +119,7 @@ struct World {
                 arrives({.from = frame.sender, .to = other}, medium.name)) {
               Robot& hearer = robots.at(other);
               hearer.near[medium.name][frame.sender].hear(now, medium.can, frame.count);
+              hearer.their_link[medium.name][frame.sender] = frame.link;
               hearer.roster.hear(frame, now - medium.can.air_s);
             }
           }
@@ -164,6 +179,7 @@ TEST(Graph, ARobotThatOnlyOthersHearIsAPeerWithItsPathAndNotItsName) {
   world.join("rf", kRadio, {1, 2});
   world.join("sound", kSound, {2, 3});
   world.robots.at(3).roster.set_mission(MissionState::Recovering, 0);
+  world.robots.at(3).roster.set_holder(7, 0);
   world.run(120);
   std::vector<Peer> peers = world.robots.at(1).roster.peers(world.now);
   ASSERT_EQ(peers.size(), 2);
@@ -177,6 +193,7 @@ TEST(Graph, ARobotThatOnlyOthersHearIsAPeerWithItsPathAndNotItsName) {
   EXPECT_FALSE(far.direct);
   EXPECT_NEAR(far.path.value_or(Path{}).latency_s, kRadioCost + kSoundCost, 0.01);
   EXPECT_EQ(far.mission, MissionState::Recovering);
+  EXPECT_EQ(far.holder, (Holder{.number = 7, .name = "lead"}));
   EXPECT_GT(far.silent_s, kSound.air_s - 0.1);
   EXPECT_LT(far.silent_s, kSound.air_s + (2 * kSound.turn_s));
   world.robots.erase(3);
@@ -187,7 +204,7 @@ TEST(Graph, ARobotThatOnlyOthersHearIsAPeerWithItsPathAndNotItsName) {
   EXPECT_GT(peers[1].silent_s, 60);
 }
 
-TEST(Graph, ALinkThatWorksOneWayIsNoWayAndTheMapStaysStill) {
+TEST(Graph, ALinkThatWorksOneWayIsTakenThatWayAndTheMapStaysStill) {
   World world;
   world.join("rf", kRadio, {1, 2, 3});
   world.arrives = [](Hop hop, const std::string&) { return hop.from != 1 || hop.to != 3; };
@@ -195,21 +212,87 @@ TEST(Graph, ALinkThatWorksOneWayIsNoWayAndTheMapStaysStill) {
   const auto before = world.robots.at(2).log;
   world.run(300);
   EXPECT_EQ(world.next({1, 3}), 2);
-  EXPECT_EQ(world.next({3, 1}), 2);
+  EXPECT_EQ(world.next({3, 1}), 1);
   EXPECT_EQ(world.robots.at(2).log, before);
   EXPECT_EQ(std::ranges::count(world.robots.at(1).log, "robot 3 is reached through robot 2"), 1);
 }
 
-TEST(Graph, TwoLinksThatEachWorkOneWayCostAsMuchAsTheWorse) {
+TEST(Graph, TwoLinksThatEachWorkOneWayOppositeWaysHideNobody) {
   World world;
   world.join("rf", kRadio, {1, 2});
   world.join("sound", kSound, {1, 2});
+  world.join("far", kRadio, {2, 3});
+  world.join("end", kRadio, {3, 4});
   world.arrives = [](Hop hop, const std::string& medium) {
-    return medium == "sound" || hop.from == 1;
+    return medium == "rf" ? hop.from == 1 : medium != "sound" || hop.from == 2;
   };
-  world.run(120);
-  EXPECT_NEAR(world.latency({1, 2}), kSoundCost, 0.01);
-  EXPECT_NEAR(world.latency({2, 1}), kSoundCost, 0.01);
+  world.run(300);
+  EXPECT_EQ(world.next({1, 4}), 2);
+  EXPECT_NEAR(world.latency({1, 4}), 3 * kRadioCost, 0.01);
+  EXPECT_NEAR(world.latency({4, 1}), (2 * kRadioCost) + kSoundCost, 0.01);
+  EXPECT_EQ(world.robots.at(1).roster.ways().at(2).link, 0);
+  EXPECT_EQ(world.robots.at(2).roster.ways().at(1).link, 1);
+}
+
+TEST(Graph, InARingOfOneWayLinksEachReachesEach) {
+  for (const Capacity& can : {kRadio, kSound}) {
+    World world;
+    world.join("ring", can, {1, 2, 3});
+    world.arrives = [](Hop hop, const std::string&) { return hop.to == (hop.from % 3) + 1; };
+    world.run(can.turn_s * 100);
+    for (const int robot : {1, 2, 3}) {
+      const int next = (robot % 3) + 1;
+      const int last = (next % 3) + 1;
+      EXPECT_EQ(world.next({robot, next}), next);
+      EXPECT_EQ(world.next({robot, last}), next);
+    }
+  }
+}
+
+TEST(Graph, ARobotWhoseTransmitterDiesLearnsThatNobodyHearsIt) {
+  World world;
+  world.join("rf", kRadio, {1, 2, 3});
+  world.run(15);
+  EXPECT_EQ(world.next({1, 3}), 3);
+  world.arrives = [](Hop hop, const std::string&) {
+    return hop.from != 1 && (hop.from != 2 || hop.to != 1);
+  };
+  world.run(30);
+  EXPECT_EQ(world.next({1, 2}), 0);
+  EXPECT_EQ(world.next({1, 3}), 0);
+}
+
+TEST(Graph, ABeaconThatIsTooLargeForTheCheapLinkGoesOverAnother) {
+  World world;
+  world.join("fast", {.frame = 32, .turn_s = 0.2, .air_s = 0.01}, {1, 2});
+  world.join("wide", {.frame = 300, .turn_s = 2, .air_s = 0.01}, {1, 2});
+  world.join("behind", {.frame = 300, .turn_s = 0.5, .air_s = 0.01},
+             {2, 20, 21, 22, 23, 24, 25, 26, 27});
+  world.run(100);
+  EXPECT_EQ(world.robots.at(1).roster.ways().size(), 9);
+}
+
+TEST(Graph, ARobotThatNeverHearsTakesOneSmallFrameInSixteen) {
+  World world;
+  world.join("sound", kSound, {1, 2, 3, 4});
+  world.arrives = [](Hop hop, const std::string&) { return hop.to != 4; };
+  world.run(kSound.turn_s * 50);
+  world.watched = "sound";
+  world.run(kSound.turn_s * 160);
+  for (const auto& [number, times] : world.passed_on()) {
+    EXPECT_LE(times, 11) << int{number};
+  }
+}
+
+TEST(Graph, LinksPastTheFourthShareItsNumberAndAllAreUsed) {
+  World world;
+  for (const std::uint8_t other : {2, 3, 4, 5, 6}) {
+    world.join("to" + std::to_string(other), kRadio, {1, other});
+  }
+  world.run(30);
+  for (const auto& [number, robot] : world.robots) {
+    EXPECT_EQ(robot.roster.ways().size(), 5) << int{number};
+  }
 }
 
 TEST(Graph, OfTwoLinksTheBetterOneCounts) {
@@ -220,7 +303,7 @@ TEST(Graph, OfTwoLinksTheBetterOneCounts) {
   EXPECT_NEAR(world.latency({1, 2}), kRadioCost, 0.01);
 }
 
-TEST(Graph, UnequalLossAtTheTwoEndsGivesBothTheSameWay) {
+TEST(Graph, EachDirectionCostsWhatItsHearerMisses) {
   World world;
   world.join("rf", kRadio, {1, 2});
   int frame = 0;
@@ -228,8 +311,8 @@ TEST(Graph, UnequalLossAtTheTwoEndsGivesBothTheSameWay) {
     return hop.from == 1 || ++frame % 5 == 0;
   };
   world.run(120);
-  EXPECT_GT(world.latency({1, 2}), 3 * kRadioCost);
-  EXPECT_NEAR(world.latency({1, 2}), world.latency({2, 1}), 1e-9);
+  EXPECT_NEAR(world.latency({1, 2}), kRadioCost, 0.01);
+  EXPECT_GT(world.latency({2, 1}), 3 * kRadioCost);
 }
 
 TEST(Graph, WhenTheBestWayBreaksTheNextBestTakesOver) {
@@ -244,7 +327,7 @@ TEST(Graph, WhenTheBestWayBreaksTheNextBestTakesOver) {
   world.run(120);
   EXPECT_EQ(world.next({1, 4}), 2);
   is_up = false;
-  world.run(60);
+  world.run(80);
   EXPECT_EQ(world.next({1, 4}), 3);
   EXPECT_EQ(world.next({1, 2}), 0);
   is_up = true;
@@ -260,21 +343,24 @@ TEST(Graph, ARobotThatFallsSilentIsOutOfReachForAll) {
   world.run(10);
   EXPECT_EQ(world.next({1, 3}), 2);
   world.robots.erase(3);
-  world.run(10);
+  world.run(3.5);
   EXPECT_EQ(world.next({1, 3}), 0);
   EXPECT_EQ(world.robots.at(1).log.back(), "robot 3 is out of reach");
 }
 
-TEST(Graph, OnlyTheRobotThatHearsAnotherPassesItsBeaconOnAndEachOnce) {
+TEST(Graph, OnASlowLinkTheOthersPassABeaconOnInOneFrameOfSixteenOnly) {
   World world;
-  world.join("rf", kRadio, {1, 2, 3, 4, 5, 6});
+  constexpr Capacity kSmall{.frame = 32, .turn_s = 0.5, .air_s = 0.01};
+  world.join("rf", kSmall, {1, 2, 3, 4, 5, 6});
   world.join("sound", kSound, {6, 7});
   world.run(60);
   world.watched = "rf";
   world.run(96);
   const auto times = world.passed_on();
-  EXPECT_EQ(times.at(1) + times.at(2) + times.at(3) + times.at(4) + times.at(5), 0);
-  EXPECT_NEAR(times.at(6), 10, 1);
+  for (const std::uint8_t other : {1, 2, 3, 4, 5}) {
+    EXPECT_EQ(times.at(other), 12) << int{other};
+  }
+  EXPECT_NEAR(times.at(6), 12 + 10, 2);
 }
 
 TEST(Graph, SixteenRobotsOnOneSlowLinkAllReachEachOther) {
@@ -299,25 +385,193 @@ TEST(Graph, BeaconsPassAlongALineOnTheSlowestLinks) {
   EXPECT_NEAR(world.latency({1, 6}), 5 * kSoundCost, 0.1);
 }
 
+struct RandomTeam {
+  explicit RandomTeam(unsigned seed) : random{seed}, size{3 + below(6)} {
+    const int count = 1 + below(3);
+    for (int medium = 0; medium < count; ++medium) {
+      add("m" + std::to_string(medium));
+    }
+    world.arrives = [this](Hop hop, const std::string& medium) {
+      return !dead.contains({hop.from, hop.to, medium});
+    };
+  }
+  int below(int end) { return static_cast<int>(random() % static_cast<unsigned>(end)); }
+  void add(const std::string& name) {
+    std::vector<std::uint8_t> members;
+    for (int robot = 1; robot <= size; ++robot) {
+      if (below(3) > 0) {
+        members.push_back(static_cast<std::uint8_t>(robot));
+      }
+    }
+    constexpr Capacity kSlow{.frame = 32, .turn_s = 3, .air_s = 0.7};
+    world.join(name, below(2) == 0 ? kRadio : kSlow, members);
+  }
+  void break_links() {
+    dead.clear();
+    for (const auto& medium : world.media) {
+      for (const std::uint8_t from : medium.robots) {
+        for (const std::uint8_t other : medium.robots) {
+          const int kind = from < other ? below(10) : 9;
+          if (kind < 7) {
+            dead.insert({from, other, medium.name});
+          }
+          if (kind < 4 || kind == 7) {
+            dead.insert({other, from, medium.name});
+          }
+        }
+      }
+    }
+  }
+  std::map<int, std::map<int, double>> heard() {
+    std::map<int, std::map<int, double>> all;
+    for (auto& [number, robot] : world.robots) {
+      for (const auto& medium : world.media) {
+        for (const auto& [other, neighbour] : robot.near[medium.name]) {
+          if (neighbour.is_lost(world.now, medium.can)) {
+            continue;
+          }
+          const double cost = cost_of(neighbour.step());
+          double& least = all[number].try_emplace(other, cost).first->second;
+          least = std::min(least, cost);
+        }
+      }
+    }
+    return all;
+  }
+  std::set<int> heard_of(int from) {
+    const auto hears = heard();
+    std::set<int> all{from};
+    for (int round = 0; round < size; ++round) {
+      for (const int hearer : std::set<int>{all}) {
+        if (hears.contains(hearer)) {
+          const auto speakers = hears.at(hearer) | std::views::keys;
+          all.insert(speakers.begin(), speakers.end());
+        }
+      }
+    }
+    return all;
+  }
+  std::map<int, double> shortest(int from) {
+    const auto hears = heard();
+    const std::set<int> in_force = heard_of(from);
+    std::map<int, double> costs{{from, 0}};
+    for (int round = 0; round < size; ++round) {
+      for (const auto& [hearer, speakers] : hears) {
+        for (const auto& [speaker, cost] : speakers) {
+          if (in_force.contains(hearer) && costs.contains(speaker)) {
+            double& least = costs.try_emplace(hearer, 1e9).first->second;
+            least = std::min(least, costs.at(speaker) + cost);
+          }
+        }
+      }
+    }
+    costs.erase(from);
+    return costs;
+  }
+  int hops(Hop trip) {
+    int count = 0;
+    while (trip.from != trip.to && count <= size) {
+      World::Robot& robot = world.robots.at(static_cast<std::uint8_t>(trip.from));
+      const Way way = robot.roster.ways().at(static_cast<std::uint8_t>(trip.to));
+      const bool is_delivered = std::ranges::any_of(robot.places, [&](const auto& each) {
+        return link_in_frame(each.second) == way.link && robot_is_on(way.next, each.first) &&
+               !dead.contains({trip.from, way.next, each.first});
+      });
+      EXPECT_TRUE(is_delivered) << trip.from << " to " << int{way.next};
+      trip.from = way.next;
+      ++count;
+    }
+    return count;
+  }
+  bool robot_is_on(std::uint8_t number, const std::string& medium) {
+    return world.robots.at(number).places.contains(medium);
+  }
+
+  std::mt19937 random;
+  int size;
+  World world;
+  std::set<std::tuple<int, int, std::string>> dead;
+};
+
+TEST(Graph, RandomTeamsFindTheShortestWaysWithoutLoopsAlsoWhenTheirLinksChange) {
+  constexpr double kRest = 200;
+  std::size_t found = 0;
+  for (unsigned seed = 0; seed < 30; ++seed) {
+    RandomTeam team{seed};
+    team.world.run(20);
+    team.break_links();
+    team.world.run(20);
+    team.break_links();
+    team.world.run(kRest);
+    for (auto& [number, robot] : team.world.robots) {
+      const auto shortest = team.shortest(number);
+      const Ways& ways = robot.roster.ways();
+      EXPECT_EQ(ways.size(), shortest.size()) << "seed " << seed << ", robot " << int{number};
+      for (const auto& [other, way] : ways) {
+        ++found;
+        ASSERT_TRUE(shortest.contains(other)) << "seed " << seed;
+        EXPECT_NEAR(way.latency_s, shortest.at(other), 1e-6) << "seed " << seed;
+        EXPECT_LE(team.hops({.from = number, .to = other}), team.size) << "seed " << seed;
+      }
+      const auto heard_of = team.heard_of(number);
+      for (const Peer& peer : robot.roster.peers(team.world.now)) {
+        EXPECT_EQ(peer.silent_s < kRest / 2, heard_of.contains(static_cast<int>(peer.number)))
+            << "seed " << seed << ", robot " << int{number} << " of " << peer.number;
+      }
+    }
+  }
+  EXPECT_GT(found, 200);
+}
+
 TEST(Graph, ARobotThatHasSentNoBeaconIsNotReachedYet) {
-  Graph graph{1, 0};
-  graph.set_heard("rf", {{2, 0}}, 0);
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
+  graph.set_heard({0}, {{2, {}}}, 0);
   EXPECT_TRUE(graph.ways().empty());
   const Item item{.id = ValueId{.source = 2}, .part = {}, .content = {}};
-  graph.take(2, item, {.hears = {{1, 0}}}, 0);
+  graph.take(2, item, {.hears = {{1, {}}}}, 0);
   EXPECT_EQ(graph.ways().at(2).next, 2);
 }
 
-TEST(Graph, ABeaconThatHasCrossedAllItsLinksGoesNoFurther) {
-  for (const std::uint8_t hops : {1, 2}) {
-    Graph graph{1, 0};
-    graph.set_heard("rf", {{2, 0}, {3, 0}}, 0);
-    const Item item{.id = ValueId{.source = 4}, .hops = hops, .part = {}, .content = {}};
-    graph.take(2, item, {}, 0);
-    const auto items = graph.to_send("rf", 0);
-    EXPECT_EQ(items.size(), hops);
-    EXPECT_EQ(items.back().hops, hops == 1 ? kHops : 1);
+struct Between : testing::Test {
+  Between() {
+    graph.set_heard({0}, {{2, {}}, {3, {}}}, 0);
+    for (const std::uint8_t robot : {2, 3}) {
+      graph.take(robot, {.id = ValueId{.source = robot}, .part = {}, .content = {}},
+                 {.hears = {{1, {}}}}, 0);
+    }
   }
+  std::vector<Item> passed_on(const Item& item) {
+    graph.take(2, item, {}, 0);
+    BeaconsToSend beacons = graph.to_send({0}, 0);
+    std::vector<Item> items = std::move(beacons.news);
+    std::ranges::move(beacons.repeats, std::back_inserter(items));
+    std::erase_if(items, [](const Item& each) { return std::get<ValueId>(each.id).source != 4; });
+    for (const Item& each : items) {
+      graph.sent({0}, each);
+    }
+    return items;
+  }
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
+};
+
+TEST_F(Between, ABeaconThatHasCrossedAllItsLinksGoesNoFurther) {
+  Item item{.id = ValueId{.source = 4, .sequence = 1}, .hops = 1, .part = {}, .content = {}};
+  EXPECT_TRUE(passed_on(item).empty());
+  item = {.id = ValueId{.source = 4, .sequence = 2}, .hops = 2, .part = {}, .content = {}};
+  const auto items = passed_on(item);
+  ASSERT_EQ(items.size(), 1);
+  EXPECT_EQ(items[0].hops, 1);
+}
+
+TEST_F(Between, TheFirstBeaconAfterAStartIsPassedOnThoughItsSequenceWasBefore) {
+  std::vector<std::size_t> times;
+  for (const std::uint8_t run : {1, 1, 2}) {
+    times.push_back(
+        passed_on(
+            {.id = ValueId{.source = 4, .run = run, .sequence = 1}, .part = {}, .content = {}})
+            .size());
+  }
+  EXPECT_EQ(times, (std::vector<std::size_t>{1, 0, 1}));
 }
 
 TEST(Graph, TwoRobotsWithOneNumberAreNoticedByTheirBeaconsAlone) {

@@ -2,6 +2,7 @@
 #include <sys/stat.h>
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -22,6 +23,12 @@ struct RestartRecordTest : testing::Test {
   [[nodiscard]] std::string text() const {
     std::ifstream left{file};
     return {std::istreambuf_iterator<char>{left}, {}};
+  }
+  [[nodiscard]] std::uint64_t count() const {
+    SavedState record{folder};
+    const std::uint64_t start = record.next_start();
+    record.count_start(start);
+    return start;
   }
   [[nodiscard]] Mission found() const { return SavedState{folder}.interrupted(); }
 
@@ -92,51 +99,19 @@ TEST_F(RestartRecordTest, CountsFromZeroOnceTheCoreHasBeenUpForAnHour) {
   EXPECT_EQ(text(), "0 hold\n");
 }
 
-TEST_F(RestartRecordTest, SaysWhyARestartLeftTheCoreIdleUntilAMissionFlies) {
-  const std::string note = "node type 'Winch' cannot be made:\n  no device";
-  std::ofstream{file} << "2 hold\n";
+TEST_F(RestartRecordTest, KeepsThatARestartLeftTheCoreIdleHoweverLongItIsUp) {
+  const Mission idle{.name = "hold", .restarts = SavedState::kLeftIdle};
   SavedState record{folder};
-  record.keep_idle(note);
+  record.keep(idle, 3600.1);
   record.settle(1min);
-  EXPECT_EQ(SavedState{folder}.idle_since(), note);
-  EXPECT_EQ(found(), Mission{});
-  SavedState{folder}.keep_idle(note);
-  EXPECT_EQ(SavedState{folder}.idle_since(), note);
-  record.keep({.phase = Phase::Mission, .name = "hold"}, 0);
-  record.settle(1min);
-  EXPECT_EQ(SavedState{folder}.idle_since(), "");
-  EXPECT_EQ(text(), "0 hold\n");
-}
-
-TEST_F(RestartRecordTest, LeavesNoOldCountWhereTheDiskRefusesToSayThatTheCoreIsIdle) {
-  std::ofstream{file} << "0 route\n";
-  SavedState record{folder};
-  std::filesystem::create_directory(folder / "saving.new");
-  record.keep_idle("no count");
-  record.settle(1min);
-  EXPECT_TRUE(record.behind());
-  EXPECT_FALSE(std::filesystem::exists(file));
-}
-
-TEST_F(RestartRecordTest, KeepsTheOldCountUntilTheDiskHasWhyTheCoreIsIdle) {
-  std::ofstream{file} << "2 hold\n";
-  SavedState record{folder};
-  const std::filesystem::path draft = folder / "saving.new";
-  ASSERT_EQ(mkfifo(draft.c_str(), S_IRUSR | S_IWUSR), 0);
-  record.keep_idle("no device");
-  EXPECT_FALSE(record.settle(100ms));
-  EXPECT_EQ(text(), "2 hold\n");
-  const std::filesystem::path gate = folder / "gate";
-  std::filesystem::rename(draft, gate);
-  const std::fstream freed{gate};
-  EXPECT_TRUE(record.settle(1min));
+  EXPECT_EQ(found(), idle);
 }
 
 TEST_F(RestartRecordTest, TakesADamagedFileForAnUnknownMission) {
   const std::string digits(63, 'a');
   for (const std::string& damaged :
        {std::string{}, std::string{"route"}, std::string{"2"}, std::string{"-1 route"},
-        std::string{"4 route"}, std::string{"99999999999 route"}, std::string{"0 route@"},
+        std::string{"5 route"}, std::string{"99999999999 route"}, std::string{"0 route@"},
         "0 @" + digits + "a", "0 route@" + digits, "0 route@" + digits + "A",
         "0 route@" + digits + "aa"}) {
     std::ofstream{file} << damaged;
@@ -163,6 +138,55 @@ TEST_F(RestartRecordTest, TriesAWriteThatFailedAgainUntilItSucceeds) {
   std::filesystem::remove(file);
   std::this_thread::sleep_for(1500ms);
   EXPECT_FALSE(std::filesystem::exists(file)) << "it goes on writing what it has written";
+}
+
+TEST_F(RestartRecordTest, CountsTheStartsOfACoreThatAsksForIt) {
+  {
+    const SavedState quiet{folder};
+  }
+  EXPECT_FALSE(std::filesystem::exists(folder / "starts"));
+  for (const std::uint64_t start : {1, 2, 3}) {
+    EXPECT_EQ(count(), start);
+  }
+  for (const std::string damaged : {"", "many"}) {
+    std::ofstream{folder / "starts"} << damaged;
+    EXPECT_EQ(count(), 1);
+    EXPECT_EQ(count(), 2);
+  }
+}
+
+TEST_F(RestartRecordTest, ADiskThatRefusesTheCountOfStartsHoldsNothingUp) {
+  std::filesystem::create_directory(folder / "starts");
+  SavedState record{folder};
+  record.count_start(record.next_start());
+  record.keep({.phase = Phase::Mission, .name = "route"}, 0);
+  EXPECT_TRUE(record.settle(1min));
+  EXPECT_EQ(text(), "0 route\n");
+  for (int tries = 0; tries < 1000 && !record.behind(); ++tries) {
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_TRUE(record.behind());
+  std::filesystem::remove(folder / "starts");
+  for (int tries = 0; tries < 1000 && record.behind(); ++tries) {
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_FALSE(record.behind());
+  EXPECT_EQ(count(), 2);
+}
+
+TEST_F(RestartRecordTest, WhatFliesWaitsForACountThatHangsAndIsThenWritten) {
+  const std::filesystem::path draft = folder / "saving.new";
+  const std::filesystem::path gate = folder / "gate";
+  ASSERT_EQ(mkfifo(draft.c_str(), S_IRUSR | S_IWUSR), 0);
+  SavedState record{folder};
+  record.count_start(7);
+  std::this_thread::sleep_for(50ms);
+  record.keep({.phase = Phase::Mission, .name = "route"}, 0);
+  EXPECT_FALSE(record.settle(100ms));
+  EXPECT_TRUE(record.behind());
+  std::filesystem::rename(draft, gate);
+  const std::fstream freed{gate};
+  EXPECT_TRUE(record.settle(1min));
 }
 
 TEST_F(RestartRecordTest, TriesOnceMoreWhenItEnds) {

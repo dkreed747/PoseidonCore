@@ -40,7 +40,7 @@ poseidon save /dev/stdin < "$POSEIDON/demo/guide/refused.yaml"
 # docs: end refused
 then exit 1; fi 2> refusal.txt
 cat refusal.txt
-grep "node 4 (LocalMoveToWaypoint): no port 'levl'" refusal.txt
+grep "node 4 (LocalMoveToWaypoint): no port 'levl', only: target, yaw, radius, speed, level, and" refusal.txt
 
 # What the reader changes in an editor.
 change() { sed "$1" first.yaml > changed.yaml && mv changed.yaml first.yaml; }
@@ -66,6 +66,16 @@ until grep 'mission first running' flight.txt; do
   [ $tries -lt 20 ] || { cat flight.txt; exit 1; }
   sleep 1
 done
+
+{
+# docs: keys
+poseidon keys
+poseidon read nav.geo_position engineering.battery
+# docs: end keys
+} > keys.txt
+cat keys.txt
+grep '^telemetry engineering.battery float  ' keys.txt
+grep '^nav.geo_position={latitude: 41.5' keys.txt
 
 {
 # docs: set

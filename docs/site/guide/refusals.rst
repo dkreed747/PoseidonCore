@@ -40,7 +40,9 @@ It says                                 Do
                                         ``tree`` line, not by its file's, and the file ends in ``.yaml``.
                                         After ``There is`` are types with a longer name: ``MoveToWaypoint`` is
                                         now ``LocalMoveToWaypoint``, or ``GlobalMoveToWaypoint``
-``no port``, ``is required``            One mistake often gives both: here ``levl`` for ``level``. Older
+``no port``, ``is required``            One mistake often gives both: here ``levl`` for ``level``.
+                                        ``only`` lists the ports that a mission gives, and counts
+                                        those that use a key by themselves: see :doc:`ports`. Older
                                         missions have ``depth: 5``, which is now ``level: { depth: 5 }``. In a
                                         subtree, an input of its own for the depth becomes a
                                         ``marine.Level``, passed on as ``level: $level``: a number cannot be

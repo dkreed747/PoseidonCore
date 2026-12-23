@@ -451,11 +451,11 @@ TEST_F(SimTest, UnderTheEngineAStopSlowsItInTheNextTickThenItIsStillAndOnTheSurf
     for (const poseidon::Event& event : events) {
       const auto* written = std::get_if<poseidon::KeyWritten>(&event);
       if (written != nullptr && written->key == "nav.position") {
-        position = from_value<LocalPosition2D>(*written->value);
+        position = from_value<LocalPosition2D>(written->value->value());
       } else if (written != nullptr && written->key == "nav.depth") {
-        depth = std::get<double>(*written->value);
+        depth = written->value->as<double>();
       } else if (written != nullptr && written->key == "nav.speed") {
-        speed = std::get<double>(*written->value);
+        speed = written->value->as<double>();
       }
     }
   };

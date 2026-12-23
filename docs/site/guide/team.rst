@@ -21,20 +21,29 @@ Field           Is
 ``name``,       as this robot last heard them directly, over a link whose frames have room for
 ``role``        them: about 40 bytes, and more for a long name. Empty until then
 ``silent_s``    Seconds since it last said anything, directly or through others
-``direct``      This robot hears it itself. That is not in reach: ``path`` stays empty while the other
-                does not hear this one
+``direct``      This robot hears it itself. That is not in reach: ``path`` stays empty while no
+                word from here gets to it
 ``path``        Empty while it is out of reach, which each link finds in its own time. ``latency_s`` is
                 about how long a value takes to it, one way, by the best way there is
 ``mission``     ``Idle``, ``Running``, or ``Recovering`` while its fallback tree flies, as it last
                 said. Empty: it has not said
+``holder``      Who holds control of it, as it last said: the ``number`` in the authority file, and the
+                ``name`` that this robot's own file has for it. Empty: nobody, or it has not said
 ==============  ==================================================================================
 
 - **A robot that goes silent stays in the list**, as it last was, until this Core starts again. That is no
   fault. What it means is up to your mission.
 - **To ask whether a peer is in reach, ask for its** ``path``. ``silent_s`` alone does not tell: by sound, with
   ten robots, half a minute without a word is nothing unusual.
-- **An ID, a name or a role may be old when** ``direct`` **is false.** Other robots pass on that a peer is there
-  and what it flies, and not who it is: one that has taken another role since still shows the one before.
+- **An ID, a name or a role may be old when** ``direct`` **is false.** Other robots pass on that a peer is
+  there, what it flies and who holds control of it, and not who it is: one that has taken another role since
+  still shows the one before.
+- **A holder without a name** has a number that this robot's authority file does not list, or the two files are
+  known to differ, which the log says. Give all robots of a team the same list. One that has gone silent
+  is still the holder, until another operator takes control.
+- **A holder's name may be wrong while** ``id`` **is empty.** The two files are compared when a robot says who it
+  is. One that is heard only through others, or over a link with small frames, has not. The same holds for
+  one that has started again with another file, until it says anew who it is.
 - A robot that has never been heard is not in the list. The list is empty at the start, without links, and in
   a headless flight.
 - Two robots with one ``number`` are left out, and the log names the number.

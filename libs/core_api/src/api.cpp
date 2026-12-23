@@ -17,6 +17,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 #include <zenoh.hxx>
 
 #include "poseidon/core/api/call.hpp"
@@ -26,6 +27,7 @@
 #include "poseidon/core/api/replies.hpp"
 #include "poseidon/core/api/reply.hpp"
 #include "poseidon/core/api/trees.hpp"
+#include "poseidon/core/api/values.hpp"
 #include "poseidon/core/authority.hpp"
 #include "poseidon/triton/principal.hpp"
 #include "poseidon/triton/v1/triton.pb.h"
@@ -79,18 +81,15 @@ struct TickSide {
     return session.declare_publisher(zenoh::KeyExpr{key}, std::move(options));
   }
 
-  bool apply(Engine& engine) {
-    bool stopped = false;
+  void apply(Engine& engine) {
     while (!flight.changed()) {
       auto order = exchange->take();
       if (!order) {
         break;
       }
-      stopped = stopped || std::holds_alternative<api::Stop>(order->command);
       order->taken = flight.apply(engine, std::move(order->command), order->principal);
       taken.push_back(*std::move(order));
     }
-    return stopped;
   }
 
   [[nodiscard]] std::shared_ptr<const msg::GetMissionStateReply> snapshot() const {
@@ -98,7 +97,7 @@ struct TickSide {
     flight.show(*now);
     return now;
   }
-  void publish(double now, const msg::ChangeEventBatch& batch) {
+  void publish(double now, const msg::ChangeEventBatch& batch, std::vector<Latest> world) {
     if (batch.events_size() > 0) {
       events.put(batch.SerializeAsString());
     }
@@ -111,13 +110,12 @@ struct TickSide {
       published = summary;
       summarized = now;
     }
-    const bool changed = batch.events_size() > 0 || !taken.empty() ||
-                         std::exchange(has_new_restart_note, false) || !exchange->snapshot();
-    exchange->publish(std::exchange(taken, {}), changed ? snapshot() : nullptr);
+    const bool changed = batch.events_size() > 0 || !taken.empty() || !exchange->snapshot();
+    exchange->publish(std::exchange(taken, {}), changed ? snapshot() : nullptr,
+                      std::make_shared<api::World>(batch.tick(), std::move(world)));
   }
 
   api::Flight flight;
-  bool has_new_restart_note = false;
   std::vector<api::Order> taken;
   msg::Summary published;
   double summarized = -std::numeric_limits<double>::infinity();
@@ -141,6 +139,7 @@ struct ApiSide {
       : catalog{&about},
         library{&library},
         trees{nodes, library},
+        values{nodes, about.boot()},
         authority{std::move(roster)},
         exchange{std::move(meeting)},
         recorded{std::move(on_record)},
@@ -152,6 +151,8 @@ struct ApiSide {
     read<msg::RenewControlRequest, msg::RenewControlReply>(*this, &ApiSide::renew);
     read<msg::ListNodesRequest, msg::ListNodesReply>(*catalog, &api::Catalog::nodes);
     read<msg::ListTypesRequest, msg::ListTypesReply>(*catalog, &api::Catalog::types);
+    read<msg::ListKeysRequest, msg::ListKeysReply>(*catalog, &api::Catalog::keys);
+    read<msg::ReadKeysRequest, msg::ReadKeysReply>(*this, &ApiSide::read_keys);
     read<msg::ListSavedTreesRequest, msg::ListSavedTreesReply>(trees, &api::Trees::list);
     read<msg::GetSavedTreeRequest, msg::GetSavedTreeReply>(trees, &api::Trees::file);
     read<msg::GetTreeRequest, msg::GetTreeReply>(trees, &api::Trees::get);
@@ -490,9 +491,14 @@ struct ApiSide {
     reply.mutable_summary()->set_lease(lease());
   }
 
+  void read_keys(const msg::ReadKeysRequest& request, msg::ReadKeysReply& reply) {
+    values.read(request, reply, *exchange->world());
+  }
+
   const api::Catalog* catalog;
   MissionLibrary* library;
   api::Trees trees;
+  api::Values values;
   Authority authority;
   api::Handoff announced{.holder = {}, .lease = msg::LEASE_UNHELD};
   api::Replies replies;
@@ -534,16 +540,17 @@ Api::Api(const Registry& registry, MissionLibrary& library, const Identity& iden
 
 Api::~Api() = default;
 
-void Api::set_restart_note(std::string note, bool waits) {
-  state_->tick.flight.set_restart_note(std::move(note), waits);
-  state_->tick.has_new_restart_note = true;
+void Api::set_restart_note(std::string note) {
+  state_->tick.flight.set_restart_note(std::move(note));
 }
 
-bool Api::apply(Engine& engine) { return state_->tick.apply(engine); }
+void Api::apply(Engine& engine) { state_->tick.apply(engine); }
 
-void Api::publish(double now, const std::vector<Event>& events) {
+const std::string& Api::holder() const { return state_->tick.flight.summary().holder(); }
+
+void Api::publish(double now, const std::vector<Event>& events, std::vector<Latest> world) {
   TickSide& tick = state_->tick;
-  tick.publish(now, tick.flight.record(events));
+  tick.publish(now, tick.flight.record(events), std::move(world));
 }
 
 }  // namespace poseidon

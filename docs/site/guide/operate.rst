@@ -101,10 +101,30 @@ It prints each change, by the number of the node, and ends with the mission, whi
 minute and a half. The command succeeds only if the mission does. Without ``--watch``, ``start`` returns
 at once.
 
+See where the vehicle is
+------------------------
+
+In the first terminal, list what the vehicle tells about itself, and read some of it. Each is a *key*:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: keys
+   :end-before: # docs: end keys
+
+``read`` prints each value and how old it is, such as ``engineering.battery=0.99  0.1 s old``. To follow
+them beside the tree, name them to ``watch``. Ctrl-C ends it, and the mission flies on:
+
+.. code-block:: sh
+
+   poseidon watch nav.geo_position engineering.battery
+
+It prints them once a second. ``--every=5`` in front of the names makes that every five seconds.
+A value older than a second has its age behind it.
+
 Change a leg in flight
 ----------------------
 
-While it is on its first leg, node 2, go back to the first terminal. Bring the target nearer:
+While it is still on its first leg, node 2, bring the target nearer, in the first terminal too:
 
 .. literalinclude:: ../../../demo/operate.sh
    :language: sh
@@ -194,12 +214,14 @@ Who held control                             Nobody. Take it again before you co
 ===========================================  ===================================================
 
 A start is taken while the fallback tree flies, and ends it. After three restarts in a row that each
-interrupt a flight, the next one leaves the Core idle, until you start a mission. So does the first one
-if the disk refuses the Core's count of them. ``state`` says which it was.
+interrupt a flight, the next one leaves the Core idle, until you start a mission. ``state`` says so. The
+Core keeps that count on its disk. If the disk refuses it, ``state`` says so, and the fallback tree flies
+all the same. It then flies at every start of the Core, also after you stopped it, until you repair the
+disk or set ``restart: idle``.
 
-The Core first waits for the telemetry that the fallback tree reads, 10 s at most, and on a slow disk until
-the count is written. Then the fallback tree flies by itself. ``state`` says ``idle``, and under it what it
-waits for. ``poseidon stop`` calls that off.
+The Core first waits for the telemetry that the fallback tree reads, 10 s at most. ``state`` already
+says that the fallback tree is flying, and names what it waits for. ``poseidon stop`` ends the wait and the
+flight.
 
 When you are done, stop the Core. That ends a mission too, without the fallback tree. What you saved is
 there the next time:
@@ -225,8 +247,10 @@ It says                                Do
 ``permission denied``                  You do not hold control. Take it with ``poseidon take``. If
                                        another operator holds it, that works only once they are silent
                                        for ten seconds. If your name is not listed as an operator, add
-                                       it to ``deploy/config/authority.yaml`` and restart the Core. A
-                                       stop needs no control
+                                       it to ``deploy/config/authority.yaml`` with a ``number`` that
+                                       nobody else has, and restart the Core. In a team, add the
+                                       same line to every robot's file and restart each Core. A stop
+                                       needs no control
 ``was edited since``                   This revision has changes by ``set``. Start it by the number that
                                        the message gives, or save its file again to drop them
 ``is flying with edits``               You saved the file that flies, without its changes. Save it again
