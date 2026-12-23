@@ -77,6 +77,7 @@ class Trees {
   // Makes it the draft of that mission.
   void keep(std::uint32_t library_id, Draft draft);
 
+  void refuse_during_its_save(std::uint32_t library_id) const;
   // The draft of the mission with that library ID. Nothing, and the reply says why, if no mission
   // has that ID or its subtrees do not expand.
   std::optional<Draft> draft(std::uint32_t wanted, msg::ReplyHeader& refusal) const;

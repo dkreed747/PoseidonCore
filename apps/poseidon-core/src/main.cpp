@@ -34,7 +34,6 @@
 #include "poseidon/core/engine/terminal.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/library.hpp"
-#include "poseidon/core/saved_files.hpp"
 #include "poseidon/core/saved_state.hpp"
 #include "poseidon/core/team/team.hpp"
 #include "poseidon/core/yaml.hpp"
@@ -838,19 +837,13 @@ void serve(const Registry& loaded, const Library& library,
   // The fallback tree uses the hand-written subtrees only, not what was saved.
   const Tree fallback = configure(engine, config, registry, library, path).tree;
   const auto folder = state_folder(config, path);
-  std::optional<SavedFiles> saved;
-  if (folder) {
-    saved.emplace(*folder);
-  }
+  const std::chrono::duration<double> patience{std::min(watchdog.limit() / 2, 1.0)};
+  SavedState state{folder.value_or(std::filesystem::path{}), patience};
   const bool wait = waits(config);
-  SavedState state{folder.value_or(std::filesystem::path{})};
-  MissionLibrary missions{registry, library, saved ? &*saved : nullptr, refused_files};
+  MissionLibrary missions{registry, library, folder ? &state : nullptr, refused_files};
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
   }
-  // How long a slow disk may hold up the first tick after a restart, and a client's reply: less
-  // than the watchdog waits, and less than the 2 s of a client.
-  const std::chrono::duration<double> patience{std::min(watchdog.limit() / 2, 1.0)};
   Api api{registry,
           missions,
           identity,
