@@ -267,6 +267,12 @@ set_tests_properties(poseidon_core_flies_the_fallback PROPERTIES FIXTURES_SETUP 
   PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s\nfallback succeeded")
 set_tests_properties(poseidon_core_refuses_a_bad_mission PROPERTIES
   PASS_REGULAR_EXPRESSION "has no 'root'")
+# A mission with an input that nothing gives a value.
+add_test(NAME poseidon_core_refuses_a_missing_argument
+  COMMAND poseidon-core ${demo}/trees/loiter_for.yaml loiter.csv ${demo}/platform.yaml)
+set_tests_properties(poseidon_core_refuses_a_missing_argument PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+  PASS_REGULAR_EXPRESSION "input 'center' is required.*nothing gives its inputs a value")
 
 # The same mission on a torpedo: it steers only under way, and floats up when it stops.
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/torpedo-platform.yaml

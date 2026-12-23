@@ -51,6 +51,9 @@ struct GoTo : Node {
 };
 
 // Composites plus one leaf with a port of every type. Nothing here is ticked.
+std::string_view some(const Value& value) {
+  return std::get<std::int64_t>(value) > 0 ? "" : "above zero";
+}
 Registry make_registry() {
   Registry registry;
   add_composites(registry);
@@ -59,7 +62,8 @@ Registry make_registry() {
       .kind = Kind::Action,
       .description = "",
       .ports = {in("target", type_of<Floats>(), "x, y, z in metres"),
-                in("speed", Type::Float, "m/s", 1.0), in("tries", Type::Int, "", std::int64_t{1}),
+                in("speed", Type::Float, "m/s", 1.0),
+                in("tries", Type::Int, "", std::int64_t{1}, some),
                 in("note", Type::String, "", std::string{}), out("done", Type::Bool, ""),
                 in("plan", type_of<std::optional<survey::Plan>>(), "")},
       .make = make<GoTo>});
@@ -660,9 +664,125 @@ root:
                 "node 1 (Leg): port 'done' needs key 'Leg#1.halfway', which the mission does not "
                 "have",
                 "node 1 (Leg): key 'halfway' is also a port, or a key of the mission"}));
-  const auto started = expand(*from_yaml(kLeg), library, make_registry());
-  ASSERT_FALSE(started.has_value());
-  EXPECT_TRUE(any_has(started.error(), "is a subtree: a start cannot give its ports their values"));
+}
+
+// The operator knows the input, not the nodes that it is passed on to.
+TEST(Mission, ANodeThatRefusesAnArgumentNamesTheInput) {
+  const Library library = library_of({R"(poseidon: 1
+tree: Try
+interface: { inputs: { times: int } }
+root: { type: GoTo, ports: { target: [], tries: $times } }
+)"});
+  const auto mission = from_yaml(R"(poseidon: 1
+tree: patrol
+interface:
+  inputs:
+    runs: { type: int, default: 0 }
+    far: optional<list<float>>
+    on: { type: bool, default: true }
+root:
+  type: Sequence
+  children:
+    - { type: Try, ports: { times: $runs } }
+    - { type: GoTo, ports: { target: $far } }
+    - { type: Try, ports: { times: $on } }
+)");
+  ASSERT_TRUE(mission.has_value()) << mission.error().front();
+  EXPECT_EQ(expand(*mission, library, make_registry()).error(),
+            (std::vector<std::string>{
+                "node 2/1 (GoTo): port 'tries' must be above zero (input 'runs')",
+                "node 3 (GoTo): port 'target' is required (input 'far')",
+                "node 4 (Try): port 'times' holds a bool, not the int wanted (input 'on')"}));
+}
+
+// A name written once in the mission would come back at each of 500 nodes.
+TEST(Mission, ALongInputNameDoesNotFillTheRefusal) {
+  std::string many = R"(poseidon: 1
+tree: Many
+interface: { inputs: { times: int } }
+root:
+  type: Sequence
+  children:
+    - &n { type: GoTo, ports: { target: [], tries: $times } }
+)";
+  for (int use = 1; use < 500; ++use) {
+    many += "    - *n\n";
+  }
+  const std::string name(20'000, 'n');
+  const auto mission =
+      from_yaml("poseidon: 1\ntree: trip\ninterface:\n  inputs:\n    ? " + name +
+                "\n    : int\nroot: { type: Many, ports: { times: $" + name + " } }\n");
+  ASSERT_TRUE(mission.has_value()) << mission.error().front();
+  const auto refused =
+      expand(*mission, library_of({many}), make_registry(), {{name, std::int64_t{0}}});
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_LT(refused.error().size(), 250);  // of 10 MB
+  EXPECT_TRUE(refused.error().back().contains("take more than 4 MiB")) << refused.error().back();
+}
+
+// A start is held to the mission's interface as a use is to a subtree's.
+TEST(Mission, AStartGivesItsInputsTheirValues) {
+  const Registry registry = make_registry();
+  const Library library = library_of({kLeg, kLap});
+  const TreeDef leg = *from_yaml(kLeg);
+  const auto refused = [&](const Arguments& arguments) {
+    return expand(leg, library, registry, arguments).error();
+  };
+  const Value there = List{1.0, 2.0, 3.0};
+  using Errors = std::vector<std::string>;
+  EXPECT_EQ(refused({}),
+            Errors{"input 'target' is required: it holds nothing, not the list<float> wanted"});
+  EXPECT_EQ(refused({{"done", true}, {"sped", 1.0}, {"target", "north"}}),
+            (Errors{"no input 'done'", "no input 'sped'", "the mission's inputs: target, speed",
+                    "input 'target' holds \"north\", not the list<float> wanted"}));
+
+  const auto with_default = expand(leg, library, registry, {{"target", there}});
+  ASSERT_TRUE(with_default.has_value()) << with_default.error().front();
+  EXPECT_TRUE(with_default->interface.empty());
+  EXPECT_TRUE(compile(*with_default, registry).has_value());
+  const NodeDef& first = with_default->root.children.at(0);
+  EXPECT_TRUE(first.ports.at("target") == Binding{there});
+  EXPECT_TRUE(first.ports.at("speed") == Binding{Value{2.0}});
+  EXPECT_TRUE(first.ports.at("done") == Binding{Ref{"halfway"}});  // the mission's own key
+  // What the mission shows is a key of its own too, so that a node of it can read it.
+  const TreeDef shows = *from_yaml(R"(poseidon: 1
+tree: shows
+interface: { outputs: { seen: bool } }
+root:
+  type: Sequence
+  children:
+    - { type: GoTo, ports: { target: [], done: $seen } }
+    - { type: Sequence, ports: { memory: $seen }, children: [{ type: GoTo, ports: { target: [] } }] }
+)");
+  const auto seen = expand(shows, library, registry);
+  ASSERT_TRUE(seen.has_value()) << seen.error().front();
+  EXPECT_TRUE(seen->keys.at("#seen") == Type{Type::Bool});
+  EXPECT_TRUE(seen->root.children.at(1).ports.at("memory") == Binding{Ref{"#seen"}});
+  EXPECT_TRUE(compile(*seen, registry).has_value());
+  // A whole number is a float here, as everywhere.
+  const auto fast = expand(leg, library, registry, {{"target", there}, {"speed", std::int64_t{3}}});
+  EXPECT_TRUE(fast->root.children.at(0).ports.at("speed") == Binding{Value{3.0}});
+
+  // An argument goes on into the subtrees of the mission.
+  const auto lap = expand(*from_yaml(kLap), library, registry, {{"far", there}});
+  ASSERT_TRUE(lap.has_value()) << lap.error().front();
+  const NodeDef& leg_of_lap = lap->root.children.at(0).children.at(0).children.at(0);
+  EXPECT_TRUE(leg_of_lap.ports.at("target") == Binding{there});
+}
+
+TEST(Mission, BeforeAStartItsInputsStayAsTheyAreWritten) {
+  Registry registry = make_registry();
+  registry.add(IoManifest{.name = "Sonar",  // a world key of another type with an input's name
+                          .description = "",
+                          .telemetry = {telemetry("far", Type::Bool, "")},
+                          .commands = {},
+                          .make = [](Ingest&, const Settings&) { return std::unique_ptr<Io>{}; }});
+  const auto lap = outline(*from_yaml(kLap), library_of({kLeg, kLap}), registry);
+  ASSERT_TRUE(lap.has_value()) << lap.error().front();
+  const NodeDef& leg = lap->root.children.at(0);
+  EXPECT_TRUE(leg.ports.at("target") == Binding{Ref{"far"}});
+  EXPECT_TRUE(leg.children.at(0).children.at(0).ports.at("target") == Binding{Ref{"far"}});
+  EXPECT_TRUE(leg.children.at(0).children.at(0).ports.at("speed") == Binding{Value{3.0}});
 }
 
 // The value of a use's input, two subtrees down: what the use says, or else the default of the port

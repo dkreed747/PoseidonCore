@@ -159,8 +159,7 @@ struct ApiSide {
   ApiSide(const Registry& nodes, MissionLibrary& library, const api::Catalog& about,
           const zenoh::Session& network, std::string keys, std::shared_ptr<Exchange> meeting,
           std::function<void()> beat, std::function<void()> on_record)
-      : registry{&nodes},
-        catalog{&about},
+      : catalog{&about},
         trees{nodes, library},
         exchange{std::move(meeting)},
         recorded{std::move(on_record)},
@@ -411,7 +410,11 @@ struct ApiSide {
       return std::nullopt;
     }
     reply.set_revision(mission->revision);
-    auto tree = compile(mission->whole, *registry);
+    auto arguments = trees.arguments(request, *reply.mutable_header());
+    if (!arguments) {
+      return std::nullopt;
+    }
+    auto tree = trees.fly(*mission, *arguments);
     if (!tree) {
       invalid(*reply.mutable_header(), tree.error());
       return std::nullopt;
@@ -419,14 +422,17 @@ struct ApiSide {
     return Step<msg::StartMissionReply>{
         .command = api::Start{.library_id = request.library_id(),
                               .revision = mission->revision,
-                              .tree = *std::move(tree)},
-        .then = [this](const api::Taken& taken, msg::StartMissionReply& answer) {
+                              .tree = *std::move(tree),
+                              .arguments = trees.show(request.library_id(), *arguments)},
+        .then = [this, arguments = *std::move(arguments)](const api::Taken& taken,
+                                                          msg::StartMissionReply& answer) mutable {
           recorded();
           if (taken.code != msg::RESULT_CODE_OK) {
             refuse(*answer.mutable_header(), taken.code, taken.why);
             answer.set_active_library_id(taken.running);
           } else {
             answer.set_outcome(taken.effect);
+            trees.started(std::move(arguments));
           }
         }};
   }
@@ -469,7 +475,6 @@ struct ApiSide {
     reply.set_controller(holder);
   }
 
-  const Registry* registry;
   const api::Catalog* catalog;
   api::Trees trees;
   std::string holder;    // the principal that holds control. Empty: nobody, so anyone commands
