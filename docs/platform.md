@@ -306,7 +306,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   mounted beside it, name the one to run. A file that names none runs every loaded Io. The Core prints each loaded
   Io that it leaves out.
 - The same file holds the Core's own settings under `core:`. `fallback` names the mission file,
-  beside it, that takes over when the mission fails. `max_seconds` is the longest a mission may
+  beside it, that takes over when a mission fails, unless the mission says `fallback: none`. `max_seconds` is the longest a mission may
   run.
 - `track` under `core:` lists the telemetry keys that `poseidon-core <mission.yaml> <track.csv>`
   records every tick: `track: [nav.position, nav.depth]`. A key is a number, a bool,

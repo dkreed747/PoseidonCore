@@ -1,0 +1,12 @@
+# Drives 200 m north. When it fails, no fallback tree follows.
+poseidon: 1
+tree: alone
+fallback: none
+root:
+  type: Sequence
+  ports: { memory: false }
+  children:
+    - type: PlatformReady
+      ports: { reserve: 0.3 }
+    - type: LocalMoveToWaypoint
+      ports: { target: { north: 200, east: 0 }, depth: 3, speed: 1.5 }

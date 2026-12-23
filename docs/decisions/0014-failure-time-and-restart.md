@@ -19,6 +19,7 @@ flowchart LR
 | --- | --- | --- |
 | 1 | `engine.set_fallback(tree)` keeps a compiled tree. A failed mission hands over to it on the next tick. Its nodes are made before the mission starts, and a mission whose fallback tree cannot be made is refused | No disk, no compile and no constructor that can fail at the moment it is needed |
 | 2 | Nothing follows the fallback tree, a success or `engine.stop()` | The last rung is idle: nobody commands, and each Io does what is safe |
+| 2a | **D** Dec 23: a mission file can say `fallback: none`, and then its failure leaves the Core idle. It is the only value, and a mission used as a node adds nothing. Before, only the platform file could do without a fallback tree, for every mission on it (#453) | The fallback tree is one simple tree for a disaster that nobody planned for. What can be planned for goes in the mission, and some missions are better off with the platform alone. A mission that names its own tree would be a second plan in a second file |
 | 3 | `engine.start(tree, replace)` returns false while a mission runs, unless `replace`. The fallback tree never blocks a start | The start policy is one argument. An operator's new mission is the way out of the fallback |
 | 4 | `engine.set_time_limit(seconds)` stops a mission that overstays, and it has failed. The fallback tree has no limit | A mission with no Timeout must still end. "Hold here until told" is a fair fallback |
 | 5 | A `PhaseChanged` event marks each handover | Node indexes restart with every tree, so a recorder must know whose they are |

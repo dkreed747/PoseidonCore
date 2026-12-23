@@ -1507,6 +1507,61 @@ TEST_F(EngineTest, TheNodesOfATreeAreGoneOnceTheEngineIsIdle) {
   engine.stop();
   start(go_to(5));
   EXPECT_EQ(engine.mission().phase, Phase::Mission);
+
+  engine.stop();
+  Tree alone = compiled(node("Holder"));
+  alone.fallback = false;
+  EXPECT_TRUE(engine.start(std::move(alone)));
+}
+
+TEST_F(EngineTest, NoFallbackFollowsAMissionThatWantsNone) {
+  int made = 0;
+  bool broken = false;
+  registry.add({.name = "Fragile",
+                .kind = Kind::Action,
+                .description = "",
+                .ports = make<Fixed>()->ports(),
+                .make = [&]() -> std::unique_ptr<Node> {
+                  if (broken) {
+                    throw std::runtime_error("no such device");
+                  }
+                  ++made;
+                  return make<Fixed>();
+                }});
+  const Tree last_resort = compiled(node("Fragile", {{"says", "running"}}));
+  const auto alone = [this](NodeDef root) {
+    Tree tree = compiled(std::move(root));
+    tree.fallback = false;
+    return tree;
+  };
+  engine.set_fallback(last_resort);
+  EXPECT_TRUE(engine.start(alone(node("Sequence", {}, {go_to(0.2), fixed("failure")}))));
+  EXPECT_EQ(engine.mission(), (Mission{Phase::Mission, "test", 0, false}));
+  EXPECT_EQ(run(), Status::Failure);
+  EXPECT_FALSE(engine.active());
+  EXPECT_EQ(seen<PhaseChanged>().back().to, Phase::Idle);
+  EXPECT_EQ(seen<PhaseChanged>().back().cause, Cause::Failed);
+  EXPECT_EQ(tick(), std::nullopt);
+  EXPECT_EQ(platform.speed, std::nullopt);
+  EXPECT_EQ(made, 0);
+
+  start(fixed("running"));
+  EXPECT_FALSE(engine.edit(alone(fixed("running"))));
+  EXPECT_TRUE(engine.start(alone(fixed("running")), true));
+  EXPECT_FALSE(engine.edit(compiled(fixed("running"))));
+  EXPECT_TRUE(engine.edit(alone(fixed("failure"))));
+  broken = true;
+  engine.set_fallback(last_resort);
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_FALSE(engine.active());
+
+  EXPECT_TRUE(engine.start(alone(fixed("failure"))));
+  EXPECT_THROW(start(fixed("failure")), std::runtime_error);
+  EXPECT_EQ(tick(), Status::Failure);
+  broken = false;
+  start(fixed("failure"));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(engine.mission().phase, Phase::Recovery);
 }
 
 TEST_F(EngineTest, NoFallbackFollowsASuccessAStopOrAFailedFallback) {

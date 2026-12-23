@@ -46,6 +46,16 @@ TEST_F(RestartRecordTest, SaysWhatFliesForAsLongAsItFlies) {
   EXPECT_FALSE(record.behind());
 }
 
+TEST_F(RestartRecordTest, KnowsThatAMissionWantsNoFallbackTree) {
+  SavedState record{folder};
+  record.keep({.phase = Phase::Mission, .name = "route", .fallback = false}, 0);
+  record.settle(1min);
+  EXPECT_EQ(found(), (Mission{.name = "route", .fallback = false}));
+  record.keep({.phase = Phase::Mission, .name = "route"}, 0);
+  record.settle(1min);
+  EXPECT_EQ(found(), (Mission{.name = "route"}));
+}
+
 TEST_F(RestartRecordTest, WritesWhatWasKeptLastBeforeItEnds) {
   {
     SavedState record{folder};

@@ -12,7 +12,6 @@
 namespace poseidon {
 namespace {
 
-// A node that uses a subtree, once expanded: it runs the subtree's root and ends as that does.
 struct Use : Decorator {
   Status tick(TickContext& ctx) override { return ctx.tick_child(); }
 };
@@ -31,6 +30,7 @@ class Compiler {
       : registry_{&registry}, board_{registry} {
     tree_.name = def.name;
     tree_.role = def.role;
+    tree_.fallback = def.fallback;
     tree_.keys = def.keys;
     if (!board_.open(def.keys)) {
       errors_.emplace_back("a private key has the name of a world key");
@@ -52,7 +52,6 @@ class Compiler {
   }
 
  private:
-  // `inside` is the path of the use the node is in, and a `/`. Empty in the mission itself.
   std::size_t add(const NodeDef& def, const std::string& inside, std::size_t depth) {
     const std::size_t index = tree_.nodes.size();
     Tree::Node node{.manifest = def.subtree ? &use() : registry_->find_node(def.type),
@@ -86,11 +85,9 @@ class Compiler {
     return index;
   }
 
-  // What each of these ports of the node resolves to.
   std::vector<Tree::Bound> ports(const NodeDef& def, const std::vector<Port>& all,
                                  const std::string& where) {
     for (const auto& [name, binding] : def.ports) {
-      // expand has held a use's ports to the interface and put them in their places
       if (!def.subtree && !std::ranges::contains(all, name, &Port::name)) {
         errors_.push_back(std::format("{}no port '{}'", where, name));
       }
@@ -104,7 +101,6 @@ class Compiler {
     return made;
   }
 
-  // Checks the node's path, and that the tree has room for it. False: it has not.
   bool fits(const std::string& path, std::size_t depth, const std::string& where) {
     if (!paths_.insert(path).second) {
       errors_.push_back(where + "its id is used twice");
@@ -117,7 +113,6 @@ class Compiler {
     return room;
   }
 
-  // The node types that end in this one, a word or more, as when a type was split and renamed.
   [[nodiscard]] std::string longer_names(const std::string& type) const {
     const bool word = !type.empty() && type.front() >= 'A' && type.front() <= 'Z';
     std::string names;
@@ -129,7 +124,6 @@ class Compiler {
     return names;
   }
 
-  // A Parallel cannot wait for more successes than it has children. No port's check sees both.
   void reachable(const NodeDef& def, const std::string& where) {
     const auto bound = def.ports.find("successes");
     if (def.type != "Parallel" || bound == def.ports.end()) {
@@ -191,7 +185,7 @@ class Compiler {
   }
 
   const Registry* registry_;
-  Blackboard board_;  // gives each key the slot index the engine's blackboard will give it
+  Blackboard board_;
   Tree tree_;
   std::vector<std::string> errors_;
   std::set<std::size_t> read_;

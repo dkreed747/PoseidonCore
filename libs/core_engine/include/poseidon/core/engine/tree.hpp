@@ -43,6 +43,7 @@ struct TreeDef {
   // node adds none.
   // NOLINTNEXTLINE(readability-redundant-member-init): lets `{.name = ...}` leave it out
   std::string role = {};
+  bool fallback = true;
   // The ports it shows whoever runs it: a tree that uses it as a node binds them, and a start gives
   // its inputs their values. With any it is called a subtree.
   // NOLINTNEXTLINE(readability-redundant-member-init): lets `{.name = ...}` leave it out
@@ -157,8 +158,9 @@ struct Tree {
     std::string path;
     std::string type;  // the manifest's name, or the subtree that the node uses
   };
-  std::string name;  // its definition's, and so is the role
+  std::string name;  // its definition's, and so are the next two
   std::string role;
+  bool fallback = true;
   std::map<std::string, Type, std::less<>> keys;
   std::vector<Node> nodes;
 };

@@ -588,8 +588,8 @@ message GetMissionStateReply {
   repeated NodeStatusChanged nodes = 4;
   bool nodes_of_fallback = 5;  // that tree is the fallback tree, which tree/get does not have
   // What this robot is to its team, such as "scout": the `role` in the file of the mission that
-  // flies, or of the fallback tree while that does. 1 to 64 letters, digits, '_' and '-'. Empty:
-  // the file has none, or nothing flies. It gives no rights: who may command is another matter.
+  // flies. 1 to 64 letters, digits, '_' and '-'. Empty: the file has none, or no mission flies, as
+  // while the fallback tree does. It gives no rights: who may command is another matter.
   string role = 6;
   // Once a restart of the Core has interrupted a mission, and until one starts: which mission, and
   // that the fallback tree took over, or waits for a slow disk and will fly by itself, or why the

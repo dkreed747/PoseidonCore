@@ -71,7 +71,7 @@ set_tests_properties(poseidon_core_refuses_a_name_no_client_can_read PROPERTIES
 file(WRITE ${api}/trees/hop.yaml
   "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 2, east: 0 }, depth: 0 } }] }\n")
 file(WRITE ${api}/fallback.yaml
-  "poseidon: 1\ntree: away\nrole: homing\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: away\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
 set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
 set(principals "principals: [{ name: station-1, role: operator }, { name: station-2, role: operator }, { name: station-3, role: operator }, { name: lead, role: supervisor }]\nsuccession: [station-2]\n")
 file(WRITE ${api}/authority.yaml "lease_seconds: 600\n${principals}")
@@ -297,6 +297,14 @@ set_tests_properties(poseidon_core_flies_the_fallback PROPERTIES FIXTURES_SETUP 
   PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s\nfallback succeeded")
 set_tests_properties(poseidon_core_refuses_a_bad_mission PROPERTIES
   PASS_REGULAR_EXPRESSION "has no 'root'")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/role/fallback.yaml
+  "poseidon: 1\ntree: home\nrole: homing\nroot: { type: PlatformReady }\n")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/role/platform.yaml "core: { fallback: fallback.yaml }\n")
+add_test(NAME poseidon_core_refuses_a_fallback_tree_with_a_role
+  COMMAND poseidon-core ${demo}/mission.yaml role.csv role/platform.yaml)
+set_tests_properties(poseidon_core_refuses_a_fallback_tree_with_a_role PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION "role/fallback.yaml: the fallback tree has a 'role'")
 add_test(NAME poseidon_core_refuses_a_missing_argument
   COMMAND poseidon-core ${demo}/trees/loiter_for.yaml loiter.csv ${demo}/platform.yaml)
 set_tests_properties(poseidon_core_refuses_a_missing_argument PROPERTIES
@@ -391,6 +399,12 @@ add_test(NAME poseidon_core_flies_the_guides_fallback
 set_tests_properties(poseidon_core_flies_the_guides_fallback PROPERTIES
   PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s\nfallback succeeded")
 list(APPEND guide_flights poseidon_core_flies_the_guides_fallback)
+add_test(NAME poseidon_core_flies_the_guides_mission_alone
+  COMMAND poseidon-core guide/alone.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_alone.csv fault.yaml
+  WORKING_DIRECTORY ${demo})
+set_tests_properties(poseidon_core_flies_the_guides_mission_alone PROPERTIES
+  PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s\ntrack in")
+list(APPEND guide_flights poseidon_core_flies_the_guides_mission_alone)
 foreach(mission unread refused)
   add_test(NAME poseidon_core_answers_the_guides_${mission} COMMAND sh -c
     "$<TARGET_FILE:poseidon-core> guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/no.csv platform.yaml 2>&1 | sed -n '/is not valid/,$p' | diff guide/${mission}.txt -"
@@ -411,6 +425,11 @@ file(WRITE ${api}/trees/route.yaml
   "poseidon: 1\ntree: route\nrole: scout\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 10, east: 0 }, depth: 0, speed: 2 } }, { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0, speed: 2 } }] }\n")
 file(WRITE ${api}/trees/sink.yaml
   "poseidon: 1\ntree: sink\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
+file(READ ${api}/trees/route.yaml route)
+string(REPLACE "tree: route" "tree: route-alone\nfallback: none" route "${route}")
+file(WRITE ${api}/trees/route-alone.yaml "${route}")
+file(WRITE ${api}/trees/sink-alone.yaml
+  "poseidon: 1\ntree: sink-alone\nfallback: none\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
 file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: Nowhere }\n")
 file(WRITE ${api}/platform.yaml "core: { ${named}, authority: authority.yaml }\n")
 file(WRITE ${api}/brief.yaml "core: { ${named}, authority: brief_authority.yaml }\n")

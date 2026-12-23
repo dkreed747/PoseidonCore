@@ -27,6 +27,7 @@
 namespace poseidon {
 namespace {
 constexpr std::chrono::seconds kRetry{1};
+constexpr std::string_view kNoFallback = " none";
 constexpr std::string_view kIdle = "idle\n";
 constexpr std::string_view kSlow =
     "the disk of the 'state' folder does not answer in time. Nothing changed: try again later";
@@ -101,6 +102,9 @@ void SavedState::read_interrupted() {
   if (!read || interrupted_.restarts < 0 || interrupted_.restarts > kMostRestarts) {
     interrupted_ = {.name = "unknown"};
     flying_.text = "damaged";
+  } else if (interrupted_.name.ends_with(kNoFallback)) {
+    interrupted_.name.resize(interrupted_.name.size() - kNoFallback.size());
+    interrupted_.fallback = false;
   }
 }
 
@@ -108,7 +112,9 @@ void SavedState::keep(Mission flying, double uptime) {
   if (uptime > kSteadySeconds) {
     flying.restarts = 0;
   }
-  keep(flying.name.empty() ? "" : std::format("{} {}\n", flying.restarts, flying.name));
+  keep(flying.name.empty() ? ""
+                           : std::format("{} {}{}\n", flying.restarts, flying.name,
+                                         flying.fallback ? "" : kNoFallback));
 }
 
 void SavedState::keep_idle(const std::string& why) { keep(std::string{kIdle} + why); }
