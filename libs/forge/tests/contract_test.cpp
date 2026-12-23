@@ -17,8 +17,6 @@
 namespace {
 using namespace poseidon;
 
-// The smallest TickContext: ports are a map by place, and there are no children. A port that is set
-// reads as a literal, unless `keys` says what its key and the last write to it are.
 struct FakeContext : TickContext {
   std::map<std::size_t, Stored> ports;
   std::map<std::size_t, Reading> keys;
@@ -44,8 +42,6 @@ std::string_view not_negative(const Value& value) {
   return std::get<std::int64_t>(value) >= 0 ? "" : "zero or more";
 }
 
-// Counts down from its `ticks` port, writing what is left to `left`. Throws in on_tick once the
-// `boom` port is set.
 struct Countdown : Action {
   In<std::int64_t> ticks{this, "ticks", "ticks to run", std::int64_t{3}, not_negative};
   Out<std::int64_t> remaining{this, "left", "ticks left", Ref{"mission.left"}};
@@ -66,7 +62,6 @@ struct Countdown : Action {
   }
   void on_stop(ReadContext& /*ctx*/, StopReason why) override { stops.push_back(why); }
 };
-// Where a node's port is in a FakeContext.
 std::size_t place(const Node& node, std::string_view name) {
   const auto found = std::ranges::find(node.ports(), name, &Port::name);
   return static_cast<std::size_t>(found - node.ports().begin());
@@ -110,7 +105,7 @@ TEST(State, IsClearedSavedAndRestoredInThePlaceItWasDeclared) {
   EXPECT_THROW(next.states().at(0)->restore(Value{"seven"}), std::invalid_argument);
 
   next.states().at(0)->clear();
-  EXPECT_EQ(*next.line, 1);  // as declared, not zero
+  EXPECT_EQ(*next.line, 1);
 }
 
 TEST(State, IsRefusedWithAnInitialValueThatNoValueCanHold) {
@@ -128,15 +123,14 @@ TEST(Action, StopsOnceWithTheReasonWhenPreemptedAndRestartsAfter) {
   ctx.output(place(action, "ticks"), std::int64_t{5});
   action.tick(ctx);
   action.stop(ctx, StopReason::Preempted);
-  action.stop(ctx, StopReason::Preempted);  // not running: no second on_stop
+  action.stop(ctx, StopReason::Preempted);
   EXPECT_EQ(action.stops, std::vector{StopReason::Preempted});
   action.tick(ctx);
-  EXPECT_EQ(action.left, 5);  // on_start ran again
+  EXPECT_EQ(action.left, 5);
 }
 
-// A throw leaves the stop to the engine, which has the throw to report first.
 TEST(Action, AfterAThrowInStartOrTickItIsStoppedOnceAndTheNextTickStartsAgain) {
-  FakeContext ctx;  // no `ticks` port, so on_start throws
+  FakeContext ctx;
   Countdown action;
   EXPECT_THROW(action.tick(ctx), std::runtime_error);
   EXPECT_TRUE(action.stops.empty());
@@ -144,12 +138,12 @@ TEST(Action, AfterAThrowInStartOrTickItIsStoppedOnceAndTheNextTickStartsAgain) {
   EXPECT_EQ(action.stops, std::vector{StopReason::Completed});
 
   ctx.output(place(action, "ticks"), std::int64_t{5});
-  EXPECT_EQ(action.tick(ctx), Status::Running);  // on_start again, not on_tick
+  EXPECT_EQ(action.tick(ctx), Status::Running);
   ctx.output(place(action, "boom"), true);
   EXPECT_THROW(action.tick(ctx), std::runtime_error);
   action.stop(ctx, StopReason::Completed);
   EXPECT_EQ(action.stops.size(), 2);
-  action.stop(ctx, StopReason::Preempted);  // already stopped: no third on_stop
+  action.stop(ctx, StopReason::Preempted);
   EXPECT_EQ(action.stops.size(), 2);
 }
 
@@ -231,7 +225,7 @@ TEST(Ports, ASampleTellsStaleFromUnsetFromUnboundAndNewFromSeen) {
   static_assert(std::same_as<decltype(fresh.value), const double*>);
   ASSERT_NE(fresh.value, nullptr);
   EXPECT_EQ(*fresh.value, 12.5);
-  EXPECT_EQ(fresh.value, node.range.sample(ctx).value);  // converted once
+  EXPECT_EQ(fresh.value, node.range.sample(ctx).value);
   EXPECT_EQ(fresh.age, 0.25);
   EXPECT_EQ(fresh.tick, 7);
 
@@ -242,22 +236,18 @@ TEST(Ports, ASampleTellsStaleFromUnsetFromUnboundAndNewFromSeen) {
   EXPECT_EQ(stale.age, 0.75);
   EXPECT_EQ(stale.tick, 7);
 
-  // A port that needs a value answers a sample too, and points to its own type.
   EXPECT_EQ(node.needed.sample(ctx).value, nullptr);
   ctx.output(place(node, "needed"), 3.0);
   const double* needed = node.needed.sample(ctx).value;
   ASSERT_NE(needed, nullptr);
   EXPECT_EQ(*needed, 3.0);
-  // With no key it is a literal: always fresh, and new to a node that starts from tick 0.
   EXPECT_EQ(node.needed.sample(ctx).age, 0);
   EXPECT_EQ(node.needed.sample(ctx).tick, 1);
   EXPECT_TRUE(node.needed.sample(ctx).bound);
-  // A value of another type is refused like in a plain read.
   ctx.output(range, "far");
   EXPECT_THROW(static_cast<void>(node.range.sample(ctx)), std::runtime_error);
 }
 
-// Counts the times it is made from nothing, which is what a conversion does first.
 struct Track {
   static inline int made = 0;
   Track() { ++made; }
@@ -285,7 +275,6 @@ TEST(Ports, AReadLendsOneConversionToEveryReader) {
   EXPECT_EQ(&other.track(ctx), &lent);
   EXPECT_EQ(lent.points, sent.points);
   EXPECT_EQ(Track::made, 1);
-  // A value a Value holds as it is needs no conversion at all.
   EXPECT_EQ(&one.name(ctx), std::get_if<std::string>(&ctx.ports.at(place(one, "name")).value()));
   EXPECT_EQ(one.maybe(ctx).has_value(), false);
   EXPECT_EQ(&one.maybe(ctx), &other.maybe(ctx));
@@ -312,6 +301,40 @@ TEST(Registry, FindsNodesAndRejectsDuplicatesAndBadDefaults) {
   NodeManifest twice = countdown("DuplicatePort", std::int64_t{3});
   twice.ports.push_back(in("left", Type::Int, "same name as the output"));
   EXPECT_THROW(registry.add(std::move(twice)), std::invalid_argument);
+}
+
+struct Place {
+  double latitude = std::numeric_limits<double>::quiet_NaN();
+  double longitude = std::numeric_limits<double>::quiet_NaN();
+};
+POSEIDON_STRUCT(Place, "example.Place", latitude, longitude)
+
+TEST(Registry, RefusesAPortWhoseDefaultIsNotANumber) {
+  struct Show : Condition {
+    In<Place> at{this, "at", "", Place{.latitude = 60}};
+    bool evaluate(TickContext& /*ctx*/) override { return true; }
+  };
+  struct Trace : Condition {
+    In<std::vector<Place>> along{this, "along", "", std::vector<Place>{Place{}}};
+    bool evaluate(TickContext& /*ctx*/) override { return true; }
+  };
+  struct Go : Condition {
+    In<double> speed{this, "speed", "", std::numeric_limits<double>::quiet_NaN()};
+    bool evaluate(TickContext& /*ctx*/) override { return true; }
+  };
+  const auto refusal = [](NodeManifest manifest) -> std::string {
+    try {
+      Registry{}.add(std::move(manifest));
+    } catch (const std::invalid_argument& error) {
+      return error.what();
+    }
+    return "";
+  };
+  EXPECT_EQ(refusal(poseidon::manifest<Show>("Show", "")),
+            "Show.at: default field 'longitude' is not a number");
+  EXPECT_EQ(refusal(poseidon::manifest<Trace>("Trace", "")),
+            "Trace.along: default field '[0].latitude' is not a number");
+  EXPECT_EQ(refusal(poseidon::manifest<Go>("Go", "")), "Go.speed: default is not a number");
 }
 
 TEST(Ports, ADefaultIsATAsABracedTWouldTakeIt) {
