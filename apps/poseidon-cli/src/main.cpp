@@ -497,7 +497,7 @@ int trees(Cli& cli, Args args) {
     if (all) {
       std::cout << (tree.newest() ? "  newest" : "")
                 << (tree.by_hand() ? "  hand-written file" : "")
-                << (tree.hash().empty() ? "  does not compile" : "")
+                << (tree.hash().empty() ? "  cannot be used" : "")
                 << (tree.revision() > 1 ? "  edited" : "");
     } else if (revisions > 1) {
       std::cout << std::format("  {} older", revisions - 1);
@@ -517,6 +517,11 @@ int remove_tree(Cli& cli, Args args) {
   const auto reply =
       cli.call<msg::DeleteTreeReply, msg::DeleteTreeRequest>("library/delete", request);
   for (const msg::SavedTree& tree : reply.deleted()) {
+    if (tree.hash().empty()) {
+      cli.say() << tree.name() << " is deleted. What it meant could not be read, and its revisions "
+                << "stay in the folder 'revisions' of the Core\n";
+      return 0;
+    }
     cli.say() << key(tree)
               << (tree.revision() > 1 ? " is deleted, with its edits\n" : " is deleted\n");
   }

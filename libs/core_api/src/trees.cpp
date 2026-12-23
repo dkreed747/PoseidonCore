@@ -162,8 +162,7 @@ void Trees::erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& r
   try {
     if (!library_->remove(name)) {
       refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_FOUND,
-             "no saved tree has the name '" + name +
-                 "'. A delete takes a bare name, and deletes all its revisions");
+             "no saved tree has the name '" + name + "'. A delete takes a bare name");
       return;
     }
     for (const msg::SavedTree& tree : before.trees()) {

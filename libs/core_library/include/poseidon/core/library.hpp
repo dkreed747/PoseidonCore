@@ -2,15 +2,12 @@
 
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
-#include <filesystem>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "poseidon/core/engine/tree.hpp"
@@ -18,57 +15,6 @@
 #include "poseidon/registry.hpp"
 
 namespace poseidon {
-
-// Where revisions are kept: a folder, a database. It knows no trees, only text under a revision.
-// Every call throws std::runtime_error if it cannot be done.
-class Store {
- public:
-  // Who the name of a tree is from, as its newest revision says.
-  enum class Namer : std::uint8_t {
-    Client,
-    File,    // a hand-written one: without it the bare name means nothing
-    Nobody,  // the name was deleted, and the bare name means nothing
-  };
-  struct Kept {
-    Revision revision;
-    std::string text;  // from `read`, empty: it is there, and cannot be read
-    std::string over;  // the hash of the hand-written file a client saved it over, if any
-    Namer namer = Namer::Client;
-  };
-  Store() = default;
-  Store(const Store&) = delete;
-  Store& operator=(const Store&) = delete;
-  Store(Store&&) = delete;
-  Store& operator=(Store&&) = delete;
-  virtual ~Store() = default;
-  // Keeps the text, and makes it the newest of its name, also if it was there already. Once it
-  // returns, the text outlives a power cut.
-  virtual void put(const Kept& kept) = 0;
-  // All there is, the oldest first.
-  [[nodiscard]] virtual std::vector<Kept> read() const = 0;
-};
-
-// A folder of mission files named `<name>.<n>.<hash>.yaml`, with one more part before the `.yaml`
-// if it was saved over a file, the hash of that, or if its namer is no client: `file` or `nobody`.
-// The highest <n> is the newest, so the order needs no clock and outlives a copy of the folder. The
-// first `put` makes the folder.
-class FolderStore : public Store {
- public:
-  static constexpr std::uint64_t kBytesKeptFree = 64UL << 20U;
-  static constexpr std::uint64_t kFilesKeptFree = 1000;
-
-  explicit FolderStore(std::filesystem::path folder, std::uint64_t bytes_kept_free = kBytesKeptFree)
-      : folder_{std::move(folder)}, bytes_kept_free_{bytes_kept_free} {}
-  void put(const Kept& kept) override;
-  [[nodiscard]] std::vector<Kept> read() const override;
-
- private:
-  struct File;
-  [[nodiscard]] std::vector<File> files() const;  // the highest <n> last
-  void refuse_if_full(std::size_t bytes) const;
-  std::filesystem::path folder_;
-  std::uint64_t bytes_kept_free_;
-};
 
 std::vector<std::string> mistakes(const TreeDef& def, const Library& trees,
                                   const Registry& registry);

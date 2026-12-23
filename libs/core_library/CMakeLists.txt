@@ -1,7 +1,7 @@
 # What outlives the Core: the mission library, with the files that keep it, and the restart record.
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
-add_library(core_library STATIC src/disk.cpp src/folder.cpp src/library.cpp
+add_library(core_library STATIC src/disk.cpp src/library.cpp
   src/restart_record.cpp src/saved_files.cpp)
 add_library(Poseidon::core_library ALIAS core_library)
 target_include_directories(core_library PUBLIC include)
