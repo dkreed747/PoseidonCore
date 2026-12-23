@@ -2,3 +2,4 @@ build/
 deploy/plugins/*
 !deploy/plugins/.gitkeep
 demo/out/
+__pycache__/
