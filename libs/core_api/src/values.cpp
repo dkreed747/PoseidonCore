@@ -14,6 +14,17 @@
 
 namespace poseidon::api {
 
+void show(msg::KeySpec& sent, const Key& key, msg::KeyRole role) {
+  sent.set_name(key.name);
+  triton::to_wire(key.type, *sent.mutable_type());
+  sent.set_role(role);
+  sent.set_description(key.description);
+  if (const double most = std::ceil(key.max_age_s * 1000); most < 0x1p63) {
+    sent.set_max_age_ms(static_cast<std::uint64_t>(most));
+  }
+  sent.set_shared(key.shared);
+}
+
 bool show(msg::KeyValue& sent, const Key& key, const Latest& latest, std::size_t room) {
   sent.set_key(key.name);
   if (std::isfinite(latest.age)) {

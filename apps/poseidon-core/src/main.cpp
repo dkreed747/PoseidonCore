@@ -31,6 +31,7 @@
 
 #include "poseidon/core/api.hpp"
 #include "poseidon/core/authority.hpp"
+#include "poseidon/core/engine/columns.hpp"
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/loader.hpp"
 #include "poseidon/core/engine/terminal.hpp"
@@ -579,24 +580,6 @@ const Key& tracked_key(const Registry& registry, const std::string& name) {
   throw std::runtime_error("core setting 'track': no Io declares telemetry key '" + name + "'");
 }
 
-// NOLINTNEXTLINE(misc-no-recursion)
-void add_columns(const Type& type, const std::string& name, std::vector<std::string>& columns) {
-  if (type.kind == Type::Struct) {
-    for (const FieldSpec& field : type.fields) {
-      add_columns(field.type, name + "." + field.name, columns);
-    }
-  } else if (type.kind == Type::Optional) {
-    add_columns(type.item.front(), name, columns);
-  } else if (type.kind == Type::Int || type.kind == Type::Float || type.kind == Type::Bool) {
-    columns.push_back(name);
-  } else {
-    throw std::runtime_error(
-        std::format("core setting 'track': '{}' is a {}, not a number, a bool, or a struct or an "
-                    "optional of them",
-                    name, type_name(type)));
-  }
-}
-
 void refuse_unwritable(const std::string& path) {
   const bool is_new = !std::filesystem::exists(std::filesystem::symlink_status(path));
   if (!std::ofstream{path, std::ios::app}) {
@@ -618,7 +601,11 @@ struct Recorder {
     if (const auto named = config.core.find("track"); named != config.core.end()) {
       for (const Value& name : setting<List>(*named, type_of<std::vector<std::string>>())) {
         const Key& key = tracked_key(registry, std::get<std::string>(name));
-        add_columns(key.type, key.name, columns);
+        try {
+          columns += csv_columns_after_comma(key.name, key.type);
+        } catch (const std::exception& error) {
+          throw std::runtime_error(std::format("core setting 'track': {}", error.what()));
+        }
         keys.push_back({.key = &key});
       }
     } else {
@@ -627,11 +614,7 @@ struct Recorder {
   }
   void open(const std::string& path) {
     track.open(path);
-    track << "time";
-    for (const std::string& column : columns) {
-      track << ',' << column;
-    }
-    track << ",tree,node,behavior\n";
+    track << "time" << columns << ",tree,node,behavior\n";
     flush(track, path);
   }
   void add(const Tree& tree) { trees.push_back(tree); }
@@ -665,7 +648,8 @@ struct Recorder {
     track << now;
     for (const Tracked& tracked : keys) {
       const bool in_force = tracked.value && now - tracked.written <= tracked.key->max_age_s;
-      write(tracked.key->type, in_force ? &tracked.value->value() : nullptr);
+      track << csv_cells_after_comma(tracked.key->type,
+                                     in_force ? &tracked.value->value() : nullptr);
     }
     track << ',' << behavior << '\n';
   }
@@ -687,27 +671,6 @@ struct Recorder {
     }
   }
 
-  // NOLINTNEXTLINE(misc-no-recursion)
-  void write(const Type& type, const Value* value) {
-    if (value != nullptr && std::holds_alternative<std::monostate>(*value)) {
-      value = nullptr;
-    }
-    if (type.kind == Type::Optional) {
-      write(type.item.front(), value);
-    } else if (type.kind == Type::Struct) {
-      const auto* fields = std::get_if<poseidon::Record>(value);
-      for (std::size_t i = 0; i < type.fields.size(); ++i) {
-        write(type.fields[i].type, fields != nullptr ? &(*fields)[i].value : nullptr);
-      }
-    } else {
-      const bool* flag = std::get_if<bool>(value);
-      track << ',';
-      if (value != nullptr) {
-        track << (flag != nullptr ? std::string{*flag ? "1" : "0"} : to_text(*value));
-      }
-    }
-  }
-
   struct Tracked {
     const Key* key;
     std::shared_ptr<const Stored> value = nullptr;
@@ -716,7 +679,7 @@ struct Recorder {
 
   std::ofstream track;
   std::vector<Tracked> keys;
-  std::vector<std::string> columns;
+  std::string columns;
   std::vector<Tree> trees;
   bool fallback = false;
   bool succeeded = false;

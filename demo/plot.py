@@ -1,4 +1,4 @@
-"""Draws a track recorded by poseidon-core:
+"""Draws a track recorded by poseidon-core, or by `poseidon track` with the mission of `poseidon get`:
 plot.py <flown.yaml> <track.csv> <picture.png> [<platform.yaml>]"""
 import csv
 import math
@@ -23,14 +23,22 @@ if not rows:
     sys.exit(f"{track_path} has no track")
 COLUMNS = ("time", "nav.position.north", "nav.position.east")
 if any(name not in rows[0] for name in COLUMNS):
-    sys.exit(f"{track_path} has no position: the platform file needs "
-             "core: { track: [nav.position] }, and nav.depth in the list for the depth chart")
+    sys.exit(f"{track_path} has no position: name nav.position in `poseidon track`, or for "
+             "poseidon-core in the platform file, core: { track: [nav.position] }. nav.depth beside "
+             "it gives the depth chart")
 rows = [row for row in rows if row["nav.position.north"]]
 if not rows:
     sys.exit(f"{track_path} has no position: nav.position never had a value")
 time, north, east = ([float(row[name]) for row in rows] for name in COLUMNS)
 depth = [float(row["nav.depth"] or "nan") for row in rows] if "nav.depth" in rows[0] else None
-behaviors = list(dict.fromkeys(row["behavior"] for row in rows if row["behavior"]))
+
+
+def named(row):
+    """The type of the behavior, which a client is not told in a fallback flight."""
+    return row["behavior"] or ("fallback tree" if row["tree"] == "fallback" else "")
+
+
+behaviors = list(dict.fromkeys(named(row) for row in rows if named(row)))
 
 
 def flat(node):
@@ -39,6 +47,13 @@ def flat(node):
     node["ports"] = {name: value for name, value in node.get("ports", {}).items()
                      if not str(value).startswith("$")}
     return [node] + [each for child in node.get("children", []) for each in flat(child)]
+
+
+def ports_of(tree, path):
+    """What a node has, or the use of the subtree that it is in, if the file has not its nodes."""
+    while (tree, path) not in nodes and "/" in path:
+        path = path.rpartition("/")[0]
+    return nodes.get((tree, path), {}).get("ports", {})
 
 
 def leg(row):
@@ -82,7 +97,7 @@ for node in nodes.values():
         if area:
             chart.add_patch(plt.Circle((point[1], point[0]), ports["radius"], fill=False,
                                        edgecolor=MUTED, linestyle=(0, (4, 3)), linewidth=1))
-        label = node["type"].removeprefix("Global").removeprefix("Local")
+        label = node["type"].partition("@")[0].removeprefix("Global").removeprefix("Local")
         chart.annotate(label, (point[1], point[0] + (ports["radius"] if area else 0)),
                        xytext=(0, 6) if area else (-8, -3), textcoords="offset points",
                        ha="center" if area else "right", color=MUTED, zorder=20,
@@ -98,8 +113,8 @@ for axes in timelines:
 start = 0
 for end in range(1, len(rows) + 1):
     if end == len(rows) or leg(rows[end]) != leg(rows[start]):
-        name = rows[start]["behavior"]
-        ports = nodes[leg(rows[start])]["ports"] if name else {}
+        name = named(rows[start])
+        ports = ports_of(*leg(rows[start])) if name else {}
         color = COLORS[behaviors.index(name) % len(COLORS)] if name else MUTED
         style = {"color": color, "linewidth": 2,
                  "solid_capstyle": "round", "zorder": 10 - start / len(rows)}

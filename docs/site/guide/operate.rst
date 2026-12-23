@@ -121,6 +121,19 @@ them beside the tree, name them to ``watch``. Ctrl-C ends it, and the mission fl
 It prints them once a second. ``--every=5`` in front of the names makes that every five seconds.
 A value older than a second has its age behind it.
 
+To keep the flight, write it to a file. Do this in a third terminal, in the same folder, while the mission
+flies or before you start it:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: track
+   :end-before: # docs: end track
+
+``track.csv`` gets a row a second: the time, the keys, and the behavior that runs. The command ends with the
+flight. After a failure that is the end of the fallback flight, or your next ``start``. No client is told the
+types in the fallback tree, so its rows have none, and the picture says "fallback tree". If the Core
+does not answer for a while, the track has a gap and goes on.
+
 Change a leg in flight
 ----------------------
 
@@ -153,6 +166,23 @@ first ``target``, and save:
    :start-after: # docs: keep
    :end-before: # docs: end keep
 
+Draw the flight
+---------------
+
+Once the mission has ended, so has the track. The demo's script draws it over the mission as it is saved now:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: plot
+   :end-before: # docs: end plot
+
+The picture is ``demo/out/flown.png`` in the clone. The script needs ``nav.position`` in the track, and draws
+the depth if ``nav.depth`` is there too. If you are not user 1000 of your machine, put
+``DEMO_UID=$(id -u)`` in front of ``docker``.
+
+Fly an older revision
+---------------------
+
 An older revision is still there. Once the mission in the second terminal has ended, start the older one by
 its name with the digits:
 
@@ -176,6 +206,44 @@ the vehicle then, and what it does is up to its platform.
 
    This is no emergency stop: that is the platform's. If ``stop`` says that it is **not confirmed**, the
    robot may still be flying. Stop it at its platform.
+
+See why a mission failed
+------------------------
+
+The Core always keeps the last minute before a mission fails. To see one, fly a mission whose guard asks
+for more battery than there is:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: guarded
+   :end-before: # docs: end guarded
+
+``state`` soon says that it failed, and that the fallback tree is flying. Now look back:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: failure
+   :end-before: # docs: end failure
+
+It prints every node that changed, with the seconds before the failure, and what its ports held at
+that moment. Look for the failure at 0.0 s that has ports. The ones without, such as a ``Sequence``, only
+pass it on:
+
+.. code-block:: text
+
+      0.0 s  node 2 PlatformReady failure
+               reserve=1.0
+               engaged=true  ($autopilot.engaged)
+               battery=0.9999733332332222  ($engineering.battery)
+
+- In brackets is the key that the port reads or writes, with its age where the value is not of that tick.
+- A ``?`` stands for a key that had no value then. A node that needs one fails without it.
+  It also stands for a key that the node writes too, as what it read is then not known.
+- ``poseidon failure --ticks=20`` prints only the last 20 ticks, two seconds.
+- A node that failed in the tick before too is not repeated. So under a ``Retry`` the condition stands where it
+  first failed, and ``--ticks=1`` prints it at the end.
+
+The record stays until the next mission fails or the Core ends. A stop is no failure.
 
 When the Core is killed
 -----------------------

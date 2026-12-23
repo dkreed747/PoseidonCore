@@ -195,6 +195,9 @@ enum KeyRole {
   KEY_ROLE_UNSPECIFIED = 0;
   KEY_ROLE_TELEMETRY = 1;
   KEY_ROLE_COMMAND = 2;
+  // Only in execution/failure:
+  KEY_ROLE_MISSION = 3;  // a key of the mission's own
+  KEY_ROLE_PEER = 4;     // another robot's: `peer.<role>.<key>`
 }
 message KeySpec {
   string name = 1;
@@ -665,6 +668,59 @@ message GetMissionStateReply {
   // What the running or the last mission was started with, by port. Without the inputs that were
   // left out.
   repeated PortValue arguments = 8;
+}
+
+// execution/failure: the last minute of the last mission that failed: what each node did in every
+// tick, and what it could read. A Core always keeps it, in memory, until the next mission fails or
+// the Core ends. A stop is no failure, and a fallback tree that fails leaves the record of the
+// mission before it. NOT_FOUND: no mission has failed since the Core started. UNSUPPORTED: that
+// many ticks are too large for a reply, so ask for fewer.
+//
+// The first tick of a reply has everything: the tree, every key, and the status of each node that
+// has one, first of those that kept theirs in that tick. The others were never asked, or were
+// stopped. A later tick has what is new in it. So a reader holds the last it was told of each, and
+// has the blackboard and the tree of every tick.
+message GetFailureRequest {
+  option (operation) = {
+    key: "execution/failure"  // gitleaks:allow
+    request_max: 256
+    reply_max: 16777216
+  };
+  RequestHeader header = 1;
+  uint32 last_ticks = 2;  // the last so many before the failure. 0: all there are
+}
+message RecordedChange {
+  oneof change {
+    // What a key holds from here on. It comes when the key was written, when it lost its value, and
+    // when that got older than its `max_age_ms`.
+    KeyValue value = 1;
+    NodeStatusChanged node = 2;
+    FaultRaised fault = 3;
+  }
+}
+message RecordedTick {
+  uint64 before_failure_ms = 1;  // 0: the tick in which the mission failed
+  // In the first tick, and in one before which an edit changed it. Unlike tree/get it has every
+  // port that is bound, by default too.
+  NodeDefinition root = 2;
+  // In the order they happened. So a node that ended had read what its keys hold up to there, and
+  // what comes behind it was written later. What the node itself wrote comes before it too. In the
+  // last tick the commands of a node that the failure stopped are released, and the others stay:
+  // the release at the end of the mission is not in the record.
+  repeated RecordedChange changes = 3;
+  // Which nodes the tick reached, a bit for each, depth first: node i is bit i % 8 of byte i / 8,
+  // from the lowest. One that it did not reach still has its last status, which may be old. Left
+  // out: the same nodes as in the tick before. It is always there beside a `root`.
+  optional bytes visited = 4;
+}
+message GetFailureReply {
+  ReplyHeader header = 1;
+  string mission = 2;
+  uint32 library_id = 3;
+  uint32 revision = 4;
+  sint64 failed_at_ns = 5;          // nanoseconds since the Unix epoch, UTC, by the Core's clock
+  repeated KeySpec keys = 6;        // of every key in `changes`
+  repeated RecordedTick ticks = 7;  // the oldest first. At most 600, fewer where values are large
 }
 
 // status/summary: published every second, and at once when `state`, `fallback_active`,
