@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -151,6 +152,19 @@ TEST_F(TeamTest, ARobotThatWasLostComesBackWithItsLossAndASilentLinkIsNoticed) {
   EXPECT_EQ(log, (std::vector<std::string>{"link rf: hears robot 2", "robot 2 is auv2",
                                            "link rf: no longer hears robot 2",
                                            "link rf: hears robot 2"}));
+}
+
+TEST_F(TeamTest, ARobotIsOutOfReachAlsoWhereTheLinkNeverAsksForAFrameAgain) {
+  const auto one = make({{"rf", kWire}});
+  const auto two = make({{"rf", kWire}}, 2);
+  for (int turn = 0; turn < 2; ++turn) {
+    wires[1]->mesh->hear(wires[0]->mesh->next_frame());
+    wires[0]->mesh->hear(wires[1]->mesh->next_frame());
+  }
+  EXPECT_TRUE(std::ranges::contains(log, "robot 2 is reached directly"));
+  now += 60;
+  one->look_for_lost();
+  EXPECT_EQ(log.back(), "robot 2 is out of reach");
 }
 
 TEST_F(TeamTest, ARobotThatSendsWithoutEndIsHeardOnlyInPart) {

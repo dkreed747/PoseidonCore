@@ -33,6 +33,8 @@ flowchart LR
   changed lines unless Devon adds the label `size-approved`, `Closes #N` in the body, written just
   so, one merge label, and `needs-human-approval` when it touches a contract's files
   (the list is in the script) or the rules (`.github/`, `cmake/rules.cmake`).
+- On a PR, clang-tidy reads what the PR reaches, and a PR of only docs builds nothing. Main checks
+  everything after a merge, so a PR can be green and main red.
 - A deferred item built inside a larger PR is closed by that PR: `Closes #12, closes #31`.
 - A PR keeps no log. What it leaves behind has three places:
 
@@ -55,6 +57,16 @@ Each PR gets fresh reviewers that see the code and the issue, not the implemente
 
 - A reviewer sends work back at most 3 times. A fourth goes to Devon.
 - Only a reviewer merges, never the implementer.
+- Merge only when main's newest finished run is green, or when the PR fixes it. This shows it, and
+  only `success` counts:
+
+  ```sh
+  gh api 'repos/dkreed747/poseidoncore/actions/workflows/ci.yml/runs?branch=main&event=push' \
+    --jq 'first(.workflow_runs[] | select(.run_attempt > 1 or
+      (.status == "completed" and .conclusion != "cancelled"))) | .conclusion // .status, .html_url'
+  ```
+
+  If a red run is not the code's fault, run its failed jobs again.
 - What a person can write works, is refused, or is named once at the start. A sentence in the docs
   that it has no effect is none of the three.
 

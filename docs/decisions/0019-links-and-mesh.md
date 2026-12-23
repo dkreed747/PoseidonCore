@@ -26,7 +26,7 @@ flowchart LR
   tree["Trees"] <-->|"ports: values with source and age"| team["core_team<br/>peers, readers, order, routes"]
   team <-->|bytes| rf["Link plugin: RF"]
   team <-->|bytes| ac["Link plugin: sound"]
-  team <-->|"team/**"| z["Zenoh, built in"]
+  team <-->|bytes| z["Link plugin: Zenoh"]
 ```
 
 A ground station is a Zenoh client of any Core it can reach, as today. One that has only a modem
@@ -41,7 +41,7 @@ runs a Core of its own without a mission.
 | 3 | Capacity | The link reports its largest frame, the time between its turns and the time on the way. The Core measures loss from the counter in each frame, as a running average that takes one tenth from each new frame. A frame that comes late takes back that it was missed: two that keep swapping places read as a loss of one half before. Of each robot it hears 20 frames in a second and 4 more for each turn in it, so that no peer holds up the tick, which waits for the same lock |
 | 4 | Who decides when to speak | The link, as in the sketch below. So taking turns stays with the modem, and the newest value goes |
 | 5 | Too small for everything | **D** What is worth most for each byte goes first: the weight of the topic, times how much newer the reader's copy gets against the max age, times the chance to arrive, over the bytes. A newer value replaces one that waits. An expired one goes later |
-| 6 | Zenoh | The one built-in link. Clients keep using it. A value passed on to it is published under its source's key |
+| 6 | Zenoh | A link plugin like any other, `plugins/zenoh` (#444), with a session of its own. Clients keep the API's, which is built in. Before, Zenoh was to be the one built-in link, with a value published under its source's key: that is a second way for values to cross, beside the frame, and only a fast network would have had it. See "Zenoh as a link" |
 
 A link is made from its entry in the platform file, as an `Io` is, and gets a `Mesh` where an `Io`
 gets an `Ingest`. The sketch as built, with its promises, is `libs/forge/include/poseidon/link.hpp`:
@@ -66,13 +66,26 @@ class Link {
 - Every frame is for all who can hear it. A radio that talks to one robot at a time sends it to each, or is one link for each robot.
 - A link without turns asks at a steady pace, such as twice a second. Zenoh does so too.
 
+### Zenoh as a link
+
+| Tried | Seen | So |
+| --- | --- | --- |
+| 1400 bytes twice a second over TCP, on a network that takes 1000 byte/s | Nothing is lost. Frames wait in the network's buffers, and after 35 s one arrives 24 s late. The Core would have taken it for 10 ms old | Each frame has its sender's clock beside it. What it took longer than the fastest one from that sender is the link's time on the way (row 17), so its age is right to within the network's least delay. No clocks need to agree. Two clocks drift apart by up to 1 in 10,000 each, so the fastest time is let grow by 2 in 10,000. A sender not heard for 60 s, or four of its turns, is forgotten, since each start of a robot is a new sender, and 254 are kept: more made up by an outsider cost a Core 29% of a processor. The clock is the one that goes on while a machine sleeps |
+| The same network silent for 5 s | All 10 frames come at once, the oldest first | The same. The last is the newest |
+| One robot speaks each 0.5 s, another each 5 s | The first lost the second six times in 32 s | A frame also says how often its robot speaks, and the link's turn is the longest it hears. That is 60 s at the most: with an hour, one robot, or one frame of an outsider, hid every loss for hours. It is 0.05 s at the least, as the Core reads 20 frames a second (row 3) |
+| An outsider sends frames without a clock that can be read | Zenoh logged each one: 107 MB in 5 s | The size is checked before Zenoh reads it |
+| A port that is taken, or an address the machine does not have yet | Zenoh logs an error at each try, once a second for as long as it lasts | The pause between two tries doubles, up to 30 s |
+| Robots 2 and 3 connect to robot 1 only | They do not hear each other. If one of them listens, Zenoh tells the other of it and they connect | No setting: the mesh passes values on (#190) |
+| One robot that takes a connection and never answers | The others are heard. The end of the Core waited for it, 6.5 s | A connection is given up after 2 s |
+| A name in a `udp/` endpoint that cannot be looked up | The whole link stayed closed, to the other robots too | `udp/` takes an address only |
+
 ## Mesh
 
 | # | Call | Decision |
 | --- | --- | --- |
 | 7 | Which link it takes | **D** The best one: the earliest expected arrival. A command that may come too late that way takes every link and path (ADR 0020 row 17). A value never does, since a newer one follows |
 | 8 | Who passes a value on | **D** The Core, below the tree. Only the Core holds both the RF and the sound link |
-| 9 | Beacons | **D** Each carries its sender's ID and mission state, who it hears and what each link costs: half the wait for a turn plus the time on the way, over the share of frames that arrive. The robot that hears measures it, for its best link to that neighbour, and both directions use it. When two ends differ the newer beacon is right. It is passed on where somebody does not hear its source, so every Core holds the same graph |
+| 9 | Beacons | **D** Each carries its sender's ID and mission state, who it hears and what each link costs: half the wait for a turn plus the time on the way, over the share of frames that arrive. The robot that hears measures it, for its best link to that neighbour. Both directions cost what the worse end says, and there is no edge unless each end has said that it hears the other. It is new when what it says changes, and after a second at the latest. It is passed on, each once, on a link where somebody has no edge to the robot it came from, so every Core holds the same graph |
 | 10 | Routes | The shortest path on that graph. It is one function, from graph and destination to the next neighbour, so a better method can replace it |
 | 11 | Flapping | A cost is one of 16 steps: 0.2 s, and each 1.8 times the last. It moves to the nearest step when the measure is off by more than three quarters of a step, a factor of 1.55. Its own Core plans with the same step as everybody else. No Core holds on to an old route by itself: two that did could send a value back and forth |
 | 12 | One carrier | A frame names the neighbour that must carry it on. Whoever hears it may use it, nobody else passes it on. So two scouts do not both send one contact to the UUV |
@@ -173,7 +186,8 @@ At 100 bit/s and 1 km a turn is about 3.2 s: 2.6 s to send and 0.7 s to travel.
 
 - One frame in four is kept for beacons, a robot's own and those it passes on. A turn with nothing to say sends one too. Topics cannot starve them.
 - With ten robots that is one beacon frame every two minutes each, and more where there is room to spare.
-- Topics 1 to 3 are sent at the first meeting and when they change, not with every beacon.
+- Topics 1 to 3 are sent at the first meeting and when they change, not with every beacon (#171). Until then they take turns with the values.
+- A beacon that fits in no frame of a link, as it has robots above 16, is not sent there until parts are (#171). So its sender is not reached over that link.
 
 ## What else it costs
 
@@ -220,6 +234,17 @@ Two Cores, one link and one key read by role (#384), before the graph and the ro
 | A behavior's required port, bound to a peer | The first lost frame was a fault and ended the mission, against row 25 | The node fails without a fault, and a `Fallback` decides |
 | The key's own max age, for a peer too | `nav.geo_position` is good for 1 s, as its own vehicle steers by it. With a frame every 0.5 s, two lost in a row end it. By sound, every 10 s, it never lasts to be read | Open: `shared` takes an age of its own (#51) |
 | Numbers as they are, 8 bytes each | A position takes 16 bytes, not the 8 of the table above. A robot's name takes 40, which is more than a frame by sound has | Shorter numbers need a hint in the type (#51), names need parts (#171) |
+
+## What the graph taught
+
+Step 2 of the map (#50, #442), with teams on a simulated clock (`graph_test.cpp`):
+
+| Tried | Seen | So |
+| --- | --- | --- |
+| Where two ends of an edge differ, the newer beacon is right (row 9 before, and the prototype) | Where only one hears the other, there is an edge after each beacon of the one and none after each of the other: 1072 changes of a way in 10 minutes. With 70% loss one way, 3876 in 30 minutes | The worse end is right, and an end that hears nothing is the worst: 0 and 36 changes |
+| Each direction costs what its hearer says | It is as calm, with 0 and 18 changes, and a link that works one way stays of use | Not taken, as a robot cannot tell by itself that such a link delivers: nothing comes back over it, while a stop waits to be confirmed (ADR 0020). It is the one to try if one-way links turn out to be common |
+| Two links that each work one way, opposite ways | There is an edge, but beacons are passed on over the link where the other is deaf. The robots behind stay unknown to it | Open (#443): a beacon does not say over which link its sender hears |
+| Pass a beacon on where somebody does not hear its source | Six robots on one radio, one of which also hears a seventh by sound: for each 10 beacons that this one passes on, the other five repeat them 50 times | Ask whether somebody has no edge to the robot it came from. Only the neighbour speaks |
 
 ## Revisit when
 

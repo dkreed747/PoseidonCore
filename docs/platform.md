@@ -417,6 +417,11 @@ links:
 - The Core says whom it hears, `link rf: hears robot 3`, and who that is once it knows: `robot 3 is auv3,
   with the role scout`. After three silent turns, and at least 3 s, it says `link rf: no longer hears
   robot 3`. That is no fault.
+- Each robot tells the others whom it hears and at what cost, and passes on what a neighbour
+  may not have heard. So every Core has the same map of the team, and says by it how it reaches a robot: `robot 4
+  is reached through robot 3`, `robot 4 is reached directly`, or `robot 4 is out of reach`. Two robots of
+  which only one hears the other do not reach each other directly. Values do not take these ways yet (#190).
+- Two robots with one number are named in the log, and nothing of either is read.
 - Every frame has the robot's name and role, and each key its plugins mark as `shared` that is younger
   than its max age, as many as fit. What does not fit goes in the next one. A key that fits in no frame
   is named once in the log, so a link with small frames carries little yet (#171).
@@ -432,6 +437,41 @@ links:
 - Containers share a volume: `deploy/compose.yaml` mounts one at `/var/lib/poseidon/links`, a folder of
   the image that its user can write in.
 - Robots that do not take turns never disturb each other, however many speak at once.
+
+#### Robots on a network
+
+The type `zenoh` of `plugins/zenoh`, in the image too, joins Cores on different machines by Wi-Fi, radio or
+cable. On robot 1, at 192.168.1.11, and on robot 2:
+
+```yaml
+links:
+  wifi: { type: zenoh, listen: [tcp/0.0.0.0:7450] }
+```
+
+```yaml
+links:
+  wifi: { type: zenoh, listen: [tcp/0.0.0.0:7450], connect: [tcp/192.168.1.11:7450] }
+```
+
+| Setting | Default | |
+| --- | --- | --- |
+| `listen` | None | Where other robots reach this one: `tcp/<address>:<port>` or `udp/<address>:<port>`, a list. `0.0.0.0` is every network of the machine |
+| `connect` | None | The robots to connect to, a list. It needs this or `listen`. A `tcp/` one may have a name in place of the address |
+| `frame` | 1400 | The largest frame, bytes, 65536 at the most |
+| `every` | 0.5 | The time between two of its frames, 0.05 to 60 seconds. A robot counts as lost after three of the longest `every` on the link, so one that speaks seldom makes every loss slower to notice |
+
+- One of two robots has to connect to the other. All that connect to one robot find each other through
+  it: of any two, one has to `listen`. So a robot also connects to addresses that others tell it.
+- The Core says `link wifi: hears robot 1` when it works. If it does not, that is no fault, as the robot may
+  be off. Check the address, that the port is the link's and not the API's, and that it is published.
+- A robot that is off is tried again and again, at least every 4 s. That it is off, or comes and goes, is
+  no fault. A `listen` address that is not there, as Wi-Fi is down, is tried again every 30 s or sooner.
+- The API's port, 7447, is another one, and `ZENOH_CONFIG` does not change a link. In a container, publish the
+  link's port too: `ports: ["7447:7447", "7450:7450"]`, with `/udp` after it for `udp/`.
+- On a network too slow for a frame each `every`, `tcp/` keeps the frames waiting, and values arrive
+  with their true age, older and older. Say less often, or use `udp/`.
+- Nothing is encrypted. Who reaches the port once can speak as any robot, and can silence one until it
+  starts again. Use it on a network you trust.
 
 To write one: `docs/site/guide/link.rst`.
 

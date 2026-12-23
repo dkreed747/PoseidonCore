@@ -27,7 +27,7 @@ struct Leg : Action {
     if (faulty) {
       ctx.fault("leg");
     }
-    return next;
+    return next == Status::Failure ? std::exchange(next, Status::Running) : next;
   }
   // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
   static inline Status next = Status::Running;
@@ -169,8 +169,6 @@ TEST_F(FlightTest, TellsOfTheFallbackTreeOnceItHasTakenOver) {
   tick();
   tick(Status::Failure);
   EXPECT_TRUE(flight.summary().fallback_active());
-  EXPECT_EQ(told(), Statuses{});  // it is loaded, and its first tick is the next
-  tick();
   EXPECT_EQ(told(), (Statuses{{"1", kRunning}, {"7", kRunning}}));
   tick(Status::Success);  // it has ended, and the nodes are still its own
   EXPECT_FALSE(flight.summary().fallback_active());

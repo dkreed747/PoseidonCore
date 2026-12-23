@@ -6,6 +6,7 @@
 
 namespace {
 using poseidon::Capacity;
+using poseidon::team::cost_of;
 using poseidon::team::Neighbour;
 
 constexpr Capacity kRadio{.frame = 200, .turn_s = 0.5, .air_s = 0.01};
@@ -107,5 +108,23 @@ TEST_F(NeighbourTest, OnlySoManyFramesAreHeardInASecond) {
   }
   EXPECT_EQ(heard, 28);
   EXPECT_TRUE(robot.hear(1.5, kRadio, 0));
+}
+
+TEST_F(NeighbourTest, TheCostMovesOnlyWhenItIsClearlyOutOfItsStep) {
+  EXPECT_DOUBLE_EQ(cost_of(0), 0.2);
+  EXPECT_NEAR(cost_of(15), 1350, 1);
+  Neighbour other;
+  std::uint8_t count = 0;
+  double time = 0;
+  const auto step_at = [&](double loss) {
+    while (other.loss() < loss) {
+      other.hear(time += 10, kSound, count += 2);
+    }
+    return other.step();
+  };
+  other.hear(0, kSound, 0);
+  EXPECT_EQ(step_at(0), 6);
+  EXPECT_EQ(step_at(0.1), 6);
+  EXPECT_EQ(step_at(0.45), 7);
 }
 }  // namespace

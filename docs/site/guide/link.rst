@@ -97,6 +97,10 @@ A Core that serves the API opens them, and says whom it hears:
 .. code-block:: text
 
    link rf: hears robot 3
+   robot 3 is reached directly
+
+The second line means that robot 3 hears this one too. ``robot 4 is reached through robot 3`` names a robot
+that only others hear.
 
 This page's modem reaches only its own process, so with it a Core hears nobody. With yours, more lines
 may come. Each begins with the name of the link, and the last three come once:
@@ -119,6 +123,7 @@ may come. Each begins with the name of the link, and the last three come once:
 A headless flight leaves them closed, with ``real_time`` too: only a Core that serves the API is part of
 a team.
 
-To try two robots on one machine, use the link ``sim``, in ``docs/platform.md`` in the repository.
+To try two robots on one machine use the link ``sim``, and on a network the link ``zenoh``. Both are in
+``docs/platform.md`` in the repository.
 
 Reference: :doc:`../forge/link`.
