@@ -15,6 +15,6 @@ Bytes pack(const Value& value, const Type& type);
 std::optional<Value> unpack(std::span<const std::byte> bytes, const Type& type);
 
 std::uint32_t name_hash(std::string_view name);
-std::uint16_t layout_hash(const Type& type);
+std::uint16_t short_type_hash(const Type& type);
 
 }  // namespace poseidon::team

@@ -82,6 +82,14 @@ TEST(Wire, AValueItsTypeCannotHoldIsRefused) {
   EXPECT_EQ(team::unpack(team::Bytes(2, std::byte{9}), type_of<example::Mood>()), std::nullopt);
 }
 
+TEST(Wire, AFlagIsNoughtOrOne) {
+  for (const Type& type : {Type{Type::Bool}, Type{Type::Optional, Type::Bool}}) {
+    EXPECT_NE(team::unpack(team::Bytes(1, std::byte{0}), type), std::nullopt);
+    EXPECT_EQ(team::unpack(team::Bytes{std::byte{2}, std::byte{1}}, type), std::nullopt);
+  }
+  EXPECT_EQ(team::unpack(team::Bytes(1, std::byte{2}), Type::Bool), std::nullopt);
+}
+
 TEST(Wire, AListThatClaimsMoreThanItHoldsIsRefusedAtOnce) {
   EXPECT_EQ(team::unpack(team::Bytes(12, std::byte{0xff}), Type{Type::List, Type::Bool}),
             std::nullopt);
@@ -90,7 +98,13 @@ TEST(Wire, AListThatClaimsMoreThanItHoldsIsRefusedAtOnce) {
 TEST(Wire, TheHashesAreTheSameInEveryBuild) {
   EXPECT_EQ(team::name_hash(""), 0x811c9dc5);
   EXPECT_EQ(team::name_hash("a"), 0xe40c292c);
-  EXPECT_EQ(team::layout_hash(type_of<example::Point>()), 45'564);
+  EXPECT_EQ(team::short_type_hash(type_of<example::Point>()), 46'395);
+  EXPECT_EQ(team::short_type_hash(type_of<Everything>()), 54'961);
+}
+
+TEST(Wire, AnEnumWithItsSymbolsInAnotherOrderHasAnotherHash) {
+  EXPECT_NE(team::short_type_hash(Type::enumeration("example.Mood", {"Calm", "Rough"})),
+            team::short_type_hash(Type::enumeration("example.Mood", {"Rough", "Calm"})));
 }
 
 TEST(Wire, ATypeWithAnotherFieldHasAnotherHash) {
@@ -98,6 +112,6 @@ TEST(Wire, ATypeWithAnotherFieldHasAnotherHash) {
       Type::structure("example.Point", {{.name = "x", .type = Type::Float, .fallback = 0.0}});
   const Type two =
       Type::structure("example.Point", {{.name = "y", .type = Type::Float, .fallback = 0.0}});
-  EXPECT_NE(team::layout_hash(one), team::layout_hash(two));
+  EXPECT_NE(team::short_type_hash(one), team::short_type_hash(two));
 }
 }  // namespace

@@ -25,6 +25,11 @@ class Writer {
     std::ranges::transform(text, std::back_inserter(bytes_),
                            [](char letter) { return static_cast<std::byte>(letter); });
   }
+  void put(const Id& whose) {
+    for (const std::uint8_t byte : whose.bytes) {
+      put(byte);
+    }
+  }
   [[nodiscard]] Bytes take() { return std::move(bytes_); }
 
  private:
@@ -43,6 +48,11 @@ class Reader {
   template <std::unsigned_integral... T>
   void get(T&... numbers) {
     (one(numbers), ...);
+  }
+  void get(Id& whose) {
+    for (std::uint8_t& byte : whose.bytes) {
+      get(byte);
+    }
   }
   std::span<const std::byte> take(std::size_t count) {
     good_ = good_ && count <= bytes_.size();

@@ -251,19 +251,20 @@ bool is_line(const std::string& text) {
   return text.size() <= kMost &&
          std::ranges::none_of(text, [](unsigned char byte) { return byte < 0x20 || byte == 0x7f; });
 }
-bool in_range(const Who& who) {
-  return !who.name.empty() && is_line(who.name) && is_line(who.role);
-}
+bool is_name_of_robot(const std::string& text) { return !text.empty() && is_line(text); }
 }  // namespace
 
 Bytes encode(const Who& who) {
-  if (!in_range(who)) {
-    throw std::invalid_argument("a robot's name or role is no line of up to 64 bytes");
+  if (!is_name_of_robot(who.name)) {
+    throw std::invalid_argument(
+        "the robot's name must have 1 to 64 bytes and no line break or other control character");
+  }
+  if (!is_line(who.role)) {
+    throw std::invalid_argument(
+        "the robot's role must have up to 64 bytes and no line break or other control character");
   }
   Writer out;
-  for (const std::uint8_t byte : who.id.bytes) {
-    out.put(byte);
-  }
+  out.put(who.id);
   out.put(who.authority, static_cast<std::uint8_t>(who.name.size()));
   out.put(who.name);
   out.put(who.role);
@@ -273,32 +274,33 @@ Bytes encode(const Who& who) {
 std::optional<Who> decode_who(std::span<const std::byte> bytes) {
   Reader from{bytes};
   Who who;
-  for (std::uint8_t& byte : who.id.bytes) {
-    from.get(byte);
-  }
+  from.get(who.id);
   std::uint8_t length = 0;
   from.get(who.authority, length);
   who.name = from.text(length);
   who.role = from.text(from.left());
-  return from.good() && in_range(who) ? std::optional{std::move(who)} : std::nullopt;
+  return from.good() && is_name_of_robot(who.name) && is_line(who.role)
+             ? std::optional{std::move(who)}
+             : std::nullopt;
 }
 
 Bytes encode(const std::vector<Topic>& topics) {
   Writer out;
   for (const Topic& topic : topics) {
-    out.put(topic.number, topic.name, topic.type, topic.weight, topic.max_age);
+    out.put(topic.number, topic.name_hash, topic.type_hash, topic.weight, topic.max_age);
   }
   return out.take();
 }
 
-std::vector<Topic> decode_topics(std::span<const std::byte> bytes) {
+std::optional<std::vector<Topic>> decode_topics(std::span<const std::byte> bytes) {
   Reader from{bytes};
   std::vector<Topic> topics;
   while (from.left() > 0) {
     Topic topic;
-    from.get(topic.number, topic.name, topic.type, topic.weight, topic.max_age);
-    if (!from.good() || topic.number < kFirstShared) {
-      return {};
+    from.get(topic.number, topic.name_hash, topic.type_hash, topic.weight, topic.max_age);
+    if (!from.good() || topic.number < kFirstShared ||
+        std::ranges::contains(topics, topic.number, &Topic::number)) {
+      return std::nullopt;
     }
     topics.push_back(topic);
   }

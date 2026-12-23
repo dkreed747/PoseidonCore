@@ -34,9 +34,7 @@ void pack(Writer& out, const Value& value, const Type& type) {
       out.put(std::get<std::string>(value));
       break;
     case Type::Id:
-      for (const std::uint8_t byte : std::get<Id>(value).bytes) {
-        out.put(byte);
-      }
+      out.put(std::get<Id>(value));
       break;
     case Type::Time:
       out.put(bits(std::int64_t{std::get<Time>(value).time_since_epoch().count()}));
@@ -78,15 +76,22 @@ Number number(Reader& from) {
   return std::bit_cast<Number>(all);
 }
 
+bool flag(Reader& from) {
+  std::uint8_t byte = 0;
+  from.get(byte);
+  if (byte > 1) {
+    from.fail();
+  }
+  return byte == 1;
+}
+
 // NOLINTNEXTLINE(misc-no-recursion)
 Value unpack(Reader& from, const Type& type) {
-  std::uint8_t flag = 0;
   std::uint16_t place = 0;
   std::uint32_t count = 0;
   switch (type.kind) {
     case Type::Bool:
-      from.get(flag);
-      return flag != 0;
+      return flag(from);
     case Type::Int:
       return number<std::int64_t>(from);
     case Type::Float:
@@ -96,9 +101,7 @@ Value unpack(Reader& from, const Type& type) {
       return from.text(count);
     case Type::Id: {
       Id read;
-      for (std::uint8_t& byte : read.bytes) {
-        from.get(byte);
-      }
+      from.get(read);
       return read;
     }
     case Type::Time:
@@ -106,8 +109,7 @@ Value unpack(Reader& from, const Type& type) {
     case Type::Duration:
       return Duration{number<std::int64_t>(from)};
     case Type::Optional:
-      from.get(flag);
-      return flag == 0 ? Value{} : unpack(from, type.item.front());
+      return flag(from) ? unpack(from, type.item.front()) : Value{};
     case Type::List: {
       from.get(count);
       List list;
@@ -137,21 +139,6 @@ Value unpack(Reader& from, const Type& type) {
   return Value{};
 }
 
-// NOLINTNEXTLINE(misc-no-recursion)
-std::string layout(const Type& type) {
-  std::string text = type_name(type) + "(";
-  for (const Type& item : type.item) {
-    text += layout(item);
-  }
-  for (const FieldSpec& field : type.fields) {
-    text += field.name + ":" + layout(field.type) + ",";
-  }
-  for (const std::string& symbol : type.symbols) {
-    text += symbol + ",";
-  }
-  return text + ")";
-}
-
 }  // namespace
 
 Bytes pack(const Value& value, const Type& type) {
@@ -179,9 +166,9 @@ std::uint32_t name_hash(std::string_view name) {
   return hash;
 }
 
-std::uint16_t layout_hash(const Type& type) {
-  const std::uint32_t hash = name_hash(layout(type));
-  return static_cast<std::uint16_t>((hash >> 16U) ^ hash);
+std::uint16_t short_type_hash(const Type& type) {
+  const std::uint64_t hash = type_hash(type);
+  return static_cast<std::uint16_t>((hash >> 48U) ^ (hash >> 32U) ^ (hash >> 16U) ^ hash);
 }
 
 }  // namespace poseidon::team

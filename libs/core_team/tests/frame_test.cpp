@@ -358,6 +358,8 @@ TEST(Who, ANameThatIsNoLineIsRefusedBothWays) {
     EXPECT_THROW(encode(Who{.id = {}, .authority = 0, .name = name, .role = ""}),
                  std::invalid_argument);
   }
+  EXPECT_THROW(encode(Who{.id = {}, .authority = 0, .name = "a", .role = "a\nb"}),
+               std::invalid_argument);
   Bytes bytes = encode(Who{.id = {}, .authority = 0, .name = "a", .role = "scout"});
   bytes.back() = std::byte{'\n'};
   EXPECT_EQ(decode_who(bytes), std::nullopt);
@@ -365,15 +367,17 @@ TEST(Who, ANameThatIsNoLineIsRefusedBothWays) {
 
 TEST(Topics, ComeBackInNineBytesEach) {
   const std::vector<Topic> topics{
-      {.number = 4, .name = 0x01020304, .type = 5, .weight = 1, .max_age = 7},
-      {.number = 255, .name = 8, .type = 9, .weight = 0, .max_age = 0}};
+      {.number = 4, .name_hash = 0x01020304, .type_hash = 5, .weight = 1, .max_age = 7},
+      {.number = 255, .name_hash = 8, .type_hash = 9, .weight = 0, .max_age = 0}};
   const Bytes bytes = encode(topics);
   EXPECT_EQ(bytes.size(), 18);
   EXPECT_EQ(decode_topics(bytes), topics);
-  EXPECT_TRUE(decode_topics(std::span{bytes}.first(17)).empty());
+  EXPECT_EQ(decode_topics(std::span{bytes}.first(17)), std::nullopt);
+  EXPECT_EQ(decode_topics({}), std::vector<Topic>{});
 }
 
-TEST(Topics, ANumberOfTheCoresOwnIsNoSharedTopic) {
-  EXPECT_TRUE(decode_topics(encode({Topic{.number = 3}})).empty());
+TEST(Topics, ANumberOfTheCoresOwnOrOneThatIsThereTwiceIsRefused) {
+  EXPECT_EQ(decode_topics(encode({Topic{.number = 3}})), std::nullopt);
+  EXPECT_EQ(decode_topics(encode({Topic{.number = 4}, Topic{.number = 4}})), std::nullopt);
 }
 }  // namespace

@@ -142,14 +142,14 @@ std::optional<Who> decode_who(std::span<const std::byte> bytes);
 
 struct Topic {
   std::uint8_t number = 0;
-  std::uint32_t name = 0;
-  std::uint16_t type = 0;
+  std::uint32_t name_hash = 0;
+  std::uint16_t type_hash = 0;
   std::uint8_t weight = 0;
   std::uint8_t max_age = 0;
   bool operator==(const Topic&) const = default;
 };
 Bytes encode(const std::vector<Topic>& topics);
-std::vector<Topic> decode_topics(std::span<const std::byte> bytes);
+std::optional<std::vector<Topic>> decode_topics(std::span<const std::byte> bytes);
 
 // A copy of a value, for finding the newer of two.
 struct Copy {
