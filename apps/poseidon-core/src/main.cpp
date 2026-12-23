@@ -414,6 +414,37 @@ void fall_back(Engine& engine, RestartRecord& record, const Mission& left) {
   report(engine, left, idle.empty() ? "the fallback tree flies" : idle + std::string{kStaysIdle});
 }
 
+// Raises a fault when a restart would not know what flies now, once until that is over.
+class Unrecorded {
+ public:
+  // `behind`: the restart record is not written. `keeps`: there is a folder to keep edits in.
+  void look(Engine& engine, bool behind, bool keeps) {
+    if (behind != std::exchange(behind_, behind)) {
+      const std::string what =
+          behind ? "cannot write the restart record in the 'state' folder, or not in time. The "
+                   "Core keeps trying: until it is written, a restart would not know what flies now"
+                 : "the restart record is up to date again";
+      std::cerr << what << '\n';
+      if (behind) {
+        engine.fault(what);
+      }
+    }
+    // The API names a mission by its revision, unless it has edits that could not be kept.
+    const Mission& flies = engine.mission();
+    const bool lost = keeps && flies.phase == Phase::Mission && tree_name(flies.name) == flies.name;
+    if (lost && !lost_) {
+      engine.fault("mission '" + flies.name +
+                   "' flies with edits that are not in the 'state' folder: a restart would not "
+                   "have them. The log says why. The next edit tries again");
+    }
+    lost_ = lost;
+  }
+
+ private:
+  bool behind_ = false;
+  bool lost_ = false;
+};
+
 // The restart policy. If the last run of the Core ended with a mission or the fallback tree
 // flying, says so as a fault and flies the fallback tree, unless the Core is to wait, has
 // restarted too often, or cannot count its restarts. Nothing else limits them: the container's
@@ -711,8 +742,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
   FlightClock clock{/*real_time=*/true};
   double now = 0;
-  bool behind = false;   // the restart record, when last looked at
-  bool unnamed = false;  // the mission flies with edits that could not be kept, when last looked at
+  Unrecorded unrecorded;
   while (!g_ended) {
     clock.wait();
     watchdog.beat();
@@ -727,27 +757,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
     if (waiting.name.empty()) {
       record.keep(engine.mission(), now);
     }
-    if (record.failing() != behind) {
-      behind = !behind;
-      const std::string what =
-          behind ? "cannot write the restart record in the 'state' folder, or not in time. The "
-                   "Core keeps trying: until it is written, a restart would not know what flies now"
-                 : "the restart record is up to date again";
-      std::cerr << what << '\n';
-      if (behind) {
-        engine.fault(what);
-      }
-    }
-    const Mission& flies = engine.mission();
-    if ((store && flies.phase == Phase::Mission && tree_name(flies.name) == flies.name) !=
-        unnamed) {
-      unnamed = !unnamed;
-      if (unnamed) {
-        engine.fault("mission '" + flies.name +
-                     "' flies with edits that are not in the 'state' folder: a restart would not "
-                     "have them. The log says why. The next edit tries again");
-      }
-    }
+    unrecorded.look(engine, record.failing(), store.has_value());
     api.publish(now, happened);
     clock.skip_missed(engine);
   }
