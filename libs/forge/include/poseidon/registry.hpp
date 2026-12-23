@@ -23,7 +23,7 @@
 namespace poseidon {
 
 // Bumped on any change that breaks a built plugin. The Core refuses a plugin built for another.
-inline constexpr int kForgeAbi = 15;  // 15: links
+inline constexpr int kForgeAbi = 16;  // 16: no composites
 
 struct NodeManifest {
   std::string name;  // the `type:` in a tree
@@ -61,7 +61,7 @@ template <std::derived_from<Node> T>
 NodeManifest manifest(const std::string& name, const std::string& description) {
   static_assert(
       requires { requires std::same_as<decltype(T::kKind), const Kind>; },
-      "A node class derives from poseidon::Action, Condition, Decorator or Composite.");
+      "A node class derives from poseidon::Action, Condition or Decorator.");
   static_assert(!std::is_abstract_v<T>,
                 "This node class leaves a function of its base class without an override: "
                 "on_tick, evaluate, or tick.");

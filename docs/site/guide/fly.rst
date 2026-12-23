@@ -41,9 +41,10 @@ then goes by the clock, as in a served Core.
 Serve it
 --------
 
-Start the Core, and start the mission from the command line as an operator does. ``--watch`` follows it
-to its end, which takes about 30 seconds. It names each node by its number and its type, as
-``poseidon tree winch`` does:
+Start the Core, take control of it, and start the mission from the command line as an operator does. Who
+may take control is in ``deploy/config/authority.yaml``. ``--watch`` follows the mission to its end,
+which takes about 30 seconds. It names each node by its number and its type, as ``poseidon tree winch``
+does:
 
 .. literalinclude:: ../../../plugins/example/fly.sh
    :language: sh
@@ -91,6 +92,8 @@ It says                                              Do
                                                      Read its log with the command above
 ``built for Forge ABI <n>, this Core is <m>``        The plugin and the Core are of two versions. Build both
                                                      images again, then the plugin
+``node 'Shuffle' is a composite``                    Only the Core has nodes with several children. Make it a
+                                                     subtree of those, or a decorator over one
 ``node 'MoveCable' is already registered``           Another plugin has that name, and the line says which.
                                                      Rename yours
 ``type 'winch.Cable' is already registered, where``  Another plugin describes it differently. The line names

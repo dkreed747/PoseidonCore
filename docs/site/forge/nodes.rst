@@ -1,7 +1,7 @@
 Nodes
 =====
 
-A node is a class derived from one of these four. The base says how many children it takes.
+A node is a class derived from one of these three. The base says how many children it takes.
 
 .. literalinclude:: ../../../plugins/example/src/example.cpp
    :language: cpp
@@ -14,7 +14,10 @@ A node is a class derived from one of these four. The base says how many childre
 
 .. doxygenclass:: poseidon::Decorator
 
-.. doxygenclass:: poseidon::Composite
+A plugin adds no node with more children than one. ``Sequence``, ``Fallback`` and ``Parallel`` are the
+Core's own, so a mission is read in the same way whatever plugins it uses. The Core refuses a plugin that
+registers a composite, and does not start. Build what you need from the three and save it as a subtree
+(:doc:`../guide/subtrees`), or put a decorator over one of them.
 
 What a node is given
 --------------------
@@ -29,7 +32,7 @@ What a node is given
 
 .. doxygenenum:: poseidon::StopReason
 
-The class under all four
-------------------------
+The class under all three
+-------------------------
 
 .. doxygenclass:: poseidon::Node

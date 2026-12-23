@@ -42,6 +42,9 @@ constexpr std::string_view kExample =
     ". A principal is written `- { name: station-1, role: operator }`, under `principals:`. "
     "Quote a name that is a number";
 
+// Stands for a name that is not repeated.
+constexpr std::string_view kAsker = "the principal of the request";
+
 Role role_in(const Roster& roster, std::string_view name) {
   const auto found = roster.principals.find(name);
   return found == roster.principals.end() ? Role::Observer : found->second;
@@ -124,7 +127,9 @@ std::expected<Roster, std::string> roster_from_yaml(std::string_view text) {
   }
   const auto fitted = coerce(*written, type_of<File>());
   if (!fitted) {
-    return std::unexpected{std::format("{}{}", fitted.error(), kExample)};
+    const std::string& why = fitted.error();
+    const bool elsewhere = why.contains("'lease_seconds'") || why.contains("'succession'");
+    return std::unexpected{why + (elsewhere ? "" : std::string{kExample})};
   }
   Roster roster;
   if (std::string wrong = fill(roster, from_value<File>(*fitted)); !wrong.empty()) {
@@ -133,20 +138,19 @@ std::expected<Roster, std::string> roster_from_yaml(std::string_view text) {
   return roster;
 }
 
-std::string Authority::barred(std::string_view name) const {
+std::string Authority::barred(std::string_view name, std::string_view other) const {
   if (role_in(roster_, name) >= Role::Operator) {
     return {};
   }
   if (roster_.principals.empty()) {
-    return "this Core has no authority file, so it takes reads and stops only";
+    return "this Core has no authority file, so it takes reads and stops only: name one with "
+           "'authority' in the 'core' map of its platform file";
   }
   if (name.empty()) {
     return "the request names no principal, so it may read and stop only";
   }
-  // The name comes off the network: one that breaks the rules for names is not repeated.
-  return std::format(
-      "{} is not listed as an operator here, so it may read and stop only",
-      triton::is_principal(name) ? std::format("'{}'", name) : "the principal of the request");
+  return std::format("{} is not listed as an operator here, so it may read and stop only",
+                     triton::is_principal(name) ? std::format("'{}'", name) : other);
 }
 
 void Authority::heard(std::string_view name, Time now) {
@@ -162,14 +166,21 @@ Authority::Lease Authority::lease(Time now) const {
   return now - heard_ > lease_length() ? Lease::Lapsed : Lease::Held;
 }
 
-std::string Authority::refused(std::string_view name) const {
-  if (std::string why = barred(name); !why.empty()) {
+std::string Authority::refused(std::string_view name, Time now) const {
+  if (std::string why = barred(name, kAsker); !why.empty()) {
     return why;
   }
   if (holder_.empty()) {
     return "nobody holds control of this Core: take it first";
   }
-  return holder_ == name ? std::string{} : std::format("'{}' holds control of this Core", holder_);
+  if (holder_ == name) {
+    return {};
+  }
+  if (std::string why = kept_from(name, now); !why.empty()) {
+    return why;
+  }
+  return std::format("'{}' holds control of this Core{}: take it first", holder_,
+                     lease(now) == Lease::Lapsed ? " but has gone silent" : "");
 }
 
 std::string Authority::kept_from(std::string_view name, Time now) const {
@@ -192,7 +203,7 @@ std::string Authority::kept_from(std::string_view name, Time now) const {
 }
 
 std::string Authority::hand(std::string_view from, std::string_view next, Time now) {
-  std::string why = barred(from);
+  std::string why = barred(from, kAsker);
   if (!why.empty()) {
     return why;
   }
@@ -205,7 +216,7 @@ std::string Authority::hand(std::string_view from, std::string_view next, Time n
   if (from == next) {
     why = kept_from(from, now);
   } else if (!next.empty()) {
-    why = barred(next);
+    why = barred(next, "the name to pass control to");
   }
   if (!why.empty()) {
     return why;

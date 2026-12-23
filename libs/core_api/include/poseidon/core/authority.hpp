@@ -50,7 +50,7 @@ std::expected<Roster, std::string> roster_from_yaml(std::string_view text);
 // it is heard from. A holder whose lease has lapsed still has control until another takes it, and
 // any request of its own renews the lease. A stop asks nothing here: anyone may stop, always.
 //
-// It reads no clock: `now` is when the request arrived.
+// It reads no clock: `now` is what the caller says.
 class Authority {
  public:
   using Time = std::chrono::steady_clock::time_point;
@@ -59,12 +59,12 @@ class Authority {
   // An empty roster, of a Core without an authority file, lets nobody command.
   explicit Authority(Roster roster) : roster_{std::move(roster)} {}
 
-  // Call for every request, before what it asks for: the holder is heard from. All that arrived
-  // before a request for control must be heard before `hand`, also what still waits for its answer.
-  // Else control is taken from a holder that did speak in time.
+  // This principal sent a request at that time. Before a call with a `now`, tell all that arrived
+  // by then, also what still waits for its answer. Else control is taken from a holder that did
+  // speak in time.
   void heard(std::string_view name, Time now);
-  // Why this principal may not start, edit or save now, or nothing if it may.
-  [[nodiscard]] std::string refused(std::string_view name) const;
+  // Why this principal may not start, edit, save or delete now, or nothing if it may.
+  [[nodiscard]] std::string refused(std::string_view name, Time now) const;
   // Gives control to `next` at the word of `from`: to itself is to take it, to another to pass it
   // on, and to nobody, which is empty, to give it up. Returns why not, or nothing once it is done.
   std::string hand(std::string_view from, std::string_view next, Time now);
@@ -77,8 +77,9 @@ class Authority {
   }
 
  private:
-  // Why this principal may never hold control, or nothing.
-  [[nodiscard]] std::string barred(std::string_view name) const;
+  // Why this principal may never hold control, or nothing. A name that breaks the rules for names
+  // is not repeated, for it comes off the network: `other` stands for it.
+  [[nodiscard]] std::string barred(std::string_view name, std::string_view other) const;
   // Why it may not take control for itself now, or nothing.
   [[nodiscard]] std::string kept_from(std::string_view name, Time now) const;
 

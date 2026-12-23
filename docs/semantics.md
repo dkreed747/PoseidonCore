@@ -50,7 +50,7 @@ stateDiagram-v2
 | Rule | Detail | Test |
 | --- | --- | --- |
 | `stop` is called once on a node that last returned Running and will not be ticked again | Otherwise only on a node whose `tick` threw, see below | `EngineTest.ParallelSucceedsOnAsManyChildrenAsItIsToldAndStopsTheRest`, `EngineTest.AThrowFromAStopIsAFaultAndTheStopCounts` |
-| A parent that ends, or does not tick a running child this tick, has that child stopped for it | The engine does it, reason `Preempted`. A decorator or composite cannot forget | `EngineTest.ParallelFailsFastAndTheEngineStopsItsRunningChildren`, `EngineTest.SequenceWithoutMemoryRechecksFromTheFirstChild` |
+| A parent that ends, or does not tick a running child this tick, has that child stopped for it | The engine does it, reason `Preempted`. No parent can forget | `EngineTest.ParallelFailsFastAndTheEngineStopsItsRunningChildren`, `EngineTest.SequenceWithoutMemoryRechecksFromTheFirstChild` |
 | Children stop before their parent | Depth first. The exception: a parent that throws is stopped first, then its running children | `EngineTest.ChildrenStopBeforeTheirParentUnlessItThrew` |
 | A throw from `tick` is a Failure and a fault that names the node | The node is stopped, reason `Completed`, also if it never returned Running. If that throws too, both are faults, the one from `tick` first | `EngineTest.FaultsFailTheNodeNotTheEngine`, `EngineTest.AThrowFromATickIsReportedBeforeTheThrowFromItsStop`, `StandardPlugin.ANodeHearsWhyItIsStopped` |
 | A throw from `stop` is a fault. The stop still counts | An `Action` that ends by itself runs `on_stop` inside its tick, so a throw there also turns its Success into a Failure | `EngineTest.AThrowFromAStopIsAFaultAndTheStopCounts`, `StandardPlugin.AStopThatThrewIsNotRepeatedWhileTheTreeFlies` |
@@ -69,7 +69,7 @@ edit replaced it, or changed its ports). `StandardPlugin.ANodeHearsWhyItIsStoppe
 ## Progress
 
 What a node has done lives in the Core, in two forms: how each of its children ended
-(`ctx.child_result`) and its `State<T>` members. So a mission can fail or be interrupted and go on
+and its `State<T>` members. So a mission can fail or be interrupted and go on
 where it was, with new node objects.
 
 | Rule | Detail | Test |
@@ -78,7 +78,7 @@ where it was, with new node objects.
 | A mission that resumes repeats nothing that had finished | A finished child is not ticked. An unfinished one starts, an action by `on_start`, with the `State` it had. The mission's own keys have their values | `ResumeTest.AFailedMissionGoesOnWithNewNodesAndRepeatsNothingThatHadFinished`, `StandardPlugin.AMissionPastItsTimeLimitResumesWithWhatHadFinishedAndTheTimeItRan` |
 | A `Sequence` or `Fallback` with `repeat_on_resume: true` runs its finished children again | For a step such as "sonar on", see below. The interrupted child still goes on from its `State` | `ResumeTest.ASequenceThatRepeatsOnResumeRunsItsFinishedStepsAndKeepsTheInterruptedOne`, `StandardPlugin.AFallbackThatRepeatsOnResumeRunsItsFailedChildrenAgain` |
 | A node that gave up has its tries back | `Fallback`, `Retry`, `Timeout`. A child that a `Fallback` had gone past starts afresh, and the last one goes on where it was. A `OneShot` whose child failed has no second try | `ResumeTest.AFallbackThatFailedStartsAllButItsLastChildAfresh`, `StandardPlugin.RetryAndRepeatGoOnCountingWhenTheMissionResumes`, `StandardPlugin.TimeoutHasTheTimeItHadLeftWhenTheMissionResumes`, `StandardPlugin.AOneShotWhoseChildFailedHasNoSecondTryWhenTheMissionResumes` |
-| A `Parallel` counts the children that had ended, successes and failures | Interrupted, it runs only the others. One that gave up also runs its failed children again: the last to fail goes on where it was, the others start afresh | `ResumeTest.AParallelCountsTheChildrenThatHadEndedBeforeTheInterruption`, `ResumeTest.AParallelThatFailedTriesItsFailedChildrenAgainAndKeepsTheRest` |
+| A `Parallel` counts the children that had ended, successes and failures | Interrupted, it runs only the others. One that gave up also runs its failed children again: the last to fail goes on where it was, the others start afresh. Without memory it runs them all, as in any tick | `ResumeTest.AParallelCountsTheChildrenThatHadEndedBeforeTheInterruption`, `ResumeTest.AParallelThatFailedTriesItsFailedChildrenAgainAndKeepsTheRest`, `ResumeTest.AParallelWithoutMemoryAsksAFinishedChildAgain` |
 | `Timeout` counts the time its child ran, not the time between | | `StandardPlugin.TimeoutHasTheTimeItHadLeftWhenTheMissionResumes`, `StandardPlugin.AMissionPastItsTimeLimitResumesWithWhatHadFinishedAndTheTimeItRan` |
 | A `State` whose first value cannot be saved is refused with its plugin | Such as an enum value that its line leaves out. A later one is a fault when it is saved, the initial value is saved in its place, and the node flies on with its own | `State.IsRefusedWithAnInitialValueThatNoValueCanHold`, `EngineTest.AStateThatNoValueCanHoldIsAFaultWhenItIsSaved` |
 | `OneShot` runs its child once a mission, however often that resumes | Interrupted midway, the child runs again | `StandardPlugin.OneShotDoesNotRunItsChildAgainWhenTheMissionResumes`, `StandardPlugin.OneShotRunsItsChildOnceAndKeepsTheResult` |
@@ -100,15 +100,23 @@ or recover by itself (#35).
 
 ## Composites
 
+These three are all there are. The Core refuses a plugin that adds one:
+`LoaderTest.RefusesWhatIsNotAPluginForThisCore`.
+
 | Node | Each tick | `memory` | Test |
 | --- | --- | --- | --- |
 | `Sequence` | Ticks children in order until one does not succeed | `true` (default): resumes at the running child. `false`: starts from the first child every tick, so an earlier condition is checked again and can preempt | `EngineTest.AMissionDrivesThePlatformAndThenNobodyCommandsIt`, `EngineTest.SequenceWithoutMemoryRechecksFromTheFirstChild` |
 | `Fallback` | Ticks children in order until one does not fail | The same | `EngineTest.FallbackWithoutMemoryPreemptsWhenAnEarlierChildSucceeds` |
-| `Parallel` | Ticks every child that has not ended. Succeeds when all have succeeded, or as many as `successes` says. Fails as soon as `failures` children have, or too few can still succeed | None | `EngineTest.ParallelFailsFastAndTheEngineStopsItsRunningChildren`, `EngineTest.ParallelSucceedsOnAsManyChildrenAsItIsToldAndStopsTheRest`, `EngineTest.AParallelFailsWithAsManyFailuresAsItIsToldAndStopsTheRest` |
+| `Parallel` | Ticks every child that has not ended. Succeeds when all have succeeded, or as many as `successes` says. Fails as soon as `failures` children have, or too few can still succeed | `true` (default): a child that has ended counts and is not ticked again. `false`: ticks every child in every tick, and counts what they return in this one | `EngineTest.ParallelFailsFastAndTheEngineStopsItsRunningChildren`, `EngineTest.ParallelSucceedsOnAsManyChildrenAsItIsToldAndStopsTheRest`, `EngineTest.AParallelFailsWithAsManyFailuresAsItIsToldAndStopsTheRest`, `EngineTest.AParallelWithoutMemoryAsksEveryChildAgainInEveryTick` |
 
 Without memory, a child that already finished is ticked again from its start.
 `EngineTest.ANodeObjectLivesForOneRunOfItsTree`,
 `StandardPlugin.RetryAndRepeatCountAfreshAfterBeingPreempted`
+
+So a `Parallel` without memory fails when a check in it no longer holds, and succeeds only in a tick in
+which enough children do: two steps that end in different ticks both begin again.
+`EngineTest.AParallelWithoutMemoryFailsWhenACheckNoLongerHolds`,
+`EngineTest.AParallelWithoutMemorySucceedsInATickInWhichEnoughChildrenDo`
 
 Drive to a waypoint, or until the battery is down to half, whichever comes first:
 
@@ -143,7 +151,7 @@ What `successes` does to a `Parallel` of three children:
 - A child that fails on a second write to a command key counts as a failure like any other. So two
   children that both drive, under `successes: 1`, fly only the first: that is no race between two
   routes. `EngineTest.FaultsFailTheNodeNotTheEngine`,
-  `EngineTest.ANodeThatRunsOnKeepsItsCommandUnderAnyComposite`
+  `EngineTest.ANodeThatTookACommandOverKeepsItWhileItRuns`
 
 ## Ports and keys
 
@@ -202,7 +210,7 @@ What `successes` does to a `Parallel` of three children:
   names both nodes. Two children of a `Parallel` cannot share one setpoint, whichever comes first,
   and also in the tick in which one of them ends. Nor can a node write a key twice in a tick.
   `EngineTest.TwoChildrenOfAParallelClashOverACommandInEitherOrder`,
-  `EngineTest.ANodeThatRunsOnKeepsItsCommandUnderAnyComposite`,
+  `EngineTest.ADecoratorCannotCommandWhatItsRunningChildDoes`,
   `EngineTest.ANodeCommandsAKeyOnceATickHoweverOftenItIsRun`,
   `EngineTest.ARefusedCommandNamesBothNodes`
 
@@ -230,7 +238,9 @@ flowchart LR
 - A Core that a restart left idle is idle after further restarts too, until a mission starts.
   `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`
 - A stop is taken from any client, always.
-  `ApiTest.HandsControlToASecondStationWhichThenCommandsAloneButAnyoneStops`
+  `AuthorityTest.OneStationCommandsAndAnyoneStops`
+- A mission flies on when its operator goes silent, and when another takes control.
+  `LeaseTest.ASuccessorTakesOverFromAStationThatWentSilentAndTheMissionFliesOn`
 - The time limit and a restart are held by `EngineTest.AMissionPastItsTimeLimitIsStoppedAndHasFailed`,
   `RestartTest.FliesTheFallbackTreeAfterARestartInterruptsAMission`,
   `RestartTest.StaysIdleWhenTheCoreKeepsRestarting` and
@@ -265,6 +275,5 @@ flowchart LR
 | That samples pushed together are latched together | Each key is latched alone |
 | That a fault tells of a step that writes and ends before a running node in one tick | Under `memory: false` the step's command is sent until the node writes again, for the step could have run on. Seen only with a behavior that writes now and then |
 | That a node above another is refused at once when it takes the key and ticks its child all the same | The child is refused at its next write |
-| That a clash does not depend on the order of children, in a plugin's own composite that runs them together | While a child runs, siblings ticked after it cannot command its keys. One ticked before it takes them, as a preempting branch does, and the child is refused at its next write if that sibling runs on. Once it has ended, also in the tick of its write, they can. Under a `Parallel` the order does not matter |
 | That a node is destroyed when its run ends | It is kept until its tree has ended. Release things in `on_stop` |
 | Progress across a restart | The Core knows only that a mission was interrupted (#35) |

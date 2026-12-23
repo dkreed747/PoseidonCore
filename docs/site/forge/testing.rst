@@ -72,8 +72,8 @@ sensor goes quiet. ``get`` and ``wrote`` see the last tick only. ``LocalPosition
    :start-after: // docs: behavior
    :end-before: // docs: end behavior
 
-Time and children
------------------
+Time and a child
+----------------
 
 ``tick(9)`` ticks 9 seconds after the last tick. A child is only the status that it returns. ``stop``
 ends a run early, which is where a node that keeps a plain member forgets to reset it. This is the

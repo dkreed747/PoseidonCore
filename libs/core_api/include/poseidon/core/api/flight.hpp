@@ -31,9 +31,11 @@ struct Edit {
   Tree tree;
 };
 struct Stop {};
-// Control went to this principal. The engine does not care, and the events say it in their order.
+// Who holds control has changed, or whether it is heard from. The engine does not care, and the
+// events say it in their order.
 struct Handoff {
   std::string holder;
+  msg::Lease lease;
 };
 using Command = std::variant<Start, Edit, Stop, Handoff>;
 
