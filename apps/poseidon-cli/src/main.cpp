@@ -317,6 +317,12 @@ std::string age(const msg::KeyValue& sent) {
   return std::format("{:.1f} s old", static_cast<double>(sent.age_ms()) / 1000);
 }
 
+std::expected<Value, std::string> value_of(const msg::KeyValue& sent, const Type& type) {
+  return poseidon::triton::from_wire(sent.value(), type).and_then([&type](const Value& value) {
+    return coerce(value, type);
+  });
+}
+
 struct Values {
   Values(Cli& core, const std::vector<std::string>& names) : cli{&core} {
     request.mutable_keys()->Assign(names.begin(), names.end());
@@ -355,10 +361,7 @@ struct Values {
     if (!sent.has_value()) {
       return std::nullopt;
     }
-    const Type& its = type(sent.key());
-    auto read = poseidon::triton::from_wire(sent.value(), its).and_then([&its](const Value& value) {
-      return coerce(value, its);
-    });
+    auto read = value_of(sent, type(sent.key()));
     if (!read) {
       throw std::runtime_error("key '" + sent.key() + "' " + read.error());
     }
@@ -574,6 +577,11 @@ struct Catalog {
       return std::unexpected{"port '" + port + "' is of a type `poseidon types` does not list"};
     }
     return *type;
+  }
+
+  [[nodiscard]] const msg::NodeManifest* node(const std::string& type) const {
+    const auto made = std::ranges::find(nodes.nodes(), type, &msg::NodeManifest::type);
+    return made == nodes.nodes().end() ? nullptr : &*made;
   }
 
   poseidon::TypeTable types;
@@ -1133,6 +1141,162 @@ int tree(Cli& cli, Args args) {
   return 0;
 }
 
+struct FailurePrinter {
+  FailurePrinter(Cli& cli, const msg::GetFailureReply& reply) : catalog{cli} {
+    for (const msg::KeySpec& key : reply.keys()) {
+      if (auto type = poseidon::triton::from_wire(key.type(), catalog.types)) {
+        key_types.emplace(key.name(), *std::move(type));
+      }
+    }
+  }
+
+  void print(const msg::RecordedTick& tick) {
+    before_failure_ms = tick.before_failure_ms();
+    if (tick.has_root()) {
+      if (!first) {
+        say("the mission was edited");
+      }
+      depth_first.clear();
+      index(tick.root());
+      Types before = std::exchange(types, {});
+      add_types(tick.root(), "", types);
+      types.merge(before);
+    }
+    for (const msg::RecordedChange& change : tick.changes()) {
+      if (change.has_value()) {
+        learn(change.value());
+      } else if (change.has_fault()) {
+        const std::string& node = change.fault().node();
+        say(std::format("fault{}: {}", node.empty() ? "" : " at node " + named(node, types),
+                        change.fault().description()));
+      } else if (const msg::NodeStatusChanged& node = change.node();
+                 !first || reached(node.node(), tick)) {
+        say(std::format("node {} {}", named(node.node(), types), word(node.status())));
+        if (node.status() != msg::NODE_STATUS_IDLE) {
+          print_ports(node.node());
+        }
+      }
+    }
+    first = false;
+  }
+
+ private:
+  void learn(msg::KeyValue value) {
+    if (value.has_age_ms()) {
+      value.set_age_ms(value.age_ms() + before_failure_ms);
+    }
+    aged_until_the_failure.insert_or_assign(value.key(), value);
+  }
+
+  void index(const msg::NodeDefinition& node) {
+    depth_first.push_back(&node);
+    for (const msg::NodeDefinition& child : node.children()) {
+      index(child);
+    }
+  }
+
+  [[nodiscard]] auto find(const std::string& path) const {
+    return std::ranges::find(depth_first, path, &msg::NodeDefinition::path);
+  }
+
+  [[nodiscard]] bool reached(const std::string& path, const msg::RecordedTick& tick) const {
+    const std::string& visited = tick.visited();
+    const auto place = static_cast<std::size_t>(find(path) - depth_first.begin());
+    return place / 8 < visited.size() &&
+           ((static_cast<unsigned char>(visited[place / 8]) >> (place % 8)) & 1U) != 0;
+  }
+
+  void say(const std::string& what) const {
+    std::cout << std::format("{:6.1f} s  {}\n", static_cast<double>(before_failure_ms) / 1000,
+                             what);
+  }
+
+  void print_ports(const std::string& path) const {
+    const auto found = find(path);
+    const msg::NodeManifest* made =
+        found == depth_first.end() ? nullptr : catalog.node((*found)->type());
+    if (made == nullptr || made->kind() == msg::NODE_KIND_COMPOSITE) {
+      return;
+    }
+    const auto writes = [made](const msg::PortBinding& port) {
+      const auto spec = std::ranges::find(made->ports(), port.port(), &msg::PortSpec::name);
+      return spec != made->ports().end() && spec->direction() == msg::PORT_DIRECTION_OUTPUT;
+    };
+    std::set<std::string> written;
+    for (const msg::PortBinding& port : (*found)->ports()) {
+      if (port.has_key() && writes(port)) {
+        written.insert(port.key());
+      }
+    }
+    for (const msg::PortBinding& port : (*found)->ports()) {
+      std::string held;
+      if (port.has_literal()) {
+        held = catalog.type(made->type(), port.port())
+                   .and_then([&port](const Type& type) { return value(port, type); })
+                   .transform(poseidon::to_text)
+                   .value_or("?");
+      } else if (written.contains(port.key()) && !writes(port)) {
+        held = std::format("?  (${}, which the node writes too)", port.key());
+      } else {
+        held = of_key(port.key());
+      }
+      std::cout << std::format("{:12}{}={}\n", "", port.port(), held);
+    }
+  }
+
+  [[nodiscard]] std::string of_key(const std::string& key) const {
+    const auto told = aged_until_the_failure.find(key);
+    const auto type = key_types.find(key);
+    std::string held = "?";
+    std::string old;
+    if (told != aged_until_the_failure.end() && type != key_types.end()) {
+      msg::KeyValue now = told->second;
+      if (now.has_value()) {
+        held = value_of(now, type->second).transform(poseidon::to_text).value_or("?");
+      }
+      if (now.has_age_ms() && now.age_ms() > before_failure_ms) {
+        now.set_age_ms(now.age_ms() - before_failure_ms);
+        old = ", " + age(now);
+      }
+    }
+    return std::format("{}  (${}{})", held, key, old);
+  }
+
+  Catalog catalog;
+  std::map<std::string, Type> key_types;
+  std::vector<const msg::NodeDefinition*> depth_first;
+  std::map<std::string, msg::KeyValue> aged_until_the_failure;
+  Types types;
+  std::uint64_t before_failure_ms = 0;
+  bool first = true;
+};
+
+int failure(Cli& cli, Args args) {
+  constexpr std::string_view kTicks = "--ticks=";
+  msg::GetFailureRequest request;
+  if (!args.empty()) {
+    const std::uint32_t ticks =
+        args.size() == 1 && args[0].starts_with(kTicks)
+            ? number<std::uint32_t>(args[0].substr(kTicks.size())).value_or(0)
+            : 0;
+    if (ticks == 0) {
+      throw std::runtime_error("failure takes one --ticks=<number>, from 1");
+    }
+    request.set_last_ticks(ticks);
+  }
+  const auto reply =
+      cli.call<msg::GetFailureReply, msg::GetFailureRequest>("execution/failure", request);
+  FailurePrinter printer{cli, reply};
+  std::cout << std::format(
+      "{} revision {} failed at {}. Seconds before the failure:\n", reply.mission(),
+      reply.revision(),
+      to_text(Value{poseidon::Time{std::chrono::nanoseconds{reply.failed_at_ns()}}}));
+  for (const msg::RecordedTick& tick : reply.ticks()) {
+    printer.print(tick);
+  }
+  return 0;
+}
+
 const msg::NodeDefinition* find(const msg::NodeDefinition& node, const std::string& wanted) {
   const msg::NodeDefinition* found = node.path() == wanted ? &node : nullptr;
   for (int child = 0; found == nullptr && child < node.children_size(); ++child) {
@@ -1285,6 +1449,10 @@ constexpr std::array kCommands{
             "writes the flight as CSV to its end, or that of the next mission: a row a second, or\n"
             "                          every --every, with what the keys hold and the behavior"},
     Command{"read [key]...", read, "prints what these keys hold now, or all of them"},
+    Command{
+        "failure [--ticks=number]", failure,
+        "prints the last minute of the last mission that failed: each node that changed\n"
+        "                          and what its ports held then. --ticks: only the last so many"},
     Command{"tree <mission>", tree,
             "prints a saved mission: its revision, and each node by its path"},
     Command{
@@ -1356,11 +1524,12 @@ int main(int argc, char** argv) {
       args.empty() ? kCommands.end() : std::ranges::find(kCommands, args[0], &Command::name);
   const bool fits =
       command != kCommands.end() && args.size() > command->least &&
-      std::ranges::all_of(args.begin() + 1 + static_cast<std::ptrdiff_t>(command->least),
-                          args.end(), [command](const std::string& option) {
-                            return command->usage.contains("...") ||
-                                   command->usage.contains("[" + option + "]");
-                          });
+      std::ranges::all_of(
+          args.begin() + 1 + static_cast<std::ptrdiff_t>(command->least), args.end(),
+          [command](const std::string& option) {
+            return command->usage.contains("...") || command->usage.contains("[" + option + "]") ||
+                   command->usage.contains("[" + option.substr(0, option.find('=')) + "=");
+          });
   if (!fits) {
     std::ostream& out = help ? std::cout : std::cerr;
     out << "usage: poseidon [--core <name|id>] [--as <name>] <command>\n"

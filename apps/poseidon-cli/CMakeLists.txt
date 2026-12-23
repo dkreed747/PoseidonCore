@@ -37,6 +37,12 @@ file(WRITE ${cli}/trees/short/hop.yaml
   "poseidon: 1\ntree: hop\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 40, east: 0 }, depth: 0 } }\n")
 file(WRITE ${cli}/trees/short/blink.yaml
   "poseidon: 1\ntree: blink\nfallback: none\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
+file(COPY ${demo}/fallback.yaml DESTINATION ${cli})
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${demo}/fault.yaml)
+file(READ ${demo}/fault.yaml fault)
+string(REPLACE "battery: 0.6" "battery: 0.3005" fault "${fault}")
+string(REPLACE "core: { " "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml, " fault "${fault}")
+file(WRITE ${cli}/fault.yaml "${fault}")
 file(WRITE ${cli}/trees/few/slow.yaml
   "poseidon: 1\ntree: slow\nrole: scout\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
 add_library(count_plugin MODULE tests/count_plugin.cpp)
@@ -46,6 +52,10 @@ file(WRITE ${cli}/count/large.yaml
   "poseidon: 1\ntree: large\nroot: { type: Count, ports: { n: 99999999999 } }\n")
 file(WRITE ${cli}/count/signs.yaml
   "poseidon: 1\ntree: signs\nroot: { type: Post, ports: { sign: { text: $$5, at: { x: 2, y: 3 } } } }\n")
+file(WRITE ${cli}/count/hold.yaml
+  "poseidon: 1\ntree: hold\nroot: { type: Sequence, children: [{ type: Count, ports: { n: 1 } }, { type: Count, ports: { n: 2 } }, { type: Hold, ports: { n: $count.first, most: 8 }, children: [{ type: Count, ports: { n: 3 } }] }] }\n")
+file(WRITE ${cli}/count/over.yaml
+  "poseidon: 1\ntree: over\nblackboard: { n: int }\nroot: { type: Sequence, children: [{ type: Set, ports: { from: -1, to: $n } }, { type: Fallback, children: [{ type: Count, ports: { n: $n } }, { type: Set, ports: { from: 1, to: $n } }] }, { type: Set, ports: { from: $n, to: $n } }, { type: Count, ports: { n: 0 } }] }\n")
 set(twin 6b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
 set(other 7b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
 file(WRITE ${cli}/twin.yaml "core: { id: ${twin}, name: auv2, authority: authority.yaml }\n")
