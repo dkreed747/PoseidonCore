@@ -375,6 +375,8 @@ NodeDef legs(const std::vector<double>& targets, std::string type = "Sequence") 
   return route;
 }
 
+using Visits = std::vector<std::vector<std::size_t>>;
+
 struct EngineTest : testing::Test {
   [[nodiscard]] Tree compiled(NodeDef root,
                               std::map<std::string, Type, std::less<>> keys = {}) const {
@@ -410,6 +412,19 @@ struct EngineTest : testing::Test {
   [[nodiscard]] bool faulted(std::string_view what) const {
     return std::ranges::any_of(seen<Fault>(),
                                [what](const Fault& fault) { return fault.what.contains(what); });
+  }
+
+  [[nodiscard]] Visits visits() const {
+    Visits found;
+    for (const Visited& visited : seen<Visited>()) {
+      std::vector<std::size_t>& nodes = found.emplace_back();
+      for (std::size_t node = 0; node < visited.by_node.size(); ++node) {
+        if (visited.by_node.at(node)) {
+          nodes.push_back(node);
+        }
+      }
+    }
+    return found;
   }
 
   // Every node's faults in order, each after the node's index: "2 boom".
@@ -529,6 +544,66 @@ TEST_F(EngineTest, FallbackWithoutMemoryPreemptsWhenAnEarlierChildSucceeds) {
   EXPECT_TRUE(faulted("fixed stopped"));
 }
 
+TEST_F(EngineTest, EachTickTellsWhichNodesItVisitedAlsoOfABranchLeftAndTakenAgain) {
+  const auto tick_at = [this](double shared) {
+    events.clear();
+    platform.ingest->push("example.shared", shared);
+    EXPECT_EQ(tick(), Status::Running);
+  };
+  const NodeDef first = node("Sequence", {{"memory", false}},
+                             {node("Past", {{"limit", 1.0}, {"pos", Ref{"example.shared"}}}),
+                              node("Sees", {{"pos", Ref{"example.pos"}}}), fixed("running")});
+  start(node("Fallback", {{"memory", false}}, {first, fixed("running")}));
+  tick_at(2);
+  EXPECT_EQ(visits(), (Visits{{0, 1, 2, 3, 4}}));
+  tick_at(0);
+  EXPECT_EQ(visits(), (Visits{{0, 1, 2, 5}}));
+  EXPECT_FALSE(std::ranges::contains(seen<StatusChanged>(), 3, &StatusChanged::node));
+  tick_at(0);
+  EXPECT_EQ(visits(), (Visits{{0, 1, 2, 5}}));
+  tick_at(2);
+  EXPECT_EQ(visits(), (Visits{{0, 1, 2, 3, 4}}));
+}
+
+TEST_F(EngineTest, ATickThatHandsOverTellsTheVisitsOfEachTreeOnItsSideOfTheHandover) {
+  engine.set_fallback(compiled(node("Sequence", {}, {fixed("running"), fixed("success")})));
+  start(node("Sequence", {}, {fixed("success"), fixed("failure"), fixed("success")}));
+  events.clear();
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(visits(), (Visits{{0, 1, 2}, {0, 1}}));
+  const auto handover = std::ranges::find_if(events, [](const Event& event) {
+    const auto* moved = std::get_if<PhaseChanged>(&event);
+    return moved != nullptr && moved->to == Phase::Recovery;
+  });
+  const auto is_visited = [](const Event& event) { return std::holds_alternative<Visited>(event); };
+  EXPECT_EQ(std::count_if(events.begin(), handover, is_visited), 1);
+  EXPECT_EQ(std::count_if(handover, events.end(), is_visited), 1);
+}
+
+TEST_F(EngineTest, ATickThatTicksNoTreeTellsNoVisits) {
+  tick();
+  engine.set_time_limit(0.05);
+  start(fixed("running"));
+  tick();
+  EXPECT_EQ(visits(), (Visits{{0}}));
+  events.clear();
+  EXPECT_EQ(tick(), Status::Failure);
+  tick();
+  EXPECT_EQ(visits(), Visits{});
+}
+
+TEST_F(EngineTest, AfterALiveEditTheVisitsAreThoseOfTheEditedTree) {
+  start(legs({0, 5}));
+  tick();
+  EXPECT_EQ(visits(), (Visits{{0, 1, 2}}));
+  events.clear();
+  NodeDef longer = legs({0, 5});
+  longer.children.insert(longer.children.begin(), named(9, fixed("success")));
+  EXPECT_TRUE(engine.edit(compiled(longer)));
+  tick();
+  EXPECT_EQ(visits(), (Visits{{0, 1, 3}}));
+}
+
 TEST_F(EngineTest, ParallelFailsFastAndTheEngineStopsItsRunningChildren) {
   start(node("Parallel", {}, {fixed("success"), fixed("running")}));
   EXPECT_EQ(run(5), Status::Running);
@@ -537,6 +612,7 @@ TEST_F(EngineTest, ParallelFailsFastAndTheEngineStopsItsRunningChildren) {
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("stop 1"));
   EXPECT_EQ(seen<StatusChanged>().back().status, Status::Failure);  // the root, last
+  EXPECT_EQ(visits(), (Visits{{0, 1, 2}}));
 }
 
 TEST_F(EngineTest, ParallelSucceedsOnAsManyChildrenAsItIsToldAndStopsTheRest) {
