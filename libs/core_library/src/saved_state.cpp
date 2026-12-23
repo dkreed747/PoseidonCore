@@ -29,7 +29,6 @@ namespace poseidon {
 namespace {
 constexpr std::chrono::seconds kRetry{1};
 constexpr std::string_view kNoFallback = " none";
-constexpr std::string_view kIdle = "idle\n";
 constexpr std::string_view kSlow =
     "the disk of the 'state' folder does not answer in time. Nothing changed: try again later";
 constexpr std::string_view kUnconfirmed =
@@ -46,18 +45,10 @@ void refuse_unless(bool same, const std::string& name) {
 }
 
 void write(const std::filesystem::path& file, const std::string& text) {
-  try {
-    if (text.empty()) {
-      std::filesystem::remove(file);
-    } else {
-      replace(file, text);
-    }
-  } catch (const std::exception&) {
-    if (text.starts_with(kIdle)) {
-      std::filesystem::remove(file);
-      sync(file.parent_path());
-    }
-    throw;
+  if (text.empty()) {
+    std::filesystem::remove(file);
+  } else {
+    replace(file, text);
   }
   sync(file.parent_path());
 }
@@ -93,10 +84,6 @@ void SavedState::read_interrupted() {
   std::ostringstream text;
   text << std::ifstream{file_}.rdbuf();
   flying_.text = std::move(text).str();
-  if (flying_.text.starts_with(kIdle)) {
-    idle_since_ = flying_.text.substr(kIdle.size());
-    return;
-  }
   std::istringstream left{flying_.text};
   std::string key;
   std::getline(left >> interrupted_.restarts >> std::ws, key);
@@ -105,7 +92,7 @@ void SavedState::read_interrupted() {
     interrupted_.wants_fallback = false;
   }
   const auto mission = left ? revision_of(key) : std::nullopt;
-  if (!mission || interrupted_.restarts < 0 || interrupted_.restarts > kMostRestarts) {
+  if (!mission || interrupted_.restarts < 0 || interrupted_.restarts > kLeftIdle) {
     interrupted_ = {.name = "unknown"};
     flying_.text = "damaged";
     return;
@@ -115,21 +102,16 @@ void SavedState::read_interrupted() {
 }
 
 void SavedState::keep(Mission flying, double uptime) {
-  if (uptime > kSteadySeconds) {
-    flying.restarts = 0;
-  }
-  const Revision revision{.name = flying.name, .hash = flying.hash};
-  keep(flying.name.empty() ? ""
-                           : std::format("{} {}{}\n", flying.restarts, revision.key(),
-                                         flying.wants_fallback ? "" : kNoFallback));
-}
-
-void SavedState::keep_idle(const std::string& why) { keep(std::string{kIdle} + why); }
-
-void SavedState::keep(std::string text) {
   if (file_.empty()) {
     return;
   }
+  if (uptime > kSteadySeconds && flying.restarts != kLeftIdle) {
+    flying.restarts = 0;
+  }
+  const Revision revision{.name = flying.name, .hash = flying.hash};
+  std::string text = flying.name.empty() ? ""
+                                         : std::format("{} {}{}\n", flying.restarts, revision.key(),
+                                                       flying.wants_fallback ? "" : kNoFallback);
   {
     const std::scoped_lock lock{mutex_};
     if (text == flying_.text) {

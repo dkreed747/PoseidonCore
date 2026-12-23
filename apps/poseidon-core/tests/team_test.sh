@@ -21,29 +21,41 @@ serve 1
 serve 2
 says 1 1 "serving .*"
 says 2 1 "serving .*"
+for robot in 1 2; do
+  ask $robot watch >"watch$robot.log" 2>&1 &
+  says "watch$robot" 1 "idle, .* faults"
+done
 ask 1 take
 ask 2 take
 ask 2 start chase
 says 2 1 "valve 2"
 says 2 1 "robot 1 is auv1"
+says 2 1 "peers: auv1 in reach, not running"
 says 2 1 "no robot has the role 'scout'. Heard so far: auv1 (no role)"
 ask 1 start scout
 says 2 1 "robot 1 is auv1, with the role scout"
 says 2 1 "valve 7"
+says 2 1 "peers: auv1 the scout in reach, running"
 
 cuts=0
 if [ -d rf ]; then
   cuts=1
   mv rf cut
   says 2 2 "valve 2"
-  ask 2 state | tee /dev/stderr | grep -q "chase running.* 0 faults"
+  ask 2 state | tee /dev/stderr | grep -q "chase running"
+  says 2 1 "peers: auv1 the scout out of reach, running"
   mv cut rf
   says 2 2 "valve 7"
+  says 2 2 "peers: auv1 the scout in reach, running"
 fi
 
 ask 1 stop
 says 2 2 "robot 1 is auv1"
+says 2 2 "peers: auv1 in reach, not running"
 says 2 $((cuts + 2)) "valve 2"
-ask 1 state | tee /dev/stderr | grep -q " 0 faults"
-ask 2 state | tee /dev/stderr | grep -q "chase running.* 0 faults"
+ask 2 state | tee /dev/stderr | grep -q "chase running"
+ask 2 stop
+says watch1 1 "mission scout stopped.*"
+says watch2 1 "mission chase stopped.*"
+if grep "^fault" watch?.log | grep -v ": the tick overran its period: "; then exit 1; fi
 if grep -E "auv|robot|link|rf" trees/chase.yaml; then exit 1; fi

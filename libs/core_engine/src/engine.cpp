@@ -136,6 +136,18 @@ class Engine::Inlet final : public Ingest {
   std::vector<Key> declared_;
 };
 
+void add_team(Registry& registry) {
+  registry.add(
+      IoManifest{.name = std::string{kTeamIo},
+                 .description = "The Core's own: which robots are in the team.",
+                 .telemetry = {telemetry(std::string{kPeers}, type_of<std::vector<team::Peer>>(),
+                                         "Every other robot that this one has known of.")},
+                 .commands = {},
+                 .make = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
+                   return std::make_unique<Io>();
+                 }});
+}
+
 Engine::Engine(const Registry& registry, EventSink sink,
                const std::map<std::string, Settings, std::less<>>& io_settings)
     : board_{registry}, sink_{std::move(sink)} {
@@ -553,6 +565,11 @@ void Engine::halt(std::size_t index, StopReason why) {
   Context ctx{*this, index};
   ctx.stop(why);
   set_status(index, std::nullopt);
+  for (const Held& held : held_) {
+    if (held.node == index && held.tick == board_.slot(held.slot).tick) {
+      board_.release(held.slot);
+    }
+  }
 }
 
 void Engine::set_status(std::size_t index, std::optional<Status> status) {
@@ -638,6 +655,9 @@ void Engine::follow_peers() {
 }
 
 void Engine::hear_peers() {
+  if (const auto slot = board_.find(kPeers)) {
+    write(*slot, team_());
+  }
   for (auto& [peer, followed] : followed_) {
     const std::vector<PeerValue> all = peers_ ? peers_(peer) : std::vector<PeerValue>{};
     const auto newest = std::ranges::min_element(all, {}, &PeerValue::age);
