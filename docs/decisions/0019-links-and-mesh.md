@@ -98,9 +98,8 @@ class Link {
 | 27 | Branching on a peer | `PeerReachable`, a condition in `plugins/standard`, with a setting for "heard directly" |
 | 28 | Two peers share one key | **D** A binding reads the newest, or that of the one peer it names. A collection port reads all (ADR 0002 Q3) |
 
-Going to a peer is `MoveToWaypoint` with its target bound to that peer's last known position. Robots
-share geographic positions and behaviors steer by local ones, so the marine domain needs one node
-that converts. `Rendezvous` is a saved subtree that ships with Poseidon:
+Going to a peer is `GlobalMoveToWaypoint` with its target bound to that peer's last known position,
+as robots share geographic positions (ADR 0016, row 6c). `Rendezvous` is a saved subtree that ships with Poseidon:
 go to an agreed point or to where a peer was last, and loiter until the peer is heard directly.
 
 ## The frame

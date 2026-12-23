@@ -8,7 +8,7 @@ root:
     - type: WinchAnswers
     - type: Sequence
       children:
-        - type: MoveToWaypoint
+        - type: LocalMoveToWaypoint
           ports: { target: { north: 10, east: 0 }, depth: 0 }
         - type: MoveCable
           ports: { to: 3 }

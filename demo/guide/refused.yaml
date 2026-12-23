@@ -4,16 +4,16 @@ tree: refused
 root:
   type: Sequence
   children:
-    - type: MoveToWayPoint
-    - type: MoveToWaypoint
+    - type: LocalMoveToWayPoint
+    - type: LocalMoveToWaypoint
       ports: { target: { north: 40, west: 20 }, depth: 3 }
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports: { target: { north: 40 }, dept: 3 }
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports: { target: { north: 40 }, depth: 3m, speed: 0 }
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports: { target: { north: 40 }, depth: $nav.dept }
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports: { target: $nav.depth, depth: 3 }
     - type: Timeout
       ports: { seconds: 60 }

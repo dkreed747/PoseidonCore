@@ -13,7 +13,7 @@ set_tests_properties(poseidon_core_refuses_a_bad_plugin PROPERTIES WILL_FAIL TRU
 # within 20 m, so the track has its contact for the middle of the flight.
 set(sighting ${CMAKE_CURRENT_BINARY_DIR}/sighting)
 file(WRITE ${sighting}/mission.yaml
-  "poseidon: 1\ntree: pass\nroot: { type: MoveToWaypoint, ports: { target: { north: 80, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: pass\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 80, east: 0 }, depth: 0 } }\n")
 file(WRITE ${sighting}/platform.yaml
   "core: { track: [nav.position, detector.contact] }\nsim: { geo_origin: { latitude: 60, longitude: 5 }, detector_range: 20, target: { center: { latitude: 60, longitude: 5 }, radius: 40, start: { north: 30, east: 10 }, speed: 0 } }\n")
 add_test(NAME poseidon_core_flies_past_a_target
@@ -29,7 +29,7 @@ add_test(NAME poseidon_core_names_a_track_key_without_a_value COMMAND sh -c
   "$<TARGET_FILE:poseidon-core> ${sighting}/mission.yaml nowhere.csv ${sighting}/nowhere.yaml 2>&1 | grep '^warning: the track' && tail -n 1 nowhere.csv")
 set_tests_properties(poseidon_core_names_a_track_key_without_a_value PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
-  "^warning: the track has nothing for 'nav.geo_position': it never had a value\n[0-9.]+,7[0-9.]+,[-0-9.e]+,,,mission,1,MoveToWaypoint\n$")
+  "^warning: the track has nothing for 'nav.geo_position': it never had a value\n[0-9.]+,7[0-9.]+,[-0-9.e]+,,,mission,1,LocalMoveToWaypoint\n$")
 
 # A tree library that is not there is refused.
 set(library ${CMAKE_CURRENT_BINARY_DIR}/library)
@@ -66,10 +66,10 @@ set_tests_properties(poseidon_core_refuses_a_name_no_client_can_read PROPERTIES
 
 # What a served Core and api_tests share: a mission that ends in seconds, and a Core's settings.
 file(WRITE ${api}/trees/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: { north: 2, east: 0 }, depth: 0 } }] }\n")
+  "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 2, east: 0 }, depth: 0 } }] }\n")
 # A fallback tree that flies for minutes, so the test can find it flying and stop it.
 file(WRITE ${api}/fallback.yaml
-  "poseidon: 1\ntree: away\nroot: { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: away\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
 set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
 
 # A robot with links has a number, a served Core opens them, and a headless flight leaves them
@@ -228,7 +228,7 @@ set_tests_properties(poseidon_core_leaves_no_file_of_a_refused_track PROPERTIES
 add_test(NAME poseidon_core_names_what_no_io_provides COMMAND poseidon-core)
 set_tests_properties(poseidon_core_names_what_no_io_provides PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_behaviors>" PASS_REGULAR_EXPRESSION
-  "warning: no Io declares 'nav.position': MoveToWaypoint.position, Drift.position, Loiter.position")
+  "warning: no Io declares 'nav.position': LocalMoveToWaypoint.position, LocalDrift.position, LocalLoiter.position")
 
 # The tests from here on need demo/ or deploy/. The image build has neither: a test that needs
 # neither goes above, and runs there too.
@@ -278,7 +278,7 @@ add_test(NAME poseidon_core_refuses_a_mission_without_a_depth
 set_tests_properties(poseidon_core_refuses_a_mission_without_a_depth PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
   PASS_REGULAR_EXPRESSION
-  "plugins from [^\n]*/plugins\n.*MoveToWaypoint.: port 'depth' is required.*Drift.: port 'depth' is required.*Loiter.: port 'depth' is required")
+  "plugins from [^\n]*/plugins\n.*LocalMoveToWaypoint.: port 'depth' is required.*LocalDrift.: port 'depth' is required.*LocalLoiter.: port 'depth' is required")
 
 # The surface vehicle's shipped configuration, whose fallback tree must fit its plugins too. The
 # slash at the end of the variable changes nothing.
@@ -379,7 +379,7 @@ gtest_discover_tests(guide_tests PROPERTIES FIXTURES_REQUIRED guide_tracks)
 file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${api}/trees)
 file(COPY_FILE ${demo}/mission.yaml ${api}/trees/demo.yaml)
 file(WRITE ${api}/trees/route.yaml
-  "poseidon: 1\ntree: route\nroot: { type: Sequence, children: [{ type: MoveToWaypoint, ports: { target: { north: 10, east: 0 }, depth: 0, speed: 2 } }, { type: MoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0, speed: 2 } }] }\n")
+  "poseidon: 1\ntree: route\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 10, east: 0 }, depth: 0, speed: 2 } }, { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0, speed: 2 } }] }\n")
 file(WRITE ${api}/trees/sink.yaml
   "poseidon: 1\ntree: sink\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
 file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: Nowhere }\n")

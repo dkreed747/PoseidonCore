@@ -159,10 +159,10 @@ struct ApiTest : testing::Test {
     return 0;
   }
 
-  // A MoveToWaypoint to a point this far north, as an edit sends it.
+  // A LocalMoveToWaypoint to a point this far north, as an edit sends it.
   static msg::NodeDefinition leg(double north) {
     msg::NodeDefinition node;
-    node.set_type("MoveToWaypoint");
+    node.set_type("LocalMoveToWaypoint");
     *node.add_ports() = target(north);
     *node.add_ports() = depth(0);
     return node;
@@ -306,7 +306,7 @@ TEST_F(ApiTest, ListsWhoItIsAndWhatItCanDo) {
   EXPECT_EQ(nodes["Sequence"].kind(), msg::NODE_KIND_COMPOSITE);
   EXPECT_EQ(nodes["Timeout"].kind(), msg::NODE_KIND_DECORATOR);
   EXPECT_EQ(nodes["PlatformReady"].kind(), msg::NODE_KIND_CONDITION);
-  const msg::NodeManifest& move = nodes["MoveToWaypoint"];
+  const msg::NodeManifest& move = nodes["LocalMoveToWaypoint"];
   EXPECT_EQ(move.kind(), msg::NODE_KIND_ACTION);
   EXPECT_FALSE(move.description().empty());
   ASSERT_GT(move.ports_size(), 0);
@@ -388,7 +388,7 @@ TEST_F(ApiTest, StopsAMissionAndRefusesASecondOne) {
   const msg::Summary flying =
       summary_where([](const msg::Summary& last) { return !last.active_node().empty(); });
   EXPECT_EQ(flying.state(), msg::MISSION_STATE_RUNNING);
-  EXPECT_EQ(flying.active_node(), "4");  // the first MoveToWaypoint
+  EXPECT_EQ(flying.active_node(), "4");  // the first LocalMoveToWaypoint
 
   EXPECT_EQ(start(demo).outcome(), msg::OUTCOME_NO_EFFECT);
   const auto busy = start(library_id("hop"));
@@ -603,7 +603,7 @@ TEST_F(ApiTest, RefusesABadValueInALiveEditAndTheMissionFliesOn) {
   EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
 
   const std::vector<std::pair<msg::PortBinding, std::string>> bad{
-      {speed(-3), "node 3 (MoveToWaypoint): port 'speed' must be a number above zero"},
+      {speed(-3), "node 3 (LocalMoveToWaypoint): port 'speed' must be a number above zero"},
       {speed(std::numeric_limits<double>::infinity()), "port 'speed' must be a number above zero"},
       {depth(-1), "port 'depth' must be at or below the surface"}};
   for (const auto& [binding, why] : bad) {
@@ -1379,7 +1379,7 @@ TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
       "poseidon: 1\ntree: Wide\ninterface: { inputs: { pace: float } }\n"
       "root:\n  type: Sequence\n  children:\n";
   for (int leg = 0; leg < 40; ++leg) {
-    wide += "    - { type: MoveToWaypoint, ports: { target: {}, depth: 0, speed: $pace } }\n";
+    wide += "    - { type: LocalMoveToWaypoint, ports: { target: {}, depth: 0, speed: $pace } }\n";
   }
   const auto saved = save(wide);
   ASSERT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
@@ -1438,7 +1438,8 @@ TEST_F(SaveTest, DropsTheEditsOfTheRevisionItSavesUnlessTheyFly) {
 TEST_F(SaveTest, KeepsTheIdOfAMissionThatDidNotCompile) {
   const std::uint32_t broken = library_id("broken");
   const auto saved = save(
-      "poseidon: 1\ntree: broken\nroot: { type: MoveToWaypoint, ports: { target: { north: 5 }, "
+      "poseidon: 1\ntree: broken\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 5 "
+      "}, "
       "depth: 0 } }\n");
   ASSERT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
   ASSERT_EQ(revisions("broken").size(), 2);
@@ -1451,7 +1452,7 @@ TEST_F(SaveTest, KeepsTheIdOfAMissionThatDidNotCompile) {
 TEST_F(SaveTest, RefusesAFileThatChangedAndIsBrokenAsBefore) {
   const std::string path = API_DIR "/trees/slip.yaml";
   const auto write = [&path](std::string_view north) {
-    std::ofstream{path} << "poseidon: 1\ntree: slip\nroots: { type: MoveToWaypoint, ports: { "
+    std::ofstream{path} << "poseidon: 1\ntree: slip\nroots: { type: LocalMoveToWaypoint, ports: { "
                            "target: { north: "
                         << north << " }, depth: 0 } }\n";
   };
@@ -1466,7 +1467,7 @@ TEST_F(SaveTest, RefusesAFileThatChangedAndIsBrokenAsBefore) {
   again();
   EXPECT_EQ(start(library_id("slip")).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   const auto saved = save(
-      "poseidon: 1\ntree: slip\nroot: { type: MoveToWaypoint, ports: { target: { north: 5 }, "
+      "poseidon: 1\ntree: slip\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 5 }, "
       "depth: 0 } }\n");
   EXPECT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
   again();

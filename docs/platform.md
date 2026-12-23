@@ -34,8 +34,8 @@ positive down.
 
 | Type | Fields | |
 | --- | --- | --- |
-| `marine.LocalPosition2D` | `north`, `east` | Metres from the origin of the platform's local frame. What behaviors steer by |
-| `marine.GeoPosition2D` | `latitude`, `longitude` | Degrees, WGS 84. What vehicles with different origins agree on |
+| `marine.LocalPosition2D` | `north`, `east` | Metres from the origin of the platform's local frame. What a place near the vehicle is given in |
+| `marine.GeoPosition2D` | `latitude`, `longitude` | Degrees, WGS 84. What a mission is planned in, and what vehicles with different origins agree on |
 | `marine.Contact` | `id`, `position`, `course`, `speed` | Another vessel, as a detector reports it: the reporter's own number for it, a `marine.GeoPosition2D`, degrees true and m/s. Its age is the key's |
 | `marine.Velocity2D` | `north`, `east` | m/s over the ground |
 | `uuv.DepthBand` | `shallowest`, `deepest` | Metres, both ends included. One left out sets no limit |
@@ -83,6 +83,15 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 - The platform's Io sets the origin of the local frame and reports both positions.
   `marine::to_geo(origin, position)` converts, `marine::to_local(origin, place)` is the way back,
   and the `geo_origin` setting of `sim` and `holoocean` is that origin. Without it they report no `nav.geo_position`, and a node that reads it fails.
+- A behavior that goes to a place comes in two: `GlobalMoveToWaypoint`, `GlobalDrift` and `GlobalLoiter`
+  take a latitude and longitude, `LocalMoveToWaypoint`, `LocalDrift` and `LocalLoiter` metres. They fly
+  alike, and this page writes `MoveToWaypoint`, `Drift` and `Loiter` for both. A Global one brings
+  vehicles with different origins to one place, and needs `nav.geo_position`:
+
+  ```yaml
+  type: GlobalMoveToWaypoint
+  ports: { target: { latitude: 41.5072, longitude: -71.2928 }, depth: 5 }
+  ```
 - The platform keeps the last word. It may ignore setpoints at any time and says so with
   `autopilot.engaged`. The Core cannot refuse.
 - There is always a way to stop the robot: the operator stops it at the platform, not through the
@@ -100,7 +109,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
   ports: { successes: 1, failures: 1 }
   children:
     - type: RunPayload  # first: a track and `poseidon state` name the one that started last
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports: { target: { north: 15, east: 73 }, depth: 5 }
   ```
 
@@ -299,8 +308,8 @@ sim:
   Restart the Cores after their computer has slept: a Core's own clock may have stopped meanwhile.
 - Without `starts` a headless flight repeats exactly. With it, it does not.
 
-A contact is a place on the Earth, and behaviors steer by local positions. A behavior measures the way
-from where the vehicle is, and never needs the origin of its frame:
+A contact is a place on the Earth. A behavior of your own measures the way there from where the vehicle
+is, and never needs the origin of its frame:
 
 ```cpp
 In<marine::LocalPosition2D> position{this, "position", "", Ref{"nav.position"}};
@@ -352,7 +361,8 @@ each declare a service. An Io is an input, an output or both.
 - **One key, one Io.** The Core's world is the union of the keys of every Io that runs. Two Ios
   that declare the same key stop the Core at startup, so run `sim` or the adapter, not both.
 - **A key no Io declares is said at startup**, with the node ports that default to it:
-  `warning: no Io declares 'nav.heading': MoveToWaypoint.heading, Drift.heading, Loiter.heading`.
+  `warning: no Io declares 'nav.heading': LocalMoveToWaypoint.heading, GlobalMoveToWaypoint.heading`, and
+  so on.
   A mission that leaves such a port unbound does not compile. One that binds it elsewhere flies.
 - **Another domain is another header**, outside Forge and the Core. Two plugins that describe a
   type of the same name differently cannot both load, so a shared header is the easy way to agree,

@@ -13,5 +13,5 @@ root:
     - type: Timeout
       ports: { seconds: $seconds }
       children:
-        - type: Loiter
+        - type: LocalLoiter
           ports: { center: $center, depth: $depth, radius: $radius }
