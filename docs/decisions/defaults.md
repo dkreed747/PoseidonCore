@@ -45,6 +45,7 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Question | Taken | The other way |
 | --- | --- | --- |
 | The largest reply of each operation | 16 MiB for what grows with the library, which has no limit of its own: the node catalog, the list and a delete. That is 256 saved trees whose interfaces are as large as a save may be, or some 140,000 revisions. 8 MiB for a tree and the mission's state, 1 MiB for the types and a file, 128 KiB for an edit, 64 KiB for a save and a start, 256 or 512 bytes for the rest | One limit for all, or pages for the long ones |
+| What the refusal of an unknown port lists (#467) | The ports that a mission gives, by name, and how many more default to a key: `no port 'dept', only: target, yaw, radius, speed, depth, and 8 that default to a key`. All unknown ports of a node are on one line, and a start says the same of its inputs | Every port by name: 13 for that node, and the one looked for is among eight that a mission seldom gives |
 
 ## Trees
 
@@ -65,6 +66,13 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Question | Taken | The other way |
 | --- | --- | --- |
 | How long a restarted Core waits for the telemetry its fallback tree reads | 10 s, fixed, and then the tree flies without it (ADR 0014, row 20b) | A setting under `core:`, or no end to the wait |
+
+## The record of a failure
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| How much memory the record of a failed mission may take | 32 MiB as counted, up to 41 MB of memory as measured, and as much again for the mission that flies. A robot with 100 keys keeps its whole minute in 22 MB (ADR 0022, row 14c) | Less, and a shorter record where values are large, or a setting under `core:` |
+| Whether a fallback tree that fails is recorded too | No. The record of the mission before it stays. A fallback tree that flies because the Core restarted has none before it, so if it fails there is no record at all (ADR 0022, row 14b) | A second record beside the first |
 
 ## Vehicles and behaviors
 

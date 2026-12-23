@@ -51,8 +51,6 @@ class Blackboard final : public Commands {
   std::shared_ptr<const Stored> write(std::size_t index, Value value,
                                       std::optional<Id> source = std::nullopt);
 
-  // Unsets every command key: nobody commands any more.
-  void release();
   void release(std::size_t index) { replaced_.push_back(std::move(slots_.at(index).value)); }
 
   // The clock every read and write uses. A tick starts by advancing it.

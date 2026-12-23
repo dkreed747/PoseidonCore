@@ -114,7 +114,7 @@ TEST_F(TeamTest, AValueCrossesALinkWithItsTimeOnTheWay) {
   const auto all = one->last_of({.role = "scout", .key = "example.level"});
   ASSERT_EQ(all.size(), 1);
   EXPECT_EQ(all[0].value->as<double>(), 7);
-  EXPECT_NEAR(all[0].age, 60, 1);
+  EXPECT_NEAR(all[0].written, now - 60, 1);
 }
 
 TEST_F(TeamTest, SaysOnceWhatItCannotUse) {

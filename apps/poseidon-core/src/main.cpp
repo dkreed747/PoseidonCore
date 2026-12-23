@@ -204,14 +204,14 @@ std::uint64_t start_for_links(bool has_folder, const SavedState& state) {
   return state.next_start();
 }
 
-LastOfEachPeer peers_of(const Team& links) {
-  return [&links](const PeerKey& wanted) {
+LastOfEachPeer peers_of(const Team& links, double start_of_clock) {
+  return [&links, start_of_clock](const PeerKey& wanted) {
     std::vector<PeerValue> all;
     for (team::Heard& heard : links.last_of({.role = wanted.role, .key = wanted.key})) {
       all.push_back({.source = heard.source,
                      .arrival = heard.arrival,
                      .value = std::move(heard.value),
-                     .age = heard.age});
+                     .written = heard.written - start_of_clock});
     }
     return all;
   };
@@ -234,7 +234,7 @@ void share(Team& links, const Engine& engine, const std::vector<Event>& happened
   links.tell_mission(state_of(engine.mission().phase));
   for (const Event& event : happened) {
     if (const auto* written = std::get_if<KeyWritten>(&event)) {
-      links.tell(written->key, *written->value);
+      links.tell(written->key, written->value->value());
     }
   }
 }
@@ -390,6 +390,9 @@ class FlightClock {
   [[nodiscard]] double now() const {
     return real_time_ ? std::chrono::duration<double>{Clock::now() - begin_}.count()
                       : static_cast<double>(tick_) * kTickSeconds;
+  }
+  [[nodiscard]] double start() const {
+    return std::chrono::duration<double>{begin_.time_since_epoch()}.count();
   }
   void wait() {
     ++tick_;
@@ -637,8 +640,8 @@ struct Recorder {
     }
     track << now;
     for (const Tracked& tracked : keys) {
-      const bool in_force = now - tracked.written <= tracked.key->max_age_s;
-      write(tracked.key->type, in_force ? tracked.value.get() : nullptr);
+      const bool in_force = tracked.value && now - tracked.written <= tracked.key->max_age_s;
+      write(tracked.key->type, in_force ? &tracked.value->value() : nullptr);
     }
     track << ',' << behavior << '\n';
   }
@@ -683,7 +686,7 @@ struct Recorder {
 
   struct Tracked {
     const Key* key;
-    std::shared_ptr<const Value> value = nullptr;
+    std::shared_ptr<const Stored> value = nullptr;
     double written = 0;
   };
 
@@ -815,7 +818,6 @@ void serve(const Registry& loaded, const Library& library,
           [&state, patience] { state.settle(patience); }};
   watchdog.beat();
   Team links = team(registry, config, identity, start);
-  engine.set_peers(peers_of(links));
   engine.set_team([&links] { return links.peers(); });
   watchdog.beat();
   Mission idle = recover(engine, api, state, wait, [&] {
@@ -829,6 +831,7 @@ void serve(const Registry& loaded, const Library& library,
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
   FlightClock clock{/*real_time=*/true};
+  engine.set_peers(peers_of(links, clock.start()));
   double now = 0;
   const auto put_on_record = [&] {
     if (engine.active()) {

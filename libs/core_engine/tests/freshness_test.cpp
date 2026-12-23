@@ -172,7 +172,7 @@ struct Freshness : testing::Test {
             if (const auto* fault = std::get_if<Fault>(&event)) {
               said = fault->what;
             } else if (const auto* written = std::get_if<KeyWritten>(&event)) {
-              keys.insert_or_assign(written->key, *written->value);
+              keys.insert_or_assign(written->key, written->value->value());
             }
           }
         });

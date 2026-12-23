@@ -45,7 +45,11 @@ struct StatusChanged {
 };
 struct KeyWritten {
   std::string key;
-  std::shared_ptr<const Value> value;
+  std::shared_ptr<const Stored> value;
+  double written = 0;
+};
+struct KeyCleared {
+  std::string key;
 };
 struct Fault {
   std::optional<std::size_t> node;
@@ -55,19 +59,23 @@ struct PhaseChanged {
   Phase from = Phase::Idle;
   Phase to = Phase::Idle;
   Cause cause = Cause::Command;
+  std::shared_ptr<const Tree> took_over;
 };
-struct Edited {};
+struct Edited {
+  std::shared_ptr<const Tree> tree;
+};
 struct Visited {
   std::vector<bool> by_node;
 };
-using Event = std::variant<StatusChanged, KeyWritten, Fault, PhaseChanged, Edited, Visited>;
+using Event =
+    std::variant<StatusChanged, KeyWritten, KeyCleared, Fault, PhaseChanged, Edited, Visited>;
 using EventSink = std::function<void(double now, const std::vector<Event>& events)>;
 
 struct PeerValue {
   Id source;
   std::uint64_t arrival = 0;
   std::shared_ptr<const Stored> value;
-  double age = 0;
+  double written = 0;
 };
 using LastOfEachPeer = std::function<std::vector<PeerValue>(const PeerKey&)>;
 using EveryPeer = std::function<std::vector<team::Peer>()>;
@@ -106,7 +114,7 @@ class Engine final {
   bool fall_back(Mission interrupted);
   std::vector<std::string> required_telemetry_without_value(const Tree& tree);
   [[nodiscard]] std::vector<std::string> telemetry_waited_for() {
-    return wants_telemetry_ ? required_telemetry_without_value(tree_) : std::vector<std::string>{};
+    return wants_telemetry_ ? required_telemetry_without_value(*tree_) : std::vector<std::string>{};
   }
   static constexpr double kLongestWaitForTelemetry = 10;
   void set_time_limit(double seconds) { time_limit_ = seconds; }
@@ -115,7 +123,7 @@ class Engine final {
   void fault(std::string what) { events_.emplace_back(Fault{.node = {}, .what = std::move(what)}); }
   [[nodiscard]] const Mission& mission() const { return mission_; }
   [[nodiscard]] std::string role() const {
-    return mission_.phase == Phase::Mission ? tree_.role : "";
+    return mission_.phase == Phase::Mission ? tree_->role : "";
   }
   [[nodiscard]] bool active() const { return mission_.phase != Phase::Idle; }
 
@@ -158,6 +166,8 @@ class Engine final {
   void claim(std::size_t slot, std::size_t node);
   [[nodiscard]] std::size_t common(std::size_t one, std::size_t other) const;
   void write(std::size_t slot, Value value);
+  void clear(std::size_t slot);
+  void clear_commands();
   void follow_peers();
   void hear_peers();
 
@@ -177,7 +187,7 @@ class Engine final {
   EveryPeer team_ = [] { return std::vector<team::Peer>{}; };
   std::map<PeerKey, Followed> followed_;
   std::optional<Fault> missed_;
-  Tree tree_;
+  std::shared_ptr<const Tree> tree_ = std::make_shared<const Tree>();
   std::vector<Live> live_;
   std::vector<Held> held_;
   Mission mission_;

@@ -40,7 +40,9 @@ It says                                 Do
                                         ``tree`` line, not by its file's, and the file ends in ``.yaml``.
                                         After ``There is`` are types with a longer name: ``MoveToWaypoint`` is
                                         now ``LocalMoveToWaypoint``, or ``GlobalMoveToWaypoint``
-``no port``, ``is required``            One mistake often gives both: here ``dept`` for ``depth``
+``no port``, ``is required``            One mistake often gives both: here ``dept`` for ``depth``.
+                                        ``only`` lists the ports that a mission gives, and counts
+                                        those that use a key by themselves: see :doc:`ports`
 ``field 'longitude' is required``       A place in degrees has both, ``latitude`` and ``longitude``
 ``heading``, ``turn_rate``              Were in degrees. They are now ``yaw``, or ``vehicle_yaw`` for a
                                         port, and ``yaw_rate``, in radians: multiply by 0.017453. A plugin

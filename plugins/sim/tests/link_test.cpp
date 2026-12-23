@@ -138,11 +138,16 @@ TEST_F(LinkTest, SendsNothingForASilentRobotAndGoesOnHearing) {
 }
 
 TEST_F(LinkTest, AFrameArrivesAfterItsTimeOnTheWay) {
-  const auto first = join(one, {{"delay", 0.2}});
   const auto second = join(two);
+  const auto since_epoch = [](Clock::time_point when) {
+    return Seconds{when.time_since_epoch()}.count();
+  };
+  const double joined = since_epoch(Clock::now());
+  const auto first = join(one, {{"delay", 0.2}});
   ASSERT_TRUE(soon([this] { return two.from(one.name) >= 1; }));
-  const std::scoped_lock lock{one.mutex};
-  EXPECT_GE(Seconds{two.all().front().at - one.asked.front()}.count(), 0.2);
+  const double turn_s = first->capacity().turn_s;
+  const double first_turn = std::ceil(joined / turn_s) * turn_s;
+  EXPECT_GE(since_epoch(two.all().front().at) - first_turn, 0.2);
 }
 
 TEST_F(LinkTest, LinksThatTakeTurnsDoNotSpeakAtOnce) {

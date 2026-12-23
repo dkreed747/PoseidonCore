@@ -443,11 +443,31 @@ TEST_F(EngineTest, CompilerReportsEveryMistake) {
   for (const char* expected :
        {"node 3 (Missing): unknown node type", "node 4 (Leg@59e152): no such revision",
         "port 'target' is required", "needs key 'gps'", "cannot write telemetry key 'example.pos'",
-        "key 'flag' is read but never written", "no port 'nope'"}) {
+        "key 'flag' is read but never written", "no port 'nope', only: memory"}) {
     EXPECT_TRUE(errors.contains(expected)) << expected;
   }
   EXPECT_FALSE(compile({.name = "shadow", .keys = {{"example.pos", Type::Float}}, .root = go_to(1)},
                        registry));
+}
+
+TEST_F(EngineTest, AnUnknownPortIsAnsweredWithThePortsThatAMissionGives) {
+  registry.add(NodeManifest{.name = "OnKeys",
+                            .kind = Kind::Action,
+                            .description = "",
+                            .ports = {in("pos", Type::Float, "", Ref{"example.pos"})},
+                            .make = make<GoTo>});
+  registry.add(NodeManifest{
+      .name = "Bare", .kind = Kind::Action, .description = "", .ports = {}, .make = make<GoTo>});
+  const auto errors = [this](const NodeDef& root) {
+    return compile({.name = "old", .keys = {}, .root = root}, registry).error();
+  };
+  using Errors = std::vector<std::string>;
+  EXPECT_EQ(errors(node("GoTo", {{"to", 1.0}, {"target", 1.0}, {"at", 1.0}})),
+            Errors{"node 1 (GoTo): no port 'at', 'to', only: target, arrived, and 2 that default "
+                   "to a key"});
+  EXPECT_EQ(errors(node("OnKeys", {{"to", 1.0}})),
+            Errors{"node 1 (OnKeys): no port 'to', only: 1 that defaults to a key"});
+  EXPECT_EQ(errors(node("Bare", {{"to", 1.0}})), Errors{"node 1 (Bare): no port 'to', only: none"});
 }
 
 TEST_F(EngineTest, AnUnknownTypeIsAnsweredWithTheLongerNamesThatEndInIt) {
@@ -1453,7 +1473,7 @@ TEST_F(EngineTest, AnIoPushesOnlyTheTelemetryItDeclares) {
                   if (const auto* fault = std::get_if<Fault>(&event)) {
                     said.push_back(fault->what);
                   } else if (const auto* key = std::get_if<KeyWritten>(&event)) {
-                    written.insert_or_assign(key->key, *key->value);
+                    written.insert_or_assign(key->key, key->value->value());
                   }
                 }
               }};
@@ -1774,7 +1794,8 @@ TEST_F(EngineTest, ALiveEditKeepsTheStateOfEveryNodeItDoesNotTouch) {
   ASSERT_EQ(seen<StatusChanged>().size(), 2);
   EXPECT_EQ(seen<StatusChanged>().front().node, 1);
   EXPECT_EQ(seen<StatusChanged>().front().status, std::nullopt);
-  EXPECT_TRUE(std::holds_alternative<Edited>(events.at(2)));
+  EXPECT_TRUE(std::holds_alternative<KeyCleared>(events.at(2)));
+  EXPECT_TRUE(std::holds_alternative<Edited>(events.at(3)));
   EXPECT_EQ(platform.speed, -1.0);
   EXPECT_FALSE(engine.edit(compiled(legs({9}), {{"flag", Type::Bool}})));
   EXPECT_EQ(run(), Status::Success);
@@ -2138,12 +2159,15 @@ struct PeersTest : EngineTest {
       return wanted.role == "scout" ? scouts : tenders;
     });
   }
-  static PeerValue at(double pos, double age, std::uint8_t robot = 7) {
+  [[nodiscard]] double seconds_before_the_next_tick(double age) const {
+    return now + FakeIo::kPeriod - age;
+  }
+  [[nodiscard]] PeerValue at(double pos, double age, std::uint8_t robot = 7) const {
     static std::uint64_t arrival = 0;
     return {.source = Id{.bytes = {robot}},
             .arrival = ++arrival,
             .value = std::make_shared<const Stored>(Value{pos}),
-            .age = age};
+            .written = seconds_before_the_next_tick(age)};
   }
   static NodeDef chase(const std::string& role = "scout") {
     return named(2, node("GoTo", {{"target", Ref{"peer." + role + ".example.shared"}}}));
@@ -2179,22 +2203,21 @@ TEST_F(PeersTest, APortReadsTheNewestValueOfTheRobotsWithARole) {
 
 TEST_F(PeersTest, AValueAgesByItsOwnAgeAndThenReadsAsNothing) {
   now = 100;
-  scouts = {at(5, 0.25)};
+  scouts = {at(5, 0.2)};
   start(report());
   EXPECT_EQ(tick(), Status::Running);
-  EXPECT_EQ(faults(), std::vector<std::string>{"0 5 from tick 2, 0.25 s old"});
-  scouts[0].age = 0.26;
+  EXPECT_EQ(faults(), std::vector<std::string>{"0 5 from tick 2, 0.20 s old"});
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_EQ(
       faults().back(),
-      "0 input port 'pos' has no value: key 'peer.scout.example.shared' was written 0.26 s ago "
+      "0 input port 'pos' has no value: key 'peer.scout.example.shared' was written 0.30 s ago "
       "and is good for 0.25 s");
 }
 
 TEST_F(PeersTest, OneReportIsNewOnceAlsoWhenItsRobotDropsTheRoleInBetween) {
   start(again_and_again(report()));
-  const PeerValue seven = at(5, 0);
   tick();
+  const PeerValue seven = at(5, 0);
   scouts = {seven};
   tick();
   EXPECT_EQ(faults().back(), "1 5 from tick 3, 0.00 s old");
@@ -2202,8 +2225,8 @@ TEST_F(PeersTest, OneReportIsNewOnceAlsoWhenItsRobotDropsTheRoleInBetween) {
   tick();
   scouts = {seven};
   tick();
-  EXPECT_EQ(faults().back(), "1 5 from tick 3, 0.00 s old");
-  scouts[0].source = Id{.bytes = {8}};
+  EXPECT_EQ(faults().back(), "1 5 from tick 3, 0.20 s old");
+  scouts = {at(5, 0, 8)};
   tick();
   EXPECT_EQ(faults().back(), "1 5 from tick 6, 0.00 s old");
 }
@@ -2267,7 +2290,7 @@ TEST_F(PeersTest, ARobotOutOfReachFailsTheNodeThatNeedsItWithoutAFault) {
   scouts = {at(5, 0)};
   tick();
   EXPECT_EQ(platform.speed, 1);
-  scouts[0].age = 1;
+  scouts[0].written = seconds_before_the_next_tick(1);
   tick();
   EXPECT_EQ(platform.speed, -1);
   EXPECT_TRUE(std::ranges::all_of(faults(), [](const std::string& fault) {
@@ -2279,7 +2302,6 @@ TEST_F(PeersTest, AValueIsNewOnce) {
   scouts = {at(5, 0)};
   start(chase());
   tick();
-  scouts[0].age = 0.1;
   tick();
   const auto from_peers = [this] {
     return std::ranges::count(seen<KeyWritten>(), "peer.scout.example.shared", &KeyWritten::key);
@@ -2375,7 +2397,7 @@ TEST(EngineThreads, LatchesTelemetryPushedFromAnotherThread) {
   Engine engine{registry, [&latched, &faults](double /*now*/, const std::vector<Event>& events) {
                   for (const Event& event : events) {
                     if (const auto* written = std::get_if<KeyWritten>(&event)) {
-                      latched.push_back(std::get<double>(*written->value));
+                      latched.push_back(written->value->as<double>());
                     }
                     faults += std::holds_alternative<Fault>(event) ? 1 : 0;
                   }
@@ -2605,7 +2627,7 @@ TEST(Engine, ALentValueStaysAsItIsUntilTheTickEnds) {
   Engine engine{registry, [&written](double /*now*/, const std::vector<Event>& events) {
                   for (const Event& event : events) {
                     if (const auto* key = std::get_if<KeyWritten>(&event)) {
-                      written.push_back(*key->value);
+                      written.push_back(key->value->value());
                     }
                   }
                 }};
