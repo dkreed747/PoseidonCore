@@ -1467,6 +1467,9 @@ TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
   EXPECT_EQ(back.fault_count(), 1);
   EXPECT_TRUE(back.fallback_active());
   EXPECT_EQ(back.state(), msg::MISSION_STATE_FAILED);
+  EXPECT_EQ(
+      ask<msg::CleanLibraryReply>("library/clean", msg::CleanLibraryRequest{}).header().code(),
+      msg::RESULT_CODE_BUSY);
 
   const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);

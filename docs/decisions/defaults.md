@@ -4,32 +4,76 @@ Calls an agent took to keep building. Each works today and none is decided. A ro
 Devon decides it: into an ADR as a call marked **D**, or with the change that undoes it. The ones
 Devon confirmed on Dec 22, 2026 are under "Small calls" in the ADRs.
 
+A new row goes in the table of its topic. A new topic gets a table of its own.
+
+## Roles
+
 | Question | Taken | The other way |
 | --- | --- | --- |
 | A fallback tree with a `role` of its own | The robot has that role while it flies | None, whatever the tree says: ADR 0021 row 5 drops the mission's role, and this one could go too |
 | What a `role` may be | 1 to 64 letters, digits, `_` and `-`, as a tree's name, so it can stand inside a key | Any text |
 | Whose `role` counts | That of the tree that was started. A tree used as a node adds none | A subtree with a `role` is refused |
+
+## Keys of other robots
+
+| Question | Taken | The other way |
+| --- | --- | --- |
 | How a mission names another robot's key | `$peer.<role>.<key>`, the sketch of the review page. The port says how many it takes: a plain one the newest, and later a collection port every robot's (#49) | A map in the port, such as `{ from: scout, key: nav.geo_position }` |
 | How it will name one robot, and any robot (#49) | `$peer.@auv1.<key>` and `$peer.*.<key>`. A role cannot have `@` or `*`, so neither can be mistaken for one. Both are refused until they are built | A word before each, such as `$peer.role.scout.<key>` and `$peer.name.auv1.<key>` |
 | Which keys of another robot a mission can read | Those that an Io of this robot shares too, as that gives the type. A vehicle that only listens to contacts has to declare them as shared as well | The type comes from the port, and the first value that does not fit is a fault |
 | A robot whose mission ends, while another reads its key by role | The key reads as nothing in the next tick, as the robot has no role any more | It stays until its max age |
+
+## Links
+
+| Question | Taken | The other way |
+| --- | --- | --- |
 | Where a robot's links stand in the platform file | Under `links`, by name, each with its `type` | At the top beside the Ios, where a link and an Io could have one name |
-| A `$key` as a start's argument, such as `center=$nav.position` | Refused: an argument is a value. A key is read again at each tick, so "here" would move with the vehicle | Taken, as a node that uses a subtree may |
-| The size of a start, with its arguments | 64 KiB, as a save, also when every field is written out. A list of about 2,000 points | 256 bytes, as before (ADR 0012, S5), which is too few for a list |
-| The largest reply of each operation | 16 MiB for what grows with the library, which has no limit of its own: the node catalog, the list and a delete. That is 256 saved trees whose interfaces are as large as a save may be, or some 140,000 revisions. 8 MiB for a tree and the mission's state, 1 MiB for the types and a file, 128 KiB for an edit, 64 KiB for a save and a start, 256 or 512 bytes for the rest | One limit for all, or pages for the long ones |
-| A start of the mission that already flies, with other arguments | Refused as busy: stop it first | It answers "already running", or flies again with the new ones |
 | Links in a headless flight | Stay closed, and the Core says so. Such a flight mostly runs as fast as the machine can, and with `real_time` it is for the bench | Open when `real_time` is set |
 | Links of the simulator that speak at once | Do not disturb each other | Both frames are lost, as on a radio without turns |
+
+## Starts and arguments
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| A `$key` as a start's argument, such as `center=$nav.position` | Refused: an argument is a value. A key is read again at each tick, so "here" would move with the vehicle | Taken, as a node that uses a subtree may |
+| The size of a start, with its arguments | 64 KiB, as a save, also when every field is written out. A list of about 2,000 points | 256 bytes, as before (ADR 0012, S5), which is too few for a list |
+| A start of the mission that already flies, with other arguments | Refused as busy: stop it first | It answers "already running", or flies again with the new ones |
+
+## Replies
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| The largest reply of each operation | 16 MiB for what grows with the library, which has no limit of its own: the node catalog, the list and a delete. That is 256 saved trees whose interfaces are as large as a save may be, or some 140,000 revisions. 8 MiB for a tree and the mission's state, 1 MiB for the types and a file, 128 KiB for an edit, 64 KiB for a save and a start, 256 or 512 bytes for the rest | One limit for all, or pages for the long ones |
+
+## Trees
+
+| Question | Taken | The other way |
+| --- | --- | --- |
 | An earlier branch starts to drive while a later one still drives, such as "battery low, drive home" before a survey | The earlier branch gets the command. If it runs on, the survey is stopped in the same tick (ADR 0009, row 10e) | It is refused like any second writer: it fails, or drives a tick later |
 | A `Parallel` with `memory: false` over two steps that end in different ticks | Each step that has ended begins again, and it succeeds in a tick in which enough succeed together | A step that has succeeded stays done, and only a check is asked again. The Core would have to treat an action and a condition differently |
 | One child of a `Parallel` ends, and in that same tick another gives the same command for the first time | The other child fails, whichever is listed first. One tick later it may drive | It may drive at once, but only if it is listed after the one that ended |
+
+## Saved state
+
+| Question | Taken | The other way |
+| --- | --- | --- |
 | What a save must leave free on the disk of the `state` folder | 64 MiB and 1,000 files, for the record of what flies | A setting in the platform file |
+
+## Restart
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| How long a restarted Core waits for the telemetry its fallback tree reads | 10 s, fixed, and then the tree flies without it (ADR 0014, row 20b) | A setting under `core:`, or no end to the wait |
+
+## Vehicles and behaviors
+
+| Question | Taken | The other way |
+| --- | --- | --- |
 | A `speed` above the vehicle's top speed | The behavior drives at the top speed, with one fault in a run | The leg fails, as with a depth that is too deep |
 | How deep the simulated and the HoloOcean vehicle go | 100 m, the setting `max_depth` of `sim`. Neither world has a limit of its own, and the behaviors need a number | No limit, which `platform.spec` then has to be able to say |
 | The name of the turn rate in `platform.spec` and in the simulator's settings | `yaw_rate`, in radians/s, for `turn_rate` in degrees/s: a platform file with the old number is refused, not flown 57 times too fast | `turn_rate`, and a file of before turns too fast in silence |
 | The name of a contact's course, now in radians | It stays `course`. It became optional in the same change, so the type `marine.Contact` differs, and a plugin with the old one is refused at load | A new name such as `course_over_ground`, which also tells whoever reads the column in an old track |
 | A track of a key with an optional field, such as a contact's course | Taken: an empty cell while the field holds nothing. You had confirmed that a track refuses every optional (ADR 0016, S23), but then no contact could be recorded any more | A contact cannot be listed under `track` |
 | A HoloOcean bridge and adapter of different versions | Neither understands the other: the first word of each datagram is the wire's version, now `v2`. Both say so | Take the old wire as well, and convert |
-| How long a restarted Core waits for the telemetry its fallback tree reads | 10 s, fixed, and then the tree flies without it (ADR 0014, row 20b) | A setting under `core:`, or no end to the wait |
 | How near a waypoint's `yaw` counts as facing it | Within 0.1 radians, about 6 degrees. No port for it, as for depth | A port `yaw_tolerance` |
 | A vehicle that leaves the radius before it has turned to its `yaw` | It drives back as often as it takes, with one fault in a run that says to widen the radius. A `Timeout` ends it | The leg fails after a number of tries |

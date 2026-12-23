@@ -31,9 +31,14 @@ class MissionLibrary {
   bool remove(const std::string& name, const std::function<void()>& then = {});
   [[nodiscard]] std::string undeletable(const std::string& name) const;
 
+  using Unneeded = std::vector<SavedFiles::Unneeded>;
+  [[nodiscard]] Unneeded unneeded(const std::set<std::string>& needed_digits) const;
+  Unneeded erase(const std::vector<std::string>& hashes,
+                 const std::set<std::string>& needed_digits);
+
   [[nodiscard]] bool keeps() const { return saved_ != nullptr; }
   void begin_request();
-  [[nodiscard]] std::string changing() const;
+  [[nodiscard]] SavedState::Changing changing() const;
   [[nodiscard]] std::vector<Revision> list() const;
   [[nodiscard]] bool lists(const Revision& revision) const;
   [[nodiscard]] bool newest(const Revision& revision) const;
@@ -52,6 +57,7 @@ class MissionLibrary {
   [[nodiscard]] const std::vector<std::string>& report() const { return report_; }
 
  private:
+  [[nodiscard]] std::set<std::string> with_own(std::set<std::string> needed_digits) const;
   struct Name {
     NameRecord record;
     std::string gone;
@@ -83,6 +89,7 @@ class MissionLibrary {
   std::map<std::string, Name, std::less<>> names_;
   std::map<std::string, HandWritten> hand_written_;
   std::map<std::string, std::string> used_by_;
+  std::set<std::string> pins_by_hand_;
   std::map<std::string, std::string> maybe_used_by_;
   std::map<std::string, std::string> unsaved_;
   mutable Library trees_;

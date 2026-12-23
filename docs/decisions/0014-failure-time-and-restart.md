@@ -2,7 +2,7 @@
 
 Dec 15, 2026 · @Devon Reed · status: built. Agents made these calls while prototyping and Devon has not reviewed them, but for those marked **D**, which are his
 
-ADR 0006 replaces rows 6 and 9, and ADR 0007 rows 1 to 3 and 16 to 21, when they are built.
+ADR 0007 replaces rows 1 to 3 and 16 to 21 when it is built. Rows 6 and 9 stay (ADR 0006).
 
 ```mermaid
 flowchart LR

@@ -107,7 +107,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
   type: GlobalMoveToWaypoint
   ports: { target: { latitude: 41.5072, longitude: -71.2928 }, depth: 5 }
   ```
-- The platform keeps the last word. It may ignore setpoints at any time and says so with
+- [The platform keeps the vehicle safe](#who-keeps-the-vehicle-safe). It may ignore setpoints at any time and says so with
   `autopilot.engaged`. The Core cannot refuse.
 - There is always a way to stop the robot: the operator stops it at the platform, not through the
   tree. The platform halts, reports `autopilot.engaged = false`, and no setpoint moves it.
@@ -130,6 +130,25 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 
   It fails, with a fault, once the payload has been off, or silent, for `within` seconds (5 if
   left out), and the leg fails with it. To try the payload again first, put a `Retry` around it.
+
+### Who keeps the vehicle safe
+
+The platform does. Poseidon is the layer above it, and plans.
+
+| Layer | Holds |
+| --- | --- |
+| Platform | The tight control loops, the hard limits, a stop that always works, and a safe state when the Core goes silent. It may take over at any time |
+| Main tree | All that a mission can plan for. A low battery is a condition with a branch of its own |
+| Fallback tree | What nobody planned for. Optional, short and simple. It can fail too, and moves nothing once the platform has taken over |
+| Core | Runs the trees, passes their commands on and reports. It enforces no limit of the vehicle |
+
+- **A condition is a tool, not a guarantee.** `InsideDepthBand` holds while the tree asks it, ten times a
+  second at most, and ends in what the tree says. A depth the vehicle must never pass is the platform's.
+- **The Core does not know that the platform has taken over.** The platform says so in
+  `autopilot.engaged`, and a condition such as `PlatformReady` has to read it. A mission without one goes
+  on, and its commands move nothing.
+- **A platform without a fence has none**, unless its Io adds one. An Io may limit a command before it
+  sends it on, as those here limit the depth.
 
 ### What the vehicle can do
 

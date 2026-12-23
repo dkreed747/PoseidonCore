@@ -37,7 +37,7 @@ machine can:
    MISSION=guide/first.yaml docker compose -f demo/compose.yaml run --rm demo
 
 It prints ``mission succeeded``, and draws the track in ``demo/out/track.png``. A ``+`` is a place that
-the mission names, or the fallback tree, which is what brings the vehicle home when a mission fails:
+the mission names, or the fallback tree, which tries to bring the vehicle home when a mission fails:
 
 .. image:: first-track.png
    :width: 480

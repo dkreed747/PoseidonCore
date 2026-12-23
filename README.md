@@ -73,7 +73,8 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `trees [--all]` | Lists the newest revision of each saved tree, and how many older ones it has. `--all` lists them all, newest first, and says which is the hand-written file's and which have edits |
 | `save <file>` | Saves a mission file as the newest revision of its tree. It must compile. A subtree it names without a hash is pinned to the revision that is the newest now, and one written `name@hash` stays that one. In compose: `run --rm -T poseidon save /dev/stdin < demo.yaml` |
 | `get <tree>` | Prints the mission file of a saved tree, to edit and save again. Its subtrees are pinned, `LoiterFor@4c48...`: take the `@` and the hash off to use the newest. Edits by `set`, `insert` and `remove` are not in it |
-| `delete <name>` | Takes the name of a saved tree away, with the edits of its revisions. No list has them any more, and a tree that is pinned to one still starts. It erases nothing: `get` still prints the file of each by the whole hash that `delete` names. Not while it flies, or while a file in `deploy/trees/` has the name, uses it or cannot be read |
+| `delete <name>` | Takes the name of a saved tree away, with the edits of its revisions. No list has them any more, and a tree that is pinned to one still starts. It erases nothing: until a `clean --erase`, `get` prints the file of each by the whole hash that `delete` names. Not while it flies, or while a file in `deploy/trees/` has the name, uses it or cannot be read |
+| `clean [--erase]` | Lists the saved revisions that nothing needs, with their sizes and why, and with `--erase` then erases what it listed, for good. Older revisions of a mission go too. What stays is the newest of each name, what a file in `deploy/trees/` or a mission with edits uses, and all that those are pinned to. A file put in `deploy/trees/` counts from the next start of the Core. Not while anything flies, and only for who holds control, also to list |
 | `start <tree> [--watch]` | Starts a saved mission, by name, which is its newest revision, by `name@hash`, of which the first digits do, or by library ID, which holds only until the Core restarts. `--watch` follows it to its end and exits 0 only if it succeeded |
 | `stop` | Ends the mission, or the fallback tree. It is no emergency stop: that is the platform's. With no answer it says after 2 s that the stop is not confirmed yet, and goes on trying, also when the link is gone and comes back. It gives up after about 10 s if it never reached the robot, and after 30 s if it did |
 | `state`, `watch` | Print the mission's state, the robot's role, what came of a restart that interrupted a mission, and who holds control once, or follow the summary and every change event. A node goes by its path and its type, `10/3 LoiterFor/LocalLoiter`: node 3 of the subtree that node 10 uses |
@@ -165,10 +166,11 @@ points Core at another directory. The file format is in
 `names/` beside it says what each name means. A `library/` there is from an older Core and is not
 read. Save again what you want from it, then take it away. In compose, `docker compose -f
 deploy/compose.yaml cp poseidon-core:/var/lib/poseidon/state/library old` copies it out. The Core
-erases no revision by itself. When less than 64 MiB or 1,000 files are left on the disk of the
-`state` folder, a save is refused and says so: that room is for the record of what flies. Take a
-file out of `deploy/trees/`, and after the next start its name means nothing. Its revisions are
-listed by `name@hash` until `poseidon delete <name>`.
+erases no revision by itself: `poseidon clean` does when you ask. When less than 64 MiB or 1,000
+files are left on the disk of the `state` folder, a save is refused and says so: that room is for
+the record of what flies. Take a file out of `deploy/trees/`, and after the next start its name
+means nothing. Its newest revision is kept, and listed by `name@hash`, until `poseidon delete
+<name>`.
 
 | Command | Does |
 | --- | --- |

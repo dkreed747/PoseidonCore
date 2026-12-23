@@ -3,18 +3,23 @@
 #include <openssl/sha.h>
 #include <sys/statvfs.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <exception>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "poseidon/core/disk.hpp"
 #include "poseidon/core/engine/tree.hpp"
@@ -45,6 +50,16 @@ void make_folder(const std::filesystem::path& folder) {
   if (std::filesystem::create_directory(folder)) {
     sync(std::filesystem::absolute(folder).parent_path());
   }
+}
+
+std::string tree_named_in(const std::filesystem::path& revision) {
+  constexpr std::string_view kTree = "tree: ";
+  std::ifstream file{revision};
+  std::string line;
+  while (std::getline(file, line) && line.starts_with("poseidon: ")) {
+  }
+  return line.starts_with(kTree) && is_name(line.substr(kTree.size())) ? line.substr(kTree.size())
+                                                                       : "";
 }
 
 std::string to_text(const NameRecord& record) {
@@ -94,6 +109,19 @@ std::string sha256(std::string_view text) {
     throw std::runtime_error("OpenSSL has no SHA-256 here: check its configuration");
   }
   return hash;
+}
+
+std::set<std::string> pins_in(std::string_view text) {
+  constexpr std::size_t kDigits = 64;
+  std::set<std::string> pins;
+  for (std::size_t at = text.find('@'); at != std::string_view::npos; at = text.find('@', at)) {
+    ++at;
+    const std::size_t end = std::min(text.find_first_not_of("0123456789abcdef", at), text.size());
+    if (end != at) {
+      pins.emplace(text.substr(at, std::min(end - at, kDigits)));
+    }
+  }
+  return pins;
 }
 
 SavedFiles::SavedFiles(const std::filesystem::path& state, std::uint64_t bytes_kept_free)
@@ -211,7 +239,7 @@ void SavedFiles::refuse_if_full(std::size_t bytes) const {
       (counts_files && disk.f_favail < kFilesKeptFree)) {
     throw NotNow{std::format(
         "the disk of the 'state' folder is nearly full. The last {} MiB and {} files are kept for "
-        "the record of what flies. Make room on it first: a delete frees none",
+        "the record of what flies. Make room on it first: `poseidon clean` lists what can go",
         bytes_kept_free_ >> 20U, kFilesKeptFree)};
   }
 }
@@ -225,6 +253,92 @@ void SavedFiles::write_revision(const std::string& hash, std::string_view text) 
   replace(path_of(hash), text);
   sync(revisions_);
   synced_.insert(hash);
+}
+
+std::vector<SavedFiles::Unneeded> SavedFiles::unneeded(std::set<std::string> needed_digits) const {
+  static const std::regex kRevision{"([0-9a-f]{64})\\.yaml"};
+  std::map<std::string, std::uint64_t> left;
+  if (std::filesystem::exists(revisions_)) {
+    for (const auto& entry : std::filesystem::directory_iterator{revisions_}) {
+      const std::string file = entry.path().filename().string();
+      if (std::smatch part; std::regex_match(file, part, kRevision) && entry.is_regular_file()) {
+        left.emplace(part[1], entry.file_size());
+      }
+    }
+  }
+  if (!left.empty() && !std::filesystem::exists(names_)) {
+    throw NotNow{names_.string() + " is missing, so nobody knows which revisions are needed"};
+  }
+  for (const auto& [name, record] : names()) {
+    if (!record) {
+      throw NotNow{std::format(
+          "{}, so nobody knows which revisions it needs. Delete '{}', and then save again the "
+          "revision to keep: without a name, a clean-up takes them all",
+          record.error(), name)};
+    }
+    const std::string newest = hex(record->newest_first.front().hash);
+    if (!left.contains(newest)) {
+      throw NotNow{
+          std::format("the newest revision of '{}' is not in {}, so nobody knows which others it "
+                      "needs. Save it "
+                      "again or delete the name first",
+                      name, revisions_.string())};
+    }
+    needed_digits.insert(newest);
+  }
+  while (!needed_digits.empty()) {
+    const std::string digits = needed_digits.extract(needed_digits.begin()).value();
+    auto found = left.lower_bound(digits);
+    while (found != left.end() && found->first.starts_with(digits)) {
+      const auto text = revision(from_hex(found->first));
+      if (!text) {
+        throw NotNow{text.error() + ", so nobody knows which revisions it needs. Save it again"};
+      }
+      needed_digits.merge(pins_in(*text));
+      found = left.erase(found);
+    }
+  }
+  std::vector<Unneeded> unneeded;
+  unneeded.reserve(left.size());
+  for (const auto& [digits, bytes] : left) {
+    unneeded.push_back({.name = tree_named_in(revisions_ / (digits + ".yaml")),
+                        .hash = from_hex(digits),
+                        .bytes = bytes});
+  }
+  return unneeded;
+}
+
+bool forget(NameRecord& record, const std::set<std::string>& hashes) {
+  return std::erase_if(record.newest_first, [&hashes](const NameRecord::Entry& entry) {
+           return hashes.contains(entry.hash);
+         }) > 0;
+}
+
+void SavedFiles::erase(const std::vector<std::string>& hashes,
+                       const std::set<std::string>& needed_digits, Erased& erased) {
+  const std::vector<Unneeded> all = unneeded(needed_digits);
+  std::set<std::string> gone;
+  for (const Unneeded& tree : all) {
+    if (std::ranges::contains(hashes, tree.hash)) {
+      gone.insert(tree.hash);
+    }
+  }
+  for (auto& [name, record] : names()) {
+    if (record && forget(*record, gone)) {
+      write_name(name, *record);
+      erased.names.insert_or_assign(name, *record);
+    }
+  }
+  for (const Unneeded& tree : all) {
+    if (gone.contains(tree.hash)) {
+      std::filesystem::remove(path_of(tree.hash));
+      synced_.erase(tree.hash);
+      erased.trees.push_back(tree);
+    }
+  }
+  if (!gone.empty()) {
+    sync(revisions_);
+  }
 }
 
 }  // namespace poseidon

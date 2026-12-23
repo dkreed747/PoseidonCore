@@ -19,6 +19,7 @@ struct NotNow : std::runtime_error {
 };
 
 std::string sha256(std::string_view text);
+std::set<std::string> pins_in(std::string_view text);
 
 struct NameRecord {
   enum class From : std::uint8_t { Client, File };
@@ -32,6 +33,8 @@ struct NameRecord {
   std::vector<Entry> newest_first;
   bool operator==(const NameRecord&) const = default;
 };
+
+bool forget(NameRecord& record, const std::set<std::string>& hashes);
 
 class SavedFiles {
  public:
@@ -52,6 +55,19 @@ class SavedFiles {
 
   [[nodiscard]] std::expected<std::string, std::string> revision(const std::string& hash) const;
   void write_revision(const std::string& hash, std::string_view text);
+
+  struct Unneeded {
+    std::string name;
+    std::string hash;
+    std::uint64_t bytes = 0;
+  };
+  [[nodiscard]] std::vector<Unneeded> unneeded(std::set<std::string> needed_digits) const;
+  struct Erased {
+    std::vector<Unneeded> trees;
+    std::map<std::string, NameRecord> names;
+  };
+  void erase(const std::vector<std::string>& hashes, const std::set<std::string>& needed_digits,
+             Erased& erased);
 
  private:
   [[nodiscard]] std::filesystem::path path_of(const std::string& hash) const;
