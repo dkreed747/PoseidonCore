@@ -96,7 +96,7 @@ second one fails, with ``cannot command key``:
   so two survey legs in a row fly, each with its own ``RunPayload``.
 - With ``memory: false`` an earlier branch that begins to drive takes the command over from the one it
   interrupts. What the interrupted one commanded beside that, such as a depth or the payload, ends in the
-  same tick.
+  same tick. Only what a step of it wrote that had already ended stays for the key's max age.
 
 Decorators
 ----------
