@@ -164,6 +164,10 @@ struct Config {
         links{std::exchange(ios["links"], {})} {
     ios.erase("core");
     ios.erase("links");
+    if (ios.contains(kTeamIo)) {
+      throw std::runtime_error(std::format(
+          "'{}' in the platform file is no Io to choose or set: the Core always runs it", kTeamIo));
+    }
     for (const auto& entry : core) {
       if (!std::ranges::contains(kCoreSettings | std::views::keys, entry.first)) {
         throw std::runtime_error("unknown core setting '" + entry.first + "'");
@@ -223,8 +227,21 @@ LastOfEachPeer peers_of(const Team& links) {
   };
 }
 
+team::MissionState state_of(Phase phase) {
+  switch (phase) {
+    case Phase::Idle:
+      return team::MissionState::Idle;
+    case Phase::Mission:
+      return team::MissionState::Running;
+    case Phase::Recovery:
+      return team::MissionState::Recovering;
+  }
+  std::unreachable();
+}
+
 void share(Team& links, const Engine& engine, const std::vector<Event>& happened) {
   links.tell_role(engine.role());
+  links.tell_mission(state_of(engine.mission().phase));
   for (const Event& event : happened) {
     if (const auto* written = std::get_if<KeyWritten>(&event)) {
       links.tell(written->key, *written->value);
@@ -272,7 +289,7 @@ Registry chosen(const Registry& loaded, const Config& config) {
     named.add(node);
   }
   for (const IoManifest& platform : loaded.ios()) {
-    if (config.ios.empty() || config.ios.contains(platform.name)) {
+    if (config.ios.empty() || config.ios.contains(platform.name) || platform.name == kTeamIo) {
       named.add(platform);
     } else {  // said aloud: a mounted adapter the file forgot would otherwise just not run
       std::cerr << "io " << platform.name
@@ -667,8 +684,6 @@ void add_columns(const Type& type, const std::string& name, std::vector<std::str
 // value, or with one past its max age, which no node could read either, has empty cells. Without
 // the setting there is no such column.
 struct Recorder {
-  // The file is made by open, so that a setting that is refused leaves no file. The registry must
-  // outlive the recorder.
   Recorder(const Config& config, const Registry& registry) {
     if (const auto named = config.core.find("track"); named != config.core.end()) {
       for (const Value& name : setting<List>(*named, type_of<std::vector<std::string>>())) {
@@ -822,7 +837,6 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
   const auto paced = config.core.find("real_time");
   const bool real_time = paced != config.core.end() && setting<bool>(*paced, Type::Bool);
   Recorder recorder{config, registry};
-  recorder.open(paths[1]);
   recorder.add(tree);
   Watchdog watchdog{config};
   Engine engine{
@@ -831,6 +845,7 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
       config.ios};
   const Fallback fallback = configure(engine, config, registry, library, platform);
   recorder.add(fallback.tree);
+  recorder.open(paths[1]);
   std::ofstream record{flown};
   record << "# What was flown, with the nodes of each subtree below the node that uses it, and "
             "paths for\n"
@@ -911,6 +926,7 @@ void serve(const Registry& loaded, const Library& library,
   watchdog.beat();  // from here a start that hangs, in a link or a fallback node, is ended
   Team links = team(registry, config, identity, start);
   engine.set_peers(peers_of(links));
+  engine.set_team([&links] { return links.peers(); });
   watchdog.beat();
   Aftermath after = recover(engine, api, state, fallback, wait, patience);
   if (!config.links.empty()) {
@@ -990,6 +1006,7 @@ int main(int argc, char** argv) {
     const Config config{paths.size() == 1 || paths.size() == 3 ? paths.back() : ""};
     Registry registry;
     add_composites(registry);
+    add_team(registry);
     const std::vector<std::string> refused = load_plugins(plugin_folder(config), registry);
     for (const std::string& error : refused) {
       std::cerr << "plugin refused: " << error << '\n';

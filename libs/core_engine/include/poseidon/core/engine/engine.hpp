@@ -19,6 +19,7 @@
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/io.hpp"
 #include "poseidon/node.hpp"
+#include "poseidon/team.hpp"
 
 namespace poseidon {
 
@@ -74,6 +75,11 @@ struct PeerValue {
   double age = 0;
 };
 using LastOfEachPeer = std::function<std::vector<PeerValue>(const PeerKey&)>;
+using EveryPeer = std::function<std::vector<team::Peer>()>;
+
+inline constexpr std::string_view kTeamIo = "team";
+inline constexpr std::string_view kPeers = "team.peers";
+void add_team(Registry& registry);
 
 // How far a mission has come, in values that can be written to disk: what start needs to fly on
 // from there with new node objects, in this Core or after a restart.
@@ -139,6 +145,7 @@ class Engine final {
   // tree has no limit.
   void set_time_limit(double seconds) { time_limit_ = seconds; }
   void set_peers(LastOfEachPeer peers) { peers_ = std::move(peers); }
+  void set_team(EveryPeer team) { team_ = std::move(team); }
   // Reports a problem of the caller's own, such as a tick that ran late, with the next tick's
   // events. It fails nothing.
   void fault(std::string what) { events_.emplace_back(Fault{.node = {}, .what = std::move(what)}); }
@@ -210,6 +217,7 @@ class Engine final {
     std::uint64_t arrival = 0;
   };
   LastOfEachPeer peers_;
+  EveryPeer team_ = [] { return std::vector<team::Peer>{}; };
   std::map<PeerKey, Followed> followed_;
   std::optional<Fault> missed_;
   Tree tree_;

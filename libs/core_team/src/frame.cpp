@@ -245,6 +245,15 @@ std::optional<Beacon> decode_beacon(std::span<const std::byte> bytes) {
   return from.good() ? std::optional{std::move(beacon)} : std::nullopt;
 }
 
+std::uint8_t code_mission(MissionState state) {
+  return static_cast<std::uint8_t>(std::to_underlying(state) + 1);
+}
+std::optional<MissionState> mission_of(std::uint8_t code) {
+  return code == 0 || code > code_mission(MissionState::Recovering)
+             ? std::nullopt
+             : std::optional{static_cast<MissionState>(code - 1)};
+}
+
 std::uint32_t check_of(const Id& robot) {
   Reader from{std::as_bytes(std::span{robot.bytes}.last<3>())};
   std::uint8_t high = 0;

@@ -40,6 +40,8 @@ Its modem is absent or fails     Takes that as hearing nobody, and tries again f
 It may speak                     Calls ``next_frame`` then and not before, and sends what it gets
                                  whole. A modem that takes turns asks at the start of its turn. One
                                  without turns asks at a steady pace, such as twice a second
+It is given no bytes             Sends nothing at all, goes on hearing, and asks again at its next
+                                 turn. The robot is silent
 A frame came in                  Calls ``hear`` with the bytes as they were sent, without what a modem
                                  fills a frame up with. It drops a damaged one. Late or twice does no
                                  harm

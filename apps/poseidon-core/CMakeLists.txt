@@ -157,7 +157,7 @@ foreach(link sim zenoh)
   file(WRITE ${slice}/trees/scout.yaml
     "poseidon: 1\ntree: scout\nrole: scout\nroot: { type: Follow, ports: { level: 1 } }\n")
   file(WRITE ${slice}/trees/chase.yaml
-    "poseidon: 1\ntree: chase\nroot: { type: Fallback, ports: { memory: false }, children: [{ type: Follow, ports: { level: $peer.scout.example.level } }, { type: Follow, ports: { level: 2 } }] }\n")
+    "poseidon: 1\ntree: chase\nroot: { type: Parallel, children: [{ type: RollCall }, { type: Fallback, ports: { memory: false }, children: [{ type: Follow, ports: { level: $peer.scout.example.level } }, { type: Follow, ports: { level: 2 } }] }] }\n")
   add_test(NAME poseidon_core_reads_another_robots_key_by_its_role_over_${link}
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/team_test.sh $<TARGET_FILE:poseidon-core>
     $<TARGET_FILE:poseidon> ${slice})
@@ -165,6 +165,28 @@ foreach(link sim zenoh)
     TIMEOUT 60 ENVIRONMENT
     "POSEIDON_PLUGINS=${slice}/plugins;POSEIDON_TREES=${slice}/trees;POSEIDON_AS=station-1")
 endforeach()
+
+set(alone ${CMAKE_CURRENT_BINARY_DIR}/alone)
+file(WRITE ${alone}/alone.yaml "poseidon: 1\ntree: alone\nroot: { type: RollCall }\n")
+file(WRITE ${alone}/alone_platform.yaml "core: { max_seconds: 1 }\ntank: { level: 1.0 }\n")
+file(WRITE ${alone}/team_platform.yaml "tank: { level: 1.0 }\nteam: {}\n")
+file(WRITE ${alone}/sim_platform.yaml "sim: {}\n")
+add_test(NAME poseidon_core_has_no_peers_in_a_headless_flight
+  COMMAND poseidon-core ${alone}/alone.yaml alone.csv ${alone}/alone_platform.yaml)
+set_tests_properties(poseidon_core_has_no_peers_in_a_headless_flight PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${CMAKE_CURRENT_BINARY_DIR}/team_plugin"
+  PASS_REGULAR_EXPRESSION "peers:\n.*time limit" FAIL_REGULAR_EXPRESSION "has no value|io team")
+add_test(NAME poseidon_core_gives_up_waiting_for_a_crew
+  COMMAND poseidon-core ${PROJECT_SOURCE_DIR}/plugins/example/crew.yaml crew.csv
+  ${alone}/sim_platform.yaml)
+set_tests_properties(poseidon_core_gives_up_waiting_for_a_crew PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+  PASS_REGULAR_EXPRESSION "mission failed after 60 s" FAIL_REGULAR_EXPRESSION "has no value")
+add_test(NAME poseidon_core_refuses_settings_for_the_team
+  COMMAND poseidon-core ${alone}/alone.yaml refused.csv ${alone}/team_platform.yaml)
+set_tests_properties(poseidon_core_refuses_settings_for_the_team PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${CMAKE_CURRENT_BINARY_DIR}/team_plugin"
+  PASS_REGULAR_EXPRESSION "'team' in the platform file is no Io to choose or set")
 
 set(hung ${CMAKE_CURRENT_BINARY_DIR}/hung)
 add_library(hung_plugin MODULE tests/hung_plugin.cpp)
@@ -336,6 +358,16 @@ add_test(NAME poseidon_core_leaves_no_file_of_a_refused_track COMMAND sh -c
   "$<TARGET_FILE:poseidon-core> ${twin}/ready.yaml none.csv ${twin}/untracked.yaml; test $? -eq 1 && test ! -e none.csv && test ! -e none.csv.yaml")
 set_tests_properties(poseidon_core_leaves_no_file_of_a_refused_track PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins")
+file(WRITE ${twin}/refused_watchdog_seconds.yaml "twin: {}\ncore: { watchdog_seconds: 0 }\n")
+file(WRITE ${twin}/refused_max_seconds.yaml "twin: {}\ncore: { max_seconds: 0 }\n")
+file(WRITE ${twin}/refused_fallback.yaml "twin: {}\ncore: { fallback: nowhere.yaml }\n")
+file(WRITE ${twin}/refused_io.yaml "sim: { depth: -1 }\n")
+foreach(named watchdog_seconds max_seconds fallback io)
+  add_test(NAME poseidon_core_keeps_the_last_track_when_it_refuses_${named} COMMAND sh -c
+    "echo old >kept_${named}.csv; echo old >kept_${named}.csv.yaml; $<TARGET_FILE:poseidon-core> ${twin}/ready.yaml kept_${named}.csv ${twin}/refused_${named}.yaml; test $? -eq 1 && test \"$(cat kept_${named}.csv kept_${named}.csv.yaml)\" = \"$(printf 'old\\nold')\"")
+  set_tests_properties(poseidon_core_keeps_the_last_track_when_it_refuses_${named} PROPERTIES
+    ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins")
+endforeach()
 
 add_test(NAME poseidon_core_names_what_no_io_provides COMMAND poseidon-core)
 set_tests_properties(poseidon_core_names_what_no_io_provides PROPERTIES

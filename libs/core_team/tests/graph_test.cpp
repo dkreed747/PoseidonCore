@@ -159,6 +159,34 @@ TEST(Graph, ARobotIsReachedThroughThoseThatHearIt) {
   EXPECT_NEAR(world.latency({4, 1}), world.latency({1, 4}), 1e-9);
 }
 
+TEST(Graph, ARobotThatOnlyOthersHearIsAPeerWithItsPathAndNotItsName) {
+  World world;
+  world.join("rf", kRadio, {1, 2});
+  world.join("sound", kSound, {2, 3});
+  world.robots.at(3).roster.set_mission(MissionState::Recovering, 0);
+  world.run(120);
+  std::vector<Peer> peers = world.robots.at(1).roster.peers(world.now);
+  ASSERT_EQ(peers.size(), 2);
+  EXPECT_EQ(peers[0].name, "r2");
+  EXPECT_TRUE(peers[0].direct);
+  EXPECT_NEAR(peers[0].path.value_or(Path{}).latency_s, kRadioCost, 0.01);
+  const Peer& far = peers[1];
+  EXPECT_EQ(far.number, 3);
+  EXPECT_EQ(far.id, std::nullopt);
+  EXPECT_EQ(far.name + far.role, "");
+  EXPECT_FALSE(far.direct);
+  EXPECT_NEAR(far.path.value_or(Path{}).latency_s, kRadioCost + kSoundCost, 0.01);
+  EXPECT_EQ(far.mission, MissionState::Recovering);
+  EXPECT_GT(far.silent_s, kSound.air_s - 0.1);
+  EXPECT_LT(far.silent_s, kSound.air_s + (2 * kSound.turn_s));
+  world.robots.erase(3);
+  world.run(60);
+  peers = world.robots.at(1).roster.peers(world.now);
+  ASSERT_EQ(peers.size(), 2);
+  EXPECT_EQ(peers[1].path, std::nullopt);
+  EXPECT_GT(peers[1].silent_s, 60);
+}
+
 TEST(Graph, ALinkThatWorksOneWayIsNoWayAndTheMapStaysStill) {
   World world;
   world.join("rf", kRadio, {1, 2, 3});

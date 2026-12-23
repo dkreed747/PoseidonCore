@@ -57,7 +57,8 @@ class Ingest {
   virtual void push(std::string_view key, Value value) = 0;
 };
 
-// What the tree commands now. A command is released once nothing has written it for its max age.
+// What the tree commands now. A command is released once nothing has written it for its max age,
+// and once the node that wrote it is stopped, such as by a branch that takes over.
 // All of them are when a mission fails, before the fallback tree gives its own, and when nothing
 // flies any more.
 class Commands {

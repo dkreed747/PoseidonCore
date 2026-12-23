@@ -95,7 +95,8 @@ second one fails, with ``cannot command key``:
 - Steps after each other may. The next one takes the command over as soon as the one before it has ended,
   so two survey legs in a row fly, each with its own ``RunPayload``.
 - With ``memory: false`` an earlier branch that begins to drive takes the command over from the one it
-  interrupts.
+  interrupts. What the interrupted one commanded beside that, such as a depth or the payload, ends in the
+  same tick. Only what a step of it wrote that had already ended stays for the key's max age.
 
 Decorators
 ----------
@@ -120,6 +121,9 @@ Type              Ports            Use it to
                   ``limit``
 ``GuardBelow``    The same         Run the child only while it is below ``limit``
 ================  ===============  ===============================================================
+
+If ``Retry`` or ``Repeat`` starts a child again that was cut off, such as by a ``Timeout``, nobody commands for
+at least one tick in between. A drive hardly shows it, but a payload goes off and on again.
 
 Guards
 ~~~~~~

@@ -188,8 +188,10 @@ chooses and says in its own document.
 
 - In `send`, `commands.value_or("autopilot.speed", 0.0)` is the setpoint, or 0 while nobody commands
   it. `commands.get(key)` is null then, so it needs a test before each use.
-- Nobody commands a key 1 s after a flying tree last wrote it, and nobody commands any key from the
-  first tick after a stop, or after a tree that ended with none to follow it.
+- Nobody commands a key:
+  - 1 s after a flying tree last wrote it;
+  - once the node that wrote it last is stopped, such as by a branch that takes over;
+  - from the first tick after a stop, or after a tree that ended with none to follow it.
 - A Core that ends in order calls `send` once more, with nobody commanding. One that is killed cannot.
 - In both, each command is safe on its own. A yaw without a speed turns a vehicle whose
   `min_speed` is 0 on the spot, and a speed without a depth drives it at the surface.
@@ -429,6 +431,9 @@ links:
   others tell a robot that started again from a message that was long on its way: `robot 3 has started again`. A disk
   that is full or slow does not keep the links closed. If you empty the folder the count begins again,
   which can cost the others about a second of what the robot says.
+- A mission reads the team from the key `team.peers`: each robot's number, ID, name and role, how long it
+  has been silent, the path to it and what it flies. It is the Core's own key, so the platform file
+  cannot have an entry `team`. How to read it: `docs/site/guide/team.rst`.
 - Every frame has the robot's name and role, and each key its plugins mark as `shared` that is younger
   than its max age, as many as fit. What does not fit goes in the next one. A key that fits in no frame
   is named once in the log, so a link with small frames carries little yet (#171).

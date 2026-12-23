@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -14,6 +15,7 @@
 #include "poseidon/core/team/frame.hpp"
 #include "poseidon/core/team/graph.hpp"
 #include "poseidon/registry.hpp"
+#include "poseidon/team.hpp"
 
 namespace poseidon::team {
 
@@ -36,6 +38,7 @@ class Roster {
   Roster(const Registry& registry, const Self& self, Log log);
 
   void set_role(const std::string& role);
+  void set_mission(MissionState state, double now);
   void tell(std::string_view key, const Value& value, double now);
   std::vector<Item> next_items(double now, const std::string& link, std::size_t room);
 
@@ -43,6 +46,7 @@ class Roster {
   void hear(const Frame& frame, double sent);
   [[nodiscard]] std::vector<Heard> last_of(const Wanted& wanted, double now);
   [[nodiscard]] const Ways& ways() const { return ways_; }
+  [[nodiscard]] std::vector<Peer> peers(double now) const;
 
  private:
   struct Own {
@@ -66,6 +70,7 @@ class Roster {
   struct Robot {
     std::optional<std::uint32_t> id;
     Stamp id_since;
+    double heard = -std::numeric_limits<double>::infinity();
     std::vector<std::uint32_t> ids_before;
     std::optional<Who> who;
     bool number_is_shared = false;

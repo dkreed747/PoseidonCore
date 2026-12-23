@@ -14,6 +14,14 @@ Graph::Graph(const Self& self) : number_{self.number} {
   told_[number_].run = self.run;
 }
 
+void Graph::set_mission(MissionState state, double now) {
+  std::uint8_t& mission = told_.at(number_).beacon.mission;
+  if (mission != code_mission(state)) {
+    mission = code_mission(state);
+    renew(now);
+  }
+}
+
 bool Graph::set_heard(const std::string& link, const Steps& robots, double now) {
   links_[link].hears = robots;
   Steps best;
@@ -101,6 +109,11 @@ std::optional<std::uint8_t> Graph::step_between(std::uint8_t one, std::uint8_t o
     worse = std::max(worse, told->second.beacon.hears.at(heard));
   }
   return worse;
+}
+
+const Beacon* Graph::told_by(std::uint8_t robot) const {
+  const auto told = told_.find(robot);
+  return told == told_.end() ? nullptr : &told->second.beacon;
 }
 
 Ways Graph::ways() const {

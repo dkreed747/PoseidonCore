@@ -236,6 +236,7 @@ TEST(Roster, RobotsWithOneNumberAreSaidOnceAndNotRead) {
   EXPECT_TRUE(reader.log.at(before).contains("two robots have the number 1"));
   EXPECT_EQ(reader.log.back(), "robot 1 is out of reach");
   EXPECT_TRUE(reader.roster.ways().empty());
+  EXPECT_TRUE(reader.roster.peers(now).empty());
   EXPECT_TRUE(reader.scouts(0).empty());
 }
 
@@ -443,5 +444,78 @@ TEST_F(ScoutAndReader, APartAndAnItemOfAnotherSourceThanItsFrameAreNotTaken) {
   frame.items.back().part = team::Part{.number = 0, .of = 2};
   reader.roster.hear(frame, 0);
   EXPECT_TRUE(reader.scouts(0).empty());
+}
+
+TEST_F(ScoutAndReader, APeerIsListedWithWhatItSaidAndStaysWhenItFallsSilent) {
+  scout.roster.set_mission(team::MissionState::Running, 0);
+  EXPECT_TRUE(reader.roster.peers(0).empty());
+  reader.roster.set_heard("rf", {{1, 0}}, 100);
+  reader.roster.hear(scout.speak(0), 100);
+  team::Peer peer{.number = 1,
+                  .id = Id{.bytes = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}},
+                  .name = "auv1",
+                  .role = "scout",
+                  .silent_s = 3,
+                  .direct = true,
+                  .path = {},
+                  .mission = team::MissionState::Running};
+  EXPECT_EQ(reader.roster.peers(103), std::vector{peer});
+  reader.roster.set_heard("rf", {}, 160);
+  peer.direct = false;
+  peer.silent_s = 60;
+  EXPECT_EQ(reader.roster.peers(160), std::vector{peer});
+}
+
+TEST_F(ScoutAndReader, APeerSaysWhatItFliesAsSoonAsThatChanges) {
+  using enum team::MissionState;
+  double now = 0;
+  for (const auto state : {Idle, Running, Recovering, Idle}) {
+    now += 0.1;
+    scout.roster.set_mission(state, now);
+    reader.roster.hear(scout.speak(now), now);
+    EXPECT_EQ(reader.roster.peers(now).at(0).mission, state);
+  }
+}
+
+TEST(Roster, AMissionStateThatIsNotKnownReadsAsNothing) {
+  for (const std::uint8_t code : {0, 4, 255}) {
+    Robot reader{2, {}};
+    reader.roster.hear({.sender = 1,
+                        .items = {{.id = team::ValueId{.source = 1},
+                                   .part = {},
+                                   .content = encode(team::Beacon{.mission = code, .hears = {}})}}},
+                       0);
+    ASSERT_EQ(reader.roster.peers(0).size(), 1);
+    EXPECT_EQ(reader.roster.peers(0)[0].mission, std::nullopt);
+  }
+}
+
+TEST_F(ScoutAndReader, AnyFrameEndsTheSilenceAndALateOneDoesNotBringItBack) {
+  reader.roster.hear(scout.speak(0), 0);
+  reader.roster.hear({.sender = 1, .items = {}}, 9);
+  reader.roster.hear({.sender = 1, .items = {}}, 8);
+  EXPECT_EQ(reader.roster.peers(10).at(0).silent_s, 1);
+}
+
+TEST_F(ScoutAndReader, ABeaconPassedOnEndsTheSilenceAtTheTimeItWasWritten) {
+  reader.roster.hear(scout.speak(0), 0);
+  const auto pass_on = [this](double written, double sent) {
+    team::Frame frame = scout.speak(written);
+    frame.sender = 3;
+    std::erase_if(frame.items, [](const team::Item& item) {
+      return std::get<team::ValueId>(item.id).topic != team::kBeaconTopic;
+    });
+    frame.items.at(0).age = team::code_age(sent - written);
+    reader.roster.hear(frame, sent);
+    return reader.roster.peers(sent).at(0).silent_s;
+  };
+  EXPECT_NEAR(pass_on(10, 14), 4, 0.2);
+  reader.roster.hear({.sender = 1, .items = {}}, 20);
+  EXPECT_EQ(pass_on(18, 21), 1);
+}
+
+TEST_F(ScoutAndReader, OnlyARobotThatHasSaidWhoItIsIsAPeer) {
+  reader.roster.hear({.sender = 1, .items = {}}, 0);
+  EXPECT_TRUE(reader.roster.peers(0).empty());
 }
 }  // namespace

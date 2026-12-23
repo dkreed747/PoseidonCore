@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "poseidon/core/team/frame.hpp"
+#include "poseidon/team.hpp"
 
 namespace poseidon::team {
 
@@ -31,6 +32,7 @@ class Graph {
  public:
   explicit Graph(const Self& self);
 
+  void set_mission(MissionState state, double now);
   bool set_heard(const std::string& link, const Steps& robots, double now);
   bool take(std::uint8_t from, const Item& item, Beacon beacon, double written);
   bool forget(std::uint8_t robot);
@@ -39,6 +41,7 @@ class Graph {
   void sent(const std::string& link, const Item& item);
 
   [[nodiscard]] Ways ways() const;
+  [[nodiscard]] const Beacon* told_by(std::uint8_t robot) const;
 
  private:
   struct Told {

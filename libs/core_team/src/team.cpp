@@ -223,10 +223,21 @@ void Team::tell_role(const std::string& role) {
   shared_->roster.set_role(role);
 }
 
+void Team::tell_mission(team::MissionState state) {
+  const double now = shared_->now();
+  const std::scoped_lock lock{shared_->mutex};
+  shared_->roster.set_mission(state, now);
+}
+
 void Team::tell(std::string_view key, const Value& value) {
   const double now = shared_->now();
   const std::scoped_lock lock{shared_->mutex};
   shared_->roster.tell(key, value, now);
+}
+
+std::vector<team::Peer> Team::peers() const {
+  const std::scoped_lock lock{shared_->mutex};
+  return shared_->roster.peers(shared_->now());
 }
 
 std::vector<team::Heard> Team::last_of(const team::Wanted& wanted) const {
