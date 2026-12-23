@@ -16,7 +16,6 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
-#include <limits>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -37,10 +36,9 @@ using Seconds = std::chrono::duration<double>;
 
 // Where this vehicle is. A frame carries it in front of itself, from one simulated link to another.
 using Place = marine::GeoPosition2D;
-constexpr double kUnknown = std::numeric_limits<double>::quiet_NaN();
 struct Here {
   std::mutex mutex;
-  Place place{.latitude = kUnknown, .longitude = kUnknown};
+  Place place;  // no number until the vehicle knows it
 };
 Here& here() {
   static Here one;
