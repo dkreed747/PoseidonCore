@@ -8,7 +8,9 @@ What the engine promises a node is `docs/semantics.md`. This is why.
 
 | # | Decision | Why |
 | --- | --- | --- |
-| 1 | One `Node` contract, `tick` and `stop`. A node derives from `Action`, `Condition`, `Decorator` or `Composite`, and a parent calls `ctx.tick_child` | The engine ticks one thing, composites need no private API, and the base says how many children |
+| 1 | One `Node` contract, `tick` and `stop`. A node derives from `Action`, `Condition` or `Decorator`, and a decorator calls `ctx.tick_child()` | The engine ticks one thing, and the base says how many children |
+| 1a | **D** Only the Core has composites: `Sequence`, `Fallback` and `Parallel`, each with and without memory. Forge has no `Composite`, and the loader refuses a plugin that registers one by hand. Dec 23, revises "composites need no private API" | We tried composites from plugins for eight days, and no plugin had one. They cost a weaker rule for two behaviors that steer at once, and a mission tree whose meaning depends on the plugins that are loaded. A subtree or a decorator does what one was for |
+| 1b | What only a composite needs, the number of children, how each ended and the reset of that, is `CompositeContext` in `core_engine`. A decorator that must know that its child has ended keeps a `State`, as `OneShot` does | An index that is always 0 and a count that is always 1 are parts with no job |
 | 2 | The engine, not the parent, stops a running child that was not ticked again | A decorator or composite cannot forget to |
 | 3 | A node's settings, such as Sequence `memory`, are input ports | One mechanism for literals, keys and the catalog |
 | 4 | A node reaches a world key through a port whose default is a `$key` | The default is the requirement and the access path, and a tree can rebind it, say to a peer's position |
@@ -27,13 +29,14 @@ What the engine promises a node is `docs/semantics.md`. This is why.
 | 10 | **D** Every command is released when nothing flies any more: at the operator's stop, and after the last tick of a tree that none follows. Dec 21, revises "held for `max_age_s`" | A stop takes effect on the next tick. The fallback tree takes over a vehicle under way, so there the grace period holds |
 | 10a | While a tree flies, command keys are not cleared | No clearing step. `max_age_s: 0` is "cleared every tick" |
 | 10b | **D** In one tick a command passes from a node that has ended to the next one that runs, and the last write is sent. Two writes are refused while the first writer runs, or when the two are under different children of one `Parallel`. Dec 22, revises "one write a tick" | A step that was over still blocked the next until the tick ended, so two legs in a row failed. Allowing only equal values leaves a hold and then a drive failing. Starting the next child a tick later slows every check |
-| 10c | The engine knows a `Parallel` by its name, as the compiler does | A child that writes and ends in its first tick looks the same under a `Sequence`. Without this, a clash would depend on which child is listed first. A plugin's own composite that runs children together has only the check on running writers |
+| 10c | The engine knows a `Parallel` by its name, as the compiler does | A child that writes and ends in its first tick looks the same under a `Sequence`. Without this, a clash would depend on which child is listed first. The Core's composites are the only ones (row 1a), so the name says it all. The check on running writers stays for decorators, which can command a key beside their child or tick it twice in a tick |
 | 10d | **D** When a mission fails, its last commands hold until the fallback tree writes its own, for their max age at most: 1 s for the marine keys. Dec 22 | The other way releases them, so a vehicle brakes for a tick before it turns home |
 | 10e | A branch that preempts a running node takes its key. If the branch runs on, that node is stopped in the same tick. The engine sees it by the node not having been ticked yet, with no `Parallel` between the two. For the rule itself see S1 | The engine stops a preempted node after its parent's tick. Refused, "battery low, drive home" would fail when it is needed |
 | 11 | Telemetry age counts from the tick that latched it | An input has no clock to stamp with. #87 is the node's view of it |
 | 12 | A bad sample (unknown key, command key, wrong type) is a fault at the next tick | `push` never throws into a plugin's thread |
 | 13 | A world key declared by two Ios is an error at startup | No rule to pick a winner |
 | 14 | Sequence and Fallback are one class, and `memory` defaults to true | They differ by one status. Without memory a list of waypoints restarts its first leg forever |
+| 14a | **D** `Parallel` has `memory` too. With false it ticks every child in every tick and counts only what they return in it. Dec 23 | With memory a check beside a drive is asked until it has answered once, and may stop holding unseen |
 | 15 | Events are a batch per tick to one `std::function` sink | The smallest thing a recorder or the API can consume |
 | 16 | `TreeDef`, the compiler and the composites live in `core_engine` | The registry is in Forge. A library per file is a part with no job |
 
