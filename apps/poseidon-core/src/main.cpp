@@ -483,7 +483,7 @@ Aftermath fall_back(Engine& engine, Api& api, const Mission& left, bool counted)
         "the restarts cannot be counted, as the 'state' folder cannot be written: check its disk";
   } else {
     try {
-      idle = engine.fall_back(left.name, left.restarts) ? "" : "there is no fallback tree";
+      idle = engine.fall_back(left) ? "" : "there is no fallback tree";
     } catch (const std::exception& error) {
       idle = error.what();
     }

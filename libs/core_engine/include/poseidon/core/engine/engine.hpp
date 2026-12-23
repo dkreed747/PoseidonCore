@@ -35,6 +35,8 @@ struct Mission {
   Phase phase = Phase::Idle;
   std::string name;  // of the mission that flies, or whose fallback does. Idle: empty
   int restarts = 0;  // how many starts of the Core in a row have found it interrupted
+  // NOLINTNEXTLINE(readability-redundant-member-init)
+  std::string hash = {};
   bool operator==(const Mission&) const = default;
 };
 
@@ -129,10 +131,7 @@ class Engine final {
   // success or a stop, and nothing follows it. An empty tree: none. While a mission runs its nodes
   // are made here, and it throws as start does.
   void set_fallback(Tree tree);
-  // Starts the fallback tree for a mission that a restart of the Core interrupted, for the
-  // `restarts`th time in a row. False, and nothing changes, if there is none or something is
-  // running. Throws as start does if it cannot be made.
-  bool fall_back(std::string mission, int restarts);
+  bool fall_back(Mission interrupted);
   std::vector<std::string> required_telemetry_without_value(const Tree& tree);
   // The longest a mission may run, in seconds, before it is stopped and has failed. The fallback
   // tree has no limit.

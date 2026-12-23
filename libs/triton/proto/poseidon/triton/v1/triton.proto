@@ -514,8 +514,8 @@ message RenewControlReply {
 // execution/start, execution/stop, execution/state
 //
 // A start, a stop and a live edit are answered once the tick that took them has ended, so what a
-// client reads next is at least as new. A start and a stop also wait until the restart record is on
-// disk, or has failed to be, which is a fault. A stop may work and its answer not come, if the Core
+// client reads next is at least as new. All three also wait until the restart record is on disk, or
+// has failed to be, which is a fault. A stop may work and its answer not come, if the Core
 // or its disk is busy or the stops are many: MissionChanged STOPPED, or the summary, confirms it.
 //
 // BUSY without an `active_library_id` means that too many requests wait: ask again. STOPPED means

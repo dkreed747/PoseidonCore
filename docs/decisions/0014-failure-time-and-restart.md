@@ -53,19 +53,19 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  fly["mission flies<br/>record: 0 route"] -->|"crash, kill,<br/>watchdog"| boot["Core starts,<br/>finds the record"]
-  boot -->|"restart 1 to 3"| back["fault + fallback tree<br/>record: n route"]
+  fly["mission flies<br/>record: 0 route@…"] -->|"crash, kill,<br/>watchdog"| boot["Core starts,<br/>finds the record"]
+  boot -->|"restart 1 to 3"| back["fault + fallback tree<br/>record: n route@…"]
   boot -->|"restart 4, no count,<br/>or restart: idle"| idle["fault + idle<br/>record: idle, and why"]
   back -->|"ends, or a stop"| none["no record"]
-  back -->|"up for an hour"| steady["record: 0 route"]
-  back -->|"a new mission"| fresh["record: 0 other"]
+  back -->|"up for an hour"| steady["record: 0 route@…"]
+  back -->|"a new mission"| fresh["record: 0 other@…"]
   idle -->|"crash, kill"| boot
   idle -->|"a new mission"| fresh
 ```
 
 | # | Decision | Why |
 | --- | --- | --- |
-| 16 | The record is one file, `interrupted` in the `state` folder: a count and the mission's name, or `idle` and why (row 18a). Without `state` nothing is kept | The Core needs to know only that something flew, and what to call it |
+| 16 | The record is one file, `interrupted` in the `state` folder: a count and the revision that flies, `route@` and its 64 digits, or `idle` and why (row 18a). A mission with live edits stands there by its name alone, as its edits are on no disk yet (#293), and the reply to a live edit waits for that as a start's does. Without `state` nothing is kept | By then the name can mean a newer save, or be deleted. A hash is still what flew, so a restart can go on with it (#35). Until Dec 23, 2026 the record had the name only: the Core needed to know that something flew, and what to call it |
 | 17 | It is there while the mission or the fallback tree after it flies, and while a restart has left the Core idle (row 18a). The one thread that writes in the `state` folder (row 17a) writes it, synced, and a start or a stop is answered once it is written, or has failed to be, which is a fault. A write that takes more than 1 s, or half of `watchdog_seconds`, counts as failed. One that failed is tried again each second, and once more when the Core is told to end. That is one fault until a write succeeds, which the log says | A slow disk does not hold up a tick. After the reply, and without that fault, a power cut finds what the client was told. The summary can be a disk write ahead of it |
 | 17a | **D** Dec 23: one owner of everything saved. The rest of this row is the agents' call. One thread does all that is done on the disk of the `state` folder after the start: the record, saves, deletes, and reading a revision. The record goes first. For its reads and its save or delete, a request waits as long as for the record, in all and not for each file, and is then answered `NOT_WRITABLE`. What had not begun is dropped, and the reply says that nothing changed. What had begun is finished, and the reply says "not confirmed": to do it again is safe, and tells. Until it is over, a start of that mission, or an edit if it does not fly, is refused: a late save drops the edits, and a late delete takes the name. What was read is kept, so a mission of many subtrees gets further with each try. While the disk hangs, the next request is refused at once. The start itself waits as long as the disk takes, as nobody waits for a reply then | Until then the API thread wrote the library itself, and the record had a thread of its own. A disk that hung in a save held the API thread, so the watchdog ended the Core, in flight too (#375). What was tried on the way is below. The price: while the disk hangs in a save, the record waits as well, which is a fault. Told to end while it hangs for good, the Core aborts with the mission still on record, and the next start flies the fallback tree |
 | 18 | A start that finds it raises a fault, `a restart of the Core interrupted mission 'X': ...` | It says why the Core stays idle, if it does, and what to do. The fault goes out before a client can connect again, so `execution/state` has the text too, in `restart_note`, until a mission starts (#320). Not the newest fault there: a tick that overran would take its place. The state and the count of faults are in the first answer a client gets: until its first tick has ended, a Core answers only who it is |

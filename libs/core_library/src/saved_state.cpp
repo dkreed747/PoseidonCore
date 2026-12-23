@@ -1,6 +1,7 @@
 #include "poseidon/core/saved_state.hpp"
 
 #include <chrono>
+#include <cstddef>
 #include <exception>
 #include <expected>
 #include <filesystem>
@@ -23,6 +24,7 @@
 #include <vector>
 
 #include "poseidon/core/disk.hpp"
+#include "poseidon/core/engine/tree.hpp"
 
 namespace poseidon {
 namespace {
@@ -41,6 +43,20 @@ void refuse_unless(bool same, const std::string& name) {
         "again first",
         name)};
   }
+}
+
+std::optional<Revision> revision_of(const std::string& key) {
+  constexpr std::size_t kDigits = 64;
+  Revision revision{.name = std::string{tree_name(key)}, .hash = {}};
+  if (revision.name != key) {
+    const std::string digits = key.substr(revision.name.size() + 1);
+    if (digits.size() != kDigits ||
+        digits.find_first_not_of("0123456789abcdef") != std::string::npos) {
+      return std::nullopt;
+    }
+    revision.hash = from_hex(digits);
+  }
+  return revision.name.empty() ? std::nullopt : std::optional{revision};
 }
 
 void write(const std::filesystem::path& file, const std::string& text) {
@@ -96,19 +112,24 @@ void SavedState::read_interrupted() {
     return;
   }
   std::istringstream left{flying_.text};
-  const bool read =
-      static_cast<bool>(std::getline(left >> interrupted_.restarts >> std::ws, interrupted_.name));
-  if (!read || interrupted_.restarts < 0 || interrupted_.restarts > kMostRestarts) {
+  std::string key;
+  std::getline(left >> interrupted_.restarts >> std::ws, key);
+  const auto mission = left ? revision_of(key) : std::nullopt;
+  if (!mission || interrupted_.restarts < 0 || interrupted_.restarts > kMostRestarts) {
     interrupted_ = {.name = "unknown"};
     flying_.text = "damaged";
+    return;
   }
+  interrupted_.name = mission->name;
+  interrupted_.hash = mission->hash;
 }
 
 void SavedState::keep(Mission flying, double uptime) {
   if (uptime > kSteadySeconds) {
     flying.restarts = 0;
   }
-  keep(flying.name.empty() ? "" : std::format("{} {}\n", flying.restarts, flying.name));
+  const Revision revision{.name = flying.name, .hash = flying.hash};
+  keep(flying.name.empty() ? "" : std::format("{} {}\n", flying.restarts, revision.key()));
 }
 
 void SavedState::keep_idle(const std::string& why) { keep(std::string{kIdle} + why); }

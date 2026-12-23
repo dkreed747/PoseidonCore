@@ -161,6 +161,8 @@ struct Tree {
   std::string role;
   std::map<std::string, Type, std::less<>> keys;
   std::vector<Node> nodes;
+  // NOLINTNEXTLINE(readability-redundant-member-init)
+  std::string hash = {};
 };
 
 // The tree, or every reason it cannot run: an unknown node type or port, a wrong child count, a
