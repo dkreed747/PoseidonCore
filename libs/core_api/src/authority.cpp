@@ -14,12 +14,12 @@
 namespace poseidon {
 namespace authority {
 
-// The file as it is written. A role is a string here, as `operator` can be no symbol of a C++ enum.
 struct Listed {
   std::string name;
   std::string role;
+  std::optional<std::int64_t> number;
 };
-POSEIDON_STRUCT(Listed, "authority.Principal", name, role)
+POSEIDON_STRUCT(Listed, "authority.Principal", name, role, number)
 struct File {
   double lease_seconds = Roster{}.lease_seconds;
   std::vector<Listed> principals;
@@ -32,24 +32,23 @@ POSEIDON_STRUCT(File, "authority.File", lease_seconds, principals, succession)
 namespace {
 using authority::File;
 
-constexpr double kLeastLease = 3;  // seconds: a client renews with each summary, one a second
+constexpr double kLeastLease = 3;
 constexpr double kMostLease = 3600;
+constexpr std::int64_t kLeastNumber = 1;
+constexpr std::int64_t kMostNumber = 254;
 constexpr std::array<std::pair<std::string_view, Role>, 3> kRoles{
     {{"observer", Role::Observer}, {"operator", Role::Operator}, {"supervisor", Role::Supervisor}}};
 
-// For whoever has not seen the format, after a refusal that names types.
 constexpr std::string_view kExample =
     ". A principal is written `- { name: station-1, role: operator }`, under `principals:`. "
     "Quote a name that is a number";
 
-// Stands for a name that is not repeated.
 constexpr std::string_view kAsker = "the principal of the request";
 
 Role role_in(const Roster& roster, std::string_view name) {
   const auto found = roster.principals.find(name);
   return found == roster.principals.end() ? Role::Observer : found->second;
 }
-// Whether this principal may take control from a holder that has gone silent.
 bool succeeds(const Roster& roster, std::string_view name) {
   const Role role = role_in(roster, name);
   return role == Role::Supervisor ||
@@ -57,13 +56,12 @@ bool succeeds(const Roster& roster, std::string_view name) {
           (!roster.succession || std::ranges::contains(*roster.succession, name)));
 }
 
-// What is wrong with a file whose fields all have their types, or nothing. Fills in the roster.
 std::string fill(Roster& roster, File file) {
-  if (std::clamp(file.lease_seconds, kLeastLease, kMostLease) != file.lease_seconds) {  // NaN too
+  if (std::clamp(file.lease_seconds, kLeastLease, kMostLease) != file.lease_seconds) {
     return std::format("needs a lease_seconds from {} to {}", kLeastLease, kMostLease);
   }
   roster.lease_seconds = file.lease_seconds;
-  for (const auto& [name, role] : file.principals) {
+  for (const auto& [name, role, number] : file.principals) {
     if (!triton::is_principal(name)) {
       return std::format("names a principal '{}': a name is {}", name, triton::kPrincipalRule);
     }
@@ -75,6 +73,19 @@ std::string fill(Roster& roster, File file) {
     if (!roster.principals.emplace(name, known->second).second) {
       return std::format("lists '{}' twice", name);
     }
+    if (!number) {
+      continue;
+    }
+    if (std::clamp(*number, kLeastNumber, kMostNumber) != *number) {
+      return std::format("gives '{}' the number {}, not one from {} to {}", name, *number,
+                         kLeastNumber, kMostNumber);
+    }
+    const auto same =
+        std::ranges::find(roster.numbers, *number, &decltype(roster.numbers)::value_type::second);
+    if (same != roster.numbers.end()) {
+      return std::format("gives '{}' and '{}' the number {}", same->first, name, *number);
+    }
+    roster.numbers.emplace(name, static_cast<std::uint8_t>(*number));
   }
   const auto commands = [&roster](const std::string& name) {
     return role_in(roster, name) >= Role::Operator;
@@ -117,7 +128,6 @@ std::expected<Roster, std::string> roster_from_yaml(std::string_view text) {
   if (written == nullptr) {
     return std::unexpected{std::format("is not a map with the principals{}", kExample)};
   }
-  // `succession:` with nothing after it is an empty list. Read as left out, it would let anyone in.
   if (auto* fields = std::get_if<Record>(written)) {
     for (auto& [name, value] : *fields) {
       if (name == "succession" && std::holds_alternative<std::monostate>(value)) {
@@ -208,7 +218,7 @@ std::string Authority::hand(std::string_view from, std::string_view next, Time n
     return why;
   }
   if (next.empty() && holder_.empty()) {
-    return {};  // nobody has it, which is what was asked
+    return {};
   }
   if (from != next && from != holder_) {
     return "only the holder passes control on or gives it up";

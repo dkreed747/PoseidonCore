@@ -40,8 +40,10 @@ struct TeamTest : testing::Test {
   std::unique_ptr<Team> make(const Settings& links, std::uint8_t number = 1) {
     return std::make_unique<Team>(
         registry, links,
-        team::Self{
-            .number = number, .id = Id{.bytes = {number}}, .name = "auv" + std::to_string(number)},
+        team::Self{.number = number,
+                   .id = Id{.bytes = {number}},
+                   .name = "auv" + std::to_string(number),
+                   .operators = {}},
         [this](const std::string& line) { log.push_back(line); }, [this] { return now; });
   }
   void share_a_level() {

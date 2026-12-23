@@ -176,7 +176,8 @@ replaced like any other:
 
 - **D** A slow link carries at most 16 robots, with the numbers 1 to 16.
 - A robot has a number from 1 to 254, set in its platform file, and 0 stands for nobody. Two robots with one number are noticed by the check of the ID. Such a number then takes a stop, which both obey, and no other command. Who has heard both of them reads no value of that number until it starts again.
-- An operator has a number from 1 to 254 in the authority file, the same in every robot's. 0 is one that is not listed, who can still stop.
+- An operator has a number from 1 to 254 in the authority file, the same in every robot's. 0 is one that is not listed, who can still stop. As the holder in a beacon, 0 is nobody.
+- The check of the authority file is the FNV-1a hash of a line `<number> <name> <role>` for each who has a number, in the order of the numbers and each with a line break after it. The role is 0 for an observer, 1 for an operator and 2 for a supervisor. A check of 0 is a robot without such a file, and a hash of 0 is sent as 1.
 
 The content of a shared topic is its value, in the order of its type and big-endian:
 
@@ -308,8 +309,21 @@ Step 3 of the map (#50, #445): the key `team.peers`.
 | Its ID, name and role | From topic 2, so as last heard directly on a link with room for them, and maybe old when `direct` is false. Its number is always there | Left out of the list until they are known |
 | Its mission state | Idle, running or recovering: what flies (ADR 0007), with the next frame after it changed. A number that this Core does not know reads as nothing | How the last mission ended. The byte has values left for it, when a reader comes |
 | The throughput of the path | Not built: a beacon says what a hop costs, and not how much it carries (#131) | A field that is empty for every robot further on |
-| Who holds control | Not built: an operator has no number yet | A field that is always empty |
+| Who holds control | `holder`, the number and the name: see "Who holds control of a robot" | The number alone, which the reader would have to look up |
 | How it gets to a tree | As the telemetry of an Io of the Core's own, `team`. So the compiler, the catalog of types and the defaults of ports know it as they know any key, and it is empty where no links are open | A fourth kind of key |
+
+## Who holds control of a robot
+
+The last step of the map (#50, #497): `holder` in `team.Peer`.
+
+| Question | Taken | Instead of |
+| --- | --- | --- |
+| How a beacon says it | By the number of the operator, one byte that the frame had from the start | The name with "who it is" (topic 2): it does not fit in a frame by sound, and only a direct neighbour hears it. A hash of the name: 4 bytes in place of 1, and a command needs the number anyway (ADR 0020). The place in the list: one name added at the top gives everybody after it another number |
+| An operator without a number, on a robot with links | **D** The Core does not start, and names them all. Without links nobody needs one | It starts and says "somebody": the mistake then shows at sea |
+| Whose name goes with the number | That of this robot's own authority file. Where the check says that the two files differ, only the number, and both Cores log it once: a wrong name is worse than none | The name from the own file in any case |
+| What counts as a difference | A number, a name or a role. Not the lease or the succession, which may well be a robot's own | The whole file: a comment would be a difference |
+| A robot whose ID is not known: heard only through others, or over a link with no room for "who it is" | The files were not compared, as the check goes with the ID in topic 2, which does not travel on (#190) nor in parts (#171) yet. The name is that of the own file, and may be wrong. Seen with 32-byte frames and two swapped numbers. The same holds for a robot that has started again with another file, until it says anew who it is | No name for it, though most teams have one file |
+| A holder that has gone silent | Is still shown, as it holds control until another takes it (ADR 0003). Whether it is heard comes with the first who asks, #176 | A bit for it now: each lapse and each return would be a new beacon for everybody |
 
 ## Revisit when
 

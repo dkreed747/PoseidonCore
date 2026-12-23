@@ -98,6 +98,10 @@ and a ``state`` folder, made beforehand, where it counts its starts:
      rf: { type: modem, every: 0.5 }
      sound: { type: modem, every: 10 }
 
+If the platform file names an ``authority`` file, each operator and supervisor in it needs a ``number`` too,
+the same in every robot's file. By it the other robots see who holds control of this one:
+``{ name: station-1, role: operator, number: 1 }``.
+
 A Core that serves the API opens them, and says whom it hears:
 
 .. code-block:: text
