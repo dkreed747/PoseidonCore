@@ -41,9 +41,9 @@ Field           Is
 - **A holder without a name** has a number that this robot's authority file does not list, or the two files are
   known to differ, which the log says. Give all robots of a team the same list. One that has gone silent
   is still the holder, until another operator takes control.
-- **A holder's name may be wrong while** ``id`` **is empty.** The two files are compared by what a robot says of
-  itself together with its ID. A robot that is heard only through others, or over a link with small
-  frames, has not said it.
+- **A holder's name may be wrong while** ``id`` **is empty.** The two files are compared when a robot says who it
+  is. One that is heard only through others, or over a link with small frames, has not. The same holds for
+  one that has started again with another file, until it says anew who it is.
 - A robot that has never been heard is not in the list. The list is empty at the start, without links, and in
   a headless flight.
 - Two robots with one ``number`` are left out, and the log names the number.

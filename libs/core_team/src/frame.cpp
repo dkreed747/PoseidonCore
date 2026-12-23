@@ -17,7 +17,6 @@ constexpr unsigned kKind = 0x3;
 constexpr unsigned kHopsMask = 0x0f;
 constexpr double kDay = 86400;
 
-// The fields of each kind, in the order they are sent, for reading and for writing.
 void fields(auto&& does, auto& whose) {
   if constexpr (requires { whose.topic; }) {
     does(whose.source, whose.run, whose.sequence, whose.topic);
@@ -44,7 +43,6 @@ bool in_range(const Item& item) {
          std::visit([](const auto& whose) { return in_range(whose); }, item.id);
 }
 
-// What follows an item's kind and length.
 Bytes body(const Item& item) {
   Writer out;
   const auto put = [&out](auto... numbers) { out.put(numbers...); };
@@ -168,7 +166,6 @@ std::vector<Item> split(const Item& item, std::size_t room) {
   if (item.part || count == 0 || !std::in_range<std::uint16_t>(count)) {
     throw std::invalid_argument("the item does not fit, in parts either");
   }
-  // Evenly, so that parts of one item cut for two links fit together if there are as many.
   const std::size_t even = (item.content.size() + count - 1) / count;
   std::vector<Item> parts;
   std::span<const std::byte> left{item.content};
@@ -184,10 +181,12 @@ std::vector<Item> split(const Item& item, std::size_t room) {
 }
 
 constexpr std::uint8_t kMostCost = 15;
-// The robots up to here are in the beacon's bits, and the others after them.
 constexpr std::uint8_t kInBits = 16;
 
 Bytes encode(const Beacon& beacon) {
+  if (!is_robot_or_none(beacon.holder)) {
+    throw std::invalid_argument("a beacon has a holder out of its range");
+  }
   Writer out;
   out.put(beacon.mission, beacon.holder, static_cast<std::uint8_t>(beacon.id >> 16U),
           static_cast<std::uint16_t>(beacon.id));
@@ -242,7 +241,8 @@ std::optional<Beacon> decode_beacon(std::span<const std::byte> bytes) {
       return std::nullopt;
     }
   }
-  return from.good() ? std::optional{std::move(beacon)} : std::nullopt;
+  return from.good() && is_robot_or_none(beacon.holder) ? std::optional{std::move(beacon)}
+                                                        : std::nullopt;
 }
 
 std::uint8_t code_mission(MissionState state) {
@@ -325,19 +325,15 @@ std::optional<std::vector<Topic>> decode_topics(std::span<const std::byte> bytes
 }
 
 bool newer(const Copy& one, const Copy& other) {
-  // How far an age may be off: half a step for each link it crossed, on top of what the links
-  // before made of it, and half a second for a link that is not as fast as it says.
   const auto doubt = [](const Copy& copy) {
     const double half_step = std::log1p(kDay) / 255 / 2;
     const int crossed = kHops + 1 - copy.hops;
     return (std::expm1(crossed * half_step) * (1 + copy.age)) + 0.5;
   };
-  // An age that has reached the most a byte holds only says "at least that".
   const bool told = std::min(one.age, other.age) < age_of(255);
   if (told && std::abs(one.age - other.age) > doubt(one) + doubt(other)) {
     return one.age < other.age;
   }
-  // The shorter way round: a number that has turned over is still the newer one.
   if (one.run != other.run) {
     return static_cast<std::int8_t>(one.run - other.run) > 0;
   }
