@@ -263,12 +263,12 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 | `min_speed` | 0 | m/s through the water. Slower than this the vehicle neither turns nor dives, but it floats up when told to. A torpedo: 0.7 |
 | `yaw_rate`, `dive_rate` | 0.1745, 0.5 | radians/s, m/s. The first is 10 degrees/s. `dive_rate` is underwater only |
 | `max_depth` | 100 | Metres. It goes no deeper, whatever it is told. Underwater only |
-| `rise_rate` | 0 | m/s. How fast it floats up while it is slower than `min_speed`, whatever depth it is told. A torpedo: 0.15. Underwater only |
+| `rise_rate` | 0 | m/s. How fast it floats up while it is slower than `min_speed`, whatever depth it is told. A torpedo: 0.15. Needs a `min_speed` above 0. Underwater only |
 | `battery`, `battery_wh` | 1, 500 | Starting charge, capacity |
 | `hotel_w`, `payload_w`, `propulsion_w` | 20, 30, 100 | Watts. Propulsion is at 1 m/s and grows with speed cubed |
 | `stop_at` | 0 | Seconds: when the operator stops the vehicle. 0 is never |
-| `target` | none | A vessel that no Core drives: see "A target to detect" |
-| `detector_range` | 0 | Metres: how near the target must be for the vehicle to see it. 0 is no detector. Needs `geo_origin` |
+| `target` | none | A vessel that no Core drives: see "A target to detect". Needs a `detector_range` and a `geo_origin` |
+| `detector_range` | 0 | Metres: how near the target must be for the vehicle to see it. 0 is no detector. Needs a `target` |
 
 - Settings come from a platform file, one map per Io name: `sim: { current: [-0.1, 0.25] }`.
   `poseidon-core <mission.yaml> <track.csv> <platform.yaml>` reads it. See `demo/platform.yaml`.
@@ -316,6 +316,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 - `comms.connected` is true within 1 m of the surface, so always on a surface vehicle.
 - An unknown setting, a value of the wrong shape, a negative depth, rate, power or capacity, a
   `yaw_rate` of 0 or above π, a `max_speed` of 0, a `min_speed` above `max_speed`, a `depth` of more than `max_depth`, or a `battery` outside 0 to 1 fails at startup.
+  So does a setting that would do nothing without another: the table says what needs what.
 
 ### A target to detect
 
