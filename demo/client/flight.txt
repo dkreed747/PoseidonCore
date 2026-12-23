@@ -4,10 +4,9 @@ status: NODE_STATUS_RUNNING node: "1"
 status: NODE_STATUS_RUNNING node: "2"
 1 control { holder: "my-client" principal: "my-client" lease: LEASE_HELD }
 2 mission { state: MISSION_STATE_RUNNING library_id: 1 revision: 1 cause: MISSION_CAUSE_COMMAND principal: "my-client" }
-5 control { holder: "my-client" lease: LEASE_LAPSED }
-6 node_status { status: NODE_STATUS_SUCCESS node: "2" }
-7 node_status { status: NODE_STATUS_RUNNING node: "3" }
-8 node_status { status: NODE_STATUS_SUCCESS node: "3" }
-9 node_status { status: NODE_STATUS_SUCCESS node: "1" }
-10 mission { state: MISSION_STATE_SUCCEEDED library_id: 1 revision: 1 cause: MISSION_CAUSE_COMPLETED }
+5 node_status { status: NODE_STATUS_SUCCESS node: "2" }
+6 node_status { status: NODE_STATUS_RUNNING node: "3" }
+7 node_status { status: NODE_STATUS_SUCCESS node: "3" }
+8 node_status { status: NODE_STATUS_SUCCESS node: "1" }
+9 mission { state: MISSION_STATE_SUCCEEDED library_id: 1 revision: 1 cause: MISSION_CAUSE_COMPLETED }
 MISSION_STATE_SUCCEEDED

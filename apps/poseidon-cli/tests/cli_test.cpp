@@ -236,6 +236,19 @@ TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
             "poseidon: take control as whom? Name yourself with --as or $POSEIDON_AS\n");
 }
 
+TEST_F(CliTest, KeepsControlWhileItWatchesAndLosesItWhenItGoesSilent) {
+  take();
+  core.reset();
+  core = std::make_unique<Core>("brief.yaml", CLI_DIR "/core.json5");
+  take();
+  EXPECT_EQ(poseidon("watch & sleep 6; kill $!; wait $!").second.find("silent"), std::string::npos);
+  EXPECT_EQ(other("take").first, 1);
+  std::this_thread::sleep_for(std::chrono::seconds{4});
+  EXPECT_TRUE(other("state").second.ends_with("control is with station-a, who has gone silent\n"));
+  EXPECT_EQ(other("take").second, "auv1: control is with station-b\n");
+  EXPECT_EQ(poseidon("take").first, 1);
+}
+
 TEST_F(CliTest, StopsUnderANameThatIsNoneAndDoesNoMore) {
   take();
   const std::string why =

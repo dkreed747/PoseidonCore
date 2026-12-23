@@ -17,8 +17,11 @@ file(WRITE ${cli}/trees/slip.yaml
   "poseidon: 1\ntree: slip\nroot: { type: LocalMoveToWaypoint, ports: { sped: 2, speed: fast } }\n")
 file(WRITE ${cli}/platform.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml }\n")
-file(WRITE ${cli}/authority.yaml
-  "lease_seconds: 600\nprincipals: [{ name: station-a, role: operator }, { name: station-b, role: operator }, { name: lead, role: supervisor }]\n")
+set(principals "principals: [{ name: station-a, role: operator }, { name: station-b, role: operator }, { name: lead, role: supervisor }]\n")
+file(WRITE ${cli}/authority.yaml "lease_seconds: 600\n${principals}")
+file(WRITE ${cli}/brief_authority.yaml "lease_seconds: 3\n${principals}")
+file(WRITE ${cli}/brief.yaml
+  "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: brief_authority.yaml }\n")
 file(WRITE ${cli}/trees/again/hop.yaml
   "poseidon: 1\ntree: hop\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 9, east: 0 }, depth: 0 } }\n")
 file(MAKE_DIRECTORY ${cli}/state)

@@ -96,8 +96,8 @@ proven: whoever reaches the Core can use any (#56).
 | A `supervisor` | The same, and take control from an operator at any time |
 
 A holder that comes back has control as before, unless somebody took it. Every command but `cores`
-renews the lease, `watch` only when it starts. A Core whose platform file names no `authority` file
-takes reads and stops only.
+renews the lease, and `watch` and `start --watch` do for as long as they run. A Core whose platform
+file names no `authority` file takes reads and stops only.
 
 A command that changes something names the Core it did it to: `auv1: stopped`. A refusal or a missing
 answer names it too, whatever the command: `poseidon: auv1: refused, busy: ...`.

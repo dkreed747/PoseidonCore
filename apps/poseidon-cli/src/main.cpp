@@ -26,6 +26,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -261,6 +262,16 @@ msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::st
   return reply;
 }
 
+void keep_control(const Cli& cli, const msg::Summary& now) {
+  if (now.holder().empty() || now.holder() != cli.client.principal()) {
+    return;
+  }
+  msg::RenewControlRequest request;
+  *request.mutable_header() = cli.client.header();
+  std::ignore = cli.client.get(cli.prefix + "authority/renew", request.SerializeAsString(),
+                               std::chrono::seconds{1});
+}
+
 struct Watcher {
   void catch_up() {
     try {
@@ -359,6 +370,7 @@ struct Watcher {
   }
 
   void take(msg::Summary summary) {
+    keep_control(*cli, summary);
     check(summary, summary.latest_sequence());
     summary.clear_latest_sequence();
     if (until == Until::Killed && summary.SerializeAsString() != last) {

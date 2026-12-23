@@ -85,6 +85,9 @@ def follow(session, core, feed, library_id):
         if str(sample.key_expr).endswith("/summary"):
             message = triton.Summary.FromString(sample.payload.to_bytes())
             first, events = message.latest_sequence + 1, []
+            if message.holder == NAME:
+                renew = triton.RenewControlRequest()
+                ask(session, core, renew, triton.RenewControlReply())
         else:
             message = triton.ChangeEventBatch.FromString(sample.payload.to_bytes())
             first, events = message.first_sequence, message.events

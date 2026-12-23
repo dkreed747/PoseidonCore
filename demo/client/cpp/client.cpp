@@ -136,6 +136,9 @@ triton::MissionState follow(const zenoh::Session& session, const std::string& co
       const auto summary = read_as<triton::Summary>(sample.get_payload());
       batch.set_boot(summary.boot());
       batch.set_first_sequence(summary.latest_sequence() + 1);
+      if (summary.holder() == kName) {
+        ask<triton::RenewControlReply>(session, core, triton::RenewControlRequest{});
+      }
     } else {
       batch = read_as<triton::ChangeEventBatch>(sample.get_payload());
     }
