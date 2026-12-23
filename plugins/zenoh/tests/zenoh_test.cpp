@@ -247,7 +247,8 @@ TEST_F(ZenohLinkTest, RefusesASettingItCannotUse) {
   }
   EXPECT_NE(refusal({}, "every", 1.0).find("needs 'listen' or 'connect'"), std::string::npos);
   EXPECT_EQ(refusal(good, "frame", 31), "'frame' is 31, not from 32 to 65536");
-  EXPECT_EQ(refusal(good, "every", 0.0), "'every' is 0, not from 0.001 to 3600");
+  EXPECT_EQ(refusal(good, "every", 0.0), "'every' is 0, not from 0.05 to 60");
+  EXPECT_EQ(refusal(good, "every", 61.0), "'every' is 61, not from 0.05 to 60");
   EXPECT_NE(refusal(good, "medium", "/tmp/rf"), "");
 }
 
@@ -288,9 +289,9 @@ TEST(Senders, KeepsAsManyAsThereCanBeRobots) {
 TEST(Senders, ForgetsWhoIsGoneAndNotWhoSpeaksSeldom) {
   Senders senders;
   senders.held_back("gone", {0, 0.5}, 0);
-  senders.held_back("seldom", {0, 100}, 0);
-  EXPECT_NEAR(senders.held_back("seldom", {100, 100}, 105), 5, 0.1);
-  EXPECT_EQ(senders.longest_turn(), 100);
+  senders.held_back("seldom", {0, 60}, 0);
+  EXPECT_NEAR(senders.held_back("seldom", {100, 60}, 105), 5, 0.1);
+  EXPECT_EQ(senders.longest_turn(), 60);
   EXPECT_EQ(senders.held_back("gone", {100, 0.5}, 105), 0);
 }
 }  // namespace

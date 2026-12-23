@@ -32,7 +32,8 @@ double now() {
   return static_cast<double>(since_boot.tv_sec) + (static_cast<double>(since_boot.tv_nsec) * 1e-9);
 }
 
-constexpr double kLongestEvery = 3600;
+constexpr double kShortestEvery = 0.05;
+constexpr double kLongestEvery = 60;
 using Stamp = std::pair<double, double>;
 
 struct Settings {
@@ -85,8 +86,9 @@ Settings checked(const poseidon::Settings& given) {
   if (set.frame < 32 || set.frame > 65'536) {
     throw std::invalid_argument(std::format("'frame' is {}, not from 32 to 65536", set.frame));
   }
-  if (std::isnan(set.every) || set.every < 0.001 || set.every > kLongestEvery) {
-    throw std::invalid_argument(std::format("'every' is {}, not from 0.001 to 3600", set.every));
+  if (std::isnan(set.every) || set.every < kShortestEvery || set.every > kLongestEvery) {
+    throw std::invalid_argument(
+        std::format("'every' is {}, not from {} to {}", set.every, kShortestEvery, kLongestEvery));
   }
   return set;
 }
@@ -153,7 +155,8 @@ class Ears {
       return;
     }
     const auto [sent, every] = zenoh::ext::deserialize<Stamp>(*stamp);
-    const bool usable = std::abs(sent) < kLongestUp && every > 0 && every <= kLongestEvery;
+    const bool usable =
+        std::abs(sent) < kLongestUp && every >= kShortestEvery && every <= kLongestEvery;
     if (!usable) {
       return;
     }
