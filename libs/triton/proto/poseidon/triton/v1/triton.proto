@@ -198,7 +198,7 @@ message ListSavedTreesRequest {
   option (operation) = {
     key: "library/list"
     request_max: 256
-    reply_max: 1048576
+    reply_max: 16777216
   };
   RequestHeader header = 1;
 }
@@ -261,7 +261,7 @@ message DeleteTreeRequest {
   option (operation) = {
     key: "library/delete"
     request_max: 256
-    reply_max: 1048576
+    reply_max: 16777216
   };
   RequestHeader header = 1;
   string name = 2;

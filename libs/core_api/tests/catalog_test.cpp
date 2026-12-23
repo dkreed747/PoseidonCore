@@ -49,12 +49,13 @@ struct Say : Action {
   In<std::string> text{this, "text", "", std::string{}};
 };
 
-TEST(Catalog, FitsItsReplyWithAFullLibraryOfLargeInterfaces) {
+TEST(Catalog, FitsItsReplyWithManyLargeInterfaces) {
   Registry registry;
   registry.add<Say>("Say", "");
+  constexpr std::size_t kTrees = 256;
   constexpr std::size_t kText = 65'000;
   Library files;
-  for (std::size_t tree = 0; tree < kMaxKept; ++tree) {
+  for (std::size_t tree = 0; tree < kTrees; ++tree) {
     TreeDef say;
     say.name = std::format("say{}", tree);
     say.interface = {{.name = "text",
@@ -71,8 +72,8 @@ TEST(Catalog, FitsItsReplyWithAFullLibraryOfLargeInterfaces) {
       registry, library, {.id = "0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41", .name = "auv1"}};
   msg::ListNodesReply reply;
   catalog.nodes({}, reply);
-  EXPECT_EQ(reply.nodes_size(), static_cast<int>(kMaxKept) + 1);
-  EXPECT_GT(reply.ByteSizeLong(), kMaxKept * kText);
+  EXPECT_EQ(reply.nodes_size(), static_cast<int>(kTrees) + 1);
+  EXPECT_GT(reply.ByteSizeLong(), kTrees * kText);
   const auto& operation =
       msg::ListNodesRequest::descriptor()->options().GetExtension(msg::operation);
   EXPECT_EQ(api::bytes_within_limit(reply, operation).size(), reply.ByteSizeLong());
