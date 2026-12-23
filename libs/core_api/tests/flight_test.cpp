@@ -192,6 +192,24 @@ TEST_F(FlightTest, SaysWhatARestartInterruptedUntilAMissionStarts) {
   EXPECT_EQ(note(), "");
 }
 
+TEST_F(FlightTest, GoesOnAfterARestartAndStillSaysSo) {
+  start(5);
+  tick();
+  const Progress left = engine.progress();
+  engine.stop();
+  tick();
+  flight.set_restart_note("it goes on");
+  EXPECT_TRUE(flight.resume(
+      engine, {.library_id = 5, .revision = 1, .tree = route(registry, {2, 3})}, left, 1));
+  const auto batch = tick();
+  EXPECT_EQ(batch.events(0).mission().state(), msg::MISSION_STATE_RUNNING);
+  EXPECT_EQ(batch.events(0).mission().cause(), msg::MISSION_CAUSE_RESTART);
+  EXPECT_EQ(batch.events(0).mission().library_id(), 5);
+  msg::GetMissionStateReply reply;
+  flight.show(reply);
+  EXPECT_EQ(reply.restart_note(), "it goes on");
+}
+
 TEST_F(FlightTest, TellsTheRoleOfTheTreeThatFlies) {
   EXPECT_EQ(role(), "");
   start(5);

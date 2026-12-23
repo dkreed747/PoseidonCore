@@ -39,7 +39,8 @@ TEST(ApiTest, NoLinkHasALingerThatWouldHoldUpItsClose) {
   MissionLibrary library{registry, {}};
   const Api api{registry, library, {.id = "0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41", .name = "auv1"},
                 {},       {},      2,
-                [] {},    [] {}};
+                [] {},    [] {},   {},
+                {}};
   zenoh::Config to_core = zenoh::Config::create_default();
   to_core.insert_json5("mode", "'client'");
   to_core.insert_json5("scouting/multicast/enabled", "false");

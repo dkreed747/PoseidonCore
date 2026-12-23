@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -487,12 +488,18 @@ Roster roster_of(const Config& config, const std::string& path) {
   return *std::move(roster);
 }
 
-bool waits(const Config& config) {
+bool stays_idle(const Config& config) {
   const auto policy = config.core.find("restart");
-  const auto chosen =
-      policy == config.core.end() ? "fallback" : setting<std::string>(*policy, Type::String);
-  if (chosen != "fallback" && chosen != "idle") {
-    throw std::runtime_error("core setting 'restart' must be fallback or idle");
+  if (policy == config.core.end()) {
+    return false;
+  }
+  if (!config.core.contains("state")) {
+    throw std::runtime_error(
+        "core setting 'restart' needs the core setting 'state', the folder that says what flew");
+  }
+  const auto chosen = setting<std::string>(*policy, Type::String);
+  if (chosen != "resume" && chosen != "idle") {
+    throw std::runtime_error("core setting 'restart' must be resume or idle");
   }
   return chosen == "idle";
 }
@@ -520,57 +527,101 @@ std::string held_for(const std::vector<std::string>& telemetry) {
                                          Engine::kLongestWaitForTelemetry);
 }
 
-void report(Engine& engine, Api& api, const Mission& left, const std::string& next) {
-  const std::string note =
-      std::format("a restart of the Core interrupted mission '{}': {}", left.name, next);
-  std::cerr << note << '\n';
-  engine.fault(note);
-  api.set_restart_note(note);
+std::string too_many(int restarts) {
+  return std::format("that is restart {} in a row, with less than an hour up between them",
+                     restarts);
 }
 
-Mission stay_idle(Engine& engine, Api& api, Mission left, const std::string& why) {
-  report(engine, api, left, why + ". The Core stays idle. Start a mission to fly again");
-  left.restarts = SavedState::kLeftIdle;
-  left.phase = Phase::Mission;
-  return left;
-}
+class Restart {
+ public:
+  Restart(Engine& engine, Api& api, SavedState& state, std::function<void()> settle)
+      : engine_{&engine}, api_{&api}, state_{&state}, settle_{std::move(settle)} {}
 
-Mission recover(Engine& engine, Api& api, SavedState& state, bool wait,
-                const std::function<void()>& settle) {
-  Mission left = state.interrupted();
+  Mission stay_idle(Mission left, const std::string& why) {
+    report(left, why + ". The Core stays idle. Start a mission to fly again");
+    left.restarts = SavedState::kLeftIdle;
+    left.phase = Phase::Mission;
+    return left;
+  }
+
+  Mission go_on(Mission left, const std::expected<Progress, std::string>& from) {
+    const std::string why =
+        left.restarts > SavedState::kMostRestarts ? too_many(left.restarts) : resume(left, from);
+    if (why.empty()) {
+      report(left, "it goes on where it was" + held_for(engine_->telemetry_waited_for()));
+      return {};
+    }
+    left.phase = Phase::Recovery;
+    left.restarts = 0;
+    return fall_back(left, why);
+  }
+
+  Mission fall_back(const Mission& left, const std::string& why = "") {
+    if (left.restarts > SavedState::kMostRestarts) {
+      return stay_idle(left, too_many(left.restarts));
+    }
+    const std::string before = why.empty() ? "" : why + ", and ";
+    if (!left.wants_fallback) {
+      return stay_idle(left, before + "it wants no fallback tree");
+    }
+    const std::string uncounted = counts(left) ? "" : kUncounted;
+    try {
+      if (!engine_->fall_back(left)) {
+        return stay_idle(left, before + "there is no fallback tree");
+      }
+    } catch (const std::exception& error) {
+      return stay_idle(left, before + error.what());
+    }
+    report(left, before + "the fallback tree took over" +
+                     held_for(engine_->telemetry_waited_for()) + uncounted);
+    return {};
+  }
+
+ private:
+  bool counts(const Mission& left, std::shared_ptr<const Progress> from = nullptr) {
+    state_->keep(left, 0, std::move(from));
+    if (!state_->behind()) {
+      settle_();
+    }
+    return !state_->behind();
+  }
+
+  std::string resume(const Mission& left, const std::expected<Progress, std::string>& from) {
+    if (!from) {
+      return from.error();
+    }
+    return counts(left, std::make_shared<const Progress>(*from))
+               ? api_->resume(*engine_, *from, left.restarts)
+               : "what is on record may be old";
+  }
+
+  void report(const Mission& left, const std::string& next) {
+    const std::string note =
+        std::format("a restart of the Core interrupted mission '{}': {}", left.name, next);
+    std::cerr << note << '\n';
+    engine_->fault(note);
+    api_->set_restart_note(note);
+  }
+
+  Engine* engine_;
+  Api* api_;
+  SavedState* state_;
+  std::function<void()> settle_;
+};
+
+Mission recover(Restart restart, Mission left, const std::expected<Progress, std::string>& from,
+                bool idle) {
   if (left.name.empty()) {
     return {};
   }
   if (left.restarts == SavedState::kLeftIdle) {
-    return stay_idle(engine, api, left, "an earlier start left it idle, and its log says why");
+    return restart.stay_idle(left, "an earlier start left it idle, and its log says why");
   }
   ++left.restarts;
-  if (wait) {
-    return stay_idle(engine, api, left, "the core setting 'restart' is idle");
+  if (idle) {
+    return restart.stay_idle(left, "the core setting 'restart' is idle");
   }
-  if (left.restarts > SavedState::kMostRestarts) {
-    return stay_idle(
-        engine, api, left,
-        std::format("that is restart {} in a row, with less than an hour up between them",
-                    left.restarts));
-  }
-  if (!left.wants_fallback) {
-    return stay_idle(engine, api, left, "it wants no fallback tree");
-  }
-  left.phase = Phase::Recovery;
-  state.keep(left, 0);
-  settle();
-  const std::string uncounted = state.behind() ? kUncounted : "";
-  try {
-    if (!engine.fall_back(left)) {
-      return stay_idle(engine, api, left, "there is no fallback tree");
-    }
-  } catch (const std::exception& error) {
-    return stay_idle(engine, api, left, error.what());
-  }
-  report(engine, api, left,
-         "the fallback tree took over" + held_for(engine.telemetry_waited_for()) + uncounted);
-  return {};
+  return left.phase == Phase::Mission ? restart.go_on(left, from) : restart.fall_back(left);
 }
 
 const Key& tracked_key(const Registry& registry, const std::string& name) {
@@ -809,12 +860,13 @@ void serve(const Registry& loaded, const Library& library,
   const std::chrono::duration<double> patience{std::min(watchdog.limit() / 2, 1.0)};
   SavedState state{folder.value_or(std::filesystem::path{}), patience};
   const std::uint64_t start = config.links.empty() ? 0 : start_for_links(folder.has_value(), state);
-  const bool wait = waits(config);
+  const bool idles = stays_idle(config);
   MissionLibrary missions{registry, library, folder ? &state : nullptr, refused_files};
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
   }
   const Roster authority = roster_of(config, path);
+  const auto left_at = state.interrupted_progress();
   Api api{registry,
           missions,
           identity,
@@ -822,15 +874,18 @@ void serve(const Registry& loaded, const Library& library,
           fallback,
           watchdog.limit(),
           [&watchdog] { watchdog.beat_api(); },
-          [&state, patience] { state.settle(patience); }};
+          [&state, patience] { state.settle(patience); },
+          state.interrupted(),
+          left_at ? left_at->arguments : Arguments{}};
   watchdog.beat();
   Team links = team(registry, config, identity, authority, start);
   engine.set_team([&links] { return links.peers(); });
   watchdog.beat();
-  Mission idle = recover(engine, api, state, wait, [&] {
+  const auto settle = [&] {
     state.settle(patience);
     watchdog.beat();
-  });
+  };
+  Mission idle = recover({engine, api, state, settle}, state.interrupted(), left_at, idles);
   if (!config.links.empty()) {
     state.count_start(start);
   }

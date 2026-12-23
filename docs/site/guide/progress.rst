@@ -32,8 +32,7 @@ The mission resumes                As it was           Made anew, and ``on_start
 
 .. note::
 
-   Today a ``State`` lives through an edit. The Core does not write it to disk yet: after a restart it
-   flies the fallback tree and does not resume the mission. A node written this way needs no change
-   when it does.
+   After a restart the Core goes on with the mission, and each node has its ``State`` from the disk. It
+   is written once a second at most, so what the node did last may be missing from it.
 
 Reference: :cpp:class:`poseidon::State`.

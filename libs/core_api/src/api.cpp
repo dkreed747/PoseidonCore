@@ -166,12 +166,15 @@ struct ApiSide {
 
   ApiSide(const Registry& nodes, MissionLibrary& library, const api::Catalog& about, Roster roster,
           const zenoh::Session& network, std::string keys, std::shared_ptr<Exchange> meeting,
-          std::function<void()> beat, std::function<void()> on_record)
+          std::function<void()> beat, std::function<void()> on_record, const Mission& left,
+          Arguments arguments)
       : registry{&nodes},
         catalog{&about},
         library{&library},
         trees{nodes, library},
         values{nodes, about.boot()},
+        interrupted{
+            trees.interrupted({.name = left.name, .hash = left.hash}, std::move(arguments))},
         authority{std::move(roster)},
         exchange{std::move(meeting)},
         recorded{std::move(on_record)},
@@ -555,6 +558,7 @@ struct ApiSide {
   MissionLibrary* library;
   api::Trees trees;
   api::Values values;
+  std::expected<api::Start, std::string> interrupted;
   Authority authority;
   api::Handoff announced{.holder = {}, .lease = msg::LEASE_UNHELD};
   api::Replies replies;
@@ -570,13 +574,22 @@ struct ApiSide {
 struct Api::State {
   State(const Registry& registry, MissionLibrary& library, const Identity& identity, Roster roster,
         const Tree& fallback, double watchdog_seconds, std::function<void()> beat,
-        std::function<void()> recorded)
+        std::function<void()> recorded, const Mission& interrupted, Arguments arguments)
       : catalog{registry, library, identity},
         prefix{"poseidon/" + identity.id + "/v1/"},
         session{open(watchdog_seconds)},
         tick{registry, catalog.boot(), fallback, session, prefix, exchange},
-        api{registry, library,  catalog,         std::move(roster),  session,
-            prefix,   exchange, std::move(beat), std::move(recorded)},
+        api{registry,
+            library,
+            catalog,
+            std::move(roster),
+            session,
+            prefix,
+            exchange,
+            std::move(beat),
+            std::move(recorded),
+            interrupted,
+            std::move(arguments)},
         alive{session.liveliness_declare_token(zenoh::KeyExpr{prefix + "alive"})} {}
 
   api::Catalog catalog;
@@ -590,11 +603,25 @@ struct Api::State {
 
 Api::Api(const Registry& registry, MissionLibrary& library, const Identity& identity, Roster roster,
          const Tree& fallback, double watchdog_seconds, std::function<void()> beat,
-         std::function<void()> recorded)
+         std::function<void()> recorded, const Mission& interrupted, Arguments arguments)
     : state_{std::make_unique<State>(registry, library, identity, std::move(roster), fallback,
-                                     watchdog_seconds, std::move(beat), std::move(recorded))} {}
+                                     watchdog_seconds, std::move(beat), std::move(recorded),
+                                     interrupted, std::move(arguments))} {}
 
 Api::~Api() = default;
+
+std::string Api::resume(Engine& engine, const Progress& from, int restarts) {
+  auto& mission = state_->api.interrupted;
+  if (!mission) {
+    return mission.error();
+  }
+  try {
+    state_->tick.flight.resume(engine, *std::move(mission), from, restarts);
+    return "";
+  } catch (const std::exception& error) {
+    return error.what();
+  }
+}
 
 void Api::set_restart_note(std::string note) {
   state_->tick.flight.set_restart_note(std::move(note));

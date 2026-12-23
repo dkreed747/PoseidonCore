@@ -6,9 +6,10 @@
 #   fallback      the tree, beside this file, that takes over when a mission fails
 #   max_seconds   the longest a mission may run before it is stopped and has failed
 #   state         the folder for the record of the mission in flight. A Core that restarts
-#                 mid-mission finds it, reports it and flies the fallback tree, for three
-#                 restarts in a row. Then it stays idle until someone starts a mission. The
-#                 count begins again once the Core has been up for an hour. Its
+#                 mid-mission finds it, reports it and goes on with the mission where it was,
+#                 for three restarts in a row. Then the fallback tree flies, for three more, and
+#                 then it stays idle until someone starts a mission. The count begins again once
+#                 the Core has been up for an hour. Its
 #                 `revisions/` keeps every saved revision of a mission. A Core with `links`
 #                 needs this folder: it counts its starts there, so that other robots can tell
 #                 a restart from an old message

@@ -23,8 +23,8 @@ struct Start {
   std::vector<msg::PortValue> arguments = {};
 };
 struct Edit {
-  std::uint32_t library_id;
-  std::uint32_t revision;
+  std::uint32_t library_id = 0;
+  std::uint32_t revision = 0;
   Tree tree;
 };
 struct Stop {};
@@ -50,6 +50,7 @@ class Flight {
   Flight(std::uint32_t boot, const Tree& fallback);
 
   void set_restart_note(std::string note);
+  bool resume(Engine& engine, Start wanted, const Progress& from, int restarts);
   Taken apply(Engine& engine, Command command, const std::string& principal);
   [[nodiscard]] bool changed() const { return changed_; }
   msg::ChangeEventBatch record(const std::vector<Event>& events);
@@ -68,6 +69,7 @@ class Flight {
   };
   static Shape shape_of(const Tree& tree);
   Taken start(Engine& engine, Start& wanted);
+  void show_started(Shape shape, Start& wanted);
   Taken edit(Engine& engine, Edit& wanted);
   static Taken stop(Engine& engine);
   [[nodiscard]] std::uint32_t flying(const Engine& engine) const;
