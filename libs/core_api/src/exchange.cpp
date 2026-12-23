@@ -13,12 +13,21 @@ void Exchange::hear(const std::string& principal) {
   }
 }
 
+void Exchange::stood_still() {
+  constexpr std::chrono::seconds kStill{1};
+  const auto now = std::chrono::steady_clock::now();
+  if (snapshot_ && now - ticked_ > kStill) {
+    heard_ = now;
+  }
+}
+
 std::chrono::steady_clock::time_point Exchange::heard(const std::string& holder) {
   const std::scoped_lock lock{mutex_};
   if (holder != holder_) {
     holder_ = holder;
     heard_ = {};
   }
+  stood_still();
   return heard_;
 }
 
@@ -136,6 +145,8 @@ void Exchange::publish(std::vector<Order> taken,
     if (closed_) {
       return;
     }
+    stood_still();
+    ticked_ = std::chrono::steady_clock::now();
     if (snapshot) {
       snapshot_.swap(snapshot);  // the old one is freed after the lock
     }

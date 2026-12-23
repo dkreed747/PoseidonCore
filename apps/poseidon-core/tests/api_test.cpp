@@ -1060,6 +1060,14 @@ TEST_F(BusyLeaseTest, NobodyTakesControlFromAHolderWhoseRequestStillWaits) {
   EXPECT_EQ(received<msg::ListNodesReply>(waits).header().code(), msg::RESULT_CODE_OK);
 }
 
+// A busy API thread is no reason to count a silent holder as heard: any client can keep it busy.
+TEST_F(BusyLeaseTest, ASilentHolderLosesControlWhileTheApiThreadIsBusy) {
+  const auto held = send("tree/edit", trap(4000));
+  std::this_thread::sleep_for(3200ms);  // longer than the lease
+  client = kOther;
+  EXPECT_EQ(control(kOther).header().code(), msg::RESULT_CODE_OK);
+}
+
 struct SlowSaveTest : HungTest {
   SlowSaveTest() : HungTest{"keeps.yaml"} {}
 };

@@ -87,6 +87,10 @@ class Exchange {
 
  private:
   void hear(const std::string& principal);  // with mutex_ held
+  // With mutex_ held. No tick for over a second: the Core itself stood still, as a paused container
+  // does. What the holder sent meanwhile may not be read yet, so it counts as heard now. Asks the
+  // tick, as any client can hold up the API thread: one that does not read its replies.
+  void stood_still();
 
   mutable std::mutex mutex_;
   std::condition_variable_any ready_;  // for the API thread. All below is guarded by mutex_
@@ -97,7 +101,8 @@ class Exchange {
   std::shared_ptr<const msg::GetMissionStateReply> snapshot_;
   std::uint64_t stops_ = 0;
   std::string holder_;
-  std::chrono::steady_clock::time_point heard_;  // the last from holder_
+  std::chrono::steady_clock::time_point heard_;   // the last from holder_
+  std::chrono::steady_clock::time_point ticked_;  // the end of the last tick
   bool pending_ = false;   // a command is with the tick, or its outcome waits in `done_`
   bool finished_ = false;  // the last work was to finish an order, so a request is next
   bool closed_ = false;

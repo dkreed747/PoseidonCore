@@ -108,6 +108,20 @@ TEST_F(ExchangeTest, TheHolderIsHeardWhenItsRequestArrivesAndNotWhenItIsAnswered
   EXPECT_EQ(exchange.heard("other"), Time{});
 }
 
+// No tick for so long: then what the holder sent may wait where nobody has looked yet.
+TEST_F(ExchangeTest, TheHolderCountsAsHeardWhenTheCoreStoodStill) {
+  EXPECT_EQ(exchange.heard("holder"), std::chrono::steady_clock::time_point{});
+  EXPECT_TRUE(ask("holder", Turn::Any));
+  const auto last = exchange.heard("holder");
+  exchange.publish({}, nullptr);
+  EXPECT_EQ(exchange.heard("holder"), last);
+  std::this_thread::sleep_for(1100ms);
+  exchange.publish({}, nullptr);  // whether the tick or the API thread wakes first
+  const auto woken = exchange.heard("holder");
+  EXPECT_GT(woken, last + 1s);
+  EXPECT_EQ(exchange.heard("holder"), woken);
+}
+
 TEST(Exchange, AnswersNoRequestBeforeTheFirstTickHasEnded) {
   Exchange exchange;
   for (const Turn turn : {Turn::First, Turn::Any, Turn::Command}) {
