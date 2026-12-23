@@ -42,8 +42,8 @@ struct TreeDef {
   // node adds none.
   // NOLINTNEXTLINE(readability-redundant-member-init): lets `{.name = ...}` leave it out
   std::string role = {};
-  // The ports it shows a tree that uses it as a node. With any it is called a subtree, and cannot
-  // start: nothing would give it their values.
+  // The ports it shows whoever runs it: a tree that uses it as a node binds them, and a start gives
+  // its inputs their values. With any it is called a subtree.
   // NOLINTNEXTLINE(readability-redundant-member-init): lets `{.name = ...}` leave it out
   std::vector<Port> interface = {};
   // Set when its file is no tree. The name is taken all the same, and expand refuses it.
@@ -102,14 +102,26 @@ std::size_t size_of(const Binding& binding);
 // Of a node's ports, with their names.
 std::size_t size_of(const std::map<std::string, Binding, std::less<>>& ports);
 
+// What a start gives the inputs of the mission's interface, by port: values, never keys.
+using Arguments = std::map<std::string, Value, std::less<>>;
+
 // The mission with that tree's nodes below every node whose type names a saved tree, or every
-// reason it cannot be. The result is for compile. Inside a subtree a `$name` is one of its
-// interface ports, one of its own keys or a world key. When a use leaves out an input that has no
-// default, the input it is passed to is left out too. Each use gets its own copy of the subtree's
-// keys, named `<subtree>#<path of the use>.<key>`, without the hash.
+// reason it cannot be. The result is for compile. A start is held to the mission's interface as a
+// use is to a subtree's, and its arguments are in the place of the ports, as literals: a value that
+// a port refuses is refused here or by compile, before flight. An output that the mission shows is
+// a key of its own, `#found`. Inside a subtree a `$name` is one of its interface ports, one of its
+// own keys or a world key. When a use leaves out an input that has no default, the input it is
+// passed to is left out too. Each use gets its own copy of the subtree's keys, named
+// `<subtree>#<path of the use>.<key>`, without the hash.
 std::expected<TreeDef, std::vector<std::string>> expand(const TreeDef& mission,
                                                         const Library& library,
-                                                        const Registry& registry);
+                                                        const Registry& registry,
+                                                        const Arguments& arguments = {});
+// The same for a reader, before there is a start: a `$name` that is a port of the mission's own
+// interface stays as it is written. Not for compile.
+std::expected<TreeDef, std::vector<std::string>> outline(const TreeDef& mission,
+                                                         const Library& library,
+                                                         const Registry& registry);
 
 // The world: every key the registered Ios declare, telemetry and commands, with its type.
 std::map<std::string, Type, std::less<>> world_keys(const Registry& registry);
