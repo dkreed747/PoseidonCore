@@ -1695,7 +1695,7 @@ TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
   const auto refused = edit(route, {insert, insert}, 1);
   EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_EQ(refused.header().message(),
-            "the keys, ports and paths take more than 4 MiB with subtrees written out\n");
+            "the keys, ports, paths and faults take more than 4 MiB with subtrees written out\n");
   EXPECT_FALSE(refused.live());
   EXPECT_EQ(refused.revision(), 1);
   EXPECT_EQ(tree(route), before);

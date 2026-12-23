@@ -119,7 +119,7 @@ class Expander {
     size_ += name.size() + size;
     if (size_ > kMaxSize) {
       throw std::length_error(
-          "the keys, ports and paths take more than 4 MiB with subtrees written out");
+          "the keys, ports, paths and faults take more than 4 MiB with subtrees written out");
     }
   }
 

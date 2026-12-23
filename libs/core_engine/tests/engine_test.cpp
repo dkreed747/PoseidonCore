@@ -1142,7 +1142,7 @@ TEST_F(EngineTest, TheSizeOfAMissionCountsItsPathsAndTheNamesOfItsKeys) {
     return whole ? "" : whole.error().front();
   };
   const std::string full =
-      "the keys, ports and paths take more than 4 MiB with subtrees written out";
+      "the keys, ports, paths and faults take more than 4 MiB with subtrees written out";
   const TreeDef wide{.name = "0",
                      .keys = {},
                      .root = node("Sequence", {}, std::vector<NodeDef>(9000, node("Any")))};
@@ -1178,7 +1178,7 @@ TEST_F(EngineTest, TheSizeOfAMissionCountsItsFaults) {
     EXPECT_GT(faults.size(), 1000);
     EXPECT_LT(size, kMost + (2 * longest.size()));
     EXPECT_EQ(faults.back(),
-              "the keys, ports and paths take more than 4 MiB with subtrees written out");
+              "the keys, ports, paths and faults take more than 4 MiB with subtrees written out");
   }
 }
 

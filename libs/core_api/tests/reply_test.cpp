@@ -88,19 +88,20 @@ TEST(Limit, HoldsForEveryOperation) {
     const std::size_t most = operation.reply_max();
 
     std::string lines;
-    const std::size_t written = (most / 10) + 1;
+    const std::size_t width = std::max<std::size_t>(9, most / 2000);
+    const std::size_t written = (most / width) + 1;
     for (std::size_t line = 0; line < written; ++line) {
-      lines += std::format("{:09}\n", line);
+      lines += std::format("{:0{}}\n", line, width);
     }
     const Answered refused =
         answered(*reply_with(type, msg::RESULT_CODE_VALIDATION_FAILED, lines), operation);
     EXPECT_LE(refused.size, most);
-    EXPECT_GT(refused.size + 64, most);
+    EXPECT_GT(refused.size + width + 64, most);
     EXPECT_EQ(refused.header.code(), msg::RESULT_CODE_VALIDATION_FAILED);
     const std::string& message = refused.header.message();
     const auto kept = std::ranges::count(message, '\n') - 1;
-    EXPECT_TRUE(message.ends_with(
-        std::format("{:09}\nand {} more\n", kept - 1, static_cast<std::int64_t>(written) - kept)));
+    EXPECT_TRUE(message.ends_with(std::format("{:0{}}\nand {} more\n", kept - 1, width,
+                                              static_cast<std::int64_t>(written) - kept)));
 
     const Answered whole = answered(*reply_with(type, msg::RESULT_CODE_OK, lines), operation);
     EXPECT_LE(whole.size, most);
