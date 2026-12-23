@@ -116,20 +116,11 @@ std::string misnamed(const std::string& name, const Registry& registry) {
 }
 
 MissionLibrary::MissionLibrary(const Registry& registry, const Library& hand_written,
-                               SavedFiles* saved,
+                               SavedState* saved,
                                const std::map<std::string, std::string>& refused_files)
     : registry_{&registry}, saved_{saved} {
   if (saved_ != nullptr) {
-    try {
-      read_names();
-    } catch (const std::exception& error) {
-      names_.clear();
-      unread_ = std::format(
-          "this Core could not read what is saved when it started, so it changes nothing there. "
-          "Start the Core again first: {}",
-          error.what());
-      report_.push_back(std::format("what was saved cannot be read: {}", error.what()));
-    }
+    read_names();
   }
   for (const auto& [name, def] : hand_written) {
     HandWritten& file = hand_written_[name];
@@ -166,10 +157,12 @@ MissionLibrary::MissionLibrary(const Registry& registry, const Library& hand_wri
 }
 
 void MissionLibrary::read_names() {
-  for (auto& [name, record] : saved_->names()) {
+  if (!saved_->unread().empty()) {
+    report_.push_back(saved_->unread());
+  }
+  for (const auto& [name, record] : saved_->names()) {
     if (record) {
-      on_disk_[name] = *record;
-      names_[name].record = *std::move(record);
+      names_[name].record = *record;
     } else {
       Name& known = names_[name];
       known.record.newest_first = {{.hash = ""}};
@@ -180,7 +173,7 @@ void MissionLibrary::read_names() {
       report_.push_back(known.damaged);
     }
   }
-  if (saved_->has_old_library()) {
+  if (!saved_->old_library().empty()) {
     report_.push_back(std::format(
         "{} is from an older Core and is not read. Save again what you want from it, then take the "
         "folder away. Until then a name means its hand-written file, or nothing",
@@ -227,9 +220,11 @@ void MissionLibrary::take(const Library& files, const std::string& name,
   }
   const bool same = was.hash == tree->revision.hash;
   const NameRecord after = with_newest(*tree, NameRecord::From::File, "");
-  if (saved_ != nullptr && (after != before || !saved_->revision(tree->revision.hash))) {
+  if (saved_ != nullptr) {
     try {
-      write(*tree, after);
+      if (after != before || !saved_->revision(tree->revision.hash)) {
+        write(*tree, after);
+      }
     } catch (const std::exception& error) {
       unsaved_[tree->revision.hash] = tree->file;
       report_.push_back(tree->revision.key() + " is not saved: " + error.what());
@@ -259,37 +254,24 @@ NameRecord MissionLibrary::with_newest(const Saved& tree, NameRecord::From from,
   return record;
 }
 
-void MissionLibrary::write(const Saved& tree, const NameRecord& record) {
-  if (!unread_.empty()) {
-    throw NotNow{unread_};
-  }
+void MissionLibrary::write(const Saved& tree, const NameRecord& record,
+                           const std::function<void()>& then) {
   if (const auto known = names_.find(tree.revision.name);
       known != names_.end() && !known->second.damaged.empty()) {
     throw NotNow{known->second.damaged};
   }
-  refuse_if_changed(tree.revision.name);
-  for (const auto& [hash, text] : unsaved_) {
-    saved_->write_revision(hash, text);
-  }
-  unsaved_.clear();
-  saved_->write_revision(tree.revision.hash, tree.file);
   NameRecord with_hashes = record;
   std::erase_if(with_hashes.newest_first,
                 [](const NameRecord::Entry& entry) { return entry.hash.empty(); });
-  saved_->write_name(tree.revision.name, with_hashes);
-  on_disk_[tree.revision.name] = std::move(with_hashes);
-}
-
-void MissionLibrary::refuse_if_changed(const std::string& name) const {
-  const auto now = saved_->name(name);
-  const auto known = on_disk_.find(name);
-  const bool same = known == on_disk_.end() ? !now : now && *now && **now == known->second;
-  if (!same) {
-    throw NotNow{std::format(
-        "what is saved under '{}' has changed on the disk since this Core started. Start the Core "
-        "again first",
-        name)};
-  }
+  std::map<std::string, std::string> revisions = unsaved_;
+  revisions.emplace(tree.revision.hash, tree.file);
+  saved_->save(tree.revision.name, with_hashes, revisions, [this, tree, record, then] {
+    unsaved_.clear();
+    add(tree, record);
+    if (then) {
+      then();
+    }
+  });
 }
 
 void MissionLibrary::add(const Saved& tree, NameRecord record) {
@@ -460,7 +442,8 @@ std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::c
   return Saved{.def = *std::move(read), .file = std::move(file), .revision = revision};
 }
 
-std::expected<Revision, std::vector<std::string>> MissionLibrary::save(std::string_view file) {
+std::expected<Revision, std::vector<std::string>> MissionLibrary::save(
+    std::string_view file, const std::function<void(const Revision&)>& then) {
   auto def = from_yaml(file, registry_->types(), kMaxFile);
   if (!def) {
     return std::unexpected{std::move(def.error())};
@@ -474,16 +457,31 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(std::stri
   const NameRecord record =
       with_newest(*tree, is_the_file ? NameRecord::From::File : NameRecord::From::Client,
                   is_the_file || written == hand_written_.end() ? "" : written->second.hash);
+  const auto done = [then, revision = tree->revision] {
+    if (then) {
+      then(revision);
+    }
+  };
   if (saved_ != nullptr) {
-    write(*tree, record);
+    write(*tree, record, done);
+  } else {
+    add(*tree, record);
+    done();
   }
-  add(*tree, record);
   return tree->revision;
 }
 
+void MissionLibrary::begin_request() {
+  if (saved_ != nullptr) {
+    saved_->begin_request();
+  }
+}
+
+std::string MissionLibrary::changing() const { return saved_ == nullptr ? "" : saved_->changing(); }
+
 std::string MissionLibrary::undeletable(const std::string& name) const {
-  if (!unread_.empty()) {
-    return unread_;
+  if (saved_ != nullptr && !saved_->unread().empty()) {
+    return saved_->unread();
   }
   if (hand_written_.contains(name)) {
     return std::format(
@@ -508,20 +506,23 @@ std::string MissionLibrary::undeletable(const std::string& name) const {
   return "";
 }
 
-bool MissionLibrary::remove(const std::string& name) {
+bool MissionLibrary::remove(const std::string& name, const std::function<void()>& then) {
   if (const std::string why = undeletable(name); !why.empty()) {
     throw NotNow{why};
   }
-  const auto known = names_.find(name);
-  const bool damaged = known != names_.end() && !known->second.damaged.empty();
-  if (saved_ != nullptr && !damaged) {
-    refuse_if_changed(name);
+  const bool known = names_.contains(name);
+  const auto done = [this, name, then] {
+    names_.erase(name);
+    if (then) {
+      then();
+    }
+  };
+  if (saved_ != nullptr) {
+    saved_->remove(name, done);
+  } else {
+    done();
   }
-  if (saved_ != nullptr && known != names_.end()) {
-    saved_->remove_name(name);
-  }
-  on_disk_.erase(name);
-  return names_.erase(name) != 0;
+  return known;
 }
 
 std::string MissionLibrary::gone(const NodeDef& node) const {

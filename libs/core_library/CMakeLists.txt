@@ -9,7 +9,7 @@ target_link_libraries(core_library PUBLIC Poseidon::core_engine PRIVATE Poseidon
   OpenSSL::Crypto)
 
 add_executable(core_library_tests tests/library_test.cpp tests/restart_record_test.cpp
-  tests/saved_files_test.cpp)
+  tests/saved_files_test.cpp tests/saved_state_test.cpp)
 target_link_libraries(core_library_tests PRIVATE Poseidon::core_library Poseidon::core_yaml
   GTest::gtest_main)
 gtest_discover_tests(core_library_tests)

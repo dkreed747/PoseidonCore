@@ -224,7 +224,7 @@ has how every type is written.
 | `libs/forge/` | `libposeidon_forge.so`, the only thing a plugin of the repository links, but for the link `zenoh` |
 | `apps/poseidon-core/` | The runtime executable |
 | `libs/core_engine/` | The engine and the plugin loader |
-| `libs/core_library/` | What outlives the Core. The mission library: revisions, pins, `save` and the files that keep them. The restart record |
+| `libs/core_library/` | What outlives the Core. The mission library: revisions, pins, `save` and the files that keep them. The one owner of the state folder, with the restart record |
 | `libs/core_team/` | The links to other robots, and the frame that crosses them |
 | `plugins/standard/` | The standard decorators, prebuilt into the image |
 | `plugins/example/` | The plugins of the docs site's guide, to copy: the smallest one, a winch with its own Io, and a link. Not in the image |

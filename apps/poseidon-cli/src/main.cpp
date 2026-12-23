@@ -556,9 +556,9 @@ int get_file(Cli& cli, Args args) {
     tree = cli.saved(wanted);
   }
   if (tree.hash().empty()) {
-    throw std::runtime_error("the file of '" + args[0] +
-                             "' does not compile, so it is not saved. " +
-                             "If older revisions are, `poseidon trees --all` has their name@hash");
+    throw std::runtime_error(
+        "'" + args[0] + "' cannot be used, and has no file here. " +
+        "If older revisions have one, `poseidon trees --all` has their name@hash");
   }
   msg::GetSavedTreeRequest request;
   request.set_hash(tree.hash());

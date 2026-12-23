@@ -185,7 +185,7 @@ TEST_F(LibraryTest, SavesNothingThatDoesNotCompile) {
 }
 
 TEST_F(LibraryTest, WhatIsSavedOutlivesTheCore) {
-  SavedFiles store{folder};
+  SavedState store{folder};
   std::vector<Revision> all;
   {
     MissionLibrary library{registry, {}, &store};
@@ -280,7 +280,7 @@ struct GoTo : Action {
 }  // namespace later
 
 TEST_F(LibraryTest, ReadsWhatWasSavedWithOtherPlugins) {
-  SavedFiles store{folder};
+  SavedState store{folder};
   MissionLibrary library{registry, {}, &store};
   const Revision stay = library
                             .save(
@@ -329,7 +329,7 @@ TEST_F(LibraryTest, SavesASubtreeThatPassesAnOptionalInputToAPortThatNeedsAValue
 
 // The files are named so that the mission comes before the subtree it uses.
 TEST_F(LibraryTest, ANameMeansItsFileWhileThereIsOne) {
-  SavedFiles store{folder};
+  SavedState store{folder};
   const std::string trip = mission("Atrip", kUse);
   std::vector<Revision> old;
   {
@@ -364,7 +364,7 @@ TEST_F(LibraryTest, ANameMeansItsFileWhileThereIsOne) {
 
 // Else the name would mean the revision of the start before, and the mission grow with each start.
 TEST_F(LibraryTest, AFileThatUsesItselfIsRefusedWhateverWasSavedBefore) {
-  SavedFiles store{folder};
+  SavedState store{folder};
   const std::string leg_there = "{ type: GoTo, ports: { to: {} } }";
   const auto tree = [&leg_there](const std::string& name, const std::string& uses) {
     return mission(name, "type: Sequence, children: [" + leg_there + ", { type: " + uses + " }]");
@@ -392,7 +392,7 @@ TEST_F(LibraryTest, AFileThatUsesItselfIsRefusedWhateverWasSavedBefore) {
 // `save` is how a client changes a mission that has a file. The file is the older one, until
 // someone changes it.
 TEST_F(LibraryTest, WhatIsSavedOverAFileStaysTheNewestUntilTheFileChanges) {
-  SavedFiles store{folder};
+  SavedState store{folder};
   const auto put_there =
       files({leg("1"), mission("Atrip", kUse), mission("slip", "type: Nowhere")});
   MissionLibrary library{registry, put_there, &store};
@@ -441,7 +441,7 @@ TEST_F(LibraryTest, WhatIsSavedOverAFileStaysTheNewestUntilTheFileChanges) {
 
 // The first error says too little: the file may have changed anywhere else.
 TEST_F(LibraryTest, WhatIsSavedOverABrokenFileStaysTheNewestUntilAnythingInItChanges) {
-  SavedFiles store{folder};
+  SavedState store{folder};
   const auto broken = [](const std::string& text) {
     return Library{{"trip", TreeDef{.name = "trip",
                                     .keys = {},
@@ -461,7 +461,7 @@ TEST_F(LibraryTest, WhatIsSavedOverABrokenFileStaysTheNewestUntilAnythingInItCha
 }
 
 TEST_F(LibraryTest, ANameGoesWithItsFileAndItsRevisionsStay) {
-  SavedFiles store{folder};
+  SavedState store{folder};
   const auto both = files({leg("1"), mission("trip", kUse)});
   const std::vector<Revision> all = MissionLibrary{registry, both, &store}.list();
   ASSERT_EQ(all.size(), 2);
@@ -502,7 +502,7 @@ TEST_F(LibraryTest, ANameGoesWithItsFileAndItsRevisionsStay) {
 
 // `save` of what `get` of the file's own mission gives, to drop its edits.
 TEST_F(LibraryTest, SavingWhatTheFileHoldsLeavesTheNameToTheFile) {
-  SavedFiles store{folder};
+  SavedState store{folder};
   const auto both = files({leg("1"), mission("trip", kUse)});
   MissionLibrary library{registry, both, &store};
   const Revision trip = library.list()[1];
@@ -513,7 +513,7 @@ TEST_F(LibraryTest, SavingWhatTheFileHoldsLeavesTheNameToTheFile) {
 }
 
 TEST_F(LibraryTest, ADeleteTakesTheNameAndWhatIsPinnedToItsRevisionsStillFlies) {
-  SavedFiles store{folder};
+  SavedState store{folder};
   MissionLibrary library{registry, {}, &store};
   EXPECT_FALSE(library.remove("Leg"));
   const Revision slow = library.save(leg("1")).value();
@@ -537,7 +537,7 @@ TEST_F(LibraryTest, ADeleteTakesTheNameAndWhatIsPinnedToItsRevisionsStillFlies) 
 }
 
 TEST_F(LibraryTest, ANameWhoseNewestRevisionCannotBeUsedMeansNoOlderOne) {
-  SavedFiles store{folder};
+  SavedState store{folder};
   MissionLibrary library{registry, {}, &store};
   const Revision slow = library.save(leg("1")).value();
   const Revision trip = library.save(mission("trip", kUse)).value();
@@ -560,7 +560,7 @@ TEST_F(LibraryTest, ANameWhoseNewestRevisionCannotBeUsedMeansNoOlderOne) {
 
 TEST_F(LibraryTest, FliesTheFilesWhenWhatIsSavedCannotBeRead) {
   std::ofstream{folder / "names"} << "no folder";
-  SavedFiles store{folder};
+  SavedState store{folder};
   MissionLibrary library{registry, files({leg("1")}), &store};
   EXPECT_EQ(library.list().size(), 1);
   EXPECT_NE(library.find("Leg"), nullptr);
@@ -571,9 +571,10 @@ TEST_F(LibraryTest, FliesTheFilesWhenWhatIsSavedCannotBeRead) {
 }
 
 TEST_F(LibraryTest, ADamagedNameIsLeftAloneUntilItIsDeleted) {
-  SavedFiles store{folder};
-  const Revision slow = MissionLibrary{registry, {}, &store}.save(leg("1")).value();
+  SavedState before{folder};
+  const Revision slow = MissionLibrary{registry, {}, &before}.save(leg("1")).value();
   std::ofstream{folder / "names" / "Leg"} << "from client\nsubtree 12";
+  SavedState store{folder};
   {
     MissionLibrary flown{registry, files({leg("2")}), &store};
     EXPECT_NE(flown.find("Leg"), nullptr);
@@ -591,18 +592,20 @@ TEST_F(LibraryTest, ADamagedNameIsLeftAloneUntilItIsDeleted) {
 }
 
 TEST_F(LibraryTest, ChangesNothingThatItDidNotSeeAtTheStart) {
-  SavedFiles store{folder};
+  SavedState store{folder};
   MissionLibrary late{registry, {}, &store};
-  const Revision slow = MissionLibrary{registry, {}, &store}.save(leg("1")).value();
+  SavedState other{folder};
+  const Revision slow = MissionLibrary{registry, {}, &other}.save(leg("1")).value();
   EXPECT_THROW(refusal(late, leg("2")), NotNow);
   EXPECT_THROW(late.remove("Leg"), NotNow);
-  EXPECT_EQ((MissionLibrary{registry, {}, &store}.list()), std::vector{slow});
+  SavedState again{folder};
+  EXPECT_EQ((MissionLibrary{registry, {}, &again}.list()), std::vector{slow});
 }
 
 TEST_F(LibraryTest, AFullDiskRefusesASaveAndNothingChanges) {
-  SavedFiles store{folder};
+  SavedState store{folder};
   const Revision slow = MissionLibrary{registry, {}, &store}.save(leg("1")).value();
-  SavedFiles full{folder, std::filesystem::space(folder).capacity + 1};
+  SavedState full{folder, std::chrono::minutes{1}, std::filesystem::space(folder).capacity + 1};
   MissionLibrary library{registry, files({mission("hop", "type: GoTo, ports: { to: {} }")}), &full};
   EXPECT_NE(library.find("hop"), nullptr);
   ASSERT_EQ(library.report().size(), 1);
@@ -616,20 +619,21 @@ TEST_F(LibraryTest, AFullDiskRefusesASaveAndNothingChanges) {
 TEST_F(LibraryTest, SaysThatTheFolderOfAnOlderCoreIsNotReadWhileItIsThere) {
   const std::filesystem::path old = folder / "library";
   std::filesystem::create_directory(old);
-  SavedFiles store{folder};
+  SavedState store{folder};
   MissionLibrary library{registry, {}, &store};
   ASSERT_EQ(library.report().size(), 1);
   EXPECT_TRUE(library.report()[0].starts_with(old.string() + " is from an older Core"));
   const Revision slow = library.save(leg("1")).value();
   std::filesystem::remove(old);
   std::filesystem::create_directory_symlink("library", old);
-  const MissionLibrary next{registry, {}, &store};
+  SavedState again{folder};
+  const MissionLibrary next{registry, {}, &again};
   EXPECT_TRUE(next.report().empty());
   EXPECT_EQ(next.list(), std::vector{slow});
 }
 
 TEST_F(LibraryTest, ListsWhatANodeMayUseWithoutReadingAMissionAndStopsInTime) {
-  SavedFiles store{folder};
+  SavedState store{folder};
   {
     MissionLibrary library{registry, {}, &store};
     EXPECT_TRUE(library.save(leg("1")));
@@ -645,7 +649,7 @@ TEST_F(LibraryTest, ListsWhatANodeMayUseWithoutReadingAMissionAndStopsInTime) {
 }
 
 TEST_F(LibraryTest, AStartReadsNoRevision) {
-  SavedFiles store{folder};
+  SavedState store{folder};
   std::vector<Revision> legs;
   {
     MissionLibrary library{registry, {}, &store};
@@ -681,7 +685,7 @@ struct MissingPluginTest : LibraryTest {
            ", ports: { to: {} } }\n";
   }
   Registry plugged;
-  SavedFiles store{folder};
+  SavedState store{folder};
 };
 
 TEST_F(MissingPluginTest, ASavedMissionIsWholeAgainOnceThePluginIsBack) {

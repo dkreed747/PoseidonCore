@@ -124,6 +124,16 @@ void Trees::file(const msg::GetSavedTreeRequest& request, msg::GetSavedTreeReply
   }
 }
 
+void Trees::refuse_during_its_save(std::uint32_t library_id) const {
+  const std::string& name = saved_.at(library_id - 1).tree.name;
+  if (library_->changing() == name) {
+    throw NotNow{std::format(
+        "a save or delete of '{}' is not over, as the disk of the 'state' folder does not "
+        "answer in time. Nothing changed: try again later",
+        name)};
+  }
+}
+
 void Trees::save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply,
                  std::uint32_t flying) {
   if (!library_->keeps()) {
@@ -132,10 +142,12 @@ void Trees::save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply,
     return;
   }
   try {
-    if (const auto tree = library_->save(request.file())) {
-      if (const std::uint32_t known = library_id(*tree); known != flying) {
+    const auto drop_edits = [this, flying](const Revision& saved) {
+      if (const std::uint32_t known = library_id(saved); known != flying) {
         drafts_.erase(known);
       }
+    };
+    if (const auto tree = library_->save(request.file(), drop_edits)) {
       show(*reply.mutable_tree(), *tree);
     } else {
       invalid(*reply.mutable_header(), tree.error());
@@ -160,7 +172,14 @@ void Trees::erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& r
   msg::ListSavedTreesReply before;
   list({}, before);
   try {
-    if (!library_->remove(name)) {
+    const auto drop_edits = [this, name] {
+      for (std::size_t tree = 0; tree < saved_.size(); ++tree) {
+        if (saved_[tree].tree.name == name) {
+          drafts_.erase(static_cast<std::uint32_t>(tree + 1));
+        }
+      }
+    };
+    if (!library_->remove(name, drop_edits)) {
       refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_FOUND,
              "no saved tree has the name '" + name + "'. A delete takes a bare name");
       return;
@@ -168,7 +187,6 @@ void Trees::erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& r
     for (const msg::SavedTree& tree : before.trees()) {
       if (tree.name() == name) {
         *reply.add_deleted() = tree;
-        drafts_.erase(tree.library_id());
       }
     }
   } catch (const NotNow& error) {
@@ -232,6 +250,9 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
   auto mission = draft(request.library_id(), *reply.mutable_header());
   if (!mission) {
     return std::nullopt;
+  }
+  if (request.library_id() != flying) {
+    refuse_during_its_save(request.library_id());
   }
   reply.set_revision(mission->revision);  // unless the edit applies: also the one to read
   if (request.base_revision() != mission->revision) {
