@@ -295,10 +295,13 @@ flowchart LR
   `poseidon_core_makes_a_slow_fallback_tree_on_a_hung_disk`,
   `RestartTest.FliesTheFallbackTreeWhileTheDiskHangs`,
   `RestartTest.FliesTheFallbackTreeAtEachRestartWhileTheDiskRefusesTheCount`
-- After a restart the fallback tree waits for the telemetry that its required inputs read, 10 s at
-  most. A stop ends the wait. `EngineTest.NamesTheTelemetryATreeRequiresThatHasNoValue`,
+- After a restart the engine holds the fallback tree until it has the telemetry that its required
+  inputs read, 10 s at most. Then it starts without, and a fault names what is missing. A stop ends
+  the wait. `EngineTest.NamesTheTelemetryATreeRequiresThatHasNoValue`,
   `LateTest.TheFallbackTreeWaitsForTheTelemetryItReadsAndForNoOther`,
-  `LateForTwoTest.NamesTheTelemetryThatIsMissingNowAndReportsOneFault`,
+  `LateForTwoTest.NamesAllTheTelemetryThatIsMissing`,
+  `ResumeTest.WaitsForTheTelemetryItNeedsTenSecondsAtMost`,
+  `ResumeTest.TelemetryThatArrivesDuringATickEndsTheWaitAtTheNext`,
   `LateTest.TheFallbackTreeFliesWithoutTelemetryAtTheEndOfTheWait`,
   `LateTest.AStopEndsTheWaitForTelemetry`
 - A stop is taken from any client, always.
