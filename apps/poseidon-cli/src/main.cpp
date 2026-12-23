@@ -32,6 +32,7 @@
 #include <variant>
 #include <vector>
 
+#include "poseidon/core/engine/columns.hpp"
 #include "poseidon/core/engine/terminal.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/yaml.hpp"
@@ -512,21 +513,25 @@ struct Watcher {
   Sampling::Clock::time_point next_look;
 };
 
+void give(const zenoh::Sample& sample, auto& follower) {
+  const std::string payload = sample.get_payload().as_string();
+  msg::Summary summary;
+  msg::ChangeEventBatch batch;
+  if (!sample.get_keyexpr().as_string_view().ends_with("events")) {
+    if (summary.ParseFromString(payload)) {
+      follower.take(std::move(summary));
+    }
+  } else if (batch.ParseFromString(payload) && batch.events_size() > 0) {
+    follower.take(batch);
+  }
+}
+
 int follow(const Client::Feed& feed, Watcher watcher) {
   while (!watcher.ended) {
     std::cout << std::flush;
     const zenoh::Sample sample =
         next(feed, watcher.until != Until::Killed, [&watcher] { watcher.look(); });
-    const std::string payload = sample.get_payload().as_string();
-    msg::Summary summary;
-    msg::ChangeEventBatch batch;
-    if (!sample.get_keyexpr().as_string_view().ends_with("events")) {
-      if (summary.ParseFromString(payload)) {
-        watcher.take(std::move(summary));
-      }
-    } else if (batch.ParseFromString(payload) && batch.events_size() > 0) {
-      watcher.take(batch);
-    }
+    give(sample, watcher);
   }
   return watcher.ended == msg::MISSION_STATE_SUCCEEDED ? 0 : 1;
 }
@@ -842,6 +847,137 @@ int read(Cli& cli, Args args) {
   return 0;
 }
 
+struct Flown {
+  void take(const msg::ChangeEventBatch& batch) {
+    for (const msg::ChangeEvent& event : batch.events()) {
+      if (event.has_mission() && !over) {
+        take(event.mission(), batch.boot());
+      }
+    }
+  }
+  void take(const msg::MissionChanged& mission, std::uint32_t boot) {
+    if (mission.cause() == msg::MISSION_CAUSE_EDITED) {
+      return;
+    }
+    if (mission.state() == msg::MISSION_STATE_RUNNING) {
+      over = begun_in.has_value();
+      begun_in = begun_in.value_or(boot);
+    } else if (begun_in) {
+      outcome = mission.state();
+      over = outcome != msg::MISSION_STATE_FAILED;
+    }
+  }
+  void take(const msg::Summary& now) {
+    const bool running = now.state() == msg::MISSION_STATE_RUNNING;
+    const bool flies = running || now.fallback_active();
+    if (over || (!flies && !begun_in)) {
+      return;
+    }
+    begun_in = begun_in.value_or(now.boot());
+    if (!flies) {
+      outcome = now.state();
+    }
+    over = !flies || (running && begun_in != now.boot());
+  }
+  const std::string& behavior_in(Cli& cli, const msg::Summary& now) {
+    const bool fallback = now.fallback_active();
+    const std::tuple tree{fallback, now.library_id(), now.revision()};
+    if (typed != tree) {
+      types.clear();
+      if (!fallback) {
+        add_types(get(cli, now.library_id()).root(), "", types);
+      }
+      typed = tree;
+    }
+    if (const std::string& node = now.active_node(); !node.empty()) {
+      const auto type = types.find(node);
+      behavior =
+          std::format("{},{},{}", fallback ? "fallback" : "mission", node,
+                      type == types.end() ? "" : type->second.substr(type->second.rfind('/') + 1));
+    }
+    return behavior;
+  }
+
+  std::optional<std::uint32_t> begun_in;
+  bool over = false;
+  msg::MissionState outcome = msg::MISSION_STATE_UNSPECIFIED;
+  std::optional<std::tuple<bool, std::uint32_t, std::uint32_t>> typed;
+  Types types;
+  std::string behavior = ",,";
+};
+
+void take_all(const Client::Feed& feed, Flown& flown) {
+  for (auto got = feed.handler().try_recv(); std::holds_alternative<zenoh::Sample>(got);
+       got = feed.handler().try_recv()) {
+    give(std::get<zenoh::Sample>(got), flown);
+  }
+}
+
+std::string cells(Values& values) {
+  std::string all;
+  const msg::ReadKeysReply now = values.now();
+  for (const msg::KeyValue& sent : now.values()) {
+    const auto value = values.value(sent);
+    all += poseidon::csv_cells_after_comma(values.type(sent.key()), value ? &*value : nullptr);
+  }
+  return all;
+}
+
+void put(const std::string& row) {
+  if (!(std::cout << row << '\n' << std::flush)) {
+    throw std::runtime_error("cannot write the track");
+  }
+}
+
+int track(Cli& cli, Args args) {
+  using Clock = Sampling::Clock;
+  const Sampling sampling{args};
+  if (sampling.keys.empty()) {
+    throw std::runtime_error("a track needs a key. `poseidon keys` lists them");
+  }
+  const Client::Feed feed = cli.client.subscribe(cli.core() + "status/*");
+  Values values{cli, sampling.keys};
+  std::string columns;
+  for (const std::string& key : sampling.keys) {
+    columns += poseidon::csv_columns_after_comma(key, values.type(key));
+  }
+  put("time" + columns + ",tree,node,behavior");
+  Flown flown;
+  while (!flown.begun_in) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    take_all(feed, flown);
+  }
+  const auto begin = Clock::now();
+  std::string trouble;
+  for (auto next = begin; !flown.over; take_all(feed, flown)) {
+    if (Clock::now() < next) {
+      std::this_thread::sleep_for(std::chrono::milliseconds{20});
+      continue;
+    }
+    const std::chrono::duration<double> time = Clock::now() - begin;
+    next = std::max(next + sampling.every, Clock::now());
+    std::string row;
+    try {
+      const auto state = cli.call_once<msg::GetMissionStateReply>("execution/state",
+                                                                  msg::GetMissionStateRequest{});
+      take_all(feed, flown);
+      flown.take(state.summary());
+      row = std::format("{:.2f}{},{}", time.count(), cells(values),
+                        flown.behavior_in(cli, state.summary()));
+      trouble.clear();
+    } catch (const std::runtime_error& error) {
+      if (std::exchange(trouble, error.what()) != error.what()) {
+        std::cerr << "poseidon: the track has a gap: " << error.what() << '\n';
+      }
+    }
+    take_all(feed, flown);
+    if (!row.empty() && !flown.over) {
+      put(row);
+    }
+  }
+  return flown.outcome == msg::MISSION_STATE_SUCCEEDED ? 0 : 1;
+}
+
 std::string hint(std::string_view text, const Type& type, std::string_view port) {
   if (text.starts_with('{') != text.ends_with('}') ||
       text.starts_with('[') != text.ends_with(']')) {
@@ -1145,6 +1281,9 @@ constexpr std::array kCommands{
             "follows the summary and the change events until killed. With keys, also what they\n"
             "                          hold, once a second or as often as --every says"},
     Command{"keys", keys, "lists the vehicle's telemetry and commands, each a key with its type"},
+    Command{"track <key>... [--every=seconds]", track,
+            "writes the flight as CSV to its end, or that of the next mission: a row a second, or\n"
+            "                          every --every, with what the keys hold and the behavior"},
     Command{"read [key]...", read, "prints what these keys hold now, or all of them"},
     Command{"tree <mission>", tree,
             "prints a saved mission: its revision, and each node by its path"},

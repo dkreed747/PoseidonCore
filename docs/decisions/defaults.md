@@ -45,7 +45,7 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| The largest reply of each operation | 16 MiB for what grows with the library, which has no limit of its own: the node catalog, the list and a delete. That is 256 saved trees whose interfaces are as large as a save may be, or some 140,000 revisions. 8 MiB for a tree, the mission's state and the values of keys, 1 MiB for the types, the keys and a file, 128 KiB for an edit, 64 KiB for a save and a start, 256 or 512 bytes for the rest | One limit for all, or pages for the long ones |
+| The largest reply of each operation | 16 MiB for what grows with the library, which has no limit of its own: the node catalog, the list and a delete. That is 256 saved trees whose interfaces are as large as a save may be, or some 140,000 revisions. As much for the record of a failure. 8 MiB for a tree, the mission's state and the values of keys, 1 MiB for the types, the keys and a file, 128 KiB for an edit, 64 KiB for a save and a start, 256 or 512 bytes for the rest | One limit for all, or pages for the long ones |
 | What the refusal of an unknown port lists (#467) | The ports that a mission gives, by name, and how many more default to a key: `no port 'levl', only: target, yaw, radius, speed, level, and 9 that default to a key`. All unknown ports of a node are on one line, and a start says the same of its inputs | Every port by name: 14 for that node, and the one looked for is among nine that a mission seldom gives |
 
 ## Values of keys
@@ -81,6 +81,7 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | --- | --- | --- |
 | How much memory the record of a failed mission may take | 32 MiB as counted, up to 41 MB of memory as measured, and as much again for the mission that flies. A robot with 100 keys keeps its whole minute in 22 MB (ADR 0022, row 14c) | Less, and a shorter record where values are large, or a setting under `core:` |
 | Whether a fallback tree that fails is recorded too | No. The record of the mission before it stays. A fallback tree that flies because the Core restarted has none before it, so if it fails there is no record at all (ADR 0022, row 14b) | A second record beside the first |
+| Who may read the record | Anyone who reaches the Core, as every other read | Only who the authority file lists |
 
 ## Vehicles and behaviors
 
