@@ -7,11 +7,13 @@
 #include <vector>
 
 #include "poseidon/triton/v1/triton.pb.h"
+#include "poseidon/triton/values.hpp"
 
 namespace poseidon::api {
 namespace msg = triton::v1;
 
-std::string as_utf8(std::string text);
+using triton::as_utf8;
+using triton::is_utf8;
 
 inline void refuse(msg::ReplyHeader& header, msg::ResultCode code, const std::string& message) {
   header.set_code(code);

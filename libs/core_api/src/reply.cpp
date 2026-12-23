@@ -9,8 +9,6 @@
 #include <string_view>
 #include <utility>
 
-#include "poseidon/core/engine/utf8.hpp"
-
 namespace poseidon::api {
 namespace {
 constexpr std::size_t kLeastMessage = 128;
@@ -39,13 +37,6 @@ std::string shortened(std::string_view text, std::size_t most) {
   return std::format("{}and {} more\n", kept, lines);
 }
 }  // namespace
-
-std::string as_utf8(std::string text) {
-  if (!is_utf8(text)) {
-    std::ranges::replace_if(text, [](unsigned char byte) { return byte >= 0x80; }, '?');
-  }
-  return text;
-}
 
 std::string bytes_within_limit(const google::protobuf::Message& reply,
                                const msg::Operation& operation) {

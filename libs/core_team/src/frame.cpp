@@ -1,6 +1,7 @@
 #include "poseidon/core/team/frame.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -106,13 +107,17 @@ double limit_of(std::uint8_t code) {
 
 std::size_t size(const Item& item, bool last) { return body(item).size() + (last ? 1 : 2); }
 
+constexpr unsigned kFrameLinkShift = 6;
+constexpr std::uint8_t kVersionBits = 0x3f;
+
 Bytes encode(const Frame& frame) {
-  if (!is_robot(frame.sender) ||
+  if (!is_robot(frame.sender) || frame.link > kMostLink ||
       !std::ranges::all_of(frame.items, [](const Item& item) { return in_range(item); })) {
     throw std::invalid_argument("a frame has a number out of its range");
   }
   Writer out;
-  out.put(kVersion, frame.sender, frame.count);
+  out.put(static_cast<std::uint8_t>((frame.link << kFrameLinkShift) | kVersion), frame.sender,
+          frame.count);
   for (const Item& item : frame.items) {
     const bool last = &item == &frame.items.back();
     const Bytes rest = body(item);
@@ -134,9 +139,10 @@ std::optional<Frame> decode(std::span<const std::byte> bytes) {
   std::uint8_t version = 0;
   Frame frame;
   from.get(version, frame.sender, frame.count);
-  if (!from.good() || version != kVersion || !is_robot(frame.sender)) {
+  if (!from.good() || (version & kVersionBits) != kVersion || !is_robot(frame.sender)) {
     return std::nullopt;
   }
+  frame.link = version >> kFrameLinkShift;
   bool last = from.left() == 0;
   while (!last) {
     std::uint8_t kind = 0;
@@ -186,29 +192,69 @@ std::vector<Item> split(const Item& item, std::size_t room) {
 constexpr std::uint8_t kMostCost = 15;
 // The robots up to here are in the beacon's bits, and the others after them.
 constexpr std::uint8_t kInBits = 16;
+constexpr std::uint8_t kHasLinks = 0x80;
+constexpr unsigned kEarLinkShift = 4;
+
+namespace {
+template <unsigned Width>
+void put_packed(Writer& out, const std::vector<std::uint8_t>& numbers) {
+  std::uint8_t byte = 0;
+  unsigned free = 8;
+  for (const std::uint8_t number : numbers) {
+    free -= Width;
+    byte |= static_cast<std::uint8_t>(number << free);
+    if (free == 0) {
+      out.put(std::exchange(byte, 0));
+      free = 8;
+    }
+  }
+  if (free < 8) {
+    out.put(byte);
+  }
+}
+
+template <unsigned Width>
+std::vector<std::uint8_t> get_packed(Reader& from, std::size_t count) {
+  std::vector<std::uint8_t> numbers;
+  std::uint8_t byte = 0;
+  while (numbers.size() < count) {
+    if (numbers.size() % (8 / Width) == 0) {
+      from.get(byte);
+    }
+    numbers.push_back(byte >> (8 - Width));
+    byte = static_cast<std::uint8_t>(byte << Width);
+  }
+  return numbers;
+}
+}  // namespace
 
 Bytes encode(const Beacon& beacon) {
-  Writer out;
-  out.put(beacon.mission, beacon.holder, static_cast<std::uint8_t>(beacon.id >> 16U),
-          static_cast<std::uint16_t>(beacon.id));
   std::uint16_t bits = 0;
-  std::vector<std::uint8_t> halves;
+  std::vector<std::uint8_t> costs;
+  std::vector<std::uint8_t> links;
   Writer others;
-  for (const auto& [robot, cost] : beacon.hears) {
-    if (!is_robot(robot) || cost > kMostCost) {
-      throw std::invalid_argument("a beacon has a robot or a cost out of its range");
+  for (const auto& [robot, ear] : beacon.hears) {
+    if (!is_robot(robot) || ear.cost > kMostCost || ear.link > kMostLink) {
+      throw std::invalid_argument("a beacon has a robot, a cost or a link out of its range");
     }
     if (robot <= kInBits) {
       bits |= static_cast<std::uint16_t>(1U << (robot - 1U));
-      halves.push_back(cost);
+      costs.push_back(ear.cost);
+      links.push_back(ear.link);
     } else {
-      others.put(robot, cost);
+      others.put(robot, static_cast<std::uint8_t>((ear.link << kEarLinkShift) | ear.cost));
     }
   }
-  out.put(bits);
-  halves.resize(halves.size() + (halves.size() % 2));
-  for (std::size_t at = 0; at < halves.size(); at += 2) {
-    out.put(static_cast<std::uint8_t>((halves[at] << 4U) | halves[at + 1]));
+  if (beacon.mission >= kHasLinks) {
+    throw std::invalid_argument("a beacon has a mission state out of its range");
+  }
+  const bool has_links = std::ranges::any_of(links, [](std::uint8_t link) { return link != 0; });
+  Writer out;
+  out.put(static_cast<std::uint8_t>(beacon.mission | (has_links ? kHasLinks : 0)), beacon.holder,
+          static_cast<std::uint8_t>(beacon.id >> 16U), static_cast<std::uint16_t>(beacon.id), bits);
+  put_packed<4>(out, costs);
+  if (has_links) {
+    put_packed<2>(out, links);
   }
   out.put(others.take());
   return out.take();
@@ -222,23 +268,25 @@ std::optional<Beacon> decode_beacon(std::span<const std::byte> bytes) {
   std::uint16_t bits = 0;
   from.get(beacon.mission, beacon.holder, high, low, bits);
   beacon.id = (std::uint32_t{high} << 16U) | low;
-  std::uint8_t pair = 0;
-  bool second = false;
+  const auto count = static_cast<std::size_t>(std::popcount(bits));
+  const auto costs = get_packed<4>(from, count);
+  const bool has_links = (beacon.mission & kHasLinks) != 0;
+  beacon.mission &= static_cast<std::uint8_t>(~kHasLinks);
+  const auto links = has_links ? get_packed<2>(from, count) : std::vector<std::uint8_t>(count);
   for (std::uint8_t robot = 1; robot <= kInBits; ++robot) {
     if (((bits >> (robot - 1U)) & 1U) != 0) {
-      if (!second) {
-        from.get(pair);
-      }
-      beacon.hears[robot] = second ? pair & 0x0fU : pair >> 4U;
-      second = !second;
+      const std::size_t place = beacon.hears.size();
+      beacon.hears[robot] = {.cost = costs.at(place), .link = links.at(place)};
     }
   }
   while (from.good() && from.left() > 0) {
     std::uint8_t robot = 0;
-    std::uint8_t cost = 0;
-    from.get(robot, cost);
-    if (robot <= kInBits || !is_robot(robot) || cost > kMostCost ||
-        !beacon.hears.emplace(robot, cost).second) {
+    std::uint8_t both = 0;
+    from.get(robot, both);
+    const Ear ear{.cost = static_cast<std::uint8_t>(both & kMostCost),
+                  .link = static_cast<std::uint8_t>(both >> kEarLinkShift)};
+    if (robot <= kInBits || !is_robot(robot) || ear.link > kMostLink ||
+        !beacon.hears.emplace(robot, ear).second) {
       return std::nullopt;
     }
   }

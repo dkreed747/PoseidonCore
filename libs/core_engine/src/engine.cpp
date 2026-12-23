@@ -10,7 +10,6 @@
 #include <utility>
 
 #include "poseidon/core/engine/composite.hpp"
-#include "poseidon/core/engine/utf8.hpp"
 
 namespace poseidon {
 namespace {

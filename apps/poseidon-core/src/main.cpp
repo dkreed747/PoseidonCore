@@ -867,7 +867,7 @@ void serve(const Registry& loaded, const Library& library,
         engine.fault(what);
       }
     }
-    api.publish(now, happened);
+    api.publish(now, happened, engine.world_in_order_of_declared_keys());
     if (std::exchange(started, true)) {
       clock.skip_missed(engine);
     } else {

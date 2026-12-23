@@ -179,6 +179,37 @@ message ListTypesReply {
   repeated TypeDescriptor types = 2;
   fixed64 type_table_hash = 3;  // the same hash, of every description, each ended by a line feed
 }
+
+// catalog/keys: every key that this Core's vehicle has: its telemetry, and the commands that a
+// mission gives it. The list is the same until the Core restarts. A mission's own keys are not in
+// it.
+message ListKeysRequest {
+  option (operation) = {
+    key: "catalog/keys"
+    request_max: 256
+    reply_max: 1048576
+  };
+  RequestHeader header = 1;
+}
+enum KeyRole {
+  KEY_ROLE_UNSPECIFIED = 0;
+  KEY_ROLE_TELEMETRY = 1;
+  KEY_ROLE_COMMAND = 2;
+}
+message KeySpec {
+  string name = 1;
+  TypeRef type = 2;
+  KeyRole role = 3;
+  string description = 4;
+  // How long a value holds after it was written. Left out: until the next.
+  optional uint64 max_age_ms = 5;
+  bool shared = 6;  // the other robots of the team get its values
+}
+message ListKeysReply {
+  ReplyHeader header = 1;
+  repeated KeySpec keys = 2;
+}
+
 message PortSpec {
   string name = 1;
   PortDirection direction = 2;
@@ -351,6 +382,38 @@ message PortBinding {
     string key = 3;  // a blackboard key, without the `$`
   }
 }
+
+// blackboard/read: what the vehicle's keys hold, all of them as one tick left them. The Core sends
+// no value unasked. So a client that follows a key asks again, as often as it needs the value and
+// its link can carry it. More often than ten times a second gives nothing new. NOT_FOUND names a
+// key that is not in catalog/keys, and UNSUPPORTED the one with which the values are too large for
+// one reply: ask for fewer at a time.
+message ReadKeysRequest {
+  option (operation) = {
+    key: "blackboard/read"
+    request_max: 8192
+    reply_max: 8388608
+  };
+  RequestHeader header = 1;
+  repeated string keys = 2;  // None: every key
+}
+message KeyValue {
+  string key = 1;
+  // By the key's type in catalog/keys. Left out: the key has no value now, and a node would find
+  // none either. It never had one, the last is older than `max_age_ms`, or nobody gives that
+  // command. That is not the same as a value that holds nothing, an empty optional.
+  Value value = 2;
+  // Since it was last written, up to that tick, also if that value is too old by now. Left out: it
+  // was never written, or it is a command that has ended.
+  optional uint64 age_ms = 3;
+}
+message ReadKeysReply {
+  ReplyHeader header = 1;
+  uint32 boot = 2;               // with another one, ask catalog/keys again
+  uint64 tick = 3;               // as ChangeEventBatch counts them
+  repeated KeyValue values = 4;  // in the order asked, or that of catalog/keys
+}
+
 // tree/get: a saved mission as the Core starts it, with every edit since boot. A node that uses a
 // subtree has the ports the mission binds, and one child: the root of the subtree, with the values
 // of those ports in their places. A literal is as its port holds it: every field, defaults filled.
