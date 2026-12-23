@@ -133,13 +133,34 @@ replaced like any other:
 | --- | --- |
 | 0, the beacon | Mission state 1, holder 1, a check of the full ID 3, who it hears 2, half a byte for each cost: 15 at the most, 26 bytes with all headers. A robot numbered above 16 is added with 2 bytes, number and cost, and a frame that has one is split if it must be |
 | 1, what it reads | 6 bytes for each topic: the two hashes |
-| 2, who it is | Full ID, name, role, and a 4-byte check of its authority file |
-| 3, its topics | 9 bytes each: number, the two hashes, weight, max age |
+| 2, who it is | Full ID 16, a check of its authority file 4, the length of its name 1, the name, and the role to the end. The name has 1 to 64 bytes and the role up to 64, with no control character |
+| 3, its topics | 9 bytes each: number 1, hash of the name 4, hash of the type 2, weight 1, max age 1, coded as the time that a command is of use. A number is there once |
 | 4 to 255 | Its shared topics |
 
 - **D** A slow link carries at most 16 robots, with the numbers 1 to 16.
 - A robot has a number from 1 to 254, set in its platform file, and 0 stands for nobody. Two robots with one number are noticed by the check of the ID. Such a number then takes a stop, which both obey, and no other command.
 - An operator has a number from 1 to 254 in the authority file, the same in every robot's. 0 is one that is not listed, who can still stop.
+
+The content of a shared topic is its value, in the order of its type and big-endian:
+
+| Type | Bytes |
+| --- | --- |
+| bool | 1: 0 or 1 |
+| int, float, time, duration | 8. A time is nanoseconds since 1970, a duration nanoseconds |
+| string | Length 4, then its bytes |
+| id | 16 |
+| optional | 1: 0, or 1 and then the value |
+| list | How many 4, then each |
+| struct | Its fields, without their names |
+| enum | The place of its symbol 2, from 0 |
+
+The hash of a name is FNV-1a with 32 bits. That of a type is Forge's `type_hash`, its four parts of 16
+bits combined by exclusive or. So a field that is renamed, added, moved or given another default makes
+another type, and so do an enum's symbols in another order. A narrower integer does not: a number that
+is too large for it is no value there.
+
+A number is as exact as on its own robot. The 8 bytes for a position in the table above need a hint in
+the type, for which #51 is the place.
 
 ## What sound costs
 
