@@ -461,6 +461,24 @@ add_test(NAME poseidon_core_refuses_a_bad_mission
   COMMAND poseidon-core ${demo}/platform.yaml track.csv)
 add_test(NAME poseidon_core_flies_the_demo_home
   COMMAND poseidon-core ${demo}/mission.yaml fault.csv ${demo}/fault.yaml)
+add_test(NAME poseidon_core_flies_with_arguments
+  COMMAND poseidon-core ${demo}/trees/loiter_for.yaml loiter.csv ${demo}/platform.yaml
+  "center={north: 30}" "level={depth: 3}" seconds=20)
+set_tests_properties(poseidon_core_flies_with_arguments PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+  PASS_REGULAR_EXPRESSION "mission succeeded")
+function(refuses_argument name word why)
+  add_test(NAME poseidon_core_refuses_${name}_argument
+    COMMAND poseidon-core ${demo}/trees/loiter_for.yaml loiter.csv ${demo}/platform.yaml
+    seconds=3 ${word})
+  set_tests_properties(poseidon_core_refuses_${name}_argument PROPERTIES
+    ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+    PASS_REGULAR_EXPRESSION "${why}")
+endfunction()
+refuses_argument(a_missing center=~ "input 'center' is required.*give each input its value")
+refuses_argument(a_key_as_an "center=$nav.position" "input 'center' takes a value, not a key")
+refuses_argument(a_second seconds=4 "input 'seconds' is given twice")
+refuses_argument(a_nameless center "'center' is no argument: input=value")
 set_tests_properties(poseidon_core_flies_the_demo poseidon_core_refuses_a_bad_mission
   poseidon_core_flies_the_demo_home PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees")
@@ -476,11 +494,6 @@ add_test(NAME poseidon_core_refuses_a_fallback_tree_with_a_role
 set_tests_properties(poseidon_core_refuses_a_fallback_tree_with_a_role PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
   PASS_REGULAR_EXPRESSION "role/fallback.yaml: the fallback tree has a 'role'")
-add_test(NAME poseidon_core_refuses_a_missing_argument
-  COMMAND poseidon-core ${demo}/trees/loiter_for.yaml loiter.csv ${demo}/platform.yaml)
-set_tests_properties(poseidon_core_refuses_a_missing_argument PROPERTIES
-  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
-  PASS_REGULAR_EXPRESSION "input 'center' is required.*nothing gives its inputs a value")
 
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/torpedo-platform.yaml
   "sim: { current: [-0.1, 0.25], min_speed: 0.7, yaw_rate: 0.0873, rise_rate: 0.15 }\n")
