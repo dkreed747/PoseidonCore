@@ -2,7 +2,9 @@
 set -eu
 core=$1
 cd "$2"
-rm -f ./*.log
+rm -rf ./*.log state?
+mkdir -p state1/saving.new state2 state3
+mkfifo state3/saving.new
 trap 'kill -9 $(jobs -p) 2>/dev/null || true; cat ./*.log' EXIT
 
 serve() { ZENOH_CONFIG=$PWD/$1.json5 "$core" "$1.yaml" >"$2.log" 2>&1 & }
@@ -29,7 +31,11 @@ says first 1 'robot 3 is out of reach'
 serve 2 again
 says again 1 'link rf: hears robot 1'
 says first 2 'link rf: hears robot 2'
+says first 1 'robot 2 has started again'
 says first 2 'robot 3 is reached through robot 2'
+[ "$(cat state2/starts)" = 2 ]
+says first 1 "cannot write in the 'state' folder.*"
+if [ -e state1/starts ] || [ -e state3/starts ]; then exit 1; fi
 kill "$first"
 wait "$first"
 if grep -i fault first.log; then exit 1; fi

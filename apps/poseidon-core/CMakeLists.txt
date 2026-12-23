@@ -78,11 +78,14 @@ file(WRITE ${api}/authority.yaml "lease_seconds: 600\n${principals}")
 file(WRITE ${api}/brief_authority.yaml "lease_seconds: 3\n${principals}")
 
 set(laser "links: { rf: { type: laser } }\n")
-file(WRITE ${api}/unnumbered.yaml "core: { ${named} }\n${laser}")
-file(WRITE ${api}/number_255.yaml "core: { ${named}, number: 255 }\n${laser}")
-file(WRITE ${api}/laser.yaml "core: { ${named}, number: 254 }\n${laser}")
-set(refused unnumbered number_255 laser)
-set(why "need the core setting 'number'" "need the core setting 'number'" "link 'rf': needs a 'type'")
+file(WRITE ${api}/stateless.yaml "core: { ${named}, number: 1 }\n${laser}")
+file(MAKE_DIRECTORY ${api}/links_state)
+set(counted "${named}, state: links_state")
+file(WRITE ${api}/unnumbered.yaml "core: { ${counted} }\n${laser}")
+file(WRITE ${api}/number_255.yaml "core: { ${counted}, number: 255 }\n${laser}")
+file(WRITE ${api}/laser.yaml "core: { ${counted}, number: 254 }\n${laser}")
+set(refused stateless unnumbered number_255 laser)
+set(why "need the core setting 'state'" "need the core setting 'number'" "need the core setting 'number'" "link 'rf': needs a 'type'")
 foreach(file words IN ZIP_LISTS refused why)
   add_test(NAME poseidon_core_refuses_links_${file} COMMAND poseidon-core ${api}/${file}.yaml)
   set_tests_properties(poseidon_core_refuses_links_${file} PROPERTIES
@@ -117,7 +120,7 @@ function(two_robots folder link ports more)
     endif()
     string(CONFIGURE "${more}" io)
     file(WRITE ${folder}/${robot}.yaml
-      "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c4${robot}, name: auv${robot}, number: ${robot}, authority: authority.yaml }\nlinks: { rf: { type: ${link}, ${settings}, every: 0.1 } }\n${io}\n")
+      "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c4${robot}, name: auv${robot}, number: ${robot}, authority: authority.yaml, state: state${robot} }\nlinks: { rf: { type: ${link}, ${settings}, every: 0.1 } }\n${io}\n")
     file(WRITE ${folder}/${robot}.json5
       "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:${ports}0${robot}'] } }\n")
     file(WRITE ${folder}/client${robot}.json5
@@ -138,7 +141,7 @@ foreach(link sim zenoh)
   string(REPLACE "links: {" "links: { ${sound}," second "${second}")
   file(WRITE ${lost}/2.yaml "${second}")
   file(WRITE ${lost}/3.yaml
-    "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c43, name: auv3, number: 3 }\nlinks: { ${sound} }\nsim: {}\n")
+    "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c43, name: auv3, number: 3, state: state3 }\nlinks: { ${sound} }\nsim: {}\n")
   file(WRITE ${lost}/3.json5
     "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:${lost_ports_${link}}03'] } }\n")
   add_test(NAME poseidon_core_loses_a_${link}_link_and_has_it_back

@@ -9,8 +9,9 @@
 
 namespace poseidon::team {
 
-Graph::Graph(std::uint8_t number, std::uint32_t check) : number_{number} {
-  told_[number].beacon.id = check;
+Graph::Graph(const Self& self) : number_{self.number} {
+  told_[number_].beacon.id = check_of(self.id);
+  told_[number_].run = self.run;
 }
 
 void Graph::set_mission(MissionState state, double now) {
@@ -50,6 +51,7 @@ bool Graph::take(std::uint8_t from, const Item& item, Beacon beacon, double writ
   Told& told = told_[whose.source];
   const bool is_changed = told.from == 0 || told.beacon != beacon;
   told = {.beacon = std::move(beacon),
+          .run = whose.run,
           .sequence = whose.sequence,
           .written = written,
           .hops = static_cast<std::uint8_t>(item.hops - 1),
@@ -59,9 +61,13 @@ bool Graph::take(std::uint8_t from, const Item& item, Beacon beacon, double writ
 
 bool Graph::forget(std::uint8_t robot) { return told_.erase(robot) > 0; }
 
+ValueId Graph::id_of(std::uint8_t source, const Told& told) {
+  return {.source = source, .run = told.run, .sequence = told.sequence, .topic = kBeaconTopic};
+}
+
 bool Graph::is_needed(const Link& link, std::uint8_t source, const Told& told) const {
   const auto passed = link.passed_on.find(source);
-  if (told.hops == 0 || (passed != link.passed_on.end() && passed->second == told.sequence)) {
+  if (told.hops == 0 || (passed != link.passed_on.end() && passed->second == id_of(source, told))) {
     return false;
   }
   return std::ranges::any_of(link.hears, [&](const auto& each) {
@@ -78,14 +84,11 @@ std::vector<Item> Graph::to_send(const std::string& link, double now) {
   std::vector<Item> items;
   for (const auto& [source, told] : told_) {
     if (source == number_ || is_needed(links_[link], source, told)) {
-      items.push_back(
-          {.id =
-               ValueId{
-                   .source = source, .run = 0, .sequence = told.sequence, .topic = kBeaconTopic},
-           .hops = told.hops,
-           .age = code_age(now - told.written),
-           .part = {},
-           .content = encode(told.beacon)});
+      items.push_back({.id = id_of(source, told),
+                       .hops = told.hops,
+                       .age = code_age(now - told.written),
+                       .part = {},
+                       .content = encode(told.beacon)});
     }
   }
   return items;
@@ -93,7 +96,7 @@ std::vector<Item> Graph::to_send(const std::string& link, double now) {
 
 void Graph::sent(const std::string& link, const Item& item) {
   const auto& whose = std::get<ValueId>(item.id);
-  links_[link].passed_on[whose.source] = whose.sequence;
+  links_[link].passed_on[whose.source] = whose;
 }
 
 std::optional<std::uint8_t> Graph::step_between(std::uint8_t one, std::uint8_t other) const {
