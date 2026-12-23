@@ -258,8 +258,8 @@ message SaveTreeReply {
 }
 
 // library/delete: takes a name away, and the edits made to its revisions. No list has them
-// any more, and nothing is erased: a tree that is pinned to one still starts,
-// and library/get still gives its file by its hash, so to save that file brings it back. BUSY while
+// any more, and nothing is erased: a tree that is pinned to one still starts, and library/get gives
+// its file by its hash until a library/clean, so to save that file brings it back. BUSY while
 // a revision of the name flies. NOT_WRITABLE while a hand-written file has the name, uses it, or
 // cannot be read so that nobody knows, and until the next start if the Core could not read what is
 // saved at this one. If the disk is slow, as for library/save.
@@ -276,6 +276,32 @@ message DeleteTreeReply {
   ReplyHeader header = 1;
   repeated SavedTree deleted = 2;  // the revisions of the name, as they were listed
   reserved 3;                      // those that another tree was pinned to
+}
+
+// library/clean: lists the revisions that nothing needs, or erases those named in `erase`: for
+// good, and nothing else ever does. Needed are the newest revision of each name, what a
+// hand-written file or a mission with edits holds or uses, and all that those are pinned to. A
+// hand-written file counts as it was when the Core started. So older revisions of a name go too.
+// One that is needed by the time of the erase stays, and is not in the reply. BUSY while a mission
+// or the fallback tree flies. NOT_WRITABLE while a file that says what is needed cannot be read:
+// the message names it. After a refusal other than these two, some may be erased: list again.
+message CleanLibraryRequest {
+  option (operation) = {
+    key: "library/clean"
+    request_max: 8192
+    reply_max: 16777216
+  };
+  RequestHeader header = 1;
+  repeated bytes erase = 2;  // their hashes, about 200 fit. None: only list
+}
+message CleanLibraryReply {
+  ReplyHeader header = 1;
+  repeated UnneededTree trees = 2;  // or, with `erase`, those that are gone now
+}
+message UnneededTree {
+  string name = 1;  // as its file says it. Empty: the file cannot be read
+  bytes hash = 2;
+  uint64 size = 3;  // of its file, in bytes
 }
 
 // library/get: the mission file of a saved tree, as it was saved, also once its name was deleted.

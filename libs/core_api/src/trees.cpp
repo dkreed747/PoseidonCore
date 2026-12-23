@@ -13,6 +13,7 @@
 #include <variant>
 
 #include "poseidon/core/api/reply.hpp"
+#include "poseidon/core/yaml.hpp"
 
 namespace poseidon::api {
 // What a mission may have, and what all the ops of one edit may add, also if a later one takes it
@@ -25,6 +26,8 @@ namespace {
 // Of a start's arguments, in bytes with every field written out: what a request may have. The tick
 // thread copies them for execution/state.
 constexpr std::size_t kMaxArguments = 65600;
+constexpr std::string_view kNoFolder =
+    "this Core has no folder to save in: its platform file has no core setting 'state'";
 constexpr int kMaxOps = 256;  // in one edit, each of which walks the tree while other requests wait
 
 std::string too_much(std::string_view whose) {
@@ -124,21 +127,36 @@ void Trees::file(const msg::GetSavedTreeRequest& request, msg::GetSavedTreeReply
   }
 }
 
-void Trees::refuse_during_its_save(std::uint32_t library_id) const {
-  const std::string& name = saved_.at(library_id - 1).tree.name;
-  if (library_->changing() == name) {
+void Trees::refuse_during_a_change(const Draft& mission, std::uint32_t library_id,
+                                   std::uint32_t flying) const {
+  const Revision& tree = saved_.at(library_id - 1).tree;
+  const SavedState::Changing changing = library_->changing();
+  if (library_id != flying && changing.name == tree.name) {
     throw NotNow{std::format(
         "a save or delete of '{}' is not over, as the disk of the 'state' folder does not "
         "answer in time. Nothing changed: try again later",
-        name)};
+        tree.name)};
+  }
+  if (changing.erased.empty()) {
+    return;
+  }
+  std::set<std::string> used = pins_in(to_yaml(mission.whole));
+  used.insert(hex(tree.hash));
+  if (std::ranges::any_of(changing.erased, [&used](const std::string& hash) {
+        return std::ranges::any_of(
+            used, [&](const std::string& digits) { return hex(hash).starts_with(digits); });
+      })) {
+    throw NotNow{std::format(
+        "a clean-up that may erase '{}' or what it uses is not over, as the disk of the 'state' "
+        "folder does not answer in time. Nothing changed: try again later",
+        tree.key().substr(0, tree.name.size() + 7))};
   }
 }
 
 void Trees::save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply,
                  std::uint32_t flying) {
   if (!library_->keeps()) {
-    refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_WRITABLE,
-           "this Core has no folder to save in: its platform file has no core setting 'state'");
+    refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_WRITABLE, std::string{kNoFolder});
     return;
   }
   try {
@@ -192,6 +210,40 @@ void Trees::erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& r
   } catch (const NotNow& error) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_WRITABLE, error.what());
   } catch (const std::exception& error) {  // the disk failed: nothing changed
+    refuse(*reply.mutable_header(), msg::RESULT_CODE_INTERNAL, error.what());
+  }
+}
+
+void Trees::clean(const msg::CleanLibraryRequest& request, msg::CleanLibraryReply& reply,
+                  bool flying) {
+  if (!library_->keeps()) {
+    refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_WRITABLE, std::string{kNoFolder});
+    return;
+  }
+  if (flying) {
+    refuse(*reply.mutable_header(), msg::RESULT_CODE_BUSY,
+           "a mission or the fallback tree is flying: stop it first");
+    return;
+  }
+  std::set<std::string> needed;
+  for (const auto& [mission, draft] : drafts_) {
+    needed.insert(hex(saved_[mission - 1].tree.hash));
+    needed.merge(pins_in(to_yaml(draft.def)));
+  }
+  try {
+    const auto trees =
+        request.erase().empty()
+            ? library_->unneeded(needed)
+            : library_->erase({request.erase().begin(), request.erase().end()}, needed);
+    for (const SavedFiles::Unneeded& tree : trees) {
+      msg::UnneededTree& listed = *reply.add_trees();
+      listed.set_name(tree.name);
+      listed.set_hash(tree.hash);
+      listed.set_size(tree.bytes);
+    }
+  } catch (const NotNow& error) {
+    refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_WRITABLE, error.what());
+  } catch (const std::exception& error) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_INTERNAL, error.what());
   }
 }
@@ -251,9 +303,6 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
   if (!mission) {
     return std::nullopt;
   }
-  if (request.library_id() != flying) {
-    refuse_during_its_save(request.library_id());
-  }
   reply.set_revision(mission->revision);  // unless the edit applies: also the one to read
   if (request.base_revision() != mission->revision) {
     refuse(*reply.mutable_header(), msg::RESULT_CODE_STALE_REVISION,
@@ -305,6 +354,7 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
     }
   }
   next.whole = *std::move(whole);
+  refuse_during_a_change(next, request.library_id(), flying);
   // Also in flight: it is to fly again, with other arguments.
   if (const auto wrong = mistakes(next.def, library_->trees(), *registry_); !wrong.empty()) {
     return rejected(reply, wrong);

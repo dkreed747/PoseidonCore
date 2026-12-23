@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "poseidon/core/yaml.hpp"
@@ -662,6 +663,99 @@ TEST_F(LibraryTest, AStartReadsNoRevision) {
   EXPECT_TRUE(next.trees().empty());
   EXPECT_EQ(next.find(legs[7].key().substr(0, 14))->root.ports.at("speed"), Binding{Value{8.0}});
   EXPECT_EQ(next.trees().size(), 1);
+}
+
+TEST_F(LibraryTest, ErasesOnlyWhatNoNameNoFileAndNoEditNeeds) {
+  SavedState store{folder};
+  std::vector<Revision> legs;
+  {
+    MissionLibrary library{registry, {}, &store};
+    for (int speed = 1; speed <= 250; ++speed) {
+      legs.push_back(library.save(leg(std::to_string(speed))).value());
+    }
+    EXPECT_TRUE(library.save(mission("trip", kUse)));
+    legs.push_back(library.save(leg("251")).value());
+  }
+  const auto use = [&legs](std::size_t which) {
+    return mission("by-hand", "type: '" + legs[which].key().substr(0, 14) +
+                                  "', ports: { to: { x: 3, y: 4 } }");
+  };
+  const std::string refused_text = "type: '" + legs[2].key().substr(0, 14) + "'\n  broken: [";
+  MissionLibrary library{registry, files({use(1)}), &store, {{"broken.yaml", refused_text}}};
+  EXPECT_NE(library.find(legs[7].key()), nullptr);
+  const std::set<std::string> edited{hex(legs[3].hash)};
+  EXPECT_EQ(library.unneeded(edited).size(), 246);
+  EXPECT_EQ(library.list().size(), 253);
+
+  EXPECT_EQ(library.erase({legs[7].hash, legs[3].hash, legs[250].hash}, edited).size(), 1);
+  EXPECT_EQ(library.unneeded(edited).size(), 245);
+  std::vector<std::string> all;
+  all.reserve(legs.size());
+  for (const Revision& tree : legs) {
+    all.push_back(tree.hash);
+  }
+  EXPECT_EQ(library.erase(all, edited).size(), 245);
+  EXPECT_TRUE(library.unneeded(edited).empty());
+
+  const std::vector<Revision> left{legs[250], legs[249], legs[3], legs[2], legs[1]};
+  const auto check = [&](const MissionLibrary& core) {
+    EXPECT_EQ(core.find(legs[7].key()), nullptr);
+    std::vector<Revision> listed = core.list();
+    std::erase_if(listed, [](const Revision& tree) { return tree.name != "Leg"; });
+    EXPECT_EQ(listed, left);
+    EXPECT_TRUE(std::ranges::all_of(
+        left, [&core](const Revision& tree) { return core.load(tree).has_value(); }));
+    EXPECT_TRUE(core.load(core.list()[6]).has_value());
+  };
+  check(library);
+  check(MissionLibrary{registry, files({use(1)}), &store});
+}
+
+TEST_F(LibraryTest, ErasesNothingWhileItCannotKnowWhatIsNeeded) {
+  {
+    SavedState store{folder};
+    const MissionLibrary library{registry, {}, &store, {{"a trip.yaml", ""}}};
+    EXPECT_THROW(std::ignore = library.unneeded({}), NotNow);
+  }
+  std::ofstream{folder / "names"} << "no folder";
+  SavedState store{folder};
+  const MissionLibrary library{registry, {}, &store};
+  EXPECT_THROW(std::ignore = library.unneeded({}), NotNow);
+}
+
+TEST_F(LibraryTest, KeepsWhatAHandWrittenFileUsesThatAClientSavedOver) {
+  SavedState store{folder};
+  MissionLibrary legs{registry, {}, &store};
+  const Revision old = legs.save(leg("1")).value();
+  EXPECT_TRUE(legs.save(leg("2")));
+  const auto file = mission("trip", "type: '" + old.key() + "', ports: { to: { x: 3, y: 4 } }");
+  EXPECT_TRUE((MissionLibrary{registry, files({file}), &store}.save(mission("trip", kUse))));
+  const MissionLibrary library{registry, files({file}), &store};
+  EXPECT_TRUE(std::ranges::none_of(library.unneeded({}), [&old](const SavedFiles::Unneeded& tree) {
+    return tree.hash == old.hash;
+  }));
+}
+
+TEST_F(LibraryTest, ErasesNoLastRevisionThoughTheFileOverItCouldNotBeSaved) {
+  std::vector<Revision> legs;
+  {
+    SavedState store{folder};
+    MissionLibrary library{registry, {}, &store};
+    legs.push_back(library.save(leg("1")).value());
+    legs.push_back(library.save(leg("2")).value());
+  }
+  SavedState full{folder, 1min, std::filesystem::space(folder).capacity + 1};
+  MissionLibrary library{registry, files({leg("3")}), &full};
+  ASSERT_EQ(library.list().size(), 3);
+  for (int times = 0; times < 2; ++times) {
+    library.erase({legs[0].hash, legs[1].hash, library.list()[0].hash}, {});
+    EXPECT_EQ(SavedFiles{folder}.name("Leg"),
+              (NameRecord{.over = {}, .newest_first = {{.hash = legs[1].hash, .subtree = true}}}));
+    EXPECT_TRUE(SavedFiles{folder}.revision(legs[1].hash));
+  }
+  EXPECT_EQ(library.list().size(), 2);
+  SavedState again{folder};
+  EXPECT_EQ((MissionLibrary{registry, {}, &again}.list()), std::vector{legs[1]});
 }
 
 struct Wind {

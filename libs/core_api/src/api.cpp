@@ -184,6 +184,7 @@ struct ApiSide {
     command(&ApiSide::start);
     command(&ApiSide::save);
     command(&ApiSide::remove);
+    command(&ApiSide::clean);
     read<msg::GetMissionStateRequest, msg::GetMissionStateReply>(*this, &ApiSide::state);
     thread = std::jthread{
         [this, beat = std::move(beat)](const std::stop_token& ended) { answer(ended, beat); }};
@@ -430,7 +431,7 @@ struct ApiSide {
     if (!mission) {
       return std::nullopt;
     }
-    trees.refuse_during_its_save(request.library_id());
+    trees.refuse_during_a_change(*mission, request.library_id(), 0);
     reply.set_revision(mission->revision);
     auto arguments = trees.arguments(request, *reply.mutable_header());
     if (!arguments) {
@@ -469,6 +470,13 @@ struct ApiSide {
   std::optional<Step<msg::DeleteTreeReply>> remove(const msg::DeleteTreeRequest& request,
                                                    msg::DeleteTreeReply& reply) {
     trees.erase(request, reply, api::running(exchange->snapshot()->summary()));
+    return std::nullopt;
+  }
+
+  std::optional<Step<msg::CleanLibraryReply>> clean(const msg::CleanLibraryRequest& request,
+                                                    msg::CleanLibraryReply& reply) {
+    const msg::Summary summary = exchange->snapshot()->summary();
+    trees.clean(request, reply, api::running(summary) != 0 || summary.fallback_active());
     return std::nullopt;
   }
 

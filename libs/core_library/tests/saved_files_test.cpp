@@ -8,6 +8,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -118,5 +119,80 @@ TEST_F(SavedFilesTest, ALinkLoopInPlaceOfTheOlderFolderIsNoFolder) {
   std::filesystem::remove(folder / "library");
   std::filesystem::create_directory(folder / "library");
   EXPECT_TRUE(saved.has_old_library());
+}
+
+TEST_F(SavedFilesTest, FindsEveryPinInAFile) {
+  EXPECT_EQ(pins_in("type: Leg@" + hex(one) + "\n  type: 'hop@3fa9c2', note: a@b me@x @"),
+            (std::set<std::string>{hex(one), "3fa9c2", "b"}));
+}
+
+struct UnneededTest : SavedFilesTest {
+  std::string put(const std::string& name, const std::string& uses = "") {
+    const std::string text = "poseidon: 1\ntree: " + name + "\nroot: { type: '" + uses + "' }\n";
+    saved.write_revision(sha256(text), text);
+    return sha256(text);
+  }
+  [[nodiscard]] std::set<std::string> unneeded(const std::set<std::string>& digits = {}) const {
+    std::set<std::string> names;
+    for (const SavedFiles::Unneeded& tree : saved.unneeded(digits)) {
+      names.insert(tree.name);
+      EXPECT_EQ(tree.bytes, std::filesystem::file_size(file_of(tree.hash)));
+    }
+    return names;
+  }
+  [[nodiscard]] std::string refusal() const {
+    try {
+      return std::format("{} are listed", saved.unneeded({}).size());
+    } catch (const NotNow& error) {
+      return error.what();
+    }
+  }
+
+  std::string arm = put("arm");
+  std::string leg = put("leg", "arm@" + hex(arm));
+  std::string old_trip = put("old", "leg@" + hex(leg));
+  std::string trip = put("trip", "leg@" + hex(leg).substr(0, 8));
+  std::string spare = put("spare");
+};
+
+TEST_F(UnneededTest, NeedsTheNewestOfANameAndAllThatItIsPinnedTo) {
+  saved.write_name("trip", {.over = {}, .newest_first = {{.hash = trip}, {.hash = old_trip}}});
+  std::ofstream{folder / "revisions" / "notes.yaml"} << "mine";
+  EXPECT_EQ(unneeded(), (std::set<std::string>{"old", "spare"}));
+  EXPECT_EQ(unneeded({hex(spare).substr(0, 6)}), std::set<std::string>{"old"});
+  SavedFiles::Erased erased;
+  saved.erase({old_trip, spare, trip}, {}, erased);
+  EXPECT_EQ(erased.trees.size(), 2);
+  EXPECT_EQ(saved.name("trip"), (NameRecord{.over = {}, .newest_first = {{.hash = trip}}}));
+  EXPECT_TRUE(unneeded().empty());
+  EXPECT_FALSE(saved.revision(spare));
+  saved.write_revision(spare, "poseidon: 1\ntree: spare\nroot: { type: '' }\n");
+  EXPECT_TRUE(saved.revision(spare));
+  saved.remove_name("trip");
+  EXPECT_EQ(unneeded(), (std::set<std::string>{"arm", "leg", "spare", "trip"}));
+}
+
+TEST_F(UnneededTest, SaysNothingWhileAFileThatSaysWhatIsNeededCannotBeRead) {
+  EXPECT_EQ(refusal(), (folder / "names").string() +
+                           " is missing, so nobody knows which revisions are needed");
+  saved.write_name("trip", {.over = {}, .newest_first = {{.hash = trip}}});
+  std::filesystem::permissions(file_of(leg), std::filesystem::perms::none);
+  if (!std::ifstream{file_of(leg)}) {
+    EXPECT_EQ(refusal(),
+              file_of(leg).string() +
+                  " cannot be opened, so nobody knows which revisions it needs. Save it again");
+  }
+  std::filesystem::permissions(file_of(leg), std::filesystem::perms::owner_all);
+  std::ofstream{file_of(leg)} << "changed";
+  EXPECT_EQ(
+      refusal(),
+      file_of(leg).string() +
+          " was changed after the save, so nobody knows which revisions it needs. Save it again");
+  std::filesystem::remove(file_of(trip));
+  EXPECT_TRUE(refusal().starts_with("the newest revision of 'trip' is not in ")) << refusal();
+  std::ofstream{folder / "names" / "leg"} << "mission 12";
+  EXPECT_TRUE(
+      refusal().starts_with((folder / "names" / "leg").string() + " is damaged, so nobody"));
+  EXPECT_TRUE(refusal().contains("Delete 'leg', and then save again the revision to keep"));
 }
 }  // namespace

@@ -558,6 +558,27 @@ TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
             "takes a bare name\n");
   std::ofstream{trees + "/back.txt"} << done("get " + deleted.substr(deleted.find(first), 68));
   EXPECT_EQ(done("save " + trees + "/back.txt"), "auv1: " + first + " is saved\n");
+
+  done("save " + trees + "/again.txt");
+  done("start " + second);
+  EXPECT_EQ(poseidon("clean").second,
+            "poseidon: auv1: refused, busy: a mission or the fallback tree is flying: stop it "
+            "first\n");
+  done("stop");
+  const std::string listed = done("clean");
+  EXPECT_TRUE(listed.contains("\n" + first)) << listed;
+  EXPECT_TRUE(listed.contains(" KiB  older\n")) << listed;
+  EXPECT_FALSE(listed.contains(second)) << listed;
+  EXPECT_TRUE(listed.ends_with("erases them for good\n")) << listed;
+  EXPECT_EQ(done("clean"), listed);
+  EXPECT_NE(poseidon("clean --all").first, 0);
+  const std::string erased = done("clean --erase");
+  EXPECT_TRUE(erased.contains("\n" + first)) << erased;
+  EXPECT_TRUE(erased.ends_with(" erased\n")) << erased;
+  EXPECT_EQ(done("clean --erase"), "auv1: nothing to erase: every revision is needed\n");
+  EXPECT_TRUE(done("trees").contains(second));
+  EXPECT_EQ(done("trees").find("older"), std::string::npos);
+  EXPECT_EQ(done("start hop"), "auv1: hop started\n");
 }
 
 TEST_F(CliTest, StartsNoOlderRevisionOfAFileThatIsNoTree) {

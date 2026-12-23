@@ -12,10 +12,12 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/saved_files.hpp"
@@ -50,17 +52,25 @@ class SavedState {
   [[nodiscard]] const std::filesystem::path& old_library() const { return old_library_; }
 
   void begin_request();
-  [[nodiscard]] std::string changing();
+  struct Changing {
+    std::string name;
+    std::set<std::string> erased;
+  };
+  [[nodiscard]] Changing changing();
   [[nodiscard]] std::expected<std::string, std::string> revision(const std::string& hash);
   void save(const std::string& name, const NameRecord& record,
             const std::map<std::string, std::string>& revisions, std::function<void()> then = {});
   void remove(const std::string& name, std::function<void()> then = {});
+  [[nodiscard]] std::vector<SavedFiles::Unneeded> unneeded(
+      const std::set<std::string>& needed_digits);
+  void erase(const std::vector<std::string>& hashes, const std::set<std::string>& needed_digits,
+             const std::function<void(const std::vector<SavedFiles::Unneeded>&)>& then);
 
  private:
   struct Job {
     std::function<void()> run;
     std::function<void()> then;
-    std::string name;
+    Changing changes;
     std::exception_ptr error = nullptr;
     bool begun = false;
     bool done = false;
