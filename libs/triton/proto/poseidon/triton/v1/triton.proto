@@ -28,16 +28,17 @@ extend google.protobuf.MessageOptions {
   Operation operation = 50000;
 }
 
+// First in every request, as a serializer writes it, and at most 250 bytes. A request that has it
+// elsewhere is answered too, but renews no lease.
 message RequestHeader {
   reserved 1;  // client_id: who asks has a name now
-  // A random UUID, 16 bytes: the same on every retry of one request, and a new one for every new
-  // request. All but a stop are done once: one that comes again under its ID gets the first's
-  // reply. A count will not do, as two clients may ask in one name.
+  // A random UUID, 16 bytes, the same on every retry of one request. A count will not do: two
+  // clients may ask in one name, and the second to use an ID gets the reply that the first got.
   bytes request_id = 2;
   reserved 3;  // base_revision: it is a field of EditTreeRequest
-  // Who asks, by name: 1 to 64 letters, digits, _ and -, and not "nobody". Without one a client may
-  // do all but take control. Who shares a name shares control. Nothing proves it yet: a Core
-  // believes what it is told. A stop is taken under any name.
+  // Who asks: a name in the Core's authority file, of 1 to 64 letters, digits, _ and -, and not
+  // "nobody". Any other, or none, may read and stop. Who shares a name shares control. Nothing
+  // proves it yet: a Core believes what it is told.
   string principal = 4;
   reserved 5 to 7;  // the proof
 }
@@ -54,7 +55,7 @@ enum ResultCode {
   RESULT_CODE_WRONG_KIND = 8;    // not sent any more: a subtree can start
   RESULT_CODE_UNSUPPORTED = 9;
   RESULT_CODE_INTERNAL = 10;
-  RESULT_CODE_PERMISSION_DENIED = 11;  // another principal holds control of this Core
+  RESULT_CODE_PERMISSION_DENIED = 11;  // for who holds control. `message` says who that is
   RESULT_CODE_PROPOSAL_PENDING = 12;
   RESULT_CODE_STOPPED = 13;  // a stop came after this start, which then started nothing
 }
@@ -410,11 +411,28 @@ message EditTreeReply {
   repeated string assigned = 5;
 }
 
-// authority/control: one principal at a time holds control of a Core, and no other may start or
-// edit: it gets PERMISSION_DENIED. A stop is taken from every client, always, and before any
-// request that waits. After boot nobody holds control, and then any client may command. Any client
-// with a name may take control for itself, also from a holder that is out of reach. Only the holder
-// passes it to another or gives it up.
+// authority/control, authority/renew: one principal at a time holds control of a Core, and no other
+// may start, edit, save or delete: it gets PERMISSION_DENIED. After boot nobody holds control. The
+// Core's authority file names the principals, each an observer, an operator or a supervisor, from
+// the least to the most. Any other client reads, as an observer does. Without a file all clients
+// do.
+//
+// A stop is taken from everyone, always, and before any request that waits. It needs no header, so
+// an empty payload on execution/stop stops, and so does one that is too large or no request at all.
+//
+// An operator or a supervisor takes control for itself when nobody holds it. From a holder it takes
+// control if its role is the higher one, or once the holder's lease has lapsed, if the file lets it
+// succeed. Only the holder passes control on, to another operator or supervisor, or gives it up.
+//
+// Any request of the holder renews its lease, but for catalog/identity. So a holder with nothing to
+// ask sends authority/renew, some three times in each lease. One that lapsed is renewed the same
+// way if nobody has taken control since.
+enum Lease {
+  LEASE_UNSPECIFIED = 0;
+  LEASE_UNHELD = 1;  // nobody holds control
+  LEASE_HELD = 2;
+  LEASE_LAPSED = 3;  // the holder is silent, and a successor may take control
+}
 message SetControlRequest {
   option (operation) = {
     key: "authority/control"
@@ -425,7 +443,21 @@ message SetControlRequest {
 }
 message SetControlReply {
   ReplyHeader header = 1;
-  string holder = 2;  // who holds control now, whatever the code. Empty: nobody
+  string holder = 2;    // who holds control now, whatever the code. Empty: nobody
+  uint32 lease_ms = 3;  // how long the lease is
+}
+// PERMISSION_DENIED: whoever asks does not hold control, any more or at all.
+message RenewControlRequest {
+  option (operation) = {
+    key: "authority/renew"
+    request_max: 256
+  };
+  RequestHeader header = 1;
+}
+message RenewControlReply {
+  ReplyHeader header = 1;
+  string holder = 2;  // as above
+  uint32 lease_ms = 3;
 }
 
 // execution/start, execution/stop, execution/state
@@ -496,7 +528,7 @@ message GetMissionStateRequest {
 message GetMissionStateReply {
   ReplyHeader header = 1;
   Summary summary = 2;
-  string controller = 3;  // the principal that holds control. Empty: nobody
+  reserved 3;  // controller: the summary has the holder
   // The last status of each node that has had one, depth first, in the tree that flies or flew
   // last.
   repeated NodeStatusChanged nodes = 4;
@@ -517,7 +549,8 @@ message GetMissionStateReply {
   repeated PortValue arguments = 8;
 }
 
-// status/summary: published every second, and at once when `state` or `fallback_active` changes.
+// status/summary: published every second, and at once when `state`, `fallback_active`,
+// `holder` or `lease` changes.
 enum MissionState {
   MISSION_STATE_UNSPECIFIED = 0;
   MISSION_STATE_IDLE = 1;  // no mission since boot
@@ -537,6 +570,8 @@ message Summary {
   uint32 fault_count = 8;  // since boot
   // The behavior (a node without children) that started running last and still runs. Empty: none.
   string active_node = 9;
+  string holder = 10;  // the principal that holds control. Empty: nobody
+  Lease lease = 11;
 }
 
 // status/events: one batch per tick that has events. The event at position i has sequence number
@@ -595,9 +630,10 @@ message MissionChanged {
   uint32 library_id = 2;
   uint32 revision = 3;
   MissionCause cause = 4;
-  string principal = 5;  // with COMMAND and EDITED: who sent it. It may name nobody
+  string principal = 5;  // with COMMAND and EDITED: who sent it. A stop may name nobody
 }
 message ControlChanged {
   string holder = 1;     // who holds control now. Empty: nobody
-  string principal = 2;  // who sent the request
+  string principal = 2;  // who asked for it. Empty: nobody, the lease lapsed or was renewed again
+  Lease lease = 3;
 }

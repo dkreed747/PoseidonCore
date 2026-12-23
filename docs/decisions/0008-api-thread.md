@@ -6,7 +6,7 @@ Replaces "requests are answered on the tick thread".
 
 ```mermaid
 flowchart LR
-  zenoh["Zenoh's threads<br/>check the size, no more"] -->|"requests, or BUSY"| api["API thread<br/>parse, check authority,<br/>compile, hash, disk"]
+  zenoh["Zenoh's threads<br/>check the size, note who asks"] -->|"requests, or BUSY"| api["API thread<br/>parse, check authority,<br/>compile, hash, disk"]
   zenoh -->|"a stop, ahead of everything"| tick["Tick thread<br/>the only writer of the engine"]
   api -->|"one order at a time"| tick
   tick -->|"the order's outcome, and the snapshot"| api

@@ -199,8 +199,9 @@ struct Cli {
 };
 
 // Who holds control, for a person.
-std::string in_control(const std::string& holder) {
-  return "control is with " + (holder.empty() ? "nobody" : holder);
+std::string in_control(const std::string& holder, msg::Lease lease) {
+  return "control is with " + (holder.empty() ? "nobody" : holder) +
+         (lease == msg::LEASE_LAPSED ? ", who has gone silent" : "");
 }
 
 // An operator who stops a robot is told within the time of one send that nobody answered yet.
@@ -286,8 +287,8 @@ msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::st
   if (!reply.role().empty()) {
     std::cout << "its role is " << reply.role() << '\n';
   }
-  if (!reply.controller().empty()) {
-    std::cout << in_control(reply.controller()) << '\n';
+  if (const msg::Summary& now = reply.summary(); !now.holder().empty()) {
+    std::cout << in_control(now.holder(), now.lease()) << '\n';
   }
   return reply;
 }
@@ -373,7 +374,7 @@ struct Watcher {
                                  node.empty() ? "" : " at node " + named(node, types),
                                  event.fault().description());
       } else if (event.has_control()) {
-        std::cout << in_control(event.control().holder()) << '\n';
+        std::cout << in_control(event.control().holder(), event.control().lease()) << '\n';
       } else if (event.has_mission()) {
         const msg::MissionChanged& mission = event.mission();
         tell(mission);
@@ -926,7 +927,7 @@ int control(Cli& cli, const std::string& holder) {
   request.set_holder(holder);
   const auto reply = cli.call<msg::SetControlReply, msg::SetControlRequest>("authority/control",
                                                                             request, kCommand);
-  cli.say() << in_control(reply.holder()) << '\n';
+  cli.say() << in_control(reply.holder(), msg::LEASE_HELD) << '\n';
   return 0;
 }
 int take(Cli& cli, Args /*args*/) {
@@ -984,9 +985,10 @@ constexpr std::array kCommands{
             "                          type's defaults, which `poseidon types` lists"},
     Command{"remove <mission> <node>", remove, "removes a node with everything below it"},
     Command{"take", take,
-            "takes control, for whom --as names: nobody else then starts, edits or saves"},
-    Command{"pass <name>", pass, "passes control on, by name"},
-    Command{"release", release, "gives control up: everyone commands again"},
+            "takes control, for whom --as names: nobody else then starts,\n"
+            "                          edits, saves or deletes"},
+    Command{"pass <name>", pass, "passes control on to another operator"},
+    Command{"release", release, "gives control up: any operator may take it"},
 };
 
 // Runs a command, and prints why it was not done. Returns the exit code.
@@ -1027,7 +1029,8 @@ int run(const Command& command, std::string principal, const std::string& wanted
 }  // namespace
 
 // poseidon [--core <name|id>] [--as <name>] <command> [<argument>...]
-// --as is who asks, by name, or else $POSEIDON_AS is. Without either a command cannot take control.
+// --as is who asks, a name in the Core's authority file, or else $POSEIDON_AS is. Without either a
+// command may read and stop.
 // Zenoh is configured by the file $ZENOH_CONFIG names. Exits 0 when the command was done, 1 when
 // it was not, 2 when it was not a command.
 int main(int argc, char** argv) {
