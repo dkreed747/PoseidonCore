@@ -85,8 +85,8 @@ class Parallel : public Composite {
       "How many failed children fail it. Left out: as many as leave too few that can succeed.",
       at_least_one};
   In<bool> memory_{this, "memory",
-                   "Count a child that has ended and leave it be, instead of ticking every child "
-                   "in every tick.",
+                   "A child that has ended counts and is not run again. False: every child runs in "
+                   "every tick, and only what it returns in that tick counts.",
                    true};
 };
 
