@@ -1,7 +1,7 @@
 A first mission
 ===============
 
-A mission is one file. This one drives to two points, three metres down:
+A mission is one file. This one drives to two places, three metres down:
 
 .. literalinclude:: ../../../demo/guide/first.yaml
    :language: yaml
@@ -10,7 +10,12 @@ A mission is one file. This one drives to two points, three metres down:
 - ``poseidon: 1`` is the version of the file format, and ``tree`` the mission's name.
 - ``root`` is the one node at the top. A node has a ``type``, its ``ports``, which are what it is told,
   and its ``children``.
-- A ``Sequence`` runs its children in order. ``MoveToWaypoint`` drives, and is done when it is there.
+- A ``Sequence`` runs its children in order. ``GlobalMoveToWaypoint`` drives, and is done when it is there.
+- ``target`` is a place as on a chart, in degrees. South and west are negative. ``depth`` is in metres.
+
+A place can also be in metres north and east of where the platform counts from, which in the simulator is
+where the vehicle starts. ``LocalMoveToWaypoint`` takes that: ``target: { north: 40, east: 20 }`` is the
+first of these two. The rest of this guide does so, as its missions stay near the start.
 
 Fly it
 ------
@@ -31,7 +36,7 @@ machine can:
 
    MISSION=guide/first.yaml docker compose -f demo/compose.yaml run --rm demo
 
-It prints ``mission succeeded``, and draws the track in ``demo/out/track.png``. A ``+`` is a point that
+It prints ``mission succeeded``, and draws the track in ``demo/out/track.png``. A ``+`` is a place that
 the mission names, or the fallback tree, which is what brings the vehicle home when a mission fails:
 
 .. image:: first-track.png

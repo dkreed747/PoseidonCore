@@ -19,7 +19,7 @@ struct MoveToWaypointNode : testing::Test {
     node.set("depth", 0);
     node.set("target", LocalPosition2D{.north = 10});
   }
-  NodeTest<MoveToWaypoint> node;
+  NodeTest<MoveToWaypoint<LocalPlace>> node;
 };
 
 TEST_F(MoveToWaypointNode, DrivesAtTheTargetAndSucceedsThere) {

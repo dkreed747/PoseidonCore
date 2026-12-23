@@ -7,5 +7,5 @@ root:
   ports: { memory: false }
   children:
     - type: PlatformReady
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports: { target: { north: 0, east: 0 }, depth: 0 }

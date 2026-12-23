@@ -2,5 +2,5 @@
 # reaches the mission's reserve part-way through, the mission fails, and fallback.yaml brings the
 # vehicle home. Run it with PLATFORM=fault.yaml.
 # To stop the vehicle as an operator would instead, give the simulator `stop_at: <seconds>`.
-sim: { current: [-0.1, 0.25], battery_wh: 20, battery: 0.6 }
+sim: { current: [-0.1, 0.25], geo_origin: { latitude: 41.5, longitude: -71.3 }, battery_wh: 20, battery: 0.6 }
 core: { fallback: fallback.yaml, max_seconds: 1800, track: [nav.position, nav.depth, payload.active] }
