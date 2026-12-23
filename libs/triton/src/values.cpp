@@ -40,6 +40,19 @@ constexpr std::array kKinds{
 static_assert(kKinds.size() == std::to_underlying(Type::Enum) + 1, "a kind was added");
 }  // namespace
 
+bool is_utf8(const std::string& text) {
+  v1::Value sent;
+  sent.set_string_value(text);
+  return sent.ParseFromString(sent.SerializeAsString());
+}
+
+std::string as_utf8(std::string text) {
+  if (!is_utf8(text)) {
+    std::ranges::replace_if(text, [](unsigned char byte) { return byte >= 0x80; }, '?');
+  }
+  return text;
+}
+
 void to_wire(const Type& type, v1::TypeRef& sent) {
   sent.set_kind(kKinds.at(std::to_underlying(type.kind)));
   sent.set_name(type.name);
@@ -78,7 +91,7 @@ void to_wire(const Value& value, const Type& type, v1::Value& sent) {
             if (symbol != inner.symbols.end()) {
               sent.set_enum_value(static_cast<std::uint32_t>(symbol - inner.symbols.begin()));
             } else {
-              sent.set_string_value(text);
+              sent.set_string_value(as_utf8(text));
             }
           },
           [&sent](const Id& uuid) {

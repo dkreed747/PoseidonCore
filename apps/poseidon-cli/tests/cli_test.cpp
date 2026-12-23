@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iterator>
 #include <memory>
 #include <regex>
 #include <stdexcept>
@@ -159,6 +160,38 @@ TEST_F(CliTest, GoesOnWatchingACoreThatDoesNotSayHowTheMissionStands) {
   const std::string watched = watcher.get().second;
   EXPECT_EQ(watched.find("asking again how the mission stands: no Core answers on "), 0) << watched;
   EXPECT_NE(watched.find("\nmission hop running (command)\n"), std::string::npos) << watched;
+}
+
+TEST_F(CliTest, ListsAndReadsTheVehiclesKeys) {
+  const std::string keys = done("keys");
+  EXPECT_NE(keys.find("telemetry nav.position marine.LocalPosition2D  "), std::string::npos)
+      << keys;
+  EXPECT_NE(keys.find("\ncommand "), std::string::npos) << keys;
+  EXPECT_TRUE(
+      std::regex_match(done("read nav.depth nav.position"),
+                       std::regex{"nav.depth=0.0  0.[0-9] s old\n"
+                                  "nav.position=\\{north: 0.0, east: 0.0\\}  0.[0-9] s old\n"}));
+  EXPECT_NE(done("read").find("autopilot.speed has no value\n"), std::string::npos) << done("read");
+  EXPECT_EQ(poseidon("read nav.dept"),
+            std::pair(1, std::string{"poseidon: auv1: no key 'nav.dept'. `poseidon keys` lists "
+                                     "them\n"}));
+  EXPECT_EQ(poseidon("watch nav.depth --every=0").second,
+            "poseidon: '--every=0' is not --every=<seconds>, with a number from 0.1 to 3600\n");
+}
+
+TEST_F(CliTest, WatchesKeysBesideTheTreeAtTheRateItIsGiven) {
+  take();
+  auto watcher = std::async(std::launch::async, poseidon,
+                            "watch --every=0.5 nav.depth nav.position & sleep 5; kill $!; wait $!");
+  std::this_thread::sleep_for(std::chrono::seconds{1});
+  done("start hop");
+  const std::string watched = watcher.get().second;
+  EXPECT_NE(watched.find("node 1 LocalMoveToWaypoint running\n"), std::string::npos) << watched;
+  const std::regex values{"values: nav.depth=[0-9.]+ nav.position=\\{north: [^}]*\\}\n"};
+  const auto lines = std::distance(std::sregex_iterator{watched.begin(), watched.end(), values},
+                                   std::sregex_iterator{});
+  EXPECT_GE(lines, 5) << watched;
+  EXPECT_LE(lines, 11) << watched;
 }
 
 TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {

@@ -37,7 +37,7 @@ message StopMissionRequest {
 | 12 | No path | A command is refused at once. With `--wait 10m` the mesh holds it that long. The limit travels in the frame, in place of the label's seconds, so every robot on the way and the one commanded judge by it. One past its limit, as well as its age can tell, never runs |
 | 13 | The lease | Lasts at least three round trips of the path: the 10 s of ADR 0003 would lapse between two frames of sound. Once lapsed, the last holder's next command takes control back, if nobody else has. So a dive or a wait does not lose it |
 | 14 | On a slow link | A start names a mission by the first 8 bytes of its hash. So load missions while the link is fast, and start them when it is slow |
-| 15 | Reading and writing keys | A client may read any world key. It may write only a key that the mission declares as set by the operator, and only while it holds control. So telemetry and commands keep their one writer |
+| 15 | Reading and writing keys | A client may read any world key. It may write only a key that the mission declares as set by the operator, and only while it holds control. So telemetry and commands keep their one writer. Reading is built: `blackboard/read` (ADR 0012, rows 27 to 30) |
 
 ## Time
 

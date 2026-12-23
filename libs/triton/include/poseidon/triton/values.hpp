@@ -11,6 +11,9 @@
 // the wire means one thing: a value carries no field names and no symbols, and its type reads it.
 namespace poseidon::triton {
 
+bool is_utf8(const std::string& text);
+std::string as_utf8(std::string text);
+
 void to_wire(const Type& type, v1::TypeRef& sent);
 // A struct or an enum, for catalog/types.
 void to_wire(const Type& type, v1::TypeDescriptor& sent);

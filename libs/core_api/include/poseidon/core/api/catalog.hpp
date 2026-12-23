@@ -18,6 +18,7 @@ class Catalog {
   Catalog(const Registry& registry, const MissionLibrary& library, const Identity& identity);
   void identity(const msg::GetIdentityRequest& request, msg::GetIdentityReply& reply) const;
   void nodes(const msg::ListNodesRequest& request, msg::ListNodesReply& reply) const;
+  void keys(const msg::ListKeysRequest& request, msg::ListKeysReply& reply) const;
   void types(const msg::ListTypesRequest& request, msg::ListTypesReply& reply) const;
   // Differs after every start of the Core.
   [[nodiscard]] std::uint32_t boot() const { return whoami_.boot(); }

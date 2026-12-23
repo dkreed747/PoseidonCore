@@ -44,7 +44,14 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| The largest reply of each operation | 16 MiB for what grows with the library, which has no limit of its own: the node catalog, the list and a delete. That is 256 saved trees whose interfaces are as large as a save may be, or some 140,000 revisions. 8 MiB for a tree and the mission's state, 1 MiB for the types and a file, 128 KiB for an edit, 64 KiB for a save and a start, 256 or 512 bytes for the rest | One limit for all, or pages for the long ones |
+| The largest reply of each operation | 16 MiB for what grows with the library, which has no limit of its own: the node catalog, the list and a delete. That is 256 saved trees whose interfaces are as large as a save may be, or some 140,000 revisions. 8 MiB for a tree, the mission's state and the values of keys, 1 MiB for the types, the keys and a file, 128 KiB for an edit, 64 KiB for a save and a start, 256 or 512 bytes for the rest | One limit for all, or pages for the long ones |
+
+## Values of keys
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| How a client follows the position or the battery | It asks again, as often as it wants a value. The Core keeps no list of who follows what | A client names keys and a rate once, and the Core sends until the client says stop or goes silent |
+| Who may read them | Anyone who reaches the Core, as every other read | Only who the authority file lists |
 
 ## Trees
 

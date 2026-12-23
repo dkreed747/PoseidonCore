@@ -157,6 +157,10 @@ class Engine final {
   // A mission or the fallback tree will be ticked next.
   [[nodiscard]] bool active() const { return mission_.phase != Phase::Idle; }
 
+  [[nodiscard]] std::vector<Latest> world_in_order_of_declared_keys() const {
+    return board_.world_in_order_of_declared_keys();
+  }
+
   // One cycle: latch telemetry, tick the tree, send commands, emit events. The caller owns the
   // clock and the wait between ticks. Returns the status of the root it ticked first, or nothing
   // when idle. A mission ends when its root stops running. If it failed and wants a fallback tree,

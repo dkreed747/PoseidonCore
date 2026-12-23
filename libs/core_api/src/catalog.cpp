@@ -13,6 +13,7 @@
 
 #include "poseidon/core/api/nodes.hpp"
 #include "poseidon/core/api/reply.hpp"
+#include "poseidon/core/engine/blackboard.hpp"
 #include "poseidon/triton/values.hpp"
 #include "poseidon/version.hpp"
 
@@ -90,6 +91,20 @@ void Catalog::nodes(const msg::ListNodesRequest& /*request*/, msg::ListNodesRepl
   }
   for (const auto& [name, ports] : *saved) {
     describe(*reply.add_nodes(), name, msg::NODE_KIND_SUBTREE, ports);
+  }
+}
+
+void Catalog::keys(const msg::ListKeysRequest& /*request*/, msg::ListKeysReply& reply) const {
+  for (const DeclaredKey& declared : declared_keys(*registry_)) {
+    const Key& key = *declared.key;
+    msg::KeySpec& listed = *reply.add_keys();
+    listed.set_name(key.name);
+    triton::to_wire(key.type, *listed.mutable_type());
+    listed.set_role(declared.role == Slot::Role::Command ? msg::KEY_ROLE_COMMAND
+                                                         : msg::KEY_ROLE_TELEMETRY);
+    listed.set_description(key.description);
+    listed.set_max_age_s(key.max_age_s);
+    listed.set_shared(key.shared);
   }
 }
 
