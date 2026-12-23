@@ -36,7 +36,8 @@ using namespace poseidon;
 struct Platform {
   double pos = 0;
   std::optional<double> speed;  // what the last tick sent
-  bool silent = false;          // stops reporting, like a dead sensor
+  std::optional<double> depth;
+  bool silent = false;  // stops reporting, like a dead sensor
   Ingest* ingest = nullptr;
 };
 
@@ -49,6 +50,8 @@ class FakeIo : public Io {
   void send(const Commands& commands) override {
     const Value* speed = commands.get("cmd.speed");
     platform_->speed = speed == nullptr ? std::nullopt : std::optional{std::get<double>(*speed)};
+    const Value* depth = commands.get("cmd.depth");
+    platform_->depth = depth == nullptr ? std::nullopt : std::optional{std::get<double>(*depth)};
     platform_->pos += platform_->speed.value_or(0) * kPeriod;
     if (!platform_->silent) {
       ingest_->push("example.pos", platform_->pos);
@@ -172,6 +175,24 @@ struct Drive : Action {
   }
   void on_stop(ReadContext& ctx, StopReason /*why*/) override {
     ctx.fault(std::format("stopped at {:.1f}", commanded(ctx)));
+  }
+};
+struct Dive : Action {
+  Out<double> depth{this, "depth", "metres", Ref{"cmd.depth"}};
+  Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
+  In<int> fails_in{this, "fails_in", ""};
+  In<bool> throws{this, "throws", "", false};
+  int ticks = 0;
+  Status on_tick(TickContext& ctx) override {
+    depth.set(ctx, 50);
+    speed.set(ctx, 2);
+    if (++ticks < fails_in(ctx)) {
+      return Status::Running;
+    }
+    if (throws(ctx)) {
+      throw std::runtime_error("boom");
+    }
+    return Status::Failure;
   }
 };
 // Commands `to` in its tick number `first` and then in every `every`th, like a behavior that writes
@@ -298,7 +319,8 @@ Registry make_registry(Platform& platform) {
                           .description = "",
                           .telemetry = {telemetry("example.pos", Type::Float, "metres", 0.25),
                                         shared(telemetry("example.shared", Type::Float, "", 0.25))},
-                          .commands = {command("cmd.speed", Type::Float, "m/s", 0.25)},
+                          .commands = {command("cmd.speed", Type::Float, "m/s", 0.25),
+                                       command("cmd.depth", Type::Float, "metres", 0.25)},
                           .make = [&platform](Ingest& ingest, const Settings& /*settings*/) {
                             return std::make_unique<FakeIo>(ingest, platform);
                           }});
@@ -311,6 +333,7 @@ Registry make_registry(Platform& platform) {
   registry.add<Count>("Count", "");
   registry.add<Clumsy>("Clumsy", "");
   registry.add<Drive>("Drive", "");
+  registry.add<Dive>("Dive", "");
   registry.add<Survey>("Survey", "");
   registry.add<Nudge>("Nudge", "");
   registry.add<Lead>("Lead", "");
@@ -979,10 +1002,9 @@ TEST_F(EngineTest, ANodeObjectLivesForOneRunOfItsTree) {
   engine.set_fallback(compiled(node("Count")));
   for (int flight = 0; flight < 2; ++flight) {
     start(fixed("failure"));
-    tick();
     events.clear();
     EXPECT_EQ(tick(), Status::Failure);
-    EXPECT_EQ(faults(), std::vector<std::string>{"0 tick 1"});
+    EXPECT_EQ(faults().back(), "0 tick 1");
   }
 }
 
@@ -1036,13 +1058,46 @@ TEST_F(EngineTest, ACommandThatAFlyingTreeStopsWritingIsReleasedAfterItsMaxAge) 
   }
   EXPECT_EQ(tick(), Status::Running);
   EXPECT_EQ(platform.speed, std::nullopt);
+}
 
-  // The fallback tree is one that flies: it takes over a vehicle that is still under way.
-  engine.set_fallback(compiled(fixed("running")));
-  start(node("Sequence", {}, {node("Drive", {{"runs", false}}), fixed("failure")}));
-  EXPECT_EQ(tick(), Status::Failure);
+TEST_F(EngineTest, NothingOfAFailedMissionIsSentOnceItHasFailed) {
+  engine.set_fallback(compiled(node("Drive", {{"runs", true}})));
+  for (const bool throws : {false, true}) {
+    start(node("Dive", {{"fails_in", 2}, {"throws", throws}}));
+    EXPECT_EQ(tick(), Status::Running);
+    EXPECT_EQ(platform.depth, 50.0);
+    EXPECT_EQ(platform.speed, 2.0);
+    EXPECT_EQ(tick(), Status::Failure);
+    EXPECT_EQ(platform.depth, std::nullopt);
+    EXPECT_EQ(platform.speed, 3.0);
+    EXPECT_EQ(tick(), Status::Running);
+    EXPECT_EQ(platform.depth, std::nullopt);
+    EXPECT_EQ(platform.speed, 3.0);
+  }
+}
+
+TEST_F(EngineTest, AMissionPastItsTimeLimitHandsOverWithoutATickOfItsCommands) {
+  engine.set_time_limit(0.15);
+  engine.set_fallback(compiled(node("Drive", {{"runs", true}})));
+  start(node("Dive", {{"fails_in", 100}}));
+  tick();
   EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.depth, 50.0);
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(platform.depth, std::nullopt);
   EXPECT_EQ(platform.speed, 3.0);
+}
+
+TEST_F(EngineTest, AFallbackTreeThatEndsAtTheHandoverIsSentOnceAndThenNobodyCommands) {
+  engine.set_fallback(compiled(node("Drive", {{"runs", false}})));
+  start(node("Dive", {{"fails_in", 1}}));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(platform.speed, 3.0);
+  EXPECT_EQ(platform.depth, std::nullopt);
+  EXPECT_FALSE(engine.active());
+  EXPECT_EQ(seen<PhaseChanged>().back().cause, Cause::Completed);
+  EXPECT_EQ(tick(), std::nullopt);
+  EXPECT_EQ(platform.speed, std::nullopt);
 }
 
 TEST_F(EngineTest, AnEngineThatEndsTellsEveryIoThatNobodyCommands) {
@@ -1327,8 +1382,8 @@ TEST_F(EngineTest, AFailedMissionHandsOverToTheFallbackTree) {
   start(node("Sequence", {}, {go_to(0.2), fixed("failure")}));  // an action forced to fail
   EXPECT_EQ(run(), Status::Failure);
   EXPECT_TRUE(engine.active());
-  EXPECT_EQ(run(), Status::Success);     // the fallback tree, from the next tick
-  EXPECT_NEAR(platform.pos, 0.3, 0.15);  // the last speed setpoint holds for its grace period
+  EXPECT_EQ(run(), Status::Success);
+  EXPECT_NEAR(platform.pos, 0.3, 0.15);
   EXPECT_FALSE(engine.active());
   const std::vector<PhaseChanged> changes = seen<PhaseChanged>();
   ASSERT_EQ(changes.size(), 3);
@@ -1338,6 +1393,7 @@ TEST_F(EngineTest, AFailedMissionHandsOverToTheFallbackTree) {
   EXPECT_EQ(changes[2].to, Phase::Idle);
 
   // While the fallback runs the engine is not busy: an operator's new mission takes over.
+  engine.set_fallback(compiled(go_to(5)));
   start(fixed("failure"));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_EQ(tick(), Status::Running);
@@ -1494,7 +1550,6 @@ TEST_F(EngineTest, NoFallbackFollowsASuccessAStopOrAFailedFallback) {
   EXPECT_EQ(tick(), std::nullopt);
   EXPECT_EQ(platform.speed, std::nullopt);
   start(fixed("failure"));
-  EXPECT_EQ(tick(), Status::Failure);
   EXPECT_EQ(tick(), Status::Failure);  // the fallback tree fails too
   EXPECT_EQ(tick(), std::nullopt);
   EXPECT_EQ(seen<PhaseChanged>().size(), 7);  // each start and end, and the one handover
@@ -1931,9 +1986,8 @@ TEST_F(PeersTest, AFallbackTreeReadsAPeersKey) {
   scouts = {at(5, 0)};
   engine.set_fallback(compiled(report()));
   start(fixed("failure"));
-  tick();
-  EXPECT_EQ(tick(), Status::Running);
-  EXPECT_EQ(faults(), std::vector<std::string>{"0 5 from tick 3, 0.00 s old"});
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(faults(), std::vector<std::string>{"0 5 from tick 2, 0.00 s old"});
 }
 
 TEST_F(PeersTest, AMissionThatFailsForWantOfAPeerSaysSoOnce) {
