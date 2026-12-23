@@ -238,6 +238,12 @@ void Team::tell_mission(team::MissionState state) {
   shared_->roster.set_mission(state, now);
 }
 
+void Team::tell_holder(std::uint8_t number) {
+  const double now = shared_->now();
+  const std::scoped_lock lock{shared_->mutex};
+  shared_->roster.set_holder(number, now);
+}
+
 void Team::tell(std::string_view key, const Value& value) {
   const double now = shared_->now();
   const std::scoped_lock lock{shared_->mutex};

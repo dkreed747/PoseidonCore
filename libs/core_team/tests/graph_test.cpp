@@ -42,7 +42,8 @@ struct World {
         : roster{poseidon::Registry{},
                  {.number = number,
                   .id = {.bytes = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, number, ident}},
-                  .name = "r" + std::to_string(number)},
+                  .name = "r" + std::to_string(number),
+                  .operators = {{7, {.name = "lead", .role = 2}}}},
                  [this](const std::string& line) { log.push_back(line); }} {}
     std::vector<std::string> log;
     Roster roster;
@@ -178,6 +179,7 @@ TEST(Graph, ARobotThatOnlyOthersHearIsAPeerWithItsPathAndNotItsName) {
   world.join("rf", kRadio, {1, 2});
   world.join("sound", kSound, {2, 3});
   world.robots.at(3).roster.set_mission(MissionState::Recovering, 0);
+  world.robots.at(3).roster.set_holder(7, 0);
   world.run(120);
   std::vector<Peer> peers = world.robots.at(1).roster.peers(world.now);
   ASSERT_EQ(peers.size(), 2);
@@ -191,6 +193,7 @@ TEST(Graph, ARobotThatOnlyOthersHearIsAPeerWithItsPathAndNotItsName) {
   EXPECT_FALSE(far.direct);
   EXPECT_NEAR(far.path.value_or(Path{}).latency_s, kRadioCost + kSoundCost, 0.01);
   EXPECT_EQ(far.mission, MissionState::Recovering);
+  EXPECT_EQ(far.holder, (Holder{.number = 7, .name = "lead"}));
   EXPECT_GT(far.silent_s, kSound.air_s - 0.1);
   EXPECT_LT(far.silent_s, kSound.air_s + (2 * kSound.turn_s));
   world.robots.erase(3);
@@ -521,7 +524,7 @@ TEST(Graph, RandomTeamsFindTheShortestWaysWithoutLoopsAlsoWhenTheirLinksChange) 
 }
 
 TEST(Graph, ARobotThatHasSentNoBeaconIsNotReachedYet) {
-  Graph graph{{.number = 1, .id = {}, .name = ""}};
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
   graph.set_heard({0}, {{2, {}}}, 0);
   EXPECT_TRUE(graph.ways().empty());
   const Item item{.id = ValueId{.source = 2}, .part = {}, .content = {}};
@@ -548,7 +551,7 @@ struct Between : testing::Test {
     }
     return items;
   }
-  Graph graph{{.number = 1, .id = {}, .name = ""}};
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
 };
 
 TEST_F(Between, ABeaconThatHasCrossedAllItsLinksGoesNoFurther) {

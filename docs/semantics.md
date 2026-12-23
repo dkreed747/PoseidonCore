@@ -182,6 +182,9 @@ What `successes` does to a `Parallel` of three children:
   `Engine.AMissionReadsTheListOfItsTeamWhichIsEmptyWithoutLinks`,
   `ScoutAndReader.APeerIsListedWithWhatItSaidAndStaysWhenItFallsSilent`,
   `Graph.ARobotThatOnlyOthersHearIsAPeerWithItsPathAndNotItsName`
+- A peer's `holder` follows a take, a pass and a release with the next frame. It has no name where the two
+  authority files are known to differ. `Roster.APeerSaysWhoHoldsControlOfItAsSoonAsThatChanges`,
+  `Roster.AHolderHasNoNameWhereTheAuthorityFilesDifferAndBothRobotsSaySo`
 - No key or port of an Io, a mission or a subtree has a name that starts with `peer.`.
   `Mission.NoKeyOrPortHasTheNameOfAnotherRobotsKey`, `Registry.RejectsDuplicateAndUnusableIo`
 - `port.sample(ctx)` tells the two apart, and gives a value's age and the tick it was written in.

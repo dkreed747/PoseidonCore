@@ -434,9 +434,13 @@ links:
   others tell a robot that started again from a message that was long on its way: `robot 3 has started again`. A disk
   that is full or slow does not keep the links closed. If you empty the folder the count begins again,
   which can cost the others about a second of what the robot says.
+- Links need a `number` for each operator and supervisor in the authority file too, from 1 to 254, and the
+  same in every robot's. By it the others see who holds control of this robot. Where two robots'
+  files differ in a number, a name or a role, both Cores log it once and show such a holder by
+  number only.
 - A mission reads the team from the key `team.peers`: each robot's number, ID, name and role, how long it
-  has been silent, the path to it and what it flies. It is the Core's own key, so the platform file
-  cannot have an entry `team`. How to read it: `docs/site/guide/team.rst`.
+  has been silent, the path to it, what it flies and who holds control of it. It is the Core's own key,
+  so the platform file cannot have an entry `team`. How to read it: `docs/site/guide/team.rst`.
 - Every frame has the robot's name and role, and each key its plugins mark as `shared` that is younger
   than its max age, as many as fit. What does not fit goes in the next one. A key that fits in no frame
   is named once in the log, so a link with small frames carries little yet (#171).

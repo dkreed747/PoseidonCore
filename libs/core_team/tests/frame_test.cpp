@@ -38,7 +38,7 @@ Item start() {
   return {
       .id = CommandId{.oper = 1, .target = 3, .request = 0xa1b2c3d4, .operation = 9, .of_use = 60},
       .part = {},
-      .content = Bytes(18)};  // the mission's hash 8, arguments 10
+      .content = Bytes(18)};
 }
 Item reply() {
   return {.id = ReplyId{.robot = 3, .oper = 1, .request = 0xa1b2c3d4, .result = 1},
@@ -63,7 +63,6 @@ Beacon on_all_links(Beacon beacon) {
   return beacon;
 }
 
-// The bytes themselves: another Core, of another build, reads them.
 TEST(Frame, IsTheseBytes) {
   Item part = value(bytes({0xee}));
   part.part = {.number = 1, .of = 0x0203};
@@ -127,24 +126,26 @@ TEST(Frame, TakesAsManyBytesAsItsItemsSay) {
 TEST(Frame, IsNothingWhenItIsCutOrOfAnotherVersion) {
   const Bytes whole = encode(frame({start(), reply()}));
   for (std::size_t length = 0; length < whole.size(); ++length) {
-    if (length != 3) {  // the header alone is a frame
+    if (length != 3) {
       EXPECT_FALSE(decode(std::span{whole}.first(length))) << length;
     }
   }
   Bytes other = whole;
   other[0] = std::byte{kVersion + 1};
   EXPECT_FALSE(decode(other));
-  EXPECT_FALSE(decode(bytes({kVersion, 0, 9})));                             // from nobody
-  EXPECT_FALSE(decode(bytes({kVersion, 2, 9, 0xb0, 0, 0, 1, 1, 1, 1, 1})));  // a kind there is not
+  EXPECT_FALSE(decode(bytes({kVersion, 0, 9})));
+  EXPECT_FALSE(decode(bytes({kVersion, 2, 9, 0xb0, 0, 0, 1, 1, 1, 1, 1})));
 }
 
-// Neither sent nor taken: the item, and the byte of its frame that says so.
 TEST(Frame, HasNoNumberOutOfItsRange) {
   EXPECT_THROW(encode(Frame{.sender = 0, .count = 1, .items = {}}), std::invalid_argument);
   EXPECT_THROW(encode(Frame{.sender = 255, .count = 1, .items = {}}), std::invalid_argument);
   EXPECT_THROW(encode(Frame{.sender = 1, .link = 4, .items = {}}), std::invalid_argument);
   EXPECT_FALSE(decode(bytes({kVersion, 0, 1})));
   EXPECT_FALSE(decode(bytes({kVersion, 255, 1})));
+  EXPECT_THROW(encode(Beacon{.holder = 255, .hears = {}}), std::invalid_argument);
+  EXPECT_FALSE(decode_beacon(bytes({2, 255, 0, 0, 0, 0, 0})));
+  EXPECT_TRUE(decode_beacon(bytes({2, 254, 0, 0, 0, 0, 0})));
   const auto refused = [](Item item, auto change, std::size_t place, int number) {
     Bytes sent = encode(frame({item}));
     sent.at(place) = static_cast<std::byte>(number);
@@ -189,7 +190,7 @@ TEST(Frame, HasNoNumberOutOfItsRange) {
 }
 
 TEST(Frame, OfAnyBytesIsReadWithoutHarm) {
-  std::mt19937 random{1};  // NOLINT(cert-msc32-c,cert-msc51-cpp): the same bytes each time
+  std::mt19937 random{1};  // NOLINT(cert-msc32-c,cert-msc51-cpp)
   for (int round = 0; round < 100'000; ++round) {
     Bytes noise(random() % 64);
     std::ranges::generate(noise, [&random] { return static_cast<std::byte>(random()); });
@@ -211,7 +212,7 @@ TEST(Frame, SplitsAnItemThatIsTooLarge) {
   const std::size_t room = kLeastFrame - 3;
   Bytes joined;
   const std::vector<Item> parts = split(large, room);
-  ASSERT_EQ(parts.size(), 6);  // 29 bytes, of which 12 are its headers
+  ASSERT_EQ(parts.size(), 6);
   std::uint16_t number = 0;
   for (const Item& part : parts) {
     EXPECT_LE(encode(frame({part})).size(), kLeastFrame);
@@ -222,15 +223,14 @@ TEST(Frame, SplitsAnItemThatIsTooLarge) {
   EXPECT_EQ(joined, large.content);
   EXPECT_EQ(split(large, 200), std::vector{large});
   EXPECT_THROW(split(large, 12), std::invalid_argument);
-  EXPECT_EQ(split(parts[0], room), std::vector{parts[0]});  // a part that fits is itself
+  EXPECT_EQ(split(parts[0], room), std::vector{parts[0]});
   EXPECT_THROW(split(parts[0], room - 1), std::invalid_argument);
   large.content.resize(65'535);
-  EXPECT_EQ(split(large, 13).size(), 65'535);  // a byte in each
+  EXPECT_EQ(split(large, 13).size(), 65'535);
   large.content.resize(65'536);
   EXPECT_THROW(split(large, 13), std::invalid_argument);
 }
 
-// A value may change to another link between two of its parts.
 TEST(Frame, PartsCutForTwoLinksAreTheSameIfThereAreAsMany) {
   const Item large = value(Bytes(100));
   EXPECT_EQ(split(large, 72), split(large, 62));
@@ -257,20 +257,16 @@ TEST(Limit, IsWithoutEndOnlyWhenItIsToldSo) {
   EXPECT_NEAR(limit_of(code_limit(60)), 60, 1.4);
 }
 
-// ADR 0019 row 16, measured: the numbers are in the ADR. A source writes a topic at most once a
-// second and starts again now and then. Two of its values, a day old at most, cross up to eight
-// links each, wait at every robot and meet at one. Which was written later is known here.
 TEST(Newest, IsRightWhateverTheAgesTheRestartsAndTheNumbersThatTurnOver) {
-  std::mt19937 random{1};  // NOLINT(cert-msc32-c,cert-msc51-cpp): the same case each time
+  std::mt19937 random{1};  // NOLINT(cert-msc32-c,cert-msc51-cpp)
   const auto between = [&random](double least, double most) {
     return std::uniform_real_distribution{least, most}(random);
   };
-  // A copy of a value written `written` seconds ago.
   const auto arrived = [&](double written, const ValueId& written_as) {
     const int hops = 1 + static_cast<int>(random() % kHops);
     const double wait = written / (hops + 1);
     double age = wait;
-    for (int hop = 0; hop < hops; ++hop) {  // a link may take a little less or more than it says
+    for (int hop = 0; hop < hops; ++hop) {
       age = std::max(age_of(code_age(age)) + between(-0.05, 0.05), 0.0) + wait;
     }
     return Copy{.age = age,
@@ -289,7 +285,7 @@ TEST(Newest, IsRightWhateverTheAgesTheRestartsAndTheNumbersThatTurnOver) {
     const auto run = static_cast<std::uint8_t>(random());
     const auto sequence = static_cast<std::uint16_t>(random());
     ValueId before{.run = run, .sequence = static_cast<std::uint16_t>(sequence - apart)};
-    if (pair % 4 == 0) {  // the source has started again in between
+    if (pair % 4 == 0) {
       before = {.run = static_cast<std::uint8_t>(run - 1 - (random() % 5)),
                 .sequence = static_cast<std::uint16_t>(random())};
     }
@@ -303,18 +299,17 @@ TEST(Newest, IsRightWhateverTheAgesTheRestartsAndTheNumbersThatTurnOver) {
   RecordProperty("wrong_by_age", wrong_by_age);
   RecordProperty("wrong_by_number", wrong_by_number);
   EXPECT_EQ(wrong, 0) << "of " << kPairs;
-  EXPECT_GT(wrong_by_age, kPairs / 100);  // so neither would do alone
+  EXPECT_GT(wrong_by_age, kPairs / 100);
   EXPECT_GT(wrong_by_number, kPairs / 100);
 }
 
-// The doubt itself: 2.3% of an age for each link, and half a second, of both copies together.
 TEST(Newest, GoesByTheNumbersUpToTheDoubtOfBothAgesAndByAgeBeyond) {
   const Copy direct{.age = 1000, .hops = kHops, .run = 1, .sequence = 1};
-  Copy far{.age = 1200, .hops = 1, .run = 1, .sequence = 2};  // eight links: 235 s, and 23 s
+  Copy far{.age = 1200, .hops = 1, .run = 1, .sequence = 2};
   EXPECT_TRUE(newer(far, direct));
   far.age = 1300;
   EXPECT_FALSE(newer(far, direct));
-  const Copy near{.age = 1040, .hops = kHops, .run = 1, .sequence = 2};  // one link: 24 s, and 23 s
+  const Copy near{.age = 1040, .hops = kHops, .run = 1, .sequence = 2};
   EXPECT_TRUE(newer(near, direct));
   const Copy fresh{.age = 0, .hops = kHops, .run = 1, .sequence = 1};
   Copy aged{.age = 1.0, .hops = kHops, .run = 1, .sequence = 2};
@@ -323,8 +318,6 @@ TEST(Newest, GoesByTheNumbersUpToTheDoubtOfBothAgesAndByAgeBeyond) {
   EXPECT_FALSE(newer(aged, fresh));
 }
 
-// Two copies cross eight links each. All ages of the later one are rounded up, all of the earlier
-// one down, so it looks younger by far.
 TEST(Newest, IsRightWhenEveryRoundingGoesTheWrongWay) {
   const auto crossed = [](double past_the_step) {
     double age = 0;
@@ -338,7 +331,7 @@ TEST(Newest, IsRightWhenEveryRoundingGoesTheWrongWay) {
   };
   const auto [high, late] = crossed(0.501);
   const auto [low, early] = crossed(0.499);
-  const double wait = late + 1 - early;  // so that it was written one second before
+  const double wait = late + 1 - early;
   EXPECT_GT(high, low + wait + 100);
   const Copy later{.age = high, .hops = 1, .run = 1, .sequence = 2};
   const Copy earlier{.age = low + wait, .hops = 1, .run = 1, .sequence = 1};
@@ -346,8 +339,6 @@ TEST(Newest, IsRightWhenEveryRoundingGoesTheWrongWay) {
   EXPECT_FALSE(newer(earlier, later));
 }
 
-// An age stops at a day. One of five days, just handed on, then looks younger than one of 1.2 days
-// that waited here.
 TEST(Newest, GoesByTheNumbersWhenBothAreOlderThanAnAgeCanSay) {
   const Copy old{.age = age_of(code_age(5 * 86'400)), .hops = 7, .run = 1, .sequence = 100};
   Copy later{.age = 1.2 * 86'400, .hops = kHops, .run = 1, .sequence = 900};
@@ -359,7 +350,6 @@ TEST(Newest, GoesByTheNumbersWhenBothAreOlderThanAnAgeCanSay) {
   EXPECT_FALSE(newer(old, later));
 }
 
-// A day and more of values, one a second, is past half a turn of the numbers: the age tells.
 TEST(Newest, GoesByAgeWhenOnlyOneIsOlderThanAnAgeCanSay) {
   const Copy old{.age = 2 * 86'400, .hops = kHops, .run = 1, .sequence = 100};
   const Copy later{.age = 3600, .hops = kHops, .run = 1, .sequence = 40'000};
