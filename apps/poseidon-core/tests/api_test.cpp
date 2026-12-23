@@ -1299,6 +1299,7 @@ TEST_F(RestartTest, StaysIdleWhenItCannotCountTheRestart) {
     return line == "idle";
   });
   EXPECT_FALSE(restart(*next_core).fallback_active());
+  EXPECT_TRUE(note().contains("the restarts cannot be counted")) << note();
 }
 
 // Asked from the moment the Core can be reached. A disk that hangs holds up its first tick, so that
