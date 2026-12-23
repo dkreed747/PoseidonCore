@@ -272,12 +272,30 @@ struct Unsaved : Action {
   }
 };
 
+struct Report : Action {
+  In<double> pos{this, "pos", "metres"};
+  Status on_tick(TickContext& ctx) override {
+    const double value = pos(ctx);
+    const auto sample = pos.sample(ctx);
+    ctx.fault(std::format("{} from tick {}, {:.2f} s old", value, sample.tick, sample.age));
+    return Status::Running;
+  }
+};
+struct ReadsAsItStops : Action {
+  In<double> pos{this, "pos", "metres"};
+  Status on_tick(TickContext& /*ctx*/) override { return Status::Running; }
+  void on_stop(ReadContext& ctx, StopReason /*why*/) override {
+    ctx.fault(std::to_string(pos(ctx)));
+  }
+};
+
 Registry make_registry(Platform& platform) {
   Registry registry;
   add_composites(registry);
   registry.add(IoManifest{.name = "fake",
                           .description = "",
-                          .telemetry = {telemetry("example.pos", Type::Float, "metres", 0.25)},
+                          .telemetry = {telemetry("example.pos", Type::Float, "metres", 0.25),
+                                        shared(telemetry("example.shared", Type::Float, "", 0.25))},
                           .commands = {command("cmd.speed", Type::Float, "m/s", 0.25)},
                           .make = [&platform](Ingest& ingest, const Settings& /*settings*/) {
                             return std::make_unique<FakeIo>(ingest, platform);
@@ -302,6 +320,8 @@ Registry make_registry(Platform& platform) {
   registry.add<Twice>("Twice", "");
   registry.add<Unsaved>("Unsaved", "");
   registry.add<Once>("Once", "");
+  registry.add<Report>("Report", "");
+  registry.add<ReadsAsItStops>("ReadsAsItStops", "");
   return registry;
 }
 
@@ -1312,6 +1332,52 @@ TEST_F(EngineTest, FliesTheFallbackTreeOnItsOwnWhenNothingRuns) {
   EXPECT_EQ(engine.mission(), Mission{});
 }
 
+TEST_F(EngineTest, NamesTheTelemetryATreeRequiresThatHasNoValue) {
+  struct Reads : Condition {
+    In<double> needed{this, "needed", ""};
+    In<std::optional<double>> optional{this, "optional", "", Ref{"example.optional"}};
+    In<double> commanded{this, "commanded", "", Ref{"cmd.speed"}};
+    In<bool> flag{this, "flag", "", true};
+    bool evaluate([[maybe_unused]] TickContext& ctx) override { return true; }
+  };
+  Registry sensors;
+  add_composites(sensors);
+  sensors.add<Reads>("Reads", "");
+  sensors.add<Raise>("Raise", "");
+  sensors.add<IsTrue>("IsTrue", "");
+  sensors.add(IoManifest{.name = "sensors",
+                         .description = "",
+                         .telemetry = {telemetry("example.a", Type::Float, "", 1),
+                                       telemetry("example.b", Type::Float, "", 1),
+                                       telemetry("example.optional", Type::Float, ""),
+                                       telemetry("example.unread", Type::Float, "")},
+                         .commands = {command("cmd.speed", Type::Float, "", 1)},
+                         .make = [](Ingest& ingest, const Settings&) {
+                           ingest.push("example.a", 1.0);
+                           return std::make_unique<Io>();
+                         }});
+  const auto tree = compile({.name = "reads",
+                             .keys = {{"flag", Type::Bool}},
+                             .root = node("Sequence", {},
+                                          {node("Raise", {{"flag", Ref{"flag"}}}),
+                                           node("IsTrue", {{"flag", Ref{"flag"}}}),
+                                           node("Reads", {{"needed", Ref{"example.b"}}}),
+                                           node("Reads", {{"needed", Ref{"example.a"}}}),
+                                           node("Reads", {{"needed", Ref{"example.b"}}})})},
+                            sensors);
+  ASSERT_TRUE(tree) << testing::PrintToString(tree.error());
+  using Names = std::vector<std::string>;
+  Engine fresh{sensors};
+  EXPECT_EQ(fresh.required_telemetry_without_value(*tree), Names{"example.b"});
+  fresh.tick(0);
+  fresh.push("example.b", 1.0);
+  EXPECT_EQ(fresh.required_telemetry_without_value(*tree), Names{});
+  fresh.tick(0.5);
+  EXPECT_EQ(fresh.required_telemetry_without_value(*tree), Names{});
+  fresh.tick(1.2);
+  EXPECT_EQ(fresh.required_telemetry_without_value(*tree), Names{"example.a"});
+}
+
 // The fallback tree's nodes are made before the mission starts, so none is made at the handover.
 TEST_F(EngineTest, AMissionIsRefusedWhileItsFallbackTreeCannotBeMade) {
   bool broken = false;
@@ -1732,6 +1798,225 @@ TEST_F(EngineTest, CompilerRefusesAnIdUsedTwiceAndATreeTooDeep) {
   EXPECT_EQ(tall.error().size(), 1);
 }
 
+struct PeersTest : EngineTest {
+  PeersTest() {
+    engine.set_peers([this](const PeerKey& wanted) {
+      asked.push_back(wanted.name());
+      return wanted.role == "scout" ? scouts : tenders;
+    });
+  }
+  static PeerValue at(double pos, double age, std::uint8_t robot = 7) {
+    static std::uint64_t arrival = 0;
+    return {.source = Id{.bytes = {robot}},
+            .arrival = ++arrival,
+            .value = std::make_shared<const Stored>(Value{pos}),
+            .age = age};
+  }
+  static NodeDef chase(const std::string& role = "scout") {
+    return named(2, node("GoTo", {{"target", Ref{"peer." + role + ".example.shared"}}}));
+  }
+  static NodeDef again_and_again(NodeDef child) {
+    return node("Parallel", {{"successes", std::int64_t{2}}, {"memory", false}},
+                {std::move(child), fixed("running"), fixed("running")});
+  }
+  static NodeDef report(const std::string& role = "scout") {
+    return node("Report", {{"pos", Ref{"peer." + role + ".example.shared"}}});
+  }
+  static NodeDef watch() { return node("Sees", {{"pos", Ref{"peer.scout.example.shared"}}}); }
+  [[nodiscard]] std::string refusal(NodeDef root) const {
+    const auto tree = compile({.name = "test", .keys = {}, .root = std::move(root)}, registry);
+    return tree ? "" : tree.error().front();
+  }
+  std::vector<PeerValue> scouts;
+  std::vector<PeerValue> tenders;
+  std::vector<std::string> asked;
+};
+
+TEST_F(PeersTest, APortReadsTheNewestValueOfTheRobotsWithARole) {
+  scouts = {at(-5, 0.2, 7), at(5, 0.1, 8), at(-5, 0.15, 9)};
+  start(chase());
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.speed, 1);
+  EXPECT_EQ(asked, std::vector<std::string>{"peer.scout.example.shared"});
+  scouts[0] = at(-5, 0, 7);
+  tick();
+  EXPECT_EQ(platform.speed, -1);
+  EXPECT_TRUE(faults().empty());
+}
+
+TEST_F(PeersTest, AValueAgesByItsOwnAgeAndThenReadsAsNothing) {
+  now = 100;
+  scouts = {at(5, 0.25)};
+  start(report());
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(faults(), std::vector<std::string>{"0 5 from tick 2, 0.25 s old"});
+  scouts[0].age = 0.26;
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(
+      faults().back(),
+      "0 input port 'pos' has no value: key 'peer.scout.example.shared' was written 0.26 s ago "
+      "and is good for 0.25 s");
+}
+
+TEST_F(PeersTest, OneReportIsNewOnceAlsoWhenItsRobotDropsTheRoleInBetween) {
+  start(again_and_again(report()));
+  const PeerValue seven = at(5, 0);
+  tick();
+  scouts = {seven};
+  tick();
+  EXPECT_EQ(faults().back(), "1 5 from tick 3, 0.00 s old");
+  scouts.clear();
+  tick();
+  scouts = {seven};
+  tick();
+  EXPECT_EQ(faults().back(), "1 5 from tick 3, 0.00 s old");
+  scouts[0].source = Id{.bytes = {8}};
+  tick();
+  EXPECT_EQ(faults().back(), "1 5 from tick 6, 0.00 s old");
+}
+
+TEST_F(PeersTest, AStopCutShortForWantOfAPeerIsAFault) {
+  scouts = {at(5, 0)};
+  start(node("Sequence", {{"memory", false}},
+             {node("Once"), node("ReadsAsItStops", {{"pos", Ref{"peer.scout.example.shared"}}})}));
+  EXPECT_EQ(tick(), Status::Running);
+  scouts.clear();
+  events.clear();
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(faults(), std::vector<std::string>{"2 input port 'pos' has no value: key "
+                                               "'peer.scout.example.shared' was never written"});
+}
+
+TEST_F(PeersTest, AFallbackTreeReadsAPeersKey) {
+  scouts = {at(5, 0)};
+  engine.set_fallback(compiled(report()));
+  start(fixed("failure"));
+  tick();
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(faults(), std::vector<std::string>{"0 5 from tick 3, 0.00 s old"});
+}
+
+TEST_F(PeersTest, AMissionThatFailsForWantOfAPeerSaysSoOnce) {
+  start(node("Fallback", {}, {report("skout"), report("tender")}));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(faults(), std::vector<std::string>{
+                          "2 heard no 'example.shared' from a robot with the role 'tender'"});
+}
+
+TEST_F(PeersTest, AMissionThatFailsLaterForAnotherReasonSaysNothingOfAPeer) {
+  start(node("Fallback", {},
+             {report(), node("Sequence", {{"memory", false}}, {node("Once"), fixed("running")})}));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(faults(), std::vector<std::string>{"4 fixed stopped"});
+}
+
+TEST_F(PeersTest, NothingElseHasTheNameOfAPeersKey) {
+  const std::string name = "peer.scout.example.shared";
+  const TreeDef keyed{.name = "keyed", .keys = {{name, Type::Float}}, .root = go_to(5)};
+  const TreeDef ported{.name = "ported",
+                       .keys = {},
+                       .root = go_to(5),
+                       .interface = {in(name, Type::Float, "", 1.0)}};
+  const Library library{{"keyed", keyed}, {"ported", ported}};
+  const auto refused = [&](const TreeDef& tree) {
+    const auto whole = expand(tree, library, registry);
+    return whole ? "" : whole.error().front();
+  };
+  const std::string why = "'" + name + "' starts with 'peer.', which names a key of another robot";
+  EXPECT_EQ(refused(keyed), "key " + why);
+  EXPECT_EQ(refused(ported), "port " + why);
+  for (const std::string type : {"keyed", "ported"}) {
+    EXPECT_TRUE(refused({.name = "test", .keys = {}, .root = node(type)}).ends_with(why)) << type;
+  }
+}
+
+TEST_F(PeersTest, AValueIsGoneWithTheRoleOfItsRobot) {
+  scouts = {at(5, 0)};
+  start(again_and_again(watch()));
+  const auto last = [this] {
+    std::optional<Status> status;
+    for (const StatusChanged& changed : seen<StatusChanged>()) {
+      status = changed.node == 1 ? changed.status : status;
+    }
+    return status;
+  };
+  tick();
+  EXPECT_EQ(last(), Status::Success);
+  scouts.clear();
+  tick();
+  EXPECT_EQ(last(), Status::Failure);
+}
+
+TEST_F(PeersTest, ARobotOutOfReachFailsTheNodeThatNeedsItWithoutAFault) {
+  start(node("Fallback", {{"memory", false}}, {chase(), named(3, go_to(-5))}));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.speed, -1);
+  scouts = {at(5, 0)};
+  tick();
+  EXPECT_EQ(platform.speed, 1);
+  scouts[0].age = 1;
+  tick();
+  EXPECT_EQ(platform.speed, -1);
+  EXPECT_TRUE(std::ranges::all_of(faults(), [](const std::string& fault) {
+    return fault.contains(" stop ");
+  })) << testing::PrintToString(faults());
+}
+
+TEST_F(PeersTest, AValueIsNewOnce) {
+  scouts = {at(5, 0)};
+  start(chase());
+  tick();
+  scouts[0].age = 0.1;
+  tick();
+  const auto from_peers = [this] {
+    return std::ranges::count(seen<KeyWritten>(), "peer.scout.example.shared", &KeyWritten::key);
+  };
+  EXPECT_EQ(from_peers(), 1);
+  scouts = {at(5, 0)};
+  tick();
+  EXPECT_EQ(from_peers(), 2);
+}
+
+TEST_F(PeersTest, ALiveEditToAnotherRoleStartsTheActionAgain) {
+  scouts = {at(5, 0)};
+  start(named(1, node("Fallback", {}, {chase()})));
+  tick();
+  ASSERT_TRUE(engine.edit(compiled(named(1, node("Fallback", {}, {chase()})))));
+  EXPECT_TRUE(faults().empty());
+  ASSERT_TRUE(engine.edit(compiled(named(1, node("Fallback", {}, {chase("tender")})))));
+  tenders = {at(-5, 0)};
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.speed, -1);
+  EXPECT_EQ(faults(), std::vector<std::string>{
+                          "1 stop " + std::to_string(std::to_underlying(StopReason::Edited))});
+}
+
+TEST_F(PeersTest, ASubtreeReadsAPeersKey) {
+  const Library library{
+      {"follow", {.name = "follow", .keys = {}, .root = node("Sequence", {}, {chase()})}}};
+  const auto whole =
+      expand({.name = "test", .keys = {}, .root = node("follow")}, library, registry);
+  ASSERT_TRUE(whole.has_value()) << whole.error().front();
+  EXPECT_TRUE(compile(*whole, registry).has_value());
+}
+
+TEST_F(PeersTest, TheCompilerRefusesWhatNoRobotCouldGive) {
+  const auto target = [](const std::string& key) { return node("GoTo", {{"target", Ref{key}}}); };
+  EXPECT_EQ(refusal(target("peer.scout.example.shared")), "");
+  EXPECT_TRUE(
+      refusal(target("peer.scout.example.pos"))
+          .ends_with("needs key 'example.pos' of another robot, which is not shared: its Io has "
+                     "to mark it"));
+  EXPECT_TRUE(refusal(target("peer.scout.nowhere"))
+                  .ends_with("needs key 'nowhere' of another robot, which nothing declares here"));
+  EXPECT_TRUE(refusal(target("peer.a scout.example.shared")).contains("which nothing declares"));
+  EXPECT_TRUE(refusal(node("IsTrue", {{"flag", Ref{"peer.scout.example.shared"}}}))
+                  .contains("is a bool but key 'peer.scout.example.shared' is a float"));
+  EXPECT_TRUE(refusal(node("GoTo", {{"target", 1.0}, {"speed", Ref{"peer.scout.example.shared"}}}))
+                  .contains("cannot write 'example.shared' of another robot"));
+}
+
 TEST(EngineSettings, EachIoIsMadeWithTheSettingsFiledUnderItsName) {
   std::map<std::string, Settings, std::less<>> made;
   Registry registry;
@@ -1989,6 +2274,7 @@ struct Steer : Action {
   In<double> heading{this, "heading", "degrees", Ref{"example.heading"}};
   Out<double> rudder{this, "rudder", "degrees", Ref{"helm.rudder"}};
   Out<double> log{this, "log", "degrees"};
+  In<double> leader{this, "leader", "degrees", Ref{"peer.scout.example.heading"}};
   Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
 };
 
@@ -1998,7 +2284,8 @@ TEST(Unprovided, NamesEachKeyNoIoDeclaresAndTheNodePortsThatDefaultToIt) {
   registry.add<Steer>("Hold", "");
   EXPECT_EQ(
       unprovided(registry),
-      (std::vector<std::string>{"no Io declares 'example.heading': Steer.heading, Hold.heading",
+      (std::vector<std::string>{"no Io declares 'example.heading': Steer.heading, Steer.leader, "
+                                "Hold.heading, Hold.leader",
                                 "no Io declares 'helm.rudder': Steer.rudder, Hold.rudder"}));
 
   const auto none = [](Ingest& /*ingest*/, const Settings& /*settings*/) {

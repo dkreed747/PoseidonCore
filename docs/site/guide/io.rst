@@ -22,8 +22,8 @@ What it must promise
 ===============================  ================================================================
 When                             An ``Io``
 ===============================  ================================================================
-It is made                       Pushes every key once before its constructor returns, and refuses
-                                 a setting it cannot use. A throw stops the Core with your words
+It is made                       Pushes what it knows, does not wait for the device, and refuses a
+                                 setting it cannot use. A throw stops the Core with your words
 A setting has no effect          Refuses it, or says so once when it is made, such as a range without
                                  the position it needs. A sentence in your docs is not enough
 Nobody commands a key            Makes the device safe. ``get`` gives null before the first write,

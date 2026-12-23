@@ -159,9 +159,22 @@ What `successes` does to a `Parallel` of three children:
 - A node reaches only its own ports. A port is bound to a literal, a mission key, or a world key
   that an Io declares. `EngineTest.CompilerReportsEveryMistake`
 - A port reads nothing from a key never written, and from telemetry older than its `max_age_s`. If
-  the port needs a value, the node fails with a fault that names the key and its age.
+  the port needs a value, the node fails, with a fault that names the key and its age unless the key
+  is another robot's.
   `EngineTest.StaleTelemetryReadsAsUnsetAndBadSamplesAreFaults`,
   `Freshness.APortThatNeedsAValueNamesTheKeyAndItsAge`
+- `$peer.<role>.<key>` is that key of the robot whose mission has the role, the newest if there are
+  several, by the age each value had when it was sent and its time on the way. It reads as nothing past
+  the key's max age, and in the next tick once no robot has the role.
+  `PeersTest.APortReadsTheNewestValueOfTheRobotsWithARole`,
+  `PeersTest.AValueAgesByItsOwnAgeAndThenReadsAsNothing`, `PeersTest.AValueIsGoneWithTheRoleOfItsRobot`
+- A port that needs a value and has none of another robot fails its node without a fault: to be out of
+  reach is a normal case. A `Fallback` above it goes on with its next child. If the mission fails in
+  that same tick, one fault says what was missing.
+  `PeersTest.ARobotOutOfReachFailsTheNodeThatNeedsItWithoutAFault`,
+  `PeersTest.AMissionThatFailsForWantOfAPeerSaysSoOnce`
+- No key or port of an Io, a mission or a subtree has a name that starts with `peer.`.
+  `PeersTest.NothingElseHasTheNameOfAPeersKey`, `Registry.RejectsDuplicateAndUnusableIo`
 - `port.sample(ctx)` tells the two apart, and gives a value's age and the tick it was written in.
   A command counts as never written once the tree that wrote it has ended, unless the fallback
   tree follows. A key that a resumed mission gets back counts as written when the mission resumes.
@@ -238,6 +251,12 @@ flowchart LR
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
 - A Core that a restart left idle is idle after further restarts too, until a mission starts.
   `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`
+- After a restart the fallback tree waits for the telemetry that its required inputs read, 10 s at
+  most. A stop ends the wait. `EngineTest.NamesTheTelemetryATreeRequiresThatHasNoValue`,
+  `LateTest.TheFallbackTreeWaitsForTheTelemetryItReadsAndForNoOther`,
+  `LateForTwoTest.NamesTheTelemetryThatIsMissingNowAndReportsOneFault`,
+  `LateTest.TheFallbackTreeFliesWithoutTelemetryAtTheEndOfTheWait`,
+  `LateTest.AStopEndsTheWaitForTelemetry`
 - A stop is taken from any client, always.
   `AuthorityTest.OneStationCommandsAndAnyoneStops`
 - A mission flies on when its operator goes silent, and when another takes control.

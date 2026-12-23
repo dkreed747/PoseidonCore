@@ -20,7 +20,8 @@ a winch, that this page and the next four build in the folder of :doc:`../first-
   it for the key's max age. A second behavior that writes it while the first one runs fails, and the
   fault names both.
 - A read of a key with no value fails the behavior, with a fault that names the key. A silent winch
-  needs no code here.
+  needs no code here. If the mission binds the port to another robot's key, there is no fault: being
+  out of reach is normal.
 
 The file
 --------

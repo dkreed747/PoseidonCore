@@ -61,6 +61,7 @@ class Expander {
     if (mission.refused) {
       return std::unexpected{std::vector{mission.refused->why}};
     }
+    refuse_peer_names(mission, "");
     try {
       Scope scope;
       if (arguments != nullptr) {
@@ -147,7 +148,8 @@ class Expander {
       return outer->second;
     }
     // A mission cannot name a subtree's own key, and a subtree cannot name a mission's.
-    if (ref != nullptr && (uses_.empty() ? ref->key.contains('#') : !world_.contains(ref->key))) {
+    if (ref != nullptr && (uses_.empty() ? ref->key.contains('#')
+                                         : !world_.contains(ref->key) && !peer_key(ref->key))) {
       errors_.push_back(std::format("{}port '{}' needs key '{}', which {} does not have", where,
                                     port, ref->key,
                                     uses_.empty() ? "the mission" : "subtree " + uses_.back()));
@@ -308,6 +310,22 @@ class Expander {
     return scope;
   }
 
+  void refuse_peer_names(const TreeDef& tree, const std::string& where) {
+    const auto refuse = [this, &where](std::string_view kind, const std::string& name) {
+      if (name.starts_with(kPeer)) {
+        errors_.push_back(
+            std::format("{}{} '{}' starts with '{}', which names a key of another robot", where,
+                        kind, name, kPeer));
+      }
+    };
+    for (const auto& [key, type] : tree.keys) {
+      refuse("key", key);
+    }
+    for (const Port& port : tree.interface) {
+      refuse("port", port.name);
+    }
+  }
+
   void reads(const NodeDef& node, std::set<std::string, std::less<>>& keys) const {
     for (const auto& [port, binding] : node.ports) {
       const auto* ref = std::get_if<Ref>(&binding);
@@ -329,6 +347,7 @@ class Expander {
       errors_.push_back(where + std::string{refused});
       return;
     }
+    refuse_peer_names(subtree, where);
     Scope scope = open(subtree.interface, call.ports, where, inputs);
     const std::string prefix = std::format("{}#{}.", tree_name(call.type), path);
     for (const auto& [key, type] : subtree.keys) {
@@ -424,6 +443,18 @@ bool is_name(const std::string& text) {
   static const std::regex kName{"[A-Za-z0-9_-]{1,64}"};
   return std::regex_match(text, kName);
 }
+std::optional<PeerKey> peer_key(std::string_view name) {
+  if (!name.starts_with(kPeer)) {
+    return std::nullopt;
+  }
+  name.remove_prefix(kPeer.size());
+  const std::size_t dot = name.find('.');
+  if (dot == std::string_view::npos || !is_name(std::string{name.substr(0, dot)})) {
+    return std::nullopt;
+  }
+  return PeerKey{.role = std::string{name.substr(0, dot)},
+                 .key = std::string{name.substr(dot + 1)}};
+}
 std::string_view tree_name(std::string_view key) { return key.substr(0, key.find('@')); }
 
 std::map<std::string, Type, std::less<>> world_keys(const Registry& registry) {
@@ -444,8 +475,13 @@ std::vector<std::string> unprovided(const Registry& registry) {
   for (const NodeManifest& node : registry.nodes()) {
     for (const Port& port : node.ports) {
       const auto* needed = std::get_if<Ref>(&port.fallback);
-      if (needed != nullptr && !world.contains(needed->key)) {
-        std::string& ports = wanted[needed->key];
+      if (needed == nullptr) {
+        continue;
+      }
+      const auto peer = peer_key(needed->key);
+      const std::string& key = peer ? peer->key : needed->key;
+      if (!world.contains(key)) {
+        std::string& ports = wanted[key];
         ports += std::format("{}{}.{}", ports.empty() ? "" : ", ", node.name, port.name);
       }
     }

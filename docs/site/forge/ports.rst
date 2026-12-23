@@ -40,6 +40,8 @@ How long a read lasts, and what is too large for a port: :doc:`../guide/values`.
 Bindings and checks
 -------------------
 
+.. doxygenclass:: poseidon::NoValue
+
 .. doxygenstruct:: poseidon::Ref
 
 .. doxygentypedef:: poseidon::Check

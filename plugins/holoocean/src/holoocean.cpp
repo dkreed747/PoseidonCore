@@ -33,8 +33,6 @@ using Clock = std::chrono::steady_clock;
 
 constexpr std::string_view kWireVersion{"v3"};
 constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
-constexpr std::chrono::milliseconds kRetry{50};  // before a greeting that was refused goes again
-constexpr std::chrono::seconds kGreeting{2};     // the longest wait for the platform at the start
 constexpr std::chrono::seconds kLost{1};         // without telemetry before the adapter says so
 // HoloOcean lets a vehicle go as deep as the water is, so this is a choice, the simulator's.
 constexpr double kMaxDepth = 100;
@@ -137,15 +135,6 @@ class HoloOcean final : public poseidon::Io {
         bridge_{std::format("{}:{}", address.host, address.port)},
         socket_{address} {
     std::cerr << std::format("holoocean: flying {} through the bridge at {}\n", vehicle_, bridge_);
-    // The first tick must find the platform's keys: after a restart the fallback tree flies at
-    // once. The bridge answers whoever commands, so this is what is safe. The wait is longer than
-    // the bridge takes to let go of the Core that flew this vehicle before.
-    const auto end = Clock::now() + kGreeting;
-    command({});
-    while (!publish(socket_.receive()) && Clock::now() < end) {
-      std::this_thread::sleep_for(kRetry);
-      command({});
-    }
     listener_ = std::jthread{[this](const std::stop_token& stop) { listen(stop); }};
   }
 

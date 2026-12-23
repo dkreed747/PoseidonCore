@@ -25,6 +25,7 @@ struct Slot {
   double written = 0;                   // the time of the last write
   std::uint64_t tick = 0;               // the tick number of the last write
   std::optional<Id> source;             // the participant the value came from. None: this one
+  [[nodiscard]] Reading read(double now) const;
 };
 
 // The world scope, fixed by the registered platform I/O, followed by one mission's private scope.
@@ -37,11 +38,12 @@ class Blackboard final : public Commands {
   bool open(const std::map<std::string, Type, std::less<>>& keys);
 
   [[nodiscard]] std::optional<std::size_t> find(std::string_view name) const;
+  [[nodiscard]] std::size_t size() const { return slots_.size(); }
   [[nodiscard]] const Slot& slot(std::size_t index) const { return slots_.at(index); }
 
   // The one read rule: the value while it is younger than the key's max age, then null. The age and
   // tick are the last write's.
-  [[nodiscard]] Reading read(std::size_t index) const;
+  [[nodiscard]] Reading read(std::size_t index) const { return slots_.at(index).read(now_); }
   [[nodiscard]] const Value* get(std::string_view key) const override;
   // Throws std::runtime_error on a value of the wrong type. What it replaces is kept until the next
   // tick, as a node may still read it.
