@@ -654,6 +654,85 @@ TEST_F(LibraryTest, AStoreThatThisStartCouldNotReadLosesNothing) {
   EXPECT_TRUE(next.remove("Leg").pinned.contains(slow.key()));
 }
 
+struct Wind {
+  double speed = 0;
+};
+POSEIDON_STRUCT(Wind, "test.Wind", speed)
+
+struct Sail : Action {
+  In<Wind> wind{this, "wind", "", Wind{}};
+  Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
+};
+
+// A mission with a key of a plugin's type, on a start without the plugin. Its file is left alone.
+struct LeftOutTest : LibraryTest {
+  LeftOutTest() {
+    add_composites(plugged);
+    plugged.add<GoTo>("GoTo", "");
+    plugged.add<Sail>("Sail", "");
+    MissionLibrary library{plugged, {}, &store};
+    slow = library.save(leg("1")).value();
+    trip = library
+               .save("poseidon: 1\ntree: trip\nblackboard: { wind: test.Wind }\nroot: { " +
+                     std::string{kUse} + " }\n")
+               .value();
+  }
+  void expect_kept() {
+    const MissionLibrary next{plugged, {}, &store};
+    EXPECT_NE(next.find(trip.key()), nullptr);
+    EXPECT_NE(next.find(slow.key()), nullptr);
+  }
+
+  Registry plugged;
+  FolderStore store{folder};
+  Revision slow;
+  Revision trip;
+};
+
+TEST_F(LeftOutTest, ADeleteKeepsWhatItIsPinnedTo) {
+  MissionLibrary library{registry, {}, &store};
+  EXPECT_EQ(library.find("trip"), nullptr);
+  const Revision fast = library.save(leg("2")).value();
+  const auto deleted = library.remove("Leg");
+  EXPECT_EQ(deleted.gone, std::vector{fast});
+  EXPECT_EQ(deleted.pinned, (std::map<std::string, Revision>{{slow.key(), trip}}));
+  expect_kept();
+}
+
+TEST_F(LeftOutTest, ASaveIntoAFullLibraryKeepsWhatItIsPinnedTo) {
+  MissionLibrary library{registry, {}, &store};
+  for (std::size_t number = 1; number <= kMaxKept; ++number) {
+    EXPECT_TRUE(library.save(leg(std::to_string(number + 1))));
+  }
+  EXPECT_EQ(library.list().size(), kMaxKept);
+  expect_kept();
+}
+
+TEST_F(LeftOutTest, TheCutAtAStartKeepsWhatItIsPinnedTo) {
+  MissionLibrary other{registry, {}};
+  for (std::size_t number = 1; number <= kMaxKept; ++number) {
+    const Revision tree = other.save(leg(std::to_string(number + 1))).value();
+    store.put({.revision = tree, .text = other.file(tree), .over = {}});
+  }
+  EXPECT_EQ((MissionLibrary{registry, {}, &store}.list().size()), kMaxKept);
+  expect_kept();
+}
+
+// As when its disk is mounted after the start. The start takes it for an empty library.
+TEST_F(LeftOutTest, AFolderThatWasNotThereAtTheStartKeepsWhatItsMissionsArePinnedTo) {
+  const std::filesystem::path aside = folder.string() + ".aside";
+  std::filesystem::remove_all(aside);
+  std::filesystem::rename(folder, aside);
+  MissionLibrary library{registry, {}, &store};
+  EXPECT_TRUE(library.report().empty());
+  std::filesystem::rename(aside, folder);
+  EXPECT_TRUE(library.save(leg("2")));
+  EXPECT_THROW(library.remove("Leg"), NotNow);  // it has neither `trip` nor the `Leg` of it
+  EXPECT_EQ(library.save(leg("1")), slow);
+  EXPECT_EQ(library.remove("Leg").pinned.at(slow.key()), trip);
+  expect_kept();
+}
+
 TEST_F(LibraryTest, ARefusedDeleteNamesTheTreeToDeleteFirst) {
   FolderStore store{folder};
   {
