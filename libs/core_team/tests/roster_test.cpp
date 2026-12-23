@@ -197,6 +197,53 @@ TEST(Roster, OneFrameInFourLeadsWithABeaconHoweverMuchThereIsToSay) {
   EXPECT_EQ(beacons, 10);
 }
 
+struct NewsInEveryFrame : testing::Test {
+  static constexpr std::uint8_t kFrames = 160;
+  std::vector<Key> keys = five(Type::Float);
+  Robot robot{1, keys};
+
+  std::vector<team::ValueId> leaders(const std::vector<std::uint8_t>& changing) {
+    for (const Key& key : keys) {
+      robot.roster.tell(key.name, 7.0, 0);
+    }
+    robot.roster.set_heard({0}, {{2, {}}, {3, {}}, {4, {}}, {5, {}}}, 0);
+    std::vector<team::ValueId> found;
+    for (std::uint8_t now = 0; now < kFrames; ++now) {
+      for (const std::uint8_t other : {2, 3, 4, 5}) {
+        const bool changes = std::ranges::contains(changing, other);
+        const team::Beacon beacon{.mission = static_cast<std::uint8_t>(changes ? now % 3 : 0),
+                                  .hears = {{1, {}}}};
+        robot.roster.hear({.sender = other,
+                           .items = {{.id = team::ValueId{.source = other, .sequence = now},
+                                      .part = {},
+                                      .content = encode(beacon)}}},
+                          now);
+      }
+      constexpr std::size_t kSmall = 32;
+      found.push_back(std::get<team::ValueId>(robot.speak(now, kSmall).items.at(0).id));
+    }
+    return found;
+  }
+};
+
+TEST_F(NewsInEveryFrame, LeavesHalfOfTheFramesToTheValues) {
+  const auto found = leaders({2, 3, 4, 5});
+  EXPECT_EQ(std::ranges::count(found, team::kBeaconTopic, &team::ValueId::topic), kFrames / 2);
+}
+
+TEST_F(NewsInEveryFrame, DoesNotHoldUpABeaconThatSaysNothingNew) {
+  const auto found = leaders({2, 4});
+  for (const std::uint8_t quiet : {1, 3, 5}) {
+    EXPECT_GE(std::ranges::count_if(found,
+                                    [&](const team::ValueId& each) {
+                                      return each.topic == team::kBeaconTopic &&
+                                             each.source == quiet;
+                                    }),
+              kFrames / 4 / 6)
+        << int{quiet};
+  }
+}
+
 TEST(Roster, ABeaconNobodyIsKnownToNeedTakesNoRoomFromAValue) {
   Robot robot{1, {level()}};
   robot.roster.tell("example.level", 7.0, 0);

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <random>
 #include <ranges>
@@ -538,7 +539,9 @@ struct Between : testing::Test {
   }
   std::vector<Item> passed_on(const Item& item) {
     graph.take(2, item, {}, 0);
-    std::vector<Item> items = graph.to_send({0}, 0).needed;
+    BeaconsToSend beacons = graph.to_send({0}, 0);
+    std::vector<Item> items = std::move(beacons.news);
+    std::ranges::move(beacons.repeats, std::back_inserter(items));
     std::erase_if(items, [](const Item& each) { return std::get<ValueId>(each.id).source != 4; });
     for (const Item& each : items) {
       graph.sent({0}, each);

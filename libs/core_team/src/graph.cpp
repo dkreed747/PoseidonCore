@@ -101,24 +101,26 @@ BeaconsToSend Graph::to_send(OwnLink link, double now) {
     const bool is_own = source == number_;
     const auto passed = passed_on.find(source);
     const bool is_done =
-        told.hops == 0 || (passed != passed_on.end() && passed->second == id_of(source, told));
+        told.hops == 0 ||
+        (passed != passed_on.end() && std::get<ValueId>(passed->second.id) == id_of(source, told));
     if (is_done && !is_own) {
       continue;
     }
     const bool is_for_somebody = is_own || is_needed(link, source, told);
-    (is_for_somebody ? beacons.needed : beacons.spare)
-        .push_back({.id = id_of(source, told),
-                    .hops = told.hops,
-                    .age = code_age(now - told.written),
-                    .part = {},
-                    .content = encode(told.beacon)});
+    Item item{.id = id_of(source, told),
+              .hops = told.hops,
+              .age = code_age(now - told.written),
+              .part = {},
+              .content = encode(told.beacon)};
+    const bool is_news = passed == passed_on.end() || passed->second.content != item.content;
+    std::vector<Item>& wanted = is_news ? beacons.news : beacons.repeats;
+    (is_for_somebody ? wanted : beacons.spare).push_back(std::move(item));
   }
   return beacons;
 }
 
 void Graph::sent(OwnLink link, const Item& item) {
-  const auto& whose = std::get<ValueId>(item.id);
-  links_[link].passed_on[whose.source] = whose;
+  links_[link].passed_on[std::get<ValueId>(item.id).source] = item;
 }
 
 const Beacon* Graph::told_by(std::uint8_t robot) const {

@@ -29,7 +29,8 @@ struct Way {
 using Ways = std::map<std::uint8_t, Way>;
 
 struct BeaconsToSend {
-  std::vector<Item> needed;
+  std::vector<Item> news;
+  std::vector<Item> repeats;
   std::vector<Item> spare;
 };
 
@@ -65,7 +66,7 @@ class Graph {
   };
   struct Link {
     Ears hears;
-    std::map<std::uint8_t, ValueId> passed_on;
+    std::map<std::uint8_t, Item> passed_on;
   };
 
   static ValueId id_of(std::uint8_t source, const Told& told);

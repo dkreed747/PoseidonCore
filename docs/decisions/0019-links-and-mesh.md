@@ -114,6 +114,7 @@ Decided after a second prototype. Rows 29, 30, 32 and 34 to 36 are built (#470, 
 | 33 | A command to a silent robot | **D** Is sent, and shown as "Sent, not confirmed: the robot is silent". A stop thins out to one turn in eight, as in ADR 0020 row 23 (#472) |
 | 34 | Which link | A frame says on which of its sender's links it is, by the place of its name in the alphabet: 0, 1, 2, and 3 for all the others. A beacon says for each neighbour on which of its links it was heard, the cheapest. So a sender knows the link that works, and one numbered 3 uses all that share the number |
 | 35 | Beacons that nobody here is known to need | Are passed on too, over every link: in room that is left, and first in one frame of 16. So a ring of one-way links finds itself, and what a robot says no longer counts for good where it was the last word to arrive. Before, this was only for a robot to which no way was known |
+| 36 | A beacon that says something new | Goes first in one frame of four, beside the one of four in which beacons lead in turn. So values lead in half of the frames at the least, and in three of four when nothing is new. An agent's default, in `defaults.md` |
 
 | Tried | Seen | So |
 | --- | --- | --- |
@@ -207,7 +208,7 @@ At 100 bit/s and 1 km a turn is about 3.2 s: 2.6 s to send and 0.7 s to travel.
 | 3 | 10 s | 29 s | 6 |
 | 10 | 32 s | 97 s | 2 |
 
-- One frame in four is kept for beacons, a robot's own and those it passes on. A turn with nothing to say sends one too. Topics cannot starve them.
+- One frame in four is kept for beacons, a robot's own and those it passes on. A turn with nothing to say sends one too. Topics cannot starve them. One with news goes first in another one of four (row 36).
 - With ten robots that is one beacon frame every two minutes each, and more where there is room to spare.
 - Topics 1 to 3 are sent at the first meeting and when they change, not with every beacon (#171). Until then they take turns with the values.
 - A beacon that fits in no frame of a link, as it has robots above 16, is not sent there until parts are (#171). So its sender is not reached over that link.
@@ -292,6 +293,8 @@ Rows 29, 30, 34 and 35 as built (#471), with teams on a simulated clock (`graph_
 | A robot dies, two hops by sound | Known after 79 s on average, before 67 s. Without values 34 s, as before | Row 30 |
 | Radio breaks both ways and sound is left. How long until the way goes by sound | Before 3 s, as each robot's own ears decided. Now it waits for a newer word of the other, by sound: 39 s where the two hear each other, 134 s through a third robot. Beacons that are passed on take the dead link first until then, and `latency_s` is wrong | #494, before a value picks its link (#171) |
 | What a robot said before it was no longer heard counts no more | Through a third robot 3 s again, a dive as slow as before. With 70% loss in one direction 334 changes of a way in 30 minutes, against 18 | Not taken (#494) |
+| A beacon that says something new goes first in every second frame | With loss there is always news. Values led in 26% of the frames, before 75%, and a beacon that said nothing new could wait for good | Not taken |
+| The same in one frame of four, with a turn of its own | No beacon waits longer than five frames beside four others. Values lead in 62% of the frames with one in five lost, and in half where a robot is in two groups. Sixteen robots meet after 659 s on one link and 807 s in two groups, or 549 s without values. A death over two hops is known after 45 s, a dive after 16 s, a break with the way left through a third robot after 70 s | Row 36 |
 
 ## What a mission reads of its team
 

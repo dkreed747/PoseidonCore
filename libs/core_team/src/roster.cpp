@@ -97,6 +97,7 @@ std::vector<Roster::Candidate> Roster::values(double now) const {
 }
 
 std::uint8_t Roster::fill(Space& space, std::vector<Candidate> all, std::uint8_t first) {
+  std::ranges::sort(all, {}, &Candidate::place);
   std::ranges::rotate(all, std::ranges::lower_bound(all, first, {}, &Candidate::place));
   std::optional<std::uint8_t> left_out;
   for (Candidate& each : all) {
@@ -124,15 +125,21 @@ std::vector<Item> Roster::next_items(double now, OwnLink link, std::size_t room)
   Space space{.room = room, .used = kFrameHead, .items = {}};
   const bool beacons_lead = turn.frame % kBeaconsLeadOneIn == 0;
   const bool spare_leads = turn.frame % kSpareLeadsOneIn == 0;
+  const bool news_leads = turn.frame % kBeaconsLeadOneIn == kBeaconsLeadOneIn / 2;
   ++turn.frame;
-  auto [needed, spare] = graph_.to_send(link, now);
+  auto [news, repeats, spare] = graph_.to_send(link, now);
+  if (news_leads) {
+    turn.next_news = fill(space, beacons(std::move(news)), turn.next_news);
+  } else {
+    std::ranges::move(news, std::back_inserter(repeats));
+  }
   if (!beacons_lead) {
     turn.next_value = fill(space, values(now), turn.next_value);
   }
   if (spare_leads) {
     turn.next_spare = fill(space, beacons(spare), turn.next_spare);
   }
-  turn.next_beacon = fill(space, beacons(std::move(needed)), turn.next_beacon);
+  turn.next_beacon = fill(space, beacons(std::move(repeats)), turn.next_beacon);
   if (beacons_lead) {
     turn.next_value = fill(space, values(now), turn.next_value);
   }

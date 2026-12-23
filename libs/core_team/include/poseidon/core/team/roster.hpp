@@ -82,6 +82,7 @@ class Roster {
 
   struct Turn {
     std::size_t frame = 0;
+    std::uint8_t next_news = 0;
     std::uint8_t next_beacon = 0;
     std::uint8_t next_spare = 0;
     std::uint8_t next_value = 0;
