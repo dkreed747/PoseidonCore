@@ -164,6 +164,7 @@ struct ApiSide {
           const zenoh::Session& network, std::string keys, std::shared_ptr<Exchange> meeting,
           std::function<void()> beat, std::function<void()> on_record)
       : catalog{&about},
+        library{&library},
         trees{nodes, library},
         authority{std::move(roster)},
         exchange{std::move(meeting)},
@@ -315,16 +316,27 @@ struct ApiSide {
     return now;
   }
 
+  void attempt(auto& reply, const auto& work) {
+    library->begin_request();
+    try {
+      work();
+    } catch (const NotNow& error) {
+      reply.Clear();
+      refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_WRITABLE, error.what());
+    }
+  }
+
   // An operation that needs no tick and changes nothing, for every client.
   template <class Request, class Reply, class Subject, class Handle>
   void read(Subject& subject, Handle handle) {
-    declare<Request, Reply>(Exchange::Turn::Any, [&subject, handle](api::Call<Request, Reply> call,
-                                                                    std::uint64_t /*stops*/) {
-      if (has_id(call)) {
-        (subject.*handle)(call.request, call.reply);
-        call.send();
-      }
-    });
+    declare<Request, Reply>(
+        Exchange::Turn::Any,
+        [this, &subject, handle](api::Call<Request, Reply> call, std::uint64_t /*stops*/) {
+          if (has_id(call)) {
+            attempt(call.reply, [&] { (subject.*handle)(call.request, call.reply); });
+            call.send();
+          }
+        });
   }
 
   // An operation that changes something. One for the holder of control is refused to all others. A
@@ -352,7 +364,8 @@ struct ApiSide {
               return;
             }
           }
-          auto step = (this->*handle)(call.request, call.reply);
+          std::optional<Step<Reply>> step;
+          attempt(call.reply, [&] { step = (this->*handle)(call.request, call.reply); });
           if (!step) {
             conclude(std::move(asked), call);
             return;
@@ -417,6 +430,7 @@ struct ApiSide {
     if (!mission) {
       return std::nullopt;
     }
+    trees.refuse_during_its_save(request.library_id());
     reply.set_revision(mission->revision);
     auto arguments = trees.arguments(request, *reply.mutable_header());
     if (!arguments) {
@@ -516,6 +530,7 @@ struct ApiSide {
   }
 
   const api::Catalog* catalog;
+  MissionLibrary* library;
   api::Trees trees;
   Authority authority;
   api::Handoff announced{.holder = {}, .lease = msg::LEASE_UNHELD};  // what the tick was told last

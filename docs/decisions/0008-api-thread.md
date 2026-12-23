@@ -6,7 +6,7 @@ Replaces "requests are answered on the tick thread".
 
 ```mermaid
 flowchart LR
-  zenoh["Zenoh's threads<br/>check the size, note who asks"] -->|"requests, or BUSY"| api["API thread<br/>parse, check authority,<br/>compile, hash, disk"]
+  zenoh["Zenoh's threads<br/>check the size, note who asks"] -->|"requests, or BUSY"| api["API thread<br/>parse, check authority,<br/>compile, hash"]
   zenoh -->|"a stop, ahead of everything"| tick["Tick thread<br/>the only writer of the engine"]
   api -->|"one order at a time"| tick
   tick -->|"the order's outcome, and the snapshot"| api
@@ -21,7 +21,7 @@ flowchart LR
 | 3 | Commands | One with the tick at a time, the next waits behind it. 16 requests of an operation and 8 MiB of all may wait, then `BUSY`, never a drop |
 | 4 | What crosses | Compiled trees and plain values. No locks inside the engine |
 | 5 | Authority and the reply cache | Live on the API thread |
-| 6 | Watchdog | Watches both threads. The API thread has five times `watchdog_seconds`: a slow disk must not end a flight that can still be stopped |
+| 6 | Watchdog | Watches both threads. The API thread has five times `watchdog_seconds`: when it was set, that thread wrote to the disk, and a slow disk must not end a flight that can still be stopped. Now it waits for the disk 1 s at most (ADR 0014, row 17a). Whether it still needs the five times: #420 |
 | 7 | Headless | No API thread. `Engine::tick(now)` stays repeatable |
 | 8 | Stop | From Zenoh's thread straight to the tick. It works while the API thread compiles, writes or hangs. A start that arrived before it and has not begun is refused, `STOPPED`: whoever stops the vehicle does not see it start again. `catalog/identity`, which every client asks first, is answered on Zenoh's thread too. The API thread answers the stop, so one can work and get no answer. What Zenoh's threads answer, a refusal or the identity, holds one that receives and one that sends if its client has stopped reading, until that link closes. So there are 16 of each, not 2 and 1. Behind 16 such clients at once a stop still waits, and beside a dozen the identity was seen to take a second, rarely |
 | 9 | When a command is answered | After the tick that took it, so what the client reads next is at least as new. A tick that hangs therefore answers nobody |

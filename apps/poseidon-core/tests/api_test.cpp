@@ -1653,24 +1653,47 @@ TEST_F(SaveTest, SavesAMissionAsTheNewestRevisionAndKeepsItOverARestart) {
   EXPECT_EQ(get(saved.tree().hash()).file(), file);
 }
 
-// Told to end while the disk holds up a save for longer than a tick may take, the Core waits for
-// it. That is no hang.
-TEST_F(SaveTest, WaitsForASlowSaveWhenItIsToldToEnd) {
+TEST_F(SaveTest, FliesOnWhileTheDiskHangsInASaveAndWaitsForItWhenToldToEnd) {
   fly();
   const std::string draft = API_DIR "/state/revisions/saving.new";
-  mkfifo(draft.c_str(), S_IRUSR | S_IWUSR);  // a disk that hangs
-  msg::SaveTreeRequest request;
-  request.mutable_header()->set_principal(client);
-  request.mutable_header()->set_request_id(std::string(16, 'h'));
-  request.set_file("poseidon: 1\ntree: late\nroot: { type: PlatformReady }\n");
-  EXPECT_FALSE(query<msg::SaveTreeReply>(zenoh::KeyExpr{kPrefix + "library/save"},
-                                         request.SerializeAsString()));
+  ASSERT_EQ(mkfifo(draft.c_str(), S_IRUSR | S_IWUSR), 0);
+  std::string late = "poseidon: 1\ntree: late\nroot: { type: PlatformReady }\n";
+  const std::string gate = API_DIR "/state/gate";
+  std::filesystem::remove(gate);
+  std::filesystem::create_hard_link(draft, gate);
+  const auto refused = [&](std::chrono::milliseconds most) {
+    const auto began = std::chrono::steady_clock::now();
+    const msg::ReplyHeader header = save(late).header();
+    EXPECT_LT(std::chrono::steady_clock::now() - began, most);
+    EXPECT_EQ(header.code(), msg::RESULT_CODE_NOT_WRITABLE);
+    return header.message();
+  };
+  EXPECT_TRUE(refused(1900ms).starts_with("not confirmed: the disk of the 'state' folder"));
+  EXPECT_TRUE(refused(500ms).ends_with("Nothing changed: try again later"));
+  EXPECT_EQ(get(std::string(32, 'x')).header().code(), msg::RESULT_CODE_NOT_WRITABLE);
+  std::this_thread::sleep_for(4s);
+  EXPECT_TRUE(revisions("late").empty());
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().state(),
+            msg::MISSION_STATE_RUNNING);
+
+  std::filesystem::remove(draft);
+  std::ofstream{draft} << late;
+  const std::fstream opened{gate};
+  std::filesystem::remove(gate);
+  for (int tries = 0; tries < 100 && revisions("late").empty(); ++tries) {
+    std::this_thread::sleep_for(50ms);
+  }
+  EXPECT_EQ(revisions("late").size(), 1);
+
+  ASSERT_EQ(mkfifo(draft.c_str(), S_IRUSR | S_IWUSR), 0);
+  late = "poseidon: 1\ntree: later\nroot: { type: PlatformReady }\n";
+  EXPECT_TRUE(refused(1900ms).starts_with("not confirmed"));
   kill(core.pid, SIGTERM);
-  std::this_thread::sleep_for(4s);  // the watchdog ends a Core that has not ticked for 3 s
+  std::this_thread::sleep_for(4s);
   EXPECT_EQ(waitpid(core.pid, nullptr, WNOHANG), 0);
-  EXPECT_FALSE(std::filesystem::exists(kRecord));  // the mission has ended all the same
   const std::fstream freed{draft};
   EXPECT_EQ(core.ended(), 0);
+  EXPECT_FALSE(std::filesystem::exists(kRecord));
   std::filesystem::remove(draft);
 }
 

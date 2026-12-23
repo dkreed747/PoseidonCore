@@ -1,14 +1,18 @@
 #include "poseidon/core/api/trees.hpp"
 
 #include <gtest/gtest.h>
+#include <sys/stat.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "poseidon/core/library.hpp"
@@ -143,7 +147,7 @@ struct TreesTest : testing::Test {
 
   Registry registry = nodes();
   std::filesystem::path folder = empty_folder();
-  SavedFiles store{folder};
+  SavedState store{folder};
   MissionLibrary library{registry, {}, &store};
   api::Trees trees{registry, library};
   std::uint32_t mission = 0;
@@ -176,6 +180,44 @@ TEST_F(TreesTest, ChangesADraftOnlyWhenTheEditIsKept) {
   trees.keep(mission, edit->draft);
   EXPECT_EQ(revision(), 2);
   EXPECT_EQ(now().root().children_size(), 2);
+}
+
+TEST_F(TreesTest, RefusesAnEditDuringItsSaveWhichDropsTheEditsWhenItEnds) {
+  const std::string text = library.file(library.list()[0].hash).value();
+  const auto edit_it = [this] {
+    if (const auto edit = add_legs({"1"})) {
+      trees.keep(mission, edit->draft);
+    }
+  };
+  edit_it();
+  ASSERT_EQ(revision(), 2) << reply.header().message();
+  const std::filesystem::path draft = folder / "names" / "saving.new";
+  const std::filesystem::path gate = folder / "gate";
+  ASSERT_EQ(mkfifo(draft.c_str(), S_IRUSR | S_IWUSR), 0);
+  std::filesystem::create_hard_link(draft, gate);
+  library.begin_request();
+  msg::SaveTreeRequest request;
+  request.set_file(text);
+  msg::SaveTreeReply saved;
+  trees.save(request, saved, 0);
+  EXPECT_TRUE(saved.header().message().starts_with("not confirmed"));
+  EXPECT_THROW(edit_it(), NotNow);
+  EXPECT_THROW(trees.refuse_during_its_save(mission), NotNow);
+  flown = mission;
+  edit_it();
+  flown = 0;
+  EXPECT_EQ(revision(), 3);
+
+  std::filesystem::remove(draft);
+  std::filesystem::copy_file(folder / "names" / "route", draft);
+  const std::fstream opened{gate};
+  for (int tries = 0; tries < 10000 && !library.changing().empty(); ++tries) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    library.begin_request();
+  }
+  EXPECT_EQ(revision(), 1);
+  edit_it();
+  EXPECT_EQ(revision(), 4);
 }
 
 TEST_F(TreesTest, AppliesAllOpsOfAnEditOrNone) {
