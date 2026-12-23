@@ -142,16 +142,6 @@ TEST_F(ScoutAndReader, AValuePastItsMaxAgeIsNotSentAndTheLastOneStaysWithItsAge)
   EXPECT_NEAR(reader.last(60).at(0).age, 60, 0.1);
 }
 
-TEST(Roster, RobotsThatNumberTheirKeysDifferentlyStillMatchThem) {
-  Robot scout{1, {shared(telemetry("example.first", Type::Bool, "")), level()}};
-  Robot reader{2, {level(), shared(telemetry("example.last", Type::Bool, ""))}};
-  scout.roster.set_role("scout");
-  scout.roster.tell("example.first", true, 0);
-  scout.roster.tell("example.level", 7.0, 0);
-  reader.roster.hear(scout.speak(0), 0);
-  EXPECT_EQ(reader.scouts(0), std::vector<double>{7});
-}
-
 TEST(Roster, AKeyOfAnotherTypeIsSaidOnceAndNotRead) {
   Robot scout{1, {shared(telemetry("example.level", Type::Int, ""))}};
   Robot reader{2, {level()}};
@@ -250,7 +240,7 @@ TEST_F(ScoutAndReader, AValueHeardAgainKeepsItsYoungestAgeAndIsNoNewOne) {
   EXPECT_NE(reader.last(4).at(0).arrival, before.arrival);
 }
 
-TEST_F(ScoutAndReader, ARobotThatStartsAgainWithOtherKeysIsHeardAfterASecond) {
+TEST_F(ScoutAndReader, KeysMatchByNameAlsoAfterAStartWithOtherOnes) {
   const std::vector<Key> both{shared(telemetry("example.first", Type::Bool, "")), level()};
   Robot before{1, both};
   Robot chaser{2, both};
@@ -262,6 +252,16 @@ TEST_F(ScoutAndReader, ARobotThatStartsAgainWithOtherKeysIsHeardAfterASecond) {
   chaser.roster.hear(scout.speak(2), 2);
   chaser.roster.hear(before.speak(0), 0);
   EXPECT_EQ(chaser.scouts(2), std::vector<double>{7});
+}
+
+TEST_F(ScoutAndReader, ARobotThatStartsAgainAtOnceLosesItsOldRole) {
+  Robot again{1, {level()}};
+  again.roster.set_role("tender");
+  reader.roster.hear(scout.speak(0), 0);
+  for (int tenth = 1; tenth < 20; ++tenth) {
+    reader.roster.hear(again.speak(tenth / 10.0), tenth / 10.0);
+  }
+  EXPECT_TRUE(reader.scouts(2).empty());
 }
 
 TEST(Roster, EveryFrameFitsItsLinkAndIsReadBackAsItWas) {
