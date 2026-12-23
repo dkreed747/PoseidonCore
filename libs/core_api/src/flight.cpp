@@ -65,6 +65,9 @@ Taken Flight::start(Engine& engine, Start& wanted) {
   shapes_[0] = std::move(shape);
   summary_.set_library_id(wanted.library_id);
   summary_.set_revision(wanted.revision);
+  if (!wanted.unkept.empty()) {
+    engine.fault(std::move(wanted.unkept));
+  }
   return {.why = {}, .effect = msg::OUTCOME_APPLIED};
 }
 
@@ -83,6 +86,9 @@ Taken Flight::edit(Engine& engine, Edit& wanted) {
   }
   edited_ = std::move(shape);
   summary_.set_revision(wanted.revision);
+  if (!wanted.unkept.empty()) {
+    engine.fault(std::move(wanted.unkept));
+  }
   return {.why = {}, .effect = msg::OUTCOME_APPLIED};
 }
 

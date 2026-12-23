@@ -1153,6 +1153,7 @@ struct RestartTest : ApiTest {
   static Site fresh(const std::string& platform) {
     std::filesystem::remove(kRecord);
     std::filesystem::remove_all(API_DIR "/state/library");
+    std::filesystem::remove_all(API_DIR "/state/unsaved");
     return {.dir = API_DIR, .plugins = PLUGINS, .platform = platform};
   }
   // Kills the Core mid-flight, as a crash or the watchdog does, and starts it again. Returns its
@@ -1379,19 +1380,27 @@ struct EditedTest : SaveTest {
   // The unsaved missions on disk: the text of each, by its key.
   static std::map<std::string, std::string> unsaved() {
     std::map<std::string, std::string> found;
-    for (const auto& entry : std::filesystem::directory_iterator{API_DIR "/state/library"}) {
-      const std::string file = entry.path().filename().string();  // <name>.<n>.<hash>.unsaved.yaml
-      if (const std::size_t end = file.find(".unsaved.yaml"); end != std::string::npos) {
+    std::error_code none;
+    for (const auto& entry : std::filesystem::directory_iterator{API_DIR "/state/unsaved", none}) {
+      const std::string file = entry.path().filename().string();  // <name>.<n>.<hash>.yaml
+      if (const std::size_t end = file.find(".yaml"); end != std::string::npos) {
         std::getline(std::ifstream{entry.path()},
                      found[file.substr(0, file.find('.')) + "@" + file.substr(end - 64, 64)], '\0');
       }
     }
     return found;
   }
+  // How many there are, once those that are to go have gone, or at last.
+  static std::size_t left(std::size_t wanted) {
+    for (int tries = 0; tries < 200 && unsaved().size() != wanted; ++tries) {
+      std::this_thread::sleep_for(10ms);
+    }
+    return unsaved().size();
+  }
   // Checks that the record names the one unsaved mission there is, and that it has this speed.
   static void expect_recorded(int restarts, const std::string& speed) {
+    ASSERT_EQ(left(1), 1);
     const auto kept = unsaved();
-    ASSERT_EQ(kept.size(), 1);
     EXPECT_EQ(recorded(), std::format("{} {}", restarts, kept.begin()->first));
     EXPECT_TRUE(kept.begin()->second.contains("speed: " + speed)) << kept.begin()->second;
   }
@@ -1407,7 +1416,7 @@ TEST_F(EditedTest, ACoreThatIsKilledAfterALiveEditFindsTheEditedMissionInItsReco
   EXPECT_NE(recorded(), before);
   EXPECT_TRUE(edit(route.library_id(), {set("3", speed(0.25))}, 2).live());
   EXPECT_TRUE(recorded().starts_with("0 route@"));
-  EXPECT_EQ(unsaved().size(), 2);  // the one before goes with the next command
+  EXPECT_EQ(left(1), 1);  // the one before went once the record named this one
   EXPECT_TRUE(restart(core).fallback_active());
   EXPECT_TRUE(recorded().starts_with("1 route@"));
   EXPECT_TRUE(unsaved().at(recorded().substr(2)).contains("speed: 0.25"));
@@ -1416,13 +1425,15 @@ TEST_F(EditedTest, ACoreThatIsKilledAfterALiveEditFindsTheEditedMissionInItsReco
   EXPECT_EQ(listed[0].hash(), route.hash());
   EXPECT_TRUE(listed[0].newest());
 
-  // A save drops the first, and keeps what the record names. After a stop that names nothing.
-  const std::string file = get(route.hash()).file();
-  EXPECT_EQ(save(file).header().code(), msg::RESULT_CODE_OK);
-  expect_recorded(1, "0.25");
+  // It stays after the fallback tree, so that a person can save it, until another mission flies.
   ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
-  EXPECT_EQ(save(file).header().code(), msg::RESULT_CODE_OK);
-  EXPECT_TRUE(unsaved().empty());
+  ASSERT_EQ(unsaved().size(), 1);
+  const std::string file = unsaved().begin()->second;
+  const auto saved = save(file);
+  EXPECT_TRUE(saved.tree().newest()) << saved.header().message();
+  EXPECT_EQ(get(saved.tree().hash()).file(), file);
+  EXPECT_EQ(start(library_id("demo")).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_EQ(left(0), 0);
 }
 
 TEST_F(EditedTest, AMissionEditedOnTheGroundIsKeptOnceItStarts) {
@@ -1431,6 +1442,28 @@ TEST_F(EditedTest, AMissionEditedOnTheGroundIsKeptOnceItStarts) {
   EXPECT_TRUE(unsaved().empty());
   fly();
   expect_recorded(0, "0.5");
+  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(left(0), 0);
+}
+
+// The reply to a stop can come between the write of a mission and its first tick, when the record
+// names nothing. That must not take the mission from the disk.
+TEST_F(EditedTest, AStopThatComesJustBeforeAStartLeavesTheEditedMissionOnDisk) {
+  const std::uint32_t route = library_id("route");
+  EXPECT_EQ(edit(route, {set("3", speed(0.5))}, 1).revision(), 2);
+  for (int round = 0; round < 10; ++round) {
+    EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);
+    std::thread stops{[] {
+      static_cast<void>(Client{}.call<msg::StopMissionReply>(kPrefix + "execution/stop",
+                                                             msg::StopMissionRequest{}, 2s, true));
+    }};
+    std::this_thread::sleep_for(std::chrono::milliseconds{10 * round});
+    while (start(route).outcome() != msg::OUTCOME_APPLIED) {
+    }
+    stops.join();
+    expect_recorded(0, "0.5");
+    ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  }
 }
 
 // The edit is flown, for whoever steers must not wait for a disk. But a restart must not take the
@@ -1438,16 +1471,32 @@ TEST_F(EditedTest, AMissionEditedOnTheGroundIsKeptOnceItStarts) {
 TEST_F(EditedTest, AnEditThatCannotBeKeptIsFlownAndIsAFault) {
   fly();
   const std::uint32_t route = library_id("route");
-  const std::string in_the_way = API_DIR "/state/library/saving.new";
-  std::filesystem::create_directory(in_the_way);
+  const std::string in_the_way = API_DIR "/state/unsaved/saving.new";
+  std::filesystem::create_directories(in_the_way);
   EXPECT_TRUE(edit(route, {set("3", speed(0.5))}, 1).live());
   EXPECT_EQ(recorded(), "0 route");
-  EXPECT_EQ(
-      state_where([](const msg::Summary& last) { return last.fault_count() > 0; }).fault_count(),
-      1);
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().fault_count(), 1);
   std::filesystem::remove(in_the_way);
   EXPECT_TRUE(edit(route, {set("3", speed(0.25))}, 2).live());
   expect_recorded(0, "0.25");
+}
+
+// A pipe that nobody reads is a disk that hangs.
+TEST_F(EditedTest, ADiskThatHangsHoldsUpNoEditAndEndsNoFlight) {
+  fly();
+  const std::uint32_t route = library_id("route");
+  const std::string draft = API_DIR "/state/unsaved/saving.new";
+  std::filesystem::create_directories(API_DIR "/state/unsaved");
+  mkfifo(draft.c_str(), S_IRUSR | S_IWUSR);
+  const auto asked = std::chrono::steady_clock::now();
+  EXPECT_TRUE(edit(route, {set("3", speed(0.5))}, 1).live());
+  EXPECT_LT(std::chrono::steady_clock::now() - asked, 3s);
+  EXPECT_TRUE(edit(route, {set("3", speed(0.25))}, 2).live());
+  std::this_thread::sleep_until(asked + 11s);  // the watchdog gives the API thread 10 s
+  const auto state = ask<msg::GetMissionStateReply>("execution/state");
+  EXPECT_EQ(state.summary().state(), msg::MISSION_STATE_RUNNING);
+  EXPECT_GE(state.summary().fault_count(), 2);
+  const std::fstream freed{draft};
 }
 
 // The size of an edit is what its subtrees come to: here 40 nodes that each name a long key.

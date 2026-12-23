@@ -23,7 +23,6 @@ namespace {
 // The last part of a file's name when no client gave the tree its name.
 constexpr std::string_view kFile = "file";
 constexpr std::string_view kNobody = "nobody";
-constexpr std::string_view kUnsaved = "unsaved";
 constexpr std::uint64_t kMaxPlace = 999'999'999'999'999'999;  // the 18 digits that `files` reads
 
 // The bytes that `hex` wrote.
@@ -47,7 +46,7 @@ struct FolderStore::File {
 
 std::vector<FolderStore::File> FolderStore::files() const {
   static const std::regex kName{
-      R"(([A-Za-z0-9_-]+)\.([0-9]{1,18})\.([0-9a-f]{64})(?:\.([0-9a-f]{64}|file|nobody|unsaved))?\.yaml)"};
+      R"(([A-Za-z0-9_-]+)\.([0-9]{1,18})\.([0-9a-f]{64})(?:\.([0-9a-f]{64}|file|nobody))?\.yaml)"};
   std::vector<File> found;
   for (const auto& entry : std::filesystem::directory_iterator{folder_}) {
     const std::string name = entry.path().filename().string();
@@ -58,8 +57,6 @@ std::vector<FolderStore::File> FolderStore::files() const {
         namer = Namer::File;
       } else if (last == kNobody) {
         namer = Namer::Nobody;
-      } else if (last == kUnsaved) {
-        namer = Namer::Unsaved;
       }
       found.push_back({.path = entry.path(),
                        .revision = {.name = part[1], .hash = from_hex(part[3])},
@@ -92,12 +89,8 @@ void FolderStore::put(const Kept& kept) {
                              ": take that file away");
   }
   std::string last = over.empty() ? "" : "." + hex(over);
-  if (namer == Namer::File) {
-    last = std::format(".{}", kFile);
-  } else if (namer == Namer::Nobody) {
-    last = std::format(".{}", kNobody);
-  } else if (namer == Namer::Unsaved) {
-    last = std::format(".{}", kUnsaved);
+  if (namer != Namer::Client) {
+    last = std::format(".{}", namer == Namer::File ? kFile : kNobody);
   }
   // What was there is replaced and not trusted, so a save mends a damaged file.
   const std::filesystem::path path =
@@ -137,6 +130,10 @@ std::vector<Store::Kept> FolderStore::read() const {
   for (const File& file : files()) {
     std::ostringstream text;
     std::error_code bad;  // then this one is left out, and not all
+    if (std::filesystem::symlink_status(file.path, bad).type() ==
+        std::filesystem::file_type::not_found) {
+      continue;  // another thread took it away since
+    }
     bool shut = true;
     if (std::filesystem::is_regular_file(file.path, bad)) {  // to open a pipe would wait for ever
       const std::uintmax_t size = std::filesystem::file_size(file.path, bad);

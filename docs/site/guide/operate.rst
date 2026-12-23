@@ -167,16 +167,18 @@ seconds, and look:
    :start-after: # docs: after
    :end-before: # docs: end after
 
-The log says ``a restart of the Core interrupted mission 'first': the fallback tree flies``, and ``state``
-says ``failed``. The mission does not go on where it was: the Core flies the fallback tree, which brings
-the vehicle home. Here that is over at once, because the simulated vehicle is a part of the Core and
-begins at home again.
+The log says ``a restart of the Core interrupted mission 'first@...': the fallback tree flies``, with six
+digits of the mission's hash, and ``state`` says ``failed``. The mission does not go on where it was: the
+Core flies the fallback tree, which brings the vehicle home. Here that is over at once, because the
+simulated vehicle is a part of the Core and begins at home again.
 
 ===========================================  ===================================================
 After a restart                              You find
 ===========================================  ===================================================
 Every revision you saved                     Kept
-A change by ``set`` that is in no file       Gone
+A change by ``set`` that is in no file       Gone from the Core. The mission that flew is in
+                                             ``unsaved/`` of the ``state`` folder with its changes,
+                                             until another flies: ``save`` that file
 The mission that flew                        Failed. Start it again, from its beginning
 ===========================================  ===================================================
 

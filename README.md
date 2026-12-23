@@ -144,8 +144,11 @@ Add one with `poseidon save`, or put its `.yaml` in `deploy/trees/`, mounted at
 that file, so an older one put back is the newest again. A file that is refused or does not compile
 holds its name too: a start says what is wrong, and older revisions start by `name@hash`. A file
 whose `tree:` cannot be read has the name of the file. What you `save` over it stays the newest
-until the file changes. Edits (`set`, `insert`, `remove`) last until the Core restarts. A mission
-uses any saved tree as a node, by its name, or by `name@hash`, as `trees` prints it, for one
+until the file changes. Edits (`set`, `insert`, `remove`) last until the Core restarts. But a
+mission that flies with edits is kept in `unsaved/` of the `state` folder, as
+`<name>.<n>.<hash>.yaml`. After a crash it is there until another mission flies, and `poseidon save
+<that file>` brings it back as the newest `<name>`. The Core's log has the start of its hash. A
+mission uses any saved tree as a node, by its name, or by `name@hash`, as `trees` prints it, for one
 revision. A headless run and the fallback tree know names only, and only the files. `POSEIDON_TREES`
 points Core at another directory. The file format is in
 `libs/core_yaml/include/poseidon/core/yaml.hpp`.

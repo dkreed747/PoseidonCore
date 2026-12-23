@@ -26,9 +26,8 @@ class Store {
   // Who the name of a tree is from, as its newest revision says.
   enum class Namer : std::uint8_t {
     Client,
-    File,     // a hand-written one: without it the bare name means nothing
-    Nobody,   // the name was deleted, and the bare name means nothing
-    Unsaved,  // no name at all: a mission with edits, kept while it flies. No tree of the library
+    File,    // a hand-written one: without it the bare name means nothing
+    Nobody,  // the name was deleted, and the bare name means nothing
   };
   struct Kept {
     Revision revision;
@@ -54,8 +53,7 @@ class Store {
 };
 
 // A folder of mission files named `<name>.<n>.<hash>.yaml`, with one more part before the `.yaml`
-// if it was saved over a file, the hash of that, or if its namer is no client: `file`, `nobody` or
-// `unsaved`.
+// if it was saved over a file, the hash of that, or if its namer is no client: `file` or `nobody`.
 // The highest <n> is the newest, so the order needs no clock and outlives a copy of the folder. The
 // first `put` makes the folder.
 class FolderStore : public Store {
@@ -98,9 +96,11 @@ class MissionLibrary {
   // file is gone means nothing, unless a client saved over the file: its revisions stay and are
   // named by their hashes, and the name is back when the file is. A store
   // that cannot be read or written stops nothing: see report. Without a store the trees last as
-  // long as this. The registry and the store must outlive it. For `recorded` see set_recorded.
+  // long as this. `recorded` is the key of what the last run left in flight: it stays, whatever is
+  // saved. So does what the missions in `unsaved` are pinned to, which the restart record keeps
+  // there, and which go with their name. The registry and the stores must outlive this.
   MissionLibrary(const Registry& registry, const Library& files, Store* store = nullptr,
-                 std::string recorded = {});
+                 std::string recorded = {}, Store* unsaved = nullptr);
 
   // Saves a mission file, or says every reason it cannot be. The tree is pinned: see pin. Then it
   // must compile, in at most 64 KiB, and is the newest of its name. Of more than kMaxKept the
@@ -120,13 +120,9 @@ class MissionLibrary {
   // reason, or a tree is pinned to a revision of it that the store cannot give back, and what the
   // store throws: some revisions may be gone then.
   Deleted remove(const std::string& name, const std::multimap<std::string, Revision>& users = {});
-  // Keeps a mission with edits before it flies, and returns the key of its revision. It is in the
-  // store alone: no list has it and no name means it, until a client saves the same file. What it
-  // is pinned to stays with it. Throws std::runtime_error if it cannot be kept.
-  std::string keep_unsaved(TreeDef mission);
-  // The restart record names this revision, by key, or none. Forgets every other unsaved one,
-  // or tries again the next time.
-  void set_recorded(const std::string& key);
+  // A mission with edits as a store has it: what `save` would make of it, but for the limit on its
+  // size. The library does not take it in. Throws std::runtime_error if it is no mission.
+  [[nodiscard]] Store::Kept edited(TreeDef mission) const;
   // Whether there is a store, so that what is saved outlives the Core.
   [[nodiscard]] bool keeps() const { return store_ != nullptr; }
   // Makes each node that names a subtree name one revision of it: the newest for a bare name, and
@@ -184,9 +180,9 @@ class MissionLibrary {
 
   const Registry* registry_;
   Store* store_;
-  std::string recorded_;           // the key that the restart record names
-  std::set<std::string> unsaved_;  // the keys of the unsaved revisions in the store
-  bool unread_ = false;  // the store may hold trees that are not here, and what they are pinned to
+  Store* unsaved_;
+  std::string recorded_;  // what the last run left in flight, by key
+  bool unread_ = false;   // the store may hold trees that are not here, and what they are pinned to
   Library trees_;
   std::map<std::string, std::string> files_;    // by key
   std::map<std::string, std::string> by_hand_;  // the hash of each hand-written file, by name

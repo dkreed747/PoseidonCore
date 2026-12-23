@@ -37,6 +37,7 @@ using api::Exchange;
 using api::invalid;
 using api::refuse;
 
+using Keep = std::function<std::string(const Store::Kept&)>;
 constexpr double kSummaryPeriod = 1.0;               // seconds
 constexpr std::chrono::milliseconds kPatience{100};  // the API thread beats this often, or faster
 
@@ -159,13 +160,14 @@ struct ApiSide {
 
   ApiSide(const Registry& nodes, MissionLibrary& saved, const api::Catalog& about,
           const zenoh::Session& network, std::string keys, std::shared_ptr<Exchange> meeting,
-          std::function<void()> beat, std::function<std::optional<std::string>()> on_record)
+          std::function<void()> beat, std::function<void()> on_record, Keep on_edit)
       : registry{&nodes},
         catalog{&about},
         library{&saved},
         trees{nodes, saved},
         exchange{std::move(meeting)},
         recorded{std::move(on_record)},
+        keep_edited{std::move(on_edit)},
         prefix{std::move(keys)},
         session{&network} {
     declare_stop();
@@ -374,28 +376,35 @@ struct ApiSide {
     call.send();
   }
 
-  // Tells the library what the restart record names. False if the record is behind: then it may
-  // name what flew before, too.
-  [[nodiscard]] bool look_at_record() const {
-    const auto named = recorded();
-    if (named) {
-      library->set_recorded(*named);
+  // Gives a tree the name that the restart record will have for it, before it flies: its revision.
+  // One with edits is on the disk then. If that fails the mission flies all the same, by its bare
+  // name, so the record names no revision that is not the one that flies. Returns why it failed, or
+  // nothing.
+  std::string keep(Tree& tree, std::uint32_t mission, const api::Draft& draft) const {
+    if (draft.revision == 1) {
+      tree.name = trees.key(mission);
+      return "";
     }
-    return named.has_value();
-  }
-  // Gives a tree the name that the restart record will have for it, before it flies: its revision,
-  // which is on disk then. If that fails the mission flies all the same, by its bare name, and the
-  // record names no revision that is not the one that flies.
-  void name(Tree& tree, std::uint32_t mission, const api::Draft& draft) {
+    if (!library->keeps()) {
+      return "";
+    }
+    std::string why;
     try {
-      if (draft.revision != 1 && !look_at_record()) {
-        throw std::runtime_error("the restart record is behind");
+      const Store::Kept edited = library->edited(draft.def);
+      why = keep_edited(edited);
+      if (why.empty()) {
+        tree.name = edited.revision.key();
+        return "";
       }
-      tree.name = trees.revision(mission, draft);
     } catch (const std::exception& error) {
-      std::cerr << "api: '" << tree.name
-                << "' flies and is not kept for a restart: " << error.what() << '\n';
+      why = error.what();
     }
+    why = std::format(
+        "mission '{}' flies with edits that a restart would not have: {}. The next edit tries "
+        "again",
+        tree.name, why);
+    std::cerr << why << '\n';
+    return why;
   }
 
   // A running mission takes the edit first, or nothing changes.
@@ -408,11 +417,11 @@ struct ApiSide {
       return std::nullopt;
     }
     const std::uint32_t mission = request.library_id();
-    if (flying == mission) {
-      name(made->tree, mission, made->draft);
-    }
-    api::Edit live{
-        .library_id = mission, .revision = made->draft.revision, .tree = std::move(made->tree)};
+    std::string unkept = flying == mission ? keep(made->tree, mission, made->draft) : "";
+    api::Edit live{.library_id = mission,
+                   .revision = made->draft.revision,
+                   .tree = std::move(made->tree),
+                   .unkept = std::move(unkept)};
     Then<msg::EditTreeReply> then = [this, mission, draft = std::move(made->draft)](
                                         const api::Taken& taken,
                                         msg::EditTreeReply& answer) mutable {
@@ -448,11 +457,12 @@ struct ApiSide {
       invalid(*reply.mutable_header(), tree.error());
       return std::nullopt;
     }
-    name(*tree, request.library_id(), *mission);
+    std::string unkept = keep(*tree, request.library_id(), *mission);
     return Step<msg::StartMissionReply>{
         .command = api::Start{.library_id = request.library_id(),
                               .revision = mission->revision,
-                              .tree = *std::move(tree)},
+                              .tree = *std::move(tree),
+                              .unkept = std::move(unkept)},
         .then = [this](const api::Taken& taken, msg::StartMissionReply& answer) {
           recorded();
           if (taken.code != msg::RESULT_CODE_OK) {
@@ -467,14 +477,12 @@ struct ApiSide {
   // Compiled, and synced to disk, here: the tick takes no part in it.
   std::optional<Step<msg::SaveTreeReply>> save(const msg::SaveTreeRequest& request,
                                                msg::SaveTreeReply& reply) {
-    static_cast<void>(look_at_record());
     trees.save(request, reply, api::running(exchange->snapshot()->summary()));
     return std::nullopt;
   }
 
   std::optional<Step<msg::DeleteTreeReply>> remove(const msg::DeleteTreeRequest& request,
                                                    msg::DeleteTreeReply& reply) {
-    static_cast<void>(look_at_record());
     trees.erase(request, reply, api::running(exchange->snapshot()->summary()));
     return std::nullopt;
   }
@@ -506,13 +514,14 @@ struct ApiSide {
 
   const Registry* registry;
   const api::Catalog* catalog;
-  MissionLibrary* library;
+  const MissionLibrary* library;
   api::Trees trees;
   std::string holder;    // the principal that holds control. Empty: nobody, so anyone commands
   api::Replies replies;  // by principal + request ID + key
   // Shared with the callbacks, one of which may still run when its queryable is gone.
   std::shared_ptr<Exchange> exchange;
-  std::function<std::optional<std::string>()> recorded;
+  std::function<void()> recorded;
+  Keep keep_edited;
   std::string prefix;
   const zenoh::Session* session;
   std::vector<zenoh::Queryable<void>> operations;
@@ -523,13 +532,20 @@ struct ApiSide {
 struct Api::State {
   State(const Registry& registry, MissionLibrary& library, const Identity& identity,
         const Tree& fallback, double watchdog_seconds, std::function<void()> beat,
-        std::function<std::optional<std::string>()> recorded)
+        std::function<void()> recorded, Keep keep_edited)
       : catalog{registry, library, identity},
         prefix{"poseidon/" + identity.id + "/v1/"},
         session{open(watchdog_seconds)},
         tick{catalog.boot(), fallback, session, prefix, exchange},
-        api{registry, library,  catalog,         session,
-            prefix,   exchange, std::move(beat), std::move(recorded)},
+        api{registry,
+            library,
+            catalog,
+            session,
+            prefix,
+            exchange,
+            std::move(beat),
+            std::move(recorded),
+            std::move(keep_edited)},
         alive{session.liveliness_declare_token(zenoh::KeyExpr{prefix + "alive"})} {}
 
   api::Catalog catalog;
@@ -543,9 +559,10 @@ struct Api::State {
 
 Api::Api(const Registry& registry, MissionLibrary& library, const Identity& identity,
          const Tree& fallback, double watchdog_seconds, std::function<void()> beat,
-         std::function<std::optional<std::string>()> recorded)
+         std::function<void()> recorded, Keep keep_edited)
     : state_{std::make_unique<State>(registry, library, identity, fallback, watchdog_seconds,
-                                     std::move(beat), std::move(recorded))} {}
+                                     std::move(beat), std::move(recorded),
+                                     std::move(keep_edited))} {}
 
 Api::~Api() = default;
 

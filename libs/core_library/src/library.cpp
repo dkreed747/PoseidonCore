@@ -125,8 +125,8 @@ std::string misnamed(const std::string& name, const Registry& registry) {
 }
 
 MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, Store* store,
-                               std::string recorded)
-    : registry_{&registry}, store_{store}, recorded_{std::move(recorded)} {
+                               std::string recorded, Store* unsaved)
+    : registry_{&registry}, store_{store}, unsaved_{unsaved}, recorded_{std::move(recorded)} {
   if (store_ != nullptr) {
     try {
       read_store();
@@ -194,10 +194,6 @@ void MissionLibrary::forget_spare() {
 void MissionLibrary::read_store() {
   for (const Store::Kept& kept : store_->read()) {
     const auto& [revision, text, over, namer, shut] = kept;
-    if (namer == Store::Namer::Unsaved) {
-      unsaved_.insert(revision.key());
-      continue;
-    }
     std::string refused = misnamed(revision.name, *registry_);
     if (hash_of(text) != revision.hash) {
       refused = "its file cannot be read, or was changed after the save";
@@ -321,7 +317,13 @@ std::multimap<std::string, Revision> MissionLibrary::pinned() const {
 
 std::multimap<std::string, Revision> MissionLibrary::pinned_unseen() const {
   std::multimap<std::string, Revision> pinned;
-  for (const Store::Kept& kept : store_ != nullptr ? store_->read() : std::vector<Store::Kept>{}) {
+  std::vector<Store::Kept> all;
+  for (const Store* store : {store_, unsaved_}) {
+    if (store != nullptr) {
+      std::ranges::move(store->read(), std::back_inserter(all));
+    }
+  }
+  for (const Store::Kept& kept : all) {
     if (files_.contains(kept.revision.key())) {
       continue;
     }
@@ -512,42 +514,12 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(
   return tree->revision;
 }
 
-std::string MissionLibrary::keep_unsaved(TreeDef mission) {
+Store::Kept MissionLibrary::edited(TreeDef mission) const {
   const auto tree = canonical(mission, kMaxText);
   if (!tree) {
     throw std::runtime_error(tree.error().front());
   }
-  const Revision& revision = tree->revision;
-  if (store_ == nullptr || files_.contains(revision.key())) {
-    return revision.key();
-  }
-  // A `put` would make it unsaved, and this start may not have seen that it is saved.
-  const bool saved = std::ranges::any_of(store_->read(), [&tree](const Store::Kept& kept) {
-    return kept.revision == tree->revision && kept.text == tree->file &&
-           kept.namer != Store::Namer::Unsaved;
-  });
-  if (!saved) {
-    store_->put(
-        {.revision = revision, .text = tree->file, .over = {}, .namer = Store::Namer::Unsaved});
-    unsaved_.insert(revision.key());
-  }
-  return revision.key();
-}
-
-void MissionLibrary::set_recorded(const std::string& key) {
-  recorded_ = key;
-  std::set<std::string> gone = unsaved_;
-  std::erase_if(gone, [this](const std::string& unsaved) {
-    return unsaved == recorded_ || files_.contains(unsaved);  // saved since
-  });
-  if (gone.empty()) {
-    return;
-  }
-  try {
-    store_->remove([&gone](const Revision& tree) { return gone.contains(tree.key()); });
-    std::erase_if(unsaved_, [&gone](const std::string& unsaved) { return gone.contains(unsaved); });
-  } catch (const std::exception&) {  // NOLINT(bugprone-empty-catch): one too many is no harm
-  }
+  return {.revision = tree->revision, .text = tree->file, .over = {}};
 }
 
 std::string MissionLibrary::undeletable(const std::string& name) const {
@@ -635,6 +607,12 @@ MissionLibrary::Deleted MissionLibrary::remove(const std::string& name,
     }
   }
   std::ranges::for_each(deleted.gone, [this](const Revision& tree) { drop(tree); });
+  if (unsaved_ != nullptr &&
+      std::ranges::any_of(unsaved_->read(), [&name](const Store::Kept& kept) {
+        return kept.revision.name == name;
+      })) {
+    unsaved_->remove([&name](const Revision& tree) { return tree.name == name; });
+  }
   return deleted;
 }
 

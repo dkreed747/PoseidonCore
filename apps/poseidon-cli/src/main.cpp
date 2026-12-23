@@ -78,10 +78,7 @@ std::optional<Number> number(std::string_view text) {
 std::string key(const msg::SavedTree& tree) {
   return poseidon::Revision{.name = tree.name(), .hash = tree.hash()}.key();
 }
-// A key, or a node's type, for a person: six digits of the hash.
-std::string shown(const std::string& key) {
-  return key.substr(0, poseidon::tree_name(key).size() + 7);
-}
+using poseidon::shown;
 std::string shown(const msg::SavedTree& tree) { return shown(key(tree)); }
 
 // How many endpoints the client's Zenoh file lists, one for each Core. Nothing if they are in any

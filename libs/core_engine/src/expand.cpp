@@ -288,6 +288,9 @@ std::string hex(std::string_view bytes) {
   return text;
 }
 std::string_view tree_name(std::string_view key) { return key.substr(0, key.find('@')); }
+std::string shown(std::string_view key) {
+  return std::string{key.substr(0, tree_name(key).size() + 7)};
+}
 
 std::map<std::string, Type, std::less<>> world_keys(const Registry& registry) {
   std::map<std::string, Type, std::less<>> world;

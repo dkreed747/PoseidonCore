@@ -20,12 +20,17 @@ struct Start {
   std::uint32_t library_id;
   std::uint32_t revision;
   Tree tree;
+  // Why a restart would not have its edits, if so. That is a fault once it flies.
+  // NOLINTNEXTLINE(readability-redundant-member-init): lets `{.tree = ...}` leave it out
+  std::string unkept = {};
 };
 // A live edit. Nothing for the tick to do if that mission has ended since.
 struct Edit {
   std::uint32_t library_id;
   std::uint32_t revision;
   Tree tree;
+  // NOLINTNEXTLINE(readability-redundant-member-init): lets `{.tree = ...}` leave it out
+  std::string unkept = {};  // as in Start
 };
 struct Stop {};
 // Control went to this principal. The engine does not care, and the events say it in their order.

@@ -99,6 +99,22 @@ struct FlightTest : testing::Test {
   double now = 0;
 };
 
+// Only of a mission that flies: an edit that came too late is no loss.
+TEST_F(FlightTest, AMissionWhoseEditsAreNotKeptIsAFault) {
+  const auto edited = [this] {
+    return api::Edit{
+        .library_id = 5, .revision = 2, .tree = route(registry, {2, 4}), .unkept = "lost"};
+  };
+  flight.apply(engine, edited(), "client");
+  tick();
+  EXPECT_EQ(flight.summary().fault_count(), 0);
+  start(5);
+  tick();
+  flight.apply(engine, edited(), "client");
+  tick();
+  EXPECT_EQ(flight.summary().fault_count(), 1);
+}
+
 TEST_F(FlightTest, TellsALateClientEachNodesLastStatus) {
   EXPECT_EQ(told(), Statuses{});
   EXPECT_EQ(start(5).effect, msg::OUTCOME_APPLIED);

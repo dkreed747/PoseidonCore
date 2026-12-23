@@ -255,13 +255,15 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   so has a Core that was told to end and waits for a save or an Io. A node or an output that blocks
   would otherwise leave a Core that answers nobody, a stop included.
 - `state` under `core:` is a folder, beside the file unless absolute, where the Core records the
-  mission in flight, and keeps it as it was edited. A Core that starts and finds the record was interrupted: it raises a fault,
-  names the mission in its log, and flies the fallback tree, or waits with `restart: idle`. It does
-  so for three restarts in a row. At the fourth it stays idle, and the log says so. To go on from
-  there, start a mission. The count begins again with a new mission, and once the Core has been up
-  for an hour. Time switched off does not count. The fallback tree flies once the count is on the
-  disk. A slow disk delays it, and a stop or a mission ends the wait. A disk that refuses the count,
-  as a card that has become read-only does, leaves the Core idle at the first restart.
+  mission in flight. A mission with edits is also kept there, in `unsaved/`, while it flies: after a
+  crash `poseidon save <file>` makes it a saved mission. A Core that starts and finds the record was
+  interrupted: it raises a fault, names the mission in its log, and flies the fallback tree, or
+  waits with `restart: idle`. It does so for three restarts in a row. At the fourth it stays idle,
+  and the log says so. To go on from there, start a mission. The count begins again with a new
+  mission, and once the Core has been up for an hour. Time switched off does not count. The fallback
+  tree flies once the count is on the disk. A slow disk delays it, and a stop or a mission ends the
+  wait. A disk that refuses the count, as a card that has become read-only does, leaves the Core
+  idle at the first restart.
   Without `state` the Core starts idle and remembers nothing.
 - A mission is refused while its fallback tree cannot be made, such as when a device that one of its
   nodes opens is missing. The refusal says which node and why.

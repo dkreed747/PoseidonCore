@@ -252,8 +252,7 @@ std::optional<Draft> Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusa
 std::string Trees::edited() const {
   std::string all;
   for (const auto& entry : drafts_) {
-    const Revision& tree = saved_[entry.first - 1].tree;
-    all += (all.empty() ? "" : ", ") + tree.key().substr(0, tree.name.size() + 7);
+    all += (all.empty() ? "" : ", ") + shown(saved_[entry.first - 1].tree.key());
   }
   return all;
 }
@@ -338,10 +337,7 @@ void Trees::keep(std::uint32_t library_id, Draft draft) {
   drafts_[library_id] = std::move(draft);
 }
 
-std::string Trees::revision(std::uint32_t library_id, const Draft& draft) {
-  return draft.revision == 1 ? saved_[library_id - 1].tree.key()
-                             : library_->keep_unsaved(draft.def);
-}
+std::string Trees::key(std::uint32_t library_id) const { return saved_[library_id - 1].tree.key(); }
 
 // One op on the draft. An insert uses up `room`, before it is in the draft. Returns what is wrong
 // with it, or nothing.

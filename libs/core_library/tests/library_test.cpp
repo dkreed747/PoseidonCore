@@ -789,106 +789,52 @@ TEST_F(LibraryTest, ARefusedDeleteNamesTheTreeToDeleteFirst) {
   EXPECT_TRUE(std::filesystem::is_empty(folder));
 }
 
-// A mission with edits, on disk while it flies. The start after a crash finds it.
+// A mission with edits that a crash left in a store of its own.
 struct UnsavedTest : LibraryTest {
-  // Keeps `trip` with a leg to that x.
-  std::string keep(MissionLibrary& library, int spot) const {
-    const std::string use = std::format("type: Leg, ports: {{ to: {{ x: {} }} }}", spot);
-    return library.keep_unsaved(from_yaml(mission("trip", use), registry.types()).value());
-  }
-  // The keys of what the store has, the unsaved ones only.
-  [[nodiscard]] std::set<std::string> unsaved() const {
-    std::set<std::string> keys;
-    for (const Store::Kept& kept : store.read()) {
-      if (kept.namer == Store::Namer::Unsaved) {
-        keys.insert(kept.revision.key());
-      }
-    }
-    return keys;
-  }
-  FolderStore store{folder};
+  UnsavedTest() { edits.put(edited); }
+  FolderStore store{folder / "library"};
+  FolderStore edits{folder / "unsaved"};
   MissionLibrary library{registry, {}, &store};
   Revision slow = library.save(leg("1")).value();
   Revision trip = library.save(mission("trip", kUse)).value();
+  Store::Kept edited = library.edited(
+      from_yaml(mission("trip", "type: Leg, ports: { to: { x: 6 } }"), registry.types()).value());
 };
 
-TEST_F(UnsavedTest, IsInNoListAndKeepsWhatItIsPinnedToOverARestart) {
-  const std::string edited = keep(library, 6);
-  EXPECT_EQ(unsaved(), std::set{edited});
-  MissionLibrary next{registry, {}, &store, edited};
+TEST_F(UnsavedTest, IsNoTreeOfTheLibraryAndKeepsWhatItIsPinnedTo) {
+  MissionLibrary next{registry, {}, &store, edited.revision.key(), &edits};
   EXPECT_TRUE(next.report().empty());
   EXPECT_EQ(next.list(), library.list());
-  EXPECT_EQ(next.find(edited), nullptr);
-  EXPECT_TRUE(next.newest(trip));
   EXPECT_TRUE(next.save(mission("trip", "type: GoTo, ports: { to: {} }")));
   for (std::size_t number = 1; number <= kMaxKept; ++number) {
     EXPECT_TRUE(next.save(leg(std::to_string(number + 1))));
   }
   EXPECT_EQ(next.find(trip.key()), nullptr);  // as old as `slow`, which only the edited one needs
-  EXPECT_EQ(next.remove("Leg").pinned.at(slow.key()).key(), edited);
-  EXPECT_EQ(unsaved(), std::set{edited});
+  EXPECT_EQ(next.remove("Leg").pinned.at(slow.key()), edited.revision);
+  EXPECT_EQ(next.save(edited.text), edited.revision);  // which brings it back
 }
 
-TEST_F(UnsavedTest, GoesOnceTheRecordNamesAnother) {
-  const std::string first = keep(library, 6);
-  library.set_recorded(first);
-  const std::string second = keep(library, 7);
-  EXPECT_EQ(unsaved(), (std::set{first, second}));  // a crash here still finds the first
-  library.set_recorded(second);
-  EXPECT_EQ(unsaved(), std::set{second});
-  MissionLibrary next{registry, {}, &store, second};
-  next.set_recorded("");
-  EXPECT_TRUE(unsaved().empty());
-  EXPECT_EQ((MissionLibrary{registry, {}, &store}.list()), library.list());
+TEST_F(UnsavedTest, GoesWithItsName) {
+  MissionLibrary next{registry, {}, &store, edited.revision.key(), &edits};
+  next.remove("Leg");
+  EXPECT_EQ(edits.read().size(), 1);
+  next.remove("trip");
+  EXPECT_TRUE(edits.read().empty());
 }
 
-TEST_F(UnsavedTest, ASaveMakesItATreeOfTheLibraryWhichStaysWhileTheRecordNamesIt) {
-  const std::string edited = keep(library, 6);
-  library.set_recorded(edited);
-  const auto save = [this](int spot) {
-    return library
-        .save(mission("trip", std::format("type: Leg, ports: {{ to: {{ x: {} }} }}", spot)))
-        .value();
-  };
-  EXPECT_EQ(save(6).key(), edited);
-  EXPECT_TRUE(unsaved().empty());
-  EXPECT_EQ(keep(library, 6), edited);
-  EXPECT_TRUE(unsaved().empty());
-  for (std::size_t number = 1; number <= kMaxKept; ++number) {
-    save(static_cast<int>(number) + 6);
-  }
-  EXPECT_EQ(library.find(trip.key()), nullptr);
-  EXPECT_NE(library.find(edited), nullptr);
-  library.set_recorded("");
-  EXPECT_NE(library.find(edited), nullptr);
-  EXPECT_NE((MissionLibrary{registry, {}, &store}.find(edited)), nullptr);
-}
-
-// The cut at a start comes before anybody can tell the library what the record names.
-TEST_F(UnsavedTest, TheCutAtAStartKeepsWhatTheRecordNames) {
+TEST_F(UnsavedTest, WhatTheLastRunLeftInFlightOutlivesAFullLibrary) {
   MissionLibrary other{registry, {}};
   for (std::size_t number = 1; number <= kMaxKept; ++number) {
     const Revision tree = other.save(leg(std::to_string(number + 1))).value();
     store.put({.revision = tree, .text = other.file(tree), .over = {}});
   }
-  const Revision last = library.save(mission("trip", "type: GoTo, ports: { to: {} }")).value();
-  const MissionLibrary next{registry, {}, &store, trip.key()};
+  EXPECT_TRUE(library.save(mission("trip", "type: GoTo, ports: { to: {} }")));
+  MissionLibrary next{registry, {}, &store, trip.key()};
   EXPECT_EQ(next.list().size(), kMaxKept);
+  EXPECT_NE(next.find(trip.key()), nullptr);  // the cut at the start
+  EXPECT_TRUE(next.save(leg("0.5")));
+  EXPECT_TRUE(next.save(leg("0.25")));
   EXPECT_NE(next.find(trip.key()), nullptr);
-  EXPECT_NE(next.find(last.key()), nullptr);
-}
-
-// As when the disk is mounted after the start: the library does not know that it is saved.
-TEST_F(UnsavedTest, AnEditThatGivesASavedMissionLeavesThatSaved) {
-  const std::filesystem::path aside = folder.string() + ".aside";
-  std::filesystem::remove_all(aside);
-  std::filesystem::rename(folder, aside);
-  MissionLibrary late{registry, {}, &store};
-  std::filesystem::rename(aside, folder);
-  EXPECT_EQ(late.save(leg("1")), slow);
-  EXPECT_EQ(keep(late, 5), trip.key());
-  late.set_recorded("");
-  EXPECT_NE((MissionLibrary{registry, {}, &store}.find(trip.key())), nullptr);
 }
 
 TEST_F(LibraryTest, RefusesASaveThatNoStartWouldSee) {
