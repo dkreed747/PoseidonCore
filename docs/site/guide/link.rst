@@ -46,7 +46,9 @@ A frame came in                  Calls ``hear`` with the bytes as they were sent
 It hears nobody                  Goes on. A robot out of reach is normal
 The Core asks for its capacity   Says what it does now, from any thread. The Core picks the way by it,
                                  so a link that promises too much gets commands that come too late.
-                                 It need not say how much is lost: the Core counts
+                                 It need not say how much is lost: the Core counts. ``turn_s``
+                                 holds for every robot on the medium, also for those that speak
+                                 less often than this one: who is silent for three of them is lost
 The Core ends                    Ends its threads in its destructor
 ===============================  ================================================================
 
@@ -96,9 +98,23 @@ A Core that serves the API opens them, and says whom it hears:
 
    link rf: hears robot 3
 
-This page's modem reaches only its own process, so with it a Core hears nobody. With yours, two more
-lines may come, each once: ``got 64 bytes that are no frame of this version``, for a link that changes
-frames on the way, and ``hears itself, or another robot with its number 2``.
+This page's modem reaches only its own process, so with it a Core hears nobody. With yours, more lines
+may come. Each begins with the name of the link, and the last three come once:
+
+.. list-table::
+   :header-rows: 1
+
+   * - The Core says
+     - What it means, and what to change
+   * - ``no longer hears robot 3``
+     - Three of your ``turn_s`` passed in silence, and at least 3 s. That is normal for a robot out of
+       reach. If it comes and goes all the time, ``turn_s`` is shorter than that robot's turns
+   * - ``got 64 bytes that are no frame of this version``
+     - Your link changes frames on the way, or adds to them. Or the other Core is of another version
+   * - ``hears itself, or another robot with its number 2``
+     - Your link hands in the frames it sent: drop them. Or two platform files have one ``number``
+   * - ``robot 3 sends far more frames than the link has turns, so some are dropped``
+     - ``turn_s`` is longer than the real turns: say the real ones. Or that robot sends without a pause
 
 A headless flight leaves them closed, with ``real_time`` too: only a Core that serves the API is part of
 a team.

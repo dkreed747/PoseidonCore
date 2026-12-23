@@ -22,7 +22,7 @@ stateDiagram-v2
 | 2 | Losing control | **D** The holder renews a lease. Lapsed: any operator may take, or only those that a `succession` names (S2). Dec 22, revises "the succession list may take". A higher role may take at any time |
 | 3 | Stop | Accepted from anyone, listed or not, always |
 | 4 | Unlisted client | Reads only |
-| 5 | Roles | Three, ordered: `observer`, `operator`, `supervisor`. Only a supervisor sets constraints (ADR 0006) |
+| 5 | Roles | Three, ordered: `observer`, `operator`, `supervisor`. A supervisor may take control from an operator at any time. It was also to set the constraints, which the Core no longer has (ADR 0006) |
 | 6 | Lease | `lease_seconds` in the file, default 10. Any request from the holder renews it. Clients send `authority/renew` when otherwise quiet. Longer on a slow path (ADR 0020 row 13) |
 | 7 | No authority file | The Core serves reads and stop only, and says so at start. The demo ships a file |
 | 8 | After a restart | Control is unheld. The restart policy flies without a holder. An operator takes control before it commands (S1) |

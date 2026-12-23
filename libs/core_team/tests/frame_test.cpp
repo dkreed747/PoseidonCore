@@ -8,9 +8,11 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <optional>
 #include <random>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -339,5 +341,43 @@ TEST(Newest, GoesByAgeWhenOnlyOneIsOlderThanAnAgeCanSay) {
 TEST(Newest, ACopySeenAlreadyIsNotNewer) {
   const Copy seen{.age = 10, .hops = kHops, .run = 1, .sequence = 5};
   EXPECT_FALSE(newer(seen, seen));
+}
+
+TEST(Who, NamesAndRolesComeBackAndTheBytesAreAsTheContractSays) {
+  const Who who{.id = {.bytes = {1, 2}}, .authority = 0x01020304, .name = "auv1", .role = "scout"};
+  const Bytes bytes = encode(who);
+  EXPECT_EQ(bytes.size(), 16 + 4 + 1 + 4 + 5);
+  EXPECT_EQ(bytes.at(19), std::byte{4});
+  EXPECT_EQ(bytes.at(20), std::byte{4});
+  EXPECT_EQ(decode_who(bytes), who);
+  EXPECT_EQ(decode_who(std::span{bytes}.first(24)), std::nullopt);
+}
+
+TEST(Who, ANameThatIsNoLineIsRefusedBothWays) {
+  for (const std::string& name : {std::string{}, std::string(65, 'a'), std::string{"a\nb"}}) {
+    EXPECT_THROW(encode(Who{.id = {}, .authority = 0, .name = name, .role = ""}),
+                 std::invalid_argument);
+  }
+  EXPECT_THROW(encode(Who{.id = {}, .authority = 0, .name = "a", .role = "a\nb"}),
+               std::invalid_argument);
+  Bytes bytes = encode(Who{.id = {}, .authority = 0, .name = "a", .role = "scout"});
+  bytes.back() = std::byte{'\n'};
+  EXPECT_EQ(decode_who(bytes), std::nullopt);
+}
+
+TEST(Topics, ComeBackInNineBytesEach) {
+  const std::vector<Topic> topics{
+      {.number = 4, .name_hash = 0x01020304, .type_hash = 5, .weight = 1, .max_age = 7},
+      {.number = 255, .name_hash = 8, .type_hash = 9, .weight = 0, .max_age = 0}};
+  const Bytes bytes = encode(topics);
+  EXPECT_EQ(bytes.size(), 18);
+  EXPECT_EQ(decode_topics(bytes), topics);
+  EXPECT_EQ(decode_topics(std::span{bytes}.first(17)), std::nullopt);
+  EXPECT_EQ(decode_topics({}), std::vector<Topic>{});
+}
+
+TEST(Topics, ANumberOfTheCoresOwnOrOneThatIsThereTwiceIsRefused) {
+  EXPECT_EQ(decode_topics(encode({Topic{.number = 3}})), std::nullopt);
+  EXPECT_EQ(decode_topics(encode({Topic{.number = 4}, Topic{.number = 4}})), std::nullopt);
 }
 }  // namespace

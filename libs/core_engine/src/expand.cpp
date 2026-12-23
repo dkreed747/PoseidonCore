@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -61,7 +62,6 @@ class Expander {
     if (mission.refused) {
       return std::unexpected{std::vector{mission.refused->why}};
     }
-    refuse_peer_names(mission, "");
     try {
       Scope scope;
       if (arguments != nullptr) {
@@ -84,10 +84,10 @@ class Expander {
       }
       for (const auto& [key, type] : mission.keys) {
         if (key.contains('#')) {  // the mark of a subtree's own key, once expanded
-          errors_.push_back("key '" + key + "' has a '#', which a mission's key cannot");
+          fail("key '" + key + "' has a '#', which a mission's key cannot");
         }
         if (scope.contains(key)) {
-          errors_.push_back("key '" + key + "' is also a port");
+          fail("key '" + key + "' is also a port");
         }
       }
       made_.root = node(mission.root, scope, 1);
@@ -118,8 +118,13 @@ class Expander {
     size_ += name.size() + size;
     if (size_ > kMaxSize) {
       throw std::length_error(
-          "the keys, ports and paths take more than 4 MiB with subtrees written out");
+          "the keys, ports, paths and faults take more than 4 MiB with subtrees written out");
     }
+  }
+
+  void fail(std::string what) {
+    errors_.push_back(std::move(what));
+    spend(errors_.back(), 0);
   }
 
   // The input of this name that the type or subtree has which the node names, or null.
@@ -150,9 +155,8 @@ class Expander {
     // A mission cannot name a subtree's own key, and a subtree cannot name a mission's.
     if (ref != nullptr && (uses_.empty() ? ref->key.contains('#')
                                          : !world_.contains(ref->key) && !peer_key(ref->key))) {
-      errors_.push_back(std::format("{}port '{}' needs key '{}', which {} does not have", where,
-                                    port, ref->key,
-                                    uses_.empty() ? "the mission" : "subtree " + uses_.back()));
+      fail(std::format("{}port '{}' needs key '{}', which {} does not have", where, port, ref->key,
+                       uses_.empty() ? "the mission" : "subtree " + uses_.back()));
     }
     return {.binding = binding, .input = {}};
   }
@@ -165,9 +169,7 @@ class Expander {
       return;
     }
     if (const auto fits = fit_binding(port, value, nullptr); !fits) {
-      errors_.push_back(
-          std::format("{}port '{}' {} (input '{}')", where, port.name, fits.error(), input));
-      spend(errors_.back(), 0);  // the name of one input can come again at every node
+      fail(std::format("{}port '{}' {} (input '{}')", where, port.name, fits.error(), input));
     }
   }
 
@@ -200,7 +202,7 @@ class Expander {
     }
     if (const auto saved = library_->find(def.type); saved != library_->end()) {
       if (saved->second.refused) {
-        errors_.push_back(where + "its file is no tree: " + saved->second.refused->why);
+        fail(where + "its file is no tree: " + saved->second.refused->why);
         return made;
       }
       made.children = def.children;
@@ -257,11 +259,11 @@ class Expander {
       const bool taken =
           port != interface.end() && (!start || port->direction == Port::Direction::In);
       if (!taken) {
-        errors_.push_back(std::format("{}no {} '{}'", where, start ? "input" : "port", name));
+        fail(std::format("{}no {} '{}'", where, start ? "input" : "port", name));
       }
     }
     if (start && errors_.size() > before) {  // once, however many there are
-      errors_.push_back("the mission's inputs: " + inputs_of(interface));
+      fail("the mission's inputs: " + inputs_of(interface));
     }
   }
   static std::string inputs_of(const std::vector<Port>& interface) {
@@ -282,9 +284,8 @@ class Expander {
       const bool input = port.direction == Port::Direction::In;
       auto [bound, why] = bind(port, given);
       if (input && !why.empty()) {
-        errors_.push_back(
-            std::format("input '{}' {}", port.name,
-                        bound ? why : "is required: it " + coerce(Value{}, port.type).error()));
+        fail(std::format("input '{}' {}", port.name,
+                         bound ? why : "is required: it " + coerce(Value{}, port.type).error()));
       }
       scope.emplace(port.name, Given{.binding = std::move(bound), .input = input ? port.name : ""});
     }
@@ -301,29 +302,13 @@ class Expander {
       const bool traced = from != inputs.end();
       auto [bound, why] = bind(port, given);
       if (!why.empty() && !traced) {  // else `trace` has said it
-        errors_.push_back(std::format("{}port '{}' {}", where, port.name, why));
+        fail(std::format("{}port '{}' {}", where, port.name, why));
       }
       // One line for a value is enough, so one that is refused is traced no further.
       scope.emplace(port.name, Given{.binding = std::move(bound),
                                      .input = traced && why.empty() ? from->second : ""});
     }
     return scope;
-  }
-
-  void refuse_peer_names(const TreeDef& tree, const std::string& where) {
-    const auto refuse = [this, &where](std::string_view kind, const std::string& name) {
-      if (name.starts_with(kPeer)) {
-        errors_.push_back(
-            std::format("{}{} '{}' starts with '{}', which names a key of another robot", where,
-                        kind, name, kPeer));
-      }
-    };
-    for (const auto& [key, type] : tree.keys) {
-      refuse("key", key);
-    }
-    for (const Port& port : tree.interface) {
-      refuse("port", port.name);
-    }
   }
 
   void reads(const NodeDef& node, std::set<std::string, std::less<>>& keys) const {
@@ -344,18 +329,16 @@ class Expander {
     const std::string path = inside_ + std::to_string(call.id);
     const std::string where = named(path, call.type);
     if (const std::string_view refused = refusal(call); !refused.empty()) {
-      errors_.push_back(where + std::string{refused});
+      fail(where + std::string{refused});
       return;
     }
-    refuse_peer_names(subtree, where);
     Scope scope = open(subtree.interface, call.ports, where, inputs);
     const std::string prefix = std::format("{}#{}.", tree_name(call.type), path);
     for (const auto& [key, type] : subtree.keys) {
       spend(prefix + key, size_of(type));
       if (!scope.emplace(key, Given{.binding = Ref{prefix + key}, .input = {}}).second ||
           !made_.keys.emplace(prefix + key, type).second) {
-        errors_.push_back(
-            std::format("{}key '{}' is also a port, or a key of the mission", where, key));
+        fail(std::format("{}key '{}' is also a port, or a key of the mission", where, key));
       }
     }
     std::set<std::string, std::less<>> read;
@@ -442,6 +425,13 @@ std::string hex(std::string_view bytes) {
 bool is_name(const std::string& text) {
   static const std::regex kName{"[A-Za-z0-9_-]{1,64}"};
   return std::regex_match(text, kName);
+}
+std::string from_hex(const std::string& digits) {
+  std::string bytes;
+  for (std::size_t at = 0; at < digits.size(); at += 2) {
+    bytes += static_cast<char>(std::stoi(digits.substr(at, 2), nullptr, 16));
+  }
+  return bytes;
 }
 std::optional<PeerKey> peer_key(std::string_view name) {
   if (!name.starts_with(kPeer)) {

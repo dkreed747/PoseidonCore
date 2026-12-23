@@ -13,7 +13,7 @@ package poseidon.triton.v1;
 
 import "google/protobuf/descriptor.proto";
 
-// The label on every request: the key of its operation, and what the Core takes.
+// The label on every request: the key of its operation, and the most the Core takes and sends.
 message Operation {
   // Under poseidon/<id>/v1/. Never `team` or below it: those keys are kept for the values that
   // robots share with each other (ADR 0019).
@@ -23,6 +23,9 @@ message Operation {
   // drops it.
   uint32 request_max = 2;
   reserved 3, 4;  // what the operation needs of a slow link (#131)
+  // In bytes, of the whole reply, errors too. The `message` of an error that is longer ends early
+  // and says how much is left out. In the place of any other larger reply comes UNSUPPORTED.
+  uint32 reply_max = 5;
 }
 extend google.protobuf.MessageOptions {
   Operation operation = 50000;
@@ -47,12 +50,17 @@ enum ResultCode {
   RESULT_CODE_INVALID_ARGUMENT = 1;
   RESULT_CODE_NOT_FOUND = 2;
   RESULT_CODE_ALREADY_EXISTS = 3;
-  RESULT_CODE_STALE_REVISION = 4;     // the edit was made against another revision than the latest
-  RESULT_CODE_VALIDATION_FAILED = 5;  // the mission does not compile. `message` lists why
+  RESULT_CODE_STALE_REVISION = 4;  // the edit was made against another revision than the latest
+  // The mission does not compile. `message` lists why, a line each. A list too long for the reply
+  // ends early, and its last line says how many more there are: `and 12 more`.
+  RESULT_CODE_VALIDATION_FAILED = 5;
   // Another mission is running. Or, from any operation but a stop, too many requests wait.
   RESULT_CODE_BUSY = 6;
-  RESULT_CODE_NOT_WRITABLE = 7;  // the library cannot be changed so. `message` says what to do
-  RESULT_CODE_WRONG_KIND = 8;    // not sent any more: a subtree can start
+  // The library cannot be changed so, or its disk is too slow. `message` says what to do.
+  RESULT_CODE_NOT_WRITABLE = 7;
+  RESULT_CODE_WRONG_KIND = 8;  // not sent any more: a subtree can start
+  // What was asked for is larger than `reply_max`. `message` has both sizes. Only an operation that
+  // reads gets it.
   RESULT_CODE_UNSUPPORTED = 9;
   RESULT_CODE_INTERNAL = 10;
   RESULT_CODE_PERMISSION_DENIED = 11;  // for who holds control. `message` says who that is
@@ -69,6 +77,7 @@ message GetIdentityRequest {
   option (operation) = {
     key: "catalog/identity"
     request_max: 256
+    reply_max: 256
   };
   RequestHeader header = 1;
 }
@@ -84,11 +93,13 @@ message GetIdentityReply {
   fixed64 type_table_hash = 9;  // catalog/types has the types it is of
 }
 
-// catalog/nodes: every node type a tree can use, saved subtrees included.
+// catalog/nodes: every node type a tree can use, saved subtrees included. BUSY until the Core has
+// read those: with thousands of them, ask again.
 message ListNodesRequest {
   option (operation) = {
     key: "catalog/nodes"
     request_max: 256
+    reply_max: 16777216
   };
   RequestHeader header = 1;
 }
@@ -145,6 +156,7 @@ message ListTypesRequest {
   option (operation) = {
     key: "catalog/types"
     request_max: 256
+    reply_max: 1048576
   };
   RequestHeader header = 1;
 }
@@ -183,12 +195,13 @@ message PortSpec {
 
 // library/list: the saved trees in name order, every revision of a name, newest first. A library ID
 // is one revision's, and holds until the Core restarts. A hash holds for good, on every Core. A
-// Core keeps 256 revisions. The oldest that nothing needs goes when another is saved: never the
-// newest of a name, one that a saved tree is pinned to, the one that flies or one with edits.
+// Core erases none of them. One that it cannot use, as when a plugin is missing, stays listed, and
+// tree/get and execution/start say why.
 message ListSavedTreesRequest {
   option (operation) = {
     key: "library/list"
     request_max: 256
+    reply_max: 16777216
   };
   RequestHeader header = 1;
 }
@@ -204,8 +217,9 @@ message SavedTree {
   uint32 revision = 4;  // counts the edits since boot, from 1: at 1 it is what was saved
   reserved 5;           // the hash in 64 bits
   // SHA-256, 32 bytes, of the file library/get gives, its subtrees pinned by their own hashes.
-  // Empty: it is not saved, as it or a subtree it uses does not compile by itself. A person sees
-  // the first six of its 64 hex digits: `patrol@3fa9c2`.
+  // Empty: it is not saved, as it or a subtree it uses does not compile by itself, or what is saved
+  // under the name cannot be read. A person sees the first six of its 64 hex digits:
+  // `patrol@3fa9c2`.
   bytes hash = 6;
   // The bare name means this revision. No revision of a name is it once the name was deleted, or
   // once its hand-written file was gone at a start: a node or a person then names the hash.
@@ -223,13 +237,15 @@ message ListSavedTreesReply {
 // subtree is pinned to that subtree's newest revision. The file must compile against this Core's
 // catalog, or VALIDATION_FAILED says why and nothing is kept. To save an older revision makes it
 // the newest again. What is saved is the newest after a restart too, unless the hand-written file
-// of that name has changed. NOT_WRITABLE: this Core has no folder to keep it in, or its library is
-// full and needs every revision it has, or could not be read at the start, which hides what it
-// needs.
+// of that name has changed. NOT_WRITABLE: this Core has no folder to keep it in, could not
+// read what is saved there when it started, or its disk is nearly full. INTERNAL: the disk refused
+// it. Nothing has changed then. NOT_WRITABLE as well if the disk is slow: `message` says whether it
+// may still be saved. To be sure, save it again later.
 message SaveTreeRequest {
   option (operation) = {
     key: "library/save"
     request_max: 65600
+    reply_max: 65600
   };
   RequestHeader header = 1;
   string file = 2;  // the text of a mission file, as yaml.hpp describes it. At most 64 KiB,
@@ -238,40 +254,63 @@ message SaveTreeRequest {
 message SaveTreeReply {
   ReplyHeader header = 1;
   SavedTree tree = 2;
-  repeated SavedTree deleted = 3;  // the revision that made room, if the library was full
+  reserved 3;  // the revision that made room, while a Core kept 256
 }
 
-// library/delete: deletes a name with its revisions, and the edits made to them. A revision that a
-// tree of another name, or an edit of one, is pinned to stays, named by its hash, and the reply has
-// one such tree. BUSY while a revision of the name flies. NOT_WRITABLE while a hand-written file
-// has the name, or uses it, as the next start would bring the name back or miss it, and until the
-// next start if the Core could not read its library at this one. A name whose file is gone since
-// can be deleted too.
+// library/delete: takes a name away, and the edits made to its revisions. No list has them
+// any more, and nothing is erased: a tree that is pinned to one still starts, and library/get gives
+// its file by its hash until a library/clean, so to save that file brings it back. BUSY while
+// a revision of the name flies. NOT_WRITABLE while a hand-written file has the name, uses it, or
+// cannot be read so that nobody knows, and until the next start if the Core could not read what is
+// saved at this one. If the disk is slow, as for library/save.
 message DeleteTreeRequest {
   option (operation) = {
     key: "library/delete"
     request_max: 256
+    reply_max: 16777216
   };
   RequestHeader header = 1;
   string name = 2;
 }
-message PinnedTree {
-  SavedTree tree = 1;
-  SavedTree pinned_by = 2;  // only its name and hash if this Core has it in its folder and could
-                            // not read it at the start: library/list does not have it either
-}
 message DeleteTreeReply {
   ReplyHeader header = 1;
-  repeated SavedTree deleted = 2;
-  repeated PinnedTree kept = 3;
+  repeated SavedTree deleted = 2;  // the revisions of the name, as they were listed
+  reserved 3;                      // those that another tree was pinned to
 }
 
-// library/get: the mission file of a saved tree, as it was saved. Another Core that saves the text,
-// and holds the subtrees it is pinned to, gives it the same hash.
+// library/clean: lists the revisions that nothing needs, or erases those named in `erase`: for
+// good, and nothing else ever does. Needed are the newest revision of each name, what a
+// hand-written file or a mission with edits holds or uses, and all that those are pinned to. A
+// hand-written file counts as it was when the Core started. So older revisions of a name go too.
+// One that is needed by the time of the erase stays, and is not in the reply. BUSY while a mission
+// or the fallback tree flies. NOT_WRITABLE while a file that says what is needed cannot be read:
+// the message names it. After a refusal other than these two, some may be erased: list again.
+message CleanLibraryRequest {
+  option (operation) = {
+    key: "library/clean"
+    request_max: 8192
+    reply_max: 16777216
+  };
+  RequestHeader header = 1;
+  repeated bytes erase = 2;  // their hashes, about 200 fit. None: only list
+}
+message CleanLibraryReply {
+  ReplyHeader header = 1;
+  repeated UnneededTree trees = 2;  // or, with `erase`, those that are gone now
+}
+message UnneededTree {
+  string name = 1;  // as its file says it. Empty: the file cannot be read
+  bytes hash = 2;
+  uint64 size = 3;  // of its file, in bytes
+}
+
+// library/get: the mission file of a saved tree, as it was saved, also once its name was deleted.
+// Another Core that saves the text, and holds the subtrees it is pinned to, gives it the same hash.
 message GetSavedTreeRequest {
   option (operation) = {
     key: "library/get"
     request_max: 256
+    reply_max: 1048640
   };
   RequestHeader header = 1;
   bytes hash = 2;
@@ -338,6 +377,7 @@ message GetTreeRequest {
   option (operation) = {
     key: "tree/get"
     request_max: 256
+    reply_max: 8388608
   };
   RequestHeader header = 1;
   uint32 library_id = 2;
@@ -401,6 +441,7 @@ message EditTreeRequest {
   option (operation) = {
     key: "tree/edit"
     request_max: 1048576
+    reply_max: 131072
   };
   RequestHeader header = 1;
   uint32 library_id = 2;
@@ -445,6 +486,7 @@ message SetControlRequest {
   option (operation) = {
     key: "authority/control"
     request_max: 256
+    reply_max: 512
   };
   RequestHeader header = 1;
   string holder = 2;  // the principal to hold control from now on. Empty: nobody
@@ -459,6 +501,7 @@ message RenewControlRequest {
   option (operation) = {
     key: "authority/renew"
     request_max: 256
+    reply_max: 512
   };
   RequestHeader header = 1;
 }
@@ -498,6 +541,7 @@ message StartMissionRequest {
   option (operation) = {
     key: "execution/start"
     request_max: 65600
+    reply_max: 65600
   };
   RequestHeader header = 1;
   uint32 library_id = 2;
@@ -515,6 +559,7 @@ message StopMissionRequest {
   option (operation) = {
     key: "execution/stop"
     request_max: 256
+    reply_max: 256
   };
   RequestHeader header = 1;
 }
@@ -526,6 +571,7 @@ message GetMissionStateRequest {
   option (operation) = {
     key: "execution/state"
     request_max: 256
+    reply_max: 8388608
   };
   RequestHeader header = 1;
 }

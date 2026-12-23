@@ -296,7 +296,7 @@ TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
 
 TEST_F(CliTest, KeepsEveryRevisionOfAMissionAndStartsAnyOfThem) {
   take();
-  std::filesystem::remove_all(CLI_DIR "/state/library");
+  std::filesystem::remove_all(CLI_DIR "/state/names");
   for (const char* trees : {CLI_DIR "/trees", CLI_DIR "/trees/again"}) {
     core.reset();
     setenv("POSEIDON_TREES", trees, 1);
@@ -447,7 +447,7 @@ TEST_F(CliTest, SavesAMissionAndStartsIt) {
   EXPECT_EQ(poseidon("save " CLI_DIR "/trees/hop.yaml")
                 .second.find("poseidon: auv1: refused, not writable"),
             0);
-  std::filesystem::remove_all(CLI_DIR "/state/library");
+  std::filesystem::remove_all(CLI_DIR "/state/names");
   core.reset();
   core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
   take();
@@ -506,7 +506,7 @@ root: { type: LocalLoiter, ports: { center: { north: 1, east: 1 }, depth: "$deep
 TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
   await("state", "idle");
   const std::string trees = CLI_DIR "/trees/gone";
-  std::filesystem::remove_all(CLI_DIR "/state/library");
+  std::filesystem::remove_all(CLI_DIR "/state/names");
   std::filesystem::remove_all(trees);
   std::filesystem::create_directory(trees);
   setenv("POSEIDON_TREES", trees.c_str(), 1);
@@ -545,20 +545,46 @@ TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
   EXPECT_EQ(poseidon("delete hop").second,
             "poseidon: auv1: refused, busy: 'hop' is flying: stop it first\n");
   done("stop");
+  std::ofstream{trees + "/a trip.yaml"} << "root: { type: hop";
+  serve();
+  EXPECT_TRUE(poseidon("delete hop").second.contains("'a trip.yaml' was refused when the Core"));
+  std::filesystem::remove(trees + "/a trip.yaml");
+  serve();
   const std::string deleted = done("delete hop");
-  EXPECT_TRUE(
-      deleted.ends_with("auv1: " + second + " is deleted\nauv1: " + first + " is deleted\n"))
-      << deleted;
+  EXPECT_LT(deleted.find("auv1: " + second), deleted.find("auv1: " + first)) << deleted;
   EXPECT_EQ(done("trees --all"), "");
   EXPECT_EQ(poseidon("delete hop").second,
             "poseidon: auv1: refused, not found: no saved tree has the name 'hop'. A delete "
-            "takes a bare name, and deletes all its revisions\n");
+            "takes a bare name\n");
+  std::ofstream{trees + "/back.txt"} << done("get " + deleted.substr(deleted.find(first), 68));
+  EXPECT_EQ(done("save " + trees + "/back.txt"), "auv1: " + first + " is saved\n");
+
+  done("save " + trees + "/again.txt");
+  done("start " + second);
+  EXPECT_EQ(poseidon("clean").second,
+            "poseidon: auv1: refused, busy: a mission or the fallback tree is flying: stop it "
+            "first\n");
+  done("stop");
+  const std::string listed = done("clean");
+  EXPECT_TRUE(listed.contains("\n" + first)) << listed;
+  EXPECT_TRUE(listed.contains(" KiB  older\n")) << listed;
+  EXPECT_FALSE(listed.contains(second)) << listed;
+  EXPECT_TRUE(listed.ends_with("erases them for good\n")) << listed;
+  EXPECT_EQ(done("clean"), listed);
+  EXPECT_NE(poseidon("clean --all").first, 0);
+  const std::string erased = done("clean --erase");
+  EXPECT_TRUE(erased.contains("\n" + first)) << erased;
+  EXPECT_TRUE(erased.ends_with(" erased\n")) << erased;
+  EXPECT_EQ(done("clean --erase"), "auv1: nothing to erase: every revision is needed\n");
+  EXPECT_TRUE(done("trees").contains(second));
+  EXPECT_EQ(done("trees").find("older"), std::string::npos);
+  EXPECT_EQ(done("start hop"), "auv1: hop started\n");
 }
 
 TEST_F(CliTest, StartsNoOlderRevisionOfAFileThatIsNoTree) {
   take();
   const std::string trees = CLI_DIR "/trees/typo";
-  std::filesystem::remove_all(CLI_DIR "/state/library");
+  std::filesystem::remove_all(CLI_DIR "/state/names");
   std::filesystem::remove_all(trees);
   std::filesystem::create_directory(trees);
   setenv("POSEIDON_TREES", trees.c_str(), 1);

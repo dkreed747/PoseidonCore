@@ -9,6 +9,18 @@ add_test(NAME poseidon_core_refuses_a_bad_plugin COMMAND poseidon-core)
 set_tests_properties(poseidon_core_refuses_a_bad_plugin PROPERTIES WILL_FAIL TRUE
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:stale_plugin>")
 
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/escape/evil.yaml
+  "poseidon: 1\ntree: evil\nblackboard: { leg: \"a\\x1b[2J\" }\nroot: { type: Sequence }\n")
+add_test(NAME poseidon_core_logs_no_control_character COMMAND poseidon-core)
+set_tests_properties(poseidon_core_logs_no_control_character PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_standard>;POSEIDON_TREES=${CMAKE_CURRENT_BINARY_DIR}/escape"
+  PASS_REGULAR_EXPRESSION "which 'a.x1b.2J' is not")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/escape/platform.txt "core: { plugins: \"no\\x1b[2J\" }\n")
+add_test(NAME poseidon_core_prints_no_control_character
+  COMMAND poseidon-core ${CMAKE_CURRENT_BINARY_DIR}/escape/platform.txt)
+set_tests_properties(poseidon_core_prints_no_control_character PROPERTIES
+  PASS_REGULAR_EXPRESSION "plugins from [^\n]*no.x1b.2J")
+
 set(sighting ${CMAKE_CURRENT_BINARY_DIR}/sighting)
 file(WRITE ${sighting}/mission.yaml
   "poseidon: 1\ntree: pass\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 80, east: 0 }, depth: 0 } }\n")
@@ -94,6 +106,32 @@ add_test(NAME poseidon_core_loses_a_link_and_has_it_back
   COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/links_test.sh $<TARGET_FILE:poseidon-core> ${team})
 set_tests_properties(poseidon_core_loses_a_link_and_has_it_back PROPERTIES TIMEOUT 60
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
+
+set(slice ${CMAKE_CURRENT_BINARY_DIR}/slice)
+add_library(team_plugin MODULE tests/team_plugin.cpp)
+target_link_libraries(team_plugin PRIVATE Poseidon::forge)
+set_target_properties(team_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${slice}/plugins)
+add_custom_target(team_sim ALL COMMAND ${CMAKE_COMMAND} -E copy_if_different
+  $<TARGET_FILE:poseidon_sim> ${slice}/plugins DEPENDS poseidon_sim team_plugin)
+file(WRITE ${slice}/trees/scout.yaml
+  "poseidon: 1\ntree: scout\nrole: scout\nroot: { type: Follow, ports: { level: 1 } }\n")
+file(WRITE ${slice}/trees/chase.yaml
+  "poseidon: 1\ntree: chase\nroot: { type: Fallback, ports: { memory: false }, children: [{ type: Follow, ports: { level: $peer.scout.example.level } }, { type: Follow, ports: { level: 2 } }] }\n")
+foreach(robot 1 2)
+  math(EXPR level "9 - 2 * ${robot}")
+  file(WRITE ${slice}/${robot}.yaml
+    "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c4${robot}, name: auv${robot}, number: ${robot}, authority: authority.yaml }\nlinks: { rf: { type: sim, medium: ${slice}/rf, every: 0.1 } }\ntank: { level: ${level}.0 }\n")
+  file(WRITE ${slice}/${robot}.json5
+    "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:1745${robot}'] } }\n")
+  file(WRITE ${slice}/client${robot}.json5
+    "{ mode: 'client', ${zenoh}, connect: { endpoints: ['tcp/127.0.0.1:1745${robot}'] } }\n")
+endforeach()
+file(COPY ${api}/authority.yaml DESTINATION ${slice})
+add_test(NAME poseidon_core_reads_another_robots_key_by_its_role
+  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/team_test.sh $<TARGET_FILE:poseidon-core>
+  $<TARGET_FILE:poseidon> ${slice})
+set_tests_properties(poseidon_core_reads_another_robots_key_by_its_role PROPERTIES TIMEOUT 60
+  ENVIRONMENT "POSEIDON_PLUGINS=${slice}/plugins;POSEIDON_TREES=${slice}/trees;POSEIDON_AS=station-1")
 
 set(hung ${CMAKE_CURRENT_BINARY_DIR}/hung)
 add_library(hung_plugin MODULE tests/hung_plugin.cpp)

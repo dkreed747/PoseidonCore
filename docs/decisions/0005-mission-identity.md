@@ -7,7 +7,7 @@ Closes R7, R8 and R14. Replaces "files put in the folder by hand" and the in-mem
 ```mermaid
 flowchart LR
   draft["Draft<br/>edited over the API"] -->|"save: expand, compile, hash"| rev["Revision<br/>patrol@3fa9c2"]
-  rev --> store["Library<br/>folder or database"]
+  rev --> store["State folder<br/>names and revisions"]
   rev -->|"start(hash, arguments)"| run["Running mission"]
   run -->|"live edit"| unsaved["New revision, recorded<br/>in the state folder"]
   run -->|"ends"| result["expected&lt;outputs, error&gt;"]
@@ -23,8 +23,8 @@ flowchart LR
 | 6 | Node address | The path of call-site node IDs, `4/2/7`. IDs are stored in the file and survive edits (R8) |
 | 7 | Catalog drift | A revision records the hash of the type table and node manifests it compiled against. A Core with a different catalog compiles again before it accepts a start, and refuses at the start, not underway |
 | 8 | Live edit | Makes a new revision, unsaved, written to the state folder. So a restart can resume what was flying, and `save` can keep it |
-| 9 | Store | An interface of four calls: put, get by hash, list names, history of a name. A folder first. A database is another implementation |
-| 10 | Delete | Removes a name. A revision something pins stays |
+| 9 | Store | An interface of four calls: put, get by hash, list names, history of a name. A folder first. A database is another implementation. Replaced by row 15 |
+| 10 | Delete | Removes a name, and no revision (row 22) |
 
 ## As built
 
@@ -37,16 +37,17 @@ built. A mission's outputs and its error come next (#31). The revision of a live
 | 12 | The canonical form is the file `save` writes, and the hash is of that text. Each literal is in its port's type: `2` for a float is `2.0`, `60s` is `1min`, a struct has every field | One mission, however it was typed. A file proves its own hash, whatever plugins a Core has, and a new field of the format is in the hash the day it is in the file. The price: a writer that lays out YAML another way gives the same mission another hash, so a test holds one hash fixed |
 | 13 | The hash covers the name and the descriptions: all that the file says but its comments | A hash gives back one file. Under another name it is another mission |
 | 14 | A subtree is compiled at save with its ports as keys | Its mistakes show where it is saved, not in the first mission that uses it |
-| 15 | The store keeps text under a name and a hash, in three calls and not the four of row 9: put, remove, and read all, once at start. In the folder a file is `<name>.<n>.<hash>.yaml`, and the highest n is the newest | Order without a clock, which a vehicle may not have set. The library holds every tree in memory, so nothing asks for one |
-| 16 | A stored file that cannot be read, or whose hash is not that of its name, is reported and left out. So is the whole store if it cannot be read, and the Core flies the hand-written files | A changed file is another revision. And after a crash in flight the fallback tree must fly, whatever the disk does |
+| 15 | A revision is `revisions/<hash>.yaml` in the `state` folder, and a name is a small file of its own, `names/<name>`: who it is from, then the hash of each revision, newest first, and whether that is a mission or a subtree. A save writes the revision, then the name. A start reads the names only, and a revision is read when it is used | A start took about 1 ms for each small revision ever saved, and takes 35 ms now for 3,000 of them. A crash between the two writes leaves a revision without a name, which harms nobody |
+| 16 | A revision that cannot be read, or whose hash is not that of its name, says so when it is used, and the name does not fall back to an older one. A damaged name file is reported, and the name means nothing until it is deleted and saved again. If no name can be read, the Core flies the hand-written files and saves nothing until the next start. A name file that changed since the start is not overwritten | A changed file is another revision. Until Dec 23, 2026 a mission whose newest revision needed a missing plugin flew as the older one, without a word. After a crash in flight the fallback tree must fly, whatever the disk does |
 | 17 | While a hand-written file is there, its name means that file. At start it is saved, or made the newest again, and the Core's log says what it replaced. One that is no tree or does not compile is listed under its name without a hash, unless another file there is a tree of that name. If not even its `tree:` can be read, the name is the file's own | Putting a mission back in git must put it back on the vehicle, and a typo must not fly the version before it. The older ones start by `name@hash` |
-| 18 | What a client saves over a hand-written file stays the newest until the file changes. The store keeps the hash of that file with the revision, in the folder as `<name>.<n>.<hash>.<over>.yaml` | An old file nobody touched must not undo a save, and a changed file is someone's wish. Of a file that is no tree the hash is of its text, so any change to it counts. One write holds both, so no crash parts them. The log says which file is not flown |
+| 18 | What a client saves over a hand-written file stays the newest until the file changes. The store keeps the hash of that file with the revision, in the name file as `over <hash>` | An old file nobody touched must not undo a save, and a changed file is someone's wish. Of a file that is no tree the hash is of its text, so any change to it counts. One write holds both, so no crash parts them. The log says which file is not flown |
 | 19 | A mission that a client saves does not touch what flies: it is a new revision with a library ID of its own. If it is a revision that was edited since the start, the edits are dropped, unless it is flying: then they stay, and the reply says so | A start must fly what was saved. A save is not an edit. `tree/edit` changes what flies |
 | 20 | The fallback tree and a headless run use the hand-written subtrees only, by bare name | A client that saves a subtree must not change what flies when a mission fails |
 | 21 | The hash is SHA-256, 32 bytes, from OpenSSL. **D** Dec 21. On the wire it is `bytes`, in a file and a file's name 64 hex digits | Tasking a peer and signing name a mission by it, so nobody may be able to make two missions with one hash. OpenSSL is what signing will need too. A type's hash stays 64 bits: it guards against accidents |
-| 22 | `library/delete` takes a name, not a hash (row 10). What another tree, an edit of one, or a saved tree that the start left out is pinned to stays, named by its hash, and the reply says which tree that is. Refused while a revision of the name flies, while a hand-written file has the name or uses it, and until the next start if this one could not read the store | A pinned revision is part of another mission, which a Core that read nothing does not know. One left out for a missing plugin flies again when the plugin is back. And the file would bring the name back at the next start, so the delete would have done nothing. A file that uses the name pins it again at each start |
-| 23 | A name whose hand-written file is gone at a start means nothing, and its revisions stay. The store marks a revision that a file made, `<name>.<n>.<hash>.file.yaml`, and one that a deleted name left, `.nobody.yaml`. A client's save over the file keeps the name, unless it is what the file holds | A mission that was taken away must not fly by its name. But a folder that was not mounted looks the same, so nothing is erased, and the name is back with its file |
-| 24 | A library keeps 256 revisions. The oldest that nothing needs goes, and `<n>` counts through all names to say which that is. In a store from before this each name counts from 1, so there the oldest is only roughly that. Needed is the newest of a name, what a saved tree is pinned to, also one that the start left out, what flies and what has edits. The reply to the save that needed the room names what went. If all are needed a save is refused. A start takes every hand-written file, then cuts. If it could not read the store, a save that needs room is refused until the next start | Every start reads all of them, and a client must not fill the disk. The hand-written files are the vehicle's own |
+| 22 | `library/delete` takes a name, not a hash, and erases nothing. **D** Dec 23. The revisions of the name are in no list, a tree that is pinned to one still starts, and `library/get` gives its file by its hash until a clean-up (row 24a). Refused while a revision of the name flies, while a hand-written file has the name, uses it or cannot be read, and until the next start if this one could not read the store | Nobody has to know what needs a revision, so nobody can get it wrong: see "Tried and replaced". A hand-written file would bring the name back at the next start, or miss it. Of one that does not compile, every word counts as a name that it uses: at worst a delete is refused until the file is mended |
+| 23 | A name whose hand-written file is gone at a start means nothing, and its revisions stay. The name file says `from file` or `from client`. A client's save over the file keeps the name, unless it is what the file holds | A mission that was taken away must not fly by its name. But a folder that was not mounted looks the same, so nothing is erased, and the name is back with its file |
+| 24 | The Core erases no revision by itself. **D** Dec 23. A save is refused while the disk of the `state` folder has less than 64 MiB or 1,000 files left, and says so. A delete works down to the last few KiB, and a hand-written file flies all the same | A revision is a few kilobytes, so a disk fills by other means first. What is left is for the restart record, without which a Core does not fly on after a crash. Making room is row 24a |
+| 24a | `library/clean` lists the revisions that nothing needs, and erases those of them that a request names. **D** Dec 23, older revisions of a name that is still there too. Needed are the newest revision of each name, what a hand-written file or a mission with edits holds or uses, and all that those are pinned to. Refused while anything flies, and while a file that says what is needed cannot be read. A name's record on the disk forgets a revision before its file goes. A hand-written file counts as it was at the last start, as everywhere else. While an erase is not over on a slow disk, a start or an edit of what it may take is refused, and all else still starts | It has to know what needs a revision, which went wrong four times (see "Tried and replaced"). Three things differ. It never runs by itself, and it erases nothing that the operator was not shown. The first version decided again at the erase what goes, in slices of half a second, and one that failed half way did not say what was gone. It looks at the files on the disk and takes every `@` and hash in them as a use, so a mission that this start left out counts, and one that does not compile. And where it cannot know, it erases nothing. Tried and seen to lose a confirmed edit: to allow starts and edits meanwhile, as what is needed is decided when the erase begins |
 | 25 | An `id` is a whole number from 1 to 1,000,000,000. A node without one gets the next above the largest in its file, depth first, when the file is read, and `save` writes it in. An ID used twice is refused | A file typed by hand counts 1, 2, 3 and needs no IDs. What an edit adds counts on from there, so no ID comes back as another node |
 | 26 | A path is a string, `8/3`: the ID of the node that uses the subtree, then that of the node in the subtree's file. It is the same on the wire, in an error and in the CLI. Empty is no node | One name for a node wherever it is met. A list of numbers has to be joined to be read, and compares worse |
 | 27 | A tree with an `interface` is called a subtree. A start gives its inputs their values (rows 29 to 33). Every saved tree can be a node, but a hand-written file cannot use itself by its bare name, nor through another file. An old file's `kind:` is read and says nothing | Nothing a client saved is lost, and the file says one thing once |
@@ -56,6 +57,31 @@ built. A mission's outputs and its error come next (#31). The revision of a live
 | 31 | Arguments belong to the start, not to the mission: they are in no hash, `tree/get` shows `$name`, and `execution/state` has what the last start gave | One revision flies with many arguments, and an operator who joins late sees which |
 | 32 | A live edit keeps the arguments: the edited tree, which still says `$name`, is expanded with them again. So a node that an edit adds can use `$name` too. To change a value in flight, `set` the port that uses it. An edit is held to what a save is, and in flight to these arguments too | What flies is always one tree and one set of arguments, also after an edit |
 | 33 | A restart does not resume yet, and the fallback tree has no arguments. To resume (#35) needs three things in one write: the hash of the tree that flew, which after an edit is that of the unsaved revision (#293), the arguments as they were given, and the progress. The inputs left out are not saved: the hash fixes their defaults. The arguments are fitted to the interface again, and one that does not fit is a reason not to resume | An edit changes the hash and never the arguments, so neither write depends on the other |
+
+## Tried and replaced
+
+**A library of 256 revisions that made room for itself, and a delete that erased** (rows 22 and 24
+until Dec 23, 2026). Both had to know what still needs a revision. Each answer missed a case:
+
+| What was missed | Found in |
+| --- | --- |
+| What the live edits of another mission use | #295 |
+| What a mission uses that this start left out, for example without its plugin | #330 |
+| A library folder whose disk came late, so that the Core knew of nothing | #304, #330 |
+| What a hand-written file uses that does not compile | #361 |
+
+Each was closed with one more list of what is needed, and #293 and #35 would each have added one.
+The limit was also there to keep a start short, as it compiled every revision. A start that reads
+none needs no limit.
+
+**All in a file's name** (row 15 until Dec 23, 2026). A revision was `<name>.<n>.<hash>.yaml`, with a
+mark for a hand-written or a deleted name. One write held everything, but to delete a name was to
+write a revision again, and only reading every file gave the names. A `library/` in that form is not
+read: nothing was released, and each start says so while it is there. Its missions are saved again by
+hand.
+
+**An interface for the store** (row 9). It had one class behind it for a week, and its calls changed
+with most fixes. The class that owns the folder has few calls, and a database would take its place.
 
 ## Multi-agent
 
@@ -76,15 +102,15 @@ Triton: `library/save`, `library/get`, hash in place of library ID and revision,
 Of the rows above, this is **D** too:
 
 - Row 18: what a client saved over a hand-written file is the newest until the file changes. The log says so at every start, not once.
-- Row 22: a delete takes a name, with its revisions and their edits, but not a revision that another tree is pinned to. #295 added since: nor one that an edit of another tree is pinned to. Refused while one of them flies, and while a hand-written file has the name or uses it.
+- Row 22: a delete takes a name. Refused while a revision of it flies, and while a hand-written file has the name or uses it. That it erased the revisions too was changed on Dec 23.
 - Row 23: the name of a hand-written file that is gone means nothing, and nothing is erased. The log says so at every start, not once.
-- Row 24: 256 revisions over all names. The oldest that nothing needs goes, the reply to the save names it, and a save is refused if all are needed.
+- Row 24: 256 revisions over all names. Replaced on Dec 23.
 
 These are new, each one **D**:
 
 | # | Question | Decision | Instead of |
 | --- | --- | --- | --- |
-| S1 | Where revisions are kept | `library/` in the `state` folder. Without `state` the files are in memory only, and a client's save is refused | A setting and a volume of its own |
+| S1 | Where revisions are kept | `revisions/` in the `state` folder. Without `state` the files are in memory only, and a client's save is refused | A setting and a volume of its own |
 | S2 | A file that did not change, but uses a subtree a client saved since | Saved again at the next start with the new subtree, as its bare name means the newest | The mission keeps the subtree it had |
 | S3 | Size of a save | 64 KiB of text, and as much with its aliases and pins written out, for every start reads it. A hand-written file may be 1 MiB | 1 MiB for both, which compiles for a second and more |
 | S4 | Size of a mission with its subtrees written out | 10,000 nodes, 100 levels and about 4 MiB of keys, port bindings and node paths, when it is loaded and after an edit. One edit adds at most as much. Changed by #295 after Devon confirmed it: until then node paths did not count, and an edit was checked after each op | Nodes only: a few lines then take gigabytes |

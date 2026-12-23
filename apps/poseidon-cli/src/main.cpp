@@ -19,10 +19,10 @@
 #include <optional>
 #include <ranges>
 #include <regex>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <stop_token>
-#include <streambuf>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -32,6 +32,7 @@
 #include <variant>
 #include <vector>
 
+#include "poseidon/core/engine/terminal.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/yaml.hpp"
 #include "poseidon/triton/client.hpp"
@@ -497,7 +498,7 @@ int trees(Cli& cli, Args args) {
     if (all) {
       std::cout << (tree.newest() ? "  newest" : "")
                 << (tree.by_hand() ? "  hand-written file" : "")
-                << (tree.hash().empty() ? "  does not compile" : "")
+                << (tree.hash().empty() ? "  cannot be used" : "")
                 << (tree.revision() > 1 ? "  edited" : "");
     } else if (revisions > 1) {
       std::cout << std::format("  {} older", revisions - 1);
@@ -517,12 +518,84 @@ int remove_tree(Cli& cli, Args args) {
   const auto reply =
       cli.call<msg::DeleteTreeReply, msg::DeleteTreeRequest>("library/delete", request);
   for (const msg::SavedTree& tree : reply.deleted()) {
-    cli.say() << shown(tree)
+    if (tree.hash().empty()) {
+      cli.say() << tree.name() << " is deleted. What it meant could not be read, and its revisions "
+                << "stay in the folder 'revisions' of the Core\n";
+      return 0;
+    }
+    cli.say() << key(tree)
               << (tree.revision() > 1 ? " is deleted, with its edits\n" : " is deleted\n");
   }
-  for (const msg::PinnedTree& kept : reply.kept()) {
-    cli.say() << std::format("{} stays, by its hash only: {} uses it\n", shown(kept.tree()),
-                             shown(kept.pinned_by()));
+  std::cerr
+      << "poseidon: `poseidon get` prints the file of each until a clean-up. Save one to bring it "
+         "back\n";
+  return 0;
+}
+
+std::string kibibytes(std::uint64_t bytes) {
+  return std::format("{:.1f} KiB", static_cast<double>(bytes) / 1024);
+}
+
+void print(const std::vector<msg::UnneededTree>& unneeded, const std::set<std::string>& names) {
+  for (const msg::UnneededTree& tree : unneeded) {
+    const std::string hash = poseidon::hex(tree.hash());
+    std::cout << (tree.name().empty()
+                      ? std::format("{}  {}  its file cannot be read\n", hash,
+                                    kibibytes(tree.size()))
+                      : std::format("{}@{}  {}  {}\n", tree.name(), hash, kibibytes(tree.size()),
+                                    names.contains(tree.name()) ? "older" : "its name is deleted"));
+  }
+}
+
+void erase(Cli& cli, const std::vector<msg::UnneededTree>& unneeded) {
+  constexpr std::ptrdiff_t kAtOnce = 100;
+  std::size_t erased = 0;
+  for (const auto& some : unneeded | std::views::chunk(kAtOnce)) {
+    msg::CleanLibraryRequest request;
+    for (const msg::UnneededTree& tree : some) {
+      request.add_erase(tree.hash());
+    }
+    try {
+      erased += static_cast<std::size_t>(
+          cli.call<msg::CleanLibraryReply, msg::CleanLibraryRequest>("library/clean", request)
+              .trees_size());
+    } catch (const std::exception& error) {
+      throw std::runtime_error(
+          std::format("{}\nat least {} of {} are erased. `poseidon clean` lists "
+                      "what is left",
+                      error.what(), erased, unneeded.size()));
+    }
+  }
+  cli.say() << erased << " erased\n";
+}
+
+int clean(Cli& cli, Args args) {
+  if (!args.empty() && args[0] != "--erase") {
+    throw std::runtime_error("clean takes --erase, or nothing to only list");
+  }
+  const auto reply =
+      cli.call<msg::CleanLibraryReply, msg::CleanLibraryRequest>("library/clean", {});
+  std::vector<msg::UnneededTree> unneeded{reply.trees().begin(), reply.trees().end()};
+  if (unneeded.empty()) {
+    cli.say() << "nothing to erase: every revision is needed\n";
+    return 0;
+  }
+  std::ranges::stable_sort(unneeded, {}, &msg::UnneededTree::name);
+  std::set<std::string> names;
+  std::uint64_t bytes = 0;
+  const auto saved = cli.call<msg::ListSavedTreesReply, msg::ListSavedTreesRequest>("library/list");
+  for (const msg::SavedTree& tree : saved.trees()) {
+    names.insert(tree.name());
+  }
+  for (const msg::UnneededTree& tree : unneeded) {
+    bytes += tree.size();
+  }
+  print(unneeded, names);
+  cli.say() << std::format("nothing needs {} {}, {}{}\n", unneeded.size(),
+                           unneeded.size() == 1 ? "revision" : "revisions", kibibytes(bytes),
+                           args.empty() ? ". `poseidon clean --erase` erases them for good" : "");
+  if (!args.empty()) {
+    erase(cli, unneeded);
   }
   return 0;
 }
@@ -536,9 +609,6 @@ int save(Cli& cli, Args args) {
   request.set_file(std::string{std::istreambuf_iterator<char>{file}, {}});
   const auto reply = cli.call<msg::SaveTreeReply, msg::SaveTreeRequest>("library/save", request);
   cli.say() << shown(reply.tree()) << " is saved\n";
-  for (const msg::SavedTree& old : reply.deleted()) {
-    cli.say() << shown(old) << " is deleted: the library was full, and nothing needed it\n";
-  }
   if (reply.tree().revision() > 1) {
     std::cerr << "poseidon: it is flying with edits, and a start flies them again. Once it has "
                  "ended, save the file again to drop them\n";
@@ -547,11 +617,18 @@ int save(Cli& cli, Args args) {
 }
 
 int get_file(Cli& cli, Args args) {
-  const msg::SavedTree tree = cli.saved(args[0]);
+  const std::string& wanted = args[0];
+  static const std::regex kWhole{"[A-Za-z0-9_-]+@[0-9a-f]{64}"};
+  msg::SavedTree tree;
+  if (std::regex_match(wanted, kWhole) && !std::ranges::contains(cli.library(), wanted, key)) {
+    tree.set_hash(poseidon::from_hex(wanted.substr(wanted.find('@') + 1)));
+  } else {
+    tree = cli.saved(wanted);
+  }
   if (tree.hash().empty()) {
-    throw std::runtime_error("the file of '" + args[0] +
-                             "' does not compile, so it is not saved. " +
-                             "If older revisions are, `poseidon trees --all` has their name@hash");
+    throw std::runtime_error(
+        "'" + args[0] + "' cannot be used, and has no file here. " +
+        "If older revisions have one, `poseidon trees --all` has their name@hash");
   }
   msg::GetSavedTreeRequest request;
   request.set_hash(tree.hash());
@@ -901,7 +978,10 @@ constexpr std::array kCommands{
     Command{"save <file>", save, "saves a mission file as the newest revision of its tree"},
     Command{"get <tree>", get_file, "prints the mission file of a saved tree, as `save` takes it"},
     Command{"delete <name>", remove_tree,
-            "deletes a saved tree with all its revisions, but for those another tree uses"},
+            "deletes the name of a saved tree. Trees that use a revision of it still start"},
+    Command{"clean [--erase]", clean,
+            "lists the saved revisions that nothing needs, older ones of a name too.\n"
+            "                          --erase then erases what it listed, for good"},
     Command{"start <tree> [--watch]", start,
             "starts a saved mission, by name, name@hash or ID. --watch follows it to its end"},
     Command{"stop", stop, "stops the mission, or the fallback tree. The operator's stop"},
@@ -922,7 +1002,7 @@ constexpr std::array kCommands{
     Command{"remove <mission> <node>", remove, "removes a node with everything below it"},
     Command{"take", take,
             "takes control, for whom --as names: nobody else then starts,\n"
-            "                          edits, saves or deletes"},
+            "                          edits, saves, deletes or cleans"},
     Command{"pass <name>", pass, "passes control on to another operator"},
     Command{"release", release, "gives control up: any operator may take it"},
 };
@@ -960,50 +1040,11 @@ int run(const Command& command, std::string principal, const std::string& wanted
   }
 }
 
-std::string controls_escaped(std::string_view text) {
-  std::string shown;
-  for (const char each : text) {
-    const auto byte = static_cast<unsigned char>(each);
-    const bool ascii_control = (byte < 0x20 && each != '\n' && each != '\t') || byte == 0x7f;
-    const bool latin_control = byte >= 0x80 && byte < 0xa0 && shown.ends_with('\xc2');
-    if (latin_control) {
-      shown.pop_back();
-    }
-    shown += ascii_control || latin_control ? std::format("\\x{:02x}", byte) : std::string{each};
-  }
-  return shown;
-}
-
-class ControlsEscaped : public std::streambuf {
- public:
-  explicit ControlsEscaped(std::ostream& out) : out_{&out}, to_{out.rdbuf(this)} {}
-  ~ControlsEscaped() override { out_->rdbuf(to_); }
-  ControlsEscaped(const ControlsEscaped&) = delete;
-  ControlsEscaped& operator=(const ControlsEscaped&) = delete;
-  ControlsEscaped(ControlsEscaped&&) = delete;
-  ControlsEscaped& operator=(ControlsEscaped&&) = delete;
-
- private:
-  std::streamsize xsputn(const char* text, std::streamsize size) override {
-    const std::string shown = controls_escaped({text, static_cast<std::size_t>(size)});
-    const auto length = static_cast<std::streamsize>(shown.size());
-    return to_->sputn(shown.data(), length) == length ? size : 0;
-  }
-  int_type overflow(int_type next) override {
-    const char each = traits_type::to_char_type(next);
-    return xsputn(&each, 1) == 1 ? next : traits_type::eof();
-  }
-  int sync() override { return to_->pubsync(); }
-
-  std::ostream* out_;
-  std::streambuf* to_;
-};
-
 }  // namespace
 
 int main(int argc, char** argv) {
-  const ControlsEscaped output{std::cout};
-  const ControlsEscaped errors{std::cerr};
+  const poseidon::ControlsEscaped output{std::cout};
+  const poseidon::ControlsEscaped errors{std::cerr};
   const std::span<char*> words = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
   std::vector<std::string> args{words.begin(), words.end()};
   std::string wanted;

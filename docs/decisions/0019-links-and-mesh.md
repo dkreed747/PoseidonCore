@@ -38,7 +38,7 @@ runs a Core of its own without a mission.
 | --- | --- | --- |
 | 1 | What a link is | **D** A new plugin kind in Forge, beside nodes and `Io`. It moves frames of bytes and reports its capacity. It knows no topic, type or route |
 | 2 | How many | **D** Any number per robot, each a named entry in the platform file. The name appears in logs, never in a key, a port or a mission |
-| 3 | Capacity | The link reports its largest frame, the time between its turns and the time on the way. The Core measures loss from the counter in each frame, as a running average that takes one tenth from each new frame |
+| 3 | Capacity | The link reports its largest frame, the time between its turns and the time on the way. The Core measures loss from the counter in each frame, as a running average that takes one tenth from each new frame. A frame that comes late takes back that it was missed: two that keep swapping places read as a loss of one half before. Of each robot it hears 20 frames in a second and 4 more for each turn in it, so that no peer holds up the tick, which waits for the same lock |
 | 4 | Who decides when to speak | The link, as in the sketch below. So taking turns stays with the modem, and the newest value goes |
 | 5 | Too small for everything | **D** What is worth most for each byte goes first: the weight of the topic, times how much newer the reader's copy gets against the max age, times the chance to arrive, over the bytes. A newer value replaces one that waits. An expired one goes later |
 | 6 | Zenoh | The one built-in link. Clients keep using it. A value passed on to it is published under its source's key |
@@ -76,7 +76,7 @@ class Link {
 | 10 | Routes | The shortest path on that graph. It is one function, from graph and destination to the next neighbour, so a better method can replace it |
 | 11 | Flapping | A cost is one of 16 steps: 0.2 s, and each 1.8 times the last. It moves to the nearest step when the measure is off by more than three quarters of a step, a factor of 1.55. Its own Core plans with the same step as everybody else. No Core holds on to an old route by itself: two that did could send a value back and forth |
 | 12 | One carrier | A frame names the neighbour that must carry it on. Whoever hears it may use it, nobody else passes it on. So two scouts do not both send one contact to the UUV |
-| 13 | A lost link | Nothing heard for three of the peer's turns. Anything heard is a sign of life |
+| 13 | A lost link | Nothing heard for three of the peer's turns, and at least 3 s, as a busy machine may hold up a fast link. Anything heard is a sign of life. Its loss is kept, and a gap counts for three missed frames at most, so a robot that was away for an hour looks good again after about 90 s by sound, and one that starts again within 3 s has a loss of 24% at first. With 20 for a gap that was 79%. A link that really loses 70% measures 56% so, which keeps the order right. Forgetting the loss was tried: by sound three misses in a row are common, each wiped the evidence, and a link that loses 70% measured 10% |
 | 14 | No path | **D** The Core keeps the newest copy of each value that a peer it knows of reads, and hands it on when it meets that peer, or one with a path to it. Copies use only room that nothing else wants, and their number is capped |
 | 15 | Expiry | **D** Decides what a plain binding reads and what is sent later, not what is kept. Replaces ADR 0002's rule for store-and-forward |
 | 16 | Newest | By age where that is clear. Where the rounding of the ages leaves a doubt, by sequence number within one run of the source, and between two runs the newer run, whose number is in the frame. So neither a robot that restarts nor one whose numbers turned over while it was away is ignored. A copy already seen is dropped, and hops are limited. See "The frame" |
@@ -93,7 +93,7 @@ class Link {
 | --- | --- | --- |
 | 23 | What an author sees | **D** Peers are data that missions build on |
 | 24 | How | The key `team.peers`, a list of `team.Peer`: ID, name, role (ADR 0021), last heard, heard directly or through others, the path, mission state, who holds control. The path has `latency_s`, one way, and `throughput`, bytes/s of its slowest hop. Loss is counted in both |
-| 25 | Out of range | **D** Normal. A peer that goes silent stays in the list with its age. It raises no fault and fails no mission. What the robot then does is up to the mission's author: some robots do not care about peers, a swarm may work to keep them. An author who wants a silent peer to fail the mission marks the condition as a constraint (ADR 0006) |
+| 25 | Out of range | **D** Normal. A peer that goes silent stays in the list with its age. It raises no fault and fails no mission. What the robot then does is up to the mission's author: some robots do not care about peers, a swarm may work to keep them. An author who wants a silent peer to fail the mission asks for it in a condition (ADR 0006) |
 | 26 | Last known position | An ordinary shared topic, since the Core knows no positions. A value past its age still reads as unset, unless the binding asks for the last known one. Then it comes with its age |
 | 27 | Branching on a peer | `PeerReachable`, a condition in `plugins/standard`: a peer by name or by role (ADR 0021), with a setting for "heard directly" |
 | 28 | Two peers share one key | **D** A binding reads the newest, that of the one peer it names, or the newest from a role (ADR 0021 row 7). A collection port reads the latest of every peer, each with its role (ADR 0002 Q3) |
@@ -133,13 +133,34 @@ replaced like any other:
 | --- | --- |
 | 0, the beacon | Mission state 1, holder 1, a check of the full ID 3, who it hears 2, half a byte for each cost: 15 at the most, 26 bytes with all headers. A robot numbered above 16 is added with 2 bytes, number and cost, and a frame that has one is split if it must be |
 | 1, what it reads | 6 bytes for each topic: the two hashes |
-| 2, who it is | Full ID, name, role, and a 4-byte check of its authority file |
-| 3, its topics | 9 bytes each: number, the two hashes, weight, max age |
+| 2, who it is | Full ID 16, a check of its authority file 4, the length of its name 1, the name, and the role to the end. The name has 1 to 64 bytes and the role up to 64, with no control character |
+| 3, its topics | 9 bytes each: number 1, hash of the name 4, hash of the type 2, weight 1, max age 1, coded as the time that a command is of use. A number is there once |
 | 4 to 255 | Its shared topics |
 
 - **D** A slow link carries at most 16 robots, with the numbers 1 to 16.
-- A robot has a number from 1 to 254, set in its platform file, and 0 stands for nobody. Two robots with one number are noticed by the check of the ID. Such a number then takes a stop, which both obey, and no other command.
+- A robot has a number from 1 to 254, set in its platform file, and 0 stands for nobody. Two robots with one number are noticed by the check of the ID. Such a number then takes a stop, which both obey, and no other command. Who has heard both of them reads no value of that number until it starts again.
 - An operator has a number from 1 to 254 in the authority file, the same in every robot's. 0 is one that is not listed, who can still stop.
+
+The content of a shared topic is its value, in the order of its type and big-endian:
+
+| Type | Bytes |
+| --- | --- |
+| bool | 1: 0 or 1 |
+| int, float, time, duration | 8. A time is nanoseconds since 1970, a duration nanoseconds |
+| string | Length 4, then its bytes |
+| id | 16 |
+| optional | 1: 0, or 1 and then the value |
+| list | How many 4, then each |
+| struct | Its fields, without their names |
+| enum | The place of its symbol 2, from 0 |
+
+The hash of a name is FNV-1a with 32 bits. That of a type is Forge's `type_hash`, its four parts of 16
+bits combined by exclusive or. So a field that is renamed, added, moved or given another default makes
+another type, and so do an enum's symbols in another order. A narrower integer does not: a number that
+is too large for it is no value there.
+
+A number is as exact as on its own robot. The 8 bytes for a position in the table above need a hint in
+the type, for which #51 is the place.
 
 ## What sound costs
 
@@ -186,6 +207,19 @@ Zenoh or separate Cores took part. Fresh: at most 60 s old, plus 3 s for each ro
 | Distances only, as in Babel | No loops seen, but larger beacons, and an operator cannot see the path |
 | Strict priority | Under load the lower topics are never sent |
 | Forwarding left to each modem's network | A value cannot cross from RF to sound |
+
+## What the first slice taught
+
+Two Cores, one link and one key read by role (#384), before the graph and the routes:
+
+| Tried | Seen | So |
+| --- | --- | --- |
+| Each frame has all that is in force, again and again | One link needs no list of what was sent, no repeats and no sign of a lost link: age ends a value. One class of 200 lines | The map (#50) starts when there is a second way to a robot |
+| A peer's value through the same inbox as an Io's | The inbox has one place for a key, the sender does not know the reader's mission, and a mission that starts later has missed the value | The tick asks for what its tree reads, by role. All robots' values are kept, so a port that takes every one (#49) asks the same way |
+| What comes in last is the newest | With a fast and a slow link, the slow one's late copy brought back an old value, and a role its robot had dropped | One place asks row 16 before it takes a value, a name or a list of topics |
+| A behavior's required port, bound to a peer | The first lost frame was a fault and ended the mission, against row 25 | The node fails without a fault, and a `Fallback` decides |
+| The key's own max age, for a peer too | `nav.geo_position` is good for 1 s, as its own vehicle steers by it. With a frame every 0.5 s, two lost in a row end it. By sound, every 10 s, it never lasts to be read | Open: `shared` takes an age of its own (#51) |
+| Numbers as they are, 8 bytes each | A position takes 16 bytes, not the 8 of the table above. A robot's name takes 40, which is more than a frame by sound has | Shorter numbers need a hint in the type (#51), names need parts (#171) |
 
 ## Revisit when
 

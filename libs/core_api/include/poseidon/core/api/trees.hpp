@@ -5,7 +5,6 @@
 #include <expected>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -54,9 +53,9 @@ class Trees {
   // `flying` is the library ID of the running mission, or 0. Any other starts as it was saved,
   // without the edits made here. A flying one keeps them, and its revision in the reply says so.
   void save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply, std::uint32_t flying);
-  // Deletes a name and its revisions, with the edits made here. Not while one of them flies.
   void erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& reply,
              std::uint32_t flying);
+  void clean(const msg::CleanLibraryRequest& request, msg::CleanLibraryReply& reply, bool flying);
   void get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) const;
   // Every op on a copy, then the compiler. Nothing, and the reply is complete, if there is
   // nothing to keep.
@@ -79,6 +78,8 @@ class Trees {
   // Makes it the draft of that mission.
   void keep(std::uint32_t library_id, Draft draft);
 
+  void refuse_during_a_change(const Draft& mission, std::uint32_t library_id,
+                              std::uint32_t flying) const;
   // The draft of the mission with that library ID. Nothing, and the reply says why, if no mission
   // has that ID or its subtrees do not expand.
   std::optional<Draft> draft(std::uint32_t wanted, msg::ReplyHeader& refusal) const;
@@ -87,12 +88,6 @@ class Trees {
   // The ID of a revision, given at its first use.
   std::uint32_t library_id(const Revision& tree);
   void show(msg::SavedTree& listed, const Revision& tree);
-  // Every saved tree as it is shown now, by key: for what a change is about to delete.
-  std::map<std::string, msg::SavedTree> known();
-  // The keys of the revisions whose loss would lose what flies, or an edit.
-  [[nodiscard]] std::set<std::string> held(std::uint32_t flying) const;
-  // By the type of each node of a draft: the tree that has those edits.
-  [[nodiscard]] std::multimap<std::string, Revision> edits_use() const;
   // The missions that have edits, as a person names them.
   [[nodiscard]] std::string edited() const;
   std::string apply(Draft& next, const msg::EditOp& change, Room& room,

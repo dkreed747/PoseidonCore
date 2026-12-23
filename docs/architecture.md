@@ -18,7 +18,7 @@ flowchart LR
     api["core_api<br/>Triton over Zenoh"]
     engine["core_engine<br/>blackboard, compiler, tick"]
     yaml["core_yaml<br/>mission and platform files"]
-    library["core_library<br/>revisions, save, the store"]
+    library["core_library<br/>revisions, save, the state folder"]
     team["core_team<br/>links, frames"]
   end
   subgraph plugins["Plugins, loaded at start"]
@@ -46,8 +46,8 @@ flowchart LR
 | --- | --- | --- | --- |
 | Forge | `libs/forge` | The plugin contracts: `Node`, `Action`, `Condition`, `Io`, `Link`, `Port`, `Registry`, the type system | The standard library only |
 | Engine | `libs/core_engine` | The blackboard, `expand` (subtrees), `compile`, the tick, what flies (a mission, its fallback tree or nothing), the time limit, live edits, the plugin loader | Forge |
-| Library | `libs/core_library` | A revision and its hash, `save` (pins subtrees, compiles), the store interface and the folder behind it, the restart record | Engine, YAML, OpenSSL |
-| Team | `libs/core_team` | The links the platform file names, who is heard over each and how much is lost, the frame that Cores exchange, and which of two copies of a value is newer | Forge |
+| Team | `libs/core_team` | The links the platform file names, who is heard over each and how much is lost, what every robot last said of itself and its shared keys, the frame that Cores exchange, and which of two copies of a value is newer | Forge |
+| Library | `libs/core_library` | A revision and its hash, `save` (pins subtrees, compiles), the one owner of the state folder, with the restart record | Engine, YAML, OpenSSL |
 | YAML | `libs/core_yaml` | `from_yaml`, `to_yaml`, the platform file. Strings in and out, no files | Engine, yaml-cpp |
 | Triton | `libs/triton` | The API's messages, one `.proto` file, and a Forge type or value as its message and back | Protobuf, Forge |
 | API | `libs/core_api` | The Zenoh session, the operations, the summary and events, who holds control, the reply cache | Library, YAML, Triton, Zenoh |
@@ -74,11 +74,11 @@ flowchart LR
 | Thread | Does | Meets the tick thread at |
 | --- | --- | --- |
 | Tick (main) | Applies the API's orders, ticks the tree, sends commands, publishes | |
-| API | Reads requests, checks authority, compiles, writes to disk, answers | `Exchange`, one mutex: orders one way, outcomes and a snapshot back |
-| Restart record | Writes to disk which mission flies | One mutex. The API thread waits for it before it answers a start or a stop |
+| API | Reads requests, checks authority, compiles, answers | `Exchange`, one mutex: orders one way, outcomes and a snapshot back |
+| Saved state | Does all that is done on the disk of the `state` folder: first which mission flies, then saves, deletes and reads | One mutex. The API thread waits for it, 1 s at most for what a request reads and saves, and as long again after a start or a stop for the record |
 | Watchdog | Ends the process when the tick or the API thread stops beating | An atomic counter each |
-| An Io's own | Pushes telemetry | `Engine::push`, one mutex |
-| A link's own | Asks for the next frame, hands in what it hears | Nothing yet: `Team` has a mutex for each link |
+| An Io's own | Pushes telemetry | Its own `Ingest`, one mutex |
+| A link's own | Asks for the next frame, hands in what it hears | `Team`, one mutex: what this robot shares one way, what others said the other |
 | Zenoh's | Receive requests, refuse what is too large or too much | `Exchange`: a stop goes straight to the tick |
 
 CI runs every test under AddressSanitizer with UndefinedBehaviorSanitizer and under
@@ -93,14 +93,14 @@ that matter to someone who read them.
 | Design | Built | Why |
 | --- | --- | --- |
 | An executor with its own thread and tick source | `Engine::tick(now)`, called by a loop in `main.cpp` | Time is passed in, so a headless flight is repeatable and as fast as the machine |
-| A `core_model` library and a tree store | `TreeDef` in the engine, a `Store` of three calls that keeps text under a revision | The store knows no trees, so a database is one more class |
+| A `core_model` library and a tree store | `TreeDef` in the engine, `SavedFiles` for the names and the revisions | It knows no trees, so a database would take the place of one class |
 | Subtree expansion inside the compiler | `expand` runs before `compile` | The compiler sees one tree, in which a use is a node with one child |
 | A configuration component, settings over the API | The platform file's `core:` map, read at start | No client has needed to change a setting live |
 | The Core waits for the platform to report its identity | `id` and `name` in the platform file | No platform reports one yet |
 | `Parallel` succeeds on all, any or a subset | On all, or on as many as `successes` says. `failures` ends it on so many failures | Decided, the counts too: ADR 0009, S2 and S5 |
 | A live edit keeps a node whose chain of parents is unchanged | It keeps every node whose path and type are still there | The Core holds each node's progress |
 | Write-conflict mode is a setting | A running node keeps its command key and a second writer is refused. The next step takes over, and so does a branch that preempts (ADR 0009, rows 10b to 10e and S1) | One rule to learn |
-| A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it becomes a constraint from the platform's plugin (ADR 0006) |
+| A `PlatformReady` guard was not in the design | It is in the behaviors plugin | It is a tool for the mission's author, not a guard of the Core (ADR 0006) |
 | Typed ports from a closed type system | The value form, type descriptions with defaults and a hash, typed port members, every type in a file, on the wire and in the CLI. A position is a `marine.LocalPosition2D` | Decided: ADR 0004, build order 3 |
 | Saving trees, revisions that identify content | The files in the folder are saved under their hash. A client saves over the API. Edits have a count, not a hash, and last until the Core restarts | Decided: ADR 0005 |
 | Restart: resume, fallback or idle | Fallback or idle | Decided: ADR 0007 |
@@ -108,14 +108,14 @@ that matter to someone who read them.
 ## Build order
 
 Decided Dec 15, 2026. One PR each unless it passes 1000 lines. Each changes a contract, so each
-needs Devon's approval.
+needs the maintainer's approval.
 
 ```mermaid
 flowchart LR
   t["1 Values and types"] --> p["2 Typed port members"] --> w["3 Types in YAML and Triton"]
   w --> l["4 Library: hash, save, node paths"] --> a["5 Mission arguments and result"]
-  a --> th["6 API thread"] --> au["7 Authority"] --> g["8 Constraints"]
-  g --> sm["9 State machine, recovery, resume"]
+  a --> th["6 API thread"] --> au["7 Authority"]
+  au --> sm["9 State machine, recovery, resume"]
 ```
 
 | # | PR | ADR | Why here |
@@ -123,11 +123,11 @@ flowchart LR
 | 1 to 3 | Types. **Built**, but for `set`, `map` (#40) and `expected` (#39, with 5) | 0004 | Every later contract carries typed values |
 | 4, 5 | Mission identity. **Built**: hash, store, save over the API, node paths, the arguments of a start. Next: outputs and error (#31) | 0005 | Resume and peer tasking name a mission by hash |
 | 6 | API thread. **Built** | 0008 | Save compiles and writes to disk, which the tick must not pay for |
-| 7 | Authority. **Built** | 0003 | Constraints need a supervisor |
-| 8 | Constraints | 0006 | Removes `PlatformReady` and `max_seconds` from where they are |
-| 9 | State machine | 0007 | Needs the constraints (all hold to return) and the saved mission as flown |
+| 7 | Authority. **Built** | 0003 | Who may command comes before what a restart may fly |
+| 8 | Constraints. **Dropped**: the platform keeps the vehicle safe | 0006 | |
+| 9 | State machine | 0007 | Needs the saved mission as flown |
 
 ## Not built
 
-Multi-agent but for the links and their frame (ADR 0002, with links and the mesh in 0019, the API over them in 0020, and roles and shared places in 0021), the types `set`, `map` (#40) and `expected` (#39), and build order 4 to 9 but for 6 and 7.
+Multi-agent but for the links and their frame (ADR 0002, with links and the mesh in 0019, the API over them in 0020, and roles and shared places in 0021), the types `set`, `map` (#40) and `expected` (#39), and build order 4, 5 and 9, each as far as its row says.
 The HoloOcean adapter was built ahead of its place, after build order 3: `plugins/holoocean`.
