@@ -58,11 +58,13 @@ void Roster::tell(std::string_view key, const Value& value, double now) {
   }
 }
 
-std::vector<Roster::Candidate> Roster::beacons(double now, const std::string& link) const {
+std::vector<Roster::Candidate> Roster::beacons(double now, const std::string& link) {
   std::vector<Candidate> all;
   for (Item& item : graph_.to_send(link, now)) {
     const std::uint8_t source = std::get<ValueId>(item.id).source;
-    all.push_back({.item = std::move(item), .what = std::format("the beacon of robot {}", source)});
+    all.push_back({.item = std::move(item),
+                   .what = std::format("the beacon of robot {}", source),
+                   .place = source});
   }
   return all;
 }
@@ -75,59 +77,67 @@ std::vector<Roster::Candidate> Roster::values(double now) const {
                 .content = std::move(content)};
   };
   std::vector<Candidate> all{
-      {.item = value(kWhoTopic, roles_, 0, encode(who_)), .what = "its name"}};
+      {.item = value(kWhoTopic, roles_, 0, encode(who_)), .what = "its name", .place = kWhoTopic}};
   std::vector<Topic> topics;
   std::ranges::transform(own_, std::back_inserter(topics), &Own::topic);
-  all.push_back({.item = value(kTopicsTopic, 0, 0, encode(topics)), .what = "its topics"});
+  all.push_back({.item = value(kTopicsTopic, 0, 0, encode(topics)),
+                 .what = "its topics",
+                 .place = kTopicsTopic});
   for (const Own& own : own_) {
     if (own.content && now - own.written <= own.key.max_age_s) {
       all.push_back({.item = value(own.topic.number, own.sequence, now - own.written, *own.content),
-                     .what = "'" + own.key.name + "'"});
+                     .what = "'" + own.key.name + "'",
+                     .place = own.topic.number});
     }
   }
   return all;
 }
 
-std::vector<Item> Roster::next_items(double now, const std::string& link, const Steps& hears,
-                                     std::size_t room) {
-  if (graph_.link_hears(link, hears, now)) {
-    find_ways();
-  }
-  constexpr std::size_t kBeaconsLeadOneIn = 4;
-  Turn& turn = turns_[link];
-  const bool beacons_lead = turn.frame++ % kBeaconsLeadOneIn == 0;
-  std::vector<Item> chosen;
-  std::size_t used = kFrameHead;
-  bool is_full = false;
-  for (const bool is_beacon : {beacons_lead, !beacons_lead}) {
-    std::vector<Candidate> all = is_beacon ? beacons(now, link) : values(now);
-    const auto place = [is_beacon](const Candidate& each) {
-      const auto& whose = std::get<ValueId>(each.item.id);
-      return is_beacon ? whose.source : whose.topic;
-    };
-    std::uint8_t& next = is_beacon ? turn.next_beacon : turn.next_value;
-    std::ranges::rotate(all, std::ranges::lower_bound(all, next, {}, place));
-    bool is_any_left = false;
-    for (Candidate& each : all) {
-      const std::size_t alone = size(each.item, true);
-      if (kFrameHead + alone > room) {
-        say_once(std::format("{} does not fit in a frame of {} bytes, so no robot gets it there",
-                             each.what, room));
-        continue;
+std::uint8_t Roster::fill(Space& space, std::vector<Candidate> all, std::uint8_t first) {
+  std::ranges::rotate(all, std::ranges::lower_bound(all, first, {}, &Candidate::place));
+  std::optional<std::uint8_t> left_out;
+  for (Candidate& each : all) {
+    const std::size_t alone = size(each.item, true);
+    if (kFrameHead + alone > space.room) {
+      say_once(std::format("{} does not fit in a frame of {} bytes, so no robot gets it there",
+                           each.what, space.room));
+    } else if (space.is_closed || space.used + alone > space.room) {
+      if (!left_out) {
+        left_out = each.place;
       }
-      if (is_full || used + alone > room) {
-        next = std::exchange(is_any_left, true) ? next : place(each);
-        continue;
-      }
-      used += alone + 1;
-      is_full = alone - 1 > kMostBeforeLast;
-      if (is_beacon) {
-        graph_.sent(link, each.item);
-      }
-      chosen.push_back(std::move(each.item));
+    } else {
+      space.used += alone + 1;
+      space.is_closed = alone - 1 > kMostBeforeLast;
+      space.items.push_back(std::move(each.item));
     }
   }
-  return chosen;
+  return left_out.value_or(first);
+}
+
+std::vector<Item> Roster::next_items(double now, const std::string& link, std::size_t room) {
+  constexpr std::size_t kBeaconsLeadOneIn = 4;
+  Turn& turn = turns_[link];
+  Space space{.room = room, .used = kFrameHead, .items = {}};
+  const bool beacons_lead = turn.frame++ % kBeaconsLeadOneIn == 0;
+  if (!beacons_lead) {
+    turn.next_value = fill(space, values(now), turn.next_value);
+  }
+  turn.next_beacon = fill(space, beacons(now, link), turn.next_beacon);
+  if (beacons_lead) {
+    turn.next_value = fill(space, values(now), turn.next_value);
+  }
+  for (const Item& item : space.items) {
+    if (std::get<ValueId>(item.id).topic == kBeaconTopic) {
+      graph_.sent(link, item);
+    }
+  }
+  return std::move(space.items);
+}
+
+void Roster::set_heard(const std::string& link, const Steps& robots, double now) {
+  if (graph_.set_heard(link, robots, now)) {
+    find_ways();
+  }
 }
 
 void Roster::hear(const Frame& frame, double sent) {
@@ -164,11 +174,9 @@ void Roster::take_beacon(std::uint8_t from, Robot& robot, const Item& item, doub
   }
   const Stamp now{
       .sequence = whose.sequence, .hops = item.hops, .written = sent - age_of(item.age)};
-  if (!is_newer(robot, kBeaconTopic, now, sent) || is_another(whose.source, robot, beacon->id)) {
-    return;
-  }
-  robot.stamps.insert_or_assign(kBeaconTopic, now);
-  if (graph_.take(from, item, *std::move(beacon), now.written)) {
+  if (is_from(whose.source, robot, beacon->id, now, sent) &&
+      is_newer(robot, kBeaconTopic, now, sent) &&
+      graph_.take(from, item, *std::move(beacon), now.written)) {
     find_ways();
   }
 }
@@ -196,7 +204,7 @@ void Roster::take(Robot& robot, const ValueId& whose, const Item& item, double s
       .sequence = whose.sequence, .hops = item.hops, .written = sent - age_of(item.age)};
   if (whose.topic == kWhoTopic) {
     auto who = decode_who(item.content);
-    if (who && !is_another(whose.source, robot, check_of(who->id)) &&
+    if (who && is_from(whose.source, robot, check_of(who->id), now, sent) &&
         is_newer(robot, whose.topic, now, sent) && robot.who != who) {
       log_(std::format("robot {} is {}{}", whose.source, who->name,
                        who->role.empty() ? "" : ", with the role " + who->role));
@@ -237,26 +245,37 @@ bool Roster::is_newer(Robot& robot, std::uint8_t topic, const Stamp& now, double
   return false;
 }
 
-bool Roster::is_another(std::uint8_t number, Robot& robot, std::uint32_t check) {
-  if (robot.id && robot.id != check) {
-    std::vector<std::uint32_t> before = std::move(robot.ids_before);
-    const bool is_shared = std::ranges::contains(before, check);
-    if (is_shared) {
-      log_(
-          std::format("two robots have the number {}, so nothing of either is read until this "
-                      "Core starts again. Give each robot its own",
-                      number));
-    }
-    before.push_back(*robot.id);
-    robot = {};
-    robot.ids_before = std::move(before);
-    robot.number_is_shared = is_shared;
-    if (graph_.forget(number)) {
-      find_ways();
-    }
+bool Roster::is_from(std::uint8_t number, Robot& robot, std::uint32_t check, const Stamp& now,
+                     double sent) {
+  if (robot.id == check) {
+    return !robot.number_is_shared;
   }
+  const auto by_age_alone = [sent](const Stamp& stamp) {
+    return Copy{.age = sent - stamp.written, .hops = stamp.hops};
+  };
+  if (robot.id && !newer(by_age_alone(now), by_age_alone(robot.id_since))) {
+    return false;
+  }
+  std::vector<std::uint32_t> before = std::move(robot.ids_before);
+  const bool is_shared = std::ranges::contains(before, check);
+  if (is_shared) {
+    log_(
+        std::format("two robots have the number {}, so nothing of either is read until this "
+                    "Core starts again. Give each robot its own",
+                    number));
+  }
+  if (robot.id) {
+    before.push_back(*robot.id);
+  }
+  robot = {};
   robot.id = check;
-  return robot.number_is_shared;
+  robot.id_since = now;
+  robot.ids_before = std::move(before);
+  robot.number_is_shared = is_shared;
+  if (graph_.forget(number)) {
+    find_ways();
+  }
+  return !is_shared;
 }
 
 void Roster::match(std::uint8_t number, Robot& robot, const std::vector<Topic>& topics) {

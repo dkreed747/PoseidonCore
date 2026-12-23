@@ -63,22 +63,33 @@ struct World {
   }
   Frame speak(std::uint8_t number, const Medium& medium) {
     Robot& robot = robots.at(number);
-    Steps steps;
-    for (const auto& [other, neighbour] : robot.near[medium.name]) {
-      if (!neighbour.is_lost(now, medium.can)) {
-        steps[other] = neighbour.step();
-      }
-    }
     Frame frame{.sender = number,
                 .count = ++robot.counts[medium.name],
-                .items = robot.roster.next_items(now, medium.name, steps, medium.can.frame)};
+                .items = robot.roster.next_items(now, medium.name, medium.can.frame)};
     EXPECT_LE(encode(frame).size(), medium.can.frame);
     return frame;
+  }
+  void tell_heard() {
+    for (const Medium& medium : media) {
+      for (const std::uint8_t number : medium.robots) {
+        if (!robots.contains(number)) {
+          continue;
+        }
+        Steps steps;
+        for (const auto& [other, neighbour] : robots.at(number).near[medium.name]) {
+          if (!neighbour.is_lost(now, medium.can)) {
+            steps[other] = neighbour.step();
+          }
+        }
+        robots.at(number).roster.set_heard(medium.name, steps, now);
+      }
+    }
   }
   void run(double seconds) {
     constexpr double kTick = 0.1;
     for (const double end = now + seconds; now < end;
          now += kTick) {  // NOLINT(*-float-loop-counter)
+      tell_heard();
       for (Medium& medium : media) {
         for (std::size_t at = 0; at < medium.robots.size(); ++at) {
           if (now < medium.next[at] || !robots.contains(medium.robots[at])) {
@@ -173,6 +184,14 @@ TEST(Graph, TwoLinksThatEachWorkOneWayCostAsMuchAsTheWorse) {
   EXPECT_NEAR(world.latency({2, 1}), kSoundCost, 0.01);
 }
 
+TEST(Graph, OfTwoLinksTheBetterOneCounts) {
+  World world;
+  world.join("rf", kRadio, {1, 2});
+  world.join("sound", kSound, {1, 2});
+  world.run(60);
+  EXPECT_NEAR(world.latency({1, 2}), kRadioCost, 0.01);
+}
+
 TEST(Graph, UnequalLossAtTheTwoEndsGivesBothTheSameWay) {
   World world;
   world.join("rf", kRadio, {1, 2});
@@ -252,10 +271,19 @@ TEST(Graph, BeaconsPassAlongALineOnTheSlowestLinks) {
   EXPECT_NEAR(world.latency({1, 6}), 5 * kSoundCost, 0.1);
 }
 
+TEST(Graph, ARobotThatHasSentNoBeaconIsNotReachedYet) {
+  Graph graph{1, 0};
+  graph.set_heard("rf", {{2, 0}}, 0);
+  EXPECT_TRUE(graph.ways().empty());
+  const Item item{.id = ValueId{.source = 2}, .part = {}, .content = {}};
+  graph.take(2, item, {.hears = {{1, 0}}}, 0);
+  EXPECT_EQ(graph.ways().at(2).next, 2);
+}
+
 TEST(Graph, ABeaconThatHasCrossedAllItsLinksGoesNoFurther) {
   for (const std::uint8_t hops : {1, 2}) {
     Graph graph{1, 0};
-    graph.link_hears("rf", {{2, 0}, {3, 0}}, 0);
+    graph.set_heard("rf", {{2, 0}, {3, 0}}, 0);
     const Item item{.id = ValueId{.source = 4}, .hops = hops, .part = {}, .content = {}};
     graph.take(2, item, {}, 0);
     const auto items = graph.to_send("rf", 0);

@@ -43,9 +43,9 @@ class Roster {
 
   void set_role(const std::string& role);
   void tell(std::string_view key, const Value& value, double now);
-  std::vector<Item> next_items(double now, const std::string& link, const Steps& hears,
-                               std::size_t room);
+  std::vector<Item> next_items(double now, const std::string& link, std::size_t room);
 
+  void set_heard(const std::string& link, const Steps& robots, double now);
   void hear(const Frame& frame, double sent);
   [[nodiscard]] std::vector<Heard> last_of(const Wanted& wanted, double now);
   [[nodiscard]] const Ways& ways() const { return ways_; }
@@ -70,6 +70,7 @@ class Roster {
   };
   struct Robot {
     std::optional<std::uint32_t> id;
+    Stamp id_since;
     std::vector<std::uint32_t> ids_before;
     std::optional<Who> who;
     bool number_is_shared = false;
@@ -87,15 +88,24 @@ class Roster {
   struct Candidate {
     Item item;
     std::string what;
+    std::uint8_t place = 0;
+  };
+  struct Space {
+    std::size_t room = 0;
+    std::size_t used = 0;
+    bool is_closed = false;
+    std::vector<Item> items;
   };
 
-  [[nodiscard]] std::vector<Candidate> beacons(double now, const std::string& link) const;
+  [[nodiscard]] std::vector<Candidate> beacons(double now, const std::string& link);
   [[nodiscard]] std::vector<Candidate> values(double now) const;
+  std::uint8_t fill(Space& space, std::vector<Candidate> all, std::uint8_t first);
   void take_beacon(std::uint8_t from, Robot& robot, const Item& item, double sent);
   void find_ways();
   void take(Robot& robot, const ValueId& whose, const Item& item, double sent);
   static bool is_newer(Robot& robot, std::uint8_t topic, const Stamp& now, double sent);
-  bool is_another(std::uint8_t number, Robot& robot, std::uint32_t check);
+  bool is_from(std::uint8_t number, Robot& robot, std::uint32_t check, const Stamp& now,
+               double sent);
   void match(std::uint8_t number, Robot& robot, const std::vector<Topic>& topics);
   void say_who_is_there_instead_of(const std::string& role);
   void say_once(const std::string& what);

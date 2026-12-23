@@ -13,7 +13,7 @@ Graph::Graph(std::uint8_t number, std::uint32_t check) : number_{number} {
   told_[number].beacon.id = check;
 }
 
-bool Graph::link_hears(const std::string& link, const Steps& robots, double now) {
+bool Graph::set_heard(const std::string& link, const Steps& robots, double now) {
   links_[link].hears = robots;
   Steps best;
   for (const auto& [name, each] : links_) {
@@ -22,14 +22,19 @@ bool Graph::link_hears(const std::string& link, const Steps& robots, double now)
       least = std::min(least, step);
     }
   }
-  Told& own = told_.at(number_);
-  const bool is_changed = own.beacon.hears != best;
-  if (is_changed || own.sequence == 0 || now - own.written >= 1) {
-    own.beacon.hears = std::move(best);
-    own.written = now;
-    ++own.sequence;
+  Steps& hears = told_.at(number_).beacon.hears;
+  if (hears == best) {
+    return false;
   }
-  return is_changed;
+  hears = std::move(best);
+  renew(now);
+  return true;
+}
+
+void Graph::renew(double now) {
+  Told& own = told_.at(number_);
+  own.written = now;
+  ++own.sequence;
 }
 
 bool Graph::take(std::uint8_t from, const Item& item, Beacon beacon, double written) {
@@ -53,14 +58,18 @@ bool Graph::is_needed(const Link& link, std::uint8_t source, const Told& told) c
   }
   return std::ranges::any_of(link.hears, [&](const auto& each) {
     const std::uint8_t robot = each.first;
-    return robot != source && robot != told.from && !step_between(robot, told.from);
+    return robot != told.from && !step_between(robot, told.from);
   });
 }
 
-std::vector<Item> Graph::to_send(const std::string& link, double now) const {
+std::vector<Item> Graph::to_send(const std::string& link, double now) {
+  constexpr double kRenewedAfter = 1;
+  if (now - told_.at(number_).written >= kRenewedAfter) {
+    renew(now);
+  }
   std::vector<Item> items;
   for (const auto& [source, told] : told_) {
-    if (source == number_ || is_needed(links_.at(link), source, told)) {
+    if (source == number_ || is_needed(links_[link], source, told)) {
       items.push_back(
           {.id =
                ValueId{
@@ -76,21 +85,17 @@ std::vector<Item> Graph::to_send(const std::string& link, double now) const {
 
 void Graph::sent(const std::string& link, const Item& item) {
   const auto& whose = std::get<ValueId>(item.id);
-  links_.at(link).passed_on[whose.source] = whose.sequence;
+  links_[link].passed_on[whose.source] = whose.sequence;
 }
 
 std::optional<std::uint8_t> Graph::step_between(std::uint8_t one, std::uint8_t other) const {
-  std::optional<std::uint8_t> worse;
+  std::uint8_t worse = 0;
   for (const auto& [hearer, heard] : {std::pair{one, other}, std::pair{other, one}}) {
     const auto told = told_.find(hearer);
-    if (told == told_.end()) {
-      continue;
-    }
-    const auto step = told->second.beacon.hears.find(heard);
-    if (step == told->second.beacon.hears.end()) {
+    if (told == told_.end() || !told->second.beacon.hears.contains(heard)) {
       return std::nullopt;
     }
-    worse = std::max(worse.value_or(0), step->second);
+    worse = std::max(worse, told->second.beacon.hears.at(heard));
   }
   return worse;
 }
@@ -100,12 +105,8 @@ Ways Graph::ways() const {
   std::set<std::pair<double, std::uint8_t>> open{{0, number_}};
   while (!open.empty()) {
     const std::uint8_t robot = open.extract(open.begin()).value().second;
-    const auto told = told_.find(robot);
-    if (told == told_.end()) {
-      continue;
-    }
     const Way way = best.at(robot);
-    for (const auto& [other, heard] : told->second.beacon.hears) {
+    for (const auto& [other, heard] : told_.at(robot).beacon.hears) {
       const auto step = step_between(robot, other);
       if (!step) {
         continue;
