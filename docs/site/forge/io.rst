@@ -51,3 +51,5 @@ The keys it declares
 .. doxygenfunction:: poseidon::shared
 
 .. doxygenstruct:: poseidon::Key
+
+.. doxygenvariable:: poseidon::kPeer
