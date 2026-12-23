@@ -110,7 +110,7 @@ struct HoloOceanTest : testing::Test {
   std::unique_ptr<poseidon::Io> meet(const Settings& settings) {
     const std::jthread answer{[this] {
       greeting = bridge.receive();
-      bridge.reply("0 0 0 0 0 1 1 0 0");
+      bridge.reply("v2 0 0 0 0 0 1 1 0 0");
     }};
     return make(settings);
   }
@@ -140,11 +140,11 @@ TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
   Settings settings = bridge.settings();
   settings["vehicle"] = "auv2";
   const auto adapter = meet(settings);
-  // Nobody commands: stop, surface, payload off, and hold the heading.
-  EXPECT_EQ(greeting, "auv2 nan 0 0 0");
+  // Nobody commands: stop, surface, payload off, and hold the yaw.
+  EXPECT_EQ(greeting, "v2 auv2 nan 0 0 0");
   adapter->send(world);
   EXPECT_EQ(bridge.receive(), greeting);
-  world.commanded = {{"autopilot.heading", 90.5},
+  world.commanded = {{"autopilot.yaw", 1.5},
                      {"autopilot.speed", 1.0},
                      {"autopilot.depth", 5.0},
                      {"payload.enable", true}};
@@ -153,15 +153,15 @@ TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
   while (sent == greeting) {  // a slow machine has sent more than one
     sent = bridge.receive();
   }
-  EXPECT_EQ(sent, "auv2 90.5 1 5 1");
+  EXPECT_EQ(sent, "v2 auv2 1.5 1 5 1");
   // Each command is safe on its own, and one that is no number counts as not commanded.
-  world.commanded = {{"autopilot.heading", 45.0},
+  world.commanded = {{"autopilot.yaw", 0.75},
                      {"autopilot.depth", std::numeric_limits<double>::quiet_NaN()}};
   adapter->send(world);
-  EXPECT_EQ(bridge.receive(), "auv2 45 0 0 0");
+  EXPECT_EQ(bridge.receive(), "v2 auv2 0.75 0 0 0");
   world.commanded = {{"autopilot.depth", 500.0}};  // deeper than it goes
   adapter->send(world);
-  EXPECT_EQ(bridge.receive(), "auv2 nan 0 100 0");
+  EXPECT_EQ(bridge.receive(), "v2 auv2 nan 0 100 0");
   world.commanded = {};
   adapter->send(world);
   EXPECT_EQ(bridge.receive(), greeting);
@@ -172,10 +172,12 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
   settings["geo_origin"] = GeoPosition2D{.latitude = 60, .longitude = 5};
   const auto adapter = meet(settings);
   world.forget();
-  for (const std::string_view bad : {"", "1 2 3", "1 2 nan 90 1 1 0.5 0 1", "1 2 3 90 1 7 1 0 1"}) {
+  // The last is whole, but of the version that had its heading in degrees.
+  for (const std::string_view bad : {"", "v2 1 2 3", "v2 1 2 nan 1.5 1 1 0.5 0 1",
+                                     "v2 1 2 3 1.5 1 7 1 0 1", "1.5 -2 3 90 0.75 1 0.5 0 1"}) {
     bridge.reply(bad);
   }
-  bridge.reply("1.5 -2 3 90 0.75 1 0.5 0 1");
+  bridge.reply("v2 1.5 -2 3 1.25 0.75 1 0.5 0 1");
   // But nav.current, and the vehicle's specification, which came once, at the start.
   const std::size_t keys = registry.ios().front().telemetry.size() - 2;
   EXPECT_EQ(world.wait(keys),
@@ -184,7 +186,7 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
                 {"nav.geo_position",
                  marine::to_geo({.latitude = 60, .longitude = 5}, {.north = 1.5, .east = -2})},
                 {"nav.depth", 3.0},
-                {"nav.heading", 90.0},
+                {"nav.yaw", 1.25},
                 {"nav.speed", 0.75},
                 {"autopilot.engaged", true},
                 {"engineering.battery", 0.5},

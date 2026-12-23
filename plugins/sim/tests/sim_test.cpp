@@ -4,6 +4,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -24,6 +25,9 @@ using marine::LocalPosition2D;
 using poseidon::Settings;
 using poseidon::Value;
 using Floats = std::vector<double>;
+
+constexpr double kDegree = std::numbers::pi / 180;  // in radians
+constexpr double kEast = std::numbers::pi / 2;
 
 // The engine as the simulator sees it: where telemetry lands and what the tree commands.
 struct World : poseidon::Ingest, poseidon::Commands {
@@ -74,7 +78,7 @@ TEST_F(SimTest, ReportsEveryProfileKeyFromTheStart) {
   const poseidon::IoManifest& manifest = registry.ios().front();
   sim = manifest.make(world, {{"start", LocalPosition2D{.north = 5, .east = 6}},
                               {"depth", 7},
-                              {"heading", 45},
+                              {"yaw", 1},
                               {"geo_origin", GeoPosition2D{.latitude = 60, .longitude = 5}}});
   for (const poseidon::Key& key : manifest.telemetry) {
     if (key.name == "detector.contact") {  // nothing is in sight
@@ -87,10 +91,10 @@ TEST_F(SimTest, ReportsEveryProfileKeyFromTheStart) {
   }
   EXPECT_EQ(world.position(), (LocalPosition2D{.north = 5, .east = 6}));
   EXPECT_EQ(world.depth(), 7);
-  EXPECT_EQ(world.at<double>("nav.heading"), 45);  // an int setting is taken as a float
+  EXPECT_EQ(world.at<double>("nav.yaw"), 1);  // an int setting is taken as a float
   EXPECT_FALSE(world.at<bool>("comms.connected"));
-  make({{"heading", -90.0}});
-  EXPECT_EQ(world.at<double>("nav.heading"), 270);
+  make({{"yaw", -kEast}});
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.yaw"), 3 * kEast);
 }
 
 TEST_F(SimTest, SaysWhatItCanDoAndDoesNoMore) {
@@ -107,9 +111,9 @@ TEST_F(SimTest, SaysWhatItCanDoAndDoesNoMore) {
   EXPECT_DOUBLE_EQ(world.depth(), 20);
 }
 
-TEST_F(SimTest, DrivesAlongTheCommandedHeadingAtTheCommandedSpeed) {
-  make({{"heading", 90.0}});
-  world.commanded = {{"autopilot.heading", 90.0}, {"autopilot.speed", 1.0}};
+TEST_F(SimTest, DrivesAlongTheCommandedYawAtTheCommandedSpeed) {
+  make({{"yaw", kEast}});
+  world.commanded = {{"autopilot.yaw", kEast}, {"autopilot.speed", 1.0}};
   run(60);
   // 2 s to reach 1 m/s at 0.5 m/s^2 costs about a metre.
   EXPECT_NEAR(world.position().east, 59, 0.1);
@@ -136,27 +140,25 @@ TEST_F(SimTest, ReportsWhereItIsOnTheEarthFromTheOriginItIsGiven) {
 }
 
 TEST_F(SimTest, TurnsTheShortWayAtALimitedRate) {
-  make({{"heading", 350.0}});
-  world.commanded = {{"autopilot.heading", 20.0}};
+  make({{"yaw", 350 * kDegree}});
+  world.commanded = {{"autopilot.yaw", 20 * kDegree}};
   run(1);
-  EXPECT_NEAR(std::remainder(world.at<double>("nav.heading"), 360), 0,
-              1e-9);  // 10 deg/s, via north
+  EXPECT_NEAR(std::sin(world.at<double>("nav.yaw")), 0, 1e-9);  // 10 degrees/s, via north
   run(5);
-  EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 20);
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.yaw"), 20 * kDegree);
 }
 
 TEST_F(SimTest, BelowItsSlowestSteeringSpeedItNeitherTurnsNorDivesButComesUp) {
   make({{"min_speed", 0.7}, {"depth", 2.0}, {"current", Floats{0.1, -0.2}}});
   EXPECT_EQ(world.at<marine::Velocity2D>("nav.current"),
             (marine::Velocity2D{.north = 0.1, .east = -0.2}));
-  world.commanded = {
-      {"autopilot.heading", 90.0}, {"autopilot.speed", 0.6}, {"autopilot.depth", 5.0}};
+  world.commanded = {{"autopilot.yaw", kEast}, {"autopilot.speed", 0.6}, {"autopilot.depth", 5.0}};
   run(10);
-  EXPECT_EQ(world.at<double>("nav.heading"), 0);
+  EXPECT_EQ(world.at<double>("nav.yaw"), 0);
   EXPECT_EQ(world.depth(), 2);
   world.commanded["autopilot.speed"] = 0.7;
   run(10);
-  EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 90);
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.yaw"), kEast);
   EXPECT_DOUBLE_EQ(world.depth(), 5);
   world.commanded = {};
   run(15);
@@ -178,16 +180,15 @@ TEST_F(SimTest, WithARiseRateItFloatsUpWhileItIsTooSlowToDive) {
 
 TEST_F(SimTest, ASetpointThatIsNotANumberCountsAsNotCommanded) {
   make({{"depth", 5.0}});
-  world.commanded = {{"autopilot.heading", 90.0}, {"autopilot.speed", 1.0}};
+  world.commanded = {{"autopilot.yaw", kEast}, {"autopilot.speed", 1.0}};
   run(3);
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double inf = std::numeric_limits<double>::infinity();
-  world.commanded = {
-      {"autopilot.heading", nan}, {"autopilot.speed", inf}, {"autopilot.depth", nan}};
+  world.commanded = {{"autopilot.yaw", nan}, {"autopilot.speed", inf}, {"autopilot.depth", nan}};
   run(3);
-  EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 30);  // held
-  EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 0);     // stopped
-  EXPECT_NEAR(world.depth(), 2, 1e-9);                    // six seconds on its way up
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.yaw"), 30 * kDegree);  // held
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 0);           // stopped
+  EXPECT_NEAR(world.depth(), 2, 1e-9);                          // six seconds on its way up
   EXPECT_TRUE(std::isfinite(world.position().north) && std::isfinite(world.position().east));
 }
 
@@ -210,9 +211,9 @@ TEST_F(SimTest, EachCommandThatNobodyHoldsIsSafeOnItsOwn) {
   make({{"depth", 5.0}});
   world.commanded = {{"autopilot.speed", 1.0}, {"autopilot.depth", 5.0}, {"payload.enable", true}};
   run(5);
-  world.commanded = {{"autopilot.heading", 90.0}, {"autopilot.depth", 5.0}};
+  world.commanded = {{"autopilot.yaw", kEast}, {"autopilot.depth", 5.0}};
   run(9);
-  EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 90);  // turned on the spot
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.yaw"), kEast);  // turned on the spot
   EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 0);
   EXPECT_DOUBLE_EQ(world.depth(), 5);
   EXPECT_FALSE(world.at<bool>("payload.active"));
@@ -223,7 +224,7 @@ TEST_F(SimTest, DriftsWithTheCurrentWhenNothingIsCommanded) {
   run(10);
   EXPECT_NEAR(world.position().east, 5, 1e-9);
   EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 0.5);
-  EXPECT_DOUBLE_EQ(world.at<double>("nav.heading"), 0);  // no heading setpoint: it holds
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.yaw"), 0);  // no yaw setpoint: it holds
 }
 
 TEST_F(SimTest, GoingSlowlySavesBatteryAndAFlatBatteryStopsTheVehicle) {
@@ -267,9 +268,9 @@ TEST_F(SimTest, TheSameTicksGiveTheSameTrack) {
   const auto mission = [this] {
     world = {};
     make({{"current", Floats{0.1, -0.2}}});
-    world.commanded = {{"autopilot.heading", 135.0}, {"autopilot.speed", 1.5}};
+    world.commanded = {{"autopilot.yaw", 135 * kDegree}, {"autopilot.speed", 1.5}};
     run(30);
-    world.commanded = {{"autopilot.heading", 300.0}, {"autopilot.depth", 4.0}};
+    world.commanded = {{"autopilot.yaw", 300 * kDegree}, {"autopilot.depth", 4.0}};
     run(30);
     return world.seen;
   };
@@ -284,6 +285,7 @@ TEST_F(SimTest, TheSameTicksGiveTheSameTrack) {
 
 TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
   EXPECT_THROW(make({{"curent", Floats{0, 0.5}}}), std::invalid_argument);
+  EXPECT_THROW(make({{"heading", 90.0}}), std::invalid_argument);  // in degrees, of before `yaw`
   EXPECT_THROW(make({{"current", 0.5}}), std::invalid_argument);
   try {  // a platform file written before a position was a point is told what one is
     make({{"start", Floats{0, 0, 0}}});
@@ -307,7 +309,8 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
   EXPECT_THROW(make({{"min_speed", 3.0}}), std::invalid_argument);  // above max_speed
   EXPECT_THROW(make({{"depth", 21.0}, {"max_depth", 20.0}}), std::invalid_argument);
   const double nan = std::numeric_limits<double>::quiet_NaN();
-  EXPECT_THROW(make({{"heading", nan}}), std::invalid_argument);
+  EXPECT_THROW(make({{"yaw", nan}}), std::invalid_argument);
+  EXPECT_THROW(make({{"yaw", 90.0}}), std::invalid_argument);  // degrees
   EXPECT_THROW(make({{"start", LocalPosition2D{.north = 0, .east = nan}}}), std::invalid_argument);
   EXPECT_THROW(make({{"current", Floats{nan, 0}}}), std::invalid_argument);
   EXPECT_THROW(make({{"geo_origin", GeoPosition2D{.latitude = 90, .longitude = 0}}}),

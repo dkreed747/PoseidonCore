@@ -31,9 +31,6 @@ using poseidon::Value;
 
 // The ports' checks. The Core asks them of every literal before a tree runs and of every key's
 // value as a behavior reads it, so the behaviors below take their inputs as good.
-std::string_view real(const Value& value) {
-  return std::isfinite(std::get<double>(value)) ? "" : "a real number";
-}
 // A distance or a speed.
 std::string_view above_zero(const Value& value) {
   const double number = std::get<double>(value);
@@ -85,6 +82,9 @@ std::string_view flow(const Value& value) {
   }
   return std::isfinite(given.east) ? "" : "a current whose 'east' is a real number";
 }
+std::string_view direction(const Value& value) {
+  return marine::is_yaw(std::get<double>(value)) ? "" : "in radians, from -2 pi to 2 pi";
+}
 // A share of the battery.
 std::string_view fraction(const Value& value) {
   const double number = std::get<double>(value);
@@ -94,7 +94,7 @@ std::string_view fraction(const Value& value) {
 // The way from the vehicle to a point at a depth.
 struct Leg {
   double range;    // over the ground, metres
-  double bearing;  // degrees true
+  double bearing;  // radians
   double climb;    // depth still to change, metres, never negative
 };
 
@@ -129,6 +129,9 @@ std::string_view below(const Value& value) {
   const double number = std::get<double>(value);
   return std::isfinite(number) && number >= 0 ? "" : "at or below the surface";
 }
+std::string_view real(const Value& value) {
+  return std::isfinite(std::get<double>(value)) ? "" : "a real number";
+}
 // The depth to be at, the vehicle's own, and the setpoint.
 class Depth {
  public:
@@ -156,8 +159,6 @@ class Depth {
   Out<double> depth_setpoint_;
 };
 #endif
-
-constexpr double kDegrees = 180 / std::numbers::pi;
 
 // The place a behavior is about and where the vehicle is, as a member of each. The behaviors are
 // made once with each of these two, which is the whole difference between a Local and a Global one.
@@ -204,11 +205,12 @@ class Pilot {
  public:
   explicit Pilot(poseidon::Node* node)
       : depth_{node},
-        heading_{node, "heading", "Degrees true", Ref{"nav.heading"}, real},
+        yaw_{node, "vehicle_yaw", "Where the vehicle points, radians from true north",
+             Ref{"nav.yaw"}, direction},
         spec_{node, "spec", "What the vehicle can do", Ref{"platform.spec"}, capable},
         current_{node, "current", "How the water moves, m/s. Not known: taken as still",
                  Ref{"nav.current"}, flow},
-        heading_setpoint_{node, "heading_setpoint", "Degrees true", Ref{"autopilot.heading"}},
+        yaw_setpoint_{node, "yaw_setpoint", "Radians from true north", Ref{"autopilot.yaw"}},
         speed_setpoint_{node, "speed_setpoint", "m/s", Ref{"autopilot.speed"}},
         warned_{node},
         capped_{node} {}
@@ -216,7 +218,7 @@ class Pilot {
   // The leg to a point that is so far north and east of the vehicle.
   [[nodiscard]] Leg leg(const TickContext& ctx, const LocalPosition2D& way) const {
     return {.range = std::hypot(way.north, way.east),
-            .bearing = std::atan2(way.east, way.north) * kDegrees,
+            .bearing = std::atan2(way.east, way.north),
             .climb = depth_.climb(ctx, spec_(ctx))};
   }
   [[nodiscard]] Velocity2D current(const TickContext& ctx) const {
@@ -268,7 +270,7 @@ class Pilot {
   };
   // How to fly a circle: the speed, the one asked for or as much slower as the turn needs, and
   // whether the vehicle then stays on it. The turn is the sharpest where the current is astern:
-  // there the course turns at (speed + current) / radius, and the heading, crabbed, (speed +
+  // there the course turns at (speed + current) / radius, and the yaw, crabbed, (speed +
   // current) / speed times as fast.
   struct Circling {
     double speed;
@@ -302,18 +304,18 @@ class Pilot {
 
   // Stops, facing along the leg if the vehicle can turn on the spot.
   void stop(TickContext& ctx, const Leg& leg) const {
-    command(ctx, {.heading = leg.bearing, .speed = 0});
+    command(ctx, {.yaw = leg.bearing, .speed = 0});
   }
 
-  // Makes good a course over the ground, in degrees true: heads up-current of it by as much as the
+  // Makes good a course over the ground, in radians: heads up-current of it by as much as the
   // current sets the vehicle off it. A current across it that is faster than `speed` it cannot
   // beat, and heads straight into. Until it points there it goes only as fast as it gains way in
   // that direction, so it does not run far off while it turns.
   void follow(TickContext& ctx, double course, double speed) const {
     speed = reachable(ctx, speed);
-    const double heading = crabbed(ctx, course, speed);
-    const double gain = std::max(0.0, std::cos((heading - heading_(ctx)) / kDegrees));
-    command(ctx, {.heading = heading, .speed = reachable(ctx, speed * gain)});
+    const double yaw = crabbed(ctx, course, speed);
+    const double gain = std::max(0.0, std::cos(yaw - yaw_(ctx)));
+    command(ctx, {.yaw = yaw, .speed = reachable(ctx, speed * gain)});
   }
 
   // Drives to the leg's end, as much slower than told as it takes to turn onto it: a vehicle that
@@ -322,9 +324,9 @@ class Pilot {
   // passes the end within the radius.
   void drive(TickContext& ctx, const Leg& leg, const Arrival& arrival) const {
     double speed = reachable(ctx, arrival.speed);
-    double heading = speed > 0 ? crabbed(ctx, leg.bearing, speed) : leg.bearing;
-    const double now = heading_(ctx);
-    const double off = std::abs(std::remainder(heading - now, 360)) / kDegrees;
+    double yaw = speed > 0 ? crabbed(ctx, leg.bearing, speed) : leg.bearing;
+    const double now = yaw_(ctx);
+    const double off = std::abs(marine::shortest_turn(now, yaw));
     // An arc that leaves along the bow and ends at the leg's end has a radius of
     // range / (2 sin off). Past 90 degrees the vehicle turns as for 90, to stay near.
     const double across = off < std::numbers::pi / 2 ? std::sin(off) : 1;
@@ -341,9 +343,9 @@ class Pilot {
       // How near the turn must pass. Less strict once the end is ahead, so that a turn begun is
       // carried through.
       const double miss = ahead > 0 ? 0.75 * arrival.radius : 0;
-      heading = middle < circle - miss ? now : heading;
+      yaw = middle < circle - miss ? now : yaw;
     }
-    command(ctx, {.heading = heading, .speed = speed});
+    command(ctx, {.yaw = yaw, .speed = speed});
   }
 
  private:
@@ -354,30 +356,29 @@ class Pilot {
   };
   [[nodiscard]] Set set_on(const TickContext& ctx, double course) const {
     const Velocity2D water = current(ctx);
-    const double way = course / kDegrees;
-    return {.along = (water.north * std::cos(way)) + (water.east * std::sin(way)),
-            .across = (water.east * std::cos(way)) - (water.north * std::sin(way))};
+    return {.along = (water.north * std::cos(course)) + (water.east * std::sin(course)),
+            .across = (water.east * std::cos(course)) - (water.north * std::sin(course))};
   }
-  // The heading that makes good a course.
+  // The yaw that makes good a course.
   [[nodiscard]] double crabbed(const TickContext& ctx, double course, double speed) const {
     const double sine = std::clamp(set_on(ctx, course).across / speed, -1.0, 1.0);
-    return course - (std::asin(sine) * kDegrees);
+    return course - std::asin(sine);
   }
   struct Setpoints {
-    double heading;
+    double yaw;
     double speed;
   };
   void command(TickContext& ctx, const Setpoints& wanted) const {
-    heading_setpoint_.set(ctx, wanted.heading - (360 * std::floor(wanted.heading / 360)));
+    yaw_setpoint_.set(ctx, marine::wrapped(wanted.yaw));
     speed_setpoint_.set(ctx, wanted.speed);
     depth_.hold(ctx);
   }
 
   Depth depth_;
-  In<double> heading_;
+  In<double> yaw_;
   In<PlatformSpec> spec_;
   In<std::optional<Velocity2D>> current_;
-  Out<double> heading_setpoint_;
+  Out<double> yaw_setpoint_;
   Out<double> speed_setpoint_;
   State<bool> warned_;  // of the current
   State<bool> capped_;  // and of a speed above the top
@@ -483,7 +484,7 @@ class Loiter : public poseidon::Action {
     const Leg leg = pilot_.leg(ctx, center_.way(ctx));
     // On the circle it flies the tangent. Off it, it leans in or out, in proportion, up to
     // straight at the center from two radii away and straight away from it at the center.
-    const double lean = (2 - std::clamp(leg.range / radius, 0.0, 2.0)) * 90;
+    const double lean = (2 - std::clamp(leg.range / radius, 0.0, 2.0)) * std::numbers::pi / 2;
     pilot_.follow(ctx, leg.bearing + (clockwise_(ctx) ? -lean : lean), speed);
     return Status::Running;
   }

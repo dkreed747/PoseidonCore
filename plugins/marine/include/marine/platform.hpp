@@ -15,8 +15,23 @@
 // only an underwater vehicle has is in uuv/platform.hpp. Poseidon Core and Forge know none of this.
 // Telemetry flows up, setpoints flow down, and the platform keeps the last word: when
 // `autopilot.engaged` is false it is not following the setpoints.
-// Frames and units: metres in a local frame, headings in degrees true in [0, 360), speeds in m/s.
+// Frames and units: metres in a local frame, speeds in m/s, and every angle of travel, a yaw or a
+// course, in radians clockwise from true north, in [0, 2 pi). Only a latitude and a longitude are
+// in degrees.
 namespace marine {
+
+// The same direction in [0, 2 pi), for one of any size.
+inline double wrapped(double radians) {
+  constexpr double kTurn = 2 * std::numbers::pi;
+  const double rest = radians - (kTurn * std::floor(radians / kTurn));
+  return rest < 0 || rest >= kTurn ? 0 : rest;  // near a whole turn it rounds to either side
+}
+// The short way from one yaw to another, radians, clockwise above zero: from -pi to pi.
+inline double shortest_turn(double now, double wanted) {
+  return std::remainder(wanted - now, 2 * std::numbers::pi);
+}
+// Whether it can be a yaw in radians: at most one turn either way. Most numbers in degrees are not.
+inline bool is_yaw(double radians) { return std::abs(radians) <= 2 * std::numbers::pi; }
 
 // A place in the platform's local frame, in metres from its origin. A mission file and the API call
 // it `marine.LocalPosition2D`. A type is named for the domain, a key for its service.
@@ -91,8 +106,10 @@ struct Contact {
   // number one vessel differently: whether two contacts are one is for the reader to say.
   std::int32_t id = 0;
   GeoPosition2D position;
-  double course = 0;  // the way it moves, degrees true
-  double speed = 0;   // over ground, m/s
+  // The way it moves, radians, and how fast, m/s over ground. Nothing: the reporter cannot tell
+  // yet, as of a vessel it has seen once. That is not a vessel that lies still, whose speed is 0.
+  std::optional<double> course = std::nullopt;
+  std::optional<double> speed = std::nullopt;
   bool operator==(const Contact&) const = default;
 };
 POSEIDON_STRUCT(Contact, "marine.Contact", id, position, course, speed)
@@ -150,8 +167,8 @@ inline Keys nav() {
                                             "Where the vehicle is, metres north and east", kMaxAge),
                         poseidon::telemetry("nav.geo_position", poseidon::type_of<GeoPosition2D>(),
                                             "The same place on the Earth, degrees", kMaxAge),
-                        poseidon::telemetry("nav.heading", poseidon::Type::Float, "Degrees true",
-                                            kMaxAge),
+                        poseidon::telemetry("nav.yaw", poseidon::Type::Float,
+                                            "Where it points, radians from true north", kMaxAge),
                         poseidon::telemetry("nav.speed", poseidon::Type::Float,
                                             "Speed over ground, m/s", kMaxAge),
                         poseidon::telemetry("nav.current", poseidon::type_of<Velocity2D>(),
@@ -159,17 +176,17 @@ inline Keys nav() {
           .commands = {}};
 }
 
-// While nobody commands a speed, an Io stops the vehicle. What it does without a heading is its
+// While nobody commands a speed, an Io stops the vehicle. What it does without a yaw is its
 // choice.
 inline Keys autopilot() {
   return {
       .telemetry = {poseidon::telemetry(
           "autopilot.engaged", poseidon::Type::Bool,
           "The platform is following the setpoints. False: it took control or stopped", kMaxAge)},
-      .commands = {
-          poseidon::command("autopilot.heading", poseidon::Type::Float, "Degrees true", kMaxAge),
-          poseidon::command("autopilot.speed", poseidon::Type::Float,
-                            "Speed through the water, m/s", kMaxAge)}};
+      .commands = {poseidon::command("autopilot.yaw", poseidon::Type::Float,
+                                     "Where to point, radians from true north", kMaxAge),
+                   poseidon::command("autopilot.speed", poseidon::Type::Float,
+                                     "Speed through the water, m/s", kMaxAge)}};
 }
 
 inline Keys engineering() {

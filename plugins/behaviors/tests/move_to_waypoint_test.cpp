@@ -12,7 +12,7 @@ struct MoveToWaypointNode : testing::Test {
   // At the origin on the surface, pointing north. It can turn on the spot.
   MoveToWaypointNode() {
     node.set("position", LocalPosition2D{.north = 0, .east = 0});
-    node.set("heading", 0);
+    node.set("vehicle_yaw", 0);
     node.set("vehicle_depth", 0);
     node.set("spec", PlatformSpec{.type = marine::VehicleType::Underwater,
                                   .min_speed = 0,
@@ -28,7 +28,7 @@ struct MoveToWaypointNode : testing::Test {
 TEST_F(MoveToWaypointNode, DrivesAtTheTargetAndSucceedsThere) {
   EXPECT_EQ(node.tick(), Status::Running);
   EXPECT_GT(node.get<double>("speed_setpoint"), 0);
-  EXPECT_DOUBLE_EQ(node.get<double>("heading_setpoint"), 0);
+  EXPECT_DOUBLE_EQ(node.get<double>("yaw_setpoint"), 0);
 
   node.set("position", LocalPosition2D{.north = 9});
   EXPECT_EQ(node.tick(), Status::Success);
@@ -41,6 +41,12 @@ TEST_F(MoveToWaypointNode, CommandsNothingOnceThePositionIsLost) {
   EXPECT_FALSE(node.wrote("speed_setpoint"));
 }
 // docs: end behavior
+
+TEST_F(MoveToWaypointNode, AYawInDegreesIsRefusedAndNotMisread) {
+  EXPECT_EQ(direction(Value{90.0}), "in radians, from -2 pi to 2 pi");
+  EXPECT_NE(direction(Value{std::numeric_limits<double>::quiet_NaN()}), "");
+  EXPECT_EQ(direction(Value{-3.14}), "");
+}
 
 TEST_F(MoveToWaypointNode, ASpecThatNoVehicleHasFailsItBeforeASetpoint) {
   const double nan = std::numeric_limits<double>::quiet_NaN();

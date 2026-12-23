@@ -31,6 +31,10 @@ using marine::GeoPosition2D;
 using poseidon::Value;
 using Clock = std::chrono::steady_clock;
 
+// The first word of every datagram, both ways: its version. Another one's numbers may mean
+// something else, so neither half takes them. A change to a field makes it the next, here and in
+// bridge.py.
+constexpr std::string_view kWire{"v2"};
 constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
 constexpr std::chrono::milliseconds kRetry{50};  // before a greeting that was refused goes again
 constexpr std::chrono::seconds kGreeting{2};     // the longest wait for the platform at the start
@@ -45,9 +49,9 @@ constexpr marine::PlatformSpec kSpec{.type = marine::VehicleType::Underwater,
                                      .max_depth = kMaxDepth};
 
 // What the bridge is told to do. As made it is what is safe while nobody commands: stop, surface,
-// payload off, and hold the heading, which is what the bridge does with one that is no number.
+// payload off, and hold the yaw, which is what the bridge does with one that is no number.
 struct Setpoints {
-  double heading = std::numeric_limits<double>::quiet_NaN();
+  double yaw = std::numeric_limits<double>::quiet_NaN();
   double speed = 0;
   double depth = 0;
   bool payload = false;
@@ -164,7 +168,7 @@ class HoloOcean final : public poseidon::Io {
       const double value = commands.value_or(key, setpoint);
       setpoint = std::isfinite(value) ? value : setpoint;
     };
-    take("autopilot.heading", wanted.heading);
+    take("autopilot.yaw", wanted.yaw);
     take("autopilot.speed", wanted.speed);
     take("autopilot.depth", wanted.depth);
     wanted.depth = std::min(wanted.depth, kMaxDepth);
@@ -174,7 +178,7 @@ class HoloOcean final : public poseidon::Io {
 
  private:
   void command(const Setpoints& wanted) const {
-    socket_.send(std::format("{} {} {} {} {:d}", vehicle_, wanted.heading, wanted.speed,
+    socket_.send(std::format("{} {} {} {} {} {:d}", kWire, vehicle_, wanted.yaw, wanted.speed,
                              wanted.depth, wanted.payload));
   }
 
@@ -191,8 +195,8 @@ class HoloOcean final : public poseidon::Io {
       } else if (!lost && Clock::now() - heard > kLost) {
         lost = true;
         std::cerr << std::format(
-            "holoocean: no telemetry of {0} from {1}. Is the bridge running there, is {0} in its "
-            "world file, does another Core fly it?\n",
+            "holoocean: no telemetry of {0} from {1}. Is the bridge running there and of this "
+            "adapter's version, is {0} in its world file, does another Core fly it?\n",
             vehicle_, bridge_);
       }
     }
@@ -201,17 +205,18 @@ class HoloOcean final : public poseidon::Io {
   // Pushes the vehicle's state. False, and nothing is pushed, if the datagram is not a whole one.
   bool publish(const std::string& datagram) {
     std::istringstream text{datagram};
+    std::string wire;
     marine::LocalPosition2D position;
     double depth = 0;
-    double heading = 0;
+    double yaw = 0;
     double speed = 0;
     double battery = 0;
     bool engaged = false;
     bool payload = false;
     bool connected = false;
-    text >> position.north >> position.east >> depth >> heading >> speed >> engaged >> battery >>
-        payload >> connected;
-    if (!text) {
+    text >> wire >> position.north >> position.east >> depth >> yaw >> speed >> engaged >>
+        battery >> payload >> connected;
+    if (!text || wire != kWire) {
       return false;
     }
     ingest_->push("nav.position", position);
@@ -219,7 +224,7 @@ class HoloOcean final : public poseidon::Io {
       ingest_->push("nav.geo_position", marine::to_geo(*geo_origin_, position));
     }
     ingest_->push("nav.depth", depth);
-    ingest_->push("nav.heading", heading);
+    ingest_->push("nav.yaw", yaw);
     ingest_->push("nav.speed", speed);
     ingest_->push("autopilot.engaged", engaged);
     ingest_->push("engineering.battery", battery);
