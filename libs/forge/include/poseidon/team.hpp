@@ -31,9 +31,9 @@ struct Path {
 POSEIDON_STRUCT(Path, "team.Path", latency_s)
 
 // Another robot of the team. The Core's own key `team.peers` is a list of them, one for each robot
-// that this one has known of since its Core started, by number. One that goes silent stays in the
-// list, as it last was. The list is empty without links, and never without a value. It is written
-// anew in every tick. A port reads it as any other key:
+// that this one has known of since its Core started, by number. One that is no longer heard stays
+// in the list, as it last was. The list is empty without links, and never without a value. It is
+// written anew in every tick. A port reads it as any other key:
 //   In<std::vector<team::Peer>> peers_{this, "peers", "", Ref{"team.peers"}};
 struct Peer {
   std::int64_t number = 0;  // `number` in its platform file

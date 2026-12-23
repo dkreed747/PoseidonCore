@@ -33,7 +33,8 @@ Field            Is
 - **A robot that is no longer heard stays in the list**, as it last was, until this Core starts again. That is no
   fault. What it means is up to your mission.
 - **To ask whether a peer is in reach, ask for its** ``path``. ``silent_s`` alone does not tell: by sound, with
-  ten robots, half a minute without a word is nothing unusual.
+  ten robots, half a minute without a word is nothing unusual. One with ``speaks_in_s`` keeps its ``path`` on its
+  last word alone.
 - **An ID, a name or a role may be old when** ``direct`` **is false.** Other robots pass on that a peer is there
   and what it flies, and not who it is: one that has taken another role since still shows the one before.
 - A robot that has never been heard is not in the list. The list is empty at the start, without links, and in
@@ -44,33 +45,26 @@ Field            Is
 Go silent
 ---------
 
-A robot can stop sending to its team and only listen. ``demo/guide/quiet.yaml`` drives a leg that way:
+A robot can stop sending to its team and only listen. ``demo/guide/quiet.yaml`` drives one leg that way,
+and speaks on the next:
 
 .. literalinclude:: ../../../demo/guide/quiet.yaml
    :language: yaml
 
 - **It says one last word** on each link: that it goes silent, and for how long at most. The others keep it in
-  reach until then, with ``speaks_in_s`` in ``$team.peers``. One that nobody hears after that is out of reach.
+  reach until then, with ``speaks_in_s`` in ``$team.peers``.
+- **Its team hears nothing new from it.** The values it shares read as nothing once they are older than their max
+  age. If it is lost meanwhile, nobody knows: it keeps its ``path`` until its time is over. So keep ``at_most``
+  short.
 - **It still hears.** It reads the values of the others, and a stop ends its mission as ever.
 - **It carries nothing for others.** If it was the only way between two robots, they lose each other until it
   speaks.
 - **It speaks again** when ``StaySilent`` is stopped, when ``at_most`` is over, or when the mission ends. The
   fallback tree of a mission that failed speaks, unless it has a ``StaySilent`` of its own.
-- ``StaySilent`` runs on after ``at_most``, so what runs beside it ends the ``Parallel``.
-- **To be heard now and then**, stop it and begin again. This one speaks for a moment every ten minutes, and
-  says a new last word:
-
-  .. code-block:: yaml
-
-     type: Retry
-     ports: { times: 1000 }
-     children:
-       - type: Timeout
-         ports: { seconds: 600 }
-         children:
-           - type: StaySilent
-             ports: { at_most: 700 }
-
+- ``StaySilent`` runs on after ``at_most``, so what runs beside it ends the ``Parallel``. Put straight into a
+  ``Sequence``, it never lets the next step begin.
+- **To be heard now and then**, give the robot time to speak, as the leg back does here. By radio a few seconds
+  are enough. By sound a robot has a turn only every so often, and one turn does not carry much: give it several.
 - **It is not a switch for the radio.** The Core gives its links nothing to send. A modem may still answer
   pings, and a network keeps its connections alive. If nothing at all may be sent, the platform has to see
   to it.

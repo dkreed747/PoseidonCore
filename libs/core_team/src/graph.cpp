@@ -28,9 +28,8 @@ void Graph::set_mission(MissionState state, double now) {
 }
 
 void Graph::set_silence(std::optional<double> until, double now) {
-  if (std::exchange(silent_until_, until) != until) {
-    renew(now);
-  }
+  silent_until_ = until;
+  renew(now);
 }
 
 bool Graph::set_heard(OwnLink link, const Ears& robots, double now) {
@@ -56,8 +55,9 @@ void Graph::renew(double now) {
   Told& own = told_.at(number_);
   own.written = now;
   ++own.sequence;
-  own.beacon.silence =
-      silent_until_.transform([now](double until) { return code_silence(until - now); });
+  own.beacon.silence = silent_until_ && now < *silent_until_
+                           ? std::optional{code_silence(*silent_until_ - now)}
+                           : std::nullopt;
 }
 
 bool Graph::take(std::uint8_t from, const Item& item, Beacon beacon, double written) {
@@ -124,7 +124,9 @@ BeaconsToSend Graph::to_send(OwnLink link, double now) {
     const auto passed = passed_on.find(source);
     const bool is_passed_on =
         passed != passed_on.end() && std::get<ValueId>(passed->second.id) == id_of(source, told);
-    const bool is_done = told.hops == 0 || (is_passed_on && !told.beacon.silence);
+    const bool is_silent =
+        told.beacon.silence && now < told.written + limit_of(*told.beacon.silence);
+    const bool is_done = told.hops == 0 || (is_passed_on && !is_silent);
     if (is_done && !is_own) {
       continue;
     }

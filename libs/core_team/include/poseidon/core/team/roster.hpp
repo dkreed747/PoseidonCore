@@ -107,7 +107,8 @@ class Roster {
   [[nodiscard]] std::vector<Candidate> values(double now) const;
   std::uint8_t fill(Space& space, std::vector<Candidate> all, std::uint8_t first);
   void take_beacon(std::uint8_t from, Robot& robot, const Item& item, double sent);
-  void take_silence(std::uint8_t number, Robot& robot, const Beacon& beacon, double written);
+  void take_silence(std::uint8_t number, Robot& robot, const Beacon& beacon, double written,
+                    double sent);
   void say_new_ways();
   void take(Robot& robot, const ValueId& whose, const Item& item, double sent);
   static bool is_newer(Robot& robot, std::uint8_t topic, const Stamp& now, double sent);
@@ -124,7 +125,6 @@ class Roster {
   Log log_;
   std::vector<Own> own_;
   std::map<OwnLink, Turn> turns_;
-  std::optional<double> silent_until_;
   Graph graph_;
   Ways said_ways_;
   std::map<std::uint8_t, Robot> robots_;

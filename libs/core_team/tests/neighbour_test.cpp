@@ -95,12 +95,13 @@ TEST_F(NeighbourTest, AWorseLinkNeverMeasuresBetter) {
 }
 
 TEST_F(NeighbourTest, IsLostAfterThreeSilentTurnsAndAtLeastThreeSeconds) {
-  EXPECT_FALSE(robot.is_lost(29, kSound));
-  EXPECT_TRUE(robot.is_lost(30, kSound));
-  EXPECT_FALSE(robot.is_lost(3, kRadio));
-  EXPECT_TRUE(robot.is_lost(3.1, kRadio));
+  constexpr double kNever = -std::numeric_limits<double>::infinity();
+  EXPECT_FALSE(robot.is_lost(29, kSound, kNever));
+  EXPECT_TRUE(robot.is_lost(30, kSound, kNever));
+  EXPECT_FALSE(robot.is_lost(3, kRadio, kNever));
+  EXPECT_TRUE(robot.is_lost(3.1, kRadio, kNever));
   hear(1);
-  EXPECT_FALSE(robot.is_lost(3.4, kRadio));
+  EXPECT_FALSE(robot.is_lost(3.4, kRadio, kNever));
 }
 
 TEST_F(NeighbourTest, OnlySoManyFramesAreHeardInASecond) {

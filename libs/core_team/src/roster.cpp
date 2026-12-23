@@ -53,15 +53,18 @@ void Roster::set_role(const std::string& role) {
 void Roster::set_mission(MissionState state, double now) { graph_.set_mission(state, now); }
 
 void Roster::set_silence(std::optional<double> until, double now) {
-  if (until == silent_until_) {
+  if (until && *until <= now) {
+    until.reset();
+  }
+  const auto before = graph_.silent_until();
+  if (until == before) {
     return;
   }
-  if (until && !silent_until_) {
+  if (until && !before) {
     log_(std::format("goes silent for {:.0f} s at most, and only listens", *until - now));
   } else if (!until) {
     log_("speaks again");
   }
-  silent_until_ = until;
   for (auto& [link, turn] : turns_) {
     turn.said_last_word = false;
   }
@@ -139,7 +142,7 @@ std::optional<std::vector<Item>> Roster::next_items(double now, OwnLink link, st
   constexpr std::size_t kSpareLeadsOneIn = 16;
   Turn& turn = turns_[link];
   Space space{.room = room, .used = kFrameHead, .items = {}};
-  if (silent_until_ && now < *silent_until_) {
+  if (const auto until = graph_.silent_until(); until && now < *until) {
     if (std::exchange(turn.said_last_word, true)) {
       return std::nullopt;
     }
@@ -234,17 +237,18 @@ void Roster::take_beacon(std::uint8_t from, Robot& robot, const Item& item, doub
     log_(std::format("robot {} has started again", whose.source));
   }
   robot.heard = std::max(robot.heard, now.written);
-  take_silence(whose.source, robot, *beacon, now.written);
+  take_silence(whose.source, robot, *beacon, now.written, sent);
   if (graph_.take(from, item, *std::move(beacon), now.written)) {
     say_new_ways();
   }
 }
 
-void Roster::take_silence(std::uint8_t number, Robot& robot, const Beacon& beacon, double written) {
+void Roster::take_silence(std::uint8_t number, Robot& robot, const Beacon& beacon, double written,
+                          double sent) {
   const bool was_silent = written < robot.silent_until;
   if (beacon.silence) {
     robot.silent_until = written + limit_of(*beacon.silence);
-    if (!was_silent) {
+    if (!was_silent && sent < robot.silent_until) {
       log_(std::format("robot {} goes silent for {:.0f} s at most, and only listens", number,
                        limit_of(*beacon.silence)));
     }

@@ -69,6 +69,8 @@ Type                      Ports, with their defaults            Does
 ``LocalLoiter``           The same                              The same, with ``center`` in metres
 ``RunPayload``            ``within`` 5                          Holds the payload on. Never ends. Fails if
                                                                 that is off for ``within`` seconds
+``StaySilent``            ``at_most``                           Sends nothing to the team, for so many
+                                                                seconds at most. Never ends: see :doc:`team`
 ``PlatformReady``         ``reserve`` 0                         Fails when the platform has taken control,
                                                                 or no more than ``reserve`` of the battery is
                                                                 left

@@ -424,6 +424,40 @@ TEST_F(SilentMiddle, OneWhoseTimeIsOverAndThatNobodyHearsIsOutOfReach) {
   EXPECT_EQ(world.robots.at(1).log.back(), "robot 2 is out of reach");
 }
 
+TEST_F(SilentMiddle, ASilenceIsOverForAllWhenItsTimeIsAlsoWhileTheCommandStillStands) {
+  const double until = world.now + 60;
+  while (world.now < until + 1.9) {
+    world.robots.at(2).roster.set_silence(until, world.now);
+    world.run(0.1);
+  }
+  EXPECT_EQ(world.robots.at(2).log.back(), "speaks again");
+  EXPECT_EQ(middle(1).speaks_in_s, std::nullopt);
+  const auto& log = world.robots.at(1).log;
+  EXPECT_EQ(std::ranges::count(log, "robot 2 speaks again"), 1);
+  EXPECT_EQ(std::ranges::count_if(
+                log, [](const auto& line) { return line.starts_with("robot 2 goes silent"); }),
+            1);
+}
+
+TEST_F(SilentMiddle, ALastWordWhoseTimeIsOverIsNoLongerRepeatedNorNewsToALateRobot) {
+  go_silent(60);
+  world.run(5);
+  world.robots.erase(2);
+  world.run(200);
+  world.join("late", kRadio, {1, 4});
+  world.watched = "late";
+  world.run(60);
+  int told = 0;
+  for (const Frame& frame : world.sent) {
+    told += static_cast<int>(std::ranges::count_if(
+        frame.items, [](const Item& item) { return std::get<ValueId>(item.id).source == 2; }));
+  }
+  EXPECT_LE(told, 2);
+  for (const std::string& line : world.robots.at(4).log) {
+    EXPECT_FALSE(line.starts_with("robot 2 goes silent")) << line;
+  }
+}
+
 TEST(Graph, ARobotThatDiesBesideASilentOneIsOutOfReachAsFastAsEver) {
   World world;
   world.join("rf", kRadio, {1, 2, 3});

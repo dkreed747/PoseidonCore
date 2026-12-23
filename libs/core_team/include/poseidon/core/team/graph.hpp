@@ -47,6 +47,7 @@ class Graph {
 
   void set_mission(MissionState state, double now);
   void set_silence(std::optional<double> until, double now);
+  [[nodiscard]] std::optional<double> silent_until() const { return silent_until_; }
   bool set_heard(OwnLink link, const Ears& robots, double now);
   bool take(std::uint8_t from, const Item& item, Beacon beacon, double written);
   bool forget(std::uint8_t robot);
