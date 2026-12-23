@@ -193,7 +193,7 @@ TEST_F(ZenohLinkTest, SaysHowLongAFrameWasHeldBack) {
   const auto send = [&](const std::string& who, std::optional<double> sent, std::byte name) {
     zenoh::Session::PutOptions options;
     if (sent) {
-      options.attachment = zenoh::ext::serialize(*sent);
+      options.attachment = zenoh::ext::serialize(Stamp{*sent, 0.05});
     }
     network.put(zenoh::KeyExpr{"team/link/" + who},
                 std::vector<std::uint8_t>{std::to_integer<std::uint8_t>(name)}, std::move(options));
@@ -236,8 +236,9 @@ TEST_F(ZenohLinkTest, RefusesASettingItCannotUse) {
     return "";
   };
   const auto good = settings("listen", "tcp/127.0.0.1:1");
-  for (const std::string bad : {"", "7448", "tcp/127.0.0.1", "127.0.0.1:7448", "ws/127.0.0.1:7448",
-                                "tcp/a\"b:1", "udp/auv1.local:7448"}) {
+  for (const std::string bad :
+       {"", "7448", "tcp/127.0.0.1", "127.0.0.1:7448", "ws/127.0.0.1:7448", "tcp/a\"b:1",
+        "tcp/0.0.0.0:99999", "tcp/0.0.0.0:0", "udp/auv1.local:7448"}) {
     EXPECT_NE(refusal(good, "connect", poseidon::List{{bad}}).find("'connect' has '" + bad + "'"),
               std::string::npos)
         << bad;
@@ -246,5 +247,36 @@ TEST_F(ZenohLinkTest, RefusesASettingItCannotUse) {
   EXPECT_EQ(refusal(good, "frame", 31), "'frame' is 31, not from 32 to 65536");
   EXPECT_EQ(refusal(good, "every", 0.0), "'every' is 0, not from 0.001 to 3600");
   EXPECT_NE(refusal(good, "medium", "/tmp/rf"), "");
+}
+
+TEST_F(ZenohLinkTest, ItsTurnsAreThoseOfTheRobotThatSpeaksLeast) {
+  const std::string endpoint = free_endpoint();
+  auto seldom = settings("connect", endpoint);
+  seldom["every"] = 2.0;
+  const auto first = join(one, settings("listen", endpoint));
+  EXPECT_EQ(first->capacity().turn_s, 0.05);
+  const auto second = join(two, seldom);
+  EXPECT_TRUE(soon([&] { return first->capacity().turn_s == 2; }));
+  EXPECT_EQ(second->capacity().turn_s, 2);
+}
+
+TEST(Senders, TwoClocksThatDriftApartDoNotMakeFramesLate) {
+  Senders senders;
+  double latest = 0;
+  constexpr int kInADay = 8640;
+  for (int frame = 0; frame < kInADay; ++frame) {
+    const double sent = 10.0 * frame;
+    latest = std::max(latest, senders.held_back("a", {sent, 10}, sent * 1.0001));
+  }
+  EXPECT_LT(latest, 0.01);
+}
+
+TEST(Senders, ForgetsWhoIsGoneAndNotWhoSpeaksSeldom) {
+  Senders senders;
+  senders.held_back("gone", {0, 0.5}, 0);
+  senders.held_back("seldom", {0, 100}, 0);
+  EXPECT_NEAR(senders.held_back("seldom", {100, 100}, 105), 5, 0.1);
+  EXPECT_EQ(senders.longest_turn(), 100);
+  EXPECT_EQ(senders.held_back("gone", {100, 0.5}, 105), 0);
 }
 }  // namespace

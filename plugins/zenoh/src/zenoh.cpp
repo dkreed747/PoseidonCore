@@ -27,6 +27,9 @@ using Seconds = std::chrono::duration<double>;
 
 double now() { return Seconds{std::chrono::steady_clock::now().time_since_epoch()}.count(); }
 
+constexpr double kLongestEvery = 3600;
+using Stamp = std::pair<double, double>;
+
 struct Settings {
   std::vector<std::string> listen;
   std::vector<std::string> connect;
@@ -37,9 +40,12 @@ POSEIDON_STRUCT(Settings, "zenoh.Link", listen, connect, frame, every)
 
 void check_endpoints(std::string_view setting, const std::vector<std::string>& endpoints) {
   static const std::regex shape{
-      R"((tcp/[^\s"\\#]+|udp/[0-9a-fA-F.:\[\]]+):[0-9]{1,5}(#[^\s"\\]*)?)"};
+      R"((tcp/[^\s"\\#]+|udp/[0-9a-fA-F.:\[\]]+):([0-9]{1,5})(#[^\s"\\]*)?)"};
   for (const std::string& endpoint : endpoints) {
-    if (!std::regex_match(endpoint, shape)) {
+    std::smatch parts;
+    const bool shaped = std::regex_match(endpoint, parts, shape);
+    const int port = shaped ? std::stoi(parts[2]) : 0;
+    if (port < 1 || port > 65'535) {
       throw std::invalid_argument(std::format(
           "'{}' has '{}', which is not as tcp/<name or address>:<port> or udp/<address>:<port>",
           setting, endpoint));
@@ -74,7 +80,7 @@ Settings checked(const poseidon::Settings& given) {
   if (set.frame < 32 || set.frame > 65'536) {
     throw std::invalid_argument(std::format("'frame' is {}, not from 32 to 65536", set.frame));
   }
-  if (std::isnan(set.every) || set.every < 0.001 || set.every > 3600) {
+  if (std::isnan(set.every) || set.every < 0.001 || set.every > kLongestEvery) {
     throw std::invalid_argument(std::format("'every' is {}, not from 0.001 to 3600", set.every));
   }
   return set;
@@ -92,9 +98,43 @@ zenoh::Config configured(const Settings& set) {
   return config;
 }
 
+class Senders {
+ public:
+  double held_back(const std::string& sender, const Stamp& stamp, double heard) {
+    const auto& [sent, every] = stamp;
+    std::erase_if(known_, [&](const auto& each) {
+      const Known& other = each.second;
+      return heard - other.heard > std::max(kForget, 4 * other.every);
+    });
+    const double apart = heard - sent;
+    Known& known = known_.try_emplace(sender, apart, every, heard).first->second;
+    known.least_apart = std::min(apart, known.least_apart + ((heard - known.heard) * kClocksDrift));
+    known.every = every;
+    known.heard = heard;
+    return apart - known.least_apart;
+  }
+  [[nodiscard]] double longest_turn() const {
+    double longest = 0;
+    for (const auto& [sender, known] : known_) {
+      longest = std::max(longest, known.every);
+    }
+    return longest;
+  }
+
+ private:
+  static constexpr double kClocksDrift = 2e-4;
+  static constexpr double kForget = 60;
+  struct Known {
+    double least_apart;
+    double every;
+    double heard;
+  };
+  std::map<std::string, Known> known_;
+};
+
 class Ears {
  public:
-  explicit Ears(poseidon::Mesh& mesh) : mesh_{&mesh} {}
+  Ears(poseidon::Mesh& mesh, double every) : mesh_{&mesh}, every_{every}, turn_{every} {}
 
   void hear(const zenoh::Sample& sample) {
     const double heard = now();
@@ -103,8 +143,9 @@ class Ears {
       return;
     }
     zenoh::ZResult failed = 0;
-    const auto sent = zenoh::ext::deserialize<double>(stamp->get(), &failed);
-    if (failed != 0 || !std::isfinite(sent)) {
+    const auto [sent, every] = zenoh::ext::deserialize<Stamp>(stamp->get(), &failed);
+    if (failed != 0 || !std::isfinite(sent) || !std::isfinite(every) || every <= 0 ||
+        every > kLongestEvery) {
       return;
     }
     const std::vector<std::uint8_t> bytes = sample.get_payload().as_vector();
@@ -112,7 +153,9 @@ class Ears {
     if (mesh_ == nullptr) {
       return;
     }
-    air_ = kAir + held_back(std::string{sample.get_keyexpr().as_string_view()}, sent, heard);
+    const std::string sender{sample.get_keyexpr().as_string_view()};
+    air_ = kAir + senders_.held_back(sender, {sent, every}, heard);
+    turn_ = std::max(every_, senders_.longest_turn());
     mesh_->hear(std::as_bytes(std::span{bytes}));
   }
   void close() {
@@ -120,28 +163,17 @@ class Ears {
     mesh_ = nullptr;
   }
   [[nodiscard]] double air_s() const { return air_; }
+  [[nodiscard]] double turn_s() const { return turn_; }
 
  private:
   static constexpr double kAir = 0.01;
-  static constexpr double kDrift = 2e-4;
-  static constexpr double kForget = 60;
-  struct Fastest {
-    double apart;
-    double heard;
-  };
-
-  double held_back(const std::string& sender, double sent, double heard) {
-    std::erase_if(fastest_, [&](const auto& each) { return heard - each.second.heard > kForget; });
-    const double apart = heard - sent;
-    Fastest& best = fastest_.try_emplace(sender, apart, heard).first->second;
-    best = {.apart = std::min(apart, best.apart + ((heard - best.heard) * kDrift)), .heard = heard};
-    return apart - best.apart;
-  }
 
   std::mutex mutex_;
   poseidon::Mesh* mesh_;
-  std::map<std::string, Fastest> fastest_;
+  double every_;
+  Senders senders_;
   std::atomic<double> air_{kAir};
+  std::atomic<double> turn_;
 };
 
 std::recursive_mutex& handover() {
@@ -167,7 +199,7 @@ class ZenohLink final : public poseidon::Link {
   ZenohLink(poseidon::Mesh& mesh, Settings set)
       : mesh_{&mesh},
         set_{std::move(set)},
-        ears_{std::make_shared<Ears>(mesh)},
+        ears_{std::make_shared<Ears>(mesh, set_.every)},
         works_{[this](const std::stop_token& stop) { work(stop); }} {}
   ZenohLink(const ZenohLink&) = delete;
   ZenohLink& operator=(const ZenohLink&) = delete;
@@ -177,11 +209,13 @@ class ZenohLink final : public poseidon::Link {
 
   [[nodiscard]] poseidon::Capacity capacity() const override {
     return {.frame = static_cast<std::size_t>(set_.frame),
-            .turn_s = set_.every,
+            .turn_s = ears_->turn_s(),
             .air_s = ears_->air_s()};
   }
 
  private:
+  static constexpr double kLongestPause = 30;
+
   static void wait(const std::stop_token& stop, double seconds) {
     std::mutex mutex;
     std::condition_variable_any ended;
@@ -191,6 +225,7 @@ class ZenohLink final : public poseidon::Link {
 
   void work(const std::stop_token& stop) const {
     bool said = false;
+    double pause = 1;
     while (!stop.stop_requested()) {
       try {
         speak(stop);
@@ -202,7 +237,8 @@ class ZenohLink final : public poseidon::Link {
               json(set_.listen), error.what());
         }
       }
-      wait(stop, 1);
+      wait(stop, pause);
+      pause = std::min(2 * pause, kLongestPause);
     }
   }
 
@@ -216,7 +252,7 @@ class ZenohLink final : public poseidon::Link {
          .allowed_destination = zenoh::Locality::Z_LOCALITY_REMOTE});
     while (!stop.stop_requested()) {
       zenoh::Publisher::PutOptions stamped;
-      stamped.attachment = zenoh::ext::serialize(now());
+      stamped.attachment = zenoh::ext::serialize(Stamp{now(), set_.every});
       air.put(frame(), std::move(stamped));
       wait(stop, set_.every);
     }
