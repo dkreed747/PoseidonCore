@@ -8,8 +8,9 @@
 #   state         the folder for the record of the mission in flight. A Core that restarts
 #                 mid-mission finds it, reports it and flies the fallback tree, for three
 #                 restarts in a row. Then it stays idle until someone starts a mission. The
-#                 count begins again once the Core has been up for an hour. Its `library/`
-#                 keeps every saved revision of a mission
+#                 count begins again once the Core has been up for an hour. On a disk that
+#                 refuses the count it stays idle at the first restart. Its `library/` keeps
+#                 every saved revision of a mission
 #   restart       `idle` makes such a Core wait for a command instead
 #   plugins       the folder of plugins to load, by its name beside the default one, `plugins`.
 #                 `surface` has a surface vehicle's: see surface.yaml
