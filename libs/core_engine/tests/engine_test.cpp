@@ -115,7 +115,6 @@ struct Fixed : Node {
   }
   void stop(ReadContext& ctx, StopReason /*why*/) override { ctx.fault("fixed stopped"); }
 };
-// Ticks its child, then runs on or throws. Reports its stop.
 struct Frame : Decorator {
   In<bool> throws{this, "throws", "", false};
   Status tick(TickContext& ctx) override {
@@ -752,7 +751,7 @@ TEST_F(EngineTest, ANodeThatWritesInEveryTickKeepsItsCommandPastTheMaxAge) {
 }
 
 TEST_F(EngineTest, ANodeThatEndedHasGivenItsCommandUpInTheNextTick) {
-  NodeDef again = nudge(1, 1, 100);  // ends in tick 1. Frame runs it again, and it writes nothing
+  NodeDef again = nudge(1, 1, 100);
   again.ports["ends"] = 1;
   for (const NodeDef& ended : {node("Sequence", {}, {node("Drive", {{"runs", false}}), lines(9)}),
                                node("Frame", {}, {again})}) {

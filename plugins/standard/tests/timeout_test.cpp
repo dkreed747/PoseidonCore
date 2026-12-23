@@ -23,7 +23,7 @@ TEST(Timeout, EndsAsItsChildDoes) {
   node.set("seconds", 10);
   node.child(Status::Running);
   EXPECT_EQ(node.tick(), Status::Running);
-  node.child(Status::Success);  // from now on
+  node.child(Status::Success);
   EXPECT_EQ(node.tick(), Status::Success);
 }
 

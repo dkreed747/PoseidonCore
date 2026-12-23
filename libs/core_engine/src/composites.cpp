@@ -14,13 +14,10 @@
 namespace poseidon {
 namespace {
 
-// Sequence and Fallback: ticks children in order while they return `pass`. With memory it goes past
-// those that have, without it every tick starts from the first child.
 template <Status pass>
 class Chain : public Composite {
  public:
   Status tick_children(CompositeContext& ctx) override {
-    // Only the first tick of a mission that resumes finds children that have ended before it.
     if (!std::exchange(ticked_, true) && repeat_on_resume_(ctx)) {
       ctx.clear_child_results();
     }
@@ -55,11 +52,10 @@ class Parallel : public Composite {
   Status tick_children(CompositeContext& ctx) override {
     const auto children = static_cast<std::int64_t>(ctx.child_count());
     const std::int64_t needed = successes_(ctx).value_or(children);
-    if (needed > children) {  // from a key: the compiler refuses such a literal
+    if (needed > children) {
       throw std::runtime_error(
           std::format("port 'successes' is {}, with {} children", needed, children));
     }
-    // This many failures end it: `failures`, or sooner if they leave too few that can succeed.
     const std::int64_t enough = std::min(failures_(ctx).value_or(children), children - needed + 1);
     const bool memory = memory_(ctx);
     std::int64_t succeeded = 0;
