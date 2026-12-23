@@ -1,6 +1,7 @@
 #include "poseidon/core/api/nodes.hpp"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <optional>
 #include <utility>
@@ -24,6 +25,12 @@ void show(msg::PortSpec& sent, const Port& port) {
       triton::to_wire(*whole, port.type, *sent.mutable_default_value());
     }
   }
+}
+
+msg::NodeStatus shown(std::optional<Status> status) {
+  static constexpr std::array kInOrderOfStatus{msg::NODE_STATUS_SUCCESS, msg::NODE_STATUS_FAILURE,
+                                               msg::NODE_STATUS_RUNNING};
+  return status ? kInOrderOfStatus.at(std::to_underlying(*status)) : msg::NODE_STATUS_IDLE;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)

@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include "poseidon/core/api/nodes.hpp"
 #include "poseidon/core/api/reply.hpp"
 
 namespace poseidon::api {
@@ -174,14 +175,11 @@ void Flight::note(const PhaseChanged& changed) {
 }
 
 void Flight::note(const Event& event) {
-  static constexpr std::array kStatuses{msg::NODE_STATUS_SUCCESS, msg::NODE_STATUS_FAILURE,
-                                        msg::NODE_STATUS_RUNNING};
   if (const auto* changed = std::get_if<StatusChanged>(&event)) {
     Shown& node = shapes_.at(told_).nodes.at(changed->node);
     msg::NodeStatusChanged& status = *batch_.add_events()->mutable_node_status();
     status.set_node(node.path);
-    status.set_status(changed->status ? kStatuses.at(std::to_underlying(*changed->status))
-                                      : msg::NODE_STATUS_IDLE);
+    status.set_status(shown(changed->status));
     node.status = status.status();
     if (changed->status == Status::Running && node.leaf) {
       summary_.set_active_node(status.node());
