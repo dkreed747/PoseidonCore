@@ -913,7 +913,7 @@ void serve(const Registry& loaded, const Library& library,
   engine.set_peers(peers_of(links));
   watchdog.beat();
   Aftermath after = recover(engine, api, state, fallback, wait, patience);
-  if (start > 0) {
+  if (!config.links.empty()) {
     state.count_start(start);
   }
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
