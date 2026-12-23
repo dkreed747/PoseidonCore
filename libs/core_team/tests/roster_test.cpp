@@ -49,7 +49,7 @@ struct Robot {
                 .run = run},
                [this](const std::string& line) { log.push_back(line); }} {}
   team::Frame speak(double now, std::size_t room = kRoom) {
-    return {.sender = number, .count = 0, .items = roster.next_items(now, "rf", room)};
+    return {.sender = number, .count = 0, .items = roster.next_items(now, {0}, room)};
   }
   std::vector<team::Heard> last(double now) {
     return roster.last_of({.role = "scout", .key = "example.level"}, now);
@@ -197,6 +197,22 @@ TEST(Roster, OneFrameInFourLeadsWithABeaconHoweverMuchThereIsToSay) {
   EXPECT_EQ(beacons, 10);
 }
 
+TEST(Roster, ABeaconNobodyIsKnownToNeedTakesNoRoomFromAValue) {
+  Robot robot{1, {level()}};
+  robot.roster.tell("example.level", 7.0, 0);
+  std::vector<team::Item> led_by_beacons;
+  for (const std::uint8_t now : {0, 1, 2, 3, 4}) {
+    const team::Item spare{.id = team::ValueId{.source = 2, .sequence = now},
+                           .part = {},
+                           .content = encode(team::Beacon{})};
+    robot.roster.hear({.sender = 2, .items = {spare}}, now);
+    constexpr std::size_t kTwoItems = 40;
+    led_by_beacons = robot.speak(now, kTwoItems).items;
+  }
+  ASSERT_EQ(led_by_beacons.size(), 2);
+  EXPECT_NE(std::get<team::ValueId>(led_by_beacons.back().id).topic, team::kBeaconTopic);
+}
+
 TEST(Roster, WhatNoFrameHasRoomForIsSaidOnceAndTheRestIsSent) {
   Robot scout{1, {level(), shared(telemetry("example.text", Type::String, ""))}};
   scout.roster.tell("example.level", 7.0, 0);
@@ -215,9 +231,9 @@ TEST(Roster, RobotsWithOneNumberAreSaidOnceAndNotRead) {
   for (Robot* robot : {&one, &other, &third}) {
     robot->roster.set_role("scout");
     robot->roster.tell("example.level", 7.0, 0);
-    robot->roster.set_heard("rf", {{2, 0}}, 0);
+    robot->roster.set_heard({0}, {{2, {}}}, 0);
   }
-  reader.roster.set_heard("rf", {{1, 0}}, 0);
+  reader.roster.set_heard({0}, {{1, {}}}, 0);
   double now = 0;
   for (Robot* robot : {&one, &other, &third}) {
     now += 1.5;
@@ -449,7 +465,7 @@ TEST_F(ScoutAndReader, APartAndAnItemOfAnotherSourceThanItsFrameAreNotTaken) {
 TEST_F(ScoutAndReader, APeerIsListedWithWhatItSaidAndStaysWhenItFallsSilent) {
   scout.roster.set_mission(team::MissionState::Running, 0);
   EXPECT_TRUE(reader.roster.peers(0).empty());
-  reader.roster.set_heard("rf", {{1, 0}}, 100);
+  reader.roster.set_heard({0}, {{1, {}}}, 100);
   reader.roster.hear(scout.speak(0), 100);
   team::Peer peer{.number = 1,
                   .id = Id{.bytes = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}},
@@ -460,7 +476,7 @@ TEST_F(ScoutAndReader, APeerIsListedWithWhatItSaidAndStaysWhenItFallsSilent) {
                   .path = {},
                   .mission = team::MissionState::Running};
   EXPECT_EQ(reader.roster.peers(103), std::vector{peer});
-  reader.roster.set_heard("rf", {}, 160);
+  reader.roster.set_heard({0}, {}, 160);
   peer.direct = false;
   peer.silent_s = 60;
   EXPECT_EQ(reader.roster.peers(160), std::vector{peer});
@@ -478,7 +494,7 @@ TEST_F(ScoutAndReader, APeerSaysWhatItFliesAsSoonAsThatChanges) {
 }
 
 TEST(Roster, AMissionStateThatIsNotKnownReadsAsNothing) {
-  for (const std::uint8_t code : {0, 4, 255}) {
+  for (const std::uint8_t code : {0, 4, 127}) {
     Robot reader{2, {}};
     reader.roster.hear({.sender = 1,
                         .items = {{.id = team::ValueId{.source = 1},

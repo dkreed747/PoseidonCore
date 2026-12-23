@@ -6,9 +6,9 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <map>
 #include <mutex>
 #include <optional>
-#include <set>
 #include <span>
 #include <stdexcept>
 #include <utility>
@@ -55,8 +55,12 @@ struct Team::Shared {
 
 class Team::Edge final : public Mesh {
  public:
-  Edge(Shared& shared, std::string name, std::uint8_t number, Log log)
-      : shared_{&shared}, name_{std::move(name)}, number_{number}, log_{std::move(log)} {}
+  Edge(Shared& shared, std::string name, team::OwnLink place, std::uint8_t number, Log log)
+      : shared_{&shared},
+        name_{std::move(name)},
+        place_{place},
+        number_{number},
+        log_{std::move(log)} {}
   Edge(const Edge&) = delete;
   Edge& operator=(const Edge&) = delete;
   Edge(Edge&&) = delete;
@@ -85,10 +89,11 @@ class Team::Edge final : public Mesh {
     const Capacity can = link == nullptr ? Capacity{} : link->capacity();
     const double now = shared_->now();
     const std::scoped_lock lock{mutex_, shared_->mutex};
-    team::Frame frame{.sender = number_, .count = ++count_, .items = {}};
+    team::Frame frame{
+        .sender = number_, .link = team::link_in_frame(place_), .count = ++count_, .items = {}};
     if (link != nullptr) {
       can_ = can;
-      frame.items = shared_->roster.next_items(now, name_, can.frame);
+      frame.items = shared_->roster.next_items(now, place_, can.frame);
     }
     return encode(frame);
   }
@@ -111,7 +116,7 @@ class Team::Edge final : public Mesh {
                std::format("hears itself, or another robot with its number {}", number_));
     } else if (meet(*frame, now)) {
       const std::scoped_lock both{shared_->mutex};
-      shared_->roster.set_heard(name_, steps(), now);
+      shared_->roster.set_heard(place_, ears(), now);
       shared_->roster.hear(*frame, now - std::max(0.0, can.air_s));
     }
   }
@@ -119,7 +124,7 @@ class Team::Edge final : public Mesh {
   [[nodiscard]] std::map<std::uint8_t, team::Neighbour> heard() const {
     const std::scoped_lock lock{mutex_};
     std::map<std::uint8_t, team::Neighbour> heard;
-    for (const std::uint8_t robot : present_) {
+    for (const auto& [robot, link] : present_) {
       heard.emplace(robot, neighbours_.at(robot));
     }
     return heard;
@@ -128,7 +133,8 @@ class Team::Edge final : public Mesh {
   void look_for_lost() {
     const double now = shared_->now();
     const std::scoped_lock lock{mutex_};
-    std::erase_if(present_, [&](std::uint8_t robot) {
+    std::erase_if(present_, [&](const auto& each) {
+      const std::uint8_t robot = each.first;
       const bool is_lost = neighbours_.at(robot).is_lost(now, can_);
       if (is_lost) {
         say(std::format("no longer hears robot {}", robot));
@@ -136,16 +142,16 @@ class Team::Edge final : public Mesh {
       return is_lost;
     });
     const std::scoped_lock both{shared_->mutex};
-    shared_->roster.set_heard(name_, steps(), now);
+    shared_->roster.set_heard(place_, ears(), now);
   }
 
  private:
-  [[nodiscard]] team::Steps steps() const {
-    team::Steps steps;
-    for (const std::uint8_t robot : present_) {
-      steps[robot] = neighbours_.at(robot).step();
+  [[nodiscard]] team::Ears ears() const {
+    team::Ears ears;
+    for (const auto& [robot, link] : present_) {
+      ears[robot] = {.cost = neighbours_.at(robot).step(), .link = link};
     }
-    return steps;
+    return ears;
   }
 
   void say(const std::string& what) { log_(std::format("link {}: {}", name_, what)); }
@@ -156,7 +162,7 @@ class Team::Edge final : public Mesh {
   }
 
   bool meet(const team::Frame& frame, double now) {
-    if (present_.insert(frame.sender).second) {
+    if (present_.insert_or_assign(frame.sender, frame.link).second) {
       say(std::format("hears robot {}", frame.sender));
     }
     const bool is_heard = neighbours_[frame.sender].hear(now, can_, frame.count);
@@ -171,6 +177,7 @@ class Team::Edge final : public Mesh {
 
   Shared* shared_;
   std::string name_;
+  team::OwnLink place_;
   std::uint8_t number_;
   Log log_;
   mutable std::mutex mutex_;
@@ -180,7 +187,7 @@ class Team::Edge final : public Mesh {
   bool said_flood_ = false;
   Capacity can_{};
   std::map<std::uint8_t, team::Neighbour> neighbours_;
-  std::set<std::uint8_t> present_;
+  std::map<std::uint8_t, std::uint8_t> present_;
   std::atomic<const Link*> made_{nullptr};
   std::unique_ptr<Link> link_;
 };
@@ -199,7 +206,9 @@ Team::Team(const Registry& registry, const Settings& links, const team::Self& se
         }
       }
       const LinkManifest& manifest = taken_type(registry, settings);
-      edges_.emplace(name, std::make_unique<Edge>(*shared_, name, self.number, log))
+      edges_
+          .emplace(name, std::make_unique<Edge>(*shared_, name, team::OwnLink{edges_.size()},
+                                                self.number, log))
           .first->second->open(manifest, settings);
     } catch (const std::exception& error) {
       throw std::invalid_argument(std::format("link '{}': {}", name, error.what()));
