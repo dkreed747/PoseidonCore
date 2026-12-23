@@ -492,6 +492,7 @@ message GetMissionStateReply {
   // Core stayed idle. For a person to read: summary.state tells FAILED, it took over, from IDLE.
   // Empty: no such restart, or the Core does not know of one, for it keeps no record without a
   // `state` folder.
+  // A stop that ends the wait changes it and makes no event.
   string restart_note = 7;
 }
 
