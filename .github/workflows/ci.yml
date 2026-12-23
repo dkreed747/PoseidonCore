@@ -99,6 +99,8 @@ jobs:
           docker compose -f deploy/compose.yaml build
           docker compose -f demo/compose.yaml build
           docker build -f docker/Dockerfile --target workbench -t poseidon-workbench .
+      - name: Every test, on the build in the images
+        run: docker build -f docker/Dockerfile --target test .
       - name: Build the example plugin out of tree, load it and fly its mission, as the docs say
         timeout-minutes: 5
         run: plugins/example/fly.sh
