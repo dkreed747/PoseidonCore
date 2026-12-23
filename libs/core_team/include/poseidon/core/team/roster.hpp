@@ -44,7 +44,7 @@ class Roster {
 
   Roster(const Registry& registry, Self self, Log log);
 
-  void set_role(const std::string& role) { who_.role = role; }
+  void set_role(const std::string& role);
   void tell(std::string_view key, const Value& value, double now);
   std::vector<Item> next_items(double now, Turn& turn, std::size_t room);
 
@@ -59,31 +59,35 @@ class Roster {
     double written = 0;
     std::optional<Bytes> content;
   };
-  struct Copy {
+  struct Stamp {
     std::uint16_t sequence = 0;
-    Bytes content;
+    double written = 0;
+  };
+  struct Last {
     std::uint64_t arrival = 0;
     double written = 0;
     std::shared_ptr<const Stored> value;
   };
   struct Robot {
     std::optional<Who> who;
-    std::optional<Id> id_before;
-    bool number_is_shared_by_two = false;
+    std::vector<Id> ids_before;
+    bool number_is_shared = false;
     bool has_told_topics = false;
+    std::map<std::uint8_t, Stamp> stamps;
     std::map<std::uint8_t, std::size_t> topics;
-    std::map<std::size_t, Copy> values;
+    std::map<std::size_t, Last> values;
   };
 
-  void take(const Item& item, double sent);
-  void meet(std::uint8_t number, Robot& robot, Who who);
+  void take(const ValueId& whose, const Item& item, double sent);
+  static bool is_newer(Robot& robot, const ValueId& whose, double written, double sent);
+  bool is_another(std::uint8_t number, Robot& robot, const Who& who);
   void match(std::uint8_t number, Robot& robot, const std::vector<Topic>& topics);
-  void keep(Copy& copy, const Type& type, const Item& item, double written);
   void say_who_is_there_instead_of(const std::string& role);
   void say_once(const std::string& what);
 
   std::uint8_t number_;
   Who who_;
+  std::uint16_t roles_ = 0;
   Log log_;
   std::vector<Own> own_;
   std::map<std::uint8_t, Robot> robots_;

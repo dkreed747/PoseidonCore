@@ -216,6 +216,7 @@ Two Cores, one link and one key read by role (#384), before the graph and the ro
 | --- | --- | --- |
 | Each frame has all that is in force, again and again | One link needs no list of what was sent, no repeats and no sign of a lost link: age ends a value. One class of 200 lines | The map (#50) starts when there is a second way to a robot |
 | A peer's value through the same inbox as an Io's | The inbox has one place for a key, the sender does not know the reader's mission, and a mission that starts later has missed the value | The tick asks for what its tree reads, by role. All robots' values are kept, so a port that takes every one (#49) asks the same way |
+| What comes in last is the newest | With a fast and a slow link, the slow one's late copy brought back an old value, and a role its robot had dropped | One place asks row 16 before it takes a value, a name or a list of topics |
 | A behavior's required port, bound to a peer | The first lost frame was a fault and ended the mission, against row 25 | The node fails without a fault, and a `Fallback` decides |
 | The key's own max age, for a peer too | `nav.geo_position` is good for 1 s, as its own vehicle steers by it. With a frame every 0.5 s, two lost in a row end it. By sound, every 10 s, it never lasts to be read | Open: `shared` takes an age of its own (#51) |
 | Numbers as they are, 8 bytes each | A position takes 16 bytes, not the 8 of the table above. A robot's name takes 40, which is more than a frame by sound has | Shorter numbers need a hint in the type (#51), names need parts (#171) |

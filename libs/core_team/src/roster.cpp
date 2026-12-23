@@ -42,6 +42,12 @@ Roster::Roster(const Registry& registry, Self self, Log log)
   }
 }
 
+void Roster::set_role(const std::string& role) {
+  if (std::exchange(who_.role, role) != role) {
+    ++roles_;
+  }
+}
+
 void Roster::tell(std::string_view key, const Value& value, double now) {
   const auto own = std::ranges::find(own_, key, [](const Own& each) { return each.key.name; });
   if (own != own_.end()) {
@@ -62,7 +68,8 @@ std::vector<Item> Roster::next_items(double now, Turn& turn, std::size_t room) {
                 .part = {},
                 .content = std::move(content)};
   };
-  std::vector<Candidate> all{{.item = value(kWhoTopic, 0, 0, encode(who_)), .what = "its name"}};
+  std::vector<Candidate> all{
+      {.item = value(kWhoTopic, roles_, 0, encode(who_)), .what = "its name"}};
   std::vector<Topic> topics;
   std::ranges::transform(own_, std::back_inserter(topics), &Own::topic);
   all.push_back({.item = value(kTopicsTopic, 0, 0, encode(topics)), .what = "its topics"});
@@ -101,91 +108,100 @@ std::vector<Item> Roster::next_items(double now, Turn& turn, std::size_t room) {
 void Roster::hear(const Frame& frame, double sent) {
   for (const Item& item : frame.items) {
     const auto* whose = std::get_if<ValueId>(&item.id);
-    if (whose != nullptr && whose->source == frame.sender) {
-      take(item, sent);
+    if (whose != nullptr && whose->source == frame.sender && !item.part) {
+      take(*whose, item, sent);
     }
   }
 }
 
-void Roster::take(const Item& item, double sent) {
-  const auto* whose = std::get_if<ValueId>(&item.id);
-  if (whose == nullptr || item.part) {
+void Roster::take(const ValueId& whose, const Item& item, double sent) {
+  Robot& robot = robots_[whose.source];
+  if (robot.number_is_shared) {
     return;
   }
-  Robot& robot = robots_[whose->source];
-  if (robot.number_is_shared_by_two) {
-    return;
-  }
-  if (whose->topic == kWhoTopic) {
-    if (auto who = decode_who(item.content)) {
-      meet(whose->source, robot, *std::move(who));
+  const double written = sent - age_of(item.age);
+  if (whose.topic == kWhoTopic) {
+    auto who = decode_who(item.content);
+    if (who && !is_another(whose.source, robot, *who) && is_newer(robot, whose, written, sent) &&
+        robot.who != who) {
+      log_(std::format("robot {} is {}{}", whose.source, who->name,
+                       who->role.empty() ? "" : ", with the role " + who->role));
+      robot.who = std::move(who);
     }
-  } else if (whose->topic == kTopicsTopic) {
-    if (const auto topics = decode_topics(item.content)) {
-      match(whose->source, robot, *topics);
+  } else if (whose.topic == kTopicsTopic) {
+    const auto topics = decode_topics(item.content);
+    if (topics && is_newer(robot, whose, written, sent)) {
+      match(whose.source, robot, *topics);
     }
-  } else if (const auto known = robot.topics.find(whose->topic); known != robot.topics.end()) {
-    keep(robot.values[known->second], own_.at(known->second).key.type, item,
-         sent - age_of(item.age));
-  }
-}
-
-void Roster::meet(std::uint8_t number, Robot& robot, Who who) {
-  if (robot.who == who) {
-    return;
-  }
-  if (robot.who && robot.who->id != who.id) {
-    const bool shared_by_two = robot.id_before == who.id;
-    if (shared_by_two) {
-      log_(
-          std::format("{} and {} both have the number {}, so nothing of either is read until this "
-                      "Core starts again. Give each robot its own",
-                      robot.who->name, who.name, number));
-    }
-    robot = {.who = {},
-             .id_before = robot.who->id,
-             .number_is_shared_by_two = shared_by_two,
-             .topics = {},
-             .values = {}};
-    if (shared_by_two) {
+  } else if (const auto known = robot.topics.find(whose.topic); known != robot.topics.end()) {
+    auto value = unpack(item.content, own_.at(known->second).key.type);
+    if (!value) {
       return;
     }
+    Last& last = robot.values[known->second];
+    if (is_newer(robot, whose, written, sent)) {
+      last.arrival = ++arrivals_;
+      last.value = std::make_shared<const Stored>(*std::move(value));
+    }
+    last.written = robot.stamps.at(whose.topic).written;
   }
-  log_(std::format("robot {} is {}{}", number, who.name,
-                   who.role.empty() ? "" : ", with the role " + who.role));
-  robot.who = std::move(who);
+}
+
+bool Roster::is_newer(Robot& robot, const ValueId& whose, double written, double sent) {
+  const Stamp now{.sequence = whose.sequence, .written = written};
+  const auto [found, first] = robot.stamps.try_emplace(whose.topic, now);
+  Stamp& last = found->second;
+  const auto copy = [sent](const Stamp& stamp) {
+    return Copy{.age = sent - stamp.written, .sequence = stamp.sequence};
+  };
+  if (first || newer(copy(now), copy(last))) {
+    last = now;
+    return true;
+  }
+  if (now.sequence == last.sequence) {
+    last.written = std::max(last.written, now.written);
+  }
+  return false;
+}
+
+bool Roster::is_another(std::uint8_t number, Robot& robot, const Who& who) {
+  if (robot.who && robot.who->id != who.id) {
+    std::vector<Id> before = std::move(robot.ids_before);
+    const bool is_shared = std::ranges::contains(before, who.id);
+    if (is_shared) {
+      log_(
+          std::format("{} and {} both have the number {}, so nothing of either is read until "
+                      "this Core starts again. Give each robot its own",
+                      robot.who->name, who.name, number));
+    }
+    before.push_back(robot.who->id);
+    robot = {};
+    robot.ids_before = std::move(before);
+    robot.number_is_shared = is_shared;
+  }
+  return robot.number_is_shared;
 }
 
 void Roster::match(std::uint8_t number, Robot& robot, const std::vector<Topic>& topics) {
-  robot.topics.clear();
-  robot.has_told_topics = true;
+  std::map<std::uint8_t, std::size_t> found;
   for (const Topic& topic : topics) {
     for (std::size_t own = 0; own < own_.size(); ++own) {
       if (own_.at(own).topic.name_hash != topic.name_hash) {
         continue;
       }
       if (own_.at(own).topic.type_hash == topic.type_hash) {
-        robot.topics.emplace(topic.number, own);
+        found.emplace(topic.number, own);
       } else {
         say_once(std::format("robot {} has another type for '{}', so its values are not read",
                              number, own_.at(own).key.name));
       }
     }
   }
-}
-
-void Roster::keep(Copy& copy, const Type& type, const Item& item, double written) {
-  const std::uint16_t sequence = std::get<ValueId>(item.id).sequence;
-  if (copy.value && copy.sequence == sequence && copy.content == item.content) {
-    copy.written = std::max(copy.written, written);
-    return;
-  }
-  if (auto value = unpack(item.content, type)) {
-    copy = {.sequence = sequence,
-            .content = item.content,
-            .arrival = ++arrivals_,
-            .written = written,
-            .value = std::make_shared<const Stored>(*std::move(value))};
+  robot.has_told_topics = true;
+  if (robot.topics != found) {
+    robot.topics = std::move(found);
+    robot.values.clear();
+    std::erase_if(robot.stamps, [](const auto& each) { return each.first >= kFirstShared; });
   }
 }
 
@@ -205,11 +221,11 @@ std::vector<Heard> Roster::last_of(const Wanted& wanted, double now) {
                            wanted.role, wanted.key));
     }
     if (const auto found = robot.values.find(place); found != robot.values.end()) {
-      const Copy& copy = found->second;
+      const Last& last = found->second;
       all.push_back({.source = robot.who->id,
-                     .arrival = copy.arrival,
-                     .value = copy.value,
-                     .age = now - copy.written});
+                     .arrival = last.arrival,
+                     .value = last.value,
+                     .age = now - last.written});
     }
   }
   if (!has_robot) {
