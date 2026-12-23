@@ -4,6 +4,7 @@
 #include <numbers>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -16,6 +17,7 @@
 // Built twice: for an underwater vehicle, and with POSEIDON_SURFACE for one that has no depth.
 // `Depth` is the whole difference.
 namespace {
+using marine::GeoPosition2D;
 using marine::LocalPosition2D;
 using marine::Velocity2D;
 using poseidon::In;
@@ -42,6 +44,14 @@ std::string_view point(const Value& value) {
     return "a point whose 'north' is a real number";
   }
   return std::isfinite(given.east) ? "" : "a point whose 'east' is a real number";
+}
+// Written so that a NaN is refused too.
+std::string_view on_earth(const Value& value) {
+  const auto given = from_value<GeoPosition2D>(value);
+  if (!(std::abs(given.latitude) <= 90)) {
+    return "a place whose 'latitude' is from -90 to 90";
+  }
+  return std::abs(given.longitude) <= 180 ? "" : "a place whose 'longitude' is from -180 to 180";
 }
 std::string_view not_negative(const Value& value) {
   const double number = std::get<double>(value);
@@ -119,15 +129,51 @@ class Depth {
 
 constexpr double kDegrees = 180 / std::numbers::pi;
 
-// The ports the three behaviors share, as a member of each: the depth, where the vehicle is and
+// The place a behavior is about and where the vehicle is, as a member of each. The behaviors are
+// made once with each of these two, which is the whole difference between a Local and a Global one.
+class LocalPlace {
+ public:
+  LocalPlace(poseidon::Node* node, const std::string& name, const std::string& meaning)
+      : place_{node, name, meaning + ", metres north and east", point},
+        position_{node, "position", "Where the vehicle is, metres north and east",
+                  Ref{"nav.position"}, point} {}
+
+  // From the vehicle to the place, metres north and east.
+  [[nodiscard]] LocalPosition2D way(const TickContext& ctx) const {
+    const LocalPosition2D there = place_(ctx);
+    const LocalPosition2D here = position_(ctx);
+    return {.north = there.north - here.north, .east = there.east - here.east};
+  }
+
+ private:
+  In<LocalPosition2D> place_;
+  In<LocalPosition2D> position_;
+};
+
+class GlobalPlace {
+ public:
+  GlobalPlace(poseidon::Node* node, const std::string& name, const std::string& meaning)
+      : place_{node, name, meaning + ", latitude and longitude in degrees", on_earth},
+        position_{node, "position", "Where the vehicle is, latitude and longitude in degrees",
+                  Ref{"nav.geo_position"}, on_earth} {}
+
+  // The same. It gets more exact as the vehicle comes near.
+  [[nodiscard]] LocalPosition2D way(const TickContext& ctx) const {
+    return marine::to_local(position_(ctx), place_(ctx));
+  }
+
+ private:
+  In<GeoPosition2D> place_;
+  In<GeoPosition2D> position_;
+};
+
+// The ports the three behaviors share, as a member of each: the depth, where the vehicle
 // points, how it turns, the current, and the autopilot it steers. A tree can rebind them, for
 // example to hold a point relative to a peer.
 class Pilot {
  public:
   explicit Pilot(poseidon::Node* node)
       : depth_{node},
-        position_{node, "position", "Where the vehicle is, metres north and east",
-                  Ref{"nav.position"}, point},
         heading_{node, "heading", "Degrees true", Ref{"nav.heading"}, real},
         min_speed_{node, "min_speed", "The slowest the vehicle steers at, m/s",
                    Ref{"autopilot.min_speed"}, not_negative},
@@ -139,12 +185,10 @@ class Pilot {
         speed_setpoint_{node, "speed_setpoint", "m/s", Ref{"autopilot.speed"}},
         warned_{node} {}
 
-  [[nodiscard]] Leg leg_to(const TickContext& ctx, const LocalPosition2D& there) const {
-    const LocalPosition2D here = position_(ctx);
-    const double north = there.north - here.north;
-    const double east = there.east - here.east;
-    return {.range = std::hypot(north, east),
-            .bearing = std::atan2(east, north) * kDegrees,
+  // The leg to a point that is so far north and east of the vehicle.
+  [[nodiscard]] Leg leg(const TickContext& ctx, const LocalPosition2D& way) const {
+    return {.range = std::hypot(way.north, way.east),
+            .bearing = std::atan2(way.east, way.north) * kDegrees,
             .climb = depth_.climb(ctx)};
   }
   [[nodiscard]] Velocity2D current(const TickContext& ctx) const {
@@ -281,7 +325,6 @@ class Pilot {
   }
 
   Depth depth_;
-  In<LocalPosition2D> position_;
   In<double> heading_;
   In<double> min_speed_;
   In<double> turn_rate_;
@@ -297,10 +340,11 @@ constexpr double kAtDepth = 1;
 // Drives at the target and succeeds within `radius` of it over the ground, and in depth within
 // `radius` or 1 m, whichever is less. Over the target but not yet at its depth, it stops and waits
 // for the dive, or circles if it needs way on to dive.
+template <class Place>
 class MoveToWaypoint : public poseidon::Action {
  public:
   Status on_tick(TickContext& ctx) override {
-    const Leg leg = pilot_.leg_to(ctx, target_(ctx));
+    const Leg leg = pilot_.leg(ctx, target_.way(ctx));
     const double radius = radius_(ctx);
     if (leg.range <= radius && leg.climb <= std::min(radius, kAtDepth)) {
       return Status::Success;
@@ -313,7 +357,7 @@ class MoveToWaypoint : public poseidon::Action {
   }
 
  private:
-  In<LocalPosition2D> target_{this, "target", "Where to go, metres north and east", point};
+  Place target_{this, "target", "Where to go"};
   In<double> radius_{this, "radius", "How close counts as there, metres. In depth, 1 at most", 2.0,
                      above_zero};
   In<double> speed_{this, "speed", "m/s. Never below the vehicle's slowest", 1.0, above_zero};
@@ -324,20 +368,21 @@ class MoveToWaypoint : public poseidon::Action {
 // toward a point half way up-current of the center and lets go within half the radius of it, so
 // that it coasts and drifts over the center. A vehicle that needs way on to dive also drives until
 // it is at its depth. Never finishes: bound it with a Timeout.
+template <class Place>
 class Drift : public poseidon::Action {
  public:
   Status on_tick(TickContext& ctx) override {
-    const LocalPosition2D center = center_(ctx);
+    const LocalPosition2D center = center_.way(ctx);
     const double radius = radius_(ctx);
     const Velocity2D water = pilot_.current(ctx);
     const double strength = std::hypot(water.north, water.east);
     const double ahead = strength > 0 ? radius / 2 / strength : 0;
-    const Leg leg = pilot_.leg_to(ctx, {.north = center.north - (water.north * ahead),
-                                        .east = center.east - (water.east * ahead)});
+    const Leg leg = pilot_.leg(ctx, {.north = center.north - (water.north * ahead),
+                                     .east = center.east - (water.east * ahead)});
     const double close = radius / 2;
     const bool dive = !pilot_.steers_at_rest(ctx) && leg.climb > kAtDepth;
     *returning_ =
-        dive || (*returning_ ? leg.range > close : pilot_.leg_to(ctx, center).range > radius);
+        dive || (*returning_ ? leg.range > close : pilot_.leg(ctx, center).range > radius);
     if (pilot_.overpowered(ctx, speed_(ctx))) {
       pilot_.warn(ctx, "the current is too strong to come back to the area at this speed");
     }
@@ -350,8 +395,7 @@ class Drift : public poseidon::Action {
   }
 
  private:
-  In<LocalPosition2D> center_{this, "center", "The middle of the area, metres north and east",
-                              point};
+  Place center_{this, "center", "The middle of the area"};
   In<double> radius_{this, "radius", "The area's radius, metres", above_zero};
   In<double> speed_{this, "speed", "For the drive back, m/s. Never below the vehicle's slowest",
                     1.0, above_zero};
@@ -361,6 +405,7 @@ class Drift : public poseidon::Action {
 
 // Circles the center slowly, which is the cheap way to hold a position while keeping steerage.
 // Fails on a circle tighter than the vehicle can turn. Never finishes: bound it with a Timeout.
+template <class Place>
 class Loiter : public poseidon::Action {
  public:
   Status on_tick(TickContext& ctx) override {
@@ -381,7 +426,7 @@ class Loiter : public poseidon::Action {
           ctx,
           "the vehicle cannot turn tight enough for this circle in this current: make it wider");
     }
-    const Leg leg = pilot_.leg_to(ctx, center_(ctx));
+    const Leg leg = pilot_.leg(ctx, center_.way(ctx));
     // On the circle it flies the tangent. Off it, it leans in or out, in proportion, up to
     // straight at the center from two radii away and straight away from it at the center.
     const double lean = (2 - std::clamp(leg.range / radius, 0.0, 2.0)) * 90;
@@ -390,8 +435,7 @@ class Loiter : public poseidon::Action {
   }
 
  private:
-  In<LocalPosition2D> center_{this, "center", "The middle of the area, metres north and east",
-                              point};
+  Place center_{this, "center", "The middle of the area"};
   In<double> radius_{this, "radius", "The circle's radius, metres", 10.0, above_zero};
   In<double> speed_{this, "speed",
                     "m/s. Slower if the vehicle cannot turn that tight, never below its slowest",
@@ -416,10 +460,21 @@ class PlatformReady : public poseidon::Condition {
 }  // namespace
 
 POSEIDON_PLUGIN(registry) {
-  registry.add<MoveToWaypoint>("MoveToWaypoint",
-                               "Drives to a point and succeeds within radius of it.");
-  registry.add<Drift>("Drift", "Drifts inside an area and drives back in when carried out of it.");
-  registry.add<Loiter>("Loiter", "Circles a point slowly to hold position at low power.");
+  registry.add<MoveToWaypoint<LocalPlace>>(
+      "LocalMoveToWaypoint", "Drives to a point in metres and succeeds within radius of it.");
+  registry.add<MoveToWaypoint<GlobalPlace>>(
+      "GlobalMoveToWaypoint",
+      "Drives to a latitude and longitude and succeeds within radius of it.");
+  registry.add<Drift<LocalPlace>>(
+      "LocalDrift", "Drifts inside an area and drives back in when carried out of it. In metres.");
+  registry.add<Drift<GlobalPlace>>(
+      "GlobalDrift",
+      "Drifts inside an area and drives back in when carried out of it. In latitude and "
+      "longitude.");
+  registry.add<Loiter<LocalPlace>>(
+      "LocalLoiter", "Circles a point in metres slowly to hold position at low power.");
+  registry.add<Loiter<GlobalPlace>>(
+      "GlobalLoiter", "Circles a latitude and longitude slowly to hold position at low power.");
   registry.add<PlatformReady>(
       "PlatformReady",
       "Fails once the platform takes control or the battery is down to a reserve.");

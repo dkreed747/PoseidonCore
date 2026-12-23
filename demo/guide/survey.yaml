@@ -4,7 +4,7 @@ tree: survey
 root:
   type: Sequence
   children:
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports: { target: { north: 10, east: 0 }, depth: 3 }
     - type: Parallel
       ports: { successes: 1, failures: 1 }  # over when one child has ended
@@ -12,7 +12,7 @@ root:
         - type: RunPayload                  # never ends by itself
         - type: Sequence
           children:
-            - type: MoveToWaypoint
+            - type: LocalMoveToWaypoint
               ports: { target: { north: 10, east: 50 }, depth: 3, speed: 1.5 }
-            - type: MoveToWaypoint
+            - type: LocalMoveToWaypoint
               ports: { target: { north: 40, east: 50 }, depth: 3, speed: 1.5 }

@@ -4,8 +4,8 @@ tree: unread
 root:
   type: Sequence
   children:
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       port: { target: { north: 40 }, depth: 3 }
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports: { target: { north: $nav.depth }, depth: 3 }
     - ports: { depth: 3 }
