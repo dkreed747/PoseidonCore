@@ -125,6 +125,14 @@ set(slice_ports_zenoh 177)
 foreach(link sim zenoh)
   set(lost ${CMAKE_CURRENT_BINARY_DIR}/lost_${link})
   two_robots(${lost} ${link} ${lost_ports_${link}} "sim: {}")
+  set(sound "sound: { type: sim, medium: ${lost}/sound, every: 0.1, frame: 32 }")
+  file(READ ${lost}/2.yaml second)
+  string(REPLACE "links: {" "links: { ${sound}," second "${second}")
+  file(WRITE ${lost}/2.yaml "${second}")
+  file(WRITE ${lost}/3.yaml
+    "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c43, name: auv3, number: 3 }\nlinks: { ${sound} }\nsim: {}\n")
+  file(WRITE ${lost}/3.json5
+    "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:${lost_ports_${link}}03'] } }\n")
   add_test(NAME poseidon_core_loses_a_${link}_link_and_has_it_back
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/links_test.sh $<TARGET_FILE:poseidon-core> ${lost})
   set_tests_properties(poseidon_core_loses_a_${link}_link_and_has_it_back PROPERTIES TIMEOUT 60

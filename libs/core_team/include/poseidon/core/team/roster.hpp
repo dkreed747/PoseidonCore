@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "poseidon/core/team/frame.hpp"
+#include "poseidon/core/team/graph.hpp"
 #include "poseidon/registry.hpp"
 
 namespace poseidon::team {
@@ -20,10 +21,6 @@ struct Self {
   std::uint8_t number = 0;
   Id id;
   std::string name;
-};
-
-struct Turn {
-  std::size_t next = 0;
 };
 
 struct Wanted {
@@ -46,10 +43,12 @@ class Roster {
 
   void set_role(const std::string& role);
   void tell(std::string_view key, const Value& value, double now);
-  std::vector<Item> next_items(double now, Turn& turn, std::size_t room);
+  std::vector<Item> next_items(double now, const std::string& link, std::size_t room);
 
+  void set_heard(const std::string& link, const Steps& robots, double now);
   void hear(const Frame& frame, double sent);
   [[nodiscard]] std::vector<Heard> last_of(const Wanted& wanted, double now);
+  [[nodiscard]] const Ways& ways() const { return ways_; }
 
  private:
   struct Own {
@@ -61,6 +60,7 @@ class Roster {
   };
   struct Stamp {
     std::uint16_t sequence = 0;
+    std::uint8_t hops = kHops;
     double written = 0;
   };
   struct Last {
@@ -69,8 +69,10 @@ class Roster {
     std::shared_ptr<const Stored> value;
   };
   struct Robot {
+    std::optional<std::uint32_t> id;
+    Stamp id_since;
+    std::vector<std::uint32_t> ids_before;
     std::optional<Who> who;
-    std::vector<Id> ids_before;
     bool number_is_shared = false;
     bool has_told_topics = false;
     std::map<std::uint8_t, Stamp> stamps;
@@ -78,9 +80,32 @@ class Roster {
     std::map<std::size_t, Last> values;
   };
 
-  void take(const ValueId& whose, const Item& item, double sent);
+  struct Turn {
+    std::size_t frame = 0;
+    std::uint8_t next_beacon = 0;
+    std::uint8_t next_value = 0;
+  };
+  struct Candidate {
+    Item item;
+    std::string what;
+    std::uint8_t place = 0;
+  };
+  struct Space {
+    std::size_t room = 0;
+    std::size_t used = 0;
+    bool is_closed = false;
+    std::vector<Item> items;
+  };
+
+  [[nodiscard]] std::vector<Candidate> beacons(double now, const std::string& link);
+  [[nodiscard]] std::vector<Candidate> values(double now) const;
+  std::uint8_t fill(Space& space, std::vector<Candidate> all, std::uint8_t first);
+  void take_beacon(std::uint8_t from, Robot& robot, const Item& item, double sent);
+  void find_ways();
+  void take(Robot& robot, const ValueId& whose, const Item& item, double sent);
   static bool is_newer(Robot& robot, std::uint8_t topic, const Stamp& now, double sent);
-  bool is_another(std::uint8_t number, Robot& robot, const Who& who);
+  bool is_from(std::uint8_t number, Robot& robot, std::uint32_t check, const Stamp& now,
+               double sent);
   void match(std::uint8_t number, Robot& robot, const std::vector<Topic>& topics);
   void say_who_is_there_instead_of(const std::string& role);
   void say_once(const std::string& what);
@@ -90,6 +115,9 @@ class Roster {
   std::uint16_t roles_ = 0;
   Log log_;
   std::vector<Own> own_;
+  std::map<std::string, Turn> turns_;
+  Graph graph_;
+  Ways ways_;
   std::map<std::uint8_t, Robot> robots_;
   std::uint64_t arrivals_ = 0;
   std::set<std::string> said_;
