@@ -11,13 +11,13 @@
 #include <utility>
 #include <vector>
 
+#include "poseidon/triton/schema.hpp"
 #include "poseidon/triton/values.hpp"
 #include "poseidon/version.hpp"
 
 namespace poseidon::api {
 namespace {
-constexpr std::size_t kMaxName = 64;           // bytes
-constexpr std::uint32_t kSchemaRevision = 12;  // 12: execution/state has `restart_note`
+constexpr std::size_t kMaxName = 64;  // bytes
 
 // The 16 bytes of a UUID written as text.
 std::string uuid_bytes(const std::string& text) {
@@ -67,7 +67,7 @@ Catalog::Catalog(const Registry& registry, const MissionLibrary& library, const 
   whoami_.set_participant_id(uuid_bytes(identity.id));
   whoami_.set_participant_name(identity.name);
   whoami_.set_core_version(std::string{version()});
-  whoami_.set_schema_revision(kSchemaRevision);
+  whoami_.set_schema_hash(triton::schema_hash(*msg::GetIdentityReply::descriptor()->file()));
   whoami_.set_forge_abi_version(kForgeAbi);
   whoami_.set_type_table_hash(type_hash(registry.types()));
   // The time of the start counts up across restarts, and needs no file to remember it.

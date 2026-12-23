@@ -6,12 +6,13 @@
 #include <string>
 #include <vector>
 
+#include "poseidon/triton/schema.hpp"
+
 namespace {
 using namespace poseidon;
 namespace msg = triton::v1;
 
-// What a client reads as the name of a Core that was given this one.
-std::string told(const std::string& name) {
+msg::GetIdentityReply identity_of(const std::string& name) {
   const Registry registry;
   const MissionLibrary library{registry, {}, nullptr};
   const api::Catalog catalog{
@@ -20,7 +21,15 @@ std::string told(const std::string& name) {
   catalog.identity({}, sent);
   msg::GetIdentityReply read;
   EXPECT_TRUE(read.ParseFromString(sent.SerializeAsString())) << name;
-  return read.participant_name();
+  return read;
+}
+
+// What a client reads as the name of a Core that was given this one.
+std::string told(const std::string& name) { return identity_of(name).participant_name(); }
+
+TEST(Catalog, TellsTheHashOfTheSchemaItServes) {
+  EXPECT_EQ(identity_of("auv1").schema_hash(),
+            triton::schema_hash(*msg::GetIdentityReply::descriptor()->file()));
 }
 
 TEST(Catalog, TellsAnyNameAClientCanRead) {
