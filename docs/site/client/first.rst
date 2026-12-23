@@ -69,7 +69,10 @@ It prints this. Your library ID can be another number:
 - Node 1 is the mission's ``Sequence``, and 2 and 3 are its two ``GlobalMoveToWaypoint``.
 - A number in front is the event's place in all that happened since the Core started.
 - The two lines without a number are how the nodes stood when the client asked, right after the start.
-  They cover events 2 and 3, so the client does not print those again: no event was lost.
+  They cover events 3 and 4, so the client does not print those again: no event was lost.
+- Event 1 is the client taking control, without which a Core starts nothing. In event 5 its lease has
+  lapsed, as it asked for nothing for ten seconds: another operator may now take control. The mission
+  flies on. A client that wants to keep control sends ``authority/renew`` every few seconds.
 
 Start it again, and stop it from a second terminal, in the same folder, after
 ``. .venv/bin/activate``. The first terminal then ends with ``MISSION_STATE_STOPPED``. Ctrl-C there ends
@@ -97,8 +100,9 @@ How a request works
 - **The key** is ``poseidon/<Core's ID>/v1/<operation>``. Each request message carries the name of its
   operation, so the client writes none by hand. :doc:`reference` lists them.
 - **The header** is the same for every operation: :ref:`RequestHeader <triton-requestheader>`. The
-  ``principal`` says who asks, by name. Control of a Core is held under it, so give every client a name of
-  its own. Nothing proves a name: whoever reaches the Core can use any.
+  ``principal`` says who asks: a name in the Core's authority file, here
+  ``deploy/config/authority.yaml``. Without one a client may read and stop. Give every client a name of
+  its own, for control is held under it. Nothing proves a name: whoever reaches the Core can use any.
 - **The result code** is in every reply. All but ``RESULT_CODE_OK`` are refusals, and ``message`` says
   why: :ref:`ResultCode <triton-resultcode>`.
 - **A retry sends the same request ID.** If only the reply was lost, the Core sends that reply again
@@ -175,8 +179,9 @@ It says                            Do
 ``no saved mission is 'first'``    Copy it to ``deploy/trees/``, and restart the Core
 ``RESULT_CODE_BUSY``               Another mission flies: stop it first. Or too many requests wait:
                                    try again. The message says which
-``RESULT_CODE_PERMISSION_DENIED``  Another client holds control. It can give it up, or yours can
-                                   take it: ``authority/control``
+``RESULT_CODE_PERMISSION_DENIED``  You do not hold control, or the Core's authority file does not
+                                   list your name as an operator. The message says which, and
+                                   whether you can take control: ``authority/control``
 ``the Core went silent``           The Core or the link is down. The mission may still fly
 ``No module named 'poseidon'``     Make the Python module, in the folder of ``client.py``
 =================================  ==============================================================

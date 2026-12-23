@@ -18,6 +18,10 @@ poseidon() { docker compose -f "$POSEIDON/deploy/compose.yaml" run --rm -T posei
 poseidon cores
 # docs: end cores
 
+# docs: take
+poseidon take
+# docs: end take
+
 # docs: folder
 mkdir "$POSEIDON/../my-missions"
 cd "$POSEIDON/../my-missions"

@@ -14,7 +14,7 @@ their bugs by running something the tests did not. `B` below is the build folder
 | --- | --- |
 | Fly a mission in the sim | `POSEIDON_PLUGINS=$B/plugins POSEIDON_TREES=demo/trees $B/apps/poseidon-core/poseidon-core demo/mission.yaml track.csv demo/platform.yaml`. It ends in a second. Read `track.csv` and `track.csv.yaml` (the flown tree), not the picture |
 | Serve a Core | Copy `$B/apps/poseidon-core/api` to a scratch site. In it: `POSEIDON_PLUGINS=$B/plugins POSEIDON_TREES=$PWD/trees ZENOH_CONFIG=core.json5 $B/apps/poseidon-core/poseidon-core platform.yaml > core.log &` |
-| Drive it | `ZENOH_CONFIG=client.json5 $B/apps/poseidon-cli/poseidon --as station-1 trees`. A second station is a second name |
+| Drive it | `ZENOH_CONFIG=client.json5 POSEIDON_AS=station-1 $B/apps/poseidon-cli/poseidon take`, then any command. `authority.yaml` in the site has the other names |
 | Add a node or Io of your own | One `.cpp` built with `g++ -std=c++23 -shared -fPIC -I libs/forge/include -I $B/libs/forge/include`, in its own subfolder of a plugin folder that also holds links to `$B/plugins/*` |
 | Send a raw request | A small client on `libtriton_zenoh` that reads a request in protobuf text format and prints the reply. `tree/get` gives the revision an edit needs |
 | The same file on main | `git worktree add /tmp/main origin/main`, build both, fly the same mission on each and `cmp` the tracks. A PR that claims no change in behavior gives the same bytes |
