@@ -132,3 +132,5 @@ flowchart LR
 
 Multi-agent but for the links and their frame (ADR 0002, with links and the mesh in 0019, the API over them in 0020, and roles and shared places in 0021), the types `set`, `map` (#40) and `expected` (#39), and build order 4 to 9 but for 6.
 The HoloOcean adapter was built ahead of its place, after build order 3: `plugins/holoocean`.
+
+Temporary: measures CI.
