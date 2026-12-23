@@ -546,6 +546,8 @@ void Api::set_restart_note(std::string note) {
 
 void Api::apply(Engine& engine) { state_->tick.apply(engine); }
 
+const std::string& Api::holder() const { return state_->tick.flight.summary().holder(); }
+
 void Api::publish(double now, const std::vector<Event>& events, std::vector<Latest> world) {
   TickSide& tick = state_->tick;
   tick.publish(now, tick.flight.record(events), std::move(world));

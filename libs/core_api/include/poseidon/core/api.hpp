@@ -33,6 +33,7 @@ class Api {
 
   void set_restart_note(std::string note);
   void apply(Engine& engine);
+  [[nodiscard]] const std::string& holder() const;
   void publish(double now, const std::vector<Event>& events,
                std::vector<Latest> world_in_order_of_declared_keys);
 
