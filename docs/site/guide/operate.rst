@@ -130,7 +130,9 @@ flies or before you start it:
    :end-before: # docs: end track
 
 ``track.csv`` gets a row a second: the time, the keys, and the behavior that runs. The command ends with the
-flight. If the Core does not answer for a while, the track has a gap and goes on.
+flight. After a failure that is the end of the fallback flight, or your next ``start``. No client is told the
+types in the fallback tree, so its rows have none, and the picture says "fallback tree". If the Core
+does not answer for a while, the track has a gap and goes on.
 
 Change a leg in flight
 ----------------------

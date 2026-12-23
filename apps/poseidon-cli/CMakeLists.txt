@@ -31,6 +31,12 @@ file(WRITE ${cli}/home.yaml
   "poseidon: 1\ntree: home\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: {}, depth: 0 } }] }\n")
 file(WRITE ${cli}/short.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml, max_seconds: 1, fallback: home.yaml }\n")
+file(WRITE ${cli}/away.yaml
+  "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml, max_seconds: 1, fallback: trees/short/hop.yaml }\n")
+file(WRITE ${cli}/trees/short/hop.yaml
+  "poseidon: 1\ntree: hop\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 40, east: 0 }, depth: 0 } }\n")
+file(WRITE ${cli}/trees/short/blink.yaml
+  "poseidon: 1\ntree: blink\nfallback: none\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
 file(WRITE ${cli}/trees/few/slow.yaml
   "poseidon: 1\ntree: slow\nrole: scout\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
 add_library(count_plugin MODULE tests/count_plugin.cpp)
