@@ -67,6 +67,9 @@ class Trees {
   // The draft of the mission with that library ID. Nothing, and the reply says why, if no mission
   // has that ID or its subtrees do not expand.
   std::optional<Draft> draft(std::uint32_t wanted, msg::ReplyHeader& refusal) const;
+  // The key of the revision that flies when that draft of that mission does. One with edits is on
+  // disk then, for a restart. Throws if it cannot be.
+  std::string revision(std::uint32_t library_id, const Draft& draft);
 
  private:
   // The ID of a revision, given at its first use.

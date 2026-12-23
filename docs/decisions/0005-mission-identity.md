@@ -28,8 +28,8 @@ flowchart LR
 
 ## As built
 
-Hash, store, `library/save`, `library/get`, node IDs and paths are built. The rest comes next. The
-revision of a live edit (row 8) is not kept yet. Every start compiles, so the catalog's hash of row 7 is not recorded: nothing would read it.
+Hash, store, `library/save`, `library/get`, node IDs and paths are built, and so is the revision of a
+live edit (row 8). The rest comes next. Every start compiles, so the catalog's hash of row 7 is not recorded: nothing would read it.
 
 | # | Decision | Why |
 | --- | --- | --- |
@@ -51,6 +51,8 @@ revision of a live edit (row 8) is not kept yet. Every start compiles, so the ca
 | 26 | A path is a string, `8/3`: the ID of the node that uses the subtree, then that of the node in the subtree's file. It is the same on the wire, in an error and in the CLI. Empty is no node | One name for a node wherever it is met. A list of numbers has to be joined to be read, and compares worse |
 | 27 | A tree with an `interface` is called a subtree and cannot start until a start carries arguments (#31). Every saved tree can be a node, but a hand-written file cannot use itself by its bare name, nor through another file. An old file's `kind:` is read and says nothing | Nothing a client saved is lost, and the file says one thing once |
 | 28 | IDs are in the canonical form, so the hash of each hand-written file changed with them. At the first start after the update such a file counts as changed: it is the newest again, what a client had saved over it starts by `name@hash`, and the log says so | Once, and nothing is lost. To leave the IDs out of the hash would give two files one hash |
+| 29 | Row 8 as built: before a mission with edits flies, by a live edit or a start, it is written to the library's folder as `<name>.<n>.<hash>.unsaved.yaml`. No list has it, no name means it and it does not count in the 256, but what it is pinned to stays. A save of the same file makes it a revision like any other. The next edit, save or delete removes each one that the restart record does not name | One place and one format for a restart to look in, and the check that protects the subtrees of a mission left out protects these too. The one before stays until the record names the new one, so a crash between the two writes finds a whole mission |
+| 30 | If it cannot be written, it flies all the same. That is a fault, and the restart record has the mission's name without a hash until an edit can be kept | Who steers a vehicle must not depend on its disk. A restart must not take the mission from before the edit for the one that flew |
 
 ## Multi-agent
 

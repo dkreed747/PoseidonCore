@@ -255,7 +255,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   so has a Core that was told to end and waits for a save or an Io. A node or an output that blocks
   would otherwise leave a Core that answers nobody, a stop included.
 - `state` under `core:` is a folder, beside the file unless absolute, where the Core records the
-  mission in flight. A Core that starts and finds the record was interrupted: it raises a fault,
+  mission in flight, and keeps it as it was edited. A Core that starts and finds the record was interrupted: it raises a fault,
   names the mission in its log, and flies the fallback tree, or waits with `restart: idle`. It does
   so for three restarts in a row. At the fourth it stays idle, and the log says so. To go on from
   there, start a mission. The count begins again with a new mission, and once the Core has been up

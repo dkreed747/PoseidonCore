@@ -415,7 +415,7 @@ void recover(Engine& engine, RestartRecord& record, bool wait,
     }
   }
   const std::string what =
-      std::format("a restart of the Core interrupted mission '{}': {}", left.name,
+      std::format("a restart of the Core interrupted mission '{}': {}", tree_name(left.name),
                   idle.empty() ? "the fallback tree flies"
                                : idle + ". The Core stays idle. Start a mission to fly again");
   std::cerr << what << '\n';
@@ -661,7 +661,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   }
   const bool wait = waits(config);
   RestartRecord record{folder ? *folder / "interrupted" : std::filesystem::path{}};
-  MissionLibrary missions{registry, library, store ? &*store : nullptr};
+  MissionLibrary missions{registry, library, store ? &*store : nullptr, record.found().name};
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
   }
@@ -674,7 +674,7 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
           fallback,
           watchdog.limit(),
           [&watchdog] { watchdog.beat_api(); },
-          [&record, patience] { record.settle(patience); }};
+          [&record, patience] { return record.settle(patience); }};
   watchdog.beat();  // from here a start that hangs, in a link or a fallback node, is ended
   const Team links = team(registry, config);
   watchdog.beat();
@@ -684,7 +684,8 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
   FlightClock clock{/*real_time=*/true};
   double now = 0;
-  bool behind = false;  // the restart record, when last looked at
+  bool behind = false;   // the restart record, when last looked at
+  bool unnamed = false;  // the mission flies with edits that could not be kept, when last looked at
   while (!g_ended) {
     clock.wait();
     watchdog.beat();
@@ -701,6 +702,16 @@ void serve(const Registry& loaded, const Library& library, const Config& config,
       std::cerr << what << '\n';
       if (behind) {
         engine.fault(what);
+      }
+    }
+    const Mission& flies = engine.mission();
+    if ((store && flies.phase == Phase::Mission && tree_name(flies.name) == flies.name) !=
+        unnamed) {
+      unnamed = !unnamed;
+      if (unnamed) {
+        engine.fault("mission '" + flies.name +
+                     "' flies with edits that are not in the 'state' folder: a restart would not "
+                     "have them. The log says why. The next edit tries again");
       }
     }
     api.publish(now, happened);

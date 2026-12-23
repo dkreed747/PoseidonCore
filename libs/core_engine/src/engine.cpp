@@ -312,6 +312,7 @@ bool Engine::edit(Tree tree) {
       live.at(*place) = std::move(live_.at(index));
     }
   }
+  mission_.name = tree.name;
   tree_ = std::move(tree);
   live_ = std::move(live);
   events_.emplace_back(Edited{});

@@ -75,7 +75,7 @@ flowchart LR
 | --- | --- | --- |
 | Tick (main) | Applies the API's orders, ticks the tree, sends commands, publishes | |
 | API | Reads requests, checks authority, compiles, writes to disk, answers | `Exchange`, one mutex: orders one way, outcomes and a snapshot back |
-| Restart record | Writes to disk which mission flies | One mutex. The API thread waits for it before it answers a start or a stop |
+| Restart record | Writes to disk which mission flies | One mutex. The API thread waits for it before it answers a start, a stop or a live edit |
 | Watchdog | Ends the process when the tick or the API thread stops beating | An atomic counter each |
 | An Io's own | Pushes telemetry | `Engine::push`, one mutex |
 | A link's own | Asks for the next frame, hands in what it hears | Nothing yet: `Team` has a mutex for each link |
@@ -103,7 +103,7 @@ that matter to someone who read them.
 | A `PlatformReady` guard was not in the design | It is in the behaviors plugin | Decided: it becomes a constraint from the platform's plugin (ADR 0006) |
 | Typed ports from a closed type system | The value form, type descriptions with defaults and a hash, typed port members, every type in a file, on the wire and in the CLI. A position is a `marine.LocalPosition2D` | Decided: ADR 0004, build order 3 |
 | An authority model with roles | One holder of control, taken by any client | Decided: ADR 0003 |
-| Saving trees, revisions that identify content | The files in the folder are saved under their hash. A client saves over the API. Edits have a count, not a hash, and last until the Core restarts | Decided: ADR 0005 |
+| Saving trees, revisions that identify content | The files in the folder are saved under their hash. A client saves over the API. Edits have a count and last until the Core restarts. With edits a mission that flies has a hash too, and is on disk until another flies | Decided: ADR 0005 |
 | Restart: resume, fallback or idle | Fallback or idle | Decided: ADR 0007 |
 
 ## Build order

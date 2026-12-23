@@ -32,7 +32,9 @@ enum class Cause : std::uint8_t { Command, Completed, Failed, Restart };
 // The mission as it stands. The engine is its one owner: whoever needs to know asks it.
 struct Mission {
   Phase phase = Phase::Idle;
-  std::string name;  // of the mission that flies, or whose fallback does. Idle: empty
+  // Of the mission that flies, or whose fallback does, as its tree has it. Idle: empty. The API
+  // gives the key of the revision that flies: `route@` and its hash.
+  std::string name;
   int restarts = 0;  // how many starts of the Core in a row have found it interrupted
   bool operator==(const Mission&) const = default;
 };
@@ -180,7 +182,7 @@ class Engine final : public Ingest {
   Tree tree_;
   std::vector<Live> live_;                         // parallel to tree_.nodes
   std::map<std::size_t, std::size_t> commanders_;  // of each command key, who wrote it this tick
-  Mission mission_;                                // changed by enter alone
+  Mission mission_;                                // changed by enter, its name by edit too
   Progress left_;                                  // of the last mission, if it failed
   Tree fallback_;
   std::vector<Live> ready_;  // the fallback tree's nodes, made before a mission starts

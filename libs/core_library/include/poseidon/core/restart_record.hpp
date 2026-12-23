@@ -5,7 +5,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <stop_token>
+#include <string>
 #include <thread>
 
 #include "poseidon/core/engine/engine.hpp"
@@ -39,7 +41,8 @@ class RestartRecord {
   // tries again each second while it fails. `uptime` is the Core's, in seconds.
   void keep(Mission flying, double uptime);
   // Returns once what was kept before is on the disk, or has failed to be, or this has passed.
-  void settle(std::chrono::duration<double> patience);
+  // The mission that the file names now, empty for none, or nothing while the file is behind.
+  std::optional<std::string> settle(std::chrono::duration<double> patience);
   // Whether the file is behind what flies: the last write failed, or outlasted a `settle`. Ends
   // with the write that succeeds.
   [[nodiscard]] bool failing();

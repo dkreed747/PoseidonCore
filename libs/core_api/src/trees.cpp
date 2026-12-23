@@ -338,6 +338,11 @@ void Trees::keep(std::uint32_t library_id, Draft draft) {
   drafts_[library_id] = std::move(draft);
 }
 
+std::string Trees::revision(std::uint32_t library_id, const Draft& draft) {
+  return draft.revision == 1 ? saved_[library_id - 1].tree.key()
+                             : library_->keep_unsaved(draft.def);
+}
+
 // One op on the draft. An insert uses up `room`, before it is in the draft. Returns what is wrong
 // with it, or nothing.
 std::string Trees::apply(Draft& next, const msg::EditOp& change, Room& room,

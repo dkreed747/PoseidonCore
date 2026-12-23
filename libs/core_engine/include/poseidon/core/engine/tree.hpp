@@ -128,7 +128,7 @@ struct Tree {
     std::string path;
     std::string type;  // the manifest's name, or the subtree that the node uses
   };
-  std::string name;  // its definition's
+  std::string name;  // its definition's. The API puts the key of its revision there
   std::map<std::string, Type, std::less<>> keys;
   std::vector<Node> nodes;
 };

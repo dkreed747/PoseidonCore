@@ -1104,7 +1104,10 @@ TEST_F(EngineTest, ALiveEditKeepsTheStateOfEveryNodeItDoesNotTouch) {
   tick();
   tick();
   events.clear();
-  EXPECT_TRUE(engine.edit(compiled(legs({1, 2}))));  // the leg ahead gets another target
+  Tree edited = compiled(legs({1, 2}));  // the leg ahead gets another target
+  edited.name = "edited";
+  EXPECT_TRUE(engine.edit(std::move(edited)));
+  EXPECT_EQ(engine.mission().name, "edited");
   tick();
   EXPECT_EQ(seen<Edited>().size(), 1);
   EXPECT_TRUE(seen<StatusChanged>().empty());  // the running leg and the Sequence never noticed

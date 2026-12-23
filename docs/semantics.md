@@ -219,4 +219,4 @@ flowchart LR
 | That two running nodes which command one key in alternate ticks are refused | Only the writes of one tick are compared (#241) |
 | That a clash does not depend on the order of children, in a plugin's own composite that runs them together | While a child runs, siblings ticked after it cannot command its keys. Once it has ended, also in the tick of its write, they can. Under a `Parallel` the order does not matter |
 | That a node is destroyed when its run ends | It is kept until its tree has ended. Release things in `on_stop` |
-| Progress across a restart | The Core knows only that a mission was interrupted (#35) |
+| Progress across a restart | The Core knows which mission was interrupted, with its edits, and not how far it was (#35) |

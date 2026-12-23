@@ -1163,6 +1163,12 @@ struct RestartTest : ApiTest {
     next_core = std::make_unique<Core>(site);
     return state_where([](const msg::Summary& last) { return last.fault_count() > 0; });
   }
+  // The mission on record: how many restarts have found it, and its key.
+  static std::string recorded() {
+    std::string line;
+    std::getline(std::ifstream{kRecord}, line);
+    return line;
+  }
   void fly() {
     EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);
     EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
@@ -1192,16 +1198,11 @@ TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
 // The start's reply comes once the mission is on record, with a count of its own: the restart was
 // another's. A Core that is told to end interrupts nothing.
 TEST_F(RestartTest, CountsTheRestartsOfEachMissionByItself) {
-  const auto recorded = [] {
-    std::string line;
-    std::getline(std::ifstream{kRecord}, line);
-    return line;
-  };
   fly();
   EXPECT_TRUE(restart(core).fallback_active());
-  EXPECT_EQ(recorded(), "1 route");
+  EXPECT_TRUE(recorded().starts_with("1 route@")) << recorded();
   EXPECT_EQ(start(library_id("demo")).outcome(), msg::OUTCOME_APPLIED);
-  EXPECT_EQ(recorded(), "0 demo");
+  EXPECT_TRUE(recorded().starts_with("0 demo@")) << recorded();
   kill(next_core->pid, SIGTERM);
   EXPECT_EQ(next_core->ended(), 0);
   EXPECT_FALSE(std::filesystem::exists(kRecord));
@@ -1314,6 +1315,82 @@ TEST_F(SaveTest, WaitsForASlowSaveWhenItIsToldToEnd) {
   const std::fstream freed{draft};
   EXPECT_EQ(core.ended(), 0);
   std::filesystem::remove(draft);
+}
+
+// A mission as it flew, with its edits, is what the record names after a crash.
+struct EditedTest : SaveTest {
+  // The unsaved missions on disk: the text of each, by its key.
+  static std::map<std::string, std::string> unsaved() {
+    std::map<std::string, std::string> found;
+    for (const auto& entry : std::filesystem::directory_iterator{API_DIR "/state/library"}) {
+      const std::string file = entry.path().filename().string();  // <name>.<n>.<hash>.unsaved.yaml
+      if (const std::size_t end = file.find(".unsaved.yaml"); end != std::string::npos) {
+        std::getline(std::ifstream{entry.path()},
+                     found[file.substr(0, file.find('.')) + "@" + file.substr(end - 64, 64)], '\0');
+      }
+    }
+    return found;
+  }
+  // Checks that the record names the one unsaved mission there is, and that it has this speed.
+  static void expect_recorded(int restarts, const std::string& speed) {
+    const auto kept = unsaved();
+    ASSERT_EQ(kept.size(), 1);
+    EXPECT_EQ(recorded(), std::format("{} {}", restarts, kept.begin()->first));
+    EXPECT_TRUE(kept.begin()->second.contains("speed: " + speed)) << kept.begin()->second;
+  }
+};
+
+TEST_F(EditedTest, ACoreThatIsKilledAfterALiveEditFindsTheEditedMissionInItsRecord) {
+  fly();
+  const msg::SavedTree route = revisions("route").at(0);
+  const std::string before = recorded();
+  EXPECT_TRUE(before.starts_with("0 route@")) << before;
+  EXPECT_TRUE(edit(route.library_id(), {set("3", speed(0.5))}, 1).live());
+  expect_recorded(0, "0.5");
+  EXPECT_NE(recorded(), before);
+  EXPECT_TRUE(edit(route.library_id(), {set("3", speed(0.25))}, 2).live());
+  EXPECT_TRUE(recorded().starts_with("0 route@"));
+  EXPECT_EQ(unsaved().size(), 2);  // the one before goes with the next command
+  EXPECT_TRUE(restart(core).fallback_active());
+  EXPECT_TRUE(recorded().starts_with("1 route@"));
+  EXPECT_TRUE(unsaved().at(recorded().substr(2)).contains("speed: 0.25"));
+  const auto listed = revisions("route");
+  ASSERT_EQ(listed.size(), 1);
+  EXPECT_EQ(listed[0].hash(), route.hash());
+  EXPECT_TRUE(listed[0].newest());
+
+  // A save drops the first, and keeps what the record names. After a stop that names nothing.
+  const std::string file = get(route.hash()).file();
+  EXPECT_EQ(save(file).header().code(), msg::RESULT_CODE_OK);
+  expect_recorded(1, "0.25");
+  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_EQ(save(file).header().code(), msg::RESULT_CODE_OK);
+  EXPECT_TRUE(unsaved().empty());
+}
+
+TEST_F(EditedTest, AMissionEditedOnTheGroundIsKeptOnceItStarts) {
+  const std::uint32_t route = library_id("route");
+  EXPECT_EQ(edit(route, {set("3", speed(0.5))}, 1).revision(), 2);
+  EXPECT_TRUE(unsaved().empty());
+  fly();
+  expect_recorded(0, "0.5");
+}
+
+// The edit is flown, for whoever steers must not wait for a disk. But a restart must not take the
+// mission as it was before for the one that flew.
+TEST_F(EditedTest, AnEditThatCannotBeKeptIsFlownAndIsAFault) {
+  fly();
+  const std::uint32_t route = library_id("route");
+  const std::string in_the_way = API_DIR "/state/library/saving.new";
+  std::filesystem::create_directory(in_the_way);
+  EXPECT_TRUE(edit(route, {set("3", speed(0.5))}, 1).live());
+  EXPECT_EQ(recorded(), "0 route");
+  EXPECT_EQ(
+      state_where([](const msg::Summary& last) { return last.fault_count() > 0; }).fault_count(),
+      1);
+  std::filesystem::remove(in_the_way);
+  EXPECT_TRUE(edit(route, {set("3", speed(0.25))}, 2).live());
+  expect_recorded(0, "0.25");
 }
 
 // The size of an edit is what its subtrees come to: here 40 nodes that each name a long key.

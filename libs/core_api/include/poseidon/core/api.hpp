@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,13 +34,14 @@ class Api {
   // hold them up for half of that, and then loses its link.
   // The thread calls `beat` again and again for as long as it is not stuck, ten times a second at
   // the least when it has nothing to do.
-  // It calls `recorded` before it answers a start or a stop. That returns once the restart record
-  // says what the last tick left flying, or has failed to.
+  // It calls `recorded` before it answers a start, a stop or a live edit. That returns once the
+  // restart record says what the last tick left flying, or has failed to: the key of the mission in
+  // it, empty for none, or nothing if it is behind.
   // Throws std::invalid_argument on an id or a name that Identity does not allow, and what Zenoh
   // throws.
   Api(const Registry& registry, MissionLibrary& library, const Identity& identity,
       const Tree& fallback, double watchdog_seconds, std::function<void()> beat,
-      std::function<void()> recorded);
+      std::function<std::optional<std::string>()> recorded);
   Api(const Api&) = delete;
   Api& operator=(const Api&) = delete;
   Api(Api&&) = delete;

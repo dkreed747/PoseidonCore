@@ -7,6 +7,7 @@
 #include <fstream>
 #include <istream>
 #include <mutex>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <system_error>
@@ -55,11 +56,12 @@ void RestartRecord::keep(Mission flying, double uptime) {
   changed_.notify_all();
 }
 
-void RestartRecord::settle(std::chrono::duration<double> patience) {
+std::optional<std::string> RestartRecord::settle(std::chrono::duration<double> patience) {
   std::unique_lock lock{mutex_};
   if (!changed_.wait_for(lock, patience, [this, last = asked_] { return written_ >= last; })) {
     failing_ = true;
   }
+  return failing_ || written_ != asked_ ? std::nullopt : std::optional{kept_.name};
 }
 
 bool RestartRecord::failing() {
