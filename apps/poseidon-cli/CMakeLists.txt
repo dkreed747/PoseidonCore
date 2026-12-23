@@ -4,9 +4,14 @@ target_link_libraries(poseidon PRIVATE Poseidon::triton_zenoh Poseidon::triton_v
   Poseidon::core_yaml)
 install(TARGETS poseidon)
 
+# The tests serve missions of demo/. The image build has none.
+set(demo ${PROJECT_SOURCE_DIR}/demo)
+if(NOT EXISTS ${demo})
+  return()
+endif()
+
 # The CLI against a served Core: cli_tests starts the Core and runs `poseidon` commands, on a
 # local port with discovery off. The saved trees are the demo's and a mission that ends in seconds.
-set(demo ${PROJECT_SOURCE_DIR}/demo)
 set(cli ${CMAKE_CURRENT_BINARY_DIR}/cli)
 file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${cli}/trees)
 file(COPY_FILE ${demo}/mission.yaml ${cli}/trees/demo.yaml)
