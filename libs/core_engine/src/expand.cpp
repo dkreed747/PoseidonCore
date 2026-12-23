@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <regex>
 #include <set>
@@ -230,33 +231,13 @@ class Expander {
             fitted ? "" : fitted.error()};
   }
 
-  void strays(const std::vector<Port>& interface, const Ports& given, const std::string& where) {
-    const bool start = where.empty();
-    const auto before = errors_.size();
-    for (const auto& [name, binding] : given) {
-      const auto port = std::ranges::find(interface, name, &Port::name);
-      const bool taken =
-          port != interface.end() && (!start || port->direction == Port::Direction::In);
-      if (!taken) {
-        fail(std::format("{}no {} '{}'", where, start ? "input" : "port", name));
-      }
-    }
-    if (start && errors_.size() > before) {
-      fail("the mission's inputs: " + inputs_of(interface));
-    }
-  }
-  static std::string inputs_of(const std::vector<Port>& interface) {
-    std::string names;
-    for (const Port& port : interface) {
-      if (port.direction == Port::Direction::In) {
-        names += (names.empty() ? "" : ", ") + port.name;
-      }
-    }
-    return names.empty() ? "none" : names;
-  }
-
   Scope begin(const std::vector<Port>& interface, const Ports& given) {
-    strays(interface, given, "");
+    std::vector<Port> inputs;
+    std::ranges::copy_if(interface, std::back_inserter(inputs),
+                         [](const Port& port) { return port.direction == Port::Direction::In; });
+    if (const std::string unknown = unknown_ports("input", given, inputs); !unknown.empty()) {
+      fail(unknown);
+    }
     Scope scope;
     for (const Port& port : interface) {
       const bool input = port.direction == Port::Direction::In;
@@ -272,7 +253,9 @@ class Expander {
 
   Scope open(const std::vector<Port>& interface, const Ports& given, const std::string& where,
              const Inputs& inputs) {
-    strays(interface, given, where);
+    if (const std::string unknown = unknown_ports("port", given, interface); !unknown.empty()) {
+      fail(where + unknown);
+    }
     Scope scope;
     for (const Port& port : interface) {
       const auto from = inputs.find(port.name);

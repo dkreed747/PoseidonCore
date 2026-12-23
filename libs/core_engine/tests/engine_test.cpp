@@ -466,11 +466,31 @@ TEST_F(EngineTest, CompilerReportsEveryMistake) {
   for (const char* expected :
        {"node 3 (Missing): unknown node type", "node 4 (Leg@59e152): no such revision",
         "port 'target' is required", "needs key 'gps'", "cannot write telemetry key 'example.pos'",
-        "key 'flag' is read but never written", "no port 'nope'"}) {
+        "key 'flag' is read but never written", "no port 'nope', only: memory"}) {
     EXPECT_TRUE(errors.contains(expected)) << expected;
   }
   EXPECT_FALSE(compile({.name = "shadow", .keys = {{"example.pos", Type::Float}}, .root = go_to(1)},
                        registry));
+}
+
+TEST_F(EngineTest, AnUnknownPortIsAnsweredWithThePortsThatAMissionGives) {
+  registry.add(NodeManifest{.name = "OnKeys",
+                            .kind = Kind::Action,
+                            .description = "",
+                            .ports = {in("pos", Type::Float, "", Ref{"example.pos"})},
+                            .make = make<GoTo>});
+  registry.add(NodeManifest{
+      .name = "Bare", .kind = Kind::Action, .description = "", .ports = {}, .make = make<GoTo>});
+  const auto errors = [this](const NodeDef& root) {
+    return compile({.name = "old", .keys = {}, .root = root}, registry).error();
+  };
+  using Errors = std::vector<std::string>;
+  EXPECT_EQ(errors(node("GoTo", {{"to", 1.0}, {"target", 1.0}, {"at", 1.0}})),
+            Errors{"node 1 (GoTo): no port 'at', 'to', only: target, arrived, and 2 that default "
+                   "to a key"});
+  EXPECT_EQ(errors(node("OnKeys", {{"to", 1.0}})),
+            Errors{"node 1 (OnKeys): no port 'to', only: 1 that defaults to a key"});
+  EXPECT_EQ(errors(node("Bare", {{"to", 1.0}})), Errors{"node 1 (Bare): no port 'to', only: none"});
 }
 
 TEST_F(EngineTest, AnUnknownTypeIsAnsweredWithTheLongerNamesThatEndInIt) {
