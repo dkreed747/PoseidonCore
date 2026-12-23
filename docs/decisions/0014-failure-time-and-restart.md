@@ -27,7 +27,7 @@ flowchart LR
 | 7 | The operator's stop in the simulator is the setting `stop_at`: from that second the platform halts, surfaces and disengages. Fault injection is the platform file: a small `battery`, a low `max_speed`, or `stop_at` | The same override path as a flat battery, and a headless run has no operator |
 | 8 | The platform file's `core:` map holds the Core's settings | It is already the one configuration file |
 | 9 | `max_seconds` is a `core:` setting | Every mission flown on that file shares it |
-| 10 | The headless flight exits 0 only if the mission itself succeeded | A script must tell "flew the plan" from "came home" |
+| 10 | The headless flight exits 0 only if the mission itself succeeded | A script must tell a mission that did what its tree says from one that failed. One that came home by its own plan has succeeded (row 6a) |
 
 ## Time
 
