@@ -639,9 +639,8 @@ std::size_t Engine::common(std::size_t one, std::size_t other) const {
 
 void Engine::write(std::size_t slot, Value value) {
   const std::shared_ptr<const Stored> stored = board_.write(slot, std::move(value));
-  events_.emplace_back(KeyWritten{.key = board_.slot(slot).key.name,
-                                  .value = {stored, &stored->value()},
-                                  .written = board_.slot(slot).written});
+  events_.emplace_back(KeyWritten{
+      .key = board_.slot(slot).key.name, .value = stored, .written = board_.slot(slot).written});
 }
 
 void Engine::clear(std::size_t slot) {
@@ -685,7 +684,7 @@ void Engine::hear_peers() {
   }
   for (auto& [peer, followed] : followed_) {
     const std::vector<PeerValue> all = peers_ ? peers_(peer) : std::vector<PeerValue>{};
-    const auto newest = std::ranges::min_element(all, {}, &PeerValue::age);
+    const auto newest = std::ranges::max_element(all, {}, &PeerValue::written);
     Slot& slot = followed.slot;
     if (newest == all.end()) {
       if (std::exchange(slot.value, nullptr)) {
@@ -693,15 +692,16 @@ void Engine::hear_peers() {
       }
       continue;
     }
-    slot.value = newest->value;
-    slot.written = board_.now() - newest->age;
     if (newest->arrival != followed.arrival || newest->source != slot.source) {
       followed.arrival = newest->arrival;
       slot.source = newest->source;
       slot.tick = board_.tick();
-      events_.emplace_back(KeyWritten{.key = slot.key.name,
-                                      .value = {slot.value, &slot.value->value()},
-                                      .written = slot.written});
+    }
+    if (slot.value != newest->value || slot.written != newest->written) {
+      slot.value = newest->value;
+      slot.written = newest->written;
+      events_.emplace_back(
+          KeyWritten{.key = slot.key.name, .value = slot.value, .written = slot.written});
     }
   }
 }

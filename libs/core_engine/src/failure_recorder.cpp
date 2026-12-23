@@ -5,6 +5,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 
@@ -30,14 +31,36 @@ std::size_t heap_bytes(const Value& value) {
   return bytes;
 }
 
+std::size_t bytes_of(const Tree& tree) {
+  std::size_t bytes = sizeof(Tree) + (tree.nodes.capacity() * sizeof(Tree::Node));
+  for (const Tree::Node& node : tree.nodes) {
+    bytes += (node.ports.capacity() * sizeof(Tree::Bound)) +
+             (node.children.capacity() * sizeof(std::size_t)) + node.path.capacity() +
+             node.type.capacity();
+    for (const Tree::Bound& bound : node.ports) {
+      if (const auto* literal = std::get_if<Stored>(&bound)) {
+        bytes += heap_bytes(literal->value());
+      } else if (const auto* peer = std::get_if<PeerKey>(&bound)) {
+        bytes += peer->role.capacity() + peer->key.capacity();
+      }
+    }
+  }
+  return bytes;
+}
+
 std::size_t bytes_of(const Event& event) {
   std::size_t bytes = sizeof(Event);
   if (const auto* written = std::get_if<KeyWritten>(&event)) {
-    bytes += written->key.capacity() + sizeof(Stored) + heap_bytes(*written->value);
+    bytes += written->key.capacity() + sizeof(Stored) + heap_bytes(written->value->value());
   } else if (const auto* fault = std::get_if<Fault>(&event)) {
     bytes += fault->what.capacity();
   } else if (const auto* visited = std::get_if<Visited>(&event)) {
     bytes += visited->by_node.capacity() / 8;
+  } else if (const auto* edited = std::get_if<Edited>(&event)) {
+    bytes += bytes_of(*edited->tree);
+  } else if (const auto* moved = std::get_if<PhaseChanged>(&event);
+             moved != nullptr && moved->took_over) {
+    bytes += bytes_of(*moved->took_over);
   }
   return bytes;
 }
@@ -48,17 +71,24 @@ Replay::Replay(const Registry& registry) {
   const Blackboard world{registry};
   for (std::size_t index = 0; index < world.size(); ++index) {
     const Slot& slot = world.slot(index);
-    keys_.emplace(slot.key.name, ReplayedKey{.key = slot.key, .role = slot.role, .last = nullptr});
+    keys_.emplace(slot.key.name,
+                  Slot{.key = slot.key, .role = slot.role, .value = nullptr, .source = {}});
+  }
+}
+
+void Replay::apply(const std::vector<Event>& events) {
+  for (const Event& event : events) {
+    apply(event);
   }
 }
 
 void Replay::apply(const Event& event) {
   if (const auto* written = std::get_if<KeyWritten>(&event)) {
-    ReplayedKey& key = keys_.at(written->key);
-    key.last = written->value;
-    key.written = written->written;
+    Slot& slot = keys_.at(written->key);
+    slot.value = written->value;
+    slot.written = written->written;
   } else if (const auto* cleared = std::get_if<KeyCleared>(&event)) {
-    keys_.at(cleared->key).last.reset();
+    keys_.at(cleared->key).value.reset();
   } else if (const auto* changed = std::get_if<StatusChanged>(&event)) {
     status_by_node_.at(changed->node) = changed->status;
   } else if (const auto* moved = std::get_if<PhaseChanged>(&event)) {
@@ -75,7 +105,7 @@ void Replay::take_over(std::shared_ptr<const Tree> tree) {
     return entry.first.starts_with(kPeer) || entry.second.role == Slot::Role::Private;
   });
   for (const auto& [name, type] : tree->keys) {
-    keys_.emplace(name, ReplayedKey{.key = telemetry(name, type, ""), .last = nullptr});
+    keys_.emplace(name, Slot{.key = telemetry(name, type, ""), .value = nullptr, .source = {}});
   }
   follow_peers_of(*tree);
   status_by_node_.assign(tree->nodes.size(), std::nullopt);
@@ -83,7 +113,7 @@ void Replay::take_over(std::shared_ptr<const Tree> tree) {
 }
 
 void Replay::edit(std::shared_ptr<const Tree> tree) {
-  std::map<std::string_view, std::optional<Status>> known;
+  std::unordered_map<std::string_view, std::optional<Status>> known;
   for (std::size_t node = 0; node < tree_->nodes.size(); ++node) {
     known.emplace(tree_->nodes[node].path, status_by_node_[node]);
   }
@@ -103,9 +133,10 @@ void Replay::follow_peers_of(const Tree& tree) {
         followed.insert(peer->name());
         Key key = keys_.at(peer->key).key;
         key.name = peer->name();
-        keys_.try_emplace(
-            peer->name(),
-            ReplayedKey{.key = std::move(key), .role = Slot::Role::Telemetry, .last = nullptr});
+        keys_.try_emplace(peer->name(), Slot{.key = std::move(key),
+                                             .role = Slot::Role::Telemetry,
+                                             .value = nullptr,
+                                             .source = {}});
       }
     }
   }
@@ -148,16 +179,12 @@ void FailureRecorder::freeze() {
   ticks_.clear();
   bytes_ = 0;
   for (const FailureRecord::Tick& tick : last_failure_->ticks) {
-    for (const Event& event : tick.events) {
-      before_first_tick_.apply(event);
-    }
+    before_first_tick_.apply(tick.events);
   }
 }
 
 void FailureRecorder::forget_oldest() {
-  for (const Event& event : ticks_.front().events) {
-    before_first_tick_.apply(event);
-  }
+  before_first_tick_.apply(ticks_.front().events);
   bytes_ -= ticks_.front().bytes;
   ticks_.pop_front();
 }

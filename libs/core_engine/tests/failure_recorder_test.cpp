@@ -107,6 +107,10 @@ struct FailureRecorderTest : testing::Test {
                       {node("Sequence", {{"memory", false}}, {above(50), node("Drive")}),
                        node("CountEveryThirdTick", {{"count", Ref{"count"}}})})});
   }
+  [[nodiscard]] static NodeDef drive_after(std::vector<NodeDef> checks) {
+    checks.push_back(node("Drive"));
+    return node("Sequence", {{"memory", false}}, std::move(checks));
+  }
   void tick(std::optional<double> level = std::nullopt) {
     if (level) {
       ingest->push("example.level", *level);
@@ -129,33 +133,37 @@ struct FailureRecorderTest : testing::Test {
   double now = 0;
 };
 
+std::optional<Value> value_of(const Slot& slot, double now) {
+  const Stored* stored = slot.read(now).stored;
+  return stored == nullptr ? std::nullopt : std::optional{stored->value()};
+}
+
 void expect_same(const Replay& replay, const Blackboard& board, double now) {
   for (std::size_t index = 0; index < board.size(); ++index) {
     const Slot& slot = board.slot(index);
-    const ReplayedKey& key = replay.keys().at(slot.key.name);
-    const Stored* stored = slot.read(now).stored;
-    const Value* value = key.read(now);
-    ASSERT_EQ(value != nullptr, stored != nullptr) << slot.key.name << " at " << now;
-    if (stored != nullptr) {
-      EXPECT_EQ(*value, stored->value()) << slot.key.name << " at " << now;
-      EXPECT_EQ(key.written, slot.written) << slot.key.name << " at " << now;
-    }
+    const Slot& replayed = replay.keys().at(slot.key.name);
+    EXPECT_EQ(value_of(replayed, now), value_of(slot, now)) << slot.key.name << " at " << now;
+    EXPECT_EQ(replayed.read(now).age, slot.read(now).age) << slot.key.name << " at " << now;
   }
+}
+
+void expect_peer(const Replay& replay, double now, const std::optional<double>& heard) {
+  const std::optional<Value> value = value_of(replay.keys().at("peer.scout.example.level"), now);
+  EXPECT_EQ(value, heard.transform([](double level) { return Value{level}; })) << "at " << now;
 }
 
 TEST_F(FailureRecorderTest, RebuildsWhatEveryKeptTickCouldRead) {
   std::uint64_t arrivals = 0;
-  engine.set_peers([this, &arrivals](const PeerKey& /*key*/) {
-    std::vector<PeerValue> robots;
-    if (const auto part = static_cast<int>(now * 10) % 40; part < 26) {
-      const int since = part % 5;
-      arrivals += since == 0 ? 1 : 0;
-      robots.push_back({.source = Id{},
-                        .arrival = arrivals,
-                        .value = std::make_shared<const Stored>(static_cast<double>(arrivals)),
-                        .age = (since + 1) * 0.1});
+  PeerValue last;
+  engine.set_peers([this, &arrivals, &last](const PeerKey& /*key*/) {
+    const auto part = static_cast<int>(now * 10) % 40;
+    if (part % 5 == 0) {
+      last = {.source = Id{},
+              .arrival = ++arrivals,
+              .value = std::make_shared<const Stored>(static_cast<double>(arrivals)),
+              .written = now - 0.1};
     }
-    return robots;
+    return part < 26 ? std::vector{last} : std::vector<PeerValue>{};
   });
   ingest->push("example.label", Value{"written once, long before the failure"});
   tick(60);
@@ -179,15 +187,10 @@ TEST_F(FailureRecorderTest, RebuildsWhatEveryKeptTickCouldRead) {
   const std::size_t ticks_without_the_mission = 1;
   int reads_of_a_peer = 0;
   for (const FailureRecord::Tick& kept : failure()->ticks) {
-    for (const Event& event : kept.events) {
-      replay.apply(event);
-    }
+    replay.apply(kept.events);
     expect_same(replay, boards.at(place), kept.now);
     if (const std::size_t read = place - ticks_without_the_mission; read < heard.size()) {
-      const Value* value = replay.keys().at("peer.scout.example.level").read(kept.now);
-      EXPECT_EQ(value == nullptr ? std::nullopt : std::optional{std::get<double>(*value)},
-                heard.at(read))
-          << "at " << kept.now;
+      expect_peer(replay, kept.now, heard.at(read));
       reads_of_a_peer += heard.at(read) ? 1 : 0;
       EXPECT_EQ(replay.status_by_node().at(3), Status::Running) << "at " << kept.now;
     }
@@ -218,11 +221,9 @@ TEST_F(FailureRecorderTest, EndsWithTheFailureAndHoldsItWhileTheFallbackTreeFlie
   EXPECT_EQ(first->ticks.back().now, failed);
   Replay replay = first->before_first_tick;
   for (const FailureRecord::Tick& kept : first->ticks) {
-    for (const Event& event : kept.events) {
-      replay.apply(event);
-    }
+    replay.apply(kept.events);
   }
-  EXPECT_EQ(*replay.keys().at("example.level").read(failed), Value{-1.0});
+  EXPECT_EQ(value_of(replay.keys().at("example.level"), failed), Value{-1.0});
   EXPECT_EQ(replay.tree()->nodes.size(), 8);
   EXPECT_EQ(replay.status_by_node().at(1), Status::Failure);
 }
@@ -253,13 +254,41 @@ TEST_F(FailureRecorderTest, KeepsAFailureUntilTheNextOneWhateverEndsBetweenThem)
   EXPECT_EQ(failure()->ticks.size(), 3);
 }
 
+TEST_F(FailureRecorderTest, ReplaysAPeersValueThatComesBackAndOneHeardAgainByAQuickerWay) {
+  PeerValue five{
+      .source = Id{}, .arrival = 1, .value = std::make_shared<const Stored>(5.0), .written = 0};
+  bool in_reach = true;
+  engine.set_peers([&five, &in_reach](const PeerKey& /*key*/) {
+    return in_reach ? std::vector{five} : std::vector<PeerValue>{};
+  });
+  engine.start(compiled(drive_while_high_and_count_while_low()));
+  tick(60);
+  in_reach = false;
+  tick(60);
+  in_reach = true;
+  tick(60);
+  five.written = 0.2;
+  tick(60);
+  tick(60);
+  engine.set_time_limit(0.1);
+  tick(60);
+  EXPECT_EQ(heard, (Heard{5, std::nullopt, std::nullopt, 5, std::nullopt}));
+  ASSERT_TRUE(failure());
+  Replay replay = failure()->before_first_tick;
+  for (std::size_t place = 0; place < heard.size(); ++place) {
+    const FailureRecord::Tick& kept = failure()->ticks.at(place);
+    replay.apply(kept.events);
+    expect_peer(replay, kept.now, heard.at(place));
+  }
+}
+
 TEST_F(FailureRecorderTest, ForgetsAPeersValueWithTheEditThatDropsIt) {
   bool in_reach = true;
   engine.set_peers([&in_reach](const PeerKey& /*key*/) {
     std::vector<PeerValue> robots;
     if (in_reach) {
       robots.push_back(
-          {.source = Id{}, .arrival = 1, .value = std::make_shared<const Stored>(5.0), .age = 0});
+          {.source = Id{}, .arrival = 1, .value = std::make_shared<const Stored>(5.0)});
     }
     return robots;
   });
@@ -277,11 +306,9 @@ TEST_F(FailureRecorderTest, ForgetsAPeersValueWithTheEditThatDropsIt) {
   Replay replay = failure()->before_first_tick;
   std::vector<bool> has_peer;
   for (const FailureRecord::Tick& kept : failure()->ticks) {
-    for (const Event& event : kept.events) {
-      replay.apply(event);
-    }
+    replay.apply(kept.events);
     const auto peer = replay.keys().find("peer.scout.example.level");
-    has_peer.push_back(peer != replay.keys().end() && peer->second.read(kept.now) != nullptr);
+    has_peer.push_back(peer != replay.keys().end() && value_of(peer->second, kept.now).has_value());
   }
   EXPECT_EQ(has_peer, (std::vector<bool>{true, false, false}));
 }
@@ -300,11 +327,34 @@ TEST_F(FailureRecorderTest, KeepsFewerTicksWhereValuesAreLarge) {
   Replay replay = failure()->before_first_tick;
   std::size_t place = boards.size() - failure()->ticks.size();
   for (const FailureRecord::Tick& kept : failure()->ticks) {
-    for (const Event& event : kept.events) {
-      replay.apply(event);
-    }
+    replay.apply(kept.events);
     expect_same(replay, boards.at(place++), kept.now);
   }
+}
+
+TEST_F(FailureRecorderTest, KeepsFewerTicksWhereEditsBringLargeTrees) {
+  const auto mission = [this](double limit) {
+    return compiled(drive_after(std::vector(500, above(limit))));
+  };
+  engine.start(mission(0));
+  tick(60);
+  for (int count = 0; count < 50; ++count) {
+    ASSERT_TRUE(engine.edit(mission(count % 2)));
+    tick(60);
+  }
+  tick(-1);
+  ASSERT_TRUE(failure());
+  EXPECT_GE(failure()->ticks.size(), 3);
+  EXPECT_LE(failure()->ticks.size(), 20);
+}
+
+TEST_F(FailureRecorderTest, ForgetsAStartWhoseTreeIsOverTheLimitWithTheNextTick) {
+  engine.start(compiled(drive_after(std::vector(9000, above(0)))));
+  tick(60);
+  tick(-1);
+  ASSERT_TRUE(failure());
+  EXPECT_EQ(failure()->ticks.size(), 1);
+  EXPECT_EQ(failure()->before_first_tick.tree()->nodes.size(), 9002);
 }
 
 TEST_F(FailureRecorderTest, KeepsTheTickOfTheFailureHoweverLargeItIs) {

@@ -12,29 +12,17 @@
 #include "poseidon/core/engine/blackboard.hpp"
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/tree.hpp"
-#include "poseidon/io.hpp"
 #include "poseidon/node.hpp"
 #include "poseidon/registry.hpp"
-#include "poseidon/value.hpp"
 
 namespace poseidon {
 
-struct ReplayedKey {
-  Key key;
-  Slot::Role role = Slot::Role::Private;
-  std::shared_ptr<const Value> last;
-  double written = 0;
-  [[nodiscard]] const Value* read(double now) const {
-    return last && now - written <= key.max_age_s ? last.get() : nullptr;
-  }
-};
-
 class Replay {
  public:
-  using Keys = std::map<std::string, ReplayedKey, std::less<>>;
+  using Keys = std::map<std::string, Slot, std::less<>>;
 
   explicit Replay(const Registry& registry);
-  void apply(const Event& event);
+  void apply(const std::vector<Event>& events);
   [[nodiscard]] const Keys& keys() const { return keys_; }
   [[nodiscard]] const std::shared_ptr<const Tree>& tree() const { return tree_; }
   [[nodiscard]] const std::vector<std::optional<Status>>& status_by_node() const {
@@ -42,6 +30,7 @@ class Replay {
   }
 
  private:
+  void apply(const Event& event);
   void take_over(std::shared_ptr<const Tree> tree);
   void edit(std::shared_ptr<const Tree> tree);
   void follow_peers_of(const Tree& tree);

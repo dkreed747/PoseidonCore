@@ -49,7 +49,7 @@ struct StatusChanged {
 };
 struct KeyWritten {
   std::string key;
-  std::shared_ptr<const Value> value;  // never null, and never changed after
+  std::shared_ptr<const Stored> value;  // never null, and never changed after
   double written = 0;
 };
 struct KeyCleared {
@@ -83,7 +83,7 @@ struct PeerValue {
   Id source;
   std::uint64_t arrival = 0;
   std::shared_ptr<const Stored> value;
-  double age = 0;
+  double written = 0;
 };
 using LastOfEachPeer = std::function<std::vector<PeerValue>(const PeerKey&)>;
 using EveryPeer = std::function<std::vector<team::Peer>()>;

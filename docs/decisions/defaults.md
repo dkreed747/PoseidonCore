@@ -70,8 +70,8 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| How much memory the record of a failed mission may take | 32 MiB, and as much again for the mission that flies. A robot with 100 keys keeps its whole minute in 22 MB (ADR 0022, row 14c) | Less, and a shorter record where values are large, or a setting under `core:` |
-| Whether a fallback tree that fails is recorded too | No. The record of the mission before it stays (ADR 0022, row 14b) | A second record beside the first |
+| How much memory the record of a failed mission may take | 32 MiB as counted, up to 41 MB of memory as measured, and as much again for the mission that flies. A robot with 100 keys keeps its whole minute in 22 MB (ADR 0022, row 14c) | Less, and a shorter record where values are large, or a setting under `core:` |
+| Whether a fallback tree that fails is recorded too | No. The record of the mission before it stays. A fallback tree that flies because the Core restarted has none before it, so if it fails there is no record at all (ADR 0022, row 14b) | A second record beside the first |
 
 ## Vehicles and behaviors
 
