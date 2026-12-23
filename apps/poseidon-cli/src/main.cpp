@@ -32,6 +32,7 @@
 #include <variant>
 #include <vector>
 
+#include "poseidon/core/engine/columns.hpp"
 #include "poseidon/core/engine/terminal.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/yaml.hpp"
@@ -842,6 +843,82 @@ int read(Cli& cli, Args args) {
   return 0;
 }
 
+struct Flown {
+  bool flies(Cli& cli, const msg::Summary& now) {
+    const bool fallback = now.fallback_active();
+    if (now.state() != msg::MISSION_STATE_RUNNING && !fallback) {
+      return false;
+    }
+    const std::tuple tree{fallback, now.library_id(), now.revision()};
+    if (flying != tree) {
+      types.clear();
+      if (!fallback) {
+        add_types(get(cli, now.library_id()).root(), "", types);
+      }
+      flying = tree;
+    }
+    if (const std::string& node = now.active_node(); !node.empty()) {
+      const auto type = types.find(node);
+      behavior =
+          std::format("{},{},{}", fallback ? "fallback" : "mission", node,
+                      type == types.end() ? "" : type->second.substr(type->second.rfind('/') + 1));
+    }
+    return true;
+  }
+
+  std::optional<std::tuple<bool, std::uint32_t, std::uint32_t>> flying;
+  Types types;
+  std::string behavior = ",,";
+};
+
+std::string cells(Values& values) {
+  std::string all;
+  const msg::ReadKeysReply now = values.now();
+  for (const msg::KeyValue& sent : now.values()) {
+    const auto value = values.value(sent);
+    all += poseidon::csv_cells_after_comma(values.type(sent.key()), value ? &*value : nullptr);
+  }
+  return all;
+}
+
+int track(Cli& cli, Args args) {
+  using Clock = Sampling::Clock;
+  const Sampling sampling{args};
+  if (sampling.keys.empty()) {
+    throw std::runtime_error("a track needs a key. `poseidon keys` lists them");
+  }
+  Values values{cli, sampling.keys};
+  std::string columns;
+  for (const std::string& key : sampling.keys) {
+    columns += poseidon::csv_columns_after_comma(key, values.type(key));
+  }
+  std::cout << "time" << columns << ",tree,node,behavior\n" << std::flush;
+  Flown flown;
+  std::optional<Clock::time_point> begin;
+  std::string trouble;
+  for (auto next = Clock::now();; next = std::max(next + sampling.every, Clock::now())) {
+    std::this_thread::sleep_until(next);
+    try {
+      const auto state = cli.call_once<msg::GetMissionStateReply>("execution/state",
+                                                                  msg::GetMissionStateRequest{});
+      if (flown.flies(cli, state.summary())) {
+        const auto now = Clock::now();
+        begin = begin.value_or(now);
+        const std::chrono::duration<double> time = now - *begin;
+        std::cout << std::format("{:.2f}{},{}\n", time.count(), cells(values), flown.behavior)
+                  << std::flush;
+      } else if (begin) {
+        return state.summary().state() == msg::MISSION_STATE_SUCCEEDED ? 0 : 1;
+      }
+      trouble.clear();
+    } catch (const std::runtime_error& error) {
+      if (std::exchange(trouble, error.what()) != error.what()) {
+        std::cerr << "poseidon: the track has a gap: " << error.what() << '\n';
+      }
+    }
+  }
+}
+
 std::string hint(std::string_view text, const Type& type, std::string_view port) {
   if (text.starts_with('{') != text.ends_with('}') ||
       text.starts_with('[') != text.ends_with(']')) {
@@ -1145,6 +1222,9 @@ constexpr std::array kCommands{
             "follows the summary and the change events until killed. With keys, also what they\n"
             "                          hold, once a second or as often as --every says"},
     Command{"keys", keys, "lists the vehicle's telemetry and commands, each a key with its type"},
+    Command{"track <key>... [--every=seconds]", track,
+            "writes the flight as CSV to its end, or that of the next mission: a row a second, or\n"
+            "                          every --every, with what the keys hold and the behavior"},
     Command{"read [key]...", read, "prints what these keys hold now, or all of them"},
     Command{"tree <mission>", tree,
             "prints a saved mission: its revision, and each node by its path"},

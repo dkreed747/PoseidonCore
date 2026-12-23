@@ -1,4 +1,4 @@
-"""Draws a track recorded by poseidon-core:
+"""Draws a track recorded by poseidon-core, or by `poseidon track` with the mission of `poseidon get`:
 plot.py <flown.yaml> <track.csv> <picture.png> [<platform.yaml>]"""
 import csv
 import math
@@ -39,6 +39,13 @@ def flat(node):
     node["ports"] = {name: value for name, value in node.get("ports", {}).items()
                      if not str(value).startswith("$")}
     return [node] + [each for child in node.get("children", []) for each in flat(child)]
+
+
+def ports_of(tree, path):
+    """What a node has, or the use of the subtree that it is in, if the file has not its nodes."""
+    while (tree, path) not in nodes and "/" in path:
+        path = path.rpartition("/")[0]
+    return nodes.get((tree, path), {}).get("ports", {})
 
 
 def leg(row):
@@ -82,7 +89,7 @@ for node in nodes.values():
         if area:
             chart.add_patch(plt.Circle((point[1], point[0]), ports["radius"], fill=False,
                                        edgecolor=MUTED, linestyle=(0, (4, 3)), linewidth=1))
-        label = node["type"].removeprefix("Global").removeprefix("Local")
+        label = node["type"].partition("@")[0].removeprefix("Global").removeprefix("Local")
         chart.annotate(label, (point[1], point[0] + (ports["radius"] if area else 0)),
                        xytext=(0, 6) if area else (-8, -3), textcoords="offset points",
                        ha="center" if area else "right", color=MUTED, zorder=20,
@@ -99,7 +106,7 @@ start = 0
 for end in range(1, len(rows) + 1):
     if end == len(rows) or leg(rows[end]) != leg(rows[start]):
         name = rows[start]["behavior"]
-        ports = nodes[leg(rows[start])]["ports"] if name else {}
+        ports = ports_of(*leg(rows[start])) if name else {}
         color = COLORS[behaviors.index(name) % len(COLORS)] if name else MUTED
         style = {"color": color, "linewidth": 2,
                  "solid_capstyle": "round", "zorder": 10 - start / len(rows)}
