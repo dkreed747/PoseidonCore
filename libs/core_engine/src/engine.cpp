@@ -401,6 +401,7 @@ void Engine::enter(Mission next, Cause why) {
     followed_.clear();
     ready_.clear();
     live_.clear();
+    wants_telemetry_ = false;
   }
 }
 
