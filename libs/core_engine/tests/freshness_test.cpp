@@ -160,6 +160,7 @@ struct Freshness : testing::Test {
         .commands = {},
         .make =
             [this](Ingest& ingest, const Settings& /*settings*/) {
+              this->ingest = &ingest;
               auto made = std::make_unique<Sonar>(ingest);
               sonar = made.get();
               return made;
@@ -216,6 +217,7 @@ struct Freshness : testing::Test {
 
   Registry registry;
   Sonar* sonar = nullptr;
+  Ingest* ingest = nullptr;
   std::optional<double> sent;  // the speed, in the last tick
   std::unique_ptr<Engine> engine;
   std::string said;
@@ -227,18 +229,18 @@ struct Freshness : testing::Test {
 TEST_F(Freshness, ASampleSaysHowOldAValueIsAndTellsStaleFromUnset) {
   start("Look", {{"at", Ref{"example.fix"}}});
   EXPECT_EQ(tick(), "- age inf tick 0");  // the first tick is number 2
-  engine->push("example.fix", 7.0);
+  ingest->push("example.fix", 7.0);
   EXPECT_EQ(tick(), "7 age 0.0 tick 3");
   EXPECT_EQ(tick(), "7 age 1.0 tick 3");
   EXPECT_EQ(tick(), "- age 2.0 tick 3");  // too old
-  engine->push("example.fix", 7.0);       // the same number is a new value
+  ingest->push("example.fix", 7.0);       // the same number is a new value
   EXPECT_EQ(tick(), "7 age 0.0 tick 6");
 }
 
 TEST_F(Freshness, TheLastOfTwoSamplesInOneTickIsTheOneRead) {
   start("Look", {{"at", Ref{"example.fix"}}});
-  engine->push("example.fix", 7.0);
-  engine->push("example.fix", 8.0);
+  ingest->push("example.fix", 7.0);
+  ingest->push("example.fix", 8.0);
   EXPECT_EQ(tick(), "8 age 0.0 tick 2");
 }
 
@@ -292,7 +294,7 @@ TEST_F(Freshness, AKeyWrittenBeforeTheFirstTickIsNotTakenForUnset) {
 TEST_F(Freshness, APortThatNeedsAValueNamesTheKeyAndItsAge) {
   start("Needs", {{"at", Ref{"example.fix"}}});
   EXPECT_EQ(tick(), "input port 'at' has no value: key 'example.fix' was never written");
-  engine->push("example.fix", 7.0);
+  ingest->push("example.fix", 7.0);
   start("Needs", {{"at", Ref{"example.fix"}}});
   EXPECT_EQ(tick(), "");
   tick();
@@ -305,11 +307,11 @@ TEST_F(Freshness, ANodeActsOnEachFixOnceAndFailsWhenTheyStop) {
   start("CountFixes", {{"count", Ref{"count"}}});
   tick();
   EXPECT_FALSE(keys.contains("count"));
-  engine->push("example.fix", 7.0);
+  ingest->push("example.fix", 7.0);
   tick();
   tick();
   EXPECT_EQ(keys.at("count"), Value{1});
-  engine->push("example.fix", 7.0);
+  ingest->push("example.fix", 7.0);
   tick();
   EXPECT_EQ(keys.at("count"), Value{2});
   tick();
@@ -319,14 +321,14 @@ TEST_F(Freshness, ANodeActsOnEachFixOnceAndFailsWhenTheyStop) {
 
 TEST_F(Freshness, EachRunCountsFromNothingAndTakesTheFixItFinds) {
   start("Again", {}, {{.type = "CountFixes", .ports = {{"count", Ref{"count"}}}, .children = {}}});
-  engine->push("example.fix", 7.0);
+  ingest->push("example.fix", 7.0);
   tick();
-  engine->push("example.fix", 7.0);
+  ingest->push("example.fix", 7.0);
   tick();
   EXPECT_EQ(keys.at("count"), Value{2});
   tick();
   EXPECT_EQ(tick(), "no fix for 2.0 s");  // the run ends
-  engine->push("example.fix", 7.0);
+  ingest->push("example.fix", 7.0);
   tick();
   EXPECT_EQ(keys.at("count"), Value{1});
 }

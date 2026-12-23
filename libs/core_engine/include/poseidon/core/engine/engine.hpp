@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -76,9 +77,9 @@ struct Progress {
   bool operator==(const Progress&) const = default;
 };
 
-// Runs one mission against the registered platform I/O. Everything but push belongs to one
-// thread, the tick thread.
-class Engine final : public Ingest {
+// Runs one mission against the registered platform I/O. All of it belongs to one thread, the tick
+// thread. Only the Ingest that each Io is made with may be used from any other.
+class Engine final {
  public:
   // Makes every registered Io, each with the settings filed under its name. Throws
   // std::invalid_argument on settings for a name no Io has.
@@ -90,11 +91,7 @@ class Engine final : public Ingest {
   Engine& operator=(Engine&&) = delete;
   // Stops what is running and sends once more, so the last thing every Io hears is that nobody
   // commands.
-  ~Engine() override;
-
-  // Telemetry from any thread. The latest sample per key is latched at the next tick, where a
-  // sample for an unknown or non-telemetry key, or of the wrong type, becomes a fault.
-  void push(std::string_view key, Value value) override;
+  ~Engine();
 
   // Starts a mission. The start policy: while another mission is running the start is refused
   // (false), unless `replace` says to stop that one first. The fallback tree never blocks a
@@ -147,6 +144,7 @@ class Engine final : public Ingest {
 
  private:
   class Context;
+  class Inlet;
   struct Live {
     std::unique_ptr<Node> node;
     std::optional<Status> status = std::nullopt;  // as the last event told
@@ -184,7 +182,11 @@ class Engine final : public Ingest {
   Blackboard board_;
   EventSink sink_;
   std::mutex mutex_;
-  std::map<std::string, Value, std::less<>> inbox_;  // guarded by mutex_
+  struct Inbox {
+    std::map<std::string, Value, std::less<>> samples;
+    std::set<std::string> refused;
+  };
+  Inbox inbox_;  // guarded by mutex_
   Tree tree_;
   std::vector<Live> live_;  // parallel to tree_.nodes
   // By nodes that run, or have ended in this tick. Two may hold one key: a branch that came first
@@ -197,6 +199,7 @@ class Engine final : public Ingest {
   double time_limit_ = std::numeric_limits<double>::infinity();
   std::optional<double> started_;  // the time of the running tree's first tick
   std::vector<Event> events_;
+  std::vector<std::unique_ptr<Ingest>> inlets_;
   std::vector<std::unique_ptr<Io>> ios_;  // last, so I/O threads stop before what they push to
 };
 

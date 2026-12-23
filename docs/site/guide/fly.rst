@@ -88,6 +88,9 @@ It says                                              Do
 ``input port 'cable' has no value``                  The ``Io`` is silent, did not push when it was made, or has
                                                      a thread of its own and flies headless without
                                                      ``real_time: true``
+``which it does not declare as telemetry``           The ``Io`` pushed a key that is misspelt or another's. Add
+                                                     it to the ``telemetry`` of its manifest, or push the right
+                                                     one
 ``no Core answers at tcp/poseidon-core:7447``        Often the Core refused to start, for a setting or a plugin.
                                                      Read its log with the command above
 ``built for Forge ABI <n>, this Core is <m>``        The plugin and the Core are of two versions. Build both

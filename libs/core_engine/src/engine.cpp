@@ -89,6 +89,26 @@ class Engine::Context final : public CompositeContext {
   std::size_t last_ = 0;
 };
 
+class Engine::Inlet final : public Ingest {
+ public:
+  Inlet(Engine& engine, const IoManifest& manifest)
+      : engine_{&engine}, io_{manifest.name}, declared_{manifest.telemetry} {}
+  void push(std::string_view key, Value value) override {
+    const std::scoped_lock lock{engine_->mutex_};
+    if (std::ranges::contains(declared_, key, &Key::name)) {
+      engine_->inbox_.samples.insert_or_assign(std::string{key}, std::move(value));
+    } else {
+      engine_->inbox_.refused.insert(
+          std::format("Io '{}' pushed '{}', which it does not declare as telemetry", io_, key));
+    }
+  }
+
+ private:
+  Engine* engine_;
+  std::string io_;
+  std::vector<Key> declared_;
+};
+
 Engine::Engine(const Registry& registry, EventSink sink,
                const std::map<std::string, Settings, std::less<>>& io_settings)
     : board_{registry}, sink_{std::move(sink)} {
@@ -99,7 +119,9 @@ Engine::Engine(const Registry& registry, EventSink sink,
   }
   for (const IoManifest& manifest : registry.ios()) {
     const auto found = io_settings.find(manifest.name);
-    ios_.push_back(manifest.make(*this, found == io_settings.end() ? Settings{} : found->second));
+    inlets_.push_back(std::make_unique<Inlet>(*this, manifest));
+    ios_.push_back(
+        manifest.make(*inlets_.back(), found == io_settings.end() ? Settings{} : found->second));
   }
 }
 
@@ -116,11 +138,6 @@ void Engine::send() {
       events_.emplace_back(Fault{.node = {}, .what = what()});
     }
   }
-}
-
-void Engine::push(std::string_view key, Value value) {
-  const std::scoped_lock lock{mutex_};
-  inbox_.insert_or_assign(std::string{key}, std::move(value));
 }
 
 bool Engine::start(Tree tree, bool replace, const Progress& from) {
@@ -344,18 +361,19 @@ std::optional<Status> Engine::tick(double now) {
   board_.advance(now);
   std::erase_if(held_,
                 [this](const Held& held) { return live_.at(held.node).status != Status::Running; });
-  decltype(inbox_) inbox;
+  Inbox inbox;
   {
     const std::scoped_lock lock{mutex_};
-    inbox.swap(inbox_);
+    std::swap(inbox, inbox_);
   }
-  for (auto& [key, value] : inbox) {
+  for (const std::string& what : inbox.refused) {
+    fault(what);
+  }
+  for (auto& [key, value] : inbox.samples) {
     try {
-      const std::optional<std::size_t> slot = board_.find(key);
-      if (!slot || board_.slot(*slot).role != Slot::Role::Telemetry) {
-        throw std::runtime_error("'" + key + "' is not a telemetry key");
+      if (const auto slot = board_.find(key)) {
+        write(*slot, std::move(value));
       }
-      write(*slot, std::move(value));
     } catch (const std::exception& error) {
       events_.emplace_back(Fault{.node = {}, .what = error.what()});
     }

@@ -33,7 +33,8 @@ What the engine promises a node is `docs/semantics.md`. This is why.
 | 10d | **D** When a mission fails, its last commands hold until the fallback tree writes its own, for their max age at most: 1 s for the marine keys. Dec 22 | The other way releases them, so a vehicle brakes for a tick before it turns home |
 | 10e | A branch that preempts a running node takes its key. If the branch runs on, that node is stopped in the same tick. The engine sees it by the node not having been ticked yet, with no `Parallel` between the two. For the rule itself see S1 | The engine stops a preempted node after its parent's tick. Refused, "battery low, drive home" would fail when it is needed |
 | 11 | Telemetry age counts from the tick that latched it | An input has no clock to stamp with. #87 is the node's view of it |
-| 12 | A bad sample (unknown key, command key, wrong type) is a fault at the next tick | `push` never throws into a plugin's thread |
+| 12 | A bad sample (wrong type, or a key that its Io does not declare as telemetry) is a fault at the next tick | `push` never throws into a plugin's thread |
+| 12a | Each Io is made with an `Ingest` of its own, which knows the Io's name and its telemetry. Dec 23, revises "the engine is the `Ingest` of them all" | With one for all, any name was taken: an Io overwrote the key of another in silence, and the fault for an unknown key could not say who pushed it (#379) |
 | 13 | A world key declared by two Ios is an error at startup | No rule to pick a winner |
 | 14 | Sequence and Fallback are one class, and `memory` defaults to true | They differ by one status. Without memory a list of waypoints restarts its first leg forever |
 | 14a | **D** `Parallel` has `memory` too. With false it ticks every child in every tick and counts only what they return in it. Dec 23 | With memory a check beside a drive is asked until it has answered once, and may stop holding unseen |
