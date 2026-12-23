@@ -15,15 +15,11 @@
 #include "poseidon/registry.hpp"
 #include "uuv/platform.hpp"
 
-// A platform made of small Ios, each declaring a part of the domain: the Core's world is the
-// union of their keys.
 namespace {
 using namespace poseidon;
 
-constexpr double kDiveRate = 0.5;  // metres a tick
+constexpr double kDiveRate = 0.5;
 
-// An input only: it reports how deep the vehicle is, and knows nothing of the autopilot. An
-// input may push from its own thread. This one pushes after every tick.
 struct DepthSensor : Io {
   DepthSensor(Ingest& ingest, const double& depth) : ingest_{&ingest}, depth_{&depth} { report(); }
   void send(const Commands& /*commands*/) override { report(); }
@@ -32,7 +28,6 @@ struct DepthSensor : Io {
   const double* depth_;
 };
 
-// An output only: it moves the vehicle toward the depth setpoint, or to the surface without one.
 struct Autopilot : Io {
   explicit Autopilot(double& depth) : depth_{&depth} {}
   void send(const Commands& commands) override {
@@ -43,21 +38,19 @@ struct Autopilot : Io {
   double* depth_;
 };
 
-// Runs until the vehicle is at the depth `to`.
 struct DiveTo : Action {
   In<double> to{this, "to", "Metres"};
   In<double> depth{this, "depth", "Metres", Ref{"nav.depth"}};
   Out<double> setpoint{this, "setpoint", "Metres", Ref{"autopilot.depth"}};
   Status on_tick(TickContext& ctx) override {
     if (std::abs(depth(ctx) - to(ctx)) < 0.1) {
-      return Status::Success;  // without a setpoint: the next node may write its own this tick
+      return Status::Success;
     }
     setpoint.set(ctx, to(ctx));
     return Status::Running;
   }
 };
 
-// An Io for these keys that does nothing.
 IoManifest idle(std::string name, marine::Keys keys) {
   return {.name = std::move(name),
           .description = "",
@@ -87,7 +80,6 @@ struct SmallIos : testing::Test {
     };
     registry.add(std::move(autopilot));
   }
-  // Down to 3 m, then back up to 1 m.
   [[nodiscard]] auto mission() const {
     const auto dive = [](double metres) {
       return NodeDef{.type = "DiveTo", .ports = {{"to", metres}}, .children = {}};
@@ -99,7 +91,7 @@ struct SmallIos : testing::Test {
   }
 
   Registry registry;
-  double depth = 0;  // of the vehicle the two Ios share
+  double depth = 0;
 };
 
 TEST_F(SmallIos, AMissionFliesOnAnInputIoAndAnOutputIo) {
