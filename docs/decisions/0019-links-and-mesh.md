@@ -29,8 +29,9 @@ flowchart LR
   team <-->|bytes| z["Link plugin: Zenoh"]
 ```
 
-A ground station is a Zenoh client of any Core it can reach, as today. One that has only a modem
-runs a Core of its own without a mission.
+A ground station takes part in the mesh with its own links and has no engine: Poseidon C2, ADR 0022.
+At first it was to be a Zenoh client, or a Core without a mission where it has only a modem. Until
+it has its links, it reaches each Core over Zenoh, as any client.
 
 ## Links
 
