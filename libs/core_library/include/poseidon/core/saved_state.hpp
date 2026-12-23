@@ -42,7 +42,7 @@ class SavedState {
   ~SavedState() = default;
 
   [[nodiscard]] const Mission& interrupted() const { return interrupted_; }
-  [[nodiscard]] std::expected<Progress, std::string> interrupted_at() const;
+  [[nodiscard]] std::expected<Progress, std::string> interrupted_progress() const;
   void keep(Mission flying, double uptime, std::shared_ptr<const Progress> progress = nullptr);
   [[nodiscard]] std::uint64_t next_start() const;
   void count_start(std::uint64_t start);
@@ -106,7 +106,8 @@ class SavedState {
   std::map<std::string, std::string> read_;
   Seconds left_for_request_ = std::chrono::years{1};
   Mission interrupted_;
-  std::string interrupted_at_;
+  std::expected<std::string, std::string> interrupted_progress_ =
+      std::unexpected{"no mission was interrupted"};
   Mission kept_mission_;
   std::shared_ptr<const Progress> kept_progress_;
 

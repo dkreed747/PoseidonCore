@@ -5,10 +5,13 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "poseidon/core/engine/tree.hpp"
+#include "poseidon/core/yaml.hpp"
 #include "poseidon/node.hpp"
 #include "poseidon/registry.hpp"
 
@@ -26,6 +29,16 @@ TEST(SavedProgressTest, ReadsBackWhatItWrote) {
   for (const Progress& progress : {all, Progress{}}) {
     EXPECT_EQ(progress_from_yaml(to_yaml(progress)), progress) << to_yaml(progress);
   }
+}
+
+TEST(SavedProgressTest, ReadsBackMoreThanAMissionFileMayHave) {
+  const Progress progress{
+      .arguments = {},
+      .keys = {},
+      .nodes = {{.result = {}, .states = {List(kMaxText / 2, Value{std::int64_t{7}})}}}};
+  const std::string text = to_yaml(progress);
+  EXPECT_GT(text.size(), kMaxText);
+  EXPECT_EQ(progress_from_yaml(text), progress);
 }
 
 TEST(SavedProgressTest, SaysWhyItCannotReadARecord) {
@@ -48,25 +61,34 @@ struct Counts : Action {
   }
 };
 
+struct Waits : Action {
+  In<std::int64_t> ends{this, "ends", ""};
+  std::int64_t count = 0;
+  Status on_tick(TickContext& ctx) override {
+    return ++count < ends(ctx) ? Status::Running : Status::Success;
+  }
+};
+
 struct LatestProgressTest : testing::Test {
   LatestProgressTest() {
     add_composites(registry);
     registry.add<Counts>("Counts", "");
+    registry.add<Waits>("Waits", "");
   }
   static NodeDef counts(std::int64_t ends, std::uint32_t node) {
     return {.type = "Counts", .ports = {{"ends", Value{ends}}}, .children = {}, .id = node};
   }
-  void start(const std::string& hash) {
+  void start(const std::string& hash, NodeDef first = counts(13, 2)) {
     Tree tree = compile({.name = "route",
                          .keys = {},
                          .root = {.type = "Sequence",
                                   .ports = {},
-                                  .children = {counts(13, 2), counts(99, 3)},
+                                  .children = {std::move(first), counts(99, 3)},
                                   .id = 1}},
                         registry)
                     .value();
     tree.hash = hash;
-    EXPECT_TRUE(engine.start(tree));
+    EXPECT_TRUE(engine.start(tree, true));
   }
   std::shared_ptr<const Progress> tick() {
     engine.tick(now);
@@ -96,6 +118,20 @@ TEST_F(LatestProgressTest, IsLookedAtEachSecondAndWhenANodeHasEnded) {
   EXPECT_GE(changed.at(1), 11);
   EXPECT_LE(changed.size(), 3);
   EXPECT_EQ(before->nodes.at(1).result, Status::Success);
+}
+
+TEST_F(LatestProgressTest, ChangesInTheTickInWhichANodeEndsAndNotBefore) {
+  const std::string hash(64, 'a');
+  NodeDef waits = counts(15, 2);
+  waits.type = "Waits";
+  start(hash, waits);
+  const auto first = tick();
+  for (int ticks = 2; ticks < 15; ++ticks) {
+    EXPECT_EQ(tick(), first) << ticks;
+  }
+  EXPECT_EQ(tick()->nodes.at(1).result, Status::Success);
+  start(hash, waits);
+  EXPECT_EQ(tick()->nodes.at(1).result, std::nullopt);
 }
 
 TEST_F(LatestProgressTest, IsNoneForAMissionThatNoRevisionNames) {

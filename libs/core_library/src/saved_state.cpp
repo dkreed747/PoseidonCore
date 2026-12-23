@@ -113,19 +113,21 @@ void SavedState::read_interrupted() {
   const auto mission = left ? revision_of(key) : std::nullopt;
   if (!mission || interrupted_.restarts < 0 || interrupted_.restarts > kLeftIdle) {
     interrupted_ = {.phase = Phase::Mission, .name = "unknown"};
+    interrupted_progress_ = std::unexpected{"the record is damaged"};
   } else {
     interrupted_.name = mission->name;
     interrupted_.hash = mission->hash;
-    interrupted_at_ = {std::istreambuf_iterator<char>{left}, {}};
+    interrupted_progress_ = std::string{std::istreambuf_iterator<char>{left}, {}};
+    if (interrupted_.hash.empty()) {
+      interrupted_progress_ =
+          std::unexpected{"no saved revision is what flew, as after a live edit"};
+    }
   }
   kept_mission_ = interrupted_;
 }
 
-std::expected<Progress, std::string> SavedState::interrupted_at() const {
-  if (interrupted_.hash.empty()) {
-    return std::unexpected{"no saved revision is what flew, as after a live edit"};
-  }
-  return progress_from_yaml(interrupted_at_);
+std::expected<Progress, std::string> SavedState::interrupted_progress() const {
+  return interrupted_progress_.and_then(progress_from_yaml);
 }
 
 std::uint64_t SavedState::next_start() const {

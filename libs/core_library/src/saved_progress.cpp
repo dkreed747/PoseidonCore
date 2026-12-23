@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <expected>
-#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -12,16 +11,16 @@
 #include <vector>
 
 #include "poseidon/core/engine/engine.hpp"
+#include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/yaml.hpp"
 #include "poseidon/value.hpp"
 
 namespace poseidon {
 namespace {
-using Named = std::map<std::string, Value, std::less<>>;
 constexpr const char* kSuccess = "success";
 constexpr const char* kFailure = "failure";
 
-Record record_of(const Named& values) {
+Record record_of(const Arguments& values) {
   Record record;
   for (const auto& [name, value] : values) {
     record.push_back({.name = name, .value = value});
@@ -29,8 +28,8 @@ Record record_of(const Named& values) {
   return record;
 }
 
-Named values_in(const Value& value) {
-  Named values;
+Arguments values_in(const Value& value) {
+  Arguments values;
   for (const Field& field : std::get<Record>(value)) {
     values.emplace(field.name, field.value);
   }
@@ -68,12 +67,12 @@ std::expected<Progress, std::string> progress_from_yaml(const std::string& text)
   if (text.empty()) {
     return std::unexpected{"no progress is on record"};
   }
-  const auto read = binding_from_yaml(text);
+  const auto read = value_from_yaml(text);
   if (!read) {
-    return std::unexpected{"the progress on record " + read.error()};
+    return std::unexpected{"the progress on record cannot be read: " + read.error()};
   }
   try {
-    const Named parts = values_in(std::get<Value>(*read));
+    const Arguments parts = values_in(*read);
     Progress progress{.arguments = values_in(parts.at("arguments")),
                       .keys = values_in(parts.at("keys")),
                       .nodes = {}};

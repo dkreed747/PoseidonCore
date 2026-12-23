@@ -104,7 +104,9 @@ The Core keeps the progress of a mission in the `state` folder. It looks at it e
 when a node has ended if the last change is a second old, so a crash can take back the last second.
 Today only a caller of the engine can resume from it: the Core does not yet recover by itself (#35).
 `LatestProgressTest.IsLookedAtEachSecondAndWhenANodeHasEnded`,
-`SavedProgressTest.ReadsBackWhatItWrote`
+`LatestProgressTest.ChangesInTheTickInWhichANodeEndsAndNotBefore`,
+`SavedProgressTest.ReadsBackWhatItWrote`,
+`SavedProgressTest.ReadsBackMoreThanAMissionFileMayHave`
 
 ## Composites
 

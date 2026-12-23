@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -508,6 +509,16 @@ std::expected<Binding, std::string> binding_from_yaml(std::string_view text) {
     });
   } catch (const std::exception& error) {
     return std::unexpected{std::format("is no value: {}", error.what())};
+  }
+}
+
+std::expected<Value, std::string> value_from_yaml(std::string_view text) {
+  constexpr std::size_t kAnySize = std::numeric_limits<std::size_t>::max();
+  try {
+    Budget budget{.most = kAnySize};
+    return literal(document(text, kAnySize), budget);
+  } catch (const std::exception& error) {
+    return std::unexpected{error.what()};
   }
 }
 

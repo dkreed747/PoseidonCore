@@ -32,6 +32,9 @@ struct RestartRecordTest : testing::Test {
     return start;
   }
   [[nodiscard]] Mission found() const { return SavedState{folder}.interrupted(); }
+  [[nodiscard]] std::string why_no_progress() const {
+    return SavedState{folder}.interrupted_progress().error_or("");
+  }
 
   std::filesystem::path folder = std::filesystem::path{testing::TempDir()} /
                                  testing::UnitTest::GetInstance()->current_test_info()->name();
@@ -90,11 +93,31 @@ TEST_F(RestartRecordTest, SaysHowFarTheMissionThatFliesHasCome) {
     record.settle(1min);
     const SavedState next{folder};
     EXPECT_EQ(next.interrupted(), route);
-    EXPECT_EQ(next.interrupted_at(), progress);
+    EXPECT_EQ(next.interrupted_progress(), progress);
   }
   record.keep(route, 0);
   record.settle(1min);
-  EXPECT_FALSE(SavedState{folder}.interrupted_at().has_value());
+  EXPECT_EQ(why_no_progress(), "no progress is on record");
+}
+
+TEST_F(RestartRecordTest, SaysWhyThereIsNoProgressToGoOnFrom) {
+  EXPECT_EQ(why_no_progress(), "no mission was interrupted");
+  std::ofstream{file} << "0 route\n";
+  EXPECT_EQ(why_no_progress(), "no saved revision is what flew, as after a live edit");
+  std::ofstream{file} << "nonsense\n";
+  EXPECT_EQ(why_no_progress(), "the record is damaged");
+}
+
+TEST_F(RestartRecordTest, WritesNothingWhenNothingHasChanged) {
+  const Mission route{.phase = Phase::Mission, .name = "route", .hash = sha256("route")};
+  const auto progress = std::make_shared<const Progress>();
+  SavedState record{folder};
+  record.keep(route, 0, progress);
+  record.settle(1min);
+  std::filesystem::remove(file);
+  record.keep(route, 0, progress);
+  record.settle(1min);
+  EXPECT_FALSE(std::filesystem::exists(file));
 }
 
 TEST_F(RestartRecordTest, WritesWhatWasKeptLastBeforeItEnds) {

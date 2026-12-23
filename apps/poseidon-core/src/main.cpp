@@ -841,7 +841,7 @@ void serve(const Registry& loaded, const Library& library,
       idle = {};
     }
     state.keep(idle.name.empty() ? engine.mission() : idle, now,
-               progress.after(engine, happened, now));
+               folder ? progress.after(engine, happened, now) : nullptr);
   };
   bool started = false;
   bool behind = false;
