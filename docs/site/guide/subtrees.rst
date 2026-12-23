@@ -23,7 +23,7 @@ Write one
 2. As ``tree``, give it the name that missions will use. It has letters, digits, ``_`` and ``-``, and is not
    the name of a node.
 3. For each value that should differ, add an input under ``interface``, and put its ``$name`` where the value
-   was.
+   was. Its name has at most 64 of the same characters, and may have a ``.``.
 
 =====================================================  =============================================
 An input                                               Is

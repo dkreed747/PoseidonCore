@@ -1219,12 +1219,18 @@ TEST_F(EngineTest, TheSizeOfAMissionCountsItsFaults) {
     return whole ? std::vector<std::string>{} : whole.error();
   };
   TreeDef unbound{.name = "test", .keys = {}, .root = node("Any")};
-  TreeDef misnamed = unbound;
+  TreeDef doubled = unbound;
   for (int fault = 0; fault < 9000; ++fault) {
     unbound.root.ports.emplace(std::to_string(fault), Ref{"#" + longest});
-    misnamed.keys.emplace(std::format("#{}{}", fault, longest), Type::Int);
+    const std::string name = std::to_string(fault) + longest;
+    doubled.keys.emplace(name, Type::Int);
+    doubled.interface.push_back({.name = name,
+                                 .direction = Port::Direction::In,
+                                 .type = Type::Int,
+                                 .description = "",
+                                 .fallback = {}});
   }
-  for (const TreeDef& mission : {unbound, misnamed}) {
+  for (const TreeDef& mission : {unbound, doubled}) {
     const std::vector<std::string> faults = faults_of(mission);
     std::size_t size = 0;
     for (const std::string& fault : faults) {

@@ -458,11 +458,13 @@ int nodes(Cli& cli, Args /*args*/) {
   for (const msg::NodeManifest& node : catalog.nodes.nodes()) {
     std::cout << std::format("{} {}  {}\n", word(node.kind()), node.type(), node.description());
     for (const msg::PortSpec& port : node.ports()) {
+      std::string description = port.description();
+      std::ranges::replace(description, '\n', ' ');
       std::cout << std::format("  {} {} {}  {}\n", word(port.direction()), port.name(),
                                poseidon::triton::from_wire(port.type(), catalog.types)
                                    .transform(poseidon::type_name)
                                    .value_or("?"),
-                               port.description());
+                               description);
     }
   }
   return 0;

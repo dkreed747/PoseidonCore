@@ -83,9 +83,6 @@ class Expander {
         }
       }
       for (const auto& [key, type] : mission.keys) {
-        if (key.contains('#')) {
-          fail("key '" + key + "' has a '#', which a mission's key cannot");
-        }
         if (scope.contains(key)) {
           fail("key '" + key + "' is also a port");
         }
