@@ -126,6 +126,8 @@ file(WRITE ${hung}/platform.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, authority: authority.yaml, watchdog_seconds: 2 }\n")
 file(WRITE ${hung}/brief.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, authority: brief_authority.yaml }\n")
+file(WRITE ${hung}/slow_start.yaml
+  "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, authority: authority.yaml }\nLamp: { slow_start: true }\n")
 file(MAKE_DIRECTORY ${hung}/kept)
 file(WRITE ${hung}/keeps.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, authority: authority.yaml, state: kept }\n")
