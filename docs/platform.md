@@ -114,6 +114,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 - A mission reacts with the `PlatformReady` guard: it fails once the platform has taken control
   or the battery is down to the mission's `reserve`, and the Core flies the fallback tree.
   `BatteryAboveReserve` asks about the battery alone, and `InsideDepthBand` about the depth.
+  The decorators `Guard`, `GuardAbove` and `GuardBelow` ask about any `bool` or `float` key, and stop their child.
 - A platform must also make itself safe when the Core goes silent. A dead Core calls no Io.
 - `RunPayload` holds the payload on for as long as it runs, and never finishes. So it goes in a
   `Parallel` that ends with the behavior that drives, whether that succeeds or fails, as on the

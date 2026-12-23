@@ -79,7 +79,8 @@ Type                      Ports, with their defaults            Does
 ========================  ====================================  ============================================
 
 The last three are checks. Put one first in a ``Sequence`` with ``memory: false``, or it is asked only
-once: :doc:`composites` has examples. They fail too when nobody reports what they check.
+once: :doc:`composites` has examples. They fail too when nobody reports what they check. That page
+also has the guards, which ask about any key that is a ``bool`` or a ``float``.
 
 A band is ``{ shallowest: 2, deepest: 20 }``, or has only one end. The surface is outside a band with a
 ``shallowest``. So dive before the ``Sequence`` that has the check, to at least 1 m below ``shallowest``,

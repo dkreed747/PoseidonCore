@@ -70,6 +70,7 @@ flowchart LR
 | 26 | `RunPayload` is a plugin of its own beside the others, over `Poseidon::marine`, and the same file is in both plugin directories | It knows no depth, so there is nothing to build twice |
 | 27 | `RunPayload` fails when the payload has been off for `within` seconds at any time, not only at its start. One that reports nothing counts as off | A payload that dies half way through a survey is as missing as one that never came on, and one may be silent until it has power |
 | 28 | `BatteryAboveReserve` and `InsideDepthBand` are plugins of their own in `plugins/behaviors`, not in `plugins/uuv` as an earlier ADR 0006 had it. The type `uuv.DepthBand` is in the domain | `plugins/uuv` has headers only. The battery is every vehicle's, so its one build is in both plugin directories. Depth is an underwater vehicle's alone |
+| 28a | `PlatformReady` and `BatteryAboveReserve` stay beside the guards of ADR 0009, row 21a (#454) | They are conditions, so an `Inverter`, a `Retry` or a `Parallel` can use one with no child to run. `BatteryAboveReserve` also refuses a battery reported in percent, which is above any limit until it is flat |
 | 29 | A depth band is one port, a struct with two optional ends, not two ports | A port's check sees one value, so only this way is a band that is upside down refused before the mission flies |
 
 What the behaviors leave out: a speed chosen to arrive at a time or for least energy (#220).
