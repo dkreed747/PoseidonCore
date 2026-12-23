@@ -118,7 +118,8 @@ TEST_F(NeighbourTest, ALinkThatLosesFramesIsLostWhenItsLossNoLongerExplainsTheSi
   };
   EXPECT_EQ(turns_until_lost(1), 4);
   EXPECT_NEAR(turns_until_lost(2), 18, 2);
-  EXPECT_LE(turns_until_lost(4), 45);
+  EXPECT_NEAR(turns_until_lost(4), 34, 1);
+  EXPECT_NEAR(turns_until_lost(20), 34, 1);
 }
 
 TEST_F(NeighbourTest, OnlySoManyFramesAreHeardInASecond) {

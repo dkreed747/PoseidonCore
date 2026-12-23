@@ -378,6 +378,108 @@ TEST(Graph, ADiveThatLeavesOnlySoundIsNoticedAsSoonAsTheRadioIsSilent) {
   }
 }
 
+TEST(Graph, ADiveIsNoticedAlsoWhereOnlyOneOfTheTwoHadMissedFrames) {
+  for (unsigned seed = 0; seed < 20; ++seed) {
+    World world;
+    world.join("rf", kRadio, {1, 2});
+    world.join("sound", kSound, {1, 2});
+    bool is_up = true;
+    std::mt19937 random{seed};
+    world.arrives = [&](Hop hop, const std::string& medium) {
+      return medium == "sound" || (is_up && (hop.from == 1 || random() % 2 == 0));
+    };
+    world.run(120 + (seed * 2.3));
+    is_up = false;
+    world.run(kRadio.turn_s * 34);
+    for (int second = 0; second < 60; ++second) {
+      ASSERT_EQ(world.link({1, 2}), 1) << seed << ", " << second;
+      ASSERT_EQ(world.link({2, 1}), 1) << seed << ", " << second;
+      world.run(1);
+    }
+  }
+}
+
+TEST(Graph, ADirectionThatStillWorksStaysTheLastResortWhileItIsInDoubt) {
+  World world;
+  world.join("rf", kRadio, {1, 2});
+  world.join("sound", kSound, {2, 3});
+  world.join("back", kSound, {1, 3});
+  bool is_up = true;
+  world.arrives = [&is_up](Hop hop, const std::string& medium) {
+    return medium == "back" ? hop.from == 3 : is_up || medium != "rf" || hop.from == 1;
+  };
+  world.run(300);
+  is_up = false;
+  for (int second = 0; second < 120; ++second) {
+    world.run(1);
+    EXPECT_EQ(world.next({1, 2}), 2) << second;
+    EXPECT_EQ(world.next({1, 3}), 2) << second;
+  }
+  EXPECT_NEAR(world.latency({1, 2}), kRadioCost, 0.01);
+}
+
+TEST(Graph, AnotherLinkThatIsHeardBetterForAWhilePutsNothingInDoubt) {
+  World world;
+  world.join("first", kRadio, {1, 2});
+  world.join("second", kRadio, {1, 2});
+  std::mt19937 random{1};
+  world.arrives = [&random](Hop hop, const std::string& medium) {
+    return hop.from == 1 ? medium == "first" : random() % 2 == 0;
+  };
+  world.run(60);
+  int on_the_dead_link = 0;
+  constexpr int kTurns = 1200;
+  for (int turn = 0; turn < kTurns; ++turn) {
+    world.run(kRadio.turn_s);
+    on_the_dead_link += world.link({.from = 1, .to = 2});
+  }
+  EXPECT_LT(on_the_dead_link, kTurns / 100);
+}
+
+TEST(Graph, OfTwoEqualLinksTheOneLeftIsTakenAtOnce) {
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
+  graph.set_heard({0}, {{2, {.cost = 0, .link = 1}}}, 0);
+  graph.set_heard({1}, {{2, {.cost = 0, .link = 0}}}, 0);
+  graph.take(2, {.id = ValueId{.source = 2, .sequence = 1}, .part = {}, .content = {}},
+             {.hears = {{1, {.cost = 0, .link = 0}}}}, 0);
+  EXPECT_EQ(graph.ways().at(2).link, 0);
+  EXPECT_TRUE(graph.set_heard({0}, {}, 10));
+  EXPECT_EQ(graph.ways().at(2).link, 1);
+}
+
+TEST(Graph, ALinkThatIsNoLongerHeardPutsNothingInDoubtThatWasSaidOfAnother) {
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
+  graph.set_heard({0}, {{3, {}}}, 0);
+  graph.set_heard({1}, {{2, {.cost = 6}}}, 0);
+  const auto say = [&](std::uint8_t robot, const Ears& hears) {
+    graph.take(3, {.id = ValueId{.source = robot, .sequence = 1}, .part = {}, .content = {}},
+               {.hears = hears}, 0);
+  };
+  say(2, {{1, {.cost = 0, .link = 0}}});
+  say(3, {{1, {}}, {2, {}}});
+  const Way before = graph.ways().at(2);
+  graph.set_heard({1}, {}, 10);
+  EXPECT_EQ(graph.ways().at(2), before);
+}
+
+TEST(Graph, ADoubtLastsWhileTheRobotThatLostTheLinkSaysSoAgain) {
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
+  graph.set_heard({0}, {{2, {}}, {3, {}}}, 0);
+  std::uint16_t sequence = 0;
+  const auto say = [&](std::uint8_t robot, const Ears& hears, double written) {
+    graph.take(robot,
+               {.id = ValueId{.source = robot, .sequence = ++sequence}, .part = {}, .content = {}},
+               {.hears = hears}, written);
+  };
+  say(2, {{1, {}}, {3, {}}}, 0);
+  say(3, {{2, {}}}, 0);
+  EXPECT_NEAR(graph.ways().at(3).latency_s, 2 * kRadioCost, 0.01);
+  say(2, {{1, {}}}, 10);
+  say(2, {{1, {}}}, 11);
+  graph.forget(9);
+  EXPECT_GT(graph.ways().at(3).latency_s, 1000);
+}
+
 TEST(Graph, ALinkThatBreaksFurtherOnIsNoticedByAllWhoSentThatWay) {
   for (const std::vector<std::uint8_t>& with_sound :
        std::vector<std::vector<std::uint8_t>>{{1, 3}, {1, 2, 3}}) {
@@ -641,7 +743,7 @@ TEST(Graph, ARobotThatHasSentNoBeaconIsNotReachedYet) {
 }
 
 TEST(Graph, AWordFromBeforeTheHearerCouldNoticeTheLossDoesNotBringTheLinkBack) {
-  Graph graph{{.number = 1, .id = {}, .name = ""}};
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
   std::uint16_t sequence = 0;
   const auto link_after_word_of = [&](double written) {
     graph.take(2, {.id = ValueId{.source = 2, .sequence = ++sequence}, .part = {}, .content = {}},
@@ -657,8 +759,33 @@ TEST(Graph, AWordFromBeforeTheHearerCouldNoticeTheLossDoesNotBringTheLinkBack) {
   EXPECT_EQ(link_after_word_of(11), 0);
 }
 
+TEST(Graph, AfterADiveTheBeaconsForTheOtherLeaveTheDeadLinkWithTheWay) {
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
+  std::uint16_t sequence = 0;
+  const auto say = [&](std::uint8_t robot, const Ears& hears, double written) {
+    graph.take(robot,
+               {.id = ValueId{.source = robot, .sequence = ++sequence}, .part = {}, .content = {}},
+               {.hears = hears}, written);
+  };
+  const auto is_first_on = [&](std::size_t link) {
+    return std::ranges::any_of(graph.to_send({link}, 10).news, [](const Item& item) {
+      return std::get<ValueId>(item.id).source == 3;
+    });
+  };
+  graph.set_heard({0}, {{2, {.cost = 0, .link = 0}}, {3, {}}}, 0);
+  graph.set_heard({1}, {{2, {.cost = 6, .link = 1}}}, 0);
+  say(2, {{1, {.cost = 0, .link = 0}}}, 0);
+  say(3, {{1, {}}}, 0);
+  EXPECT_TRUE(is_first_on(0));
+  EXPECT_FALSE(is_first_on(1));
+  graph.set_heard({0}, {{3, {}}}, 10);
+  EXPECT_EQ(graph.ways().at(2).link, 1);
+  EXPECT_FALSE(is_first_on(0));
+  EXPECT_TRUE(is_first_on(1));
+}
+
 TEST(Graph, ARobotThatIsReplacedTakesTheDoubtsAboutItsLinksWithIt) {
-  Graph graph{{.number = 1, .id = {}, .name = ""}};
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
   graph.set_heard({0}, {{3, {}}}, 0);
   std::uint16_t sequence = 0;
   const auto say = [&](std::uint8_t robot, const Ears& hears) {
