@@ -104,9 +104,11 @@ mission flies. Most of a behavior's other ports read a key of the platform by th
 The keys of the platform
 ------------------------
 
-==========================  ==========================  ============================================
+==========================  ==========================  ===============================================
 Key                         Type                        Is
-==========================  ==========================  ============================================
+==========================  ==========================  ===============================================
+``platform.spec``           ``marine.PlatformSpec``     What the vehicle is and can do: its speeds, how
+                                                        fast it turns, how deep it goes
 ``nav.position``            ``marine.LocalPosition2D``  Where the vehicle is, ``north`` and ``east``
 ``nav.geo_position``        ``marine.GeoPosition2D``    The same place, ``latitude`` and ``longitude``
 ``nav.depth``               ``float``                   How deep. Not on a surface vehicle
@@ -116,7 +118,7 @@ Key                         Type                        Is
 ``autopilot.engaged``       ``bool``                    It follows the mission's commands
 ``payload.active``          ``bool``                    The payload is on
 ``comms.connected``         ``bool``                    A link to an operator is up
-==========================  ==========================  ============================================
+==========================  ==========================  ===============================================
 
 A key fits a port of its own type only. The behaviors already read those they need, so most missions
 name few.
@@ -131,7 +133,7 @@ a key for it beside ``root``, with its type, as in ``blackboard: { found: int }`
 When a key has no value
 -----------------------
 
-A key of the platform is good for one second. When the platform has never reported it, or not for longer
+A key of the platform is good for one second, but ``platform.spec`` for good. When the platform has never reported it, or not for longer
 than that:
 
 - A port that needs a value **fails its node**. The Core prints ``input port 'depth' has no value``, with

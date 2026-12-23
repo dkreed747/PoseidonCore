@@ -38,6 +38,8 @@ positive down.
 | `marine.GeoPosition2D` | `latitude`, `longitude` | Degrees, WGS 84. What a mission is planned in, and what vehicles with different origins agree on |
 | `marine.Contact` | `id`, `position`, `course`, `speed` | Another vessel, as a detector reports it: the reporter's own number for it, a `marine.GeoPosition2D`, degrees true and m/s. Its age is the key's |
 | `marine.Velocity2D` | `north`, `east` | m/s over the ground |
+| `marine.PlatformSpec` | `type`, `min_speed`, `max_speed`, `yaw_rate`, `max_depth` | What the vehicle is and can do: see "What the vehicle can do" |
+| `marine.VehicleType` | `Unknown`, `Surface`, `Underwater` | `Unknown` is one that was left out |
 | `uuv.DepthBand` | `shallowest`, `deepest` | Metres, both ends included. One left out sets no limit |
 
 ```cpp
@@ -53,12 +55,13 @@ In<double> vehicle_depth{this, "vehicle_depth", "", Ref{"nav.depth"}};
 A plugin for a surface vehicle includes `marine/platform.hpp`, links `Poseidon::marine`
 (`find_package(PoseidonMarine)`) and takes `marine::platform()`, which has no depth.
 
-Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`,
+Services: `marine::spec()`, `nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`,
 `detector()` and `uuv::depth()`. `platform()` has all but `detector()`, as not every vehicle can see others: an Io
 that does adds it, `marine::platform() + marine::detector()`. Each has `.telemetry` and `.commands`.
 
 | Key | Type | Direction | Meaning |
 | --- | --- | --- | --- |
+| `platform.spec` | marine.PlatformSpec | up | What the vehicle is and can do |
 | `nav.position` | marine.LocalPosition2D | up | Where the vehicle is |
 | `nav.geo_position` | marine.GeoPosition2D | up | The same place on the Earth |
 | `nav.depth` | float | up | How deep it is. UUV only |
@@ -66,8 +69,6 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 | `nav.speed` | float | up | Speed over ground |
 | `nav.current` | marine.Velocity2D | up | How the water moves. A platform that cannot tell leaves it out |
 | `autopilot.engaged` | bool | up | The platform is following the setpoints |
-| `autopilot.min_speed` | float | up | The slowest the vehicle steers at, m/s through the water. 0: it turns on the spot |
-| `autopilot.turn_rate` | float | up | How fast it turns at that speed, degrees/s |
 | `engineering.battery` | float | up | Charge left, 0 to 1 |
 | `payload.active` | bool | up | The payload is on |
 | `comms.connected` | bool | up | A link to an operator is up |
@@ -77,8 +78,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 | `autopilot.depth` | float | down | How deep to be. UUV only |
 | `payload.enable` | bool | down | Turn the payload on |
 
-- Every key ages out after 1 s, but for `autopilot.min_speed` and `autopilot.turn_rate`, which
-  describe the vehicle: an Io may push them once. Silent telemetry reads as unset. A setpoint
+- Every key ages out after 1 s, but for `platform.spec`: an Io may push it once. Silent telemetry reads as unset. A setpoint
   nobody rewrites is released: see below.
 - The platform's Io sets the origin of the local frame and reports both positions.
   `marine::to_geo(origin, position)` converts, `marine::to_local(origin, place)` is the way back,
@@ -115,6 +115,27 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 
   It fails, with a fault, once the payload has been off, or silent, for `within` seconds (5 if
   left out), and the leg fails with it. To try the payload again first, put a `Retry` around it.
+
+### What the vehicle can do
+
+Its Io says it once, in `platform.spec`. Behaviors plan within it, so a mission says nothing about it.
+
+| Field | | What the behaviors do with it |
+| --- | --- | --- |
+| `type` | `Surface` or `Underwater` | Nothing yet. It is for other robots (#52) |
+| `min_speed` | m/s through the water. Slower, it does not steer. 0: it turns on the spot | Never go slower while they drive |
+| `max_speed` | m/s through the water | Never go faster, and correct for a current with the speed it really has. A faster `speed` is flown at this one, with one fault in a run: `a speed of 5 m/s is too fast: this vehicle goes 2 m/s at most` |
+| `yaw_rate` | radians/s, at most π: how fast it turns at `min_speed`, loaded and to both sides, rounded down | Slow down for a turn. Too low only costs time. Too high, and the vehicle can circle a waypoint forever, without a fault |
+| `max_depth` | Metres. Left out: it cannot dive, and the underwater behaviors refuse the specification | Fail on a deeper `depth`, before they command anything: `a depth of 60 m is too deep: this vehicle goes to 50 m at most` |
+
+```cpp
+ingest.push("platform.spec", marine::PlatformSpec{.type = marine::VehicleType::Underwater,
+                                                  .min_speed = 0.7, .max_speed = 2.5,
+                                                  .yaw_rate = 0.08, .max_depth = 200});
+```
+
+A field left out fails every behavior that reads it, with a fault that names it. Only the platform knows
+these numbers, so a mission that is too deep compiles, and fails where its first leg begins.
 
 ### What an Io must do while nobody commands
 
@@ -183,16 +204,16 @@ POSEIDON_PLUGINS=build/dev/plugins POSEIDON_TREES=demo/trees \
 ## How the behaviors steer
 
 `MoveToWaypoint`, `Drift` and `Loiter` fly a vehicle that turns on the spot and one that must move
-to turn, such as a torpedo, from what its platform reports. A mission says nothing about it.
+to turn, such as a torpedo, from its `platform.spec`.
 
-- **The turn.** `autopilot.min_speed` and `autopilot.turn_rate` give the tightest circle the vehicle
-  can fly: 0.7 m/s at 5 degrees/s is a radius of 8 m. A behavior slows down as far as the turn onto
-  its point needs, and never below `min_speed`. When the point is inside that circle, the vehicle
+- **The turn.** `min_speed` and `yaw_rate` give the tightest circle the vehicle can fly: 0.7 m/s at
+  0.0873 radians/s, which is 5 degrees/s, is a radius of 8 m. A behavior slows down as far as the turn
+  onto its point needs, and never below `min_speed`. When the point is inside that circle, the vehicle
   first drives straight on until it is not.
 - **The current.** A behavior heads up-current of its course by as much as `nav.current` sets it off.
   Without that key it takes still water: tracks curve, and a `Loiter` circle sits down-current.
 - **A circle in a current.** Down-current the vehicle must turn faster, so `Loiter` slows down until
-  `(speed + current)² / speed` is at most turn rate (in radians/s) × radius. Where no speed will do,
+  `(speed + current)² / speed` is at most yaw rate × radius. Where no speed will do,
   it reports one fault and flies as near to the circle as it can.
 - **Too strong a current.** Each behavior reports one fault in a run and drives on into it. Give it
   a `Timeout`.
@@ -225,7 +246,8 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 | `current` | `[0, 0]` | Ocean current `[north, east]`, m/s |
 | `max_speed`, `acceleration` | 2, 0.5 | m/s, m/s² |
 | `min_speed` | 0 | m/s through the water. Slower than this the vehicle neither turns nor dives, but it floats up when told to. A torpedo: 0.7 |
-| `turn_rate`, `dive_rate` | 10, 0.5 | degrees/s, m/s. `dive_rate` is underwater only |
+| `yaw_rate`, `dive_rate` | 0.1745, 0.5 | radians/s, m/s. The first is 10 degrees/s. `dive_rate` is underwater only |
+| `max_depth` | 100 | Metres. It goes no deeper, whatever it is told. Underwater only |
 | `rise_rate` | 0 | m/s. How fast it floats up while it is slower than `min_speed`, whatever depth it is told. A torpedo: 0.15. Underwater only |
 | `battery`, `battery_wh` | 1, 500 | Starting charge, capacity |
 | `hotel_w`, `payload_w`, `propulsion_w` | 20, 30, 100 | Watts. Propulsion is at 1 m/s and grows with speed cubed |
@@ -277,7 +299,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   nodes opens is missing. The refusal says which node and why.
 - `comms.connected` is true within 1 m of the surface, so always on a surface vehicle.
 - An unknown setting, a value of the wrong shape, a negative depth, rate, power or capacity, a
-  `turn_rate` of 0, a `min_speed` above `max_speed`, or a `battery` outside 0 to 1 fails at startup.
+  `yaw_rate` of 0 or above π, a `max_speed` of 0, a `min_speed` above `max_speed`, a `depth` of more than `max_depth`, or a `battery` outside 0 to 1 fails at startup.
 
 ### A target to detect
 
@@ -374,9 +396,8 @@ each declare a service. An Io is an input, an output or both.
   The Core should do this waiting, for every Io and for the keys the fallback tree reads: #70.
 - **Do what is safe for a command that nobody commands**, in `send`: see "What an Io must do while
   nobody commands". A throw there is a fault, and the other Ios still have their `send`.
-- **Report a turn that the vehicle always makes.** `autopilot.turn_rate` is what it reaches at
-  `autopilot.min_speed`, loaded and to both sides, rounded down. Too low only costs time. Too high,
-  and the vehicle can circle a waypoint forever, without a fault.
+- **Report what the vehicle always reaches** in `platform.spec`: see "What the vehicle can do". One Io
+  pushes the whole of it. Among several small Ios it is the autopilot's, or one of its own.
 - **One key, one Io.** The Core's world is the union of the keys of every Io that runs. Two Ios
   that declare the same key stop the Core at startup, so run `sim` or the adapter, not both.
 - **A key no Io declares is said at startup**, with the node ports that default to it:

@@ -90,8 +90,14 @@ It says                                         Do
                                                 target is too far
 ``a radius of 5 m is too tight``                Give ``Loiter`` at least the ``radius`` that the line
                                                 says the vehicle needs
+``a depth of 60 m is too deep``                 The line says how deep this vehicle goes: give the
+                                                behavior a ``depth`` of no more. In the simulator it is the
+                                                setting ``max_depth``, 100 if left out
+``a speed of 5 m/s is too fast``                A warning. The vehicle drives at its top speed, which the
+                                                line says
 ``the vehicle cannot turn tight enough``        A warning. Give ``Loiter`` a larger ``radius``
-``the current is too strong``                   A warning. Give the behavior more ``speed``
+``the current is too strong``                   A warning. Give the behavior more ``speed``, up to the
+                                                top speed of the vehicle: no more than that helps
 ==============================================  ====================================================
 
 Without a fault, a node has just said no: a check that did not hold, or a ``Timeout``. The Core does not
