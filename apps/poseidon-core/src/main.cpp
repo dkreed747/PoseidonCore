@@ -805,10 +805,7 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
 std::atomic<bool> g_ended{false};
 static_assert(std::atomic<bool>::is_always_lock_free, "a signal handler may only set a lock-free");
 
-void serve(const Registry& loaded, const Library& library,
-           const std::map<std::string, std::string>& refused_files, const Config& config,
-           const std::string& path) {
-  const Registry registry = chosen(loaded, config);
+Identity identity_of(const Config& config) {
   Identity identity;
   for (const auto& [setting_name, field] :
        {std::pair{"id", &identity.id}, {"name", &identity.name}}) {
@@ -819,6 +816,25 @@ void serve(const Registry& loaded, const Library& library,
     }
     *field = setting<std::string>(*found, Type::String);
   }
+  return identity;
+}
+
+void say_whether_behind(bool behind, Engine& engine) {
+  const std::string what =
+      behind ? "cannot write in the 'state' folder, or not in time. The Core keeps trying: until "
+               "it can, a restart may not know what flew, and other robots may not notice it"
+             : "the 'state' folder is up to date again";
+  std::cerr << what << '\n';
+  if (behind) {
+    engine.fault(what);
+  }
+}
+
+void serve(const Registry& loaded, const Library& library,
+           const std::map<std::string, std::string>& refused_files, const Config& config,
+           const std::string& path) {
+  const Registry registry = chosen(loaded, config);
+  const Identity identity = identity_of(config);
   std::vector<Event> happened;
   Watchdog watchdog{config};
   Engine engine{
@@ -883,15 +899,7 @@ void serve(const Registry& loaded, const Library& library,
     put_on_record();
     if (state.behind() != behind) {
       behind = !behind;
-      const std::string what =
-          behind
-              ? "cannot write in the 'state' folder, or not in time. The Core keeps trying: until "
-                "it can, a restart may not know what flew, and other robots may not notice it"
-              : "the 'state' folder is up to date again";
-      std::cerr << what << '\n';
-      if (behind) {
-        engine.fault(what);
-      }
+      say_whether_behind(behind, engine);
     }
     api.publish(now, happened, engine.world_in_order_of_declared_keys());
     if (std::exchange(started, true)) {
