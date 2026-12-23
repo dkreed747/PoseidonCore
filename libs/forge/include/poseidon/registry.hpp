@@ -23,7 +23,7 @@
 namespace poseidon {
 
 // Bumped on any change that breaks a built plugin. The Core refuses a plugin built for another.
-inline constexpr int kForgeAbi = 15;  // 15: links
+inline constexpr int kForgeAbi = 16;  // 16: shared keys
 
 struct NodeManifest {
   std::string name;  // the `type:` in a tree

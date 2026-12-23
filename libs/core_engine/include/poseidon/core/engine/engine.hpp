@@ -63,6 +63,14 @@ using Event = std::variant<StatusChanged, KeyWritten, Fault, PhaseChanged, Edite
 // Called once at the end of every tick, on the tick thread, so it must not block.
 using EventSink = std::function<void(double now, const std::vector<Event>& events)>;
 
+struct PeerValue {
+  Id source;
+  std::uint64_t arrival = 0;
+  std::shared_ptr<const Stored> value;
+  double age = 0;
+};
+using LastOfEachPeer = std::function<std::vector<PeerValue>(const PeerKey&)>;
+
 // How far a mission has come, in values that can be written to disk: what start needs to fly on
 // from there with new node objects, in this Core or after a restart.
 struct Progress {
@@ -131,6 +139,7 @@ class Engine final : public Ingest {
   // The longest a mission may run, in seconds, before it is stopped and has failed. The fallback
   // tree has no limit.
   void set_time_limit(double seconds) { time_limit_ = seconds; }
+  void set_peers(LastOfEachPeer peers) { peers_ = std::move(peers); }
   // Reports a problem of the caller's own, such as a tick that ran late, with the next tick's
   // events. It fails nothing.
   void fault(std::string what) { events_.emplace_back(Fault{.node = {}, .what = std::move(what)}); }
@@ -180,11 +189,19 @@ class Engine final : public Ingest {
   // The lowest node that has both in or below it.
   [[nodiscard]] std::size_t common(std::size_t one, std::size_t other) const;
   void write(std::size_t slot, Value value);
+  void follow_peers();
+  void hear_peers();
 
   Blackboard board_;
   EventSink sink_;
   std::mutex mutex_;
   std::map<std::string, Value, std::less<>> inbox_;  // guarded by mutex_
+  struct Followed {
+    Slot slot;
+    std::uint64_t arrival = 0;
+  };
+  LastOfEachPeer peers_;
+  std::map<PeerKey, Followed> followed_;
   Tree tree_;
   std::vector<Live> live_;  // parallel to tree_.nodes
   // By nodes that run, or have ended in this tick. Two may hold one key: a branch that came first

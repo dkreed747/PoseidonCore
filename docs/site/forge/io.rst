@@ -48,4 +48,6 @@ The keys it declares
 
 .. doxygenfunction:: poseidon::command
 
+.. doxygenfunction:: poseidon::shared
+
 .. doxygenstruct:: poseidon::Key

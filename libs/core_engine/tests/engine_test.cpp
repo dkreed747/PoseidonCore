@@ -272,7 +272,8 @@ Registry make_registry(Platform& platform) {
   add_composites(registry);
   registry.add(IoManifest{.name = "fake",
                           .description = "",
-                          .telemetry = {telemetry("example.pos", Type::Float, "metres", 0.25)},
+                          .telemetry = {telemetry("example.pos", Type::Float, "metres", 0.25),
+                                        shared(telemetry("example.shared", Type::Float, "", 0.25))},
                           .commands = {command("cmd.speed", Type::Float, "m/s", 0.25)},
                           .make = [&platform](Ingest& ingest, const Settings& /*settings*/) {
                             return std::make_unique<FakeIo>(ingest, platform);
@@ -1682,6 +1683,138 @@ TEST_F(EngineTest, CompilerRefusesAnIdUsedTwiceAndATreeTooDeep) {
   const auto tall = compile({.name = "deep", .keys = {}, .root = deep}, registry);
   ASSERT_FALSE(tall.has_value());
   EXPECT_EQ(tall.error().size(), 1);
+}
+
+struct PeersTest : EngineTest {
+  PeersTest() {
+    engine.set_peers([this](const PeerKey& wanted) {
+      asked.push_back(wanted.name());
+      return wanted.role == "scout" ? scouts : std::vector<PeerValue>{};
+    });
+  }
+  static PeerValue at(double pos, double age, std::uint8_t robot = 7) {
+    static std::uint64_t arrival = 0;
+    return {.source = Id{.bytes = {robot}},
+            .arrival = ++arrival,
+            .value = std::make_shared<const Stored>(Value{pos}),
+            .age = age};
+  }
+  static NodeDef chase(const std::string& role = "scout") {
+    return named(2, node("GoTo", {{"target", Ref{"peer." + role + ".example.shared"}}}));
+  }
+  static NodeDef watch() { return node("Sees", {{"pos", Ref{"peer.scout.example.shared"}}}); }
+  [[nodiscard]] std::string refusal(NodeDef root) const {
+    const auto tree = compile({.name = "test", .keys = {}, .root = std::move(root)}, registry);
+    return tree ? "" : tree.error().front();
+  }
+  std::vector<PeerValue> scouts;
+  std::vector<std::string> asked;
+};
+
+TEST_F(PeersTest, APortReadsTheNewestValueOfTheRobotsWithARole) {
+  scouts = {at(-5, 0.2, 7), at(5, 0.1, 8), at(-5, 0.15, 9)};
+  start(chase());
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.speed, 1);
+  EXPECT_EQ(asked, std::vector<std::string>{"peer.scout.example.shared"});
+  scouts[0] = at(-5, 0, 7);
+  tick();
+  EXPECT_EQ(platform.speed, -1);
+  EXPECT_TRUE(faults().empty());
+}
+
+TEST_F(PeersTest, AValueAgesByItsOwnAgeAndThenReadsAsNothing) {
+  start(watch());
+  EXPECT_EQ(tick(), Status::Failure);
+  scouts = {at(5, 0.25)};
+  start(watch());
+  EXPECT_EQ(tick(), Status::Success);
+  scouts[0].age = 0.26;
+  start(watch());
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_TRUE(faults().empty());
+}
+
+TEST_F(PeersTest, AValueIsGoneWithTheRoleOfItsRobot) {
+  scouts = {at(5, 0)};
+  start(node("Group", {}, {watch()}));
+  const auto last = [this] {
+    std::optional<Status> status;
+    for (const StatusChanged& changed : seen<StatusChanged>()) {
+      status = changed.node == 1 ? changed.status : status;
+    }
+    return status;
+  };
+  tick();
+  EXPECT_EQ(last(), Status::Success);
+  scouts.clear();
+  tick();
+  EXPECT_EQ(last(), Status::Failure);
+}
+
+TEST_F(PeersTest, ARobotOutOfReachFailsTheNodeThatNeedsItWithoutAFault) {
+  start(node("Fallback", {{"memory", false}}, {chase(), named(3, go_to(-5))}));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.speed, -1);
+  scouts = {at(5, 0)};
+  tick();
+  EXPECT_EQ(platform.speed, 1);
+  scouts[0].age = 1;
+  tick();
+  EXPECT_EQ(platform.speed, -1);
+  EXPECT_TRUE(std::ranges::all_of(faults(), [](const std::string& fault) {
+    return fault.contains(" stop ");
+  })) << testing::PrintToString(faults());
+}
+
+TEST_F(PeersTest, AValueIsNewOnce) {
+  scouts = {at(5, 0)};
+  start(chase());
+  tick();
+  scouts[0].age = 0.1;
+  tick();
+  const auto from_peers = [this] {
+    return std::ranges::count(seen<KeyWritten>(), "peer.scout.example.shared", &KeyWritten::key);
+  };
+  EXPECT_EQ(from_peers(), 1);
+  scouts = {at(5, 0)};
+  tick();
+  EXPECT_EQ(from_peers(), 2);
+}
+
+TEST_F(PeersTest, ALiveEditToAnotherRoleStartsTheActionAgain) {
+  scouts = {at(5, 0)};
+  start(named(1, node("Fallback", {}, {chase()})));
+  tick();
+  ASSERT_TRUE(engine.edit(compiled(named(1, node("Fallback", {}, {chase()})))));
+  EXPECT_TRUE(faults().empty());
+  ASSERT_TRUE(engine.edit(compiled(named(1, node("Fallback", {}, {chase("tender")})))));
+  tick();
+  EXPECT_EQ(faults().front(), "1 stop " + std::to_string(std::to_underlying(StopReason::Edited)));
+  EXPECT_FALSE(engine.active());
+}
+
+TEST_F(PeersTest, ASubtreeReadsAPeersKey) {
+  const Library library{
+      {"follow", {.name = "follow", .keys = {}, .root = node("Sequence", {}, {chase()})}}};
+  const auto whole =
+      expand({.name = "test", .keys = {}, .root = node("follow")}, library, registry);
+  ASSERT_TRUE(whole.has_value()) << whole.error().front();
+  EXPECT_TRUE(compile(*whole, registry).has_value());
+}
+
+TEST_F(PeersTest, TheCompilerRefusesWhatNoRobotCouldGive) {
+  const auto target = [](const std::string& key) { return node("GoTo", {{"target", Ref{key}}}); };
+  EXPECT_EQ(refusal(target("peer.scout.example.shared")), "");
+  EXPECT_TRUE(
+      refusal(target("peer.scout.example.pos"))
+          .ends_with("needs 'example.pos' of a robot with the role 'scout', and no Io shares it"));
+  EXPECT_TRUE(refusal(target("peer.scout.nowhere")).contains("needs 'nowhere' of a robot"));
+  EXPECT_TRUE(refusal(target("peer.a scout.example.shared")).contains("which nothing declares"));
+  EXPECT_TRUE(refusal(node("IsTrue", {{"flag", Ref{"peer.scout.example.shared"}}}))
+                  .contains("is a bool but key 'peer.scout.example.shared' is a float"));
+  EXPECT_TRUE(refusal(node("GoTo", {{"target", 1.0}, {"speed", Ref{"peer.scout.example.shared"}}}))
+                  .contains("cannot write 'example.shared' of another robot"));
 }
 
 TEST(EngineSettings, EachIoIsMadeWithTheSettingsFiledUnderItsName) {

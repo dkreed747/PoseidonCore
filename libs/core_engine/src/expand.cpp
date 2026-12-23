@@ -127,7 +127,8 @@ class Expander {
       const auto outer = ref == nullptr ? scope.end() : scope.find(ref->key);
       // A mission cannot name a subtree's own key, and a subtree cannot name a mission's.
       if (ref != nullptr && outer == scope.end() &&
-          (uses_.empty() ? ref->key.contains('#') : !world_.contains(ref->key))) {
+          (uses_.empty() ? ref->key.contains('#')
+                         : !world_.contains(ref->key) && !peer_key(ref->key))) {
         errors_.push_back(std::format("{}port '{}' needs key '{}', which {} does not have", where,
                                       port, ref->key,
                                       uses_.empty() ? "the mission" : "subtree " + uses_.back()));
@@ -292,6 +293,19 @@ std::string hex(std::string_view bytes) {
 bool is_name(const std::string& text) {
   static const std::regex kName{"[A-Za-z0-9_-]{1,64}"};
   return std::regex_match(text, kName);
+}
+std::optional<PeerKey> peer_key(std::string_view name) {
+  constexpr std::string_view kPeer = "peer.";
+  if (!name.starts_with(kPeer)) {
+    return std::nullopt;
+  }
+  name.remove_prefix(kPeer.size());
+  const std::size_t dot = name.find('.');
+  if (dot == std::string_view::npos || !is_name(std::string{name.substr(0, dot)})) {
+    return std::nullopt;
+  }
+  return PeerKey{.role = std::string{name.substr(0, dot)},
+                 .key = std::string{name.substr(dot + 1)}};
 }
 std::string_view tree_name(std::string_view key) { return key.substr(0, key.find('@')); }
 

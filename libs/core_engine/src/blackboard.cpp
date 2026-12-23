@@ -41,14 +41,13 @@ std::optional<std::size_t> Blackboard::find(std::string_view name) const {
   return found == index_.end() ? std::nullopt : std::optional{found->second};
 }
 
-Reading Blackboard::read(std::size_t index) const {
-  const Slot& slot = slots_.at(index);
-  Reading last{.key = &slot.key};
-  if (slot.value) {
-    last.age = now_ - slot.written;
-    last.tick = slot.tick;
-    if (last.age <= slot.key.max_age_s) {
-      last.stored = slot.value.get();
+Reading Slot::read(double now) const {
+  Reading last{.key = &key};
+  if (value) {
+    last.age = now - written;
+    last.tick = tick;
+    if (last.age <= key.max_age_s) {
+      last.stored = value.get();
     }
   }
   return last;

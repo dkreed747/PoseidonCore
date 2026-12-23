@@ -144,6 +144,19 @@ namespace detail {
 POSEIDON_FORGE_EXPORT std::string no_value(const Port& port, const Reading& reading);
 }  // namespace detail
 
+// What a port throws that needs a value and has none. It fails the node with a fault, but for the
+// key of another robot: one that is out of reach is a normal case, and fails the node alone. A
+// Fallback above it then goes on with its next child.
+class POSEIDON_FORGE_EXPORT NoValue final : public std::runtime_error {
+ public:
+  NoValue(const Port& port, const Reading& reading)
+      : std::runtime_error{detail::no_value(port, reading)}, key_{reading.key} {}
+  [[nodiscard]] const Key* key() const { return key_; }
+
+ private:
+  const Key* key_;
+};
+
 // What a node can reach at any time, also while it is stopped: its input ports and the time. A
 // helper that only reads takes this one, so that on_stop can call it too.
 class ReadContext {
@@ -332,7 +345,7 @@ class In : detail::Fixed {
     if constexpr (detail::kIsOptional<T>) {
       return detail::kNothing<T>;
     } else {
-      throw std::runtime_error(detail::no_value(node_->ports_[index_], now));
+      throw NoValue{node_->ports_[index_], now};
     }
   }
 
