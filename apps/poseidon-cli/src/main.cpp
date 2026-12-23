@@ -132,7 +132,21 @@ struct Cli {
   template <class Reply, class Request>
   Reply call(const std::string& operation, const Request& request = {},
              std::chrono::milliseconds timeout = kEdit, bool hold_on = false) {
-    auto reply = client.call<Reply>(core() + operation, request, timeout, hold_on);
+    return accepted(client.call<Reply>(core() + operation, request, timeout, hold_on));
+  }
+  template <class Reply, class Request>
+  Reply call_once(const std::string& operation, Request request) {
+    *request.mutable_header() = client.header();
+    const auto answers =
+        client.get(core() + operation, request.SerializeAsString(), std::chrono::seconds{1});
+    Reply reply;
+    if (answers.empty() || !answers.front().ok || !reply.ParseFromString(answers.front().payload)) {
+      throw std::runtime_error("no answer");
+    }
+    return accepted(std::move(reply));
+  }
+  template <class Reply>
+  [[nodiscard]] Reply accepted(Reply reply) const {
     if (reply.header().code() != msg::RESULT_CODE_OK && reply.header().code() != allowed) {
       throw std::runtime_error(
           std::format("refused, {}: {}", word(reply.header().code()), reply.header().message()));
@@ -298,6 +312,10 @@ struct Sampling {
   std::vector<std::string> keys;
 };
 
+std::string age(const msg::KeyValue& sent) {
+  return std::format("{:.1f} s old", static_cast<double>(sent.age_ms()) / 1000);
+}
+
 struct Values {
   Values(Cli& core, const std::vector<std::string>& names) : cli{&core} {
     request.mutable_keys()->Assign(names.begin(), names.end());
@@ -306,9 +324,9 @@ struct Values {
   void learn() {
     const auto known = poseidon::triton::from_wire(
         cli->call<msg::ListTypesReply, msg::ListTypesRequest>("catalog/types").types());
+    listed = cli->call<msg::ListKeysReply, msg::ListKeysRequest>("catalog/keys");
     types.clear();
-    for (const msg::KeySpec& key :
-         cli->call<msg::ListKeysReply, msg::ListKeysRequest>("catalog/keys").keys()) {
+    for (const msg::KeySpec& key : listed.keys()) {
       if (auto type = poseidon::triton::from_wire(key.type(), known)) {
         types.emplace(key.name(), *std::move(type));
       }
@@ -324,13 +342,12 @@ struct Values {
     }
     return found->second;
   }
-  std::vector<msg::KeyValue> now() {
-    const auto reply =
-        cli->call<msg::ReadKeysReply, msg::ReadKeysRequest>("blackboard/read", request, kCommand);
+  msg::ReadKeysReply now() {
+    auto reply = cli->call_once<msg::ReadKeysReply>("blackboard/read", request);
     if (std::exchange(boot, reply.boot()) != reply.boot()) {
       learn();
     }
-    return {reply.values().begin(), reply.values().end()};
+    return reply;
   }
   [[nodiscard]] std::optional<Value> value(const msg::KeyValue& sent) const {
     if (!sent.has_value()) {
@@ -348,6 +365,7 @@ struct Values {
 
   Cli* cli;
   msg::ReadKeysRequest request;
+  msg::ListKeysReply listed;
   std::map<std::string, Type> types;
   std::uint32_t boot = 0;
 };
@@ -360,9 +378,13 @@ struct Watcher {
     next_look = Sampling::Clock::now() + every;
     std::string line = "values:";
     try {
-      for (const msg::KeyValue& sent : values->now()) {
+      const msg::ReadKeysReply now = values->now();
+      for (const msg::KeyValue& sent : now.values()) {
         const auto value = values->value(sent);
         line += std::format(" {}={}", sent.key(), value ? to_text(*value) : "?");
+        if (sent.age_ms() > 1000) {
+          line += std::format(" ({})", age(sent));
+        }
       }
     } catch (const std::runtime_error& error) {
       line += std::format(" {}", error.what());
@@ -795,8 +817,7 @@ int watch(Cli& cli, Args args) {
 
 int keys(Cli& cli, Args /*args*/) {
   const Values vehicle{cli, {}};
-  for (const msg::KeySpec& key :
-       cli.call<msg::ListKeysReply, msg::ListKeysRequest>("catalog/keys").keys()) {
+  for (const msg::KeySpec& key : vehicle.listed.keys()) {
     const auto type = vehicle.types.find(key.name());
     std::cout << std::format("{} {} {}  {}\n", word(key.role()), key.name(),
                              type == vehicle.types.end() ? "?" : type_name(type->second),
@@ -806,15 +827,15 @@ int keys(Cli& cli, Args /*args*/) {
 }
 
 int read(Cli& cli, Args args) {
-  Values values{cli, {args.begin(), args.end()}};
-  for (const msg::KeyValue& sent : values.now()) {
+  const Values values{cli, {args.begin(), args.end()}};
+  const auto now = cli.call<msg::ReadKeysReply>("blackboard/read", values.request, kCommand);
+  for (const msg::KeyValue& sent : now.values()) {
     const auto value = values.value(sent);
-    const std::string age = std::format("{:.1f} s old", static_cast<double>(sent.age_ms()) / 1000);
     if (value) {
-      std::cout << std::format("{}={}  {}\n", sent.key(), to_text(*value), age);
+      std::cout << std::format("{}={}  {}\n", sent.key(), to_text(*value), age(sent));
     } else {
       std::cout << sent.key() << " has no value"
-                << (sent.has_age_ms() ? ": the last is " + age : "") << '\n';
+                << (sent.has_age_ms() ? ": the last is " + age(sent) : "") << '\n';
     }
   }
   return 0;

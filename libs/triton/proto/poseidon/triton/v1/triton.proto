@@ -201,8 +201,9 @@ message KeySpec {
   TypeRef type = 2;
   KeyRole role = 3;
   string description = 4;
-  double max_age_s = 5;  // how long a value holds after it was written. Infinity: until the next
-  bool shared = 6;       // the other robots of the team get its values
+  // How long a value holds after it was written. Left out: until the next.
+  optional uint64 max_age_ms = 5;
+  bool shared = 6;  // the other robots of the team get its values
 }
 message ListKeysReply {
   ReplyHeader header = 1;
@@ -399,7 +400,7 @@ message ReadKeysRequest {
 message KeyValue {
   string key = 1;
   // By the key's type in catalog/keys. Left out: the key has no value now, and a node would find
-  // none either. It never had one, the last is older than `max_age_s`, or nobody gives that
+  // none either. It never had one, the last is older than `max_age_ms`, or nobody gives that
   // command. That is not the same as a value that holds nothing, an empty optional.
   Value value = 2;
   // Since it was last written, up to that tick, also if that value is too old by now. Left out: it

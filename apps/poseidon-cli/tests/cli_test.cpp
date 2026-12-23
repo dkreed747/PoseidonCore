@@ -194,6 +194,32 @@ TEST_F(CliTest, WatchesKeysBesideTheTreeAtTheRateItIsGiven) {
   EXPECT_LE(lines, 11) << watched;
 }
 
+TEST_F(CliTest, TellsTheAgeOfAValueThatNothingWritesAnyMore) {
+  await("state", "idle");
+  core.reset();
+  setenv("POSEIDON_TREES", CLI_DIR "/count", 1);
+  core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5", CLI_DIR "/count/plugins");
+  await("state", "idle");
+  const std::string watched = poseidon("watch count.first & sleep 5; kill $!; wait $!").second;
+  EXPECT_TRUE(std::regex_search(watched, std::regex{"count.first=7 \\([2-9].[0-9] s old\\)\n"}))
+      << watched;
+}
+
+TEST_F(CliTest, AFrozenCoreHoldsUpTheValuesNoLongerThanOneTry) {
+  await("state", "idle");
+  auto watcher = std::async(std::launch::async, poseidon,
+                            "watch --every=0.5 nav.depth & sleep 9; kill $!; wait $!");
+  std::this_thread::sleep_for(std::chrono::seconds{2});
+  kill(core->pid, SIGSTOP);
+  std::this_thread::sleep_for(std::chrono::seconds{4});
+  kill(core->pid, SIGCONT);
+  const std::string watched = watcher.get().second;
+  EXPECT_TRUE(std::regex_search(
+      watched, std::regex{"values: nav.depth=0.0\n(values: no answer\n){2,5}"
+                          "(summary: [^\n]*\n|fault: [^\n]*\n)*values: nav.depth=0.0\n"}))
+      << watched;
+}
+
 TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
   take();
   auto watcher = std::async(std::launch::async, poseidon, "start 3 --watch");

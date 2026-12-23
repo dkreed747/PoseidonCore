@@ -119,6 +119,7 @@ them beside the tree, name them to ``watch``. Ctrl-C ends it, and the mission fl
    poseidon watch nav.geo_position engineering.battery
 
 It prints them once a second. ``--every=5`` in front of the names makes that every five seconds.
+A value older than a second has its age behind it.
 
 Change a leg in flight
 ----------------------

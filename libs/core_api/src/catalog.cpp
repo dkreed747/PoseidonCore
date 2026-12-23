@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <regex>
@@ -103,7 +104,9 @@ void Catalog::keys(const msg::ListKeysRequest& /*request*/, msg::ListKeysReply& 
     listed.set_role(declared.role == Slot::Role::Command ? msg::KEY_ROLE_COMMAND
                                                          : msg::KEY_ROLE_TELEMETRY);
     listed.set_description(key.description);
-    listed.set_max_age_s(key.max_age_s);
+    if (const double most = std::ceil(key.max_age_s * 1000); most < 0x1p63) {
+      listed.set_max_age_ms(static_cast<std::uint64_t>(most));
+    }
     listed.set_shared(key.shared);
   }
 }

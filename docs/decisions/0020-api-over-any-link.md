@@ -109,8 +109,10 @@ The team trusts its network and signs nothing yet (#56). The mesh makes that tru
 
 | Operation | Bytes | Takes |
 | --- | --- | --- |
-| Stop, start, state, a small key | one frame | 2.6 s |
+| Stop, start, state | one frame | 2.6 s |
 | A start in Triton's own form, with a 32-byte hash and two UUIDs | 72, three frames | 7.7 s |
+| Read a key in Triton's own form, such as the battery or the position | 41 or 38, and back 44 or 56, two frames each way | 5.1 s |
+| Read all 17 keys of the demo | 20, and back 516, 17 frames | 43.5 s back |
 | Save a 64 KiB mission | 65,536 | 87 min |
 
 An operator waits for the answer too. With three robots taking turns that is up to about 20 s, and

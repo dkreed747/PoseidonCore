@@ -2,7 +2,6 @@
 
 #include <chrono>
 #include <cmath>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -95,9 +94,9 @@ TEST_F(ValuesTest, GivesEveryKeyInTheOrderOfTheCatalog) {
   EXPECT_EQ(listed.keys(0).type().name(), "example.Point");
   EXPECT_EQ(listed.keys(0).role(), msg::KEY_ROLE_TELEMETRY);
   EXPECT_EQ(listed.keys(0).description(), "Where");
-  EXPECT_EQ(listed.keys(0).max_age_s(), 1.5);
+  EXPECT_EQ(listed.keys(0).max_age_ms(), 1500);
   EXPECT_TRUE(listed.keys(0).shared());
-  EXPECT_EQ(listed.keys(1).max_age_s(), std::numeric_limits<double>::infinity());
+  EXPECT_FALSE(listed.keys(1).has_max_age_ms());
   EXPECT_FALSE(listed.keys(1).shared());
   EXPECT_EQ(listed.keys(3).name(), "example.speed");
   EXPECT_EQ(listed.keys(3).role(), msg::KEY_ROLE_COMMAND);

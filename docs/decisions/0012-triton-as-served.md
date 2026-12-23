@@ -63,6 +63,11 @@ sequenceDiagram
 | 23 | The Core remembers its last replies to `tree/edit`, `library/save`, `library/delete`, `library/clean`, `execution/start` and `authority/control` that were no refusal, by principal, request ID and key: 64 and 1 MiB at most. Not to `execution/stop`: to stop again is the safe side | A retry after a lost reply got `STALE_REVISION`, read again and applied the edit twice |
 | 24 | The test is two processes: `api_tests` spawns the Core and is its client, on `tcp/127.0.0.1:17447` with scouting off | The real binary and the real transport, with no container |
 
+## Revisit when
+
+- To ask for a value costs a slow link too much (row 27): one key is two frames of sound each way (ADR 0020), and a publication would save the way there.
+- Many clients watch one Core. With 20 that ask ten times a second, 5 of 2,000 requests got `BUSY`, the slowest answer took 4.7 ms, and no tick was late.
+
 ## Small calls, confirmed by Devon on Dec 22, 2026
 
 Of the rows above, this is **D** too:
