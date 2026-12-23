@@ -1,7 +1,10 @@
 #include <iostream>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "poseidon/registry.hpp"
+#include "poseidon/team.hpp"
 
 namespace {
 class Follow : public poseidon::Action {
@@ -14,6 +17,28 @@ class Follow : public poseidon::Action {
  private:
   poseidon::In<double> level_{this, "level", "What to set the valve to"};
   poseidon::Out<double> valve_{this, "valve", "", poseidon::Ref{"example.valve"}};
+};
+
+class RollCall : public poseidon::Action {
+ public:
+  poseidon::Status on_tick(poseidon::TickContext& ctx) override {
+    std::string all = "peers:";
+    for (const poseidon::team::Peer& peer : peers_(ctx)) {
+      all += " " + peer.name + (peer.role.empty() ? "" : " the " + peer.role);
+      all += peer.path && peer.direct ? " in reach" : " out of reach";
+      all += peer.mission == poseidon::team::MissionState::Running ? ", running" : ", not running";
+    }
+    if (all != said_) {
+      std::cout << all << '\n' << std::flush;
+    }
+    said_ = all;
+    return poseidon::Status::Running;
+  }
+
+ private:
+  poseidon::In<std::vector<poseidon::team::Peer>> peers_{this, "peers", "",
+                                                         poseidon::Ref{"team.peers"}};
+  std::string said_;
 };
 
 class Tank : public poseidon::Io {
@@ -37,6 +62,7 @@ class Tank : public poseidon::Io {
 
 POSEIDON_PLUGIN(registry) {
   registry.add<Follow>("Follow", "Holds the valve at a level.");
+  registry.add<RollCall>("RollCall", "Says who is in the team when that changes.");
   registry.add({.name = "tank",
                 .description = "Has a level of its own, and a valve.",
                 .telemetry = {poseidon::shared(

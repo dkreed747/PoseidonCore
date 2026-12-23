@@ -164,6 +164,10 @@ struct Config {
         links{std::exchange(ios["links"], {})} {
     ios.erase("core");
     ios.erase("links");
+    if (ios.contains(kTeamIo)) {
+      throw std::runtime_error(std::format(
+          "'{}' in the platform file is no Io to choose or set: the Core always runs it", kTeamIo));
+    }
     for (const auto& entry : core) {
       if (!std::ranges::contains(kCoreSettings | std::views::keys, entry.first)) {
         throw std::runtime_error("unknown core setting '" + entry.first + "'");
@@ -211,8 +215,21 @@ LastOfEachPeer peers_of(const Team& links) {
   };
 }
 
+team::MissionState state_of(Phase phase) {
+  switch (phase) {
+    case Phase::Idle:
+      return team::MissionState::Idle;
+    case Phase::Mission:
+      return team::MissionState::Running;
+    case Phase::Recovery:
+      return team::MissionState::Recovering;
+  }
+  std::unreachable();
+}
+
 void share(Team& links, const Engine& engine, const std::vector<Event>& happened) {
   links.tell_role(engine.role());
+  links.tell_mission(state_of(engine.mission().phase));
   for (const Event& event : happened) {
     if (const auto* written = std::get_if<KeyWritten>(&event)) {
       links.tell(written->key, *written->value);
@@ -260,7 +277,7 @@ Registry chosen(const Registry& loaded, const Config& config) {
     named.add(node);
   }
   for (const IoManifest& platform : loaded.ios()) {
-    if (config.ios.empty() || config.ios.contains(platform.name)) {
+    if (config.ios.empty() || config.ios.contains(platform.name) || platform.name == kTeamIo) {
       named.add(platform);
     } else {  // said aloud: a mounted adapter the file forgot would otherwise just not run
       std::cerr << "io " << platform.name
@@ -896,6 +913,7 @@ void serve(const Registry& loaded, const Library& library,
   watchdog.beat();  // from here a start that hangs, in a link or a fallback node, is ended
   Team links = team(registry, config, identity);
   engine.set_peers(peers_of(links));
+  engine.set_team([&links] { return links.peers(); });
   watchdog.beat();
   Aftermath after = recover(engine, api, state, fallback, wait, patience);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
@@ -971,6 +989,7 @@ int main(int argc, char** argv) {
     const Config config{paths.size() == 1 || paths.size() == 3 ? paths.back() : ""};
     Registry registry;
     add_composites(registry);
+    add_team(registry);
     const std::vector<std::string> refused = load_plugins(plugin_folder(config), registry);
     for (const std::string& error : refused) {
       std::cerr << "plugin refused: " << error << '\n';

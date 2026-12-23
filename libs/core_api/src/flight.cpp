@@ -6,6 +6,8 @@
 #include <string>
 #include <utility>
 
+#include "poseidon/core/api/reply.hpp"
+
 namespace poseidon::api {
 
 Flight::Flight(std::uint32_t boot, const Tree& fallback) : shapes_{Shape{}, shape_of(fallback)} {
@@ -25,8 +27,7 @@ Flight::Shape Flight::shape_of(const Tree& tree) {
 }
 
 void Flight::set_restart_note(std::string note, bool waits) {
-  std::ranges::replace_if(note, [](unsigned char byte) { return byte >= 0x80; }, '?');
-  restart_note_ = std::move(note);
+  restart_note_ = as_utf8(std::move(note));
   waits_ = waits;
 }
 
@@ -194,7 +195,7 @@ void Flight::note(const Event& event) {
   } else if (const auto* fault = std::get_if<Fault>(&event)) {
     msg::FaultRaised& raised = *batch_.add_events()->mutable_fault();
     raised.set_node(fault->node ? shapes_.at(told_).nodes.at(*fault->node).path : "");
-    raised.set_description(fault->what);
+    raised.set_description(as_utf8(fault->what));
     summary_.set_fault_count(summary_.fault_count() + 1);
   } else if (std::holds_alternative<Edited>(event)) {
     std::map<std::string, msg::NodeStatus> known;

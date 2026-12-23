@@ -124,7 +124,7 @@ Decided after a second prototype. None of it is built but row 32. Until #471 is,
 | # | Call | Decision |
 | --- | --- | --- |
 | 23 | What an author sees | **D** Peers are data that missions build on |
-| 24 | How | The key `team.peers`, a list of `team.Peer`: ID, name, role (ADR 0021), last heard, heard directly or through others, the path, mission state, who holds control. The path has `latency_s`, one way, and `throughput`, bytes/s of its slowest hop. Loss is counted in both |
+| 24 | How | The key `team.peers`, a list of `team.Peer`: ID, name, role (ADR 0021), last heard, heard directly or through others, the path, mission state, who holds control. The path has `latency_s`, one way, and `throughput`, bytes/s of its slowest hop. Loss is counted in both. Built so far: see "What a mission reads of its team" |
 | 25 | Out of range | **D** Normal. A peer that goes silent stays in the list with its age. It raises no fault and fails no mission. What the robot then does is up to the mission's author: some robots do not care about peers, a swarm may work to keep them. An author who wants a silent peer to fail the mission asks for it in a condition (ADR 0006) |
 | 26 | Last known position | An ordinary shared topic, since the Core knows no positions. A value past its age still reads as unset, unless the binding asks for the last known one. Then it comes with its age |
 | 27 | Branching on a peer | `PeerReachable`, a condition in `plugins/standard`: a peer by name or by role (ADR 0021), with a setting for "heard directly" |
@@ -163,7 +163,7 @@ replaced like any other:
 
 | Topic | Content |
 | --- | --- |
-| 0, the beacon | Mission state 1, holder 1, a check of the full ID 3, who it hears 2, half a byte for each cost: 15 at the most, 26 bytes with all headers. A robot numbered above 16 is added with 2 bytes, number and cost, and a frame that has one is split if it must be |
+| 0, the beacon | Mission state 1 (0 not said, 1 idle, 2 a mission runs, 3 its fallback tree flies), holder 1, a check of the full ID 3, who it hears 2, half a byte for each cost: 15 at the most, 26 bytes with all headers. A robot numbered above 16 is added with 2 bytes, number and cost, and a frame that has one is split if it must be |
 | 1, what it reads | 6 bytes for each topic: the two hashes |
 | 2, who it is | Full ID 16, a check of its authority file 4, the length of its name 1, the name, and the role to the end. The name has 1 to 64 bytes and the role up to 64, with no control character |
 | 3, its topics | 9 bytes each: number 1, hash of the name 4, hash of the type 2, weight 1, max age 1, coded as the time that a command is of use. A number is there once |
@@ -273,6 +273,21 @@ Later, with one neighbour that speaks each 0.5 s and made-up times on the way (#
 | Average the time itself | As calm with the rare late frames, but a single one 3 s late takes the cost two steps up, and the logarithm one | The logarithm |
 | Average its logarithm as a share of the wait for a turn | An average made with one wait is multiplied by the next. With 3 s on the way all along, and a robot that speaks each 5 s there for 30 s of each minute: 57 changes in 10 minutes | A fixed share, the 0.2 s of the first step, and the wait is added to the average: 0 changes |
 | Average the wait for a turn too | A robot that speaks each 5 s and is there for 30 s of each minute: 58 changes in 10 minutes, as each real one is walked in several steps | The wait is what the link states and no measure. It counts at once: 19 changes |
+
+## What a mission reads of its team
+
+Step 3 of the map (#50, #445): the key `team.peers`.
+
+| Question | Taken | Instead of |
+| --- | --- | --- |
+| Which robots are in it | Every one that has said who it is since this Core started, by number. Two with one number are left out, as nothing of either is read | Only those in reach: then a mission cannot tell a silent robot from none (row 25) |
+| Heard directly, and the way | Two fields. `direct`: this robot hears it itself. `path`: the best way, empty when there is none. A robot heard by sound may be reached faster through another | One field for both |
+| Last heard | `silent_s`, the age of the last word from it. Any frame of its own counts, and a beacon of it that another robot passes on, with the time that took. The list is written in every tick, so the age is right to a tick | A time of day, for which clocks would have to agree (row 17) |
+| Its ID, name and role | From topic 2, so as last heard directly on a link with room for them, and maybe old when `direct` is false. Its number is always there | Left out of the list until they are known |
+| Its mission state | Idle, running or recovering: what flies (ADR 0007), with the next frame after it changed. A number that this Core does not know reads as nothing | How the last mission ended. The byte has values left for it, when a reader comes |
+| The throughput of the path | Not built: a beacon says what a hop costs, and not how much it carries (#131) | A field that is empty for every robot further on |
+| Who holds control | Not built: an operator has no number yet | A field that is always empty |
+| How it gets to a tree | As the telemetry of an Io of the Core's own, `team`. So the compiler, the catalog of types and the defaults of ports know it as they know any key, and it is empty where no links are open | A fourth kind of key |
 
 ## Revisit when
 
