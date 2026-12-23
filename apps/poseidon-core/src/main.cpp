@@ -439,6 +439,7 @@ void report(Engine& engine, Api& api, const std::string& note, bool waits = fals
 struct Aftermath {
   Mission waiting;
   Mission idle;
+  bool counted = true;
   std::chrono::steady_clock::time_point flies_without_telemetry_at =
       std::chrono::steady_clock::time_point::max();
   // NOLINTNEXTLINE(readability-redundant-member-init)
@@ -446,6 +447,8 @@ struct Aftermath {
 };
 
 constexpr std::chrono::seconds kLongestWaitForTelemetry{10};
+constexpr const char* kUncounted =
+    ". This restart could not be counted: check the disk of the 'state' folder";
 
 std::string joined(const std::vector<std::string>& names) {
   std::string text;
@@ -475,7 +478,7 @@ Aftermath stay_idle(Engine& engine, Api& api, Mission left, std::string_view why
   return {.waiting = {}, .idle = std::move(left)};
 }
 
-Aftermath fall_back(Engine& engine, Api& api, const Mission& left) {
+Aftermath fall_back(Engine& engine, Api& api, const Mission& left, bool counted) {
   try {
     if (!engine.fall_back(left)) {
       return stay_idle(engine, api, left, "there is no fallback tree");
@@ -483,7 +486,9 @@ Aftermath fall_back(Engine& engine, Api& api, const Mission& left) {
   } catch (const std::exception& error) {
     return stay_idle(engine, api, left, error.what());
   }
-  report(engine, api, restart_note(left, "the fallback tree took over"));
+  report(
+      engine, api,
+      restart_note(left, std::string{"the fallback tree took over"} + (counted ? "" : kUncounted)));
   return {};
 }
 
@@ -491,7 +496,7 @@ void fall_back_once_it_has_telemetry(Engine& engine, Api& api, const Tree& fallb
                                      Aftermath& after) {
   const std::vector<std::string> missing = engine.required_telemetry_without_value(fallback);
   if (missing.empty() || std::chrono::steady_clock::now() >= after.flies_without_telemetry_at) {
-    after = fall_back(engine, api, Mission{after.waiting});
+    after = fall_back(engine, api, Mission{after.waiting}, after.counted);
   } else if (missing != after.telemetry_said_to_be_missing) {
     const bool waits = true;
     const std::string note = restart_note(
@@ -515,7 +520,7 @@ Aftermath recover(Engine& engine, Api& api, SavedState& state, const Tree& fallb
     return {};
   }
   if (left.restarts == SavedState::kLeftIdle) {
-    return stay_idle(engine, api, left, "an earlier start of the Core has said why");
+    return stay_idle(engine, api, left, "an earlier start left it idle, and its log says why");
   }
   ++left.restarts;
   if (wait) {
@@ -532,6 +537,7 @@ Aftermath recover(Engine& engine, Api& api, SavedState& state, const Tree& fallb
   Aftermath after{
       .waiting = left,
       .idle = {},
+      .counted = !state.behind(),
       .flies_without_telemetry_at = std::chrono::steady_clock::now() + kLongestWaitForTelemetry};
   fall_back_once_it_has_telemetry(engine, api, fallback, after);
   return after;

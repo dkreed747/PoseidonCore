@@ -1361,9 +1361,11 @@ struct RestartTest : ApiTest {
   }
   static constexpr const char* kTookOver =
       "a restart of the Core interrupted mission 'route': the fallback tree took over";
+  static constexpr const char* kUncounted =
+      ". This restart could not be counted: check the disk of the 'state' folder";
   static constexpr const char* kStillIdle =
-      "a restart of the Core interrupted mission 'route': an earlier start of the Core has said "
-      "why. The Core stays idle. Start a mission to fly again";
+      "a restart of the Core interrupted mission 'route': an earlier start left it idle, and its "
+      "log says why. The Core stays idle. Start a mission to fly again";
   Site site;
   std::unique_ptr<Core> next_core;
 };
@@ -1437,7 +1439,7 @@ TEST_F(RestartTest, FliesTheFallbackTreeWhileTheDiskHangs) {
   const std::string counted = "1 " + newest("route");
   HungDisk disk;
   EXPECT_TRUE(restart(core).fallback_active());
-  EXPECT_EQ(note(), kTookOver);
+  EXPECT_EQ(note(), std::string{kTookOver} + kUncounted);
   EXPECT_NE(recorded(), counted);
   disk.answer(counted + "\n");
 }
@@ -1447,7 +1449,7 @@ TEST_F(RestartTest, FliesTheFallbackTreeAtEachRestartWhileTheDiskRefusesTheCount
   const std::string draft = API_DIR "/state/saving.new";
   std::filesystem::create_directory(draft);
   EXPECT_TRUE(restart(core).fallback_active());
-  EXPECT_EQ(note(), kTookOver);
+  EXPECT_EQ(note(), std::string{kTookOver} + kUncounted);
   EXPECT_TRUE(restart(*next_core).fallback_active());
   EXPECT_EQ(recorded(), "0 " + newest("route"));
   std::filesystem::remove(draft);
