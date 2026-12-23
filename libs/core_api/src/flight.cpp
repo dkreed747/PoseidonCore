@@ -1,5 +1,6 @@
 #include "poseidon/core/api/flight.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <map>
 #include <string>
@@ -20,6 +21,14 @@ Flight::Shape Flight::shape_of(const Tree& tree) {
     shape.nodes.push_back({.path = node.path, .leaf = node.children.empty()});
   }
   return shape;
+}
+
+// Protobuf's reader refuses a whole reply for one string that is not UTF-8, and a damaged record or
+// what a plugin throws may be anything.
+void Flight::set_restart_note(std::string note, bool waits) {
+  std::ranges::replace_if(note, [](unsigned char byte) { return byte >= 0x80; }, '?');
+  restart_note_ = std::move(note);
+  waits_ = waits;
 }
 
 Taken Flight::apply(Engine& engine, Command command, const std::string& principal) {
@@ -86,7 +95,7 @@ Taken Flight::edit(Engine& engine, Edit& wanted) {
 }
 
 Taken Flight::stop(Engine& engine) {
-  const bool active = engine.active();
+  const bool active = engine.active() || std::exchange(waits_, false);
   engine.stop();
   return {.why = {}, .effect = active ? msg::OUTCOME_APPLIED : msg::OUTCOME_NO_EFFECT};
 }
@@ -113,6 +122,7 @@ void Flight::show(msg::GetMissionStateReply& reply) const {
     reply.set_role(shapes_[0].role);
   }
   reply.set_nodes_of_fallback(told_ == 1);
+  reply.set_restart_note(restart_note_);
   for (const Shown& node : shapes_.at(told_).nodes) {
     if (node.status != msg::NODE_STATUS_UNSPECIFIED) {
       msg::NodeStatusChanged& known = *reply.add_nodes();
@@ -138,6 +148,8 @@ void Flight::note(msg::MissionState state, msg::MissionCause cause) {
 // The end of the fallback tree changes no state on the wire: it stays FAILED.
 void Flight::note(const PhaseChanged& changed) {
   if (changed.to == Phase::Mission) {
+    restart_note_.clear();
+    waits_ = false;
     note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_COMMAND);
   } else if (changed.to == Phase::Recovery) {
     note(msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FAILED);

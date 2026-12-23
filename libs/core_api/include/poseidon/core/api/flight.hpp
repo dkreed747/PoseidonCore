@@ -54,6 +54,9 @@ class Flight {
   // `fallback` is the engine's fallback tree.
   Flight(std::uint32_t boot, const Tree& fallback);
 
+  // What a restart of the Core interrupted and what comes of it. `show` has it until a mission
+  // starts. `waits`: the fallback tree has yet to fly.
+  void set_restart_note(std::string note, bool waits);
   // Applies one command of that principal.
   Taken apply(Engine& engine, Command command, const std::string& principal);
   // A command has changed the mission since the last tick. The commands behind it wait for the
@@ -82,7 +85,7 @@ class Flight {
   static Shape shape_of(const Tree& tree);
   Taken start(Engine& engine, Start& wanted);
   Taken edit(Engine& engine, Edit& wanted);
-  static Taken stop(Engine& engine);
+  Taken stop(Engine& engine);
   // The library ID of the mission that flies, or 0.
   [[nodiscard]] std::uint32_t flying(const Engine& engine) const;
   void note(const Event& event);
@@ -95,6 +98,8 @@ class Flight {
   msg::Summary summary_;
   msg::ChangeEventBatch batch_;  // the events since the last tick
   std::string commander_;        // the principal whose command last changed the mission
+  std::string restart_note_;     // empty once a mission has started
+  bool waits_ = false;           // the fallback tree flies later, unless a stop comes first
   bool changed_ = false;
 };
 

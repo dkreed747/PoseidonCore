@@ -513,6 +513,10 @@ Api::Api(const Registry& registry, MissionLibrary& library, const Identity& iden
 
 Api::~Api() = default;
 
+void Api::set_restart_note(std::string note, bool waits) {
+  state_->tick.flight.set_restart_note(std::move(note), waits);
+}
+
 bool Api::apply(Engine& engine) { return state_->tick.apply(engine); }
 
 void Api::publish(double now, const std::vector<Event>& events) {
