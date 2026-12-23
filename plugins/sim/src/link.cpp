@@ -16,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <iostream>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -129,6 +130,12 @@ class Radio final : public poseidon::Link {
     } catch (...) {
       close(socket_);
       throw;
+    }
+    if (set_.range > 0 && std::isnan(place_now().latitude)) {
+      std::cerr << std::format(
+          "the link on {} has a 'range' but hears everybody: its vehicle's place comes only from a "
+          "'sim' with a 'geo_origin'\n",
+          set_.medium);
     }
     speaks_ = std::jthread{[this](const std::stop_token& stop) { speak(stop); }};
     hears_ = std::jthread{[this](const std::stop_token& stop) { listen(stop); }};

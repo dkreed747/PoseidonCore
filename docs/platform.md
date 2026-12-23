@@ -29,14 +29,29 @@ flowchart LR
 
 What every vehicle at sea has is declared once, by service, in
 `plugins/marine/include/marine/platform.hpp`. `plugins/uuv/include/uuv/platform.hpp` adds what only
-an underwater vehicle has: depth. Headings are degrees true, speeds are m/s, depth is metres,
-positive down.
+an underwater vehicle has: depth. Speeds are m/s, depth is metres, positive down.
+
+**A yaw and a course are radians, clockwise from true north, from 0 to 2π:** east is 1.571, south 3.142,
+west 4.712. Degrees × 0.017453 are radians. `marine::wrapped(angle)` brings any angle there, and
+`marine::shortest_turn(now, wanted)` is the short way round. Only latitude and longitude are degrees. A yaw
+beyond one turn, such as 90, is refused by the behaviors, `sim` and the HoloOcean bridge. A smaller number
+in degrees cannot be told from radians.
+
+What was in degrees has a new name, so that the old one is refused and not misread:
+
+| Before Dec 23, 2026, in degrees | Now, in radians |
+| --- | --- |
+| Keys `nav.heading`, `autopilot.heading` | `nav.yaw`, `autopilot.yaw` |
+| Key `autopilot.turn_rate`, degrees/s | `yaw_rate` in `platform.spec`, radians/s |
+| Ports `heading`, `heading_setpoint` of the behaviors | `vehicle_yaw`, `yaw_setpoint` |
+| Settings `heading`, `turn_rate` of `sim`, and `heading` in a HoloOcean world file | `yaw`, `yaw_rate` |
+| `course` of `marine.Contact` | `course`, optional. A plugin with the old type is refused at load |
 
 | Type | Fields | |
 | --- | --- | --- |
 | `marine.LocalPosition2D` | `north`, `east` | Metres from the origin of the platform's local frame. What a place near the vehicle is given in |
 | `marine.GeoPosition2D` | `latitude`, `longitude` | Degrees, WGS 84. What a mission is planned in, and what vehicles with different origins agree on |
-| `marine.Contact` | `id`, `position`, `course`, `speed` | Another vessel, as a detector reports it: the reporter's own number for it, a `marine.GeoPosition2D`, degrees true and m/s. Its age is the key's |
+| `marine.Contact` | `id`, `position`, `course`, `speed` | Another vessel, as a detector reports it: the reporter's own number for it, a `marine.GeoPosition2D`, radians and m/s over the ground. Its age is the key's. `course` and `speed` are optional: a vessel seen once has neither yet |
 | `marine.Velocity2D` | `north`, `east` | m/s over the ground |
 | `marine.PlatformSpec` | `type`, `min_speed`, `max_speed`, `yaw_rate`, `max_depth` | What the vehicle is and can do: see "What the vehicle can do" |
 | `marine.VehicleType` | `Unknown`, `Surface`, `Underwater` | `Unknown` is one that was left out |
@@ -65,7 +80,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 | `nav.position` | marine.LocalPosition2D | up | Where the vehicle is |
 | `nav.geo_position` | marine.GeoPosition2D | up | The same place on the Earth |
 | `nav.depth` | float | up | How deep it is. UUV only |
-| `nav.heading` | float | up | Degrees true, 0 to 360 |
+| `nav.yaw` | float | up | Where the vehicle points, radians |
 | `nav.speed` | float | up | Speed over ground |
 | `nav.current` | marine.Velocity2D | up | How the water moves. A platform that cannot tell leaves it out |
 | `autopilot.engaged` | bool | up | The platform is following the setpoints |
@@ -73,7 +88,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 | `payload.active` | bool | up | The payload is on |
 | `comms.connected` | bool | up | A link to an operator is up |
 | `detector.contact` | marine.Contact | up | The nearest vessel in sight. Only from an Io with a detector |
-| `autopilot.heading` | float | down | Which way to point |
+| `autopilot.yaw` | float | down | Where to point, radians |
 | `autopilot.speed` | float | down | Through the water |
 | `autopilot.depth` | float | down | How deep to be. UUV only |
 | `payload.enable` | bool | down | Turn the payload on |
@@ -149,14 +164,14 @@ chooses and says in its own document.
 | `autopilot.speed` | Stops the vehicle | Stop. It drifts with the water |
 | `payload.enable` | Turns the payload off | Off |
 | `autopilot.depth` | Goes to a depth that is safe | Surface |
-| `autopilot.heading` | Chooses | Hold the heading the vehicle has |
+| `autopilot.yaw` | Chooses | Hold the yaw the vehicle has |
 
 - In `send`, `commands.value_or("autopilot.speed", 0.0)` is the setpoint, or 0 while nobody commands
   it. `commands.get(key)` is null then, so it needs a test before each use.
 - Nobody commands a key 1 s after a flying tree last wrote it, and nobody commands any key from the
   first tick after a stop, or after a tree that ended with none to follow it.
 - A Core that ends in order calls `send` once more, with nobody commanding. One that is killed cannot.
-- In both, each command is safe on its own. A heading without a speed turns a vehicle whose
+- In both, each command is safe on its own. A yaw without a speed turns a vehicle whose
   `min_speed` is 0 on the spot, and a speed without a depth drives it at the surface.
 - In both, a setpoint that is not a finite number counts as not commanded.
 
@@ -242,7 +257,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 | --- | --- | --- |
 | `start`, `depth` | `{ north: 0, east: 0 }`, 0 | Where it is at first: a `marine.LocalPosition2D`, and metres. A field left out is 0. `depth` is underwater only |
 | `geo_origin` | none | A `marine.GeoPosition2D`: where on the Earth the local frame's zero is. Not a pole |
-| `heading` | 0 | Degrees true |
+| `yaw` | 0 | Where it points at first, radians, from -2π to 2π |
 | `current` | `[0, 0]` | Ocean current `[north, east]`, m/s |
 | `max_speed`, `acceleration` | 2, 0.5 | m/s, m/s² |
 | `min_speed` | 0 | m/s through the water. Slower than this the vehicle neither turns nor dives, but it floats up when told to. A torpedo: 0.7 |
@@ -270,6 +285,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 - `track` under `core:` lists the telemetry keys that `poseidon-core <mission.yaml> <track.csv>`
   records every tick: `track: [nav.position, nav.depth]`. A key is a number, a bool,
   written 0 or 1, or a struct of them with a column per field, at any depth: `nav.position.north`.
+  An optional field that holds nothing has an empty cell.
   A key's cells are empty while it has no value or one past its max age, and the Core
   names each key that had none in the whole flight. Without `track` the
   track has the time and the running behavior only, the Core says so, and `demo/plot.py` has no
@@ -331,6 +347,9 @@ sim:
   Restart the Cores after their computer has slept: a Core's own clock may have stopped meanwhile.
 - Without `starts` a headless flight repeats exactly. With it, it does not.
 
+A contact may have no `course` or `speed`, though the simulator's always has both. Say what your
+behavior does then: `contact.speed.value_or(0)` takes a vessel that nobody has timed for one that lies still.
+
 A contact is a place on the Earth. A behavior of your own measures the way there from where the vehicle
 is, and never needs the origin of its frame:
 
@@ -371,7 +390,8 @@ links:
 - Links open in a Core that serves the API only. A headless flight leaves them closed, with
   `real_time` too.
 - `range` needs a `geo_origin` in the `sim` of every robot. One without it, or beside another platform
-  Io, does not say where it is: it hears everybody, and everybody hears it.
+  Io, does not say where it is: it hears everybody, and everybody hears it. A link with a `range` that
+  cannot work says so when it opens.
 - Containers share a volume: `deploy/compose.yaml` mounts one at `/var/lib/poseidon/links`, a folder of
   the image that its user can write in.
 - Robots that do not take turns never disturb each other, however many speak at once.
@@ -401,7 +421,7 @@ each declare a service. An Io is an input, an output or both.
 - **One key, one Io.** The Core's world is the union of the keys of every Io that runs. Two Ios
   that declare the same key stop the Core at startup, so run `sim` or the adapter, not both.
 - **A key no Io declares is said at startup**, with the node ports that default to it:
-  `warning: no Io declares 'nav.heading': LocalMoveToWaypoint.heading, GlobalMoveToWaypoint.heading`, and
+  `warning: no Io declares 'nav.yaw': LocalMoveToWaypoint.vehicle_yaw, GlobalMoveToWaypoint.vehicle_yaw`, and
   so on.
   A mission that leaves such a port unbound does not compile. One that binds it elsewhere flies.
 - **Another domain is another header**, outside Forge and the Core. Two plugins that describe a

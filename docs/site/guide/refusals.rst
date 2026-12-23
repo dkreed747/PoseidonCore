@@ -42,6 +42,10 @@ It says                                 Do
                                         now ``LocalMoveToWaypoint``, or ``GlobalMoveToWaypoint``
 ``no port``, ``is required``            One mistake often gives both: here ``dept`` for ``depth``
 ``field 'longitude' is required``       A place in degrees has both, ``latitude`` and ``longitude``
+``heading``, ``turn_rate``              Were in degrees. They are now ``yaw``, or ``vehicle_yaw`` for a
+                                        port, and ``yaw_rate``, in radians: multiply by 0.017453. A plugin
+                                        reads ``nav.yaw`` for ``nav.heading``
+``in radians``                          The number is in degrees: multiply by 0.017453
 ``not the float wanted``                Write a number, without a unit, or a key, with its ``$``
 ``which nothing declares``              Check the key's name in :doc:`ports`. The Core also says this when
                                         the platform has no such key
@@ -82,7 +86,7 @@ It says                                         Do
 ``input port 'depth' has no value``             The platform does not report the key: :doc:`ports`. For the
                                                 ``position`` of a ``Global`` node, the platform file has no
                                                 ``geo_origin``
-``cannot command key 'autopilot.heading'``      Two nodes give one command at once, and the line names
+``cannot command key 'autopilot.yaw'``          Two nodes give one command at once, and the line names
                                                 both: see ``Parallel`` in :doc:`composites`
 ``the mission ran past its time limit``         It took longer than the platform file's ``max_seconds``.
                                                 Often a ``Drift`` or ``Loiter`` has no ``Timeout``, steps
