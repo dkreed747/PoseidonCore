@@ -21,6 +21,7 @@ add_subdirectory(libs/forge)
 add_subdirectory(libs/core_engine)
 add_subdirectory(libs/core_yaml)
 add_subdirectory(libs/core_library)
+add_subdirectory(libs/core_team)
 add_subdirectory(libs/triton)
 add_subdirectory(libs/core_api)
 add_subdirectory(libs/triton_zenoh)
@@ -33,6 +34,13 @@ add_subdirectory(plugins/holoocean)
 add_subdirectory(plugins/behaviors)
 add_subdirectory(apps/poseidon-core)
 add_subdirectory(apps/poseidon-cli)
+
+# The image build has only the sources: docker/Dockerfile. Its apps have no tests that need demo/
+# either.
+if(NOT EXISTS ${PROJECT_SOURCE_DIR}/demo)
+  message(STATUS "No demo/: without the tests that need it, and without cmake/rules.cmake")
+  return()
+endif()
 
 # A reader writes subtrees of their own in demo/trees/, and no test may take them in: the tests
 # number the saved trees. Configures a copy of the repository that has one.

@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <vector>
@@ -17,9 +18,8 @@
 // Frames and units: metres in a local frame, headings in degrees true in [0, 360), speeds in m/s.
 namespace marine {
 
-// A place in the platform's local frame, in metres from its origin. Behaviors steer by it. A
-// mission file and the API call it `marine.LocalPosition2D`. A type is named for the domain, a key
-// for its service.
+// A place in the platform's local frame, in metres from its origin. A mission file and the API call
+// it `marine.LocalPosition2D`. A type is named for the domain, a key for its service.
 struct LocalPosition2D {
   double north = 0;
   double east = 0;
@@ -27,10 +27,12 @@ struct LocalPosition2D {
 };
 POSEIDON_STRUCT(LocalPosition2D, "marine.LocalPosition2D", north, east)
 
-// A place on the Earth, in degrees, WGS 84. North and east are positive.
+// A place on the Earth, in degrees, WGS 84. North and east are positive. What a mission is planned
+// in, and what robots tell each other. A field left out is no number, which every check of a place
+// refuses: as 0 it would be a real place, thousands of kilometres away.
 struct GeoPosition2D {
-  double latitude = 0;
-  double longitude = 0;
+  double latitude = std::numeric_limits<double>::quiet_NaN();
+  double longitude = std::numeric_limits<double>::quiet_NaN();
   bool operator==(const GeoPosition2D&) const = default;
 };
 POSEIDON_STRUCT(GeoPosition2D, "marine.GeoPosition2D", latitude, longitude)
@@ -95,6 +97,27 @@ struct Contact {
 };
 POSEIDON_STRUCT(Contact, "marine.Contact", id, position, course, speed)
 
+// Unknown is what an Io that forgets it reports, and the behaviors refuse it.
+enum class VehicleType : std::uint8_t { Unknown, Surface, Underwater };
+POSEIDON_ENUM(VehicleType, "marine.VehicleType", Unknown, Surface, Underwater)
+
+// What a vehicle is and what it can do, as its own platform says it. A behavior plans within it, so
+// one behavior and one mission fit every vehicle. A number left out is no number, which the
+// behaviors refuse: only the platform knows it.
+struct PlatformSpec {
+  VehicleType type = VehicleType::Unknown;
+  // Through the water, m/s. Slower than `min_speed` it does not steer. 0: it turns on the spot.
+  double min_speed = std::numeric_limits<double>::quiet_NaN();
+  double max_speed = std::numeric_limits<double>::quiet_NaN();
+  // How fast it always turns at `min_speed`, radians/s, rounded down. With `min_speed` it is the
+  // tightest circle that the vehicle can fly.
+  double yaw_rate = std::numeric_limits<double>::quiet_NaN();
+  std::optional<double> max_depth = std::nullopt;  // metres. Nothing: it cannot dive
+  bool operator==(const PlatformSpec&) const = default;
+};
+POSEIDON_STRUCT(PlatformSpec, "marine.PlatformSpec", type, min_speed, max_speed, yaw_rate,
+                max_depth)
+
 // How long a key of the domain stays in force, in seconds. A setpoint that a flying tree stops
 // writing holds that long, then nobody commands it. The Io then does what is safe, and what that
 // has to be stands with each service's commands below. Behaviors rely on it.
@@ -112,9 +135,16 @@ inline Keys operator+(Keys sum, const Keys& more) {
   return sum;
 }
 
-// The platform's Io sets the origin of the local frame and reports both positions. Behaviors use
-// the local one. One that cannot tell the current leaves it out, and behaviors then take still
-// water.
+// The vehicle's own specification. It does not age: an Io may report it once.
+inline Keys spec() {
+  return {.telemetry = {poseidon::telemetry("platform.spec", poseidon::type_of<PlatformSpec>(),
+                                            "What the vehicle is and what it can do")},
+          .commands = {}};
+}
+
+// The platform's Io sets the origin of the local frame and reports both positions. A
+// behavior reads the one that its mission's places are in. One that cannot tell the current leaves
+// it out, and behaviors then take still water.
 inline Keys nav() {
   return {.telemetry = {poseidon::telemetry("nav.position", poseidon::type_of<LocalPosition2D>(),
                                             "Where the vehicle is, metres north and east", kMaxAge),
@@ -130,20 +160,12 @@ inline Keys nav() {
 }
 
 // While nobody commands a speed, an Io stops the vehicle. What it does without a heading is its
-// choice. `min_speed` and `turn_rate` say what the vehicle can do: together they are the tightest
-// circle it can fly. They describe the vehicle, so they do not age: an Io may report them once.
+// choice.
 inline Keys autopilot() {
   return {
-      .telemetry =
-          {poseidon::telemetry(
-               "autopilot.engaged", poseidon::Type::Bool,
-               "The platform is following the setpoints. False: it took control or stopped",
-               kMaxAge),
-           poseidon::telemetry(
-               "autopilot.min_speed", poseidon::Type::Float,
-               "The slowest it steers at, m/s through the water. 0: it turns on the spot"),
-           poseidon::telemetry("autopilot.turn_rate", poseidon::Type::Float,
-                               "How fast it always turns at that speed, degrees/s. Rounded down")},
+      .telemetry = {poseidon::telemetry(
+          "autopilot.engaged", poseidon::Type::Bool,
+          "The platform is following the setpoints. False: it took control or stopped", kMaxAge)},
       .commands = {
           poseidon::command("autopilot.heading", poseidon::Type::Float, "Degrees true", kMaxAge),
           poseidon::command("autopilot.speed", poseidon::Type::Float,
@@ -180,6 +202,8 @@ inline Keys detector() {
 }
 
 // Every service that every vehicle has, for an Io that is the whole platform of a surface vehicle.
-inline Keys platform() { return nav() + autopilot() + engineering() + payload() + comms(); }
+inline Keys platform() {
+  return spec() + nav() + autopilot() + engineering() + payload() + comms();
+}
 
 }  // namespace marine

@@ -175,6 +175,52 @@ struct Drive : Action {
     ctx.fault(std::format("stopped at {:.1f}", commanded(ctx)));
   }
 };
+// Commands `to` in its tick number `first` and then in every `every`th, like a behavior that writes
+// when its setpoint changes. Ends in tick number `ends`. A new run goes on counting.
+struct Nudge : Action {
+  Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
+  In<double> to{this, "to", "m/s"};
+  In<int> first{this, "first", "", 1};
+  In<int> every{this, "every", "", 2};
+  In<int> ends{this, "ends", "", 0};
+  int ticks = 0;
+  Status on_tick(TickContext& ctx) override {
+    ++ticks;
+    if (ticks >= first(ctx) && (ticks - first(ctx)) % every(ctx) == 0) {
+      speed.set(ctx, to(ctx));
+    }
+    return ticks == ends(ctx) ? Status::Success : Status::Running;
+  }
+};
+// Commands 1 m/s in its first tick, and runs its child in every one.
+struct Lead : Decorator {
+  Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
+  bool led = false;
+  Status tick(TickContext& ctx) override {
+    if (!std::exchange(led, true)) {
+      speed.set(ctx, 1);
+    }
+    return ctx.tick_child(0);
+  }
+};
+// Runs its child until the platform is further out than 0.15 metres. Then it commands 0 itself.
+struct Leash : Decorator {
+  Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
+  In<double> pos{this, "pos", "metres", Ref{"example.pos"}};
+  Status tick(TickContext& ctx) override {
+    if (pos(ctx) < 0.15) {
+      return ctx.tick_child(0);
+    }
+    speed.set(ctx, 0);
+    return Status::Running;
+  }
+};
+// True once the platform is further out than `limit`: stands for a battery that got low.
+struct Past : Condition {
+  In<double> limit{this, "limit", "metres"};
+  In<double> pos{this, "pos", "metres", Ref{"example.pos"}};
+  bool evaluate(TickContext& ctx) override { return pos(ctx) > limit(ctx); }
+};
 // Flies `lines` lines, one a tick, and reports each. The line it is on is its progress.
 struct Lines : Action {
   In<int> lines{this, "lines", ""};
@@ -241,6 +287,10 @@ Registry make_registry(Platform& platform) {
   registry.add<Clumsy>("Clumsy", "");
   registry.add<Drive>("Drive", "");
   registry.add<Survey>("Survey", "");
+  registry.add<Nudge>("Nudge", "");
+  registry.add<Lead>("Lead", "");
+  registry.add<Leash>("Leash", "");
+  registry.add<Past>("Past", "");
   registry.add<Lines>("Lines", "");
   registry.add<Raise>("Raise", "");
   registry.add<Twice>("Twice", "");
@@ -255,6 +305,9 @@ NodeDef node(std::string type, std::map<std::string, Binding, std::less<>> ports
 }
 NodeDef go_to(double target) { return node("GoTo", {{"target", target}}); }
 NodeDef fixed(std::string says) { return node("Fixed", {{"says", std::move(says)}}); }
+NodeDef nudge(double speed, std::int64_t first, std::int64_t every = 2) {
+  return node("Nudge", {{"to", speed}, {"first", first}, {"every", every}});
+}
 NodeDef lines(std::int64_t count) { return node("Lines", {{"lines", count}}); }
 // The node with an id, which is what lets a live edit know it again.
 NodeDef named(std::uint32_t name, NodeDef def) {
@@ -345,13 +398,25 @@ TEST_F(EngineTest, CompilerReportsEveryMistake) {
   const std::string errors = testing::PrintToString(tree.error());
   EXPECT_EQ(tree.error().size(), 12) << errors;
   for (const char* expected :
-       {"node 2 (Missing): unknown node type", "node 3 (Leg@59e152): no such revision",
+       {"node 3 (Missing): unknown node type", "node 4 (Leg@59e152): no such revision",
         "port 'target' is required", "needs key 'gps'", "cannot write telemetry key 'example.pos'",
         "key 'flag' is read but never written", "no port 'nope'"}) {
     EXPECT_TRUE(errors.contains(expected)) << expected;
   }
   EXPECT_FALSE(compile({.name = "shadow", .keys = {{"example.pos", Type::Float}}, .root = go_to(1)},
                        registry));
+}
+
+TEST_F(EngineTest, AnUnknownTypeIsAnsweredWithTheLongerNamesThatEndInIt) {
+  registry.add<GoTo>("FarGoTo", "");
+  const auto error = [this](const std::string& type) {
+    return compile({.name = "old", .keys = {}, .root = node(type)}, registry).error();
+  };
+  EXPECT_EQ(error("To"),
+            std::vector<std::string>{"node 1 (To): unknown node type. There is GoTo, FarGoTo"});
+  EXPECT_EQ(error("oTo"), std::vector<std::string>{"node 1 (oTo): unknown node type"});
+  EXPECT_EQ(error("Go"), std::vector<std::string>{"node 1 (Go): unknown node type"});
+  EXPECT_EQ(error(""), std::vector<std::string>{"node 1 (): unknown node type"});
 }
 
 TEST_F(EngineTest, CompilerFlattensDepthFirstAndResolvesPorts) {
@@ -573,12 +638,231 @@ TEST_F(EngineTest, ANodeCommandsAKeyOnceATickHoweverOftenItIsRun) {
   EXPECT_TRUE(faulted("command key 'cmd.speed' was written twice in one tick"));
 }
 
-// By the ID that a client sees, or by the place in the tree when a node has none.
+// By its path, which is what a client sees.
 TEST_F(EngineTest, ARefusedCommandNamesBothNodes) {
-  start(node("Parallel", {}, {named(7, node("Drive", {{"runs", true}})), go_to(5)}));
+  NodeDef use = named(7, node("Hurry", {}, {named(2, node("Drive", {{"runs", true}}))}));
+  use.subtree = true;
+  start(node("Parallel", {}, {use, go_to(5)}));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted(
-      "node 2 (GoTo) cannot command key 'cmd.speed': node 7 (Drive) commanded it in this tick"));
+      "node 9 (GoTo) cannot command key 'cmd.speed': node 7/2 (Drive) has it, and nodes that run "
+      "together cannot share a command"));
+}
+
+TEST_F(EngineTest, ARunningNodeKeepsItsCommandInTheTicksInWhichItWritesNothing) {
+  const NodeDef one = nudge(1, 1);
+  const NodeDef other = nudge(2, 2);
+  for (const auto& children : {std::vector{one, other}, std::vector{other, one}}) {
+    events.clear();
+    start(node("Parallel", {}, children));
+    EXPECT_EQ(tick(), Status::Running);
+    EXPECT_EQ(tick(), Status::Failure);
+    EXPECT_TRUE(faulted("cannot command key"));
+    EXPECT_EQ(platform.speed, 1.0);
+  }
+  // Under a composite that the engine does not know, the one listed first gets the key, and the
+  // node that had it is refused at its next write.
+  events.clear();
+  start(node("Group", {}, {other, one}));
+  tick();
+  tick();
+  EXPECT_FALSE(faulted("cannot command key"));
+  tick();
+  EXPECT_TRUE(faulted("cannot command key"));
+  EXPECT_EQ(platform.speed, 2.0);
+}
+
+TEST_F(EngineTest, ANodeKeepsItsCommandFromTheNodesBelowIt) {
+  start(node("Lead", {}, {nudge(2, 2)}));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_TRUE(faulted("cannot command key"));
+  EXPECT_EQ(platform.speed, 1.0);
+}
+
+TEST_F(EngineTest, ANodeLosesACommandThatIsTooOldToTheNextThatWritesIt) {
+  const NodeDef one = nudge(1, 1, 6);  // writes in ticks 1 and 7, and a command is good for 0.25 s
+  for (const auto& [first, taken] : {std::pair{3, false}, {5, true}}) {
+    const NodeDef other = nudge(2, first);
+    for (const auto& children : {std::vector{one, other}, std::vector{other, one}}) {
+      events.clear();
+      start(node("Parallel", {}, children));
+      for (int before = 1; before < first; ++before) {
+        EXPECT_EQ(tick(), Status::Running);
+      }
+      EXPECT_EQ(tick(), taken ? Status::Running : Status::Failure);
+      EXPECT_EQ(platform.speed, taken ? 2.0 : 1.0);
+      EXPECT_EQ(faulted("cannot command key"), !taken);
+      if (taken) {
+        EXPECT_EQ(tick(), Status::Running);
+        EXPECT_EQ(tick(), Status::Failure);  // now the other one has it
+        EXPECT_TRUE(faulted("cannot command key"));
+      }
+    }
+  }
+}
+
+TEST_F(EngineTest, ANodeThatWritesInEveryTickKeepsItsCommandPastTheMaxAge) {
+  start(node("Parallel", {}, {nudge(2, 7), nudge(1, 1, 1)}));
+  for (int before = 1; before < 7; ++before) {
+    EXPECT_EQ(tick(), Status::Running);
+  }
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_TRUE(faulted("cannot command key"));
+  EXPECT_EQ(platform.speed, 1.0);
+}
+
+TEST_F(EngineTest, ANodeThatEndedHasGivenItsCommandUpInTheNextTick) {
+  NodeDef again = nudge(1, 1, 100);  // ends in tick 1. Group runs it again, and it writes nothing
+  again.ports["ends"] = 1;
+  for (const NodeDef& ended : {node("Sequence", {}, {node("Drive", {{"runs", false}}), lines(9)}),
+                               node("Group", {}, {again})}) {
+    events.clear();
+    start(node("Parallel", {}, {ended, nudge(2, 2)}));
+    EXPECT_EQ(tick(), Status::Running);
+    EXPECT_EQ(tick(), Status::Running);
+    EXPECT_FALSE(faulted("cannot command key"));
+    EXPECT_EQ(platform.speed, 2.0);
+  }
+}
+
+TEST_F(EngineTest, ALiveEditLeavesACommandWithTheNodeThatHasIt) {
+  const NodeDef one = named(2, nudge(1, 1));
+  const NodeDef other = named(3, nudge(2, 2));
+  const auto together = [](std::vector<NodeDef> children) {
+    return named(1, node("Parallel", {}, std::move(children)));
+  };
+  start(together({one, other}));
+  tick();
+  ASSERT_TRUE(engine.edit(compiled(together({named(4, fixed("running")), other, one}))));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_TRUE(faulted("node 3 (Nudge) cannot command key 'cmd.speed': node 2 (Nudge) has it"));
+  // One that the edit takes out has nothing any more, nor has the running node now in its place.
+  const NodeDef idle = named(4, fixed("running"));
+  events.clear();
+  start(together({one, idle, other}));
+  tick();
+  ASSERT_TRUE(engine.edit(compiled(together({idle, other}))));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_FALSE(faulted("cannot command key"));
+  EXPECT_EQ(platform.speed, 2.0);
+}
+
+TEST_F(EngineTest, ALiveEditThatMovesAPortToAnotherKeyGivesTheCommandUp) {
+  const std::map<std::string, Type, std::less<>> keys{{"other", Type::Float}};
+  const auto led = [](std::map<std::string, Binding, std::less<>> ports) {
+    return named(1, node("Parallel", {},
+                         {named(2, node("Lead", std::move(ports), {named(3, fixed("running"))})),
+                          named(4, nudge(2, 2))}));
+  };
+  start(led({}), keys);
+  tick();
+  ASSERT_TRUE(engine.edit(compiled(led({{"speed", Ref{"other"}}}), keys)));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_FALSE(faulted("cannot command key"));
+  EXPECT_EQ(platform.speed, 2.0);
+}
+
+// Surveys at 1 m/s until the platform is too far out, in tick 3. Then the first branch takes over,
+// at 3 m/s, while the survey still runs.
+NodeDef survey_until_low() {
+  return node(
+      "Fallback", {{"memory", false}},
+      {node("Sequence", {{"memory", false}}, {node("Past", {{"limit", 0.15}}), nudge(3, 1)}),
+       go_to(5)});
+}
+
+TEST_F(EngineTest, ABranchThatPreemptsTakesTheCommandOver) {
+  start(survey_until_low());
+  tick();
+  tick();
+  EXPECT_EQ(platform.speed, 1.0);
+  EXPECT_EQ(faults(), std::vector<std::string>{});
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.speed, 3.0);
+  const std::string stopped =
+      std::format("4 stop {}", std::to_underlying(StopReason::Preempted));  // in this same tick
+  EXPECT_EQ(faults(), std::vector<std::string>{stopped});
+  tick();  // the new one writes nothing, and the stop of the old one took nothing away
+  EXPECT_EQ(platform.speed, 3.0);
+}
+
+TEST_F(EngineTest, ABranchThatEndsLeavesTheCommandWithTheNodeThatRunsOn) {
+  const NodeDef once = node("Drive", {{"runs", false}});  // writes in every tick, and ends
+  const NodeDef lost = node("Sequence", {}, {once, fixed("failure")});
+  for (const auto& [type, step] : {std::pair{"Sequence", once}, {"Fallback", lost}}) {
+    const auto behind = [&](std::vector<NodeDef> children) {
+      return node(type, {{"memory", false}},
+                  {step, node("Parallel", {{"failures", 1}}, std::move(children))});
+    };
+    for (const auto& children :
+         {std::vector{nudge(1, 1), nudge(2, 2)}, std::vector{nudge(2, 2), nudge(1, 1)}}) {
+      events.clear();
+      start(behind(children));
+      EXPECT_EQ(tick(), Status::Running);
+      EXPECT_FALSE(faulted("cannot command key"));
+      EXPECT_EQ(tick(), Status::Failure);
+      EXPECT_TRUE(faulted("cannot command key"));
+    }
+    // The age is that of the node's own command, not of the step's.
+    events.clear();
+    start(behind({nudge(1, 1, 100), nudge(2, 5)}));
+    for (int ticks = 0; ticks < 5; ++ticks) {
+      EXPECT_EQ(tick(), Status::Running);
+    }
+    EXPECT_FALSE(faulted("cannot command key"));
+    EXPECT_EQ(platform.speed, 2.0);
+  }
+}
+
+TEST_F(EngineTest, ANodeThatCommandsInsteadOfTickingItsChildTakesTheCommandOver) {
+  start(node("Leash", {}, {go_to(5)}));
+  tick();
+  tick();
+  EXPECT_EQ(platform.speed, 1.0);
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.speed, 0.0);
+  EXPECT_EQ(faults(), std::vector<std::string>{
+                          std::format("1 stop {}", std::to_underlying(StopReason::Preempted))});
+}
+
+TEST_F(EngineTest, ABranchThatPreemptsUnderAParallelLeavesNothingToASibling) {
+  platform.pos = 0;
+  start(node("Parallel", {}, {survey_until_low(), fixed("running")}));
+  for (int ticks = 0; ticks < 4; ++ticks) {
+    EXPECT_EQ(tick(), Status::Running);
+  }
+  EXPECT_EQ(platform.speed, 3.0);
+  for (const int first : {2, 3, 4}) {  // before the takeover, in its tick and after it
+    const NodeDef sibling = nudge(-2, first);
+    for (const auto& children :
+         {std::vector{survey_until_low(), sibling}, std::vector{sibling, survey_until_low()}}) {
+      engine.stop();
+      platform.pos = 0;
+      tick();  // so that the engine has the new place
+      events.clear();
+      start(node("Parallel", {}, children));
+      for (int before = 1; before < first; ++before) {
+        EXPECT_EQ(tick(), Status::Running);
+      }
+      EXPECT_EQ(tick(), Status::Failure);
+      EXPECT_TRUE(faulted("cannot command key"));
+      EXPECT_NE(platform.speed, -2.0);
+    }
+  }
+}
+
+// What expand makes of a use is a node like any other: it has its root's status, in every tick.
+TEST_F(EngineTest, ANodeThatUsesASubtreeEndsAsTheSubtreeDoes) {
+  for (const auto& [says, status] : {std::pair{"success", Status::Success},
+                                     {"failure", Status::Failure},
+                                     {"running", Status::Running}}) {
+    NodeDef use = node("Any", {}, {named(1, fixed(says))});
+    use.subtree = true;
+    engine.stop();
+    start(use);
+    EXPECT_EQ(tick(), status) << says;
+  }
 }
 
 TEST_F(EngineTest, EveryNodeSeesTheTicksOneTime) {
@@ -783,6 +1067,34 @@ TEST(Engine, AnIoThatThrowsWhileMakingItselfSafeIsAFaultAndTheNextIoIsStillSafe)
 
 // A use of a subtree that shows a node's own ports takes and refuses what the node does, in the
 // same words.
+TEST_F(EngineTest, TheSizeOfAMissionCountsItsPathsAndTheNamesOfItsKeys) {
+  // `body` below that many uses, one in the other, whose ids are as long as an id can be.
+  const auto refusal = [this](TreeDef body, int uses) {
+    Library library{{"0", std::move(body)}};
+    const auto use = [](int inner) { return named(kMaxId, node(std::to_string(inner))); };
+    for (int level = 1; level < uses; ++level) {
+      const std::string name = std::to_string(level);
+      library[name] = {.name = name, .keys = {}, .root = use(level - 1)};
+    }
+    const auto whole =
+        expand({.name = "test", .keys = {}, .root = use(uses - 1)}, library, registry);
+    return whole ? "" : whole.error().front();
+  };
+  const std::string full =
+      "the keys, ports and paths take more than 4 MiB with subtrees written out";
+  const TreeDef wide{.name = "0",
+                     .keys = {},
+                     .root = node("Sequence", {}, std::vector<NodeDef>(9000, node("Any")))};
+  EXPECT_EQ(refusal(wide, 1), "");
+  EXPECT_EQ(refusal(wide, 90), full);
+  TreeDef keyed{.name = "0", .keys = {}, .root = node("Any")};
+  for (int key = 0; key < 5000; ++key) {
+    keyed.keys.emplace(std::to_string(key), Type::Int);
+  }
+  EXPECT_EQ(refusal(keyed, 1), "");
+  EXPECT_EQ(refusal(keyed, 90), full);
+}
+
 TEST_F(EngineTest, ASubtreesPortTakesWhatANodesPortTakes) {
   const auto refusals = [this](const std::string& type, const auto& ports) {
     const std::map<std::string, Type, std::less<>> keys{{"flag", Type::Bool}};
@@ -790,11 +1102,11 @@ TEST_F(EngineTest, ASubtreesPortTakesWhatANodesPortTakes) {
                 .keys = {},
                 .root = node(type),
                 .interface = registry.find_node(type)->ports};
-    for (const Port& port : *use.interface) {
+    for (const Port& port : use.interface) {
       use.root.ports.emplace(port.name, Ref{port.name});
     }
     const auto tree = compile({.name = "test", .keys = keys, .root = node(type, ports)}, registry);
-    const auto whole = expand({.name = "test", .keys = keys, .root = node("Use", ports)},
+    const auto whole = expand({.name = "test", .keys = keys, .root = named(1, node("Use", ports))},
                               {{"Use", use}}, registry);
     return std::pair{tree ? "" : tree.error().front(), whole ? "" : whole.error().front()};
   };
@@ -814,8 +1126,8 @@ TEST_F(EngineTest, ASubtreesPortTakesWhatANodesPortTakes) {
            {"Sees",
             {{"pos", Ref{"flag"}}},
             "port 'pos' is a optional<float> but key 'flag' is a bool"}}) {
-    EXPECT_EQ(refusals(type, ports), (std::pair{std::format("node 0 ({}): {}", type, refusal),
-                                                std::format("node 0 (Use): {}", refusal)}));
+    EXPECT_EQ(refusals(type, ports), (std::pair{std::format("node 1 ({}): {}", type, refusal),
+                                                std::format("node 1 (Use): {}", refusal)}));
   }
   for (const auto& [type, ports, refusal] :
        std::vector<Case>{{"GoTo", {{"target", 5}, {"arrived", Ref{"flag"}}}, ""},
@@ -834,7 +1146,7 @@ TEST_F(EngineTest, APortsCheckRefusesALiteralAtCompileAndAKeysValueAtTheTick) {
   const auto far = compile({.name = "far", .keys = {}, .root = go_to(2000)}, registry);
   ASSERT_FALSE(far.has_value());
   EXPECT_EQ(far.error(),
-            std::vector<std::string>{"node 0 (GoTo): port 'target' must be within a kilometre"});
+            std::vector<std::string>{"node 1 (GoTo): port 'target' must be within a kilometre"});
   start(go_to(5));
   EXPECT_EQ(tick(), Status::Running);
   engine.push("example.pos", 5000.0);  // a navigation fix gone wild
@@ -850,9 +1162,9 @@ TEST_F(EngineTest, AnIntTooLargeForItsPortOrFieldIsRefusedAtCompile) {
   EXPECT_EQ(
       refused.error(),
       (std::vector<std::string>{
-          "node 0 (Survey): port 'lines' holds 99999999999, not an int from -2147483648 to "
+          "node 1 (Survey): port 'lines' holds 99999999999, not an int from -2147483648 to "
           "2147483647",
-          "node 0 (Survey): port 'plan' field 'passes' holds 256, not an int from 0 to 255"}));
+          "node 1 (Survey): port 'plan' field 'passes' holds 256, not an int from 0 to 255"}));
   start(node("Survey", {{"lines", 256}, {"plan", Record{{"passes", Value{255}}}}}));
   EXPECT_EQ(tick(), Status::Success);
 }

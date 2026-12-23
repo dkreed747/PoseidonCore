@@ -120,3 +120,9 @@ more for each hop.
 
 - An operator needs a large operation on a slow path badly enough to wait: offer it with its time.
 - Names must be proven, not just stated: signing (#56) costs a slow link 64 bytes or so for each command.
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+Of the rows above, this is **D** too:
+
+- Row 13: a holder that went silent and comes back has control as before, if nobody took it. Any request of its own renews the lease.

@@ -7,7 +7,7 @@ Picture, steps and wire: `plugins/holoocean/README.md`.
 | # | Decision | Why | Instead of |
 | --- | --- | --- | --- |
 | 1 | A Python bridge beside HoloOcean, a C++ Io in the Core, UDP between them | HoloOcean is Python on shared memory, on the GPU machine. The Core is in a container | Python embedded in the plugin ties the Core to the GPU machine. Docker Desktop gives a container no GPU |
-| 2 | One text datagram each way with the whole state | A lost one is replaced by the next, a restart needs no handshake, no new dependency | Zenoh or Protobuf: a library for eighteen fields. TCP: old setpoints queue behind a stall |
+| 2 | One text datagram each way with the whole state | A lost one is replaced by the next, a restart needs no handshake, no new dependency | Zenoh or Protobuf: a library for nineteen fields. TCP: old setpoints queue behind a stall |
 | 3 | The autopilot, the safe action when the Core is silent and the platform stop are in the bridge. The stop is typed there | They must work when the Core's process is dead, and no Core may undo a stop | A key or an API call, which go through the Core |
 | 4 | One bridge for all vehicles, each datagram names its own. A vehicle has its Core's name | HoloOcean takes one client per world. A second vehicle is one line in the world file and a second Core | |
 | 5 | `HoveringAUV` on its thrusters | It stops, turns on the spot and holds depth, which the behaviors ask for | `TorpedoAUV` must move to steer |
@@ -23,3 +23,11 @@ Picture, steps and wire: `plugins/holoocean/README.md`.
 | 13 | With several Cores listed, a command without `--core` is refused, also when one answers. With `--core` it asks for up to 5 s until that one answers | A stop meant for a robot out of reach must not stop another. A slow link connects after the others have answered | Take the only one that answers |
 | 14 | The routers are not linked | No coordination yet. Linking them is the Team milestone's (#50) | |
 | 15 | Each Core has a fallback tree with its own home | Both would come home to one point | One file: a fallback tree takes no arguments yet (#31) |
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+**D**, each one.
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| S1 | The HoloOcean bridge's JSON | `"start": [north, east, depth]` stays a list: the bridge is Python and reads no Forge type | A second reader of type descriptions for one field |

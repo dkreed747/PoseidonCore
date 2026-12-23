@@ -34,10 +34,13 @@ positive down.
 
 | Type | Fields | |
 | --- | --- | --- |
-| `marine.LocalPosition2D` | `north`, `east` | Metres from the origin of the platform's local frame. What behaviors steer by |
-| `marine.GeoPosition2D` | `latitude`, `longitude` | Degrees, WGS 84. What vehicles with different origins agree on |
+| `marine.LocalPosition2D` | `north`, `east` | Metres from the origin of the platform's local frame. What a place near the vehicle is given in |
+| `marine.GeoPosition2D` | `latitude`, `longitude` | Degrees, WGS 84. What a mission is planned in, and what vehicles with different origins agree on |
 | `marine.Contact` | `id`, `position`, `course`, `speed` | Another vessel, as a detector reports it: the reporter's own number for it, a `marine.GeoPosition2D`, degrees true and m/s. Its age is the key's |
 | `marine.Velocity2D` | `north`, `east` | m/s over the ground |
+| `marine.PlatformSpec` | `type`, `min_speed`, `max_speed`, `yaw_rate`, `max_depth` | What the vehicle is and can do: see "What the vehicle can do" |
+| `marine.VehicleType` | `Unknown`, `Surface`, `Underwater` | `Unknown` is one that was left out |
+| `uuv.DepthBand` | `shallowest`, `deepest` | Metres, both ends included. One left out sets no limit |
 
 ```cpp
 #include "uuv/platform.hpp"                 // CMake: find_package(PoseidonUuv REQUIRED), then
@@ -52,12 +55,13 @@ In<double> vehicle_depth{this, "vehicle_depth", "", Ref{"nav.depth"}};
 A plugin for a surface vehicle includes `marine/platform.hpp`, links `Poseidon::marine`
 (`find_package(PoseidonMarine)`) and takes `marine::platform()`, which has no depth.
 
-Services: `marine::nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`,
+Services: `marine::spec()`, `nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`,
 `detector()` and `uuv::depth()`. `platform()` has all but `detector()`, as not every vehicle can see others: an Io
 that does adds it, `marine::platform() + marine::detector()`. Each has `.telemetry` and `.commands`.
 
 | Key | Type | Direction | Meaning |
 | --- | --- | --- | --- |
+| `platform.spec` | marine.PlatformSpec | up | What the vehicle is and can do |
 | `nav.position` | marine.LocalPosition2D | up | Where the vehicle is |
 | `nav.geo_position` | marine.GeoPosition2D | up | The same place on the Earth |
 | `nav.depth` | float | up | How deep it is. UUV only |
@@ -65,8 +69,6 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 | `nav.speed` | float | up | Speed over ground |
 | `nav.current` | marine.Velocity2D | up | How the water moves. A platform that cannot tell leaves it out |
 | `autopilot.engaged` | bool | up | The platform is following the setpoints |
-| `autopilot.min_speed` | float | up | The slowest the vehicle steers at, m/s through the water. 0: it turns on the spot |
-| `autopilot.turn_rate` | float | up | How fast it turns at that speed, degrees/s |
 | `engineering.battery` | float | up | Charge left, 0 to 1 |
 | `payload.active` | bool | up | The payload is on |
 | `comms.connected` | bool | up | A link to an operator is up |
@@ -76,18 +78,27 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 | `autopilot.depth` | float | down | How deep to be. UUV only |
 | `payload.enable` | bool | down | Turn the payload on |
 
-- Every key ages out after 1 s, but for `autopilot.min_speed` and `autopilot.turn_rate`, which
-  describe the vehicle: an Io may push them once. Silent telemetry reads as unset. A setpoint
+- Every key ages out after 1 s, but for `platform.spec`: an Io may push it once. Silent telemetry reads as unset. A setpoint
   nobody rewrites is released: see below.
 - The platform's Io sets the origin of the local frame and reports both positions.
   `marine::to_geo(origin, position)` converts, `marine::to_local(origin, place)` is the way back,
   and the `geo_origin` setting of `sim` and `holoocean` is that origin. Without it they report no `nav.geo_position`, and a node that reads it fails.
+- A behavior that goes to a place comes in two: `GlobalMoveToWaypoint`, `GlobalDrift` and `GlobalLoiter`
+  take a latitude and longitude, `LocalMoveToWaypoint`, `LocalDrift` and `LocalLoiter` metres. They fly
+  alike, and this page writes `MoveToWaypoint`, `Drift` and `Loiter` for both. A Global one brings
+  vehicles with different origins to one place, and needs `nav.geo_position`:
+
+  ```yaml
+  type: GlobalMoveToWaypoint
+  ports: { target: { latitude: 41.5072, longitude: -71.2928 }, depth: 5 }
+  ```
 - The platform keeps the last word. It may ignore setpoints at any time and says so with
   `autopilot.engaged`. The Core cannot refuse.
 - There is always a way to stop the robot: the operator stops it at the platform, not through the
   tree. The platform halts, reports `autopilot.engaged = false`, and no setpoint moves it.
 - A mission reacts with the `PlatformReady` guard: it fails once the platform has taken control
   or the battery is down to the mission's `reserve`, and the Core flies the fallback tree.
+  `BatteryAboveReserve` asks about the battery alone, and `InsideDepthBand` about the depth.
 - A platform must also make itself safe when the Core goes silent. A dead Core calls no Io.
 - `RunPayload` holds the payload on for as long as it runs, and never finishes. So it goes in a
   `Parallel` that ends with the behavior that drives, whether that succeeds or fails, as on the
@@ -98,12 +109,33 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
   ports: { successes: 1, failures: 1 }
   children:
     - type: RunPayload  # first: a track and `poseidon state` name the one that started last
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports: { target: { north: 15, east: 73 }, depth: 5 }
   ```
 
   It fails, with a fault, once the payload has been off, or silent, for `within` seconds (5 if
   left out), and the leg fails with it. To try the payload again first, put a `Retry` around it.
+
+### What the vehicle can do
+
+Its Io says it once, in `platform.spec`. Behaviors plan within it, so a mission says nothing about it.
+
+| Field | | What the behaviors do with it |
+| --- | --- | --- |
+| `type` | `Surface` or `Underwater` | Nothing yet. It is for other robots (#52) |
+| `min_speed` | m/s through the water. Slower, it does not steer. 0: it turns on the spot | Never go slower while they drive |
+| `max_speed` | m/s through the water | Never go faster, and correct for a current with the speed it really has. A faster `speed` is flown at this one, with one fault in a run: `a speed of 5 m/s is too fast: this vehicle goes 2 m/s at most` |
+| `yaw_rate` | radians/s, at most π: how fast it turns at `min_speed`, loaded and to both sides, rounded down | Slow down for a turn. Too low only costs time. Too high, and the vehicle can circle a waypoint forever, without a fault |
+| `max_depth` | Metres. Left out: it cannot dive, and the underwater behaviors refuse the specification | Fail on a deeper `depth`, before they command anything: `a depth of 60 m is too deep: this vehicle goes to 50 m at most` |
+
+```cpp
+ingest.push("platform.spec", marine::PlatformSpec{.type = marine::VehicleType::Underwater,
+                                                  .min_speed = 0.7, .max_speed = 2.5,
+                                                  .yaw_rate = 0.08, .max_depth = 200});
+```
+
+A field left out fails every behavior that reads it, with a fault that names it. Only the platform knows
+these numbers, so a mission that is too deep compiles, and fails where its first leg begins.
 
 ### What an Io must do while nobody commands
 
@@ -156,7 +188,8 @@ POSEIDON_PLUGINS=build/dev/plugins POSEIDON_TREES=demo/trees \
   platform file has the last word. A path is refused, and so is a directory that is not there.
 - A directory for a vehicle of your own: mount it at `/opt/poseidon/lib/poseidon/<name>`, with every
   plugin the vehicle needs in it. Nothing is loaded from the default one then.
-- `RunPayload` and the decorators know no depth, so one build of them is in both directories.
+- `RunPayload`, `BatteryAboveReserve` and the decorators know no depth, so one build of them is in both
+  directories. `InsideDepthBand` is in the underwater one only.
 - One saved subtree serves both: its `depth` input is an `optional<float>` that it passes on. An
   underwater vehicle still refuses the mission that leaves it out, at the behavior that needs it.
 - The fallback tree leaves `depth` out too, or the Core does not start:
@@ -171,16 +204,16 @@ POSEIDON_PLUGINS=build/dev/plugins POSEIDON_TREES=demo/trees \
 ## How the behaviors steer
 
 `MoveToWaypoint`, `Drift` and `Loiter` fly a vehicle that turns on the spot and one that must move
-to turn, such as a torpedo, from what its platform reports. A mission says nothing about it.
+to turn, such as a torpedo, from its `platform.spec`.
 
-- **The turn.** `autopilot.min_speed` and `autopilot.turn_rate` give the tightest circle the vehicle
-  can fly: 0.7 m/s at 5 degrees/s is a radius of 8 m. A behavior slows down as far as the turn onto
-  its point needs, and never below `min_speed`. When the point is inside that circle, the vehicle
+- **The turn.** `min_speed` and `yaw_rate` give the tightest circle the vehicle can fly: 0.7 m/s at
+  0.0873 radians/s, which is 5 degrees/s, is a radius of 8 m. A behavior slows down as far as the turn
+  onto its point needs, and never below `min_speed`. When the point is inside that circle, the vehicle
   first drives straight on until it is not.
 - **The current.** A behavior heads up-current of its course by as much as `nav.current` sets it off.
   Without that key it takes still water: tracks curve, and a `Loiter` circle sits down-current.
 - **A circle in a current.** Down-current the vehicle must turn faster, so `Loiter` slows down until
-  `(speed + current)² / speed` is at most turn rate (in radians/s) × radius. Where no speed will do,
+  `(speed + current)² / speed` is at most yaw rate × radius. Where no speed will do,
   it reports one fault and flies as near to the circle as it can.
 - **Too strong a current.** Each behavior reports one fault in a run and drives on into it. Give it
   a `Timeout`.
@@ -189,9 +222,13 @@ to turn, such as a torpedo, from what its platform reports. A mission says nothi
 | --- | --- |
 | `MoveToWaypoint`, there but not yet at its depth | Circles through the target until it is. One that turns on the spot stops and waits |
 | `Drift` | Also drives until it is at its depth. Then its propeller is off, as on any vehicle. An area smaller than its turning circle it leaves by about the width of that circle |
-| `Loiter` on a circle tighter than its own | Fails: `a circle of 5 m is too tight: this vehicle needs 8.0 m to turn` |
+| `Loiter` on a circle tighter than its own | Fails: `a radius of 5 m is too tight: this vehicle needs at least 8.1 m to turn` |
 
 `MoveToWaypoint` is at its depth within its `radius` or 1 m, whichever is less.
+
+**To hold a place at depth on a torpedo, use `Loiter`.** A torpedo is slightly buoyant, so it comes up
+when it stops. `Drift` lets it rise and drives it down again, over and over. `Loiter` keeps it
+moving. When it starts from the center, the first turn may take it out past its circle.
 
 ## The simulator
 
@@ -209,7 +246,9 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 | `current` | `[0, 0]` | Ocean current `[north, east]`, m/s |
 | `max_speed`, `acceleration` | 2, 0.5 | m/s, m/s² |
 | `min_speed` | 0 | m/s through the water. Slower than this the vehicle neither turns nor dives, but it floats up when told to. A torpedo: 0.7 |
-| `turn_rate`, `dive_rate` | 10, 0.5 | degrees/s, m/s. `dive_rate` is underwater only |
+| `yaw_rate`, `dive_rate` | 0.1745, 0.5 | radians/s, m/s. The first is 10 degrees/s. `dive_rate` is underwater only |
+| `max_depth` | 100 | Metres. It goes no deeper, whatever it is told. Underwater only |
+| `rise_rate` | 0 | m/s. How fast it floats up while it is slower than `min_speed`, whatever depth it is told. A torpedo: 0.15. Underwater only |
 | `battery`, `battery_wh` | 1, 500 | Starting charge, capacity |
 | `hotel_w`, `payload_w`, `propulsion_w` | 20, 30, 100 | Watts. Propulsion is at 1 m/s and grows with speed cubed |
 | `stop_at` | 0 | Seconds: when the operator stops the vehicle. 0 is never |
@@ -248,15 +287,19 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   would otherwise leave a Core that answers nobody, a stop included.
 - `state` under `core:` is a folder, beside the file unless absolute, where the Core records the
   mission in flight. A Core that starts and finds the record was interrupted: it raises a fault,
-  names the mission in its log, and flies the fallback tree, or waits with `restart: idle`. It does
-  so for three restarts in a row. At the fourth it stays idle, and the log says so. To go on from
-  there, start a mission. A new mission begins the count again, and so do 10 s without a restart.
+  names the mission in its log and in `poseidon state`, and flies the fallback tree, or waits with
+  `restart: idle`. It does so for three restarts in a row. At the fourth it stays idle, and says why
+  in the same places, also after further restarts. To go on from there, start a mission. The count
+  begins again with a new mission, and once the Core has been up for an hour. Time switched off does
+  not count. The fallback tree flies once the count is on the disk. A slow disk delays it, and a
+  stop or a mission ends the wait. A disk that refuses the count, as a card that has become
+  read-only does, leaves the Core idle at the first restart.
   Without `state` the Core starts idle and remembers nothing.
 - A mission is refused while its fallback tree cannot be made, such as when a device that one of its
   nodes opens is missing. The refusal says which node and why.
 - `comms.connected` is true within 1 m of the surface, so always on a surface vehicle.
 - An unknown setting, a value of the wrong shape, a negative depth, rate, power or capacity, a
-  `turn_rate` of 0, a `min_speed` above `max_speed`, or a `battery` outside 0 to 1 fails at startup.
+  `yaw_rate` of 0 or above π, a `max_speed` of 0, a `min_speed` above `max_speed`, a `depth` of more than `max_depth`, or a `battery` outside 0 to 1 fails at startup.
 
 ### A target to detect
 
@@ -288,8 +331,8 @@ sim:
   Restart the Cores after their computer has slept: a Core's own clock may have stopped meanwhile.
 - Without `starts` a headless flight repeats exactly. With it, it does not.
 
-A contact is a place on the Earth, and behaviors steer by local positions. A behavior measures the way
-from where the vehicle is, and never needs the origin of its frame:
+A contact is a place on the Earth. A behavior of your own measures the way there from where the vehicle
+is, and never needs the origin of its frame:
 
 ```cpp
 In<marine::LocalPosition2D> position{this, "position", "", Ref{"nav.position"}};
@@ -299,6 +342,41 @@ const marine::LocalPosition2D here = position(ctx);
 const marine::LocalPosition2D way = marine::to_local(geo_position(ctx), contact.position);
 const marine::LocalPosition2D there{.north = here.north + way.north, .east = here.east + way.east};
 ```
+
+### Links to other robots
+
+`links` in the platform file names the ways to other robots, any number of them, each with a `type`
+from a plugin and that link's own settings. Trees never see them. `plugins/sim` has the type `sim`: a
+radio or a sound modem between the Cores of one machine. Two that share a `medium` hear each other.
+
+```yaml
+core: { number: 2 }   # with its id and name. From 1 to 254, another one for each robot
+links:
+  rf: { type: sim, medium: /tmp/rf, range: 1500 }
+  sound: { type: sim, medium: /tmp/sound, frame: 32, rate: 100, delay: 0.67, turns: 3, turn: 2 }
+```
+
+| Setting | Default | |
+| --- | --- | --- |
+| `medium` | Required | The whole path of a folder that the Cores share, made if it is not there. At most 85 characters. Who can write in it can speak as any robot, so give it a folder of its own that only the user of the Cores can write in |
+| `frame`, `rate` | 1400, 1e6 | The largest frame, bytes, and bit/s. Every frame takes as long as the largest |
+| `delay` | 0 | Seconds on the way. The next frame waits for it too, as it does where robots take turns |
+| `loss` | 0 | The share of frames that this robot misses, 0 to 1 |
+| `range` | 0 | Metres over the ground beyond which this robot hears nobody. 0 is no limit |
+| `turns`, `turn` | 1, 1 | How many robots take turns, and which one this is. Give all of a medium the same `turns`, `frame`, `rate`, `delay` and `every` |
+| `every` | 0.5 | The least time between two of its frames, seconds |
+
+- The Core says whom it hears: `link rf: hears robot 3`. That is all links do so far: beacons (#50) and
+  shared topics (#171) come next.
+- Links open in a Core that serves the API only. A headless flight leaves them closed, with
+  `real_time` too.
+- `range` needs a `geo_origin` in the `sim` of every robot. One without it, or beside another platform
+  Io, does not say where it is: it hears everybody, and everybody hears it.
+- Containers share a volume: `deploy/compose.yaml` mounts one at `/var/lib/poseidon/links`, a folder of
+  the image that its user can write in.
+- Robots that do not take turns never disturb each other, however many speak at once.
+
+To write one: `docs/site/guide/link.rst`.
 
 ## Plugging in another platform
 
@@ -318,18 +396,20 @@ each declare a service. An Io is an input, an output or both.
   The Core should do this waiting, for every Io and for the keys the fallback tree reads: #70.
 - **Do what is safe for a command that nobody commands**, in `send`: see "What an Io must do while
   nobody commands". A throw there is a fault, and the other Ios still have their `send`.
-- **Report a turn that the vehicle always makes.** `autopilot.turn_rate` is what it reaches at
-  `autopilot.min_speed`, loaded and to both sides, rounded down. Too low only costs time. Too high,
-  and the vehicle can circle a waypoint forever, without a fault.
+- **Report what the vehicle always reaches** in `platform.spec`: see "What the vehicle can do". One Io
+  pushes the whole of it. Among several small Ios it is the autopilot's, or one of its own.
 - **One key, one Io.** The Core's world is the union of the keys of every Io that runs. Two Ios
   that declare the same key stop the Core at startup, so run `sim` or the adapter, not both.
 - **A key no Io declares is said at startup**, with the node ports that default to it:
-  `warning: no Io declares 'nav.heading': MoveToWaypoint.heading, Drift.heading, Loiter.heading`.
+  `warning: no Io declares 'nav.heading': LocalMoveToWaypoint.heading, GlobalMoveToWaypoint.heading`, and
+  so on.
   A mission that leaves such a port unbound does not compile. One that binds it elsewhere flies.
 - **Another domain is another header**, outside Forge and the Core. Two plugins that describe a
-  type of the same name differently are refused at load, so a shared header is the easy way to
-  agree, not the only one. A domain as something the Core loads and checks is an open question:
-  #85.
+  type of the same name differently cannot both load, so a shared header is the easy way to agree,
+  not the only one. The second to load is refused, and the Core does not start: its log names both
+  files and the first field that differs. Libraries directly in the plugin folder load first, then
+  those in folders below it, each by path. A domain as something the Core loads and checks is an open
+  question: #85.
 - **A second vehicle is a second Core**, with its own platform Io and settings (ADR 0002, item
   8). In the simulator each Core has its own ocean. In HoloOcean every Core's adapter names a
   different agent in one shared world.

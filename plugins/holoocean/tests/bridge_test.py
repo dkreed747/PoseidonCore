@@ -380,7 +380,7 @@ class BridgeTest(unittest.TestCase):
         flight.run(1)
         for name, kind in ("auv0", TorpedoAUV), ("auv1", HoveringAUV):
             self.assertEqual(flight.telemetry(name)[9:],
-                             [kind.MIN_SPEED, kind.TURN_RATE, -0.1, 0.25])
+                             [kind.MIN_SPEED, kind.MAX_SPEED, kind.YAW_RATE, -0.1, 0.25])
 
     def test_turns_at_least_as_fast_as_it_tells(self):
         for kind in TorpedoAUV, HoveringAUV:
@@ -394,7 +394,7 @@ class BridgeTest(unittest.TestCase):
                     before = flight.telemetry()[3]
                     flight.run(2)
                     turned = abs(math.remainder(flight.telemetry()[3] - before, 360))
-                    self.assertGreaterEqual(turned / 2, kind.TURN_RATE)
+                    self.assertGreaterEqual(turned / 2, math.degrees(kind.YAW_RATE))
 
     def test_a_torpedo_makes_itself_safe_on_the_surface(self):
         def silence(flight):

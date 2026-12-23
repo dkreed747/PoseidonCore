@@ -4,13 +4,13 @@ tree: keys
 root:
   type: Sequence
   children:
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports:
         target: { north: 30 }  # a struct. The field left out, east, is 0
         depth: 0               # a number
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports:
         target: $nav.position  # a key: wherever the vehicle is, so it only dives
         depth: 5
-    - type: MoveToWaypoint
+    - type: LocalMoveToWaypoint
       ports: { target: { north: 30, east: 30 }, depth: 5, speed: 1.5 }

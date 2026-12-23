@@ -18,7 +18,7 @@ How it is written
 .. literalinclude:: ../../../demo/guide/unread.txt
    :language: none
 
-Nodes are counted from the top of the file, and the root is node 0. Here it is ``ports`` with an ``s``, a
+Each line of the answer begins with the line of the file. Here it is ``ports`` with an ``s``, a
 key that must be a whole port, and a node that does not say what it is.
 
 What the nodes take
@@ -37,8 +37,11 @@ What the nodes take
 It says                                 Do
 ======================================  ============================================================
 ``unknown node type``                   Check the spelling, capitals too. A subtree goes by the name in its
-                                        ``tree`` line, not by its file's, and the file ends in ``.yaml``
+                                        ``tree`` line, not by its file's, and the file ends in ``.yaml``.
+                                        After ``There is`` are types with a longer name: ``MoveToWaypoint`` is
+                                        now ``LocalMoveToWaypoint``, or ``GlobalMoveToWaypoint``
 ``no port``, ``is required``            One mistake often gives both: here ``dept`` for ``depth``
+``whose 'longitude' is from``           A place in degrees has both, ``latitude`` and ``longitude``
 ``not the float wanted``                Write a number, without a unit, or a key, with its ``$``
 ``which nothing declares``              Check the key's name in :doc:`ports`. The Core also says this when
                                         the platform has no such key
@@ -47,8 +50,9 @@ It says                                 Do
                                         none
 ======================================  ============================================================
 
-In these, a subtree counts as the nodes that it stands for. When a number does not lead you to the node,
-the type does.
+A node goes by its ``id``, which a file from ``poseidon get`` has. Without one it gets the next number above the
+largest in the file, from the top: in a file without any ``id`` the root is node 1. Node ``8/3`` is node 3 in the
+file of the subtree that node 8 uses.
 
 Others you may meet
 -------------------
@@ -63,7 +67,6 @@ It says                                         Do
 ``a second 'Leg'``                              Two files in ``demo/trees/`` have this ``tree`` name. The line
                                                 names the one that counts, so a mission may be refused
                                                 for ports that you did not write
-``is a saved mission, not a subtree``           Its file needs ``kind: subtree``
 ``which subtree Leg does not have``             A ``$name`` inside the subtree is not one of its inputs
 ==============================================  ====================================================
 
@@ -76,18 +79,28 @@ on:
 ==============================================  ====================================================
 It says                                         Do
 ==============================================  ====================================================
-``input port 'depth' has no value``             The platform does not report the key: :doc:`ports`
+``input port 'depth' has no value``             The platform does not report the key: :doc:`ports`. For the
+                                                ``position`` of a ``Global`` node, the platform file has no
+                                                ``geo_origin``
 ``cannot command key 'autopilot.heading'``      Two nodes give one command at once, and the line names
                                                 both: see ``Parallel`` in :doc:`composites`
 ``the mission ran past its time limit``         It took longer than the platform file's ``max_seconds``.
                                                 Often a ``Drift`` or ``Loiter`` has no ``Timeout``, steps
                                                 are right under ``memory: false`` and begin again, or a
                                                 target is too far
+``a radius of 5 m is too tight``                Give ``Loiter`` at least the ``radius`` that the line
+                                                says the vehicle needs
+``a depth of 60 m is too deep``                 The line says how deep this vehicle goes: give the
+                                                behavior a ``depth`` of no more. In the simulator it is the
+                                                setting ``max_depth``, 100 if left out
+``a speed of 5 m/s is too fast``                A warning. The vehicle drives at its top speed, which the
+                                                line says
 ``the vehicle cannot turn tight enough``        A warning. Give ``Loiter`` a larger ``radius``
-``the current is too strong``                   A warning. Give the behavior more ``speed``
+``the current is too strong``                   A warning. Give the behavior more ``speed``, up to the
+                                                top speed of the vehicle: no more than that helps
 ==============================================  ====================================================
 
 Without a fault, a node has just said no: a check that did not hold, or a ``Timeout``. The Core does not
 say which. Take the time that ``mission failed after`` prints, and find its row in
-``demo/out/track.csv``. It names the behavior that was running, and its number, counted in
-``demo/out/track.csv.yaml`` with the root as node 0. What said no is a check beside it or a node above it.
+``demo/out/track.csv``. It names the behavior that was running, and its node, which has the same
+number in ``demo/out/track.csv.yaml``. What said no is a check beside it or a node above it.

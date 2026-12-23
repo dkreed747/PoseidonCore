@@ -25,12 +25,12 @@ class Nodes {
   // what is wrong: no such port, or no such node type.
   [[nodiscard]] std::expected<Binding, std::string> read(const std::string& node,
                                                          const msg::PortBinding& sent) const;
-  // A node and all below it. A request's node has no ID yet, whatever it says.
+  // A node and all below it. A request's node has no path yet, whatever it says.
   [[nodiscard]] std::expected<NodeDef, std::string> read(const msg::NodeDefinition& sent) const;
   // A literal is sent as its port's type holds it: every field, in order. One that does not fit,
   // which the compiler has refused or will, is sent as the text a file would hold, and one for a
-  // port no node has as nothing.
-  void show(msg::NodeDefinition& sent, const NodeDef& node) const;
+  // port no node has as nothing. `inside` is the path of the use it is in, and a `/`, if any.
+  void show(msg::NodeDefinition& sent, const NodeDef& node, const std::string& inside = "") const;
 
  private:
   // The type of a port of a node type or a saved subtree, or null if there is no such port.

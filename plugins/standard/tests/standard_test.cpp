@@ -4,6 +4,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,19 +22,34 @@ struct Script {
   bool flag = true;
   int ticks = 0;
   int stops = 0;
+  bool throws = false;
+  int run = 0;                                   // how many ticks its State has counted
+  std::optional<StopReason> why = std::nullopt;  // of the last stop
 };
 
-// Returns what its script says and writes the script's flag.
+// Returns what its script says, or fails if its port says so, and writes the script's flag.
 struct Scripted : Node {
   explicit Scripted(Script& script) : script{&script} {}
   Status tick(TickContext& ctx) override {
     ++script->ticks;
+    script->run = ++*run;
+    if (script->throws) {
+      throw std::runtime_error("boom");
+    }
     flag.set(ctx, script->flag);
-    return script->says;
+    return fails(ctx) ? Failure : script->says;
   }
-  void stop(ReadContext& /*ctx*/, StopReason /*why*/) override { ++script->stops; }
+  void stop(ReadContext& /*ctx*/, StopReason why) override {
+    ++script->stops;
+    script->why = why;
+    if (script->throws) {
+      throw std::runtime_error("boom");
+    }
+  }
   Script* script;
   Out<bool> flag{this, "flag", ""};
+  In<bool> fails{this, "fails", "", false};
+  State<int> run{this};
 };
 
 // The composites, the plugin loaded from its build directory as the Core loads it, and two
@@ -53,6 +69,11 @@ Registry catalog(Script& child, Script& flag, Script& idle) {
   return registry;
 }
 
+// The node with an id, which is what lets a live edit know it again.
+NodeDef named(std::uint32_t name, NodeDef def) {
+  def.id = name;
+  return def;
+}
 NodeDef node(std::string type, std::map<std::string, Binding, std::less<>> ports = {},
              std::vector<NodeDef> children = {}) {
   return {.type = std::move(type), .ports = std::move(ports), .children = std::move(children)};
@@ -100,7 +121,7 @@ struct StandardPlugin : testing::Test {
 
   Script child;
   Script flag;
-  Script idle{.says = Running, .flag = true, .ticks = 0, .stops = 0};
+  Script idle{.says = Running};
   Registry registry = catalog(child, flag, idle);
   Engine engine{registry};
   double now = 0;
@@ -271,6 +292,85 @@ TEST_F(StandardPlugin, OneShotDoesNotRunItsChildAgainWhenTheMissionResumes) {
   EXPECT_EQ(child.ticks, 1);
 }
 
+TEST_F(StandardPlugin, AOneShotWhoseChildFailedHasNoSecondTryWhenTheMissionResumes) {
+  start(over_child("OneShot"));
+  EXPECT_EQ(tick(Failure), Failure);
+  resume(over_child("OneShot"));
+  EXPECT_EQ(tick(Success), Failure);
+  EXPECT_EQ(child.ticks, 1);
+}
+
+TEST_F(StandardPlugin, AFallbackThatRepeatsOnResumeRunsItsFailedChildrenAgain) {
+  const NodeDef root =
+      node("Fallback", {{"repeat_on_resume", true}}, {node("Child"), node("Idle")});
+  start(root);
+  EXPECT_EQ(tick(Failure), Running);
+  EXPECT_EQ(tick(Failure), Running);
+  EXPECT_EQ(child.ticks, 1);
+  resume(root);
+  EXPECT_EQ(tick(Failure), Running);
+  EXPECT_EQ(child.ticks, 2);
+}
+
+TEST_F(StandardPlugin, AMissionPastItsTimeLimitResumesWithWhatHadFinishedAndTheTimeItRan) {
+  const NodeDef root =
+      node("Sequence", {}, {node("Child"), node("Timeout", {{"seconds", 1.5}}, {node("Idle")})});
+  engine.set_time_limit(1.5);
+  start(root);
+  EXPECT_EQ(tick(Success), Running);
+  EXPECT_EQ(tick(Success), Running);  // the Timeout is 1 s in
+  EXPECT_EQ(tick(Success), Failure);  // the time limit
+  EXPECT_EQ(idle.stops, 1);
+  resume(root);
+  EXPECT_EQ(tick(Success), Running);
+  EXPECT_EQ(child.ticks, 1);
+  EXPECT_EQ(tick(Success), Failure);  // the Timeout, 2 s in
+}
+
+TEST_F(StandardPlugin, AMissionThatReplacesItselfStartsWithItsStateAsDeclared) {
+  for (int flight = 0; flight < 2; ++flight) {
+    EXPECT_TRUE(engine.start(compiled(node("Child")), true));
+    EXPECT_EQ(tick(Running), Running);
+    EXPECT_EQ(child.run, 1);
+  }
+}
+
+TEST_F(StandardPlugin, AStopThatThrewIsNotRepeatedWhileTheTreeFlies) {
+  const NodeDef last = named(2, node("Child"));
+  start(named(1, node("Sequence", {}, {last})));
+  EXPECT_EQ(tick(Running), Running);
+  child.throws = true;
+  EXPECT_TRUE(
+      engine.edit(compiled(named(1, node("Sequence", {}, {named(3, node("Idle")), last})))));
+  EXPECT_EQ(tick(Running), Running);  // Idle goes first, so Child is stopped
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_EQ(child.stops, 1);
+}
+
+TEST_F(StandardPlugin, ANodeHearsWhyItIsStopped) {
+  child.throws = true;
+  start(node("Child"));
+  EXPECT_EQ(tick(Running), Failure);
+  EXPECT_EQ(child.why, StopReason::Completed);
+  child.throws = false;
+  {
+    Engine brief{registry};
+    brief.start(compiled(node("Child")));
+    child.says = Running;
+    EXPECT_EQ(brief.tick(1), Running);
+  }
+  EXPECT_EQ(child.why, StopReason::MissionStopped);  // the Core shuts down
+  EXPECT_EQ(child.stops, 2);
+
+  // What is below a node that an edit removes hears of the edit, not of its parent.
+  start(named(1, node("Parallel", {},
+                      {named(2, node("Child")), named(3, node("Sequence", {}, {node("Idle")}))})));
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_TRUE(engine.edit(compiled(named(1, node("Parallel", {}, {named(2, node("Child"))})))));
+  EXPECT_EQ(idle.why, StopReason::Edited);
+  EXPECT_EQ(child.stops, 2);
+}
+
 TEST_F(StandardPlugin, ALiveEditOfADecoratorsSettingLeavesItsChildRunning) {
   const auto timeout = [](double seconds) {
     NodeDef root = over_child("Timeout", {{"seconds", seconds}});
@@ -285,6 +385,68 @@ TEST_F(StandardPlugin, ALiveEditOfADecoratorsSettingLeavesItsChildRunning) {
   EXPECT_EQ(child.stops, 0);
   EXPECT_EQ(tick(Running), Failure);  // 2 s in: the time before the edit counts
   EXPECT_EQ(child.stops, 1);
+}
+
+TEST_F(StandardPlugin, ADecoratorOrCompositeReadsAPortThatALiveEditChangedInItsNextTick) {
+  // Flies `before` for a tick, in which Child returns `says` and Idle runs, then `after`.
+  const auto edited = [this](const NodeDef& before, Status says, const NodeDef& after) {
+    start(named(1, before));
+    EXPECT_EQ(tick(says), Running);
+    const int stops = child.stops + idle.stops;
+    EXPECT_TRUE(engine.edit(compiled(named(1, after))));
+    EXPECT_EQ(child.stops + idle.stops, stops);
+    return tick(says);
+  };
+  const std::vector<NodeDef> children{named(2, node("Child")), named(3, node("Idle"))};
+  EXPECT_EQ(edited(node("Retry", {{"times", times(9)}}, {children.front()}), Failure,
+                   node("Retry", {{"times", times(2)}}, {children.front()})),
+            Failure);
+  EXPECT_EQ(edited(node("Parallel", {{"successes", times(2)}}, children), Success,
+                   node("Parallel", {{"successes", times(1)}}, children)),
+            Success);
+  const auto fails_with = [&children](std::int64_t failures) {
+    return node("Parallel", {{"successes", times(1)}, {"failures", times(failures)}}, children);
+  };
+  EXPECT_EQ(edited(fails_with(2), Failure, fails_with(1)), Failure);
+  child.ticks = 0;
+  EXPECT_EQ(edited(node("Sequence", {{"memory", true}}, children), Success,
+                   node("Sequence", {{"memory", false}}, children)),
+            Running);
+  EXPECT_EQ(child.ticks, 2);  // it asks the first child again
+}
+
+TEST_F(StandardPlugin, ALiveEditThatMovesAndChangesAFinishedActionIsForItsNextRun) {
+  const auto rounds = [](bool edited) {  // with a step before Child, which now fails
+    NodeDef steps =
+        named(2, node("Sequence", {},
+                      {named(3, node("Child", {{"fails", edited}})), named(4, node("Idle"))}));
+    if (edited) {
+      steps.children.insert(steps.children.begin(), named(5, node("Flag")));
+    }
+    return named(1, node("Repeat", {{"times", times(2)}}, {std::move(steps)}));
+  };
+  start(rounds(false));
+  EXPECT_EQ(tick(Success), Running);  // Child has finished, Idle runs
+  EXPECT_TRUE(engine.edit(compiled(rounds(true))));
+  idle.says = Success;
+  EXPECT_EQ(tick(Success), Running);  // the first round ends without Child
+  EXPECT_EQ(child.ticks, 1);
+  EXPECT_EQ(tick(Success), Failure);
+}
+
+TEST_F(StandardPlugin, AnEditedActionKeepsItsStateWhileItsParentRunsAnotherChildFirst) {
+  start(named(1, node("Sequence", {}, {named(2, node("Child"))})));
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_TRUE(engine.edit(compiled(
+      named(1, node("Sequence", {},
+                    {named(3, node("Idle")), named(2, node("Child", {{"flag", Ref{"go"}}}))})))));
+  EXPECT_EQ(child.why, StopReason::Edited);
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_EQ(child.ticks, 2);  // Idle runs
+  idle.says = Success;
+  EXPECT_EQ(tick(Running), Running);
+  EXPECT_EQ(child.run, 3);
 }
 
 TEST_F(StandardPlugin, ALiveEditInALaterRunOfARepeatedSequenceKeepsItsPlace) {

@@ -100,11 +100,14 @@ replaces a lost one, and either half can restart at any time.
 | | Fields | When |
 | --- | --- | --- |
 | Core to bridge | vehicle, heading, speed, depth, payload `0` or `1` | Every tick |
-| Bridge to Core | north, east, depth, heading, speed, engaged, battery, payload, connected, slowest speed, turn rate, the current's north and east | Every tick of the world, 30 Hz |
+| Bridge to Core | north, east, depth, heading, speed, engaged, battery, payload, connected, slowest and top speed, yaw rate in radians/s, the current's north and east | Every tick of the world, 30 Hz |
 
 While nobody commands, the adapter sends what is safe: `auv1 nan 0 0 0`. That is stop, surface and
 payload off, and `nan` holds the heading. Each field is so on its own, and a setpoint that is not a
 number counts as not commanded.
+
+The Io adds the `max_depth` of `platform.spec`, 100 m. That is its own choice, the simulator's:
+HoloOcean has no limit. No deeper setpoint reaches the bridge.
 
 HoloOcean has no battery or radio: the bridge stands in with the simulator's. Its own current hardly
 moves a vehicle, so the bridge asks it for a stronger one: `Vehicle.felt()` in `bridge/vehicle.py`.

@@ -29,6 +29,12 @@ It succeeds when all its children have, and fails with the first that fails.
   all the way. When the check fails, the drive is stopped in the same tick.
 - A step that is done would then be done again. **So give the steps a Sequence of their own**, as here.
 
+A check that does not hold at the start goes further in, after the step that makes it hold:
+
+.. literalinclude:: ../../../demo/guide/band.yaml
+   :language: yaml
+   :caption: demo/guide/band.yaml
+
 ``Fallback``
 ------------
 
@@ -63,9 +69,12 @@ Take the last one beside a behavior that never ends.
 **One command, one node.** Two nodes cannot give the vehicle the same command at the same time. The
 second one fails, with ``cannot command key``:
 
-- Only one child of a ``Parallel`` may drive.
+- Only one child of a ``Parallel`` may drive. A behavior that writes a command only now and then still
+  has it while it runs.
 - Steps after each other may. The next one takes the command over as soon as the one before it has ended,
   so two survey legs in a row fly, each with its own ``RunPayload``.
+- With ``memory: false`` an earlier branch that begins to drive takes the command over from the one it
+  interrupts.
 
 Decorators
 ----------
@@ -75,7 +84,7 @@ A decorator has one child and changes what comes of it.
 ================  ===============  ===============================================================
 Type              Ports            Use it to
 ================  ===============  ===============================================================
-``Timeout``       ``seconds``      Fail a child that takes too long. ``Drift`` and ``Loiter`` need one,
+``Timeout``       ``seconds``      Fail a child that takes too long. ``Drift`` and ``Loiter`` nodes need one,
                                    or a ``Parallel``, to end
 ``ForceSuccess``                   Go on, however the child ended
 ``ForceFailure``                   Do something and still fail, so that a ``Fallback`` goes on to its

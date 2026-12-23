@@ -25,7 +25,7 @@ sequenceDiagram
 | 1 | Triton is one file, `libs/triton/proto/poseidon/triton/v1/triton.proto` | The package name is what the wire sees, so splitting the file later breaks nobody |
 | 2 | A field that is planned and not served is a `reserved` number | Adding it later is an addition, never a renumbering |
 | 3 | Every enum value starts with its enum's name: `NODE_KIND_SUBTREE`, `RESULT_CODE_OK` | Protobuf enum values share the package's scope, so a bare `FAILED` can be used once |
-| 4 | A node ID on the wire is never 0, and 0 means "no node". The Core gives the ID | `active_node` must tell "nothing runs" from "the root runs", and a fault can name no node |
+| 4 | A node on the wire is named by its path, `8/3` (ADR 0005, row 26). Empty means "no node" | `active_node` must tell "nothing runs" from "the root runs", and a fault can name no node |
 | 5 | A mission change to `RUNNING`, or with cause `FALLBACK`, voids every node status a reader holds and comes before the new tree's first status. So does a gap in the sequence numbers | Statuses restart with every tree |
 | 6 | The tests read the file's own descriptors: header first, a reply for every request, enum values prefixed, 0 unspecified, summary tags of one byte | They hold for a later addition without being edited |
 
@@ -47,12 +47,31 @@ sequenceDiagram
 | # | Decision | Why |
 | --- | --- | --- |
 | 15 | One operation, `authority/control`, with one field: who should hold control. Take, pass and give up are the same request | One handler and one event cover all three |
-| 16 | A station is a client ID, and nothing is signed | Control here stops accidents between honest stations, not an attacker (#56) |
+| 16 | Who asks is a name in the request header, and nothing is signed. Without one a client cannot take control. The Core refuses a command under a name that is not 1 to 64 letters, digits, `_` and `-`, or is `nobody`, but never a stop | Control here stops accidents between honest stations, not an attacker (#56) |
 | 17 | Anyone can take control at any time | A holder out of reach must not strand the vehicle. Devon: not a good default, hence ADR 0003 |
 | 18 | Nobody holds control after boot, and then every client commands | One station needs no ceremony |
 | 19 | **D** `execution/stop` is never refused. It needs no header: an empty payload stops, and so does one too large or unreadable | There is always a way to stop the robot. One that comes late through other robots: ADR 0020 row 25 |
-| 20 | The check is one line in the request pipeline, on the operations declared as a command: `tree/edit`, `library/save` and `execution/start` | An operation added later is guarded by how it is declared, not by remembering to check |
-| 21 | A change of control is a `ControlChanged` event, and `execution/state` names the holder and has the last status of every node. The summary has neither | The summary goes out every second on the weakest link, and a client ID is 16 bytes. A client that joins late or missed events asks once and goes on from `latest_sequence` |
+| 20 | The check is one line in the request pipeline, on the operations declared as a command: `tree/edit`, `library/save`, `library/delete` and `execution/start` | An operation added later is guarded by how it is declared, not by remembering to check |
+| 21 | A change of control is a `ControlChanged` event, and `execution/state` names the holder and has the last status of every node. The summary has neither | The summary goes out every second on the weakest link, and has no room for what seldom changes. A client that joins late or missed events asks once and goes on from `latest_sequence` |
 | 22 | `tree/edit` names the revision it was made against, `base_revision`, a field of `EditTreeRequest`. Any other gets `STALE_REVISION` with the latest, and changes nothing | Two clients cannot overwrite each other. A number is given once: when a save drops edits, the mission is at 1 again, and its next edit gets the number after the last one ever given |
-| 23 | The Core remembers its last replies to `tree/edit`, `library/save`, `execution/start` and `authority/control` that were no refusal, by client ID, request ID and key: 64 and 1 MiB at most. Not to `execution/stop`: to stop again is the safe side | A retry after a lost reply got `STALE_REVISION`, read again and applied the edit twice |
+| 23 | The Core remembers its last replies to `tree/edit`, `library/save`, `library/delete`, `execution/start` and `authority/control` that were no refusal, by principal, request ID and key: 64 and 1 MiB at most. Not to `execution/stop`: to stop again is the safe side | A retry after a lost reply got `STALE_REVISION`, read again and applied the edit twice |
 | 24 | The test is two processes: `api_tests` spawns the Core and is its client, on `tcp/127.0.0.1:17447` with scouting off | The real binary and the real transport, with no container |
+
+## Small calls, confirmed by Devon on Dec 22, 2026
+
+Of the rows above, this is **D** too:
+
+- Row 23: 64 replies and 1 MiB, the oldest goes first, none goes by age, and a refusal is not kept.
+
+These are new, each one **D**:
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| S1 | Time and duration | Nanoseconds, `time_ns` and `duration_ns`, as `Value` holds them. A time is a 9 or 10 byte varint | Milliseconds, about 6 bytes, which rounds a typed value. Matters on an acoustic link |
+| S2 | Text forms | An enum, a time, a duration and an id also take a `string_value`, as a file writes them | The ordinal and the number only |
+| S3 | A struct field sent as nothing | Its default, unless it is an optional. Fields left off the end take their defaults | Refuse a short struct, so every client sends every field |
+| S4 | A literal for a port no node has | Held as nothing, and the compiler says "no port" or "unknown node type" | A refusal of its own at the API |
+| S5 | Size of a request | The most bytes are in a label on it in `triton.proto`: 1 MiB for an edit, 64 KiB of text for a save, 256 for the rest. The Core refuses a larger one unread | One limit for all |
+| S6 | A message larger than 16 MiB | Zenoh drops it, so its sender times out with no answer. Before, the Core held up to 1 GiB of it | An answer, and the memory |
+| S7 | A client that stops reading its replies | Its link is closed after half of `watchdog_seconds`, so 1 s by default, and 5 s at most, whatever the Zenoh configuration file says. A slow link pays for it: with 1 s, the 790 KB of a 9,000 node mission arrive at 4 Mbit/s and not at 2 | Zenoh's own 5 s, in which nobody else gets a reply and the watchdog ends the Core |
+| S8 | A robot's `name` | UTF-8 text of 1 to 64 bytes without control characters, so `AUV 1` is a name. The Core refuses any other at the start | The rule of tree names, which needs no quotes after `--core` and refuses `AUV 1` |

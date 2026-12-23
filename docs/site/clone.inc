@@ -5,4 +5,4 @@ You need Docker and a clone of the repository:
    git clone https://github.com/dkreed747/PoseidonCore
    cd PoseidonCore
 
-The first build takes 10 to 15 minutes, as it builds and tests the whole Core. Later images reuse it.
+The first build takes 5 to 10 minutes, as it builds the whole Core. Later images reuse it.
