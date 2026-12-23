@@ -184,7 +184,7 @@ sim:
     for (const poseidon::Event& event : events) {
       const auto* written = std::get_if<poseidon::KeyWritten>(&event);
       if (written != nullptr && written->key == "nav.position") {
-        scout = from_value<LocalPosition2D>(*written->value);
+        scout = from_value<LocalPosition2D>(written->value->value());
       }
     }
     range.push_back(metres(marine::to_geo(origin, scout), kCenter));

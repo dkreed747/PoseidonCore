@@ -248,7 +248,7 @@ std::vector<team::Peer> Team::peers() const {
 
 std::vector<team::Heard> Team::last_of(const team::Wanted& wanted) const {
   const std::scoped_lock lock{shared_->mutex};
-  return shared_->roster.last_of(wanted, shared_->now());
+  return shared_->roster.last_of(wanted);
 }
 
 std::map<std::uint8_t, team::Neighbour> Team::heard(std::string_view link) const {
