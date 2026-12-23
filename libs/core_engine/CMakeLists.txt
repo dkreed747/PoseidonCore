@@ -5,12 +5,13 @@ add_library(Poseidon::core_engine ALIAS core_engine)
 target_include_directories(core_engine PUBLIC include)
 target_link_libraries(core_engine PUBLIC Poseidon::forge PRIVATE ${CMAKE_DL_LIBS})
 
-# The loader tests load real libraries: two plugins, two bad ones in bad/, two that lay out one
+# The loader tests load real libraries: two plugins, three bad ones in bad/, two that lay out one
 # type differently in layout/, one in clash/ that adds an Io and then makes it another type, and Forge itself.
 add_library(stale_plugin MODULE tests/stale_plugin.cpp)
 add_library(throwing_plugin MODULE tests/stale_plugin.cpp)
 target_compile_definitions(throwing_plugin PRIVATE THROWING)
-foreach(bad stale_plugin throwing_plugin)
+add_library(composite_plugin MODULE tests/composite_plugin.cpp)
+foreach(bad stale_plugin throwing_plugin composite_plugin)
   target_link_libraries(${bad} PRIVATE Poseidon::forge)
   set_target_properties(${bad} PROPERTIES LIBRARY_OUTPUT_DIRECTORY bad)
 endforeach()
@@ -36,6 +37,6 @@ target_compile_definitions(core_engine_tests PRIVATE
   WIDE_PLUGIN="$<TARGET_FILE:wide_plugin>" CLASH_PLUGIN="$<TARGET_FILE:clash_plugin>"
   FORGE_LIBRARY="$<TARGET_FILE:forge>")
 add_dependencies(core_engine_tests poseidon_standard poseidon_example stale_plugin throwing_plugin
-  narrow_plugin wide_plugin clash_plugin)
+  composite_plugin narrow_plugin wide_plugin clash_plugin)
 target_link_libraries(core_engine_tests PRIVATE Poseidon::core_engine GTest::gtest_main)
 gtest_discover_tests(core_engine_tests)
