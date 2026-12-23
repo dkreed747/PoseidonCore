@@ -15,7 +15,7 @@ root:
           ports: { successes: 1, failures: 1 }
           children:
             - type: RunPayload
-            - type: MoveToWaypoint
+            - type: LocalMoveToWaypoint
               ports: { target: { north: 60, east: 40 }, speed: 1.5 }
         - type: DriftFor
           ports: { center: { north: 60, east: 40 }, radius: 10, seconds: 240 }

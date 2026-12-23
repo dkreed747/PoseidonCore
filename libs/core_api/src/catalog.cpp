@@ -17,7 +17,7 @@
 namespace poseidon::api {
 namespace {
 constexpr std::size_t kMaxName = 64;           // bytes
-constexpr std::uint32_t kSchemaRevision = 13;  // 13: the lease of who holds control
+constexpr std::uint32_t kSchemaRevision = 14;  // 14: the lease of who holds control
 
 // The 16 bytes of a UUID written as text.
 std::string uuid_bytes(const std::string& text) {
