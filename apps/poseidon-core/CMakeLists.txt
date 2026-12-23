@@ -421,7 +421,7 @@ set_tests_properties(poseidon_core_turns_the_guides_mission_for_home PROPERTIES
 list(APPEND guide_flights poseidon_core_turns_the_guides_mission_for_home)
 foreach(seconds 20 90)
   file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/takeover_${seconds}.yaml
-    "sim: { battery_wh: 20, battery: 0.6, stop_at: ${seconds} }\ncore: { track: [nav.position, nav.depth, payload.active] }\n")
+    "sim: { battery_wh: 20, battery: 0.6, stop_at: ${seconds} }\ncore: { max_seconds: 1800, track: [nav.position, nav.depth, payload.active] }\n")
   add_test(NAME poseidon_core_ends_the_guides_mission_on_a_takeover_at_${seconds}
     COMMAND poseidon-core guide/home.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_takeover_${seconds}.csv
     ${CMAKE_CURRENT_BINARY_DIR}/takeover_${seconds}.yaml WORKING_DIRECTORY ${demo})

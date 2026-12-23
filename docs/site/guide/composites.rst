@@ -137,6 +137,13 @@ guard fails.
 - ``Guard`` is around the whole mission. **Around the square alone it would not be enough**: the way home
   would go on commanding a platform that no longer follows.
 - At the limit itself a guard fails. It fails too when nobody reports the number, and the Core says which key.
+- **A guard or a check?** A guard stops the one child that it is around. Take a check, such as
+  ``PlatformReady`` or ``BatteryAboveReserve``, where there is no child to stop: under an ``Inverter`` or a
+  ``Retry``.
+- A guard knows no units. The battery is a share from 0 to 1, so its limit is 0.3 and not 30. A platform that
+  reports it in percent would pass this guard until it is flat. ``BatteryAboveReserve`` refuses such a battery.
+- A number may swing around its limit. This ``Fallback`` has memory, so the vehicle stays on its way home. With
+  ``memory: false``, or in a ``Retry``, the child starts again each time the number is back.
 - Two things to ask are two guards, one in the other. ``GuardAbove`` over ``GuardBelow`` keeps a number
   between two limits.
 
