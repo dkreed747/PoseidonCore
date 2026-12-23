@@ -106,7 +106,7 @@ struct FlightTest : testing::Test {
     return reply.role();
   }
 
-  api::Flight flight{7, route(registry, {7}, "homing")};
+  api::Flight flight{7, route(registry, {7})};
   double now = 0;
 };
 
@@ -216,7 +216,8 @@ TEST_F(FlightTest, TellsTheRoleOfTheTreeThatFlies) {
   tick();
   EXPECT_EQ(role(), "relay");
   tick(Status::Failure);
-  EXPECT_EQ(role(), "homing");  // the fallback tree's own
+  EXPECT_TRUE(flight.summary().fallback_active());
+  EXPECT_EQ(role(), "");
   tick(Status::Success);
   EXPECT_EQ(role(), "");
   start(5);

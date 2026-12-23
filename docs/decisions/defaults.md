@@ -10,7 +10,6 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| A fallback tree with a `role` of its own | The robot has that role while it flies | None, whatever the tree says: ADR 0021 row 5 drops the mission's role, and this one could go too |
 | What a `role` may be | 1 to 64 letters, digits, `_` and `-`, as a tree's name, so it can stand inside a key | Any text |
 | Whose `role` counts | That of the tree that was started. A tree used as a node adds none | A subtree with a `role` is refused |
 

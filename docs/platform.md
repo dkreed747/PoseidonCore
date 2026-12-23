@@ -307,9 +307,10 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   mounted beside it, name the one to run. A file that names none runs every loaded Io. The Core prints each loaded
   Io that it leaves out.
 - The same file holds the Core's own settings under `core:`. `fallback` names the mission file,
-  beside it, that takes over when the mission fails. `max_seconds` is the longest a mission may
-  run, above 0. Without it a mission has no limit. One file can serve both a headless flight and a
-  Core that serves the API: each says at its start which settings only the other one uses.
+  beside it, that takes over when a mission fails, unless the mission says `fallback: none`.
+  `max_seconds` is the longest a mission may run, above 0. Without it a mission has no limit. One file
+  can serve both a headless flight and a Core that serves the API: each says at its start which
+  settings only the other one uses.
 - `track` under `core:` lists the telemetry keys that `poseidon-core <mission.yaml> <track.csv>`
   records every tick: `track: [nav.position, nav.depth]`. A key is a number, a bool,
   written 0 or 1, or a struct of them with a column per field, at any depth: `nav.position.north`.
@@ -331,8 +332,9 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   would otherwise leave a Core that answers nobody, a stop included.
 - `state` under `core:` is a folder, beside the file unless absolute, where the Core records the
   mission in flight. A Core that starts and finds the record was interrupted: it raises a fault,
-  names the mission in its log and in `poseidon state`, and flies the fallback tree, or waits with
-  `restart: idle`. It does so for three restarts in a row. At the fourth it stays idle, and says why
+  names the mission in its log and in `poseidon state`, and flies the fallback tree. With
+  `restart: idle`, or after a mission with `fallback: none`, it stays idle. The fallback tree flies
+  at up to three restarts in a row. At the fourth the Core stays idle, and says why
   in the same places, also after further restarts. To go on from there, start a mission. The count
   begins again with a new mission, and once the Core has been up for an hour. Time switched off does
   not count. The fallback tree flies once the count is on the disk and each telemetry key that one of

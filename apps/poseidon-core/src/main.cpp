@@ -289,6 +289,12 @@ Fallback configure(Engine& engine, const Config& config, const Registry& registr
       const std::string file =
           std::filesystem::path{path}.replace_filename(setting<std::string>(entry, Type::String));
       fallback.def = whole(registry, library, file);
+      if (!fallback.def.role.empty()) {
+        throw std::runtime_error(
+            file +
+            ": the fallback tree has a 'role'. Take it out: a robot whose mission failed "
+            "takes no part in a team");
+      }
       fallback.tree = checked(compile(fallback.def, registry), file);
       engine.set_fallback(fallback.tree);
     } else if (entry.first == "max_seconds") {
@@ -568,6 +574,8 @@ Aftermath recover(Engine& engine, Api& api, SavedState& state, const Tree& fallb
       note = restart_note(
           left, std::format("that is restart {} in a row, with less than an hour up between them{}",
                             left.restarts, kStaysIdle));
+    } else if (!left.wants_fallback) {
+      note = restart_note(left, "it wants no fallback tree" + std::string{kStaysIdle});
     }
   }
   if (!note.empty()) {
@@ -816,7 +824,7 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
             "paths for\n"
             "# ids. It is no mission file. To fly it again, fly the mission's own.\n"
          << to_yaml(mission);
-  if (!fallback.tree.nodes.empty()) {
+  if (mission.wants_fallback && !fallback.tree.nodes.empty()) {
     record << "---\n" << to_yaml(fallback.def);
   }
 
