@@ -31,7 +31,7 @@ flowchart LR
 
 A ground station takes part in the mesh with its own links and has no engine: Poseidon C2, ADR 0022.
 At first it was to be a Zenoh client, or a Core without a mission where it has only a modem. Until
-it is built, a client reaches each Core over Zenoh.
+it has its links, it reaches each Core over Zenoh, as any client.
 
 ## Links
 
