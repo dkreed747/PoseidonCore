@@ -48,7 +48,9 @@ The Core asks for its capacity   Says what it does now, from any thread. The Cor
                                  so a link that promises too much gets commands that come too late.
                                  It need not say how much is lost: the Core counts. ``turn_s``
                                  holds for every robot on the medium, also for those that speak
-                                 less often than this one: who is silent for three of them is lost
+                                 less often than this one: who is silent for three of them is lost.
+                                 While it calls ``hear``, ``air_s`` is what that frame took: the age
+                                 of its values is reckoned with it, so do not average it
 The Core ends                    Ends its threads in its destructor
 ===============================  ================================================================
 

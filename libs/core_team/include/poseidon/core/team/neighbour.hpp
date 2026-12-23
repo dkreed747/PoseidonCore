@@ -20,6 +20,7 @@ class Neighbour {
   double last_ = 0;
   std::optional<std::uint8_t> count_;
   std::uint64_t missed_ = 0;
+  double log_held_up_ = 0;
   std::uint8_t step_ = 0;
   double second_began_ = 0;
   int frames_in_second_ = 0;

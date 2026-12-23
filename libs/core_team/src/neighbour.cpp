@@ -8,10 +8,16 @@ namespace {
 constexpr double kFirstCost = 0.2;
 constexpr double kRatio = 1.8;
 constexpr double kLastStep = 15;
+constexpr double kShare = 0.1;
 
-double exact_step(const Capacity& can, double loss) {
+double log_held_up(const Capacity& can) {
+  constexpr double kMost = 1e6;
+  return std::log1p(std::min(std::max(0.0, can.air_s / (can.turn_s / 2)), kMost));
+}
+
+double exact_step(double turn_s, double log_held_up, double loss) {
   constexpr double kLeastArrive = 0.05;
-  const double cost = ((can.turn_s / 2) + can.air_s) / std::max(1 - loss, kLeastArrive);
+  const double cost = (turn_s / 2) * std::exp(log_held_up) / std::max(1 - loss, kLeastArrive);
   return std::clamp(std::log(cost / kFirstCost) / std::log(kRatio), 0.0, kLastStep);
 }
 }  // namespace
@@ -38,8 +44,9 @@ bool Neighbour::hear(double now, const Capacity& can, std::uint8_t count) {
   constexpr int kMostMissed = 3;
   const auto missed = static_cast<unsigned>(std::clamp(ahead - 1, 0, kMostMissed));
   missed_ = (missed_ << (missed + 1)) | (((1ULL << missed) - 1) << 1U);
+  log_held_up_ = std::lerp(log_held_up_, log_held_up(can), count_ ? kShare : 1);
   constexpr double kClearlyOff = 0.75;
-  const double step = exact_step(can, loss());
+  const double step = exact_step(can.turn_s, log_held_up_, loss());
   if (!count_ || std::abs(step - step_) > kClearlyOff) {
     step_ = static_cast<std::uint8_t>(std::lround(step));
   }
@@ -55,7 +62,6 @@ bool Neighbour::is_lost(double now, const Capacity& can) const {
 }
 
 double Neighbour::loss() const {
-  constexpr double kShare = 0.1;
   double loss = 0;
   double share = kShare;
   for (std::uint64_t missed = missed_; missed != 0; missed >>= 1U) {

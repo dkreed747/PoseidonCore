@@ -2,7 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace {
 using poseidon::Capacity;
@@ -126,5 +128,71 @@ TEST_F(NeighbourTest, TheCostMovesOnlyWhenItIsClearlyOutOfItsStep) {
   EXPECT_EQ(step_at(0), 6);
   EXPECT_EQ(step_at(0.1), 6);
   EXPECT_EQ(step_at(0.45), 7);
+}
+
+struct DelayTest : testing::Test {
+  std::uint8_t step_after(double air_s) {
+    robot.hear(count * kRadio.turn_s, {.frame = 200, .turn_s = kRadio.turn_s, .air_s = air_s},
+               static_cast<std::uint8_t>(count));
+    ++count;
+    return robot.step();
+  }
+  int count = 0;
+  Neighbour robot;
+};
+
+TEST_F(DelayTest, SingleLateFramesDoNotMoveTheCost) {
+  for (int frame = 0; frame < 1200; ++frame) {
+    EXPECT_EQ(step_after(frame % 20 == 19 ? 0.6 : 0.01), 0) << frame;
+  }
+}
+
+TEST_F(DelayTest, ANetworkThatIsStuckForASecondNowAndThenMovesItOnceAtMost) {
+  int changes = 0;
+  std::uint8_t before = step_after(0.01);
+  for (int frame = 1; frame < 1200; ++frame) {
+    const int in_ten_seconds = frame % 20;
+    const std::uint8_t step = step_after(in_ten_seconds < 2 ? 1 - (in_ten_seconds * 0.5) : 0.01);
+    changes += step != before ? 1 : 0;
+    before = step;
+  }
+  EXPECT_LE(changes, 1);
+}
+
+TEST_F(DelayTest, ANetworkThatStaysTooSlowCostsMoreWithinSecondsAndLessOnceItIsFast) {
+  for (int frame = 0; frame < 100; ++frame) {
+    step_after(0.01);
+  }
+  for (int frame = 0; frame < 6; ++frame) {
+    step_after(3);
+  }
+  EXPECT_GE(robot.step(), 2);
+  for (int frame = 0; frame < 60; ++frame) {
+    step_after(3);
+  }
+  EXPECT_EQ(robot.step(), 4);
+  for (int frame = 0; frame < 60; ++frame) {
+    step_after(0.01);
+  }
+  EXPECT_LE(robot.step(), 1);
+}
+
+TEST_F(DelayTest, OtherTurnsCountAtOnce) {
+  Neighbour other;
+  other.hear(0, kRadio, 0);
+  EXPECT_EQ(other.step(), 0);
+  other.hear(1, {.frame = 200, .turn_s = 5, .air_s = 0.01}, 1);
+  EXPECT_EQ(other.step(), 4);
+}
+
+TEST_F(DelayTest, ALinkThatOnceSaysNoNumberIsMeasuredAgain) {
+  step_after(0.01);
+  for (const double none : {std::numeric_limits<double>::infinity(), -1.0, std::nan("")}) {
+    step_after(none);
+  }
+  for (int frame = 0; frame < 60; ++frame) {
+    step_after(3);
+  }
+  EXPECT_EQ(robot.step(), 4);
 }
 }  // namespace
