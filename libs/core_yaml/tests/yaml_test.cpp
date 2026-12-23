@@ -141,6 +141,34 @@ TEST(Yaml, TheRoleIsThatOfTheTreeThatIsStarted) {
   }
 }
 
+TEST(Yaml, OnlyTheMissionThatIsStartedSaysThatItWantsNoFallbackTree) {
+  const auto read = [](const std::string& fields) {
+    return from_yaml("poseidon: 1\ntree: search\n" + fields + "\nroot: { type: Sequence }\n");
+  };
+  const auto alone = read("fallback: none");
+  ASSERT_TRUE(alone.has_value());
+  EXPECT_FALSE(alone->wants_fallback);
+  EXPECT_TRUE(from_yaml(to_yaml(*alone)) == alone) << to_yaml(*alone);
+  EXPECT_TRUE(read("")->wants_fallback);
+  EXPECT_FALSE(to_yaml(*read("")).contains("fallback"));
+
+  const Registry registry = make_registry();
+  TreeDef flown = from_yaml(kSurvey).value();
+  flown.wants_fallback = false;
+  EXPECT_FALSE(compile(expand(flown, {}, registry).value(), registry).value().wants_fallback);
+  const auto outer = from_yaml("poseidon: 1\ntree: outer\nroot: { type: survey }\n");
+  EXPECT_TRUE(expand(*outer, {{"survey", flown}}, registry).value().wants_fallback);
+
+  for (const std::string bad : {"come-home.yaml", "~", "''", "false", "[none]", "{ none: 1 }"}) {
+    const auto refused = read("fallback: " + bad);
+    ASSERT_FALSE(refused.has_value()) << bad;
+    EXPECT_EQ(refused.error(),
+              std::vector<std::string>{"line 3: the file has a bad 'fallback': `none` is all it "
+                                       "can say. The platform file names the fallback tree"})
+        << bad;
+  }
+}
+
 TEST(Yaml, AMissionRoundTripsAndStillCompiles) {
   const auto def = from_yaml(kSurvey);
   ASSERT_TRUE(def.has_value());

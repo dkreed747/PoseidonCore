@@ -28,6 +28,7 @@
 namespace poseidon {
 namespace {
 constexpr std::chrono::seconds kRetry{1};
+constexpr std::string_view kNoFallback = " none";
 constexpr std::string_view kSlow =
     "the disk of the 'state' folder does not answer in time. Nothing changed: try again later";
 constexpr std::string_view kUnconfirmed =
@@ -86,6 +87,10 @@ void SavedState::read_interrupted() {
   std::istringstream left{flying_.text};
   std::string key;
   std::getline(left >> interrupted_.restarts >> std::ws, key);
+  if (key.ends_with(kNoFallback)) {
+    key.resize(key.size() - kNoFallback.size());
+    interrupted_.wants_fallback = false;
+  }
   const auto mission = left ? revision_of(key) : std::nullopt;
   if (!mission || interrupted_.restarts < 0 || interrupted_.restarts > kLeftIdle) {
     interrupted_ = {.name = "unknown"};
@@ -104,8 +109,9 @@ void SavedState::keep(Mission flying, double uptime) {
     flying.restarts = 0;
   }
   const Revision revision{.name = flying.name, .hash = flying.hash};
-  std::string text =
-      flying.name.empty() ? "" : std::format("{} {}\n", flying.restarts, revision.key());
+  std::string text = flying.name.empty() ? ""
+                                         : std::format("{} {}{}\n", flying.restarts, revision.key(),
+                                                       flying.wants_fallback ? "" : kNoFallback);
   {
     const std::scoped_lock lock{mutex_};
     if (text == flying_.text) {

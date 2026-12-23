@@ -46,6 +46,18 @@ TEST_F(RestartRecordTest, SaysWhatFliesForAsLongAsItFlies) {
   EXPECT_FALSE(record.behind());
 }
 
+TEST_F(RestartRecordTest, KnowsThatAMissionWantsNoFallbackTree) {
+  for (const std::string& hash : {sha256("route"), std::string{}}) {
+    for (const bool wants : {false, true}) {
+      SavedState record{folder};
+      const Mission route{.name = "route", .hash = hash, .wants_fallback = wants};
+      record.keep(route, 0);
+      record.settle(1min);
+      EXPECT_EQ(found(), route) << text();
+    }
+  }
+}
+
 TEST_F(RestartRecordTest, NamesTheRevisionThatFlies) {
   const std::string hash = sha256("route");
   for (const Revision& revision :

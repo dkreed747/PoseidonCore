@@ -17,7 +17,7 @@ flowchart LR
 | --- | --- | --- |
 | 1 | `from_yaml(text)` and `to_yaml(def)` work on strings | The same two calls serve a file, a database row and an API upload |
 | 2 | `libs/core_yaml` is the only user of yaml-cpp | The engine stays free of third-party code |
-| 3 | The file is `TreeDef` and nothing more: `poseidon`, `tree`, `role` (ADR 0021), `interface`, `blackboard`, `root`. A node is `type`, `id`, `ports`, `children` | One shape to learn, and the compiler is the only judge of meaning |
+| 3 | The file is `TreeDef` and nothing more: `poseidon`, `tree`, `role` (ADR 0021), `fallback` (ADR 0014, row 2a), `interface`, `blackboard`, `root`. A node is `type`, `id`, `ports`, `children` | One shape to learn, and the compiler is the only judge of meaning |
 | 4 | A port value is a literal, `$key`, or `~` for unbound. `$$` starts a literal `$` | `~` lets a tree discard an output whose default is a key |
 | 5 | A plain scalar is the first of bool, int, float, string that reads it. Quoted is a string. Only `true` and `false` are bools | YAML 1.2, so `on`, `yes` and `no` stay strings |
 | 6 | A whole number is decimal: `010` is ten and `0x10` is no number | yaml-cpp read `[010, 020, 5]` as (8, 16, 5) |

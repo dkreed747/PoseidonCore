@@ -245,11 +245,11 @@ What `successes` does to a `Parallel` of three children:
 flowchart LR
   idle["Idle"] -->|"start"| mission["Mission"]
   mission -->|"root succeeds, or stop"| idle
-  mission -->|"root fails, or the time limit,<br/>and a fallback tree is set"| fallback["Fallback tree"]
-  mission -->|"the same, and none is set"| idle
+  mission -->|"root fails, or the time limit,<br/>and it has a fallback tree"| fallback["Fallback tree"]
+  mission -->|"the same, and it has none"| idle
   fallback -->|"ends, or stop"| idle
   boot["Core starts on a record"] -->|"restart: fallback"| fallback
-  boot -->|"restart: idle, restart 4 in a row,<br/>or no fallback tree that can be made"| idle
+  boot -->|"restart: idle, restart 4 in a row,<br/>a mission with fallback: none,<br/>or no fallback tree that can be made"| idle
 ```
 
 - A start is refused while a mission runs. The fallback tree never blocks a start.
@@ -258,6 +258,10 @@ flowchart LR
   `EngineTest.AMissionIsRefusedWhileItsFallbackTreeCannotBeMade`. If what it needs is held by the
   fallback tree that flies now, a stop frees it:
   `EngineTest.TheNodesOfATreeAreGoneOnceTheEngineIsIdle`
+- A mission with `fallback: none` has no fallback tree, whatever the platform file names, and none
+  is made for it. `EngineTest.NoFallbackFollowsAMissionThatWantsNone`,
+  `ApiTest.NoFallbackTreeFollowsAFailedMissionThatWantsNone`,
+  `RestartTest.StaysIdleForAMissionThatWantsNoFallbackTree`
 - Nothing follows the fallback tree. Idle means that nobody commands the platform.
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
 - A Core that a restart left idle is idle after further restarts too, until a mission starts.
