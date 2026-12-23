@@ -106,8 +106,8 @@ class NodeTest : TickContext {
   }
 
   // Ticks the node once, `seconds` after the last tick. A node that has ended starts a new run.
-  // Throws where the Core would refuse the mission: a required port not set, or the wrong number of
-  // children.
+  // Throws where the Core would refuse the mission: a required port not set, or a decorator without
+  // a child.
   Status tick(double seconds = 0.1) {
     check();
     advance(seconds);
@@ -117,7 +117,6 @@ class NodeTest : TickContext {
           state->clear();
         }
       }
-      clear_child_results();
     }
     Status status = Status::Failure;
     if (!guarded([&] { status = node_->tick(*this); })) {
@@ -126,13 +125,6 @@ class NodeTest : TickContext {
     running_ = status == Status::Running;
     fresh_ = !running_;
     succeeded_ = status == Status::Success;
-    if (status == Status::Failure) {  // a mission that resumes runs its failed children again
-      for (Child& child : children_) {
-        if (child.result == Status::Failure) {
-          child.result.reset();
-        }
-      }
-    }
     return status;
   }
   // Stops the node if it is Running, as its parent does when it turns to another child, 0.1 seconds
@@ -199,22 +191,11 @@ class NodeTest : TickContext {
   // Every fault so far, in order: what the node reported, and what it threw.
   [[nodiscard]] const std::vector<std::string>& faults() const { return faults_; }
 
-  // Gives a decorator its child or a composite its children, by what each returns when it is
-  // ticked. Called again, it changes that, and adds or removes children at the end.
-  void children(const std::vector<Status>& returns) {
-    children_.resize(returns.size());
-    for (std::size_t index = 0; index < returns.size(); ++index) {
-      children_.at(index).returns = returns.at(index);
-    }
-  }
-  // How often the node has ticked a child, from the first tick of the test.
-  [[nodiscard]] int child_ticks(std::size_t index) const {
-    if (index >= children_.size()) {
-      throw std::invalid_argument(
-          std::format("the node has no child {}, only {} from 0", index, children_.size()));
-    }
-    return children_.at(index).ticks;
-  }
+  // Gives a decorator its child, by what that returns when it is ticked. Called again, it changes
+  // that.
+  void child(Status returns) { child_ = returns; }
+  // How often the node has ticked its child, from the first tick of the test.
+  [[nodiscard]] int child_ticks() const { return child_ticks_; }
 
  private:
   struct Input {
@@ -226,25 +207,15 @@ class NodeTest : TickContext {
     double written = 0;
     std::uint64_t tick = 0;
   };
-  struct Child {
-    Status returns = Status::Success;
-    std::optional<Status> result;
-    int ticks = 0;
-  };
 
   // Throws for what the Core refuses before it flies.
   void check() const {
-    const std::size_t count = children_.size();
-    if (T::kKind == Kind::Decorator && count != 1) {
+    if (T::kKind == Kind::Decorator && !child_) {
       throw std::logic_error(
-          "a decorator has one child. Say what it returns: node.children({Status::Running})");
+          "a decorator has one child. Say what it returns: node.child(Status::Running)");
     }
-    if (T::kKind == Kind::Composite && count == 0) {
-      throw std::logic_error(
-          "a composite has children. Say what each returns: node.children({Status::Running})");
-    }
-    if ((T::kKind == Kind::Action || T::kKind == Kind::Condition) && count != 0) {
-      throw std::logic_error("an action or a condition has no children");
+    if (T::kKind != Kind::Decorator && child_) {
+      throw std::logic_error("only a decorator has a child");
     }
     for (std::size_t index = 0; index < inputs_.size(); ++index) {
       const Port& port = node_->ports().at(index);
@@ -304,20 +275,12 @@ class NodeTest : TickContext {
 
   [[nodiscard]] double now() const override { return now_; }
   void fault(std::string_view what) override { faults_.emplace_back(what); }
-  [[nodiscard]] std::size_t child_count() const override { return children_.size(); }
-  Status tick_child(std::size_t index) override {
-    Child& child = children_.at(index);
-    ++child.ticks;
-    child.result = child.returns == Status::Running ? std::nullopt : std::optional{child.returns};
-    return child.returns;
-  }
-  [[nodiscard]] std::optional<Status> child_result(std::size_t index) const override {
-    return children_.at(index).result;
-  }
-  void clear_child_results() override {
-    for (Child& child : children_) {
-      child.result.reset();
+  Status tick_child() override {
+    if (!child_) {
+      throw std::logic_error("only a decorator has a child to tick");
     }
+    ++child_ticks_;
+    return *child_;
   }
   [[nodiscard]] Reading input(std::size_t port) const override {
     const Input& input = inputs_.at(port);
@@ -350,7 +313,8 @@ class NodeTest : TickContext {
   std::vector<Input> inputs_;             // one for each port, an output's unused
   std::map<std::size_t, Value> outputs_;  // of the last tick, by the port's place
   std::set<std::string> commands_;        // the keys written in it, which two ports may share
-  std::vector<Child> children_;
+  std::optional<Status> child_;
+  int child_ticks_ = 0;
   std::vector<std::string> faults_;
   // A mission starts long after its Core did, so a node that takes the clock to start at 0 fails.
   // After a resume the clock is behind, so one that keeps a time in a State fails too. Ticks count

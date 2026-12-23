@@ -22,7 +22,8 @@ struct Key;  // io.hpp
 
 enum class Status : std::uint8_t { Success, Failure, Running };
 enum class StopReason : std::uint8_t { Completed, Preempted, MissionStopped, Edited };
-// Kind fixes the number of children: none, none, exactly one, any.
+// Kind fixes the number of children: none, none, exactly one, one or more. Only the Core has
+// composites: Sequence, Fallback and Parallel.
 enum class Kind : std::uint8_t { Action, Condition, Decorator, Composite };
 
 // A reference to a blackboard key, written `$name` in YAML.
@@ -166,22 +167,13 @@ class ReadContext {
   [[nodiscard]] virtual Reading input(std::size_t port) const = 0;
 };
 
-// Everything a node can reach in its tick: its own ports, the time, its children. The engine
+// Everything a node can reach in its tick: its own ports, the time, its child. The engine
 // implements it over the real blackboard and a test implements it over a fake.
 class TickContext : public ReadContext {
  public:
-  // Children, for decorators (exactly one) and composites. A child left Running that its parent
-  // does not tick again is stopped by the engine, so a node never stops a child itself.
-  [[nodiscard]] virtual std::size_t child_count() const = 0;
-  virtual Status tick_child(std::size_t index) = 0;
-  // How the child ended in this run of the node, Success or Failure. Nothing while it runs, or
-  // if it has not run. The
-  // Core keeps it when a live edit adds or removes children, and when a mission resumes, so a
-  // composite asks here which child is next instead of counting.
-  [[nodiscard]] virtual std::optional<Status> child_result(std::size_t index) const = 0;
-  // Takes every child_result back, so that children that have ended run again. One that was
-  // interrupted keeps its State.
-  virtual void clear_child_results() = 0;
+  // Ticks a decorator's one child. A child left Running that is not ticked again is stopped by the
+  // engine, so a node never stops a child itself.
+  virtual Status tick_child() = 0;
 
  private:
   template <class T>
@@ -226,8 +218,8 @@ class AnyState : Fixed {
 };
 }  // namespace detail
 
-// The one contract the engine ticks. A node class derives from Action, Condition, Decorator or
-// Composite, which says how many children it takes.
+// The one contract the engine ticks. A node class derives from Action, Condition or Decorator,
+// which says how many children it takes.
 class Node {
  public:
   Node() = default;
@@ -497,18 +489,11 @@ class Condition : public Node {
   Status tick(TickContext& ctx) final { return evaluate(ctx) ? Status::Success : Status::Failure; }
 };
 
-// Exactly one child, ticked with ctx.tick_child(0). A live edit changes the ports of a decorator or
-// a composite while it runs, so it reads them in each tick.
+// Exactly one child, ticked with ctx.tick_child(). A live edit changes the ports of a decorator
+// while it runs, so it reads them in each tick.
 class Decorator : public Node {
  public:
   static constexpr Kind kKind = Kind::Decorator;
-};
-
-// Any number of children. A live edit adds and removes them while it runs, so it keeps no child's
-// index and no count from one tick to the next: ctx.child_result says where it was.
-class Composite : public Node {
- public:
-  static constexpr Kind kKind = Kind::Composite;
 };
 
 }  // namespace poseidon

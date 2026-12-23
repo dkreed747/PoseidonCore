@@ -26,6 +26,7 @@
 #include "poseidon/core/api/replies.hpp"
 #include "poseidon/core/api/reply.hpp"
 #include "poseidon/core/api/trees.hpp"
+#include "poseidon/core/authority.hpp"
 #include "poseidon/triton/principal.hpp"
 #include "poseidon/triton/v1/triton.pb.h"
 
@@ -123,6 +124,7 @@ struct TickSide {
     const msg::Summary& summary = flight.summary();
     if (summary.state() != published.state() ||
         summary.fallback_active() != published.fallback_active() ||
+        summary.holder() != published.holder() || summary.lease() != published.lease() ||
         now - summarized >= kSummaryPeriod) {
       summaries.put(summary.SerializeAsString());
       published = summary;
@@ -158,18 +160,20 @@ struct ApiSide {
     Then<Reply> then;
   };
 
-  ApiSide(const Registry& nodes, MissionLibrary& library, const api::Catalog& about,
+  ApiSide(const Registry& nodes, MissionLibrary& library, const api::Catalog& about, Roster roster,
           const zenoh::Session& network, std::string keys, std::shared_ptr<Exchange> meeting,
           std::function<void()> beat, std::function<void()> on_record)
       : catalog{&about},
         trees{nodes, library},
+        authority{std::move(roster)},
         exchange{std::move(meeting)},
         recorded{std::move(on_record)},
         prefix{std::move(keys)},
         session{&network} {
     declare_stop();
     declare_identity();
-    command(&ApiSide::control, From::Client, Exchange::Turn::First);
+    command(&ApiSide::control, From::Anyone, Exchange::Turn::First);
+    read<msg::RenewControlRequest, msg::RenewControlReply>(*this, &ApiSide::renew);
     read<msg::ListNodesRequest, msg::ListNodesReply>(*catalog, &api::Catalog::nodes);
     read<msg::ListTypesRequest, msg::ListTypesReply>(*catalog, &api::Catalog::types);
     read<msg::ListSavedTreesRequest, msg::ListSavedTreesReply>(trees, &api::Trees::list);
@@ -202,6 +206,7 @@ struct ApiSide {
         if (auto work = exchange->next(ended, kPatience)) {
           (*work)();
         }
+        announce({});
       } catch (const std::exception& error) {
         std::cerr << "api: a request failed: " << error.what() << '\n';
       } catch (...) {
@@ -224,7 +229,7 @@ struct ApiSide {
   }
   // Declares the operation of that request, whose label in triton.proto has its key and the size it
   // takes. `handle` gets a call whose request is read, on the API thread. A request too large, or
-  // one too many, is refused on Zenoh's thread, which must do no more than that: a stop may come
+  // one too many, is refused on Zenoh's thread, which reads no more than who asks: a stop may come
   // behind on the same connection.
   template <class Request, class Reply, class Handle>
   void declare(Exchange::Turn turn, Handle handle) {
@@ -236,10 +241,12 @@ struct ApiSide {
         return;
       }
       const std::size_t bytes = call.bytes();
+      std::string principal = call.principal();
       if (!exchange->receive(
               {.operation = operation,
                .bytes = bytes,
                .turn = turn,
+               .principal = std::move(principal),
                .answer = [handle, call = std::move(call)](std::uint64_t stops) mutable {
                  if (call.read()) {
                    handle(std::move(call), stops);
@@ -292,10 +299,6 @@ struct ApiSide {
     });
   }
 
-  static bool nobody_or_principal(const std::string& name) {
-    return name.empty() || triton::is_principal(name);
-  }
-
   // Whether the header has a request ID. If not, says so to the client.
   static bool has_id(auto& call) {
     if (call.request.header().request_id().size() == 16) {
@@ -305,7 +308,14 @@ struct ApiSide {
     return false;
   }
 
-  // An operation that needs no tick, for every client.
+  // The time now, with the holder of control heard for all that arrived before it.
+  Authority::Time caught_up() {
+    const Authority::Time now = std::chrono::steady_clock::now();
+    authority.heard(authority.holder(), exchange->heard(authority.holder()));
+    return now;
+  }
+
+  // An operation that needs no tick and changes nothing, for every client.
   template <class Request, class Reply, class Subject, class Handle>
   void read(Subject& subject, Handle handle) {
     declare<Request, Reply>(Exchange::Turn::Any, [&subject, handle](api::Call<Request, Reply> call,
@@ -317,10 +327,10 @@ struct ApiSide {
     });
   }
 
-  // An operation that changes something. One for the holder of control is refused to every other
-  // client while one holds it. A client that got no reply sends its command again, under the same
-  // request ID: it then gets the reply the first got, and nothing is done twice.
-  enum class From : std::uint8_t { Client, Holder };
+  // An operation that changes something. One for the holder of control is refused to all others. A
+  // client that got no reply sends its command again, under the same request ID: it then gets the
+  // reply the first got, and nothing is done twice.
+  enum class From : std::uint8_t { Anyone, Holder };
   template <class Request, class Reply>
   void command(std::optional<Step<Reply>> (ApiSide::*handle)(const Request&, Reply&),
                From from = From::Holder, Exchange::Turn turn = Exchange::Turn::Command) {
@@ -330,21 +340,17 @@ struct ApiSide {
             return;
           }
           const std::string principal = call.request.header().principal();
-          if (!nobody_or_principal(principal)) {
-            call.refuse(msg::RESULT_CODE_INVALID_ARGUMENT,
-                        std::format("the principal's name must be {}", triton::kPrincipalRule));
-            return;
-          }
           std::string asked = principal + call.request.header().request_id() + call.key;
           if (const std::string* before = replies.find(asked)) {
             call.reply.ParseFromString(*before);
             call.send();
             return;
           }
-          if (from == From::Holder && !holder.empty() && holder != principal) {
-            call.refuse(msg::RESULT_CODE_PERMISSION_DENIED,
-                        "another principal holds control of this Core");
-            return;
+          if (from == From::Holder) {
+            if (const std::string why = authority.refused(principal, caught_up()); !why.empty()) {
+              call.refuse(msg::RESULT_CODE_PERMISSION_DENIED, why);
+              return;
+            }
           }
           auto step = (this->*handle)(call.request, call.reply);
           if (!step) {
@@ -452,34 +458,67 @@ struct ApiSide {
     return std::nullopt;
   }
 
-  // Control goes to the principal the request names. Whoever has a name takes it for itself, which
-  // is also how a station takes over from one that is out of reach. Only the holder passes it on.
+  // Control goes to the principal the request names, if the rules let it.
   std::optional<Step<msg::SetControlReply>> control(const msg::SetControlRequest& request,
                                                     msg::SetControlReply& reply) {
     const std::string& sender = request.header().principal();
-    if (!nobody_or_principal(request.holder())) {
-      refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
-             std::format("the holder's name must be {}", triton::kPrincipalRule));
-    } else if (sender.empty() || (holder != sender && request.holder() != sender)) {
-      refuse(*reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED,
-             "only the holder passes control on or gives it up");
-    } else if (request.holder() != holder) {
-      holder = request.holder();
-      exchange->send(
-          {.command = api::Handoff{holder}, .principal = sender, .finish = {}, .taken = {}});
+    if (const std::string why = authority.hand(sender, request.holder(), caught_up());
+        !why.empty()) {
+      refuse(*reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED, why);
+    } else {
+      announce(sender);
     }
-    reply.set_holder(holder);
+    show_holder(reply);
     return std::nullopt;  // the reply need not wait for the event
+  }
+
+  // To be heard from is all that a renewal is.
+  void renew(const msg::RenewControlRequest& request, msg::RenewControlReply& reply) {
+    if (const std::string why = authority.refused(request.header().principal(), caught_up());
+        !why.empty()) {
+      refuse(*reply.mutable_header(), msg::RESULT_CODE_PERMISSION_DENIED, why);
+    }
+    show_holder(reply);
+  }
+
+  void show_holder(auto& reply) const {
+    reply.set_holder(authority.holder());
+    reply.set_lease_ms(static_cast<std::uint32_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(authority.lease_length()).count()));
+  }
+
+  [[nodiscard]] msg::Lease lease() {
+    switch (authority.lease(caught_up())) {
+      case Authority::Lease::Unheld:
+        return msg::LEASE_UNHELD;
+      case Authority::Lease::Held:
+        return msg::LEASE_HELD;
+      case Authority::Lease::Lapsed:
+        return msg::LEASE_LAPSED;
+    }
+    std::unreachable();
+  }
+  // Tells the tick, and by it every client, if control has changed hands, or its lease has lapsed
+  // or is renewed again. `sender` asked for it, or nobody did.
+  void announce(const std::string& sender) {
+    api::Handoff now{.holder = authority.holder(), .lease = lease()};
+    if (now.holder == announced.holder && now.lease == announced.lease) {
+      return;
+    }
+    announced = std::move(now);
+    exchange->send({.command = announced, .principal = sender, .finish = {}, .taken = {}});
   }
 
   void state(const msg::GetMissionStateRequest& /*request*/, msg::GetMissionStateReply& reply) {
     reply = *exchange->snapshot();
-    reply.set_controller(holder);
+    reply.mutable_summary()->set_holder(authority.holder());  // the tick may not know yet
+    reply.mutable_summary()->set_lease(lease());
   }
 
   const api::Catalog* catalog;
   api::Trees trees;
-  std::string holder;    // the principal that holds control. Empty: nobody, so anyone commands
+  Authority authority;
+  api::Handoff announced{.holder = {}, .lease = msg::LEASE_UNHELD};  // what the tick was told last
   api::Replies replies;  // by principal + request ID + key
   // Shared with the callbacks, one of which may still run when its queryable is gone.
   std::shared_ptr<Exchange> exchange;
@@ -492,14 +531,14 @@ struct ApiSide {
 }  // namespace
 
 struct Api::State {
-  State(const Registry& registry, MissionLibrary& library, const Identity& identity,
+  State(const Registry& registry, MissionLibrary& library, const Identity& identity, Roster roster,
         const Tree& fallback, double watchdog_seconds, std::function<void()> beat,
         std::function<void()> recorded)
       : catalog{registry, library, identity},
         prefix{"poseidon/" + identity.id + "/v1/"},
         session{open(watchdog_seconds)},
         tick{catalog.boot(), fallback, session, prefix, exchange},
-        api{registry, library,  catalog,         session,
+        api{registry, library,  catalog,         std::move(roster),  session,
             prefix,   exchange, std::move(beat), std::move(recorded)},
         alive{session.liveliness_declare_token(zenoh::KeyExpr{prefix + "alive"})} {}
 
@@ -512,11 +551,11 @@ struct Api::State {
   zenoh::LivelinessToken alive;
 };
 
-Api::Api(const Registry& registry, MissionLibrary& library, const Identity& identity,
+Api::Api(const Registry& registry, MissionLibrary& library, const Identity& identity, Roster roster,
          const Tree& fallback, double watchdog_seconds, std::function<void()> beat,
          std::function<void()> recorded)
-    : state_{std::make_unique<State>(registry, library, identity, fallback, watchdog_seconds,
-                                     std::move(beat), std::move(recorded))} {}
+    : state_{std::make_unique<State>(registry, library, identity, std::move(roster), fallback,
+                                     watchdog_seconds, std::move(beat), std::move(recorded))} {}
 
 Api::~Api() = default;
 
