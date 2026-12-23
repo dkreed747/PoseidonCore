@@ -102,7 +102,7 @@ struct FlightTest : testing::Test {
 // Two starts of one mission are one only if both ask for the same.
 TEST_F(FlightTest, RefusesASecondStartWithOtherArguments) {
   const auto start = [this](double speed) {
-    msg::Argument argument;
+    msg::PortValue argument;
     argument.set_port("speed");
     argument.mutable_value()->set_float_value(speed);
     return flight.apply(

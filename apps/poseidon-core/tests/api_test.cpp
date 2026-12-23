@@ -347,7 +347,11 @@ TEST_F(ApiTest, RefusesWhatItCannotDo) {
   EXPECT_EQ(start(0).header().code(), msg::RESULT_CODE_NOT_FOUND);
   const auto lacking = start(library_id("LoiterFor"));
   EXPECT_EQ(lacking.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
-  EXPECT_EQ(lacking.header().message(), "port 'center' is required\nport 'seconds' is required\n");
+  EXPECT_EQ(
+      lacking.header().message(),
+      "input 'center' is required: it holds nothing, not the marine.LocalPosition2D wanted: its "
+      "fields are north, east\ninput 'seconds' is required: it holds nothing, not the float "
+      "wanted\n");
   const auto broken = start(library_id("broken"));
   EXPECT_EQ(broken.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_NE(broken.header().message().find("Nowhere"), std::string::npos);
@@ -672,7 +676,7 @@ TEST_F(ApiTest, FliesAMissionWithTheArgumentsOfItsStart) {
   msg::StartMissionRequest request;
   request.set_library_id(library_id("LoiterFor"));
   const auto give = [&request](const msg::PortBinding& bound) {
-    msg::Argument& argument = *request.add_arguments();
+    msg::PortValue& argument = *request.add_arguments();
     argument.set_port(bound.port() == "target" ? "center" : bound.port());
     *argument.mutable_value() = bound.literal();
   };

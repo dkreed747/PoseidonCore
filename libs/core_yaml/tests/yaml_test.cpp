@@ -51,6 +51,9 @@ struct GoTo : Node {
 };
 
 // Composites plus one leaf with a port of every type. Nothing here is ticked.
+std::string_view some(const Value& value) {
+  return std::get<std::int64_t>(value) > 0 ? "" : "above zero";
+}
 Registry make_registry() {
   Registry registry;
   add_composites(registry);
@@ -59,7 +62,8 @@ Registry make_registry() {
       .kind = Kind::Action,
       .description = "",
       .ports = {in("target", type_of<Floats>(), "x, y, z in metres"),
-                in("speed", Type::Float, "m/s", 1.0), in("tries", Type::Int, "", std::int64_t{1}),
+                in("speed", Type::Float, "m/s", 1.0),
+                in("tries", Type::Int, "", std::int64_t{1}, some),
                 in("note", Type::String, "", std::string{}), out("done", Type::Bool, ""),
                 in("plan", type_of<std::optional<survey::Plan>>(), "")},
       .make = make<GoTo>});
@@ -631,6 +635,35 @@ root:
                 "node 1 (Leg): key 'halfway' is also a port, or a key of the mission"}));
 }
 
+// The operator knows the input, not the nodes that it is passed on to.
+TEST(Mission, ANodeThatRefusesAnArgumentNamesTheInput) {
+  const Library library = library_of({R"(poseidon: 1
+tree: Try
+interface: { inputs: { times: int } }
+root: { type: GoTo, ports: { target: [], tries: $times } }
+)"});
+  const auto mission = from_yaml(R"(poseidon: 1
+tree: patrol
+interface:
+  inputs:
+    runs: { type: int, default: 0 }
+    far: optional<list<float>>
+    on: { type: bool, default: true }
+root:
+  type: Sequence
+  children:
+    - { type: Try, ports: { times: $runs } }
+    - { type: GoTo, ports: { target: $far } }
+    - { type: Try, ports: { times: $on } }
+)");
+  ASSERT_TRUE(mission.has_value()) << mission.error().front();
+  EXPECT_EQ(expand(*mission, library, make_registry()).error(),
+            (std::vector<std::string>{
+                "node 2/1 (GoTo): port 'tries' must be above zero (input 'runs')",
+                "node 3 (GoTo): port 'target' is required (input 'far')",
+                "node 4 (Try): port 'times' holds a bool, not the int wanted (input 'on')"}));
+}
+
 // A start is held to the mission's interface as a use is to a subtree's.
 TEST(Mission, AStartGivesItsInputsTheirValues) {
   const Registry registry = make_registry();
@@ -641,10 +674,12 @@ TEST(Mission, AStartGivesItsInputsTheirValues) {
   };
   const Value there = List{1.0, 2.0, 3.0};
   using Errors = std::vector<std::string>;
-  EXPECT_EQ(refused({}), Errors{"port 'target' is required"});
+  EXPECT_EQ(refused({}),
+            Errors{"input 'target' is required: it holds nothing, not the list<float> wanted"});
   EXPECT_EQ(refused({{"done", true}, {"sped", 1.0}, {"target", "north"}}),
-            (Errors{"no port 'sped'", "port 'target' holds \"north\", not the list<float> wanted",
-                    "port 'done' is an output and cannot take a literal"}));
+            (Errors{"no input 'done'. The mission's inputs: target, speed",
+                    "no input 'sped'. The mission's inputs: target, speed",
+                    "input 'target' holds \"north\", not the list<float> wanted"}));
 
   const auto with_default = expand(leg, library, registry, {{"target", there}});
   ASSERT_TRUE(with_default.has_value()) << with_default.error().front();
@@ -666,7 +701,13 @@ TEST(Mission, AStartGivesItsInputsTheirValues) {
 }
 
 TEST(Mission, BeforeAStartItsInputsStayAsTheyAreWritten) {
-  const auto lap = outline(*from_yaml(kLap), library_of({kLeg, kLap}), make_registry());
+  Registry registry = make_registry();
+  registry.add(IoManifest{.name = "Sonar",  // a world key of another type with an input's name
+                          .description = "",
+                          .telemetry = {telemetry("far", Type::Bool, "")},
+                          .commands = {},
+                          .make = [](Ingest&, const Settings&) { return std::unique_ptr<Io>{}; }});
+  const auto lap = outline(*from_yaml(kLap), library_of({kLeg, kLap}), registry);
   ASSERT_TRUE(lap.has_value()) << lap.error().front();
   const NodeDef& leg = lap->root.children.at(0);
   EXPECT_TRUE(leg.ports.at("target") == Binding{Ref{"far"}});

@@ -239,7 +239,9 @@ TEST_F(TreesTest, AnEditOfAMissionWithInputsKeepsItsArguments) {
       "root: { type: Sequence, children: [{ type: Say, ports: { text: $text } }] }\n",
       0);
   EXPECT_EQ(now().interface_size(), 2);
+  EXPECT_EQ(now().interface(0).fallback_case(), msg::PortSpec::FALLBACK_NOT_SET);
   EXPECT_EQ(now().interface(1).name(), "again");
+  EXPECT_EQ(now().interface(1).default_value().string_value(), "b");
   EXPECT_EQ(now().root().children(0).ports(0).key(), "text");
   const auto say = [this](const std::string& key) {
     msg::EditTreeRequest request;
@@ -256,7 +258,9 @@ TEST_F(TreesTest, AnEditOfAMissionWithInputsKeepsItsArguments) {
     return trees.edit(request, reply, flown);
   };
   const auto ground = say("again");
-  ASSERT_TRUE(ground) << reply.header().message();
+  if (!ground) {
+    FAIL() << reply.header().message();
+  }
   EXPECT_TRUE(ground->tree.nodes.empty());
   trees.keep(mission, ground->draft);
   EXPECT_FALSE(say("nothing"));
@@ -265,12 +269,51 @@ TEST_F(TreesTest, AnEditOfAMissionWithInputsKeepsItsArguments) {
   trees.started({{"text", "a"}});
   flown = mission;
   const auto live = say("text");
-  ASSERT_TRUE(live) << reply.header().message();
+  if (!live) {
+    FAIL() << reply.header().message();
+  }
   std::string said;
   for (const std::size_t place : live->tree.nodes.at(0).children) {
     said += std::get<std::string>(std::get<Stored>(live->tree.nodes.at(place).ports.at(0)).value());
   }
   EXPECT_EQ(said, "aba");
+}
+
+// The key that a port has while a tree is checked alone is nobody's to write.
+TEST_F(TreesTest, AnEditCannotNameAPortByTheKeyItIsCheckedAs) {
+  mission = save(
+      "tree: call\ninterface: { inputs: { text: string } }\n"
+      "root: { type: Sequence, children: [{ type: Say, ports: { text: $text } }] }\n",
+      0);
+  msg::EditTreeRequest request;
+  request.set_library_id(mission);
+  request.set_base_revision(1);
+  msg::SetPort& set = *request.add_ops()->mutable_set();
+  set.set_node("2");
+  set.mutable_binding()->set_port("text");
+  set.mutable_binding()->set_key("call:text");
+  EXPECT_FALSE(trees.edit(request, reply, 0));
+  EXPECT_NE(reply.header().message().find("which nothing declares"), std::string::npos)
+      << reply.header().message();
+}
+
+// A struct that says nothing is small in the request and has every field in execution/state.
+TEST_F(TreesTest, RefusesArgumentsThatGrowTooLarge) {
+  msg::StartMissionRequest request;
+  request.set_library_id(
+      save("tree: tour\ninterface: { inputs: { spots: list<test.Spot> } }\n"
+           "root: { type: Visit, ports: { spots: $spots } }\n",
+           0));
+  msg::PortValue& spots = *request.add_arguments();
+  spots.set_port("spots");
+  for (int count = 0; count < 5000; ++count) {
+    spots.mutable_value()->mutable_list_value()->add_items()->mutable_struct_value();
+  }
+  EXPECT_LT(request.ByteSizeLong(), 65600);
+  msg::ReplyHeader refusal;
+  EXPECT_FALSE(trees.arguments(request, refusal));
+  EXPECT_EQ(refusal.code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_NE(refusal.message().find("and 65600 is the most"), std::string::npos);
 }
 
 TEST_F(TreesTest, ReadsArgumentsByTheirPorts) {
@@ -279,13 +322,15 @@ TEST_F(TreesTest, ReadsArgumentsByTheirPorts) {
       save("tree: tour\ninterface: { inputs: { spots: list<test.Spot> } }\n"
            "root: { type: Visit, ports: { spots: $spots } }\n",
            0));
-  msg::Argument& spots = *request.add_arguments();
+  msg::PortValue& spots = *request.add_arguments();
   spots.set_port("spots");
   auto& spot = *spots.mutable_value()->mutable_list_value()->add_items();
   spot.mutable_struct_value()->add_items()->set_int_value(3);
   msg::ReplyHeader refusal;
   const auto read = trees.arguments(request, refusal);
-  ASSERT_TRUE(read) << refusal.message();
+  if (!read) {
+    FAIL() << refusal.message();
+  }
   const auto shown = trees.show(request.library_id(), *read);
   ASSERT_EQ(shown.size(), 1);
   EXPECT_EQ(shown[0].value().list_value().items(0).struct_value().items(0).float_value(), 3);

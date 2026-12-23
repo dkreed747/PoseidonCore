@@ -45,6 +45,8 @@ void rename(NodeDef& node, const TreeDef& tree, const std::vector<Port>& ports) 
         ref != nullptr &&
         (tree.keys.contains(ref->key) || std::ranges::contains(ports, ref->key, &Port::name))) {
       ref->key = tree.name + ":" + ref->key;
+    } else if (ref != nullptr && ref->key.starts_with(tree.name + ":")) {
+      ref->key = ":" + ref->key;  // written by hand, so it is none of them and nothing declares it
     }
   }
   for (NodeDef& child : node.children) {

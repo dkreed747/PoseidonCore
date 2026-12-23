@@ -628,7 +628,7 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
       {"pass me", "poseidon: auv1: refused, permission denied: only the holder"},
       {"start nowhere", "poseidon: auv1: no saved tree is 'nowhere'"},
       {"start LoiterFor",
-       "poseidon: auv1: refused, validation failed: port 'center' is required\n"},
+       "poseidon: auv1: refused, validation failed: input 'center' is required: it holds "},
       {"--core auv2 trees", "poseidon: no Core is 'auv2'. There is auv1 (5b0c7a2e-"},
   }};
   for (const auto& [arguments, why] : refused) {

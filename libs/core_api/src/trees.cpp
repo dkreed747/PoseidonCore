@@ -22,6 +22,9 @@ struct Room {
   std::size_t bytes = kMaxSize;  // of port bindings. No edit adds a key
 };
 namespace {
+// Of a start's arguments, in bytes with every field written out: what a request may have. The tick
+// thread copies them for execution/state.
+constexpr std::size_t kMaxArguments = 65600;
 constexpr int kMaxOps = 256;  // in one edit, each of which walks the tree while other requests wait
 
 std::string too_much(std::string_view whose) {
@@ -343,13 +346,22 @@ std::optional<Arguments> Trees::arguments(const msg::StartMissionRequest& reques
   Arguments arguments;
   std::vector<std::string> wrong;
   const std::string mission = saved_.at(request.library_id() - 1).tree.key();
-  for (const msg::Argument& sent : request.arguments()) {
+  for (const msg::PortValue& sent : request.arguments()) {
     auto value = nodes_.read(mission, sent.port(), sent.value());
     if (!value) {
       wrong.push_back(std::move(value.error()));
     } else if (!arguments.emplace(sent.port(), *std::move(value)).second) {
       wrong.push_back("port '" + sent.port() + "' is given twice");
     }
+  }
+  std::size_t size = 0;
+  for (const msg::PortValue& shown : show(request.library_id(), arguments)) {
+    size += shown.ByteSizeLong();
+  }
+  if (size > kMaxArguments) {
+    wrong.push_back(
+        std::format("the arguments take {} bytes with every field written out, and {} is the most",
+                    size, kMaxArguments));
   }
   if (!wrong.empty()) {
     invalid(refusal, wrong);
@@ -358,10 +370,11 @@ std::optional<Arguments> Trees::arguments(const msg::StartMissionRequest& reques
   return arguments;
 }
 
-std::vector<msg::Argument> Trees::show(std::uint32_t library_id, const Arguments& arguments) const {
-  std::vector<msg::Argument> shown;
+std::vector<msg::PortValue> Trees::show(std::uint32_t library_id,
+                                        const Arguments& arguments) const {
+  std::vector<msg::PortValue> shown;
   for (const auto& [port, value] : arguments) {
-    msg::Argument& sent = shown.emplace_back();
+    msg::PortValue& sent = shown.emplace_back();
     sent.set_port(port);
     nodes_.show(*sent.mutable_value(), saved_.at(library_id - 1).tree.key(), port, value);
   }

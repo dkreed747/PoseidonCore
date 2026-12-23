@@ -52,12 +52,13 @@ std::uint32_t Flight::flying(const Engine& engine) const {
 Taken Flight::start(Engine& engine, Start& wanted) {
   const std::uint32_t now = flying(engine);
   if (now == wanted.library_id) {
-    const auto text = [](const msg::Argument& argument) { return argument.SerializeAsString(); };
+    const auto text = [](const msg::PortValue& argument) { return argument.SerializeAsString(); };
     if (std::ranges::equal(arguments_, wanted.arguments, {}, text, text)) {
       return {};
     }
-    return {
-        .code = msg::RESULT_CODE_BUSY, .why = "it is running with other arguments", .running = now};
+    return {.code = msg::RESULT_CODE_BUSY,
+            .why = "it is running with other arguments: stop it first",
+            .running = now};
   }
   if (now != 0) {
     return {.code = msg::RESULT_CODE_BUSY, .why = "another mission is running", .running = now};

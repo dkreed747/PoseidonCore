@@ -17,6 +17,13 @@ void show(msg::PortSpec& sent, const Port& port) {
                                                            : msg::PORT_DIRECTION_OUTPUT);
   sent.set_description(port.description);
   triton::to_wire(port.type, *sent.mutable_type());
+  if (const auto* key = std::get_if<Ref>(&port.fallback)) {
+    sent.set_default_key(key->key);
+  } else if (const auto* value = std::get_if<Value>(&port.fallback)) {
+    if (const auto whole = coerce(*value, port.type)) {
+      triton::to_wire(*whole, port.type, *sent.mutable_default_value());
+    }
+  }
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)

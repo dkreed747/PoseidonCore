@@ -68,8 +68,8 @@ class Trees {
   std::optional<Arguments> arguments(const msg::StartMissionRequest& request,
                                      msg::ReplyHeader& refusal) const;
   // The same for a client to read, each with every field.
-  [[nodiscard]] std::vector<msg::Argument> show(std::uint32_t library_id,
-                                                const Arguments& arguments) const;
+  [[nodiscard]] std::vector<msg::PortValue> show(std::uint32_t library_id,
+                                                 const Arguments& arguments) const;
   // The mission as the engine takes it, for a start or a live edit: compiled, with these arguments
   // in the place of its ports. Or every reason it cannot fly with them.
   [[nodiscard]] std::expected<Tree, std::vector<std::string>> fly(const Draft& mission,
