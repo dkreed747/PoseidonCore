@@ -24,5 +24,6 @@ services:
     init: true
     command:
       - |
-        scout-and-tag/fly.sh out/scout-and-tag
-        python3 scout-and-tag/plot.py out/scout-and-tag
+        scout-and-tag/fly.sh out/scout-and-tag && flown=0 || flown=$$?
+        [ ! -f out/scout-and-tag/chaser.csv ] || python3 scout-and-tag/plot.py out/scout-and-tag
+        exit $$flown

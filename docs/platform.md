@@ -535,9 +535,11 @@ children:
 `demo/scout-and-tag/` puts the parts above together: two surface scouts and an underwater chaser, joined by a
 simulated radio, and one target. The missions, and the command that flies them, are in `docs/site/guide/team.rst`.
 
-- **The missions name no robot and no link.** Another scout is one more platform file and its name in
-  `fly.sh`, and another link changes only `links`.
-- `fly.sh` serves the three Cores, flies them with the CLI and records a track of each robot. It takes copies of the platform files, with `starts` set to now and a `medium` of its own.
+- **The missions name no robot and no link.** For another scout, copy `scout1.yaml` to `scout3.yaml`, give it an
+  `id`, `name`, `number`, `state` and `geo_origin` of its own, and add it to `scouts` in `fly.sh`. Another link
+  changes only `links`.
+- `fly.sh` serves the Cores, flies them with the CLI and records a track of each robot. It takes copies of the
+  platform files, with `starts` set to now and a `medium` of its own.
 - The chaser has a detector too, and its mission does not read it. It is how the test knows where the target
   really was at the tag.
 - The scouts do not hear of the tag, so an operator, here the script, stops them (#174).

@@ -36,6 +36,7 @@ been within 10 m of it for 3 s, and comes home. Set `MISSION=tag.yaml PLATFORM=t
 ### Scout and tag
 
 ```sh
+export DEMO_UID=$(id -u)
 docker compose -f demo/compose.yaml run --rm --build scout-and-tag
 ```
 
