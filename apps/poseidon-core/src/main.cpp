@@ -247,7 +247,7 @@ Team team(const Registry& registry, const Config& config, const Identity& identi
            .name = identity.name,
            .run = static_cast<std::uint8_t>(start),
            .operators = std::move(operators)},
-          [](const std::string& line) { std::cerr << line + '\n'; }};
+          [](const std::string& line) { std::cerr << line << '\n'; }};
 }
 
 LastOfEachPeer peers_of(const Team& links, double start_of_clock) {
@@ -975,7 +975,7 @@ void serve(const Registry& loaded, const Library& library,
   };
   Mission idle = recover({engine, api, state, settle}, state, left_at, idles);
   state.count_start(start);
-  std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
+  std::cout << "serving poseidon/" << identity.id << "/v1\n";
   FlightClock clock{/*real_time=*/true};
   engine.set_peers(peers_of(links, clock.start()));
   double now = 0;
@@ -1020,8 +1020,8 @@ void serve(const Registry& loaded, const Library& library,
 }  // namespace
 
 int main(int argc, char** argv) {
-  const ControlsEscaped output{std::cout};
-  const ControlsEscaped errors{std::cerr};
+  const EscapedLines output{std::cout};
+  const EscapedLines errors{std::cerr};
   try {
     std::cout << "poseidon-core " << version() << '\n';
     const std::span<char*> words = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
