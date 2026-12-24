@@ -294,7 +294,9 @@ it had failed, or, as it was before, if you had edited it live.
 .. warning::
 
    A vehicle that lost power at sea goes on with its mission when it is next switched on, also on deck.
-   Before you switch it on there, set ``restart: idle`` in the platform file or delete that file.
+   Before you switch it on there, take the power off its propulsion or have the autopilot in manual.
+   Then run ``poseidon stop``. With ``restart: idle`` in the platform file, set before the vehicle goes to
+   sea, it waits for you.
 
 The tree first waits for the telemetry that it reads, 10 s at most, and ``state`` says for what.
 ``poseidon stop`` ends the wait and the flight.

@@ -394,7 +394,8 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   you edited live, as it was before the edit. After such a fault, delete the file `interrupted` in the
   `state` folder.
 - **A vehicle that lost power at sea goes on with its mission when it is next switched on, also on
-  deck.** Before you switch it on there, set `restart: idle` or delete that file.
+  deck.** Before you switch it on there, take the power off its propulsion or have the autopilot in
+  manual. Then run `poseidon stop`. With `restart: idle`, set before the vehicle goes to sea, it waits.
 - **A `state` folder that cannot be written is a fault at each start,** in the log and in
   `poseidon state`, before any mission. The Core starts all the same. See to the disk before you fly.
 - **Where to put `state`.** A Docker volume, as in `deploy/compose.yaml`, keeps the folder when the
