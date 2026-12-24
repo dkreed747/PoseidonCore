@@ -639,11 +639,13 @@ class BridgeTest(unittest.TestCase):
         tracks = []
         for seed in (1, 1, 2):
             flight = self.with_target({"auv0": {"start": [0, 0, 1], "detector_range": 9}},
-                                      radius=30, start=[20, 0], speed=1, seed=seed)
+                                      center=[200, -100], radius=30, start=[220, -100],
+                                      speed=1, seed=seed)
             flight.track = io.StringIO()
             flight.run(400)
-            tracks.append([tuple(map(float, line.split(",")[2:4]))
-                           for line in flight.track.getvalue().splitlines() if ",target," in line])
+            places = [line.split(",")[2:4] for line in flight.track.getvalue().splitlines()
+                      if ",target," in line]
+            tracks.append([(float(north) - 200, float(east) + 100) for north, east in places])
         self.assertEqual(tracks[0], tracks[1])
         self.assertNotEqual(tracks[0], tracks[2])
         for track in tracks[1:]:
@@ -666,10 +668,10 @@ class BridgeTest(unittest.TestCase):
         self.assertTrue(-45 <= min(turns) < -35 and 35 < max(turns) <= 45, turns)
 
     def test_each_vehicle_reports_the_target_while_it_is_in_its_own_range(self):
-        flight = self.with_target({"near": {"start": [0, 10, 20], "detector_range": 30},
+        flight = self.with_target({"near": {"start": [0, 10, 40], "detector_range": 30},
                                    "far": {"start": [0, 60, 1], "detector_range": 30},
                                    "blind": {"start": [0, -10, 1]}}, speed=0)
-        flight.commands = {"near": "0 0 20 0", "far": f"{3 * EAST} 2 1 0", "blind": "0 0 1 0"}
+        flight.commands = {"near": "0 0 40 0", "far": f"{3 * EAST} 2 1 0", "blind": "0 0 1 0"}
         flight.run(2)
         nothing = [0] * 5
         sighted, north, east, _, speed = flight.telemetry("near")[14:]
