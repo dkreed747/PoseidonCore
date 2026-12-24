@@ -147,7 +147,7 @@ class HoveringAUV(Vehicle):
     DRAG = 2.0
     OFF = (0.0,) * 8
     MAX_THRUST = 77.5  # N, each thruster. HoloOcean clamps there
-    SPEED_GAIN = 150.0
+    SPEED_GAIN = 150.0  # N of thrust per m/s too slow
     TURN_LIMIT = 0.35  # radians: a larger turn is made no harder than this one
     TURN_GAIN = 86.0  # N per radian still to turn
     TURN_DAMPING = 69.0  # N per radian/s already turning
@@ -187,7 +187,7 @@ class TorpedoAUV(Vehicle):
     OFF = (0.0,) * 5
     MAX_THRUST = 100.0
     MAX_FIN = math.radians(30)
-    SPEED_GAIN = 100.0
+    SPEED_GAIN = 100.0  # thrust per m/s too slow
     TURN_GAIN = 3.0  # radians of rudder per radian still to turn
     PITCH_LIMIT = math.radians(20)  # the steepest dive or climb
     PITCH_PER_METRE = math.radians(7)  # of pitch per metre still to dive
@@ -219,7 +219,7 @@ class SurfaceVessel(Vehicle):
     MAX_SPEED = 3.0
     MIN_SPEED = 0.0
     YAW_RATE = 0.2
-    MAX_CURRENT = 2.0
+    MAX_CURRENT = 0.7
     DAMPING = 667.0
     DRAG = 2.2
     OFF = (0.0,) * 2

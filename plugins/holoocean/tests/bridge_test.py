@@ -13,7 +13,7 @@ import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "bridge"))
 import bridge
-from vehicle import HoveringAUV, SurfaceVessel, TorpedoAUV, clamp
+from vehicle import HoveringAUV, SurfaceVessel, TorpedoAUV
 
 STEP = 1 / bridge.TICKS
 EAST = math.pi / 2
@@ -35,7 +35,6 @@ class FakeOcean:
     VESSEL_MASS = VESSEL_DAMPING = 667.0
     VESSEL_DRAG = 2.2
     VESSEL_YAW_RATE_PER_NEWTON = 0.00021
-    VESSEL_MOST_THRUST = 1500.0
 
     def __init__(self, scenario, seconds=math.inf):
         # [x, y, z, yaw, vx, vy, vz, yaw rate, pitch, pitch rate], metres, radians, z up,
@@ -94,7 +93,7 @@ class FakeOcean:
                   self.MASS, self.MASS, 2.0)
 
     def sail(self, body, force, current):
-        left, right = (clamp(each, self.VESSEL_MOST_THRUST) for each in force)
+        left, right = force
         settled_yaw_rate = (right - left) * self.VESSEL_YAW_RATE_PER_NEWTON
         self.push(body, (left + right, 0, 0), self.YAW_DAMPING * settled_yaw_rate, current,
                   self.VESSEL_MASS, self.VESSEL_DAMPING, self.VESSEL_DRAG)
@@ -561,13 +560,30 @@ class BridgeTest(unittest.TestCase):
     def test_a_surface_vessel_turns_on_the_spot(self):
         flight = self.vessel()
         flight.commands["auv0"] = f"{2 * EAST} 0 0 0"
-        flight.run(30)
-        north, east, _, yaw = flight.telemetry()[:4]
+        for _ in range(60):
+            flight.run(0.5)
+            north, east, _, yaw = flight.telemetry()[:4]
+            self.assertLess(yaw, 2 * EAST + 0.02)
         self.assertAlmostEqual(yaw, 2 * EAST, delta=0.02)
         self.assertLess(math.hypot(north, east), 0.1)
 
+    def test_a_surface_vessel_is_soon_at_its_speed(self):
+        flight = self.vessel()
+        flight.commands["auv0"] = "0 1.5 0 0"
+        flight.run(1.5)
+        self.assertGreater(flight.telemetry()[4], 1.4)
+
+    def test_a_surface_vessel_keeps_most_of_its_speed_in_a_large_turn(self):
+        flight = self.vessel()
+        flight.commands["auv0"] = f"0 {SurfaceVessel.MAX_SPEED} 0 0"
+        flight.run(10)
+        flight.commands["auv0"] = f"3 {SurfaceVessel.MAX_SPEED} 0 0"
+        for _ in range(40):
+            flight.run(0.5)
+            self.assertGreater(flight.telemetry()[4], 0.8 * SurfaceVessel.MAX_SPEED)
+
     def test_a_surface_vessel_that_needs_all_its_thrust_still_turns(self):
-        flight = self.vessel(current=(2, 0))
+        flight = self.vessel(current=(0.7, 0))
         flight.commands["auv0"] = f"{EAST} {SurfaceVessel.MAX_SPEED} 0 0"
         flight.run(5)
         self.assertGreater(flight.telemetry()[3], 5 * SurfaceVessel.YAW_RATE / 2)
@@ -675,6 +691,9 @@ class BridgeTest(unittest.TestCase):
                              ({"current": [0.3, 0.3], "vehicles": {
                                  "auv1": {"start": [0, 0, 3], "kind": "TorpedoAUV"}}},
                               "auv1: a TorpedoAUV .* at most 0.4 m/s"),
+                             ({"current": [0.5, 0.5], "vehicles": {
+                                 "usv1": {"start": [0, 0, 0], "kind": "SurfaceVessel"}}},
+                              "usv1: a SurfaceVessel .* at most 0.7 m/s"),
                              ({"vehicles": {}}, "no vehicle"),
                              ({"vehicles": {"auv 0": {"start": [0, 0, 3]}}}, "'auv 0'"),
                              ({"vehicles": {"a": {}}}, "a needs 'start'"),
