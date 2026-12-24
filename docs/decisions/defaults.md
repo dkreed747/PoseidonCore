@@ -72,9 +72,6 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Question | Taken | The other way |
 | --- | --- | --- |
 | What a save must leave free on the disk of the `state` folder | 64 MiB and 1,000 files, for the record of what flies | A setting in the platform file |
-| What the edits of a mission that flies must leave free there (ADR 0005, row 34) | A quarter of that, 16 MiB and 250 files, so that a save cannot take their place | The same as a save, so an edit on a nearly full disk is lost at a restart |
-| How large a mission may be after an edit | 1 MiB as a file, the most that a Core reads. A larger one is refused | It flies, and a restart does not go on with it |
-| What the next start flies after a restart left an edited mission idle | The mission with its edits, under the number it had. `poseidon trees --all` shows it as edited, and to save its file again drops them (ADR 0005, row 35) | The mission as saved |
 
 ## Restart
 
