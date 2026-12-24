@@ -31,8 +31,10 @@ if(TARGET GTest::gtest_main)
   add_test(NAME holoocean_bridge COMMAND Python3::Interpreter -B -m unittest -v bridge_test
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 
-  add_test(NAME holoocean_core COMMAND Python3::Interpreter -B -m unittest -v core_test
-           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-  set_tests_properties(holoocean_core PROPERTIES TIMEOUT 180 ENVIRONMENT
-    "CORE=$<TARGET_FILE:poseidon-core>;ADAPTER=$<TARGET_FILE:poseidon_holoocean>;BEHAVIORS=$<TARGET_FILE:poseidon_behaviors>;SURFACE_ADAPTER=$<TARGET_FILE:poseidon_holoocean_surface>;SURFACE_BEHAVIORS=$<TARGET_FILE:poseidon_behaviors_surface>")
+  if(EXISTS ${CMAKE_SOURCE_DIR}/deploy)
+    add_test(NAME holoocean_core COMMAND Python3::Interpreter -B -m unittest -v core_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    set_tests_properties(holoocean_core PROPERTIES TIMEOUT 180 ENVIRONMENT
+      "CORE=$<TARGET_FILE:poseidon-core>;ADAPTER=$<TARGET_FILE:poseidon_holoocean>;BEHAVIORS=$<TARGET_FILE:poseidon_behaviors>;SURFACE_ADAPTER=$<TARGET_FILE:poseidon_holoocean_surface>;SURFACE_BEHAVIORS=$<TARGET_FILE:poseidon_behaviors_surface>")
+  endif()
 endif()

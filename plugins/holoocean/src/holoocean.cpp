@@ -24,8 +24,6 @@
 #include "poseidon/registry.hpp"
 #include "uuv/platform.hpp"
 
-// The UUV platform over UDP, to one vehicle of the HoloOcean bridge. The two datagrams are in
-// plugins/holoocean/README.md. Each is the whole state, so the next one replaces a lost one.
 namespace {
 #ifdef POSEIDON_SURFACE
 constexpr bool kDives = false;
@@ -184,7 +182,9 @@ class HoloOcean final : public poseidon::Io {
         lost = true;
         std::cerr << std::format(
             "holoocean: no telemetry of {0} from {1}. Is the bridge running there and of this "
-            "adapter's version, is {0} in its world file, does another Core fly it?\n",
+            "adapter's version, is {0} in its world file, does another Core fly it, do the plugins "
+            "fit it? "
+            "The bridge says which.\n",
             vehicle_, bridge_);
       }
     }
@@ -202,11 +202,9 @@ class HoloOcean final : public poseidon::Io {
     bool engaged = false;
     bool payload = false;
     bool connected = false;
-    marine::PlatformSpec spec{.type = marine::VehicleType::Surface};
-    if constexpr (kDives) {
-      spec.type = marine::VehicleType::Underwater;
-      spec.max_depth = kMaxDepth;
-    }
+    marine::PlatformSpec spec{
+        .type = kDives ? marine::VehicleType::Underwater : marine::VehicleType::Surface,
+        .max_depth = kDives ? std::optional{kMaxDepth} : std::nullopt};
     marine::Velocity2D current;
     text >> wire >> position.north >> position.east >> depth >> yaw >> speed >> engaged >>
         battery >> payload >> connected >> spec.min_speed >> spec.max_speed >> spec.yaw_rate >>

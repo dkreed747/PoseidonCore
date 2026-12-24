@@ -56,7 +56,8 @@ class Link:
                 self.refuse(core, f"no vehicle {name!r} here, only {', '.join(self.vehicles)}")
             elif dives and not vehicle.DIVES:
                 self.refuse(core, f"{name} is a {type(vehicle).__name__}, which has no depth. Its "
-                                  "Core's platform file needs 'core: { plugins: surface }'")
+                                  "Core needs 'core: { plugins: surface }' in its platform file "
+                                  "and the adapter's surface build in deploy/surface/")
             elif vehicle.DIVES and not dives:
                 self.refuse(core, f"{name} is a {type(vehicle).__name__}, which dives. Its Core's "
                                   "platform file must not say 'plugins: surface'")

@@ -7,10 +7,10 @@ Core is C++ in a container. So the adapter is two halves with UDP between them.
 ```mermaid
 flowchart LR
   c0["Container: a Core<br/>Io holoocean, vehicle auv1"] <-->|"setpoints / telemetry"| p0
-  c1["Container: a second Core<br/>vehicle auv2"] <--> p1
+  c1["Container: a second Core<br/>vehicle usv1"] <--> p1
   subgraph host["bridge.py, on the machine with the GPU"]
     p0["Platform of auv1<br/>autopilot, battery, payload"] <-->|"thrusters / sensors"| ocean["HoloOcean<br/>one world"]
-    p1["Platform of auv2"] <--> ocean
+    p1["Platform of usv1"] <--> ocean
   end
 ```
 
@@ -36,8 +36,11 @@ For a surface vessel, give step 2 `surface.json` in place of `world.json`, step 
 For a torpedo and a surface vessel in one world, give step 2 `two.json`, and step 5
 `PLATFORM=holoocean.yaml SECOND=holoocean-surface.yaml docker compose -f deploy/compose.yaml --profile team up --build`.
 Commands then reach both with `CLIENT=team.json5` in front, and name a Core:
-`poseidon --core usv1 take`, then `poseidon --core usv1 start surface-demo`. Stop both with `--profile team down`: a plain `down` leaves the
-second one flying. Nothing keeps the two apart: send them to different places.
+`poseidon --core usv1 take`, then `poseidon --core usv1 start surface-demo`. Stop both with
+`--profile team down`: a plain `down` leaves the second one flying.
+
+Nothing keeps the two apart, and both demos drift at the same place, where the torpedo floats up. So
+start `demo` on `auv1` first, and `surface-demo` on `usv1` six minutes later, when the torpedo has left.
 
 For a torpedo, give step 2 `torpedo.json` in place of `world.json`. The other steps are the same. The
 demo then looks different, because its areas are tight for a vehicle that needs 10 m to turn:
@@ -78,7 +81,7 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `TorpedoAUV` | Fly between 1 and 3 m/s, and turn at 0.1 radians/s, a circle of 10 m at its slowest, in a current of at most 0.4 m/s. In a stronger one it lost its depth on the stand-in ocean. A lower speed above 0 is flown at 1 | Stop and hold. At speed 0 its propeller is off: it floats up at about 0.15 m/s until its mast is out, drifts, and does not steer. To stay under water it must keep moving. A turn against the current is slower: 0.045 radians/s at 1 m/s in the demo's current, on the stand-in ocean. In that current `Loiter` asks for a `radius` of 17 m or more |
 | `SurfaceVessel` | Stop, and turn on the spot at 0.2 radians/s. At most 3 m/s, in a current of at most 0.7 m/s | Dive. Its Core loads the surface plugins: `core: { plugins: surface }` |
 
-`torpedo.json` is `world.json` with a torpedo, and `surface.json` with a surface vessel. Both have
+`torpedo.json` is `world.json` with a torpedo, and `surface.json` has a surface vessel, `usv1`. Both have
 flown only on the tests' stand-in ocean, which moves as HoloOcean's were measured to (#169).
 
 A vehicle's battery takes the simulator's settings, with the same names and defaults, such as
@@ -120,7 +123,8 @@ in radians, clockwise from true north.
 A surface vehicle's Core commands no depth: it says `-`. The bridge refuses that for a vehicle
 that dives, and a depth for one that does not. The surface plugins' adapter passes no `nav.depth` on.
 
-While nobody commands, the adapter sends what is safe: `v3 auv1 nan 0 0 0`. That is stop, surface and
+While nobody commands, the adapter sends what is safe: `v3 auv1 nan 0 0 0`, or for a
+surface vehicle `v3 usv1 nan 0 - 0`. That is stop, surface and
 payload off, and `nan` holds the yaw. Each field is so on its own, and a setpoint that is not a
 number counts as not commanded.
 

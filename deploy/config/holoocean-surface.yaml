@@ -1,5 +1,5 @@
 core:
-  id: 2f9b6d04-8e17-4c3a-b5d2-61a0e7c4f935
+  id: 3f8a6d10-9c57-4e2b-8b1d-5a7e0c94f263
   name: usv1
   authority: authority.yaml
   plugins: surface

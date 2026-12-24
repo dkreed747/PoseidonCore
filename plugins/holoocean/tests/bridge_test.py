@@ -2,6 +2,7 @@ import contextlib
 import functools
 import io
 import itertools
+import json
 import math
 import pathlib
 import socket
@@ -676,7 +677,7 @@ class BridgeTest(unittest.TestCase):
         self.assertIn("no vehicle 'auv9' here, only auv0", said.getvalue())
 
     def test_refuses_a_core_that_knows_a_depth_where_its_vehicle_has_none_or_the_reverse(self):
-        for kind, start, known, advice in (("SurfaceVessel", 0, "0", "needs 'core: { plugins: surface }'"),
+        for kind, start, known, advice in (("SurfaceVessel", 0, "0", "plugins: surface }' in its platform file"),
                                            ("TorpedoAUV", 3, "-", "must not say 'plugins: surface'")):
             with self.subTest(kind):
                 flight = self.fly(world_of(auv0={"kind": kind, "start": [0, 0, start]}))
@@ -702,6 +703,14 @@ class BridgeTest(unittest.TestCase):
         flight.run(10)
         self.assertLess(time.monotonic() - start, 5)
         self.assertEqual(len(flight.link.refused), 1)
+
+    def test_takes_every_shipped_world_file(self):
+        shipped = {file.name: json.loads(file.read_text())
+                   for file in pathlib.Path(bridge.__file__).parent.glob("*.json")}
+        self.assertLessEqual({"world.json", "torpedo.json", "surface.json", "two.json"}, {*shipped})
+        for name, world in shipped.items():
+            with self.subTest(name):
+                bridge.check(world)
 
     def test_names_what_is_wrong_in_a_world_file(self):
         good = {**world_of(auv0={"start": [0, 0, 3]}), "port": 7500}
