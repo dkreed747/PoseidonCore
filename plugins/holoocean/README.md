@@ -64,7 +64,7 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `kind` | Can | Cannot |
 | --- | --- | --- |
 | `HoveringAUV`, the default | Stop, and turn and dive on the spot. At most 2 m/s | |
-| `TorpedoAUV` | Fly between 0.7 and 3 m/s, and turn at 0.06 radians/s, a circle of 12 m at its slowest. A lower speed above 0 is flown at 0.7 | Stop and hold. At speed 0 its propeller is off: it floats up at about 0.15 m/s until its mast is out, drifts, and does not turn. To stay under water it must keep moving |
+| `TorpedoAUV` | Fly between 1 and 3 m/s, and turn at 0.1 radians/s, a circle of 10 m at its slowest. A lower speed above 0 is flown at 1 | Stop and hold. At speed 0 its propeller is off: it floats up at about 0.15 m/s until its mast is out, drifts, and does not steer. To stay under water it must keep moving |
 
 `torpedo.json` is `world.json` with a torpedo. It has flown only on the tests' stand-in ocean,
 which moves as HoloOcean's torpedo was measured to (#169).
@@ -116,4 +116,5 @@ HoloOcean has no battery or radio: the bridge stands in with the simulator's. It
 moves a vehicle, so the bridge asks it for a stronger one: `Vehicle.felt()` in `bridge/vehicle.py`.
 HoloOcean's torpedo neither floats nor sinks by itself, so the same current also floats it up:
 `BUOYANCY` in `TorpedoAUV`. To drift a torpedo at 0.27 m/s the bridge asks for about 7.7 m/s, and
-that turns a moving torpedo down-current: the autopilot steers against it.
+that turns a moving torpedo down-current. The autopilot steers against it, but a turn away from
+that side is slower: on the stand-in ocean, 0.056 radians/s at 1 m/s in the demo's current, not 0.1.

@@ -53,7 +53,7 @@ class CoreTest(unittest.TestCase):
             "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1,"
             " fallback: fallback.yaml, state: . }\n"
             f"holoocean: {{ host: 127.0.0.1, port: {link.socket.getsockname()[1]} }}\n")
-        ocean = bridge_test.FakeOcean(bridge.scenario_of(world), seconds=60)
+        ocean = bridge_test.FakeOcean(bridge.scenario_of(world), seconds=90)
         body = ocean.bodies["auv1"]
 
         def pace():  # a Core flies by the clock

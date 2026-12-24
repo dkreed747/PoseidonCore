@@ -128,7 +128,7 @@ def state_of(dynamics, origin):
                  yaw=-math.radians(float(dynamics[17])) % math.tau,
                  v_north=vx, v_east=-vy, v_down=-vz,
                  yaw_rate=-float(dynamics[14]),
-                 pitch=-math.radians(float(dynamics[16])))  # nose down there, a guess until #169
+                 pitch=math.radians(float(dynamics[16])))
 
 
 def scenario_of(world):
