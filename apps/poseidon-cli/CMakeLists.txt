@@ -28,6 +28,8 @@ file(WRITE ${cli}/trees/again/hop.yaml
 file(MAKE_DIRECTORY ${cli}/state)
 file(WRITE ${cli}/saving.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml, state: state }\n")
+file(WRITE ${cli}/restarts.yaml
+  "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml, state: restarts }\n")
 file(WRITE ${cli}/home.yaml
   "poseidon: 1\ntree: home\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: {}, level: { depth: 0 } } }] }\n")
 file(WRITE ${cli}/short.yaml

@@ -341,7 +341,9 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   Io that it leaves out.
 - The same file holds the Core's own settings under `core:`. `fallback` names the mission file,
   beside it, that takes over when a mission fails, unless the mission says `fallback: none`.
-  `max_seconds` is the longest a mission may run, above 0. Without it a mission has no limit. One file
+  `max_seconds` is the longest a mission may run, above 0. Without it a mission has no limit. A
+  mission that goes on after a restart has all of it again, so three restarts can make it four
+  times as long: mind the battery. One file
   can serve both a headless flight and a Core that serves the API: each says at its start which
   settings only the other one uses.
 - `track` under `core:` lists the telemetry keys that `poseidon-core <mission.yaml> <track.csv>`
@@ -365,20 +367,34 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   would otherwise leave a Core that answers nobody, a stop included.
 - `state` under `core:` is a folder, beside the file unless absolute, where the Core records the
   mission in flight, how far it is and what its start gave its inputs. In flight it writes there
-  when the progress has changed, up to once a second, which counts for an SD card. A Core that
-  starts and finds the record was interrupted: it raises a fault, names the mission in its log and
-  in `poseidon state`, and flies the fallback tree. With `restart: idle`, or after a mission with
-  `fallback: none`, it stays idle. The fallback tree flies at up to three restarts in a row. At the
-  fourth the Core stays idle, and says why in the same places. It is idle after further restarts
-  too. To go on from there, start a mission. The count begins again with a new mission, and once the
-  Core has been up for an hour. Time switched off does not count. The fallback tree flies once each
-  telemetry key that one of its nodes needs has a value. It waits for those keys for 10 s at most,
-  and `poseidon state` names them. A key that never came is a fault. A stop or a mission ends the
-  wait. A disk that is slow or refuses the count, as a card that has become read-only does, holds it
-  up for a second at most. The Core then cannot count, and says so in `poseidon state`. Nor can it
-  remove the record: **every later start flies the fallback tree, also after a stop and a clean end,
-  and perhaps on deck.** Repair the disk, or set `restart: idle`. Without `state` the Core starts
-  idle and remembers nothing.
+  when the progress has changed, up to once a second, which counts for an SD card. A Core that finds
+  such a record at its start was interrupted. It raises a fault, and says in its log and in
+  `poseidon state` what it does and why:
+
+  | What flew | What flies after the restart |
+  | --- | --- |
+  | A mission, restart 1 to 3 in a row | The mission, at the leg it was on |
+  | A mission that cannot go on, as after a live edit, or restart 4 | The fallback tree |
+  | The fallback tree, restart 1 to 3 in a row | The fallback tree |
+  | The fallback tree, restart 4 | Nothing, until you start a mission |
+  | A mission with `fallback: none` | The same, but nothing where the fallback tree would fly |
+  | Any, with `restart: idle` | Nothing, until you start a mission |
+
+  A new mission counts from 0, and so does a Core that has been up for an hour. Time switched off
+  does not count. The tree first waits until each telemetry key that one of its nodes needs has a
+  value, 10 s at most, and `poseidon state` names those keys. A key that never came is a fault. A
+  stop ends the wait. Without `state` the Core starts idle and remembers nothing, and `restart` is
+  refused.
+- **A disk that refuses to write, as a card that has become read-only does, has every later start fly
+  the fallback tree, also after a stop and a clean end, and perhaps on deck.** The Core can then
+  neither count the restart nor remove the record. It tries for a second at most, so a healthy disk
+  that is slower than that at boot ends the mission too. Repair the disk.
+- **After a disk that refused to write and is healthy again, the Core goes by the old record.** A
+  mission you stopped goes on. So does one that had failed, one that a restart had left idle, and one
+  you edited live, as it was before the edit. After such a fault, delete the file `interrupted` in the
+  `state` folder.
+- **A vehicle that lost power at sea goes on with its mission when it is next switched on, also on
+  deck.** Before you switch it on there, set `restart: idle` or delete that file.
 - A mission is refused while its fallback tree cannot be made, such as when a device that one of its
   nodes opens is missing. The refusal says which node and why.
 - `comms.connected` is true within 1 m of the surface, so always on a surface vehicle.
@@ -548,7 +564,7 @@ each declare a service. An Io is an input, an output or both.
 | Settings | Table above | Which agent this Core drives, where the world is | Device addresses |
 
 - **Push each key as soon as the platform tells it.** Do not wait for the platform in the
-  constructor. After a restart the Core waits up to 10 s for the keys the fallback tree reads, and a
+  constructor. After a restart the Core waits up to 10 s for the keys that the tree it flies reads, and a
   flight with `real_time` waits as long for those of its mission. Then the tree flies all the same, and
   a node that reads a key without a value fails. The links send nothing until it does.
 - **Do what is safe for a command that nobody commands**, in `send`: see "What an Io must do while

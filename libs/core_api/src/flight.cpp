@@ -29,6 +29,15 @@ Flight::Shape Flight::shape_of(const Tree& tree) {
 
 void Flight::set_restart_note(std::string note) { restart_note_ = as_utf8(std::move(note)); }
 
+bool Flight::resume(Engine& engine, Start wanted, const Progress& from, int restarts) {
+  Shape shape = shape_of(wanted.tree);
+  if (!engine.resume(std::move(wanted.tree), from, restarts)) {
+    return false;
+  }
+  show_started(std::move(shape), wanted);
+  return true;
+}
+
 Taken Flight::apply(Engine& engine, Command command, const std::string& principal) {
   Taken taken;
   if (const auto* handoff = std::get_if<Handoff>(&command)) {
@@ -76,11 +85,15 @@ Taken Flight::start(Engine& engine, Start& wanted) {
   } catch (const std::exception& error) {
     return {.code = msg::RESULT_CODE_VALIDATION_FAILED, .why = std::string{error.what()} + '\n'};
   }
+  show_started(std::move(shape), wanted);
+  return {.why = {}, .effect = msg::OUTCOME_APPLIED};
+}
+
+void Flight::show_started(Shape shape, Start& wanted) {
   shapes_[0] = std::move(shape);
   summary_.set_library_id(wanted.library_id);
   summary_.set_revision(wanted.revision);
   arguments_ = std::move(wanted.arguments);
-  return {.why = {}, .effect = msg::OUTCOME_APPLIED};
 }
 
 Taken Flight::edit(Engine& engine, Edit& wanted) {
@@ -151,7 +164,9 @@ void Flight::note(msg::MissionState state, msg::MissionCause cause) {
 }
 
 void Flight::note(const PhaseChanged& changed) {
-  if (changed.to == Phase::Mission) {
+  if (changed.to == Phase::Mission && changed.cause == Cause::Restart) {
+    note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_RESTART);
+  } else if (changed.to == Phase::Mission) {
     restart_note_.clear();
     note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_COMMAND);
   } else if (changed.to == Phase::Recovery) {

@@ -103,7 +103,7 @@ that matter to someone who read them.
 | A `PlatformReady` guard was not in the design | It is in the behaviors plugin | It is a tool for the mission's author, not a guard of the Core (ADR 0006) |
 | Typed ports from a closed type system | The value form, type descriptions with defaults and a hash, typed port members, every type in a file, on the wire and in the CLI. A position is a `marine.LocalPosition2D` | Decided: ADR 0004, build order 3 |
 | Saving trees, revisions that identify content | The files in the folder are saved under their hash. A client saves over the API. Edits have a count, not a hash, and last until the Core restarts | Decided: ADR 0005 |
-| Restart: resume, fallback or idle | Fallback or idle | Decided: ADR 0007 |
+| Restart: resume or idle | The mission goes on where it was, or the Core waits | Decided: ADR 0007 |
 
 ## Build order
 
@@ -125,7 +125,7 @@ flowchart LR
 | 6 | API thread. **Built** | 0008 | Save compiles and writes to disk, which the tick must not pay for |
 | 7 | Authority. **Built** | 0003 | Who may command comes before what a restart may fly |
 | 8 | Constraints. **Dropped**: the platform keeps the vehicle safe | 0006 | |
-| 9 | State machine | 0007 | Needs the saved mission as flown |
+| 9 | State machine. **Built** | 0007 | Needs the saved mission as flown |
 
 ## Not built
 

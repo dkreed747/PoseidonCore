@@ -1,4 +1,4 @@
-# The fallback tree: what the Core flies when a mission fails or a restart interrupts one. Come
+# The fallback tree: what the Core flies when a mission fails, or cannot go on after a restart. Come
 # home on the surface. Replace it with what is safe for your platform.
 poseidon: 1
 tree: come-home

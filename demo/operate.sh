@@ -157,15 +157,13 @@ grep 'battery=0.*engineering.battery' failure.txt
 {
 # docs: kill
 poseidon start first
-poseidon set first 2 speed=2
 docker compose -f "$POSEIDON/deploy/compose.yaml" kill poseidon-core
 docker compose -f "$POSEIDON/deploy/compose.yaml" up --detach poseidon-core
 # docs: end kill
 } > kill.txt
 cat kill.txt
-grep ', live' kill.txt
 tries=0
-until poseidon state | grep '^failed'; do  # the mission. The fallback tree has flown
+until poseidon state | grep 'interrupted mission'; do
   tries=$((tries + 1))
   [ $tries -lt 10 ]  # or it ends here
   sleep 1
@@ -178,8 +176,8 @@ poseidon tree first
 # docs: end after
 } > after.txt
 cat after.txt
-grep "^a restart of the Core interrupted mission 'first': the fallback tree took over" after.txt  # state
-grep -F 'speed=1.0 target={latitude: 41.50009, longitude: -71.29976}' after.txt  # as saved, without the edit
+grep "^a restart of the Core interrupted mission 'first': it went on where it was" after.txt
+grep -F 'speed=1.0 target={latitude: 41.50009, longitude: -71.29976}' after.txt
 
 # docs: down
 docker compose -f "$POSEIDON/deploy/compose.yaml" down
