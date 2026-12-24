@@ -1078,6 +1078,9 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
     EXPECT_EQ(code, 1) << arguments;
     EXPECT_EQ(printed.find(why), 0) << printed;
   }
+  const std::string unquoted = poseidon("start LoiterFor center={north: 30}").second;
+  EXPECT_TRUE(unquoted.contains("Quote the whole of it for the shell: 'center={x: 60}'"))
+      << unquoted;
 }
 
 TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {

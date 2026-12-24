@@ -79,6 +79,7 @@ The demo's Core flies one file without an operator, and takes the values after t
 
 .. code-block:: sh
 
+   mkdir -p demo/out
    docker compose -f demo/compose.yaml run --rm --entrypoint poseidon-core demo \
      trees/loiter_for.yaml out/track.csv platform.yaml 'center={north: 30}' 'level={depth: 3}' seconds=60
 

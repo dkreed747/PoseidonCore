@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <expected>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -54,9 +55,9 @@ namespace poseidon {
 //
 // Any tree can be a node of another one, by its name, or by `Leg@3fa9c2` for one saved revision of
 // it. One with an interface is a subtree: whoever uses it binds its ports, and inside it `$speed`
-// is the port. A start gives its inputs their values in the same way. A headless run and the
-// fallback tree give none, so there each input needs a default or an optional type. They have no
-// revisions either, and use bare names.
+// is the port. A start and a headless run give its inputs their values in the same way. The
+// fallback tree gets none, so there each input needs a default or an optional type. A headless run
+// and the fallback tree have no revisions, and use bare names.
 //
 //   tree: Leg
 //   interface:
@@ -90,6 +91,14 @@ std::expected<Value, std::string> value_from_yaml(std::string_view text);
 // and `$$text` for the string `$text`. A literal is held as written. For a client that takes a
 // value in words, so that it reads as a file does.
 std::expected<Binding, std::string> binding_from_yaml(std::string_view text);
+
+// One word of a start, `input=value`, with the value as binding_from_yaml reads it. It is never a
+// `$key`. With `~` there is no value, and the input takes its default.
+struct Argument {
+  std::string input;
+  std::optional<Value> value;
+};
+std::expected<Argument, std::string> argument_from_yaml(std::string_view word);
 
 // A platform file: the settings of each Io, filed under its name, as the Engine takes them.
 //

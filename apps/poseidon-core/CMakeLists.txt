@@ -463,10 +463,10 @@ add_test(NAME poseidon_core_flies_the_demo_home
   COMMAND poseidon-core ${demo}/mission.yaml fault.csv ${demo}/fault.yaml)
 add_test(NAME poseidon_core_flies_with_arguments
   COMMAND poseidon-core ${demo}/trees/loiter_for.yaml loiter.csv ${demo}/platform.yaml
-  "center={north: 30}" "level={depth: 3}" seconds=20)
+  "center={north: 30}" "level={depth: 3}" radius=~ seconds=20)
 set_tests_properties(poseidon_core_flies_with_arguments PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
-  PASS_REGULAR_EXPRESSION "mission succeeded")
+  PASS_REGULAR_EXPRESSION "mission succeeded after 20")
 function(refuses_argument name word why)
   add_test(NAME poseidon_core_refuses_${name}_argument
     COMMAND poseidon-core ${demo}/trees/loiter_for.yaml loiter.csv ${demo}/platform.yaml
@@ -476,9 +476,35 @@ function(refuses_argument name word why)
     PASS_REGULAR_EXPRESSION "${why}")
 endfunction()
 refuses_argument(a_missing center=~ "input 'center' is required.*give each input its value")
-refuses_argument(a_key_as_an "center=$nav.position" "input 'center' takes a value, not a key")
+refuses_argument(a_key_as_an "center=$nav.position" "input 'center' takes a value at a start, not a key. Write a string")
 refuses_argument(a_second seconds=4 "input 'seconds' is given twice")
+refuses_argument(a_second_after_an_empty "center=~;center={north: 30}" "input 'center' is given twice")
+refuses_argument(an_empty_unknown "bogus=~;center={north: 30};level={depth: 3}" "no input 'bogus'")
+set_tests_properties(poseidon_core_refuses_an_empty_unknown_argument PROPERTIES
+  FAIL_REGULAR_EXPRESSION "give each input its value")
 refuses_argument(a_nameless center "'center' is no argument: input=value")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/role/pause.yaml
+  "poseidon: 1\ntree: pause\ninterface: { inputs: { seconds: { type: float, default: 1 } } }\nroot: { type: ForceSuccess, children: [{ type: Timeout, ports: { seconds: $seconds }, children: [{ type: StaySilent, ports: { at_most: 60 } }] }] }\n")
+add_test(NAME poseidon_core_flies_with_arguments_and_no_platform_file
+  COMMAND poseidon-core role/pause.yaml pause.csv seconds=20)
+set_tests_properties(poseidon_core_flies_with_arguments_and_no_platform_file PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+  PASS_REGULAR_EXPRESSION "mission succeeded after 20")
+add_test(NAME poseidon_core_refuses_a_fourth_file
+  COMMAND poseidon-core ${demo}/trees/loiter_for.yaml loiter.csv ${demo}/platform.yaml more.yaml)
+set_tests_properties(poseidon_core_refuses_a_fourth_file PROPERTIES
+  PASS_REGULAR_EXPRESSION "usage: poseidon-core")
+add_test(NAME poseidon_core_refuses_arguments_without_a_track
+  COMMAND poseidon-core ${demo}/trees/loiter_for.yaml seconds=20)
+set_tests_properties(poseidon_core_refuses_arguments_without_a_track PROPERTIES
+  PASS_REGULAR_EXPRESSION "usage: poseidon-core")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/role/lacking.yaml
+  "core: { fallback: ${demo}/trees/loiter_for.yaml }\n")
+add_test(NAME poseidon_core_refuses_a_fallback_tree_that_lacks_a_value
+  COMMAND poseidon-core ${demo}/mission.yaml lacking.csv role/lacking.yaml)
+set_tests_properties(poseidon_core_refuses_a_fallback_tree_that_lacks_a_value PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION "input 'center' is required.*nothing gives the fallback tree values")
 set_tests_properties(poseidon_core_flies_the_demo poseidon_core_refuses_a_bad_mission
   poseidon_core_flies_the_demo_home PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees")

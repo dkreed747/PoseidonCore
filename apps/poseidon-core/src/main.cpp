@@ -113,8 +113,15 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
 }
 
 TreeDef whole(const Registry& registry, const Library& library, const std::string& path,
-              const Arguments& arguments, const std::string& advice) {
+              Arguments arguments, const std::string& advice) {
   const TreeDef read = checked(from_yaml(slurp(path), registry.types()), path);
+  for (const Port& port : read.interface) {
+    const auto given = arguments.find(port.name);
+    if (port.direction == Port::Direction::In && given != arguments.end() &&
+        given->second == Value{}) {
+      arguments.erase(given);
+    }
+  }
   auto made = expand(read, library, registry, arguments);
   const bool lacking = std::ranges::any_of(read.interface, [&arguments](const Port& port) {
     return port.direction == Port::Direction::In && port.type.kind != Type::Optional &&
@@ -129,21 +136,12 @@ TreeDef whole(const Registry& registry, const Library& library, const std::strin
 Arguments arguments_in(const std::span<char*> words) {
   Arguments arguments;
   for (const std::string_view word : words) {
-    const std::size_t equals = word.find('=');
-    if (equals == std::string_view::npos) {
-      throw std::runtime_error(std::format("'{}' is no argument: input=value", word));
+    const auto read = argument_from_yaml(word);
+    if (!read) {
+      throw std::runtime_error(read.error());
     }
-    const std::string input{word.substr(0, equals)};
-    const auto bound = binding_from_yaml(word.substr(equals + 1));
-    if (!bound) {
-      throw std::runtime_error(std::format("input '{}' {}", input, bound.error()));
-    }
-    if (std::holds_alternative<Ref>(*bound)) {
-      throw std::runtime_error(std::format("input '{}' takes a value, not a key", input));
-    }
-    const auto* literal = std::get_if<Value>(&*bound);
-    if (literal != nullptr && !arguments.emplace(input, *literal).second) {
-      throw std::runtime_error(std::format("input '{}' is given twice", input));
+    if (!arguments.emplace(read->input, read->value.value_or(Value{})).second) {
+      throw std::runtime_error(std::format("input '{}' is given twice", read->input));
     }
   }
   return arguments;
@@ -981,10 +979,16 @@ int main(int argc, char** argv) {
   try {
     std::cout << "poseidon-core " << version() << '\n';
     const std::span<char*> words = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
-    const bool platform = words.size() > 2 && !std::string_view{words[2]}.contains('=');
-    const std::span<char*> paths =
-        words.first(std::min<std::size_t>(words.size(), platform ? 3 : 2));
-    const Arguments arguments = arguments_in(words.subspan(paths.size()));
+    const auto first_value =
+        std::ranges::find_if(words, [](const std::string_view word) { return word.contains('='); });
+    const std::span<char*> paths{words.begin(), first_value};
+    const std::span<char*> values{first_value, words.end()};
+    if (paths.size() > 3 || (!values.empty() && paths.size() < 2)) {
+      throw std::runtime_error(
+          "usage: poseidon-core [<platform.yaml> | <mission.yaml> <track.csv> [<platform.yaml>] "
+          "[<input>=<value>]...]");
+    }
+    const Arguments arguments = arguments_in(values);
     const Config config{paths.size() == 1 || paths.size() == 3 ? paths.back() : ""};
     Registry registry;
     add_composites(registry);
