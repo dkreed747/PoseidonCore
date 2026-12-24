@@ -1,6 +1,6 @@
 # ADR 0022: Poseidon C2, the operator station, is a program without an engine
 
-Dec 23, 2026 · status: accepted, not built. Rows marked **D** are the maintainer's calls, the
+Dec 23, 2026 · status: accepted, step 1 being built. Rows marked **D** are the maintainer's calls, the
 answers to the questions of the design page. The rest was on that page, and the maintainer raised
 nothing against it, but for three defaults added here: row 5, row 4a, and that planning comes into
 the first slice, before the mesh. The page had it last. Breadth first is read so
@@ -33,6 +33,23 @@ flowchart LR
 | 4a | How values reach it | It has no tree, and a shared value travels only while a tree that runs reads it (ADR 0019 row 20). So it asks for values over the API, as any client does (ADR 0020 row 15, #162). Open until step 2: a robot that only others reach. Either the request goes through them (#191), or `poseidon-c2` says what it reads, as a robot does for its tree | |
 | 5 | Who can open the page | Only its own machine, until names are proven (#56). Whoever reaches the page commands the robots | |
 | 6 | Where the code is | **D** In this repository. The page is TypeScript, a second language for the tools and CI. In return a change of the API and of the page is one PR | A repository of its own |
+
+As built (`poseidon-c2`):
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| 2a | A request from the page | An HTTP POST to the operation's own key, with Triton's bytes both ways. The program reads neither. It takes a key only if `triton.proto` has the operation and it names one robot, as a wildcard would stop every one of them | A request of our own around each message |
+| 2b | What a robot publishes | One stream of server-sent events for all robots, each with its key and Triton's bytes as hex. A browser holds six connections to one server, so a stream for each robot would leave none for a stop. What a slow page does not take is dropped, the oldest first, and the sequence numbers show it | A WebSocket, which the packaged cpp-httplib 0.26 does not have |
+| 2c | Who finds the robots | The page: a robot is there once its summary is heard | A list that the program keeps |
+| 2d | Who sends again | The page, under the same request ID. The program asks once, waits as long as the request's `Prefer: wait=<seconds>` says, 99 at most and 5 without it, and says when no answer came | Retries in both, which multiply. A fixed wait of 2 s: over 20 kB/s a failure record needs 12 s, and no number of retries got it |
+| 2e | The HTTP server | cpp-httplib: one Ubuntu package, small, and it serves files too. Each open connection takes one of 64 threads, and a page's stream keeps its own for as long as it is open. So the 33rd page is refused, and threads stay free for a stop. A client with a connection timeout of 1 s or more looks up addresses on a glibc thread, which crashes ThreadSanitizer, so the tests give that time in microseconds | Boost.Beast: no thread for each connection and WebSockets, for several times the code of our own |
+| 2f | Where the page is | In `share/poseidon-c2` beside the program, or the folder `$POSEIDON_C2_PAGE` names. Without a page it does not start | |
+| 5a | How row 5 is held | It listens on 127.0.0.1, and refuses a request whose `Host` is not this machine or whose `Origin` is another page. Without that any web page open in the same browser could send a stop or a start. No other site may show it in a frame, where a click could be stolen. An address on the command line changes where it listens and nothing else. It is for a container, whose port is then published on 127.0.0.1. Listening wider lets in any program on the network, which can write any `Host` it likes | A password, which proves no name to a robot |
+| 5b | How long a connection lives | One request. The server refuses another page's request without reading its body, and took what was left of the body for the next request. A page writes its body itself, so it hid a stop in one, and the robot stopped | Closing after a refusal only, which leaves every other way to an unread body |
+
+The packaged cpp-httplib is a compiled library, and its header changes the size of its classes with
+the options it was compiled with. Linked without them, it ran out of memory in its first call. So the
+flags come from its `pkg-config` file.
 
 ## How an operator works
 

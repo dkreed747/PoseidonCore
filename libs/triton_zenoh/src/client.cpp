@@ -15,11 +15,9 @@ using namespace std::chrono_literals;
 constexpr int kRetries = 3;
 
 zenoh::Session open() {
-  zenoh::init_log_from_env_or("off");  // a failed try is not worth a line. $RUST_LOG shows them
-  // By the clock: a try takes no time when the port is closed, and Zenoh's open_timeout when a
-  // frozen Core holds it open.
+  zenoh::init_log_from_env_or("off");
   const auto until = std::chrono::steady_clock::now() + 10s;
-  const std::string nobody = no_core_answers();  // before a try, for no try mends a bad file
+  const std::string nobody = no_core_answers();
   for (;;) {
     try {
       return zenoh::Session::open(std::getenv("ZENOH_CONFIG") != nullptr
@@ -65,9 +63,9 @@ std::string no_core_answers() {
   std::string where;
   if (const char* file = std::getenv("ZENOH_CONFIG"); file != nullptr) {
     try {
-      where = zenoh::Config::from_env().get("connect/endpoints");  // a JSON list of strings
+      where = zenoh::Config::from_env().get("connect/endpoints");
       std::erase(where, '"');
-      if (where.starts_with('[')) {  // the list's own brackets, not those of tcp/[::1]:7447
+      if (where.starts_with('[')) {
         where = where.substr(1, where.size() - 2);
       }
     } catch (const zenoh::ZException&) {
@@ -105,7 +103,6 @@ std::vector<Answer> Client::get(const std::string& key, const std::string& paylo
   for (auto got = replies.recv(); std::holds_alternative<zenoh::Reply>(got); got = replies.recv()) {
     const auto& reply = std::get<zenoh::Reply>(got);
     const bool sent = reply.is_ok();
-    // The Core's own errors are plain text. Any other is Zenoh's, that time is up: no answer.
     if (!sent && reply.get_err().get_encoding().as_string() != "text/plain") {
       continue;
     }
@@ -116,6 +113,9 @@ std::vector<Answer> Client::get(const std::string& key, const std::string& paylo
          .key = sent ? std::string{reply.get_ok().get_keyexpr().as_string_view()} : key,
          .encoding =
              (sent ? reply.get_ok().get_encoding() : reply.get_err().get_encoding()).as_string()});
+    if (!everyone) {
+      break;
+    }
   }
   return answers;
 }
@@ -162,7 +162,7 @@ std::vector<v1::GetIdentityReply> Client::cores(const std::string& wanted) const
       }
     }
     if (!here()) {
-      std::this_thread::sleep_for(100ms);  // a Core that just started has yet to declare its keys
+      std::this_thread::sleep_for(100ms);
     }
   }
   return found;

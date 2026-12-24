@@ -271,6 +271,7 @@ has how every type is written.
 | `libs/core_api/` | The API server: Triton over Zenoh, answered on a thread of its own |
 | `libs/triton_zenoh/` | The client's half of the API: discovery, request headers, timeouts, retries |
 | `apps/poseidon-cli/` | `poseidon`, the command-line client |
+| `apps/poseidon-c2/` | `poseidon-c2`, the operator station (ADR 0022): passes Triton between a web page and the robots. The page itself is still to come |
 | `demo/` | The demo mission, one for a surface vehicle, their subtrees, its fallback tree, its ocean, the missions of the docs site's guide, its first API client in Python and in C++ (`client/`), a team of three (`scout-and-tag/`), the plot script and the compose file that runs them |
 | `docs/site/` | The docs site: Sphinx pages, the Forge reference read from the headers and the API reference read from `triton.proto` |
 | `docker/Dockerfile` | Stages `compiler`, `toolchain`, `licenses`, `build`, `test`, `runtime`, `demo`, `workbench`, `docs` |

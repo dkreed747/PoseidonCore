@@ -54,6 +54,7 @@ flowchart LR
 | Client | `libs/triton_zenoh` | Discovery, request headers, timeouts and retries for a client | Triton, Zenoh |
 | Core | `apps/poseidon-core` | Startup, the configuration file, the folder of hand-written trees, the serve loop and its clock, the watchdog, the restart policy | API, Library, YAML |
 | CLI | `apps/poseidon-cli` | `poseidon`, every operation as a command | Client, Triton, YAML |
+| Poseidon C2 | `apps/poseidon-c2` | The operator station: a program that serves a web page and passes Triton's bytes between it and the robots (ADR 0022) | Client, cpp-httplib |
 | Plugins | `plugins/*` | `standard` (decorators, and `StaySilent`), `behaviors`, `sim`, `zenoh` (a link), `holoocean`, `example`, and the domain headers they share, `marine` and, over it, `uuv` | Forge, or a domain header over it. `zenoh` links Zenoh too |
 
 ## Startup
