@@ -610,7 +610,7 @@ enum Outcome {
   OUTCOME_REPLACED = 3;   // the running mission was stopped and this one started
 }
 message PortValue {
-  string port = 1;  // an input of the mission's interface
+  string port = 1;  // of the mission's interface
   Value value = 2;  // none of its `kind` set: nothing, for an optional
 }
 message StartMissionRequest {
@@ -679,6 +679,7 @@ message GetMissionStateReply {
   // left out.
   repeated PortValue arguments = 8;
   MissionError error = 9;  // with FAILED: of the last mission, also while the fallback tree flies
+  repeated PortValue outputs = 10;  // with SUCCEEDED: as MissionChanged has them
 }
 
 // execution/failure: the last minute of the last mission that failed: what each node did in every
@@ -819,6 +820,10 @@ message MissionChanged {
   MissionCause cause = 4;
   string principal = 5;    // with COMMAND and EDITED: who sent it. A stop may name nobody
   MissionError error = 6;  // with cause FAILED
+  // With cause COMPLETED: the outputs of the mission's interface, as they were at its end. Without
+  // those that no node wrote. 65600 bytes at most: one that would take more is left out, and a
+  // FaultRaised says so.
+  repeated PortValue outputs = 7;
 }
 // Why a mission failed. The Core fills it in, for every mission that fails.
 message MissionError {

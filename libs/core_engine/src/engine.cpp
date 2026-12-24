@@ -422,12 +422,23 @@ void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why,
   }
 }
 
-void Engine::enter(Mission next, Cause why, std::optional<Fault> error) {
+Outputs Engine::outputs() const {
+  Outputs all;
+  for (const Tree::Output& output : tree_->outputs) {
+    if (const auto& held = board_.slot(output.slot).value; held != nullptr) {
+      all.emplace(output.name, held->value());
+    }
+  }
+  return all;
+}
+
+void Engine::enter(Mission next, Cause why, std::optional<Fault> error, Outputs outputs) {
   events_.emplace_back(PhaseChanged{.from = mission_.phase,
                                     .to = next.phase,
                                     .cause = why,
                                     .took_over = next.phase == Phase::Idle ? nullptr : tree_,
-                                    .error = std::move(error)});
+                                    .error = std::move(error),
+                                    .outputs = std::move(outputs)});
   mission_ = std::move(next);
   held_.clear();
   if (!active()) {
@@ -572,7 +583,9 @@ Status Engine::tick_mission(double now) {
     }
   }
   if (flying != Status::Running) {
-    enter({}, flying == Status::Success ? Cause::Completed : Cause::Failed, std::move(error));
+    const bool done = flying == Status::Success;
+    enter({}, done ? Cause::Completed : Cause::Failed, std::move(error),
+          done && mission_.phase == Phase::Mission ? outputs() : Outputs{});
   }
   return result;
 }

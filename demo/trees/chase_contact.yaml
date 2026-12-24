@@ -7,6 +7,8 @@ interface:
     radius: { type: float, default: 2 }
     level: { type: optional<marine.Level> }
     speed: float
+  outputs:
+    tagged: marine.Contact
 blackboard:
   target_now: marine.GeoPosition2D
 root:
@@ -14,7 +16,7 @@ root:
   ports: { successes: 1, failures: 1 }
   children:
     - type: TagContact
-      ports: { contact: $contact, place: $target_now, seconds: $seconds }
+      ports: { contact: $contact, place: $target_now, seconds: $seconds, tagged: $tagged }
     - type: Repeat
       ports: { times: 1000000 }
       children:

@@ -710,6 +710,9 @@ struct Recorder {
     succeeded = mission && completed;
     std::cout << (mission ? "mission" : "fallback") << (completed ? " succeeded" : " failed")
               << " after " << now << " s" << why(ended) << '\n';
+    for (const auto& [port, value] : ended.outputs) {
+      std::cout << std::format("output {}={}\n", port, to_text(value));
+    }
   }
 
   [[nodiscard]] std::string why(const PhaseChanged& ended) const {

@@ -1,5 +1,8 @@
 poseidon: 1
 tree: tag
+interface:
+  outputs:
+    tagged: { type: marine.Contact, description: "The vessel" }
 root:
   type: Guard
   ports: { condition: $autopilot.engaged }
@@ -29,6 +32,6 @@ root:
           ports: { seconds: 600 }
           children:
             - type: ChaseContact
-              ports: { level: { depth: 5 }, speed: 2.5 }
+              ports: { level: { depth: 5 }, speed: 2.5, tagged: $tagged }
         - type: LocalMoveToWaypoint
           ports: { target: { north: 0, east: 0 }, level: { depth: 0 }, speed: 2 }
