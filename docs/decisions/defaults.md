@@ -10,7 +10,6 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| A fallback tree with a `role` of its own | The robot has that role while it flies | None, whatever the tree says: ADR 0021 row 5 drops the mission's role, and this one could go too |
 | What a `role` may be | 1 to 64 letters, digits, `_` and `-`, as a tree's name, so it can stand inside a key | Any text |
 | Whose `role` counts | That of the tree that was started. A tree used as a node adds none | A subtree with a `role` is refused |
 
@@ -22,6 +21,8 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | How it will name one robot, and any robot (#49) | `$peer.@auv1.<key>` and `$peer.*.<key>`. A role cannot have `@` or `*`, so neither can be mistaken for one. Both are refused until they are built | A word before each, such as `$peer.role.scout.<key>` and `$peer.name.auv1.<key>` |
 | Which keys of another robot a mission can read | Those that an Io of this robot shares too, as that gives the type. A vehicle that only listens to contacts has to declare them as shared as well | The type comes from the port, and the first value that does not fit is a fault |
 | A robot whose mission ends, while another reads its key by role | The key reads as nothing in the next tick, as the robot has no role any more | It stays until its max age |
+| Which robots `team.peers` lists | Every one that has said who it is since this Core started, in reach or not, and two with one number not at all. One that only others hear has its number, its path and what it flies, but no name or role yet | Only those whose name is known |
+| What a robot says of its mission | Idle, running or recovering | How the last one ended too, so that a team knows a scout that has succeeded from one that failed |
 
 ## Links
 
@@ -30,6 +31,11 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Where a robot's links stand in the platform file | Under `links`, by name, each with its `type` | At the top beside the Ios, where a link and an Io could have one name |
 | Links in a headless flight | Stay closed, and the Core says so. Such a flight mostly runs as fast as the machine can, and with `real_time` it is for the bench | Open when `real_time` is set |
 | Links of the simulator that speak at once | Do not disturb each other | Both frames are lost, as on a radio without turns |
+| What goes first on a slow link when a robot has something new to say of who it hears (ADR 0019, row 36) | That beacon, in one frame of four. With one frame in five lost, sixteen robots meet by sound after 659 s in place of 1442 s. Values lead in 50 to 62% of the frames when one in five is lost | Values keep 75% of the frames, and what changes in the team is known later |
+| When a robot counts as lost on a link that loses frames (ADR 0019, row 13) | When its loss leaves that many turns empty once in 100,000 times: 5 turns at one in ten, 17 at one half, 34 at the most | After three turns whatever the loss. A death is known sooner, and a robot that lives is taken for lost now and then: half of the time by sound with half of the frames lost |
+| What a robot said of hearing another, once that one no longer hears it (ADR 0019, row 30) | It is in doubt until a newer word, so a dive is known after 3 s. A direction that still works is only the last resort until then, 55 s where the word comes by sound | It counts until then, so a radio lost both ways is still used for 23 to 90 s |
+| What the node `StaySilent` does when its time is over (ADR 0019, row 31) | The robot speaks, and the node runs on until it is stopped. So a `Parallel` over it and a leg ends with the leg | It succeeds, which would end such a `Parallel` before the leg is done |
+| How long a robot may be silent | A day at the most, with one last word. A longer silence says a new one | Without end, and the others never take it for lost |
 
 ## Starts and arguments
 
@@ -43,7 +49,15 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| The largest reply of each operation | 16 MiB for what grows with the library, which has no limit of its own: the node catalog, the list and a delete. That is 256 saved trees whose interfaces are as large as a save may be, or some 140,000 revisions. 8 MiB for a tree and the mission's state, 1 MiB for the types and a file, 128 KiB for an edit, 64 KiB for a save and a start, 256 or 512 bytes for the rest | One limit for all, or pages for the long ones |
+| The largest reply of each operation | 16 MiB for what grows with the library, which has no limit of its own: the node catalog, the list and a delete. That is 256 saved trees whose interfaces are as large as a save may be, or some 140,000 revisions. As much for the record of a failure. 8 MiB for a tree, the mission's state and the values of keys, 1 MiB for the types, the keys and a file, 128 KiB for an edit, 64 KiB for a save and a start, 256 or 512 bytes for the rest | One limit for all, or pages for the long ones |
+| What the refusal of an unknown port lists (#467) | The ports that a mission gives, by name, and how many more default to a key: `no port 'levl', only: target, yaw, radius, speed, level, and 9 that default to a key`. All unknown ports of a node are on one line, and a start says the same of its inputs | Every port by name: 14 for that node, and the one looked for is among nine that a mission seldom gives |
+
+## Values of keys
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| How a client follows the position or the battery | It asks again, as often as it wants a value. The Core keeps no list of who follows what | A client names keys and a rate once, and the Core sends until the client says stop or goes silent |
+| Who may read them | Anyone who reaches the Core, as every other read | Only who the authority file lists |
 
 ## Trees
 
@@ -65,6 +79,14 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | --- | --- | --- |
 | How long a restarted Core waits for the telemetry its fallback tree reads | 10 s, fixed, and then the tree flies without it (ADR 0014, row 20b) | A setting under `core:`, or no end to the wait |
 
+## The record of a failure
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| How much memory the record of a failed mission may take | 32 MiB as counted, up to 41 MB of memory as measured, and as much again for the mission that flies. A robot with 100 keys keeps its whole minute in 22 MB (ADR 0022, row 14c) | Less, and a shorter record where values are large, or a setting under `core:` |
+| Whether a fallback tree that fails is recorded too | No. The record of the mission before it stays. A fallback tree that flies because the Core restarted has none before it, so if it fails there is no record at all (ADR 0022, row 14b) | A second record beside the first |
+| Who may read the record | Anyone who reaches the Core, as every other read | Only who the authority file lists |
+
 ## Vehicles and behaviors
 
 | Question | Taken | The other way |
@@ -76,4 +98,7 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | A track of a key with an optional field, such as a contact's course | Taken: an empty cell while the field holds nothing. You had confirmed that a track refuses every optional (ADR 0016, S23), but then no contact could be recorded any more | A contact cannot be listed under `track` |
 | A HoloOcean bridge and adapter of different versions | Neither understands the other: the first word of each datagram is the wire's version, now `v3`. Both say so | Take the old wire as well, and convert |
 | How near a waypoint's `yaw` counts as facing it | Within 0.1 radians, about 6 degrees. No port for it, as for depth | A port `yaw_tolerance` |
+| Water shallower than the `altitude` a leg asks for | The vehicle drives at the surface with one fault in a run, and that counts as there | The leg fails |
+| The height above the seabed is lost, or the seabed is deeper than the vehicle can follow | The leg fails, and says why. The tree decides what then | Hold the last depth, and warn |
+| The simulator's seabed | None unless `seabed` is set, then flat, and it reports `nav.altitude` at any distance | A sensor's range, and a slope |
 | A vehicle that leaves the radius before it has turned to its `yaw` | It drives back as often as it takes, with one fault in a run that says to widen the radius. A `Timeout` ends it | The leg fails after a number of tries |

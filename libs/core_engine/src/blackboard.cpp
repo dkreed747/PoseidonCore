@@ -7,25 +7,44 @@
 
 namespace poseidon {
 
-Blackboard::Blackboard(const Registry& registry) {
-  std::vector<std::string_view> declared_by;
-  const auto add = [&](std::string_view name, const std::vector<Key>& keys, Slot::Role role) {
-    for (const Key& key : keys) {
-      const auto [found, fresh] = index_.emplace(key.name, slots_.size());
-      if (!fresh) {
-        throw std::invalid_argument(
-            std::format("Io '{}' and Io '{}' both declare '{}', so only one of them can run. Name "
-                        "that one, and not the other, in the platform file",
-                        declared_by[found->second], name, key.name));
-      }
-      slots_.emplace_back(key, role);
-      declared_by.push_back(name);
-    }
-  };
+std::vector<DeclaredKey> declared_keys(const Registry& registry) {
+  std::vector<DeclaredKey> world;
   for (const IoManifest& manifest : registry.ios()) {
-    add(manifest.name, manifest.telemetry, Slot::Role::Telemetry);
-    add(manifest.name, manifest.commands, Slot::Role::Command);
+    for (const Key& key : manifest.telemetry) {
+      world.push_back({.io = &manifest, .key = &key, .role = Slot::Role::Telemetry});
+    }
+    for (const Key& key : manifest.commands) {
+      world.push_back({.io = &manifest, .key = &key, .role = Slot::Role::Command});
+    }
   }
+  return world;
+}
+
+Blackboard::Blackboard(const Registry& registry) {
+  const std::vector<DeclaredKey> world = declared_keys(registry);
+  for (const DeclaredKey& declared : world) {
+    const auto [found, fresh] = index_.emplace(declared.key->name, slots_.size());
+    if (!fresh) {
+      throw std::invalid_argument(
+          std::format("Io '{}' and Io '{}' both declare '{}', so only one of them can run. Name "
+                      "that one, and not the other, in the platform file",
+                      world[found->second].io->name, declared.io->name, declared.key->name));
+    }
+    slots_.emplace_back(*declared.key, declared.role);
+  }
+}
+
+std::vector<Latest> Blackboard::world_in_order_of_declared_keys() const {
+  std::vector<Latest> world;
+  world.reserve(slots_.size());
+  for (const Slot& slot : slots_) {
+    if (slot.role == Slot::Role::Private) {
+      break;
+    }
+    const Reading now = slot.read(now_);
+    world.push_back({.in_force = now.stored != nullptr ? slot.value : nullptr, .age = now.age});
+  }
+  return world;
 }
 
 bool Blackboard::open(const std::map<std::string, Type, std::less<>>& keys) {
@@ -65,14 +84,6 @@ const Value* Blackboard::get(std::string_view key) const {
   const std::optional<std::size_t> index = find(key);
   const Stored* stored = index ? read(*index).stored : nullptr;
   return stored != nullptr ? &stored->value() : nullptr;
-}
-
-void Blackboard::release() {
-  for (Slot& slot : slots_) {
-    if (slot.role == Slot::Role::Command) {
-      slot.value.reset();
-    }
-  }
 }
 
 void Blackboard::advance(double now) {

@@ -6,14 +6,14 @@ root:
   children:
     - type: LocalMoveToWayPoint
     - type: LocalMoveToWaypoint
-      ports: { target: { north: 40, west: 20 }, depth: 3 }
+      ports: { target: { north: 40, west: 20 }, level: { depth: 3 } }
     - type: LocalMoveToWaypoint
-      ports: { target: { north: 40 }, dept: 3 }
+      ports: { target: { north: 40 }, levl: { depth: 3 } }
     - type: LocalMoveToWaypoint
-      ports: { target: { north: 40 }, depth: 3m, speed: 0 }
+      ports: { target: { north: 40 }, level: { depth: 3m }, speed: 0 }
     - type: LocalMoveToWaypoint
-      ports: { target: { north: 40 }, depth: $nav.dept }
+      ports: { target: { north: 40 }, level: { depth: 3 }, speed: $nav.sped }
     - type: LocalMoveToWaypoint
-      ports: { target: $nav.depth, depth: 3 }
+      ports: { target: $nav.depth, level: { depth: 3 } }
     - type: Timeout
       ports: { seconds: 60 }

@@ -16,11 +16,9 @@
 
 namespace {
 // docs: device
-// Stands in for the driver of your modem, so that this page needs none. All the modems of this
-// program hear each other.
 class Modem {
  public:
-  using Heard = std::function<void(const std::vector<std::byte>&)>;  // called from any thread
+  using Heard = std::function<void(const std::vector<std::byte>&)>;
   explicit Modem(Heard heard) : heard_{std::move(heard)} {
     const std::scoped_lock lock{air().mutex};
     air().modems.insert(this);
@@ -56,7 +54,6 @@ class Modem {
 // docs: end device
 
 // docs: link
-// A modem that sends a frame of 64 bytes at most, once every `every` seconds.
 class ModemLink : public poseidon::Link {
  public:
   ModemLink(poseidon::Mesh& mesh, const poseidon::Settings& settings)
@@ -85,21 +82,22 @@ class ModemLink : public poseidon::Link {
     return every;
   }
 
-  // Runs until the link is destroyed, which ends it and waits for it.
   void speak(const std::stop_token& stop) {
     std::mutex mutex;
     std::condition_variable_any ended;
     std::unique_lock lock{mutex};
-    // A driver that throws is caught in here. No exception may leave this thread.
     while (!ended.wait_for(lock, stop, every_, [&stop] { return stop.stop_requested(); })) {
-      modem_.send(mesh_->next_frame());  // asked for now, so it is the newest
+      const std::vector<std::byte> frame = mesh_->next_frame();
+      if (!frame.empty()) {
+        modem_.send(frame);
+      }
     }
   }
 
   poseidon::Mesh* mesh_;
   Seconds every_;
   Modem modem_;
-  std::jthread speaks_;  // last, so it ends before what it uses
+  std::jthread speaks_;
 };
 // docs: end link
 }  // namespace

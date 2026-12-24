@@ -2,12 +2,16 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace {
 using poseidon::Capacity;
+using poseidon::team::cost_of;
 using poseidon::team::Neighbour;
 
+constexpr double kNever = -std::numeric_limits<double>::infinity();
 constexpr Capacity kRadio{.frame = 200, .turn_s = 0.5, .air_s = 0.01};
 constexpr Capacity kSound{.frame = 32, .turn_s = 9.6, .air_s = 3.2};
 
@@ -92,12 +96,31 @@ TEST_F(NeighbourTest, AWorseLinkNeverMeasuresBetter) {
 }
 
 TEST_F(NeighbourTest, IsLostAfterThreeSilentTurnsAndAtLeastThreeSeconds) {
-  EXPECT_FALSE(robot.is_lost(29, kSound));
-  EXPECT_TRUE(robot.is_lost(30, kSound));
-  EXPECT_FALSE(robot.is_lost(3, kRadio));
-  EXPECT_TRUE(robot.is_lost(3.1, kRadio));
+  EXPECT_FALSE(robot.is_lost(29, kSound, kNever));
+  EXPECT_TRUE(robot.is_lost(30, kSound, kNever));
+  EXPECT_FALSE(robot.is_lost(3, kRadio, kNever));
+  EXPECT_TRUE(robot.is_lost(3.1, kRadio, kNever));
   hear(1);
-  EXPECT_FALSE(robot.is_lost(3.4, kRadio));
+  EXPECT_FALSE(robot.is_lost(3.4, kRadio, kNever));
+}
+
+TEST_F(NeighbourTest, ALinkThatLosesFramesIsLostWhenItsLossNoLongerExplainsTheSilence) {
+  const auto turns_until_lost = [](int every) {
+    Neighbour other;
+    double time = 0;
+    for (int frame = 0; frame < 600; frame += every) {
+      other.hear(time = frame * kSound.turn_s, kSound, static_cast<std::uint8_t>(frame));
+    }
+    int turns = 0;
+    while (!other.is_lost(time + (turns * kSound.turn_s), kSound, kNever)) {
+      ++turns;
+    }
+    return turns;
+  };
+  EXPECT_EQ(turns_until_lost(1), 4);
+  EXPECT_NEAR(turns_until_lost(2), 18, 2);
+  EXPECT_NEAR(turns_until_lost(4), 34, 1);
+  EXPECT_NEAR(turns_until_lost(20), 34, 1);
 }
 
 TEST_F(NeighbourTest, OnlySoManyFramesAreHeardInASecond) {
@@ -107,5 +130,100 @@ TEST_F(NeighbourTest, OnlySoManyFramesAreHeardInASecond) {
   }
   EXPECT_EQ(heard, 28);
   EXPECT_TRUE(robot.hear(1.5, kRadio, 0));
+}
+
+TEST_F(NeighbourTest, TheCostMovesOnlyWhenItIsClearlyOutOfItsStep) {
+  EXPECT_DOUBLE_EQ(cost_of(0), 0.2);
+  EXPECT_NEAR(cost_of(15), 1350, 1);
+  Neighbour other;
+  std::uint8_t count = 0;
+  double time = 0;
+  const auto step_at = [&](double loss) {
+    while (other.loss() < loss) {
+      other.hear(time += 10, kSound, count += 2);
+    }
+    return other.step();
+  };
+  other.hear(0, kSound, 0);
+  EXPECT_EQ(step_at(0), 6);
+  EXPECT_EQ(step_at(0.1), 6);
+  EXPECT_EQ(step_at(0.45), 7);
+}
+
+struct DelayTest : testing::Test {
+  std::uint8_t step_after(double air_s) {
+    robot.hear(count * kRadio.turn_s, {.frame = 200, .turn_s = kRadio.turn_s, .air_s = air_s},
+               static_cast<std::uint8_t>(count));
+    ++count;
+    return robot.step();
+  }
+  int count = 0;
+  Neighbour robot;
+};
+
+TEST_F(DelayTest, SingleLateFramesDoNotMoveTheCost) {
+  for (int frame = 0; frame < 1200; ++frame) {
+    EXPECT_EQ(step_after(frame % 20 == 19 ? 0.6 : 0.01), 0) << frame;
+  }
+}
+
+TEST_F(DelayTest, ANetworkThatIsStuckForASecondNowAndThenMovesItOnceAtMost) {
+  int changes = 0;
+  std::uint8_t before = step_after(0.01);
+  for (int frame = 1; frame < 1200; ++frame) {
+    const int in_ten_seconds = frame % 20;
+    const std::uint8_t step = step_after(in_ten_seconds < 2 ? 1 - (in_ten_seconds * 0.5) : 0.01);
+    changes += step != before ? 1 : 0;
+    before = step;
+  }
+  EXPECT_LE(changes, 1);
+}
+
+TEST_F(DelayTest, ANetworkThatStaysTooSlowCostsMoreWithinSecondsAndLessOnceItIsFast) {
+  for (int frame = 0; frame < 100; ++frame) {
+    step_after(0.01);
+  }
+  for (int frame = 0; frame < 6; ++frame) {
+    step_after(3);
+  }
+  EXPECT_GE(robot.step(), 2);
+  for (int frame = 0; frame < 60; ++frame) {
+    step_after(3);
+  }
+  EXPECT_EQ(robot.step(), 4);
+  for (int frame = 0; frame < 60; ++frame) {
+    step_after(0.01);
+  }
+  EXPECT_LE(robot.step(), 1);
+}
+
+TEST_F(DelayTest, OtherTurnsCountAtOnce) {
+  Neighbour other;
+  other.hear(0, kRadio, 0);
+  EXPECT_EQ(other.step(), 0);
+  other.hear(1, {.frame = 200, .turn_s = 5, .air_s = 0.01}, 1);
+  EXPECT_EQ(other.step(), 4);
+}
+
+TEST_F(DelayTest, OtherTurnsLeaveTheTimeOnTheWayAsItIs) {
+  constexpr Capacity kSlow{.frame = 200, .turn_s = 0.5, .air_s = 3};
+  constexpr Capacity kSlowAndSeldom{.frame = 200, .turn_s = 5, .air_s = 3};
+  Neighbour other;
+  for (int frame = 0; frame < 100; ++frame) {
+    const Capacity& can = frame / 10 % 2 == 0 ? kSlow : kSlowAndSeldom;
+    other.hear(frame, can, static_cast<std::uint8_t>(frame));
+    EXPECT_EQ(other.step(), 5) << frame;
+  }
+}
+
+TEST_F(DelayTest, ALinkThatOnceSaysNoNumberIsMeasuredAgain) {
+  step_after(0.01);
+  for (const double none : {std::numeric_limits<double>::infinity(), -1.0, std::nan("")}) {
+    step_after(none);
+  }
+  for (int frame = 0; frame < 60; ++frame) {
+    step_after(3);
+  }
+  EXPECT_EQ(robot.step(), 4);
 }
 }  // namespace

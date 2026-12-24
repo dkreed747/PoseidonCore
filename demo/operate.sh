@@ -40,7 +40,7 @@ poseidon save /dev/stdin < "$POSEIDON/demo/guide/refused.yaml"
 # docs: end refused
 then exit 1; fi 2> refusal.txt
 cat refusal.txt
-grep "node 4 (LocalMoveToWaypoint): no port 'dept'" refusal.txt
+grep "node 4 (LocalMoveToWaypoint): no port 'levl', only: target, yaw, radius, speed, level, and" refusal.txt
 
 # What the reader changes in an editor.
 change() { sed "$1" first.yaml > changed.yaml && mv changed.yaml first.yaml; }
@@ -60,10 +60,35 @@ poseidon tree first
 poseidon start first --watch
 # docs: end start
 } > flight.txt &
+flight=$!
 tries=0
 until grep 'mission first running' flight.txt; do
   tries=$((tries + 1))
   [ $tries -lt 20 ] || { cat flight.txt; exit 1; }
+  sleep 1
+done
+
+{
+# docs: keys
+poseidon keys
+poseidon read nav.geo_position engineering.battery
+# docs: end keys
+} > keys.txt
+cat keys.txt
+grep '^telemetry engineering.battery float  ' keys.txt
+grep '^nav.geo_position={latitude: 41.5' keys.txt
+
+# In a third terminal of the reader's.
+{
+# docs: track
+poseidon track nav.position nav.depth > track.csv
+# docs: end track
+} &
+tracker=$!
+tries=0
+until grep GlobalMoveToWaypoint track.csv; do
+  tries=$((tries + 1))
+  [ $tries -lt 10 ]
   sleep 1
 done
 
@@ -75,7 +100,8 @@ poseidon set first 2 'target={latitude: 41.50009}'
 cat edit.txt
 grep ', live' edit.txt
 grep -F 'speed=1.0 target={latitude: 41.50009, longitude: -71.29976}' edit.txt  # the rest stayed
-wait $! || { cat flight.txt; exit 1; }  # it succeeded
+wait $flight || { cat flight.txt; exit 1; }  # it succeeded
+wait $tracker
 cat flight.txt
 grep edited flight.txt
 
@@ -83,6 +109,16 @@ change 's/41.50036/41.50009/'
 # docs: keep
 poseidon save /dev/stdin < first.yaml
 # docs: end keep
+
+DEMO_UID=$(id -u)
+export DEMO_UID
+# docs: plot
+poseidon get first > flown.yaml
+mkdir -p "$POSEIDON/demo/out"
+cp flown.yaml track.csv "$POSEIDON/demo/out/"
+docker compose -f "$POSEIDON/demo/compose.yaml" run --build --rm --entrypoint python3 demo \
+  plot.py out/flown.yaml out/track.csv out/flown.png platform.yaml
+# docs: end plot
 
 # docs: older
 older=$(grep -o 'first@[0-9a-f]*' saved.txt)  # or type what the first save printed
@@ -97,6 +133,26 @@ poseidon stop
 cat stop.txt
 grep "$older running" stop.txt
 grep 'stopped' stop.txt
+
+# docs: guarded
+poseidon save /dev/stdin < "$POSEIDON/demo/guide/guarded.yaml"
+poseidon start guarded
+# docs: end guarded
+tries=0
+until poseidon state | grep '^guarded failed'; do
+  tries=$((tries + 1))
+  [ $tries -lt 20 ]  # or it ends here
+  sleep 1
+done
+{
+# docs: failure
+poseidon failure
+# docs: end failure
+} > failure.txt
+cat failure.txt
+grep 'node 2 PlatformReady failure' failure.txt
+grep -F 'reserve=1.0' failure.txt
+grep 'battery=0.*engineering.battery' failure.txt
 
 {
 # docs: kill

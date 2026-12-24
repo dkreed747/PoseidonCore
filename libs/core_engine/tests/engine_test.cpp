@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -32,11 +33,11 @@ POSEIDON_STRUCT(Route, "survey.Route", legs)
 namespace {
 using namespace poseidon;
 
-// A fake platform on a line: it moves at the commanded speed and reports where it is.
 struct Platform {
   double pos = 0;
-  std::optional<double> speed;  // what the last tick sent
-  bool silent = false;          // stops reporting, like a dead sensor
+  std::optional<double> speed;
+  std::optional<double> depth;
+  bool silent = false;
   Ingest* ingest = nullptr;
 };
 
@@ -44,11 +45,15 @@ class FakeIo : public Io {
  public:
   FakeIo(Ingest& ingest, Platform& platform) : ingest_{&ingest}, platform_{&platform} {
     platform.ingest = &ingest;
-    ingest_->push("example.pos", platform_->pos);
+    if (!platform_->silent) {
+      ingest_->push("example.pos", platform_->pos);
+    }
   }
   void send(const Commands& commands) override {
     const Value* speed = commands.get("cmd.speed");
     platform_->speed = speed == nullptr ? std::nullopt : std::optional{std::get<double>(*speed)};
+    const Value* depth = commands.get("cmd.depth");
+    platform_->depth = depth == nullptr ? std::nullopt : std::optional{std::get<double>(*depth)};
     platform_->pos += platform_->speed.value_or(0) * kPeriod;
     if (!platform_->silent) {
       ingest_->push("example.pos", platform_->pos);
@@ -65,7 +70,6 @@ std::string_view near_home(const Value& value) {
   return std::abs(std::get<double>(value)) <= 1000 ? "" : "within a kilometre";
 }
 
-// Drives toward `target` at 1 m/s. Reports why it was stopped as a fault, so tests can see it.
 struct GoTo : Action {
   In<double> target{this, "target", "metres", near_home};
   In<double> pos{this, "pos", "metres", Ref{"example.pos"}, near_home};
@@ -88,12 +92,10 @@ struct IsTrue : Condition {
   In<bool> flag{this, "flag", ""};
   bool evaluate(TickContext& ctx) override { return flag(ctx); }
 };
-// True while its optional `pos` port has a value.
 struct Sees : Condition {
   In<std::optional<double>> pos{this, "pos", "metres"};
   bool evaluate(TickContext& ctx) override { return pos(ctx).has_value(); }
 };
-// Reads integers narrower than the 64 bits a value holds.
 struct Survey : Condition {
   In<int> lines{this, "lines", ""};
   In<survey::Plan> plan{this, "plan", "", survey::Plan{}};
@@ -101,7 +103,6 @@ struct Survey : Condition {
     return std::cmp_greater(lines(ctx), plan(ctx).passes);
   }
 };
-// Returns what its `says` port says: success, failure, running or throw.
 struct Fixed : Node {
   static constexpr Kind kKind = Kind::Action;
   In<std::string> says{this, "says", ""};
@@ -128,7 +129,6 @@ struct Frame : Decorator {
   }
   void stop(ReadContext& ctx, StopReason /*why*/) override { ctx.fault("frame stopped"); }
 };
-// Reports the time it sees in its tick and in its stop.
 struct Clock : Action {
   In<bool> runs{this, "runs", ""};
   Status on_tick(TickContext& ctx) override {
@@ -139,7 +139,6 @@ struct Clock : Action {
     ctx.fault(std::to_string(ctx.now()));
   }
 };
-// Fails, and reports how often this object has been ticked.
 struct Count : Action {
   int ticks = 0;
   Status on_tick(TickContext& ctx) override {
@@ -147,7 +146,6 @@ struct Count : Action {
     return Status::Failure;
   }
 };
-// Runs until it is stopped, or ends at once, by a throw if it `breaks`. Throws from its on_stop.
 struct Clumsy : Action {
   In<bool> runs{this, "runs", ""};
   In<bool> breaks{this, "breaks", "", false};
@@ -161,7 +159,6 @@ struct Clumsy : Action {
     throw std::runtime_error("dropped it");
   }
 };
-// Drives until it is stopped, or for one tick. Its on_stop says what was commanded then.
 struct Drive : Action {
   Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
   In<double> commanded{this, "commanded", "m/s", Ref{"cmd.speed"}};
@@ -174,8 +171,24 @@ struct Drive : Action {
     ctx.fault(std::format("stopped at {:.1f}", commanded(ctx)));
   }
 };
-// Commands `to` in its tick number `first` and then in every `every`th, like a behavior that writes
-// when its setpoint changes. Ends in tick number `ends`. A new run goes on counting.
+struct Dive : Action {
+  Out<double> depth{this, "depth", "metres", Ref{"cmd.depth"}};
+  Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
+  In<int> fails_in{this, "fails_in", ""};
+  In<bool> throws{this, "throws", "", false};
+  int ticks = 0;
+  Status on_tick(TickContext& ctx) override {
+    depth.set(ctx, 50);
+    speed.set(ctx, 2);
+    if (++ticks < fails_in(ctx)) {
+      return Status::Running;
+    }
+    if (throws(ctx)) {
+      throw std::runtime_error("boom");
+    }
+    return Status::Failure;
+  }
+};
 struct Nudge : Action {
   Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
   In<double> to{this, "to", "m/s"};
@@ -191,7 +204,6 @@ struct Nudge : Action {
     return ticks == ends(ctx) ? Status::Success : Status::Running;
   }
 };
-// Commands 1 m/s in its first tick, and runs its child in every one.
 struct Lead : Decorator {
   Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
   bool led = false;
@@ -202,7 +214,6 @@ struct Lead : Decorator {
     return ctx.tick_child();
   }
 };
-// Runs its child until the platform is further out than 0.15 metres. Then it commands 0 itself.
 struct Leash : Decorator {
   Out<double> speed{this, "speed", "m/s", Ref{"cmd.speed"}};
   In<double> pos{this, "pos", "metres", Ref{"example.pos"}};
@@ -222,13 +233,11 @@ struct Trail : Decorator {
     return status;
   }
 };
-// True once the platform is further out than `limit`: stands for a battery that got low.
 struct Past : Condition {
   In<double> limit{this, "limit", "metres"};
   In<double> pos{this, "pos", "metres", Ref{"example.pos"}};
   bool evaluate(TickContext& ctx) override { return pos(ctx) > limit(ctx); }
 };
-// Flies `lines` lines, one a tick, and reports each. The line it is on is its progress.
 struct Lines : Action {
   In<int> lines{this, "lines", ""};
   State<int> line{this, 1};
@@ -241,7 +250,6 @@ struct Lines : Action {
     return ++*line > lines(ctx) ? Status::Success : Status::Running;
   }
 };
-// Raises its flag, which is a key of the mission.
 struct Raise : Condition {
   Out<bool> flag{this, "flag", ""};
   bool evaluate(TickContext& ctx) override {
@@ -250,19 +258,16 @@ struct Raise : Condition {
     return true;
   }
 };
-// Runs its child twice in one tick.
 struct Twice : Decorator {
   Status tick(TickContext& ctx) override {
     ctx.tick_child();
     return ctx.tick_child();
   }
 };
-// True the first time this object is asked, then false.
 struct Once : Condition {
   bool asked = false;
   bool evaluate(TickContext& /*ctx*/) override { return !std::exchange(asked, true); }
 };
-// Runs until its State, which holds what no value can, is not as it left it.
 struct Unsaved : Action {
   State<std::uint64_t> big{this, 7};
   Status on_start(TickContext& /*ctx*/) override {
@@ -272,6 +277,20 @@ struct Unsaved : Action {
   Status on_tick(TickContext& /*ctx*/) override {
     return *big == 7 ? Status::Failure : Status::Running;
   }
+};
+
+struct Bytes : Action {
+  Out<std::string> out{this, "out", ""};
+  Out<std::string> copy{this, "copy", ""};
+  State<std::vector<std::string>> kept{this, {"none"}};
+  Status on_tick(TickContext& ctx) override {
+    *kept = {"text", kTexts.at(place++)};
+    out.set(ctx, kept->back());
+    copy.set(ctx, kept->back());
+    return Status::Running;
+  }
+  static constexpr std::array<const char*, 4> kTexts{"\u00e9", "a\xff", "\xc3", "\xed\xa0\x80"};
+  std::size_t place = 0;
 };
 
 struct Report : Action {
@@ -298,7 +317,8 @@ Registry make_registry(Platform& platform) {
                           .description = "",
                           .telemetry = {telemetry("example.pos", Type::Float, "metres", 0.25),
                                         shared(telemetry("example.shared", Type::Float, "", 0.25))},
-                          .commands = {command("cmd.speed", Type::Float, "m/s", 0.25)},
+                          .commands = {command("cmd.speed", Type::Float, "m/s", 0.25),
+                                       command("cmd.depth", Type::Float, "metres", 0.25)},
                           .make = [&platform](Ingest& ingest, const Settings& /*settings*/) {
                             return std::make_unique<FakeIo>(ingest, platform);
                           }});
@@ -311,6 +331,7 @@ Registry make_registry(Platform& platform) {
   registry.add<Count>("Count", "");
   registry.add<Clumsy>("Clumsy", "");
   registry.add<Drive>("Drive", "");
+  registry.add<Dive>("Dive", "");
   registry.add<Survey>("Survey", "");
   registry.add<Nudge>("Nudge", "");
   registry.add<Lead>("Lead", "");
@@ -321,6 +342,7 @@ Registry make_registry(Platform& platform) {
   registry.add<Raise>("Raise", "");
   registry.add<Twice>("Twice", "");
   registry.add<Unsaved>("Unsaved", "");
+  registry.add<Bytes>("Bytes", "");
   registry.add<Once>("Once", "");
   registry.add<Report>("Report", "");
   registry.add<ReadsAsItStops>("ReadsAsItStops", "");
@@ -337,12 +359,10 @@ NodeDef nudge(double speed, std::int64_t first, std::int64_t every = 2) {
   return node("Nudge", {{"to", speed}, {"first", first}, {"every", every}});
 }
 NodeDef lines(std::int64_t count) { return node("Lines", {{"lines", count}}); }
-// The node with an id, which is what lets a live edit know it again.
 NodeDef named(std::uint32_t name, NodeDef def) {
   def.id = name;
   return def;
 }
-// A Sequence, id 1, of legs to these targets, with ids from 2.
 NodeDef legs(const std::vector<double>& targets, std::string type = "Sequence") {
   NodeDef route = named(1, node(std::move(type)));
   for (const double target : targets) {
@@ -352,6 +372,8 @@ NodeDef legs(const std::vector<double>& targets, std::string type = "Sequence") 
   return route;
 }
 
+using Visits = std::vector<std::vector<std::size_t>>;
+
 struct EngineTest : testing::Test {
   [[nodiscard]] Tree compiled(NodeDef root,
                               std::map<std::string, Type, std::less<>> keys = {}) const {
@@ -360,11 +382,9 @@ struct EngineTest : testing::Test {
     EXPECT_TRUE(tree.has_value()) << tree.error().front();
     return tree.value_or(Tree{});
   }
-  // Compiles and starts a mission, in place of any that is running.
   void start(NodeDef root, std::map<std::string, Type, std::less<>> keys = {}) {
     engine.start(compiled(std::move(root), std::move(keys)), true);
   }
-  // Ticks until the root stops running, at most `limit` times. Returns the last result.
   std::optional<Status> run(int limit = 100) {
     std::optional<Status> result = Status::Running;
     for (; limit > 0 && result == Status::Running; --limit) {
@@ -389,7 +409,19 @@ struct EngineTest : testing::Test {
                                [what](const Fault& fault) { return fault.what.contains(what); });
   }
 
-  // Every node's faults in order, each after the node's index: "2 boom".
+  [[nodiscard]] Visits visits() const {
+    Visits found;
+    for (const Visited& visited : seen<Visited>()) {
+      std::vector<std::size_t>& nodes = found.emplace_back();
+      for (std::size_t node = 0; node < visited.by_node.size(); ++node) {
+        if (visited.by_node.at(node)) {
+          nodes.push_back(node);
+        }
+      }
+    }
+    return found;
+  }
+
   [[nodiscard]] std::vector<std::string> faults() const {
     std::vector<std::string> found;
     for (const Fault& fault : seen<Fault>()) {
@@ -402,25 +434,24 @@ struct EngineTest : testing::Test {
   Registry registry = make_registry(platform);
   std::vector<Event> events;
   double now = 0;
-  Engine engine{registry, [this](double /*now*/, const std::vector<Event>& batch) {
-                  events.insert(events.end(), batch.begin(), batch.end());
-                }};
+  EventSink keep = [this](double /*now*/, const std::vector<Event>& batch) {
+    events.insert(events.end(), batch.begin(), batch.end());
+  };
+  Engine engine{registry, keep};
 };
 
 TEST_F(EngineTest, CompilerReportsEveryMistake) {
   const auto tree = compile(
       {.name = "bad",
        .keys = {{"flag", Type::Bool}, {"count", Type::Int}},
-       .root = node("Sequence", {{"memory", std::int64_t{1}}, {"nope", true}},
-                    {node("Sequence"),                                      // no children
-                     node("Missing", {}, {node("Leg@59e152")}),             // unknown type, twice
-                     node("GoTo"),                                          // target is required
-                     node("GoTo", {{"target", 1.0}, {"pos", Ref{"gps"}}}),  // undeclared key
-                     node("GoTo", {{"target", 1.0}, {"speed", Ref{"example.pos"}}}),  // telemetry
-                     node("GoTo", {{"target", 1.0}, {"speed", 2.0}}),  // literal on an output
-                     node("GoTo", {{"target", Ref{"count"}}}),         // int key, float port
-                     node("IsTrue", {{"flag", Ref{"flag"}}}),          // nobody writes flag
-                     node("Fixed", {{"says", "running"}}, {fixed("success")})})},  // a child
+       .root =
+           node("Sequence", {{"memory", std::int64_t{1}}, {"nope", true}},
+                {node("Sequence"), node("Missing", {}, {node("Leg@59e152")}), node("GoTo"),
+                 node("GoTo", {{"target", 1.0}, {"pos", Ref{"gps"}}}),
+                 node("GoTo", {{"target", 1.0}, {"speed", Ref{"example.pos"}}}),
+                 node("GoTo", {{"target", 1.0}, {"speed", 2.0}}),
+                 node("GoTo", {{"target", Ref{"count"}}}), node("IsTrue", {{"flag", Ref{"flag"}}}),
+                 node("Fixed", {{"says", "running"}}, {fixed("success")})})},
       registry);
   ASSERT_FALSE(tree.has_value());
   const std::string errors = testing::PrintToString(tree.error());
@@ -428,11 +459,31 @@ TEST_F(EngineTest, CompilerReportsEveryMistake) {
   for (const char* expected :
        {"node 3 (Missing): unknown node type", "node 4 (Leg@59e152): no such revision",
         "port 'target' is required", "needs key 'gps'", "cannot write telemetry key 'example.pos'",
-        "key 'flag' is read but never written", "no port 'nope'"}) {
+        "key 'flag' is read but never written", "no port 'nope', only: memory"}) {
     EXPECT_TRUE(errors.contains(expected)) << expected;
   }
   EXPECT_FALSE(compile({.name = "shadow", .keys = {{"example.pos", Type::Float}}, .root = go_to(1)},
                        registry));
+}
+
+TEST_F(EngineTest, AnUnknownPortIsAnsweredWithThePortsThatAMissionGives) {
+  registry.add(NodeManifest{.name = "OnKeys",
+                            .kind = Kind::Action,
+                            .description = "",
+                            .ports = {in("pos", Type::Float, "", Ref{"example.pos"})},
+                            .make = make<GoTo>});
+  registry.add(NodeManifest{
+      .name = "Bare", .kind = Kind::Action, .description = "", .ports = {}, .make = make<GoTo>});
+  const auto errors = [this](const NodeDef& root) {
+    return compile({.name = "old", .keys = {}, .root = root}, registry).error();
+  };
+  using Errors = std::vector<std::string>;
+  EXPECT_EQ(errors(node("GoTo", {{"to", 1.0}, {"target", 1.0}, {"at", 1.0}})),
+            Errors{"node 1 (GoTo): no port 'at', 'to', only: target, arrived, and 2 that default "
+                   "to a key"});
+  EXPECT_EQ(errors(node("OnKeys", {{"to", 1.0}})),
+            Errors{"node 1 (OnKeys): no port 'to', only: 1 that defaults to a key"});
+  EXPECT_EQ(errors(node("Bare", {{"to", 1.0}})), Errors{"node 1 (Bare): no port 'to', only: none"});
 }
 
 TEST_F(EngineTest, AnUnknownTypeIsAnsweredWithTheLongerNamesThatEndInIt) {
@@ -457,27 +508,25 @@ TEST_F(EngineTest, CompilerFlattensDepthFirstAndResolvesPorts) {
   ASSERT_EQ(tree->nodes.size(), 4);
   EXPECT_EQ(tree->nodes[0].children, (std::vector<std::size_t>{1, 3}));
   EXPECT_EQ(tree->nodes[2].manifest->name, "GoTo");
-  EXPECT_EQ(std::get<Stored>(tree->nodes[2].ports[0]).value(),
-            Value{1.0});  // the int became a float
-  EXPECT_TRUE(std::holds_alternative<std::size_t>(tree->nodes[2].ports[1]));  // example.pos default
+  EXPECT_EQ(std::get<Stored>(tree->nodes[2].ports[0]).value(), Value{1.0});
+  EXPECT_TRUE(std::holds_alternative<std::size_t>(tree->nodes[2].ports[1]));
 }
 
 TEST_F(EngineTest, AMissionDrivesThePlatformAndThenNobodyCommandsIt) {
   start(node("Sequence", {}, {go_to(1), go_to(0.5)}));
   EXPECT_EQ(run(), Status::Success);
   EXPECT_NEAR(platform.pos, 0.5, 0.11);
-  EXPECT_EQ(platform.speed, -1.0);  // the tick it ends in still sends
-  EXPECT_EQ(tick(), std::nullopt);  // idle
+  EXPECT_EQ(platform.speed, -1.0);
+  EXPECT_EQ(tick(), std::nullopt);
   EXPECT_EQ(platform.speed, std::nullopt);
   EXPECT_FALSE(seen<KeyWritten>().empty());
-  EXPECT_EQ(seen<Fault>().size(), 2);  // each GoTo reported its stop, nothing else
+  EXPECT_EQ(seen<Fault>().size(), 2);
 }
 
 TEST_F(EngineTest, SequenceWithoutMemoryRechecksFromTheFirstChild) {
-  // Without memory the first leg restarts as soon as the second moves away, preempting it forever.
   start(node("Sequence", {{"memory", false}}, {go_to(0.3), go_to(0)}));
   EXPECT_EQ(run(), Status::Running);
-  EXPECT_TRUE(faulted("stop 1"));  // StopReason::Preempted
+  EXPECT_TRUE(faulted("stop 1"));
 }
 
 TEST_F(EngineTest, FallbackTriesTheNextChildAndPrivateKeysCarryValues) {
@@ -487,7 +536,6 @@ TEST_F(EngineTest, FallbackTriesTheNextChildAndPrivateKeysCarryValues) {
   const NodeDef check = node("IsTrue", {{"flag", Ref{"arrived"}}});
   start(node("Sequence", {}, {arrive, check}), {{"arrived", Type::Bool}});
   EXPECT_EQ(run(), Status::Success);
-  // A new mission starts with its keys unset, and reading an unset key fails the node.
   start(node("Sequence", {}, {check, arrive}), {{"arrived", Type::Bool}});
   EXPECT_EQ(run(), Status::Failure);
   EXPECT_TRUE(faulted("'flag' has no value"));
@@ -499,11 +547,71 @@ TEST_F(EngineTest, FallbackWithoutMemoryPreemptsWhenAnEarlierChildSucceeds) {
       node("Parallel", {},
            {node("GoTo", {{"target", 0.3}, {"arrived", Ref{"arrived"}}}), fixed("running")})};
   start(node("Fallback", {}, children), {{"arrived", Type::Bool}});
-  EXPECT_EQ(run(20), Status::Running);  // with memory the condition is never looked at again
+  EXPECT_EQ(run(20), Status::Running);
   start(node("Fallback", {{"memory", false}}, children), {{"arrived", Type::Bool}});
   events.clear();
   EXPECT_EQ(run(20), Status::Success);
   EXPECT_TRUE(faulted("fixed stopped"));
+}
+
+TEST_F(EngineTest, EachTickTellsWhichNodesItVisitedAlsoOfABranchLeftAndTakenAgain) {
+  const auto tick_at = [this](double shared) {
+    events.clear();
+    platform.ingest->push("example.shared", shared);
+    EXPECT_EQ(tick(), Status::Running);
+  };
+  const NodeDef first = node("Sequence", {{"memory", false}},
+                             {node("Past", {{"limit", 1.0}, {"pos", Ref{"example.shared"}}}),
+                              node("Sees", {{"pos", Ref{"example.pos"}}}), fixed("running")});
+  start(node("Fallback", {{"memory", false}}, {first, fixed("running")}));
+  tick_at(2);
+  EXPECT_EQ(visits(), (Visits{{0, 1, 2, 3, 4}}));
+  tick_at(0);
+  EXPECT_EQ(visits(), (Visits{{0, 1, 2, 5}}));
+  EXPECT_FALSE(std::ranges::contains(seen<StatusChanged>(), 3, &StatusChanged::node));
+  tick_at(0);
+  EXPECT_EQ(visits(), (Visits{{0, 1, 2, 5}}));
+  tick_at(2);
+  EXPECT_EQ(visits(), (Visits{{0, 1, 2, 3, 4}}));
+}
+
+TEST_F(EngineTest, ATickThatHandsOverTellsTheVisitsOfEachTreeOnItsSideOfTheHandover) {
+  engine.set_fallback(compiled(node("Sequence", {}, {fixed("running"), fixed("success")})));
+  start(node("Sequence", {}, {fixed("success"), fixed("failure"), fixed("success")}));
+  events.clear();
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(visits(), (Visits{{0, 1, 2}, {0, 1}}));
+  const auto handover = std::ranges::find_if(events, [](const Event& event) {
+    const auto* moved = std::get_if<PhaseChanged>(&event);
+    return moved != nullptr && moved->to == Phase::Recovery;
+  });
+  const auto is_visited = [](const Event& event) { return std::holds_alternative<Visited>(event); };
+  EXPECT_EQ(std::count_if(events.begin(), handover, is_visited), 1);
+  EXPECT_EQ(std::count_if(handover, events.end(), is_visited), 1);
+}
+
+TEST_F(EngineTest, ATickThatTicksNoTreeTellsNoVisits) {
+  tick();
+  engine.set_time_limit(0.05);
+  start(fixed("running"));
+  tick();
+  EXPECT_EQ(visits(), (Visits{{0}}));
+  events.clear();
+  EXPECT_EQ(tick(), Status::Failure);
+  tick();
+  EXPECT_EQ(visits(), Visits{});
+}
+
+TEST_F(EngineTest, AfterALiveEditTheVisitsAreThoseOfTheEditedTree) {
+  start(legs({0, 5}));
+  tick();
+  EXPECT_EQ(visits(), (Visits{{0, 1, 2}}));
+  events.clear();
+  NodeDef longer = legs({0, 5});
+  longer.children.insert(longer.children.begin(), named(9, fixed("success")));
+  EXPECT_TRUE(engine.edit(compiled(longer)));
+  tick();
+  EXPECT_EQ(visits(), (Visits{{0, 1, 3}}));
 }
 
 TEST_F(EngineTest, ParallelFailsFastAndTheEngineStopsItsRunningChildren) {
@@ -513,26 +621,24 @@ TEST_F(EngineTest, ParallelFailsFastAndTheEngineStopsItsRunningChildren) {
   events.clear();
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("stop 1"));
-  EXPECT_EQ(seen<StatusChanged>().back().status, Status::Failure);  // the root, last
+  EXPECT_EQ(seen<StatusChanged>().back().status, Status::Failure);
+  EXPECT_EQ(visits(), (Visits{{0, 1, 2}}));
 }
 
 TEST_F(EngineTest, ParallelSucceedsOnAsManyChildrenAsItIsToldAndStopsTheRest) {
   const auto some = [](std::int64_t successes, std::vector<NodeDef> children) {
     return node("Parallel", {{"successes", successes}}, std::move(children));
   };
-  // Any: a failure is no matter while another child can succeed.
   start(some(1, {fixed("running"), fixed("failure"), lines(2), fixed("running")}));
   EXPECT_EQ(tick(), Status::Running);
   EXPECT_EQ(tick(), Status::Success);
   EXPECT_EQ(faults(), (std::vector<std::string>{"3 start", "3 line 1", "3 line 2",
                                                 "1 fixed stopped", "4 fixed stopped"}));
-  // Some: a child that has ended counts and is not ticked again, however it ended.
   events.clear();
   start(some(2, {node("Count"), node("Raise"), lines(3)}));
   EXPECT_EQ(run(), Status::Success);
   EXPECT_EQ(faults(), (std::vector<std::string>{"1 tick 1", "2 raised", "3 start", "3 line 1",
                                                 "3 line 2", "3 line 3"}));
-  // It fails with the failure that leaves too few.
   events.clear();
   start(
       some(2, {node("Count"), fixed("running"), node("Sequence", {}, {lines(2), node("Count")})}));
@@ -553,9 +659,8 @@ TEST_F(EngineTest, AParallelFailsWithAsManyFailuresAsItIsToldAndStopsTheRest) {
   EXPECT_EQ(faults(), std::vector<std::string>{"1 fixed stopped"});
   EXPECT_EQ(ends(1, {fixed("running"), fixed("success")}), Status::Success);
   EXPECT_EQ(ends(2, {fixed("running"), fixed("failure")}), Status::Running);
-  EXPECT_EQ(tick(), Status::Running);  // the same failure is not counted twice
+  EXPECT_EQ(tick(), Status::Running);
   EXPECT_EQ(ends(2, {fixed("failure"), fixed("running"), fixed("failure")}), Status::Failure);
-  // A count it cannot reach changes nothing: it still fails when too few can succeed.
   EXPECT_EQ(ends(9, {fixed("failure"), fixed("failure")}), Status::Failure);
 }
 
@@ -626,7 +731,7 @@ TEST_F(EngineTest, ACountThatAParallelCannotReachIsRefusedAtCompileAndFromAKeyAt
   Progress given;
   given.keys["count"] = Value{std::int64_t{3}};
   given.nodes.resize(tree->nodes.size());
-  EXPECT_TRUE(engine.start(*tree, false, given));
+  EXPECT_TRUE(engine.resume(*tree, given, 1));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_EQ(faults(), std::vector<std::string>{"0 port 'successes' is 3, with 2 children"});
 }
@@ -635,26 +740,24 @@ TEST_F(EngineTest, FaultsFailTheNodeNotTheEngine) {
   start(node("Fallback", {}, {fixed("throw"), fixed("success")}));
   EXPECT_EQ(tick(), Status::Success);
   EXPECT_TRUE(faulted("boom"));
-  EXPECT_TRUE(faulted("fixed stopped"));  // a node that throws is still stopped
-  // Two writers of one command key in a tick: the second fails.
+  EXPECT_TRUE(faulted("fixed stopped"));
   start(node("Parallel", {}, {go_to(5), go_to(-5)}));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("cannot command key"));
 }
 
-// In the tick in which one step ends, the next may command what it did, and is the one obeyed.
 TEST_F(EngineTest, ACommandPassesToTheNextNodeInTheTickInWhichItsWriterEnds) {
-  const NodeDef once = node("Drive", {{"runs", false}});  // at 3 m/s, and go_to(-5) at -1
-  const auto leg = [](NodeDef ends) {                     // drives until `ends` does
+  const NodeDef once = node("Drive", {{"runs", false}});
+  const auto leg = [](NodeDef ends) {
     return node("Parallel", {{"successes", 1}, {"failures", 1}},
                 {node("Drive", {{"runs", true}}), std::move(ends)});
   };
   const NodeDef lost = node("Sequence", {}, {lines(2), fixed("failure")});
-  for (const auto& [root, ticks] : std::vector<std::pair<NodeDef, int>>{
-           {node("Sequence", {}, {leg(lines(2)), go_to(-5)}), 2},  // stopped by its parent
-           {node("Fallback", {}, {leg(lost), go_to(-5)}), 2},
-           {node("Sequence", {}, {once, go_to(-5)}), 1},  // ended by itself
-           {node("Sequence", {}, {once, once, go_to(-5)}), 1}}) {
+  for (const auto& [root, ticks] :
+       std::vector<std::pair<NodeDef, int>>{{node("Sequence", {}, {leg(lines(2)), go_to(-5)}), 2},
+                                            {node("Fallback", {}, {leg(lost), go_to(-5)}), 2},
+                                            {node("Sequence", {}, {once, go_to(-5)}), 1},
+                                            {node("Sequence", {}, {once, once, go_to(-5)}), 1}}) {
     events.clear();
     start(root);
     for (int before = 1; before < ticks; ++before) {
@@ -671,7 +774,7 @@ TEST_F(EngineTest, ACommandPassesToTheNextNodeInTheTickInWhichItsWriterEnds) {
 TEST_F(EngineTest, TwoChildrenOfAParallelClashOverACommandInEitherOrder) {
   const NodeDef once = node("Drive", {{"runs", false}});
   const NodeDef deep = node("Sequence", {}, {fixed("success"), once});
-  const NodeDef again = node("Fallback", {}, {go_to(-5), go_to(-5)});  // the refused one ends too
+  const NodeDef again = node("Fallback", {}, {go_to(-5), go_to(-5)});
   for (const auto& [one, other] : std::vector<std::pair<NodeDef, NodeDef>>{{go_to(5), go_to(-5)},
                                                                            {once, go_to(5)},
                                                                            {deep, go_to(5)},
@@ -699,7 +802,7 @@ TEST_F(EngineTest, ADecoratorCannotCommandWhatItsRunningChildDoes) {
   start(node("Trail", {}, {go_to(5)}));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("node 1 (Trail) cannot command key 'cmd.speed': node 2 (GoTo) has it"));
-  EXPECT_EQ(platform.speed, 1.0);
+  EXPECT_EQ(platform.speed, std::nullopt);
 }
 
 TEST_F(EngineTest, ANodeCommandsAKeyOnceATickHoweverOftenItIsRun) {
@@ -708,7 +811,6 @@ TEST_F(EngineTest, ANodeCommandsAKeyOnceATickHoweverOftenItIsRun) {
   EXPECT_TRUE(faulted("command key 'cmd.speed' was written twice in one tick"));
 }
 
-// By its path, which is what a client sees.
 TEST_F(EngineTest, ARefusedCommandNamesBothNodes) {
   NodeDef use = named(7, node("Hurry", {}, {named(2, node("Drive", {{"runs", true}}))}));
   use.subtree = true;
@@ -728,7 +830,7 @@ TEST_F(EngineTest, ARunningNodeKeepsItsCommandInTheTicksInWhichItWritesNothing) 
     EXPECT_EQ(tick(), Status::Running);
     EXPECT_EQ(tick(), Status::Failure);
     EXPECT_TRUE(faulted("cannot command key"));
-    EXPECT_EQ(platform.speed, 1.0);
+    EXPECT_EQ(platform.speed, std::nullopt);
   }
 }
 
@@ -741,7 +843,7 @@ TEST_F(EngineTest, ANodeKeepsItsCommandFromTheNodesBelowIt) {
 }
 
 TEST_F(EngineTest, ANodeLosesACommandThatIsTooOldToTheNextThatWritesIt) {
-  const NodeDef one = nudge(1, 1, 6);  // writes in ticks 1 and 7, and a command is good for 0.25 s
+  const NodeDef one = nudge(1, 1, 6);
   for (const auto& [first, taken] : {std::pair{3, false}, {5, true}}) {
     const NodeDef other = nudge(2, first);
     for (const auto& children : {std::vector{one, other}, std::vector{other, one}}) {
@@ -751,11 +853,11 @@ TEST_F(EngineTest, ANodeLosesACommandThatIsTooOldToTheNextThatWritesIt) {
         EXPECT_EQ(tick(), Status::Running);
       }
       EXPECT_EQ(tick(), taken ? Status::Running : Status::Failure);
-      EXPECT_EQ(platform.speed, taken ? 2.0 : 1.0);
+      EXPECT_EQ(platform.speed, taken ? std::optional{2.0} : std::nullopt);
       EXPECT_EQ(faulted("cannot command key"), !taken);
       if (taken) {
         EXPECT_EQ(tick(), Status::Running);
-        EXPECT_EQ(tick(), Status::Failure);  // now the other one has it
+        EXPECT_EQ(tick(), Status::Failure);
         EXPECT_TRUE(faulted("cannot command key"));
       }
     }
@@ -769,7 +871,7 @@ TEST_F(EngineTest, ANodeThatWritesInEveryTickKeepsItsCommandPastTheMaxAge) {
   }
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("cannot command key"));
-  EXPECT_EQ(platform.speed, 1.0);
+  EXPECT_EQ(platform.speed, std::nullopt);
 }
 
 TEST_F(EngineTest, ANodeThatEndedHasGivenItsCommandUpInTheNextTick) {
@@ -797,7 +899,6 @@ TEST_F(EngineTest, ALiveEditLeavesACommandWithTheNodeThatHasIt) {
   ASSERT_TRUE(engine.edit(compiled(together({named(4, fixed("running")), other, one}))));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("node 3 (Nudge) cannot command key 'cmd.speed': node 2 (Nudge) has it"));
-  // One that the edit takes out has nothing any more, nor has the running node now in its place.
   const NodeDef idle = named(4, fixed("running"));
   events.clear();
   start(together({one, idle, other}));
@@ -823,8 +924,6 @@ TEST_F(EngineTest, ALiveEditThatMovesAPortToAnotherKeyGivesTheCommandUp) {
   EXPECT_EQ(platform.speed, 2.0);
 }
 
-// Surveys at 1 m/s until the platform is too far out, in tick 3. Then the first branch takes over,
-// at 3 m/s, while the survey still runs.
 NodeDef survey_until_low() {
   return node(
       "Fallback", {{"memory", false}},
@@ -840,15 +939,14 @@ TEST_F(EngineTest, ABranchThatPreemptsTakesTheCommandOver) {
   EXPECT_EQ(faults(), std::vector<std::string>{});
   EXPECT_EQ(tick(), Status::Running);
   EXPECT_EQ(platform.speed, 3.0);
-  const std::string stopped =
-      std::format("4 stop {}", std::to_underlying(StopReason::Preempted));  // in this same tick
+  const std::string stopped = std::format("4 stop {}", std::to_underlying(StopReason::Preempted));
   EXPECT_EQ(faults(), std::vector<std::string>{stopped});
-  tick();  // the new one writes nothing, and the stop of the old one took nothing away
+  tick();
   EXPECT_EQ(platform.speed, 3.0);
 }
 
 TEST_F(EngineTest, ABranchThatEndsLeavesTheCommandWithTheNodeThatRunsOn) {
-  const NodeDef once = node("Drive", {{"runs", false}});  // writes in every tick, and ends
+  const NodeDef once = node("Drive", {{"runs", false}});
   const NodeDef lost = node("Sequence", {}, {once, fixed("failure")});
   for (const auto& [type, step] : {std::pair{"Sequence", once}, {"Fallback", lost}}) {
     const auto behind = [&](std::vector<NodeDef> children) {
@@ -864,7 +962,6 @@ TEST_F(EngineTest, ABranchThatEndsLeavesTheCommandWithTheNodeThatRunsOn) {
       EXPECT_EQ(tick(), Status::Failure);
       EXPECT_TRUE(faulted("cannot command key"));
     }
-    // The age is that of the node's own command, not of the step's.
     events.clear();
     start(behind({nudge(1, 1, 100), nudge(2, 5)}));
     for (int ticks = 0; ticks < 5; ++ticks) {
@@ -893,13 +990,13 @@ TEST_F(EngineTest, ABranchThatPreemptsUnderAParallelLeavesNothingToASibling) {
     EXPECT_EQ(tick(), Status::Running);
   }
   EXPECT_EQ(platform.speed, 3.0);
-  for (const int first : {2, 3, 4}) {  // before the takeover, in its tick and after it
+  for (const int first : {2, 3, 4}) {
     const NodeDef sibling = nudge(-2, first);
     for (const auto& children :
          {std::vector{survey_until_low(), sibling}, std::vector{sibling, survey_until_low()}}) {
       engine.stop();
       platform.pos = 0;
-      tick();  // so that the engine has the new place
+      tick();
       events.clear();
       start(node("Parallel", {}, children));
       for (int before = 1; before < first; ++before) {
@@ -912,7 +1009,6 @@ TEST_F(EngineTest, ABranchThatPreemptsUnderAParallelLeavesNothingToASibling) {
   }
 }
 
-// What expand makes of a use is a node like any other: it has its root's status, in every tick.
 TEST_F(EngineTest, ANodeThatUsesASubtreeEndsAsTheSubtreeDoes) {
   for (const auto& [says, status] : {std::pair{"success", Status::Success},
                                      {"failure", Status::Failure},
@@ -926,7 +1022,6 @@ TEST_F(EngineTest, ANodeThatUsesASubtreeEndsAsTheSubtreeDoes) {
 }
 
 TEST_F(EngineTest, EveryNodeSeesTheTicksOneTime) {
-  // The first Clock is stopped by the engine, the second ends by itself.
   start(
       node("Parallel", {},
            {node("Clock", {{"runs", true}}), node("Clock", {{"runs", false}}), fixed("failure")}));
@@ -956,9 +1051,8 @@ TEST_F(EngineTest, AThrowFromAStopIsAFaultAndTheStopCounts) {
   tick();
   engine.stop();
   tick();
-  tick();  // no second stop: the first one counted
+  tick();
   EXPECT_EQ(faults(), (std::vector<std::string>{"1 dropped it", "2 fixed stopped"}));
-  // An action that ends by itself runs its on_stop inside its tick, so the throw fails it.
   events.clear();
   start(node("Clumsy", {{"runs", false}}));
   EXPECT_EQ(tick(), Status::Failure);
@@ -969,28 +1063,25 @@ TEST_F(EngineTest, ANodeObjectLivesForOneRunOfItsTree) {
   const NodeDef again = node("Fallback", {{"memory", false}}, {node("Count"), fixed("running")});
   start(again);
   tick();
-  tick();  // Count starts anew, in the same object
+  tick();
   EXPECT_EQ(faults(), (std::vector<std::string>{"1 tick 1", "1 tick 2"}));
   start(again);
   events.clear();
   tick();
   EXPECT_TRUE(faulted("tick 1"));
-  // The fallback tree is compiled once and flown twice.
   engine.set_fallback(compiled(node("Count")));
   for (int flight = 0; flight < 2; ++flight) {
     start(fixed("failure"));
-    tick();
     events.clear();
     EXPECT_EQ(tick(), Status::Failure);
-    EXPECT_EQ(faults(), std::vector<std::string>{"0 tick 1"});
+    EXPECT_EQ(faults().back(), "0 tick 1");
   }
 }
 
-// The reason first, then what the clean-up ran into because of it.
 TEST_F(EngineTest, AThrowFromATickIsReportedBeforeTheThrowFromItsStop) {
   start(node("Clumsy", {{"runs", true}, {"breaks", true}}));
   EXPECT_EQ(tick(), Status::Failure);
-  tick();  // no second stop
+  tick();
   EXPECT_EQ(faults(), (std::vector<std::string>{"0 the real reason", "0 dropped it"}));
 }
 
@@ -1001,9 +1092,8 @@ TEST_F(EngineTest, AStopBetweenTwoTicksReleasesEveryCommandBeforeTheNextSend) {
   engine.stop();
   tick();
   EXPECT_EQ(platform.speed, std::nullopt);
-  EXPECT_EQ(faults(), std::vector<std::string>{"0 stopped at 3.0"});  // on_stop still reads it
+  EXPECT_EQ(faults(), std::vector<std::string>{"0 stopped at 3.0"});
 
-  // Also when another mission starts before that tick: it has not commanded anything.
   start(node("Drive", {{"runs", true}}));
   tick();
   start(fixed("running"));
@@ -1012,7 +1102,7 @@ TEST_F(EngineTest, AStopBetweenTwoTicksReleasesEveryCommandBeforeTheNextSend) {
 }
 
 TEST_F(EngineTest, AStopLeavesTheTelemetry) {
-  platform.silent = true;  // so that only its first report can be read
+  platform.silent = true;
   start(node("Drive", {{"runs", true}}));
   tick();
   engine.stop();
@@ -1030,19 +1120,110 @@ TEST_F(EngineTest, WhatATreeCommandsInItsLastTickIsSentOnce) {
 
 TEST_F(EngineTest, ACommandThatAFlyingTreeStopsWritingIsReleasedAfterItsMaxAge) {
   start(node("Sequence", {}, {node("Drive", {{"runs", false}}), fixed("running")}));
-  for (int held = 0; held < 3; ++held) {  // 0.25 s
+  for (int held = 0; held < 3; ++held) {
     tick();
     EXPECT_EQ(platform.speed, 3.0);
   }
   EXPECT_EQ(tick(), Status::Running);
   EXPECT_EQ(platform.speed, std::nullopt);
+}
 
-  // The fallback tree is one that flies: it takes over a vehicle that is still under way.
-  engine.set_fallback(compiled(fixed("running")));
-  start(node("Sequence", {}, {node("Drive", {{"runs", false}}), fixed("failure")}));
-  EXPECT_EQ(tick(), Status::Failure);
+TEST_F(EngineTest, ABranchThatPreemptsLeavesNoCommandOfTheNodeItStops) {
+  const NodeDef low = node("Sequence", {{"memory", false}},
+                           {node("Past", {{"limit", 0.15}}), node("Drive", {{"runs", true}})});
+  start(node("Fallback", {{"memory", false}}, {low, node("Dive", {{"fails_in", 100}})}));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.depth, 50.0);
+  EXPECT_EQ(platform.speed, 2.0);
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.depth, std::nullopt);
+  EXPECT_EQ(platform.speed, 3.0);
+}
+
+TEST_F(EngineTest, ANodeStoppedInTheTickInWhichItCommandedLeavesNoCommand) {
+  start(node(
+      "Sequence", {},
+      {node("Parallel", {{"successes", 1}}, {node("Dive", {{"fails_in", 100}}), fixed("success")}),
+       fixed("running")}));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.depth, std::nullopt);
+  EXPECT_EQ(platform.speed, std::nullopt);
+}
+
+TEST_F(EngineTest, ANodeStoppedAsTheMissionEndsLeavesNoCommand) {
+  for (const auto& [says, ends] :
+       {std::pair{"success", Status::Success}, {"failure", Status::Failure}}) {
+    start(node("Parallel", {{"successes", 1}, {"failures", 1}},
+               {node("Dive", {{"fails_in", 100}}), fixed(says)}));
+    EXPECT_EQ(tick(), ends);
+    EXPECT_EQ(platform.depth, std::nullopt);
+  }
+}
+
+TEST_F(EngineTest, AStoppedNodeLeavesWhatAnotherHasWrittenSince) {
+  const NodeDef over =
+      node("Sequence", {{"memory", false}}, {node("Past", {{"limit", 0.2}}), fixed("running")});
+  const NodeDef legs =
+      node("Sequence", {{"memory", false}}, {node("Drive", {{"runs", false}}), nudge(1, 1, 100)});
+  start(node("Fallback", {{"memory", false}}, {over, legs}));
+  tick();
+  EXPECT_EQ(platform.speed, 1.0);
+  tick();
+  EXPECT_EQ(platform.speed, 3.0);
   EXPECT_EQ(tick(), Status::Running);
   EXPECT_EQ(platform.speed, 3.0);
+}
+
+TEST_F(EngineTest, ANodeThatALiveEditTakesOutLeavesNoCommand) {
+  const NodeDef dive = named(2, node("Dive", {{"fails_in", 100}}));
+  const NodeDef drive = named(3, node("Drive", {{"runs", true}}));
+  start(named(1, node("Sequence", {}, {dive})));
+  tick();
+  EXPECT_EQ(platform.depth, 50.0);
+  ASSERT_TRUE(engine.edit(compiled(named(1, node("Sequence", {}, {drive})))));
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.depth, std::nullopt);
+  EXPECT_EQ(platform.speed, 3.0);
+}
+
+TEST_F(EngineTest, NothingOfAFailedMissionIsSentOnceItHasFailed) {
+  engine.set_fallback(compiled(node("Drive", {{"runs", true}})));
+  for (const bool throws : {false, true}) {
+    start(node("Dive", {{"fails_in", 2}, {"throws", throws}}));
+    EXPECT_EQ(tick(), Status::Running);
+    EXPECT_EQ(platform.depth, 50.0);
+    EXPECT_EQ(platform.speed, 2.0);
+    EXPECT_EQ(tick(), Status::Failure);
+    EXPECT_EQ(platform.depth, std::nullopt);
+    EXPECT_EQ(platform.speed, 3.0);
+    EXPECT_EQ(tick(), Status::Running);
+    EXPECT_EQ(platform.depth, std::nullopt);
+    EXPECT_EQ(platform.speed, 3.0);
+  }
+}
+
+TEST_F(EngineTest, AMissionPastItsTimeLimitHandsOverWithoutATickOfItsCommands) {
+  engine.set_time_limit(0.15);
+  engine.set_fallback(compiled(node("Drive", {{"runs", true}})));
+  start(node("Dive", {{"fails_in", 100}}));
+  tick();
+  EXPECT_EQ(tick(), Status::Running);
+  EXPECT_EQ(platform.depth, 50.0);
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(platform.depth, std::nullopt);
+  EXPECT_EQ(platform.speed, 3.0);
+}
+
+TEST_F(EngineTest, AFallbackTreeThatEndsAtTheHandoverIsSentOnceAndThenNobodyCommands) {
+  engine.set_fallback(compiled(node("Drive", {{"runs", false}})));
+  start(node("Dive", {{"fails_in", 1}}));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(platform.speed, 3.0);
+  EXPECT_EQ(platform.depth, std::nullopt);
+  EXPECT_FALSE(engine.active());
+  EXPECT_EQ(seen<PhaseChanged>().back().cause, Cause::Completed);
+  EXPECT_EQ(tick(), std::nullopt);
+  EXPECT_EQ(platform.speed, std::nullopt);
 }
 
 TEST_F(EngineTest, AnEngineThatEndsTellsEveryIoThatNobodyCommands) {
@@ -1052,14 +1233,13 @@ TEST_F(EngineTest, AnEngineThatEndsTellsEveryIoThatNobodyCommands) {
     brief.tick(0.1);
     EXPECT_EQ(platform.speed, 3.0);
   };
-  end_after_a_tick(true);  // the Core is told to end while a mission flies
+  end_after_a_tick(true);
   EXPECT_EQ(platform.speed, std::nullopt);
-  end_after_a_tick(false);  // a headless flight ends with its mission
+  end_after_a_tick(false);
   EXPECT_EQ(platform.speed, std::nullopt);
 }
 
 // docs: safe
-// Decides what is safe while nobody commands the thruster: it stops.
 class Thruster : public Io {
  public:
   explicit Thruster(double& force) : force_{&force} {}
@@ -1126,10 +1306,7 @@ TEST(Engine, AnIoThatThrowsWhileMakingItselfSafeIsAFaultAndTheNextIoIsStillSafe)
   EXPECT_EQ(faults, std::vector<std::string>{"the winch is jammed"});
 }
 
-// A use of a subtree that shows a node's own ports takes and refuses what the node does, in the
-// same words.
 TEST_F(EngineTest, TheSizeOfAMissionCountsItsPathsAndTheNamesOfItsKeys) {
-  // `body` below that many uses, one in the other, whose ids are as long as an id can be.
   const auto refusal = [this](TreeDef body, int uses) {
     Library library{{"0", std::move(body)}};
     const auto use = [](int inner) { return named(kMaxId, node(std::to_string(inner))); };
@@ -1164,12 +1341,18 @@ TEST_F(EngineTest, TheSizeOfAMissionCountsItsFaults) {
     return whole ? std::vector<std::string>{} : whole.error();
   };
   TreeDef unbound{.name = "test", .keys = {}, .root = node("Any")};
-  TreeDef misnamed = unbound;
+  TreeDef doubled = unbound;
   for (int fault = 0; fault < 9000; ++fault) {
     unbound.root.ports.emplace(std::to_string(fault), Ref{"#" + longest});
-    misnamed.keys.emplace(std::format("#{}{}", fault, longest), Type::Int);
+    const std::string name = std::to_string(fault) + longest;
+    doubled.keys.emplace(name, Type::Int);
+    doubled.interface.push_back({.name = name,
+                                 .direction = Port::Direction::In,
+                                 .type = Type::Int,
+                                 .description = "",
+                                 .fallback = {}});
   }
-  for (const TreeDef& mission : {unbound, misnamed}) {
+  for (const TreeDef& mission : {unbound, doubled}) {
     const std::vector<std::string> faults = faults_of(mission);
     std::size_t size = 0;
     for (const std::string& fault : faults) {
@@ -1223,12 +1406,10 @@ TEST_F(EngineTest, ASubtreesPortTakesWhatANodesPortTakes) {
                          {"Sees", {{"pos", Ref{"example.pos"}}}, ""}}) {
     EXPECT_EQ(refusals(type, ports), (std::pair{refusal, refusal}));
   }
-  // An optional output may write nothing, which a key of its item cannot hold.
   const Type flag = Type::Bool;
   EXPECT_FALSE(fit_binding(out("maybe", type_of<std::optional<bool>>(), ""), Ref{"flag"}, &flag));
 }
 
-// One check, asked twice: of a literal before the tree exists, of a key's value at the read.
 TEST_F(EngineTest, APortsCheckRefusesALiteralAtCompileAndAKeysValueAtTheTick) {
   const auto far = compile({.name = "far", .keys = {}, .root = go_to(2000)}, registry);
   ASSERT_FALSE(far.has_value());
@@ -1236,7 +1417,7 @@ TEST_F(EngineTest, APortsCheckRefusesALiteralAtCompileAndAKeysValueAtTheTick) {
             std::vector<std::string>{"node 1 (GoTo): port 'target' must be within a kilometre"});
   start(go_to(5));
   EXPECT_EQ(tick(), Status::Running);
-  platform.ingest->push("example.pos", 5000.0);  // a navigation fix gone wild
+  platform.ingest->push("example.pos", 5000.0);
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(faulted("input port 'pos' must be within a kilometre"));
 }
@@ -1257,15 +1438,15 @@ TEST_F(EngineTest, AnIntTooLargeForItsPortOrFieldIsRefusedAtCompile) {
 }
 
 TEST_F(EngineTest, AnOptionalInputReadsNothingWhenUnboundOrItsKeyHasNoValue) {
-  start(node("Sees"));  // unbound is allowed
+  start(node("Sees"));
   EXPECT_EQ(tick(), Status::Failure);
   start(node("Sees", {{"pos", std::int64_t{3}}}));
   EXPECT_EQ(tick(), Status::Success);
-  start(node("Sees", {{"pos", Ref{"example.pos"}}}));  // a float key fits an optional float port
+  start(node("Sees", {{"pos", Ref{"example.pos"}}}));
   EXPECT_EQ(tick(), Status::Success);
   platform.silent = true;
-  tick();    // latches the last sample
-  now += 1;  // past the key's max age
+  tick();
+  now += 1;
   start(node("Sees", {{"pos", Ref{"example.pos"}}}));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_TRUE(seen<Fault>().empty());
@@ -1285,7 +1466,6 @@ TEST_F(EngineTest, StaleTelemetryReadsAsUnsetAndBadSamplesAreFaults) {
   platform.silent = true;
   EXPECT_EQ(run(), Status::Failure);
   EXPECT_TRUE(faulted("'pos' has no value"));
-  // Bad samples are faults too.
   events.clear();
   platform.ingest->push("example.pos", std::string{"here"});
   tick();
@@ -1309,7 +1489,7 @@ TEST_F(EngineTest, AnIoPushesOnlyTheTelemetryItDeclares) {
                   if (const auto* fault = std::get_if<Fault>(&event)) {
                     said.push_back(fault->what);
                   } else if (const auto* key = std::get_if<KeyWritten>(&event)) {
-                    written.insert_or_assign(key->key, *key->value);
+                    written.insert_or_assign(key->key, key->value->value());
                   }
                 }
               }};
@@ -1335,14 +1515,14 @@ TEST_F(EngineTest, StopAndReplaceStopRunningActions) {
   tick();
   engine.stop();
   EXPECT_EQ(tick(), std::nullopt);
-  EXPECT_TRUE(faulted("stop 2"));  // StopReason::MissionStopped, reported with the next tick
+  EXPECT_TRUE(faulted("stop 2"));
   start(go_to(5));
   tick();
   events.clear();
-  EXPECT_FALSE(engine.start(compiled(go_to(-5))));  // the start policy: refused while busy
+  EXPECT_FALSE(engine.start(compiled(go_to(-5))));
   tick();
   EXPECT_EQ(platform.speed, 1.0);
-  EXPECT_TRUE(engine.start(compiled(go_to(-5)), true));  // unless told to replace
+  EXPECT_TRUE(engine.start(compiled(go_to(-5)), true));
   tick();
   EXPECT_TRUE(faulted("stop 2"));
   EXPECT_EQ(platform.speed, -1.0);
@@ -1350,11 +1530,11 @@ TEST_F(EngineTest, StopAndReplaceStopRunningActions) {
 
 TEST_F(EngineTest, AFailedMissionHandsOverToTheFallbackTree) {
   engine.set_fallback(compiled(go_to(0.3)));
-  start(node("Sequence", {}, {go_to(0.2), fixed("failure")}));  // an action forced to fail
+  start(node("Sequence", {}, {go_to(0.2), fixed("failure")}));
   EXPECT_EQ(run(), Status::Failure);
   EXPECT_TRUE(engine.active());
-  EXPECT_EQ(run(), Status::Success);     // the fallback tree, from the next tick
-  EXPECT_NEAR(platform.pos, 0.3, 0.15);  // the last speed setpoint holds for its grace period
+  EXPECT_EQ(run(), Status::Success);
+  EXPECT_NEAR(platform.pos, 0.3, 0.15);
   EXPECT_FALSE(engine.active());
   const std::vector<PhaseChanged> changes = seen<PhaseChanged>();
   ASSERT_EQ(changes.size(), 3);
@@ -1363,7 +1543,7 @@ TEST_F(EngineTest, AFailedMissionHandsOverToTheFallbackTree) {
   EXPECT_EQ(changes[1].cause, Cause::Failed);
   EXPECT_EQ(changes[2].to, Phase::Idle);
 
-  // While the fallback runs the engine is not busy: an operator's new mission takes over.
+  engine.set_fallback(compiled(go_to(5)));
   start(fixed("failure"));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_EQ(tick(), Status::Running);
@@ -1371,29 +1551,44 @@ TEST_F(EngineTest, AFailedMissionHandsOverToTheFallbackTree) {
   EXPECT_EQ(run(), Status::Success);
 }
 
-// What a restarted Core does: the fallback tree, for a mission it knows by its name. However long
-// that flies, the restart still counts. A new mission has a count of its own.
 TEST_F(EngineTest, FliesTheFallbackTreeOnItsOwnWhenNothingRuns) {
-  EXPECT_FALSE(engine.fall_back("lost", 1));  // there is none
+  EXPECT_FALSE(engine.fall_back({.name = "lost", .restarts = 1}));
   engine.set_fallback(compiled(go_to(0.3)));
   start(go_to(5));
   EXPECT_EQ(tick(), Status::Running);
-  EXPECT_FALSE(engine.fall_back("lost", 1));  // a mission is flying
+  EXPECT_FALSE(engine.fall_back({.name = "lost", .restarts = 1}));
   engine.stop();
-  EXPECT_TRUE(engine.fall_back("lost", 1));
+  EXPECT_TRUE(engine.fall_back({.name = "lost", .restarts = 1}));
   EXPECT_EQ(run(), Status::Success);
   EXPECT_EQ(seen<PhaseChanged>().at(2).cause, Cause::Restart);
-  EXPECT_FALSE(engine.active());  // and nothing follows it
+  EXPECT_FALSE(engine.active());
 
   engine.set_fallback(compiled(fixed("running")));
-  EXPECT_TRUE(engine.fall_back("lost", 2));
+  EXPECT_TRUE(engine.fall_back({.name = "lost", .restarts = 2, .hash = "three"}));
   EXPECT_EQ(run(200), Status::Running);
-  EXPECT_EQ(engine.mission(), (Mission{Phase::Recovery, "lost", 2}));
+  EXPECT_EQ(engine.mission(), (Mission{Phase::Recovery, "lost", 2, "three"}));
   start(go_to(5));
-  EXPECT_FALSE(engine.start({}, true));  // no tree is no mission
+  EXPECT_FALSE(engine.start({}, true));
   EXPECT_EQ(engine.mission(), (Mission{Phase::Mission, "test", 0}));
   engine.stop();
   EXPECT_EQ(engine.mission(), Mission{});
+}
+
+TEST_F(EngineTest, KnowsWhichRevisionFliesUntilAnEditMakesItAnother) {
+  Tree saved = compiled(go_to(5));
+  saved.hash = "one";
+  engine.set_fallback(compiled(go_to(5)));
+  engine.start(saved);
+  tick();
+  EXPECT_EQ(engine.mission().hash, "one");
+  EXPECT_TRUE(engine.edit(compiled(fixed("failure"))));
+  EXPECT_EQ(engine.mission().hash, "");
+  engine.stop();
+  saved = compiled(fixed("failure"));
+  saved.hash = "two";
+  engine.start(saved);
+  tick();
+  EXPECT_EQ(engine.mission(), (Mission{Phase::Recovery, "test", 0, "two"}));
 }
 
 TEST_F(EngineTest, NamesTheTelemetryATreeRequiresThatHasNoValue) {
@@ -1444,7 +1639,6 @@ TEST_F(EngineTest, NamesTheTelemetryATreeRequiresThatHasNoValue) {
   EXPECT_EQ(fresh.required_telemetry_without_value(*tree), Names{"example.a"});
 }
 
-// The fallback tree's nodes are made before the mission starts, so none is made at the handover.
 TEST_F(EngineTest, AMissionIsRefusedWhileItsFallbackTreeCannotBeMade) {
   bool broken = false;
   registry.add({.name = "Fragile",
@@ -1459,20 +1653,20 @@ TEST_F(EngineTest, AMissionIsRefusedWhileItsFallbackTreeCannotBeMade) {
                 }});
   engine.set_fallback(compiled(node("Fragile", {{"says", "running"}})));
   start(node("Sequence", {}, {fixed("running")}));
-  engine.set_fallback(compiled(node("Fragile", {{"says", "running"}})));  // made at once
+  engine.set_fallback(compiled(node("Fragile", {{"says", "running"}})));
   broken = true;
   EXPECT_THROW(engine.set_fallback(compiled(node("Fragile", {{"says", "running"}}))),
                std::runtime_error);
-  start(fixed("failure"));  // the nodes that the mission before it did not need are still there
+  start(fixed("failure"));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_EQ(tick(), Status::Running);
   EXPECT_EQ(engine.mission(), (Mission{Phase::Recovery, "test", 0}));
 
   EXPECT_THROW(start(go_to(5)), std::runtime_error);
-  EXPECT_EQ(tick(), Status::Running);  // and what flew flies on
+  EXPECT_EQ(tick(), Status::Running);
   engine.stop();
   try {
-    engine.fall_back("lost", 1);
+    engine.fall_back({.name = "lost"});
     ADD_FAILURE();
   } catch (const std::runtime_error& error) {
     EXPECT_STREQ(error.what(),
@@ -1481,10 +1675,9 @@ TEST_F(EngineTest, AMissionIsRefusedWhileItsFallbackTreeCannotBeMade) {
   }
   EXPECT_EQ(engine.mission(), Mission{});
   broken = false;
-  EXPECT_TRUE(engine.fall_back("lost", 1));
+  EXPECT_TRUE(engine.fall_back({.name = "lost"}));
 }
 
-// A device that one node at a time can hold, taken in a constructor: a stop frees it.
 TEST_F(EngineTest, TheNodesOfATreeAreGoneOnceTheEngineIsIdle) {
   struct Holder : Action {
     explicit Holder(std::shared_ptr<int> device) : held{std::move(device)} {}
@@ -1500,13 +1693,69 @@ TEST_F(EngineTest, TheNodesOfATreeAreGoneOnceTheEngineIsIdle) {
          return std::make_unique<Holder>(device);
        }});
   engine.set_fallback(compiled(node("Holder")));
-  EXPECT_TRUE(engine.fall_back("lost", 1));
+  EXPECT_TRUE(engine.fall_back({.name = "lost"}));
   EXPECT_EQ(tick(), Status::Running);
-  EXPECT_THROW(start(go_to(5)), std::runtime_error);  // it flies on, and still holds the device
+  EXPECT_THROW(start(go_to(5)), std::runtime_error);
   EXPECT_EQ(engine.mission().phase, Phase::Recovery);
   engine.stop();
   start(go_to(5));
   EXPECT_EQ(engine.mission().phase, Phase::Mission);
+
+  engine.stop();
+  Tree alone = compiled(node("Holder"));
+  alone.wants_fallback = false;
+  EXPECT_TRUE(engine.start(std::move(alone)));
+}
+
+TEST_F(EngineTest, NoFallbackFollowsAMissionThatWantsNone) {
+  int made = 0;
+  bool broken = false;
+  registry.add({.name = "Fragile",
+                .kind = Kind::Action,
+                .description = "",
+                .ports = make<Fixed>()->ports(),
+                .make = [&]() -> std::unique_ptr<Node> {
+                  if (broken) {
+                    throw std::runtime_error("no such device");
+                  }
+                  ++made;
+                  return make<Fixed>();
+                }});
+  const Tree last_resort = compiled(node("Fragile", {{"says", "running"}}));
+  const auto alone = [this](NodeDef root) {
+    Tree tree = compiled(std::move(root));
+    tree.wants_fallback = false;
+    return tree;
+  };
+  engine.set_fallback(last_resort);
+  EXPECT_TRUE(engine.start(alone(node("Sequence", {}, {go_to(0.2), fixed("failure")}))));
+  EXPECT_EQ(engine.mission(),
+            (Mission{.phase = Phase::Mission, .name = "test", .wants_fallback = false}));
+  EXPECT_EQ(run(), Status::Failure);
+  EXPECT_FALSE(engine.active());
+  EXPECT_EQ(seen<PhaseChanged>().back().to, Phase::Idle);
+  EXPECT_EQ(seen<PhaseChanged>().back().cause, Cause::Failed);
+  EXPECT_EQ(tick(), std::nullopt);
+  EXPECT_EQ(platform.speed, std::nullopt);
+  EXPECT_EQ(made, 0);
+
+  start(fixed("running"));
+  EXPECT_FALSE(engine.edit(alone(fixed("running"))));
+  EXPECT_TRUE(engine.start(alone(fixed("running")), true));
+  EXPECT_FALSE(engine.edit(compiled(fixed("running"))));
+  EXPECT_TRUE(engine.edit(alone(fixed("failure"))));
+  broken = true;
+  engine.set_fallback(last_resort);
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_FALSE(engine.active());
+
+  EXPECT_TRUE(engine.start(alone(fixed("failure"))));
+  EXPECT_THROW(start(fixed("failure")), std::runtime_error);
+  EXPECT_EQ(tick(), Status::Failure);
+  broken = false;
+  start(fixed("failure"));
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(engine.mission().phase, Phase::Recovery);
 }
 
 TEST_F(EngineTest, NoFallbackFollowsASuccessAStopOrAFailedFallback) {
@@ -1516,14 +1765,13 @@ TEST_F(EngineTest, NoFallbackFollowsASuccessAStopOrAFailedFallback) {
   EXPECT_EQ(tick(), std::nullopt);
   start(go_to(5));
   tick();
-  engine.stop();  // the operator's stop ends in idle
+  engine.stop();
   EXPECT_EQ(tick(), std::nullopt);
   EXPECT_EQ(platform.speed, std::nullopt);
   start(fixed("failure"));
   EXPECT_EQ(tick(), Status::Failure);
-  EXPECT_EQ(tick(), Status::Failure);  // the fallback tree fails too
   EXPECT_EQ(tick(), std::nullopt);
-  EXPECT_EQ(seen<PhaseChanged>().size(), 7);  // each start and end, and the one handover
+  EXPECT_EQ(seen<PhaseChanged>().size(), 7);
 }
 
 TEST_F(EngineTest, AMissionPastItsTimeLimitIsStoppedAndHasFailed) {
@@ -1534,37 +1782,37 @@ TEST_F(EngineTest, AMissionPastItsTimeLimitIsStoppedAndHasFailed) {
   EXPECT_NEAR(platform.pos, 1.1, 0.15);
   EXPECT_TRUE(faulted("time limit"));
   EXPECT_TRUE(faulted("stop 2"));
-  EXPECT_EQ(run(30), Status::Running);  // the fallback tree has no limit
+  EXPECT_EQ(run(30), Status::Running);
   EXPECT_LT(platform.pos, -1);
 }
 
 TEST_F(EngineTest, ALiveEditKeepsTheStateOfEveryNodeItDoesNotTouch) {
-  EXPECT_FALSE(engine.edit(compiled(legs({1, 3}))));  // nothing is running
+  EXPECT_FALSE(engine.edit(compiled(legs({1, 3}))));
   start(legs({1, 3}));
   tick();
   tick();
   events.clear();
-  EXPECT_TRUE(engine.edit(compiled(legs({1, 2}))));  // the leg ahead gets another target
+  EXPECT_TRUE(engine.edit(compiled(legs({1, 2}))));
   tick();
   EXPECT_EQ(seen<Edited>().size(), 1);
-  EXPECT_TRUE(seen<StatusChanged>().empty());  // the running leg and the Sequence never noticed
+  EXPECT_TRUE(seen<StatusChanged>().empty());
   EXPECT_FALSE(faulted("stop"));
   EXPECT_EQ(run(), Status::Success);
   EXPECT_NEAR(platform.pos, 2, 0.15);
-  EXPECT_FALSE(faulted("stop 3"));  // StopReason::Edited
+  EXPECT_FALSE(faulted("stop 3"));
 
   start(legs({5, 7}));
   tick();
   events.clear();
-  EXPECT_TRUE(engine.edit(compiled(legs({1, 7}))));  // the running leg itself
+  EXPECT_TRUE(engine.edit(compiled(legs({1, 7}))));
   tick();
   EXPECT_TRUE(faulted("stop 3"));
-  ASSERT_EQ(seen<StatusChanged>().size(), 2);  // stopped, then started again with its new target
+  ASSERT_EQ(seen<StatusChanged>().size(), 2);
   EXPECT_EQ(seen<StatusChanged>().front().node, 1);
   EXPECT_EQ(seen<StatusChanged>().front().status, std::nullopt);
-  EXPECT_TRUE(std::holds_alternative<Edited>(events.at(2)));  // after the stop and its fault
+  EXPECT_TRUE(std::holds_alternative<KeyCleared>(events.at(2)));
+  EXPECT_TRUE(std::holds_alternative<Edited>(events.at(3)));
   EXPECT_EQ(platform.speed, -1.0);
-  // What an edit cannot be: a tree with other keys. The mission flies on as it was.
   EXPECT_FALSE(engine.edit(compiled(legs({9}), {{"flag", Type::Bool}})));
   EXPECT_EQ(run(), Status::Success);
   EXPECT_NEAR(platform.pos, 7, 0.15);
@@ -1576,13 +1824,11 @@ TEST_F(EngineTest, AChildAddedBehindTheRunningOneLeavesItsParentWhereItIs) {
     tick();
   }
   events.clear();
-  EXPECT_TRUE(engine.edit(compiled(legs({1, 2, 3}))));  // a third leg, id 4
+  EXPECT_TRUE(engine.edit(compiled(legs({1, 2, 3}))));
   EXPECT_EQ(run(), Status::Success);
   EXPECT_FALSE(faulted("stop 3"));
   EXPECT_NEAR(platform.pos, 3, 0.15);
 
-  // A child added before the running one is next: the running one gives way to it, and the leg
-  // that had finished is not flown again.
   start(legs({4, 5}));
   while (platform.pos < 4.5) {
     tick();
@@ -1591,12 +1837,11 @@ TEST_F(EngineTest, AChildAddedBehindTheRunningOneLeavesItsParentWhereItIs) {
   detour.children.insert(detour.children.begin(), named(9, go_to(3.5)));
   EXPECT_TRUE(engine.edit(compiled(detour)));
   tick();
-  EXPECT_TRUE(faulted("stop 1"));  // StopReason::Preempted
+  EXPECT_TRUE(faulted("stop 1"));
   EXPECT_EQ(platform.speed, -1.0);
   EXPECT_EQ(run(), Status::Success);
   EXPECT_NEAR(platform.pos, 5, 0.15);
 
-  // A removed node is stopped, with everything below it. The other child never notices.
   NodeDef both = legs({9}, "Parallel");
   both.children.push_back(named(7, node("Sequence", {}, {named(8, fixed("running"))})));
   start(both);
@@ -1608,7 +1853,6 @@ TEST_F(EngineTest, AChildAddedBehindTheRunningOneLeavesItsParentWhereItIs) {
   EXPECT_FALSE(faulted("stop 3"));
   EXPECT_EQ(platform.speed, 1.0);
 
-  // A finished child stays finished when its ports change. One put in its place has not run.
   both = legs({9}, "Parallel");
   both.children.push_back(named(3, fixed("success")));
   start(both);
@@ -1630,10 +1874,9 @@ TEST_F(EngineTest, ALiveEditKeepsWhatHasFinishedAndTheStateOfAnActionItStartsAga
   tick();
   tick();
   events.clear();
-  EXPECT_TRUE(engine.edit(compiled(survey(7, 9))));  // the leg that has been flown
-  EXPECT_TRUE(engine.edit(compiled(survey(7, 4))));  // the action that runs
+  EXPECT_TRUE(engine.edit(compiled(survey(7, 9))));
+  EXPECT_TRUE(engine.edit(compiled(survey(7, 4))));
   EXPECT_EQ(run(), Status::Success);
-  // It is started again, as it may have read its ports in on_start, and goes on at its line.
   EXPECT_EQ(faults(), (std::vector<std::string>{"2 start", "2 line 3", "2 line 4"}));
   EXPECT_NEAR(platform.pos, 0, 0.01);
 }
@@ -1646,16 +1889,13 @@ TEST_F(EngineTest, ALiveEditMakesANodeOfAnotherTypeAnewUnderTheSameId) {
   EXPECT_EQ(faults(), (std::vector<std::string>{"1 stop 3", "1 raised"}));
 }
 
-// A mission fails or is interrupted on one engine and picks up on a second, with new nodes and
-// another clock, as after a restart.
 struct ResumeTest : EngineTest {
   void resume(const NodeDef& root, std::map<std::string, Type, std::less<>> keys = {}) {
     const Progress left = engine.progress();
     events.clear();
-    EXPECT_TRUE(second.start(compiled(root, std::move(keys)), false, left));
-    EXPECT_EQ(second.progress(), left);  // it can be saved again before the first tick
+    EXPECT_TRUE(second.resume(compiled(root, std::move(keys)), left, 1));
+    EXPECT_EQ(second.progress(), left);
   }
-  // Ticks the second engine until the root stops running, at most `limit` times.
   std::optional<Status> run_second(int limit = 100) {
     std::optional<Status> result = Status::Running;
     for (; limit > 0 && result == Status::Running; --limit) {
@@ -1663,8 +1903,6 @@ struct ResumeTest : EngineTest {
     }
     return result;
   }
-  // Fails when example.pos goes silent. Under it: a step that raises a flag, then `lines` lines
-  // beside a step that ends at once, then a step that needs the flag.
   static NodeDef guarded() {
     return node(
         "Sequence", {{"memory", false}},
@@ -1690,26 +1928,25 @@ TEST_F(ResumeTest, AFailedMissionGoesOnWithNewNodesAndRepeatsNothingThatHadFinis
   EXPECT_EQ(run(), Status::Failure);
   EXPECT_EQ(faults(), (std::vector<std::string>{"3 raised", "5 raised", "6 start", "6 line 1",
                                                 "6 line 2", "6 line 3", "6 line 4", "6 line 5"}));
-  tick();  // the fallback tree flies, and the progress is still the mission's
+  tick();
   platform.silent = false;
   resume(guarded(), up);
-  EXPECT_EQ(run_second(), Status::Success);  // the flag, a key of the mission, is still up
+  EXPECT_EQ(run_second(), Status::Success);
   EXPECT_EQ(faults(),
             (std::vector<std::string>{"6 start", "6 line 6", "6 line 7", "6 line 8", "6 line 9"}));
-  // Clients see the finished steps as finished, not as never run.
   const auto statuses = seen<StatusChanged>();
   ASSERT_GE(statuses.size(), 2);
   EXPECT_EQ(statuses.at(0).node, 3);
   EXPECT_EQ(statuses.at(0).status, Status::Success);
   EXPECT_EQ(statuses.at(1).node, 5);
-  EXPECT_TRUE(second.progress().nodes.empty());  // nothing is left of a success
+  EXPECT_TRUE(second.progress().nodes.empty());
 }
 
 TEST_F(ResumeTest, ASequenceThatRepeatsOnResumeRunsItsFinishedStepsAndKeepsTheInterruptedOne) {
   const NodeDef root = node("Sequence", {{"repeat_on_resume", true}},
                             {lines(2), node("Sequence", {}, {node("Raise"), lines(9)})});
   start(root);
-  run(4);  // the first step ends in the second, which flies line 1 too
+  run(4);
   resume(root);
   EXPECT_EQ(run_second(3), Status::Running);
   EXPECT_EQ(faults(), (std::vector<std::string>{"1 start", "1 line 1", "1 line 2", "4 start",
@@ -1724,14 +1961,13 @@ TEST_F(ResumeTest, AMissionThatFailsAgainBeforeItReachesItsPlaceStillHasIt) {
   const Progress left = engine.progress();
   start(guarded(), up);
   engine.stop();
-  EXPECT_TRUE(engine.progress().nodes.empty());  // the operator's stop leaves nothing
-  EXPECT_TRUE(engine.start(compiled(guarded(), up), false, left));
-  EXPECT_EQ(tick(), Status::Failure);  // the platform is still silent
+  EXPECT_TRUE(engine.progress().nodes.empty());
+  EXPECT_TRUE(engine.resume(compiled(guarded(), up), left, 1));
+  EXPECT_EQ(tick(), Status::Failure);
   EXPECT_EQ(engine.progress(), left);
 }
 
 TEST_F(ResumeTest, AFallbackThatFailedStartsAllButItsLastChildAfresh) {
-  // The last child fails in the same tick as the first, or a tick later.
   for (const std::int64_t ticks : {1, 2}) {
     const NodeDef root =
         node("Fallback", {},
@@ -1746,7 +1982,6 @@ TEST_F(ResumeTest, AFallbackThatFailedStartsAllButItsLastChildAfresh) {
 }
 
 TEST_F(ResumeTest, AParallelCountsTheChildrenThatHadEndedBeforeTheInterruption) {
-  // One child has failed and one has succeeded when the mission is interrupted.
   const NodeDef root = node("Parallel", {{"successes", std::int64_t{2}}},
                             {node("Count"), node("Raise"), lines(4), lines(9)});
   start(root);
@@ -1774,7 +2009,6 @@ TEST_F(ResumeTest, AParallelThatFailedTriesItsFailedChildrenAgainAndKeepsTheRest
   EXPECT_EQ(run(), Status::Failure);
   resume(root);
   EXPECT_EQ(run_second(), Status::Failure);
-  // Not the child that succeeded. The last to fail goes on at its failed step.
   EXPECT_EQ(faults(), (std::vector<std::string>{"2 tick 1", "3 start", "3 line 3", "6 tick 1"}));
 }
 
@@ -1785,7 +2019,7 @@ TEST_F(ResumeTest, ARestoredChildThatIsPassedOverStartsAfreshInTheNextRunOfItsPa
   start(root);
   run(3);
   resume(root);
-  EXPECT_EQ(run_second(1), Status::Running);  // the first run of the Fallback ends at Once
+  EXPECT_EQ(run_second(1), Status::Running);
   EXPECT_EQ(faults(), (std::vector<std::string>{"3 start", "3 line 1"}));
 }
 
@@ -1799,21 +2033,98 @@ TEST_F(ResumeTest, AMissionPastItsTimeLimitKeepsItsPlace) {
   EXPECT_EQ(faults(), (std::vector<std::string>{"0 start", "0 line 4"}));
 }
 
-TEST_F(ResumeTest, RefusesTheProgressOfAnotherTreeAndStopsNothing) {
+TEST_F(ResumeTest, RefusesTheProgressOfAnotherTreeAndFliesNothing) {
   start(guarded(), up);
   tick();
   Progress left = engine.progress();
-  EXPECT_THROW(engine.start(compiled(fixed("success")), true, left), std::invalid_argument);
-  left.nodes.back().states.emplace_back(1.0);  // a state the node does not have
-  EXPECT_THROW(engine.start(compiled(guarded(), up), true, left), std::invalid_argument);
+  EXPECT_THROW(second.resume(compiled(fixed("success")), left, 1), std::invalid_argument);
+  left.nodes.back().states.emplace_back(1.0);
+  EXPECT_THROW(second.resume(compiled(guarded(), up), left, 1), std::invalid_argument);
   left = engine.progress();
   left.nodes.at(6).states.at(0) = Value{"two"};
-  EXPECT_THROW(engine.start(compiled(guarded(), up), true, left), std::invalid_argument);
+  EXPECT_THROW(second.resume(compiled(guarded(), up), left, 1), std::invalid_argument);
   left = engine.progress();
   left.keys["up"] = Value{"yes"};
-  EXPECT_THROW(engine.start(compiled(guarded(), up), true, left), std::invalid_argument);
-  EXPECT_EQ(tick(), Status::Running);
-  EXPECT_EQ(faults().back(), "6 line 2");
+  EXPECT_THROW(second.resume(compiled(guarded(), up), left, 1), std::invalid_argument);
+  EXPECT_FALSE(second.active());
+  EXPECT_TRUE(second.resume(compiled(guarded(), up), engine.progress(), 1));
+}
+
+TEST_F(ResumeTest, SaysThatARestartBroughtTheMissionBackAndHowManyInARow) {
+  start(lines(9));
+  tick();
+  const Progress left = engine.progress();
+  events.clear();
+  EXPECT_TRUE(second.resume(compiled(lines(9)), left, 2));
+  EXPECT_EQ(second.mission().phase, Phase::Mission);
+  EXPECT_EQ(second.mission().restarts, 2);
+  second.tick(clock);
+  EXPECT_EQ(seen<PhaseChanged>().at(0).cause, Cause::Restart);
+  EXPECT_FALSE(second.resume(compiled(lines(9)), left, 2)) << "while a mission flies";
+}
+
+TEST_F(ResumeTest, TheFallbackTreeAfterAResumedMissionHasRestartsOfItsOwn) {
+  start(fixed("failure"));
+  const Progress left = engine.progress();
+  second.set_fallback(compiled(fixed("running")));
+  EXPECT_TRUE(second.resume(compiled(fixed("failure")), left, 3));
+  second.tick(clock);
+  EXPECT_EQ(second.mission().phase, Phase::Recovery);
+  EXPECT_EQ(second.mission().restarts, 0);
+}
+
+TEST_F(ResumeTest, WaitsForTheTelemetryItNeedsTenSecondsAtMost) {
+  start(go_to(5));
+  const Progress left = engine.progress();
+  for (const bool comes : {true, false}) {
+    engine.stop();
+    tick();
+    platform.silent = true;
+    events.clear();
+    Engine later{registry, keep};
+    EXPECT_TRUE(later.resume(compiled(go_to(5)), left, 1));
+    EXPECT_EQ(later.telemetry_waited_for(), std::vector<std::string>{"example.pos"});
+    EXPECT_EQ(later.tick(100), std::nullopt);
+    EXPECT_EQ(later.tick(109.9), std::nullopt);
+    EXPECT_EQ(visits(), Visits{});
+    EXPECT_TRUE(later.active());
+    if (comes) {
+      platform.ingest->push("example.pos", 0.0);
+    }
+    EXPECT_EQ(later.tick(comes ? 109.95 : 110), comes ? Status::Running : Status::Failure);
+    EXPECT_TRUE(later.telemetry_waited_for().empty());
+    EXPECT_NE(comes, faulted("the tree starts without a value of 'example.pos'"));
+  }
+}
+
+TEST_F(ResumeTest, AStopEndsTheWaitForTelemetry) {
+  platform.silent = true;
+  Engine later{registry};
+  later.set_fallback(compiled(go_to(5)));
+  EXPECT_TRUE(later.fall_back({.phase = Phase::Mission, .name = "x"}));
+  EXPECT_EQ(later.tick(100), std::nullopt);
+  EXPECT_TRUE(later.waits_for_telemetry());
+  later.stop();
+  EXPECT_FALSE(later.waits_for_telemetry());
+}
+
+TEST_F(ResumeTest, TelemetryThatArrivesDuringATickEndsTheWaitAtTheNext) {
+  add_team(registry);
+  platform.silent = true;
+  Engine later{registry};
+  bool arrives = false;
+  later.set_team([&] {
+    if (arrives) {
+      platform.ingest->push("example.pos", 0.0);
+    }
+    return std::vector<team::Peer>{};
+  });
+  later.set_fallback(compiled(go_to(5)));
+  EXPECT_TRUE(later.fall_back({.phase = Phase::Mission, .name = "x"}));
+  EXPECT_EQ(later.tick(100), std::nullopt);
+  arrives = true;
+  EXPECT_EQ(later.tick(100.1), std::nullopt);
+  EXPECT_EQ(later.tick(100.2), Status::Running);
 }
 
 TEST_F(EngineTest, EachRunOfANodeStartsWithItsStateAsDeclared) {
@@ -1829,7 +2140,7 @@ TEST_F(EngineTest, EachRunOfANodeStartsWithItsStateAsDeclared) {
     tick();
   }
   platform.ingest->push("example.pos", 0.0);
-  tick();  // it sees again, so the lines are preempted, for as long as the sample is fresh
+  tick();
   events.clear();
   for (int limit = 20; limit > 0 && !faulted("line"); --limit) {
     tick();
@@ -1842,13 +2153,36 @@ TEST_F(EngineTest, AStateThatNoValueCanHoldIsAFaultWhenItIsSaved) {
   tick();
   const Progress left = engine.progress();
   EXPECT_EQ(left.nodes.at(0).states, List{std::int64_t{7}});
-  EXPECT_EQ(tick(), Status::Running);  // and its own was not touched
+  EXPECT_EQ(tick(), Status::Running);
   EXPECT_TRUE(faulted("a State cannot be saved: holds an int too large"));
+  events.clear();
+  engine.progress();
+  tick();
+  EXPECT_FALSE(faulted("a State cannot be saved")) << "once is enough";
+}
+
+TEST_F(EngineTest, TextThatIsNotUtf8IsAFaultWhenItIsSaved) {
+  start(node("Bytes", {{"out", Ref{"note"}}, {"copy", Ref{"copy"}}}),
+        {{"note", Type::String}, {"copy", Type::String}});
+  tick();
+  EXPECT_EQ(engine.progress().nodes.at(0).states, (List{Value{List{"text", Bytes::kTexts[0]}}}));
+  EXPECT_EQ(engine.progress().keys.at("note"), Value{Bytes::kTexts[0]});
+  tick();
+  for (int looks = 0; looks < 2; ++looks) {
+    const Progress left = engine.progress();
+    EXPECT_EQ(left.nodes.at(0).states, List{Value{List{"none"}}});
+    EXPECT_TRUE(left.keys.empty());
+    tick();
+  }
+  EXPECT_TRUE(faulted("a State cannot be saved: it holds text that is not UTF-8"));
+  EXPECT_TRUE(faulted("key 'note' cannot be saved: it holds text that is not UTF-8"));
+  EXPECT_TRUE(faulted("key 'copy' cannot be saved: it holds text that is not UTF-8"));
+  EXPECT_EQ(faults().size(), 3) << "once is enough";
 }
 
 TEST_F(EngineTest, CompilerRefusesAnIdUsedTwiceAndATreeTooDeep) {
-  const auto twice = compile({.name = "twice", .keys = {}, .root = legs({1, 2, 3}, "Missing")},
-                             registry);  // an error names a node by its id
+  const auto twice =
+      compile({.name = "twice", .keys = {}, .root = legs({1, 2, 3}, "Missing")}, registry);
   EXPECT_TRUE(testing::PrintToString(twice.error()).contains("node 1 (Missing)"));
   NodeDef same = legs({1, 2});
   same.children.back().id = 2;
@@ -1871,12 +2205,15 @@ struct PeersTest : EngineTest {
       return wanted.role == "scout" ? scouts : tenders;
     });
   }
-  static PeerValue at(double pos, double age, std::uint8_t robot = 7) {
+  [[nodiscard]] double seconds_before_the_next_tick(double age) const {
+    return now + FakeIo::kPeriod - age;
+  }
+  [[nodiscard]] PeerValue at(double pos, double age, std::uint8_t robot = 7) const {
     static std::uint64_t arrival = 0;
     return {.source = Id{.bytes = {robot}},
             .arrival = ++arrival,
             .value = std::make_shared<const Stored>(Value{pos}),
-            .age = age};
+            .written = seconds_before_the_next_tick(age)};
   }
   static NodeDef chase(const std::string& role = "scout") {
     return named(2, node("GoTo", {{"target", Ref{"peer." + role + ".example.shared"}}}));
@@ -1912,22 +2249,21 @@ TEST_F(PeersTest, APortReadsTheNewestValueOfTheRobotsWithARole) {
 
 TEST_F(PeersTest, AValueAgesByItsOwnAgeAndThenReadsAsNothing) {
   now = 100;
-  scouts = {at(5, 0.25)};
+  scouts = {at(5, 0.2)};
   start(report());
   EXPECT_EQ(tick(), Status::Running);
-  EXPECT_EQ(faults(), std::vector<std::string>{"0 5 from tick 2, 0.25 s old"});
-  scouts[0].age = 0.26;
+  EXPECT_EQ(faults(), std::vector<std::string>{"0 5 from tick 2, 0.20 s old"});
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_EQ(
       faults().back(),
-      "0 input port 'pos' has no value: key 'peer.scout.example.shared' was written 0.26 s ago "
+      "0 input port 'pos' has no value: key 'peer.scout.example.shared' was written 0.30 s ago "
       "and is good for 0.25 s");
 }
 
 TEST_F(PeersTest, OneReportIsNewOnceAlsoWhenItsRobotDropsTheRoleInBetween) {
   start(again_and_again(report()));
-  const PeerValue seven = at(5, 0);
   tick();
+  const PeerValue seven = at(5, 0);
   scouts = {seven};
   tick();
   EXPECT_EQ(faults().back(), "1 5 from tick 3, 0.00 s old");
@@ -1935,8 +2271,8 @@ TEST_F(PeersTest, OneReportIsNewOnceAlsoWhenItsRobotDropsTheRoleInBetween) {
   tick();
   scouts = {seven};
   tick();
-  EXPECT_EQ(faults().back(), "1 5 from tick 3, 0.00 s old");
-  scouts[0].source = Id{.bytes = {8}};
+  EXPECT_EQ(faults().back(), "1 5 from tick 3, 0.20 s old");
+  scouts = {at(5, 0, 8)};
   tick();
   EXPECT_EQ(faults().back(), "1 5 from tick 6, 0.00 s old");
 }
@@ -1957,9 +2293,8 @@ TEST_F(PeersTest, AFallbackTreeReadsAPeersKey) {
   scouts = {at(5, 0)};
   engine.set_fallback(compiled(report()));
   start(fixed("failure"));
-  tick();
-  EXPECT_EQ(tick(), Status::Running);
-  EXPECT_EQ(faults(), std::vector<std::string>{"0 5 from tick 3, 0.00 s old"});
+  EXPECT_EQ(tick(), Status::Failure);
+  EXPECT_EQ(faults(), std::vector<std::string>{"0 5 from tick 2, 0.00 s old"});
 }
 
 TEST_F(PeersTest, AMissionThatFailsForWantOfAPeerSaysSoOnce) {
@@ -2001,7 +2336,7 @@ TEST_F(PeersTest, ARobotOutOfReachFailsTheNodeThatNeedsItWithoutAFault) {
   scouts = {at(5, 0)};
   tick();
   EXPECT_EQ(platform.speed, 1);
-  scouts[0].age = 1;
+  scouts[0].written = seconds_before_the_next_tick(1);
   tick();
   EXPECT_EQ(platform.speed, -1);
   EXPECT_TRUE(std::ranges::all_of(faults(), [](const std::string& fault) {
@@ -2013,7 +2348,6 @@ TEST_F(PeersTest, AValueIsNewOnce) {
   scouts = {at(5, 0)};
   start(chase());
   tick();
-  scouts[0].age = 0.1;
   tick();
   const auto from_peers = [this] {
     return std::ranges::count(seen<KeyWritten>(), "peer.scout.example.shared", &KeyWritten::key);
@@ -2079,10 +2413,9 @@ TEST(EngineSettings, EachIoIsMadeWithTheSettingsFiledUnderItsName) {
   const Engine engine{registry, {}, {{"left", {{"gain", 2.0}}}}};
   EXPECT_EQ(made.at("left"), (Settings{{"gain", 2.0}}));
   EXPECT_TRUE(made.at("right").empty());
-  EXPECT_THROW((Engine{registry, {}, {{"lefft", {}}}}), std::invalid_argument);  // a typo
+  EXPECT_THROW((Engine{registry, {}, {{"lefft", {}}}}), std::invalid_argument);
 }
 
-// An Io with a thread of its own, like a driver's callback: it pushes as fast as it can.
 class Beacon : public Io {
  public:
   explicit Beacon(Ingest& ingest)
@@ -2096,7 +2429,6 @@ class Beacon : public Io {
   std::jthread thread_;
 };
 
-// The one place two threads meet. ThreadSanitizer watches it in the tsan preset.
 TEST(EngineThreads, LatchesTelemetryPushedFromAnotherThread) {
   Registry registry;
   registry.add(IoManifest{.name = "beacon",
@@ -2111,7 +2443,7 @@ TEST(EngineThreads, LatchesTelemetryPushedFromAnotherThread) {
   Engine engine{registry, [&latched, &faults](double /*now*/, const std::vector<Event>& events) {
                   for (const Event& event : events) {
                     if (const auto* written = std::get_if<KeyWritten>(&event)) {
-                      latched.push_back(std::get<double>(*written->value));
+                      latched.push_back(written->value->as<double>());
                     }
                     faults += std::holds_alternative<Fault>(event) ? 1 : 0;
                   }
@@ -2159,6 +2491,47 @@ TEST(Engine, ACheckOnAnOptionalPortIsNotAskedOfNothing) {
   }
 }
 
+TEST(Engine, AMissionReadsTheListOfItsTeamWhichIsEmptyWithoutLinks) {
+  struct CountPeers : Action {
+    In<std::vector<team::Peer>> peers{this, "peers", "", Ref{"team.peers"}};
+    Status on_tick(TickContext& ctx) override {
+      std::string names;
+      for (const team::Peer& peer : peers(ctx)) {
+        names += peer.name + " ";
+      }
+      ctx.fault(std::format("{}{:.1f} s old", names, peers.sample(ctx).age));
+      return Status::Running;
+    }
+  };
+  Registry registry;
+  add_team(registry);
+  registry.add<CountPeers>("CountPeers", "");
+  EXPECT_EQ(unprovided(registry), std::vector<std::string>{});
+  EXPECT_TRUE(registry.types().contains("team.Peer"));
+  std::vector<std::string> said;
+  Engine engine{registry, [&said](double /*now*/, const std::vector<Event>& events) {
+                  for (const Event& event : events) {
+                    if (const auto* fault = std::get_if<Fault>(&event)) {
+                      said.push_back(fault->what);
+                    }
+                  }
+                }};
+  auto tree = compile({.name = "test", .keys = {}, .root = node("CountPeers")}, registry);
+  ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
+  EXPECT_EQ(engine.required_telemetry_without_value(*tree), std::vector<std::string>{});
+  engine.start(std::move(tree).value());
+  engine.tick(1);
+  engine.tick(11);
+  std::vector<team::Peer> team(1);
+  team[0].name = "auv2";
+  engine.set_team([&team] { return team; });
+  engine.tick(12);
+  team.emplace_back().name = "auv3";
+  engine.tick(13);
+  EXPECT_EQ(said, (std::vector<std::string>{"0.0 s old", "0.0 s old", "auv2 0.0 s old",
+                                            "auv2 auv3 0.0 s old"}));
+}
+
 TEST(Engine, RefusesANodeWhoseHandWrittenManifestIsNotItsClassAndStopsNothing) {
   struct Limit : Condition {
     In<double> limit{this, "limit", ""};
@@ -2195,11 +2568,10 @@ TEST(Engine, RefusesANodeWhoseHandWrittenManifestIsNotItsClassAndStopsNothing) {
     EXPECT_STREQ(error.what(),
                  "node type 'Limit': its manifest lists other ports than its class declares");
   }
-  EXPECT_EQ(engine.tick(2), Status::Running);  // the mission it would have replaced flies on
+  EXPECT_EQ(engine.tick(2), Status::Running);
 }
 
 #ifndef NDEBUG
-// So that AddressSanitizer finds a node that keeps a reference, however rarely its key is written.
 TEST(Blackboard, InADebugBuildAValueIsLentFromANewPlaceEachTick) {
   Registry registry;
   registry.add(IoManifest{.name = "gauge",
@@ -2223,18 +2595,17 @@ TEST(Blackboard, InADebugBuildAValueIsLentFromANewPlaceEachTick) {
 TEST(Blackboard, ASlotRecordsTheSourceOfItsLastWrite) {
   Blackboard board{Registry{}};
   ASSERT_TRUE(board.open({{"speed", Type::Float}}));
-  const std::size_t speed = 0;  // the only key
+  const std::size_t speed = 0;
   const Id peer{.bytes = {7}};
   board.write(speed, 1.0, peer);
   board.advance(1);
   EXPECT_EQ(board.slot(speed).source, peer);
   EXPECT_THROW(board.write(speed, "fast"), std::runtime_error);
-  EXPECT_EQ(board.slot(speed).source, peer);  // a refused write leaves the value and its source
+  EXPECT_EQ(board.slot(speed).source, peer);
   board.write(speed, 2.0);
-  EXPECT_EQ(board.slot(speed).source, std::nullopt);  // this participant's own
+  EXPECT_EQ(board.slot(speed).source, std::nullopt);
 }
 
-// AddressSanitizer watches the references in the asan preset.
 TEST(Engine, ALentValueStaysAsItIsUntilTheTickEnds) {
   using survey::Route;
   struct Write : Action {
@@ -2250,8 +2621,6 @@ TEST(Engine, ALentValueStaysAsItIsUntilTheTickEnds) {
       return Status::Success;
     }
   };
-  // Holds what it read while its child writes the same keys. In its second tick, so that no event
-  // of that tick keeps the values it read.
   struct Hold : Decorator {
     In<Route> route{this, "route", "", Ref{"route"}};
     In<Route> command{this, "command", "", Ref{"cmd.route"}};
@@ -2260,7 +2629,7 @@ TEST(Engine, ALentValueStaysAsItIsUntilTheTickEnds) {
     State<Route> kept{this};
     Status tick(TickContext& ctx) override {
       if (kept->legs.empty()) {
-        *kept = route(ctx);  // a copy, for the next tick
+        *kept = route(ctx);
         return Status::Running;
       }
       const Route& held = route(ctx);
@@ -2304,7 +2673,7 @@ TEST(Engine, ALentValueStaysAsItIsUntilTheTickEnds) {
   Engine engine{registry, [&written](double /*now*/, const std::vector<Event>& events) {
                   for (const Event& event : events) {
                     if (const auto* key = std::get_if<KeyWritten>(&event)) {
-                      written.push_back(*key->value);
+                      written.push_back(key->value->value());
                     }
                   }
                 }};
@@ -2315,7 +2684,6 @@ TEST(Engine, ALentValueStaysAsItIsUntilTheTickEnds) {
                                          Route{.legs = {2}}, "new", Route{.legs = {2}}}));
 }
 
-// A node that needs a heading from the platform and steers it, and one that needs nothing.
 struct Steer : Action {
   In<double> heading{this, "heading", "degrees", Ref{"example.heading"}};
   Out<double> rudder{this, "rudder", "degrees", Ref{"helm.rudder"}};

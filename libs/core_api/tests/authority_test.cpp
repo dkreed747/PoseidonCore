@@ -33,12 +33,10 @@ Roster roster(const std::string& text) {
   return read.value_or(Roster{});
 }
 std::string refusal(const std::string& text) { return roster_from_yaml(text).error_or(""); }
-// A file with one operator, and this below it.
 std::string with(const std::string& more) {
   return "principals: [{ name: a, role: operator }]\n" + more;
 }
 
-// Control of a Core with the file above, at a time the test moves on.
 struct AuthorityTest : testing::Test {
   std::string take(const std::string& name) { return authority.hand(name, name, now); }
   std::string pass(const std::string& from, const std::string& next) {
@@ -66,6 +64,13 @@ TEST(Roster, ReadsTheAuthorityFile) {
   EXPECT_EQ(least.succession, std::nullopt);
 }
 
+TEST(Roster, APrincipalMayHaveANumber) {
+  const Roster read = roster(
+      "principals: [{ name: a, role: operator, number: 254 }, { name: b, role: operator }, "
+      "{ name: c, role: observer, number: 1 }]");
+  EXPECT_EQ(read.numbers, (decltype(read.numbers){{"a", 254}, {"c", 1}}));
+}
+
 TEST(Roster, SaysWhatIsWrongWithAFile) {
   for (const auto& [text, why] : std::vector<std::pair<std::string, std::string>>{
            {"", "is not a map with the principals. A principal is written `- { name: station-1"},
@@ -87,6 +92,14 @@ TEST(Roster, SaysWhatIsWrongWithAFile) {
            {"principals: [{ name: a, rol: operator }]", "holds a field 'rol'"},
            {"principals: [{ name: a, role: operator }, { name: a, role: observer }]",
             "lists 'a' twice"},
+           {"principals: [{ name: a, role: operator, number: 0 }]",
+            "gives 'a' the number 0, not one from 1 to 254"},
+           {"principals: [{ name: a, role: operator, number: 255 }]", "gives 'a' the number 255"},
+           {"principals: [{ name: a, role: operator, number: -1 }]", "gives 'a' the number -1"},
+           {"principals: [{ name: a, role: operator, number: one }]", "'principals[0].number'"},
+           {"principals: [{ name: a, role: operator, number: 7 }, { name: b, role: observer, "
+            "number: 7 }]",
+            "gives 'a' and 'b' the number 7"},
            {with("sucession: [a]"), "holds a field 'sucession'"},
            {with("succession: []"), "has an empty succession"},
            {with("succession:"), "has an empty succession"},
@@ -103,7 +116,6 @@ TEST(Roster, SaysWhatIsWrongWithAFile) {
   EXPECT_NE(refusal("principals: [{ name: " + std::string(65, 'a') + ", role: operator }]"), "");
 }
 
-// Its only successor may be the holder that goes silent.
 TEST(Roster, RefusesAFileThatLeavesNobodyToTakeOver) {
   const std::string two = "principals: [{ name: a, role: operator }, { name: b, role: operator }";
   const std::string lead = ", { name: lead, role: supervisor }";
@@ -111,7 +123,7 @@ TEST(Roster, RefusesAFileThatLeavesNobodyToTakeOver) {
   EXPECT_NE(refusal(two + lead + "]\nsuccession: [lead]").find("from 'lead'"), std::string::npos);
   EXPECT_EQ(refusal(two + "]\nsuccession: [a, b]"), "");
   EXPECT_EQ(refusal(two + lead + "]\nsuccession: [b]"), "");
-  EXPECT_EQ(refusal(with("succession: [a]")), "");  // nobody else may command at all
+  EXPECT_EQ(refusal(with("succession: [a]")), "");
 }
 
 TEST_F(AuthorityTest, NobodyCommandsBeforeTakingControl) {
@@ -125,7 +137,6 @@ TEST_F(AuthorityTest, NobodyCommandsBeforeTakingControl) {
   EXPECT_TRUE(commands("station-1"));
 }
 
-// As `take` would be answered: a way on, not only a no.
 TEST_F(AuthorityTest, ARefusalSaysHowToGetControl) {
   ASSERT_EQ(take("station-1"), "");
   EXPECT_EQ(authority.refused("station-2", now), take("station-2"));
@@ -143,7 +154,6 @@ TEST_F(AuthorityTest, WhoIsNoOperatorOnlyReads) {
     EXPECT_FALSE(commands(name)) << name;
     EXPECT_EQ(authority.holder(), "") << name;
   }
-  // What came off the network and is no name is not said back.
   EXPECT_EQ(
       take("a\nb"),
       "the principal of the request is not listed as an operator here, so it may read and stop "
@@ -166,7 +176,7 @@ TEST_F(AuthorityTest, WithoutAFileNobodyCommands) {
 
 TEST_F(AuthorityTest, OnlyAHigherRoleTakesControlFromAHolderThatIsHeard) {
   ASSERT_EQ(take("station-1"), "");
-  now += 20s;  // to the last moment of the lease
+  now += 20s;
   EXPECT_EQ(
       take("station-2"),
       "'station-1' holds control of this Core. It can pass it on, or a supervisor can take it, "
@@ -186,7 +196,7 @@ TEST_F(AuthorityTest, ASuccessorTakesALapsedLease) {
   ASSERT_EQ(take("station-1"), "");
   now += 20s + 1ms;
   EXPECT_EQ(authority.lease(now), Authority::Lease::Lapsed);
-  EXPECT_NE(take("station-3"), "");  // an operator, but not in the succession
+  EXPECT_NE(take("station-3"), "");
   EXPECT_EQ(authority.holder(), "station-1");
   EXPECT_EQ(take("station-2"), "");
   EXPECT_EQ(authority.lease(now), Authority::Lease::Held);
@@ -203,8 +213,8 @@ TEST_F(AuthorityTest, ASupervisorTakesALapsedLeaseWhateverTheSuccession) {
 TEST_F(AuthorityTest, TheHolderTakesAgainAndNeverShortensItsLease) {
   ASSERT_EQ(take("station-1"), "");
   now += 10s;
-  EXPECT_EQ(take("station-1"), "");  // as a client that repeats itself
-  EXPECT_EQ(authority.hand("station-1", "station-1", now - 8s), "");  // answered out of order
+  EXPECT_EQ(take("station-1"), "");
+  EXPECT_EQ(authority.hand("station-1", "station-1", now - 8s), "");
   now += 19s;
   EXPECT_EQ(authority.lease(now), Authority::Lease::Held);
   EXPECT_NE(take("station-2"), "");
@@ -225,22 +235,22 @@ TEST_F(AuthorityTest, AnyRequestOfTheHolderRenewsTheLeaseAlsoALapsedOne) {
   ASSERT_EQ(take("station-1"), "");
   now += 19s;
   authority.heard("station-1", now);
-  authority.heard("station-1", now - 5s);  // one that waited longer sets nothing back
+  authority.heard("station-1", now - 5s);
   now += 19s;
-  authority.heard("station-2", now);  // somebody else's
+  authority.heard("station-2", now);
   EXPECT_EQ(authority.lease(now), Authority::Lease::Held);
   now += 2s;
   EXPECT_EQ(authority.lease(now), Authority::Lease::Lapsed);
-  EXPECT_TRUE(commands("station-1"));  // still the holder: nobody else took control
+  EXPECT_TRUE(commands("station-1"));
   authority.heard("station-1", now);
   EXPECT_NE(take("station-2"), "");
 }
 
 TEST_F(AuthorityTest, OnlyTheHolderPassesControlOnOrGivesItUp) {
-  EXPECT_EQ(pass("station-1", ""), "");  // nobody has it, which is what was asked
+  EXPECT_EQ(pass("station-1", ""), "");
   ASSERT_EQ(take("station-1"), "");
   EXPECT_NE(pass("station-2", "station-3"), "");
-  EXPECT_NE(pass("lead", "station-3"), "");  // it takes control first
+  EXPECT_NE(pass("lead", "station-3"), "");
   EXPECT_NE(pass("station-2", ""), "");
   EXPECT_NE(pass("", ""), "");
   EXPECT_EQ(authority.holder(), "station-1");
@@ -249,7 +259,7 @@ TEST_F(AuthorityTest, OnlyTheHolderPassesControlOnOrGivesItUp) {
   EXPECT_EQ(pass("station-1", "station-3"), "");
   EXPECT_TRUE(commands("station-3"));
   now += 19s;
-  EXPECT_EQ(authority.lease(now), Authority::Lease::Held);  // a lease of its own
+  EXPECT_EQ(authority.lease(now), Authority::Lease::Held);
   EXPECT_EQ(pass("station-3", ""), "");
   EXPECT_EQ(authority.lease(now), Authority::Lease::Unheld);
   EXPECT_FALSE(commands("station-3"));

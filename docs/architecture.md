@@ -19,7 +19,7 @@ flowchart LR
     engine["core_engine<br/>blackboard, compiler, tick"]
     yaml["core_yaml<br/>mission and platform files"]
     library["core_library<br/>revisions, save, the state folder"]
-    team["core_team<br/>links, frames"]
+    team["core_team<br/>links, frames, ways"]
   end
   subgraph plugins["Plugins, loaded at start"]
     nodes["Nodes<br/>standard, behaviors"]
@@ -45,8 +45,8 @@ flowchart LR
 | Part | Path | Owns | Links |
 | --- | --- | --- | --- |
 | Forge | `libs/forge` | The plugin contracts: `Node`, `Action`, `Condition`, `Io`, `Link`, `Port`, `Registry`, the type system | The standard library only |
-| Engine | `libs/core_engine` | The blackboard, `expand` (subtrees), `compile`, the tick, what flies (a mission, its fallback tree or nothing), the time limit, live edits, the plugin loader | Forge |
-| Team | `libs/core_team` | The links the platform file names, who is heard over each and how much is lost, what every robot last said of itself and its shared keys, the frame that Cores exchange, and which of two copies of a value is newer | Forge |
+| Engine | `libs/core_engine` | The blackboard, `expand` (subtrees), `compile`, the tick, what flies (a mission, its fallback tree or nothing), the time limit, live edits, the plugin loader, and the recorder that keeps the last minute before a mission failed | Forge |
+| Team | `libs/core_team` | The links the platform file names, who is heard over each and how much is lost, the graph of who hears whom with the shortest way to every robot, what every robot last said of itself and its shared keys, the list of peers, the frame that Cores exchange, and which of two copies of a value is newer | Forge |
 | Library | `libs/core_library` | A revision and its hash, `save` (pins subtrees, compiles), the one owner of the state folder, with the restart record | Engine, YAML, OpenSSL |
 | YAML | `libs/core_yaml` | `from_yaml`, `to_yaml`, the platform file. Strings in and out, no files | Engine, yaml-cpp |
 | Triton | `libs/triton` | The API's messages, one `.proto` file, and a Forge type or value as its message and back | Protobuf, Forge |
@@ -54,7 +54,7 @@ flowchart LR
 | Client | `libs/triton_zenoh` | Discovery, request headers, timeouts and retries for a client | Triton, Zenoh |
 | Core | `apps/poseidon-core` | Startup, the configuration file, the folder of hand-written trees, the serve loop and its clock, the watchdog, the restart policy | API, Library, YAML |
 | CLI | `apps/poseidon-cli` | `poseidon`, every operation as a command | Client, Triton, YAML |
-| Plugins | `plugins/*` | `standard` (decorators), `behaviors`, `sim`, `holoocean`, `example`, and the domain headers they share, `marine` and, over it, `uuv` | Forge, or a domain header over it |
+| Plugins | `plugins/*` | `standard` (decorators, and `StaySilent`), `behaviors`, `sim`, `zenoh` (a link), `holoocean`, `example`, and the domain headers they share, `marine` and, over it, `uuv` | Forge, or a domain header over it. `zenoh` links Zenoh too |
 
 ## Startup
 
@@ -75,7 +75,7 @@ flowchart LR
 | --- | --- | --- |
 | Tick (main) | Applies the API's orders, ticks the tree, sends commands, publishes | |
 | API | Reads requests, checks authority, compiles, answers | `Exchange`, one mutex: orders one way, outcomes and a snapshot back |
-| Saved state | Does all that is done on the disk of the `state` folder: first which mission flies, then saves, deletes and reads | One mutex. The API thread waits for it, 1 s at most for what a request reads and saves, and as long again after a start or a stop for the record |
+| Saved state | Does all that is done on the disk of the `state` folder: first which mission flies, then how often a Core with links has started, which nothing waits for, then saves, deletes and reads | One mutex. The API thread waits for it, 1 s at most for what a request reads and saves, and as long again after a start, a stop or a live edit for the record |
 | Watchdog | Ends the process when the tick or the API thread stops beating | An atomic counter each |
 | An Io's own | Pushes telemetry | Its own `Ingest`, one mutex |
 | A link's own | Asks for the next frame, hands in what it hears | `Team`, one mutex: what this robot shares one way, what others said the other |
@@ -129,5 +129,6 @@ flowchart LR
 
 ## Not built
 
-Multi-agent but for the links and their frame (ADR 0002, with links and the mesh in 0019, the API over them in 0020, and roles and shared places in 0021), the types `set`, `map` (#40) and `expected` (#39), and build order 4, 5 and 9, each as far as its row says.
+Multi-agent but for the links, their frame, the ways to every robot and the list of peers (ADR 0002, with links and the mesh in 0019, the API over them in 0020, and roles and shared places in 0021), the types `set`, `map` (#40) and `expected` (#39), and build order 4, 5 and 9, each as far as its row says.
+Poseidon C2, the operator station (ADR 0022).
 The HoloOcean adapter was built ahead of its place, after build order 3: `plugins/holoocean`.

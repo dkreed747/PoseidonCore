@@ -119,6 +119,11 @@ std::shared_ptr<const msg::GetMissionStateReply> Exchange::snapshot() const {
   return snapshot_;
 }
 
+std::shared_ptr<const World> Exchange::world() const {
+  const std::scoped_lock lock{mutex_};
+  return world_;
+}
+
 std::optional<Order> Exchange::take() {
   const std::scoped_lock lock{mutex_};
   while (!urgent_.empty() || !orders_.empty()) {
@@ -139,7 +144,8 @@ std::optional<Order> Exchange::take() {
 }
 
 void Exchange::publish(std::vector<Order> taken,
-                       std::shared_ptr<const msg::GetMissionStateReply> snapshot) {
+                       std::shared_ptr<const msg::GetMissionStateReply> snapshot,
+                       std::shared_ptr<const World> world) {
   {
     const std::scoped_lock lock{mutex_};
     if (closed_) {
@@ -150,6 +156,7 @@ void Exchange::publish(std::vector<Order> taken,
     if (snapshot) {
       snapshot_.swap(snapshot);  // the old one is freed after the lock
     }
+    world_.swap(world);
     for (Order& order : taken) {
       if (order.finish) {
         done_.push_back(std::move(order));

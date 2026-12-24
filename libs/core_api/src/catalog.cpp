@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <regex>
@@ -13,6 +14,8 @@
 
 #include "poseidon/core/api/nodes.hpp"
 #include "poseidon/core/api/reply.hpp"
+#include "poseidon/core/api/values.hpp"
+#include "poseidon/core/engine/blackboard.hpp"
 #include "poseidon/triton/values.hpp"
 #include "poseidon/version.hpp"
 
@@ -35,10 +38,8 @@ std::string bytes_of_uuid(const std::string& text) {
 
 bool is_one_line_of_utf8(const std::string& name) {
   const auto control = [](unsigned char byte) { return byte < 0x20 || byte == 0x7f; };
-  msg::GetIdentityReply reply;
-  reply.set_participant_name(name);
   return !name.empty() && name.size() <= kMaxNameBytes && std::ranges::none_of(name, control) &&
-         reply.ParseFromString(reply.SerializeAsString());
+         is_utf8(name);
 }
 
 void describe(msg::NodeManifest& node, const std::string& type, msg::NodeKind kind,
@@ -92,6 +93,13 @@ void Catalog::nodes(const msg::ListNodesRequest& /*request*/, msg::ListNodesRepl
   }
   for (const auto& [name, ports] : *saved) {
     describe(*reply.add_nodes(), name, msg::NODE_KIND_SUBTREE, ports);
+  }
+}
+
+void Catalog::keys(const msg::ListKeysRequest& /*request*/, msg::ListKeysReply& reply) const {
+  for (const DeclaredKey& declared : declared_keys(*registry_)) {
+    show(*reply.add_keys(), *declared.key,
+         declared.role == Slot::Role::Command ? msg::KEY_ROLE_COMMAND : msg::KEY_ROLE_TELEMETRY);
   }
 }
 

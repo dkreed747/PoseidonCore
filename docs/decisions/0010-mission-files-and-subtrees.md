@@ -17,7 +17,7 @@ flowchart LR
 | --- | --- | --- |
 | 1 | `from_yaml(text)` and `to_yaml(def)` work on strings | The same two calls serve a file, a database row and an API upload |
 | 2 | `libs/core_yaml` is the only user of yaml-cpp | The engine stays free of third-party code |
-| 3 | The file is `TreeDef` and nothing more: `poseidon`, `tree`, `role` (ADR 0021), `interface`, `blackboard`, `root`. A node is `type`, `id`, `ports`, `children` | One shape to learn, and the compiler is the only judge of meaning |
+| 3 | The file is `TreeDef` and nothing more: `poseidon`, `tree`, `role` (ADR 0021), `fallback` (ADR 0014, row 2a), `interface`, `blackboard`, `root`. A node is `type`, `id`, `ports`, `children` | One shape to learn, and the compiler is the only judge of meaning |
 | 4 | A port value is a literal, `$key`, or `~` for unbound. `$$` starts a literal `$` | `~` lets a tree discard an output whose default is a key |
 | 5 | A plain scalar is the first of bool, int, float, string that reads it. Quoted is a string. Only `true` and `false` are bools | YAML 1.2, so `on`, `yes` and `no` stay strings |
 | 6 | A whole number is decimal: `010` is ten and `0x10` is no number | yaml-cpp read `[010, 020, 5]` as (8, 16, 5) |
@@ -42,6 +42,7 @@ flowchart LR
 | 19a | A subtree may pass an optional input to a port that needs a value. It is saved, and a use that leaves the input out is refused, by an error that names the node inside | One subtree serves nodes that need the value and nodes that have none, such as a behavior's depth on two kinds of vehicle |
 | 19b | When a use leaves out an optional input, the port it is passed to is left out too, so that port's own default counts. `~` in the use still means nothing, and so does an output the input is passed to | The port is not required, and a writer expects its default. An output whose default is a key would write to it unasked |
 | 19c | An output that a use leaves out, and that a node of the subtree reads, is a private key of that use | The nodes of a subtree pass it on to each other, whether the mission wants it or not. One that no node reads makes no key, so such a subtree can still be inserted in flight |
+| 19d | A name of an input, an output or a private key is 1 to 64 letters, digits, `_`, `-` and `.` | Lists, refusals and logs print it as it is. A line break in it forged a line of `poseidon nodes` (#400) |
 | 20 | No `requires` list | The compiler already rejects a tree whose nodes need a key nothing provides |
 | 21 | `Library` is a map of name to `TreeDef`. The hand-written files come from `$POSEIDON_TREES`, else `/var/lib/poseidon/trees`, and what is saved from the store (ADR 0005, rows 11 to 21) | Format, storage and expansion do not know each other. A database is another `Store` (#57) |
 | 22 | A library entry that cannot be read or is no tree is reported, and a start of its name says why (ADR 0005, row 17). One with a node type's name is left out. Of two files with one tree's name the first by file name is used, and the report names both. A `$POSEIDON_TREES` that is no directory stops the Core | One bad file must not stop boot. A wrong path is a mistake to fix on the bench |

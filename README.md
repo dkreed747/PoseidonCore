@@ -17,8 +17,9 @@ Flies `demo/mission.yaml` headless in the simulator set up by `demo/platform.yam
 `DriftFor` and `LoiterFor` are saved subtrees from `demo/trees/`, mounted as the tree library. Edit
 any of them and run it again: only a change in `libs/`, `plugins/` or `apps/` builds the Core again.
 That build runs the tests that do not need `demo/` or `deploy/`: `cmake --workflow --preset dev`
-runs them all. `PLATFORM=fault.yaml` in front injects a fault: the mission fails and
-`demo/fallback.yaml` brings the vehicle home.
+runs them all. `PLATFORM=fault.yaml` in front gives it a small battery: the mission turns for home by
+its own tree. `MISSION=guide/home.yaml PLATFORM=slow.yaml` is a failure that no mission here plans for:
+it runs out of time, and the fallback tree `demo/fallback.yaml` brings the vehicle home.
 
 ![The demo track: a waypoint, a drift area, a survey leg with the payload on and a loiter circle](docs/demo-track.png)
 
@@ -77,9 +78,13 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `clean [--erase]` | Lists the saved revisions that nothing needs, with their sizes and why, and with `--erase` then erases what it listed, for good. Older revisions of a mission go too. What stays is the newest of each name, what a file in `deploy/trees/` or a mission with edits uses, and all that those are pinned to. A file put in `deploy/trees/` counts from the next start of the Core. Not while anything flies, and only for who holds control, also to list |
 | `start <tree> [--watch]` | Starts a saved mission, by name, which is its newest revision, by `name@hash`, of which the first digits do, or by library ID, which holds only until the Core restarts. `--watch` follows it to its end and exits 0 only if it succeeded |
 | `stop` | Ends the mission, or the fallback tree. It is no emergency stop: that is the platform's. With no answer it says after 2 s that the stop is not confirmed yet, and goes on trying, also when the link is gone and comes back. It gives up after about 10 s if it never reached the robot, and after 30 s if it did |
-| `state`, `watch` | Print the mission's state, the robot's role, what came of a restart that interrupted a mission, and who holds control once, or follow the summary and every change event. A node goes by its path and its type, `10/3 LoiterFor/LocalLoiter`: node 3 of the subtree that node 10 uses |
+| `keys` | Lists the vehicle's telemetry and commands, each a key with its type and what it means |
+| `read [key]...` | Prints what these keys hold now, and how old that is: `read nav.position engineering.battery`. Without a key, all of them |
+| `track <key>... [--every=seconds]` | Writes the flight as CSV, or the next one if nothing flies, until it ends: `track nav.position nav.depth > track.csv`. A row a second, or as often as `--every` says, with the time, the keys and the running behavior, in the columns of a headless flight. If the mission fails, the track goes on to the end of the fallback flight, without the type of its behaviors, which no client is told. `demo/plot.py` draws it over the file that `poseidon get` prints. Exits 0 if the mission succeeded |
+| `failure [--ticks=number]` | Prints the last minute of the last mission that failed: each node that changed and what its ports held then. `--ticks` prints only the last so many |
+| `state`, `watch [--every=seconds] [key]...` | Print the mission's state, the robot's role, what came of a restart that interrupted a mission, and who holds control once, or follow the summary and every change event. A node goes by its path and its type, `10/3 LoiterFor/LocalLoiter`: node 3 of the subtree that node 10 uses. With keys, `watch` also prints what they hold, once a second or as often as `--every` says, and the age of a value older than a second |
 | `tree <mission>` | Prints a saved mission as the Core starts it: its revision, and every node with its path and the ports it binds. Below a node that uses a subtree are the subtree's own |
-| `set <mission> <node> <port=value>...` | Binds ports of a node. A value is written as in a mission file, and as `tree` prints it: `speed=2`, `'target={north: 30, east: 20}'` for a struct, `dwell=90s`. `'target=$nav.position'` binds a blackboard key (quoted, for the shell), `speed` alone or `'speed=~'` its default, and `'label=$$text'` is the string `$text`, quoted because a shell reads `$$` as its own process ID. Only the fields of a struct you name change: `'target={north: 70}'` keeps east as it is. A port on a key, or not set on the node, has no other fields to keep, so there a struct is written whole. A list is always written whole, and a field left out of one of its structs takes the type's default. Prints the node as `tree` does. A value that is not of the port's type, or a port the node lacks, is refused before anything is sent. `tree` shows a file's binding to a port its node lacks as `?`, and a value that does not fit with `(does not fit float)` after it. Live if the mission is running. A value the port does not take, `speed=-3`, is refused with the reason and changes nothing. A node inside a subtree is set through the node that uses it, and the refusal has the command |
+| `set <mission> <node> <port=value>...` | Binds ports of a node. A value is written as in a mission file, and as `tree` prints it: `speed=2`, `'target={north: 30, east: 20}'` for a struct, `dwell=90s`. `'target=$nav.position'` binds a blackboard key (quoted, for the shell), `speed` alone or `'speed=~'` its default, and `'label=$$text'` is the string `$text`, quoted because a shell reads `$$` as its own process ID. Only the fields of a struct you name change: `'target={north: 70}'` keeps east as it is. A field is taken away with `~`: `'level={altitude: 5, depth: ~}'`. A port on a key, or not set on the node, has no other fields to keep, so there a struct is written whole. A list is always written whole, and a field left out of one of its structs takes the type's default. Prints the node as `tree` does. A value that is not of the port's type, or a port the node lacks, is refused before anything is sent. `tree` shows a file's binding to a port its node lacks as `?`, and a value that does not fit with `(does not fit float)` after it. Live if the mission is running. A value the port does not take, `speed=-3`, is refused with the reason and changes nothing. A node inside a subtree is set through the node that uses it, and the refusal has the command |
 | `insert <mission> <parent> <position> <type> [port=value]...` | Adds a node, or a saved subtree by its name, among a parent's children, counted from 0. `end` puts it last. A struct's fields left out take the type's defaults, as in a mission file: `poseidon types` lists them. Prints what it added |
 | `remove <mission> <node>` | Removes a node with everything below it |
 | `take`, `pass <name>`, `release` | Take control, pass it on to another operator, or give it up. Only who holds control starts, edits, saves and deletes. Everyone stops, always |
@@ -122,7 +127,8 @@ Every Core is its own Zenoh router, so each is reached when the other is down. A
 endpoint in `deploy/config/team.json5`, or the CLI does not find it. Without `CLIENT` the CLI knows
 the first Core only. Stop both with `--profile team down`: a plain `down` leaves the second one
 flying. A simulated radio joins the two, and each logs whom it hears: `link rf: hears robot 2`. A mission
-reads a shared key of the other by its role, `$peer.scout.<key>`. The rest is the Team milestone (ADR 0002).
+reads a shared key of the other by its role, `$peer.scout.<key>`, and who is in the team from
+`$team.peers`. The rest is the Team milestone (ADR 0002).
 
 | With `team.json5`, when | You see |
 | --- | --- |
@@ -143,7 +149,7 @@ Core prints the one it loaded.
 
 A surface vehicle has no depth, and its own plugin directory, `surface`, with `deploy/plugins/`
 mounted there too. Its platform file names that directory, and its missions and its fallback tree
-leave `depth` out (`docs/platform.md`):
+leave `level` out (`docs/platform.md`):
 
 ```sh
 PLATFORM=surface.yaml docker compose -f deploy/compose.yaml up --build
@@ -223,14 +229,15 @@ has how every type is written.
 
 | Path | Holds |
 | --- | --- |
-| `libs/forge/` | `libposeidon_forge.so`, the only thing a plugin links |
+| `libs/forge/` | `libposeidon_forge.so`, the only thing a plugin of the repository links, but for the link `zenoh` |
 | `apps/poseidon-core/` | The runtime executable |
 | `libs/core_engine/` | The engine and the plugin loader |
 | `libs/core_library/` | What outlives the Core. The mission library: revisions, pins, `save` and the files that keep them. The one owner of the state folder, with the restart record |
 | `libs/core_team/` | The links to other robots, and the frame that crosses them |
-| `plugins/standard/` | The standard decorators, prebuilt into the image |
+| `plugins/standard/` | The standard decorators and `StaySilent`, prebuilt into the image |
 | `plugins/example/` | The plugins of the docs site's guide, to copy: the smallest one, a winch with its own Io, and a link. Not in the image |
 | `plugins/sim/` | The simulated vehicle, underwater or on the surface, prebuilt into the image. See `docs/platform.md` |
+| `plugins/zenoh/` | The link `zenoh`: robots on a network hear each other. Prebuilt into the image. See `docs/platform.md` |
 | `plugins/holoocean/` | A vehicle in HoloOcean: the platform adapter and the bridge beside the simulator. Not in the image |
 | `plugins/marine/` | The marine domain: the header of keys and types that the plugins of every vehicle at sea share. Not loaded by the Core |
 | `plugins/uuv/` | The UUV domain: the marine one and depth. Not loaded by the Core |

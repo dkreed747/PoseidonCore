@@ -64,10 +64,10 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `kind` | Can | Cannot |
 | --- | --- | --- |
 | `HoveringAUV`, the default | Stop, and turn and dive on the spot. At most 2 m/s | |
-| `TorpedoAUV` | Fly between 0.7 and 2 m/s. A lower speed above 0 is flown at 0.7 | Stop and hold. At speed 0 its propeller is off: it floats up at about 0.15 m/s until its mast is out, drifts, and does not turn. To stay under water it must keep moving |
+| `TorpedoAUV` | Fly between 0.7 and 3 m/s, and turn at 0.06 radians/s, a circle of 12 m at its slowest. A lower speed above 0 is flown at 0.7 | Stop and hold. At speed 0 its propeller is off: it floats up at about 0.15 m/s until its mast is out, drifts, and does not turn. To stay under water it must keep moving |
 
-`torpedo.json` is `world.json` with a torpedo. It has flown only on the tests' stand-in ocean: its
-speeds, its gains and the signs of its fins are guesses until HoloOcean's torpedo is measured (#169).
+`torpedo.json` is `world.json` with a torpedo. It has flown only on the tests' stand-in ocean,
+which moves as HoloOcean's torpedo was measured to (#169).
 
 A vehicle's battery takes the simulator's settings, with the same names and defaults, such as
 `"auv1": { "start": [0, 0, 1], "battery_wh": 1000, "payload_w": 60 }`:
@@ -110,10 +110,10 @@ payload off, and `nan` holds the yaw. Each field is so on its own, and a setpoin
 number counts as not commanded.
 
 The Io adds the `max_depth` of `platform.spec`, 100 m. That is its own choice, the simulator's:
-HoloOcean has no limit. No deeper setpoint reaches the bridge.
+HoloOcean has no limit. No deeper setpoint reaches the bridge. It never reports `nav.altitude`.
 
 HoloOcean has no battery or radio: the bridge stands in with the simulator's. Its own current hardly
 moves a vehicle, so the bridge asks it for a stronger one: `Vehicle.felt()` in `bridge/vehicle.py`.
-The same current floats a torpedo up: `BUOYANCY` is what the bridge adds to the buoyancy that
-HoloOcean's torpedo has. That one is not measured yet (#169). If it sinks, raise `BUOYANCY` by its
-weight in water. If it floats by itself, lower it.
+HoloOcean's torpedo neither floats nor sinks by itself, so the same current also floats it up:
+`BUOYANCY` in `TorpedoAUV`. To drift a torpedo at 0.27 m/s the bridge asks for about 7.7 m/s, and
+that turns a moving torpedo down-current: the autopilot steers against it.

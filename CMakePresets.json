@@ -58,7 +58,7 @@
       "name": "dev",
       "configurePreset": "dev",
       "output": { "outputOnFailure": true },
-      "execution": { "timeout": 180 }
+      "execution": { "timeout": 180, "jobs": 4 }
     },
     { "name": "ci", "inherits": "dev", "configurePreset": "ci" },
     {

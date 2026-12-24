@@ -2,14 +2,17 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "poseidon/core/team/frame.hpp"
@@ -36,10 +39,17 @@ struct TeamTest : testing::Test {
         }});
   }
   std::unique_ptr<Team> make(const Settings& links, std::uint8_t number = 1) {
+    auto team = make_mute(links, number);
+    team->tell_silence(std::nullopt);
+    return team;
+  }
+  std::unique_ptr<Team> make_mute(const Settings& links, std::uint8_t number) {
     return std::make_unique<Team>(
         registry, links,
-        team::Self{
-            .number = number, .id = Id{.bytes = {number}}, .name = "auv" + std::to_string(number)},
+        team::Self{.number = number,
+                   .id = Id{.bytes = {number}},
+                   .name = "auv" + std::to_string(number),
+                   .operators = {}},
         [this](const std::string& line) { log.push_back(line); }, [this] { return now; });
   }
   void share_a_level() {
@@ -102,6 +112,28 @@ TEST_F(TeamTest, HearsARobotOverTheLinkItSpeaksOn) {
   EXPECT_EQ(log, (std::vector<std::string>{"link rf: hears robot 2", "robot 2 is auv2"}));
 }
 
+TEST_F(TeamTest, EachIsReachedOverTheLinkTheOtherHearsItOn) {
+  const auto one = make({{"rf", kWire}, {"sound", kWire}});
+  const auto two = make({{"rf", kWire}, {"sound", kWire}}, 2);
+  const auto cross = [this] {
+    wires[2]->mesh->hear(wires[0]->mesh->next_frame());
+    wires[1]->mesh->hear(wires[3]->mesh->next_frame());
+  };
+  cross();
+  cross();
+  EXPECT_TRUE(std::ranges::contains(log, "robot 1 is reached directly"));
+  EXPECT_TRUE(std::ranges::contains(log, "robot 2 is reached directly"));
+  const auto said = team::decode(wires[1]->mesh->next_frame()).value_or(team::Frame{});
+  EXPECT_EQ(said.link, 1);
+  const auto beacon = std::ranges::find_if(said.items, [](const auto& item) {
+    const auto& whose = std::get<team::ValueId>(item.id);
+    return whose.topic == team::kBeaconTopic && whose.source == 1;
+  });
+  ASSERT_NE(beacon, said.items.end());
+  const auto told = team::decode_beacon(beacon->content).value_or(team::Beacon{});
+  EXPECT_EQ(told.hears.at(2).link, 1);
+}
+
 TEST_F(TeamTest, AValueCrossesALinkWithItsTimeOnTheWay) {
   share_a_level();
   Wire::can.air_s = 60;
@@ -113,7 +145,7 @@ TEST_F(TeamTest, AValueCrossesALinkWithItsTimeOnTheWay) {
   const auto all = one->last_of({.role = "scout", .key = "example.level"});
   ASSERT_EQ(all.size(), 1);
   EXPECT_EQ(all[0].value->as<double>(), 7);
-  EXPECT_NEAR(all[0].age, 60, 1);
+  EXPECT_NEAR(all[0].written, now - 60, 1);
 }
 
 TEST_F(TeamTest, SaysOnceWhatItCannotUse) {
@@ -151,6 +183,81 @@ TEST_F(TeamTest, ARobotThatWasLostComesBackWithItsLossAndASilentLinkIsNoticed) {
   EXPECT_EQ(log, (std::vector<std::string>{"link rf: hears robot 2", "robot 2 is auv2",
                                            "link rf: no longer hears robot 2",
                                            "link rf: hears robot 2"}));
+}
+
+TEST_F(TeamTest, NoLinkSpeaksBeforeTheCoreHasSaidWhetherTheRobotIsSilent) {
+  const auto team = make_mute({{"rf", kWire}}, 1);
+  EXPECT_TRUE(wires[0]->mesh->next_frame().empty());
+  team->tell_silence(now + 100);
+  EXPECT_FALSE(wires[0]->mesh->next_frame().empty());
+  EXPECT_TRUE(wires[0]->mesh->next_frame().empty());
+}
+
+struct Closing : Link {
+  Closing(Mesh& mesh, std::size_t& bytes) : core{&mesh}, last{&bytes} {}
+  Closing(const Closing&) = delete;
+  Closing& operator=(const Closing&) = delete;
+  Closing(Closing&&) = delete;
+  Closing& operator=(Closing&&) = delete;
+  ~Closing() override { *last = core->next_frame().size(); }
+  [[nodiscard]] Capacity capacity() const override {
+    return {.frame = 32, .turn_s = 1, .air_s = 0};
+  }
+  Mesh* core;
+  std::size_t* last;
+};
+
+TEST_F(TeamTest, ALinkThatIsClosedGetsNoFrame) {
+  std::size_t bytes = 1;
+  registry.add(LinkManifest{.name = "closing",
+                            .description = "",
+                            .make = [&bytes](Mesh& mesh, const Settings& /*settings*/) {
+                              return std::make_unique<Closing>(mesh, bytes);
+                            }});
+  make({{"rf", Record{{"type", "closing"}}}}).reset();
+  EXPECT_EQ(bytes, 0);
+}
+
+TEST_F(TeamTest, ASilentRobotGivesItsLinksNothingAndIsNotLost) {
+  const auto one = make({{"rf", kWire}});
+  const auto two = make({{"rf", kWire}}, 2);
+  const auto turn = [&] {
+    now += 1;
+    wires[1]->mesh->hear(wires[0]->mesh->next_frame());
+    const auto frame = wires[1]->mesh->next_frame();
+    if (!frame.empty()) {
+      wires[0]->mesh->hear(frame);
+    }
+    one->look_for_lost();
+    two->look_for_lost();
+    return frame.size();
+  };
+  turn();
+  turn();
+  two->tell_silence(now + 100);
+  EXPECT_GT(turn(), 0);
+  for (int silent = 0; silent < 90; ++silent) {
+    EXPECT_EQ(turn(), 0);
+  }
+  EXPECT_TRUE(one->heard("rf").contains(2) && one->peers().at(0).path);
+  EXPECT_TRUE(two->heard("rf").contains(1));
+  two->tell_silence(std::nullopt);
+  EXPECT_GT(turn(), 0);
+  EXPECT_EQ(one->heard("rf").at(2).loss(), 0);
+  EXPECT_EQ(std::ranges::count(log, "link rf: no longer hears robot 2"), 0);
+}
+
+TEST_F(TeamTest, ARobotIsOutOfReachAlsoWhereTheLinkNeverAsksForAFrameAgain) {
+  const auto one = make({{"rf", kWire}});
+  const auto two = make({{"rf", kWire}}, 2);
+  for (int turn = 0; turn < 2; ++turn) {
+    wires[1]->mesh->hear(wires[0]->mesh->next_frame());
+    wires[0]->mesh->hear(wires[1]->mesh->next_frame());
+  }
+  EXPECT_TRUE(std::ranges::contains(log, "robot 2 is reached directly"));
+  now += 60;
+  one->look_for_lost();
+  EXPECT_EQ(log.back(), "robot 2 is out of reach");
 }
 
 TEST_F(TeamTest, ARobotThatSendsWithoutEndIsHeardOnlyInPart) {

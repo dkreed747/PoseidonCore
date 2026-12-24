@@ -11,7 +11,8 @@ A mission is one file. This one drives to two places, three metres down:
 - ``root`` is the one node at the top. A node has a ``type``, its ``ports``, which are what it is told,
   and its ``children``.
 - A ``Sequence`` runs its children in order. ``GlobalMoveToWaypoint`` drives, and is done when it is there.
-- ``target`` is a place as on a chart, in degrees. South and west are negative. ``depth`` is in metres.
+- ``target`` is a place as on a chart, in degrees. South and west are negative.
+- ``level`` is how deep, in metres: ``{ depth: 3 }``. :doc:`ports` has the other way, a height above the seabed.
 
 A place can also be in metres north and east of where the platform counts from, which in the simulator is
 where the vehicle starts. ``LocalMoveToWaypoint`` takes that: ``target: { north: 40, east: 20 }`` is the
@@ -65,7 +66,7 @@ In front of the command         Says
 A mission for a robot in a team can also say what that robot is to the others: ``role: scout``, beside
 ``tree``. ``poseidon state`` prints it.
 
-For a vehicle on the surface, leave every ``depth`` out of the mission, and fly it with the platform
+For a vehicle on the surface, leave every ``level`` out of the mission, and fly it with the platform
 file of such a vehicle. Its ``core: { plugins: surface }`` picks the behaviors that know no depth:
 
 .. code-block:: sh

@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -54,6 +55,28 @@ class Slow : public poseidon::Action {
       }};
 };
 
+class Overrun : public poseidon::Action {
+ public:
+  poseidon::Status on_tick(poseidon::TickContext& /*ctx*/) override {
+    std::this_thread::sleep_for(std::chrono::milliseconds{350});
+    throw std::runtime_error("too late");
+  }
+};
+
+class Blink : public poseidon::Action {
+ public:
+  poseidon::Status on_start(poseidon::TickContext& ctx) override {
+    lamp_.set(ctx, true);
+    return poseidon::Status::Running;
+  }
+  poseidon::Status on_tick(poseidon::TickContext& /*ctx*/) override {
+    return poseidon::Status::Success;
+  }
+
+ private:
+  poseidon::Out<bool> lamp_{this, "lamp", "", poseidon::Ref{"example.lamp"}};
+};
+
 class Lamp : public poseidon::Io {
  public:
   explicit Lamp(bool slow_start) : slow_start_{slow_start} {}
@@ -98,6 +121,12 @@ class NeedsAwake : public poseidon::Action {
   poseidon::In<bool> awake_{this, "awake", "", poseidon::Ref{"example.awake"}};
 };
 
+class SlowToMake : public poseidon::Condition {
+ public:
+  SlowToMake() { std::this_thread::sleep_for(std::chrono::milliseconds{1500}); }
+  bool evaluate(poseidon::TickContext& /*ctx*/) override { return true; }
+};
+
 class Unmakeable : public poseidon::Condition {
  public:
   Unmakeable() { std::abort(); }
@@ -114,6 +143,11 @@ class Mislabelled : public poseidon::Condition {
 }  // namespace
 
 POSEIDON_PLUGIN(registry) {
+  registry.add({.name = "SlowToMake",
+                .kind = poseidon::Kind::Condition,
+                .description = "Takes 1.5 s to be made.",
+                .ports = {},
+                .make = poseidon::make<SlowToMake>});
   registry.add({.name = "Unmakeable",
                 .kind = poseidon::Kind::Condition,
                 .description = "Ends the process when it is made.",
@@ -144,4 +178,6 @@ POSEIDON_PLUGIN(registry) {
   registry.add<Hang>("Hang", "Never returns from its first tick.");
   registry.add<Linger>("Linger", "Never returns from its stop.");
   registry.add<Slow>("Slow", "Takes 0.35 s a tick.");
+  registry.add<Overrun>("Overrun", "Throws after 0.35 s.");
+  registry.add<Blink>("Blink", "Lights the lamp, and succeeds in its second tick.");
 }

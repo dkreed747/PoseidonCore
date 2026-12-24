@@ -1,14 +1,17 @@
 #include "poseidon/core/yaml.hpp"
 
+#include <yaml-cpp/eventhandler.h>
 #include <yaml-cpp/yaml.h>
 
 #include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 #include <variant>
@@ -18,9 +21,6 @@ namespace {
 
 constexpr int kFormat = 1;
 
-// What reading one text may cost: a byte for each value, and the bytes of its text. So a file
-// without aliases never costs more than its size, and a small one whose aliases repeat much of it
-// is refused instead of read for minutes.
 struct Budget {
   std::size_t most = kMaxText;
   std::size_t left = most;
@@ -34,16 +34,41 @@ struct Budget {
   }
 };
 
-// The text's one document. A second one would be dropped without a word, so it is an error.
+class OneDocument final : public YAML::EventHandler {
+ public:
+  void OnDocumentStart(const YAML::Mark& mark) override {
+    if (ended_) {
+      throw YAML::Exception(
+          mark, "a stray character or a second document after the end: one file is one document");
+    }
+  }
+  void OnDocumentEnd() override { ended_ = true; }
+  void OnNull(const YAML::Mark& /*mark*/, YAML::anchor_t /*anchor*/) override {}
+  void OnAlias(const YAML::Mark& /*mark*/, YAML::anchor_t /*anchor*/) override {}
+  void OnScalar(const YAML::Mark& /*mark*/, const std::string& /*tag*/, YAML::anchor_t /*anchor*/,
+                const std::string& /*value*/) override {}
+  void OnSequenceStart(const YAML::Mark& /*mark*/, const std::string& /*tag*/,
+                       YAML::anchor_t /*anchor*/, YAML::EmitterStyle::value /*style*/) override {}
+  void OnSequenceEnd() override {}
+  void OnMapStart(const YAML::Mark& /*mark*/, const std::string& /*tag*/, YAML::anchor_t /*anchor*/,
+                  YAML::EmitterStyle::value /*style*/) override {}
+  void OnMapEnd() override {}
+
+ private:
+  bool ended_ = false;
+};
+
 YAML::Node document(std::string_view text, std::size_t most = kMaxText) {
   if (text.size() > most) {
     throw std::length_error(std::format("the file is larger than {} bytes", most));
   }
-  std::vector<YAML::Node> all = YAML::LoadAll(std::string{text});
-  if (all.size() > 1) {
-    throw YAML::Exception(all[1].Mark(), "a second document: one file is one tree");
+  const std::string file{text};
+  std::istringstream stream{file};
+  YAML::Parser parser{stream};
+  OneDocument only;
+  while (parser.HandleNextDocument(only)) {
   }
-  return all.empty() ? YAML::Node{} : all.front();
+  return YAML::Load(file);
 }
 
 template <class... Fn>
@@ -51,17 +76,15 @@ struct Overloaded : Fn... {
   using Fn::operator()...;
 };
 
-// The shortest text that reads back as the same float, and never as an int.
 void emit(YAML::Emitter& out, double number) {
   if (!std::isfinite(number)) {
-    out << number;  // .inf, -.inf, .nan
+    out << number;
     return;
   }
   const std::string text = std::format("{}", number);
   out << (text.find_first_of(".e") == std::string::npos ? text + ".0" : text);
 }
 
-// A literal. A struct is a map, an enum its symbol, and an id, a time and a duration their text.
 void emit(YAML::Emitter& out, const Value& value) {
   std::visit(
       Overloaded{
@@ -116,7 +139,6 @@ void emit(YAML::Emitter& out, const Port& port) {
   out << YAML::EndMap;
 }
 
-// `inside` is the path of the use the node is in, and a `/`, if any.
 void emit(YAML::Emitter& out, const NodeDef& node, const std::string& inside = "") {
   const std::string path = inside + std::to_string(node.id);
   out << YAML::BeginMap << YAML::Key << "type" << YAML::Value << node.type;
@@ -141,27 +163,19 @@ void emit(YAML::Emitter& out, const NodeDef& node, const std::string& inside = "
   out << YAML::EndMap;
 }
 
-// A literal as written, before any type is known: `~` is nothing, a list is a list, a map is a
-// struct's fields by name. The port's type then reads an int as a float, a string as an enum's
-// symbol, an id, a time or a duration, and fills the fields a map leaves out. Nothing comes back
-// for what is no literal: a map whose key is not a scalar, or a `$key` inside a list or a map.
 using Literal = std::expected<Value, std::string>;
 Literal literal(const YAML::Node& yaml, Budget& budget, std::size_t depth = 1);
 
-// Whether a scalar names a key: `$key`. `$$text` is the string `$text`.
 bool is_ref(std::string_view text) { return text.starts_with('$') && !text.starts_with("$$"); }
 
-// A plain scalar is the first of bool, int, float and string that reads it. A quoted one is a
-// string.
 Value scalar(const YAML::Node& yaml) {
   const std::string text = yaml.Scalar().substr(yaml.Scalar().starts_with('$') ? 1 : 0);
-  if (yaml.Tag() == "!") {  // yaml-cpp's mark for a quoted scalar
+  if (yaml.Tag() == "!") {
     return Value{text};
   }
   if (text == "true" || text == "false") {
     return Value{text == "true"};
   }
-  // A whole number is decimal. yaml-cpp would read 010 as eight and 0x10 as sixteen.
   std::string_view digits{text};
   digits.remove_prefix(digits.starts_with('+') && !digits.starts_with("+-") ? 1 : 0);
   const char* const end = std::to_address(digits.end());
@@ -202,7 +216,7 @@ Literal fields(const YAML::Node& yaml, Budget& budget, std::size_t depth) {
   return record;
 }
 Literal literal(const YAML::Node& yaml, Budget& budget, std::size_t depth) {
-  if (depth > kMaxDepth) {  // an alias can name its own parent
+  if (depth > kMaxDepth) {
     throw std::length_error(std::format("a value is more than {} deep", kMaxDepth));
   }
   if (yaml.IsNull()) {
@@ -221,8 +235,6 @@ Literal literal(const YAML::Node& yaml, Budget& budget, std::size_t depth) {
   return yaml.IsMap() ? fields(yaml, budget, depth + 1) : items(yaml, budget, depth + 1);
 }
 
-// What a port's YAML means: `~` leaves it unbound, `$key` binds it to a key, anything else is a
-// literal. Or why it is none of them.
 std::expected<Binding, std::string> read(const YAML::Node& yaml, Budget& budget) {
   if (yaml.IsNull()) {
     return Unbound{};
@@ -251,7 +263,7 @@ class Parser {
     try {
       def = file(document(text, budget_.most));
     } catch (const std::exception& error) {
-      errors_.emplace_back(error.what());  // a syntax error, with its line, or a limit
+      errors_.emplace_back(error.what());
     }
     if (errors_.empty()) {
       return def;
@@ -262,12 +274,16 @@ class Parser {
  private:
   void fail(const YAML::Node& yaml, const std::string& what) {
     said_.spend(what.size());
-    const int line = yaml.Mark().line + 1;  // 0 for an empty file
+    const int line = yaml.Mark().line + 1;
     errors_.push_back(line > 0 ? std::format("line {}: {}", line, what) : what);
   }
 
-  // Calls visit(field, value) for each entry of a map. YAML lets a field repeat. A tree does not.
   void each(const YAML::Node& yaml, const std::string& what, const auto& visit) {
+    each(yaml, what, "", visit);
+  }
+
+  void each(const YAML::Node& yaml, const std::string& what, std::string_view kind,
+            const auto& visit) {
     if (!yaml.IsMap()) {
       fail(yaml, what + "is not a map");
       return;
@@ -277,6 +293,9 @@ class Parser {
     for (const auto& entry : yaml) {
       budget_.spend(entry.first.Scalar().size() + entry.second.Scalar().size());
       const auto field = entry.first.as<std::string>("");
+      if (!kind.empty() && !named(kind, field, entry.first)) {
+        continue;
+      }
       if (seen.insert(field).second) {
         visit(field, entry.second);
       } else {
@@ -297,9 +316,15 @@ class Parser {
         def.name = value.Scalar();
       } else if (field == "kind" && value.IsScalar() &&
                  (value.Scalar() == "subtree" || value.Scalar() == "mission")) {
-        // Files had it until node ids came. It says no more than the interface does.
       } else if (field == "role") {
         def.role = role(value);
+      } else if (field == "fallback") {
+        def.wants_fallback = false;
+        if (!value.IsScalar() || value.Scalar() != "none") {
+          fail(value, where +
+                          "has a bad 'fallback': `none` is all it can say. The platform file names "
+                          "the fallback tree");
+        }
       } else if (field == "interface") {
         def.interface = interface(value);
       } else if (field == "blackboard") {
@@ -331,17 +356,24 @@ class Parser {
     return role;
   }
 
-  void refuse_peer_name(std::string_view kind, const std::string& name, const YAML::Node& where) {
+  bool named(std::string_view kind, const std::string& name, const YAML::Node& where) {
+    std::string plain = name;
+    std::ranges::replace(plain, '.', '_');
+    if (!is_name(plain)) {
+      fail(where, "a port or key has a bad name: it is 1 to 64 letters, digits, '_', '-' and '.'");
+      return false;
+    }
     if (name.starts_with(kPeer)) {
       fail(where, std::format("{} '{}' starts with '{}', which names a key of another robot", kind,
                               name, kPeer));
+      return false;
     }
+    return true;
   }
 
   std::map<std::string, Type, std::less<>> keys(const YAML::Node& yaml) {
     std::map<std::string, Type, std::less<>> keys;
-    each(yaml, "blackboard ", [&](const std::string& key, const YAML::Node& type) {
-      refuse_peer_name("key", key, type);
+    each(yaml, "blackboard ", "key", [&](const std::string& key, const YAML::Node& type) {
       if (const auto known = type_from_name(type.as<std::string>(""), *types_)) {
         keys.emplace(key, *known);
       } else {
@@ -351,7 +383,6 @@ class Parser {
     return keys;
   }
 
-  // A subtree's ports, inputs first.
   std::vector<Port> interface(const YAML::Node& yaml) {
     std::vector<Port> ports;
     each(yaml, "interface ", [&](const std::string& side, const YAML::Node& listed) {
@@ -359,8 +390,7 @@ class Parser {
         fail(listed, "interface has a bad field '" + side + "'");
         return;
       }
-      each(listed, side + " ", [&](const std::string& name, const YAML::Node& spec) {
-        refuse_peer_name("port", name, spec);
+      each(listed, side + " ", "port", [&](const std::string& name, const YAML::Node& spec) {
         if (std::ranges::contains(ports, name, &Port::name)) {
           fail(spec, "port '" + name + "' is both an input and an output");
         } else if (auto made = port(side == "inputs", name, spec)) {
@@ -372,7 +402,6 @@ class Parser {
     return ports;
   }
 
-  // Why a port or a key has no type: what was written is none, and which there are.
   [[nodiscard]] std::string no_type(const std::string& written) const {
     if (written == "vec") {
       return "needs a type: `vec` is now written list<float>";
@@ -385,8 +414,6 @@ class Parser {
                        written.empty() ? "" : ", which '" + written + "' is not", kTypes, declared);
   }
 
-  // One port of a subtree: a type name, or a map of `type`, `description` and, for an input, a
-  // literal `default`.
   std::optional<Port> port(bool input, const std::string& name, const YAML::Node& spec) {
     const std::string where = "port '" + name + "' ";
     Port port = input ? in(name, Type::Bool, "") : out(name, Type::Bool, "");
@@ -424,7 +451,6 @@ class Parser {
     return port;
   }
 
-  // A node's id, which no other node of the file has. A whole number is decimal here too.
   std::uint32_t id(const YAML::Node& yaml, const std::string& where) {
     const std::string& digits = yaml.Scalar();
     std::uint32_t given = 0;
@@ -441,7 +467,6 @@ class Parser {
     return given;
   }
 
-  // An alias can name its own parent, so the depth is counted too.
   NodeDef node(const YAML::Node& yaml, std::size_t depth = 1) {
     NodeDef def;
     def.type = yaml.IsMap() ? yaml["type"].as<std::string>("") : "";
@@ -482,9 +507,9 @@ class Parser {
   const TypeTable* types_;
   std::vector<std::string> errors_;
   Budget budget_;
-  Budget said_;                         // the errors, of which each may repeat a long name
-  std::size_t count_ = 0;               // nodes seen
-  std::map<std::uint32_t, int> lines_;  // where the file gives each id
+  Budget said_;
+  std::size_t count_ = 0;
+  std::map<std::uint32_t, int> lines_;
 };
 
 }  // namespace
@@ -499,7 +524,7 @@ std::string name_from_yaml(std::string_view text) {
   try {
     const YAML::Node file = document(text);
     return file.IsMap() ? file["tree"].as<std::string>("") : "";
-  } catch (const std::exception&) {  // from_yaml has said what is wrong
+  } catch (const std::exception&) {
     return "";
   }
 }
@@ -512,6 +537,16 @@ std::expected<Binding, std::string> binding_from_yaml(std::string_view text) {
     });
   } catch (const std::exception& error) {
     return std::unexpected{std::format("is no value: {}", error.what())};
+  }
+}
+
+std::expected<Value, std::string> value_from_yaml(std::string_view text) {
+  constexpr std::size_t kAnySize = std::numeric_limits<std::size_t>::max();
+  try {
+    Budget budget{.most = kAnySize};
+    return literal(document(text, kAnySize), budget);
+  } catch (const std::exception& error) {
+    return std::unexpected{error.what()};
   }
 }
 
@@ -558,12 +593,21 @@ std::expected<IoSettings, std::vector<std::string>> io_settings_from_yaml(std::s
   return std::unexpected{std::move(errors)};
 }
 
+std::string to_yaml(const Value& value) {
+  YAML::Emitter out;
+  emit(out, value);
+  return std::string{out.c_str()} + "\n";
+}
+
 std::string to_yaml(const TreeDef& def) {
   YAML::Emitter out;
   out << YAML::BeginMap << YAML::Key << "poseidon" << YAML::Value << kFormat;
   out << YAML::Key << "tree" << YAML::Value << def.name;
   if (!def.role.empty()) {
     out << YAML::Key << "role" << YAML::Value << def.role;
+  }
+  if (!def.wants_fallback) {
+    out << YAML::Key << "fallback" << YAML::Value << "none";
   }
   if (!def.interface.empty()) {
     out << YAML::Key << "interface" << YAML::Value << YAML::BeginMap;

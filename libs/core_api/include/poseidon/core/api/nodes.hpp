@@ -1,10 +1,12 @@
 #pragma once
 
 #include <expected>
+#include <optional>
 #include <string>
 
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/library.hpp"
+#include "poseidon/node.hpp"
 #include "poseidon/registry.hpp"
 #include "poseidon/triton/v1/triton.pb.h"
 #include "poseidon/value.hpp"
@@ -13,6 +15,7 @@ namespace poseidon::api {
 namespace msg = triton::v1;
 
 void show(msg::PortSpec& sent, const Port& port);
+msg::NodeStatus shown(std::optional<Status> status);
 
 // Reads and shows the nodes of a mission on the wire. A literal there carries no field names, so
 // it is read by the type of its port, on a node type or a saved subtree.

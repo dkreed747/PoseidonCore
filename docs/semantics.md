@@ -85,7 +85,7 @@ where it was, with new node objects.
 | A node that gave up has its tries back | `Fallback`, `Retry`, `Timeout`. A child that a `Fallback` had gone past starts afresh, and the last one goes on where it was. A `OneShot` whose child failed has no second try | `ResumeTest.AFallbackThatFailedStartsAllButItsLastChildAfresh`, `StandardPlugin.RetryAndRepeatGoOnCountingWhenTheMissionResumes`, `StandardPlugin.TimeoutHasTheTimeItHadLeftWhenTheMissionResumes`, `StandardPlugin.AOneShotWhoseChildFailedHasNoSecondTryWhenTheMissionResumes` |
 | A `Parallel` counts the children that had ended, successes and failures | Interrupted, it runs only the others. One that gave up also runs its failed children again: the last to fail goes on where it was, the others start afresh. Without memory it runs them all, as in any tick | `ResumeTest.AParallelCountsTheChildrenThatHadEndedBeforeTheInterruption`, `ResumeTest.AParallelThatFailedTriesItsFailedChildrenAgainAndKeepsTheRest`, `ResumeTest.AParallelWithoutMemoryAsksAFinishedChildAgain` |
 | `Timeout` counts the time its child ran, not the time between | | `StandardPlugin.TimeoutHasTheTimeItHadLeftWhenTheMissionResumes`, `StandardPlugin.AMissionPastItsTimeLimitResumesWithWhatHadFinishedAndTheTimeItRan` |
-| A `State` whose first value cannot be saved is refused with its plugin | Such as an enum value that its line leaves out. A later one is a fault when it is saved, the initial value is saved in its place, and the node flies on with its own | `State.IsRefusedWithAnInitialValueThatNoValueCanHold`, `EngineTest.AStateThatNoValueCanHoldIsAFaultWhenItIsSaved` |
+| A `State` whose first value cannot be saved is refused with its plugin | Such as an enum value that its line leaves out. A later one, or text that is not UTF-8, is a fault when it is saved, the initial value is saved in its place, and the node flies on with its own | `State.IsRefusedWithAnInitialValueThatNoValueCanHold`, `EngineTest.AStateThatNoValueCanHoldIsAFaultWhenItIsSaved`, `EngineTest.TextThatIsNotUtf8IsAFaultWhenItIsSaved` |
 | `OneShot` runs its child once a mission, however often that resumes | Interrupted midway, the child runs again | `StandardPlugin.OneShotDoesNotRunItsChildAgainWhenTheMissionResumes`, `StandardPlugin.OneShotRunsItsChildOnceAndKeepsTheResult` |
 
 A finished check, such as "GPS fixed", is not asked again either. Repeat it on resume, or put it in a
@@ -100,8 +100,13 @@ their own. Here a mission is interrupted in its survey, at line 3:
 | sonar on, `Sequence` [leg 1, leg 2, survey], sonar off | Sonar on, the survey from line 3, sonar off |
 | sonar on, leg 1, leg 2, survey, sonar off | Sonar on, **legs 1 and 2 again**, the survey from line 3, sonar off |
 
-Today only a caller of the engine can resume a mission. The Core does not yet write progress to disk
-or recover by itself (#35).
+The Core keeps the progress of a mission in the `state` folder. It looks at it each second, and at once
+when a node has ended if the last change is a second old, so a crash can take back the last second.
+Today only a caller of the engine can resume from it: the Core does not yet recover by itself (#35).
+`LatestProgressTest.IsLookedAtEachSecondAndWhenANodeHasEnded`,
+`LatestProgressTest.ChangesInTheTickInWhichANodeEndsAndNotBefore`,
+`SavedProgressTest.ReadsBackWhatItWrote`,
+`SavedProgressTest.ReadsBackMoreThanAMissionFileMayHave`
 
 ## Composites
 
@@ -177,22 +182,60 @@ What `successes` does to a `Parallel` of three children:
   that same tick, one fault says what was missing.
   `PeersTest.ARobotOutOfReachFailsTheNodeThatNeedsItWithoutAFault`,
   `PeersTest.AMissionThatFailsForWantOfAPeerSaysSoOnce`
+- `$team.peers` always has a value: the other robots that this one has known of, by number. A robot that
+  falls silent stays in it, with the age of its last word, and that is no fault. It is empty without links.
+  `Engine.AMissionReadsTheListOfItsTeamWhichIsEmptyWithoutLinks`,
+  `ScoutAndReader.APeerIsListedWithWhatItSaidAndStaysWhenItFallsSilent`,
+  `Graph.ARobotThatOnlyOthersHearIsAPeerWithItsPathAndNotItsName`
+- While a tree gives the command `team.silent_until`, the robot says one last word on each link and then sends
+  nothing to its team. It goes on hearing. That ends at the time the key holds, when the node that gives it is
+  stopped, and with the mission: a fallback tree speaks. The others keep it in reach until its time is over,
+  and no way leads through it. No link gives a frame before the first tick of the tree after a start, so a
+  quiet fallback tree is quiet from the first.
+  `Silence.*`, `SilentMiddle.*`, `TeamTest.ASilentRobotGivesItsLinksNothingAndIsNotLost`,
+  `ScoutAndReader.TheLastWordComesFirstOnceOnEachLinkAndThenNothing`,
+  `TeamTest.NoLinkSpeaksBeforeTheCoreHasSaidWhetherTheRobotIsSilent`
+- A peer's `holder` follows a take, a pass and a release with the next frame. It has no name where the two
+  authority files are known to differ. `Roster.APeerSaysWhoHoldsControlOfItAsSoonAsThatChanges`,
+  `Roster.AHolderHasNoNameWhereTheAuthorityFilesDifferAndBothRobotsSaySo`
 - No key or port of an Io, a mission or a subtree has a name that starts with `peer.`.
   `Mission.NoKeyOrPortHasTheNameOfAnotherRobotsKey`, `Registry.RejectsDuplicateAndUnusableIo`
 - `port.sample(ctx)` tells the two apart, and gives a value's age and the tick it was written in.
-  A command counts as never written once the tree that wrote it has ended, unless the fallback
-  tree follows. A key that a resumed mission gets back counts as written when the mission resumes.
+  A command counts as never written once the tree that wrote it has ended. A key that a resumed
+  mission gets back counts as written when the mission resumes.
   `Freshness.*`
 - A read lends the value until the tick ends. It stays as it was read, even when its key is written
   again in the same tick. A node that wants it in a later tick keeps a copy.
   `Engine.ALentValueStaysAsItIsUntilTheTickEnds`
 - To stop the platform, a node stops writing. While a tree flies, the fallback tree too, a command
-  that nothing writes is released once it is older than its `max_age_s`. An Io and a node then both
-  find no value. `EngineTest.ACommandThatAFlyingTreeStopsWritingIsReleasedAfterItsMaxAge`
+  that nothing writes is released once it is older than its `max_age_s`. That is so while its node
+  runs on, and after the node has ended by itself, by a throw too. An Io and a node then both find
+  no value. `EngineTest.ACommandThatAFlyingTreeStopsWritingIsReleasedAfterItsMaxAge`
+- A node that is stopped before it has ended leaves no command, whether its parent, a live edit or
+  the end of the mission stops it: what it wrote last is released in the stop, unless another node
+  has written the key since. A step of a preempted branch that had already ended by itself is not
+  stopped, so its command stays for the key's max age.
+  `EngineTest.ABranchThatPreemptsLeavesNoCommandOfTheNodeItStops`,
+  `EngineTest.ANodeStoppedInTheTickInWhichItCommandedLeavesNoCommand`,
+  `EngineTest.ANodeStoppedAsTheMissionEndsLeavesNoCommand`,
+  `EngineTest.ANodeThatALiveEditTakesOutLeavesNoCommand`,
+  `EngineTest.AStoppedNodeLeavesWhatAnotherHasWrittenSince`
+- `Retry` and `Repeat` run their child again in the next tick. If a node below them was stopped, such
+  as by a `Timeout`, nobody commands its keys for that one tick, or for longer if what runs next
+  writes them later. So a payload under a `Repeat` goes off and on again between two rounds.
+  `StandardPlugin.ARetryOfAChildThatTimedOutHasOneTickWithoutItsCommand`
 - A stop releases every command at once: the next `send` finds only what a mission started since has
   written. `EngineTest.AStopBetweenTwoTicksReleasesEveryCommandBeforeTheNextSend`
-- When a tree ends and none follows, what it wrote in its last tick is still sent in that tick. The
-  next `send` finds nothing. `EngineTest.WhatATreeCommandsInItsLastTickIsSentOnce`,
+- When a mission fails and a fallback tree follows, every command is released and the fallback tree
+  has its first tick, before that tick's `send`. So the vehicle gets nothing more of the failed
+  mission, and no tick without a command that the fallback tree gives at once. Its nodes see the
+  same `ctx.now()`, and a mission that failed by a throw or a slow tick hands over in the same way.
+  `EngineTest.NothingOfAFailedMissionIsSentOnceItHasFailed`,
+  `EngineTest.AMissionPastItsTimeLimitHandsOverWithoutATickOfItsCommands`,
+  `poseidon_core_hands_over_in_a_tick_that_overran`
+- When a tree ends and none follows, what its nodes that ended by themselves wrote in the last tick
+  is still sent in that tick. The next `send` finds nothing.
+  `EngineTest.WhatATreeCommandsInItsLastTickIsSentOnce`,
   `Freshness.WhatATreeCommandsInTheTickItFailsInIsSentOnce`
 - An engine that ends stops its tree and sends once more, so every Io hears that nobody commands.
   `EngineTest.AnEngineThatEndsTellsEveryIoThatNobodyCommands`
@@ -238,11 +281,11 @@ What `successes` does to a `Parallel` of three children:
 flowchart LR
   idle["Idle"] -->|"start"| mission["Mission"]
   mission -->|"root succeeds, or stop"| idle
-  mission -->|"root fails, or the time limit,<br/>and a fallback tree is set"| fallback["Fallback tree"]
-  mission -->|"the same, and none is set"| idle
+  mission -->|"root fails, or the time limit,<br/>and it has a fallback tree"| fallback["Fallback tree"]
+  mission -->|"the same, and it has none"| idle
   fallback -->|"ends, or stop"| idle
   boot["Core starts on a record"] -->|"restart: fallback"| fallback
-  boot -->|"restart: idle, restart 4 in a row,<br/>a count that cannot be written,<br/>or no fallback tree that can be made"| idle
+  boot -->|"restart: idle, restart 4 in a row,<br/>a mission with fallback: none,<br/>or no fallback tree that can be made"| idle
 ```
 
 - A start is refused while a mission runs. The fallback tree never blocks a start.
@@ -251,14 +294,27 @@ flowchart LR
   `EngineTest.AMissionIsRefusedWhileItsFallbackTreeCannotBeMade`. If what it needs is held by the
   fallback tree that flies now, a stop frees it:
   `EngineTest.TheNodesOfATreeAreGoneOnceTheEngineIsIdle`
+- A mission with `fallback: none` has no fallback tree, whatever the platform file names, and none
+  is made for it. `EngineTest.NoFallbackFollowsAMissionThatWantsNone`,
+  `ApiTest.NoFallbackTreeFollowsAFailedMissionThatWantsNone`,
+  `RestartTest.StaysIdleForAMissionThatWantsNoFallbackTree`
 - Nothing follows the fallback tree. Idle means that nobody commands the platform.
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
 - A Core that a restart left idle is idle after further restarts too, until a mission starts.
   `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`
-- After a restart the fallback tree waits for the telemetry that its required inputs read, 10 s at
-  most. A stop ends the wait. `EngineTest.NamesTheTelemetryATreeRequiresThatHasNoValue`,
+- A disk that hangs in the write of the count of restarts, or refuses it, keeps no tree from flying
+  after a restart. The Core tries for a second at most, and then has all of `watchdog_seconds` to make
+  the tree. One that hangs when the record is read keeps the Core from starting (ADR 0014, row 17a).
+  `poseidon_core_makes_a_slow_fallback_tree_on_a_hung_disk`,
+  `RestartTest.FliesTheFallbackTreeWhileTheDiskHangs`,
+  `RestartTest.FliesTheFallbackTreeAtEachRestartWhileTheDiskRefusesTheCount`
+- After a restart the engine holds the fallback tree until it has the telemetry that its required
+  inputs read, 10 s at most. Then it starts without, and a fault names what is missing. A stop ends
+  the wait. `EngineTest.NamesTheTelemetryATreeRequiresThatHasNoValue`,
   `LateTest.TheFallbackTreeWaitsForTheTelemetryItReadsAndForNoOther`,
-  `LateForTwoTest.NamesTheTelemetryThatIsMissingNowAndReportsOneFault`,
+  `LateForTwoTest.NamesAllTheTelemetryThatIsMissing`,
+  `ResumeTest.WaitsForTheTelemetryItNeedsTenSecondsAtMost`,
+  `ResumeTest.TelemetryThatArrivesDuringATickEndsTheWaitAtTheNext`,
   `LateTest.TheFallbackTreeFliesWithoutTelemetryAtTheEndOfTheWait`,
   `LateTest.AStopEndsTheWaitForTelemetry`
 - A stop is taken from any client, always.
@@ -266,10 +322,8 @@ flowchart LR
 - A mission flies on when its operator goes silent, and when another takes control.
   `LeaseTest.ASuccessorTakesOverFromAStationThatWentSilentAndTheMissionFliesOn`
 - The time limit and a restart are held by `EngineTest.AMissionPastItsTimeLimitIsStoppedAndHasFailed`,
-  `RestartTest.FliesTheFallbackTreeAfterARestartInterruptsAMission`,
-  `RestartTest.StaysIdleWhenTheCoreKeepsRestarting` and
-  `RestartTest.StaysIdleWhenItCannotCountTheRestart`. On a slow disk
-  `RestartTest.FliesTheFallbackTreeOnceASlowDiskHasTheCount` and the two tests after it. The other
+  `RestartTest.FliesTheFallbackTreeAfterARestartInterruptsAMission` and
+  `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`. The other
   ways to idle after a restart are held by `IdleRestartTest.WaitsForACommandAfterARestartWhenToldTo`,
   `poseidon_core_stays_idle_when_bare` and `poseidon_core_stays_idle_when_unready`.
 
@@ -300,4 +354,4 @@ flowchart LR
 | That a fault tells of a step that writes and ends before a running node in one tick | Under `memory: false` the step's command is sent until the node writes again, for the step could have run on. Seen only with a behavior that writes now and then |
 | That a node above another is refused at once when it takes the key and ticks its child all the same | The child is refused at its next write |
 | That a node is destroyed when its run ends | It is kept until its tree has ended. Release things in `on_stop` |
-| Progress across a restart | The Core knows only that a mission was interrupted (#35) |
+| Progress across a restart | It is on the disk, with what the start gave the mission. The Core does not go on from it yet (#35) |

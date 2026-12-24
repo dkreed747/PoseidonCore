@@ -101,10 +101,43 @@ It prints each change, by the number of the node, and ends with the mission, whi
 minute and a half. The command succeeds only if the mission does. Without ``--watch``, ``start`` returns
 at once.
 
+See where the vehicle is
+------------------------
+
+In the first terminal, list what the vehicle tells about itself, and read some of it. Each is a *key*:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: keys
+   :end-before: # docs: end keys
+
+``read`` prints each value and how old it is, such as ``engineering.battery=0.99  0.1 s old``. To follow
+them beside the tree, name them to ``watch``. Ctrl-C ends it, and the mission flies on:
+
+.. code-block:: sh
+
+   poseidon watch nav.geo_position engineering.battery
+
+It prints them once a second. ``--every=5`` in front of the names makes that every five seconds.
+A value older than a second has its age behind it.
+
+To keep the flight, write it to a file. Do this in a third terminal, in the same folder, while the mission
+flies or before you start it:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: track
+   :end-before: # docs: end track
+
+``track.csv`` gets a row a second: the time, the keys, and the behavior that runs. The command ends with the
+flight. After a failure that is the end of the fallback flight, or your next ``start``. No client is told the
+types in the fallback tree, so its rows have none, and the picture says "fallback tree". If the Core
+does not answer for a while, the track has a gap and goes on.
+
 Change a leg in flight
 ----------------------
 
-While it is on its first leg, node 2, go back to the first terminal. Bring the target nearer:
+While it is still on its first leg, node 2, bring the target nearer, in the first terminal too:
 
 .. literalinclude:: ../../../demo/operate.sh
    :language: sh
@@ -119,6 +152,9 @@ and each edit adds one.
 
 - A value is written as in a mission file. Quote one with braces, for the shell.
 - One that the mission cannot fly with is refused, and the mission flies on as it was.
+- To fly a leg at an altitude and no longer at a depth, take the depth away with ``~``, or it stays:
+  ``poseidon set first 2 'level={altitude: 5, depth: ~}'``. The edit is accepted even where ``nav.altitude`` has
+  no value, and then the leg fails.
 - A leg that has ended is not flown again. The change is for its next run.
 
 Keep the change
@@ -132,6 +168,23 @@ first ``target``, and save:
    :language: sh
    :start-after: # docs: keep
    :end-before: # docs: end keep
+
+Draw the flight
+---------------
+
+Once the mission has ended, so has the track. The demo's script draws it over the mission as it is saved now:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: plot
+   :end-before: # docs: end plot
+
+The picture is ``demo/out/flown.png`` in the clone. The script needs ``nav.position`` in the track, and draws
+the depth if ``nav.depth`` is there too. If you are not user 1000 of your machine, put
+``DEMO_UID=$(id -u)`` in front of ``docker``.
+
+Fly an older revision
+---------------------
 
 An older revision is still there. Once the mission in the second terminal has ended, start the older one by
 its name with the digits:
@@ -157,6 +210,44 @@ the vehicle then, and what it does is up to its platform.
    This is no emergency stop: that is the platform's. If ``stop`` says that it is **not confirmed**, the
    robot may still be flying. Stop it at its platform.
 
+See why a mission failed
+------------------------
+
+The Core always keeps the last minute before a mission fails. To see one, fly a mission whose guard asks
+for more battery than there is:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: guarded
+   :end-before: # docs: end guarded
+
+``state`` soon says that it failed, and that the fallback tree is flying. Now look back:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: failure
+   :end-before: # docs: end failure
+
+It prints every node that changed, with the seconds before the failure, and what its ports held at
+that moment. Look for the failure at 0.0 s that has ports. The ones without, such as a ``Sequence``, only
+pass it on:
+
+.. code-block:: text
+
+      0.0 s  node 2 PlatformReady failure
+               reserve=1.0
+               engaged=true  ($autopilot.engaged)
+               battery=0.9999733332332222  ($engineering.battery)
+
+- In brackets is the key that the port reads or writes, with its age where the value is not of that tick.
+- A ``?`` stands for a key that had no value then. A node that needs one fails without it.
+  It also stands for a key that the node writes too, as what it read is then not known.
+- ``poseidon failure --ticks=20`` prints only the last 20 ticks, two seconds.
+- A node that failed in the tick before too is not repeated. So under a ``Retry`` the condition stands where it
+  first failed, and ``--ticks=1`` prints it at the end.
+
+The record stays until the next mission fails or the Core ends. A stop is no failure.
+
 When the Core is killed
 -----------------------
 
@@ -178,7 +269,8 @@ seconds, and look:
 ``state`` says ``failed``, and under it ``a restart of the Core interrupted mission 'first': the fallback
 tree took over``. The line stays until you start a mission, and the log has it too. The mission does not
 go on where it was: the Core flies the fallback tree, which tries to bring the vehicle home. Here that is
-over at once, because the simulated vehicle is a part of the Core and begins at home again.
+over at once, because the simulated vehicle is a part of the Core and begins at home again. After a mission
+with ``fallback: none`` nothing flies, and the Core stays idle.
 
 ===========================================  ===================================================
 After a restart                              You find
@@ -190,12 +282,14 @@ Who held control                             Nobody. Take it again before you co
 ===========================================  ===================================================
 
 A start is taken while the fallback tree flies, and ends it. After three restarts in a row that each
-interrupt a flight, the next one leaves the Core idle, until you start a mission. So does the first one
-if the disk refuses the Core's count of them. ``state`` says which it was.
+interrupt a flight, the next one leaves the Core idle, until you start a mission. ``state`` says so. The
+Core keeps that count on its disk. If the disk refuses it, ``state`` says so, and the fallback tree flies
+all the same. It then flies at every start of the Core, also after you stopped it, until you repair the
+disk or set ``restart: idle``.
 
-The Core first waits for the telemetry that the fallback tree reads, 10 s at most, and on a slow disk until
-the count is written. Then the fallback tree flies by itself. ``state`` says ``idle``, and under it what it
-waits for. ``poseidon stop`` calls that off.
+The Core first waits for the telemetry that the fallback tree reads, 10 s at most. ``state`` already
+says that the fallback tree is flying, and names what it waits for. ``poseidon stop`` ends the wait and the
+flight.
 
 When you are done, stop the Core. That ends a mission too, without the fallback tree. What you saved is
 there the next time:
@@ -221,8 +315,10 @@ It says                                Do
 ``permission denied``                  You do not hold control. Take it with ``poseidon take``. If
                                        another operator holds it, that works only once they are silent
                                        for ten seconds. If your name is not listed as an operator, add
-                                       it to ``deploy/config/authority.yaml`` and restart the Core. A
-                                       stop needs no control
+                                       it to ``deploy/config/authority.yaml`` with a ``number`` that
+                                       nobody else has, and restart the Core. In a team, add the
+                                       same line to every robot's file and restart each Core. A stop
+                                       needs no control
 ``was edited since``                   This revision has changes by ``set``. Start it by the number that
                                        the message gives, or save its file again to drop them
 ``is flying with edits``               You saved the file that flies, without its changes. Save it again

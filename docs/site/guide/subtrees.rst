@@ -23,14 +23,14 @@ Write one
 2. As ``tree``, give it the name that missions will use. It has letters, digits, ``_`` and ``-``, and is not
    the name of a node.
 3. For each value that should differ, add an input under ``interface``, and put its ``$name`` where the value
-   was.
+   was. Its name has at most 64 of the same characters, and may have a ``.``.
 
 =====================================================  =============================================
 An input                                               Is
 =====================================================  =============================================
 ``seconds: float``                                     Required
 ``radius: { type: float, default: 10 }``               10 when a mission leaves it out
-``depth: { type: optional<float> }``                   May be left out. The port inside is then left
+``level: { type: optional<marine.Level> }``            May be left out. The port inside is then left
                                                        out too: it takes its default, reads nothing
                                                        if it is optional, or is refused. Here it lets
                                                        a surface vehicle use the subtree

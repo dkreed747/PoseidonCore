@@ -8,7 +8,7 @@ that it has **succeeded** or that it has **failed**. A node with children makes 
 You want                                           Use
 =================================================  =================================================
 One step after the other                           ``Sequence``
-To stop when something is no longer true           ``Sequence`` with ``memory: false``
+To stop when something is no longer true           A guard, or ``Sequence`` with ``memory: false``
 Another way when the first one fails               ``Fallback``
 Two things at once                                 ``Parallel``
 To do one thing until another is so                ``Parallel`` with ``successes: 1, failures: 1``
@@ -79,7 +79,7 @@ that tick counts:
 - **A check that holds is a success, so count it.** Here ``successes: 2`` is the check and the legs. With
   ``successes: 1`` the check alone is enough, and the mission succeeds in its first tick without a drive.
 - When the check no longer holds, the mission fails and both behaviors are stopped in that tick. If a
-  fallback tree follows, their last commands may hold for up to 1 s more, until it gives its own.
+  fallback tree follows, it takes over in the same tick, and only its commands reach the vehicle.
 - It succeeds in a tick in which enough of its children do, here the check and the last leg.
 - A step that is done begins again while the others run. So put only one child in it that ends by itself,
   and give the steps a ``Sequence`` of their own, as here.
@@ -95,7 +95,8 @@ second one fails, with ``cannot command key``:
 - Steps after each other may. The next one takes the command over as soon as the one before it has ended,
   so two survey legs in a row fly, each with its own ``RunPayload``.
 - With ``memory: false`` an earlier branch that begins to drive takes the command over from the one it
-  interrupts.
+  interrupts. What the interrupted one commanded beside that, such as a depth or the payload, ends in the
+  same tick. Only what a step of it wrote that had already ended stays for the key's max age.
 
 Decorators
 ----------
@@ -116,7 +117,60 @@ Type              Ports            Use it to
                                    until that holds
 ``OneShot``                        Run a child once in a mission, however often it is asked
 ``Guard``         ``condition``    Run the child only while a ``bool`` key is true
+``GuardAbove``    ``value``,       Run the child only while a number is above ``limit``
+                  ``limit``
+``GuardBelow``    The same         Run the child only while it is below ``limit``
 ================  ===============  ===============================================================
+
+If ``Retry`` or ``Repeat`` starts a child again that was cut off, such as by a ``Timeout``, nobody commands for
+at least one tick in between. A drive hardly shows it, but a payload goes off and on again.
+
+Guards
+~~~~~~
+
+A guard asks about one key in every tick. When the answer is no, its child is stopped in that tick and the
+guard fails.
+
+.. literalinclude:: ../../../demo/guide/home.yaml
+   :language: yaml
+   :caption: demo/guide/home.yaml
+
+- ``GuardAbove`` is around the square only. When it fails, the ``Fallback`` goes on with the way home. **A low
+  battery can be planned for, so it is part of the mission**, and not left to the fallback tree of
+  :doc:`fallback`.
+- **A mission that came home early has succeeded**, for its tree did. The Core prints ``mission succeeded``
+  also when half of the square is missing.
+- The ``Fallback`` turns for home when a leg fails too, whatever the reason.
+- **Leave out** ``memory: false`` **on this** ``Fallback``. With it the square is tried again in every tick. A leg
+  that ran out of time starts again a tick later, and so does the square when the battery swings back over its
+  limit, so the vehicle may never come home. Without it, a vehicle on its way home stays on it.
+- ``Guard`` is around the whole mission. **Around the square alone it would not be enough**: the way home
+  would go on commanding a platform that no longer follows.
+- At the limit itself a guard fails. It fails too when nobody reports the number, and the Core says which key.
+- **A guard or a check?** A guard stops the one child that it is around. Take a check, such as
+  ``PlatformReady`` or ``BatteryAboveReserve``, where there is no child to stop: under an ``Inverter`` or a
+  ``Retry``.
+- A guard knows no units. The battery is a share from 0 to 1, so its limit is 0.3 and not 30. A platform that
+  reports it in percent would pass this guard until it is flat. ``BatteryAboveReserve`` refuses such a battery.
+- Two things to ask are two guards, one in the other. ``GuardAbove`` over ``GuardBelow`` keeps a number
+  between two limits.
+
+To see it turn for home, fly it on the ocean with a small battery:
+
+.. code-block:: sh
+
+   MISSION=guide/home.yaml PLATFORM=fault.yaml \
+     docker compose -f demo/compose.yaml run --rm demo
+
+.. image:: home-track.png
+   :width: 480
+   :alt: The track: two sides of the square, the start of the third, and a straight line home
+
+To see a takeover, copy ``demo/fault.yaml`` to ``demo/takeover.yaml`` and add ``stop_at: 90`` to its ``sim``
+settings. The platform takes control after 90 s, on the way home, and the mission fails.
+
+More examples
+~~~~~~~~~~~~~
 
 Twice there and back, with a stop on the first lap:
 

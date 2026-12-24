@@ -11,8 +11,9 @@ endif()
 set(cli ${CMAKE_CURRENT_BINARY_DIR}/cli)
 file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${cli}/trees)
 file(COPY_FILE ${demo}/mission.yaml ${cli}/trees/demo.yaml)
+file(COPY ${demo}/guide/alone.yaml DESTINATION ${cli}/trees/alone)
 file(WRITE ${cli}/trees/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 4, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: hop\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 4, east: 0 }, level: { depth: 0 } } }\n")
 file(WRITE ${cli}/trees/slip.yaml
   "poseidon: 1\ntree: slip\nroot: { type: LocalMoveToWaypoint, ports: { sped: 2, speed: fast } }\n")
 file(WRITE ${cli}/platform.yaml
@@ -23,16 +24,28 @@ file(WRITE ${cli}/brief_authority.yaml "lease_seconds: 3\n${principals}")
 file(WRITE ${cli}/brief.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: brief_authority.yaml }\n")
 file(WRITE ${cli}/trees/again/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 9, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: hop\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 9, east: 0 }, level: { depth: 0 } } }\n")
 file(MAKE_DIRECTORY ${cli}/state)
 file(WRITE ${cli}/saving.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml, state: state }\n")
 file(WRITE ${cli}/home.yaml
-  "poseidon: 1\ntree: home\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: {}, depth: 0 } }] }\n")
+  "poseidon: 1\ntree: home\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: {}, level: { depth: 0 } } }] }\n")
 file(WRITE ${cli}/short.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml, max_seconds: 1, fallback: home.yaml }\n")
+file(WRITE ${cli}/away.yaml
+  "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml, max_seconds: 1, fallback: trees/short/hop.yaml }\n")
+file(WRITE ${cli}/trees/short/hop.yaml
+  "poseidon: 1\ntree: hop\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 40, east: 0 }, level: { depth: 0 } } }\n")
+file(WRITE ${cli}/trees/short/blink.yaml
+  "poseidon: 1\ntree: blink\nfallback: none\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
+file(COPY ${demo}/fallback.yaml DESTINATION ${cli})
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${demo}/fault.yaml)
+file(READ ${demo}/fault.yaml fault)
+string(REPLACE "battery: 0.6" "battery: 0.3005" fault "${fault}")
+string(REPLACE "core: { " "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml, " fault "${fault}")
+file(WRITE ${cli}/fault.yaml "${fault}")
 file(WRITE ${cli}/trees/few/slow.yaml
-  "poseidon: 1\ntree: slow\nrole: scout\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: slow\nrole: scout\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, level: { depth: 0 } } }\n")
 add_library(count_plugin MODULE tests/count_plugin.cpp)
 target_link_libraries(count_plugin PRIVATE Poseidon::forge)
 set_target_properties(count_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${cli}/count/plugins)
@@ -40,6 +53,10 @@ file(WRITE ${cli}/count/large.yaml
   "poseidon: 1\ntree: large\nroot: { type: Count, ports: { n: 99999999999 } }\n")
 file(WRITE ${cli}/count/signs.yaml
   "poseidon: 1\ntree: signs\nroot: { type: Post, ports: { sign: { text: $$5, at: { x: 2, y: 3 } } } }\n")
+file(WRITE ${cli}/count/hold.yaml
+  "poseidon: 1\ntree: hold\nroot: { type: Sequence, children: [{ type: Count, ports: { n: 1 } }, { type: Count, ports: { n: 2 } }, { type: Hold, ports: { n: $count.first, most: 8 }, children: [{ type: Count, ports: { n: 3 } }] }] }\n")
+file(WRITE ${cli}/count/over.yaml
+  "poseidon: 1\ntree: over\nblackboard: { n: int }\nroot: { type: Sequence, children: [{ type: Set, ports: { from: -1, to: $n } }, { type: Fallback, children: [{ type: Count, ports: { n: $n } }, { type: Set, ports: { from: 1, to: $n } }] }, { type: Set, ports: { from: $n, to: $n } }, { type: Count, ports: { n: 0 } }] }\n")
 set(twin 6b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
 set(other 7b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50)
 file(WRITE ${cli}/twin.yaml "core: { id: ${twin}, name: auv2, authority: authority.yaml }\n")

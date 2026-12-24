@@ -1,0 +1,12 @@
+# A one-way trip to a boat 200 m north. If it fails, the vehicle is picked up where it comes up.
+poseidon: 1
+tree: alone
+fallback: none
+root:
+  type: Sequence
+  ports: { memory: false }
+  children:
+    - type: PlatformReady
+      ports: { reserve: 0.3 }
+    - type: LocalMoveToWaypoint
+      ports: { target: { north: 200, east: 0 }, level: { depth: 3 }, speed: 1.5 }

@@ -48,7 +48,9 @@ inline Key command(std::string name, Type type, std::string description, double 
           .max_age_s = max_age_s};
 }
 
-// Where telemetry goes. Safe to call from any thread: samples are latched at the next tick.
+// Where telemetry goes. Safe to call from any thread: samples are latched at the next tick. It
+// takes only the telemetry that the Io declares: any other key is a fault, and its value is
+// dropped.
 class Ingest {
  public:
   virtual ~Ingest() = default;
@@ -56,7 +58,9 @@ class Ingest {
 };
 
 // What the tree commands now. A command is released once nothing has written it for its max age,
-// and all of them are when nothing flies any more.
+// and once the node that wrote it is stopped, such as by a branch that takes over.
+// All of them are when a mission fails, before the fallback tree gives its own, and when nothing
+// flies any more.
 class Commands {
  public:
   virtual ~Commands() = default;

@@ -28,6 +28,18 @@ struct Slot {
   [[nodiscard]] Reading read(double now) const;
 };
 
+struct DeclaredKey {
+  const IoManifest* io;
+  const Key* key;
+  Slot::Role role;
+};
+std::vector<DeclaredKey> declared_keys(const Registry& registry);
+
+struct Latest {
+  std::shared_ptr<const Stored> in_force;
+  double age = 0;
+};
+
 // The world scope, fixed by the registered platform I/O, followed by one mission's private scope.
 // Only the tick thread touches it. Outputs see it read-only, as the Commands of this tick.
 class Blackboard final : public Commands {
@@ -45,14 +57,14 @@ class Blackboard final : public Commands {
   // tick are the last write's.
   [[nodiscard]] Reading read(std::size_t index) const { return slots_.at(index).read(now_); }
   [[nodiscard]] const Value* get(std::string_view key) const override;
+  [[nodiscard]] std::vector<Latest> world_in_order_of_declared_keys() const;
   // Throws std::runtime_error on a value of the wrong type. What it replaces is kept until the next
   // tick, as a node may still read it.
   // `source` is the participant the value came from, none for this one.
   std::shared_ptr<const Stored> write(std::size_t index, Value value,
                                       std::optional<Id> source = std::nullopt);
 
-  // Unsets every command key: nobody commands any more.
-  void release();
+  void release(std::size_t index) { replaced_.push_back(std::move(slots_.at(index).value)); }
 
   // The clock every read and write uses. A tick starts by advancing it.
   // It takes back what the last tick lent, so a reference into a key's value is good for one tick.

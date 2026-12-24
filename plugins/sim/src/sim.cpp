@@ -51,6 +51,7 @@ poseidon::Settings defaults() {
   if (kDives) {
     all.emplace("depth", 0.0);
     all.emplace("max_depth", 100.0);
+    all.emplace("seabed", Value{});
     all.emplace("dive_rate", 0.5);
     all.emplace("rise_rate", 0.0);
   }
@@ -89,7 +90,8 @@ void refuse_out_of_range(const std::string& name, double number) {
   if (name == "yaw" && !marine::is_yaw(number)) {
     throw std::invalid_argument("sim: setting 'yaw' must be in radians, from -2 pi to 2 pi");
   }
-  if ((number < 0 && name != "yaw") || (number > 1 && name == "battery") ||
+  if ((number < 0 && name != "yaw") || (number == 0 && name == "seabed") ||
+      (number > 1 && name == "battery") ||
       (number == 0 && (name == "battery_wh" || name == "max_speed"))) {
     throw std::invalid_argument("sim: setting '" + name + "' is out of range");
   }
@@ -131,6 +133,12 @@ poseidon::Settings merged(const poseidon::Settings& given) {
       std::get<double>(all.at("min_speed")) == 0) {
     throw std::invalid_argument("sim: setting 'rise_rate' needs a 'min_speed' above 0");
   }
+  if (kDives) {
+    const auto seabed = from_value<std::optional<double>>(all.at("seabed"));
+    if (seabed && std::get<double>(all.at("depth")) > *seabed) {
+      throw std::invalid_argument("sim: setting 'depth' is below the 'seabed'");
+    }
+  }
   return all;
 }
 
@@ -145,6 +153,7 @@ class Sim final : public poseidon::Io {
         set_{merged(settings)},
         position_{from_value<LocalPosition2D>(set_.at("start"))},
         depth_{kDives ? num("depth") : 0},
+        seabed_{kDives ? from_value<std::optional<double>>(set_.at("seabed")) : std::nullopt},
         geo_origin_{from_value<std::optional<GeoPosition2D>>(set_.at("geo_origin"))},
         yaw_{marine::wrapped(num("yaw"))},
         battery_{num("battery")} {
@@ -193,7 +202,8 @@ class Sim final : public poseidon::Io {
     }
     if (kDives) {
       const double depth =
-          std::clamp(engaged_ ? wanted("autopilot.depth", 0) : 0, 0.0, num("max_depth"));
+          std::clamp(engaged_ ? wanted("autopilot.depth", 0) : 0, 0.0,
+                     std::min(num("max_depth"), seabed_.value_or(num("max_depth"))));
       const double rise = num("rise_rate");
       if (!steers && rise > 0) {
         depth_ = approach(depth_, 0, rise * step);
@@ -233,6 +243,9 @@ class Sim final : public poseidon::Io {
     }
     if (kDives) {
       ingest_->push("nav.depth", depth_);
+      if (seabed_) {
+        ingest_->push("nav.altitude", *seabed_ - depth_);
+      }
     }
     ingest_->push("nav.yaw", yaw_);
     ingest_->push("nav.speed", std::hypot(north, east));
@@ -247,6 +260,7 @@ class Sim final : public poseidon::Io {
   poseidon::Settings set_;
   LocalPosition2D position_;
   double depth_;
+  std::optional<double> seabed_;
   std::optional<GeoPosition2D> geo_origin_;
   double yaw_;
   double battery_;

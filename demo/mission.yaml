@@ -1,27 +1,31 @@
 # The demo: drive to a waypoint, drift there for four minutes, then survey the leg to a second
 # waypoint with the payload on, surface and loiter beside it.
 # DriftFor and LoiterFor are saved subtrees from the tree library, trees/.
-# PlatformReady comes first: asked every tick, it fails the mission the moment the platform
-# takes control or the battery is down to its reserve. The Core then flies the fallback tree.
+# When the battery is down to 30 %, or a step fails, the vehicle comes home on the surface.
 poseidon: 1
 tree: demo
 root:
-  type: Sequence
-  ports: { memory: false }
+  type: Guard  # around all of it: once the platform takes control, the way home stops too
+  ports: { condition: $autopilot.engaged }
   children:
-    - type: PlatformReady
-      ports: { reserve: 0.3 }
-    - type: Sequence
+    - type: Fallback
       children:
-        - type: LocalMoveToWaypoint
-          ports: { target: { north: 60, east: 40 }, depth: 5, speed: 1.5 }
-        - type: DriftFor
-          ports: { center: { north: 60, east: 40 }, depth: 5, radius: 10, seconds: 240 }
-        - type: Parallel  # the survey leg, which ends with the first child that ends
-          ports: { successes: 1, failures: 1 }
+        - type: GuardAbove
+          ports: { value: $engineering.battery, limit: 0.3 }
           children:
-            - type: RunPayload
-            - type: LocalMoveToWaypoint
-              ports: { target: { north: 15, east: 73 }, depth: 5, speed: 1.5 }
-        - type: LoiterFor
-          ports: { center: { north: 15, east: 85 }, depth: 0, radius: 12, seconds: 420 }
+            - type: Sequence
+              children:
+                - type: LocalMoveToWaypoint
+                  ports: { target: { north: 60, east: 40 }, level: { depth: 5 }, speed: 1.5 }
+                - type: DriftFor
+                  ports: { center: { north: 60, east: 40 }, level: { depth: 5 }, radius: 10, seconds: 240 }
+                - type: Parallel  # the survey leg, which ends with the first child that ends
+                  ports: { successes: 1, failures: 1 }
+                  children:
+                    - type: RunPayload
+                    - type: LocalMoveToWaypoint
+                      ports: { target: { north: 15, east: 73 }, level: { depth: 5 }, speed: 1.5 }
+                - type: LoiterFor
+                  ports: { center: { north: 15, east: 85 }, level: { depth: 0 }, radius: 12, seconds: 420 }
+        - type: LocalMoveToWaypoint  # or else: home
+          ports: { target: { north: 0, east: 0 }, level: { depth: 0 } }
