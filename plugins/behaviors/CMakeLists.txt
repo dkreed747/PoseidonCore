@@ -20,8 +20,7 @@ set_target_properties(poseidon_behaviors_surface PROPERTIES
   LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/surface/behaviors)
 install(TARGETS poseidon_behaviors_surface LIBRARY DESTINATION lib/poseidon/surface)
 
-# These know no depth, so one build of each is for both.
-foreach(name payload battery)
+foreach(name payload battery tag)
   add_library(poseidon_${name} MODULE src/${name}.cpp)
   target_link_libraries(poseidon_${name} PRIVATE Poseidon::marine)
   set_target_properties(poseidon_${name} PROPERTIES
@@ -52,6 +51,13 @@ if(TARGET poseidon_sim)  # in-tree only: the tests fly the simulator under the r
   add_executable(battery_tests tests/battery_test.cpp)
   target_link_libraries(battery_tests PRIVATE Poseidon::marine GTest::gtest_main)
   gtest_discover_tests(battery_tests)
+  add_executable(tag_tests tests/tag_test.cpp)
+  target_compile_definitions(tag_tests PRIVATE
+    PLUGIN_DIR="$<TARGET_FILE_DIR:poseidon_behaviors>" SIM_DIR="$<TARGET_FILE_DIR:poseidon_sim>"
+    STANDARD_DIR="$<TARGET_FILE_DIR:poseidon_standard>")
+  target_link_libraries(tag_tests PRIVATE Poseidon::uuv Poseidon::core_engine GTest::gtest_main)
+  add_dependencies(tag_tests poseidon_behaviors poseidon_tag poseidon_sim poseidon_standard)
+  gtest_discover_tests(tag_tests)
   add_executable(depth_band_tests tests/depth_band_test.cpp)
   target_link_libraries(depth_band_tests PRIVATE Poseidon::uuv GTest::gtest_main)
   gtest_discover_tests(depth_band_tests)
@@ -60,7 +66,7 @@ if(TARGET poseidon_sim)  # in-tree only: the tests fly the simulator under the r
   target_link_libraries(payload_tests PRIVATE Poseidon::marine Poseidon::core_engine GTest::gtest_main)
   gtest_discover_tests(payload_tests)
   # The build's plugin directory for a surface vehicle has these too, as the installed one does.
-  foreach(name payload battery)
+  foreach(name payload battery tag)
     file(CREATE_LINK ${CMAKE_CURRENT_BINARY_DIR}/${name} ${CMAKE_BINARY_DIR}/surface/${name} SYMBOLIC)
   endforeach()
 endif()

@@ -102,4 +102,5 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Water shallower than the `altitude` a leg asks for | The vehicle drives at the surface with one fault in a run, and that counts as there | The leg fails |
 | The height above the seabed is lost, or the seabed is deeper than the vehicle can follow | The leg fails, and says why. The tree decides what then | Hold the last depth, and warn |
 | The simulator's seabed | None unless `seabed` is set, then flat, and it reports `nav.altitude` at any distance | A sensor's range, and a slope |
+| When a target counts as tagged (#172) | Within 10 m over the ground for 3 s, by a report of at most 60 s. All three are ports. The vehicle's depth does not count: a mission gives it to the drive | Only at 5 m depth or deeper, as #172 proposed. `TagContact` then is for an underwater vehicle alone |
 | A vehicle that leaves the radius before it has turned to its `yaw` | It drives back as often as it takes, with one fault in a run that says to widen the radius. A `Timeout` ends it | The leg fails after a number of tries |

@@ -69,6 +69,11 @@ Type                      Ports, with their defaults            Does
 ``LocalLoiter``           The same                              The same, with ``center`` in metres
 ``RunPayload``            ``within`` 5                          Holds the payload on. Never ends. Fails if
                                                                 that is off for ``within`` seconds
+``TagContact``            ``contact``, ``distance`` 10,         Succeeds once the vehicle has been within
+                          ``seconds`` 3, ``oldest`` 60          ``distance`` of a contact for ``seconds``.
+                                                                Fails when the last report is older than
+                                                                ``oldest``. Gives ``place``, where to drive,
+                                                                and ``tagged``, the contact
 ``StaySilent``            ``at_most``                           Sends nothing to the team, for so many
                                                                 seconds at most. Never ends: see :doc:`team`
 ``PlatformReady``         ``reserve`` 0                         Fails when the platform has taken control,
@@ -79,9 +84,10 @@ Type                      Ports, with their defaults            Does
 ``InsideDepthBand``       ``band``                              Fails when the vehicle is shallower or
                                                                 deeper than ``band`` allows. Not on a
                                                                 surface vehicle
+``ContactReported``       ``contact``                           Fails while nobody reports a contact
 ========================  ====================================  ============================================
 
-The last three are checks. Put one first in a ``Sequence`` with ``memory: false``, or it is asked only
+The last four are checks. Put one first in a ``Sequence`` with ``memory: false``, or it is asked only
 once: :doc:`composites` has examples. They fail too when nobody reports what they check. That page
 also has the guards, which ask about any key that is a ``bool`` or a ``float``.
 
