@@ -11,6 +11,7 @@ endif()
 set(cli ${CMAKE_CURRENT_BINARY_DIR}/cli)
 file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${cli}/trees)
 file(COPY_FILE ${demo}/mission.yaml ${cli}/trees/demo.yaml)
+file(COPY ${demo}/guide/alone.yaml DESTINATION ${cli}/trees/alone)
 file(WRITE ${cli}/trees/hop.yaml
   "poseidon: 1\ntree: hop\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 4, east: 0 }, level: { depth: 0 } } }\n")
 file(WRITE ${cli}/trees/slip.yaml

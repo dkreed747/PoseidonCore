@@ -252,9 +252,9 @@ TEST_F(CliTest, GoesOnWithATrackAfterACoreThatWasSilent) {
   EXPECT_EQ(code, 1);
   EXPECT_TRUE(std::regex_match(
       printed, std::regex{"time,nav.depth,tree,node,behavior\n"
-                          "([0-9.]+,[-0-9.e]+,mission,4,LocalMoveToWaypoint\n){2,}"
+                          "([0-9.]+,[-0-9.e]+,mission,5,LocalMoveToWaypoint\n){2,}"
                           "poseidon: the track has a gap: no answer\n"
-                          "([0-9.]+,[-0-9.e]+,mission,4,LocalMoveToWaypoint\n){2,}"}))
+                          "([0-9.]+,[-0-9.e]+,mission,5,LocalMoveToWaypoint\n){2,}"}))
       << printed;
   EXPECT_EQ(
       poseidon("track --every=1"),
@@ -588,18 +588,19 @@ TEST_F(CliTest, WatchesTheFallbackTreeWithoutTheMissionsTypes) {
   EXPECT_NE(after.find("\nnode 1 success\nnode 2 success\n"), std::string::npos) << after;
 }
 
-TEST_F(CliTest, LooksBackAtTheBatteryWithWhichTheDemoFailed) {
+TEST_F(CliTest, LooksBackAtTheBatteryWithWhichAMissionFailed) {
   await("state", "idle");
   EXPECT_EQ(poseidon("failure").second,
             "poseidon: auv1: refused, not found: no mission has failed since this Core started\n");
   core.reset();
+  setenv("POSEIDON_TREES", CLI_DIR "/trees/alone", 1);
   core = std::make_unique<Core>("fault.yaml", CLI_DIR "/core.json5");
   take();
-  EXPECT_EQ(poseidon("start demo --watch").first, 1);
+  EXPECT_EQ(poseidon("start alone --watch").first, 1);
   const std::string all = done("failure");
-  EXPECT_TRUE(all.starts_with("demo revision 1 failed at 20")) << all;
-  EXPECT_NE(all.find(" s  node 4 LocalMoveToWaypoint running\n"
-                     "            target={north: 60.0, east: 40.0}\n"),
+  EXPECT_TRUE(all.starts_with("alone revision 1 failed at 20")) << all;
+  EXPECT_NE(all.find(" s  node 3 LocalMoveToWaypoint running\n"
+                     "            target={north: 200.0, east: 0.0}\n"),
             std::string::npos)
       << all;
   const std::regex last{
@@ -607,12 +608,11 @@ TEST_F(CliTest, LooksBackAtTheBatteryWithWhichTheDemoFailed) {
       "            reserve=0.3\n"
       "            engaged=true  \\(\\$autopilot.engaged\\)\n"
       "            battery=0.29[0-9]+  \\(\\$engineering.battery\\)\n"
-      "   0.0 s  node 4 LocalMoveToWaypoint idle\n"
-      "   0.0 s  node 3 Sequence idle\n"
+      "   0.0 s  node 3 LocalMoveToWaypoint idle\n"
       "   0.0 s  node 1 Sequence failure\n$"};
   EXPECT_TRUE(std::regex_search(all, last)) << all;
   const std::string brief = done("failure --ticks=2");
-  EXPECT_NE(brief.find("\n   0.1 s  node 4 LocalMoveToWaypoint running\n"), std::string::npos)
+  EXPECT_NE(brief.find("\n   0.1 s  node 3 LocalMoveToWaypoint running\n"), std::string::npos)
       << brief;
   EXPECT_TRUE(std::regex_search(brief, last)) << brief;
   const std::string tick = done("failure --ticks=1");
