@@ -1,8 +1,6 @@
 poseidon: 1
 tree: search
 role: scout
-blackboard:
-  target_now: marine.GeoPosition2D
 root:
   type: Guard
   ports: { condition: $autopilot.engaged }
@@ -32,13 +30,5 @@ root:
                           ports: { target: { north: 0, east: 30 }, speed: 3 }
                         - type: LocalMoveToWaypoint
                           ports: { target: { north: 0, east: 0 }, speed: 3 }
-            - type: Parallel
-              ports: { successes: 1, failures: 1 }
-              children:
-                - type: TagContact
-                  ports: { place: $target_now, seconds: 3600 }
-                - type: Repeat
-                  ports: { times: 1000000 }
-                  children:
-                    - type: GlobalMoveToWaypoint
-                      ports: { target: $target_now, radius: 5, speed: 1.5 }
+            - type: ChaseContact
+              ports: { seconds: 3600, radius: 5, speed: 1.5 }

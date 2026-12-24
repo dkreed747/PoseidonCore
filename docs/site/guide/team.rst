@@ -101,11 +101,11 @@ Fly the three of them, a Core each. It takes about three minutes, and draws ``de
 
    docker compose -f demo/compose.yaml run --rm --build scout-and-tag
 
-- **A scout stays with the contact** by a ``TagContact`` that asks for an hour near it. It stops driving
-  once it is within the ``radius`` of its ``GlobalMoveToWaypoint``, until the vessel has moved on.
-- **A robot that loses the contact begins again.** ``TagContact`` fails once the last report is 60 s old, and the
-  ``Retry`` around it goes back to the search, or to the circle.
-- ``TagContact`` and ``ContactReported`` are in :doc:`ports`, under *Going after a contact*.
+- Both chase with one subtree, ``ChaseContact``: see *Going after a contact* in :doc:`ports`.
+- **A scout stays with the contact**, as its chase is done only after an hour near it. It stops driving
+  once it is within ``radius``, until the vessel has moved on.
+- **A robot that loses the contact begins again.** The chase fails once the last report is 60 s old, and the
+  ``Retry`` around it goes back to the search, or to the circle. The chaser gives up after ten minutes.
 
 Test it
 -------

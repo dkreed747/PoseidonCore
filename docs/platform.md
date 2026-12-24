@@ -489,8 +489,9 @@ ports: { contact: $peer.scout.detector.contact }
 ### Going after a contact
 
 `TagContact` works out where a contact is now and says when the vehicle has reached it. It does not drive:
-beside it, a `GlobalMoveToWaypoint` goes to its `place`. This is the chase of `demo/tag.yaml`, in which a torpedo
-searches, tags the target of `demo/tag-platform.yaml` and comes home:
+beside it, a `GlobalMoveToWaypoint` goes to its `place`. `demo/trees/chase_contact.yaml` has the two as the subtree
+`ChaseContact`. In `demo/tag.yaml` a torpedo searches, tags the target of `demo/tag-platform.yaml` with it and
+comes home. Written out, its chase is:
 
 ```yaml
 type: Parallel
@@ -532,18 +533,11 @@ children:
 ### Scout and tag
 
 `demo/scout-and-tag/` puts the parts above together: two surface scouts and an underwater chaser, joined by a
-simulated radio, and one target. `docker compose -f demo/compose.yaml run --rm --build scout-and-tag` flies it.
-
-| File | Is |
-| --- | --- |
-| `search.yaml` | The mission of both scouts, `role: scout`: search an area from where the scout starts, then stay with the contact. It searches again once the last report is 60 s old |
-| `chase.yaml` | The chaser's: circle at 5 m until a scout reports a contact, go after it, tag it, come home. It waits again if the scouts lose the contact, and fails after 10 minutes without a tag |
-| `scout1.yaml`, `scout2.yaml`, `chaser.yaml` | A platform file each. All three have the same `target` |
-| `fly.sh` | Starts the three Cores, saves and starts the missions with the CLI, records a track of each robot, and stops the scouts once the chaser is home |
+simulated radio, and one target. The missions, and the command that flies them, are in `docs/site/guide/team.rst`.
 
 - **The missions name no robot and no link.** Another scout is one more platform file and its name in
   `fly.sh`, and another link changes only `links`.
-- `fly.sh` flies copies of the platform files, with `starts` set to now and a `medium` of its own.
+- `fly.sh` serves the three Cores, flies them with the CLI and records a track of each robot. It takes copies of the platform files, with `starts` set to now and a `medium` of its own.
 - The chaser has a detector too, and its mission does not read it. It is how the test knows where the target
   really was at the tag.
 - The scouts do not hear of the tag, so an operator, here the script, stops them (#174).

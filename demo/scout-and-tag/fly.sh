@@ -37,6 +37,7 @@ says() {
 for robot in "${robots[@]}"; do
   says "$robot" "^serving "
   poseidon --core "$robot" take
+  poseidon --core "$robot" save ../trees/chase_contact.yaml
 done
 for robot in "${robots[@]}"; do
   poseidon --core "$robot" track nav.geo_position detector.contact --every=0.5 >"$out/$robot.csv" &

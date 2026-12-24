@@ -1,8 +1,6 @@
 poseidon: 1
 tree: chase
 role: chaser
-blackboard:
-  target_now: marine.GeoPosition2D
 root:
   type: Guard
   ports: { condition: $autopilot.engaged }
@@ -27,15 +25,7 @@ root:
                               ports: { contact: $peer.scout.detector.contact }
                         - type: LocalLoiter
                           ports: { center: { north: 0, east: 0 }, radius: 20, level: { depth: 5 }, speed: 1.2 }
-                    - type: Parallel
-                      ports: { successes: 1, failures: 1 }
-                      children:
-                        - type: TagContact
-                          ports: { contact: $peer.scout.detector.contact, place: $target_now }
-                        - type: Repeat
-                          ports: { times: 1000000 }
-                          children:
-                            - type: GlobalMoveToWaypoint
-                              ports: { target: $target_now, level: { depth: 5 }, speed: 2.5 }
+                    - type: ChaseContact
+                      ports: { contact: $peer.scout.detector.contact, level: { depth: 5 }, speed: 2.5 }
         - type: LocalMoveToWaypoint
           ports: { target: { north: 0, east: 0 }, level: { depth: 0 }, speed: 2.5 }

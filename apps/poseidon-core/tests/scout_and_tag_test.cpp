@@ -14,6 +14,11 @@
 namespace {
 using marine::GeoPosition2D;
 
+constexpr double kTagDistance = 10;
+constexpr double kTagSeconds = 3;
+constexpr double kMovedBetweenReportAndRow = 3;
+constexpr double kShareOfTimeInSight = 0.9;
+
 struct Row {
   double seconds = 0;
   std::string behavior;
@@ -58,7 +63,8 @@ TEST(ScoutAndTag, AScoutFindsTheTargetAndStaysWithIt) {
     }
     found = true;
     EXPECT_NE(first, rows.begin()) << robot << " had nothing to search for";
-    EXPECT_GT(std::count_if(first, rows.end(), sees), 0.9 * std::distance(first, rows.end()))
+    EXPECT_GT(std::count_if(first, rows.end(), sees),
+              kShareOfTimeInSight * std::distance(first, rows.end()))
         << robot << " lost the target";
   }
   EXPECT_TRUE(found);
@@ -76,11 +82,12 @@ TEST(ScoutAndTag, TheChaserGoesByTheScoutsReportsToWhereTheTargetIs) {
 
   int near = 0;
   for (const Row& row : std::ranges::subrange(chase, home)) {
-    if (row.seconds > home->seconds - 3) {
-      EXPECT_LT(row.to_target.value_or(INFINITY), 13) << "at " << row.seconds << " s";
+    if (row.seconds > home->seconds - kTagSeconds) {
+      EXPECT_LT(row.to_target.value_or(INFINITY), kTagDistance + kMovedBetweenReportAndRow)
+          << "at " << row.seconds << " s";
       ++near;
     }
   }
-  EXPECT_GE(near, 3);
+  EXPECT_GE(near, kTagSeconds);
 }
 }  // namespace
