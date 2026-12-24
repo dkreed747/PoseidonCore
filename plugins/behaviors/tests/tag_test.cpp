@@ -68,6 +68,25 @@ TEST_F(Tag, TagsOnceItHasBeenNearForLongEnoughWithoutABreak) {
   EXPECT_EQ(node.get<Contact>("tagged").id, 7);
 }
 
+TEST_F(Tag, CountsAfreshWhenItRunsAgain) {
+  node.set("contact", Contact{.id = 7, .position = east_of_zero(9)});
+  EXPECT_EQ(node.tick(), Status::Running);
+  EXPECT_EQ(node.tick(2), Status::Running);
+  node.stop();
+  EXPECT_EQ(node.tick(2), Status::Running);
+}
+
+TEST_F(Tag, GivesTheTaggedContactWhereItIsNow) {
+  node.set("contact", Contact{.id = 7, .position = kZero, .course = kEast, .speed = 2});
+  EXPECT_EQ(node.tick(), Status::Running);
+  node.expire("contact");
+  EXPECT_EQ(node.tick(4), Status::Success);
+  const auto tagged = node.get<Contact>("tagged");
+  EXPECT_LT(metres(tagged.position, east_of_zero(8)), 0.3);
+  EXPECT_EQ(tagged.course, kEast);
+  EXPECT_EQ(tagged.speed, 2);
+}
+
 TEST_F(Tag, FailsWithoutAContactAndWhenTheLastReportIsTooOld) {
   node.expire("contact");
   EXPECT_EQ(node.tick(), Status::Failure);

@@ -1,4 +1,3 @@
-# The vehicle behaviors. Builds in-tree and, unchanged, out of tree against the installed SDK.
 cmake_minimum_required(VERSION 3.28)
 project(poseidon_behaviors LANGUAGES CXX)
 
@@ -11,8 +10,6 @@ add_library(poseidon_behaviors MODULE ${sources})
 target_link_libraries(poseidon_behaviors PRIVATE Poseidon::uuv)
 install(TARGETS poseidon_behaviors LIBRARY DESTINATION lib/poseidon/plugins)
 
-# The same behaviors for a surface vehicle, under the same names. So they are in a plugin directory
-# of their own: a Core loads one or the other.
 add_library(poseidon_behaviors_surface MODULE ${sources})
 target_link_libraries(poseidon_behaviors_surface PRIVATE Poseidon::marine)
 target_compile_definitions(poseidon_behaviors_surface PRIVATE POSEIDON_SURFACE)
@@ -29,12 +26,11 @@ foreach(name payload battery tag)
   install(TARGETS poseidon_${name} LIBRARY DESTINATION lib/poseidon/surface)
 endforeach()
 
-# This one is for an underwater vehicle only.
 add_library(poseidon_depth_band MODULE src/depth_band.cpp)
 target_link_libraries(poseidon_depth_band PRIVATE Poseidon::uuv)
 install(TARGETS poseidon_depth_band LIBRARY DESTINATION lib/poseidon/plugins)
 
-if(TARGET poseidon_sim)  # in-tree only: the tests fly the simulator under the real engine
+if(TARGET poseidon_sim)
   add_executable(behaviors_tests tests/behaviors_test.cpp)
   target_compile_definitions(behaviors_tests PRIVATE
     PLUGIN_DIR="$<TARGET_FILE_DIR:poseidon_behaviors>" SIM_DIR="$<TARGET_FILE_DIR:poseidon_sim>"
@@ -61,11 +57,9 @@ if(TARGET poseidon_sim)  # in-tree only: the tests fly the simulator under the r
   add_executable(depth_band_tests tests/depth_band_test.cpp)
   target_link_libraries(depth_band_tests PRIVATE Poseidon::uuv GTest::gtest_main)
   gtest_discover_tests(depth_band_tests)
-  # The plugin's source is compiled into the test, so the test calls its registration directly.
   add_executable(payload_tests tests/payload_test.cpp src/payload.cpp)
   target_link_libraries(payload_tests PRIVATE Poseidon::marine Poseidon::core_engine GTest::gtest_main)
   gtest_discover_tests(payload_tests)
-  # The build's plugin directory for a surface vehicle has these too, as the installed one does.
   foreach(name payload battery tag)
     file(CREATE_LINK ${CMAKE_CURRENT_BINARY_DIR}/${name} ${CMAKE_BINARY_DIR}/surface/${name} SYMBOLIC)
   endforeach()

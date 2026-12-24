@@ -482,8 +482,9 @@ children:
 - Without a contact it fails at once. Wait for one first, with `ContactReported` in a `Retry`, beside a search.
 - It fails when the last report is older than `oldest`. What then, such as to search again, is the tree's to say.
 - It knows no depth. How deep the chase is, is the `level` of the drive.
-- **A tag is as good as the report.** A target that turned since is somewhere else. In twelve simulated chases
-  each, this is how far off the target was at most when it counted as tagged, within 10 m:
+- **A tag is as good as the report.** A target that turned since is somewhere else. This is how far off the target
+  was at most when it counted as tagged, within 10 m. Each cell is twelve chases by a simulated torpedo, at 1 to
+  3 m/s, turning at most 0.1 radians/s, in the current of the demo:
 
 | Target's speed | A report every 10 s | Every 20 s | Every 30 s |
 | --- | --- | --- | --- |

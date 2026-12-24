@@ -112,7 +112,8 @@ class TagContact : public poseidon::Action {
                               Ref{"nav.geo_position"}, on_earth};
   Out<GeoPosition2D> place_{this, "place",
                             "Where the contact is now, by its last report: where to drive"};
-  Out<Contact> tagged_{this, "tagged", "The contact, once it is tagged"};
+  Out<Contact> tagged_{this, "tagged",
+                       "The contact once it is tagged, with its position moved on to now"};
   State<std::optional<Contact>> last_{this};
   State<double> age_{this};
   double looked_ = 0;
