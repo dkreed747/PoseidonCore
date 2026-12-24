@@ -5,7 +5,6 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <utility>
 
 namespace poseidon {
 namespace {
@@ -34,13 +33,12 @@ EscapedLines::~EscapedLines() {
 }
 
 std::streamsize EscapedLines::xsputn(const char* text, std::streamsize size) {
-  const std::string_view added{text, static_cast<std::size_t>(size)};
-  const std::size_t whole = added.rfind('\n') + 1;
   const std::scoped_lock lock{mutex_};
   std::string& line = unfinished_[std::this_thread::get_id()];
-  line += added.substr(0, whole);
-  const bool written = whole == 0 || put(std::exchange(line, {}));
-  line += added.substr(whole);
+  line.append(text, static_cast<std::size_t>(size));
+  const std::size_t whole = line.rfind('\n') + 1;
+  const bool written = whole == 0 || put(std::string_view{line}.substr(0, whole));
+  line.erase(0, whole);
   if (line.empty()) {
     unfinished_.erase(std::this_thread::get_id());
   }

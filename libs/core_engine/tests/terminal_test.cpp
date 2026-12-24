@@ -29,12 +29,12 @@ TEST(EscapedLines, KeepsTheLinesOfTwoThreadsApartOnTwoStreamsOfOneLog) {
   err << std::unitbuf;
   const EscapedLines whole_out{out};
   const EscapedLines whole_err{err};
-  out << "serving " << 1;
+  out << "node 0\nserving " << 1;
   std::thread{[&] {
     err << "link " << 2 << '\n';
     out << "node " << 3 << '\n';
   }}.join();
   out << "/v1\n";
-  EXPECT_EQ(log.str(), "link 2\nnode 3\nserving 1/v1\n");
+  EXPECT_EQ(log.str(), "node 0\nlink 2\nnode 3\nserving 1/v1\n");
 }
 }  // namespace

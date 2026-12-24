@@ -417,7 +417,7 @@ struct Watcher {
     } catch (const std::runtime_error& error) {
       line += std::format(" {}", error.what());
     }
-    std::cout << line << '\n' << std::flush;
+    std::cout << line << '\n';
     next_look = Sampling::Clock::now() + every;
   }
 
@@ -556,7 +556,6 @@ void give(const zenoh::Sample& sample, auto& follower) {
 
 int follow(const Client::Feed& feed, Watcher watcher) {
   while (!watcher.ended) {
-    std::cout << std::flush;
     const zenoh::Sample sample =
         next(feed, watcher.until != Until::Killed, [&watcher] { watcher.look(); });
     give(sample, watcher);
@@ -952,7 +951,7 @@ std::string cells(Values& values) {
 }
 
 void put(const std::string& row) {
-  if (!(std::cout << row << '\n' << std::flush)) {
+  if (!(std::cout << row << '\n')) {
     throw std::runtime_error("cannot write the track");
   }
 }
@@ -1260,7 +1259,7 @@ int start(Cli& cli, Args args) {
   const auto reply = cli.call<msg::StartMissionReply, msg::StartMissionRequest>("execution/start",
                                                                                 request, kCommand);
   const bool flying = reply.outcome() == msg::OUTCOME_NO_EFFECT;
-  cli.say() << args[0] << (flying ? " is already running\n" : " started\n") << std::flush;
+  cli.say() << args[0] << (flying ? " is already running\n" : " started\n");
   watcher.until = flying ? Until::Ended : Until::Started;
   return watched ? follow(feed, std::move(watcher)) : 0;
 }
@@ -1490,7 +1489,7 @@ msg::EditTreeReply edit(Cli& cli, const std::string& name, const OpsFor& ops_for
     for (const std::string& node : reply.assigned()) {
       std::cout << ", new node " << node;
     }
-    std::cout << '\n' << std::flush;
+    std::cout << '\n';
     return reply;
   }
 }

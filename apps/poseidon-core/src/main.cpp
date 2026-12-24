@@ -963,7 +963,7 @@ void serve(const Registry& loaded, const Library& library,
   };
   Mission idle = recover({engine, api, state, settle}, state, left_at, idles);
   state.count_start(start);
-  std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
+  std::cout << "serving poseidon/" << identity.id << "/v1\n";
   FlightClock clock{/*real_time=*/true};
   engine.set_peers(peers_of(links, clock.start()));
   double now = 0;
