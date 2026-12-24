@@ -52,11 +52,20 @@ As built (the page, `apps/poseidon-c2/page`):
 | # | Question | Decision | Instead of |
 | --- | --- | --- | --- |
 | 2g | What it asks for, and when | One round for each robot, every 0.5 s: who it is if its boot is new, the mission if that changed, then every value. What fails is asked again in the next round. A silent robot is asked nothing | A timer for each question, and a retry for each |
-| 2h | A fault that it did not hear | It counts: the summary has the number of faults since boot, the page lists those it heard and says how many are not listed. The mission and who holds control are in every summary, so a lost event changes neither. The sequence numbers are for the live tree (#542) | A check of every sequence number, which also reports what nobody would have seen |
+| 2h | A fault that it did not hear | It counts: the summary has the number of faults since boot, the page lists those it heard and says how many are not listed. The mission and who holds control are in every summary, so a lost event changes neither. The sequence numbers are for the live tree (row 2q) | A check of every sequence number, which also reports what nobody would have seen |
 | 2i | When a stop is confirmed | By its reply, or by a summary in which nothing flies. From then on it is not sent again, for a second stop would end the mission that somebody starts next. After anything else, an error too, it is sent again under its own request ID, for 30 s. Then the page says that the robot may still be moving. An open stop shows beside the button, which stays in view, and in the list of robots | A stop that ends with the first error. One state for every press: the late reply to an old stop confirmed the next one while the robot flew |
 | 2j | How many tabs | Two. A browser holds six connections to one server for all its tabs. Each tab's stream keeps one, and all tabs together have at most two reads open, so two are left for stops: one to a robot that hangs does not hold up the next. A third tab waits until one is closed. The price: while a robot hangs, every second read of the others waits behind it, up to 5 s, and with three hanging a value got 9.8 s old. With stops open to two that hang, the next stop took 1.8 s | No limit: with six tabs a stop never left the browser. Three tabs with three reads each: with one robot hanging, the stop of another took 4.3 s. A stream only for the tab in front, which loses the text of the faults that the others would have heard |
 | 2k | How old a value is | Its age when read, plus the time since. So the values of a robot that went silent grow old on the page | The age as the robot gave it, which stays at 0 s when the robot is gone |
 | 2l | Which robot the page opens on | The one in the address, `#<id>`, where the page puts the chosen one. So a reload stays on it, and it can be stopped even if it was not heard since. Without one: the first by name of those heard in the first 2 s | The first one heard, which put another robot's Stop there at every second open |
+
+The live tree (`live.ts`, `tree.tsx`):
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| 2q | How a status stays right | The page follows the events by their sequence numbers. After a gap, or with a summary that is ahead, it keeps what comes later, asks `execution/state` in its next round, and goes on from there | A read of every status in each round: for a tree of 500 nodes that is all of them twice a second, for the few that changed |
+| 2r | A result that may be old | A node that runs is filled, and one that ended has an outline and the word for its last result. The engine stops a running node in the tick that does not reach it, so what is filled runs now. Any other result stays until the node is asked again, and the page says so | Which nodes each tick visited, on the wire as in `execution/failure`. It would tell an old result from a new one, for a change of `status/events` and more to send in each tick |
+| 2s | The tree itself | Read again when a mission starts or an edit changes its revision, with `catalog/nodes` for the names of what its ports hold. After the values, so a tree that cannot be read holds up none. When the fallback tree flies, that tree shows, and the mission keeps its name above it | The tree in every round |
+| 2t | How it is drawn | React Flow, from left to right, only the nodes in view. A click on a behavior under "Running now" goes to it. The wheel scrolls the page, and Ctrl with the wheel zooms | |
 
 The packaged cpp-httplib is a compiled library, and its header changes the size of its classes with
 the options it was compiled with. Linked without them, it ran out of memory in its first call. So the
@@ -123,8 +132,8 @@ wrong assumptions show before there is much to change.
 | 2 | Its own links and the mesh, so that one station reaches every robot | Once robots pass on values (#190) and commands (#191) |
 
 The builder and the live tree take Groot2 as their reference (**D**). To try in step 1, as defaults:
-MapLibre for the map, whose globe turns into a flat map when zoomed in, map files kept on the
-machine for use at sea, and React Flow for the trees.
+MapLibre for the map, whose globe turns into a flat map when zoomed in, and map files kept on the
+machine for use at sea. React Flow for the trees is in (row 2t).
 
 ## Revisit when
 

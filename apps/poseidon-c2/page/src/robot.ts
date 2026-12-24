@@ -9,6 +9,8 @@ import {
   type KeySpec,
   ListKeysReplySchema,
   ListKeysRequestSchema,
+  ListNodesReplySchema,
+  ListNodesRequestSchema,
   ListTypesReplySchema,
   ListTypesRequestSchema,
   MissionState,
@@ -17,14 +19,17 @@ import {
   StopMissionReplySchema,
   StopMissionRequestSchema,
   type Summary,
+  type TreeDefinition,
   type Value,
 } from "./generated/poseidon/triton/v1/triton_pb";
+import { Live } from "./live";
+import type { Manifests } from "./tree";
 import { type Heard, newId, read, send } from "./triton";
 import type { Types } from "./value";
 
 type Reading = { spec: KeySpec; value?: Value; writtenAt?: number };
 type Fault = { at: Date; node: string; description: string };
-type Mission = { libraryId: number; state: MissionState; name: string; role: string; restartNote: string };
+type Mission = { libraryId: number; state: MissionState; role: string; restartNote: string };
 
 const silentAfterMs = 3000;
 const stopForMs = 30_000;
@@ -41,6 +46,9 @@ export class Robot {
   name = "";
   types: Types = new Map();
   mission?: Mission;
+  missionTree?: TreeDefinition;
+  live = new Live();
+  manifests: Manifests = new Map();
   readings: Reading[] = [];
   faults: Fault[] = [];
   trouble = "";
@@ -48,7 +56,9 @@ export class Robot {
   confirmedAt?: Date;
   stopTrouble = "";
 
+  private fallbackTree?: TreeDefinition;
   private keys: KeySpec[] = [];
+  private treeRead = "";
   private knownBoot?: number;
   private looking = false;
   private openStop?: Uint8Array;
@@ -72,6 +82,11 @@ export class Robot {
     return this.stopping === "sent" || this.stopping === "unconfirmed";
   }
 
+  get tree() {
+    if (this.live.isFallback) return this.fallbackTree;
+    return this.missionTree?.libraryId === this.live.libraryId ? this.missionTree : undefined;
+  }
+
   get faultsNotListed() {
     return Math.max(0, (this.summary?.faultCount ?? 0) - this.faults.length);
   }
@@ -88,12 +103,12 @@ export class Robot {
     if (this.looking || this.silent || !this.summary) return;
     this.looking = true;
     try {
-      const { boot, libraryId, state } = this.summary;
+      const { boot, libraryId, state, latestSequence } = this.summary;
       if (boot !== this.knownBoot) await this.meet(boot);
-      if (libraryId !== this.mission?.libraryId || state !== this.mission.state) {
-        await this.askMission(libraryId, state);
-      }
+      const isKnown = libraryId === this.mission?.libraryId && state === this.mission.state;
+      if (!isKnown || this.live.isBehind(latestSequence)) await this.askMission(boot, libraryId, state);
       await this.readValues();
+      await this.readTrees(boot);
       this.trouble = "";
     } catch (error) {
       this.trouble = reason(error);
@@ -141,6 +156,10 @@ export class Robot {
     this.boot = boot;
     this.summary = undefined;
     this.mission = undefined;
+    this.missionTree = undefined;
+    this.fallbackTree = undefined;
+    this.treeRead = "";
+    this.live = new Live();
     this.faults = [];
   }
 
@@ -152,8 +171,10 @@ export class Robot {
     if (this.flies && !flew && this.stopping === "confirmed") this.endStop("");
   }
 
-  private takeEvents({ boot, events }: ChangeEventBatch) {
+  private takeEvents(batch: ChangeEventBatch) {
+    const { boot, events } = batch;
     this.enter(boot);
+    this.live.hear(batch);
     const faults = events.flatMap(({ event }) =>
       event.case === "fault" ? [{ at: new Date(), ...event.value }] : [],
     );
@@ -168,12 +189,31 @@ export class Robot {
     this.knownBoot = boot;
   }
 
-  private async askMission(libraryId: number, state: MissionState) {
-    const { role, restartNote } = await read(this.id, GetMissionStateRequestSchema, GetMissionStateReplySchema);
-    const tree = libraryId
-      ? (await read(this.id, GetTreeRequestSchema, GetTreeReplySchema, { libraryId })).tree
-      : undefined;
-    this.mission = { libraryId, state, name: tree?.name ?? "", role, restartNote };
+  private async askMission(boot: number, libraryId: number, state: MissionState) {
+    const reply = await read(this.id, GetMissionStateRequestSchema, GetMissionStateReplySchema);
+    if (reply.summary?.boot !== boot || boot !== this.boot) return;
+    this.mission = { libraryId, state, role: reply.role, restartNote: reply.restartNote };
+    this.live.catchUp(reply);
+  }
+
+  private async readTrees(boot: number) {
+    const { libraryId, revision, isFallback } = this.live;
+    const wanted = `${libraryId} ${revision}`;
+    const missesMission = libraryId !== 0 && wanted !== this.treeRead;
+    const missesFallback = isFallback && !this.fallbackTree;
+    if (!missesMission && !missesFallback) return;
+    const { nodes } = await read(this.id, ListNodesRequestSchema, ListNodesReplySchema);
+    const mission = missesMission ? await this.readTree({ libraryId }) : this.missionTree;
+    const fallback = missesFallback ? await this.readTree({ fallback: true }) : this.fallbackTree;
+    if (boot !== this.boot) return;
+    this.manifests = new Map(nodes.map((node) => [node.type, node]));
+    this.missionTree = mission;
+    this.fallbackTree = fallback;
+    this.treeRead = wanted;
+  }
+
+  private async readTree(which: { libraryId: number } | { fallback: true }) {
+    return (await read(this.id, GetTreeRequestSchema, GetTreeReplySchema, which)).tree;
   }
 
   private async readValues() {

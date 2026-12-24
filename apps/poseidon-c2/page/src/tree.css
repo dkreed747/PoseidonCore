@@ -1,0 +1,89 @@
+.tree {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+.tree .drawing {
+  height: clamp(240px, 45vh, 560px);
+  border: 1px solid var(--rule);
+}
+.running-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0 8px;
+}
+.running-now button {
+  min-height: 32px;
+  padding: 2px 10px;
+  background: none;
+  border: 2px solid var(--blue);
+  border-radius: 4px;
+}
+.legend {
+  padding-top: 4px;
+  color: var(--soft);
+}
+
+.card {
+  width: 190px;
+  height: 44px;
+  padding: 3px 8px;
+  overflow: hidden;
+  background: var(--paper);
+  border: 1px solid var(--soft);
+  border-radius: 4px;
+  font-size: 14px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.card b,
+.card small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card em {
+  font-style: normal;
+  font-weight: 700;
+}
+.card.running {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: var(--paper);
+}
+.card.success {
+  border: 2px solid var(--green);
+}
+.card.failure {
+  border: 2px dashed var(--magenta);
+}
+.tree .react-flow__handle {
+  visibility: hidden;
+}
+.tree .react-flow__edge-path {
+  stroke: var(--rule);
+  stroke-width: 1.5;
+}
+.tree .react-flow__edge-path.running {
+  stroke: var(--blue);
+  stroke-width: 4;
+}
+.tree .react-flow__edge-path.success {
+  stroke: var(--green);
+}
+.tree .react-flow__edge-path.failure {
+  stroke: var(--magenta);
+  stroke-dasharray: 4;
+}
+.tree .react-flow__controls-button {
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--soft);
+}
+.tree .react-flow__attribution {
+  background: none;
+}
+.old .drawing {
+  opacity: 0.55;
+}

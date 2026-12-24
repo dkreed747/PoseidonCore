@@ -1,6 +1,7 @@
 import { Component, type ReactNode } from "react";
 import { KeyRole, Lease, MissionState } from "./generated/poseidon/triton/v1/triton_pb";
 import type { Robot } from "./robot";
+import { TreeView } from "./tree";
 import { toText } from "./value";
 
 function age(ms: number) {
@@ -12,9 +13,9 @@ function age(ms: number) {
 const clock = (at: Date) => at.toLocaleTimeString();
 const lastHeard = ({ heardAt }: Robot) => (heardAt ? clock(heardAt) : "this page was opened");
 
-function missionLine({ summary, mission }: Robot) {
+function missionLine({ summary, missionTree }: Robot) {
   if (!summary) return "";
-  const name = mission?.libraryId === summary.libraryId ? mission.name : "";
+  const name = missionTree?.libraryId === summary.libraryId ? missionTree.name : "";
   const words = `${name} ${MissionState[summary.state]?.toLowerCase() ?? `is in state ${summary.state}, which this page does not know`}`.trim();
   return summary.fallbackActive ? `${words}, the fallback tree is flying` : words;
 }
@@ -55,7 +56,7 @@ function Notices({ robot }: { robot: Robot }) {
       {robot.silent ? (
         <p className="alarm">Not heard since {lastHeard(robot)}.{robot.summary && " What is below is the last that it said."}</p>
       ) : (
-        robot.trouble && <p className="alarm">The values are not up to date: {robot.trouble}</p>
+        robot.trouble && <p className="alarm">Not all of what is below is up to date: {robot.trouble}</p>
       )}
       {robot.restartedAt && <p>The Core restarted at {clock(robot.restartedAt)}.</p>}
       {restartNote && <p>{restartNote}</p>}
@@ -78,6 +79,29 @@ function Faults({ robot }: { robot: Robot }) {
       {robot.faultsNotListed > 0 && (
         <p>{robot.faultsNotListed} not listed: this page did not hear them, or they are older. The Core's log has them.</p>
       )}
+    </section>
+  );
+}
+
+function LiveTree({ robot }: { robot: Robot }) {
+  const { tree, live, manifests, types } = robot;
+  if (!tree?.root) return null;
+  return (
+    <section className={robot.silent || robot.trouble ? "tree old" : "tree"}>
+      <h3>
+        {live.isFallback ? `The fallback tree, ${tree.name}` : `The mission tree, ${tree.name}`}
+        {!robot.flies && ", as it was when it ended"}
+      </h3>
+      <TreeView
+        key={live.isFallback ? "fallback" : live.libraryId}
+        root={tree.root}
+        manifests={manifests}
+        types={types}
+        statuses={live.statuses}
+      />
+      <p className="legend">
+        A filled node runs now. An outlined one shows how it last ended, which may be long ago.
+      </p>
     </section>
   );
 }
@@ -143,6 +167,9 @@ export function Panel({ robot, connected }: { robot: Robot; connected: boolean }
       </header>
       <Drawn>
         <Notices robot={robot} />
+        <Drawn>
+          <LiveTree robot={robot} />
+        </Drawn>
         <div className="details">
           <Values robot={robot} />
           <Faults robot={robot} />

@@ -6,6 +6,7 @@
   --rule: light-dark(#d8d2bd, #34424a);
   --magenta: light-dark(#a81f74, #ef7fc0);
   --blue: light-dark(#1d5f8a, #7fc0e6);
+  --green: light-dark(#2f6b3a, #8fce9b);
 }
 * {
   box-sizing: border-box;

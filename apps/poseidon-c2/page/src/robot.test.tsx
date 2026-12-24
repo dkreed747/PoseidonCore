@@ -7,11 +7,17 @@ import {
   GetMissionStateReplySchema,
   GetTreeReplySchema,
   ListKeysReplySchema,
+  ListNodesReplySchema,
   ListTypesReplySchema,
+  GetTreeRequestSchema,
+  MissionCause,
+  MissionChangedSchema,
   MissionState,
+  NodeStatus,
   ReadKeysReplySchema,
   StopMissionReplySchema,
   StopMissionRequestSchema,
+  type Summary,
   SummarySchema,
 } from "./generated/poseidon/triton/v1/triton_pb";
 import { Drawn, headline, Panel } from "./panel";
@@ -31,8 +37,21 @@ const valueOf = (boot: number, value: number) =>
     boot,
     values: [{ key: "example.level", value: { kind: { case: "floatValue", value } }, ageMs: 200n }],
   });
-const hearSummary = (fields: MessageInitShape<typeof SummarySchema> = {}) =>
-  robot.hear({ summary: create(SummarySchema, { boot: 7, libraryId: 1, state: MissionState.RUNNING, ...fields }) });
+const summaryOf = (fields: Partial<Summary> = {}) => ({
+  ...create(SummarySchema, { boot: 7, libraryId: 1, revision: 1, state: MissionState.RUNNING }),
+  ...fields,
+});
+const hearSummary = (fields?: Partial<Summary>) => robot.hear({ summary: summaryOf(fields) });
+const hearMission = (firstSequence: bigint, fields: MessageInitShape<typeof MissionChangedSchema>) =>
+  robot.hear({
+    events: create(ChangeEventBatchSchema, {
+      boot: 7,
+      firstSequence,
+      events: [{ event: { case: "mission", value: create(MissionChangedSchema, fields) } }],
+    }),
+  });
+const treeOf = (name: string, libraryId = 1, revision = 1) =>
+  reply(GetTreeReplySchema, { tree: { name, libraryId, revision, root: { type: "example.Fly", path: "1" } } });
 const hearFault = (description: string, boot = 7) =>
   robot.hear({
     events: create(ChangeEventBatchSchema, {
@@ -57,8 +76,9 @@ beforeEach(async () => {
     "catalog/identity": reply(GetIdentityReplySchema, { participantName: "auv1" }),
     "catalog/types": reply(ListTypesReplySchema, {}),
     "catalog/keys": reply(ListKeysReplySchema, { keys: [{ name: "example.level" }] }),
-    "execution/state": reply(GetMissionStateReplySchema, { role: "scout" }),
-    "tree/get": reply(GetTreeReplySchema, { tree: { name: "patrol" } }),
+    "execution/state": reply(GetMissionStateReplySchema, { summary: summaryOf(), role: "scout" }),
+    "catalog/nodes": reply(ListNodesReplySchema, {}),
+    "tree/get": treeOf("patrol"),
     "blackboard/read": valueOf(7, 2),
   };
   vi.stubGlobal("fetch", async (url: string, { body }: { body: Uint8Array }) => {
@@ -95,9 +115,64 @@ test("only the values are asked again while the same mission goes on", async () 
 test("another mission is never shown under the name of the last", async () => {
   hearSummary({ libraryId: 2 });
   expect(headline(robot)).toBe("running");
-  answers["tree/get"] = reply(GetTreeReplySchema, { tree: { name: "return" } });
+  answers["execution/state"] = reply(GetMissionStateReplySchema, { summary: summaryOf({ libraryId: 2 }) });
+  answers["tree/get"] = treeOf("return", 2);
   await robot.look();
   expect(headline(robot)).toBe("return running");
+});
+
+test("the tree of a mission shows, and is read again only once an edit has changed it", async () => {
+  expect(shown()).toContain("The mission tree, patrol");
+  await robot.look();
+  expect(timesAsked("tree/get")).toBe(1);
+  hearMission(1n, { state: MissionState.RUNNING, libraryId: 1, revision: 2, cause: MissionCause.EDITED });
+  answers["tree/get"] = treeOf("patrol", 1, 2);
+  await robot.look();
+  expect(robot.tree?.revision).toBe(2);
+  expect(timesAsked("tree/get")).toBe(2);
+  expect(timesAsked("execution/state")).toBe(1);
+});
+
+test("the fallback tree takes the place of the mission's, whose name stays", async () => {
+  hearMission(1n, { state: MissionState.FAILED, libraryId: 1, revision: 1, cause: MissionCause.FALLBACK });
+  hearSummary({ state: MissionState.FAILED, fallbackActive: true, latestSequence: 1n });
+  expect(robot.tree).toBeUndefined();
+  answers["execution/state"] = reply(GetMissionStateReplySchema, {
+    summary: summaryOf({ state: MissionState.FAILED, latestSequence: 1n }),
+    nodesOfFallback: true,
+  });
+  answers["tree/get"] = treeOf("surface", 0, 0);
+  await robot.look();
+  expect(shown()).toContain("patrol failed, the fallback tree is flying");
+  expect(shown()).toContain("The fallback tree, surface");
+  const [mission, fallback] = asked
+    .filter(({ operation }) => operation === "tree/get")
+    .map(({ body }) => fromBinary(GetTreeRequestSchema, body));
+  expect(mission).toMatchObject({ libraryId: 1, fallback: false });
+  expect(fallback).toMatchObject({ fallback: true });
+});
+
+test("events that were lost are made up for with the state of the mission", async () => {
+  hearSummary({ latestSequence: 5n });
+  answers["execution/state"] = reply(GetMissionStateReplySchema, {
+    summary: summaryOf({ latestSequence: 5n }),
+    nodes: [{ node: "1", status: NodeStatus.RUNNING }],
+  });
+  await robot.look();
+  expect(robot.live.statuses.get("1")).toBe(NodeStatus.RUNNING);
+  await robot.look();
+  expect(timesAsked("execution/state")).toBe(2);
+});
+
+test("a tree that cannot be read holds up no value", async () => {
+  hearSummary({ libraryId: 2 });
+  answers["execution/state"] = reply(GetMissionStateReplySchema, { summary: summaryOf({ libraryId: 2 }) });
+  answers["tree/get"] = noAnswer;
+  answers["blackboard/read"] = valueOf(7, 3);
+  await robot.look();
+  expect(shown()).toContain("example.level 3.0");
+  expect(shown()).toContain("Not all of what is below is up to date");
+  expect(shown()).not.toContain("mission tree");
 });
 
 test("a fault that is heard is listed, and one that is missed is counted", () => {
@@ -125,7 +200,10 @@ test("a silent robot is asked nothing, says so, and its values grow old", async 
 test("after a restart of the Core everything is asked again, and the restart shows", async () => {
   hearFault("before the restart");
   answers["blackboard/read"] = valueOf(8, 5);
-  answers["execution/state"] = reply(GetMissionStateReplySchema, { restartNote: "patrol goes on" });
+  answers["execution/state"] = reply(GetMissionStateReplySchema, {
+    summary: summaryOf({ boot: 8 }),
+    restartNote: "patrol goes on",
+  });
   hearSummary({ boot: 8 });
   await robot.look();
   expect(timesAsked("catalog/keys")).toBe(2);
@@ -138,7 +216,7 @@ test("after a restart of the Core everything is asked again, and the restart sho
 test("a read that fails shows, and is tried again", async () => {
   answers["blackboard/read"] = noAnswer;
   await robot.look();
-  expect(shown()).toContain("The values are not up to date: the robot does not answer");
+  expect(shown()).toContain("Not all of what is below is up to date: the robot does not answer");
   answers["blackboard/read"] = valueOf(7, 3);
   await robot.look();
   expect(shown()).toContain("example.level 3.0");
