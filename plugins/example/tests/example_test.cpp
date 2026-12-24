@@ -29,7 +29,7 @@ struct ExamplePlugin : testing::Test {
     Engine engine{registry, [this](double /*now*/, const std::vector<Event>& events) {
                     for (const Event& event : events) {
                       if (const auto* written = std::get_if<KeyWritten>(&event)) {
-                        margin = std::get<double>(*written->value);
+                        margin = written->value->as<double>();
                       }
                     }
                   }};

@@ -32,6 +32,7 @@
 #include <variant>
 #include <vector>
 
+#include "poseidon/core/engine/columns.hpp"
 #include "poseidon/core/engine/terminal.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/yaml.hpp"
@@ -132,7 +133,21 @@ struct Cli {
   template <class Reply, class Request>
   Reply call(const std::string& operation, const Request& request = {},
              std::chrono::milliseconds timeout = kEdit, bool hold_on = false) {
-    auto reply = client.call<Reply>(core() + operation, request, timeout, hold_on);
+    return accepted(client.call<Reply>(core() + operation, request, timeout, hold_on));
+  }
+  template <class Reply, class Request>
+  Reply call_once(const std::string& operation, Request request) {
+    *request.mutable_header() = client.header();
+    const auto answers =
+        client.get(core() + operation, request.SerializeAsString(), std::chrono::seconds{1});
+    Reply reply;
+    if (answers.empty() || !answers.front().ok || !reply.ParseFromString(answers.front().payload)) {
+      throw std::runtime_error("no answer");
+    }
+    return accepted(std::move(reply));
+  }
+  template <class Reply>
+  [[nodiscard]] Reply accepted(Reply reply) const {
     if (reply.header().code() != msg::RESULT_CODE_OK && reply.header().code() != allowed) {
       throw std::runtime_error(
           std::format("refused, {}: {}", word(reply.header().code()), reply.header().message()));
@@ -230,9 +245,10 @@ std::string named(const std::string& path, const Types& types) {
 void print(const msg::NodeStatusChanged& node, const Types& types) {
   std::cout << std::format("node {} {}\n", named(node.node(), types), word(node.status()));
 }
-zenoh::Sample next(const Client::Feed& feed, bool to_the_end) {
+zenoh::Sample next(const Client::Feed& feed, bool to_the_end, const auto& between) {
   const auto silent = std::chrono::steady_clock::now() + std::chrono::seconds{5};
   for (;;) {
+    between();
     auto got = feed.handler().try_recv();
     if (std::holds_alternative<zenoh::Sample>(got)) {
       return std::get<zenoh::Sample>(std::move(got));
@@ -274,7 +290,113 @@ void keep_control(const Cli& cli, const msg::Summary& now) {
                                std::chrono::seconds{1});
 }
 
+struct Sampling {
+  explicit Sampling(Args args) {
+    constexpr std::string_view kEvery = "--every=";
+    for (const std::string& arg : args) {
+      if (!arg.starts_with("--")) {
+        keys.push_back(arg);
+        continue;
+      }
+      const double seconds =
+          arg.starts_with(kEvery) ? number<double>(arg.substr(kEvery.size())).value_or(0) : 0;
+      const bool fits = seconds >= 0.1 && seconds <= 3600;
+      if (!fits) {
+        throw std::runtime_error("'" + arg +
+                                 "' is not --every=<seconds>, with a number from 0.1 to 3600");
+      }
+      every = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>{seconds});
+    }
+  }
+  using Clock = std::chrono::steady_clock;
+  Clock::duration every = std::chrono::seconds{1};
+  std::vector<std::string> keys;
+};
+
+std::string age(const msg::KeyValue& sent) {
+  return std::format("{:.1f} s old", static_cast<double>(sent.age_ms()) / 1000);
+}
+
+std::expected<Value, std::string> value_of(const msg::KeyValue& sent, const Type& type) {
+  return poseidon::triton::from_wire(sent.value(), type).and_then([&type](const Value& value) {
+    return coerce(value, type);
+  });
+}
+
+struct Values {
+  Values(Cli& core, const std::vector<std::string>& names) : cli{&core} {
+    request.mutable_keys()->Assign(names.begin(), names.end());
+    learn();
+  }
+  void learn() {
+    const auto known = poseidon::triton::from_wire(
+        cli->call<msg::ListTypesReply, msg::ListTypesRequest>("catalog/types").types());
+    listed = cli->call<msg::ListKeysReply, msg::ListKeysRequest>("catalog/keys");
+    types.clear();
+    for (const msg::KeySpec& key : listed.keys()) {
+      if (auto type = poseidon::triton::from_wire(key.type(), known)) {
+        types.emplace(key.name(), *std::move(type));
+      }
+    }
+    for (const std::string& name : request.keys()) {
+      std::ignore = type(name);
+    }
+  }
+  [[nodiscard]] const Type& type(const std::string& key) const {
+    const auto found = types.find(key);
+    if (found == types.end()) {
+      throw std::runtime_error("no key '" + key + "'. `poseidon keys` lists them");
+    }
+    return found->second;
+  }
+  msg::ReadKeysReply now() {
+    auto reply = cli->call_once<msg::ReadKeysReply>("blackboard/read", request);
+    if (boot != reply.boot()) {
+      learn();
+      boot = reply.boot();
+    }
+    return reply;
+  }
+  [[nodiscard]] std::optional<Value> value(const msg::KeyValue& sent) const {
+    if (!sent.has_value()) {
+      return std::nullopt;
+    }
+    auto read = value_of(sent, type(sent.key()));
+    if (!read) {
+      throw std::runtime_error("key '" + sent.key() + "' " + read.error());
+    }
+    return *std::move(read);
+  }
+
+  Cli* cli;
+  msg::ReadKeysRequest request;
+  msg::ListKeysReply listed;
+  std::map<std::string, Type> types;
+  std::uint32_t boot = 0;
+};
+
 struct Watcher {
+  void look() {
+    if (!values || Sampling::Clock::now() < next_look) {
+      return;
+    }
+    std::string line = "values:";
+    try {
+      const msg::ReadKeysReply now = values->now();
+      for (const msg::KeyValue& sent : now.values()) {
+        const auto value = values->value(sent);
+        line += std::format(" {}={}", sent.key(), value ? to_text(*value) : "?");
+        if (sent.age_ms() > 1000) {
+          line += std::format(" ({})", age(sent));
+        }
+      }
+    } catch (const std::runtime_error& error) {
+      line += std::format(" {}", error.what());
+    }
+    std::cout << line << '\n' << std::flush;
+    next_look = Sampling::Clock::now() + every;
+  }
+
   void catch_up() {
     try {
       names = cli->names();
@@ -389,22 +511,30 @@ struct Watcher {
   bool behind = false;
   std::string last;
   std::optional<msg::MissionState> ended;
+  std::optional<Values> values;
+  Sampling::Clock::duration every{};
+  Sampling::Clock::time_point next_look;
 };
+
+void give(const zenoh::Sample& sample, auto& follower) {
+  const std::string payload = sample.get_payload().as_string();
+  msg::Summary summary;
+  msg::ChangeEventBatch batch;
+  if (!sample.get_keyexpr().as_string_view().ends_with("events")) {
+    if (summary.ParseFromString(payload)) {
+      follower.take(std::move(summary));
+    }
+  } else if (batch.ParseFromString(payload) && batch.events_size() > 0) {
+    follower.take(batch);
+  }
+}
 
 int follow(const Client::Feed& feed, Watcher watcher) {
   while (!watcher.ended) {
     std::cout << std::flush;
-    const zenoh::Sample sample = next(feed, watcher.until != Until::Killed);
-    const std::string payload = sample.get_payload().as_string();
-    msg::Summary summary;
-    msg::ChangeEventBatch batch;
-    if (!sample.get_keyexpr().as_string_view().ends_with("events")) {
-      if (summary.ParseFromString(payload)) {
-        watcher.take(std::move(summary));
-      }
-    } else if (batch.ParseFromString(payload) && batch.events_size() > 0) {
-      watcher.take(batch);
-    }
+    const zenoh::Sample sample =
+        next(feed, watcher.until != Until::Killed, [&watcher] { watcher.look(); });
+    give(sample, watcher);
   }
   return watcher.ended == msg::MISSION_STATE_SUCCEEDED ? 0 : 1;
 }
@@ -447,6 +577,11 @@ struct Catalog {
       return std::unexpected{"port '" + port + "' is of a type `poseidon types` does not list"};
     }
     return *type;
+  }
+
+  [[nodiscard]] const msg::NodeManifest* node(const std::string& type) const {
+    const auto made = std::ranges::find(nodes.nodes(), type, &msg::NodeManifest::type);
+    return made == nodes.nodes().end() ? nullptr : &*made;
   }
 
   poseidon::TypeTable types;
@@ -680,13 +815,175 @@ int state(Cli& cli, Args /*args*/) {
   return 0;
 }
 
-int watch(Cli& cli, Args /*args*/) {
+int watch(Cli& cli, Args args) {
+  Sampling sampling{args};
   const Client::Feed feed = cli.client.subscribe(cli.core() + "status/*");
   Watcher watcher;
   watcher.cli = &cli;
   watcher.behind = true;
+  if (!sampling.keys.empty()) {
+    watcher.values.emplace(cli, sampling.keys);
+    watcher.every = sampling.every;
+  }
   watcher.catch_up();
   return follow(feed, std::move(watcher));
+}
+
+int keys(Cli& cli, Args /*args*/) {
+  const Values vehicle{cli, {}};
+  for (const msg::KeySpec& key : vehicle.listed.keys()) {
+    const auto type = vehicle.types.find(key.name());
+    std::cout << std::format("{} {} {}  {}\n", word(key.role()), key.name(),
+                             type == vehicle.types.end() ? "?" : type_name(type->second),
+                             key.description());
+  }
+  return 0;
+}
+
+int read(Cli& cli, Args args) {
+  const Values values{cli, {args.begin(), args.end()}};
+  const auto now = cli.call<msg::ReadKeysReply>("blackboard/read", values.request, kCommand);
+  for (const msg::KeyValue& sent : now.values()) {
+    const auto value = values.value(sent);
+    if (value) {
+      std::cout << std::format("{}={}  {}\n", sent.key(), to_text(*value), age(sent));
+    } else {
+      std::cout << sent.key() << " has no value"
+                << (sent.has_age_ms() ? ": the last is " + age(sent) : "") << '\n';
+    }
+  }
+  return 0;
+}
+
+struct Flown {
+  void take(const msg::ChangeEventBatch& batch) {
+    for (const msg::ChangeEvent& event : batch.events()) {
+      if (event.has_mission() && !over) {
+        take(event.mission(), batch.boot());
+      }
+    }
+  }
+  void take(const msg::MissionChanged& mission, std::uint32_t boot) {
+    if (mission.cause() == msg::MISSION_CAUSE_EDITED) {
+      return;
+    }
+    if (mission.state() == msg::MISSION_STATE_RUNNING) {
+      over = begun_in.has_value();
+      begun_in = begun_in.value_or(boot);
+    } else if (begun_in) {
+      outcome = mission.state();
+      over = outcome != msg::MISSION_STATE_FAILED;
+    }
+  }
+  void take(const msg::Summary& now) {
+    const bool running = now.state() == msg::MISSION_STATE_RUNNING;
+    const bool flies = running || now.fallback_active();
+    if (over || (!flies && !begun_in)) {
+      return;
+    }
+    begun_in = begun_in.value_or(now.boot());
+    if (!flies) {
+      outcome = now.state();
+    }
+    over = !flies || (running && begun_in != now.boot());
+  }
+  const std::string& behavior_in(Cli& cli, const msg::Summary& now) {
+    const bool fallback = now.fallback_active();
+    const std::tuple tree{fallback, now.library_id(), now.revision()};
+    if (typed != tree) {
+      types.clear();
+      if (!fallback) {
+        add_types(get(cli, now.library_id()).root(), "", types);
+      }
+      typed = tree;
+    }
+    if (const std::string& node = now.active_node(); !node.empty()) {
+      const auto type = types.find(node);
+      behavior =
+          std::format("{},{},{}", fallback ? "fallback" : "mission", node,
+                      type == types.end() ? "" : type->second.substr(type->second.rfind('/') + 1));
+    }
+    return behavior;
+  }
+
+  std::optional<std::uint32_t> begun_in;
+  bool over = false;
+  msg::MissionState outcome = msg::MISSION_STATE_UNSPECIFIED;
+  std::optional<std::tuple<bool, std::uint32_t, std::uint32_t>> typed;
+  Types types;
+  std::string behavior = ",,";
+};
+
+void take_all(const Client::Feed& feed, Flown& flown) {
+  for (auto got = feed.handler().try_recv(); std::holds_alternative<zenoh::Sample>(got);
+       got = feed.handler().try_recv()) {
+    give(std::get<zenoh::Sample>(got), flown);
+  }
+}
+
+std::string cells(Values& values) {
+  std::string all;
+  const msg::ReadKeysReply now = values.now();
+  for (const msg::KeyValue& sent : now.values()) {
+    const auto value = values.value(sent);
+    all += poseidon::csv_cells_after_comma(values.type(sent.key()), value ? &*value : nullptr);
+  }
+  return all;
+}
+
+void put(const std::string& row) {
+  if (!(std::cout << row << '\n' << std::flush)) {
+    throw std::runtime_error("cannot write the track");
+  }
+}
+
+int track(Cli& cli, Args args) {
+  using Clock = Sampling::Clock;
+  const Sampling sampling{args};
+  if (sampling.keys.empty()) {
+    throw std::runtime_error("a track needs a key. `poseidon keys` lists them");
+  }
+  const Client::Feed feed = cli.client.subscribe(cli.core() + "status/*");
+  Values values{cli, sampling.keys};
+  std::string columns;
+  for (const std::string& key : sampling.keys) {
+    columns += poseidon::csv_columns_after_comma(key, values.type(key));
+  }
+  put("time" + columns + ",tree,node,behavior");
+  Flown flown;
+  while (!flown.begun_in) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    take_all(feed, flown);
+  }
+  const auto begin = Clock::now();
+  std::string trouble;
+  for (auto next = begin; !flown.over; take_all(feed, flown)) {
+    if (Clock::now() < next) {
+      std::this_thread::sleep_for(std::chrono::milliseconds{20});
+      continue;
+    }
+    const std::chrono::duration<double> time = Clock::now() - begin;
+    next = std::max(next + sampling.every, Clock::now());
+    std::string row;
+    try {
+      const auto state = cli.call_once<msg::GetMissionStateReply>("execution/state",
+                                                                  msg::GetMissionStateRequest{});
+      take_all(feed, flown);
+      flown.take(state.summary());
+      row = std::format("{:.2f}{},{}", time.count(), cells(values),
+                        flown.behavior_in(cli, state.summary()));
+      trouble.clear();
+    } catch (const std::runtime_error& error) {
+      if (std::exchange(trouble, error.what()) != error.what()) {
+        std::cerr << "poseidon: the track has a gap: " << error.what() << '\n';
+      }
+    }
+    take_all(feed, flown);
+    if (!row.empty() && !flown.over) {
+      put(row);
+    }
+  }
+  return flown.outcome == msg::MISSION_STATE_SUCCEEDED ? 0 : 1;
 }
 
 std::string hint(std::string_view text, const Type& type, std::string_view port) {
@@ -844,6 +1141,162 @@ int tree(Cli& cli, Args args) {
   return 0;
 }
 
+struct FailurePrinter {
+  FailurePrinter(Cli& cli, const msg::GetFailureReply& reply) : catalog{cli} {
+    for (const msg::KeySpec& key : reply.keys()) {
+      if (auto type = poseidon::triton::from_wire(key.type(), catalog.types)) {
+        key_types.emplace(key.name(), *std::move(type));
+      }
+    }
+  }
+
+  void print(const msg::RecordedTick& tick) {
+    before_failure_ms = tick.before_failure_ms();
+    if (tick.has_root()) {
+      if (!first) {
+        say("the mission was edited");
+      }
+      depth_first.clear();
+      index(tick.root());
+      Types before = std::exchange(types, {});
+      add_types(tick.root(), "", types);
+      types.merge(before);
+    }
+    for (const msg::RecordedChange& change : tick.changes()) {
+      if (change.has_value()) {
+        learn(change.value());
+      } else if (change.has_fault()) {
+        const std::string& node = change.fault().node();
+        say(std::format("fault{}: {}", node.empty() ? "" : " at node " + named(node, types),
+                        change.fault().description()));
+      } else if (const msg::NodeStatusChanged& node = change.node();
+                 !first || reached(node.node(), tick)) {
+        say(std::format("node {} {}", named(node.node(), types), word(node.status())));
+        if (node.status() != msg::NODE_STATUS_IDLE) {
+          print_ports(node.node());
+        }
+      }
+    }
+    first = false;
+  }
+
+ private:
+  void learn(msg::KeyValue value) {
+    if (value.has_age_ms()) {
+      value.set_age_ms(value.age_ms() + before_failure_ms);
+    }
+    aged_until_the_failure.insert_or_assign(value.key(), value);
+  }
+
+  void index(const msg::NodeDefinition& node) {
+    depth_first.push_back(&node);
+    for (const msg::NodeDefinition& child : node.children()) {
+      index(child);
+    }
+  }
+
+  [[nodiscard]] auto find(const std::string& path) const {
+    return std::ranges::find(depth_first, path, &msg::NodeDefinition::path);
+  }
+
+  [[nodiscard]] bool reached(const std::string& path, const msg::RecordedTick& tick) const {
+    const std::string& visited = tick.visited();
+    const auto place = static_cast<std::size_t>(find(path) - depth_first.begin());
+    return place / 8 < visited.size() &&
+           ((static_cast<unsigned char>(visited[place / 8]) >> (place % 8)) & 1U) != 0;
+  }
+
+  void say(const std::string& what) const {
+    std::cout << std::format("{:6.1f} s  {}\n", static_cast<double>(before_failure_ms) / 1000,
+                             what);
+  }
+
+  void print_ports(const std::string& path) const {
+    const auto found = find(path);
+    const msg::NodeManifest* made =
+        found == depth_first.end() ? nullptr : catalog.node((*found)->type());
+    if (made == nullptr || made->kind() == msg::NODE_KIND_COMPOSITE) {
+      return;
+    }
+    const auto writes = [made](const msg::PortBinding& port) {
+      const auto spec = std::ranges::find(made->ports(), port.port(), &msg::PortSpec::name);
+      return spec != made->ports().end() && spec->direction() == msg::PORT_DIRECTION_OUTPUT;
+    };
+    std::set<std::string> written;
+    for (const msg::PortBinding& port : (*found)->ports()) {
+      if (port.has_key() && writes(port)) {
+        written.insert(port.key());
+      }
+    }
+    for (const msg::PortBinding& port : (*found)->ports()) {
+      std::string held;
+      if (port.has_literal()) {
+        held = catalog.type(made->type(), port.port())
+                   .and_then([&port](const Type& type) { return value(port, type); })
+                   .transform(poseidon::to_text)
+                   .value_or("?");
+      } else if (written.contains(port.key()) && !writes(port)) {
+        held = std::format("?  (${}, which the node writes too)", port.key());
+      } else {
+        held = of_key(port.key());
+      }
+      std::cout << std::format("{:12}{}={}\n", "", port.port(), held);
+    }
+  }
+
+  [[nodiscard]] std::string of_key(const std::string& key) const {
+    const auto told = aged_until_the_failure.find(key);
+    const auto type = key_types.find(key);
+    std::string held = "?";
+    std::string old;
+    if (told != aged_until_the_failure.end() && type != key_types.end()) {
+      msg::KeyValue now = told->second;
+      if (now.has_value()) {
+        held = value_of(now, type->second).transform(poseidon::to_text).value_or("?");
+      }
+      if (now.has_age_ms() && now.age_ms() > before_failure_ms) {
+        now.set_age_ms(now.age_ms() - before_failure_ms);
+        old = ", " + age(now);
+      }
+    }
+    return std::format("{}  (${}{})", held, key, old);
+  }
+
+  Catalog catalog;
+  std::map<std::string, Type> key_types;
+  std::vector<const msg::NodeDefinition*> depth_first;
+  std::map<std::string, msg::KeyValue> aged_until_the_failure;
+  Types types;
+  std::uint64_t before_failure_ms = 0;
+  bool first = true;
+};
+
+int failure(Cli& cli, Args args) {
+  constexpr std::string_view kTicks = "--ticks=";
+  msg::GetFailureRequest request;
+  if (!args.empty()) {
+    const std::uint32_t ticks =
+        args.size() == 1 && args[0].starts_with(kTicks)
+            ? number<std::uint32_t>(args[0].substr(kTicks.size())).value_or(0)
+            : 0;
+    if (ticks == 0) {
+      throw std::runtime_error("failure takes one --ticks=<number>, from 1");
+    }
+    request.set_last_ticks(ticks);
+  }
+  const auto reply =
+      cli.call<msg::GetFailureReply, msg::GetFailureRequest>("execution/failure", request);
+  FailurePrinter printer{cli, reply};
+  std::cout << std::format(
+      "{} revision {} failed at {}. Seconds before the failure:\n", reply.mission(),
+      reply.revision(),
+      to_text(Value{poseidon::Time{std::chrono::nanoseconds{reply.failed_at_ns()}}}));
+  for (const msg::RecordedTick& tick : reply.ticks()) {
+    printer.print(tick);
+  }
+  return 0;
+}
+
 const msg::NodeDefinition* find(const msg::NodeDefinition& node, const std::string& wanted) {
   const msg::NodeDefinition* found = node.path() == wanted ? &node : nullptr;
   for (int child = 0; found == nullptr && child < node.children_size(); ++child) {
@@ -988,7 +1441,18 @@ constexpr std::array kCommands{
             "starts a saved mission, by name, name@hash or ID. --watch follows it to its end"},
     Command{"stop", stop, "stops the mission, or the fallback tree. The operator's stop"},
     Command{"state", state, "prints the state of the mission"},
-    Command{"watch", watch, "follows the summary and the change events until killed"},
+    Command{"watch [--every=seconds] [key]...", watch,
+            "follows the summary and the change events until killed. With keys, also what they\n"
+            "                          hold, once a second or as often as --every says"},
+    Command{"keys", keys, "lists the vehicle's telemetry and commands, each a key with its type"},
+    Command{"track <key>... [--every=seconds]", track,
+            "writes the flight as CSV to its end, or that of the next mission: a row a second, or\n"
+            "                          every --every, with what the keys hold and the behavior"},
+    Command{"read [key]...", read, "prints what these keys hold now, or all of them"},
+    Command{
+        "failure [--ticks=number]", failure,
+        "prints the last minute of the last mission that failed: each node that changed\n"
+        "                          and what its ports held then. --ticks: only the last so many"},
     Command{"tree <mission>", tree,
             "prints a saved mission: its revision, and each node by its path"},
     Command{
@@ -1060,11 +1524,12 @@ int main(int argc, char** argv) {
       args.empty() ? kCommands.end() : std::ranges::find(kCommands, args[0], &Command::name);
   const bool fits =
       command != kCommands.end() && args.size() > command->least &&
-      std::ranges::all_of(args.begin() + 1 + static_cast<std::ptrdiff_t>(command->least),
-                          args.end(), [command](const std::string& option) {
-                            return command->usage.contains("...") ||
-                                   command->usage.contains("[" + option + "]");
-                          });
+      std::ranges::all_of(
+          args.begin() + 1 + static_cast<std::ptrdiff_t>(command->least), args.end(),
+          [command](const std::string& option) {
+            return command->usage.contains("...") || command->usage.contains("[" + option + "]") ||
+                   command->usage.contains("[" + option.substr(0, option.find('=')) + "=");
+          });
   if (!fits) {
     std::ostream& out = help ? std::cout : std::cerr;
     out << "usage: poseidon [--core <name|id>] [--as <name>] <command>\n"

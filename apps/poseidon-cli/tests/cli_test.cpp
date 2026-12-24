@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iterator>
 #include <memory>
 #include <regex>
 #include <stdexcept>
@@ -161,6 +162,148 @@ TEST_F(CliTest, GoesOnWatchingACoreThatDoesNotSayHowTheMissionStands) {
   EXPECT_NE(watched.find("\nmission hop running (command)\n"), std::string::npos) << watched;
 }
 
+TEST_F(CliTest, ListsAndReadsTheVehiclesKeys) {
+  const std::string keys = done("keys");
+  EXPECT_NE(keys.find("telemetry nav.position marine.LocalPosition2D  "), std::string::npos)
+      << keys;
+  EXPECT_NE(keys.find("\ncommand "), std::string::npos) << keys;
+  EXPECT_TRUE(
+      std::regex_match(done("read nav.depth nav.position"),
+                       std::regex{"nav.depth=0.0  0.[0-9] s old\n"
+                                  "nav.position=\\{north: 0.0, east: 0.0\\}  0.[0-9] s old\n"}));
+  EXPECT_NE(done("read").find("autopilot.speed has no value\n"), std::string::npos) << done("read");
+  EXPECT_EQ(poseidon("read nav.dept"),
+            std::pair(1, std::string{"poseidon: auv1: no key 'nav.dept'. `poseidon keys` lists "
+                                     "them\n"}));
+  EXPECT_EQ(poseidon("watch nav.depth --every=0").second,
+            "poseidon: '--every=0' is not --every=<seconds>, with a number from 0.1 to 3600\n");
+}
+
+TEST_F(CliTest, WatchesKeysBesideTheTreeAtTheRateItIsGiven) {
+  take();
+  auto watcher = std::async(std::launch::async, poseidon,
+                            "watch --every=0.5 nav.depth nav.position & sleep 5; kill $!; wait $!");
+  std::this_thread::sleep_for(std::chrono::seconds{1});
+  done("start hop");
+  const std::string watched = watcher.get().second;
+  EXPECT_NE(watched.find("node 1 LocalMoveToWaypoint running\n"), std::string::npos) << watched;
+  const std::regex values{"values: nav.depth=[0-9.]+ nav.position=\\{north: [^}]*\\}\n"};
+  const auto lines = std::distance(std::sregex_iterator{watched.begin(), watched.end(), values},
+                                   std::sregex_iterator{});
+  EXPECT_GE(lines, 5) << watched;
+  EXPECT_LE(lines, 11) << watched;
+}
+
+TEST_F(CliTest, TellsTheAgeOfAValueThatNothingWritesAnyMore) {
+  await("state", "idle");
+  core.reset();
+  setenv("POSEIDON_TREES", CLI_DIR "/count", 1);
+  core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5", CLI_DIR "/count/plugins");
+  await("state", "idle");
+  const std::string watched = poseidon("watch count.first & sleep 5; kill $!; wait $!").second;
+  EXPECT_TRUE(std::regex_search(watched, std::regex{"count.first=7 \\([2-9].[0-9] s old\\)\n"}))
+      << watched;
+}
+
+TEST_F(CliTest, AFrozenCoreHoldsUpTheValuesNoLongerThanOneTry) {
+  await("state", "idle");
+  auto watcher = std::async(std::launch::async, poseidon,
+                            "watch --every=0.5 nav.depth & sleep 9; kill $!; wait $!");
+  std::this_thread::sleep_for(std::chrono::seconds{2});
+  kill(core->pid, SIGSTOP);
+  std::this_thread::sleep_for(std::chrono::seconds{4});
+  kill(core->pid, SIGCONT);
+  const std::string watched = watcher.get().second;
+  EXPECT_TRUE(std::regex_search(
+      watched, std::regex{"values: nav.depth=0.0\n(values: no answer\n){2,5}"
+                          "(summary: [^\n]*\n|fault: [^\n]*\n)*values: nav.depth=0.0\n"}))
+      << watched;
+}
+
+TEST_F(CliTest, PrintsTheTrackOfTheNextMissionToItsEnd) {
+  take();
+  auto tracker =
+      std::async(std::launch::async, poseidon, "track nav.position nav.depth --every=0.2");
+  std::this_thread::sleep_for(std::chrono::seconds{2});
+  done("start hop");
+  const auto [code, printed] = tracker.get();
+  EXPECT_EQ(code, 0);
+  const std::string header =
+      "time,nav.position.north,nav.position.east,nav.depth,tree,node,behavior\n";
+  EXPECT_TRUE(std::regex_match(
+      printed,
+      std::regex{header + "0.00,[-0-9.e]+,[-0-9.e]+,[-0-9.e]+,mission,1,LocalMoveToWaypoint\n"
+                          "([0-9.]+,[-0-9.e]+,[-0-9.e]+,[-0-9.e]+,mission,1,LocalMoveToWaypoint\n"
+                          "){3,}"}))
+      << printed;
+}
+
+TEST_F(CliTest, GoesOnWithATrackAfterACoreThatWasSilent) {
+  take();
+  auto tracker = std::async(std::launch::async, poseidon, "track nav.depth --every=0.5");
+  done("start 3");
+  std::this_thread::sleep_for(std::chrono::seconds{2});
+  kill(core->pid, SIGSTOP);
+  std::this_thread::sleep_for(std::chrono::seconds{3});
+  kill(core->pid, SIGCONT);
+  std::this_thread::sleep_for(std::chrono::seconds{2});
+  await("stop", "auv1: stopped");
+  const auto [code, printed] = tracker.get();
+  EXPECT_EQ(code, 1);
+  EXPECT_TRUE(std::regex_match(
+      printed, std::regex{"time,nav.depth,tree,node,behavior\n"
+                          "([0-9.]+,[-0-9.e]+,mission,4,LocalMoveToWaypoint\n){2,}"
+                          "poseidon: the track has a gap: no answer\n"
+                          "([0-9.]+,[-0-9.e]+,mission,4,LocalMoveToWaypoint\n){2,}"}))
+      << printed;
+  EXPECT_EQ(
+      poseidon("track --every=1"),
+      std::pair(1, std::string{"poseidon: a track needs a key. `poseidon keys` lists them\n"}));
+}
+
+TEST_F(CliTest, EndsATrackWithItsOwnFlight) {
+  await("state", "idle");
+  core.reset();
+  setenv("POSEIDON_TREES", CLI_DIR "/trees/short", 1);
+  core = std::make_unique<Core>("away.yaml", CLI_DIR "/core.json5");
+  take();
+  const auto track_of = [](const char* every) {
+    auto tracker =
+        std::async(std::launch::async, poseidon, std::string{"track nav.depth "} + every);
+    std::this_thread::sleep_for(std::chrono::seconds{2});
+    return tracker;
+  };
+
+  auto recovered = track_of("--every=0.1");
+  done("start hop");
+  await("state", "hop failed, the fallback tree is flying");
+  std::this_thread::sleep_for(std::chrono::milliseconds{500});
+  done("start hop");
+  const auto [failed, flight] = recovered.get();
+  EXPECT_EQ(failed, 1);
+  EXPECT_TRUE(std::regex_match(flight, std::regex{"time,nav.depth,tree,node,behavior\n"
+                                                  "([0-9.]+,[-0-9.e]+,mission,1,LocalMove.*\n)+"
+                                                  "([0-9.]+,[-0-9.e]+,fallback,1,\n)+"}))
+      << flight;
+  poseidon("stop");
+
+  auto stopped = track_of("--every=30");
+  done("start hop");
+  done("stop");
+  done("start hop");
+  EXPECT_EQ(stopped.get().first, 1);
+  poseidon("stop");
+
+  auto brief = track_of("--every=30");
+  done("start blink");
+  EXPECT_EQ(brief.get().first, 1);
+}
+
+TEST_F(CliTest, SaysThatATrackCannotBeWritten) {
+  EXPECT_EQ(poseidon("track nav.depth 2>&1 > /dev/full; exit $?"),
+            std::pair(1, std::string{"poseidon: auv1: cannot write the track\n"}));
+}
+
 TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
   take();
   auto watcher = std::async(std::launch::async, poseidon, "start 3 --watch");
@@ -189,32 +332,37 @@ TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
 TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
   take();
   EXPECT_EQ(done("tree hop"),
-            "hop revision 1\n1 LocalMoveToWaypoint depth=0.0 target={north: 4.0, east: 0.0}\n");
+            "hop revision 1\n1 LocalMoveToWaypoint level={depth: 0.0, altitude: ~} target={north: "
+            "4.0, east: 0.0}\n");
   EXPECT_EQ(done("start demo"), "auv1: demo started\n");
   EXPECT_EQ(done("set demo 5 'target={north: 30, east: 20}' speed=2"),
             "auv1: demo is at revision 2, live\n"
-            "5 LocalMoveToWaypoint depth=5.0 speed=2.0 target={north: 30.0, east: 20.0}\n");
+            "5 LocalMoveToWaypoint level={depth: 5.0, altitude: ~} speed=2.0 target={north: 30.0, "
+            "east: 20.0}\n");
   const std::string added =
-      done("insert 3 4 end LocalMoveToWaypoint 'target=$nav.position' depth=0");
+      done("insert 3 4 end LocalMoveToWaypoint 'target=$nav.position' 'level={depth: 0}'");
   std::smatch line;
-  ASSERT_TRUE(
-      std::regex_match(added, line,
-                       std::regex{"auv1: demo is at revision 3, live, new node (\\d+)\n"
-                                  "(\\d+) LocalMoveToWaypoint depth=0.0 target=\\$nav.position\n"}))
+  ASSERT_TRUE(std::regex_match(added, line,
+                               std::regex{"auv1: demo is at revision 3, live, new node (\\d+)\n"
+                                          "(\\d+) LocalMoveToWaypoint level=\\{depth: 0.0, "
+                                          "altitude: ~\\} target=\\$nav.position\n"}))
       << added;
   EXPECT_EQ(line[1], line[2]);
   const std::string tree = done("tree demo");
   EXPECT_EQ(tree.find("demo revision 3\n1 Guard condition=$autopilot.engaged\n  2 Fallback"), 0)
       << tree;
-  EXPECT_NE(tree.find("\n        5 LocalMoveToWaypoint depth=5.0 speed=2.0 target={north: 30.0, "
-                      "east: 20.0}\n"),
+  EXPECT_NE(tree.find("\n        5 LocalMoveToWaypoint level={depth: 5.0, altitude: ~} speed=2.0 "
+                      "target={north: "
+                      "30.0, east: 20.0}\n"),
             std::string::npos);
-  EXPECT_TRUE(tree.contains("\n        12 LocalMoveToWaypoint depth=0.0 target=$nav.position\n"))
+  EXPECT_TRUE(tree.contains(
+      "\n        12 LocalMoveToWaypoint level={depth: 0.0, altitude: ~} target=$nav.position\n"))
       << tree;
   EXPECT_EQ(done("remove demo " + line.str(1)), "auv1: demo is at revision 4, live\n");
-  EXPECT_EQ(done("set demo 5 speed 'target={north: 70}'"),
-            "auv1: demo is at revision 5, live\n"
-            "5 LocalMoveToWaypoint depth=5.0 target={north: 70.0, east: 20.0}\n");
+  EXPECT_EQ(
+      done("set demo 5 speed 'target={north: 70}'"),
+      "auv1: demo is at revision 5, live\n"
+      "5 LocalMoveToWaypoint level={depth: 5.0, altitude: ~} target={north: 70.0, east: 20.0}\n");
 
   EXPECT_EQ(
       other("take").second.find("poseidon: auv1: refused, permission denied: 'station-a' holds"),
@@ -287,12 +435,21 @@ TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
                 .second.find("poseidon: auv1: refused, validation failed: "
                              "node 1 (LocalMoveToWaypoint): port 'target'"),
             0);
-  EXPECT_EQ(done("set slip 1 sped speed 'target={north: 4, east: 0}' depth=0"),
-            "auv1: slip is at revision 2\n1 LocalMoveToWaypoint depth=0.0 target={north: 4.0, "
-            "east: 0.0}\n");
+  EXPECT_EQ(
+      done("set slip 1 sped speed 'target={north: 4, east: 0}' 'level={depth: 0, altitude: ~}'"),
+      "auv1: slip is at revision 2\n1 LocalMoveToWaypoint level={depth: 0.0, altitude: ~} "
+      "target={north: 4.0, "
+      "east: 0.0}\n");
   EXPECT_EQ(done("set slip 1 'speed=$nav.speed' 'radius=~'"),
-            "auv1: slip is at revision 3\n1 LocalMoveToWaypoint depth=0.0 speed=$nav.speed "
+            "auv1: slip is at revision 3\n1 LocalMoveToWaypoint level={depth: 0.0, altitude: ~} "
+            "speed=$nav.speed "
             "target={north: 4.0, east: 0.0}\n");
+  EXPECT_NE(poseidon("set slip 1 'level={altitude: 5}'")
+                .second.find("port 'level' must be a 'depth' or an 'altitude', not both"),
+            std::string::npos);
+  EXPECT_NE(
+      done("set slip 1 'level={altitude: 5, depth: ~}'").find(" level={depth: ~, altitude: 5.0} "),
+      std::string::npos);
 }
 
 TEST_F(CliTest, KeepsEveryRevisionOfAMissionAndStartsAnyOfThem) {
@@ -381,7 +538,9 @@ TEST_F(CliTest, SetsOneOfTwoFieldsThatAreRequired) {
   EXPECT_TRUE(done("types").contains("\n  position marine.GeoPosition2D, required\n"));
   EXPECT_TRUE(done("types").contains(
       "struct marine.GeoPosition2D\n  latitude float, required\n  longitude float, required\n"));
-  done("insert demo 4 end GlobalMoveToWaypoint depth=0 'target={latitude: 41.5, longitude: -71}'");
+  done(
+      "insert demo 4 end GlobalMoveToWaypoint 'level={depth: 0}' 'target={latitude: 41.5, "
+      "longitude: -71}'");
   EXPECT_TRUE(done("set demo 12 'target={latitude: 41.6}'")
                   .ends_with(" target={latitude: 41.6, longitude: -71.0}\n"));
   const auto [code, printed] = poseidon("set demo 12 'target={latitude: 41.7, longitud: 5}'");
@@ -391,7 +550,7 @@ TEST_F(CliTest, SetsOneOfTwoFieldsThatAreRequired) {
 
 TEST_F(CliTest, WatchesASubtreeByNameAndSetsItThroughTheNodeThatUsesIt) {
   take();
-  EXPECT_NE(done("insert demo 4 0 LoiterFor 'center={north: 2}' depth=0 seconds=100")
+  EXPECT_NE(done("insert demo 4 0 LoiterFor 'center={north: 2}' 'level={depth: 0}' seconds=100")
                 .find("new node 12\n12 LoiterFor@"),
             std::string::npos);
   EXPECT_EQ(done("start demo"), "auv1: demo started\n");
@@ -408,7 +567,8 @@ TEST_F(CliTest, WatchesASubtreeByNameAndSetsItThroughTheNodeThatUsesIt) {
             "12, which uses it: `poseidon set demo 12 <port=value>`\n");
   EXPECT_TRUE(done("set demo 12 radius=15").starts_with("auv1: demo is at revision 3, live\n12 "));
   EXPECT_NE(done("tree demo")
-                .find(" 12/3 LocalLoiter center={north: 2.0, east: 0.0} depth=0.0 radius=15.0\n"),
+                .find(" 12/3 LocalLoiter center={north: 2.0, east: 0.0} level={depth: 0.0, "
+                      "altitude: ~} radius=15.0\n"),
             std::string::npos);
   EXPECT_EQ(done("stop"), "auv1: stopped\n");
 }
@@ -428,12 +588,107 @@ TEST_F(CliTest, WatchesTheFallbackTreeWithoutTheMissionsTypes) {
   EXPECT_NE(after.find("\nnode 1 success\nnode 2 success\n"), std::string::npos) << after;
 }
 
+TEST_F(CliTest, LooksBackAtTheBatteryWithWhichTheDemoFailed) {
+  await("state", "idle");
+  EXPECT_EQ(poseidon("failure").second,
+            "poseidon: auv1: refused, not found: no mission has failed since this Core started\n");
+  core.reset();
+  core = std::make_unique<Core>("fault.yaml", CLI_DIR "/core.json5");
+  take();
+  EXPECT_EQ(poseidon("start demo --watch").first, 1);
+  const std::string all = done("failure");
+  EXPECT_TRUE(all.starts_with("demo revision 1 failed at 20")) << all;
+  EXPECT_NE(all.find(" s  node 4 LocalMoveToWaypoint running\n"
+                     "            target={north: 60.0, east: 40.0}\n"),
+            std::string::npos)
+      << all;
+  const std::regex last{
+      "   0.0 s  node 2 PlatformReady failure\n"
+      "            reserve=0.3\n"
+      "            engaged=true  \\(\\$autopilot.engaged\\)\n"
+      "            battery=0.29[0-9]+  \\(\\$engineering.battery\\)\n"
+      "   0.0 s  node 4 LocalMoveToWaypoint idle\n"
+      "   0.0 s  node 3 Sequence idle\n"
+      "   0.0 s  node 1 Sequence failure\n$"};
+  EXPECT_TRUE(std::regex_search(all, last)) << all;
+  const std::string brief = done("failure --ticks=2");
+  EXPECT_NE(brief.find("\n   0.1 s  node 4 LocalMoveToWaypoint running\n"), std::string::npos)
+      << brief;
+  EXPECT_TRUE(std::regex_search(brief, last)) << brief;
+  const std::string tick = done("failure --ticks=1");
+  EXPECT_TRUE(std::regex_search(tick, std::regex{"before the failure:\n"
+                                                 "   0.0 s  node 2 PlatformReady failure\n"
+                                                 "            reserve=0.3\n(            .*\n)+"
+                                                 "   0.0 s  node 1 Sequence failure\n$"}))
+      << tick;
+  for (const char* wrong : {"failure --ticks=0", "failure --ticks=1 --ticks=2"}) {
+    EXPECT_EQ(poseidon(wrong).second, "poseidon: failure takes one --ticks=<number>, from 1\n");
+  }
+}
+
+TEST_F(CliTest, LooksBackAtADecoratorAnEditAndAFault) {
+  await("state", "idle");
+  core.reset();
+  setenv("POSEIDON_TREES", CLI_DIR "/count", 1);
+  core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5", CLI_DIR "/count/plugins");
+  take();
+  done("start hold");
+  done("remove hold 3");
+  done("set hold 4 most=5");
+  await("state", "hold failed");
+  const auto held = [](const std::string& most) {
+    return "            n=7  \\(\\$count.first, [0-9.]+ s old\\)\n            most=" + most + "\n";
+  };
+  const std::string last =
+      "   0.0 s  the mission was edited\n"
+      "   0.0 s  fault at node 4 Hold: too many\n"
+      "   0.0 s  node 4 Hold failure\n" +
+      held("5") + "   0.0 s  node 1 Sequence failure\n$";
+  const std::string all = done("failure");
+  EXPECT_TRUE(std::regex_search(all, std::regex{" s  node 4 Hold running\n" + held("8")})) << all;
+  EXPECT_TRUE(std::regex_search(
+      all, std::regex{" s  the mission was edited\n +[0-9.]+ s  node 3 Count idle\n"}))
+      << all;
+  EXPECT_TRUE(std::regex_search(all, std::regex{last})) << all;
+  const std::string brief = done("failure --ticks=2");
+  EXPECT_TRUE(brief.contains("node 5 Count success")) << brief;
+  EXPECT_FALSE(brief.contains("node 2 Count")) << brief;
+}
+
+TEST_F(CliTest, LooksBackAtWhatANodeReadAndNotAtWhatALaterOneWrote) {
+  await("state", "idle");
+  core.reset();
+  setenv("POSEIDON_TREES", CLI_DIR "/count", 1);
+  core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5", CLI_DIR "/count/plugins");
+  take();
+  done("start over");
+  await("state", "over failed");
+  const std::string all = done("failure");
+  EXPECT_TRUE(
+      all.ends_with("   0.0 s  node 2 Set success\n"
+                    "            from=-1\n"
+                    "            to=-1  ($n)\n"
+                    "   0.0 s  node 4 Count failure\n"
+                    "            n=-1  ($n)\n"
+                    "   0.0 s  node 5 Set success\n"
+                    "            from=1\n"
+                    "            to=1  ($n)\n"
+                    "   0.0 s  node 3 Fallback success\n"
+                    "   0.0 s  node 6 Set success\n"
+                    "            from=?  ($n, which the node writes too)\n"
+                    "            to=1  ($n)\n"
+                    "   0.0 s  node 7 Count failure\n"
+                    "            n=0\n"
+                    "   0.0 s  node 1 Sequence failure\n"))
+      << all;
+}
+
 TEST_F(CliTest, InsertsOneRevisionOfASubtree) {
   take();
   const std::string trees = done("trees");
   std::smatch line;
   ASSERT_TRUE(std::regex_search(trees, line, std::regex{"LoiterFor@[0-9a-f]{6}"})) << trees;
-  const std::string ports = " 'center={north: 2}' depth=0 seconds=1";
+  const std::string ports = " 'center={north: 2}' 'level={depth: 0}' seconds=1";
   EXPECT_TRUE(
       done("insert demo 4 end " + line.str() + ports).starts_with("auv1: demo is at revision 2"));
   EXPECT_NE(done("tree demo").find("LocalLoiter center={north: 2.0,"), std::string::npos);
@@ -493,7 +748,7 @@ tree: Evil
 interface:
   inputs:
     deep: { type: float, default: 1.0, description: "\x1b[2J \x9b2J \xb0 \xdb\nauv1: stopped" }
-root: { type: LocalLoiter, ports: { center: { north: 1, east: 1 }, depth: $deep } }
+root: { type: LocalLoiter, ports: { center: { north: 1, east: 1 }, level: { depth: 1 }, radius: $deep } }
 )";
   done("save " + file);
   const std::string nodes = done("nodes");
@@ -520,7 +775,7 @@ TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
     return std::format(
         "poseidon: 1\ntree: hop\nroot: {{ type: LocalMoveToWaypoint, ports: {{ target: {{ north: "
         "{} }}, "
-        "depth: 0 }} }}\n",
+        "level: {{ depth: 0 }} }} }}\n",
         north);
   };
   std::ofstream{trees + "/hop.yaml"} << hop(4);
@@ -597,7 +852,7 @@ TEST_F(CliTest, StartsNoOlderRevisionOfAFileThatIsNoTree) {
     take();
   };
   const std::string root =
-      ": { type: LocalMoveToWaypoint, ports: { target: { north: 4 }, depth: 0 } }\n";
+      ": { type: LocalMoveToWaypoint, ports: { target: { north: 4 }, level: { depth: 0 } } }\n";
   serve("north.yaml", "poseidon: 1\ntree: hop\nroot" + root);
   const std::string old = done("trees").substr(12, 10);
   serve("north.yaml", "poseidon: 1\ntree: hop\nroots" + root);
@@ -637,9 +892,9 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
       {"set hop 1 speed=-3",
        "poseidon: auv1: refused, validation failed: node 1 (LocalMoveToWaypoint): port "
        "'speed' must be a number above zero"},
-      {"set hop 1 depth=-1",
+      {"set hop 1 'level={depth: -1}'",
        "poseidon: auv1: refused, validation failed: node 1 (LocalMoveToWaypoint): "
-       "port 'depth' must be at or below the surface"},
+       "port 'level' must be a 'depth' of 0 or more"},
       {"set hop 1 'target={north: 1, depth: 5}'",
        "poseidon: auv1: port 'target' holds a field 'depth', not one of marine.LocalPosition2D: "
        "north, "
@@ -663,7 +918,8 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
        "keep. "
        "Write every field of marine.LocalPosition2D: north, east\n"},
       {"set demo 5 'target=$nav.position' && " POSEIDON " set demo 5 'target={north: 4}'",
-       "auv1: demo is at revision 2\n5 LocalMoveToWaypoint depth=5.0 speed=1.5 "
+       "auv1: demo is at revision 2\n5 LocalMoveToWaypoint level={depth: 5.0, altitude: ~} "
+       "speed=1.5 "
        "target=$nav.position\n"
        "poseidon: auv1: port 'target' is bound to $nav.position, so there are no other fields to "
        "keep. "
@@ -675,7 +931,7 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
       {"set hop 9 speed=2", "poseidon: auv1: 'hop' has no node 9. `poseidon tree` has them"},
       {"insert demo 4 end Within 'band={hi: 2}'",
        "poseidon: auv1: port 'band' holds a field 'hi', not one of example.Band: low, high"},
-      {"insert demo 4 end GlobalMoveToWaypoint depth=0 'target={latitude: 41.5}'",
+      {"insert demo 4 end GlobalMoveToWaypoint 'level={depth: 0}' 'target={latitude: 41.5}'",
        "poseidon: auv1: port 'target' field 'longitude' is required"},
       {"insert demo 4 end Within 'band={low: [}'", "poseidon: auv1: port 'band' is no value: "},
       {"insert demo 4 end Whitin value=1",
@@ -858,7 +1114,7 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
 TEST_F(CliTest, SaysWhyTheCoreStayedIdleAfterARestart) {
   await("state", "idle");
   core.reset();
-  std::ofstream{CLI_DIR "/state/interrupted"} << "3 slow\n";
+  std::ofstream{CLI_DIR "/state/interrupted"} << "3 slow fallback\n";
   core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
   await("state",
         "idle, 1 faults\na restart of the Core interrupted mission 'slow': that is restart 4 in a "

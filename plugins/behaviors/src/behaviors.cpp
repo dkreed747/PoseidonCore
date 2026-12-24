@@ -13,6 +13,7 @@
 
 namespace {
 using marine::GeoPosition2D;
+using marine::Level;
 using marine::LocalPosition2D;
 using marine::PlatformSpec;
 using marine::Velocity2D;
@@ -97,19 +98,32 @@ std::string_view left_out(const Value& /*value*/) {
 class Depth {
  public:
   explicit Depth(poseidon::Node* node)
-      : depth_{node, "depth", "Leave it out: a surface vehicle has no depth", left_out} {}
-  [[nodiscard]] double climb(const TickContext& ctx, const PlatformSpec& /*spec*/) const {
-    return depth_(ctx).value_or(0);
+      : level_{node, "level", "Leave it out: a surface vehicle has no depth", left_out} {}
+  [[nodiscard]] double climb(TickContext& ctx, const PlatformSpec& /*spec*/) const {
+    static_cast<void>(level_(ctx));
+    return 0;
   }
   void hold(TickContext& /*ctx*/) const {}
 
  private:
-  In<std::optional<double>> depth_;
+  In<std::optional<Level>> level_;
 };
 #else
-std::string_view below(const Value& value) {
-  const double number = std::get<double>(value);
-  return std::isfinite(number) && number >= 0 ? "" : "at or below the surface";
+constexpr double kRounding = 1e-6;
+
+std::string_view one_of_the_two(const Value& value) {
+  const auto level = from_value<Level>(value);
+  if (level.depth && level.altitude) {
+    return "a 'depth' or an 'altitude', not both: take one away with ~, as in { altitude: 5, "
+           "depth: ~ }";
+  }
+  if (!level.depth && !level.altitude) {
+    return "a 'depth' or an 'altitude'";
+  }
+  if (level.depth) {
+    return std::isfinite(*level.depth) && *level.depth >= 0 ? "" : "a 'depth' of 0 or more";
+  }
+  return std::isfinite(*level.altitude) && *level.altitude > 0 ? "" : "an 'altitude' above 0";
 }
 std::string_view real(const Value& value) {
   return std::isfinite(std::get<double>(value)) ? "" : "a real number";
@@ -117,25 +131,59 @@ std::string_view real(const Value& value) {
 class Depth {
  public:
   explicit Depth(poseidon::Node* node)
-      : depth_{node, "depth", "How deep to be, metres. 0 is the surface", below},
+      : level_{node, "level", "The depth, or the altitude above the seabed, to be at, metres",
+               one_of_the_two},
         vehicle_depth_{node, "vehicle_depth", "How deep the vehicle is, metres", Ref{"nav.depth"},
                        real},
-        depth_setpoint_{node, "depth_setpoint", "Metres", Ref{"autopilot.depth"}} {}
-  [[nodiscard]] double climb(const TickContext& ctx, const PlatformSpec& spec) const {
-    const double depth = depth_(ctx);
+        vehicle_altitude_{node, "vehicle_altitude",
+                          "How high above the seabed the vehicle is, metres. Only for an altitude",
+                          Ref{"nav.altitude"}, real},
+        depth_setpoint_{node, "depth_setpoint", "Metres", Ref{"autopilot.depth"}},
+        told_shallow_{node} {}
+  [[nodiscard]] double climb(TickContext& ctx, const PlatformSpec& spec) {
     const double deepest = spec.max_depth.value_or(0);
-    if (depth > deepest) {
-      throw std::runtime_error(std::format(
-          "a depth of {} m is too deep: this vehicle goes to {} m at most", depth, deepest));
+    const double wanted = setpoint(ctx);
+    if (wanted > deepest + kRounding) {
+      const std::optional<double> altitude = level_(ctx).altitude;
+      throw std::runtime_error(
+          altitude
+              ? std::format(
+                    "an altitude of {} m is too low here: the seabed is {:.1f} m deep, and this "
+                    "vehicle goes to {} m at most",
+                    *altitude, wanted + *altitude, deepest)
+              : std::format("a depth of {} m is too deep: this vehicle goes to {} m at most",
+                            wanted, deepest));
     }
-    return std::abs(depth - vehicle_depth_(ctx));
+    if (wanted < -kRounding && !*told_shallow_) {
+      ctx.fault(std::format(
+          "the water is shallower than an altitude of {} m: the vehicle drives at the surface",
+          level_(ctx).altitude.value_or(0)));
+      *told_shallow_ = true;
+    }
+    return std::abs(std::max(0.0, wanted) - vehicle_depth_(ctx));
   }
-  void hold(TickContext& ctx) const { depth_setpoint_.set(ctx, depth_(ctx)); }
+  void hold(TickContext& ctx) const { depth_setpoint_.set(ctx, std::max(0.0, setpoint(ctx))); }
 
  private:
-  In<double> depth_;
+  [[nodiscard]] double setpoint(const TickContext& ctx) const {
+    const Level& level = level_(ctx);
+    if (level.depth) {
+      return *level.depth;
+    }
+    const std::optional<double> above_seabed = vehicle_altitude_(ctx);
+    if (!above_seabed) {
+      throw std::runtime_error(
+          "an altitude needs 'nav.altitude', which has no value: the seabed is out of the sensor's "
+          "range, or this platform does not measure it");
+    }
+    return vehicle_depth_(ctx) + *above_seabed - level.altitude.value_or(0);
+  }
+
+  In<Level> level_;
   In<double> vehicle_depth_;
+  In<std::optional<double>> vehicle_altitude_;
   Out<double> depth_setpoint_;
+  State<bool> told_shallow_;
 };
 #endif
 
@@ -189,7 +237,7 @@ class Pilot {
         warned_{node},
         told_too_fast_{node} {}
 
-  [[nodiscard]] Leg leg(const TickContext& ctx, const LocalPosition2D& way) const {
+  [[nodiscard]] Leg leg(TickContext& ctx, const LocalPosition2D& way) {
     return {.range = std::hypot(way.north, way.east),
             .bearing = std::atan2(way.east, way.north),
             .climb = depth_.climb(ctx, spec_(ctx))};

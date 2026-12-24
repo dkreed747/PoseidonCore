@@ -183,6 +183,14 @@ TEST(Guide, TheCircleEndsWithTheBatteryAndNotByItself) {
   EXPECT_GT(flown[0].back().seconds, 300);
 }
 
+TEST(Guide, AtAnAltitudeTheDepthIsWhatIsLeftAboveTheSeabed) {
+  const auto flown = legs("altitude");
+  ASSERT_EQ(names(flown), (Names{"LocalMoveToWaypoint", "LocalLoiter"}));
+  ended_at(flown[0], {.north = 40, .east = 0, .depth = 10});
+  EXPECT_NEAR(flown[1].back().seconds - flown[1].front().seconds, 60, 0.3);
+  EXPECT_NEAR(flown[1].back().depth, 25, 0.1);
+}
+
 TEST(Guide, OneSubtreeDriftsInTwoAreasForTwoTimes) {
   const auto flown = legs("areas");
   ASSERT_EQ(names(flown),

@@ -31,11 +31,13 @@
 
 #include "poseidon/core/api.hpp"
 #include "poseidon/core/authority.hpp"
+#include "poseidon/core/engine/columns.hpp"
 #include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/loader.hpp"
 #include "poseidon/core/engine/terminal.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/library.hpp"
+#include "poseidon/core/saved_progress.hpp"
 #include "poseidon/core/saved_state.hpp"
 #include "poseidon/core/team/team.hpp"
 #include "poseidon/core/yaml.hpp"
@@ -170,11 +172,40 @@ struct Config {
   Settings links;
 };
 
-Team team(const Registry& registry, const Config& config, const Identity& identity) {
+std::string joined(const std::vector<std::string>& names) {
+  std::string text;
+  for (const std::string& name : names) {
+    text += (text.empty() ? "'" : ", '") + name + "'";
+  }
+  return text;
+}
+
+team::Operators operators_of(const Roster& authority) {
+  team::Operators operators;
+  std::vector<std::string> without;
+  for (const auto& [name, role] : authority.principals) {
+    if (const auto number = authority.numbers.find(name); number != authority.numbers.end()) {
+      operators[number->second] = {.name = name, .role = std::to_underlying(role)};
+    } else if (role >= Role::Operator) {
+      without.push_back(name);
+    }
+  }
+  if (!without.empty()) {
+    throw std::runtime_error(
+        "links need a 'number' from 1 to 254 for each operator and supervisor in the authority "
+        "file, the same in every robot's. Without one: " +
+        joined(without));
+  }
+  return operators;
+}
+
+Team team(const Registry& registry, const Config& config, const Identity& identity,
+          const Roster& authority, std::uint64_t start) {
   const auto found = config.core.find("number");
   const bool numbered = found != config.core.end();
   std::int64_t number = 0;
   Id mine;
+  team::Operators operators;
   if (!config.links.empty()) {
     constexpr std::int64_t kMost = 254;
     number = numbered ? setting<std::int64_t>(*found, Type::Int) : 0;
@@ -183,23 +214,36 @@ Team team(const Registry& registry, const Config& config, const Identity& identi
           "links need the core setting 'number', from 1 to 254 and another one for each robot");
     }
     mine = setting<Id>(*config.core.find("id"), Type::Id);
+    operators = operators_of(authority);
   } else if (numbered) {
     std::cerr << "the core setting 'number' does nothing without 'links'\n";
   }
   return {registry,
           config.links,
-          {.number = static_cast<std::uint8_t>(number), .id = mine, .name = identity.name},
+          {.number = static_cast<std::uint8_t>(number),
+           .id = mine,
+           .name = identity.name,
+           .run = static_cast<std::uint8_t>(start),
+           .operators = std::move(operators)},
           [](const std::string& line) { std::cerr << line + '\n'; }};
 }
 
-LastOfEachPeer peers_of(const Team& links) {
-  return [&links](const PeerKey& wanted) {
+std::uint64_t start_for_links(bool has_folder, const SavedState& state) {
+  if (!has_folder) {
+    throw std::runtime_error(
+        "links need the core setting 'state', a folder where this Core counts its starts");
+  }
+  return state.next_start();
+}
+
+LastOfEachPeer peers_of(const Team& links, double start_of_clock) {
+  return [&links, start_of_clock](const PeerKey& wanted) {
     std::vector<PeerValue> all;
     for (team::Heard& heard : links.last_of({.role = wanted.role, .key = wanted.key})) {
       all.push_back({.source = heard.source,
                      .arrival = heard.arrival,
                      .value = std::move(heard.value),
-                     .age = heard.age});
+                     .written = heard.written - start_of_clock});
     }
     return all;
   };
@@ -217,12 +261,14 @@ team::MissionState state_of(Phase phase) {
   std::unreachable();
 }
 
-void share(Team& links, const Engine& engine, const std::vector<Event>& happened) {
+void share(Team& links, const Engine& engine, std::uint8_t holder,
+           const std::vector<Event>& happened) {
   links.tell_role(engine.role());
   links.tell_mission(state_of(engine.mission().phase));
+  links.tell_holder(holder);
   for (const Event& event : happened) {
     if (const auto* written = std::get_if<KeyWritten>(&event)) {
-      links.tell(written->key, *written->value);
+      links.tell(written->key, written->value->value());
     }
   }
 }
@@ -379,6 +425,9 @@ class FlightClock {
     return real_time_ ? std::chrono::duration<double>{Clock::now() - begin_}.count()
                       : static_cast<double>(tick_) * kTickSeconds;
   }
+  [[nodiscard]] double start() const {
+    return std::chrono::duration<double>{begin_.time_since_epoch()}.count();
+  }
   void wait() {
     ++tick_;
     if (real_time_) {
@@ -448,40 +497,6 @@ bool waits(const Config& config) {
   return chosen == "idle";
 }
 
-constexpr std::string_view kStaysIdle = ". The Core stays idle. Start a mission to fly again";
-
-std::string restart_note(const Mission& left, std::string_view next) {
-  return std::format("a restart of the Core interrupted mission '{}': {}", left.name, next);
-}
-
-void report(Engine& engine, Api& api, const std::string& note, bool waits = false) {
-  std::cerr << note << '\n';
-  engine.fault(note);
-  api.set_restart_note(note, waits);
-}
-
-struct Aftermath {
-  Mission waiting;
-  Mission idle;
-  bool counted = true;
-  std::chrono::steady_clock::time_point flies_without_telemetry_at =
-      std::chrono::steady_clock::time_point::max();
-  // NOLINTNEXTLINE(readability-redundant-member-init)
-  std::vector<std::string> telemetry_said_to_be_missing = {};
-};
-
-constexpr std::chrono::seconds kLongestWaitForTelemetry{10};
-constexpr const char* kUncounted =
-    ". This restart could not be counted: check the disk of the 'state' folder";
-
-std::string joined(const std::vector<std::string>& names) {
-  std::string text;
-  for (const std::string& name : names) {
-    text += (text.empty() ? "'" : ", '") + name + "'";
-  }
-  return text;
-}
-
 void name_unused_settings(const Config& config, UsedBy way) {
   std::vector<std::string> unused;
   for (const auto& [name, used_by] : kCoreSettings) {
@@ -496,49 +511,32 @@ void name_unused_settings(const Config& config, UsedBy way) {
   }
 }
 
-Aftermath stay_idle(Engine& engine, Api& api, Mission left, std::string_view why) {
-  report(engine, api, restart_note(left, std::string{why} + std::string{kStaysIdle}));
+constexpr const char* kUncounted =
+    ". This restart could not be counted: check the disk of the 'state' folder";
+
+std::string held_for(const std::vector<std::string>& telemetry) {
+  return telemetry.empty() ? ""
+                           : std::format(", held at first for {}, {} s at most", joined(telemetry),
+                                         Engine::kLongestWaitForTelemetry);
+}
+
+void report(Engine& engine, Api& api, const Mission& left, const std::string& next) {
+  const std::string note =
+      std::format("a restart of the Core interrupted mission '{}': {}", left.name, next);
+  std::cerr << note << '\n';
+  engine.fault(note);
+  api.set_restart_note(note);
+}
+
+Mission stay_idle(Engine& engine, Api& api, Mission left, const std::string& why) {
+  report(engine, api, left, why + ". The Core stays idle. Start a mission to fly again");
   left.restarts = SavedState::kLeftIdle;
-  return {.waiting = {}, .idle = std::move(left)};
+  left.phase = Phase::Mission;
+  return left;
 }
 
-Aftermath fall_back(Engine& engine, Api& api, const Mission& left, bool counted) {
-  try {
-    if (!engine.fall_back(left)) {
-      return stay_idle(engine, api, left, "there is no fallback tree");
-    }
-  } catch (const std::exception& error) {
-    return stay_idle(engine, api, left, error.what());
-  }
-  report(
-      engine, api,
-      restart_note(left, std::string{"the fallback tree took over"} + (counted ? "" : kUncounted)));
-  return {};
-}
-
-void fall_back_once_it_has_telemetry(Engine& engine, Api& api, const Tree& fallback,
-                                     Aftermath& after) {
-  const std::vector<std::string> missing = engine.required_telemetry_without_value(fallback);
-  if (missing.empty() || std::chrono::steady_clock::now() >= after.flies_without_telemetry_at) {
-    after = fall_back(engine, api, Mission{after.waiting}, after.counted);
-  } else if (missing != after.telemetry_said_to_be_missing) {
-    const bool waits = true;
-    const std::string note = restart_note(
-        after.waiting, std::format("the fallback tree waits for {}, {} at most, and then flies by "
-                                   "itself. A stop or a mission ends the wait",
-                                   joined(missing), kLongestWaitForTelemetry));
-    if (after.telemetry_said_to_be_missing.empty()) {
-      report(engine, api, note, waits);
-    } else {
-      std::cerr << note << '\n';
-      api.set_restart_note(note, waits);
-    }
-    after.telemetry_said_to_be_missing = missing;
-  }
-}
-
-Aftermath recover(Engine& engine, Api& api, SavedState& state, const Tree& fallback, bool wait,
-                  const std::function<void()>& settle) {
+Mission recover(Engine& engine, Api& api, SavedState& state, bool wait,
+                const std::function<void()>& settle) {
   Mission left = state.interrupted();
   if (left.name.empty()) {
     return {};
@@ -559,30 +557,20 @@ Aftermath recover(Engine& engine, Api& api, SavedState& state, const Tree& fallb
   if (!left.wants_fallback) {
     return stay_idle(engine, api, left, "it wants no fallback tree");
   }
+  left.phase = Phase::Recovery;
   state.keep(left, 0);
   settle();
-  Aftermath after{
-      .waiting = left,
-      .idle = {},
-      .counted = !state.behind(),
-      .flies_without_telemetry_at = std::chrono::steady_clock::now() + kLongestWaitForTelemetry};
-  fall_back_once_it_has_telemetry(engine, api, fallback, after);
-  return after;
-}
-
-void go_on(Engine& engine, Api& api, const Tree& fallback, Aftermath& after, bool stopped) {
-  if (engine.active()) {
-    after = {};
-  } else if (after.waiting.name.empty()) {
-    return;
-  } else if (stopped) {
-    const std::string note = restart_note(after.waiting, "a stop called off the fallback tree");
-    std::cerr << note << '\n';
-    api.set_restart_note(note, /*waits=*/false);
-    after = {};
-  } else {
-    fall_back_once_it_has_telemetry(engine, api, fallback, after);
+  const std::string uncounted = state.behind() ? kUncounted : "";
+  try {
+    if (!engine.fall_back(left)) {
+      return stay_idle(engine, api, left, "there is no fallback tree");
+    }
+  } catch (const std::exception& error) {
+    return stay_idle(engine, api, left, error.what());
   }
+  report(engine, api, left,
+         "the fallback tree took over" + held_for(engine.telemetry_waited_for()) + uncounted);
+  return {};
 }
 
 const Key& tracked_key(const Registry& registry, const std::string& name) {
@@ -595,21 +583,19 @@ const Key& tracked_key(const Registry& registry, const std::string& name) {
   throw std::runtime_error("core setting 'track': no Io declares telemetry key '" + name + "'");
 }
 
-// NOLINTNEXTLINE(misc-no-recursion)
-void add_columns(const Type& type, const std::string& name, std::vector<std::string>& columns) {
-  if (type.kind == Type::Struct) {
-    for (const FieldSpec& field : type.fields) {
-      add_columns(field.type, name + "." + field.name, columns);
-    }
-  } else if (type.kind == Type::Optional) {
-    add_columns(type.item.front(), name, columns);
-  } else if (type.kind == Type::Int || type.kind == Type::Float || type.kind == Type::Bool) {
-    columns.push_back(name);
-  } else {
-    throw std::runtime_error(
-        std::format("core setting 'track': '{}' is a {}, not a number, a bool, or a struct or an "
-                    "optional of them",
-                    name, type_name(type)));
+void refuse_unwritable(const std::string& path) {
+  const bool is_new = !std::filesystem::exists(std::filesystem::symlink_status(path));
+  if (!std::ofstream{path, std::ios::app}) {
+    throw std::runtime_error("cannot write " + path);
+  }
+  if (is_new) {
+    std::filesystem::remove(path);
+  }
+}
+
+void flush(std::ofstream& file, const std::string& path) {
+  if (!file.flush()) {
+    throw std::runtime_error("cannot write " + path);
   }
 }
 
@@ -618,7 +604,11 @@ struct Recorder {
     if (const auto named = config.core.find("track"); named != config.core.end()) {
       for (const Value& name : setting<List>(*named, type_of<std::vector<std::string>>())) {
         const Key& key = tracked_key(registry, std::get<std::string>(name));
-        add_columns(key.type, key.name, columns);
+        try {
+          columns += csv_columns_after_comma(key.name, key.type);
+        } catch (const std::exception& error) {
+          throw std::runtime_error(std::format("core setting 'track': {}", error.what()));
+        }
         keys.push_back({.key = &key});
       }
     } else {
@@ -627,11 +617,8 @@ struct Recorder {
   }
   void open(const std::string& path) {
     track.open(path);
-    track << "time";
-    for (const std::string& column : columns) {
-      track << ',' << column;
-    }
-    track << ",tree,node,behavior\n";
+    track << "time" << columns << ",tree,node,behavior\n";
+    flush(track, path);
   }
   void add(const Tree& tree) { trees.push_back(tree); }
   void note(double now, const KeyWritten& written) {
@@ -657,14 +644,15 @@ struct Recorder {
         if (moved->from != Phase::Idle) {
           report(now, *moved);
         }
-      } else {
-        std::cerr << "fault at " << now << " s: " << std::get<Fault>(event).what << '\n';
+      } else if (const auto* fault = std::get_if<Fault>(&event)) {
+        std::cerr << "fault at " << now << " s: " << fault->what << '\n';
       }
     }
     track << now;
     for (const Tracked& tracked : keys) {
-      const bool in_force = now - tracked.written <= tracked.key->max_age_s;
-      write(tracked.key->type, in_force ? tracked.value.get() : nullptr);
+      const bool in_force = tracked.value && now - tracked.written <= tracked.key->max_age_s;
+      track << csv_cells_after_comma(tracked.key->type,
+                                     in_force ? &tracked.value->value() : nullptr);
     }
     track << ',' << behavior << '\n';
   }
@@ -686,36 +674,15 @@ struct Recorder {
     }
   }
 
-  // NOLINTNEXTLINE(misc-no-recursion)
-  void write(const Type& type, const Value* value) {
-    if (value != nullptr && std::holds_alternative<std::monostate>(*value)) {
-      value = nullptr;
-    }
-    if (type.kind == Type::Optional) {
-      write(type.item.front(), value);
-    } else if (type.kind == Type::Struct) {
-      const auto* fields = std::get_if<poseidon::Record>(value);
-      for (std::size_t i = 0; i < type.fields.size(); ++i) {
-        write(type.fields[i].type, fields != nullptr ? &(*fields)[i].value : nullptr);
-      }
-    } else {
-      const bool* flag = std::get_if<bool>(value);
-      track << ',';
-      if (value != nullptr) {
-        track << (flag != nullptr ? std::string{*flag ? "1" : "0"} : to_text(*value));
-      }
-    }
-  }
-
   struct Tracked {
     const Key* key;
-    std::shared_ptr<const Value> value = nullptr;
+    std::shared_ptr<const Stored> value = nullptr;
     double written = 0;
   };
 
   std::ofstream track;
   std::vector<Tracked> keys;
-  std::vector<std::string> columns;
+  std::string columns;
   std::vector<Tree> trees;
   bool fallback = false;
   bool succeeded = false;
@@ -723,11 +690,11 @@ struct Recorder {
 };
 
 void wait_for_telemetry(Engine& engine, const Tree& tree, FlightClock& clock, Watchdog& watchdog) {
-  const auto end = std::chrono::steady_clock::now() + kLongestWaitForTelemetry;
+  const std::chrono::duration<double> longest{Engine::kLongestWaitForTelemetry};
+  const auto end = std::chrono::steady_clock::now() + longest;
   std::vector<std::string> missing = engine.required_telemetry_without_value(tree);
   if (!missing.empty()) {
-    std::cerr << std::format("the mission waits for {}, {} at most\n", joined(missing),
-                             kLongestWaitForTelemetry);
+    std::cerr << std::format("the mission waits for {}, {} at most\n", joined(missing), longest);
   }
   while (!missing.empty() && std::chrono::steady_clock::now() < end) {
     clock.wait();
@@ -768,7 +735,7 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
       config.ios};
   const Fallback fallback = configure(engine, config, registry, library, platform);
   recorder.add(fallback.tree);
-  recorder.open(paths[1]);
+  refuse_unwritable(paths[1]);
   std::ofstream record{flown};
   record << "# What was flown, with the nodes of each subtree below the node that uses it, and "
             "paths for\n"
@@ -777,6 +744,8 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
   if (mission.wants_fallback && !fallback.tree.nodes.empty()) {
     record << "---\n" << to_yaml(fallback.def);
   }
+  flush(record, flown);
+  recorder.open(paths[1]);
 
   FlightClock clock{real_time};
   if (real_time) {
@@ -789,9 +758,7 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
     engine.tick(clock.now());
     clock.skip_missed(engine);
   }
-  if (!recorder.track.flush()) {
-    throw std::runtime_error(std::string{"cannot write "} + paths[1]);
-  }
+  flush(recorder.track, paths[1]);
   std::cout << "track in " << paths[1] << '\n';
   recorder.warn_unwritten();
   return recorder.succeeded;
@@ -801,10 +768,7 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
 std::atomic<bool> g_ended{false};
 static_assert(std::atomic<bool>::is_always_lock_free, "a signal handler may only set a lock-free");
 
-void serve(const Registry& loaded, const Library& library,
-           const std::map<std::string, std::string>& refused_files, const Config& config,
-           const std::string& path) {
-  const Registry registry = chosen(loaded, config);
+Identity identity_of(const Config& config) {
   Identity identity;
   for (const auto& [setting_name, field] :
        {std::pair{"id", &identity.id}, {"name", &identity.name}}) {
@@ -815,6 +779,25 @@ void serve(const Registry& loaded, const Library& library,
     }
     *field = setting<std::string>(*found, Type::String);
   }
+  return identity;
+}
+
+void say_whether_behind(bool behind, Engine& engine) {
+  const std::string what =
+      behind ? "cannot write in the 'state' folder, or not in time. The Core keeps trying: until "
+               "it can, a restart may not know what flew, and other robots may not notice it"
+             : "the 'state' folder is up to date again";
+  std::cerr << what << '\n';
+  if (behind) {
+    engine.fault(what);
+  }
+}
+
+void serve(const Registry& loaded, const Library& library,
+           const std::map<std::string, std::string>& refused_files, const Config& config,
+           const std::string& path) {
+  const Registry registry = chosen(loaded, config);
+  const Identity identity = identity_of(config);
   std::vector<Event> happened;
   Watchdog watchdog{config};
   Engine engine{
@@ -825,61 +808,63 @@ void serve(const Registry& loaded, const Library& library,
   const auto folder = state_folder(config, path);
   const std::chrono::duration<double> patience{std::min(watchdog.limit() / 2, 1.0)};
   SavedState state{folder.value_or(std::filesystem::path{}), patience};
+  const std::uint64_t start = config.links.empty() ? 0 : start_for_links(folder.has_value(), state);
   const bool wait = waits(config);
   MissionLibrary missions{registry, library, folder ? &state : nullptr, refused_files};
   for (const std::string& line : missions.report()) {
     std::cerr << "library: " << line << '\n';
   }
+  const Roster authority = roster_of(config, path);
   Api api{registry,
           missions,
           identity,
-          roster_of(config, path),
+          authority,
           fallback,
           watchdog.limit(),
           [&watchdog] { watchdog.beat_api(); },
           [&state, patience] { state.settle(patience); }};
   watchdog.beat();
-  Team links = team(registry, config, identity);
-  engine.set_peers(peers_of(links));
+  Team links = team(registry, config, identity, authority, start);
   engine.set_team([&links] { return links.peers(); });
   watchdog.beat();
-  Aftermath after = recover(engine, api, state, fallback, wait, [&] {
+  Mission idle = recover(engine, api, state, wait, [&] {
     state.settle(patience);
     watchdog.beat();
   });
+  if (!config.links.empty()) {
+    state.count_start(start);
+  }
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
   FlightClock clock{/*real_time=*/true};
+  engine.set_peers(peers_of(links, clock.start()));
   double now = 0;
+  LatestProgress progress;
   const auto put_on_record = [&] {
-    state.keep(after.idle.name.empty() ? engine.mission() : after.idle, now);
+    if (engine.active()) {
+      idle = {};
+    }
+    state.keep(idle.name.empty() ? engine.mission() : idle, now,
+               folder ? progress.after(engine, happened, now) : nullptr);
   };
   bool started = false;
   bool behind = false;
   while (!g_ended) {
     clock.wait();
     watchdog.beat();
-    go_on(engine, api, fallback, after, api.apply(engine));
+    api.apply(engine);
     now = clock.now();
     engine.tick(now);
-    share(links, engine, happened);
+    const auto holder = authority.numbers.find(api.holder());
+    share(links, engine, holder == authority.numbers.end() ? 0 : holder->second, happened);
     links.look_for_lost();
-    if (after.waiting.name.empty()) {
-      put_on_record();
-    }
+    put_on_record();
     if (state.behind() != behind) {
       behind = !behind;
-      const std::string what =
-          behind ? "cannot write the restart record in the 'state' folder, or not in time. The "
-                   "Core keeps trying: until it is written, a restart would not know what flies now"
-                 : "the restart record is up to date again";
-      std::cerr << what << '\n';
-      if (behind) {
-        engine.fault(what);
-      }
+      say_whether_behind(behind, engine);
     }
-    api.publish(now, happened);
+    api.publish(now, happened, engine.world_in_order_of_declared_keys());
     if (std::exchange(started, true)) {
       clock.skip_missed(engine);
     } else {

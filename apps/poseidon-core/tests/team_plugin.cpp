@@ -27,6 +27,9 @@ class RollCall : public poseidon::Action {
       all += " " + peer.name + (peer.role.empty() ? "" : " the " + peer.role);
       all += peer.path && peer.direct ? " in reach" : " out of reach";
       all += peer.mission == poseidon::team::MissionState::Running ? ", running" : ", not running";
+      all += peer.holder
+                 ? ", held by " + std::to_string(peer.holder->number) + " " + peer.holder->name
+                 : ", held by nobody";
     }
     if (all != said_) {
       std::cout << all << '\n' << std::flush;

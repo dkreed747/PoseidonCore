@@ -31,7 +31,7 @@ class Compiler {
     tree_.name = def.name;
     tree_.role = def.role;
     tree_.wants_fallback = def.wants_fallback;
-    tree_.keys = def.keys;
+    tree_.keys = std::make_shared<const Tree::Keys>(def.keys);
     if (!board_.open(def.keys)) {
       errors_.emplace_back("a private key has the name of a world key");
     }
@@ -87,10 +87,9 @@ class Compiler {
 
   std::vector<Tree::Bound> ports(const NodeDef& def, const std::vector<Port>& all,
                                  const std::string& where) {
-    for (const auto& [name, binding] : def.ports) {
-      if (!def.subtree && !std::ranges::contains(all, name, &Port::name)) {
-        errors_.push_back(std::format("{}no port '{}'", where, name));
-      }
+    if (const std::string unknown = unknown_ports("port", def.ports, all);
+        !def.subtree && !unknown.empty()) {
+      errors_.push_back(where + unknown);
     }
     std::vector<Tree::Bound> made;
     for (const Port& port : all) {

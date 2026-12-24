@@ -1,7 +1,6 @@
 #include "poseidon/core/engine/engine.hpp"
 
 #include <algorithm>
-#include <cstdint>
 #include <exception>
 #include <format>
 #include <iterator>
@@ -14,7 +13,23 @@
 
 namespace poseidon {
 namespace {
-// What the exception being handled says. Call only inside a catch block.
+// NOLINTNEXTLINE(misc-no-recursion)
+void must_be_savable(const Value& value) {
+  if (const auto* text = std::get_if<std::string>(&value); text != nullptr && !is_utf8(*text)) {
+    throw std::invalid_argument("it holds text that is not UTF-8");
+  }
+  if (const auto* list = std::get_if<List>(&value)) {
+    for (const Value& item : *list) {
+      must_be_savable(item);
+    }
+  }
+  if (const auto* record = std::get_if<Record>(&value)) {
+    for (const Field& field : *record) {
+      must_be_savable(field.value);
+    }
+  }
+}
+
 std::string what() {
   try {
     throw;
@@ -25,18 +40,17 @@ std::string what() {
   }
 }
 }  // namespace
-// A node's view of the engine: its own ports and children, nothing else.
 class Engine::Context final : public CompositeContext {
  public:
   Context(Engine& engine, std::size_t index)
-      : engine_{&engine}, index_{index}, node_{&engine.tree_.nodes.at(index)} {}
+      : engine_{&engine}, index_{index}, node_{&engine.tree_->nodes.at(index)} {}
 
   [[nodiscard]] Reading input(std::size_t port) const override {
     const Tree::Bound& bound = node_->ports.at(port);
     const auto* slot = std::get_if<std::size_t>(&bound);
     const auto* peer = std::get_if<PeerKey>(&bound);
     if (slot == nullptr && peer == nullptr) {
-      return {.stored = std::get_if<Stored>(&bound)};  // a literal, which the compiler has checked
+      return {.stored = std::get_if<Stored>(&bound)};
     }
     const Reading reading = peer == nullptr ? engine_->board_.read(*slot)
                                             : engine_->followed_.at(*peer).slot.read(now());
@@ -74,9 +88,7 @@ class Engine::Context final : public CompositeContext {
       engine_->live_.at(child).result.reset();
     }
   }
-  // The child it ticked last, or the root, which is nobody's child.
   [[nodiscard]] std::size_t last() const { return last_; }
-  // Stops this node. A throw from stop is a fault, like any other.
   void stop(StopReason why) {
     try {
       engine_->live_.at(index_).node->stop(*this, why);
@@ -179,15 +191,32 @@ void Engine::send() {
   }
 }
 
-bool Engine::start(Tree tree, bool replace, const Progress& from) {
+bool Engine::start(Tree tree, bool replace) {
   if (tree.nodes.empty() || (mission_.phase == Phase::Mission && !replace)) {
     return false;
   }
-  // First: a tree that cannot be made, or not from there, stops nothing.
   std::vector<Live> live = make(tree);
-  if (!from.nodes.empty()) {
-    restore(tree, live, from);
+  begin(std::move(tree), std::move(live), 0, Cause::Command);
+  return true;
+}
+
+bool Engine::resume(Tree tree, const Progress& from, int restarts) {
+  if (tree.nodes.empty() || active()) {
+    return false;
   }
+  std::vector<Live> live = make(tree);
+  restore(tree, live, from);
+  begin(std::move(tree), std::move(live), restarts, Cause::Restart);
+  for (const auto& [key, value] : from.keys) {
+    if (const auto slot = board_.find(key)) {
+      write(*slot, value);
+    }
+  }
+  wants_telemetry_ = true;
+  return true;
+}
+
+void Engine::begin(Tree tree, std::vector<Live> live, int restarts, Cause why) {
   std::vector<Live> ready;
   if (tree.wants_fallback) {
     ready = ready_.empty() ? make_fallback(fallback_) : std::exchange(ready_, {});
@@ -196,26 +225,20 @@ bool Engine::start(Tree tree, bool replace, const Progress& from) {
   ready_ = std::move(ready);
   Mission next{.phase = Phase::Mission,
                .name = tree.name,
+               .restarts = restarts,
                .hash = tree.hash,
                .wants_fallback = tree.wants_fallback};
-  load(std::move(tree), std::move(live), std::move(next), Cause::Command);
-  for (const auto& [key, value] : from.keys) {
-    if (const auto slot = board_.find(key)) {  // always: restore has looked
-      write(*slot, value);
-    }
-  }
-  return true;
+  load(std::move(tree), std::move(live), std::move(next), why);
 }
 
-// Gives new nodes the progress of the ones they stand in for.
 void Engine::restore(const Tree& tree, std::vector<Live>& live, const Progress& from) {
   if (from.nodes.size() != live.size()) {
     throw std::invalid_argument(std::format("the progress is of a tree of {} nodes, not {}",
                                             from.nodes.size(), live.size()));
   }
   for (const auto& [name, value] : from.keys) {
-    const auto key = tree.keys.find(name);
-    if (key == tree.keys.end() || !coerce(value, key->second)) {
+    const auto key = tree.keys->find(name);
+    if (key == tree.keys->end() || !coerce(value, key->second)) {
       throw std::invalid_argument("the progress has a key '" + name + "' that the tree has not");
     }
   }
@@ -243,30 +266,40 @@ Progress Engine::progress() {
   if (mission_.phase != Phase::Mission) {
     return left_;
   }
-  Progress so_far;
-  for (const auto& [name, type] : tree_.keys) {
+  Progress so_far{.arguments = tree_->arguments, .keys = {}, .nodes = {}};
+  for (const auto& [name, type] : *tree_->keys) {
     if (const Value* value = board_.get(name)) {
-      so_far.keys.emplace(name, *value);
+      try {
+        must_be_savable(*value);
+        so_far.keys.emplace(name, *value);
+      } catch (...) {
+        if (unsaved_keys_.insert(name).second) {
+          fault(std::format("key '{}' cannot be saved: {}", name, what()));
+        }
+      }
     }
   }
   for (std::size_t index = 0; index < live_.size(); ++index) {
-    const Live& live = live_.at(index);
+    Live& live = live_.at(index);
     Progress::Node& saved = so_far.nodes.emplace_back(live.result, List{});
     for (detail::AnyState* state : live.node->states()) {
       try {
-        saved.states.push_back(state->save());
-      } catch (...) {  // such as an enum value its line leaves out
-        events_.emplace_back(Fault{.node = index, .what = "a State cannot be saved: " + what()});
+        Value value = state->save();
+        must_be_savable(value);
+        saved.states.push_back(std::move(value));
+      } catch (...) {
+        if (!std::exchange(live.unsaved, true)) {
+          events_.emplace_back(Fault{.node = index, .what = "a State cannot be saved: " + what()});
+        }
         saved.states.push_back(state->initial());
       }
     }
   }
-  so_far.nodes.front().result.reset();  // no parent counts on how the root ended
+  so_far.nodes.front().result.reset();
   return so_far;
 }
 
 void Engine::set_fallback(Tree tree) {
-  // First: a tree that cannot be made changes nothing.
   std::vector<Live> ready;
   if (mission_.phase == Phase::Mission && mission_.wants_fallback) {
     ready = make_fallback(tree);
@@ -289,12 +322,37 @@ bool Engine::fall_back(Mission interrupted) {
   }
   interrupted.phase = Phase::Recovery;
   load(fallback_, make_fallback(fallback_), std::move(interrupted), Cause::Restart);
+  wants_telemetry_ = true;
   return true;
 }
 
+bool Engine::hold_for_telemetry(double now) {
+  if (!wants_telemetry_) {
+    return false;
+  }
+  const std::set<std::string> missing = required_and_unset(*tree_);
+  waits_until_ = waits_until_.value_or(now + kLongestWaitForTelemetry);
+  wants_telemetry_ = !missing.empty() && now < *waits_until_;
+  if (!missing.empty() && !wants_telemetry_) {
+    std::string names;
+    for (const std::string& name : missing) {
+      names += (names.empty() ? "'" : ", '") + name + "'";
+    }
+    fault(std::format("the tree starts without a value of {}, after a wait of {} s", names,
+                      kLongestWaitForTelemetry));
+  }
+  return wants_telemetry_;
+}
+
 std::vector<std::string> Engine::required_telemetry_without_value(const Tree& tree) {
-  std::set<std::string> names;
+  std::set<std::string> names = required_and_unset(tree);
   const std::scoped_lock lock{mutex_};
+  std::erase_if(names, [this](const std::string& name) { return inbox_.samples.contains(name); });
+  return {names.begin(), names.end()};
+}
+
+std::set<std::string> Engine::required_and_unset(const Tree& tree) {
+  std::set<std::string> names;
   for (const Tree::Node& node : tree.nodes) {
     for (std::size_t port = 0; port < node.ports.size(); ++port) {
       const auto* index = std::get_if<std::size_t>(&node.ports[port]);
@@ -304,17 +362,14 @@ std::vector<std::string> Engine::required_telemetry_without_value(const Tree& tr
       }
       const Slot& slot = board_.slot(*index);
       if (slot.role == Slot::Role::Telemetry && board_.read(*index).stored == nullptr &&
-          !inbox_.samples.contains(slot.key.name)) {
+          slot.key.name != kPeers) {
         names.insert(slot.key.name);
       }
     }
   }
-  return {names.begin(), names.end()};
+  return names;
 }
 
-// A node, made. The engine binds its ports as its manifest lists them and the node reads them as
-// its class declares them, so a manifest written by hand that says otherwise is refused here,
-// before a tick reads one port for another.
 Engine::Live Engine::make(const Tree::Node& node) {
   Live live;
   try {
@@ -342,57 +397,61 @@ std::vector<Engine::Live> Engine::make(const Tree& tree) {
 
 void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why) {
   live_ = std::move(live);
-  tree_ = std::move(tree);
-  board_.open(tree_.keys);
+  tree_ = std::make_shared<const Tree>(std::move(tree));
+  board_.open(*tree_->keys);
   follow_peers();
   started_.reset();
+  wants_telemetry_ = false;
+  waits_until_.reset();
+  unsaved_keys_.clear();
   enter(std::move(next), why);
   for (std::size_t index = 0; index < live_.size(); ++index) {
-    set_status(index, live_.at(index).result);  // what a mission that resumes has done
+    set_status(index, live_.at(index).result);
   }
 }
 
 void Engine::enter(Mission next, Cause why) {
-  events_.emplace_back(PhaseChanged{.from = mission_.phase, .to = next.phase, .cause = why});
+  events_.emplace_back(PhaseChanged{.from = mission_.phase,
+                                    .to = next.phase,
+                                    .cause = why,
+                                    .took_over = next.phase == Phase::Idle ? nullptr : tree_});
   mission_ = std::move(next);
-  held_.clear();  // by nodes of the tree before
+  held_.clear();
   if (!active()) {
     followed_.clear();
     ready_.clear();
-    live_.clear();  // the nodes let go of what they hold, so that the next tree can have it
+    live_.clear();
   }
 }
 
 bool Engine::edit(Tree tree) {
-  if (mission_.phase != Phase::Mission || tree.nodes.empty() || tree.keys != tree_.keys ||
-      tree.wants_fallback != tree_.wants_fallback) {
+  if (mission_.phase != Phase::Mission || tree.nodes.empty() || *tree.keys != *tree_->keys ||
+      tree.wants_fallback != tree_->wants_fallback) {
     return false;
   }
-  std::map<std::string_view, std::size_t> places;  // of each path in the running tree
-  for (std::size_t index = 0; index < tree_.nodes.size(); ++index) {
-    places.emplace(tree_.nodes.at(index).path, index);
+  std::map<std::string_view, std::size_t> places;
+  for (std::size_t index = 0; index < tree_->nodes.size(); ++index) {
+    places.emplace(tree_->nodes.at(index).path, index);
   }
-  // The new nodes are made first: one that cannot be made changes nothing.
   std::vector<Live> live(tree.nodes.size());
-  std::vector<std::optional<std::size_t>> goes_to(tree_.nodes.size());
+  std::vector<std::optional<std::size_t>> goes_to(tree_->nodes.size());
   for (std::size_t place = 0; place < tree.nodes.size(); ++place) {
     const Tree::Node& next = tree.nodes.at(place);
     const auto was = places.find(next.path);
-    if (was != places.end() && tree_.nodes.at(was->second).type == next.type) {
+    if (was != places.end() && tree_->nodes.at(was->second).type == next.type) {
       goes_to.at(was->second) = place;
     } else {
       live.at(place) = make(next);
     }
   }
-  // All the stopping happens in the old tree, before anything moves.
-  for (std::size_t index = 0; index < tree_.nodes.size(); ++index) {
-    const Tree::Node& was = tree_.nodes.at(index);
+  for (std::size_t index = 0; index < tree_->nodes.size(); ++index) {
+    const Tree::Node& was = tree_->nodes.at(index);
     const std::optional<std::size_t> place = goes_to.at(index);
     if (!place) {
       halt(index, StopReason::Edited);
       set_status(index, std::nullopt);
     } else if (was.manifest->kind == Kind::Action && was.ports != tree.nodes.at(*place).ports) {
-      halt(index, StopReason::Edited);  // its on_start may have read them
+      halt(index, StopReason::Edited);
     }
   }
   std::vector<Held> held;
@@ -404,16 +463,17 @@ bool Engine::edit(Tree tree) {
     }
   }
   held_ = std::move(held);
-  for (std::size_t index = 0; index < tree_.nodes.size(); ++index) {
+  for (std::size_t index = 0; index < tree_->nodes.size(); ++index) {
     if (const std::optional<std::size_t> place = goes_to.at(index)) {
       live.at(*place) = std::move(live_.at(index));
     }
   }
-  tree_ = std::move(tree);
+  tree.keys = tree_->keys;
+  tree_ = std::make_shared<const Tree>(std::move(tree));
   live_ = std::move(live);
-  mission_.hash = tree_.hash;
+  mission_.hash = tree_->hash;
   follow_peers();
-  events_.emplace_back(Edited{});
+  events_.emplace_back(Edited{.tree = tree_});
   return true;
 }
 
@@ -421,7 +481,7 @@ void Engine::stop() {
   left_ = {};
   if (active()) {
     halt(0, StopReason::MissionStopped);
-    board_.release();
+    clear_commands();
     enter({}, Cause::Command);
   }
 }
@@ -450,7 +510,7 @@ std::optional<Status> Engine::tick(double now) {
   hear_peers();
 
   std::optional<Status> result;
-  if (active()) {
+  if (active() && !hold_for_telemetry(now)) {
     const bool recovering = mission_.phase == Phase::Recovery;
     started_ = started_.value_or(now);
     if (!recovering && now - *started_ > time_limit_) {
@@ -466,8 +526,9 @@ std::optional<Status> Engine::tick(double now) {
       if (!ready_.empty()) {
         Mission next = mission_;
         next.phase = Phase::Recovery;
+        next.restarts = 0;
         load(fallback_, std::exchange(ready_, {}), std::move(next), Cause::Failed);
-        board_.release();
+        clear_commands();
         hear_peers();
         flying = tick_root();
       }
@@ -484,7 +545,7 @@ std::optional<Status> Engine::tick(double now) {
   }
   events_.clear();
   if (!active()) {
-    board_.release();  // what the last tick of a tree commanded was sent, and no more is
+    clear_commands();
   }
   return result;
 }
@@ -495,13 +556,19 @@ Status Engine::tick_root() {
   if (status == Status::Failure && missed_) {
     events_.emplace_back(*missed_);
   }
+  Visited visited;
+  visited.by_node.reserve(live_.size());
+  for (const Live& live : live_) {
+    visited.by_node.push_back(live.ticked == board_.tick());
+  }
+  events_.emplace_back(std::move(visited));
   return status;
 }
 
 Status Engine::tick_node(std::size_t index) {
   Live& live = live_.at(index);
   if (live.status != Status::Running && live.ticked == board_.tick()) {
-    forget(index);  // its parent runs it a second time in one tick
+    forget(index);
   }
   live.begun = true;
   Context ctx{*this, index};
@@ -510,19 +577,14 @@ Status Engine::tick_node(std::size_t index) {
     status = live.node->tick(ctx);
   } catch (...) {
     ctx.report();
-    ctx.stop(StopReason::Completed);  // a throw ends the node like a failure does
+    ctx.stop(StopReason::Completed);
   }
-  for (const std::size_t child : tree_.nodes.at(index).children) {
+  for (const std::size_t child : tree_->nodes.at(index).children) {
     Live& below = live_.at(child);
     const bool ran = below.status == Status::Running || below.ticked == board_.tick();
-    // A child left running that will not be ticked again is stopped here, so no parent can forget.
     if (status != Status::Running || below.ticked != board_.tick()) {
       halt(child, StopReason::Preempted);
     }
-    // A run that has ended is forgotten, so the next starts afresh. But a node that failed may
-    // have failed the mission, and what it had not finished is where the mission picks up: the
-    // children stopped with it, and the one it failed on. That is kept until its own parent goes
-    // on without it.
     if (status == Status::Failure && below.result == Status::Failure) {
       below.result.reset();
     }
@@ -539,7 +601,6 @@ Status Engine::tick_node(std::size_t index) {
   return status;
 }
 
-// Ends a run of a node for good: it and all below it start afresh the next time.
 void Engine::forget(std::size_t index) {
   if (!std::exchange(live_.at(index).begun, false)) {
     return;
@@ -549,7 +610,7 @@ void Engine::forget(std::size_t index) {
       state->clear();
     }
   }
-  for (const std::size_t child : tree_.nodes.at(index).children) {
+  for (const std::size_t child : tree_->nodes.at(index).children) {
     live_.at(child).result.reset();
     forget(child);
   }
@@ -559,7 +620,7 @@ void Engine::halt(std::size_t index, StopReason why) {
   if (live_.at(index).status != Status::Running) {
     return;
   }
-  for (const std::size_t child : tree_.nodes.at(index).children) {
+  for (const std::size_t child : tree_->nodes.at(index).children) {
     halt(child, why);
   }
   Context ctx{*this, index};
@@ -567,7 +628,7 @@ void Engine::halt(std::size_t index, StopReason why) {
   set_status(index, std::nullopt);
   for (const Held& held : held_) {
     if (held.node == index && held.tick == board_.slot(held.slot).tick) {
-      board_.release(held.slot);
+      clear(held.slot);
     }
   }
 }
@@ -591,17 +652,14 @@ void Engine::claim(std::size_t slot, std::size_t node) {
       }
       continue;
     }
-    // The key passes on from a node that has ended, and from one that is being preempted: it runs,
-    // but this node's branch came first in this tick. It never does from a node above this one, nor
-    // under a Parallel, where the order of the children must not matter.
     const Live& holder = live_.at(held.node);
     const std::size_t parent = common(held.node, node);
     const bool passes = parent != held.node &&
-                        tree_.nodes.at(parent).manifest->name != "Parallel" &&
+                        tree_->nodes.at(parent).manifest->name != "Parallel" &&
                         (holder.status != Status::Running || holder.ticked != board_.tick());
     if (!passes && board_.now() - held.written <= key.max_age_s) {
-      const auto named = [this](std::size_t index) {  // as the compiler names a node
-        const Tree::Node& which = tree_.nodes.at(index);
+      const auto named = [this](std::size_t index) {
+        const Tree::Node& which = tree_->nodes.at(index);
         return std::format("node {} ({})", which.path, which.type);
       };
       throw std::runtime_error(std::format(
@@ -617,8 +675,7 @@ void Engine::claim(std::size_t slot, std::size_t node) {
 std::size_t Engine::common(std::size_t one, std::size_t other) const {
   std::size_t node = 0;
   while (node != one && node != other) {
-    // Depth-first order: a node is below the last child that does not come after it.
-    const std::vector<std::size_t>& children = tree_.nodes.at(node).children;
+    const std::vector<std::size_t>& children = tree_->nodes.at(node).children;
     const auto next = std::prev(std::ranges::upper_bound(children, one));
     if (next != std::prev(std::ranges::upper_bound(children, other))) {
       break;
@@ -630,13 +687,28 @@ std::size_t Engine::common(std::size_t one, std::size_t other) const {
 
 void Engine::write(std::size_t slot, Value value) {
   const std::shared_ptr<const Stored> stored = board_.write(slot, std::move(value));
-  events_.emplace_back(
-      KeyWritten{.key = board_.slot(slot).key.name, .value = {stored, &stored->value()}});
+  events_.emplace_back(KeyWritten{
+      .key = board_.slot(slot).key.name, .value = stored, .written = board_.slot(slot).written});
+}
+
+void Engine::clear(std::size_t slot) {
+  if (board_.slot(slot).value) {
+    board_.release(slot);
+    events_.emplace_back(KeyCleared{.key = board_.slot(slot).key.name});
+  }
+}
+
+void Engine::clear_commands() {
+  for (std::size_t slot = 0; slot < board_.size(); ++slot) {
+    if (board_.slot(slot).role == Slot::Role::Command) {
+      clear(slot);
+    }
+  }
 }
 
 void Engine::follow_peers() {
   std::map<PeerKey, Followed> next;
-  for (const Tree::Node& node : tree_.nodes) {
+  for (const Tree::Node& node : tree_->nodes) {
     for (const Tree::Bound& bound : node.ports) {
       const auto* peer = std::get_if<PeerKey>(&bound);
       if (peer == nullptr || next.contains(*peer)) {
@@ -660,20 +732,24 @@ void Engine::hear_peers() {
   }
   for (auto& [peer, followed] : followed_) {
     const std::vector<PeerValue> all = peers_ ? peers_(peer) : std::vector<PeerValue>{};
-    const auto newest = std::ranges::min_element(all, {}, &PeerValue::age);
+    const auto newest = std::ranges::max_element(all, {}, &PeerValue::written);
     Slot& slot = followed.slot;
     if (newest == all.end()) {
-      slot.value.reset();
+      if (std::exchange(slot.value, nullptr)) {
+        events_.emplace_back(KeyCleared{.key = slot.key.name});
+      }
       continue;
     }
-    slot.value = newest->value;
-    slot.written = board_.now() - newest->age;
     if (newest->arrival != followed.arrival || newest->source != slot.source) {
       followed.arrival = newest->arrival;
       slot.source = newest->source;
       slot.tick = board_.tick();
+    }
+    if (slot.value != newest->value || slot.written != newest->written) {
+      slot.value = newest->value;
+      slot.written = newest->written;
       events_.emplace_back(
-          KeyWritten{.key = slot.key.name, .value = {slot.value, &slot.value->value()}});
+          KeyWritten{.key = slot.key.name, .value = slot.value, .written = slot.written});
     }
   }
 }

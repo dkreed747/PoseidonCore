@@ -1,0 +1,105 @@
+# ADR 0022: Poseidon C2, the operator station, is a program without an engine
+
+Dec 23, 2026 · status: accepted, not built. Rows marked **D** are the maintainer's calls, the
+answers to the questions of the design page. The rest was on that page, and the maintainer raised
+nothing against it, but for three defaults added here: row 5, row 4a, and that planning comes into
+the first slice, before the mesh. The page had it last. Breadth first is read so
+
+One operator sees every robot that anyone can reach, gives it work, and understands what went
+wrong. Poseidon C2 is the most capable client of Poseidon, and no robot depends on it.
+
+Replaces the lines on a ground station in ADR 0019, which had it as a Zenoh client, or as a Core
+without a mission where it has only a modem.
+
+```mermaid
+flowchart LR
+  page["Web page<br/>map, trees, plans"] <-->|"Triton messages"| c2
+  subgraph c2["poseidon-c2"]
+    bridge["Bridge, drafts, plans"] --- mesh["core_team<br/>mesh"] --- links["Link plugins"]
+  end
+  links <--> r1["Robot"]
+  links <--> r2["Robot"]
+  r2 <-->|sound| r3["Robot"]
+```
+
+## What it is
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| 1 | The program | **D** One of its own, `poseidon-c2`, built from the Core's libraries: Triton, mission files, types, the mesh and the link plugins. No engine, so nothing on it can fly | A Core without a mission, which brings a watchdog and a restart policy it must not use, and which others take for a robot. A page that talks to each robot, which cannot use a radio or a modem and passes nothing on |
+| 2 | The browser | It talks to its own `poseidon-c2` only, in Triton's messages, with code generated from `triton.proto`. So there is no second API | A Zenoh client in the page: a router with a plugin of exactly its build beside it, and no modem |
+| 3 | What it can do | Nothing that another client cannot. What it needs goes into the public API first, so a script or an agent on board has it too | |
+| 4 | In the mesh | A participant with a number and an ID, as a robot, and no mission, so no role. Traffic goes through it when it is the cheapest path, by the rules of ADR 0019. What it passes on needs no rule of its own | A role or a setting for a hub |
+| 4a | How values reach it | It has no tree, and a shared value travels only while a tree that runs reads it (ADR 0019 row 20). So it asks for values over the API, as any client does (ADR 0020 row 15, #162). Open until step 2: a robot that only others reach. Either the request goes through them (#191), or `poseidon-c2` says what it reads, as a robot does for its tree | |
+| 5 | Who can open the page | Only its own machine, until names are proven (#56). Whoever reaches the page commands the robots | |
+| 6 | Where the code is | **D** In this repository. The page is TypeScript, a second language for the tools and CI. In return a change of the API and of the page is one PR | A repository of its own |
+
+## How an operator works
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| 7 | Who holds control | **D** The person at the page, by their name in the robot's authority file (ADR 0003). `poseidon-c2` renews the lease while their page is open. Once it is closed the lease runs out | The station: several people would share one name, and no event could say who did what |
+| 8 | A change to a mission that flies | **D** It is a draft until the operator sends it. Then it is one edit, which applies whole or not at all (ADR 0013) | Each drop flies at once, half-finished changes too |
+| 9 | A plan across roles | **D** A file in `poseidon-c2`: which role flies which mission, on which robot, with which arguments. The Core does not know it. Robots work together by reading keys of a role, as before | A plan that the robots know, to share out roles when one is lost. That is tasking, #52 |
+| 10 | A start of a whole plan | One start for each robot. The operator sees who flies, who refused and who has not answered. It stops nobody by itself | All or nothing, which a mesh cannot promise |
+| 11 | Before that start | Each key that a mission reads from a role is shared by a robot that has the role in the plan: by its mission, or by a plugin, as `nav.geo_position` is (ADR 0019 row 21). Else the plan is refused | |
+| 12 | A slow path | As ADR 0020 has it: what does not fit is shown with the time it would take. Every value has its age, and a stop is "not confirmed" until the robot says so | |
+
+## Looking back at a failure
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| 13 | What a robot keeps | **D** The last minute, always, in memory. A limit in bytes, a default, makes it less where values are large. It freezes when a mission fails, until the next failure. A crash of the Core loses it | On disk at each failure: files that only an operator may erase pile up. Only when turned on: the failure that matters is the one nobody expected |
+| 14 | Where | A recorder in the Core, beside the engine (#484). It keeps the events that the engine hands out after each tick. The blackboard still has one value for each key and no history, and no node can read the recorder | A history on the blackboard |
+
+Tried in a scratch copy, on the demo mission with a small battery:
+
+| Measured | Result |
+| --- | --- |
+| 600 ticks, 14 keys written in each | 88 KB, 24 KB compressed |
+| Values rebuilt from it and compared with the engine's own | 495, none wrong |
+| Over sound at 100 bit/s | 2 h, or 33 min compressed. So it is for a fast link |
+| Of the 8,411 events, those not a value | 11. What costs is the values, not the tree |
+
+It also showed a gap: a node keeps its last status until it is asked again, and no event says which
+nodes a tick visited. A live tree would show results that are old. So the engine tells that first
+(#483).
+
+As built (`FailureRecorder` in `core_engine`, `execution/failure` in Triton, `poseidon failure`):
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| 14a | Where a record begins and ends | At most 600 ticks of one mission, and not of what flew before it. The last tick ends where the mission failed, before the fallback tree has its first tick, so the record has the mission's own keys and commands as they were | The last minute of the robot, with other trees in it, and in the last tick the commands of the fallback tree |
+| 14b | What counts as a failure | A mission that fails. A stop, a success and a fallback tree that fails leave the record as it is | The fallback tree too, and its record takes the place of the one that says why it flew |
+| 14c | The limit in bytes | 32 MiB for a record, and there are two at most: the last failure's and that of the mission that flies. Past it the oldest ticks go, and the tick of the failure always stays. The tree that a start or an edit brings counts with its tick, but for the mission's keys, which its edits share | Values alone: 600 edits of a mission of 9,000 nodes took 1.1 GB, and the tick of the failure 1.7 s. Counted, 36 MB and 20 to 40 ms |
+| 14d | How it keeps a tick | The engine's events as they are, sharing each value with the blackboard. `Replay` puts them into the blackboard's own slots, so there is one read rule | Packed as on the wire: a thirtieth of the memory, and work in every tick for what is hardly ever read |
+| 14e | What a reply has | The first tick has the tree, every key and every status, and a later one only what is new in it. Writes, statuses and faults go in the order they happened. The Core works that out when a client asks, beside the tick: 0.3 MB in 30 ms for 14 keys, 2 MB in 170 ms for 1,000 nodes and 100 keys, in a debug build | Every value in every tick: ten times the size for keys that seldom change. First the values went as they were at the end of the tick, and a condition that failed on 3 showed the 0 that a later node had put there |
+| 14f | A record too large for a reply | It is refused above 16 MiB, and a client asks for the last ticks only. Over a slow link that is also the way | Pages, which would have to hold on to a record that the next failure replaces |
+| 14g | What the command prints | Each node that changed, and what its ports held then, but for those of a composite, which only say how it goes through its children. Of the first tick, the nodes it reached. An edit has a line of its own | Every tick in full: 600 of them, most alike. Ports of leaves only: a guard or a timeout that failed did not say why |
+
+| Mission | Each tick | At a failure | Memory |
+| --- | --- | --- | --- |
+| 14 nodes, 14 keys written in each tick | 3 µs | 1.4 ms | 3 MB |
+| 1,000 nodes, 100 keys | 16 µs, of a tick of 60 | 9 ms | 22 MB |
+| 9,000 nodes, 1,000 keys | 0.4 ms, of a tick of 1.4 | 26 ms | 41 MB, at the limit: the last 10 s |
+
+## Order of building
+
+**D** Breadth first, as the Core was built: each part in a thin form before any is made good, so that
+wrong assumptions show before there is much to change.
+
+| Step | What | When |
+| --- | --- | --- |
+| 0 | **D** A client reads values (#162), and the recorder (#484), for which the engine first says which nodes a tick visited (#483). Both are of use without Poseidon C2 | Before the new year |
+| 1 | A thin slice through watch, build and plan (#488). **D** Watching and looking back come first in it. It reaches a robot as a Zenoh client | January 2027 |
+| 2 | Its own links and the mesh, so that one station reaches every robot | Once robots pass on values (#190) and commands (#191) |
+
+The builder and the live tree take Groot2 as their reference (**D**). To try in step 1, as defaults:
+MapLibre for the map, whose globe turns into a flat map when zoomed in, map files kept on the
+machine for use at sea, and React Flow for the trees.
+
+## Revisit when
+
+- A browser's own needs, such as many pages at once, make the bridge more than a pass-through.
+- Two operators want to work on one robot at the same time.
+- The recording of a robot that crashed is missed: write it at the failure (row 13).

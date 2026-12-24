@@ -23,7 +23,7 @@ set_tests_properties(poseidon_core_prints_no_control_character PROPERTIES
 
 set(sighting ${CMAKE_CURRENT_BINARY_DIR}/sighting)
 file(WRITE ${sighting}/mission.yaml
-  "poseidon: 1\ntree: pass\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 80, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: pass\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 80, east: 0 }, level: { depth: 0 } } }\n")
 file(WRITE ${sighting}/platform.yaml
   "core: { track: [nav.position, detector.contact] }\nsim: { geo_origin: { latitude: 60, longitude: 5 }, detector_range: 20, target: { center: { latitude: 60, longitude: 5 }, radius: 40, start: { north: 30, east: 10 }, speed: 0 } }\n")
 add_test(NAME poseidon_core_flies_past_a_target
@@ -50,7 +50,7 @@ file(WRITE ${library}/old.yaml
 add_test(NAME poseidon_core_names_the_position_types COMMAND poseidon-core ${library}/old.yaml old.csv)
 set_tests_properties(poseidon_core_names_the_position_types PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins" PASS_REGULAR_EXPRESSION
-  "'uuv.Point' is not: .*marine.GeoPosition2D, marine.LocalPosition2D")
+  "'uuv.Point' is not: .*marine.GeoPosition2D, marine.Level, marine.LocalPosition2D")
 
 set(api ${CMAKE_CURRENT_BINARY_DIR}/api)
 set(zenoh "scouting: { multicast: { enabled: false } }")
@@ -69,20 +69,28 @@ set_tests_properties(poseidon_core_refuses_a_name_no_client_can_read PROPERTIES
   PASS_REGULAR_EXPRESSION "the Core's name must be UTF-8 text of 1 to 64 bytes.*exit 1")
 
 file(WRITE ${api}/trees/hop.yaml
-  "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 2, east: 0 }, depth: 0 } }] }\n")
+  "poseidon: 1\ntree: hop\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 2, east: 0 }, level: { depth: 0 } } }] }\n")
 file(WRITE ${api}/fallback.yaml
-  "poseidon: 1\ntree: away\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0 } }\n")
+  "poseidon: 1\ntree: away\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, level: { depth: 0 } } }\n")
 set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
-set(principals "principals: [{ name: station-1, role: operator }, { name: station-2, role: operator }, { name: station-3, role: operator }, { name: lead, role: supervisor }]\nsuccession: [station-2]\n")
+set(principals "principals: [{ name: station-1, role: operator, number: 1 }, { name: station-2, role: operator, number: 2 }, { name: station-3, role: operator, number: 3 }, { name: lead, role: supervisor, number: 4 }]\nsuccession: [station-2]\n")
 file(WRITE ${api}/authority.yaml "lease_seconds: 600\n${principals}")
 file(WRITE ${api}/brief_authority.yaml "lease_seconds: 3\n${principals}")
 
 set(laser "links: { rf: { type: laser } }\n")
-file(WRITE ${api}/unnumbered.yaml "core: { ${named} }\n${laser}")
-file(WRITE ${api}/number_255.yaml "core: { ${named}, number: 255 }\n${laser}")
-file(WRITE ${api}/laser.yaml "core: { ${named}, number: 254 }\n${laser}")
-set(refused unnumbered number_255 laser)
-set(why "need the core setting 'number'" "need the core setting 'number'" "link 'rf': needs a 'type'")
+file(WRITE ${api}/stateless.yaml "core: { ${named}, number: 1 }\n${laser}")
+file(MAKE_DIRECTORY ${api}/links_state)
+set(counted "${named}, state: links_state")
+file(WRITE ${api}/unnumbered.yaml "core: { ${counted} }\n${laser}")
+file(WRITE ${api}/number_255.yaml "core: { ${counted}, number: 255 }\n${laser}")
+file(WRITE ${api}/laser.yaml "core: { ${counted}, number: 254 }\n${laser}")
+file(WRITE ${api}/some_numbers.yaml
+  "principals: [{ name: station-1, role: operator, number: 1 }, { name: station-2, role: operator }, { name: lead, role: supervisor }, { name: screen, role: observer }]\n")
+file(WRITE ${api}/unnumbered_operators.yaml
+  "core: { ${counted}, number: 1, authority: some_numbers.yaml }\n${laser}")
+file(WRITE ${api}/unlinked_operators.yaml "core: { ${named}, authority: some_numbers.yaml }\n")
+set(refused unnumbered_operators stateless unnumbered number_255 laser)
+set(why "Without one: 'lead', 'station-2'\n" "need the core setting 'state'" "need the core setting 'number'" "need the core setting 'number'" "link 'rf': needs a 'type'")
 foreach(file words IN ZIP_LISTS refused why)
   add_test(NAME poseidon_core_refuses_links_${file} COMMAND poseidon-core ${api}/${file}.yaml)
   set_tests_properties(poseidon_core_refuses_links_${file} PROPERTIES
@@ -96,6 +104,11 @@ add_test(NAME poseidon_core_names_a_number_without_links COMMAND sh -c
   "timeout 3 $<TARGET_FILE:poseidon-core> ${api}/unlinked.yaml 2>&1; echo exit $?")
 set_tests_properties(poseidon_core_names_a_number_without_links PROPERTIES RESOURCE_LOCK api_port
   PASS_REGULAR_EXPRESSION "'number' does nothing without 'links'\n.*serving.*exit 124"
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;ZENOH_CONFIG=${api}/core.json5")
+add_test(NAME poseidon_core_needs_no_numbers_of_operators_without_links COMMAND sh -c
+  "timeout 3 $<TARGET_FILE:poseidon-core> ${api}/unlinked_operators.yaml 2>&1; echo exit $?")
+set_tests_properties(poseidon_core_needs_no_numbers_of_operators_without_links PROPERTIES
+  RESOURCE_LOCK api_port PASS_REGULAR_EXPRESSION "serving.*exit 124"
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;ZENOH_CONFIG=${api}/core.json5")
 add_test(NAME poseidon_core_leaves_links_closed_in_a_headless_flight
   COMMAND poseidon-core ${api}/trees/hop.yaml closed.csv ${api}/unnumbered.yaml)
@@ -117,7 +130,7 @@ function(two_robots folder link ports more)
     endif()
     string(CONFIGURE "${more}" io)
     file(WRITE ${folder}/${robot}.yaml
-      "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c4${robot}, name: auv${robot}, number: ${robot}, authority: authority.yaml }\nlinks: { rf: { type: ${link}, ${settings}, every: 0.1 } }\n${io}\n")
+      "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c4${robot}, name: auv${robot}, number: ${robot}, authority: authority.yaml, state: state${robot} }\nlinks: { rf: { type: ${link}, ${settings}, every: 0.1 } }\n${io}\n")
     file(WRITE ${folder}/${robot}.json5
       "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:${ports}0${robot}'] } }\n")
     file(WRITE ${folder}/client${robot}.json5
@@ -138,7 +151,7 @@ foreach(link sim zenoh)
   string(REPLACE "links: {" "links: { ${sound}," second "${second}")
   file(WRITE ${lost}/2.yaml "${second}")
   file(WRITE ${lost}/3.yaml
-    "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c43, name: auv3, number: 3 }\nlinks: { ${sound} }\nsim: {}\n")
+    "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c43, name: auv3, number: 3, state: state3 }\nlinks: { ${sound} }\nsim: {}\n")
   file(WRITE ${lost}/3.json5
     "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:${lost_ports_${link}}03'] } }\n")
   add_test(NAME poseidon_core_loses_a_${link}_link_and_has_it_back
@@ -162,6 +175,24 @@ foreach(link sim zenoh)
     TIMEOUT 60 ENVIRONMENT
     "POSEIDON_PLUGINS=${slice}/plugins;POSEIDON_TREES=${slice}/trees;POSEIDON_AS=station-1")
 endforeach()
+
+set(crossed ${CMAKE_CURRENT_BINARY_DIR}/crossed)
+foreach(medium rf sound far)
+  set(${medium} "${medium}: { type: sim, medium: ${crossed}/${medium}, every: 0.1")
+endforeach()
+set(links_1 "${rf}, loss: 1 }, ${sound} }")
+set(links_2 "${rf} }, ${sound}, loss: 1 }, ${far} }")
+set(links_3 "${far} }")
+foreach(robot 1 2 3)
+  file(WRITE ${crossed}/${robot}.yaml
+    "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c4${robot}, name: auv${robot}, number: ${robot}, state: state${robot} }\nlinks: { ${links_${robot}} }\nsim: {}\n")
+  file(WRITE ${crossed}/${robot}.json5
+    "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:1780${robot}'] } }\n")
+endforeach()
+add_test(NAME poseidon_core_reaches_a_robot_over_one_link_each_way
+  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/crossed_test.sh $<TARGET_FILE:poseidon-core> ${crossed})
+set_tests_properties(poseidon_core_reaches_a_robot_over_one_link_each_way PROPERTIES TIMEOUT 60
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
 
 set(alone ${CMAKE_CURRENT_BINARY_DIR}/alone)
 file(WRITE ${alone}/alone.yaml "poseidon: 1\ntree: alone\nroot: { type: RollCall }\n")
@@ -251,14 +282,14 @@ set_tests_properties(poseidon_core_flies_headless_once_the_platform_reports PROP
 
 foreach(named unready bare)
   add_test(NAME poseidon_core_stays_idle_when_${named} COMMAND sh -c
-    "echo '0 route' > ${hung}/interrupted; timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/${named}.yaml 2>&1; echo exit $?")
+    "echo '0 route' > ${hung}/interrupted; timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/${named}.yaml 2>&1; echo exit $?; cat ${hung}/interrupted")
   set_tests_properties(poseidon_core_stays_idle_when_${named} PROPERTIES RESOURCE_LOCK api_port
     ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins;POSEIDON_TREES=${hung}/trees;ZENOH_CONFIG=${hung}/core.json5")
 endforeach()
 set_tests_properties(poseidon_core_stays_idle_when_unready PROPERTIES PASS_REGULAR_EXPRESSION
-  "interrupted mission 'route': the fallback tree cannot be made: .* The Core stays idle.*serving.*exit 124")
+  "interrupted mission 'route': the fallback tree cannot be made: .* The Core stays idle.*serving.*exit 124\n4 route\n")
 set_tests_properties(poseidon_core_stays_idle_when_bare PROPERTIES PASS_REGULAR_EXPRESSION
-  "interrupted mission 'route': there is no fallback tree. The Core stays idle.*serving.*exit 124")
+  "interrupted mission 'route': there is no fallback tree. The Core stays idle.*serving.*exit 124\n4 route\n")
 
 set(twin ${CMAKE_CURRENT_BINARY_DIR}/twin)
 add_library(twin_plugin MODULE tests/twin_plugin.cpp)
@@ -373,6 +404,12 @@ foreach(named watchdog_seconds max_seconds fallback io)
     ENVIRONMENT "POSEIDON_PLUGINS=${twin}/plugins")
 endforeach()
 
+add_test(NAME poseidon_core_refuses_a_track_it_cannot_write
+  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/unwritable_track_test.sh $<TARGET_FILE:poseidon-core>
+    ${sighting}/mission.yaml ${sighting}/platform.yaml)
+set_tests_properties(poseidon_core_refuses_a_track_it_cannot_write PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins")
+
 add_test(NAME poseidon_core_names_what_no_io_provides COMMAND poseidon-core)
 set_tests_properties(poseidon_core_names_what_no_io_provides PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=$<TARGET_FILE_DIR:poseidon_behaviors>" PASS_REGULAR_EXPRESSION
@@ -429,7 +466,7 @@ add_test(NAME poseidon_core_refuses_a_mission_without_a_depth
 set_tests_properties(poseidon_core_refuses_a_mission_without_a_depth PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
   PASS_REGULAR_EXPRESSION
-  "plugins from [^\n]*/plugins\n.*LocalMoveToWaypoint.: port 'depth' is required.*LocalDrift.: port 'depth' is required.*LocalLoiter.: port 'depth' is required")
+  "plugins from [^\n]*/plugins\n.*LocalMoveToWaypoint.: port 'level' is required.*LocalDrift.: port 'level' is required.*LocalLoiter.: port 'level' is required")
 
 add_test(NAME poseidon_core_takes_the_surface_configuration
   COMMAND poseidon-core ${demo}/surface.yaml shipped.csv
@@ -484,7 +521,7 @@ target_compile_definitions(demo_tests PRIVATE
 target_link_libraries(demo_tests PRIVATE Poseidon::marine Poseidon::core_yaml GTest::gtest_main)
 gtest_discover_tests(demo_tests PROPERTIES FIXTURES_REQUIRED demo_track)
 
-foreach(mission first keys guard home band try survey watch patrol until areas)
+foreach(mission first keys guard home band try survey watch patrol until areas altitude)
   add_test(NAME poseidon_core_flies_the_guides_${mission}
     COMMAND poseidon-core guide/${mission}.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_${mission}.csv
     platform.yaml WORKING_DIRECTORY ${demo})
@@ -537,7 +574,7 @@ gtest_discover_tests(guide_tests PROPERTIES FIXTURES_REQUIRED guide_tracks)
 file(COPY ${demo}/trees/drift_for.yaml ${demo}/trees/loiter_for.yaml DESTINATION ${api}/trees)
 file(COPY_FILE ${demo}/mission.yaml ${api}/trees/demo.yaml)
 file(WRITE ${api}/trees/route.yaml
-  "poseidon: 1\ntree: route\nrole: scout\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 10, east: 0 }, depth: 0, speed: 2 } }, { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, depth: 0, speed: 2 } }] }\n")
+  "poseidon: 1\ntree: route\nrole: scout\nroot: { type: Sequence, children: [{ type: LocalMoveToWaypoint, ports: { target: { north: 10, east: 0 }, level: { depth: 0 }, speed: 2 } }, { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, level: { depth: 0 }, speed: 2 } }] }\n")
 file(WRITE ${api}/trees/sink.yaml
   "poseidon: 1\ntree: sink\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
 file(READ ${api}/trees/route.yaml route)

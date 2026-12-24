@@ -17,6 +17,8 @@
 // change of a byte is a new kVersion. Numbers are big-endian, and the bytes of each part are:
 //
 //   frame    version 1, sender 1, count 1, then the items
+//   version  0xc0  the sender's number for the link, 0 to 3
+//            0x3f  kVersion
 //   item     kind 1, length 1 if it is not the last, carrier 1, age 1, id 5 to 8, part 4 if it is
 //            one, content
 //   kind     0x80  it is the last item. Its content ends with the frame
@@ -26,17 +28,21 @@
 //   length   of what follows it, up to the next item
 //   id       the fields of ValueId, CommandId or ReplyId, in their order
 //   part     number 2, of 2. The parts of n bytes hold ceil(n / of) each, and the last the rest
-//   beacon   mission 1 (0 not said, 1 idle, 2 running, 3 recovering), holder 1, id 3, which of the robots 1 to 16 it hears 2 (robot 1 is 0x0001),
-//            half a byte of cost for each of those in order, the first in the high half, then for
-//            each robot above 16: number 1, cost 1
+//   beacon   mission 1, holder 1, id 3, which of the robots 1 to 16 it hears 2 (robot 1 is 0x0001),
+//            half a byte of cost for each of those in order, the first in the high half, then, if
+//            mission has 0x80, two bits of link for each, the first in the highest, then for each
+//            robot above 16: number 1, link and cost 1 (0x30 link, 0x0f cost)
+//   mission  0x80  not all of the robots 1 to 16 were heard on their link 0
+//            0x7f  0 not said, 1 idle, 2 running, 3 recovering
 // clang-format on
 namespace poseidon::team {
 
-inline constexpr std::uint8_t kVersion = 1;
+inline constexpr std::uint8_t kVersion = 2;
 inline constexpr std::uint8_t kHops = 8;        // the most links an item crosses
 inline constexpr std::size_t kLeastFrame = 32;  // the smallest a link may have, bytes
 inline constexpr std::size_t kMostFrame = 65'536;
 inline constexpr std::size_t kMostBeforeLast = 255;  // the length of an item that is not the last
+inline constexpr std::uint8_t kMostLink = 3;
 
 using Bytes = std::vector<std::byte>;
 
@@ -86,6 +92,7 @@ struct Item {
 
 struct Frame {
   std::uint8_t sender = 0;
+  std::uint8_t link = 0;
   std::uint8_t count = 0;   // one more with each frame of this link. The hearer measures loss by it
   std::vector<Item> items;  // may be none: that the sender is there is news too
   bool operator==(const Frame&) const = default;
@@ -113,16 +120,22 @@ std::optional<Frame> decode(std::span<const std::byte> bytes);
 // does not fit: a robot joins the parts before it passes the item on, and never cuts one again.
 std::vector<Item> split(const Item& item, std::size_t room);
 
+struct Ear {
+  std::uint8_t cost = 0;
+  std::uint8_t link = 0;
+  auto operator<=>(const Ear&) const = default;
+};
+using Ears = std::map<std::uint8_t, Ear>;
+
 // The value of topic 0, by which robots find each other.
 struct Beacon {
   std::uint8_t mission = 0;  // its state
   std::uint8_t holder = 0;   // the operator who holds control
   std::uint32_t id = 0;      // a check of the robot's full ID: its low 24 bits
-  // Who it hears, and what the link to each costs, a step from 0 to 15.
-  std::map<std::uint8_t, std::uint8_t> hears;
+  Ears hears;
   bool operator==(const Beacon&) const = default;
 };
-// Throws std::invalid_argument for a robot or a cost out of its range.
+// Throws std::invalid_argument for a robot, a cost, a link or a mission out of its range.
 Bytes encode(const Beacon& beacon);
 // Nothing for bytes that are no beacon, or with a robot twice or a number out of its range.
 std::optional<Beacon> decode_beacon(std::span<const std::byte> bytes);

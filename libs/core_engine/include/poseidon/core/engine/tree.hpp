@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -100,6 +101,10 @@ using Library = std::map<std::string, TreeDef, std::less<>>;
 std::expected<Binding, std::string> fit_binding(const Port& port, const Binding& binding,
                                                 const Type* key);
 
+std::string unknown_ports(std::string_view kind,
+                          const std::map<std::string, Binding, std::less<>>& given,
+                          const std::vector<Port>& ports);
+
 // About what a binding takes in memory: 16 bytes for each value in it, and its text
 // or its key's name.
 std::size_t size_of(const Binding& binding);
@@ -162,10 +167,13 @@ struct Tree {
   std::string name;  // its definition's, and so are the next two
   std::string role;
   bool wants_fallback = true;
-  std::map<std::string, Type, std::less<>> keys;
+  using Keys = std::map<std::string, Type, std::less<>>;
+  std::shared_ptr<const Keys> keys = std::make_shared<const Keys>();
   std::vector<Node> nodes;
   // NOLINTNEXTLINE(readability-redundant-member-init)
   std::string hash = {};
+  // NOLINTNEXTLINE(readability-redundant-member-init)
+  Arguments arguments = {};
 };
 
 // The tree, or every reason it cannot run: an unknown node type or port, a wrong child count, a

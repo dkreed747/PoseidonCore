@@ -33,15 +33,17 @@ stateDiagram-v2
 ```yaml
 lease_seconds: 10
 principals:
-  - { name: station-1, role: operator }
-  - { name: station-2, role: operator }
-  - { name: lead, role: supervisor }
+  - { name: station-1, role: operator, number: 1 }
+  - { name: station-2, role: operator, number: 2 }
+  - { name: lead, role: supervisor, number: 3 }
 succession: [station-2]   # once the lease has lapsed, no other operator may take control
 ```
 
+A `number` is needed only by a robot with links, as other robots know an operator by it: ADR 0019, "Who holds control of a robot".
+
 ## Multi-agent
 
-- The summary and the future beacon carry holder, holder reachable (lease state) and whether succession is open: ADR 0002's takeover gaps 1 and 4.
+- The summary carries the holder and the lease state. The beacon carries the holder (#497). Whether the holder is reachable, and whether succession is open, are ADR 0002's takeover gaps 1 and 4 and wait for their reader (#176).
 - An agent adopting an orphaned peer is an operator of that peer that takes a lapsed lease. If the peer has a succession list, the agent is on it.
 
 ## Contract changes

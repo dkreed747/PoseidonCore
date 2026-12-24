@@ -15,8 +15,6 @@ namespace {
 using namespace poseidon;
 namespace msg = triton::v1;
 
-// Ends when a test says so, and raises a fault at each tick if a test says so.
-// Cannot be made if a test says so.
 struct Leg : Action {
   Leg() {
     if (broken) {
@@ -43,7 +41,6 @@ Registry nodes() {
   registry.add<Leg>("Leg", "Runs until told to end.");
   return registry;
 }
-// A Sequence, node 1, of legs with these node IDs.
 Tree route(const Registry& registry, const std::vector<std::uint32_t>& legs,
            const std::string& role = "") {
   TreeDef def;
@@ -61,7 +58,6 @@ using Statuses = std::map<std::string, msg::NodeStatus>;
 constexpr auto kRunning = msg::NODE_STATUS_RUNNING;
 constexpr auto kSuccess = msg::NODE_STATUS_SUCCESS;
 
-// An engine and a flight, and what they are asked.
 struct FlightTest : testing::Test {
   FlightTest() {
     Leg::next = Status::Running;
@@ -87,7 +83,6 @@ struct FlightTest : testing::Test {
     engine.tick(++now);
     return flight.record(std::exchange(happened, {}));
   }
-  // What a client that asks only now is told of the nodes.
   [[nodiscard]] Statuses told() const {
     msg::GetMissionStateReply reply;
     flight.show(reply);
@@ -112,7 +107,6 @@ struct FlightTest : testing::Test {
   double now = 0;
 };
 
-// Two starts of one mission are one only if both ask for the same.
 TEST_F(FlightTest, RefusesASecondStartWithOtherArguments) {
   const auto start = [this](double speed) {
     msg::PortValue argument;
@@ -149,21 +143,20 @@ TEST_F(FlightTest, TellsALateClientEachNodesLastStatus) {
   const auto first = tick();
   EXPECT_EQ(first.first_sequence(), 1);
   EXPECT_EQ(flight.summary().latest_sequence(), first.events_size());
-  EXPECT_EQ(told(), (Statuses{{"1", kRunning}, {"2", kRunning}}));  // node 3 has yet to run
+  EXPECT_EQ(told(), (Statuses{{"1", kRunning}, {"2", kRunning}}));
   EXPECT_EQ(tick().events_size(), 0);
   EXPECT_EQ(told(), (Statuses{{"1", kRunning}, {"2", kRunning}}));
 
-  // An edit that takes the running leg away takes its status away too.
   EXPECT_EQ(edit(5, {3, 4}).effect, msg::OUTCOME_APPLIED);
   tick();
   EXPECT_EQ(told(), (Statuses{{"1", kRunning}, {"3", kRunning}}));
   tick(Status::Success);
-  EXPECT_EQ(told(), (Statuses{{"1", kSuccess}, {"3", kSuccess}, {"4", kSuccess}}));  // how it ended
+  EXPECT_EQ(told(), (Statuses{{"1", kSuccess}, {"3", kSuccess}, {"4", kSuccess}}));
   EXPECT_EQ(flight.summary().state(), msg::MISSION_STATE_SUCCEEDED);
 
   EXPECT_EQ(start(5).effect, msg::OUTCOME_APPLIED);
   tick();
-  EXPECT_EQ(told(), (Statuses{{"1", kRunning}, {"2", kRunning}}));  // nothing of the flight before
+  EXPECT_EQ(told(), (Statuses{{"1", kRunning}, {"2", kRunning}}));
 }
 
 TEST_F(FlightTest, TellsOfTheFallbackTreeOnceItHasTakenOver) {
@@ -172,7 +165,7 @@ TEST_F(FlightTest, TellsOfTheFallbackTreeOnceItHasTakenOver) {
   tick(Status::Failure);
   EXPECT_TRUE(flight.summary().fallback_active());
   EXPECT_EQ(told(), (Statuses{{"1", kRunning}, {"7", kRunning}}));
-  tick(Status::Success);  // it has ended, and the nodes are still its own
+  tick(Status::Success);
   EXPECT_FALSE(flight.summary().fallback_active());
   EXPECT_EQ(told(), (Statuses{{"1", kSuccess}, {"7", kSuccess}}));
   msg::GetMissionStateReply reply;
@@ -180,8 +173,6 @@ TEST_F(FlightTest, TellsOfTheFallbackTreeOnceItHasTakenOver) {
   EXPECT_TRUE(reply.nodes_of_fallback());
 }
 
-// Faults come and go in the meantime, and the reply still says why the Core is idle. What the text
-// is made of may be no UTF-8, and then no client could read the reply.
 TEST_F(FlightTest, SaysWhatARestartInterruptedUntilAMissionStarts) {
   const auto note = [this] {
     msg::GetMissionStateReply reply;
@@ -190,7 +181,7 @@ TEST_F(FlightTest, SaysWhatARestartInterruptedUntilAMissionStarts) {
     return reply.restart_note();
   };
   EXPECT_EQ(note(), "");
-  flight.set_restart_note("'route': \xff", false);
+  flight.set_restart_note("'route': \xff");
   EXPECT_EQ(note(), "'route': ?");
   engine.fault("the tick overran");
   tick();
@@ -199,14 +190,6 @@ TEST_F(FlightTest, SaysWhatARestartInterruptedUntilAMissionStarts) {
   start(5);
   tick();
   EXPECT_EQ(note(), "");
-}
-
-// Nothing flies yet, and it would soon: whoever stops it is told that it was stopped.
-TEST_F(FlightTest, AStopHasSomethingToStopWhileTheFallbackTreeWaits) {
-  const auto stop = [this] { return flight.apply(engine, api::Stop{}, "client").effect; };
-  flight.set_restart_note("it waits", true);
-  EXPECT_EQ(stop(), msg::OUTCOME_APPLIED);
-  EXPECT_EQ(stop(), msg::OUTCOME_NO_EFFECT);
 }
 
 TEST_F(FlightTest, TellsTheRoleOfTheTreeThatFlies) {
@@ -225,7 +208,7 @@ TEST_F(FlightTest, TellsTheRoleOfTheTreeThatFlies) {
   start(5);
   tick();
   tick(Status::Success);
-  EXPECT_EQ(role(), "");  // a mission that has ended gives none
+  EXPECT_EQ(role(), "");
 }
 
 TEST_F(FlightTest, StartsOneMissionAndTakesAnEditOnlyForTheOneThatFlies) {
@@ -236,18 +219,17 @@ TEST_F(FlightTest, StartsOneMissionAndTakesAnEditOnlyForTheOneThatFlies) {
   tick();
   EXPECT_FALSE(flight.changed());
   EXPECT_EQ(start(5).code, msg::RESULT_CODE_OK);
-  EXPECT_FALSE(flight.changed());  // it was running
+  EXPECT_FALSE(flight.changed());
   const api::Taken refused = start(6);
   EXPECT_EQ(refused.code, msg::RESULT_CODE_BUSY);
   EXPECT_EQ(refused.running, 5);
   EXPECT_EQ(edit(6, {2}).effect, msg::OUTCOME_NO_EFFECT);
   tick(Status::Success);
-  const api::Taken late = edit(5, {2});  // the mission ended while the edit was on its way
+  const api::Taken late = edit(5, {2});
   EXPECT_EQ(late.code, msg::RESULT_CODE_OK);
   EXPECT_EQ(late.effect, msg::OUTCOME_NO_EFFECT);
 }
 
-// The edit puts a leg first, so every node behind it moves in the engine's list.
 TEST_F(FlightTest, NamesTheNodesAsTheEditedTreeHasThem) {
   start(5);
   tick();
@@ -278,7 +260,6 @@ TEST_F(FlightTest, AFaultLeavesItsEventsReadableWhateverItSays) {
   }
 }
 
-// The leg is node 1 of a subtree, which node 8 of the mission uses.
 TEST_F(FlightTest, TellsOfASubtreeAsANodeAndNamesThePathToAFaultInIt) {
   TreeDef def;
   def.name = "route";
@@ -304,7 +285,7 @@ TEST_F(FlightTest, NamesNoNodeThatAnEditTookAway) {
   tick();
   EXPECT_EQ(flight.summary().active_node(), "2");
   edit(5, {3});
-  tick(Status::Success);  // leg 3 ends in its first tick, so it is never the active one
+  tick(Status::Success);
   EXPECT_EQ(flight.summary().active_node(), "");
 }
 

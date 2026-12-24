@@ -88,14 +88,19 @@ Use it
 ------
 
 The platform file names each link of the robot, and says what kind it is. The rest is for your
-constructor. Every robot has a ``number`` of its own, by which the others know it:
+constructor. Every robot has a ``number`` of its own, by which the others know it,
+and a ``state`` folder, made beforehand, where it counts its starts:
 
 .. code-block:: yaml
 
-   core: { id: 7c3e1a52-4b8d-4f0e-9a61-d2f5c8b7e394, name: scout, number: 2 }
+   core: { id: 7c3e1a52-4b8d-4f0e-9a61-d2f5c8b7e394, name: scout, number: 2, state: state }
    links:
      rf: { type: modem, every: 0.5 }
      sound: { type: modem, every: 10 }
+
+If the platform file names an ``authority`` file, each operator and supervisor in it needs a ``number`` too,
+the same in every robot's file. By it the other robots see who holds control of this one:
+``{ name: station-1, role: operator, number: 1 }``.
 
 A Core that serves the API opens them, and says whom it hears:
 
@@ -104,8 +109,9 @@ A Core that serves the API opens them, and says whom it hears:
    link rf: hears robot 3
    robot 3 is reached directly
 
-The second line means that robot 3 hears this one too. ``robot 4 is reached through robot 3`` names a robot
-that only others hear.
+The second line means that robot 3 hears this one too, on this link or on another. ``robot 4 is reached
+through robot 3`` names a robot whose best way is through another. ``robot 3 has started again`` says that its
+Core did. The last values it sent before stay, with their age, until new ones come.
 
 This page's modem reaches only its own process, so with it a Core hears nobody. With yours, more lines
 may come. Each begins with the name of the link, and the last three come once:
@@ -116,8 +122,8 @@ may come. Each begins with the name of the link, and the last three come once:
    * - The Core says
      - What it means, and what to change
    * - ``no longer hears robot 3``
-     - Three of your ``turn_s`` passed in silence, and at least 3 s. That is normal for a robot out of
-       reach. If it comes and goes all the time, ``turn_s`` is shorter than that robot's turns
+     - Three of your ``turn_s`` passed in silence, more where frames are lost, and at least 3 s. That is
+       normal for a robot out of reach. If it comes and goes all the time, ``turn_s`` is shorter than that robot's turns
    * - ``got 64 bytes that are no frame of this version``
      - Your link changes frames on the way, or adds to them. Or the other Core is of another version
    * - ``hears itself, or another robot with its number 2``

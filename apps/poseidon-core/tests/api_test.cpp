@@ -176,8 +176,9 @@ struct ApiTest : testing::Test {
     return change;
   }
   static msg::PortBinding depth(double value) {
-    msg::PortBinding binding = speed(value);
-    binding.set_port("depth");
+    msg::PortBinding binding;
+    binding.set_port("level");
+    binding.mutable_literal()->mutable_struct_value()->add_items()->set_float_value(value);
     return binding;
   }
   static msg::PortBinding speed(double value) {
@@ -588,6 +589,34 @@ TEST_F(ApiTest, ListsItsTypesAndTakesAStructByItsFieldsInOrder) {
       << refused.header().message();
 }
 
+TEST_F(ApiTest, AClientWithoutANameFollowsTheVehicleByItsKeys) {
+  start(library_id("demo"));
+  client.clear();
+  msg::ReadKeysRequest request;
+  request.add_keys("nav.position");
+  request.add_keys("nav.depth");
+  const auto first = ask<msg::ReadKeysReply>("blackboard/read", request);
+  ASSERT_EQ(first.values_size(), 2);
+  EXPECT_EQ(first.boot(), ask<msg::GetIdentityReply>("catalog/identity").boot());
+  auto later = first;
+  for (int tries = 0; tries < 100 && later.values(0).value().SerializeAsString() ==
+                                         first.values(0).value().SerializeAsString();
+       ++tries) {
+    std::this_thread::sleep_for(100ms);
+    later = ask<msg::ReadKeysReply>("blackboard/read", request);
+  }
+  EXPECT_GT(later.tick(), first.tick());
+  EXPECT_NE(later.values(0).value().SerializeAsString(),
+            first.values(0).value().SerializeAsString());
+  EXPECT_LT(later.values(0).age_ms(), 1000);
+
+  const auto listed = ask<msg::ListKeysReply>("catalog/keys");
+  EXPECT_EQ(ask<msg::ReadKeysReply>("blackboard/read").values_size(), listed.keys_size());
+  request.add_keys("nav.dept");
+  EXPECT_EQ(ask<msg::ReadKeysReply>("blackboard/read", request).header().code(),
+            msg::RESULT_CODE_NOT_FOUND);
+}
+
 TEST_F(ApiTest, RefusesAStructWithoutAFieldThatIsRequired) {
   msg::EditOp insert;
   insert.mutable_insert()->set_parent("1");
@@ -620,7 +649,7 @@ TEST_F(ApiTest, RefusesABadValueInALiveEditAndTheMissionFliesOn) {
   const std::vector<std::pair<msg::PortBinding, std::string>> bad{
       {speed(-3), "node 3 (LocalMoveToWaypoint): port 'speed' must be a number above zero"},
       {speed(std::numeric_limits<double>::infinity()), "port 'speed' must be a number above zero"},
-      {depth(-1), "port 'depth' must be at or below the surface"}};
+      {depth(-1), "port 'level' must be a 'depth' of 0 or more"}};
   for (const auto& [binding, why] : bad) {
     const auto refused =
         edit(route, {set("3", target(14)), set("2", binding), set("3", binding)}, 1);
@@ -677,40 +706,6 @@ TEST_F(ApiTest, RefusesALiveEditThatLeavesAParallelTooFewChildrenAndTheMissionFl
   EXPECT_EQ(changed.cause(), msg::MISSION_CAUSE_EDITED);
   EXPECT_EQ(changed.revision(), 3);
   EXPECT_EQ(changed.state(), msg::MISSION_STATE_RUNNING);
-}
-
-TEST_F(ApiTest, FliesAMissionWithTheArgumentsOfItsStart) {
-  msg::StartMissionRequest request;
-  request.set_library_id(library_id("LoiterFor"));
-  const auto give = [&request](const msg::PortBinding& bound) {
-    msg::PortValue& argument = *request.add_arguments();
-    argument.set_port(bound.port() == "target" ? "center" : bound.port());
-    *argument.mutable_value() = bound.literal();
-  };
-  give(target(0));
-  give(depth(0));
-  msg::PortBinding time = speed(2);
-  time.set_port("seconds");
-  give(time);
-  const auto begun = ask<msg::StartMissionReply>("execution/start", request);
-  EXPECT_EQ(begun.outcome(), msg::OUTCOME_APPLIED) << begun.header().message();
-  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
-  const auto flying = ask<msg::GetMissionStateReply>("execution/state");
-  ASSERT_EQ(flying.arguments_size(), 3);
-  EXPECT_EQ(flying.arguments(2).port(), "seconds");
-  EXPECT_EQ(flying.arguments(2).value().float_value(), 2);
-
-  msg::StartMissionRequest longer = request;
-  longer.mutable_arguments(2)->mutable_value()->set_float_value(500);
-  EXPECT_EQ(ask<msg::StartMissionReply>("execution/start", longer).header().code(),
-            msg::RESULT_CODE_BUSY);
-  msg::PortBinding radius = speed(5);
-  radius.set_port("radius");
-  const auto edited = edit(request.library_id(), {set("3", radius)}, 1);
-  EXPECT_TRUE(edited.live()) << edited.header().message();
-  EXPECT_EQ(watch().cause(), msg::MISSION_CAUSE_EDITED);
-  EXPECT_EQ(watch().state(), msg::MISSION_STATE_SUCCEEDED);
-  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").arguments_size(), 3);
 }
 
 TEST_F(ApiTest, InsertsASavedSubtreeLiveAndAnswersARepeatedEditFromMemory) {
@@ -1282,35 +1277,24 @@ struct LateForTwoTest : LateTest {
   LateForTwoTest() : LateTest{"late_for_two.yaml"} {}
 };
 
-TEST_F(LateForTwoTest, NamesTheTelemetryThatIsMissingNowAndReportsOneFault) {
-  const auto waits_for = [this](const std::string& names) {
-    const std::string wanted = "waits for " + names + ", 10s";
-    state_where([&](const msg::Summary&) { return note().contains(wanted); });
-    EXPECT_TRUE(note().contains(wanted)) << note();
-  };
-  waits_for("'example.awake', 'example.tuned'");
-  std::ofstream{kAwake} << "now";
-  waits_for("'example.tuned'");
-  std::filesystem::remove(kAwake);
-  std::this_thread::sleep_for(1200ms);
-  std::ofstream{kTuned} << "now";
-  waits_for("'example.awake'");
-  EXPECT_EQ(state_where([](const msg::Summary&) { return true; }).fault_count(), 1);
+TEST_F(LateForTwoTest, NamesAllTheTelemetryThatIsMissing) {
+  EXPECT_TRUE(note().ends_with("held at first for 'example.awake', 'example.tuned', 10 s at most"))
+      << note();
 }
 
 TEST_F(LateTest, TheFallbackTreeWaitsForTheTelemetryItReadsAndForNoOther) {
   EXPECT_EQ(note(),
-            "a restart of the Core interrupted mission 'route': the fallback tree waits for "
-            "'example.awake', 10s at most, and then flies by itself. A stop or a mission ends the "
-            "wait");
-  std::ofstream{kAwake} << "now";
-  const auto flies = [](const msg::Summary& last) { return last.fallback_active(); };
-  EXPECT_TRUE(state_where(flies).fallback_active());
+            "a restart of the Core interrupted mission 'route': the fallback tree took over, held "
+            "at first for 'example.awake', 10 s at most");
   std::this_thread::sleep_for(500ms);
-  EXPECT_TRUE(state_where(flies).fallback_active());
-  EXPECT_EQ(note(),
-            "a restart of the Core interrupted mission 'route': the fallback tree took over");
-  EXPECT_EQ(state_where(flies).fault_count(), 2);
+  const auto last = [](const msg::Summary&) { return true; };
+  EXPECT_TRUE(state_where(last).fallback_active());
+  EXPECT_EQ(state_where(last).active_node(), "");
+  std::ofstream{kAwake} << "now";
+  const auto runs = [](const msg::Summary& now) { return !now.active_node().empty(); };
+  EXPECT_NE(state_where(runs).active_node(), "");
+  std::this_thread::sleep_for(500ms);
+  EXPECT_TRUE(state_where(last).fallback_active());
 }
 
 TEST_F(LateTest, TheFallbackTreeFliesWithoutTelemetryAtTheEndOfTheWait) {
@@ -1319,7 +1303,6 @@ TEST_F(LateTest, TheFallbackTreeFliesWithoutTelemetryAtTheEndOfTheWait) {
       state_where([](const msg::Summary& last) { return last.fault_count() > 2; });
   EXPECT_GT(std::chrono::steady_clock::now() - begin, 5s);
   EXPECT_FALSE(after.fallback_active());
-  EXPECT_TRUE(note().ends_with("the fallback tree took over")) << note();
 }
 
 TEST_F(LateTest, AStopEndsTheWaitForTelemetry) {
@@ -1328,7 +1311,6 @@ TEST_F(LateTest, AStopEndsTheWaitForTelemetry) {
   std::ofstream{kAwake} << "now";
   std::this_thread::sleep_for(500ms);
   EXPECT_FALSE(state_where([](const msg::Summary&) { return true; }).fallback_active());
-  EXPECT_TRUE(note().ends_with("a stop called off the fallback tree")) << note();
 }
 
 TEST_F(ApiTest, RefusesToSaveWithoutAFolder) {
@@ -1376,6 +1358,10 @@ struct RestartTest : ApiTest {
     EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);
     EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
   }
+  static std::string record() {
+    std::ifstream file{kRecord};
+    return {std::istreambuf_iterator<char>{file}, {}};
+  }
   static constexpr const char* kTookOver =
       "a restart of the Core interrupted mission 'route': the fallback tree took over";
   static constexpr const char* kUncounted =
@@ -1406,10 +1392,55 @@ TEST_F(RestartTest, FliesTheFallbackTreeAfterARestartInterruptsAMission) {
   EXPECT_FALSE(std::filesystem::exists(kRecord));
 }
 
+TEST_F(RestartTest, FliesAMissionWithTheArgumentsOfItsStartAndPutsThemOnRecord) {
+  msg::StartMissionRequest request;
+  request.set_library_id(library_id("LoiterFor"));
+  const auto give = [&request](const msg::PortBinding& bound) {
+    msg::PortValue& argument = *request.add_arguments();
+    argument.set_port(bound.port() == "target" ? "center" : bound.port());
+    *argument.mutable_value() = bound.literal();
+  };
+  give(target(0));
+  give(depth(0));
+  msg::PortBinding time = speed(2);
+  time.set_port("seconds");
+  give(time);
+  const auto begun = ask<msg::StartMissionReply>("execution/start", request);
+  EXPECT_EQ(begun.outcome(), msg::OUTCOME_APPLIED) << begun.header().message();
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_RUNNING);
+  const auto flying = ask<msg::GetMissionStateReply>("execution/state");
+  ASSERT_EQ(flying.arguments_size(), 3);
+  EXPECT_EQ(flying.arguments(2).port(), "seconds");
+  EXPECT_EQ(flying.arguments(2).value().float_value(), 2);
+  const auto saved = [] { return record().contains("seconds: 2.0"); };
+  state_where([&saved](const msg::Summary&) { return saved(); });
+  EXPECT_TRUE(saved()) << record();
+
+  msg::StartMissionRequest longer = request;
+  longer.mutable_arguments(2)->mutable_value()->set_float_value(500);
+  EXPECT_EQ(ask<msg::StartMissionReply>("execution/start", longer).header().code(),
+            msg::RESULT_CODE_BUSY);
+  msg::PortBinding radius = speed(5);
+  radius.set_port("radius");
+  const auto edited = edit(request.library_id(), {set("3", radius)}, 1);
+  EXPECT_TRUE(edited.live()) << edited.header().message();
+  EXPECT_EQ(watch().cause(), msg::MISSION_CAUSE_EDITED);
+  EXPECT_EQ(watch().state(), msg::MISSION_STATE_SUCCEEDED);
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").arguments_size(), 3);
+}
+
+TEST_F(RestartTest, TheRecordSaysWhichLegsAreDone) {
+  fly();
+  const auto saved = [] { return record().contains("success"); };
+  state_where([&saved](const msg::Summary&) { return saved(); });
+  EXPECT_TRUE(saved()) << record();
+  EXPECT_EQ(recorded(), "0 " + newest("route"));
+}
+
 TEST_F(RestartTest, CountsTheRestartsOfEachMissionByItself) {
   fly();
   EXPECT_TRUE(restart(core).fallback_active());
-  EXPECT_EQ(recorded(), "1 " + newest("route"));
+  EXPECT_EQ(recorded(), "1 " + newest("route") + " fallback");
   EXPECT_EQ(start(library_id("demo")).outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(recorded(), "0 " + newest("demo"));
   kill(next_core->pid, SIGTERM);
@@ -1453,7 +1484,7 @@ TEST_F(RestartTest, ALiveEditIsAnsweredOnceItIsOnRecord) {
 
 TEST_F(RestartTest, FliesTheFallbackTreeWhileTheDiskHangs) {
   fly();
-  const std::string counted = "1 " + newest("route");
+  const std::string counted = "1 " + newest("route") + " fallback";
   HungDisk disk;
   EXPECT_TRUE(restart(core).fallback_active());
   EXPECT_EQ(note(), std::string{kTookOver} + kUncounted);
@@ -1470,7 +1501,7 @@ TEST_F(RestartTest, FliesTheFallbackTreeAtEachRestartWhileTheDiskRefusesTheCount
   EXPECT_TRUE(restart(*next_core).fallback_active());
   EXPECT_EQ(recorded(), "0 " + newest("route"));
   std::filesystem::remove(draft);
-  const std::string counted = "1 " + newest("route");
+  const std::string counted = "1 " + newest("route") + " fallback";
   state_where([&counted](const msg::Summary&) { return recorded() == counted; });
   EXPECT_EQ(recorded(), counted);
 }
@@ -1597,7 +1628,9 @@ TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
       "poseidon: 1\ntree: Wide\ninterface: { inputs: { pace: float } }\n"
       "root:\n  type: Sequence\n  children:\n";
   for (int leg = 0; leg < 40; ++leg) {
-    wide += "    - { type: LocalMoveToWaypoint, ports: { target: {}, depth: 0, speed: $pace } }\n";
+    wide +=
+        "    - { type: LocalMoveToWaypoint, ports: { target: {}, level: { depth: 0 }, speed: $pace "
+        "} }\n";
   }
   const auto saved = save(wide);
   ASSERT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
@@ -1617,6 +1650,17 @@ TEST_F(SaveTest, RefusesALiveEditThatIsTooLargeWrittenOutAndTheMissionFliesOn) {
   EXPECT_FALSE(refused.live());
   EXPECT_EQ(refused.revision(), 1);
   EXPECT_EQ(tree(route), before);
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().state(),
+            msg::MISSION_STATE_RUNNING);
+}
+
+TEST_F(SaveTest, RefusesAFileWithACommaBehindItsLastBraceAndTheMissionFliesOn) {
+  fly();
+  const auto refused = save("{ poseidon: 1, tree: slip, root: { type: Sequence } },");
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_TRUE(refused.header().message().contains("line 1, column 54: a stray character"))
+      << refused.header().message();
+  EXPECT_TRUE(revisions("slip").empty());
   EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").summary().state(),
             msg::MISSION_STATE_RUNNING);
 }
@@ -1653,7 +1697,7 @@ TEST_F(SaveTest, KeepsTheIdOfAMissionThatDidNotCompile) {
   const auto saved = save(
       "poseidon: 1\ntree: broken\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 5 "
       "}, "
-      "depth: 0 } }\n");
+      "level: { depth: 0 } } }\n");
   ASSERT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
   ASSERT_EQ(revisions("broken").size(), 2);
   EXPECT_EQ(revisions("broken")[0].library_id(), saved.tree().library_id());
@@ -1666,7 +1710,7 @@ TEST_F(SaveTest, RefusesAFileThatChangedAndIsBrokenAsBefore) {
   const auto write = [&path](std::string_view north) {
     std::ofstream{path} << "poseidon: 1\ntree: slip\nroots: { type: LocalMoveToWaypoint, ports: { "
                            "target: { north: "
-                        << north << " }, depth: 0 } }\n";
+                        << north << " }, level: { depth: 0 } } }\n";
   };
   const auto again = [this] {
     Core& running = next_core ? *next_core : core;
@@ -1681,7 +1725,7 @@ TEST_F(SaveTest, RefusesAFileThatChangedAndIsBrokenAsBefore) {
   EXPECT_EQ(start(library_id("slip")).header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
   const auto saved = save(
       "poseidon: 1\ntree: slip\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 5 }, "
-      "depth: 0 } }\n");
+      "level: { depth: 0 } } }\n");
   EXPECT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
   again();
   EXPECT_EQ(revisions("slip").at(0).hash(), saved.tree().hash());
