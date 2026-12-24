@@ -37,7 +37,7 @@ message StopMissionRequest {
 | 12 | No path | A command is refused at once. With `--wait 10m` the mesh holds it that long. The limit travels in the frame, in place of the label's seconds, so every robot on the way and the one commanded judge by it. One past its limit, as well as its age can tell, never runs |
 | 13 | The lease | Lasts at least three round trips of the path: the 10 s of ADR 0003 would lapse between two frames of sound. Once lapsed, the last holder's next command takes control back, if nobody else has. So a dive or a wait does not lose it |
 | 14 | On a slow link | A start names a mission by the first 8 bytes of its hash. So load missions while the link is fast, and start them when it is slow |
-| 15 | Reading and writing keys | A client may read any world key. It may write only a key that the mission declares as set by the operator, and only while it holds control. So telemetry and commands keep their one writer |
+| 15 | Reading and writing keys | A client may read any world key. It may write only a key that the mission declares as set by the operator, and only while it holds control. So telemetry and commands keep their one writer. Reading is built: `blackboard/read` (ADR 0012, rows 27 to 30) |
 
 ## Time
 
@@ -92,8 +92,8 @@ Stops that wait for robots that are gone must not silence the rest. The contacts
 1058 s without its limits. A fresh stop to the UUV arrived after 10 s in both, at worst 29 s and 20 s.
 
 A robot out of everyone's reach cannot be stopped from outside. With the station's radio at 1.5 km,
-16 of 24 stops given at minute 20 took 20 minutes or longer. The robot's constraints, its fallback
-and its platform cover that time.
+16 of 24 stops given at minute 20 took 20 minutes or longer. Its platform, the conditions in
+its mission and its fallback tree cover that time.
 
 ## What is trusted
 
@@ -109,8 +109,10 @@ The team trusts its network and signs nothing yet (#56). The mesh makes that tru
 
 | Operation | Bytes | Takes |
 | --- | --- | --- |
-| Stop, start, state, a small key | one frame | 2.6 s |
+| Stop, start, state | one frame | 2.6 s |
 | A start in Triton's own form, with a 32-byte hash and two UUIDs | 72, three frames | 7.7 s |
+| Read a key in Triton's own form, such as the battery or the position | 41 or 38, and back 44 or 56, two frames each way | 5.1 s |
+| Read all 17 keys of the demo | 20, and back 516, 17 frames | 43.5 s back |
 | Save a 64 KiB mission | 65,536 | 87 min |
 
 An operator waits for the answer too. With three robots taking turns that is up to about 20 s, and

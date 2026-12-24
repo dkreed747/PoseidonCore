@@ -2,6 +2,9 @@
 
 Dec 15, 2026 · @Devon Reed · status: accepted Dec 16 with PR 24. Calls marked **D** were made by Devon on decision cards, the rest were defaults Devon let stand. Rows 4 and 5 replaced Dec 21 (#158)
 
+The Core has no constraints of its own any more (ADR 0006, Dec 23). What must hold before a mission
+starts again, where this page says that they do, is open: #35.
+
 Closes C1. Replaces "nothing follows the fallback tree" and the restart code in `main.cpp`.
 
 ```mermaid
@@ -36,11 +39,11 @@ stateDiagram-v2
 
 ## Contract changes
 
-Triton: state `RECOVERING`, causes `CONSTRAINT`, `RESTART`, `RESUMED`. Forge ABI 11: `State<T>`, `child_result`. YAML: none.
+Triton: state `RECOVERING`, causes `CONSTRAINT`, `RESTART`, `RESUMED`. Forge ABI 11: `State<T>`, and `child_result`, which left Forge with ABI 16 (ADR 0009, row 1a). YAML: none.
 
 ## Built so far
 
-- `Engine::progress()` reads the progress out and `Engine::start(tree, replace, from)` puts it back.
+- `Engine::progress()` reads the progress out and `Engine::resume(tree, from, restarts)` puts it back.
 - The engine is the one owner (row 3): `Engine::mission()` says the phase, the mission's name and its
   restarts, and a `PhaseChanged` event says each change with its cause. The API, the restart record and
   the headless flight keep no state of their own.

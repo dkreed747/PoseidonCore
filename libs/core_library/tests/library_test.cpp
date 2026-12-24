@@ -1,7 +1,6 @@
 #include "poseidon/core/library.hpp"
 
 #include <gtest/gtest.h>
-#include <sys/stat.h>
 
 #include <algorithm>
 #include <chrono>
@@ -15,12 +14,14 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "poseidon/core/yaml.hpp"
 
 namespace {
 using namespace poseidon;
+using namespace std::chrono_literals;
 
 struct Spot {
   double x = 0;
@@ -53,6 +54,7 @@ struct LibraryTest : testing::Test {
     add_composites(registry);
     registry.add<GoTo>("GoTo", "");
     std::filesystem::remove_all(folder);
+    std::filesystem::create_directory(folder);
   }
   [[nodiscard]] Library files(const std::vector<std::string>& texts) const {
     Library library;
@@ -65,6 +67,10 @@ struct LibraryTest : testing::Test {
   static std::string refusal(MissionLibrary& library, const std::string& file) {
     const auto saved = library.save(file);
     return saved ? "saved" : saved.error().front();
+  }
+
+  [[nodiscard]] std::filesystem::path revision_file(const Revision& tree) const {
+    return folder / "revisions" / (hex(tree.hash) + ".yaml");
   }
 
   Registry registry;
@@ -85,7 +91,7 @@ TEST_F(LibraryTest, ARevisionIsTheHashOfItsWholeFile) {
       "  { type: GoTo, ports: { to: {} } }] }\n";
   const Revision tour = library.save(whole).value();
   EXPECT_EQ(tour.key(), "Tour@55ec9e088aa3674a60564a74d2b70ce413a2d5e8e2b09896ac93cb93602e9451");
-  EXPECT_EQ(library.file(tour), to_yaml(*library.find("Tour")));
+  EXPECT_EQ(library.file(tour.hash).value(), to_yaml(*library.find("Tour")));
   const auto with = [&](const std::string& part, const std::string& other) {
     std::string text = whole;
     text.replace(text.find(part), part.size(), other);
@@ -138,12 +144,14 @@ TEST_F(LibraryTest, AMissionKeepsTheSubtreeItWasSavedWith) {
   EXPECT_EQ(library.list(), (std::vector{fast, slow, second, first}));
 
   // The file of a revision is the revision, here and on a Core that holds the same subtree.
-  EXPECT_EQ(library.save(library.file(first)), first);
+  EXPECT_EQ(library.save(library.file(first.hash).value()), first);
   EXPECT_EQ(library.list(), (std::vector{fast, slow, first, second}));  // the newest again
   MissionLibrary peer{registry, {}};
-  EXPECT_NE(refusal(peer, library.file(first)).find("no tree '" + slow.key()), std::string::npos);
-  EXPECT_EQ(peer.save(library.file(slow)), slow);
-  EXPECT_EQ(peer.save(library.file(first)), first);
+  EXPECT_NE(refusal(peer, library.file(first.hash).value())
+                .find(slow.key() + " cannot be used: it is not saved here"),
+            std::string::npos);
+  EXPECT_EQ(peer.save(library.file(slow.hash).value()), slow);
+  EXPECT_EQ(peer.save(library.file(first.hash).value()), first);
 
   // Six digits of a hash, as a person sees it, make a pin.
   const auto use = [](std::string_view leg) {
@@ -178,7 +186,7 @@ TEST_F(LibraryTest, SavesNothingThatDoesNotCompile) {
 }
 
 TEST_F(LibraryTest, WhatIsSavedOutlivesTheCore) {
-  FolderStore store{folder};
+  SavedState store{folder};
   std::vector<Revision> all;
   {
     MissionLibrary library{registry, {}, &store};
@@ -186,7 +194,7 @@ TEST_F(LibraryTest, WhatIsSavedOutlivesTheCore) {
     EXPECT_TRUE(library.save(mission("trip", kUse)));
     EXPECT_TRUE(library.save(leg("3")));
     EXPECT_TRUE(library.save(leg("1")));  // the older one again: moved, not kept twice
-    EXPECT_EQ(std::ranges::distance(std::filesystem::directory_iterator{folder}), 3);
+    EXPECT_EQ(std::ranges::distance(std::filesystem::directory_iterator{folder / "revisions"}), 3);
     all = library.list();
     ASSERT_EQ(all.size(), 3);
   }
@@ -235,7 +243,7 @@ TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
   EXPECT_EQ(refusal(library, many + "root: { type: GoTo, ports: { to: {} } }\n"), "saved");
   EXPECT_EQ(refusal(library, head + repeat("    - { type: Many }\n", 20)), "saved");
   EXPECT_TRUE(refusal(library, head + repeat("    - { type: Many }\n", 400))
-                  .contains("keys, ports and paths take more than 4 MiB"));
+                  .contains("keys, ports, paths and faults take more than 4 MiB"));
   // One key with a long name, at each of 500 ports.
   const std::string key(10'000, 'k');
   EXPECT_EQ(refusal(library,
@@ -244,10 +252,9 @@ TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
                     "    - &n { type: GoTo, ports: { to: {}, speed: $pace } }\n" +
                         repeat("    - *n\n", 499)),
             "saved");
-  EXPECT_TRUE(refusal(library, "poseidon: 1\ntree: trip\nblackboard:\n  ? " + key +
-                                   "\n  : float\nroot: { type: Pace, ports: { pace: $" + key +
-                                   " } }\n")
-                  .contains("keys, ports and paths take more than 4 MiB"));
+  EXPECT_TRUE(refusal(library, "poseidon: 1\ntree: trip\nroot: { type: Pace, ports: { pace: $" +
+                                   key + " } }\n")
+                  .contains("keys, ports, paths and faults take more than 4 MiB"));
   // Few keys, each of a large type.
   const std::string lists = repeat("list<", 15) + "test.Spot" + repeat(">", 15);
   std::string deep = "poseidon: 1\ntree: Deep\nblackboard:\n";
@@ -256,51 +263,7 @@ TEST_F(LibraryTest, RefusesASmallFileThatIsLargeOnceWrittenOut) {
   }
   EXPECT_EQ(refusal(library, deep + "root: { type: GoTo, ports: { to: {} } }\n"), "saved");
   EXPECT_TRUE(refusal(library, head + repeat("    - { type: Deep }\n", 400))
-                  .contains("keys, ports and paths take more than 4 MiB"));
-}
-
-// The store may hold anything after a crash, or once someone has edited it.
-TEST_F(LibraryTest, LeavesOutWhatTheStoreCannotGiveBackUntilItIsSavedAgain) {
-  FolderStore store{folder};
-  MissionLibrary library{registry, {}, &store};
-  const Revision slow = library.save(leg("1")).value();
-  const Revision fast = library.save(leg("3")).value();
-  const auto path = [&](int place, const Revision& leg) {
-    return folder / std::format("Leg.{}.{}.yaml", place, hex(leg.hash));
-  };
-  std::ofstream{path(2, fast)} << leg("9");
-  ASSERT_TRUE(
-      std::filesystem::create_directory(path(3, {.name = "Leg", .hash = std::string(32, '7')})));
-  std::ofstream{folder / "notes.yaml"} << "not a revision";
-  std::filesystem::copy(path(1, slow), folder / ("Arm.1." + hex(slow.hash) + ".yaml"));
-  ASSERT_EQ(mkfifo((folder / ("Arm.2." + hex(fast.hash) + ".yaml")).c_str(), 0600), 0);
-  const auto loop = folder / ("Arm.3." + hex(slow.hash) + ".yaml");
-  std::filesystem::create_symlink(loop, loop);
-  std::ofstream{path(1, slow)} << "";
-  MissionLibrary next{registry, {}, &store};
-  EXPECT_TRUE(next.list().empty());
-  const auto told = [&next](const std::string& what) {
-    return std::ranges::any_of(next.report(),
-                               [&what](const auto& line) { return line.contains(what); });
-  };
-  EXPECT_EQ(next.report().size(), 6);
-  EXPECT_TRUE(told(slow.key() + " is left out"));
-  EXPECT_TRUE(told("its file is of 'Leg'"));
-
-  EXPECT_EQ(next.save(leg("1")), slow);
-  EXPECT_EQ(next.save(leg("3")), fast);
-  EXPECT_EQ((MissionLibrary{registry, {}, &store}.list()), (std::vector{fast, slow}));
-}
-
-TEST_F(LibraryTest, FliesTheFilesWhenTheStoreCannotBeReadOrWritten) {
-  std::ofstream{folder} << "no folder";
-  FolderStore store{folder};
-  MissionLibrary library{registry, files({leg("1")}), &store};
-  EXPECT_EQ(library.list().size(), 1);
-  EXPECT_NE(library.find("Leg"), nullptr);
-  EXPECT_EQ(library.report().size(), 2);  // the read and the write
-  EXPECT_THROW(refusal(library, leg("3")), std::runtime_error);
-  EXPECT_EQ(library.list().size(), 1);
+                  .contains("keys, ports, paths and faults take more than 4 MiB"));
 }
 
 namespace later {
@@ -316,9 +279,8 @@ struct GoTo : Action {
 };
 }  // namespace later
 
-// A plugin changed since the save. A file still has its hash, and a new node keeps its name.
 TEST_F(LibraryTest, ReadsWhatWasSavedWithOtherPlugins) {
-  FolderStore store{folder};
+  SavedState store{folder};
   MissionLibrary library{registry, {}, &store};
   const Revision stay = library
                             .save(
@@ -326,16 +288,16 @@ TEST_F(LibraryTest, ReadsWhatWasSavedWithOtherPlugins) {
                                 "test.Spot, default: { x: 1 } } } }\n"
                                 "root: { type: GoTo, ports: { to: $at } }\n")
                             .value();
-  EXPECT_TRUE(library.save(leg("1")));
+  const Revision slow = library.save(leg("1")).value();
   Registry other;
   add_composites(other);
   other.add<later::GoTo>("GoTo", "");
   other.add<later::GoTo>("Leg", "");
   MissionLibrary next{other, {}, &store};
-  EXPECT_EQ(next.list(), std::vector{stay});
-  EXPECT_EQ(next.file(stay), library.file(stay));
-  ASSERT_EQ(next.report().size(), 1);
-  EXPECT_NE(next.report()[0].find("'Leg' is the name of a node type"), std::string::npos);
+  EXPECT_EQ(next.list(), (std::vector{slow, stay}));
+  EXPECT_NE(next.find("Stay"), nullptr);
+  EXPECT_EQ(next.file(stay.hash), library.file(stay.hash));
+  EXPECT_TRUE(next.load(slow).error().ends_with("'Leg' is the name of a node type"));
   EXPECT_EQ(refusal(next, mission("trip", kUse)), "saved");
 }
 
@@ -367,7 +329,7 @@ TEST_F(LibraryTest, SavesASubtreeThatPassesAnOptionalInputToAPortThatNeedsAValue
 
 // The files are named so that the mission comes before the subtree it uses.
 TEST_F(LibraryTest, ANameMeansItsFileWhileThereIsOne) {
-  FolderStore store{folder};
+  SavedState store{folder};
   const std::string trip = mission("Atrip", kUse);
   std::vector<Revision> old;
   {
@@ -376,7 +338,7 @@ TEST_F(LibraryTest, ANameMeansItsFileWhileThereIsOne) {
     old = first.list();
     ASSERT_EQ(old.size(), 2);
     // The same files again are nothing new, also with the pins written.
-    const auto pinned = files({first.file(old[0]), first.file(old[1])});
+    const auto pinned = files({first.file(old[0].hash).value(), first.file(old[1].hash).value()});
     EXPECT_EQ((MissionLibrary{registry, pinned}.list()), old);
     const MissionLibrary same{registry, files({leg("1"), trip}), &store};
     EXPECT_EQ(same.list(), old);
@@ -402,7 +364,7 @@ TEST_F(LibraryTest, ANameMeansItsFileWhileThereIsOne) {
 
 // Else the name would mean the revision of the start before, and the mission grow with each start.
 TEST_F(LibraryTest, AFileThatUsesItselfIsRefusedWhateverWasSavedBefore) {
-  FolderStore store{folder};
+  SavedState store{folder};
   const std::string leg_there = "{ type: GoTo, ports: { to: {} } }";
   const auto tree = [&leg_there](const std::string& name, const std::string& uses) {
     return mission(name, "type: Sequence, children: [" + leg_there + ", { type: " + uses + " }]");
@@ -430,7 +392,7 @@ TEST_F(LibraryTest, AFileThatUsesItselfIsRefusedWhateverWasSavedBefore) {
 // `save` is how a client changes a mission that has a file. The file is the older one, until
 // someone changes it.
 TEST_F(LibraryTest, WhatIsSavedOverAFileStaysTheNewestUntilTheFileChanges) {
-  FolderStore store{folder};
+  SavedState store{folder};
   const auto put_there =
       files({leg("1"), mission("Atrip", kUse), mission("slip", "type: Nowhere")});
   MissionLibrary library{registry, put_there, &store};
@@ -450,25 +412,36 @@ TEST_F(LibraryTest, WhatIsSavedOverAFileStaysTheNewestUntilTheFileChanges) {
 
   // The file of Leg changes, and is flown again. Atrip's did not, so what was saved over it stays.
   const auto changed = files({leg("5"), mission("Atrip", kUse)});
-  MissionLibrary after{registry, changed, &store};
-  EXPECT_EQ(after.find("Leg")->root.ports.at("speed"), Binding{Value{5.0}});
-  EXPECT_EQ(after.list()[0], trip);
+  {
+    const MissionLibrary after{registry, changed, &store};
+    EXPECT_EQ(after.find("Leg")->root.ports.at("speed"), Binding{Value{5.0}});
+    EXPECT_EQ(after.list()[0], trip);
+  }
   // Put back, it is flown again too, though it was once saved over.
   EXPECT_EQ((MissionLibrary{registry, put_there, &store}.find("Leg")->root.ports.at("speed")),
             Binding{Value{1.0}});
   // Saved over itself, the file is what flies, and there is nothing to report.
-  EXPECT_TRUE(after.save(leg("5")));
-  EXPECT_TRUE(std::ranges::none_of(MissionLibrary{registry, files({leg("5")}), &store}.report(),
-                                   [](const auto& line) { return line.contains("Leg"); }));
+  const auto says_nothing_of_leg = [](const MissionLibrary& start) {
+    return std::ranges::none_of(start.report(),
+                                [](const auto& line) { return line.contains("Leg"); });
+  };
+  {
+    MissionLibrary after{registry, changed, &store};
+    EXPECT_TRUE(after.save(leg("5")));
+  }
+  EXPECT_TRUE(says_nothing_of_leg(MissionLibrary{registry, files({leg("5")}), &store}));
   // Saving the very revision the file made is saving over it as well.
-  EXPECT_EQ(after.save(leg("1")), slow);
+  {
+    MissionLibrary after{registry, changed, &store};
+    EXPECT_EQ(after.save(leg("1")), slow);
+  }
   EXPECT_EQ((MissionLibrary{registry, changed, &store}.find("Leg")->root.ports.at("speed")),
             Binding{Value{1.0}});
 }
 
 // The first error says too little: the file may have changed anywhere else.
 TEST_F(LibraryTest, WhatIsSavedOverABrokenFileStaysTheNewestUntilAnythingInItChanges) {
-  FolderStore store{folder};
+  SavedState store{folder};
   const auto broken = [](const std::string& text) {
     return Library{{"trip", TreeDef{.name = "trip",
                                     .keys = {},
@@ -487,56 +460,8 @@ TEST_F(LibraryTest, WhatIsSavedOverABrokenFileStaysTheNewestUntilAnythingInItCha
   EXPECT_EQ(flown.error(), std::vector<std::string>{"unknown 'roots'"});
 }
 
-TEST_F(LibraryTest, DeletesANameButForTheRevisionsOtherTreesArePinnedTo) {
-  FolderStore store{folder};
-  MissionLibrary library{registry, {}, &store};
-  EXPECT_TRUE(library.remove("Leg").gone.empty());
-  const Revision slow = library.save(leg("1")).value();
-  const Revision trip = library.save(mission("trip", kUse)).value();
-  const Revision fast = library.save(leg("3")).value();
-  const Revision old = library.save(mission("hop", "type: GoTo, ports: { to: {} }")).value();
-  const Revision hop = library.save(mission("hop", "type: GoTo, ports: { to: { x: 2 } }")).value();
-
-  const auto hops = library.remove("hop");
-  EXPECT_EQ(hops.gone, (std::vector{hop, old}));
-  const auto legs = library.remove("Leg");
-  EXPECT_EQ(legs.gone, std::vector{fast});
-  EXPECT_EQ(legs.pinned, (std::map<std::string, Revision>{{slow.key(), trip}}));
-  EXPECT_EQ(library.remove("Leg").pinned, legs.pinned);  // again: nothing more to do
-
-  const auto check = [&](MissionLibrary& now) {
-    EXPECT_EQ(now.list(), (std::vector{slow, trip}));
-    EXPECT_EQ(now.newest().size(), 1);
-    EXPECT_EQ(now.find("Leg"), nullptr);
-    EXPECT_TRUE(expand(*now.find("trip"), now.trees(), registry));
-    EXPECT_TRUE(refusal(now, mission("other", kUse)).contains("the name 'Leg' is gone"));
-  };
-  check(library);
-  MissionLibrary next{registry, {}, &store};
-  check(next);
-  // Saved again, the name means something again. And without what is pinned to it, all of it goes.
-  EXPECT_EQ(next.save(leg("1")), slow);
-  EXPECT_TRUE((MissionLibrary{registry, {}, &store}.newest(slow)));
-  next.remove("trip");
-  EXPECT_EQ(next.remove("Leg").gone, std::vector{slow});
-  EXPECT_TRUE(std::filesystem::is_empty(folder));
-}
-
-// One revision of a name may use another, and it stays for as long as that one does.
-TEST_F(LibraryTest, KeepsWhatAPinnedRevisionIsPinnedTo) {
-  MissionLibrary library{registry, {}};
-  const Revision slow = library.save(leg("1")).value();
-  const Revision nested =
-      library.save("poseidon: 1\ntree: Leg\nroot: { type: Leg, ports: { to: {} } }\n").value();
-  const Revision trip = library.save(mission("trip", "type: Leg")).value();
-  EXPECT_EQ(library.remove("Leg").pinned,
-            (std::map<std::string, Revision>{{slow.key(), nested}, {nested.key(), trip}}));
-  library.remove("trip");
-  EXPECT_EQ(library.remove("Leg").gone.size(), 2);
-}
-
 TEST_F(LibraryTest, ANameGoesWithItsFileAndItsRevisionsStay) {
-  FolderStore store{folder};
+  SavedState store{folder};
   const auto both = files({leg("1"), mission("trip", kUse)});
   const std::vector<Revision> all = MissionLibrary{registry, both, &store}.list();
   ASSERT_EQ(all.size(), 2);
@@ -572,86 +497,264 @@ TEST_F(LibraryTest, ANameGoesWithItsFileAndItsRevisionsStay) {
   const MissionLibrary after{registry, files({leg("1")}), &store};
   EXPECT_TRUE(after.newest(saved));
   // A name without a file can be deleted.
-  EXPECT_EQ((MissionLibrary{registry, files({leg("1")}), &store}.remove("trip").gone),
-            (std::vector{saved, all[1]}));
-}
-
-// A store from before a file was told from a save.
-TEST_F(LibraryTest, LearnsFromTheFileThatANameInAnOldStoreIsTheFiles) {
-  FolderStore store{folder};
-  const Revision slow = MissionLibrary{registry, {}, &store}.save(leg("1")).value();
-  EXPECT_TRUE((MissionLibrary{registry, files({leg("1")}), &store}.newest(slow)));
-  EXPECT_FALSE((MissionLibrary{registry, {}, &store}.newest(slow)));
+  EXPECT_TRUE((MissionLibrary{registry, files({leg("1")}), &store}.remove("trip")));
 }
 
 // `save` of what `get` of the file's own mission gives, to drop its edits.
 TEST_F(LibraryTest, SavingWhatTheFileHoldsLeavesTheNameToTheFile) {
-  FolderStore store{folder};
+  SavedState store{folder};
   const auto both = files({leg("1"), mission("trip", kUse)});
   MissionLibrary library{registry, both, &store};
   const Revision trip = library.list()[1];
   EXPECT_TRUE(library.save(mission("trip", "type: GoTo, ports: { to: {} }")));
-  EXPECT_EQ(library.save(library.file(trip)), trip);
+  EXPECT_EQ(library.save(library.file(trip.hash).value()), trip);
   EXPECT_TRUE((MissionLibrary{registry, both, &store}.newest(trip)));
   EXPECT_FALSE((MissionLibrary{registry, files({leg("1")}), &store}.newest(trip)));
 }
 
-// What a start could not read, for a plugin that is missing or a damaged file.
-TEST_F(LibraryTest, ADeletedNameDoesNotComeBackWithWhatWasLeftOut) {
-  FolderStore store{folder};
+TEST_F(LibraryTest, ADeleteTakesTheNameAndWhatIsPinnedToItsRevisionsStillFlies) {
+  SavedState store{folder};
   MissionLibrary library{registry, {}, &store};
-  EXPECT_TRUE(library.save(mission("hop", "type: GoTo, ports: { to: {} }")));
-  const Revision lost = library.save(mission("hop", "type: GoTo, ports: { to: { x: 2 } }")).value();
-  store.put({.revision = lost, .text = "", .over = {}});
-  EXPECT_EQ((MissionLibrary{registry, {}, &store}.remove("hop").gone.size()), 1);
-  EXPECT_TRUE(std::filesystem::is_empty(folder));
-
-  // One that a tree needs is not deleted unseen.
+  EXPECT_FALSE(library.remove("Leg"));
   const Revision slow = library.save(leg("1")).value();
-  EXPECT_TRUE(library.save(mission("trip", kUse)));
-  EXPECT_TRUE(library.save(leg("2")));
-  store.put({.revision = slow, .text = "", .over = {}});
+  const Revision trip = library.save(mission("trip", kUse)).value();
+  const Revision fast = library.save(leg("3")).value();
+  EXPECT_TRUE(library.remove("Leg"));
+
+  const auto check = [&](MissionLibrary& now) {
+    EXPECT_EQ(now.list(), std::vector{trip});
+    EXPECT_EQ(now.find("Leg"), nullptr);
+    EXPECT_TRUE(expand(*now.find("trip"), now.trees(), registry));
+    EXPECT_FALSE(now.save(mission("other", kUse)));
+    EXPECT_EQ(sha256(now.file(fast.hash).value()), fast.hash);
+  };
+  check(library);
   MissionLibrary next{registry, {}, &store};
-  EXPECT_THROW(next.remove("Leg"), NotNow);
-  // The mark of a deleted name counts, though its file is damaged.
-  store.put({.revision = slow, .text = "", .over = {}, .namer = Store::Namer::Nobody});
-  EXPECT_EQ((MissionLibrary{registry, {}, &store}.find("Leg")), nullptr);
+  EXPECT_TRUE(next.report().empty());
+  check(next);
+  EXPECT_EQ(next.save(next.file(fast.hash).value()), fast);
+  EXPECT_EQ(next.list(), (std::vector{fast, trip}));
 }
 
-// The library knows nothing of the trees in it, nor what they are pinned to.
-TEST_F(LibraryTest, AStoreThatThisStartCouldNotReadLosesNothing) {
-  FolderStore store{folder};
-  const std::filesystem::path aside = folder.string() + ".aside";
-  std::filesystem::remove_all(aside);
-  Revision slow;
+TEST_F(LibraryTest, ANameWhoseNewestRevisionCannotBeUsedMeansNoOlderOne) {
+  SavedState store{folder};
+  MissionLibrary library{registry, {}, &store};
+  const Revision slow = library.save(leg("1")).value();
+  const Revision trip = library.save(mission("trip", kUse)).value();
+  const Revision fast = library.save(leg("3")).value();
+  std::ofstream{revision_file(fast)} << leg("9");
+  std::filesystem::remove(revision_file(slow));
+  MissionLibrary next{registry, {}, &store};
+  EXPECT_EQ(next.list(), (std::vector{fast, slow, trip}));
+  EXPECT_EQ(next.find("Leg"), nullptr);
+  EXPECT_TRUE(next.load(fast).error().starts_with(fast.key() + " cannot be used: "));
+  EXPECT_TRUE(next.load(fast).error().ends_with("was changed after the save"));
+  EXPECT_TRUE(next.load(trip).error().starts_with(trip.key() + " cannot be used: " + slow.key()));
+  EXPECT_TRUE(refusal(next, mission("other", kUse)).contains("was changed after the save"));
+
+  EXPECT_EQ(next.save(leg("1")), slow);
+  EXPECT_NE(next.find("trip"), nullptr);
+  EXPECT_EQ(next.save(leg("3")), fast);
+  EXPECT_NE((MissionLibrary{registry, {}, &store}.find("trip")), nullptr);
+}
+
+TEST_F(LibraryTest, FliesTheFilesWhenWhatIsSavedCannotBeRead) {
+  std::ofstream{folder / "names"} << "no folder";
+  SavedState store{folder};
+  MissionLibrary library{registry, files({leg("1")}), &store};
+  EXPECT_EQ(library.list().size(), 1);
+  EXPECT_NE(library.find("Leg"), nullptr);
+  EXPECT_EQ(library.report().size(), 2);
+  EXPECT_THROW(refusal(library, leg("3")), NotNow);
+  EXPECT_THROW(library.remove("other"), NotNow);
+  EXPECT_EQ(library.list().size(), 1);
+}
+
+TEST_F(LibraryTest, ADamagedNameIsLeftAloneUntilItIsDeleted) {
+  SavedState before{folder};
+  const Revision slow = MissionLibrary{registry, {}, &before}.save(leg("1")).value();
+  std::ofstream{folder / "names" / "Leg"} << "from client\nsubtree 12";
+  SavedState store{folder};
   {
-    MissionLibrary library{registry, {}, &store};
-    slow = library.save(leg("1")).value();
-    EXPECT_TRUE(library.save(mission("trip", kUse)));
+    MissionLibrary flown{registry, files({leg("2")}), &store};
+    EXPECT_NE(flown.find("Leg"), nullptr);
+    EXPECT_EQ(flown.report().size(), 2);
+    EXPECT_EQ(flown.list().size(), 1);
   }
-  std::filesystem::rename(folder, aside);
-  std::ofstream{folder} << "no folder";
+  MissionLibrary library{registry, {}, &store};
+  ASSERT_EQ(library.list(), (std::vector{Revision{.name = "Leg", .hash = ""}}));
+  EXPECT_EQ(library.load(library.list()[0]).error(), library.report()[0]);
+  EXPECT_THROW(refusal(library, leg("1")), NotNow);
+  EXPECT_TRUE(refusal(library, mission("trip", kUse)).contains("names/Leg is damaged"));
+  EXPECT_EQ(refusal(library, mission("hop", "type: GoTo, ports: { to: {} }")), "saved");
+  EXPECT_TRUE(library.remove("Leg"));
+  EXPECT_EQ(library.save(leg("1")), slow);
+}
+
+TEST_F(LibraryTest, ChangesNothingThatItDidNotSeeAtTheStart) {
+  SavedState store{folder};
+  MissionLibrary late{registry, {}, &store};
+  SavedState other{folder};
+  const Revision slow = MissionLibrary{registry, {}, &other}.save(leg("1")).value();
+  EXPECT_THROW(refusal(late, leg("2")), NotNow);
+  EXPECT_THROW(late.remove("Leg"), NotNow);
+  SavedState again{folder};
+  EXPECT_EQ((MissionLibrary{registry, {}, &again}.list()), std::vector{slow});
+}
+
+TEST_F(LibraryTest, AFullDiskRefusesASaveAndNothingChanges) {
+  SavedState store{folder};
+  const Revision slow = MissionLibrary{registry, {}, &store}.save(leg("1")).value();
+  SavedState full{folder, std::chrono::minutes{1}, std::filesystem::space(folder).capacity + 1};
+  MissionLibrary library{registry, files({mission("hop", "type: GoTo, ports: { to: {} }")}), &full};
+  EXPECT_NE(library.find("hop"), nullptr);
+  ASSERT_EQ(library.report().size(), 1);
+  EXPECT_TRUE(library.report()[0].contains("is not saved: the disk of the"));
+  const std::vector<Revision> before = library.list();
+  EXPECT_THROW(refusal(library, leg("2")), NotNow);
+  EXPECT_EQ(library.list(), before);
+  EXPECT_EQ((MissionLibrary{registry, {}, &store}.list()), std::vector{slow});
+}
+
+TEST_F(LibraryTest, SaysThatTheFolderOfAnOlderCoreIsNotReadWhileItIsThere) {
+  const std::filesystem::path old = folder / "library";
+  std::filesystem::create_directory(old);
+  SavedState store{folder};
   MissionLibrary library{registry, {}, &store};
   ASSERT_EQ(library.report().size(), 1);
-  std::filesystem::remove(folder);
-  std::filesystem::rename(aside, folder);
+  EXPECT_TRUE(library.report()[0].starts_with(old.string() + " is from an older Core"));
+  const Revision slow = library.save(leg("1")).value();
+  std::filesystem::remove(old);
+  std::filesystem::create_directory_symlink("library", old);
+  SavedState again{folder};
+  const MissionLibrary next{registry, {}, &again};
+  EXPECT_TRUE(next.report().empty());
+  EXPECT_EQ(next.list(), std::vector{slow});
+}
 
-  EXPECT_TRUE(library.save(leg("2")));
-  EXPECT_TRUE(library.undeletable("Leg").contains("Start the Core again first"));
-  EXPECT_THROW(library.remove("Leg"), NotNow);
-  // Nor does a save take it, once it is the oldest here and there is no room for one more.
-  EXPECT_EQ(library.save(leg("1")), slow);
-  for (std::size_t number = 2; number < kMaxKept; ++number) {
-    EXPECT_TRUE(library.save(leg(std::to_string(number + 1))));
+TEST_F(LibraryTest, ListsWhatANodeMayUseWithoutReadingAMissionAndStopsInTime) {
+  SavedState store{folder};
+  {
+    MissionLibrary library{registry, {}, &store};
+    EXPECT_TRUE(library.save(leg("1")));
+    EXPECT_TRUE(library.save(mission("trip", kUse)));
   }
-  EXPECT_THROW(refusal(library, leg("0")), NotNow);
-  EXPECT_EQ(library.list().size(), kMaxKept);
-  EXPECT_TRUE(library.save(leg("2")));  // which needs no room
+  const MissionLibrary next{registry, {}, &store};
+  const auto now = std::chrono::steady_clock::now();
+  EXPECT_FALSE(next.interfaces(now - 1s));
+  const auto all = next.interfaces(now + 1h).value_or(std::map<std::string, std::vector<Port>>{});
+  EXPECT_EQ(all.at("Leg"), next.find("Leg")->interface);
+  EXPECT_TRUE(all.at("trip").empty());
+  EXPECT_EQ(next.trees().size(), 1);
+}
 
+TEST_F(LibraryTest, AStartReadsNoRevision) {
+  SavedState store{folder};
+  std::vector<Revision> legs;
+  {
+    MissionLibrary library{registry, {}, &store};
+    for (int speed = 1; speed <= 300; ++speed) {
+      legs.push_back(library.save(leg(std::to_string(speed))).value());
+    }
+  }
   MissionLibrary next{registry, {}, &store};
-  EXPECT_NE(next.find("trip"), nullptr);
-  EXPECT_NE(next.find(slow.key()), nullptr);
-  EXPECT_TRUE(next.remove("Leg").pinned.contains(slow.key()));
+  EXPECT_EQ(next.list().size(), 300);
+  EXPECT_TRUE(next.trees().empty());
+  EXPECT_EQ(next.find(legs[7].key().substr(0, 14))->root.ports.at("speed"), Binding{Value{8.0}});
+  EXPECT_EQ(next.trees().size(), 1);
+}
+
+TEST_F(LibraryTest, ErasesOnlyWhatNoNameNoFileAndNoEditNeeds) {
+  SavedState store{folder};
+  std::vector<Revision> legs;
+  {
+    MissionLibrary library{registry, {}, &store};
+    for (int speed = 1; speed <= 250; ++speed) {
+      legs.push_back(library.save(leg(std::to_string(speed))).value());
+    }
+    EXPECT_TRUE(library.save(mission("trip", kUse)));
+    legs.push_back(library.save(leg("251")).value());
+  }
+  const auto use = [&legs](std::size_t which) {
+    return mission("by-hand", "type: '" + legs[which].key().substr(0, 14) +
+                                  "', ports: { to: { x: 3, y: 4 } }");
+  };
+  const std::string refused_text = "type: '" + legs[2].key().substr(0, 14) + "'\n  broken: [";
+  MissionLibrary library{registry, files({use(1)}), &store, {{"broken.yaml", refused_text}}};
+  EXPECT_NE(library.find(legs[7].key()), nullptr);
+  const std::set<std::string> edited{hex(legs[3].hash)};
+  EXPECT_EQ(library.unneeded(edited).size(), 246);
+  EXPECT_EQ(library.list().size(), 253);
+
+  EXPECT_EQ(library.erase({legs[7].hash, legs[3].hash, legs[250].hash}, edited).size(), 1);
+  EXPECT_EQ(library.unneeded(edited).size(), 245);
+  std::vector<std::string> all;
+  all.reserve(legs.size());
+  for (const Revision& tree : legs) {
+    all.push_back(tree.hash);
+  }
+  EXPECT_EQ(library.erase(all, edited).size(), 245);
+  EXPECT_TRUE(library.unneeded(edited).empty());
+
+  const std::vector<Revision> left{legs[250], legs[249], legs[3], legs[2], legs[1]};
+  const auto check = [&](const MissionLibrary& core) {
+    EXPECT_EQ(core.find(legs[7].key()), nullptr);
+    std::vector<Revision> listed = core.list();
+    std::erase_if(listed, [](const Revision& tree) { return tree.name != "Leg"; });
+    EXPECT_EQ(listed, left);
+    EXPECT_TRUE(std::ranges::all_of(
+        left, [&core](const Revision& tree) { return core.load(tree).has_value(); }));
+    EXPECT_TRUE(core.load(core.list()[6]).has_value());
+  };
+  check(library);
+  check(MissionLibrary{registry, files({use(1)}), &store});
+}
+
+TEST_F(LibraryTest, ErasesNothingWhileItCannotKnowWhatIsNeeded) {
+  {
+    SavedState store{folder};
+    const MissionLibrary library{registry, {}, &store, {{"a trip.yaml", ""}}};
+    EXPECT_THROW(std::ignore = library.unneeded({}), NotNow);
+  }
+  std::ofstream{folder / "names"} << "no folder";
+  SavedState store{folder};
+  const MissionLibrary library{registry, {}, &store};
+  EXPECT_THROW(std::ignore = library.unneeded({}), NotNow);
+}
+
+TEST_F(LibraryTest, KeepsWhatAHandWrittenFileUsesThatAClientSavedOver) {
+  SavedState store{folder};
+  MissionLibrary legs{registry, {}, &store};
+  const Revision old = legs.save(leg("1")).value();
+  EXPECT_TRUE(legs.save(leg("2")));
+  const auto file = mission("trip", "type: '" + old.key() + "', ports: { to: { x: 3, y: 4 } }");
+  EXPECT_TRUE((MissionLibrary{registry, files({file}), &store}.save(mission("trip", kUse))));
+  const MissionLibrary library{registry, files({file}), &store};
+  EXPECT_TRUE(std::ranges::none_of(library.unneeded({}), [&old](const SavedFiles::Unneeded& tree) {
+    return tree.hash == old.hash;
+  }));
+}
+
+TEST_F(LibraryTest, ErasesNoLastRevisionThoughTheFileOverItCouldNotBeSaved) {
+  std::vector<Revision> legs;
+  {
+    SavedState store{folder};
+    MissionLibrary library{registry, {}, &store};
+    legs.push_back(library.save(leg("1")).value());
+    legs.push_back(library.save(leg("2")).value());
+  }
+  SavedState full{folder, 1min, std::filesystem::space(folder).capacity + 1};
+  MissionLibrary library{registry, files({leg("3")}), &full};
+  ASSERT_EQ(library.list().size(), 3);
+  for (int times = 0; times < 2; ++times) {
+    library.erase({legs[0].hash, legs[1].hash, library.list()[0].hash}, {});
+    EXPECT_EQ(SavedFiles{folder}.name("Leg"),
+              (NameRecord{.over = {}, .newest_first = {{.hash = legs[1].hash, .subtree = true}}}));
+    EXPECT_TRUE(SavedFiles{folder}.revision(legs[1].hash));
+  }
+  EXPECT_EQ(library.list().size(), 2);
+  SavedState again{folder};
+  EXPECT_EQ((MissionLibrary{registry, {}, &again}.list()), std::vector{legs[1]});
 }
 
 struct Wind {
@@ -664,195 +767,66 @@ struct Sail : Action {
   Status on_tick(TickContext& /*ctx*/) override { return Status::Success; }
 };
 
-// A mission with a key of a plugin's type, on a start without the plugin. Its file is left alone.
-struct LeftOutTest : LibraryTest {
-  LeftOutTest() {
+struct MissingPluginTest : LibraryTest {
+  MissingPluginTest() {
     add_composites(plugged);
     plugged.add<GoTo>("GoTo", "");
     plugged.add<Sail>("Sail", "");
-    MissionLibrary library{plugged, {}, &store};
-    slow = library.save(leg("1")).value();
-    std::string other = leg("1");
-    other.replace(other.find("Leg"), 3, "Leg-2");
-    slow2 = library.save(other).value();
-    trip = library
-               .save(
-                   "poseidon: 1\ntree: trip\nblackboard: { wind: test.Wind }\n"
-                   "root: { type: Sequence, children: [{ " +
-                   std::string{kUse} + " }, { type: Leg-2, ports: { to: {} } }] }\n")
-               .value();
   }
-  void expect_kept() {
-    const MissionLibrary next{plugged, {}, &store};
-    EXPECT_NE(next.find(trip.key()), nullptr);
-    EXPECT_NE(next.find(slow.key()), nullptr);
-    EXPECT_NE(next.find(slow2.key()), nullptr);
+  static std::string windy(const std::string& uses) {
+    return "poseidon: 1\ntree: trip\nblackboard: { wind: test.Wind }\nroot: { type: " + uses +
+           ", ports: { to: {} } }\n";
   }
-
   Registry plugged;
-  FolderStore store{folder};
-  Revision slow;
-  Revision slow2;
-  Revision trip;
+  SavedState store{folder};
 };
 
-TEST_F(LeftOutTest, ADeleteKeepsWhatItIsPinnedTo) {
-  MissionLibrary library{registry, {}, &store};
-  EXPECT_EQ(library.find("trip"), nullptr);
-  const Revision fast = library.save(leg("2")).value();
-  const auto deleted = library.remove("Leg");
-  EXPECT_EQ(deleted.gone, std::vector{fast});
-  EXPECT_EQ(deleted.pinned, (std::map<std::string, Revision>{{slow.key(), trip}}));
-  EXPECT_TRUE(library.remove("Leg-2").gone.empty());
-  expect_kept();
-}
-
-TEST_F(LeftOutTest, ASaveIntoAFullLibraryKeepsWhatItIsPinnedTo) {
-  MissionLibrary library{registry, {}, &store};
-  for (std::size_t number = 1; number <= kMaxKept; ++number) {
-    EXPECT_TRUE(library.save(leg(std::to_string(number + 1))));
+TEST_F(MissingPluginTest, ASavedMissionIsWholeAgainOnceThePluginIsBack) {
+  Revision trip;
+  {
+    MissionLibrary library{plugged, {}, &store};
+    EXPECT_TRUE(library.save(leg("1")));
+    EXPECT_TRUE(library.save(mission("trip", kUse)));
+    trip = library.save(windy("Leg")).value();
   }
-  EXPECT_EQ(library.list().size(), kMaxKept);
-  expect_kept();
-}
-
-TEST_F(LeftOutTest, TheCutAtAStartKeepsWhatItIsPinnedTo) {
-  MissionLibrary other{registry, {}};
-  for (std::size_t number = 1; number <= kMaxKept; ++number) {
-    const Revision tree = other.save(leg(std::to_string(number + 1))).value();
-    store.put({.revision = tree, .text = other.file(tree), .over = {}});
-  }
-  EXPECT_EQ((MissionLibrary{registry, {}, &store}.list().size()), kMaxKept);
-  expect_kept();
-}
-
-// As with a link to a disk that is not mounted. An empty file would never be whole again.
-TEST_F(LeftOutTest, NothingGoesWhileAFileCannotBeOpened) {
-  std::filesystem::path file;
-  for (const auto& entry : std::filesystem::directory_iterator{folder}) {
-    if (entry.path().filename().string().starts_with("trip.")) {
-      file = entry.path();
-    }
-  }
-  const std::filesystem::path aside = folder.string() + ".aside";
-  std::filesystem::remove_all(aside);
-  std::filesystem::rename(file, aside);
-  std::filesystem::create_symlink(folder / "nowhere", file);
-  MissionLibrary library{registry, {}, &store};
-  try {
-    library.remove("Leg");
-    FAIL() << "deleted";
-  } catch (const NotNow& error) {
-    EXPECT_TRUE(std::string{error.what()}.starts_with("the file of " + trip.key()));
-  }
-  std::filesystem::rename(aside, file);
-  expect_kept();
-}
-
-// As when its disk is mounted after the start. The start takes it for an empty library.
-TEST_F(LeftOutTest, AFolderThatWasNotThereAtTheStartKeepsWhatItsMissionsArePinnedTo) {
-  const std::filesystem::path aside = folder.string() + ".aside";
-  std::filesystem::remove_all(aside);
-  std::filesystem::rename(folder, aside);
-  MissionLibrary library{registry, {}, &store};
-  EXPECT_TRUE(library.report().empty());
-  std::filesystem::rename(aside, folder);
-  EXPECT_TRUE(library.save(leg("2")));
-  EXPECT_THROW(library.remove("Leg"), NotNow);  // it has neither `trip` nor the `Leg` of it
-  EXPECT_EQ(library.save(leg("1")), slow);
-  EXPECT_EQ(library.remove("Leg").pinned.at(slow.key()), trip);
-  expect_kept();
-}
-
-TEST_F(LibraryTest, ARefusedDeleteNamesTheTreeToDeleteFirst) {
-  FolderStore store{folder};
   {
     MissionLibrary library{registry, {}, &store};
-    const Revision slow = library.save(leg("1")).value();
-    EXPECT_TRUE(library.save(
-        "poseidon: 1\ntree: Leg\nkind: subtree\nroot: { type: Leg, ports: { to: {} } }\n"));
-    EXPECT_TRUE(library.save(mission("trip", "type: Leg")));
-    store.put({.revision = slow, .text = "", .over = {}});
+    EXPECT_EQ(library.find("trip"), nullptr);
+    EXPECT_TRUE(library.load(trip).error().contains("'test.Wind' is not"));
+    EXPECT_TRUE(library.save(leg("2")));
+    EXPECT_TRUE(library.remove("Leg"));
   }
-  MissionLibrary library{registry, {}, &store};
-  const auto refused = [&library]() -> std::string {
-    try {
-      library.remove("Leg");
-    } catch (const NotNow& error) {
-      return error.what();
-    }
-    return "";
-  };
-  EXPECT_TRUE(refused().ends_with("which this Core cannot read. Delete 'trip' first"));
-  library.remove("trip");
-  EXPECT_EQ(refused(), "");
-  EXPECT_TRUE(std::filesystem::is_empty(folder));
+  MissionLibrary next{plugged, {}, &store};
+  EXPECT_NE(next.find("trip"), nullptr);
+  EXPECT_TRUE(expand(*next.find("trip"), next.trees(), plugged));
+  EXPECT_TRUE((MissionLibrary{registry, {}, &store}.remove("trip")));
 }
 
-TEST_F(LibraryTest, RefusesASaveThatNoStartWouldSee) {
-  FolderStore store{folder};
-  MissionLibrary library{registry, {}, &store};
-  const Revision slow = library.save(leg("1")).value();
-  std::ofstream{folder / std::format("Leg.{}.{:0>64}.yaml", std::string(18, '9'), 0)} << "junk";
-  EXPECT_THROW(refusal(library, leg("2")), std::runtime_error);
-  EXPECT_EQ((MissionLibrary{registry, {}, &store}.list()), std::vector{slow});
-}
-
-TEST_F(LibraryTest, KeepsSoManyRevisionsAndForgetsTheOldestThatNothingNeeds) {
-  FolderStore store{folder};
-  MissionLibrary library{registry, {}, &store};
-  const auto speed = [](std::size_t number) { return leg(std::to_string(number + 1)); };
-  const Revision pinned = library.save(speed(0)).value();
-  const Revision trip = library.save(mission("trip", kUse)).value();
-  const Revision held = library.save(speed(1)).value();
-  const Revision spare = library.save(speed(2)).value();
-  const std::string text = library.file(spare);
-  const Revision next = library.save(speed(3)).value();
-  for (std::size_t number = 5; number < kMaxKept; ++number) {
-    EXPECT_TRUE(library.save(speed(number)));
+TEST_F(MissingPluginTest, ANameThatABrokenHandWrittenFileUsesIsNotDeleted) {
+  const Revision slow = MissionLibrary{registry, {}, &store}.save(leg("1")).value();
+  const std::string short_key = slow.key().substr(0, 10);
+  for (const std::string& text : {windy("Leg"), windy(slow.key()), windy(short_key), std::string{},
+                                  std::string{"L\0e\0g\0", 6}}) {
+    MissionLibrary library{registry, {}, &store, {{"a trip.yaml", text}}};
+    EXPECT_TRUE(library.undeletable("Leg").starts_with(
+        "the hand-written file 'a trip.yaml' was refused when the Core started, and may use 'Leg'"))
+        << text;
+    EXPECT_THROW(library.remove("Leg"), NotNow);
   }
-  ASSERT_EQ(library.list().size(), kMaxKept);
-  EXPECT_TRUE(library.save(speed(kMaxKept), {held.key()}));
-  EXPECT_EQ(library.list().size(), kMaxKept);
-  EXPECT_EQ(library.find(spare.key()), nullptr);
-  for (const Revision& stays : {pinned, trip, held, next}) {
-    EXPECT_NE(library.find(stays.key()), nullptr) << stays.key();
-  }
-  EXPECT_EQ((MissionLibrary{registry, {}, &store}.list()), library.list());
-
-  // A store that has more, as one from before the limit, is cut at the start.
-  store.put({.revision = spare, .text = text, .over = {}});
-  const MissionLibrary cut{registry, {}, &store};
-  EXPECT_EQ(cut.list().size(), kMaxKept);
-  EXPECT_NE(cut.find(spare.key()), nullptr);  // put last, so the newest
-  EXPECT_EQ(cut.find(held.key()), nullptr);
-}
-
-TEST_F(LibraryTest, RefusesOneMoreNameWhenEveryRevisionIsNeeded) {
-  MissionLibrary library{registry, {}};
-  const auto name = [](std::size_t number, int spot) {
-    return mission("trip" + std::to_string(number),
-                   std::format("type: GoTo, ports: {{ to: {{ x: {} }} }}", spot));
-  };
-  for (std::size_t number = 0; number < kMaxKept; ++number) {
-    EXPECT_TRUE(library.save(name(number, 0)));
-  }
-  EXPECT_THROW(refusal(library, name(kMaxKept, 0)), NotNow);
-  EXPECT_EQ(refusal(library, name(7, 1)), "saved");  // in the place of what it replaces
-  library.remove("trip0");
-  EXPECT_EQ(refusal(library, name(kMaxKept, 0)), "saved");
 }
 
 TEST_F(LibraryTest, ListsAFileThatDoesNotCompileWithoutAHash) {
+  registry.add(IoManifest{.name = "Nav",
+                          .description = "",
+                          .telemetry = {{"a#b", type_of<Spot>(), "", 1.0}},
+                          .commands = {},
+                          .make = [](Ingest&, const Settings&) { return std::unique_ptr<Io>{}; }});
   MissionLibrary library{registry,
                          files({mission("slip", "type: Nowhere"), mission("user", "type: slip")})};
   EXPECT_EQ(library.list(),
             (std::vector<Revision>{{.name = "slip", .hash = {}}, {.name = "user", .hash = {}}}));
   EXPECT_EQ(library.report().size(), 2);
-  // `Odd` is refused by itself, for its key, but works in a mission: that must not get a hash.
-  const std::string odd =
-      "poseidon: 1\ntree: Odd\nblackboard: { 'a#b': test.Spot }\n"
-      "root: { type: GoTo, ports: { to: {} } }\n";
+  const std::string odd = "poseidon: 1\ntree: Odd\nroot: { type: GoTo, ports: { to: $a#b } }\n";
   MissionLibrary uses{registry, files({odd})};
   EXPECT_EQ(uses.list(), (std::vector<Revision>{{.name = "Odd", .hash = {}}}));
   EXPECT_EQ(refusal(uses, mission("trip", "type: Odd")), "it uses 'Odd', which is not saved");

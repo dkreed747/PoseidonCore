@@ -1,4 +1,5 @@
 import contextlib
+import functools
 import io
 import itertools
 import math
@@ -12,7 +13,7 @@ import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "bridge"))
 import bridge
-from vehicle import HoveringAUV, SurfaceVessel, TorpedoAUV
+from vehicle import HoveringAUV, SurfaceVessel, TorpedoAUV, clamp
 
 STEP = 1 / bridge.TICKS
 EAST = math.pi / 2
@@ -22,18 +23,23 @@ class Done(Exception):
     """The flight's time is up."""
 
 class FakeOcean:
-    """Stands in for HoloOcean: its interface and frames, and its HoveringAUV's mass, drag and
-    thruster layout, as measured in HoloOcean 2.4.1, without its engine. Its TorpedoAUV is made up,
-    until #169 has measured it: a hull that follows its nose, turned by fins that work with the
-    square of the speed, and that by itself neither floats up nor sinks."""
+    """Stands in for HoloOcean: its interface and frames, and how its vehicles move as measured in
+    HoloOcean 2.4.1, without its engine. What the TorpedoAUV was not measured for is taken from
+    what was: it pitches as it turns, rights itself as an upward current let it, and between rest
+    and 1.6 m/s a current turns it in proportion.
 
-    MASS, INERTIA = 31.0, 2.5
-    TORPEDO_MASS = 36.0
-    VESSEL_MASS, VESSEL_INERTIA = 200.0, 480.0
-    VESSEL_PROPELLER_OFFSET = 1.0
+    https://github.com/dkreed747/poseidoncore/issues/169"""
+
+    MASS, INERTIA, YAW_DAMPING = 31.0, 2.5, 0.75
+    TORPEDO_MASS, TORPEDO_DAMPING, TORPEDO_DRAG = 36.0, 31.0, 0.14
+    VESSEL_MASS = VESSEL_DAMPING = 667.0
+    VESSEL_DRAG = 2.2
+    VESSEL_YAW_RATE_PER_NEWTON = 0.00021
+    VESSEL_MOST_THRUST = 1500.0
+
     def __init__(self, scenario, seconds=math.inf):
         # [x, y, z, yaw, vx, vy, vz, yaw rate, pitch, pitch rate], metres, radians, z up,
-        # counterclockwise, nose down
+        # counterclockwise, nose up
         self.bodies = {agent["agent_name"]: [*agent["location"],
                                              math.radians(agent["rotation"][2]), 0, 0, 0, 0, 0, 0]
                        for agent in scenario["agents"]}
@@ -84,15 +90,16 @@ class FakeOcean:
             forward += push / math.sqrt(2)
             left += side * push / math.sqrt(2)
             torque += (along * side - across) * push / math.sqrt(2)
-        self.push(body, (forward, left, sum(force[:4])), torque, current, self.MASS, self.INERTIA)
+        self.push(body, (forward, left, sum(force[:4])), torque / self.INERTIA, current,
+                  self.MASS, self.MASS, 2.0)
 
     def sail(self, body, force, current):
-        left, right = force
-        torque = (right - left) * self.VESSEL_PROPELLER_OFFSET
-        self.push(body, (left + right, 0, 0), torque, current, self.VESSEL_MASS,
-                  self.VESSEL_INERTIA)
+        left, right = (clamp(each, self.VESSEL_MOST_THRUST) for each in force)
+        settled_yaw_rate = (right - left) * self.VESSEL_YAW_RATE_PER_NEWTON
+        self.push(body, (left + right, 0, 0), self.YAW_DAMPING * settled_yaw_rate, current,
+                  self.VESSEL_MASS, self.VESSEL_DAMPING, self.VESSEL_DRAG)
 
-    def push(self, body, force, torque, current, mass, inertia):
+    def push(self, body, force, yaw_push, current, mass, damping, drag):
         yaw = body[3]
         forward, left, up = force
         thrust = (forward * math.cos(yaw) - left * math.sin(yaw),
@@ -100,30 +107,34 @@ class FakeOcean:
                   up)
         water = [current[axis] - body[4 + axis] for axis in range(3)]
         for axis in range(3):
-            drag = 2 * math.hypot(*water) * water[axis] - mass * body[4 + axis]
-            body[4 + axis] += (thrust[axis] + drag) / mass * STEP
-        body[7] += (torque / inertia - 0.75 * body[7]) * STEP
+            hold = drag * math.hypot(*water) * water[axis] - damping * body[4 + axis]
+            body[4 + axis] += (thrust[axis] + hold) / mass * STEP
+        body[7] += (yaw_push - self.YAW_DAMPING * body[7]) * STEP
         for axis in range(4):
             body[axis] += body[4 + axis] * STEP
 
-
     def swim(self, body, action, current):
-        left, top, right, bottom, thrust = action
+        lifts, clockwise, lowers, counterclockwise, thrust = action
         yaw, pitch = body[3], body[8]
-        nose = (math.cos(pitch) * math.cos(yaw), math.cos(pitch) * math.sin(yaw), -math.sin(pitch))
+        nose = (math.cos(pitch) * math.cos(yaw), math.cos(pitch) * math.sin(yaw), math.sin(pitch))
         ahead = sum(over * along for over, along in zip(body[4:7], nose))
-        # As with the HoveringAUV, the current is only in the drag. The hull and the fins do not
-        # feel it.
         water = [current[axis] - body[4 + axis] for axis in range(3)]
+        flow = math.hypot(*water)
         for axis in range(3):
-            across = ahead * nose[axis] - body[4 + axis]  # the hull resists going sideways
-            push = (thrust * nose[axis] + 2 * math.hypot(*water) * water[axis]
-                    + 100 * abs(ahead) * across - self.TORPEDO_MASS * body[4 + axis])
+            push = (thrust * nose[axis] + self.TORPEDO_DRAG * flow * water[axis]
+                    - self.TORPEDO_DAMPING * body[4 + axis])
             body[4 + axis] += push / self.TORPEDO_MASS * STEP
-        power = 0.4 * ahead * abs(ahead)  # radians/s^2 per radian of each fin
-        body[7] += (-power * math.radians(top + bottom) - (0.75 + abs(ahead)) * body[7]) * STEP
-        body[9] += (-power * math.radians(left + right) - (0.75 + abs(ahead)) * body[9]
-                    - 0.3 * math.sin(pitch)) * STEP
+        power = 0.13 * ahead * abs(ahead)
+        damping = 0.75 + 0.54 * ahead**2
+        from_abeam = water[1] * math.cos(yaw) - water[0] * math.sin(yaw)
+        along = water[0] * math.cos(yaw) + water[1] * math.sin(yaw)
+        from_below = water[2] * math.cos(pitch) - along * math.sin(pitch)
+        swing = (0.0009 * abs(ahead) - 0.00014) * flow
+        body[7] += (power * math.radians(counterclockwise - clockwise) + swing * from_abeam
+                    - damping * body[7]) * STEP
+        body[9] += (power * math.radians(lifts - lowers) + swing * from_below
+                    - 0.2 * math.sin(pitch)
+                    - damping * body[9]) * STEP
         for axis in range(4):
             body[axis] += body[4 + axis] * STEP
         body[8] += body[9] * STEP
@@ -366,7 +377,7 @@ class BridgeTest(unittest.TestCase):
         return self.fly({**world_of(auv0=start), "current": list(current)})
 
     def test_a_torpedo_reaches_the_yaw_the_speed_and_the_depth(self):
-        for wanted in (3 * EAST, 1.5, 12), (EAST / 2, 1.0, 2), (2 * EAST, 2.0, 5), (0, 0.8, 0):
+        for wanted in (3 * EAST, 1.5, 12), (EAST / 2, 1.0, 2), (2 * EAST, 2.0, 5), (0, 1.2, 0):
             with self.subTest(wanted):
                 flight = self.torpedo()
                 flight.commands["auv0"] = "{} {} {} 1".format(*wanted)
@@ -397,7 +408,56 @@ class BridgeTest(unittest.TestCase):
         self.assertGreater(east, 14)
         self.assertLess(abs(north), 0.1)
         self.assertAlmostEqual(depth, 0.4, delta=0.1)
-        self.assertAlmostEqual(math.remainder(yaw, math.tau), 0, delta=0.02)
+        self.assertLess(math.remainder(yaw, math.tau), 0.02)
+
+    def drifted(self, kind, depth, seconds, *action, current=(0, 0, 0)):
+        ocean = FakeOcean(bridge.scenario_of(world_of(auv0={"kind": kind,
+                                                            "start": [0, 0, depth]})))
+        ocean.act("auv0", action)
+        ocean.set_ocean_currents("auv0", current)
+        for _ in range(round(seconds * bridge.TICKS)):
+            ocean.tick()
+        return ocean.bodies["auv0"]
+
+    def test_the_stand_in_vessel_moves_as_holooceans_was_measured_to(self):
+        after = functools.partial(self.drifted, "SurfaceVessel", 0)
+        for thrust, speed, turn in ((100, 0.30, 2.4), (300, 0.90, 7.2), (1000, 2.97, 24.1),
+                                    (1500, 4.43, 36.2)):
+            with self.subTest(thrust=thrust):
+                self.assertAlmostEqual(after(20, thrust, thrust)[4], speed, delta=0.02)
+                self.assertAlmostEqual(-math.degrees(after(20, thrust, -thrust)[7]), turn,
+                                       delta=0.2)
+                self.assertAlmostEqual(-math.degrees(after(20, thrust, 0)[7]), turn / 2,
+                                       delta=0.1)
+        for current, drift in (2.5, 0.02), (5, 0.08), (7.5, 0.18), (10, 0.32), (15, 0.70):
+            with self.subTest(current=current):
+                self.assertAlmostEqual(after(20, 0, 0, current=(0, current, 0))[5], drift,
+                                       delta=0.03)
+
+    def test_the_stand_in_torpedo_moves_as_holooceans_was_measured_to(self):
+        after = functools.partial(self.drifted, "TorpedoAUV", 50)
+        for thrust, speed, turn in (20, 0.68, 3.7), (50, 1.58, 9.5), (100, 3.13, 11.6):
+            with self.subTest(thrust=thrust):
+                self.assertAlmostEqual(after(40, 0, 0, 0, 0, thrust)[4], speed, delta=0.06)
+                clockwise = -math.degrees(after(40, 0, 30, 0, -30, thrust)[7])
+                self.assertAlmostEqual(clockwise, turn, delta=1.1)
+        for current, drift in (5, 0.11), (7.5, 0.24), (10, 0.41):
+            with self.subTest(current=current):
+                still = (0, 0, 0, 0, 0)
+                self.assertAlmostEqual(after(15, *still, current=(0, current, 0))[5], drift,
+                                       delta=0.02)
+        self.assertGreater(after(5, 15, 0, 0, 0, 50)[8], 0)
+        self.assertLess(after(5, 0, 0, 15, 0, 50)[8], 0)
+
+    def test_a_torpedo_holds_its_yaw_and_depth_in_the_demos_current(self):
+        for yaw in range(4):
+            with self.subTest(yaw=yaw):
+                flight = self.torpedo(current=(-0.1, 0.25), yaw=yaw)
+                flight.commands["auv0"] = f"{yaw} {TorpedoAUV.MIN_SPEED} 5 0"
+                for _ in range(90):
+                    flight.run(1)
+                    self.assertAlmostEqual(flight.telemetry()[2], 5, delta=0.9)
+                self.assertAlmostEqual(flight.telemetry()[3], yaw, delta=0.07)
 
     def test_a_torpedo_holds_its_depth_at_its_slowest(self):
         flight = self.torpedo()
@@ -484,13 +544,13 @@ class BridgeTest(unittest.TestCase):
 
     def test_a_surface_vessel_that_needs_all_its_thrust_still_turns(self):
         flight = self.vessel(current=(2, 0))
-        flight.commands["auv0"] = f"{EAST} 2 0 0"
+        flight.commands["auv0"] = f"{EAST} {SurfaceVessel.MAX_SPEED} 0 0"
         flight.run(5)
         self.assertGreater(flight.telemetry()[3], 5 * SurfaceVessel.YAW_RATE / 2)
 
     def test_a_surface_vessel_stops_and_holds_its_yaw_while_it_drifts(self):
         for fault, settings, engaged in ((silence, {}, 1), (stop, {}, 0), (nobody_commands, {}, 1),
-                                         (wait_for_the_flat_battery, {"battery": 0.004}, 0)):
+                                         (wait_for_the_flat_battery, {"battery": 0.006}, 0)):
             with self.subTest(fault.__name__):
                 flight = self.vessel(current=(0, 0.3), **settings)
                 flight.commands["auv0"] = f"{2 * EAST} 1.5 0 1"

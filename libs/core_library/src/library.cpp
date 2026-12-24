@@ -1,14 +1,15 @@
 #include "poseidon/core/library.hpp"
 
-#include <openssl/sha.h>
-
 #include <algorithm>
+#include <chrono>
 #include <exception>
+#include <filesystem>
 #include <format>
 #include <iterator>
 #include <limits>
 #include <ranges>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 #include <variant>
@@ -18,31 +19,12 @@
 namespace poseidon {
 namespace {
 
-// Bytes of a file that a client saves. Every start compiles it again.
 constexpr std::size_t kMaxFile = 65536;
+constexpr const char* kUnreadableFile = "";
 
 constexpr std::string_view kNameLetters =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
-constexpr std::string_view kHexDigits = "0123456789abcdef";
 
-// Why nothing is taken from a store that this start could not read.
-constexpr const char* kUnread =
-    "this Core could not read the library when it started, so it cannot tell what a saved mission "
-    "needs. Start the Core again first: its log says if it still cannot read it";
-
-// What names a mission file, here and in the store.
-std::string hash_of(const std::string& file) {
-  std::string hash(SHA256_DIGEST_LENGTH, '\0');
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): OpenSSL's bytes are unsigned
-  const auto* bytes = reinterpret_cast<const unsigned char*>(file.data());
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-  if (SHA256(bytes, file.size(), reinterpret_cast<unsigned char*>(hash.data())) == nullptr) {
-    throw std::runtime_error("OpenSSL has no SHA-256 here: check its configuration");
-  }
-  return hash;
-}
-
-// Gives the keys and ports of a subtree names that no world key has, as a use of it does.
 void rename(NodeDef& node, const TreeDef& tree, const std::vector<Port>& ports) {
   for (auto& entry : node.ports) {
     if (auto* ref = std::get_if<Ref>(&entry.second);
@@ -50,7 +32,7 @@ void rename(NodeDef& node, const TreeDef& tree, const std::vector<Port>& ports) 
         (tree.keys.contains(ref->key) || std::ranges::contains(ports, ref->key, &Port::name))) {
       ref->key = tree.name + ":" + ref->key;
     } else if (ref != nullptr && ref->key.starts_with(tree.name + ":")) {
-      ref->key = ":" + ref->key;  // written by hand, so it is none of them and nothing declares it
+      ref->key = ":" + ref->key;
     }
   }
   for (NodeDef& child : node.children) {
@@ -64,7 +46,6 @@ bool names(const NodeDef& node, const std::string& tree) {
                              [&tree](const NodeDef& child) { return names(child, tree); });
 }
 
-// Whether the names without a hash at or below `node` lead to that file, through other files too.
 bool leads_to(const Library& files, const NodeDef& node, const std::string& name,
               std::set<std::string>& seen) {
   const auto used = files.find(node.type);
@@ -76,14 +57,32 @@ bool leads_to(const Library& files, const NodeDef& node, const std::string& name
          });
 }
 
-}  // namespace
-
 void collect(const NodeDef& node, std::set<std::string>& types) {
   types.insert(node.type);
   for (const NodeDef& child : node.children) {
     collect(child, types);
   }
 }
+
+NameRecord with_hashes(NameRecord record) {
+  std::erase_if(record.newest_first,
+                [](const NameRecord::Entry& entry) { return entry.hash.empty(); });
+  return record;
+}
+
+std::set<std::string> names_in(std::string text) {
+  std::ranges::replace_if(text, [](char letter) { return !kNameLetters.contains(letter); }, ' ');
+  std::istringstream words{text};
+  return {std::istream_iterator<std::string>{words}, {}};
+}
+
+const NameRecord::Entry* entry_of(const NameRecord& record, const Revision& revision) {
+  const auto found =
+      std::ranges::find(record.newest_first, revision.hash, &NameRecord::Entry::hash);
+  return found == record.newest_first.end() ? nullptr : &*found;
+}
+
+}  // namespace
 
 std::vector<std::string> mistakes(const TreeDef& def, const Library& trees,
                                   const Registry& registry) {
@@ -122,98 +121,75 @@ std::string misnamed(const std::string& name, const Registry& registry) {
   return registry.find_node(name) != nullptr ? "'" + name + "' is the name of a node type" : "";
 }
 
-MissionLibrary::MissionLibrary(const Registry& registry, const Library& files, Store* store)
-    : registry_{&registry}, store_{store} {
-  if (store_ != nullptr) {
-    try {
-      read_store();
-    } catch (const std::exception& error) {  // the files are still there to fly
-      unread_ = true;
-      report_.push_back(std::string{"what was saved cannot be read: "} + error.what());
-    }
+MissionLibrary::MissionLibrary(const Registry& registry, const Library& hand_written,
+                               SavedState* saved,
+                               const std::map<std::string, std::string>& refused_files)
+    : registry_{&registry}, saved_{saved} {
+  if (saved_ != nullptr) {
+    read_names();
   }
-  for (const auto& [name, def] : files) {
-    by_hand_[name] = hash_of(def.refused ? def.refused->text : to_yaml(def));
+  for (const auto& [name, def] : hand_written) {
+    HandWritten& file = hand_written_[name];
+    const std::string said = def.refused ? def.refused->text : to_yaml(def);
+    file.hash = sha256(said);
+    pins_by_hand_.merge(pins_in(said));
     std::set<std::string> types;
     collect(def.root, types);
-    std::ranges::for_each(types, [&](const std::string& type) { used_.emplace(type, name); });
+    std::ranges::for_each(
+        types, [&](const std::string& type) { used_by_.emplace(tree_name(type), name); });
   }
-  for (const auto& [name, kept] : stored_) {
-    if (kept.namer != Store::Namer::Client && !files.contains(name)) {
-      nameless_.insert(name);
-      if (kept.namer == Store::Namer::File) {
-        report_.push_back(
-            std::format("the file of '{0}' is gone, and so is the name. Use {1}, or delete '{0}'",
-                        name, kept.revision.key()));
-      }
+  for (const auto& [file, text] : refused_files) {
+    pins_by_hand_.merge(pins_in(text));
+    const auto words = names_in(text);
+    std::ranges::for_each(words,
+                          [&](const std::string& word) { maybe_used_by_.emplace(word, file); });
+    if (words.empty() || text.contains('\0')) {
+      maybe_used_by_.emplace(kUnreadableFile, file);
+    }
+  }
+  for (auto& [name, known] : names_) {
+    if (known.record.from == NameRecord::From::File && !hand_written.contains(name)) {
+      const std::string key =
+          Revision{.name = name, .hash = known.record.newest_first.front().hash}.key();
+      known.gone = std::format(
+          "the name '{}' is gone, as its hand-written file is. Its revisions are named by their "
+          "hashes, like {}",
+          name, key);
+      report_.push_back(std::format(
+          "the file of '{0}' is gone, and so is the name. Use {1}, or delete '{0}'", name, key));
     }
   }
   std::set<std::string> seen;
-  for (const auto& entry : files) {
-    take(files, entry.first, seen);
-  }
-  forget_spare();
-}
-
-// What the store has from before there was a limit, and what the files brought.
-void MissionLibrary::forget_spare() {
-  if (files_.size() <= kMaxKept || unread_) {
-    return;
-  }
-  try {
-    const auto needed = std::views::keys(pinned_unseen()) | std::ranges::to<std::set>();
-    std::vector<Revision> gone;
-    while (files_.size() > kMaxKept) {
-      std::vector<Revision> oldest = spare(needed, "");
-      if (oldest.empty()) {
-        break;
-      }
-      oldest.resize(std::min(oldest.size(), files_.size() - kMaxKept));
-      std::ranges::for_each(oldest, [this](const Revision& tree) { drop(tree); });
-      std::ranges::move(oldest, std::back_inserter(gone));  // which may leave more unpinned
-    }
-    if (gone.empty()) {
-      return;
-    }
-    report_.push_back(
-        std::format("the oldest {} revisions that nothing needs are deleted: {} are kept",
-                    gone.size(), files_.size()));
-    if (store_ != nullptr) {
-      store_->remove([&gone](const Revision& tree) { return std::ranges::contains(gone, tree); });
-    }
-  } catch (const std::exception& error) {  // the next start tries again
-    report_.push_back(
-        std::format("the store still has more than {} revisions: {}", kMaxKept, error.what()));
+  for (const auto& entry : hand_written) {
+    take(hand_written, entry.first, seen);
   }
 }
 
-void MissionLibrary::read_store() {
-  for (const Store::Kept& kept : store_->read()) {
-    const auto& [revision, text, over, namer, shut] = kept;
-    std::string refused = misnamed(revision.name, *registry_);
-    if (hash_of(text) != revision.hash) {
-      refused = "its file cannot be read, or was changed after the save";
-    }
-    const auto def = from_yaml(text, registry_->types());
-    if (refused.empty() && !def) {
-      refused = def.error().front();
-    } else if (refused.empty() && def->name != revision.name) {
-      refused = "its file is of '" + def->name + "'";
-    }
-    if (refused.empty()) {
-      add({.def = *def, .file = text, .revision = revision});
-      stored_[revision.name] = {.revision = revision, .text = {}, .over = over, .namer = namer};
+void MissionLibrary::read_names() {
+  if (!saved_->unread().empty()) {
+    report_.push_back(saved_->unread());
+  }
+  for (const auto& [name, record] : saved_->names()) {
+    if (record) {
+      names_[name].record = *record;
     } else {
-      report_.push_back(revision.key() + " is left out: " + refused);
-      if (const auto older = stored_.find(revision.name);  // whose name is gone all the same
-          older != stored_.end() && namer != Store::Namer::Client) {
-        older->second.namer = namer;
-      }
+      Name& known = names_[name];
+      known.record.newest_first = {{.hash = ""}};
+      known.damaged = std::format(
+          "{}, so the Core does not know what '{}' means. Its revisions are still in 'revisions'. "
+          "Delete the name, then save it again",
+          record.error(), name);
+      report_.push_back(known.damaged);
     }
+  }
+  if (!saved_->old_library().empty()) {
+    report_.push_back(std::format(
+        "{} is from an older Core and is not read. Save again what you want from it, then take the "
+        "folder away. Until then a name means its hand-written file, or nothing",
+        saved_->old_library().string()));
   }
 }
 
-// Saves the file's tree, after those it uses: it pins what they are now.
 void MissionLibrary::take(const Library& files, const std::string& name,
                           std::set<std::string>& seen) {
   if (!seen.insert(name).second) {
@@ -225,162 +201,177 @@ void MissionLibrary::take(const Library& files, const std::string& name,
       take(files, entry.first, seen);
     }
   }
-  // Such a name would mean the revision before this one, so every start would save one more.
   if (std::set<std::string> used; !def.refused && leads_to(files, def.root, name, used)) {
     def.refused = {.why = "it uses itself, or a file that uses it. `" + name +
                           "@` and a hash names one revision of it",
                    .text = {}};
   }
-  const auto known = hashes_.find(name);
-  const std::string before = known == hashes_.end() ? "" : known->second.front();
+  const auto known = names_.find(name);
+  const NameRecord before = known == names_.end() ? NameRecord{} : known->second.record;
+  const Revision was{.name = name,
+                     .hash = before.newest_first.empty() ? "" : before.newest_first.front().hash};
+  HandWritten& file = hand_written_.at(name);
   const auto tree = canonical(def, kMaxText);
-  if (tree) {
-    holds_[name] = tree->revision.hash;
-  }
-  const auto stored = stored_.find(name);
-  if (stored != stored_.end() && stored->second.over == by_hand_.at(name)) {
-    if (!tree || tree->revision.hash != before) {
+  file.holds = tree ? tree->revision.hash : "";
+  if (before.over == file.hash) {
+    if (file.holds != was.hash) {
       report_.push_back(std::format("'{}' stays {}, saved over its file. Change the file to fly it",
-                                    name, Revision{.name = name, .hash = before}.key()));
+                                    name, was.key()));
     }
     return;
   }
   if (!tree) {
     report_.push_back("the file of '" + name + "' is not saved: " + tree.error().front());
-    holds_[name] = "";
     trees_.insert_or_assign(name, def);
-    hashes_[name].insert(hashes_[name].begin(), "");
+    std::vector<NameRecord::Entry>& entries = names_[name].record.newest_first;
+    entries.insert(entries.begin(), {.hash = "", .subtree = !def.interface.empty()});
     return;
   }
-  const bool same = before == tree->revision.hash;
-  if (same && (store_ == nullptr || stored->second.namer == Store::Namer::File)) {
-    return;
+  const bool same = was.hash == tree->revision.hash;
+  const NameRecord after = with_newest(*tree, NameRecord::From::File, "");
+  if (saved_ != nullptr) {
+    try {
+      if (after != before || !saved_->revision(tree->revision.hash)) {
+        write(*tree, after);
+      }
+    } catch (const std::exception& error) {
+      unsaved_[tree->revision.hash] = tree->file;
+      report_.push_back(tree->revision.key() + " is not saved: " + error.what());
+    }
   }
-  if (!before.empty() && !same) {
+  if (!was.hash.empty() && !same) {
     report_.push_back(std::format("'{}' is {} now, as its file is. It was {}", name,
-                                  tree->revision.key(),
-                                  Revision{.name = name, .hash = before}.key()));
+                                  tree->revision.key(), was.key()));
   }
-  try {
-    if (store_ != nullptr) {
-      store_->put({.revision = tree->revision,
-                   .text = tree->file,
-                   .over = {},
-                   .namer = Store::Namer::File});
-    }
-  } catch (const std::exception& error) {  // no reason not to fly it
-    report_.push_back(tree->revision.key() + " is lost at the next start: " + error.what());
-  }
-  add(*tree);
+  add(*tree, after);
 }
 
-void MissionLibrary::add(const Saved& saved) {
-  const Revision& revision = saved.revision;
-  std::vector<std::string>& hashes = hashes_[revision.name];
-  std::erase(hashes, revision.hash);
-  hashes.insert(hashes.begin(), revision.hash);
-  trees_.insert_or_assign(revision.key(), saved.def);
-  files_.insert_or_assign(revision.key(), saved.file);
-  ages_[revision.key()] = ++added_;
-  nameless_.erase(revision.name);
-}
-
-void MissionLibrary::drop(const Revision& revision) {
-  std::vector<std::string>& hashes = hashes_.at(revision.name);
-  std::erase(hashes, revision.hash);
-  if (hashes.empty()) {
-    hashes_.erase(revision.name);
-    nameless_.erase(revision.name);
+NameRecord MissionLibrary::with_newest(const Saved& tree, NameRecord::From from,
+                                       const std::string& over) const {
+  NameRecord record;
+  if (const auto known = names_.find(tree.revision.name);
+      known != names_.end() && known->second.damaged.empty()) {
+    record = known->second.record;
   }
-  trees_.erase(revision.key());
-  files_.erase(revision.key());
-  ages_.erase(revision.key());
-}
-
-std::multimap<std::string, Revision> MissionLibrary::pinned() const {
-  std::multimap<std::string, Revision> pinned;
-  for (const Revision& tree : list()) {
-    std::set<std::string> types;
-    collect(trees_.at(tree.key()).root, types);
-    for (const std::string& type : types) {
-      if (tree_name(type) != type) {
-        pinned.emplace(type, tree);
-      }
-    }
-  }
-  return pinned;
-}
-
-std::multimap<std::string, Revision> MissionLibrary::pinned_unseen() const {
-  std::multimap<std::string, Revision> pinned;
-  for (const Store::Kept& kept : store_ != nullptr ? store_->read() : std::vector<Store::Kept>{}) {
-    if (files_.contains(kept.revision.key())) {
-      continue;
-    }
-    if (kept.shut) {
-      throw NotNow{std::format(
-          "the file of {} in the library cannot be read, so this Core cannot tell what it needs. "
-          "Make it readable, or take it away",
-          kept.revision.key())};
-    }
-    // It may not parse here, so its pins are looked for in the text: a name, `@`, 64 hex digits.
-    const std::string& text = kept.text;
-    for (std::size_t at = text.find('@'); at != std::string::npos; at = text.find('@', at + 1)) {
-      const std::size_t before = text.find_last_not_of(kNameLetters, at - 1);
-      const std::size_t first = at == 0 || before == std::string::npos ? 0 : before + 1;
-      const std::size_t last = std::min(text.find_first_not_of(kHexDigits, at + 1), text.size());
-      if (last - at - 1 == std::size_t{2} * SHA256_DIGEST_LENGTH) {
-        pinned.emplace(text.substr(first, last - first), kept.revision);
-      }
-    }
-  }
-  return pinned;
-}
-
-std::vector<Revision> MissionLibrary::spare(const std::set<std::string>& needed,
-                                            const std::string& replaced) const {
-  const auto pins = pinned();
-  std::vector<Revision> spare = list();
-  std::erase_if(spare, [&](const Revision& tree) {
-    const std::string key = tree.key();
-    return tree.hash.empty() || (newest(tree) && tree.name != replaced) || needed.contains(key) ||
-           pins.contains(key);
+  std::erase_if(record.newest_first, [&tree](const NameRecord::Entry& entry) {
+    return entry.hash == tree.revision.hash;
   });
-  std::ranges::sort(spare, {}, [this](const Revision& tree) { return ages_.at(tree.key()); });
-  return spare;
+  record.newest_first.insert(record.newest_first.begin(),
+                             {.hash = tree.revision.hash, .subtree = !tree.def.interface.empty()});
+  record.from = from;
+  record.over = over;
+  return record;
 }
 
-std::expected<std::string, std::string> MissionLibrary::resolve(const std::string& type) const {
-  const auto known = hashes_.find(tree_name(type));
-  if (known == hashes_.end()) {
-    return std::unexpected{"no tree '" + type + "' is saved here"};
+void MissionLibrary::write(const Saved& tree, const NameRecord& record,
+                           const std::function<void()>& then) {
+  if (const auto known = names_.find(tree.revision.name);
+      known != names_.end() && !known->second.damaged.empty()) {
+    throw NotNow{known->second.damaged};
   }
-  if (known->first == type && nameless_.contains(type)) {
-    return std::unexpected{
-        std::format("the name '{}' is gone. Its revisions are named by their hashes, like {}", type,
-                    Revision{.name = type, .hash = known->second.front()}.key())};
-  }
-  if (known->first == type) {
-    return Revision{.name = type, .hash = known->second.front()}.key();
-  }
-  std::vector<std::string> fit;
-  for (const std::string& hash : known->second) {
-    if (const std::string key = Revision{.name = known->first, .hash = hash}.key();
-        key.starts_with(type)) {
-      fit.push_back(key);
+  std::map<std::string, std::string> revisions = unsaved_;
+  revisions.emplace(tree.revision.hash, tree.file);
+  saved_->save(tree.revision.name, with_hashes(record), revisions, [this, tree, record, then] {
+    unsaved_.clear();
+    add(tree, record);
+    if (then) {
+      then();
     }
+  });
+}
+
+void MissionLibrary::add(const Saved& tree, NameRecord record) {
+  if (saved_ == nullptr) {
+    unsaved_[tree.revision.hash] = tree.file;
+  }
+  trees_.insert_or_assign(tree.revision.key(), tree.def);
+  names_[tree.revision.name] = {.record = std::move(record), .gone = "", .damaged = ""};
+}
+
+std::expected<Revision, std::string> MissionLibrary::resolve(const std::string& type) const {
+  const std::string name{tree_name(type)};
+  const auto known = names_.find(name);
+  if (name == type) {
+    if (known == names_.end()) {
+      return std::unexpected{"no tree '" + type + "' is saved here"};
+    }
+    if (!known->second.gone.empty()) {
+      return std::unexpected{known->second.gone};
+    }
+    return Revision{.name = name, .hash = known->second.record.newest_first.front().hash};
+  }
+  std::vector<Revision> fit;
+  if (known != names_.end()) {
+    for (const NameRecord::Entry& entry : known->second.record.newest_first) {
+      if (const Revision revision{.name = name, .hash = entry.hash};
+          revision.key().starts_with(type)) {
+        fit.push_back(revision);
+      }
+    }
+  }
+  if (const auto whole = revision_of(type); fit.empty() && whole) {
+    fit.push_back(*whole);
   }
   if (fit.size() == 1) {
     return fit.front();
   }
-  return std::unexpected{fit.empty()
-                             ? "no revision '" + type + "' is saved here"
-                             : "several revisions are '" + type + "': " + fit[0] + ", " + fit[1]};
+  return std::unexpected{fit.empty() ? "no revision '" + type + "' is saved here"
+                                     : "several revisions are '" + type + "': " + fit[0].key() +
+                                           ", " + fit[1].key()};
 }
 
 const TreeDef* MissionLibrary::find(const std::string& type) const {
-  const auto key = resolve(type);
-  return key ? &trees_.at(*key) : nullptr;
+  return resolve(type)
+      .and_then([this](const Revision& revision) { return load(revision); })
+      .value_or(nullptr);
+}
+
+std::expected<const TreeDef*, std::string> MissionLibrary::load(const Revision& revision) const {
+  const std::string key = revision.key();
+  if (const auto here = trees_.find(key); here != trees_.end()) {
+    return &here->second;
+  }
+  if (const auto known = names_.find(revision.name);
+      revision.hash.empty() && known != names_.end() && !known->second.damaged.empty()) {
+    return std::unexpected{known->second.damaged};
+  }
+  const auto refuse = [&key](const std::string& why) {
+    return std::unexpected{std::format("{} cannot be used: {}", key, why)};
+  };
+  if (const std::string why = misnamed(revision.name, *registry_); !why.empty()) {
+    return refuse(why);
+  }
+  const auto text = file(revision.hash);
+  if (!text) {
+    return refuse(text.error());
+  }
+  auto def = from_yaml(*text, registry_->types());
+  if (!def) {
+    return refuse(def.error().front());
+  }
+  if (def->name != revision.name) {
+    return refuse("its file is of '" + def->name + "'");
+  }
+  std::set<std::string> types;
+  collect(def->root, types);
+  for (const std::string& type : types) {
+    if (tree_name(type) != type) {
+      const auto used =
+          resolve(type).and_then([this](const Revision& pinned) { return load(pinned); });
+      if (!used) {
+        return refuse(used.error());
+      }
+    }
+  }
+  return &trees_.insert_or_assign(key, *std::move(def)).first->second;
+}
+
+std::expected<std::string, std::string> MissionLibrary::file(const std::string& hash) const {
+  if (const auto unsaved = unsaved_.find(hash); unsaved != unsaved_.end()) {
+    return unsaved->second;
+  }
+  return saved_ != nullptr ? saved_->revision(hash)
+                           : std::unexpected{std::string{"it is not saved here"}};
 }
 
 std::vector<std::string> MissionLibrary::pin(NodeDef& node) const {
@@ -393,15 +384,18 @@ std::vector<std::string> MissionLibrary::pin(NodeDef& node, std::size_t& room) c
   const std::vector<Port>* ports = nullptr;
   if (const NodeManifest* manifest = registry_->find_node(node.type)) {
     ports = &manifest->ports;
-  } else if (auto key = resolve(node.type)) {
-    if (tree_name(*key) == *key) {  // it has no hash, so the user's would say nothing about it
-      errors.push_back("it uses '" + *key + "', which is not saved");
+  } else if (const auto revision = resolve(node.type); !revision) {
+    if (tree_name(node.type) != node.type || names_.contains(node.type)) {
+      errors.push_back(revision.error());
     }
-    node.type = *std::move(key);
-    ports = &trees_.at(node.type).interface;
-  } else if (tree_name(node.type) != node.type ||
-             nameless_.contains(node.type)) {  // else the compiler says it is no node type
-    errors.push_back(key.error());
+  } else if (const auto tree = load(*revision); !tree) {
+    errors.push_back(tree.error());
+  } else {
+    if (revision->hash.empty()) {
+      errors.push_back("it uses '" + revision->name + "', which is not saved");
+    }
+    node.type = revision->key();
+    ports = &(*tree)->interface;
   }
   for (auto& [name, binding] : node.ports) {
     auto* literal = std::get_if<Value>(&binding);
@@ -410,7 +404,7 @@ std::vector<std::string> MissionLibrary::pin(NodeDef& node, std::size_t& room) c
     }
     if (const auto port = std::ranges::find(*ports, name, &Port::name);
         port != ports->end() && room > 0) {
-      if (auto typed = coerce(*literal, port->type)) {  // else the compiler says why not
+      if (auto typed = coerce(*literal, port->type)) {
         binding = *std::move(typed);
         room -= std::min(room, size_of(binding));
       }
@@ -422,8 +416,6 @@ std::vector<std::string> MissionLibrary::pin(NodeDef& node, std::size_t& room) c
   return errors;
 }
 
-// The tree as its file reads back: a duration is then text, here as in every Core that gets the
-// file. `def` is left pinned either way.
 std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::canonical(
     TreeDef& def, std::size_t most) const {
   if (def.refused) {
@@ -432,8 +424,6 @@ std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::c
   if (std::string refused = misnamed(def.name, *registry_); !refused.empty()) {
     return std::unexpected{std::vector{std::move(refused)}};
   }
-  // A struct written `{}` gets all its fields, so the size is watched while they are filled in. A
-  // value is at least two bytes of the file, a number and a comma.
   std::size_t room = 8 * most;
   for (const Port& port : def.interface) {
     room -= std::min(room, size_of(port.fallback));
@@ -453,12 +443,12 @@ std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::c
   if (auto errors = mistakes(*read, trees_, *registry_); !errors.empty()) {
     return std::unexpected{std::move(errors)};
   }
-  const Revision revision{.name = def.name, .hash = hash_of(file)};
+  const Revision revision{.name = def.name, .hash = sha256(file)};
   return Saved{.def = *std::move(read), .file = std::move(file), .revision = revision};
 }
 
 std::expected<Revision, std::vector<std::string>> MissionLibrary::save(
-    std::string_view file, const std::set<std::string>& held) {
+    std::string_view file, const std::function<void(const Revision&)>& then) {
   auto def = from_yaml(file, registry_->types(), kMaxFile);
   if (!def) {
     return std::unexpected{std::move(def.error())};
@@ -467,172 +457,188 @@ std::expected<Revision, std::vector<std::string>> MissionLibrary::save(
   if (!tree) {
     return std::unexpected{tree.error()};
   }
-  std::vector<Revision> gone;
-  if (!files_.contains(tree->revision.key()) && files_.size() >= kMaxKept) {
-    if (unread_) {
-      throw NotNow{std::string{"the library is full, and "} + kUnread};
+  const auto written = hand_written_.find(tree->revision.name);
+  const bool is_the_file = by_hand(tree->revision);
+  const NameRecord record =
+      with_newest(*tree, is_the_file ? NameRecord::From::File : NameRecord::From::Client,
+                  is_the_file || written == hand_written_.end() ? "" : written->second.hash);
+  const auto done = [then, revision = tree->revision] {
+    if (then) {
+      then(revision);
     }
-    std::set<std::string> needed = held;
-    std::ranges::copy(std::views::keys(pinned_unseen()), std::inserter(needed, needed.end()));
-    collect(tree->def.root, needed);
-    gone = spare(needed, tree->revision.name);
-    if (gone.empty()) {
-      throw NotNow{std::format(
-          "the library is full: each of its {} trees is the newest of its name, pinned by another, "
-          "flying or edited. Delete a name first",
-          files_.size())};
-    }
-    gone.resize(1);
-  }
-  if (store_ != nullptr) {
-    const auto file = by_hand_.find(tree->revision.name);
-    const bool same = by_hand(tree->revision);  // so the name is still the file's
-    store_->put({.revision = tree->revision,
-                 .text = tree->file,
-                 .over = same || file == by_hand_.end() ? "" : file->second,
-                 .namer = same ? Store::Namer::File : Store::Namer::Client});
-  }
-  add(*tree);
-  std::ranges::for_each(gone, [this](const Revision& old) { drop(old); });
-  try {
-    if (store_ != nullptr && !gone.empty()) {
-      store_->remove([&gone](const Revision& tree) { return tree == gone.front(); });
-    }
-  } catch (const std::exception&) {  // NOLINT(bugprone-empty-catch): the next start tries again
+  };
+  if (saved_ != nullptr) {
+    write(*tree, record, done);
+  } else {
+    add(*tree, record);
+    done();
   }
   return tree->revision;
 }
 
-std::string MissionLibrary::undeletable(const std::string& name) const {
-  if (unread_) {
-    return kUnread;
+void MissionLibrary::begin_request() {
+  if (saved_ != nullptr) {
+    saved_->begin_request();
   }
-  if (by_hand_.contains(name)) {
-    return std::format(
-        "'{}' has a hand-written file, which would bring it back at the next start. Take the file "
-        "away and start the Core again: then its name is gone, and a delete removes its revisions",
-        name);
-  }
-  const auto user = used_.find(name);
-  return user == used_.end()
-             ? ""
-             : std::format(
-                   "the hand-written file of '{}' uses '{}', and would not start after the next "
-                   "start of the Core. Take that file away and start the Core again first",
-                   user->second, name);
 }
 
-MissionLibrary::Deleted MissionLibrary::remove(const std::string& name,
-                                               const std::multimap<std::string, Revision>& users) {
-  Deleted deleted;
+SavedState::Changing MissionLibrary::changing() const {
+  return saved_ == nullptr ? SavedState::Changing{} : saved_->changing();
+}
+
+std::string MissionLibrary::undeletable(const std::string& name) const {
+  if (saved_ != nullptr && !saved_->unread().empty()) {
+    return saved_->unread();
+  }
+  if (hand_written_.contains(name)) {
+    return std::format(
+        "'{}' has a hand-written file, which would bring it back at the next start. Take the file "
+        "away and start the Core again: then its name is gone, and can be deleted",
+        name);
+  }
+  if (const auto user = used_by_.find(name); user != used_by_.end()) {
+    return std::format(
+        "the hand-written file of '{}' uses '{}'. Take that file away and start the Core again "
+        "first",
+        user->second, name);
+  }
+  for (const std::string& word : {name, std::string{kUnreadableFile}}) {
+    if (const auto user = maybe_used_by_.find(word); user != maybe_used_by_.end()) {
+      return std::format(
+          "the hand-written file '{}' was refused when the Core started, and may use '{}'. Mend it "
+          "or take it away, and start the Core again first",
+          user->second, name);
+    }
+  }
+  return "";
+}
+
+bool MissionLibrary::remove(const std::string& name, const std::function<void()>& then) {
   if (const std::string why = undeletable(name); !why.empty()) {
     throw NotNow{why};
   }
-  std::vector<Revision> all = list();
-  std::erase_if(all, [&name](const Revision& tree) { return tree.name != name; });
-  if (all.empty()) {
-    return deleted;
-  }
-  // One that stays may be pinned to another of this name, which then stays too.
-  auto pins = pinned();
-  pins.insert(users.begin(), users.end());
-  pins.merge(pinned_unseen());
-  const auto stays = [&](const Revision& tree) {
-    const auto [first, last] = pins.equal_range(tree.key());
-    const auto pin = std::find_if(first, last, [&](const auto& one) {
-      return one.second.name != name || deleted.pinned.contains(one.second.key());
-    });
-    return pin != last && deleted.pinned.emplace(tree.key(), pin->second).second;
+  const bool known = names_.contains(name);
+  const auto done = [this, name, then] {
+    names_.erase(name);
+    if (then) {
+      then();
+    }
   };
-  while (std::ranges::any_of(all, stays)) {
+  if (saved_ != nullptr) {
+    saved_->remove(name, done);
+  } else {
+    done();
   }
-  for (const auto& [key, user] : pins) {
-    if (tree_name(key) == name && !files_.contains(key) &&
-        (user.name != name || deleted.pinned.contains(user.key()))) {
-      Revision needs = user;  // a revision of this very name stays for the tree that needs it
-      while (needs.name == name) {
-        needs = deleted.pinned.at(needs.key());
-      }
-      if (!files_.contains(needs.key())) {
-        throw NotNow{std::format(
-            "{} needs {}, and this Core read neither when it started. If its log says what is "
-            "missing, bring that back, and start the Core again. Or take the file of '{}' out of "
-            "the library folder",
-            needs.key(), key, needs.name)};
-      }
-      throw NotNow{std::format("{} needs {}, which this Core cannot read. Delete '{}' first",
-                               needs.key(), key, needs.name)};
+  return known;
+}
+
+std::set<std::string> MissionLibrary::with_own(std::set<std::string> needed_digits) const {
+  if (!saved_->unread().empty()) {
+    throw NotNow{saved_->unread()};
+  }
+  if (const auto file = maybe_used_by_.find(kUnreadableFile); file != maybe_used_by_.end()) {
+    throw NotNow{std::format(
+        "the hand-written file '{}' could not be read when the Core started, so nobody knows which "
+        "revisions it needs. Mend it or take it away, and start the Core again first",
+        file->second)};
+  }
+  needed_digits.insert(pins_by_hand_.begin(), pins_by_hand_.end());
+  for (const auto& [name, file] : hand_written_) {
+    if (!file.holds.empty()) {
+      needed_digits.insert(hex(file.holds));
     }
   }
-  std::ranges::copy_if(all, std::back_inserter(deleted.gone), [&deleted](const Revision& tree) {
-    return !deleted.pinned.contains(tree.key());
+  for (const auto& [name, known] : names_) {
+    if (!known.record.newest_first.front().hash.empty()) {
+      needed_digits.insert(hex(known.record.newest_first.front().hash));
+    }
+  }
+  return needed_digits;
+}
+
+MissionLibrary::Unneeded MissionLibrary::unneeded(
+    const std::set<std::string>& needed_digits) const {
+  return saved_->unneeded(with_own(needed_digits));
+}
+
+MissionLibrary::Unneeded MissionLibrary::erase(const std::vector<std::string>& hashes,
+                                               const std::set<std::string>& needed_digits) {
+  const auto erased = std::make_shared<Unneeded>();
+  saved_->erase(hashes, with_own(needed_digits), [this, erased](const Unneeded& trees) {
+    std::set<std::string> gone;
+    for (const SavedFiles::Unneeded& tree : trees) {
+      gone.insert(tree.hash);
+      trees_.erase(Revision{.name = tree.name, .hash = tree.hash}.key());
+    }
+    for (auto& [name, known] : names_) {
+      forget(known.record, gone);
+    }
+    *erased = trees;
   });
-  // First the name, in one write: a crash after it leaves revisions that no bare name starts.
-  const auto last = std::ranges::find_if(
-      all, [&deleted](const Revision& tree) { return deleted.pinned.contains(tree.key()); });
-  const Revision mark = last == all.end() ? all.front() : *last;
-  if (store_ != nullptr) {
-    store_->put({.revision = mark,
-                 .text = files_.at(mark.key()),
-                 .over = {},
-                 .namer = Store::Namer::Nobody});
-  }
-  add({.def = trees_.at(mark.key()), .file = files_.at(mark.key()), .revision = mark});
-  nameless_.insert(name);
-  if (store_ != nullptr) {  // also what this start left out, or the name would be back with it
-    store_->remove([&](const Revision& tree) {
-      return tree.name == name && tree != mark && !deleted.pinned.contains(tree.key());
-    });
-    if (last == all.end()) {
-      store_->remove([&mark](const Revision& tree) { return tree == mark; });
-    }
-  }
-  std::ranges::for_each(deleted.gone, [this](const Revision& tree) { drop(tree); });
-  return deleted;
+  return *erased;
 }
 
 std::string MissionLibrary::gone(const NodeDef& node) const {
   std::set<std::string> types;
   collect(node, types);
-  const auto lost = std::ranges::find_if(
-      types, [this](const std::string& type) { return nameless_.contains(type); });
-  return lost == types.end() ? "" : resolve(*lost).error();
+  for (const std::string& type : types) {
+    if (const auto known = names_.find(type);
+        known != names_.end() && !known->second.gone.empty()) {
+      return known->second.gone;
+    }
+  }
+  return "";
 }
 
 bool MissionLibrary::newest(const Revision& revision) const {
-  const auto known = hashes_.find(revision.name);
-  return known != hashes_.end() && known->second.front() == revision.hash &&
-         !nameless_.contains(revision.name);
+  const auto known = names_.find(revision.name);
+  return known != names_.end() && known->second.gone.empty() &&
+         known->second.record.newest_first.front().hash == revision.hash;
 }
 
 bool MissionLibrary::by_hand(const Revision& revision) const {
-  const auto held = holds_.find(revision.name);
-  return held != holds_.end() && held->second == revision.hash;
+  const auto file = hand_written_.find(revision.name);
+  return file != hand_written_.end() && file->second.holds == revision.hash;
+}
+
+bool MissionLibrary::lists(const Revision& revision) const {
+  const auto known = names_.find(revision.name);
+  return known != names_.end() && entry_of(known->second.record, revision) != nullptr;
+}
+
+bool MissionLibrary::subtree(const Revision& revision) const {
+  const auto known = names_.find(revision.name);
+  const auto* entry = known == names_.end() ? nullptr : entry_of(known->second.record, revision);
+  return entry != nullptr && entry->subtree;
 }
 
 std::vector<Revision> MissionLibrary::list() const {
   std::vector<Revision> all;
-  for (const auto& [name, hashes] : hashes_) {
-    for (const std::string& hash : hashes) {
-      all.push_back({.name = name, .hash = hash});
+  for (const auto& [name, known] : names_) {
+    for (const NameRecord::Entry& entry : known.record.newest_first) {
+      all.push_back({.name = name, .hash = entry.hash});
     }
   }
   return all;
 }
 
-std::map<std::string, const TreeDef*> MissionLibrary::newest() const {
-  std::map<std::string, const TreeDef*> newest;
-  for (const auto& [name, hashes] : hashes_) {
-    if (nameless_.contains(name)) {
+std::optional<std::map<std::string, std::vector<Port>>> MissionLibrary::interfaces(
+    std::chrono::steady_clock::time_point until) const {
+  std::map<std::string, std::vector<Port>> interfaces;
+  for (const auto& [name, known] : names_) {
+    if (!known.gone.empty() || !known.damaged.empty()) {
       continue;
     }
-    newest.emplace(name, &trees_.at(Revision{.name = name, .hash = hashes.front()}.key()));
+    if (!known.record.newest_first.front().subtree) {
+      interfaces.try_emplace(name);
+    } else if (const TreeDef* tree = find(name); tree != nullptr) {
+      interfaces.emplace(name, tree->interface);
+    }
+    if (std::chrono::steady_clock::now() > until) {
+      return std::nullopt;
+    }
   }
-  return newest;
-}
-
-const std::string& MissionLibrary::file(const Revision& revision) const {
-  return files_.at(revision.key());
+  return interfaces;
 }
 
 }  // namespace poseidon

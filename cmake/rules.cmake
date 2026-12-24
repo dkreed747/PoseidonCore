@@ -1,15 +1,7 @@
-# The repository's rules, checked at configure. A broken rule stops the build and says which.
-# The sentences are in CLAUDE.md. Included last, from the top CMakeLists.txt.
-
-# Who may link what. This table is the rule, and the Parts table of docs/architecture.md says the
-# same to a reader. Every plugin, a test's plugin too, takes the plugin row. A test, which is an
-# executable that links GoogleTest, needs none. A row is named for its target: the CLI's is
-# links_poseidon.
-#
-# A domain is header-only, over Forge or over a wider domain. A plugin may link Forge through one.
 set(links_marine Poseidon::forge)
 set(links_uuv Poseidon::marine)
 set(links_plugin Poseidon::forge Poseidon::marine Poseidon::uuv)
+set(links_poseidon_zenoh Poseidon::forge zenohcxx::zenohc)
 set(links_forge "")
 set(links_core_engine Poseidon::forge ${CMAKE_DL_LIBS})
 set(links_core_yaml Poseidon::core_engine yaml-cpp::yaml-cpp)
@@ -31,8 +23,6 @@ function(check_links directory)
   get_directory_property(targets DIRECTORY ${directory} BUILDSYSTEM_TARGETS)
   foreach(target IN LISTS targets)
     get_target_property(type ${target} TYPE)
-    # What it links for itself and what it hands on. A private link of a static library is
-    # handed on as $<LINK_ONLY:name>.
     set(links "")
     foreach(property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
       get_target_property(named ${target} ${property})
@@ -44,12 +34,12 @@ function(check_links directory)
     list(REMOVE_DUPLICATES links)
     if(type STREQUAL "UTILITY")
       continue()
-    elseif(type STREQUAL "MODULE_LIBRARY")
-      set(allowed ${links_plugin})
     elseif(type STREQUAL "EXECUTABLE" AND "GTest::gtest_main" IN_LIST links)
       continue()
     elseif(DEFINED links_${target})
       set(allowed ${links_${target}})
+    elseif(type STREQUAL "MODULE_LIBRARY")
+      set(allowed ${links_plugin})
     else()
       message(SEND_ERROR "${target} has no row in cmake/rules.cmake that says what it may link. "
         "A test needs none: it is an executable that links GTest::gtest_main")
@@ -68,7 +58,6 @@ function(check_links directory)
 endfunction()
 check_links(${PROJECT_SOURCE_DIR})
 
-# A package is libs|apps|plugins/<name> with a CMakeLists.txt, and both tables of packages name it.
 file(READ ${PROJECT_SOURCE_DIR}/README.md readme)
 file(READ ${PROJECT_SOURCE_DIR}/docs/architecture.md architecture)
 file(STRINGS ${PROJECT_SOURCE_DIR}/docs/architecture.md plugins_row REGEX "^\\| Plugins \\|")
@@ -87,7 +76,6 @@ foreach(package IN LISTS packages)
   if(in_readme EQUAL -1)
     message(SEND_ERROR "The Layout table of README.md has no row | `${package}/` |")
   endif()
-  # The Parts table has one row for all plugins, which names each.
   if(package MATCHES "^plugins/(.*)")
     string(FIND "${plugins_row}" "`${CMAKE_MATCH_1}`" in_architecture)
   else()
@@ -98,7 +86,6 @@ foreach(package IN LISTS packages)
   endif()
 endforeach()
 
-# Headers only in include/.
 file(GLOB_RECURSE headers RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS
   ${PROJECT_SOURCE_DIR}/libs/*.h* ${PROJECT_SOURCE_DIR}/apps/*.h* ${PROJECT_SOURCE_DIR}/plugins/*.h*)
 foreach(header IN LISTS headers)
@@ -107,8 +94,6 @@ foreach(header IN LISTS headers)
   endif()
 endforeach()
 
-# Never fetch or vendor: third-party libraries come from the toolchain image.
-# This file is the one that may name the two modules.
 file(GLOB_RECURSE build_files RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS
   ${PROJECT_SOURCE_DIR}/libs/*CMakeLists.txt ${PROJECT_SOURCE_DIR}/apps/*CMakeLists.txt
   ${PROJECT_SOURCE_DIR}/plugins/*CMakeLists.txt ${PROJECT_SOURCE_DIR}/cmake/*.cmake)
@@ -123,13 +108,11 @@ if(EXISTS ${PROJECT_SOURCE_DIR}/.gitmodules)
   message(SEND_ERROR ".gitmodules vendors a dependency")
 endif()
 
-# A race: line for Zenoh's library also hides a race in Poseidon code that runs on a Zenoh thread.
 file(STRINGS ${PROJECT_SOURCE_DIR}/tsan.supp hidden_races REGEX "^race:.*zenoh")
 if(hidden_races)
   message(SEND_ERROR "tsan.supp: ${hidden_races} hides races in Poseidon code. See its comment")
 endif()
 
-# A test that docs/semantics.md names, as `Suite.Name`, is a test.
 file(GLOB_RECURSE test_files CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/libs/*_test.cpp
   ${PROJECT_SOURCE_DIR}/apps/*_test.cpp ${PROJECT_SOURCE_DIR}/plugins/*_test.cpp)
 set(tests "")
@@ -147,10 +130,6 @@ foreach(named_test IN LISTS named_tests)
   endif()
 endforeach()
 
-# Forge and the Core know no domain, in what they say either: a comment, a string or a test there
-# uses made-up names, `example.Point`. The domains are what links_plugin has besides Forge. The
-# names of one are its package's, `uuv`, and each key and type its headers spell,
-# `"nav.position"`. The apps' own tests fly the real plugins, so they may name them.
 set(domains ${links_plugin})
 list(REMOVE_ITEM domains Poseidon::forge)
 list(TRANSFORM domains REPLACE "^Poseidon::" "")

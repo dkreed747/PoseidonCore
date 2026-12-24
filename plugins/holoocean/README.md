@@ -27,11 +27,11 @@ On Windows with Docker Desktop, from the repository root in Git Bash. Linux is n
 | 2. Start the world, with HoloOcean's Python. `--headless` opens no window | `python plugins/holoocean/bridge/bridge.py plugins/holoocean/bridge/world.json` |
 | 3. Build the plugin in the Poseidon Plugins container, which VS Code opens from `.devcontainer/plugin`, and mount it | `cmake -S plugins/holoocean -B build/holoocean -G Ninja && cmake --build build/holoocean && cp build/holoocean/*.so deploy/plugins/` |
 | 4. Put the demo mission and its subtrees in the tree library | `cp demo/mission.yaml demo/trees/*.yaml deploy/trees/` |
-| 5. Serve a Core on it | `PLATFORM=holoocean.yaml docker compose -f deploy/compose.yaml up` |
+| 5. Serve a Core on it | `PLATFORM=holoocean.yaml docker compose -f deploy/compose.yaml up --build` |
 | 6. Fly the demo, about 13 minutes | `docker compose -f deploy/compose.yaml run --rm poseidon take`, then the same with `start demo --watch` |
 
 For two vehicles in one world, give step 2 `two.json` in place of `world.json`, and step 5
-`PLATFORM=holoocean.yaml SECOND=holoocean-second.yaml docker compose -f deploy/compose.yaml --profile team up`.
+`PLATFORM=holoocean.yaml SECOND=holoocean-second.yaml docker compose -f deploy/compose.yaml --profile team up --build`.
 Commands then reach both with `CLIENT=team.json5` in front, and name a Core:
 `poseidon --core auv2 take`, then `poseidon --core auv2 start demo`. Stop both with `--profile team down`: a plain `down` leaves the
 second one flying. Nothing keeps the two apart: send them to different places.
@@ -64,12 +64,11 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `kind` | Can | Cannot |
 | --- | --- | --- |
 | `HoveringAUV`, the default | Stop, and turn and dive on the spot. At most 2 m/s | |
-| `TorpedoAUV` | Fly between 0.7 and 2 m/s. A lower speed above 0 is flown at 0.7 | Stop and hold. At speed 0 its propeller is off: it floats up at about 0.15 m/s until its mast is out, drifts, and does not turn. To stay under water it must keep moving |
-| `SurfaceVessel` | Stop, and turn on the spot. At most 2 m/s | Dive. A commanded depth is ignored |
+| `TorpedoAUV` | Fly between 1 and 3 m/s, and turn at 0.1 radians/s, a circle of 10 m at its slowest. A lower speed above 0 is flown at 1 | Stop and hold. At speed 0 its propeller is off: it floats up at about 0.15 m/s until its mast is out, drifts, and does not steer. To stay under water it must keep moving |
+| `SurfaceVessel` | Stop, and turn on the spot at 0.2 radians/s. At most 3 m/s | Dive. A commanded depth is ignored |
 
 `torpedo.json` is `world.json` with a torpedo, and `surface.json` with a surface vessel. Both have
-flown only on the tests' stand-in ocean: their speeds, their gains, the signs of the torpedo's fins
-and that the vessel's propellers push backward are guesses until HoloOcean's are measured (#169).
+flown only on the tests' stand-in ocean, which moves as HoloOcean's were measured to (#169).
 
 The adapter still tells the Core that a surface vessel is an underwater vehicle, at a depth near 0.
 So fly it with the underwater plugins and `depth: 0` in the mission, not with `demo/surface.yaml`,
@@ -116,10 +115,11 @@ payload off, and `nan` holds the yaw. Each field is so on its own, and a setpoin
 number counts as not commanded.
 
 The Io adds the `max_depth` of `platform.spec`, 100 m. That is its own choice, the simulator's:
-HoloOcean has no limit. No deeper setpoint reaches the bridge.
+HoloOcean has no limit. No deeper setpoint reaches the bridge. It never reports `nav.altitude`.
 
 HoloOcean has no battery or radio: the bridge stands in with the simulator's. Its own current hardly
 moves a vehicle, so the bridge asks it for a stronger one: `Vehicle.felt()` in `bridge/vehicle.py`.
-The same current floats a torpedo up: `BUOYANCY` is what the bridge adds to the buoyancy that
-HoloOcean's torpedo has. That one is not measured yet (#169). If it sinks, raise `BUOYANCY` by its
-weight in water. If it floats by itself, lower it.
+HoloOcean's torpedo neither floats nor sinks by itself, so the same current also floats it up:
+`BUOYANCY` in `TorpedoAUV`. To drift a torpedo at 0.27 m/s the bridge asks for about 7.7 m/s, and
+that turns a moving torpedo down-current. The autopilot steers against it, but a turn away from
+that side is slower: on the stand-in ocean, 0.056 radians/s at 1 m/s in the demo's current, not 0.1.

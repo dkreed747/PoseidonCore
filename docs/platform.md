@@ -53,6 +53,7 @@ What was in degrees has a new name, so that the old one is refused and not misre
 | `marine.GeoPosition2D` | `latitude`, `longitude` | Degrees, WGS 84. What a mission is planned in, and what vehicles with different origins agree on |
 | `marine.Contact` | `id`, `position`, `course`, `speed` | Another vessel, as a detector reports it: the reporter's own number for it, a `marine.GeoPosition2D`, radians and m/s over the ground. Its age is the key's. `course` and `speed` are optional: a vessel seen once has neither yet |
 | `marine.Velocity2D` | `north`, `east` | m/s over the ground |
+| `marine.Level` | `depth`, `altitude` | How deep to be, or how high above the seabed, in metres: one of the two. A behavior's port, not a key |
 | `marine.PlatformSpec` | `type`, `min_speed`, `max_speed`, `yaw_rate`, `max_depth` | What the vehicle is and can do: see "What the vehicle can do" |
 | `marine.VehicleType` | `Unknown`, `Surface`, `Underwater` | `Unknown` is one that was left out |
 | `uuv.DepthBand` | `shallowest`, `deepest` | Metres, both ends included. One left out sets no limit |
@@ -78,8 +79,9 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 | --- | --- | --- | --- |
 | `platform.spec` | marine.PlatformSpec | up | What the vehicle is and can do |
 | `nav.position` | marine.LocalPosition2D | up | Where the vehicle is |
-| `nav.geo_position` | marine.GeoPosition2D | up | The same place on the Earth |
+| `nav.geo_position` | marine.GeoPosition2D | up | The same place on the Earth. Shared with the other robots |
 | `nav.depth` | float | up | How deep it is. UUV only |
+| `nav.altitude` | float | up | How high above the seabed. UUV only. An Io always declares it, and pushes nothing while it cannot tell, such as out of its sensor's range |
 | `nav.yaw` | float | up | Where the vehicle points, radians |
 | `nav.speed` | float | up | Speed over ground |
 | `nav.current` | marine.Velocity2D | up | How the water moves. A platform that cannot tell leaves it out |
@@ -105,15 +107,21 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 
   ```yaml
   type: GlobalMoveToWaypoint
-  ports: { target: { latitude: 41.5072, longitude: -71.2928 }, depth: 5 }
+  ports: { target: { latitude: 41.5072, longitude: -71.2928 }, level: { depth: 5 } }
   ```
-- The platform keeps the last word. It may ignore setpoints at any time and says so with
+- Under water every behavior that goes to a place needs a `level`: `{ depth: 5 }`, or
+  `{ altitude: 5 }` for metres above the seabed, which needs a platform that reports `nav.altitude`.
+  Neither or both is refused before the flight. [How an altitude is flown](#an-altitude-above-the-seabed).
+- [The platform keeps the vehicle safe](#who-keeps-the-vehicle-safe). It may ignore setpoints at any time and says so with
   `autopilot.engaged`. The Core cannot refuse.
 - There is always a way to stop the robot: the operator stops it at the platform, not through the
   tree. The platform halts, reports `autopilot.engaged = false`, and no setpoint moves it.
-- A mission reacts with the `PlatformReady` guard: it fails once the platform has taken control
-  or the battery is down to the mission's `reserve`, and the Core flies the fallback tree.
+- A mission reacts with a guard on `autopilot.engaged` around all of it, as in `demo/mission.yaml`: it
+  fails once the platform has taken control. A guard on `engineering.battery` around the plan, in a
+  `Fallback`, turns it for home.
+  The check `PlatformReady` asks about both, for where there is no child to stop.
   `BatteryAboveReserve` asks about the battery alone, and `InsideDepthBand` about the depth.
+  The decorators `Guard`, `GuardAbove` and `GuardBelow` ask about any `bool` or `float` key, and stop their child.
 - A platform must also make itself safe when the Core goes silent. A dead Core calls no Io.
 - `RunPayload` holds the payload on for as long as it runs, and never finishes. So it goes in a
   `Parallel` that ends with the behavior that drives, whether that succeeds or fails, as on the
@@ -125,11 +133,30 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
   children:
     - type: RunPayload  # first: a track and `poseidon state` name the one that started last
     - type: LocalMoveToWaypoint
-      ports: { target: { north: 15, east: 73 }, depth: 5 }
+      ports: { target: { north: 15, east: 73 }, level: { depth: 5 } }
   ```
 
   It fails, with a fault, once the payload has been off, or silent, for `within` seconds (5 if
   left out), and the leg fails with it. To try the payload again first, put a `Retry` around it.
+
+### Who keeps the vehicle safe
+
+The platform does. Poseidon is the layer above it, and plans.
+
+| Layer | Holds |
+| --- | --- |
+| Platform | The tight control loops, the hard limits, a stop that always works, and a safe state when the Core goes silent. It may take over at any time |
+| Main tree | All that a mission can plan for. A low battery is a condition with a branch of its own |
+| Fallback tree | What nobody planned for. Optional, short and simple. It can fail too, and moves nothing once the platform has taken over |
+| Core | Runs the trees, passes their commands on and reports. It enforces no limit of the vehicle |
+
+- **A condition is a tool, not a guarantee.** `InsideDepthBand` holds while the tree asks it, ten times a
+  second at most, and ends in what the tree says. A depth the vehicle must never pass is the platform's.
+- **The Core does not know that the platform has taken over.** The platform says so in
+  `autopilot.engaged`, and a guard or a condition has to read it. A mission without one goes on, and its
+  commands move nothing.
+- **A platform without a fence has none**, unless its Io adds one. An Io may limit a command before it
+  sends it on, as those here limit the depth.
 
 ### What the vehicle can do
 
@@ -141,7 +168,7 @@ Its Io says it once, in `platform.spec`. Behaviors plan within it, so a mission 
 | `min_speed` | m/s through the water. Slower, it does not steer. 0: it turns on the spot | Never go slower while they drive |
 | `max_speed` | m/s through the water | Never go faster, and correct for a current with the speed it really has. A faster `speed` is flown at this one, with one fault in a run: `a speed of 5 m/s is too fast: this vehicle goes 2 m/s at most` |
 | `yaw_rate` | radians/s, at most π: how fast it turns at `min_speed`, loaded and to both sides, rounded down | Slow down for a turn. Too low only costs time. Too high, and the vehicle can circle a waypoint forever, without a fault |
-| `max_depth` | Metres. Left out: it cannot dive, and the underwater behaviors refuse the specification | Fail on a deeper `depth`, before they command anything: `a depth of 60 m is too deep: this vehicle goes to 50 m at most` |
+| `max_depth` | Metres. Left out: it cannot dive, and the underwater behaviors refuse the specification | Fail on a deeper `level`, before they command anything: `a depth of 60 m is too deep: this vehicle goes to 50 m at most` |
 
 ```cpp
 ingest.push("platform.spec", marine::PlatformSpec{.type = marine::VehicleType::Underwater,
@@ -168,8 +195,10 @@ chooses and says in its own document.
 
 - In `send`, `commands.value_or("autopilot.speed", 0.0)` is the setpoint, or 0 while nobody commands
   it. `commands.get(key)` is null then, so it needs a test before each use.
-- Nobody commands a key 1 s after a flying tree last wrote it, and nobody commands any key from the
-  first tick after a stop, or after a tree that ended with none to follow it.
+- Nobody commands a key:
+  - 1 s after a flying tree last wrote it;
+  - once the node that wrote it last is stopped, such as by a branch that takes over;
+  - from the first tick after a stop, or after a tree that ended with none to follow it.
 - A Core that ends in order calls `send` once more, with nobody commanding. One that is killed cannot.
 - In both, each command is safe on its own. A yaw without a speed turns a vehicle whose
   `min_speed` is 0 on the spot, and a speed without a depth drives it at the surface.
@@ -190,7 +219,7 @@ core: { plugins: surface }   # left out: the default directory, an underwater ve
 | Directory in the image | `/opt/poseidon/lib/poseidon/plugins`, the default | `/opt/poseidon/lib/poseidon/surface` |
 | In a build tree | `build/dev/plugins` | `build/dev/surface` |
 | Keys of `sim` | `uuv::platform()` | `marine::platform()`: no `nav.depth`, no `autopilot.depth` |
-| A behavior's `depth` | Required | Left out. A depth is refused: `port 'depth' must be left out: a surface vehicle has no depth` |
+| A behavior's `level` | Required | Left out. One that is given is refused: `port 'level' must be left out: a surface vehicle has no depth` |
 | Nobody commands, flat battery, operator's stop | Stop and surface | Stop |
 
 ```sh
@@ -205,11 +234,11 @@ POSEIDON_PLUGINS=build/dev/plugins POSEIDON_TREES=demo/trees \
   plugin the vehicle needs in it. Nothing is loaded from the default one then.
 - `RunPayload`, `BatteryAboveReserve` and the decorators know no depth, so one build of them is in both
   directories. `InsideDepthBand` is in the underwater one only.
-- One saved subtree serves both: its `depth` input is an `optional<float>` that it passes on. An
+- One saved subtree serves both: its `level` input is an `optional<marine.Level>` that it passes on. An
   underwater vehicle still refuses the mission that leaves it out, at the behavior that needs it.
-- The fallback tree leaves `depth` out too, or the Core does not start:
+- The fallback tree leaves `level` out too, or the Core does not start:
   `deploy/config/surface-fallback.yaml`.
-- `port 'depth' is required` for a surface mission means that the underwater plugins are loaded:
+- `port 'level' is required` for a surface mission means that the underwater plugins are loaded:
   the platform file lacks `plugins: surface`. The Core prints the plugin directory as it starts.
 - A plugin of your own that a surface vehicle needs goes in or below the surface directory. Never
   load both directories: the second behavior of a name is refused, and the Core does not start.
@@ -230,20 +259,49 @@ to turn, such as a torpedo, from its `platform.spec`.
 - **A circle in a current.** Down-current the vehicle must turn faster, so `Loiter` slows down until
   `(speed + current)² / speed` is at most yaw rate × radius. Where no speed will do,
   it reports one fault and flies as near to the circle as it can.
+- **The way it faces on arrival.** With a `yaw`, `MoveToWaypoint` drives to within half its `radius`, stops,
+  turns, and is done within 0.1 radians (6 degrees) of it. It does not hold its place meanwhile: it
+  coasts, and a current carries it. Out of the `radius` before it faces that way, it drives back, as often as
+  it takes, and reports one fault in a run. In a current that never leaves it the time to turn it would go on
+  for ever, so give it a `Timeout`, and a `radius` wide enough for the turn. In `sim`, which turns
+  10 degrees/s, a `radius` of 3 m was enough for any `yaw` in 0.1 m/s, and 7 m in 0.3 m/s.
 - **Too strong a current.** Each behavior reports one fault in a run and drives on into it. Give it
   a `Timeout`.
 
 | On a vehicle that must move to turn | |
 | --- | --- |
 | `MoveToWaypoint`, there but not yet at its depth | Circles through the target until it is. One that turns on the spot stops and waits |
+| `MoveToWaypoint` with a `yaw` | Fails before it sets out: `a yaw at the target needs a vehicle that turns on the spot: this one steers from 0.7 m/s up`. Lining up on the way is #324 |
 | `Drift` | Also drives until it is at its depth. Then its propeller is off, as on any vehicle. An area smaller than its turning circle it leaves by about the width of that circle |
 | `Loiter` on a circle tighter than its own | Fails: `a radius of 5 m is too tight: this vehicle needs at least 8.1 m to turn` |
 
-`MoveToWaypoint` is at its depth within its `radius` or 1 m, whichever is less.
+`MoveToWaypoint` is at its level within its `radius` or 1 m, whichever is less.
 
 **To hold a place at depth on a torpedo, use `Loiter`.** A torpedo is slightly buoyant, so it comes up
 when it stops. `Drift` lets it rise and drives it down again, over and over. `Loiter` keeps it
 moving. When it starts from the center, the first turn may take it out past its circle.
+
+### An altitude above the seabed
+
+With `level: { altitude: 5 }` a behavior commands `autopilot.depth`, worked out anew in every tick from
+`nav.depth` and `nav.altitude`, so the vehicle follows the seabed below it.
+
+| | |
+| --- | --- |
+| `nav.altitude` has no value, from the start or for 1 s on the way: out of the sensor's range, or not measured | The behavior fails: `an altitude needs 'nav.altitude', which has no value: ...` |
+| The seabed falls away until the altitude is below `max_depth` | It fails: `an altitude of 5 m is too low here: the seabed is 60.0 m deep, and this vehicle goes to 50 m at most` |
+| The water is shallower than the altitude | It drives at the surface, and that counts as there. One fault in a run says so |
+
+- Push `nav.altitude` as often as `nav.depth`. The two are added, so with an old altitude a diving vehicle goes
+  too low, by its dive rate times the age, and a value up to 1 s old is taken.
+- At the surface the seabed can be out of range. Then dive with a leg at a depth first.
+- To go on without the seabed, put the leg in a `Fallback`, with the same leg at a depth behind it.
+- A fallback tree gives a depth. After a restart the Core does not wait for `nav.altitude`, so an altitude there
+  can fail in its first tick.
+- **It is no protection against the seabed.** The behavior knows what is below the vehicle, not the slope
+  ahead. Keeping clear of the bottom is the platform's.
+- An Io that declares its keys one by one, not with `uuv::depth()`, declares `nav.altitude` too, also
+  when it never reports it. Without it the underwater behaviors do not compile.
 
 ## The simulator
 
@@ -263,25 +321,29 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 | `min_speed` | 0 | m/s through the water. Slower than this the vehicle neither turns nor dives, but it floats up when told to. A torpedo: 0.7 |
 | `yaw_rate`, `dive_rate` | 0.1745, 0.5 | radians/s, m/s. The first is 10 degrees/s. `dive_rate` is underwater only |
 | `max_depth` | 100 | Metres. It goes no deeper, whatever it is told. Underwater only |
-| `rise_rate` | 0 | m/s. How fast it floats up while it is slower than `min_speed`, whatever depth it is told. A torpedo: 0.15. Underwater only |
+| `seabed` | none | Metres: how deep a flat seabed is. The vehicle goes no deeper, and reports `nav.altitude`. Without it there is none to report. Underwater only |
+| `rise_rate` | 0 | m/s. How fast it floats up while it is slower than `min_speed`, whatever depth it is told. A torpedo: 0.15. Needs a `min_speed` above 0. Underwater only |
 | `battery`, `battery_wh` | 1, 500 | Starting charge, capacity |
 | `hotel_w`, `payload_w`, `propulsion_w` | 20, 30, 100 | Watts. Propulsion is at 1 m/s and grows with speed cubed |
 | `stop_at` | 0 | Seconds: when the operator stops the vehicle. 0 is never |
-| `target` | none | A vessel that no Core drives: see "A target to detect" |
-| `detector_range` | 0 | Metres: how near the target must be for the vehicle to see it. 0 is no detector. Needs `geo_origin` |
+| `target` | none | A vessel that no Core drives: see "A target to detect". Needs a `detector_range` and a `geo_origin` |
+| `detector_range` | 0 | Metres: how near the target must be for the vehicle to see it. 0 is no detector. Needs a `target` |
 
 - Settings come from a platform file, one map per Io name: `sim: { current: [-0.1, 0.25] }`.
   `poseidon-core <mission.yaml> <track.csv> <platform.yaml>` reads it. See `demo/platform.yaml`.
 - The simulator's frontseat override: on a flat battery, or from `stop_at` on, it stops, surfaces
   and reports `autopilot.engaged = false`, whatever the tree commands, for good.
-- To inject a fault, edit the platform file: a small `battery` trips a mission's reserve, and
-  `stop_at` takes the vehicle away from it. See `demo/fault.yaml`.
+- To inject a fault, edit the platform file: a small `battery` turns the demo for home,
+  `stop_at` takes the vehicle away from it, and a low `max_speed` makes it too slow for its time limit.
+  See `demo/fault.yaml` and `demo/slow.yaml`.
 - The file names the Ios that run. With two platform adapters loaded, say the simulator and one
   mounted beside it, name the one to run. A file that names none runs every loaded Io. The Core prints each loaded
   Io that it leaves out.
 - The same file holds the Core's own settings under `core:`. `fallback` names the mission file,
-  beside it, that takes over when the mission fails. `max_seconds` is the longest a mission may
-  run.
+  beside it, that takes over when a mission fails, unless the mission says `fallback: none`.
+  `max_seconds` is the longest a mission may run, above 0. Without it a mission has no limit. One file
+  can serve both a headless flight and a Core that serves the API: each says at its start which
+  settings only the other one uses.
 - `track` under `core:` lists the telemetry keys that `poseidon-core <mission.yaml> <track.csv>`
   records every tick: `track: [nav.position, nav.depth]`. A key is a number, a bool,
   written 0 or 1, or a struct of them with a column per field, at any depth: `nav.position.north`.
@@ -289,11 +351,11 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   A key's cells are empty while it has no value or one past its max age, and the Core
   names each key that had none in the whole flight. Without `track` the
   track has the time and the running behavior only, the Core says so, and `demo/plot.py` has no
-  position to draw. A Core that serves the API ignores it.
+  position to draw.
 - `real_time: true` under `core:` has `poseidon-core <mission.yaml> <track.csv> <platform.yaml>`
   tick ten times a second by the clock, as a Core that serves the API always does. Set it when an Io
   has a thread of its own, such as one for a real device: without it the ticks run as fast as the
-  machine, and what the device said is past its max age at once. Nobody can stop such a flight but by
+  machine, the mission does not wait for its first telemetry, and what the device said is past its max age at once. Nobody can stop such a flight but by
   ending the process, so it is for the bench and for CI, not for the water.
 - `watchdog_seconds` under `core:` is how long the Core may go without a tick before it ends itself:
   2 by default, from 0.5 to 3600. The end comes 1 to 1.5 times that after the last tick. A client
@@ -302,20 +364,27 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   so has a Core that was told to end and waits for a save or an Io. A node or an output that blocks
   would otherwise leave a Core that answers nobody, a stop included.
 - `state` under `core:` is a folder, beside the file unless absolute, where the Core records the
-  mission in flight. A Core that starts and finds the record was interrupted: it raises a fault,
-  names the mission in its log and in `poseidon state`, and flies the fallback tree, or waits with
-  `restart: idle`. It does so for three restarts in a row. At the fourth it stays idle, and says why
-  in the same places, also after further restarts. To go on from there, start a mission. The count
-  begins again with a new mission, and once the Core has been up for an hour. Time switched off does
-  not count. The fallback tree flies once the count is on the disk. A slow disk delays it, and a
-  stop or a mission ends the wait. A disk that refuses the count, as a card that has become
-  read-only does, leaves the Core idle at the first restart.
-  Without `state` the Core starts idle and remembers nothing.
+  mission in flight, how far it is and what its start gave its inputs. In flight it writes there
+  when the progress has changed, up to once a second, which counts for an SD card. A Core that
+  starts and finds the record was interrupted: it raises a fault, names the mission in its log and
+  in `poseidon state`, and flies the fallback tree. With `restart: idle`, or after a mission with
+  `fallback: none`, it stays idle. The fallback tree flies at up to three restarts in a row. At the
+  fourth the Core stays idle, and says why in the same places. It is idle after further restarts
+  too. To go on from there, start a mission. The count begins again with a new mission, and once the
+  Core has been up for an hour. Time switched off does not count. The fallback tree flies once each
+  telemetry key that one of its nodes needs has a value. It waits for those keys for 10 s at most,
+  and `poseidon state` names them. A key that never came is a fault. A stop or a mission ends the
+  wait. A disk that is slow or refuses the count, as a card that has become read-only does, holds it
+  up for a second at most. The Core then cannot count, and says so in `poseidon state`. Nor can it
+  remove the record: **every later start flies the fallback tree, also after a stop and a clean end,
+  and perhaps on deck.** Repair the disk, or set `restart: idle`. Without `state` the Core starts
+  idle and remembers nothing.
 - A mission is refused while its fallback tree cannot be made, such as when a device that one of its
   nodes opens is missing. The refusal says which node and why.
 - `comms.connected` is true within 1 m of the surface, so always on a surface vehicle.
 - An unknown setting, a value of the wrong shape, a negative depth, rate, power or capacity, a
-  `yaw_rate` of 0 or above π, a `max_speed` of 0, a `min_speed` above `max_speed`, a `depth` of more than `max_depth`, or a `battery` outside 0 to 1 fails at startup.
+  `yaw_rate` of 0 or above π, a `max_speed` of 0, a `min_speed` above `max_speed`, a `depth` of more than `max_depth` or `seabed`, a `seabed` of 0, or a `battery` outside 0 to 1 fails at startup.
+  So does a setting that would do nothing without another: the table says what needs what.
 
 ### A target to detect
 
@@ -369,7 +438,7 @@ from a plugin and that link's own settings. Trees never see them. `plugins/sim` 
 radio or a sound modem between the Cores of one machine. Two that share a `medium` hear each other.
 
 ```yaml
-core: { number: 2 }   # with its id and name. From 1 to 254, another one for each robot
+core: { number: 2, state: state }   # with its id and name. The number is from 1 to 254, another one for each robot
 links:
   rf: { type: sim, medium: /tmp/rf, range: 1500 }
   sound: { type: sim, medium: /tmp/sound, frame: 32, rate: 100, delay: 0.67, turns: 3, turn: 2 }
@@ -385,8 +454,41 @@ links:
 | `turns`, `turn` | 1, 1 | How many robots take turns, and which one this is. Give all of a medium the same `turns`, `frame`, `rate`, `delay` and `every` |
 | `every` | 0.5 | The least time between two of its frames, seconds |
 
-- The Core says whom it hears: `link rf: hears robot 3`. That is all links do so far: beacons (#50) and
-  shared topics (#171) come next.
+- The Core says whom it hears, `link rf: hears robot 3`, and who that is once it knows: `robot 3 is auv3,
+  with the role scout`. After three silent turns, and at least 3 s, it says `link rf: no longer hears
+  robot 3`. A link that loses frames gets more turns, 17 if it loses half and 34 at the most. That is no fault.
+- Each robot tells the others whom it hears and at what cost, and passes on what a neighbour
+  may not have heard. So every Core has the same map of the team, and says by it how it reaches a robot: `robot 4
+  is reached through robot 3`, `robot 4 is reached directly`, or `robot 4 is out of reach`. Each direction
+  counts on its own: a robot can be reached by radio while it is heard by sound only, or through a third.
+  When this robot no longer hears robot 3 by radio, it reaches it by radio only as a last resort, at
+  a `latency_s` of 1350, until robot 3 says again that it still hears this one there.
+  Values do not take these ways yet (#190).
+- Two robots with one number are named in the log, and nothing of either is read.
+- Links need the `state` folder. The Core counts its starts there, in the file `starts`, and by that count the
+  others tell a robot that started again from a message that was long on its way: `robot 3 has started again`. A disk
+  that is full or slow does not keep the links closed. If you empty the folder the count begins again,
+  which can cost the others about a second of what the robot says.
+- Links need a `number` for each operator and supervisor in the authority file too, from 1 to 254, and the
+  same in every robot's. By it the others see who holds control of this robot. Where two robots'
+  files differ in a number, a name or a role, both Cores log it once and show such a holder by
+  number only.
+- A mission reads the team from the key `team.peers`: each robot's number, ID, name and role, how long it
+  has been silent, the path to it, what it flies and who holds control of it. It is the Core's own key,
+  so the platform file cannot have an entry `team`. How to read it: `docs/site/guide/team.rst`.
+- A mission can make the robot silent, with the node `StaySilent`: its links send nothing and go on hearing.
+  The Core says `goes silent for 600 s at most, and only listens`, and the other Cores `robot 3 goes silent for
+  612 s at most, and only listens`, as the time is rounded up on the way. They keep it in reach and send nothing
+  through it. **This is not a switch for the radio.** The Core hands out no frames, and that is all: a modem may
+  answer pings, and the link `zenoh` keeps its connections alive. Clients of the API still get their answers.
+  True radio silence is the platform's job, as the emergency stop is.
+- Every frame has the robot's name and role, and each key its plugins mark as `shared` that is younger
+  than its max age, as many as fit. What does not fit goes in the next one. A key that fits in no frame
+  is named once in the log, so a link with small frames carries little yet (#171).
+- Another robot reads such a key as `$peer.<role>.<key>`, if a plugin of its own shares a key of that name
+  and type.
+- A shared key's max age counts on the other robot too. So it has to be longer than the time between two
+  frames of the slowest link that should do.
 - Links open in a Core that serves the API only. A headless flight leaves them closed, with
   `real_time` too.
 - `range` needs a `geo_origin` in the `sim` of every robot. One without it, or beside another platform
@@ -395,6 +497,41 @@ links:
 - Containers share a volume: `deploy/compose.yaml` mounts one at `/var/lib/poseidon/links`, a folder of
   the image that its user can write in.
 - Robots that do not take turns never disturb each other, however many speak at once.
+
+#### Robots on a network
+
+The type `zenoh` of `plugins/zenoh`, in the image too, joins Cores on different machines by Wi-Fi, radio or
+cable. On robot 1, at 192.168.1.11, and on robot 2:
+
+```yaml
+links:
+  wifi: { type: zenoh, listen: [tcp/0.0.0.0:7450] }
+```
+
+```yaml
+links:
+  wifi: { type: zenoh, listen: [tcp/0.0.0.0:7450], connect: [tcp/192.168.1.11:7450] }
+```
+
+| Setting | Default | |
+| --- | --- | --- |
+| `listen` | None | Where other robots reach this one: `tcp/<address>:<port>` or `udp/<address>:<port>`, a list. `0.0.0.0` is every network of the machine |
+| `connect` | None | The robots to connect to, a list. It needs this or `listen`. A `tcp/` one may have a name in place of the address |
+| `frame` | 1400 | The largest frame, bytes, 65536 at the most |
+| `every` | 0.5 | The time between two of its frames, 0.05 to 60 seconds. A robot counts as lost after three of the longest `every` on the link, more where frames are lost, so one that speaks seldom makes every loss slower to notice |
+
+- One of two robots has to connect to the other. All that connect to one robot find each other through
+  it: of any two, one has to `listen`. So a robot also connects to addresses that others tell it.
+- The Core says `link wifi: hears robot 1` when it works. If it does not, that is no fault, as the robot may
+  be off. Check the address, that the port is the link's and not the API's, and that it is published.
+- A robot that is off is tried again and again, at least every 4 s. That it is off, or comes and goes, is
+  no fault. A `listen` address that is not there, as Wi-Fi is down, is tried again every 30 s or sooner.
+- The API's port, 7447, is another one, and `ZENOH_CONFIG` does not change a link. In a container, publish the
+  link's port too: `ports: ["7447:7447", "7450:7450"]`, with `/udp` after it for `udp/`.
+- On a network too slow for a frame each `every`, `tcp/` keeps the frames waiting, and values arrive
+  with their true age, older and older. Say less often, or use `udp/`.
+- Nothing is encrypted. Who reaches the port once can speak as any robot, and can silence one until it
+  starts again. Use it on a network you trust.
 
 To write one: `docs/site/guide/link.rst`.
 
@@ -410,10 +547,10 @@ each declare a service. An Io is an input, an output or both.
 | Setpoints | Integrated in `send` | Forwarded in `send` to the agent's controller | Forwarded to the autopilot |
 | Settings | Table above | Which agent this Core drives, where the world is | Device addresses |
 
-- **Push every key the platform has once before the constructor returns** (all but
-  `nav.geo_position` without an origin and a `nav.current` it cannot tell), for now, with a bound on the wait. A
-  restarted Core flies the fallback tree from its first tick, and a key without a value fails it.
-  The Core should do this waiting, for every Io and for the keys the fallback tree reads: #70.
+- **Push each key as soon as the platform tells it.** Do not wait for the platform in the
+  constructor. After a restart the Core waits up to 10 s for the keys the fallback tree reads, and a
+  flight with `real_time` waits as long for those of its mission. Then the tree flies all the same, and
+  a node that reads a key without a value fails. The links send nothing until it does.
 - **Do what is safe for a command that nobody commands**, in `send`: see "What an Io must do while
   nobody commands". A throw there is a fault, and the other Ios still have their `send`.
 - **Report what the vehicle always reaches** in `platform.spec`: see "What the vehicle can do". One Io
@@ -433,8 +570,8 @@ each declare a service. An Io is an input, an output or both.
 - **A second vehicle is a second Core**, with its own platform Io and settings (ADR 0002, item
   8). In the simulator each Core has its own ocean. In HoloOcean every Core's adapter names a
   different agent in one shared world.
-- **Peers are not platform keys.** A teammate's position will arrive as a read-only replica
-  through a port (ADR 0002), never as a second `nav.position`. Keep vehicle ids out of key names.
+- **Peers are not platform keys.** A teammate's position arrives as a read-only replica
+  through a port, `$peer.scout.nav.geo_position` (ADR 0002), never as a second `nav.position`. Keep vehicle ids out of key names.
 - A vehicle with more to offer (a sonar, a second payload) adds its own keys, in an Io of its
   own or in one it has.
 

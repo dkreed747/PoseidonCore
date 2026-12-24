@@ -13,8 +13,6 @@
 #include "uuv/platform.hpp"
 
 namespace {
-// The one source is two vehicles: an underwater one and, built with POSEIDON_SURFACE, one on the
-// surface, which has no depth to set, report or command.
 #ifdef POSEIDON_SURFACE
 constexpr bool kDives = false;
 #else
@@ -29,38 +27,37 @@ using Floats = std::vector<double>;
 
 constexpr double kTenDegrees = std::numbers::pi / 18;
 
-// Every setting and its default. Anything else, or a value of another type, is refused.
 poseidon::Settings defaults() {
   poseidon::Settings all{
-      {"start", LocalPosition2D{}},  // where the vehicle is at first
-      {"geo_origin", Value{}},       // where on the Earth the local frame's zero is, if known
+      {"start", LocalPosition2D{}},
+      {"geo_origin", Value{}},
 
-      {"yaw", 0.0},               // radians
-      {"current", Floats{0, 0}},  // ocean current [north, east], m/s
-      {"max_speed", 2.0},         // m/s through the water
-      {"acceleration", 0.5},      // m/s^2
-      {"min_speed", 0.0},         // m/s: slower than this it neither turns nor dives
-      {"yaw_rate", kTenDegrees},  // radians/s
-      {"battery", 1.0},           // starting charge, 0 to 1
-      {"battery_wh", 500.0},      // capacity
-      {"hotel_w", 20.0},          // drawn all the time
-      {"payload_w", 30.0},        // drawn while the payload is on
-      {"propulsion_w", 100.0},    // drawn at 1 m/s. Grows with speed cubed, so slow is cheap
-      {"stop_at", 0.0},           // seconds: when the operator stops the vehicle. 0: never
+      {"yaw", 0.0},
+      {"current", Floats{0, 0}},
+      {"max_speed", 2.0},
+      {"acceleration", 0.5},
+      {"min_speed", 0.0},
+      {"yaw_rate", kTenDegrees},
+      {"battery", 1.0},
+      {"battery_wh", 500.0},
+      {"hotel_w", 20.0},
+      {"payload_w", 30.0},
+      {"propulsion_w", 100.0},
+      {"stop_at", 0.0},
 
-      {"target", Value{}},      // a vessel that no Core drives: sim::Target. Nothing: there is none
-      {"detector_range", 0.0},  // how far the vehicle sees it, metres. 0: it has no detector
+      {"target", Value{}},
+      {"detector_range", 0.0},
   };
   if (kDives) {
-    all.emplace("depth", 0.0);  // how deep it is at first, metres
+    all.emplace("depth", 0.0);
     all.emplace("max_depth", 100.0);
-    all.emplace("dive_rate", 0.5);  // m/s
-    all.emplace("rise_rate", 0.0);  // m/s: how fast it floats up while slower than min_speed
+    all.emplace("seabed", Value{});
+    all.emplace("dive_rate", 0.5);
+    all.emplace("rise_rate", 0.0);
   }
   return all;
 }
 
-// A setting's type: a number, but for four.
 poseidon::Type type_of_setting(std::string_view name) {
   if (name == "start") {
     return poseidon::type_of<LocalPosition2D>();
@@ -74,8 +71,7 @@ poseidon::Type type_of_setting(std::string_view name) {
   return name == "current" ? poseidon::type_of<Floats>() : poseidon::Type::Float;
 }
 
-// No number in it is nan or infinite.
-bool finite(const Value& value) {  // NOLINT(misc-no-recursion): as deep as a setting's type
+bool finite(const Value& value) {  // NOLINT(misc-no-recursion)
   if (const auto* list = std::get_if<poseidon::List>(&value)) {
     return std::ranges::all_of(*list, finite);
   }
@@ -94,7 +90,8 @@ void refuse_out_of_range(const std::string& name, double number) {
   if (name == "yaw" && !marine::is_yaw(number)) {
     throw std::invalid_argument("sim: setting 'yaw' must be in radians, from -2 pi to 2 pi");
   }
-  if ((number < 0 && name != "yaw") || (number > 1 && name == "battery") ||
+  if ((number < 0 && name != "yaw") || (number == 0 && name == "seabed") ||
+      (number > 1 && name == "battery") ||
       (number == 0 && (name == "battery_wh" || name == "max_speed"))) {
     throw std::invalid_argument("sim: setting '" + name + "' is out of range");
   }
@@ -108,7 +105,7 @@ poseidon::Settings merged(const poseidon::Settings& given) {
       throw std::invalid_argument("sim: unknown setting '" + name + "'");
     }
     auto fitted = poseidon::coerce(value, type_of_setting(name));
-    if (!fitted) {  // in coerce's words, as a mission's refusal is
+    if (!fitted) {
       throw std::invalid_argument("sim: setting '" + name + "' " + fitted.error());
     }
     const auto* list = std::get_if<poseidon::List>(&*fitted);
@@ -132,17 +129,23 @@ poseidon::Settings merged(const poseidon::Settings& given) {
   if (kDives && std::get<double>(all.at("depth")) > std::get<double>(all.at("max_depth"))) {
     throw std::invalid_argument("sim: setting 'depth' is more than 'max_depth'");
   }
+  if (kDives && std::get<double>(all.at("rise_rate")) > 0 &&
+      std::get<double>(all.at("min_speed")) == 0) {
+    throw std::invalid_argument("sim: setting 'rise_rate' needs a 'min_speed' above 0");
+  }
+  if (kDives) {
+    const auto seabed = from_value<std::optional<double>>(all.at("seabed"));
+    if (seabed && std::get<double>(all.at("depth")) > *seabed) {
+      throw std::invalid_argument("sim: setting 'depth' is below the 'seabed'");
+    }
+  }
   return all;
 }
 
-// `value` moved toward `target` by at most `step`.
 double approach(double value, double target, double step) {
   return value + std::clamp(target - value, -step, step);
 }
 
-// A kinematic vehicle: it follows the setpoints at limited rates, is carried by the current and
-// drains a battery. It has no thread. Each send advances it to the tick's time, so the same
-// ticks always give the same track. Only a target with a `starts` has it read the wall clock.
 class Sim final : public poseidon::Io {
  public:
   Sim(poseidon::Ingest& ingest, const poseidon::Settings& settings)
@@ -150,19 +153,23 @@ class Sim final : public poseidon::Io {
         set_{merged(settings)},
         position_{from_value<LocalPosition2D>(set_.at("start"))},
         depth_{kDives ? num("depth") : 0},
+        seabed_{kDives ? from_value<std::optional<double>>(set_.at("seabed")) : std::nullopt},
         geo_origin_{from_value<std::optional<GeoPosition2D>>(set_.at("geo_origin"))},
         yaw_{marine::wrapped(num("yaw"))},
         battery_{num("battery")} {
     const double range = num("detector_range");
-    if (range > 0 && !geo_origin_) {
-      throw std::invalid_argument("sim: setting 'detector_range' needs 'geo_origin'");
-    }
     const auto target = from_value<std::optional<sim::Target>>(set_.at("target"));
+    if (range > 0 && !target) {
+      throw std::invalid_argument("sim: setting 'detector_range' needs a 'target'");
+    }
+    if (target && range == 0) {
+      throw std::invalid_argument("sim: setting 'target' needs a 'detector_range' above 0");
+    }
+    if (target && !geo_origin_) {
+      throw std::invalid_argument("sim: setting 'target' needs a 'geo_origin'");
+    }
     if (target) {
-      const sim::Detector detector{*target, range};  // refuses a target that cannot be
-      if (range > 0) {
-        detector_ = detector;
-      }
+      detector_.emplace(*target, range);
     }
     ingest_->push(
         "platform.spec",
@@ -175,9 +182,6 @@ class Sim final : public poseidon::Io {
   }
 
   void send(const poseidon::Commands& commands) override {
-    // What is safe while nobody commands: stop, surface if it dives, hold the yaw, payload off.
-    // Each command has its own, so a yaw alone still turns a vehicle that can turn on the spot.
-    // A setpoint that is not a number counts as not commanded.
     const auto wanted = [&commands](std::string_view key, double otherwise) {
       const double value = commands.value_or(key, otherwise);
       return std::isfinite(value) ? value : otherwise;
@@ -185,28 +189,25 @@ class Sim final : public poseidon::Io {
     const double step = std::max(0.0, commands.now() - time_.value_or(commands.now()));
     time_ = commands.now();
 
-    // The platform's own safety, whatever the tree commands: a flat battery or the operator's
-    // stop halts the vehicle, brings one that dives to the surface and disengages the autopilot,
-    // for good.
     engaged_ = battery_ > 0 && (num("stop_at") == 0 || commands.now() < num("stop_at"));
     const double speed = engaged_ ? wanted("autopilot.speed", 0) : 0;
     const double yaw = engaged_ ? wanted("autopilot.yaw", yaw_) : yaw_;
     payload_ = engaged_ && commands.value_or("payload.enable", false);
 
     speed_ = approach(speed_, std::clamp(speed, 0.0, num("max_speed")), num("acceleration") * step);
-    // Rudder and fins work on the water that flows past them. The margin is for rounding.
     const bool steers = speed_ > num("min_speed") - 1e-9;
-    if (steers) {  // the short way round, then back into [0, 2 pi)
+    if (steers) {
       yaw_ = marine::wrapped(
           approach(yaw_, yaw_ + marine::shortest_turn(yaw_, yaw), num("yaw_rate") * step));
     }
     if (kDives) {
       const double depth =
-          std::clamp(engaged_ ? wanted("autopilot.depth", 0) : 0, 0.0, num("max_depth"));
+          std::clamp(engaged_ ? wanted("autopilot.depth", 0) : 0, 0.0,
+                     std::min(num("max_depth"), seabed_.value_or(num("max_depth"))));
       const double rise = num("rise_rate");
-      if (!steers && rise > 0) {  // lighter than water, whatever depth it is told
+      if (!steers && rise > 0) {
         depth_ = approach(depth_, 0, rise * step);
-      } else if (steers || depth < depth_) {  // told to, it always comes up
+      } else if (steers || depth < depth_) {
         depth_ = approach(depth_, depth, num("dive_rate") * step);
       }
     }
@@ -227,7 +228,6 @@ class Sim final : public poseidon::Io {
     return std::get<double>(set_.find(setting)->second);
   }
 
-  // Moves for `step` seconds at the present speed and yaw, then reports the new state.
   void move(double step) {
     const auto current = from_value<Floats>(set_.at("current"));
     const double north = (speed_ * std::cos(yaw_)) + current[0];
@@ -243,6 +243,9 @@ class Sim final : public poseidon::Io {
     }
     if (kDives) {
       ingest_->push("nav.depth", depth_);
+      if (seabed_) {
+        ingest_->push("nav.altitude", *seabed_ - depth_);
+      }
     }
     ingest_->push("nav.yaw", yaw_);
     ingest_->push("nav.speed", std::hypot(north, east));
@@ -250,21 +253,22 @@ class Sim final : public poseidon::Io {
     ingest_->push("autopilot.engaged", engaged_);
     ingest_->push("engineering.battery", battery_);
     ingest_->push("payload.active", payload_);
-    ingest_->push("comms.connected", depth_ < 1);  // a radio: only at the surface
+    ingest_->push("comms.connected", depth_ < 1);
   }
 
   poseidon::Ingest* ingest_;
   poseidon::Settings set_;
   LocalPosition2D position_;
-  double depth_;  // always 0 on the surface vehicle
+  double depth_;
+  std::optional<double> seabed_;
   std::optional<GeoPosition2D> geo_origin_;
   double yaw_;
   double battery_;
-  std::optional<sim::Detector> detector_;  // and the target it looks for
-  double speed_ = 0;                       // through the water
-  bool engaged_ = true;                    // following the setpoints
+  std::optional<sim::Detector> detector_;
+  double speed_ = 0;
+  bool engaged_ = true;
   bool payload_ = false;
-  std::optional<double> time_;  // of the last send
+  std::optional<double> time_;
 };
 }  // namespace
 

@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -25,11 +27,33 @@ namespace poseidon {
 std::string_view version() { return POSEIDON_VERSION; }
 
 namespace {
-// In the order of Type::Kind.
 constexpr std::array<std::string_view, 9> kKindNames{"bool", "int",      "float",    "string", "id",
                                                      "time", "duration", "optional", "list"};
 
-// Letters, digits and underscores, not starting with a digit.
+// https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/#G27506
+std::size_t character_length(std::string_view text) {
+  const auto byte = [text](std::size_t place) {
+    return place < text.size() ? static_cast<unsigned char>(text[place]) : 0U;
+  };
+  const unsigned first = byte(0);
+  if (first < 0x80) {
+    return 1;
+  }
+  const unsigned pair = first << 8U | byte(1);
+  const bool overlong = (pair >= 0xE080 && pair < 0xE0A0) || (pair >= 0xF080 && pair < 0xF090);
+  const bool surrogate = pair >= 0xEDA0 && pair < 0xEE00;
+  if (first < 0xC2 || overlong || surrogate || pair >= 0xF490) {
+    return 0;
+  }
+  const auto length = static_cast<std::size_t>(std::countl_one(static_cast<unsigned char>(first)));
+  for (std::size_t place = 1; place < length; ++place) {
+    if ((byte(place) & 0xC0U) != 0x80) {
+      return 0;
+    }
+  }
+  return length;
+}
+
 bool identifier(std::string_view name) {
   constexpr std::string_view kDigits = "0123456789";
   constexpr std::string_view kLetters =
@@ -37,14 +61,12 @@ bool identifier(std::string_view name) {
   return !name.empty() && !kDigits.contains(name.front()) &&
          name.find_first_not_of(kLetters) == std::string_view::npos;
 }
-// `namespace.Name`: two identifiers or more, joined by dots.
 bool qualified(std::string_view name) {
   const std::size_t dot = name.find('.');
   return dot != std::string_view::npos &&
          std::ranges::all_of(std::views::split(name, '.'),
                              [](auto part) { return identifier(std::string_view{part}); });
 }
-// Identifiers, each once only.
 bool distinct(std::vector<std::string> names) {
   std::ranges::sort(names);
   return std::ranges::adjacent_find(names) == names.end() && std::ranges::all_of(names, identifier);
@@ -59,7 +81,6 @@ std::vector<std::string> field_names(const Type& type) {
   return names;
 }
 
-// "one, two" from {"one", "two"}.
 std::string joined(const std::vector<std::string>& names, std::string_view with) {
   std::string all;
   for (const std::string& name : names) {
@@ -75,7 +96,27 @@ void require(bool holds, const std::string& what) {
   }
 }
 
-// Each check rejects a manifest the engine could never use, so the mistake surfaces at load.
+std::string not_a_number(const Value& value, std::string_view wrong) {
+  if (const auto* number = std::get_if<double>(&value)) {
+    return std::isnan(*number) ? std::string{wrong} : "";
+  }
+  if (const auto* list = std::get_if<List>(&value)) {
+    for (std::size_t at = 0; at < list->size(); ++at) {
+      if (const std::string found = not_a_number((*list)[at], wrong); !found.empty()) {
+        return detail::in_field(std::format("[{}]", at), found);
+      }
+    }
+  }
+  if (const auto* record = std::get_if<Record>(&value)) {
+    for (const Field& field : *record) {
+      if (const std::string found = not_a_number(field.value, wrong); !found.empty()) {
+        return detail::in_field(field.name, found);
+      }
+    }
+  }
+  return "";
+}
+
 void check(const NodeManifest& manifest) {
   require(!manifest.name.empty() && manifest.make, "node manifest needs a name and a factory");
   std::set<std::string_view> names;
@@ -86,6 +127,8 @@ void check(const NodeManifest& manifest) {
     if (const auto* literal = std::get_if<Value>(&port.fallback)) {
       const auto typed = coerce(*literal, port.type);
       require(typed.has_value(), where + ": default " + typed.error_or(""));
+      const std::string unset = not_a_number(*literal, "is not a number");
+      require(unset.empty(), std::format("{}: default {}", where, unset));
       const std::string_view wanted = typed ? unmet(port, *typed) : "";
       require(wanted.empty(), where + ": default must be " + std::string{wanted});
     }
@@ -100,7 +143,8 @@ void check(const IoManifest& manifest) {
       const std::string where = manifest.name + ": key '" + key.name + "'";
       require(names.insert(key.name).second, where + " is declared twice");
       require(malformed(key.type).empty(), where + ": " + std::string{malformed(key.type)});
-      require(key.max_age_s >= 0, where + " needs a max age of zero or more");  // false for NaN
+      require(!key.name.starts_with(kPeer), where + " has the name of another robot's key");
+      require(key.max_age_s >= 0, where + " needs a max age of zero or more");
     }
   }
   for (const Key& key : manifest.commands) {
@@ -119,8 +163,6 @@ std::string type_name(const Type& type) {
 }
 
 namespace {
-// `room` is how many more wrappers a name may nest. A type is walked by recursion, so a name
-// nested without end must not become one.
 std::optional<Type> named(std::string_view name, const TypeTable& types, std::size_t room) {
   for (const Type::Kind kind : {Type::Optional, Type::List}) {
     const std::string open = std::string{kKindNames.at(std::to_underlying(kind))} + "<";
@@ -192,7 +234,6 @@ bool FieldSpec::operator==(const FieldSpec& other) const {
 }
 
 namespace {
-// Never out of bounds, so a malformed type can be shown too.
 void describe(std::string& out, const Type& type) {
   const bool named = type.kind == Type::Struct || type.kind == Type::Enum;
   out += named ? type.name : kKindNames.at(std::to_underlying(type.kind));
@@ -257,7 +298,6 @@ std::string detail::out_of_range(std::int64_t held, const Type& type) {
 }
 
 std::string detail::in_field(std::string_view name, std::string_view what) {
-  // The innermost one says whether the whole path names a field or an item.
   for (const std::string_view inner : {"field '", "item '"}) {
     if (what.starts_with(inner)) {
       what.remove_prefix(inner.size());
@@ -273,7 +313,6 @@ struct Overloaded : Fn... {
   using Fn::operator()...;
 };
 
-// A duration's units, longest first, in nanoseconds.
 constexpr std::array<std::pair<std::string_view, std::int64_t>, 6> kUnits{{
     {"h", 3'600'000'000'000},
     {"min", 60'000'000'000},
@@ -284,7 +323,6 @@ constexpr std::array<std::pair<std::string_view, std::int64_t>, 6> kUnits{{
 }};
 constexpr std::string_view kDigits = "0123456789";
 
-// The number a text of digits is, with a sign in front if `sign` is set.
 std::optional<std::int64_t> whole(std::string_view text, bool sign = false) {
   std::int64_t number = 0;
   const std::string_view digits = text.substr(sign && text.starts_with('-') ? 1 : 0);
@@ -296,7 +334,6 @@ std::optional<std::int64_t> whole(std::string_view text, bool sign = false) {
   return number;
 }
 
-// The longest unit that counts it whole: 90s, not 1min and a half.
 std::string text_of(Duration length) {
   const auto* unit = std::ranges::find_if(
       kUnits, [&](const auto& each) { return length.count() % each.second == 0; });
@@ -311,7 +348,6 @@ std::optional<Duration> duration_from(std::string_view text) {
   if (unit == kUnits.end() || !count) {
     return std::nullopt;
   }
-  // Every count a Duration can hold, its least included.
   if (*count > Duration::max().count() / unit->second ||
       *count < Duration::min().count() / unit->second) {
     return std::nullopt;
@@ -319,8 +355,6 @@ std::optional<Duration> duration_from(std::string_view text) {
   return Duration{*count * unit->second};
 }
 
-// A time as whole seconds since 1970 and the nanoseconds after them. Its least and its most are
-// compared in this form, where no sum can overflow.
 constexpr std::int64_t kSecond = 1'000'000'000;
 std::pair<std::int64_t, std::int64_t> split(Time time) {
   const std::int64_t count = time.time_since_epoch().count();
@@ -328,12 +362,10 @@ std::pair<std::int64_t, std::int64_t> split(Time time) {
   return {(count / kSecond) - (count % kSecond < 0 ? 1 : 0), after};
 }
 
-// Seconds are written with as many decimals as they have, up to nine. Worked from the split
-// form: the library's own formatting overflows at the least time.
 std::string text_of(Time time) {
   constexpr std::int64_t kDay = 86'400;
   const auto [since, nanos] = split(time);
-  const std::int64_t clock = ((since % kDay) + kDay) % kDay;  // seconds into its day
+  const std::int64_t clock = ((since % kDay) + kDay) % kDay;
   using namespace std::chrono;
   const year_month_day date{sys_days{days{static_cast<int>((since - clock) / kDay)}}};
   std::string text =
@@ -374,7 +406,6 @@ std::optional<Time> time_from(std::string_view text) {
   if (!date.ok() || clock[0] > 23 || clock[1] > 59 || clock[2] > 59) {
     return std::nullopt;
   }
-  // Nanoseconds in 64 bits reach from 1677-09-21 to 2262-04-11, to the nanosecond.
   const sys_seconds second =
       sys_days{date} + hours{clock[0]} + minutes{clock[1]} + seconds{clock[2]};
   const std::int64_t since = second.time_since_epoch().count();
@@ -382,7 +413,6 @@ std::optional<Time> time_from(std::string_view text) {
       given < split(Time::min()) || given > split(Time::max())) {
     return std::nullopt;
   }
-  // Before 1970 the sum is taken from the second after, or its first step could overflow.
   return Time{Duration{since < 0 ? ((since + 1) * kSecond) + (nanos - kSecond)
                                  : (since * kSecond) + nanos}};
 }
@@ -441,6 +471,17 @@ std::string text_of(const std::string& text) {
 }
 }  // namespace
 
+bool is_utf8(std::string_view text) {
+  while (!text.empty()) {
+    const std::size_t length = character_length(text);
+    if (length == 0) {
+      return false;
+    }
+    text.remove_prefix(length);
+  }
+  return true;
+}
+
 std::string to_text(const Value& value) {
   return std::visit(Overloaded{
                         [](std::monostate /*nothing*/) -> std::string { return "~"; },
@@ -470,11 +511,8 @@ std::string to_text(const Value& value) {
 }
 
 namespace {
-// Each of these makes a value the type's own form where it is, and returns why it cannot, or
-// nothing. A value that does not fit may be left half changed.
 std::string fit(Value& value, const Type& type);
 
-// A text is quoted back, and a struct that got another shape is told its fields.
 std::string wrong_shape(const Value& value, const Type& type) {
   const auto* text = std::get_if<std::string>(&value);
   return std::format(
@@ -492,7 +530,6 @@ std::string fit(List& list, const Type& item) {
   return "";
 }
 
-// Why a record with a field too many does not fit: a field the type lacks, or one given twice.
 std::string stray(const Record& record, const Type& type) {
   for (const Field& field : record) {
     if (!std::ranges::contains(type.fields, field.name, &FieldSpec::name)) {
@@ -506,12 +543,12 @@ std::string stray(const Record& record, const Type& type) {
   return "holds a field too many";
 }
 
-// The type's fields in their order, each as given or else its default.
 std::string fit(Record& record, const Type& type) {
   if (!std::ranges::equal(record, type.fields, {}, &Field::name, &FieldSpec::name)) {
     Record ordered;
     ordered.reserve(type.fields.size());
     std::size_t used = 0;
+    std::string missing;
     for (const FieldSpec& field : type.fields) {
       ordered.push_back({.name = field.name, .value = {}});
       if (const auto given = std::ranges::find(record, field.name, &Field::name);
@@ -520,12 +557,18 @@ std::string fit(Record& record, const Type& type) {
         ++used;
       } else {
         ordered.back().value = field.fallback;
+        if (const std::string wanted = not_a_number(field.fallback, "is required");
+            missing.empty() && !wanted.empty()) {
+          missing = detail::in_field(field.name, wanted);
+        }
       }
     }
-    // A field that does not fit is told before one too many.
     std::string wrong = fit(ordered, type);
     if (wrong.empty() && used != record.size()) {
       wrong = stray(record, type);
+    }
+    if (wrong.empty()) {
+      wrong = std::move(missing);
     }
     record = std::move(ordered);
     return wrong;
@@ -538,7 +581,6 @@ std::string fit(Record& record, const Type& type) {
   return "";
 }
 
-// What an id, a time or a duration looks like, to say to whoever wrote something else.
 std::string_view like(Type::Kind kind) {
   if (kind == Type::Id) {
     return "an id such as 123e4567-e89b-12d3-a456-426614174000";
@@ -546,13 +588,12 @@ std::string_view like(Type::Kind kind) {
   return kind == Type::Time ? "a time in UTC that ends in Z, such as 2026-12-16T05:19:17Z"
                             : "a duration such as 90s: a whole count and ns, us, ms, s, min or h";
 }
-// An id, a time or a duration, which may have come as its text.
 std::string fit_text(Value& value, Type::Kind kind) {
   if (value.index() == std::to_underlying(kind) + 1U) {
     return "";
   }
   const auto* text = std::get_if<std::string>(&value);
-  if (text == nullptr) {  // 90, for a duration
+  if (text == nullptr) {
     return std::format("holds {}, not {}", shape_name(value), like(kind));
   }
   Value read;
@@ -582,7 +623,7 @@ std::string fit(Value& value, const Type& type) {
         return detail::out_of_range(*number, type);
       }
       break;
-    case Type::Float:  // which may be written without its point
+    case Type::Float:
       if (const auto* number = std::get_if<std::int64_t>(&value)) {
         value = static_cast<double>(*number);
       }
@@ -614,7 +655,6 @@ std::string fit(Value& value, const Type& type) {
     default:
       break;
   }
-  // A scalar is held as the alternative after monostate, in the order of Type::Kind.
   return value.index() == std::to_underlying(type.kind) + 1U ? "" : wrong_shape(value, type);
 }
 }  // namespace
@@ -627,8 +667,6 @@ std::expected<Value, std::string> coerce(Value value, const Type& type) {
 }
 
 namespace {
-// The type as a file names it: an int in it, however deep, has all 64 bits. Plugins that share a
-// struct's name may differ in an int's width, and which loaded first must not matter.
 Type unranged(Type type) {
   const Type whole = Type::Int;
   type.least = whole.least;
@@ -640,7 +678,6 @@ Type unranged(Type type) {
   return type;
 }
 
-// A struct's fields or an enum's symbols, each as a refusal shows it.
 std::vector<std::string> parts(const Type& type) {
   std::vector<std::string> shown = type.symbols;
   for (const FieldSpec& field : type.fields) {
@@ -650,7 +687,6 @@ std::vector<std::string> parts(const Type& type) {
   return shown;
 }
 
-// Where two types of one name first differ: "field 3 is 'down: float = 0.0', not 'depth: ...'".
 std::string difference(const Type& known, const Type& type) {
   if (known.kind != type.kind) {
     return known.kind == Type::Struct ? "it is a struct, not an enum"
@@ -671,8 +707,6 @@ std::string difference(const Type& known, const Type& type) {
   return std::format("{} is '{}', not '{}'", which, before[place], now[place]);
 }
 
-// Adds the structs and enums a type uses. One name is one description, whoever declares it. The
-// inner ones go first, so a clash is told of the type that has it and not of one around it.
 void learn(TypeTable& types, const Type& type) {
   for (const Type& item : type.item) {
     learn(types, item);

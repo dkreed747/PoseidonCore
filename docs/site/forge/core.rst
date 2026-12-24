@@ -20,6 +20,8 @@ Values
 
 .. doxygenfunction:: poseidon::to_text
 
+.. doxygenfunction:: poseidon::is_utf8
+
 .. doxygenfunction:: poseidon::shape_name
 
 Types

@@ -32,7 +32,6 @@ using poseidon::Settings;
 using poseidon::Value;
 using Floats = std::vector<double>;
 
-// The engine as the adapter sees it. Telemetry arrives on the adapter's own thread.
 struct World : poseidon::Ingest, poseidon::Commands {
   std::mutex mutex;
   std::condition_variable pushed;
@@ -54,7 +53,6 @@ struct World : poseidon::Ingest, poseidon::Commands {
     const std::scoped_lock lock{mutex};
     seen.clear();
   }
-  // Waits until every one of `count` keys has arrived, and returns what was seen.
   std::map<std::string, Value, std::less<>> wait(std::size_t count) {
     std::unique_lock lock{mutex};
     pushed.wait_for(lock, std::chrono::seconds{5}, [&] { return seen.size() >= count; });
@@ -62,7 +60,6 @@ struct World : poseidon::Ingest, poseidon::Commands {
   }
 };
 
-// The bridge's end of the link: a UDP socket on this machine.
 class Bridge {
  public:
   Bridge() {
@@ -83,7 +80,6 @@ class Bridge {
   [[nodiscard]] Settings settings() const {
     return {{"host", "127.0.0.1"}, {"port", std::int64_t{ntohs(address_.sin_port)}}};
   }
-  // The next datagram. `reply` then goes to whoever sent it.
   std::string receive() {
     std::array<char, 512> bytes{};
     const ssize_t size = recvfrom(fd_, bytes.data(), bytes.size(), 0, generic(), &size_);
@@ -92,7 +88,6 @@ class Bridge {
   void reply(std::string_view text) { sendto(fd_, text.data(), text.size(), 0, generic(), size_); }
 
  private:
-  // The sockets API takes every kind of address by a pointer to this one.
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
   sockaddr* generic() { return reinterpret_cast<sockaddr*>(&address_); }
 
@@ -106,13 +101,12 @@ struct HoloOceanTest : testing::Test {
   std::unique_ptr<poseidon::Io> make(const Settings& settings) {
     return registry.ios().front().make(world, settings);
   }
-  // The same, with a bridge that answers: the adapter waits for that.
   std::unique_ptr<poseidon::Io> meet(const Settings& settings) {
-    const std::jthread answer{[this] {
-      greeting = bridge.receive();
-      bridge.reply("v3 0 0 0 0 0 1 1 0 0 0.7 2 0.1 0 0");
-    }};
-    return make(settings);
+    auto adapter = make(settings);
+    adapter->send(world);
+    greeting = bridge.receive();
+    bridge.reply("v3 0 0 0 0 0 1 1 0 0 0.7 2 0.1 0 0");
+    return adapter;
   }
   poseidon::Registry registry;
   World world;
@@ -120,20 +114,17 @@ struct HoloOceanTest : testing::Test {
   std::string greeting;
 };
 
-// A tree that flies from the first tick, as the fallback tree does after a restart, needs it.
-TEST_F(HoloOceanTest, HasHeardThePlatformBeforeTheFirstTick) {
+TEST_F(HoloOceanTest, HearsThePlatformOnceItHasSentItsFirstCommand) {
   const auto adapter = meet(bridge.settings());
-  const auto heard = world.wait(0);
-  // Every key but the one that needs an origin, when none was given.
-  EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 1);
-  EXPECT_FALSE(heard.contains("nav.geo_position"));
+  const auto heard = world.wait(registry.ios().front().telemetry.size() - 2);
+  EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 2);
+  EXPECT_FALSE(heard.contains("nav.geo_position") || heard.contains("nav.altitude"));
 }
 
 TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
   Settings settings = bridge.settings();
   settings["vehicle"] = "auv2";
   const auto adapter = meet(settings);
-  // Nobody commands: stop, surface, payload off, and hold the yaw.
   EXPECT_EQ(greeting, "v3 auv2 nan 0 0 0");
   adapter->send(world);
   EXPECT_EQ(bridge.receive(), greeting);
@@ -143,11 +134,10 @@ TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
                      {"payload.enable", true}};
   adapter->send(world);
   std::string sent = greeting;
-  while (sent == greeting) {  // a slow machine has sent more than one
+  while (sent == greeting) {
     sent = bridge.receive();
   }
   EXPECT_EQ(sent, "v3 auv2 1.5 1 5 1");
-  // Each command is safe on its own, and one that is no number counts as not commanded.
   world.commanded = {{"autopilot.yaw", 0.75},
                      {"autopilot.depth", std::numeric_limits<double>::quiet_NaN()}};
   adapter->send(world);
@@ -164,6 +154,7 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
   Settings settings = bridge.settings();
   settings["geo_origin"] = GeoPosition2D{.latitude = 60, .longitude = 5};
   const auto adapter = meet(settings);
+  world.wait(registry.ios().front().telemetry.size() - 1);
   world.forget();
   constexpr const char* kOlder = "v2 1.5 -2 3 1.25 0.75 1 0.5 0 1 0.7 2 0.1 -0.1 0.25";
   for (const std::string_view bad : {"", "v3 1 2 3", "v3 1 2 nan 1.5 1 1 0.5 0 1 0.7 2 0.1 0 0",
@@ -171,7 +162,7 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
     bridge.reply(bad);
   }
   bridge.reply("v3 1.5 -2 3 1.25 0.75 1 0.5 0 1 0.7 2 0.1 -0.1 0.25");
-  const std::size_t keys = registry.ios().front().telemetry.size();
+  const std::size_t keys = registry.ios().front().telemetry.size() - 1;
   EXPECT_EQ(world.wait(keys),
             (std::map<std::string, Value, std::less<>>{
                 {"nav.position", LocalPosition2D{.north = 1.5, .east = -2}},
@@ -194,11 +185,8 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
 
 TEST_F(HoloOceanTest, OutlivesABridgeThatIsNotThere) {
   Settings settings = bridge.settings();
-  settings["port"] = std::int64_t{1};  // nobody listens: each send is refused
-  const auto begin = std::chrono::steady_clock::now();
+  settings["port"] = std::int64_t{1};
   const auto adapter = make(settings);
-  const auto waited = std::chrono::steady_clock::now() - begin;
-  EXPECT_GE(waited, std::chrono::seconds{2});  // for a bridge that may be on its way
   testing::internal::CaptureStderr();
   for (int tick = 0; tick < 15; ++tick) {
     EXPECT_NO_THROW(adapter->send(world));
@@ -206,7 +194,7 @@ TEST_F(HoloOceanTest, OutlivesABridgeThatIsNotThere) {
   }
   const std::string said = testing::internal::GetCapturedStderr();
   EXPECT_NE(said.find("no telemetry of auv1 from 127.0.0.1:1."), std::string::npos) << said;
-  EXPECT_EQ(said.find("no telemetry"), said.rfind("no telemetry"));  // once
+  EXPECT_EQ(said.find("no telemetry"), said.rfind("no telemetry"));
 }
 
 TEST_F(HoloOceanTest, RefusesSettingsItDoesNotKnow) {

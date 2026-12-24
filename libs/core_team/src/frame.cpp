@@ -1,11 +1,13 @@
 #include "poseidon/core/team/frame.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
-#include <concepts>
 #include <limits>
 #include <stdexcept>
 #include <utility>
+
+#include "poseidon/core/team/bytes.hpp"
 
 namespace poseidon::team {
 namespace {
@@ -16,56 +18,6 @@ constexpr unsigned kKind = 0x3;
 constexpr unsigned kHopsMask = 0x0f;
 constexpr double kDay = 86400;
 
-class Writer {
- public:
-  template <std::unsigned_integral... T>
-  void put(T... numbers) {
-    (one(numbers), ...);
-  }
-  void put(const Bytes& more) { bytes_.insert(bytes_.end(), more.begin(), more.end()); }
-  [[nodiscard]] Bytes take() { return std::move(bytes_); }
-
- private:
-  template <std::unsigned_integral T>
-  void one(T number) {
-    for (std::size_t left = sizeof(T); left-- > 0;) {
-      bytes_.push_back(static_cast<std::byte>(number >> (8 * left)));
-    }
-  }
-  Bytes bytes_;
-};
-
-// Reads numbers off the front. Past the end it gives zeros and is no longer good.
-class Reader {
- public:
-  explicit Reader(std::span<const std::byte> bytes) : bytes_{bytes} {}
-  template <std::unsigned_integral... T>
-  void get(T&... numbers) {
-    (one(numbers), ...);
-  }
-  std::span<const std::byte> take(std::size_t count) {
-    good_ = good_ && count <= bytes_.size();
-    const auto front = bytes_.first(good_ ? count : 0);
-    bytes_ = bytes_.subspan(front.size());
-    return front;
-  }
-  [[nodiscard]] std::size_t left() const { return bytes_.size(); }
-  [[nodiscard]] bool good() const { return good_; }
-
- private:
-  template <std::unsigned_integral T>
-  void one(T& number) {
-    std::uint64_t all = 0;
-    for (const std::byte each : take(sizeof(T))) {
-      all = (all << 8U) | std::to_integer<std::uint64_t>(each);
-    }
-    number = static_cast<T>(all);
-  }
-  std::span<const std::byte> bytes_;
-  bool good_ = true;
-};
-
-// The fields of each kind, in the order they are sent, for reading and for writing.
 void fields(auto&& does, auto& whose) {
   if constexpr (requires { whose.topic; }) {
     does(whose.source, whose.run, whose.sequence, whose.topic);
@@ -92,7 +44,6 @@ bool in_range(const Item& item) {
          std::visit([](const auto& whose) { return in_range(whose); }, item.id);
 }
 
-// What follows an item's kind and length.
 Bytes body(const Item& item) {
   Writer out;
   const auto put = [&out](auto... numbers) { out.put(numbers...); };
@@ -152,15 +103,24 @@ double limit_of(std::uint8_t code) {
   return code == 0 ? std::numeric_limits<double>::infinity() : age_of(code);
 }
 
+std::uint8_t code_silence(double seconds) {
+  const std::uint8_t code = std::max<std::uint8_t>(code_age(seconds), 1);
+  return code < 255 && age_of(code) < seconds ? code + 1 : code;
+}
+
 std::size_t size(const Item& item, bool last) { return body(item).size() + (last ? 1 : 2); }
 
+constexpr unsigned kFrameLinkShift = 6;
+constexpr std::uint8_t kVersionBits = 0x3f;
+
 Bytes encode(const Frame& frame) {
-  if (!is_robot(frame.sender) ||
+  if (!is_robot(frame.sender) || frame.link > kMostLink ||
       !std::ranges::all_of(frame.items, [](const Item& item) { return in_range(item); })) {
     throw std::invalid_argument("a frame has a number out of its range");
   }
   Writer out;
-  out.put(kVersion, frame.sender, frame.count);
+  out.put(static_cast<std::uint8_t>((frame.link << kFrameLinkShift) | kVersion), frame.sender,
+          frame.count);
   for (const Item& item : frame.items) {
     const bool last = &item == &frame.items.back();
     const Bytes rest = body(item);
@@ -182,9 +142,10 @@ std::optional<Frame> decode(std::span<const std::byte> bytes) {
   std::uint8_t version = 0;
   Frame frame;
   from.get(version, frame.sender, frame.count);
-  if (!from.good() || version != kVersion || !is_robot(frame.sender)) {
+  if (!from.good() || (version & kVersionBits) != kVersion || !is_robot(frame.sender)) {
     return std::nullopt;
   }
+  frame.link = version >> kFrameLinkShift;
   bool last = from.left() == 0;
   while (!last) {
     std::uint8_t kind = 0;
@@ -216,7 +177,6 @@ std::vector<Item> split(const Item& item, std::size_t room) {
   if (item.part || count == 0 || !std::in_range<std::uint16_t>(count)) {
     throw std::invalid_argument("the item does not fit, in parts either");
   }
-  // Evenly, so that parts of one item cut for two links fit together if there are as many.
   const std::size_t even = (item.content.size() + count - 1) / count;
   std::vector<Item> parts;
   std::span<const std::byte> left{item.content};
@@ -232,31 +192,79 @@ std::vector<Item> split(const Item& item, std::size_t room) {
 }
 
 constexpr std::uint8_t kMostCost = 15;
-// The robots up to here are in the beacon's bits, and the others after them.
 constexpr std::uint8_t kInBits = 16;
+constexpr std::uint8_t kHasLinks = 0x80;
+constexpr std::uint8_t kIsSilent = 0x40;
+constexpr unsigned kEarLinkShift = 4;
+
+namespace {
+template <unsigned Width>
+void put_packed(Writer& out, const std::vector<std::uint8_t>& numbers) {
+  std::uint8_t byte = 0;
+  unsigned free = 8;
+  for (const std::uint8_t number : numbers) {
+    free -= Width;
+    byte |= static_cast<std::uint8_t>(number << free);
+    if (free == 0) {
+      out.put(std::exchange(byte, 0));
+      free = 8;
+    }
+  }
+  if (free < 8) {
+    out.put(byte);
+  }
+}
+
+template <unsigned Width>
+std::vector<std::uint8_t> get_packed(Reader& from, std::size_t count) {
+  std::vector<std::uint8_t> numbers;
+  std::uint8_t byte = 0;
+  while (numbers.size() < count) {
+    if (numbers.size() % (8 / Width) == 0) {
+      from.get(byte);
+    }
+    numbers.push_back(byte >> (8 - Width));
+    byte = static_cast<std::uint8_t>(byte << Width);
+  }
+  return numbers;
+}
+}  // namespace
 
 Bytes encode(const Beacon& beacon) {
-  Writer out;
-  out.put(beacon.mission, beacon.holder, static_cast<std::uint8_t>(beacon.id >> 16U),
-          static_cast<std::uint16_t>(beacon.id));
+  if (!is_robot_or_none(beacon.holder)) {
+    throw std::invalid_argument("a beacon has a holder out of its range");
+  }
   std::uint16_t bits = 0;
-  std::vector<std::uint8_t> halves;
+  std::vector<std::uint8_t> costs;
+  std::vector<std::uint8_t> links;
   Writer others;
-  for (const auto& [robot, cost] : beacon.hears) {
-    if (!is_robot(robot) || cost > kMostCost) {
-      throw std::invalid_argument("a beacon has a robot or a cost out of its range");
+  for (const auto& [robot, ear] : beacon.hears) {
+    if (!is_robot(robot) || ear.cost > kMostCost || ear.link > kMostLink) {
+      throw std::invalid_argument("a beacon has a robot, a cost or a link out of its range");
     }
     if (robot <= kInBits) {
       bits |= static_cast<std::uint16_t>(1U << (robot - 1U));
-      halves.push_back(cost);
+      costs.push_back(ear.cost);
+      links.push_back(ear.link);
     } else {
-      others.put(robot, cost);
+      others.put(robot, static_cast<std::uint8_t>((ear.link << kEarLinkShift) | ear.cost));
     }
   }
-  out.put(bits);
-  halves.resize(halves.size() + (halves.size() % 2));
-  for (std::size_t at = 0; at < halves.size(); at += 2) {
-    out.put(static_cast<std::uint8_t>((halves[at] << 4U) | halves[at + 1]));
+  if (beacon.mission >= kIsSilent || beacon.silence == 0) {
+    throw std::invalid_argument("a beacon has a mission state or a silence out of its range");
+  }
+  const bool has_links = std::ranges::any_of(links, [](std::uint8_t link) { return link != 0; });
+  Writer out;
+  out.put(static_cast<std::uint8_t>(beacon.mission | (has_links ? kHasLinks : 0) |
+                                    (beacon.silence ? kIsSilent : 0)),
+          beacon.holder, static_cast<std::uint8_t>(beacon.id >> 16U),
+          static_cast<std::uint16_t>(beacon.id), bits);
+  put_packed<4>(out, costs);
+  if (has_links) {
+    put_packed<2>(out, links);
+  }
+  if (beacon.silence) {
+    out.put(*beacon.silence);
   }
   out.put(others.take());
   return out.take();
@@ -270,43 +278,128 @@ std::optional<Beacon> decode_beacon(std::span<const std::byte> bytes) {
   std::uint16_t bits = 0;
   from.get(beacon.mission, beacon.holder, high, low, bits);
   beacon.id = (std::uint32_t{high} << 16U) | low;
-  std::uint8_t pair = 0;
-  bool second = false;
+  const auto count = static_cast<std::size_t>(std::popcount(bits));
+  const auto costs = get_packed<4>(from, count);
+  const bool has_links = (beacon.mission & kHasLinks) != 0;
+  const bool is_silent = (beacon.mission & kIsSilent) != 0;
+  beacon.mission &= static_cast<std::uint8_t>(~(kHasLinks | kIsSilent));
+  const auto links = has_links ? get_packed<2>(from, count) : std::vector<std::uint8_t>(count);
   for (std::uint8_t robot = 1; robot <= kInBits; ++robot) {
     if (((bits >> (robot - 1U)) & 1U) != 0) {
-      if (!second) {
-        from.get(pair);
-      }
-      beacon.hears[robot] = second ? pair & 0x0fU : pair >> 4U;
-      second = !second;
+      const std::size_t place = beacon.hears.size();
+      beacon.hears[robot] = {.cost = costs.at(place), .link = links.at(place)};
+    }
+  }
+  if (is_silent) {
+    from.get(beacon.silence.emplace());
+    if (beacon.silence == 0) {
+      return std::nullopt;
     }
   }
   while (from.good() && from.left() > 0) {
     std::uint8_t robot = 0;
-    std::uint8_t cost = 0;
-    from.get(robot, cost);
-    if (robot <= kInBits || !is_robot(robot) || cost > kMostCost ||
-        !beacon.hears.emplace(robot, cost).second) {
+    std::uint8_t both = 0;
+    from.get(robot, both);
+    const Ear ear{.cost = static_cast<std::uint8_t>(both & kMostCost),
+                  .link = static_cast<std::uint8_t>(both >> kEarLinkShift)};
+    if (robot <= kInBits || !is_robot(robot) || ear.link > kMostLink ||
+        !beacon.hears.emplace(robot, ear).second) {
       return std::nullopt;
     }
   }
-  return from.good() ? std::optional{std::move(beacon)} : std::nullopt;
+  return from.good() && is_robot_or_none(beacon.holder) ? std::optional{std::move(beacon)}
+                                                        : std::nullopt;
+}
+
+std::uint8_t code_mission(MissionState state) {
+  return static_cast<std::uint8_t>(std::to_underlying(state) + 1);
+}
+std::optional<MissionState> mission_of(std::uint8_t code) {
+  return code == 0 || code > code_mission(MissionState::Recovering)
+             ? std::nullopt
+             : std::optional{static_cast<MissionState>(code - 1)};
+}
+
+std::uint32_t check_of(const Id& robot) {
+  Reader from{std::as_bytes(std::span{robot.bytes}.last<3>())};
+  std::uint8_t high = 0;
+  std::uint16_t low = 0;
+  from.get(high, low);
+  return (std::uint32_t{high} << 16U) | low;
+}
+
+namespace {
+bool is_line(const std::string& text) {
+  constexpr std::size_t kMost = 64;
+  return text.size() <= kMost &&
+         std::ranges::none_of(text, [](unsigned char byte) { return byte < 0x20 || byte == 0x7f; });
+}
+bool is_name_of_robot(const std::string& text) { return !text.empty() && is_line(text); }
+}  // namespace
+
+Bytes encode(const Who& who) {
+  if (!is_name_of_robot(who.name)) {
+    throw std::invalid_argument(
+        "the robot's name must have 1 to 64 bytes and no line break or other control character");
+  }
+  if (!is_line(who.role)) {
+    throw std::invalid_argument(
+        "the robot's role must have up to 64 bytes and no line break or other control character");
+  }
+  Writer out;
+  out.put(who.id);
+  out.put(who.authority, static_cast<std::uint8_t>(who.name.size()));
+  out.put(who.name);
+  out.put(who.role);
+  return out.take();
+}
+
+std::optional<Who> decode_who(std::span<const std::byte> bytes) {
+  Reader from{bytes};
+  Who who;
+  from.get(who.id);
+  std::uint8_t length = 0;
+  from.get(who.authority, length);
+  who.name = from.text(length);
+  who.role = from.text(from.left());
+  return from.good() && is_name_of_robot(who.name) && is_line(who.role)
+             ? std::optional{std::move(who)}
+             : std::nullopt;
+}
+
+Bytes encode(const std::vector<Topic>& topics) {
+  Writer out;
+  for (const Topic& topic : topics) {
+    out.put(topic.number, topic.name_hash, topic.type_hash, topic.weight, topic.max_age);
+  }
+  return out.take();
+}
+
+std::optional<std::vector<Topic>> decode_topics(std::span<const std::byte> bytes) {
+  Reader from{bytes};
+  std::vector<Topic> topics;
+  while (from.left() > 0) {
+    Topic topic;
+    from.get(topic.number, topic.name_hash, topic.type_hash, topic.weight, topic.max_age);
+    if (!from.good() || topic.number < kFirstShared ||
+        std::ranges::contains(topics, topic.number, &Topic::number)) {
+      return std::nullopt;
+    }
+    topics.push_back(topic);
+  }
+  return topics;
 }
 
 bool newer(const Copy& one, const Copy& other) {
-  // How far an age may be off: half a step for each link it crossed, on top of what the links
-  // before made of it, and half a second for a link that is not as fast as it says.
   const auto doubt = [](const Copy& copy) {
     const double half_step = std::log1p(kDay) / 255 / 2;
     const int crossed = kHops + 1 - copy.hops;
     return (std::expm1(crossed * half_step) * (1 + copy.age)) + 0.5;
   };
-  // An age that has reached the most a byte holds only says "at least that".
   const bool told = std::min(one.age, other.age) < age_of(255);
   if (told && std::abs(one.age - other.age) > doubt(one) + doubt(other)) {
     return one.age < other.age;
   }
-  // The shorter way round: a number that has turned over is still the newer one.
   if (one.run != other.run) {
     return static_cast<std::int8_t>(one.run - other.run) > 0;
   }

@@ -1,9 +1,11 @@
 #pragma once
 
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -42,6 +44,7 @@ struct TreeDef {
   // node adds none.
   // NOLINTNEXTLINE(readability-redundant-member-init): lets `{.name = ...}` leave it out
   std::string role = {};
+  bool wants_fallback = true;
   // The ports it shows whoever runs it: a tree that uses it as a node binds them, and a start gives
   // its inputs their values. With any it is called a subtree.
   // NOLINTNEXTLINE(readability-redundant-member-init): lets `{.name = ...}` leave it out
@@ -83,8 +86,10 @@ struct Revision {
 };
 // Bytes as text, two lowercase hex digits each.
 std::string hex(std::string_view bytes);
+std::string from_hex(const std::string& digits);
 // The name in a revision's key: `LoiterFor`. Of any other text, the text.
 std::string_view tree_name(std::string_view key);
+std::optional<Revision> revision_of(const std::string& key);
 
 // Saved trees by what a node names them by, a name or a revision's key. Where they are kept (files,
 // a database) is the caller's business.
@@ -95,6 +100,10 @@ using Library = std::map<std::string, TreeDef, std::less<>>;
 // `key` is the type of the key a Ref names, null when nothing declares that key.
 std::expected<Binding, std::string> fit_binding(const Port& port, const Binding& binding,
                                                 const Type* key);
+
+std::string unknown_ports(std::string_view kind,
+                          const std::map<std::string, Binding, std::less<>>& given,
+                          const std::vector<Port>& ports);
 
 // About what a binding takes in memory: 16 bytes for each value in it, and its text
 // or its key's name.
@@ -132,14 +141,22 @@ std::map<std::string, Type, std::less<>> world_keys(const Registry& registry);
 // leaves such a port unbound does not compile, and one that binds it to something else flies.
 std::vector<std::string> unprovided(const Registry& registry);
 
+struct PeerKey {
+  std::string role;
+  std::string key;
+  [[nodiscard]] std::string name() const { return std::string{kPeer} + role + "." + key; }
+  auto operator<=>(const PeerKey&) const = default;
+};
+std::optional<PeerKey> peer_key(std::string_view name);
+
 // A validated tree, flat and immutable. A node is named by its index, in depth-first order from
 // the root at 0. Its `path` is what people, clients and a live edit know it by: its id, after
 // the ids of the nodes that use the subtrees it is in, outermost first: `8/3` is node 3 of the
 // subtree that node 8 of the mission uses. Manifests point into the registry, which must outlive
 // the tree.
 struct Tree {
-  // What a port resolved to: nothing, a literal, or a blackboard slot index.
-  using Bound = std::variant<Unbound, Stored, std::size_t>;
+  // What a port resolved to: nothing, a literal, a blackboard slot index, or another robot's key.
+  using Bound = std::variant<Unbound, Stored, std::size_t, PeerKey>;
   struct Node {
     const NodeManifest* manifest = nullptr;
     std::vector<Bound> ports;  // parallel to manifest->ports
@@ -147,10 +164,16 @@ struct Tree {
     std::string path;
     std::string type;  // the manifest's name, or the subtree that the node uses
   };
-  std::string name;  // its definition's, and so is the role
+  std::string name;  // its definition's, and so are the next two
   std::string role;
-  std::map<std::string, Type, std::less<>> keys;
+  bool wants_fallback = true;
+  using Keys = std::map<std::string, Type, std::less<>>;
+  std::shared_ptr<const Keys> keys = std::make_shared<const Keys>();
   std::vector<Node> nodes;
+  // NOLINTNEXTLINE(readability-redundant-member-init)
+  std::string hash = {};
+  // NOLINTNEXTLINE(readability-redundant-member-init)
+  Arguments arguments = {};
 };
 
 // The tree, or every reason it cannot run: an unknown node type or port, a wrong child count, a

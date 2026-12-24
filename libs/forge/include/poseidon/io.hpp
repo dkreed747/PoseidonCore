@@ -10,6 +10,10 @@
 
 namespace poseidon {
 
+// How the name of another robot's key starts in a mission: `$peer.<role>.<key>`. No Io, mission or
+// subtree can give a key of its own such a name.
+inline constexpr std::string_view kPeer = "peer.";
+
 // A world-scope key that platform I/O provides (telemetry) or consumes (command).
 struct Key {
   std::string name;  // e.g. "example.position"
@@ -18,7 +22,17 @@ struct Key {
   // How long a value stays in force after it was written. An older one reads as unset. A command
   // needs an end, or a tree that has stopped writing it would go on commanding.
   double max_age_s = std::numeric_limits<double>::infinity();
+  // Whether the other robots of the team get its values. A mission there reads the newest one of
+  // the robot with a role as `$peer.<role>.<name>`, where the Core has a shared key of that name
+  // too.
+  bool shared = false;
 };
+
+// The key, for the other robots too: `shared(telemetry("example.position", ...))`.
+inline Key shared(Key key) {
+  key.shared = true;
+  return key;
+}
 
 inline Key telemetry(std::string name, Type type, std::string description,
                      double max_age_s = std::numeric_limits<double>::infinity()) {
@@ -34,7 +48,9 @@ inline Key command(std::string name, Type type, std::string description, double 
           .max_age_s = max_age_s};
 }
 
-// Where telemetry goes. Safe to call from any thread: samples are latched at the next tick.
+// Where telemetry goes. Safe to call from any thread: samples are latched at the next tick. It
+// takes only the telemetry that the Io declares: any other key is a fault, and its value is
+// dropped.
 class Ingest {
  public:
   virtual ~Ingest() = default;
@@ -42,7 +58,9 @@ class Ingest {
 };
 
 // What the tree commands now. A command is released once nothing has written it for its max age,
-// and all of them are when nothing flies any more.
+// and once the node that wrote it is stopped, such as by a branch that takes over.
+// All of them are when a mission fails, before the fallback tree gives its own, and when nothing
+// flies any more.
 class Commands {
  public:
   virtual ~Commands() = default;

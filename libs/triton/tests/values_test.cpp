@@ -178,4 +178,9 @@ TEST(Wire, ATypeIsDescribedWithItsFieldsTheirDefaultsAndItsHash) {
   EXPECT_EQ(gait.labels(1), "Survey");
   EXPECT_EQ(gait.fields_size(), 0);
 }
+TEST(Text, IsSentAsUtf8) {
+  EXPECT_EQ(triton::as_utf8("Zo\xC3\xAB!"), "Zo\xC3\xAB!");
+  EXPECT_EQ(triton::as_utf8("Zo\xEB!"), "Zo?!");
+}
+
 }  // namespace

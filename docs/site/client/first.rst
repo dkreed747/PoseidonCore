@@ -70,9 +70,10 @@ It prints this. Your library ID can be another number:
 - A number in front is the event's place in all that happened since the Core started.
 - The two lines without a number are how the nodes stood when the client asked, right after the start.
   They cover events 3 and 4, so the client does not print those again: no event was lost.
-- Event 1 is the client taking control, without which a Core starts nothing. In event 5 its lease has
-  lapsed, as it asked for nothing for ten seconds: another operator may now take control. The mission
-  flies on. A client that wants to keep control sends ``authority/renew`` every few seconds.
+- Event 1 is the client taking control, without which a Core starts nothing. Who holds control and asks
+  for nothing for ten seconds can lose it to another operator, so the client sends ``authority/renew``
+  with every summary, one a second. If a supervisor takes control just then, the Core refuses that and
+  the client ends. The mission flies on.
 
 Start it again, and stop it from a second terminal, in the same folder, after
 ``. .venv/bin/activate``. The first terminal then ends with ``MISSION_STATE_STOPPED``. Ctrl-C there ends

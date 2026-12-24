@@ -28,6 +28,7 @@ sequenceDiagram
 | 4 | A node on the wire is named by its path, `8/3` (ADR 0005, row 26). Empty means "no node" | `active_node` must tell "nothing runs" from "the root runs", and a fault can name no node |
 | 5 | A mission change to `RUNNING`, or with cause `FALLBACK`, voids every node status a reader holds and comes before the new tree's first status. So does a gap in the sequence numbers | Statuses restart with every tree |
 | 6 | The tests read the file's own descriptors: header first, a reply for every request, enum values prefixed, 0 unspecified, summary tags of one byte | They hold for a later addition without being edited |
+| 25 | `catalog/identity` has no number for the schema. `schema_revision`, field 6, is gone, and a client built with it reads 0 | Nothing read it, and PRs that changed the schema queued to count it up. A hash of `triton.proto` in its place was built and tried (#381): it worked, and nothing would read that either. It can come back with its first reader |
 
 ## The server
 
@@ -41,6 +42,13 @@ sequenceDiagram
 | 12 | Start policy: refuse while busy. The same mission again, with the same arguments, is `NO_EFFECT`, and with others it is refused as busy. The fallback tree does not block a start, and a stop ends it | The engine can replace, and nothing asks for it yet |
 | 13 | `boot` is the Unix time the Core started | It differs after a restart with no file to keep. It goes backwards if the clock does |
 | 14 | Identity is `core: { id, name }` in the platform file, and the Core will not serve without it. Zenoh is configured by the file `$ZENOH_CONFIG` names | No platform reports an identity yet. Endpoints, mode and scouting are a deployment's business |
+| 26 | Every reply has a largest size, `reply_max`, beside the largest request in the label of its operation. One function holds them all, where a reply is sent: a long error ends with how many more there are, and `UNSUPPORTED` says that any other reply is too large | A limit for each kind of error, as the YAML reader has, would have left every later one to remember it. What the errors take in memory is another matter: each repeats the whole path of its node, so `expand` counts them in the 4 MiB it has for keys, ports and paths. `compile` sees only what `expand` let through, and needs no count of its own |
+| 27 | **D** Dec 23. `blackboard/read` gives what the vehicle's keys hold when a client asks, and the Core publishes no value. The client sets the rate by how often it asks | A publication at a rate that each client names needs a list of who follows what, an end for a client that has gone, and sends into a slow link what nobody waits for. A read needs none of that, and its label has its largest size (ADR 0020, row 15) |
+| 28 | Each tick leaves the API every value of the world with its age: pointers to what the blackboard stores, no copy | All values of a reply are of one tick, and a read never waits for one. The tick pays 0.3 µs for 14 keys and 10 µs for 1,000 |
+| 29 | A value goes with its key and its age, `KeyValue`. A key that a node could not read now has no value, and still says how old the last one is | "No battery for 40 s" is not "never had one", nor an optional that holds nothing. The record of a failure sends the same message |
+| 30 | `catalog/keys` lists the vehicle's keys with their types. A mission's own keys are in neither operation | A value has no field names, so a reader needs its type once, and the list stays the same until a restart. The keys of a mission change with each start |
+| 31 | `execution/failure` gives the record of the last failure (ADR 0022, rows 14e to 14g). It lists the keys it has with their types, a mission's own and another robot's too | Those keys are in no other operation, and by the time somebody asks, another mission may fly |
+| 32 | No TCP link of the Core lingers when it closes. Zenoh 1.10.2 asks for a linger of 10 s (`SO_LINGER`), and the Core's own `setsockopt` leaves it out. That holds for the whole process: for the links between robots too, and a plugin that sets `SO_LINGER` is told it worked and gets none. It goes with the first Zenoh release that has [the same fix](https://github.com/eclipse-zenoh/zenoh/pull/2934): #520 | With the linger, `close()` on the link of a client that has stopped reading held a Zenoh thread for 10 s. When that was the only `net` thread, a new client's stop waited as long (#513). Zenoh has no setting for it. More `net` threads hid it and left up to 11 threads standing. A patched Zenoh needs Rust builds for two machines in place of a released library. The price: a reply still on its way when the Core ends in a container can be lost, as `docker stop` takes the network away at once. A 700 KB reply at 4 Mbit/s was, and with the linger it arrived. A stop matters more |
 
 ## Control and edits
 
@@ -50,12 +58,17 @@ sequenceDiagram
 | 16 | Who asks is a name in the request header, looked up in the Core's authority file. Nothing is signed | ADR 0003. Control here stops accidents between honest stations, not an attacker (#56) |
 | 17 | Who may take control and when: `Authority`, a class without a clock or a network. The holder is heard when its request arrives, not when it is answered | The API thread may have been busy for longer than a lease, and that must not cost the holder its control. Nor must a Core that stood still, as a paused container does: it counts the holder as heard when it goes on |
 | 18 | Nobody holds control after boot, and then nobody commands before it takes control | **D** ADR 0003 S1: to command is a deliberate act |
-| 19 | **D** `execution/stop` is never refused. It needs no header: an empty payload stops, and so does one too large or unreadable | There is always a way to stop the robot. One that comes late through other robots: ADR 0020 row 25 |
-| 20 | The check is one line in the request pipeline, on the operations declared as a command: `tree/edit`, `library/save`, `library/delete` and `execution/start` | An operation added later is guarded by how it is declared, not by remembering to check |
+| 19 | **D** `execution/stop` is never refused. It needs no header: an empty payload stops, and so does one too large or unreadable | There is always a way to stop the mission. The robot itself is stopped at the platform (ADR 0006). One that comes late through other robots: ADR 0020 row 25 |
+| 20 | The check is one line in the request pipeline, on the operations declared as a command: `tree/edit`, `library/save`, `library/delete`, `library/clean` and `execution/start` | An operation added later is guarded by how it is declared, not by remembering to check |
 | 21 | A change of control, a lapse of its lease and the return of its holder are a `ControlChanged` event. The summary has the holder and the lease | ADR 0003: whoever may take over must see that it can. A name is a few bytes |
 | 22 | `tree/edit` names the revision it was made against, `base_revision`, a field of `EditTreeRequest`. Any other gets `STALE_REVISION` with the latest, and changes nothing | Two clients cannot overwrite each other. A number is given once: when a save drops edits, the mission is at 1 again, and its next edit gets the number after the last one ever given |
-| 23 | The Core remembers its last replies to `tree/edit`, `library/save`, `library/delete`, `execution/start` and `authority/control` that were no refusal, by principal, request ID and key: 64 and 1 MiB at most. Not to `execution/stop`: to stop again is the safe side | A retry after a lost reply got `STALE_REVISION`, read again and applied the edit twice |
+| 23 | The Core remembers its last replies to `tree/edit`, `library/save`, `library/delete`, `library/clean`, `execution/start` and `authority/control` that were no refusal, by principal, request ID and key: 64 and 1 MiB at most. Not to `execution/stop`: to stop again is the safe side | A retry after a lost reply got `STALE_REVISION`, read again and applied the edit twice |
 | 24 | The test is two processes: `api_tests` spawns the Core and is its client, on `tcp/127.0.0.1:17447` with scouting off | The real binary and the real transport, with no container |
+
+## Revisit when
+
+- To ask for a value costs a slow link too much (row 27): one key is two frames of sound each way (ADR 0020), and a publication would save the way there.
+- Many clients watch one Core. With 20 that ask ten times a second, 5 of 2,000 requests got `BUSY`, the slowest answer took 4.7 ms, and no tick was late.
 
 ## Small calls, confirmed by Devon on Dec 22, 2026
 

@@ -48,7 +48,7 @@ class Vehicle:
 
     MAX_SPEED: float  # m/s through the water
     MIN_SPEED: float  # m/s, the slowest it steers at. 0: it turns on the spot
-    YAW_RATE: float  # radians/s that it always reaches at MIN_SPEED, to both sides, rounded down
+    YAW_RATE: float  # radians/s, reached at MIN_SPEED in still water, both ways, rounded down
     DAMPING: float  # N per m/s: what HoloOcean holds the vehicle back with
     DRAG: float  # N per (m/s)^2: the same
     SPEED_GAIN: float
@@ -173,29 +173,26 @@ class TorpedoAUV(Vehicle):
     """One propeller and four fins, which steer only a vehicle that moves. So a speed above 0 is
     flown at MIN_SPEED at least. At speed 0 the propeller is off, and it holds neither yaw nor
     depth: it is a little lighter than water, and floats up until its mast is out. That is also how
-    every failsafe surfaces it. To stay under water it must keep moving.
+    every failsafe surfaces it. To stay under water it must keep moving."""
 
-    Every number here is a guess that flies the stand-in of tests/bridge_test.py, until #169 has
-    measured HoloOcean's."""
-
-    MAX_SPEED = 2.0
-    MIN_SPEED = 0.7
-    YAW_RATE = 0.105
-    DAMPING = 36.0
-    DRAG = 2.0
-    BUOYANCY = 6.0  # floats it up at about 0.15 m/s
+    MAX_SPEED = 3.0
+    MIN_SPEED = 1.0
+    YAW_RATE = 0.1
+    DAMPING = 31.0
+    DRAG = 0.14
+    BUOYANCY = 4.7
     OFF = (0.0,) * 5
     MAX_THRUST = 100.0
-    MAX_FIN = math.radians(25)  # HoloOcean takes 45 degrees
+    MAX_FIN = math.radians(30)
     SPEED_GAIN = 100.0
-    TURN_GAIN = 1.5  # radians of rudder per radian still to turn
+    TURN_GAIN = 3.0  # radians of rudder per radian still to turn
     TURN_DAMPING = 1.5  # radians of rudder per radian/s already turning
     PITCH_LIMIT = math.radians(20)  # the steepest dive or climb
-    PITCH_PER_METRE = math.radians(10)  # of pitch per metre still to dive
-    TRIM_RATE = math.radians(0.4)  # of pitch per second, per metre off: holds it against BUOYANCY
+    PITCH_PER_METRE = math.radians(7)  # of pitch per metre still to dive
+    TRIM_RATE = math.radians(0.2)  # of pitch per second, per metre off: holds it against BUOYANCY
     TRIM_NEAR = 2.0  # metres off its depth, within which it trims
     TRIM_LIMIT = math.radians(15)
-    PITCH_GAIN = 2.0  # radians of fin per radian of pitch
+    PITCH_GAIN = 4.0  # radians of fin per radian of pitch
     PITCH_DAMPING = 1.5  # radians of fin per radian/s already pitching
 
     def __init__(self, *args, **settings):
@@ -213,27 +210,26 @@ class TorpedoAUV(Vehicle):
         climb = state.depth - aim.depth
         if abs(climb) < self.TRIM_NEAR:
             self.trim = clamp(self.trim + self.TRIM_RATE * climb * step, self.TRIM_LIMIT)
-        nose = clamp(self.PITCH_PER_METRE * climb + self.trim, self.PITCH_LIMIT)
+        sink = self.BUOYANCY / (self.DAMPING * aim.speed)
+        nose = clamp(self.PITCH_PER_METRE * climb + self.trim - sink, self.PITCH_LIMIT)
         up = clamp(self.PITCH_GAIN * (nose - state.pitch) - self.PITCH_DAMPING * pitching,
                    self.MAX_FIN)
-        # Left, top, right, bottom. The signs are a guess too: positive fins lift the nose and
-        # turn clockwise. HoloOcean takes them in degrees.
-        fins = [math.degrees(each) for each in (up, rudder, up, rudder)]
+        fins = [math.degrees(each) for each in (up, rudder, -up, -rudder)]
         return [*fins, clamp(self.surge(aim.speed, ahead), self.MAX_THRUST)]
 
 
 class SurfaceVessel(Vehicle):
-    MAX_SPEED = 2.0
+    MAX_SPEED = 3.0
     MIN_SPEED = 0.0
-    YAW_RATE = 0.17
-    DAMPING = 200.0
-    DRAG = 2.0
+    YAW_RATE = 0.2
+    DAMPING = 667.0
+    DRAG = 2.2
     OFF = (0.0,) * 2
-    MAX_THRUST = 1000.0
-    SPEED_GAIN = 400.0
-    TURN_LIMIT = 0.52
-    TURN_GAIN = 230.0
-    TURN_DAMPING = 200.0
+    MAX_THRUST = 1500.0
+    SPEED_GAIN = 1000.0
+    TURN_LIMIT = 0.56
+    TURN_GAIN = 1800.0
+    TURN_DAMPING = 2400.0
 
     def drive(self, state, aim, ahead, _step):
         turn = clamp(math.remainder(aim.yaw - state.yaw, math.tau), self.TURN_LIMIT)

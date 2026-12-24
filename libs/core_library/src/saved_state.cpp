@@ -1,0 +1,401 @@
+#include "poseidon/core/saved_state.hpp"
+
+#include <chrono>
+#include <exception>
+#include <expected>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <functional>
+#include <istream>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <stop_token>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "poseidon/core/disk.hpp"
+#include "poseidon/core/engine/tree.hpp"
+#include "poseidon/core/saved_progress.hpp"
+
+namespace poseidon {
+namespace {
+constexpr std::chrono::seconds kRetry{1};
+constexpr std::string_view kNoFallback = " none";
+constexpr std::string_view kFallback = " fallback";
+constexpr std::string_view kSlow =
+    "the disk of the 'state' folder does not answer in time. Nothing changed: try again later";
+constexpr std::string_view kUnconfirmed =
+    "not confirmed: the disk of the 'state' folder does not answer in time, and may still do this. "
+    "Do it again later to be sure: twice does no harm";
+
+void refuse_unless(bool same, const std::string& name) {
+  if (!same) {
+    throw NotNow{std::format(
+        "what is saved under '{}' has changed on the disk since this Core started. Start the Core "
+        "again first",
+        name)};
+  }
+}
+
+void write(const std::filesystem::path& file, const std::string& text) {
+  if (text.empty()) {
+    std::filesystem::remove(file);
+  } else {
+    replace(file, text);
+  }
+  sync(file.parent_path());
+}
+
+std::string_view fallback_word(const Mission& mission) {
+  if (mission.phase == Phase::Recovery) {
+    return kFallback;
+  }
+  return mission.wants_fallback ? "" : kNoFallback;
+}
+
+std::string record(const Mission& mission, const Progress* progress) {
+  if (mission.name.empty()) {
+    return "";
+  }
+  return std::format("{} {}{}\n{}", mission.restarts,
+                     Revision{.name = mission.name, .hash = mission.hash}.key(),
+                     fallback_word(mission), progress == nullptr ? "" : to_yaml(*progress));
+}
+
+std::exception_ptr error_of(const std::function<void()>& run) {
+  try {
+    run();
+  } catch (...) {
+    return std::current_exception();
+  }
+  return nullptr;
+}
+}  // namespace
+
+SavedState::SavedState(const std::filesystem::path& folder, Seconds patience,
+                       std::uint64_t bytes_kept_free)
+    : patience_{patience}, files_{folder, bytes_kept_free} {
+  if (folder.empty()) {
+    return;
+  }
+  flying_.file = folder / "interrupted";
+  starts_.file = folder / "starts";
+  read_interrupted();
+  read_names();
+  thread_ = std::jthread{[this](const std::stop_token& ended) { thread_main(ended); }};
+}
+
+void SavedState::read_interrupted() {
+  std::error_code unseen;
+  if (!std::filesystem::exists(flying_.file, unseen)) {
+    return;
+  }
+  std::ifstream left{flying_.file};
+  std::string key;
+  std::getline(left >> interrupted_.restarts >> std::ws, key);
+  if (key.ends_with(kNoFallback)) {
+    key.resize(key.size() - kNoFallback.size());
+    interrupted_.wants_fallback = false;
+  }
+  interrupted_.phase = key.ends_with(kFallback) ? Phase::Recovery : Phase::Mission;
+  if (interrupted_.phase == Phase::Recovery) {
+    key.resize(key.size() - kFallback.size());
+  }
+  const auto mission = left ? revision_of(key) : std::nullopt;
+  if (!mission || interrupted_.restarts < 0 || interrupted_.restarts > kLeftIdle) {
+    interrupted_ = {.phase = Phase::Mission, .name = "unknown"};
+    interrupted_progress_ = std::unexpected{"the record is damaged"};
+  } else {
+    interrupted_.name = mission->name;
+    interrupted_.hash = mission->hash;
+    interrupted_progress_ = std::string{std::istreambuf_iterator<char>{left}, {}};
+    if (interrupted_.hash.empty()) {
+      interrupted_progress_ =
+          std::unexpected{"no saved revision is what flew, as after a live edit"};
+    }
+  }
+  kept_mission_ = interrupted_;
+}
+
+std::expected<Progress, std::string> SavedState::interrupted_progress() const {
+  return interrupted_progress_.and_then(progress_from_yaml);
+}
+
+std::uint64_t SavedState::next_start() const {
+  std::uint64_t last = 0;
+  std::ifstream{starts_.file} >> last;
+  return last + 1;
+}
+
+void SavedState::count_start(std::uint64_t start) {
+  keep(starts_, [start] { return std::format("{}\n", start); });
+}
+
+void SavedState::keep(Mission flying, double uptime, std::shared_ptr<const Progress> progress) {
+  if (uptime > kSteadySeconds && flying.restarts != kLeftIdle) {
+    flying.restarts = 0;
+  }
+  if (flying == kept_mission_ && progress == kept_progress_) {
+    return;
+  }
+  kept_mission_ = flying;
+  kept_progress_ = progress;
+  keep(flying_, [mission = std::move(flying), progress = std::move(progress)] {
+    return record(mission, progress.get());
+  });
+}
+
+void SavedState::keep(Kept& kept, std::function<std::string()> text) {
+  if (kept.file.empty()) {
+    return;
+  }
+  {
+    const std::scoped_lock lock{mutex_};
+    kept.text = std::move(text);
+    ++kept.changes;
+    kept.waiting = kept.waiting.value_or(std::chrono::steady_clock::now());
+  }
+  changed_.notify_all();
+}
+
+bool SavedState::settle(Seconds patience) {
+  Lock lock{mutex_};
+  const bool in_time = changed_.wait_for(
+      lock, patience, [this, last = flying_.changes] { return flying_.tried >= last; });
+  if (!in_time) {
+    flying_.behind = true;
+  }
+  return in_time;
+}
+
+bool SavedState::late(const Kept& kept) const {
+  return kept.waiting && std::chrono::steady_clock::now() - *kept.waiting > patience_;
+}
+
+bool SavedState::behind() {
+  const std::scoped_lock lock{mutex_};
+  return flying_.behind || starts_.behind || late(flying_) || late(starts_);
+}
+
+void SavedState::read_names() {
+  if (files_.has_old_library()) {
+    old_library_ = files_.old_library();
+  }
+  try {
+    names_ = files_.names();
+  } catch (const std::exception& error) {
+    unread_ = std::format(
+        "this Core could not read what is saved when it started, so it changes nothing there. "
+        "Start the Core again first: {}",
+        error.what());
+  }
+}
+
+void SavedState::begin_request() {
+  left_for_request_ = patience_;
+  std::shared_ptr<Job> ended;
+  {
+    const std::scoped_lock lock{mutex_};
+    if (job_ == nullptr || !job_->done) {
+      return;
+    }
+    ended = std::move(job_);
+  }
+  if (!ended->error) {
+    ended->then();
+  }
+}
+
+SavedState::Changing SavedState::changing() {
+  const std::scoped_lock lock{mutex_};
+  return job_ == nullptr ? Changing{} : job_->changes;
+}
+
+std::expected<std::string, std::string> SavedState::revision(const std::string& hash) {
+  if (const auto known = read_.find(hash); known != read_.end()) {
+    return known->second;
+  }
+  const auto text = std::make_shared<std::expected<std::string, std::string>>();
+  ask(kSlow, {.run = [this, hash, text] { *text = files_.revision(hash); },
+              .then =
+                  [this, hash, text] {
+                    if (*text) {
+                      if (read_.size() == kMostRead) {
+                        read_.clear();
+                      }
+                      read_.emplace(hash, **text);
+                    }
+                  },
+              .changes = {}});
+  return *text;
+}
+
+void SavedState::save(const std::string& name, const NameRecord& record,
+                      const std::map<std::string, std::string>& revisions,
+                      std::function<void()> then) {
+  ask(kUnconfirmed, {.run =
+                         [this, name, before = known_as(name), record, revisions] {
+                           refuse_unless(files_.name(name) == before, name);
+                           for (const auto& [hash, text] : revisions) {
+                             files_.write_revision(hash, text);
+                           }
+                           files_.write_name(name, record);
+                         },
+                     .then =
+                         [this, name, record, then = std::move(then)] {
+                           names_.insert_or_assign(name, record);
+                           if (then) {
+                             then();
+                           }
+                         },
+                     .changes = {.name = name, .erased = {}}});
+}
+
+void SavedState::remove(const std::string& name, std::function<void()> then) {
+  ask(kUnconfirmed, {.run =
+                         [this, name, before = known_as(name)] {
+                           refuse_unless(files_.name(name) == before, name);
+                           files_.remove_name(name);
+                         },
+                     .then =
+                         [this, name, then = std::move(then)] {
+                           names_.erase(name);
+                           if (then) {
+                             then();
+                           }
+                         },
+                     .changes = {.name = name, .erased = {}}});
+}
+
+std::vector<SavedFiles::Unneeded> SavedState::unneeded(const std::set<std::string>& needed_digits) {
+  const auto found = std::make_shared<std::vector<SavedFiles::Unneeded>>();
+  ask(kSlow, {.run = [this, needed_digits, found] { *found = files_.unneeded(needed_digits); },
+              .then = [] {},
+              .changes = {}});
+  return *found;
+}
+
+void SavedState::erase(const std::vector<std::string>& hashes,
+                       const std::set<std::string>& needed_digits,
+                       const std::function<void(const std::vector<SavedFiles::Unneeded>&)>& then) {
+  const auto erased = std::make_shared<SavedFiles::Erased>();
+  const auto error = std::make_shared<std::exception_ptr>();
+  ask(kUnconfirmed,
+      {.run = [this, hashes, needed_digits, erased,
+               error] { *error = error_of([&] { files_.erase(hashes, needed_digits, *erased); }); },
+       .then =
+           [this, erased, then] {
+             for (const auto& [name, record] : erased->names) {
+               names_.insert_or_assign(name, record);
+             }
+             read_.clear();
+             then(erased->trees);
+           },
+       .changes = {.name = {}, .erased = {hashes.begin(), hashes.end()}}});
+  if (*error) {
+    std::rethrow_exception(*error);
+  }
+}
+
+std::optional<SavedFiles::Names::mapped_type> SavedState::known_as(const std::string& name) const {
+  if (!unread_.empty()) {
+    throw NotNow{unread_};
+  }
+  const auto known = names_.find(name);
+  return known == names_.end() ? std::nullopt : std::optional{known->second};
+}
+
+void SavedState::ask(std::string_view slow, Job wanted) {
+  const auto start = std::chrono::steady_clock::now();
+  Lock lock{mutex_};
+  if (job_ != nullptr || left_for_request_ <= Seconds::zero()) {
+    throw NotNow{std::string{kSlow}};
+  }
+  const auto job = std::make_shared<Job>(std::move(wanted));
+  job_ = job;
+  changed_.notify_all();
+  changed_.wait_for(lock, left_for_request_, [&job] { return job->done; });
+  left_for_request_ -= std::chrono::steady_clock::now() - start;
+  if (job->begun && !job->done) {
+    throw NotNow{std::string{slow}};
+  }
+  job_.reset();
+  if (!job->begun) {
+    throw NotNow{std::string{kSlow}};
+  }
+  lock.unlock();
+  if (job->error) {
+    std::rethrow_exception(job->error);
+  }
+  job->then();
+}
+
+void SavedState::thread_main(const std::stop_token& ended) {
+  const auto waits = [this] {
+    return flying_.tried != flying_.changes || starts_.tried != starts_.changes ||
+           (job_ != nullptr && !job_->done);
+  };
+  Lock lock{mutex_};
+  while (true) {
+    if (flying_.behind || starts_.behind) {
+      changed_.wait_for(lock, ended, kRetry, waits);
+    } else if (!changed_.wait(lock, ended, waits)) {
+      return;
+    }
+    const bool last = ended.stop_requested();
+    thread_write(lock, flying_);
+    thread_write(lock, starts_);
+    thread_do_job(lock);
+    if (last) {
+      return;
+    }
+  }
+}
+
+void SavedState::thread_write(Lock& lock, Kept& kept) {
+  if (!kept.behind && kept.tried == kept.changes) {
+    return;
+  }
+  const std::function<std::string()> text = kept.text;
+  const std::uint64_t now = kept.changes;
+  lock.unlock();
+  const bool failed = error_of([&] {
+                        std::string next = text();
+                        if (kept.written != next) {
+                          kept.written.reset();
+                          write(kept.file, next);
+                          kept.written = std::move(next);
+                        }
+                      }) != nullptr;
+  lock.lock();
+  const bool more = kept.changes != now;
+  kept.behind = failed || (more && late(kept));
+  kept.waiting = more ? std::optional{std::chrono::steady_clock::now()} : std::nullopt;
+  kept.tried = now;
+  changed_.notify_all();
+}
+
+void SavedState::thread_do_job(Lock& lock) {
+  const std::shared_ptr<Job> job = job_;
+  if (job == nullptr || job->done) {
+    return;
+  }
+  job->begun = true;
+  lock.unlock();
+  std::exception_ptr error = error_of(job->run);
+  lock.lock();
+  job->error = std::move(error);
+  job->done = true;
+  changed_.notify_all();
+}
+
+}  // namespace poseidon

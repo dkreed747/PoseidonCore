@@ -40,12 +40,21 @@ It says                                 Do
                                         ``tree`` line, not by its file's, and the file ends in ``.yaml``.
                                         After ``There is`` are types with a longer name: ``MoveToWaypoint`` is
                                         now ``LocalMoveToWaypoint``, or ``GlobalMoveToWaypoint``
-``no port``, ``is required``            One mistake often gives both: here ``dept`` for ``depth``
+``no port``, ``is required``            One mistake often gives both: here ``levl`` for ``level``.
+                                        ``only`` lists the ports that a mission gives, and counts
+                                        those that use a key by themselves: see :doc:`ports`. Older
+                                        missions have ``depth: 5``, which is now ``level: { depth: 5 }``. In a
+                                        subtree, an input of its own for the depth becomes a
+                                        ``marine.Level``, passed on as ``level: $level``: a number cannot be
+                                        put into ``{ depth: $down }``
+``a 'depth' or an 'altitude'``          A ``level`` is one of the two, not both and not neither. With
+                                        ``poseidon set``, take the old one away: ``'level={altitude: 5,
+                                        depth: ~}'``
+``field 'longitude' is required``       A place in degrees has both, ``latitude`` and ``longitude``
 ``heading``, ``turn_rate``              Were in degrees. They are now ``yaw``, or ``vehicle_yaw`` for a
                                         port, and ``yaw_rate``, in radians: multiply by 0.017453. A plugin
                                         reads ``nav.yaw`` for ``nav.heading``
 ``in radians``                          The number is in degrees: multiply by 0.017453
-``whose 'longitude' is from``           A place in degrees has both, ``latitude`` and ``longitude``
 ``not the float wanted``                Write a number, without a unit, or a key, with its ``$``
 ``which nothing declares``              Check the key's name in :doc:`ports`. The Core also says this when
                                         the platform has no such key
@@ -83,9 +92,11 @@ on:
 ==============================================  ====================================================
 It says                                         Do
 ==============================================  ====================================================
-``input port 'depth' has no value``             The platform does not report the key: :doc:`ports`. For the
+``input port 'position' has no value``          The platform does not report the key: :doc:`ports`. For the
                                                 ``position`` of a ``Global`` node, the platform file has no
                                                 ``geo_origin``
+``heard no 'nav.geo_position' from a robot``    No robot in reach has the role, or it does not share the
+                                                key. The Core's log says who was heard, and with which role
 ``cannot command key 'autopilot.yaw'``          Two nodes give one command at once, and the line names
                                                 both: see ``Parallel`` in :doc:`composites`
 ``the mission ran past its time limit``         It took longer than the platform file's ``max_seconds``.
@@ -97,6 +108,18 @@ It says                                         Do
 ``a depth of 60 m is too deep``                 The line says how deep this vehicle goes: give the
                                                 behavior a ``depth`` of no more. In the simulator it is the
                                                 setting ``max_depth``, 100 if left out
+``an altitude needs 'nav.altitude'``            The seabed is out of the sensor's range, or the platform
+                                                does not measure it. Give a ``depth``, or in the simulator a
+                                                ``seabed``
+``an altitude of 5 m is too low here``          The seabed is deeper than this vehicle can follow: give a
+                                                larger ``altitude``, or a ``depth``
+``a yaw at the target needs a vehicle``         This vehicle must move to turn. Leave the ``yaw`` out
+``the vehicle leaves the target``               A warning. It coasts, or a current carries it, before it has
+                                                turned to its ``yaw``, and it drives back. Give
+                                                ``MoveToWaypoint`` a wider ``radius`` or less ``speed``,
+                                                and a ``Timeout``
+``the water is shallower than an altitude``     A warning. The vehicle drives at the surface, and that counts
+                                                as there. Give a smaller ``altitude``
 ``a speed of 5 m/s is too fast``                A warning. The vehicle drives at its top speed, which the
                                                 line says
 ``the vehicle cannot turn tight enough``        A warning. Give ``Loiter`` a larger ``radius``

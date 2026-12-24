@@ -29,6 +29,9 @@ namespace poseidon {
 // It is a whole number from 1 that no other node of the file has. Leave it out of a node you write:
 // the node gets the next one, and `library/save` writes it in.
 //
+// `role: scout`, beside `tree`, says what the robot is to its team. `fallback: none`, in the same
+// place, says that no fallback tree follows when the mission fails.
+//
 // A port value is a literal, a `$key` reference, or `~` for unbound. A string that starts with
 // `$$` is the literal that starts with `$`. Quote a string that reads as a number or a bool. A
 // whole number is decimal: `010` is ten, and `0x10` is no number.
@@ -80,6 +83,8 @@ std::string name_from_yaml(std::string_view text);
 // their text until compile reads them. What expand made is written with a path as each id, for
 // people to read: from_yaml refuses it.
 std::string to_yaml(const TreeDef& def);
+std::string to_yaml(const Value& value);
+std::expected<Value, std::string> value_from_yaml(std::string_view text);
 
 // What one port is bound to, as a file writes it: `{ x: 10, y: 5 }`, `90s`, `$key`, `~`,
 // and `$$text` for the string `$text`. A literal is held as written. For a client that takes a

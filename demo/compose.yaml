@@ -1,7 +1,7 @@
 # Run from the repository root: docker compose -f demo/compose.yaml up --build
 # Flies mission.yaml in the simulator described by platform.yaml and draws out/track.png. The
 # mission's subtrees come from trees/, mounted as the Core's tree library. Edit any of them and
-# run it again. PLATFORM=fault.yaml flies the same mission with a fault injected. For a surface
+# run it again. PLATFORM=fault.yaml flies the same mission with a small battery. For a surface
 # vehicle: MISSION=surface.yaml PLATFORM=surface-platform.yaml. The image only changes when the Core
 # does.
 services:
