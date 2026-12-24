@@ -1,0 +1,31 @@
+poseidon: 1
+tree: chase
+role: chaser
+root:
+  type: Guard
+  ports: { condition: $autopilot.engaged }
+  children:
+    - type: Sequence
+      children:
+        - type: Timeout
+          ports: { seconds: 600 }
+          children:
+            - type: Retry
+              ports: { times: 1000000 }
+              children:
+                - type: Sequence
+                  children:
+                    - type: Parallel
+                      ports: { successes: 1, failures: 1 }
+                      children:
+                        - type: Retry
+                          ports: { times: 1000000 }
+                          children:
+                            - type: ContactReported
+                              ports: { contact: $peer.scout.detector.contact }
+                        - type: LocalLoiter
+                          ports: { center: { north: 0, east: 0 }, radius: 20, level: { depth: 5 }, speed: 1.2 }
+                    - type: ChaseContact
+                      ports: { contact: $peer.scout.detector.contact, level: { depth: 5 }, speed: 2.5 }
+        - type: LocalMoveToWaypoint
+          ports: { target: { north: 0, east: 0 }, level: { depth: 0 }, speed: 2.5 }

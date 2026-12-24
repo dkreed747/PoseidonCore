@@ -33,6 +33,23 @@ MISSION=surface.yaml PLATFORM=surface-platform.yaml \
 A torpedo-shaped vehicle flies `demo/tag.yaml`: it searches for a vessel that wanders about, chases it until it has
 been within 10 m of it for 3 s, and comes home. Set `MISSION=tag.yaml PLATFORM=tag-platform.yaml` in the same way.
 
+### Scout and tag
+
+```sh
+export DEMO_UID=$(id -u)
+docker compose -f demo/compose.yaml run --rm --build scout-and-tag
+```
+
+Two surface scouts and an underwater chaser look for a vessel that wanders about, each with a Core of its own. A
+scout that sees it stays with it and shares where it is. The chaser circles under water until then, goes after the
+scouts' reports, tags the vessel and comes home. It takes about three minutes, by the clock, and ends with a
+picture in `demo/out/scout-and-tag/track.png`. The missions, the platform files and the script that flies them are in
+`demo/scout-and-tag/`.
+
+![Two scouts find a target, and the chaser goes there and tags it](docs/demo-scout-and-tag.png)
+
+### Live
+
 `demo/live.sh` is `demo/mission.yaml` live: it serves the Core, then flies it from the `poseidon`
 CLI as an operator and a supervisor do. The operator moves a waypoint while the vehicle drives to it.
 The supervisor takes control, the operator's next edit is refused, and their stop still stops.
@@ -252,7 +269,7 @@ has how every type is written.
 | `libs/core_api/` | The API server: Triton over Zenoh, answered on a thread of its own |
 | `libs/triton_zenoh/` | The client's half of the API: discovery, request headers, timeouts, retries |
 | `apps/poseidon-cli/` | `poseidon`, the command-line client |
-| `demo/` | The demo mission, one for a surface vehicle, their subtrees, its fallback tree, its ocean, the missions of the docs site's guide, its first API client in Python and in C++ (`client/`), the plot script and the compose file that runs them |
+| `demo/` | The demo mission, one for a surface vehicle, their subtrees, its fallback tree, its ocean, the missions of the docs site's guide, its first API client in Python and in C++ (`client/`), a team of three (`scout-and-tag/`), the plot script and the compose file that runs them |
 | `docs/site/` | The docs site: Sphinx pages, the Forge reference read from the headers and the API reference read from `triton.proto` |
 | `docker/Dockerfile` | Stages `compiler`, `toolchain`, `licenses`, `build`, `test`, `runtime`, `demo`, `workbench`, `docs` |
 | `deploy/compose.yaml` | Serves the `runtime` image with the plugin and tree library mounts, and runs the CLI against it |

@@ -470,11 +470,12 @@ scout says `role: scout`, and the other one binds a port to its key:
 ports: { contact: $peer.scout.detector.contact }
 ```
 
-- The scout needs a detector, in the simulator [a target to detect](#a-target-to-detect), and both robots need
+- The scout needs a detector, in the simulator [a target to detect](#a-target-to-detect) and in HoloOcean a
+  `detector_range` in [the bridge's world file](#holoocean), and both robots need
   [links to each other](#links-to-other-robots).
 - **The robot that reads it needs no detector, and has to declare the key**, as the type comes from there: one of
   its Ios has `marine::detector()` in its `.telemetry` and never pushes it. `sim` does so without a
-  `target`, and `holoocean` always. If none does, the mission is refused: `needs key 'detector.contact' of another robot, which
+  `target`, and `holoocean` for a vehicle without a `detector_range`. If none does, the mission is refused: `needs key 'detector.contact' of another robot, which
   nothing declares here`.
 - The port is an `In<std::optional<marine::Contact>>`, as for a contact of the robot's own. `sample(ctx).age` is how long
   ago the scout wrote it, the time on the way included.
@@ -486,13 +487,14 @@ ports: { contact: $peer.scout.detector.contact }
 - With several scouts it is the newest report. The `id` is the reporter's own number, so it may change with
   the scout while the vessel is the same.
 - **This is for one target.** Where two scouts see two vessels the port jumps between them, and nothing in the
-  reading says so: in the simulator every target has the `id` 1. Several targets are #175.
+  reading says so: in the simulator and in HoloOcean every target has the `id` 1. Several targets are #175.
 
 ### Going after a contact
 
 `TagContact` works out where a contact is now and says when the vehicle has reached it. It does not drive:
-beside it, a `GlobalMoveToWaypoint` goes to its `place`. This is the chase of `demo/tag.yaml`, in which a torpedo
-searches, tags the target of `demo/tag-platform.yaml` and comes home:
+beside it, a `GlobalMoveToWaypoint` goes to its `place`. `demo/trees/chase_contact.yaml` has the two as the subtree
+`ChaseContact`. In `demo/tag.yaml` a torpedo searches, tags the target of `demo/tag-platform.yaml` with it and
+comes home. Written out, its chase is:
 
 ```yaml
 type: Parallel
@@ -530,6 +532,21 @@ children:
 | 0.5 m/s | 5 m | 5 m | 7 m |
 | 1 m/s | 6 m | 10 m | 15 m |
 | 1.5 m/s | 6 m | 9 m | 43 m |
+
+### Scout and tag
+
+`demo/scout-and-tag/` puts the parts above together: two surface scouts and an underwater chaser, joined by a
+simulated radio, and one target. The missions, and the command that flies them, are in `docs/site/guide/team.rst`.
+
+- **The missions name no robot and no link.** For another scout, copy `scout1.yaml` to `scout3.yaml`, give it an
+  `id`, `name`, `number`, `state` and `geo_origin` of its own, and add it to `scouts` in `fly.sh`. Another link
+  changes only `links`.
+- `fly.sh` serves the Cores, flies them with the CLI and records a track of each robot. It takes copies of the
+  platform files, with `starts` set to now and a `medium` of its own.
+- The chaser has a detector too, and its mission does not read it. It is how the test knows where the target
+  really was at the tag.
+- The scouts do not hear of the tag, so an operator, here the script, stops them (#174).
+- Nothing keeps the scouts apart: both may follow the target at once.
 
 ### Links to other robots
 
@@ -688,3 +705,6 @@ each vehicle's autopilot. How to fly it, its settings and its wire are in its `R
 Its vehicles are a `HoveringAUV`, which can stop and hold, a `SurfaceVessel`, which can stop and
 turn on the spot and has no depth, or a `TorpedoAUV`, which steers only while it moves:
 see "How the behaviors steer".
+
+A `target` in the bridge's world file is one vessel for every Core in that world. Each vehicle with a
+`detector_range` there reports it on `detector.contact`, as the simulator does.
