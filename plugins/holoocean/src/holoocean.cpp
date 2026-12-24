@@ -31,16 +31,11 @@ using marine::GeoPosition2D;
 using poseidon::Value;
 using Clock = std::chrono::steady_clock;
 
-constexpr std::string_view kWireVersion{"v2"};
+constexpr std::string_view kWireVersion{"v3"};
 constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
 constexpr std::chrono::seconds kLost{1};         // without telemetry before the adapter says so
-// What the bridge's HoveringAUV can do. It turns on the spot, at up to 0.42 radians/s.
+// HoloOcean lets a vehicle go as deep as the water is, so this is a choice, the simulator's.
 constexpr double kMaxDepth = 100;
-constexpr marine::PlatformSpec kSpec{.type = marine::VehicleType::Underwater,
-                                     .min_speed = 0,
-                                     .max_speed = 2,
-                                     .yaw_rate = 0.35,
-                                     .max_depth = kMaxDepth};
 
 // What the bridge is told to do. As made it is what is safe while nobody commands: stop, surface,
 // payload off, and hold the yaw, which is what the bridge does with one that is no number.
@@ -140,7 +135,6 @@ class HoloOcean final : public poseidon::Io {
         bridge_{std::format("{}:{}", address.host, address.port)},
         socket_{address} {
     std::cerr << std::format("holoocean: flying {} through the bridge at {}\n", vehicle_, bridge_);
-    ingest_->push("platform.spec", kSpec);
     listener_ = std::jthread{[this](const std::stop_token& stop) { listen(stop); }};
   }
 
@@ -199,8 +193,11 @@ class HoloOcean final : public poseidon::Io {
     bool engaged = false;
     bool payload = false;
     bool connected = false;
+    marine::PlatformSpec spec{.type = marine::VehicleType::Underwater, .max_depth = kMaxDepth};
+    marine::Velocity2D current;
     text >> wire >> position.north >> position.east >> depth >> yaw >> speed >> engaged >>
-        battery >> payload >> connected;
+        battery >> payload >> connected >> spec.min_speed >> spec.max_speed >> spec.yaw_rate >>
+        current.north >> current.east;
     if (!text || wire != kWireVersion) {
       return false;
     }
@@ -215,6 +212,8 @@ class HoloOcean final : public poseidon::Io {
     ingest_->push("engineering.battery", battery);
     ingest_->push("payload.active", payload);
     ingest_->push("comms.connected", connected);
+    ingest_->push("platform.spec", spec);
+    ingest_->push("nav.current", current);
     return true;
   }
 

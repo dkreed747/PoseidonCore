@@ -12,10 +12,11 @@ import socket
 import sys
 import threading
 
-from vehicle import MAX_SPEED, Setpoints, State, Vehicle, felt
+from vehicle import KINDS, Setpoints, State
 
-WIRE_VERSION = "v2"
+WIRE_VERSION = "v3"
 TICKS = 30  # per second, of the world and of the autopilots
+DEFAULT_KIND = "HoveringAUV"
 LOADS = ("hotel_w", "payload_w", "propulsion_w")
 BATTERY = ("battery", "battery_wh", *LOADS)  # a vehicle's settings, named as in the simulator
 
@@ -72,7 +73,9 @@ class Link:
         text = (f"{WIRE_VERSION} {state.north:.3f} {state.east:.3f} {state.depth:.3f} "
                 f"{state.yaw:.6f} "
                 f"{math.hypot(state.v_north, state.v_east):.3f} {vehicle.engaged:d} "
-                f"{vehicle.battery:.6f} {vehicle.payload:d} {vehicle.connected:d}")
+                f"{vehicle.battery:.6f} {vehicle.payload:d} {vehicle.connected:d} "
+                f"{vehicle.MIN_SPEED} {vehicle.MAX_SPEED} {vehicle.YAW_RATE} "
+                f"{vehicle.current[0]} {vehicle.current[1]}")
         with contextlib.suppress(OSError):  # the Core is gone, or the network is full
             self.socket.sendto(text.encode("ascii"), self.cores[name])
 
@@ -92,8 +95,7 @@ def check(world):
     need(isinstance(world, dict) and needed <= world.keys() <= needed | {"current"},
          "needs 'world', 'port', 'origin' and 'vehicles', and may have 'current', only these")
     current = world.get("current", [0, 0])
-    need(numbers(current, 2) and math.hypot(*current) <= MAX_SPEED,
-         f"'current' must be [north, east], at most {MAX_SPEED} m/s")
+    need(numbers(current, 2), "'current' must be [north, east]")
     need(isinstance(world["world"], str), "'world' must be a name")
     need(type(world["port"]) is int and 0 < world["port"] < 65536, "'port' must be 1 to 65535")
     need(numbers(world["origin"], 2), "'origin' must be [x, y]")
@@ -102,9 +104,15 @@ def check(world):
         need(name.isascii() and name.split() == [name], f"{name!r} must be one ASCII word")
         need(isinstance(settings, dict) and numbers(settings.get("start"), 3),
              f"{name} needs 'start': [north, east, depth]")
+        need(settings.get("kind", DEFAULT_KIND) in (*KINDS,),
+             f"{name}: 'kind' must be {' or '.join(KINDS)}")
+        kind = KINDS[settings.get("kind", DEFAULT_KIND)]
+        need(math.hypot(*current) <= kind.MAX_CURRENT,
+             f"{name}: a {kind.__name__} takes a 'current' of at most {kind.MAX_CURRENT} m/s")
         for key, value in settings.items():
-            need(key in ("start", "yaw", *BATTERY), f"{name} has an unknown '{key}'")
-            need(key == "start" or numbers([value], 1), f"{name}: '{key}' must be a number")
+            need(key in ("start", "kind", "yaw", *BATTERY), f"{name} has an unknown '{key}'")
+            need(key in ("start", "kind") or numbers([value], 1),
+                 f"{name}: '{key}' must be a number")
         need(abs(settings.get("yaw", 0)) <= math.tau,
              f"{name}: 'yaw' must be in radians, from -2 pi to 2 pi")
         need(0 <= settings.get("battery", 1) <= 1, f"{name}: 'battery' must be 0 to 1")
@@ -118,12 +126,14 @@ def state_of(dynamics, origin):
     in degrees, counterclockwise."""
     vx, vy, vz, x, y, z = (float(each) for each in dynamics[3:9])
     return State(north=x - origin[0], east=origin[1] - y, depth=-z,
-                 yaw=-math.radians(float(dynamics[17])) % math.tau, v_north=vx, v_east=-vy, v_down=-vz,
-                 yaw_rate=-float(dynamics[14]))
+                 yaw=-math.radians(float(dynamics[17])) % math.tau,
+                 v_north=vx, v_east=-vy, v_down=-vz,
+                 yaw_rate=-float(dynamics[14]),
+                 pitch=math.radians(float(dynamics[16])))
 
 
 def scenario_of(world):
-    """The HoloOcean scenario for a world file: a HoveringAUV per vehicle, on its thrusters."""
+    """The HoloOcean scenario for a world file: an agent per vehicle, on its thrusters and fins."""
     origin = world["origin"]
     return {
         "name": "poseidon",
@@ -135,7 +145,7 @@ def scenario_of(world):
         "agents": [
             {
                 "agent_name": name,
-                "agent_type": "HoveringAUV",
+                "agent_type": vehicle.get("kind", DEFAULT_KIND),
                 "control_scheme": 0,
                 "location": [origin[0] + vehicle["start"][0], origin[1] - vehicle["start"][1],
                              -vehicle["start"][2]],
@@ -172,11 +182,11 @@ def run(env, world, link, track=None):
             sensors = full[name] if len(vehicles) > 1 else full
             state = state_of(sensors["DynamicsSensor"], world["origin"])
             if not all(map(math.isfinite, dataclasses.astuple(state))):
-                env.act(name, [0.0] * 8)  # lost: it drifts, and its Core hears nothing
+                env.act(name, list(vehicle.OFF))  # lost: it drifts, and its Core hears nothing
                 continue
             env.act(name, vehicle.update(state, 1 / TICKS))
-            north, east = felt(vehicle.current, (state.v_north, state.v_east))
-            env.set_ocean_currents(name, [north, -east, 0])
+            north, east, up = vehicle.felt(state)
+            env.set_ocean_currents(name, [north, -east, up])
             link.send(name, state)
             if track and tick % TICKS == 0:
                 print(tick // TICKS, name, f"{state.north:.2f}", f"{state.east:.2f}",
@@ -186,8 +196,8 @@ def run(env, world, link, track=None):
 
 def vehicles_of(world):
     """The platform of each vehicle in a world file."""
-    return {name: Vehicle(world.get("current", (0, 0)),
-                          **{key: each[key] for key in BATTERY if key in each})
+    return {name: KINDS[each.get("kind", DEFAULT_KIND)](
+                world.get("current", (0, 0)), **{key: each[key] for key in BATTERY if key in each})
             for name, each in world["vehicles"].items()}
 
 

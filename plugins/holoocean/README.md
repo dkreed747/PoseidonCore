@@ -36,6 +36,14 @@ Commands then reach both with `CLIENT=team.json5` in front, and name a Core:
 `poseidon --core auv2 take`, then `poseidon --core auv2 start demo`. Stop both with `--profile team down`: a plain `down` leaves the
 second one flying. Nothing keeps the two apart: send them to different places.
 
+For a torpedo, give step 2 `torpedo.json` in place of `world.json`. The other steps are the same. The
+demo then looks different, because its areas are tight for a vehicle that needs 10 m to turn:
+
+- The drift at 5 m goes far outside its 10 m area, up to 37 m from the center on the stand-in ocean.
+  Its propeller stops, it floats up, and it drives down and back in a wide turn.
+- The loiter flies 13 to 20 m from its center and not 12, and reports one fault: `the vehicle cannot turn
+  tight enough for this circle in this current: make it wider`.
+
 To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second.
 It does not say which behavior ran, so `demo/plot.py` cannot draw it.
 
@@ -58,8 +66,16 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `world` | A world of HoloOcean's `Ocean` package, such as `OpenWater` |
 | `port` | The UDP port. The bridge listens on this machine only |
 | `origin` | HoloOcean's `[x, y]` of the local frame's zero. HoloOcean's x is north |
-| `current` | The water's, `[north, east]` in m/s, at most 2. Optional, none by default. The demo's is set |
-| `vehicles` | By name: `start`, and if you like `yaw`, radians clockwise from true north, and the battery's settings below |
+| `current` | The water's, `[north, east]` in m/s, at most what each `kind` takes, below. Optional, none by default. The demo's is set |
+| `vehicles` | By name: `start`, and if you like `kind`, below, `yaw`, radians clockwise from true north, and the battery's settings below |
+
+| `kind` | Can | Cannot |
+| --- | --- | --- |
+| `HoveringAUV`, the default | Stop, and turn and dive on the spot. At most 2 m/s, in a current of at most 2 m/s | |
+| `TorpedoAUV` | Fly between 1 and 3 m/s, and turn at 0.1 radians/s, a circle of 10 m at its slowest, in a current of at most 0.4 m/s. In a stronger one it lost its depth on the stand-in ocean. A lower speed above 0 is flown at 1 | Stop and hold. At speed 0 its propeller is off: it floats up at about 0.15 m/s until its mast is out, drifts, and does not steer. To stay under water it must keep moving. A turn against the current is slower: 0.045 radians/s at 1 m/s in the demo's current, on the stand-in ocean. In that current `Loiter` asks for a `radius` of 17 m or more |
+
+`torpedo.json` is `world.json` with a torpedo. It has flown only on the tests' stand-in ocean,
+which moves as HoloOcean's torpedo was measured to (#169).
 
 A vehicle's battery takes the simulator's settings, with the same names and defaults, such as
 `"auv1": { "start": [0, 0, 1], "battery_wh": 1000, "payload_w": 60 }`:
@@ -74,35 +90,38 @@ A vehicle's battery takes the simulator's settings, with the same names and defa
 
 `bridge/vehicle.py` is what a real vehicle's frontseat would be. It has the last word:
 
-- It turns yaw, speed and depth into the thrust of HoloOcean's `HoveringAUV`, at most 2 m/s.
+- It turns yaw, speed and depth into the thrust and the fins of HoloOcean's vehicle.
 - No word from the Core for 1 s: it stops, surfaces and turns the payload off. It follows again
   when the Core is back.
 - A flat battery: the same, and `autopilot.engaged` is false for good.
 - The platform stop: type `stop` where the bridge runs, or `stop auv1` for one vehicle. The same as
   a flat battery: no Core can undo it, and only a new start of the bridge flies again.
   `poseidon stop` is milder: it ends the mission, and the Core takes the next one.
+- A torpedo surfaces without power: its propeller stops and it floats up, 10 m in about a minute.
 - A vehicle follows one Core. Another is ignored until the first has been silent for 1 s.
 
 ## The wire
 
 One text datagram each way, fields separated by spaces, with the whole state: the next one
 replaces a lost one, and either half can restart at any time. The first word is the wire's version,
-`v2`. A half of another version is not understood: the bridge says that it refused a command, and the
+`v3`. A half of another version is not understood: the bridge says that it refused a command, and the
 Core that it hears no telemetry. Build the adapter from the checkout that the bridge runs from. Yaw is
 in radians, clockwise from true north.
 
 | | Fields | When |
 | --- | --- | --- |
-| Core to bridge | `v2`, vehicle, yaw, speed, depth, payload `0` or `1` | Every tick |
-| Bridge to Core | `v2`, north, east, depth, yaw, speed, engaged, battery, payload, connected | Every tick of the world, 30 Hz |
+| Core to bridge | `v3`, vehicle, yaw, speed, depth, payload `0` or `1` | Every tick |
+| Bridge to Core | `v3`, north, east, depth, yaw, speed, engaged, battery, payload, connected, slowest and top speed, yaw rate in radians/s, the current's north and east | Every tick of the world, 30 Hz |
 
-While nobody commands, the adapter sends what is safe: `v2 auv1 nan 0 0 0`. That is stop, surface and
+While nobody commands, the adapter sends what is safe: `v3 auv1 nan 0 0 0`. That is stop, surface and
 payload off, and `nan` holds the yaw. Each field is so on its own, and a setpoint that is not a
 number counts as not commanded.
 
-The bridge does not say how its vehicle turns, nor the current (#221). So the Io reports the
-`HoveringAUV`'s `platform.spec` itself, and no `nav.current` or `nav.altitude`. Its `max_depth` of 100 m is the Io's own
-choice, the simulator's: HoloOcean has no limit. No deeper setpoint reaches the bridge.
+The Io adds the `max_depth` of `platform.spec`, 100 m. That is its own choice, the simulator's:
+HoloOcean has no limit. No deeper setpoint reaches the bridge. It never reports `nav.altitude`.
 
 HoloOcean has no battery or radio: the bridge stands in with the simulator's. Its own current hardly
-moves a vehicle, so the bridge asks it for a stronger one: `felt()` in `bridge/vehicle.py`.
+moves a vehicle, so the bridge asks it for a stronger one: `Vehicle.felt()` in `bridge/vehicle.py`.
+HoloOcean's torpedo neither floats nor sinks by itself, so the same current also floats it up:
+`BUOYANCY` in `TorpedoAUV`. To drift a torpedo at 0.27 m/s the bridge asks for about 7.7 m/s, and
+that turns a moving torpedo down-current. The autopilot steers against it.

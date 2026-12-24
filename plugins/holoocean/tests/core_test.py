@@ -1,4 +1,5 @@
 """Flies the real Core, with the real adapter, through the bridge on the stand-in ocean."""
+import json
 import math
 import os
 import pathlib
@@ -25,7 +26,16 @@ root:
 
 class CoreTest(unittest.TestCase):
     def test_brings_the_vehicle_home_after_a_restart(self):
-        world = bridge_test.world_of(auv1={"start": [8, 0, 3]})
+        self.comes_home(bridge_test.world_of(auv1={"start": [8, 0, 3]}))
+
+    def test_a_torpedo_reaches_a_waypoint_behind_it_in_the_demos_current(self):
+        torpedo = json.loads((pathlib.Path(bridge.__file__).parent / "torpedo.json").read_text())
+        self.comes_home({**bridge_test.world_of(
+            auv1={**torpedo["vehicles"]["auv1"], "start": [20, 0, 3], "yaw": 0}),
+            "current": torpedo["current"]})
+
+    def comes_home(self, world):
+        """Restarts a Core that was flying the world's auv1. Its fallback tree flies home."""
         link = bridge.Link(bridge.vehicles_of(world), 0)
         self.addCleanup(link.socket.close)
         folder = tempfile.TemporaryDirectory()
@@ -43,12 +53,12 @@ class CoreTest(unittest.TestCase):
             "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1,"
             " fallback: fallback.yaml, state: . }\n"
             f"holoocean: {{ host: 127.0.0.1, port: {link.socket.getsockname()[1]} }}\n")
-        ocean = bridge_test.FakeOcean(bridge.scenario_of(world), seconds=60)
+        ocean = bridge_test.FakeOcean(bridge.scenario_of(world), seconds=90)
         body = ocean.bodies["auv1"]
 
         def pace():  # a Core flies by the clock
             time.sleep(bridge_test.STEP)
-            if math.hypot(body[0] - 100, body[1] - 50) < 3:
+            if math.hypot(body[0] - 100, body[1] - 50) < 2 and -body[2] < 1:
                 raise bridge_test.Done
 
         ocean.each_tick = pace
