@@ -1536,15 +1536,35 @@ TEST_F(RestartTest, FliesTheFallbackTreeWhenTheEditsCouldNotBeSaved) {
   std::filesystem::remove_all(revisions);
   std::ofstream{revisions} << "no folder";
   EXPECT_TRUE(edit(library_id("route"), {set("3", target(14))}, 1).live());
-  EXPECT_EQ(recorded(), "0 route");
+  EXPECT_EQ(recorded(), "0 route edited " + newest("route").substr(6));
   EXPECT_GT(
       state_where([](const msg::Summary& last) { return last.fault_count() > 0; }).fault_count(),
       0);
   EXPECT_TRUE(restart(core).fallback_active());
   EXPECT_EQ(note(),
-            "a restart of the Core interrupted mission 'route': what flew was edited, and the "
-            "edits were not saved, and the fallback tree took over");
-  EXPECT_EQ(recorded(), "0 route fallback");
+            "a restart of the Core interrupted mission 'route', edited since its save: its edits "
+            "could not be saved, and the fallback tree took over. A start flies it without its "
+            "edits");
+  EXPECT_EQ(recorded(), "0 route edited " + newest("route").substr(6) + " fallback");
+}
+
+TEST_F(RestartTest, SaysWhileItWaitsIfAStartFliesTheEdits) {
+  const std::uint32_t route = library_id("route");
+  fly();
+  EXPECT_TRUE(edit(route, {set("3", target(400))}, 1).live());
+  const auto flying = tree(route);
+  restart_having_last_flown(core, seconds_ago(47 * 60));
+  const std::string with_edits =
+      std::format(". `poseidon start {}` flies it with its edits", route);
+  EXPECT_TRUE(note().ends_with(with_edits)) << note();
+  restart(*next_core);
+  EXPECT_TRUE(note().ends_with(with_edits)) << note();
+  EXPECT_EQ(tree(route), flying);
+
+  std::filesystem::remove(API_DIR "/state/revisions/" + recorded().substr(8, 64) + ".yaml");
+  restart(*next_core);
+  EXPECT_TRUE(note().ends_with(". A start flies it without its edits")) << note();
+  EXPECT_EQ(tree(route).first, 1);
 }
 
 TEST_F(RestartTest, FliesTheFallbackTreeWhenTheProgressOnRecordIsDamaged) {

@@ -57,8 +57,10 @@ class Trees {
                                                  const Arguments& arguments) const;
   [[nodiscard]] std::expected<Tree, std::vector<std::string>> fly(const Draft& mission,
                                                                   const Arguments& arguments) const;
-  std::expected<Start, std::string> interrupted(const Mission& left,
-                                                const std::expected<Progress, std::string>& from);
+  std::expected<std::uint32_t, std::string> take_up(const Mission& left);
+  std::expected<Start, std::string> interrupted(
+      const std::expected<std::uint32_t, std::string>& left,
+      const std::expected<Progress, std::string>& from);
   void started(Arguments arguments) { started_ = std::move(arguments); }
   void keep(std::uint32_t library_id, Draft draft);
 

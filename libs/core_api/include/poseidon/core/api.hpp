@@ -34,6 +34,7 @@ class Api {
   ~Api();
 
   std::string resume(Engine& engine, const Progress& from, int restarts);
+  [[nodiscard]] const std::expected<std::uint32_t, std::string>& flew() const;
   void set_restart_note(std::string note);
   void apply(Engine& engine);
   [[nodiscard]] const std::string& holder() const;

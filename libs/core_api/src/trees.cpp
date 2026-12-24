@@ -324,7 +324,7 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
                     "drop the edits of one that is not flying, save its file again: library/get "
                     "has it. That also makes it the newest of its name. To delete its name "
                     "drops them too, and a restart of the Core those of all but the mission that "
-                    "flew",
+                    "is flying then",
                     most, edited()));
     return std::nullopt;
   }
@@ -360,8 +360,11 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
   }
   next.def = std::move(file->def);
   next.hash = file->revision.hash;
-  next.edits = std::make_shared<const Edits>(Edits{
-      .saved_hash = saved_[request.library_id() - 1].tree.hash, .file = std::move(file->file)});
+  const std::string& saved_hash = saved_[request.library_id() - 1].tree.hash;
+  next.edits = next.hash == saved_hash
+                   ? nullptr
+                   : std::make_shared<const Edits>(
+                         Edits{.saved_hash = saved_hash, .file = std::move(file->file)});
   auto tree = request.library_id() == flying ? fly(next, started_) : Tree{};
   if (!tree) {
     return rejected(reply, tree.error());
@@ -437,44 +440,51 @@ std::expected<Tree, std::vector<std::string>> Trees::fly(const Draft& mission,
       });
 }
 
-std::expected<Start, std::string> Trees::interrupted(
-    const Mission& left, const std::expected<Progress, std::string>& from) {
+std::expected<std::uint32_t, std::string> Trees::take_up(const Mission& left) {
   try {
     const Revision flew{.name = left.name, .hash = left.hash};
     const Revision saved{.name = left.name,
                          .hash = left.edits ? left.edits->saved_hash : left.hash};
     const auto known = ids_.find(saved.key());
-    std::string why = from ? "" : from.error();
     if (known == ids_.end()) {
-      return std::unexpected{why.empty() ? "the revision that flew is not saved any more" : why};
+      return std::unexpected{"the revision that flew is not saved any more"};
     }
     if (left.edits) {
-      if (auto edited = as_saved(flew)) {
-        edited->revision = saved_[known->second - 1].last + 1;
-        edited->edits = left.edits;
-        keep(known->second, *std::move(edited));
-      } else if (why.empty()) {
-        why = edited.error().front();
+      auto edited = as_saved(flew);
+      if (!edited) {
+        return std::unexpected{edited.error().front()};
       }
+      edited->revision = saved_[known->second - 1].last + 1;
+      edited->edits = left.edits;
+      keep(known->second, *std::move(edited));
     }
-    if (!why.empty()) {
-      return std::unexpected{why};
-    }
-    const Arguments& arguments = from->arguments;
+    return known->second;
+  } catch (const std::exception& error) {
+    return std::unexpected{std::string{error.what()}};
+  }
+}
+
+std::expected<Start, std::string> Trees::interrupted(
+    const std::expected<std::uint32_t, std::string>& left,
+    const std::expected<Progress, std::string>& from) {
+  if (!from || !left) {
+    return std::unexpected{from ? left.error() : from.error()};
+  }
+  try {
     msg::ReplyHeader refusal;
-    const auto made = draft(known->second, refusal);
+    const auto made = draft(*left, refusal);
     if (!made) {
       return std::unexpected{refusal.message()};
     }
-    auto tree = fly(*made, arguments);
+    auto tree = fly(*made, from->arguments);
     if (!tree) {
       return std::unexpected{tree.error().front()};
     }
-    started(arguments);
-    return Start{.library_id = known->second,
+    started(from->arguments);
+    return Start{.library_id = *left,
                  .revision = made->revision,
                  .tree = *std::move(tree),
-                 .arguments = show(known->second, arguments)};
+                 .arguments = show(*left, from->arguments)};
   } catch (const std::exception& error) {
     return std::unexpected{std::string{error.what()}};
   }

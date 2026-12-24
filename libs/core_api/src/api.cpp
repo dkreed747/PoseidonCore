@@ -173,7 +173,8 @@ struct ApiSide {
         library{&library},
         trees{nodes, library},
         values{nodes, about.boot()},
-        interrupted{trees.interrupted(left, left_at)},
+        flew{trees.take_up(left)},
+        interrupted{trees.interrupted(flew, left_at)},
         authority{std::move(roster)},
         exchange{std::move(meeting)},
         recorded{std::move(on_record)},
@@ -557,6 +558,7 @@ struct ApiSide {
   MissionLibrary* library;
   api::Trees trees;
   api::Values values;
+  const std::expected<std::uint32_t, std::string> flew;
   std::expected<api::Start, std::string> interrupted;
   Authority authority;
   api::Handoff announced{.holder = {}, .lease = msg::LEASE_UNHELD};
@@ -616,6 +618,8 @@ std::string Api::resume(Engine& engine, const Progress& from, int restarts) {
     return error.what();
   }
 }
+
+const std::expected<std::uint32_t, std::string>& Api::flew() const { return state_->api.flew; }
 
 void Api::set_restart_note(std::string note) {
   state_->tick.flight.set_restart_note(std::move(note));

@@ -151,7 +151,7 @@ void SavedState::read_interrupted() {
     interrupted_progress_ = std::unexpected{"the record is damaged"};
     last_seen_ = std::unexpected{"the record is damaged"};
   } else if (interrupted_ = *mission; interrupted_.hash.empty()) {
-    interrupted_progress_ = std::unexpected{"what flew was edited, and the edits were not saved"};
+    interrupted_progress_ = std::unexpected{"its edits could not be saved"};
   } else {
     interrupted_progress_ = std::string{std::istreambuf_iterator<char>{left}, {}};
   }
@@ -174,7 +174,7 @@ std::uint64_t SavedState::next_start() const {
 }
 
 void SavedState::count_start(std::uint64_t start) {
-  keep(starts_, [start] { return Text{.says = std::format("{}\n", start)}; });
+  keep(starts_, [start] { return Text{.text = std::format("{}\n", start)}; });
 }
 
 void SavedState::keep(Mission flying, double uptime, std::shared_ptr<const Progress> progress) {
@@ -196,22 +196,21 @@ void SavedState::keep(Mission flying, double uptime, std::shared_ptr<const Progr
       }
     });
     if (unsaved == nullptr) {
-      return Text{.says = record(mission, progress.get())};
+      return Text{.text = record(mission, progress.get())};
     }
     Mission without = mission;
     without.hash.clear();
-    without.edits.reset();
-    return Text{.says = record(without, nullptr), .lacks = unsaved};
+    return Text{.text = record(without, nullptr), .unsaved_edits = unsaved};
   });
 }
 
-void SavedState::keep(Kept& kept, std::function<Text()> text) {
+void SavedState::keep(Kept& kept, std::function<Text()> make) {
   if (kept.file.empty()) {
     return;
   }
   {
     const std::scoped_lock lock{mutex_};
-    kept.text = std::move(text);
+    kept.make = std::move(make);
     ++kept.changes;
     kept.waiting = kept.waiting.value_or(std::chrono::steady_clock::now());
   }
@@ -416,18 +415,18 @@ void SavedState::thread_write(Lock& lock, Kept& kept) {
   if (!kept.behind && kept.tried == kept.changes) {
     return;
   }
-  const std::function<Text()> text = kept.text;
+  const std::function<Text()> make = kept.make;
   const std::uint64_t now = kept.changes;
   lock.unlock();
   const bool failed = error_of([&] {
-                        Text next = text();
-                        if (kept.written != next.says) {
+                        Text next = make();
+                        if (kept.written != next.text) {
                           kept.written.reset();
-                          write(kept.file, next.says);
-                          kept.written = std::move(next.says);
+                          write(kept.file, next.text);
+                          kept.written = std::move(next.text);
                         }
-                        if (next.lacks) {
-                          std::rethrow_exception(next.lacks);
+                        if (next.unsaved_edits) {
+                          std::rethrow_exception(next.unsaved_edits);
                         }
                       }) != nullptr;
   lock.lock();

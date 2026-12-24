@@ -275,15 +275,16 @@ vehicle is a part of the Core and begins there again.
 A mission you changed with ``set`` goes on with the change, and ``state`` says ``edited since its save``. If
 the Core could not write the change to its disk, the fallback tree flies instead, which tries to bring the
 vehicle home, and ``state`` says why. After a mission with ``fallback: none`` nothing flies then, and the Core
-stays idle.
+stays idle. Where the mission does not go on, ``state`` also says if a ``start`` flies it with the change.
 
 ===========================================  ===================================================
 After a restart                              You find
 ===========================================  ===================================================
 Every revision you saved                     Kept
 A change by ``set`` to the mission that      Kept, and the next ``start`` of that mission flies it too
-flew
-A change by ``set`` to any other mission     Gone, unless you saved it
+was flying
+A change by ``set`` to any other mission,    Gone, unless you saved it
+also to one that had ended
 The mission that flew                        Running, at the leg it was on. Idle if last seen
                                              flying over 5 minutes ago
 Who held control                             Nobody. Take it again before you command

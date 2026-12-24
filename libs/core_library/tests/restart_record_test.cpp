@@ -145,8 +145,9 @@ TEST_F(EditedRecordTest, NamesNoRevisionWhileTheEditsCannotBeSavedAndThenDoes) {
   record.keep(flown.front(), 0, progress);
   record.settle(1min);
   EXPECT_TRUE(record.behind());
-  EXPECT_EQ(text(), "0 route\n");
-  EXPECT_EQ(why_no_progress(), "what flew was edited, and the edits were not saved");
+  EXPECT_EQ(text(), std::format("0 route edited {}\n", hex(edits->saved_hash)));
+  EXPECT_NE(found().edits, nullptr);
+  EXPECT_EQ(why_no_progress(), "its edits could not be saved");
   std::filesystem::remove(folder / "revisions");
   for (int tries = 0; tries < 1000 && record.behind(); ++tries) {
     std::this_thread::sleep_for(10ms);
@@ -207,7 +208,7 @@ TEST_F(RestartRecordTest, SaysHowFarTheMissionThatFliesHasCome) {
 TEST_F(RestartRecordTest, SaysWhyThereIsNoProgressToGoOnFrom) {
   EXPECT_EQ(why_no_progress(), "no mission was interrupted");
   std::ofstream{file} << "0 route\n";
-  EXPECT_EQ(why_no_progress(), "what flew was edited, and the edits were not saved");
+  EXPECT_EQ(why_no_progress(), "its edits could not be saved");
   std::ofstream{file} << "nonsense\n";
   EXPECT_EQ(why_no_progress(), "the record is damaged");
   EXPECT_EQ(why_no_age(), "the record is damaged");

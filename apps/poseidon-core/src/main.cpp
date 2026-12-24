@@ -566,7 +566,8 @@ class Restart {
       : engine_{&engine}, api_{&api}, state_{&state}, settle_{std::move(settle)} {}
 
   Mission stay_idle(Mission left, const std::string& why) {
-    report(left, why + ". The Core stays idle. Start a mission to fly again");
+    report(left,
+           why + ". The Core stays idle. Start a mission to fly again" + what_a_start_flies(left));
     left.restarts = SavedState::kLeftIdle;
     left.phase = Phase::Mission;
     return left;
@@ -601,7 +602,8 @@ class Restart {
       return stay_idle(left, before + error.what());
     }
     report(left, before + "the fallback tree took over" +
-                     held_for(engine_->telemetry_waited_for()) + uncounted);
+                     held_for(engine_->telemetry_waited_for()) + uncounted +
+                     what_a_start_flies(left));
     return {};
   }
 
@@ -621,6 +623,15 @@ class Restart {
     return counts(left, std::make_shared<const Progress>(*from))
                ? api_->resume(*engine_, *from, left.restarts)
                : "what is on record may be old";
+  }
+
+  [[nodiscard]] std::string what_a_start_flies(const Mission& left) const {
+    if (!left.edits) {
+      return "";
+    }
+    const auto& mission = api_->flew();
+    return mission ? std::format(". `poseidon start {}` flies it with its edits", *mission)
+                   : ". A start flies it without its edits";
   }
 
   void report(const Mission& left, const std::string& next) {

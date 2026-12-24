@@ -215,7 +215,9 @@ TEST_F(TreesTest, AMissionFliesAsItsRevisionUnlessItIsEdited) {
   EXPECT_EQ(flies_as(), edit->tree.hash);
   EXPECT_EQ(library.list().size(), 1);
 
-  EXPECT_EQ(change({"3"}, 0, "").value_or(api::Trees::Edit{}).tree.hash, library.list()[0].hash);
+  const auto back = change({"3"}, 0, "").value_or(api::Trees::Edit{}).tree;
+  EXPECT_EQ(back.hash, library.list()[0].hash);
+  EXPECT_EQ(back.edits, nullptr);
 }
 
 struct InterruptedTest : TreesTest {
@@ -247,7 +249,7 @@ TEST_F(InterruptedTest, GoesOnAsItWasEditedUnderTheNumberOfTheMissionThatWasEdit
   save("tree: route\nroot: { type: Leg }\n", mission);
 
   Next next{*this};
-  const auto start = next.trees.interrupted(left, Progress{});
+  const auto start = next.trees.interrupted(next.trees.take_up(left), Progress{});
   ASSERT_TRUE(start.has_value()) << start.error_or("");
   EXPECT_EQ(start->tree.nodes.size(), 3);
   EXPECT_EQ(start->tree.hash, edit.tree.hash);
@@ -262,7 +264,8 @@ TEST_F(InterruptedTest, GoesOnAsItWasEditedUnderTheNumberOfTheMissionThatWasEdit
 TEST_F(InterruptedTest, TheEditsAreThereForTheNextStartWhereTheMissionDoesNotGoOn) {
   const api::Trees::Edit edit = edit_in_flight();
   Next next{*this};
-  const auto start = next.trees.interrupted(left_by(edit), std::unexpected{"no progress"});
+  const auto start =
+      next.trees.interrupted(next.trees.take_up(left_by(edit)), std::unexpected{"no progress"});
   EXPECT_EQ(start.error_or(""), "no progress");
   msg::ReplyHeader refusal;
   EXPECT_EQ(next.trees.draft(1, refusal).value_or(api::Draft{}).hash, edit.tree.hash);
@@ -273,7 +276,7 @@ TEST_F(InterruptedTest, DoesNotFlyTheMissionFromBeforeTheEditsWhenTheyAreGone) {
   const Mission left = left_by(edit);
   std::filesystem::remove(folder / "revisions" / (hex(left.hash) + ".yaml"));
   Next next{*this};
-  const auto start = next.trees.interrupted(left, Progress{});
+  const auto start = next.trees.interrupted(next.trees.take_up(left), Progress{});
   EXPECT_TRUE(start.error_or("").contains("it is not saved here")) << start.error_or("it flies");
 }
 
