@@ -70,11 +70,13 @@ class Expander {
         if (!errors_.empty()) {
           return std::unexpected{std::move(errors_)};
         }
-        for (const Port& port : mission.interface) {
+        for (Port port : mission.interface) {
           if (port.direction == Port::Direction::Out) {
             const Ref key{"#" + port.name};
             made_.keys.emplace(key.key, port.type);
             scope.at(port.name).binding = key;
+            port.fallback = key;
+            made_.interface.push_back(std::move(port));
           }
         }
       } else {

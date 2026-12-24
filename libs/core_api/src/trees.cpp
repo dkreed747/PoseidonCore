@@ -21,7 +21,6 @@ struct Room {
   std::size_t bytes = kMaxSize;
 };
 namespace {
-constexpr std::size_t kMaxArguments = 65600;
 constexpr std::string_view kNoFolder =
     "this Core has no folder to save in: its platform file has no core setting 'state'";
 constexpr int kMaxOps = 256;
@@ -405,10 +404,10 @@ std::optional<Arguments> Trees::arguments(const msg::StartMissionRequest& reques
   for (const msg::PortValue& shown : show(request.library_id(), arguments)) {
     size += shown.ByteSizeLong();
   }
-  if (size > kMaxArguments) {
+  if (size > kMaxPortValues) {
     wrong.push_back(
         std::format("the arguments take {} bytes with every field written out, and {} is the most",
-                    size, kMaxArguments));
+                    size, kMaxPortValues));
   }
   if (!wrong.empty()) {
     invalid(refusal, wrong);

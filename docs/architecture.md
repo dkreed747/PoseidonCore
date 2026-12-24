@@ -121,7 +121,7 @@ flowchart LR
 | # | PR | ADR | Why here |
 | --- | --- | --- | --- |
 | 1 to 3 | Types. **Built**, but for `set`, `map` (#40) and `expected` (#39, with 5) | 0004 | Every later contract carries typed values |
-| 4, 5 | Mission identity. **Built**: hash, store, save over the API, node paths, the arguments of a start. Next: outputs and error (#31) | 0005 | Resume and peer tasking name a mission by hash |
+| 4, 5 | Mission identity. **Built**: hash, store, save over the API, node paths, the arguments of a start, the outputs and the error. Next: the arguments of a headless flight (#31) | 0005 | Resume and peer tasking name a mission by hash |
 | 6 | API thread. **Built** | 0008 | Save compiles and writes to disk, which the tick must not pay for |
 | 7 | Authority. **Built** | 0003 | Who may command comes before what a restart may fly |
 | 8 | Constraints. **Dropped**: the platform keeps the vehicle safe | 0006 | |
