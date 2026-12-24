@@ -42,11 +42,16 @@ std::string Sighting::text() const {
 
 std::expected<std::int64_t, std::string> Sighting::seconds_until(const Sighting& later) const {
   if (!boot_id.empty() && boot_id == later.boot_id) {
+    if (later.seconds_since_boot < seconds_since_boot) {
+      return std::unexpected{"the record says that it flew later than now"};
+    }
     return later.seconds_since_boot - seconds_since_boot;
   }
   const std::int64_t switched_on = later.wall_seconds - later.seconds_since_boot;
-  if (switched_on <= wall_seconds) {
-    return std::unexpected{"the clock of this computer stood still or went back while it was off"};
+  if (switched_on <= wall_seconds + kNotedEverySeconds) {
+    return std::unexpected{std::format(
+        "by its clock this computer was off for less than {} s, as if the clock had stood still",
+        kNotedEverySeconds)};
   }
   return later.wall_seconds - wall_seconds;
 }

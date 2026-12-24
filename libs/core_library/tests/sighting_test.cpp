@@ -24,12 +24,24 @@ TEST(Sighting, CountsByTheClockOverAPowerCut) {
 }
 
 TEST(Sighting, DoesNotTrustAClockThatDidNotRunOnWhileTheComputerWasOff) {
-  for (const int wall : {0, 9'000, 10'030, 10'060}) {
+  for (const int wall : {0, 9'000, 10'030, 10'060, 10'070}) {
     EXPECT_FALSE(
         kSeen.seconds_until({.wall_seconds = wall, .seconds_since_boot = 60, .boot_id = "second"})
             .has_value())
         << wall;
   }
+}
+
+TEST(Sighting, CountsByTheClockOnceItShowsTheComputerOffForLongerThanASightCanBeOld) {
+  EXPECT_EQ(
+      kSeen.seconds_until({.wall_seconds = 10'071, .seconds_since_boot = 60, .boot_id = "second"}),
+      71);
+}
+
+TEST(Sighting, DoesNotTrustASightThatIsStillToCome) {
+  EXPECT_FALSE(
+      kSeen.seconds_until({.wall_seconds = 10'000, .seconds_since_boot = 499, .boot_id = "first"})
+          .has_value());
 }
 
 TEST(Sighting, TakesNoTwoBootsWithoutANameForTheSame) {

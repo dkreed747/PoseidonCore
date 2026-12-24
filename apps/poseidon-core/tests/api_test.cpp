@@ -1559,8 +1559,8 @@ TEST_F(RestartTest, WaitsWhenTheClockWentBackWhileTheComputerWasOff) {
   EXPECT_FALSE(back.fallback_active());
   EXPECT_EQ(note(),
             "a restart of the Core interrupted mission 'route': how long ago cannot be known, as "
-            "the clock of this computer stood still or went back while it was off. The Core stays "
-            "idle. Start a mission to fly again");
+            "by its clock this computer was off for less than 10 s, as if the clock had stood "
+            "still. The Core stays idle. Start a mission to fly again");
 }
 
 TEST_F(RestartTest, CountsTheRestartsOfEachMissionByItself) {

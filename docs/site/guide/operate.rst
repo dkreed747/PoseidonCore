@@ -329,9 +329,10 @@ It says                                Do
                                        mission
 ``last seen flying over ... ago``      Nothing flies by itself after 5 minutes. Start the mission again if
                                        you want it, from its beginning
-``how long ago cannot be known``       The computer's clock stood still while it was off, or the record is
-                                       damaged or from an older Core. Start the mission again. For the
-                                       next time, give the clock a battery
+``how long ago cannot be known``       The computer's clock stood still while it was off, or it was off for
+                                       a few seconds only, or the record is damaged or from an older
+                                       Core. Start the mission again. For the next time, give the clock
+                                       a battery
 ``cannot write in the 'state' ...``    The disk is full, read-only or slow. See to it before you fly.
                                        ``poseidon state`` counts this as a fault
 ``cannot read first.yaml``             Hand the file over: ``save /dev/stdin < first.yaml``

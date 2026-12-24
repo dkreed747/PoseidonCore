@@ -9,6 +9,8 @@
 namespace poseidon {
 
 struct Sighting {
+  static constexpr std::int64_t kNotedEverySeconds = 10;
+
   std::int64_t wall_seconds = 0;
   std::int64_t seconds_since_boot = 0;
   std::string boot_id;

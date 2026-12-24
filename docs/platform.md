@@ -393,7 +393,9 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
 - **The same goes where the Core cannot know how long ago it was.** After a power cut it needs the
   computer's clock. One without a battery stands still while the computer is off. The Core notices
   that and stays idle, also at sea. A vehicle that is to go on after a power cut needs a clock with a
-  battery, or one that is set, as by GPS, before the Core starts.
+  battery, or one that is set, as by GPS, before the Core starts. Keep the battery clock in step with
+  the system's time: one that is behind looks as if it had stood still. After a power cut of a few
+  seconds the vehicle stays idle too, as the Core cannot tell that from such a clock.
 - **Within the 5 minutes a vehicle goes on wherever it is.** To switch it on again on deck so soon,
   take the power off its propulsion or put the autopilot in manual. Then switch it on, and run
   `poseidon stop` before you give the propulsion back. With `restart: idle`, set before the vehicle

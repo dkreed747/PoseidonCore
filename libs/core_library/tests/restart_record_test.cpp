@@ -148,7 +148,9 @@ TEST_F(RestartRecordTest, SaysHowLongAgoTheMissionLastFlew) {
   Sighting earlier = Sighting::now();
   earlier.seconds_since_boot -= 1000;
   std::ofstream{file} << "0 route\n" << earlier.text() << "\n";
-  EXPECT_GE(SavedState{folder}.interrupted_seconds_ago().value_or(0), 1000);
+  const SavedState slow_to_ask{folder};
+  std::this_thread::sleep_for(1100ms);
+  EXPECT_GE(slow_to_ask.interrupted_seconds_ago().value_or(0), 1001);
 }
 
 TEST_F(RestartRecordTest, NotesEveryTenSecondsThatTheSameStillFlies) {
@@ -170,6 +172,7 @@ TEST_F(RestartRecordTest, NotesEveryTenSecondsThatTheSameStillFlies) {
   EXPECT_TRUE(written_at(route, 20));
   const Mission idle{.phase = Phase::Mission, .name = "route", .restarts = SavedState::kLeftIdle};
   EXPECT_TRUE(written_at(idle, 21));
+  std::this_thread::sleep_for(1100ms);
   EXPECT_FALSE(written_at(idle, 100));
   EXPECT_FALSE(written_at({}, 101));
   EXPECT_FALSE(written_at({}, 200));
