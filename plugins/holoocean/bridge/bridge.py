@@ -141,16 +141,15 @@ def check(world):
         for load in LOADS:
             need(settings.get(load, 0) >= 0, f"{name}: '{load}' must not be negative")
         need(settings.get("detector_range", 1) > 0, f"{name}: 'detector_range' must be more than 0")
-    if any("detector_range" in settings for settings in world["vehicles"].values()):
-        need(TARGET in world, "a 'detector_range' needs a 'target' to detect")
+    detects = any("detector_range" in settings for settings in world["vehicles"].values())
+    need(TARGET in world or not detects, "a 'detector_range' needs a 'target' to detect")
     if TARGET not in world:
         return
     target = world[TARGET]
     need(isinstance(target, dict) and {"center", "radius"} <= target.keys() <= {*TARGET_SETTINGS},
          "'target' needs 'center' and 'radius', and may have 'start', 'speed' and 'seed', "
          "only these")
-    need(any("detector_range" in settings for settings in world["vehicles"].values()),
-         "'target' needs a vehicle with a 'detector_range' to see it")
+    need(detects, "'target' needs a vehicle with a 'detector_range' to see it")
     need(TARGET not in world["vehicles"], "with a 'target', no vehicle can have that name")
     need(numbers(target["center"], 2), "target: 'center' must be [north, east]")
     need(numbers(target.get("start", [0, 0]), 2), "target: 'start' must be [north, east]")

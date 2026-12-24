@@ -61,8 +61,10 @@ is to see it:
 }
 ```
 
-The target is a surface vessel that no Core drives, and the bridge's `stop` does not stop it. A Core
-reports it on `detector.contact`, and needs a `geo_origin` in its platform file for that: see "Settings".
+The target is a surface vessel that no Core drives, and the bridge's `stop` does not stop it. To see what
+the Core reports, use `watch detector.contact` where step 6 has `take`. It shows `?` while no target is in
+range. A Core reports a contact only with a `geo_origin` in its platform file:
+`deploy/config/holoocean.yaml` and `holoocean-surface.yaml` have one, the same in both.
 
 To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second, and
 the target's. It does not say which behavior ran, so `demo/plot.py` cannot draw it.
