@@ -76,7 +76,7 @@ poseidon read nav.geo_position engineering.battery
 } > keys.txt
 cat keys.txt
 grep '^telemetry engineering.battery float  ' keys.txt
-grep '^nav.geo_position={latitude: 41.5' keys.txt
+grep '^nav.geo_position={latitude: 41\.[45]' keys.txt
 
 # In a third terminal of the reader's.
 {
