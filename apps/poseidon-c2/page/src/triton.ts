@@ -18,27 +18,13 @@ import {
   SummarySchema,
 } from "./generated/poseidon/triton/v1/triton_pb";
 
-export class NoAnswer extends Error {}
-
-const pagesAtOnce = 3;
-const readsAtOnce = 3;
+const pagesAtOnce = 2;
+const readsAtOnce = 2;
 const readWaitsSeconds = 5;
-const stopWaitsSeconds = 2;
 const stationAnswersWithinMs = 10_000;
-const waiting: (() => void)[] = [];
-let reading = 0;
+let turn = 0;
 
-async function inTurn<T>(read: () => Promise<T>): Promise<T> {
-  if (reading === readsAtOnce) await new Promise<void>((go) => waiting.push(go));
-  else reading += 1;
-  try {
-    return await read();
-  } finally {
-    const next = waiting.shift();
-    if (next) next();
-    else reading -= 1;
-  }
-}
+const inTurn = <T>(read: () => Promise<T>) => navigator.locks.request(`read ${turn++ % readsAtOnce}`, read);
 
 async function post(path: string, body: Uint8Array, waitSeconds: number) {
   try {
@@ -50,11 +36,11 @@ async function post(path: string, body: Uint8Array, waitSeconds: number) {
     });
     return { status: response.status, bytes: new Uint8Array(await response.arrayBuffer()) };
   } catch {
-    throw new NoAnswer("Poseidon C2 does not answer");
+    throw new Error("Poseidon C2 does not answer");
   }
 }
 
-async function send<Request extends DescMessage, Reply extends DescMessage>(
+export async function send<Request extends DescMessage, Reply extends DescMessage>(
   robot: string,
   request: Request,
   reply: Reply,
@@ -69,16 +55,22 @@ async function send<Request extends DescMessage, Reply extends DescMessage>(
     toBinary(request, message),
     waitSeconds,
   );
-  if (status === 504) throw new NoAnswer("the robot does not answer");
+  if (status === 504) throw new Error("the robot does not answer");
   if (status !== 200) throw new Error(new TextDecoder().decode(bytes));
-  const answer = fromBinary(reply, bytes) as MessageShape<Reply> & { header?: ReplyHeader };
+  let answer: MessageShape<Reply> & { header?: ReplyHeader };
+  try {
+    answer = fromBinary(reply, bytes) as typeof answer;
+  } catch {
+    throw new Error("the reply cannot be read");
+  }
   if (answer.header && answer.header.code !== ResultCode.OK) {
     throw new Error(answer.header.message || ResultCode[answer.header.code]);
   }
   return answer;
 }
 
-const newId = () => crypto.getRandomValues(new Uint8Array(16));
+export const isRobotId = (text: string) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(text);
+export const newId = () => crypto.getRandomValues(new Uint8Array(16));
 
 export const read = <Request extends DescMessage, Reply extends DescMessage>(
   robot: string,
@@ -86,23 +78,6 @@ export const read = <Request extends DescMessage, Reply extends DescMessage>(
   reply: Reply,
   fields = {} as MessageInitShape<Request>,
 ) => inTurn(() => send(robot, request, reply, fields, newId(), readWaitsSeconds));
-
-export async function insist<Request extends DescMessage, Reply extends DescMessage>(
-  robot: string,
-  request: Request,
-  reply: Reply,
-  stillWanted: () => boolean,
-) {
-  const requestId = newId();
-  for (;;) {
-    try {
-      return await send(robot, request, reply, {} as MessageInitShape<Request>, requestId, stopWaitsSeconds);
-    } catch (error) {
-      if (!(error instanceof NoAnswer) || !stillWanted()) throw error;
-      await new Promise((resume) => setTimeout(resume, 200));
-    }
-  }
-}
 
 const holdPlace = (place: number) =>
   new Promise<boolean>((taken) => {
@@ -120,6 +95,8 @@ export async function takesAPlace() {
 }
 
 export type Heard = { summary: Summary } | { events: ChangeEventBatch };
+
+const fromHex = (hex: string) => Uint8Array.from(hex.match(/../g) ?? [], (byte) => parseInt(byte, 16));
 
 const heardOn: Record<string, (bytes: Uint8Array) => Heard> = {
   summary: (bytes) => ({ summary: fromBinary(SummarySchema, bytes) }),
@@ -140,7 +117,7 @@ export function listen(hear: (robot: string, heard: Heard) => void, connected: (
       const [key = "", hex = ""] = data.split(" ");
       const [, robot = "", , , topic = ""] = key.split("/");
       const decode = heardOn[topic];
-      if (decode) hear(robot, decode(Uint8Array.fromHex(hex)));
+      if (decode && isRobotId(robot)) hear(robot, decode(fromHex(hex)));
     };
   };
   open();

@@ -54,8 +54,6 @@ services:
       - second-state:/var/lib/poseidon/state
       - links:/var/lib/poseidon/links
 
-  # Poseidon C2, the operator station: open http://localhost:8600. Only this machine reaches it, as
-  # whoever does can stop every robot. It finds the Cores of config/team.json5.
   poseidon-c2:
     <<: *core
     entrypoint: poseidon-c2

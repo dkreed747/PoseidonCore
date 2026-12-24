@@ -19,7 +19,7 @@ import {
   type Summary,
   type Value,
 } from "./generated/poseidon/triton/v1/triton_pb";
-import { type Heard, insist, read } from "./triton";
+import { type Heard, newId, read, send } from "./triton";
 import type { Types } from "./value";
 
 type Reading = { spec: KeySpec; value?: Value; writtenAt?: number };
@@ -28,11 +28,15 @@ type Mission = { libraryId: number; state: MissionState; name: string; role: str
 
 const silentAfterMs = 3000;
 const stopForMs = 30_000;
+const stopWaitsSeconds = 2;
 const faultsKept = 50;
+const onTheGround = [MissionState.IDLE, MissionState.SUCCEEDED, MissionState.FAILED, MissionState.STOPPED];
+
+const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export class Robot {
   summary?: Summary;
-  heardAt = 0;
+  heardAt?: Date;
   restartedAt?: Date;
   name = "";
   types: Types = new Map();
@@ -40,11 +44,16 @@ export class Robot {
   readings: Reading[] = [];
   faults: Fault[] = [];
   trouble = "";
-  stopping: "" | "sent" | "unconfirmed" = "";
+  stopping: "" | "sent" | "unconfirmed" | "confirmed" = "";
+  confirmedAt?: Date;
+  stopTrouble = "";
 
   private keys: KeySpec[] = [];
   private knownBoot?: number;
   private looking = false;
+  private openStop?: Uint8Array;
+  private boot?: number;
+  private lastHeardMs = performance.now();
 
   constructor(
     readonly id: string,
@@ -52,11 +61,15 @@ export class Robot {
   ) {}
 
   get silent() {
-    return Date.now() - this.heardAt > silentAfterMs;
+    return performance.now() - this.lastHeardMs > silentAfterMs;
   }
 
   get flies() {
-    return this.summary?.state === MissionState.RUNNING || !!this.summary?.fallbackActive;
+    return !!this.summary && (this.summary.fallbackActive || !onTheGround.includes(this.summary.state));
+  }
+
+  get stopIsOpen() {
+    return this.stopping === "sent" || this.stopping === "unconfirmed";
   }
 
   get faultsNotListed() {
@@ -64,7 +77,8 @@ export class Robot {
   }
 
   hear(heard: Heard) {
-    this.heardAt = Date.now();
+    this.heardAt = new Date();
+    this.lastHeardMs = performance.now();
     if ("events" in heard) this.takeEvents(heard.events);
     else this.takeSummary(heard.summary);
     this.changed();
@@ -82,7 +96,7 @@ export class Robot {
       await this.readValues();
       this.trouble = "";
     } catch (error) {
-      this.trouble = error instanceof Error ? error.message : String(error);
+      this.trouble = reason(error);
     } finally {
       this.looking = false;
       this.changed();
@@ -90,36 +104,56 @@ export class Robot {
   }
 
   async stop() {
-    if (this.stopping === "sent") return;
+    if (this.openStop) return;
+    const requestId = newId();
+    this.openStop = requestId;
     this.stopping = "sent";
+    this.stopTrouble = "";
     this.changed();
-    const end = Date.now() + stopForMs;
-    try {
-      await insist(
+    const end = performance.now() + stopForMs;
+    while (this.openStop === requestId) {
+      const trouble = await send(
         this.id,
         StopMissionRequestSchema,
         StopMissionReplySchema,
-        () => this.stopping === "sent" && Date.now() < end,
-      );
-      this.stopping = "";
-    } catch {
-      if (this.stopping) this.stopping = "unconfirmed";
+        {},
+        requestId,
+        stopWaitsSeconds,
+      ).then(() => "", reason);
+      if (this.openStop !== requestId) return;
+      this.stopTrouble = trouble;
+      if (!trouble) this.endStop("confirmed");
+      else if (performance.now() > end) this.endStop("unconfirmed");
+      this.changed();
+      if (this.openStop) await new Promise((resume) => setTimeout(resume, 200));
     }
-    this.changed();
+  }
+
+  private endStop(stopping: "" | "unconfirmed" | "confirmed") {
+    this.stopping = stopping;
+    this.openStop = undefined;
+    if (stopping === "confirmed") this.confirmedAt = new Date();
+  }
+
+  private enter(boot: number) {
+    if (boot === this.boot) return;
+    if (this.boot !== undefined) this.restartedAt = new Date();
+    this.boot = boot;
+    this.summary = undefined;
+    this.mission = undefined;
+    this.faults = [];
   }
 
   private takeSummary(summary: Summary) {
-    if (this.summary && this.summary.boot !== summary.boot) {
-      this.restartedAt = new Date();
-      this.mission = undefined;
-      this.faults = [];
-    }
+    this.enter(summary.boot);
+    const flew = this.flies;
     this.summary = summary;
-    if (!this.flies) this.stopping = "";
+    if (!this.flies && this.stopIsOpen) this.endStop("confirmed");
+    if (this.flies && !flew && this.stopping === "confirmed") this.endStop("");
   }
 
   private takeEvents({ boot, events }: ChangeEventBatch) {
-    if (boot !== this.summary?.boot) return;
+    this.enter(boot);
     const faults = events.flatMap(({ event }) =>
       event.case === "fault" ? [{ at: new Date(), ...event.value }] : [],
     );
@@ -145,11 +179,11 @@ export class Robot {
   private async readValues() {
     const { values, boot } = await read(this.id, ReadKeysRequestSchema, ReadKeysReplySchema);
     if (boot !== this.knownBoot) return;
-    const now = Date.now();
-    this.readings = values.map(({ value, ageMs }, i) => ({
-      spec: this.keys[i]!,
-      value,
-      writtenAt: ageMs === undefined ? undefined : now - Number(ageMs),
-    }));
+    const now = performance.now();
+    const sent = new Map(values.map((one) => [one.key, one]));
+    this.readings = this.keys.map((spec) => {
+      const { value, ageMs } = sent.get(spec.name) ?? {};
+      return { spec, value, writtenAt: ageMs === undefined ? undefined : now - Number(ageMs) };
+    });
   }
 }

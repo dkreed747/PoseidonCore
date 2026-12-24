@@ -2,19 +2,26 @@ import "@fontsource/overpass/400.css";
 import "@fontsource/overpass/700.css";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { headline, Panel } from "./panel";
+import { Disconnected, headline, Panel } from "./panel";
 import { Robot } from "./robot";
 import "./style.css";
-import { listen, takesAPlace } from "./triton";
+import { isRobotId, listen, takesAPlace } from "./triton";
 
 const lookEveryMs = 500;
+const robotsAreHeardWithinMs = 2000;
+const inAddress = location.hash.slice(1);
+const robotInAddress = isRobotId(inAddress) ? inAddress : undefined;
+
+const byName = (a: Robot, b: Robot) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 
 function useRobots() {
-  const [robots] = useState(() => new Map<string, Robot>());
-  const [connected, setConnected] = useState(true);
   const [, draw] = useState(0);
+  const [connected, setConnected] = useState(true);
+  const [changed] = useState(() => () => draw((count) => count + 1));
+  const [robots] = useState(
+    () => new Map(robotInAddress ? [[robotInAddress, new Robot(robotInAddress, changed)]] : []),
+  );
   useEffect(() => {
-    const changed = () => draw((count) => count + 1);
     const close = listen((id, heard) => {
       let robot = robots.get(id);
       if (!robot) {
@@ -31,24 +38,33 @@ function useRobots() {
       close();
       clearInterval(looks);
     };
-  }, [robots]);
-  return { robots: [...robots.values()], connected };
+  }, [robots, changed]);
+  return { robots: [...robots.values()].sort(byName), connected };
 }
 
 function Page() {
   const { robots, connected } = useRobots();
-  const [chosenId, choose] = useState("");
-  const chosen = robots.find(({ id }) => id === chosenId) ?? robots[0];
-  const byName = robots.toSorted((a, b) => a.name.localeCompare(b.name));
+  const [chosenId, setChosenId] = useState(robotInAddress);
+  const choose = (id: string) => {
+    history.replaceState(null, "", `#${id}`);
+    setChosenId(id);
+  };
+  const first = robots[0]?.id;
+  useEffect(() => {
+    if (chosenId || !first) return;
+    const wait = setTimeout(() => choose(first), Math.max(0, robotsAreHeardWithinMs - performance.now()));
+    return () => clearTimeout(wait);
+  }, [chosenId, first]);
+  const chosen = robots.find(({ id }) => id === chosenId);
   return (
     <>
       <nav>
         <h1>Poseidon C2</h1>
-        {byName.map((robot) => (
+        {robots.map((robot) => (
           <button
             key={robot.id}
             title={robot.id}
-            className={robot.silent ? "silent" : ""}
+            className={robot.silent || robot.stopIsOpen ? "alarmed" : ""}
             aria-pressed={robot === chosen}
             onClick={() => choose(robot.id)}
           >
@@ -56,12 +72,14 @@ function Page() {
           </button>
         ))}
       </nav>
-      {!connected && (
-        <p className="alarm banner" role="alert">
-          The program poseidon-c2 does not answer. Nothing on this page is live, and a stop does not reach any robot.
-        </p>
+      {chosen ? (
+        <Panel key={chosen.id} robot={chosen} connected={connected} />
+      ) : (
+        <main className="empty">
+          {!connected && <Disconnected />}
+          {!robots.length && "No robot has been heard since this page was opened."}
+        </main>
       )}
-      {chosen ? <Panel key={chosen.id} robot={chosen} /> : <main className="empty">No robot has been heard yet.</main>}
     </>
   );
 }

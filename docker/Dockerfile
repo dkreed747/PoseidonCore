@@ -74,8 +74,6 @@ RUN target=$(uname -m)-unknown-linux-gnu && mkdir -p /licenses/crates \
         find "/licenses/crates/$name-${version#v}" -type f -size +0 | grep -q . \
             || { echo "No license text: $name $version"; exit 1; }; done
 
-# The page of Poseidon C2, built, type-checked and tested. licenses.md in it has the licenses of what
-# is bundled. By itself: docker build -f docker/Dockerfile --target page -o build/page .
 FROM ubuntu:${UBUNTU} AS page-build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -83,14 +81,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src/apps/poseidon-c2/page
 COPY apps/poseidon-c2/page/package.json apps/poseidon-c2/page/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY libs/triton/proto /src/libs/triton/proto
 COPY apps/poseidon-c2/page ./
 RUN npm run generate && npm run check && npm run build
 FROM scratch AS page
 COPY --from=page-build /src/apps/poseidon-c2/page/dist /
 
-# The programs without the page, so an edited page does not build them again.
 FROM ubuntu:${UBUNTU} AS apps
 COPY apps /apps
 RUN rm -r /apps/poseidon-c2/page

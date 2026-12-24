@@ -1,47 +1,65 @@
+import { Component, type ReactNode } from "react";
 import { KeyRole, Lease, MissionState } from "./generated/poseidon/triton/v1/triton_pb";
 import type { Robot } from "./robot";
 import { toText } from "./value";
 
-const age = (ms: number) => (ms < 1000 ? "< 1 s" : `${(ms / 1000).toFixed(1)} s`);
-const clock = (at: Date | number) => new Date(at).toLocaleTimeString();
+function age(ms: number) {
+  if (ms < 1000) return "< 1 s";
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  const minutes = Math.floor(ms / 60_000);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+const clock = (at: Date) => at.toLocaleTimeString();
+const lastHeard = ({ heardAt }: Robot) => (heardAt ? clock(heardAt) : "this page was opened");
 
 function missionLine({ summary, mission }: Robot) {
   if (!summary) return "";
   const name = mission?.libraryId === summary.libraryId ? mission.name : "";
-  const words = `${name} ${MissionState[summary.state].toLowerCase()}`.trim();
+  const words = `${name} ${MissionState[summary.state]?.toLowerCase() ?? `is in state ${summary.state}, which this page does not know`}`.trim();
   return summary.fallbackActive ? `${words}, the fallback tree is flying` : words;
 }
 
 export const headline = (robot: Robot) =>
-  robot.silent ? `not heard since ${clock(robot.heardAt)}` : missionLine(robot);
+  (robot.stopIsOpen ? "stop not confirmed, " : "") +
+  (robot.silent ? `not heard since ${lastHeard(robot)}` : missionLine(robot));
 
 function controlLine({ summary }: Robot) {
-  if (!summary?.holder) return "nobody holds control";
+  if (!summary) return "";
+  if (!summary.holder) return "nobody holds control";
   const lapsed = summary.lease === Lease.LAPSED ? ", who has gone silent" : "";
   return `control is with ${summary.holder}${lapsed}`;
 }
 
+function StopNotice({ robot }: { robot: Robot }) {
+  if (robot.stopping === "confirmed") return <p role="status">Stop confirmed at {clock(robot.confirmedAt!)}.</p>;
+  const why = robot.stopTrouble && `: ${robot.stopTrouble}`;
+  return (
+    <p className="alarm" role="alert">
+      {robot.stopping === "sent"
+        ? `The stop is not confirmed yet${why}. Still trying. The platform's own stop does not need this page.`
+        : `The stop is not confirmed, and is not sent any more${why}. The robot may still be moving: use the platform's own stop, or press Stop again.`}
+    </p>
+  );
+}
+
+export const Disconnected = () => (
+  <p className="alarm" role="alert">
+    The program poseidon-c2 does not answer. Nothing on this page is live, and a stop does not reach any robot.
+  </p>
+);
+
 function Notices({ robot }: { robot: Robot }) {
   const restartNote = robot.mission?.restartNote;
   return (
-    <>
-      {robot.stopping && (
-        <p className="alarm" role="alert">
-          {robot.stopping === "sent"
-            ? "The stop is not confirmed yet. Still trying. The platform's own stop works without the Core."
-            : "The stop is not confirmed, and is not sent any more. The robot may still be moving: use the platform's own stop, or press Stop again."}
-        </p>
-      )}
+    <div className="notices">
       {robot.silent ? (
-        <p className="alarm">
-          Not heard since {clock(robot.heardAt)}. What is below is the last that it said.
-        </p>
+        <p className="alarm">Not heard since {lastHeard(robot)}.{robot.summary && " What is below is the last that it said."}</p>
       ) : (
         robot.trouble && <p className="alarm">The values are not up to date: {robot.trouble}</p>
       )}
-      {robot.restartedAt && <p className="alarm">The Core restarted at {clock(robot.restartedAt)}.</p>}
+      {robot.restartedAt && <p>The Core restarted at {clock(robot.restartedAt)}.</p>}
       {restartNote && <p>{restartNote}</p>}
-    </>
+    </div>
   );
 }
 
@@ -65,7 +83,7 @@ function Faults({ robot }: { robot: Robot }) {
 }
 
 function Values({ robot }: { robot: Robot }) {
-  const now = Date.now();
+  const now = performance.now();
   return (
     <table className={robot.silent ? "old" : ""}>
       <thead>
@@ -91,32 +109,45 @@ function Values({ robot }: { robot: Robot }) {
   );
 }
 
-export function Panel({ robot }: { robot: Robot }) {
+export class Drawn extends Component<{ children: ReactNode }, { trouble?: string }> {
+  override state: { trouble?: string } = {};
+  static getDerivedStateFromError = (error: unknown) => ({ trouble: String(error) });
+  override render() {
+    if (this.state.trouble === undefined) return this.props.children;
+    return <p className="alarm empty">What this robot says cannot be shown: {this.state.trouble}. Stop still works.</p>;
+  }
+}
+
+export function Panel({ robot, connected }: { robot: Robot; connected: boolean }) {
   return (
     <main>
       <header>
-        <div>
-          <h2>{robot.name || robot.id}</h2>
-          <p className="mission">
-            {missionLine(robot)}
-            {robot.silent && ", when last heard"}
-          </p>
-          <p>
-            {controlLine(robot)}
-            {robot.mission?.role && `, its role is ${robot.mission.role}`}
-          </p>
+        {!connected && <Disconnected />}
+        <div className="robot">
+          <div>
+            <h2>{robot.name || robot.id}</h2>
+            <p className="mission">
+              {missionLine(robot)}
+              {robot.summary && robot.silent && ", when last heard"}
+            </p>
+            <p>
+              {controlLine(robot)}
+              {robot.mission?.role && `, its role is ${robot.mission.role}`}
+            </p>
+          </div>
+          <button className="stop" onClick={() => void robot.stop()}>
+            Stop {robot.name}
+          </button>
         </div>
-        <button className="stop" onClick={() => void robot.stop()}>
-          Stop {robot.name}
-        </button>
+        {robot.stopping && <StopNotice robot={robot} />}
       </header>
-      <div className="notices">
+      <Drawn>
         <Notices robot={robot} />
-      </div>
-      <div className="details">
-        <Values robot={robot} />
-        <Faults robot={robot} />
-      </div>
+        <div className="details">
+          <Values robot={robot} />
+          <Faults robot={robot} />
+        </div>
+      </Drawn>
     </main>
   );
 }

@@ -14,10 +14,10 @@ import {
   StopMissionRequestSchema,
   SummarySchema,
 } from "./generated/poseidon/triton/v1/triton_pb";
-import { headline, Panel } from "./panel";
+import { Drawn, headline, Panel } from "./panel";
 import { Robot } from "./robot";
 
-let answers: Record<string, () => Response>;
+let answers: Record<string, () => Response | Promise<Response>>;
 let asked: { operation: string; body: Uint8Array }[];
 let robot: Robot;
 
@@ -33,16 +33,20 @@ const valueOf = (boot: number, value: number) =>
   });
 const hearSummary = (fields: MessageInitShape<typeof SummarySchema> = {}) =>
   robot.hear({ summary: create(SummarySchema, { boot: 7, libraryId: 1, state: MissionState.RUNNING, ...fields }) });
-const hearFault = (description: string) =>
+const hearFault = (description: string, boot = 7) =>
   robot.hear({
     events: create(ChangeEventBatchSchema, {
-      boot: 7,
+      boot,
       events: [{ event: { case: "fault", value: { node: "3", description } } }],
     }),
   });
+const stopIds = () =>
+  asked
+    .filter(({ operation }) => operation === "execution/stop")
+    .map(({ body }) => fromBinary(StopMissionRequestSchema, body).header?.requestId.join());
 const timesAsked = (operation: string) => asked.filter((one) => one.operation === operation).length;
 const shown = () =>
-  renderToStaticMarkup(<Panel robot={robot} />)
+  renderToStaticMarkup(<Panel robot={robot} connected />)
     .replace(/<[^>]*>/g, " ")
     .replace(/\s+/g, " ");
 
@@ -62,6 +66,13 @@ beforeEach(async () => {
     asked.push({ operation, body });
     return answers[operation]!();
   });
+  const held = new Map<string, Promise<unknown>>();
+  const request = (name: string, read: () => Promise<unknown>) => {
+    const done = (held.get(name) ?? Promise.resolve()).then(read, read);
+    held.set(name, done);
+    return done;
+  };
+  vi.stubGlobal("navigator", { locks: { request } });
   robot = new Robot("some-id", () => {});
   hearSummary();
   await robot.look();
@@ -142,12 +153,9 @@ test("a stop without an answer is not confirmed, and is sent again under the sam
   answers["execution/stop"] = reply(StopMissionReplySchema, {});
   await vi.advanceTimersByTimeAsync(200);
   await stopped;
-  expect(shown()).not.toContain("not confirmed");
-  const ids = asked
-    .filter(({ operation }) => operation === "execution/stop")
-    .map(({ body }) => fromBinary(StopMissionRequestSchema, body).header?.requestId.join());
-  expect(ids.length).toBeGreaterThan(2);
-  expect(new Set(ids).size).toBe(1);
+  expect(shown()).toContain("Stop confirmed at");
+  expect(stopIds().length).toBeGreaterThan(2);
+  expect(new Set(stopIds()).size).toBe(1);
 });
 
 test("once a summary shows that nothing flies, the stop is confirmed and not sent again", async () => {
@@ -157,7 +165,7 @@ test("once a summary shows that nothing flies, the stop is confirmed and not sen
   hearSummary({ state: MissionState.FAILED, fallbackActive: true });
   expect(shown()).toContain("not confirmed");
   hearSummary({ state: MissionState.STOPPED });
-  expect(shown()).not.toContain("not confirmed");
+  expect(shown()).toContain("Stop confirmed at");
   await vi.advanceTimersByTimeAsync(300);
   const sent = timesAsked("execution/stop");
   await vi.advanceTimersByTimeAsync(5000);
@@ -169,5 +177,136 @@ test("a stop that nobody confirms ends, and says that the robot may still be mov
   const stopped = robot.stop();
   await vi.advanceTimersByTimeAsync(31_000);
   await stopped;
-  expect(shown()).toContain("The robot may still be moving");
+  expect(shown()).toContain("the robot does not answer. The robot may still be moving");
+});
+
+test.each([
+  ["a refusal", () => new Response("not this one", { status: 400 }), "not this one"],
+  ["an error of the Core", reply(StopMissionReplySchema, { header: { code: 10, message: "a bug" } }), "a bug"],
+  ["a reply that is cut short", () => new Response(new Uint8Array([10, 50, 1])), "the reply cannot be read"],
+])("after %s a stop says why and is sent again", async (_, answer, why) => {
+  answers["execution/stop"] = answer;
+  void robot.stop();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(shown()).toContain(why);
+  expect(stopIds().length).toBeGreaterThan(1);
+});
+
+test("a stop that is not confirmed shows in the list of robots too", () => {
+  answers["execution/stop"] = noAnswer;
+  void robot.stop();
+  expect(headline(robot)).toBe("stop not confirmed, patrol running");
+});
+
+test("a late reply to a confirmed stop does not confirm the next one", async () => {
+  let answerFirst = (_: Response) => {};
+  answers["execution/stop"] = () => new Promise((answer) => (answerFirst = answer));
+  void robot.stop();
+  await vi.advanceTimersByTimeAsync(100);
+  hearSummary({ state: MissionState.STOPPED });
+  hearSummary({ libraryId: 2 });
+  answers["execution/stop"] = noAnswer;
+  void robot.stop();
+  answerFirst(reply(StopMissionReplySchema, {})());
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(shown()).toContain("not confirmed yet");
+});
+
+test("a state that this page does not know shows, and does not confirm a stop", () => {
+  answers["execution/stop"] = noAnswer;
+  void robot.stop();
+  hearSummary({ state: 9 as MissionState });
+  expect(shown()).toContain("patrol is in state 9");
+  expect(shown()).toContain("not confirmed yet");
+});
+
+test("faults heard before the first summary of a restarted Core are listed", () => {
+  hearFault("interrupted", 8);
+  hearSummary({ boot: 8, faultCount: 1 });
+  expect(shown()).toContain("interrupted");
+  expect(shown()).toContain("The Core restarted at");
+  expect(shown()).not.toContain("not listed");
+});
+
+test("values from another boot are not shown under the keys of this one", async () => {
+  answers["blackboard/read"] = valueOf(8, 5);
+  await robot.look();
+  expect(shown()).toContain("example.level 2.0");
+});
+
+test("a clock that is set back does not make a silent robot look live", () => {
+  vi.setSystemTime(Date.now() - 600_000);
+  vi.advanceTimersByTime(4000);
+  expect(robot.silent).toBe(true);
+});
+
+test("no more than two reads are open at once, whatever the number of robots", async () => {
+  let open = 0;
+  let most = 0;
+  answers["catalog/identity"] = async () => {
+    most = Math.max(most, ++open);
+    await new Promise((resume) => setTimeout(resume, 1000));
+    --open;
+    return noAnswer();
+  };
+  const robots = [1, 2, 3, 4].map((id) => new Robot(`robot-${id}`, () => {}));
+  for (const one of robots) {
+    one.hear({ summary: create(SummarySchema, { boot: 7 }) });
+    void one.look();
+  }
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(most).toBe(2);
+});
+
+test("a confirmed stop is not sent again beside the next one", async () => {
+  const answerLate = () => new Promise<Response>((answer) => setTimeout(() => answer(noAnswer()), 2000));
+  answers["execution/stop"] = answerLate;
+  void robot.stop();
+  hearSummary({ state: MissionState.STOPPED });
+  hearSummary();
+  void robot.stop();
+  await vi.advanceTimersByTimeAsync(29_500);
+  const [first, ...later] = stopIds();
+  expect(later).not.toContain(first);
+  expect(new Set(later).size).toBe(1);
+  expect(shown()).toContain("not confirmed yet");
+});
+
+test("a stop of a robot on which nothing flies is confirmed too, until something flies", async () => {
+  hearSummary({ state: MissionState.IDLE });
+  answers["execution/stop"] = reply(StopMissionReplySchema, {});
+  await robot.stop();
+  expect(shown()).toContain("Stop confirmed at");
+  hearSummary();
+  expect(shown()).not.toContain("Stop confirmed at");
+});
+
+test("a robot that was never heard can be stopped, and says that it was not heard", async () => {
+  robot = new Robot("some-id", () => {});
+  vi.advanceTimersByTime(4000);
+  expect(headline(robot)).toBe("not heard since this page was opened");
+  answers["execution/stop"] = reply(StopMissionReplySchema, {});
+  await robot.stop();
+  expect(shown()).toContain("Stop confirmed at");
+});
+
+test("an age of minutes and hours is written in them", () => {
+  vi.advanceTimersByTime(61_000);
+  expect(shown()).toContain("example.level 2.0 1 min");
+  vi.advanceTimersByTime(7_200_000);
+  expect(shown()).toContain("example.level 2.0 2 h 1 min");
+});
+
+test("a value of a key that the robot never listed is left out", async () => {
+  answers["blackboard/read"] = reply(ReadKeysReplySchema, { boot: 7, values: [{ key: "example.level" }, { key: "extra" }] });
+  await robot.look();
+  expect(shown()).toContain("example.level no value");
+  expect(shown()).not.toContain("extra");
+});
+
+test("what cannot be drawn is replaced by a notice", () => {
+  const boundary = new Drawn({ children: "the values" });
+  expect(boundary.render()).toBe("the values");
+  boundary.state = Drawn.getDerivedStateFromError(new Error("bad value"));
+  expect(renderToStaticMarkup(boundary.render())).toContain("Stop still works");
 });
