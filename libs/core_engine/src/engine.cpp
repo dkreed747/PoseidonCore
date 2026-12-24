@@ -5,9 +5,12 @@
 #include <format>
 #include <iterator>
 #include <map>
+#include <optional>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 #include <utility>
+#include <variant>
 
 #include "poseidon/core/engine/composite.hpp"
 
@@ -323,12 +326,13 @@ std::vector<Engine::Live> Engine::make_fallback(const Tree& tree) {
   }
 }
 
-bool Engine::fall_back(Mission interrupted) {
+bool Engine::fall_back(Mission interrupted, std::string why) {
   if (active() || fallback_.nodes.empty()) {
     return false;
   }
   interrupted.phase = Phase::Recovery;
-  load(fallback_, make_fallback(fallback_), std::move(interrupted), Cause::Restart);
+  load(fallback_, make_fallback(fallback_), std::move(interrupted), Cause::Restart,
+       Fault{.node = {}, .what = std::move(why)});
   wants_telemetry_ = true;
   return true;
 }
@@ -402,7 +406,8 @@ std::vector<Engine::Live> Engine::make(const Tree& tree) {
   return live;
 }
 
-void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why) {
+void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why,
+                  std::optional<Fault> error) {
   live_ = std::move(live);
   tree_ = std::make_shared<const Tree>(std::move(tree));
   board_.open(*tree_->keys);
@@ -411,17 +416,18 @@ void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why) {
   wants_telemetry_ = false;
   waits_until_.reset();
   unsaved_keys_.clear();
-  enter(std::move(next), why);
+  enter(std::move(next), why, std::move(error));
   for (std::size_t index = 0; index < live_.size(); ++index) {
     set_status(index, live_.at(index).result);
   }
 }
 
-void Engine::enter(Mission next, Cause why) {
+void Engine::enter(Mission next, Cause why, std::optional<Fault> error) {
   events_.emplace_back(PhaseChanged{.from = mission_.phase,
                                     .to = next.phase,
                                     .cause = why,
-                                    .took_over = next.phase == Phase::Idle ? nullptr : tree_});
+                                    .took_over = next.phase == Phase::Idle ? nullptr : tree_,
+                                    .error = std::move(error)});
   mission_ = std::move(next);
   held_.clear();
   if (!active()) {
@@ -519,31 +525,7 @@ std::optional<Status> Engine::tick(double now) {
 
   std::optional<Status> result;
   if (active() && !hold_for_telemetry(now)) {
-    const bool recovering = mission_.phase == Phase::Recovery;
-    started_ = started_.value_or(now);
-    if (!recovering && now - *started_ > time_limit_) {
-      events_.emplace_back(Fault{.node = {}, .what = "the mission ran past its time limit"});
-      halt(0, StopReason::MissionStopped);
-      result = Status::Failure;
-    } else {
-      result = tick_root();
-    }
-    std::optional<Status> flying = result;
-    if (result == Status::Failure && !recovering) {
-      left_ = progress();
-      if (!ready_.empty()) {
-        Mission next = mission_;
-        next.phase = Phase::Recovery;
-        next.restarts = 0;
-        load(fallback_, std::exchange(ready_, {}), std::move(next), Cause::Failed);
-        clear_commands();
-        hear_peers();
-        flying = tick_root();
-      }
-    }
-    if (flying != Status::Running) {
-      enter({}, flying == Status::Success ? Cause::Completed : Cause::Failed);
-    }
+    result = tick_mission(now);
   }
 
   send();
@@ -556,6 +538,65 @@ std::optional<Status> Engine::tick(double now) {
     clear_commands();
   }
   return result;
+}
+
+Status Engine::tick_mission(double now) {
+  const bool recovering = mission_.phase == Phase::Recovery;
+  std::optional<Fault> error;
+  const auto tick_tree = [this, &error] {
+    const std::size_t before = events_.size();
+    const Status status = tick_root();
+    error = status == Status::Failure ? std::optional{blame(before)} : std::nullopt;
+    return status;
+  };
+  started_ = started_.value_or(now);
+  Status result = Status::Failure;
+  if (!recovering && now - *started_ > time_limit_) {
+    error = Fault{.node = {}, .what = "the mission ran past its time limit"};
+    events_.emplace_back(*error);
+    halt(0, StopReason::MissionStopped);
+  } else {
+    result = tick_tree();
+  }
+  Status flying = result;
+  if (result == Status::Failure && !recovering) {
+    left_ = progress();
+    if (!ready_.empty()) {
+      Mission next = mission_;
+      next.phase = Phase::Recovery;
+      next.restarts = 0;
+      load(fallback_, std::exchange(ready_, {}), std::move(next), Cause::Failed, error);
+      clear_commands();
+      hear_peers();
+      flying = tick_tree();
+    }
+  }
+  if (flying != Status::Running) {
+    enter({}, flying == Status::Success ? Cause::Completed : Cause::Failed, std::move(error));
+  }
+  return result;
+}
+
+Fault Engine::blame(std::size_t before) const {
+  const auto failed = [this](std::size_t child) {
+    const Live& live = live_.at(child);
+    return live.status == Status::Failure && live.ticked == board_.tick();
+  };
+  std::size_t lowest = 0;
+  for (bool deeper = !live_.front().broke; deeper;) {
+    const auto last = std::ranges::find_last_if(tree_->nodes.at(lowest).children, failed);
+    deeper = !last.empty();
+    lowest = deeper ? last.front() : lowest;
+    deeper = deeper && !live_.at(lowest).broke;
+  }
+  Fault error{.node = lowest, .what = {}};
+  for (const Event& event : events_ | std::views::drop(before)) {
+    if (const auto* fault = std::get_if<Fault>(&event);
+        fault != nullptr && fault->node == error.node) {
+      error.what += (error.what.empty() ? "" : "; ") + fault->what;
+    }
+  }
+  return error;
 }
 
 Status Engine::tick_root() {
@@ -579,11 +620,13 @@ Status Engine::tick_node(std::size_t index) {
     forget(index);
   }
   live.begun = true;
+  live.broke = false;
   Context ctx{*this, index};
   Status status = Status::Failure;
   try {
     status = live.node->tick(ctx);
   } catch (...) {
+    live.broke = true;
     ctx.report();
     ctx.stop(StopReason::Completed);
   }
