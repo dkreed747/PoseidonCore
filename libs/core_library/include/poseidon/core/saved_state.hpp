@@ -42,7 +42,8 @@ class SavedState {
   ~SavedState() = default;
 
   [[nodiscard]] const Mission& interrupted() const { return interrupted_; }
-  void keep(Mission flying, double uptime);
+  [[nodiscard]] std::expected<Progress, std::string> interrupted_progress() const;
+  void keep(Mission flying, double uptime, std::shared_ptr<const Progress> progress = nullptr);
   [[nodiscard]] std::uint64_t next_start() const;
   void count_start(std::uint64_t start);
   bool settle(Seconds patience);
@@ -80,15 +81,18 @@ class SavedState {
 
   struct Kept {
     std::filesystem::path file;
-    std::string text;
+    std::function<std::string()> text;
     std::uint64_t changes = 0;
     std::uint64_t tried = 0;
+    std::optional<std::chrono::steady_clock::time_point> waiting = std::nullopt;
+    std::optional<std::string> written = std::nullopt;
     bool behind = false;
   };
 
   void read_interrupted();
   void read_names();
-  void keep(Kept& kept, std::string text);
+  void keep(Kept& kept, std::function<std::string()> text);
+  [[nodiscard]] bool late(const Kept& kept) const;
   void ask(std::string_view slow, Job wanted);
   [[nodiscard]] std::optional<SavedFiles::Names::mapped_type> known_as(
       const std::string& name) const;
@@ -105,6 +109,10 @@ class SavedState {
   std::map<std::string, std::string> read_;
   Seconds left_for_request_ = std::chrono::years{1};
   Mission interrupted_;
+  std::expected<std::string, std::string> interrupted_progress_ =
+      std::unexpected{"no mission was interrupted"};
+  Mission kept_mission_;
+  std::shared_ptr<const Progress> kept_progress_;
 
   std::mutex mutex_;
   std::condition_variable_any changed_;

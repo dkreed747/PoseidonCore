@@ -83,6 +83,8 @@ std::string name_from_yaml(std::string_view text);
 // their text until compile reads them. What expand made is written with a path as each id, for
 // people to read: from_yaml refuses it.
 std::string to_yaml(const TreeDef& def);
+std::string to_yaml(const Value& value);
+std::expected<Value, std::string> value_from_yaml(std::string_view text);
 
 // What one port is bound to, as a file writes it: `{ x: 10, y: 5 }`, `90s`, `$key`, `~`,
 // and `$$text` for the string `$text`. A literal is held as written. For a client that takes a

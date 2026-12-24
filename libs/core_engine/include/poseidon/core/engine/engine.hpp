@@ -90,6 +90,7 @@ struct Progress {
     List states;
     bool operator==(const Node&) const = default;
   };
+  Arguments arguments;
   std::map<std::string, Value, std::less<>> keys;
   std::vector<Node> nodes;
   bool operator==(const Progress&) const = default;
@@ -202,6 +203,7 @@ class Engine final {
   std::optional<double> started_;
   bool wants_telemetry_ = false;
   std::optional<double> waits_until_;
+  std::set<std::string> unsaved_keys_;
   std::vector<Event> events_;
   std::vector<std::unique_ptr<Ingest>> inlets_;
   std::vector<std::unique_ptr<Io>> ios_;

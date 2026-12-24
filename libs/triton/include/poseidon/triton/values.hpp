@@ -4,7 +4,6 @@
 #include <expected>
 #include <optional>
 #include <string>
-#include <string_view>
 
 #include "poseidon/triton/v1/triton.pb.h"
 #include "poseidon/value.hpp"
@@ -13,7 +12,7 @@
 // the wire means one thing: a value carries no field names and no symbols, and its type reads it.
 namespace poseidon::triton {
 
-bool is_utf8(std::string_view text);
+using poseidon::is_utf8;
 std::string as_utf8(std::string text);
 
 void to_wire(const Type& type, v1::TypeRef& sent);

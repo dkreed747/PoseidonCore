@@ -35,6 +35,9 @@ std::size_t heap_bytes(const Value& value) {
 std::size_t bytes_of(const Tree& tree) {
   std::size_t bytes = sizeof(Tree) + tree.name.capacity() + tree.role.capacity() +
                       tree.hash.capacity() + (tree.nodes.capacity() * sizeof(Tree::Node));
+  for (const auto& [name, value] : tree.arguments) {
+    bytes += sizeof(Arguments::value_type) + name.capacity() + heap_bytes(value);
+  }
   for (const Tree::Node& node : tree.nodes) {
     bytes += (node.ports.capacity() * sizeof(Tree::Bound)) +
              (node.children.capacity() * sizeof(std::size_t)) + node.path.capacity() +

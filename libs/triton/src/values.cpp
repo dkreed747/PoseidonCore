@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -15,30 +14,6 @@
 
 namespace poseidon::triton {
 namespace {
-// https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/#G27506
-std::size_t character_length(std::string_view text) {
-  const auto byte = [text](std::size_t place) {
-    return place < text.size() ? static_cast<unsigned char>(text[place]) : 0U;
-  };
-  const unsigned first = byte(0);
-  if (first < 0x80) {
-    return 1;
-  }
-  const unsigned pair = first << 8U | byte(1);
-  const bool overlong = (pair >= 0xE080 && pair < 0xE0A0) || (pair >= 0xF080 && pair < 0xF090);
-  const bool surrogate = pair >= 0xEDA0 && pair < 0xEE00;
-  if (first < 0xC2 || overlong || surrogate || pair >= 0xF490) {
-    return 0;
-  }
-  const auto length = static_cast<std::size_t>(std::countl_one(static_cast<unsigned char>(first)));
-  for (std::size_t place = 1; place < length; ++place) {
-    if ((byte(place) & 0xC0U) != 0x80) {
-      return 0;
-    }
-  }
-  return length;
-}
-
 template <class... Each>
 struct Overloaded : Each... {
   using Each::operator()...;
@@ -68,17 +43,6 @@ constexpr std::array kKinds{
     v1::TYPE_KIND_LIST, v1::TYPE_KIND_STRUCT,  v1::TYPE_KIND_ENUM};  // in the order of Type::Kind
 static_assert(kKinds.size() == std::to_underlying(Type::Enum) + 1, "a kind was added");
 }  // namespace
-
-bool is_utf8(std::string_view text) {
-  while (!text.empty()) {
-    const std::size_t length = character_length(text);
-    if (length == 0) {
-      return false;
-    }
-    text.remove_prefix(length);
-  }
-  return true;
-}
 
 std::string as_utf8(std::string text) {
   if (!is_utf8(text)) {

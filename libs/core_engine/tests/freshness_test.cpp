@@ -271,7 +271,8 @@ TEST_F(Freshness, AKeyWrittenBeforeTheFirstTickIsNotTakenForUnset) {
                              {.type = "Sum", .ports = {}, .children = {}}}}},
       registry);
   ASSERT_TRUE(tree.has_value()) << testing::PrintToString(tree.error());
-  const Progress saved{.keys = {{"total", 4.0}}, .nodes = std::vector<Progress::Node>(3)};
+  const Progress saved{
+      .arguments = {}, .keys = {{"total", 4.0}}, .nodes = std::vector<Progress::Node>(3)};
   ASSERT_TRUE(engine->resume(*std::move(tree), saved, 1));
   EXPECT_EQ(tick(), "4 age 1.0 tick 1");
 }

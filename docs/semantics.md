@@ -85,7 +85,7 @@ where it was, with new node objects.
 | A node that gave up has its tries back | `Fallback`, `Retry`, `Timeout`. A child that a `Fallback` had gone past starts afresh, and the last one goes on where it was. A `OneShot` whose child failed has no second try | `ResumeTest.AFallbackThatFailedStartsAllButItsLastChildAfresh`, `StandardPlugin.RetryAndRepeatGoOnCountingWhenTheMissionResumes`, `StandardPlugin.TimeoutHasTheTimeItHadLeftWhenTheMissionResumes`, `StandardPlugin.AOneShotWhoseChildFailedHasNoSecondTryWhenTheMissionResumes` |
 | A `Parallel` counts the children that had ended, successes and failures | Interrupted, it runs only the others. One that gave up also runs its failed children again: the last to fail goes on where it was, the others start afresh. Without memory it runs them all, as in any tick | `ResumeTest.AParallelCountsTheChildrenThatHadEndedBeforeTheInterruption`, `ResumeTest.AParallelThatFailedTriesItsFailedChildrenAgainAndKeepsTheRest`, `ResumeTest.AParallelWithoutMemoryAsksAFinishedChildAgain` |
 | `Timeout` counts the time its child ran, not the time between | | `StandardPlugin.TimeoutHasTheTimeItHadLeftWhenTheMissionResumes`, `StandardPlugin.AMissionPastItsTimeLimitResumesWithWhatHadFinishedAndTheTimeItRan` |
-| A `State` whose first value cannot be saved is refused with its plugin | Such as an enum value that its line leaves out. A later one is a fault when it is saved, the initial value is saved in its place, and the node flies on with its own | `State.IsRefusedWithAnInitialValueThatNoValueCanHold`, `EngineTest.AStateThatNoValueCanHoldIsAFaultWhenItIsSaved` |
+| A `State` whose first value cannot be saved is refused with its plugin | Such as an enum value that its line leaves out. A later one, or text that is not UTF-8, is a fault when it is saved, the initial value is saved in its place, and the node flies on with its own | `State.IsRefusedWithAnInitialValueThatNoValueCanHold`, `EngineTest.AStateThatNoValueCanHoldIsAFaultWhenItIsSaved`, `EngineTest.TextThatIsNotUtf8IsAFaultWhenItIsSaved` |
 | `OneShot` runs its child once a mission, however often that resumes | Interrupted midway, the child runs again | `StandardPlugin.OneShotDoesNotRunItsChildAgainWhenTheMissionResumes`, `StandardPlugin.OneShotRunsItsChildOnceAndKeepsTheResult` |
 
 A finished check, such as "GPS fixed", is not asked again either. Repeat it on resume, or put it in a
@@ -100,8 +100,13 @@ their own. Here a mission is interrupted in its survey, at line 3:
 | sonar on, `Sequence` [leg 1, leg 2, survey], sonar off | Sonar on, the survey from line 3, sonar off |
 | sonar on, leg 1, leg 2, survey, sonar off | Sonar on, **legs 1 and 2 again**, the survey from line 3, sonar off |
 
-Today only a caller of the engine can resume a mission. The Core does not yet write progress to disk
-or recover by itself (#35).
+The Core keeps the progress of a mission in the `state` folder. It looks at it each second, and at once
+when a node has ended if the last change is a second old, so a crash can take back the last second.
+Today only a caller of the engine can resume from it: the Core does not yet recover by itself (#35).
+`LatestProgressTest.IsLookedAtEachSecondAndWhenANodeHasEnded`,
+`LatestProgressTest.ChangesInTheTickInWhichANodeEndsAndNotBefore`,
+`SavedProgressTest.ReadsBackWhatItWrote`,
+`SavedProgressTest.ReadsBackMoreThanAMissionFileMayHave`
 
 ## Composites
 
@@ -341,4 +346,4 @@ flowchart LR
 | That a fault tells of a step that writes and ends before a running node in one tick | Under `memory: false` the step's command is sent until the node writes again, for the step could have run on. Seen only with a behavior that writes now and then |
 | That a node above another is refused at once when it takes the key and ticks its child all the same | The child is refused at its next write |
 | That a node is destroyed when its run ends | It is kept until its tree has ended. Release things in `on_stop` |
-| Progress across a restart | The Core knows which mission was interrupted, and which revision of it. Not how far it was, nor what its start gave its inputs (#35) |
+| Progress across a restart | It is on the disk, with what the start gave the mission. The Core does not go on from it yet (#35) |
