@@ -72,7 +72,9 @@ many decimals the others need, a line for each such field, after the struct's ow
    POSEIDON_DECIMALS(Line, metres, 2)
    POSEIDON_DECIMALS(Line, tension, 0)
 
-A length of 120.5 m then takes 3 bytes. On its own robot the number stays as it is.
+A length of 120.5 m then takes 3 bytes. On its own robot the number stays as it is. Give a field the same
+decimals on each robot, or the key is not read, and the log says so. A key that is a plain number, as the
+winch's are, cannot have decimals: put the number in a struct.
 
 Test it
 -------

@@ -137,11 +137,19 @@ struct Depth {
 POSEIDON_STRUCT(Depth, "example.Depth", metres, errors, note)
 POSEIDON_DECIMALS(Depth, metres, 2)
 POSEIDON_DECIMALS(Depth, errors, 0)
+static_assert(poseidon::detail::HasDecimals<Depth, &Depth::metres>);
 struct DeepLeg : Depth {
   int leg = 0;
 };
 POSEIDON_STRUCT(DeepLeg, "example.DeepLeg", metres, errors, note, leg)
 }  // namespace example
+namespace elsewhere {
+[[maybe_unused]] constexpr std::uint8_t poseidon_decimals(
+    const example::Depth* /*none*/, poseidon::detail::FieldTag<&example::Depth::note> /*which*/) {
+  return 2;
+}
+static_assert(!poseidon::detail::HasDecimals<example::Depth, &example::Depth::note>);
+}  // namespace elsewhere
 
 namespace {
 using namespace poseidon;

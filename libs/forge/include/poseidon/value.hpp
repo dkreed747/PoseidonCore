@@ -109,8 +109,8 @@ struct Field {
 struct FieldSpec;
 
 // What a port or a key takes. Compared by value: two structs are the same type when their names,
-// field names, field types and field defaults all match. An int is an int whatever its range, so
-// an `In<int>` binds to any int key.
+// field names, field types, field defaults and field decimals all match. An int is an int whatever
+// its range, so an `In<int>` binds to any int key.
 struct Type {
   enum class Kind : std::uint8_t {
     Bool,
@@ -229,7 +229,7 @@ POSEIDON_FORGE_EXPORT std::string to_text(const Value& value);
 POSEIDON_FORGE_EXPORT bool is_utf8(std::string_view text);
 
 // A type's identity beside its name: a hash of its whole description, which is its name, its
-// fields or symbols in order, their types and their defaults, and the same of every struct and
+// fields or symbols in order, their types, defaults and decimals, and the same of every struct and
 // enum inside it. Two plugins, or two Cores, mean the same type when name and hash agree. It is
 // FNV-1a, 64 bits, over the text described() gives. Another language computes the same hash only
 // if it spells a default as to_text does, floats above all.
@@ -453,13 +453,15 @@ inline constexpr bool kHoldsReal<std::vector<T>> = kHoldsReal<T>;
 
 template <auto Member>
 struct FieldTag {};
+template <class T, auto Member>
+concept HasDecimals = requires(const T* none) { poseidon_decimals(none, FieldTag<Member>{}); };
 // What POSEIDON_DECIMALS says of the field at this place in T's POSEIDON_STRUCT line, or nothing.
 template <class T, std::size_t Place>
 constexpr std::optional<std::uint8_t> decimals_of() {
   constexpr const T* kNone = nullptr;
-  using Tag = FieldTag<std::get<Place>(poseidon_describe(kNone).members)>;
-  if constexpr (requires { poseidon_decimals(kNone, Tag{}); }) {
-    return poseidon_decimals(kNone, Tag{});
+  constexpr auto kMember = std::get<Place>(poseidon_describe(kNone).members);
+  if constexpr (HasDecimals<T, kMember>) {
+    return poseidon_decimals(kNone, FieldTag<kMember>{});
   } else {
     return std::nullopt;
   }
@@ -635,18 +637,23 @@ struct Convert<T> {
 // them, 0 to 15. Its own robot keeps the number as it is. With 6 a latitude is good to 0.1 m, and
 // takes 4 bytes on a link in place of 8. A number that has more than 15 digits even so, or is not a
 // number, is sent as it is.
-// Write it after the struct's POSEIDON_STRUCT, a line for each such field:
+// Every robot needs the same decimals for a field, or the others do not read its key, and the log
+// says so. Write it after the struct's POSEIDON_STRUCT, in the struct's namespace, a line for each
+// such field:
 //   POSEIDON_DECIMALS(Waypoint, radius, 2)
-#define POSEIDON_DECIMALS(T, field, count)                                                   \
-  [[maybe_unused]] constexpr ::std::uint8_t poseidon_decimals(                               \
-      const T* /*none*/, ::poseidon::detail::FieldTag<&T::field> /*which*/) {                \
-    static_assert(::poseidon::detail::kHoldsReal<decltype(T::field)>,                        \
-                  "POSEIDON_DECIMALS is for a float or double, or an optional or vector of " \
-                  "them.");                                                                  \
-    static_assert((count) >= 0 && (count) <= ::poseidon::kMostDecimals,                      \
-                  "POSEIDON_DECIMALS takes 0 to 15 decimals.");                              \
-    return count;                                                                            \
-  }
+#define POSEIDON_DECIMALS(T, field, count)                                                      \
+  [[maybe_unused]] constexpr ::std::uint8_t poseidon_decimals(                                  \
+      const T* /*none*/, ::poseidon::detail::FieldTag<&T::field> /*which*/) {                   \
+    static_assert(::poseidon::detail::kHoldsReal<decltype(T::field)>,                           \
+                  "POSEIDON_DECIMALS is for a float or double, or an optional or vector of "    \
+                  "them.");                                                                     \
+    static_assert((count) >= 0 && (count) <= ::poseidon::kMostDecimals,                         \
+                  "POSEIDON_DECIMALS takes 0 to 15 decimals.");                                 \
+    static_assert(::std::integral<decltype(count)>, "POSEIDON_DECIMALS takes a whole number."); \
+    return count;                                                                               \
+  }                                                                                             \
+  static_assert(::poseidon::detail::HasDecimals<T, &T::field>,                                  \
+                "POSEIDON_DECIMALS goes in the namespace of the type, not inside a class.");
 // The same for an enum, then every value:
 //   enum class Gait { Walk, Run };
 //   POSEIDON_ENUM(Gait, "example.Gait", Walk, Run)

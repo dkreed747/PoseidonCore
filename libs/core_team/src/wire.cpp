@@ -19,7 +19,7 @@ namespace {
 std::uint64_t bits(std::int64_t number) { return std::bit_cast<std::uint64_t>(number); }
 std::uint64_t bits(double number) { return std::bit_cast<std::uint64_t>(number); }
 
-constexpr double kExact = 9'007'199'254'740'992;  // 2^53
+constexpr double kExact = 1ULL << 53U;
 constexpr unsigned kSevenBits = 7;
 constexpr std::uint8_t kMore = 0x80;
 

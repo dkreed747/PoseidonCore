@@ -694,9 +694,9 @@ Type unranged(Type type) {
 std::vector<std::string> parts(const Type& type) {
   std::vector<std::string> shown = type.symbols;
   for (const FieldSpec& field : type.fields) {
-    shown.push_back(
-        std::format("{}: {} = {}", field.name, type_name(field.type), to_text(field.fallback)) +
-        (field.decimals ? std::format(" to {} decimals", *field.decimals) : ""));
+    const std::string exact = field.decimals ? std::format(" to {} decimals", *field.decimals) : "";
+    shown.push_back(std::format("{}: {}{} = {}", field.name, type_name(field.type), exact,
+                                to_text(field.fallback)));
   }
   return shown;
 }

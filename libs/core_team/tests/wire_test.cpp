@@ -116,6 +116,16 @@ TEST(Wire, ANumberTooLargeForItsDecimalsOrNoNumberIsSentWhole) {
   EXPECT_EQ(sent({.angle = 9'007'199'254.740'99}).angle, 9'007'199'254.740'99);
 }
 
+TEST(Wire, ANumberIsSentWholeFromTwoToThe53On) {
+  const auto size = [](double level) {
+    return team::pack(Value{example::Fix{.levels = {{level}}}}, type_of<example::Fix>()).size();
+  };
+  constexpr double kLimit = 1ULL << 53U;
+  EXPECT_EQ(size(kLimit), size(kLimit - 1) + 1);
+  EXPECT_EQ(sent({.levels = {{kLimit - 1, 1 - kLimit}}}).levels,
+            (std::vector<double>{kLimit - 1, 1 - kLimit}));
+}
+
 TEST(Wire, AnIntTakesTheBytesItNeeds) {
   constexpr std::int64_t kLeast = std::numeric_limits<std::int64_t>::min();
   constexpr std::int64_t kMost = std::numeric_limits<std::int64_t>::max();
