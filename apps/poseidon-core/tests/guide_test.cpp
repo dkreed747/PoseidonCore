@@ -123,10 +123,13 @@ TEST(Guide, TheMissionInADepthBandDivesBeforeTheCheckAndComesUpAfterIt) {
   ended_at(flown[2], {.north = 40, .east = 0, .depth = 0});
 }
 
-TEST(Guide, WithASmallBatteryTheGuardFailsTheMissionAndTheFallbackTreeComesHome) {
-  const auto flown = legs("fault");
+TEST(Guide, AVehicleTooSlowForTheTimeLimitComesHomeByTheFallbackTree) {
+  const auto flown = legs("slow");
   ASSERT_EQ(flown.size(), 4);
+  EXPECT_NEAR(flown[2].back().seconds, 180, 0.3);
+  EXPECT_EQ(flown[2].back().tree, "mission");
   EXPECT_GT(flown[2].back().north, 5);
+  EXPECT_EQ(flown[3].back().tree, "fallback");
   ended_at(flown[3], {.north = 0, .east = 0, .depth = 0});
 }
 

@@ -116,8 +116,10 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
   `autopilot.engaged`. The Core cannot refuse.
 - There is always a way to stop the robot: the operator stops it at the platform, not through the
   tree. The platform halts, reports `autopilot.engaged = false`, and no setpoint moves it.
-- A mission reacts with the `PlatformReady` guard: it fails once the platform has taken control
-  or the battery is down to the mission's `reserve`, and the Core flies the fallback tree.
+- A mission reacts with a guard on `autopilot.engaged` around all of it, as in `demo/mission.yaml`: it
+  fails once the platform has taken control. A guard on `engineering.battery` around the plan, in a
+  `Fallback`, turns it for home.
+  The check `PlatformReady` asks about both, for where there is no child to stop.
   `BatteryAboveReserve` asks about the battery alone, and `InsideDepthBand` about the depth.
   The decorators `Guard`, `GuardAbove` and `GuardBelow` ask about any `bool` or `float` key, and stop their child.
 - A platform must also make itself safe when the Core goes silent. A dead Core calls no Io.
@@ -151,8 +153,8 @@ The platform does. Poseidon is the layer above it, and plans.
 - **A condition is a tool, not a guarantee.** `InsideDepthBand` holds while the tree asks it, ten times a
   second at most, and ends in what the tree says. A depth the vehicle must never pass is the platform's.
 - **The Core does not know that the platform has taken over.** The platform says so in
-  `autopilot.engaged`, and a condition such as `PlatformReady` has to read it. A mission without one goes
-  on, and its commands move nothing.
+  `autopilot.engaged`, and a guard or a condition has to read it. A mission without one goes on, and its
+  commands move nothing.
 - **A platform without a fence has none**, unless its Io adds one. An Io may limit a command before it
   sends it on, as those here limit the depth.
 
@@ -331,8 +333,9 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   `poseidon-core <mission.yaml> <track.csv> <platform.yaml>` reads it. See `demo/platform.yaml`.
 - The simulator's frontseat override: on a flat battery, or from `stop_at` on, it stops, surfaces
   and reports `autopilot.engaged = false`, whatever the tree commands, for good.
-- To inject a fault, edit the platform file: a small `battery` trips a mission's reserve, and
-  `stop_at` takes the vehicle away from it. See `demo/fault.yaml`.
+- To inject a fault, edit the platform file: a small `battery` turns the demo for home,
+  `stop_at` takes the vehicle away from it, and a low `max_speed` makes it too slow for its time limit.
+  See `demo/fault.yaml` and `demo/slow.yaml`.
 - The file names the Ios that run. With two platform adapters loaded, say the simulator and one
   mounted beside it, name the one to run. A file that names none runs every loaded Io. The Core prints each loaded
   Io that it leaves out.

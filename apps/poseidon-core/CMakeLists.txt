@@ -424,15 +424,13 @@ add_test(NAME poseidon_core_flies_the_demo
   COMMAND poseidon-core ${demo}/mission.yaml track.csv ${demo}/platform.yaml)
 add_test(NAME poseidon_core_refuses_a_bad_mission
   COMMAND poseidon-core ${demo}/platform.yaml track.csv)
-add_test(NAME poseidon_core_flies_the_fallback
+add_test(NAME poseidon_core_flies_the_demo_home
   COMMAND poseidon-core ${demo}/mission.yaml fault.csv ${demo}/fault.yaml)
 set_tests_properties(poseidon_core_flies_the_demo poseidon_core_refuses_a_bad_mission
-  poseidon_core_flies_the_fallback PROPERTIES
+  poseidon_core_flies_the_demo_home PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees")
-set_tests_properties(poseidon_core_flies_the_demo PROPERTIES
+set_tests_properties(poseidon_core_flies_the_demo poseidon_core_flies_the_demo_home PROPERTIES
   PASS_REGULAR_EXPRESSION "mission succeeded" FIXTURES_SETUP demo_track)
-set_tests_properties(poseidon_core_flies_the_fallback PROPERTIES FIXTURES_SETUP demo_track
-  PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s\nfallback succeeded")
 set_tests_properties(poseidon_core_refuses_a_bad_mission PROPERTIES
   PASS_REGULAR_EXPRESSION "has no 'root'")
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/role/fallback.yaml
@@ -532,10 +530,10 @@ foreach(mission first keys guard home band try survey watch patrol until areas a
   list(APPEND guide_flights poseidon_core_flies_the_guides_${mission})
 endforeach()
 add_test(NAME poseidon_core_flies_the_guides_fallback
-  COMMAND poseidon-core guide/guard.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_fault.csv fault.yaml
+  COMMAND poseidon-core guide/home.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_slow.csv slow.yaml
   WORKING_DIRECTORY ${demo})
 set_tests_properties(poseidon_core_flies_the_guides_fallback PROPERTIES
-  PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s\nfallback succeeded")
+  PASS_REGULAR_EXPRESSION "past its time limit.*mission failed after 180[0-9.]* s\n.*fallback succeeded")
 list(APPEND guide_flights poseidon_core_flies_the_guides_fallback)
 add_test(NAME poseidon_core_flies_the_guides_mission_alone
   COMMAND poseidon-core guide/alone.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_alone.csv fault.yaml

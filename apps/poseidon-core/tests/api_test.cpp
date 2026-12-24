@@ -377,7 +377,7 @@ TEST_F(ApiTest, StopsAMissionAndRefusesASecondOne) {
   const msg::Summary flying =
       summary_where([](const msg::Summary& last) { return !last.active_node().empty(); });
   EXPECT_EQ(flying.state(), msg::MISSION_STATE_RUNNING);
-  EXPECT_EQ(flying.active_node(), "4");
+  EXPECT_EQ(flying.active_node(), "5");
 
   EXPECT_EQ(start(demo).outcome(), msg::OUTCOME_NO_EFFECT);
   const auto busy = start(library_id("hop"));

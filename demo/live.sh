@@ -36,11 +36,11 @@ $poseidon start demo --watch & # the long one, followed until an operator stops 
 sleep 5
 $poseidon tree demo
 # The waypoint it is driving to, moved as it drives.
-$poseidon set demo 4 'target={north: 30, east: 20}' | grep ', live'
+$poseidon set demo 5 'target={north: 30, east: 20}' | grep ', live'
 $poseidon tree demo | grep -F 'level={depth: 5.0, altitude: ~} speed=1.5 target={north: 30.0, east: 20.0}'
 POSEIDON_AS=station-2 $poseidon take 2>&1 | grep "'station-1' holds control" # another operator cannot
 POSEIDON_AS=lead $poseidon take # the supervisor can
-$poseidon set demo 4 speed=1 2>&1 | grep 'permission denied' # so station-1 edits no more
+$poseidon set demo 5 speed=1 2>&1 | grep 'permission denied' # so station-1 edits no more
 $poseidon state | grep 'control is with lead'
 $poseidon stop | grep '^auv1: stopped' # and still stops: everyone does, always
 if wait $!; then exit 1; fi    # it was stopped, so it did not succeed
