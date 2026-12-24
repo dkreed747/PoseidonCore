@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <thread>
@@ -206,9 +207,158 @@ TEST_F(TreesTest, AMissionFliesAsItsRevisionUnlessItIsEdited) {
   if (!edit) {
     FAIL() << reply.header().message();
   }
-  EXPECT_EQ(edit->tree.hash, "");
+  ASSERT_NE(edit->tree.edits, nullptr);
+  EXPECT_EQ(edit->tree.edits->saved_hash, library.list()[0].hash);
+  EXPECT_EQ(edit->tree.hash, sha256(edit->tree.edits->file));
+  EXPECT_NE(edit->tree.hash, library.list()[0].hash);
   trees.keep(mission, edit->draft);
-  EXPECT_EQ(flies_as(), "");
+  EXPECT_EQ(flies_as(), edit->tree.hash);
+  EXPECT_EQ(library.list().size(), 1);
+
+  const auto back = change({"3"}, 0, "").value_or(api::Trees::Edit{}).tree;
+  EXPECT_EQ(back.hash, library.list()[0].hash);
+  EXPECT_EQ(back.edits, nullptr);
+}
+
+struct InterruptedTest : TreesTest {
+  api::Trees::Edit edit_in_flight() {
+    flown = mission;
+    return add_legs({"1"}).value_or(api::Trees::Edit{});
+  }
+  Mission left_by(const api::Trees::Edit& edit, int restarts = 0) {
+    store.keep({.phase = Phase::Mission,
+                .name = "route",
+                .restarts = restarts,
+                .hash = edit.tree.hash,
+                .edits = edit.tree.edits},
+               0, std::make_shared<const Progress>());
+    store.settle(std::chrono::minutes{1});
+    return SavedState{folder}.interrupted();
+  }
+  struct Next {
+    explicit Next(const InterruptedTest& last)
+        : store{last.folder},
+          library{last.registry, {}, &store},
+          trees{last.registry, library, {}, {}} {}
+    SavedState store;
+    MissionLibrary library;
+    api::Trees trees;
+  };
+};
+
+TEST_F(InterruptedTest, GoesOnAsItWasEditedUnderTheNumberOfTheMissionThatWasEdited) {
+  const api::Trees::Edit edit = edit_in_flight();
+  const Mission left = left_by(edit);
+  save("tree: route\nroot: { type: Leg }\n", mission);
+
+  Next next{*this};
+  const auto start = next.trees.interrupted(next.trees.take_up(left), Progress{});
+  ASSERT_TRUE(start.has_value()) << start.error_or("");
+  EXPECT_EQ(start->tree.nodes.size(), 3);
+  EXPECT_EQ(start->tree.hash, edit.tree.hash);
+  EXPECT_EQ(start->revision, 2);
+  const auto listed = next.library.list();
+  ASSERT_EQ(listed.size(), 2);
+  EXPECT_EQ(listed[start->library_id - 1].hash, left.edits->saved_hash);
+  msg::ReplyHeader refusal;
+  EXPECT_EQ(next.trees.draft(start->library_id, refusal).value_or(api::Draft{}).last_id, 3);
+}
+
+TEST_F(InterruptedTest, TheEditsAreThereForTheNextStartWhereTheMissionDoesNotGoOn) {
+  const api::Trees::Edit edit = edit_in_flight();
+  Next next{*this};
+  const auto start =
+      next.trees.interrupted(next.trees.take_up(left_by(edit)), std::unexpected{"no progress"});
+  EXPECT_EQ(start.error_or(""), "no progress");
+  msg::ReplyHeader refusal;
+  EXPECT_EQ(next.trees.draft(1, refusal).value_or(api::Draft{}).hash, edit.tree.hash);
+}
+
+TEST_F(InterruptedTest, DoesNotFlyTheMissionFromBeforeTheEditsWhenTheyAreGone) {
+  const api::Trees::Edit edit = edit_in_flight();
+  const Mission left = left_by(edit);
+  std::filesystem::remove(folder / "revisions" / (hex(left.hash) + ".yaml"));
+  Next next{*this};
+  const auto start = next.trees.interrupted(next.trees.take_up(left), Progress{});
+  EXPECT_TRUE(start.error_or("").contains("it is not saved here")) << start.error_or("it flies");
+}
+
+TEST_F(InterruptedTest, TheRecordNamesNoEditsThatWereDroppedWhileTheCoreWasIdle) {
+  const api::Trees::Edit edit = edit_in_flight();
+  const std::string saved_hash = edit.tree.edits->saved_hash;
+  const auto edit_while_idle = [&] {
+    flown = mission;
+    store.keep({.phase = Phase::Mission, .name = "route", .hash = edit.tree.hash}, 0);
+    trees.keep(mission, edit.draft);
+    flown = 0;
+    trees.keep(mission, add_legs({"1"}).value_or(api::Trees::Edit{}).draft);
+    EXPECT_EQ(left_by(edit, SavedState::kLeftIdle).hash, edit.tree.hash);
+  };
+  edit_while_idle();
+  trees.keep(mission, change({"3", "4"}, 0, "").value_or(api::Trees::Edit{}).draft);
+  EXPECT_EQ(left_by(edit, SavedState::kLeftIdle).hash, saved_hash);
+  edit_while_idle();
+  save(0);
+  EXPECT_EQ(left_by(edit, SavedState::kLeftIdle).hash, saved_hash);
+  edit_while_idle();
+  erase("route");
+  EXPECT_EQ(left_by(edit, SavedState::kLeftIdle).hash, saved_hash);
+}
+
+TEST_F(InterruptedTest, DoesNotTakeAHandWrittenFileThatIsNotSavedForTheEdits) {
+  Mission left = left_by(edit_in_flight());
+  left.hash.clear();
+  SavedState again{folder};
+  TreeDef broken;
+  broken.name = "route";
+  broken.root.type = "NoSuchNode";
+  MissionLibrary files{registry, {{"route", broken}}, &again};
+  api::Trees next{registry, files, {}, {}};
+  ASSERT_EQ(files.list().front(), (Revision{.name = "route", .hash = ""}));
+  EXPECT_FALSE(next.take_up(left));
+  msg::ReplyHeader refusal;
+  EXPECT_EQ(next.draft(2, refusal).value_or(api::Draft{}).hash, left.edits->saved_hash);
+}
+
+TEST_F(InterruptedTest, ACleanUpKeepsTheEditsThatARestartInterruptedAndNoOlderOnes) {
+  const api::Trees::Edit first = edit_in_flight();
+  left_by(first);
+  trees.keep(mission, first.draft);
+  left_by(edit_in_flight());
+  Next next{*this};
+  msg::CleanLibraryReply cleaned;
+  next.trees.clean({}, cleaned, false);
+  ASSERT_EQ(cleaned.trees_size(), 1) << cleaned.ShortDebugString();
+  EXPECT_EQ(cleaned.trees(0).hash(), first.tree.hash);
+}
+
+TEST_F(InterruptedTest, ACleanUpTakesTheEditsThatARestartInterruptedWhenTheirFileIsDamaged) {
+  const api::Trees::Edit edit = edit_in_flight();
+  const Mission left = left_by(edit);
+  std::ofstream{folder / "revisions" / (hex(left.hash) + ".yaml")} << "damaged";
+  Next next{*this};
+  EXPECT_FALSE(next.trees.take_up(left));
+  msg::CleanLibraryRequest request;
+  request.add_erase(left.hash);
+  msg::CleanLibraryReply cleaned;
+  next.trees.clean(request, cleaned, false);
+  ASSERT_EQ(cleaned.trees_size(), 1) << cleaned.ShortDebugString();
+  EXPECT_EQ(cleaned.trees(0).hash(), left.hash);
+}
+
+TEST_F(TreesTest, RefusesAnEditThatMakesTheFileOfTheMissionTooLarge) {
+  mission = save("tree: song\nroot: { type: Sequence, children: [{ type: Say }] }\n", 0);
+  msg::EditTreeRequest request;
+  request.set_library_id(mission);
+  request.set_base_revision(1);
+  msg::SetPort& set = *request.add_ops()->mutable_set();
+  set.set_node("2");
+  set.mutable_binding()->set_port("text");
+  set.mutable_binding()->mutable_literal()->set_string_value(std::string(1U << 20U, 'a'));
+  EXPECT_FALSE(trees.edit(request, reply, flown));
+  EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_TRUE(reply.header().message().starts_with("the file is more than 1048576 bytes"))
+      << reply.header().message();
 }
 
 TEST_F(TreesTest, RefusesAnEditDuringItsSaveWhichDropsTheEditsWhenItEnds) {

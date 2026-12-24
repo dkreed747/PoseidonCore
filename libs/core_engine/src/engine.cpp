@@ -236,7 +236,8 @@ void Engine::begin(Tree tree, std::vector<Live> live, int restarts, Cause why) {
                .name = tree.name,
                .restarts = restarts,
                .hash = tree.hash,
-               .wants_fallback = tree.wants_fallback};
+               .wants_fallback = tree.wants_fallback,
+               .edits = tree.edits};
   load(std::move(tree), std::move(live), std::move(next), why);
 }
 
@@ -247,8 +248,8 @@ void Engine::restore(const Tree& tree, std::vector<Live>& live, const Progress& 
   }
   for (const auto& [name, value] : from.keys) {
     const auto key = tree.keys->find(name);
-    if (key == tree.keys->end() || !coerce(value, key->second)) {
-      throw std::invalid_argument("the progress has a key '" + name + "' that the tree has not");
+    if (key != tree.keys->end() && !coerce(value, key->second)) {
+      throw std::invalid_argument("the progress has another type for key '" + name + "'");
     }
   }
   for (std::size_t index = 0; index < live.size(); ++index) {
@@ -497,6 +498,7 @@ bool Engine::edit(Tree tree) {
   tree_ = std::make_shared<const Tree>(std::move(tree));
   live_ = std::move(live);
   mission_.hash = tree_->hash;
+  mission_.edits = tree_->edits;
   follow_peers();
   events_.emplace_back(Edited{.tree = tree_});
   return true;

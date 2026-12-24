@@ -134,6 +134,23 @@ TEST_F(LatestProgressTest, ChangesInTheTickInWhichANodeEndsAndNotBefore) {
   EXPECT_EQ(tick()->nodes.at(1).result, std::nullopt);
 }
 
+TEST_F(LatestProgressTest, IsOfTheEditedTreeInTheTickOfTheEdit) {
+  const std::string hash(64, 'a');
+  start(hash);
+  ASSERT_EQ(tick()->nodes.size(), 3);
+  Tree edited = compile({.name = "route",
+                         .keys = {},
+                         .root = {.type = "Sequence",
+                                  .ports = {},
+                                  .children = {counts(13, 2), counts(99, 3), counts(5, 4)},
+                                  .id = 1}},
+                        registry)
+                    .value();
+  edited.hash = std::string(64, 'b');
+  ASSERT_TRUE(engine.edit(edited));
+  EXPECT_EQ(tick()->nodes.size(), 4);
+}
+
 TEST_F(LatestProgressTest, IsNoneForAMissionThatNoRevisionNames) {
   start("");
   EXPECT_EQ(tick(), nullptr);

@@ -36,6 +36,7 @@ struct Mission {
   // NOLINTNEXTLINE(readability-redundant-member-init)
   std::string hash = {};
   bool wants_fallback = true;
+  std::shared_ptr<const Edits> edits = nullptr;
   bool operator==(const Mission&) const = default;
 };
 

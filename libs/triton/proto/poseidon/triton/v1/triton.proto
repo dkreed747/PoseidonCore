@@ -250,7 +250,7 @@ message SavedTree {
   uint32 library_id = 1;
   string name = 2;
   TreeKind kind = 3;
-  uint32 revision = 4;  // counts the edits since boot, from 1: at 1 it is what was saved
+  uint32 revision = 4;  // as in EditTreeReply: at 1 it is what was saved
   reserved 5;           // the hash in 64 bits
   // SHA-256, 32 bytes, of the file library/get gives, its subtrees pinned by their own hashes.
   // Empty: it is not saved, as it or a subtree it uses does not compile by itself, or what is saved
@@ -316,8 +316,9 @@ message DeleteTreeReply {
 
 // library/clean: lists the revisions that nothing needs, or erases those named in `erase`: for
 // good, and nothing else ever does. Needed are the newest revision of each name, what a
-// hand-written file or a mission with edits holds or uses, and all that those are pinned to. A
-// hand-written file counts as it was when the Core started. So older revisions of a name go too.
+// hand-written file or a mission with edits holds or uses, the mission that a restart interrupted,
+// and all that those are pinned to. A hand-written file counts as it was when the Core started. So
+// older revisions of a name go too, and so do older edits of it that have flown.
 // One that is needed by the time of the erase stays, and is not in the reply. BUSY while a mission
 // or the fallback tree flies. NOT_WRITABLE while a file that says what is needed cannot be read:
 // the message names it. After a refusal other than these two, some may be erased: list again.
@@ -419,7 +420,7 @@ message ReadKeysReply {
   repeated KeyValue values = 4;  // in the order asked, or that of catalog/keys
 }
 
-// tree/get: a saved mission as the Core starts it, with every edit since boot. A node that uses a
+// tree/get: a saved mission as the Core starts it, with its edits. A node that uses a
 // subtree has the ports the mission binds, and one child: the root of the subtree, with the values
 // of those ports in their places. A literal is as its port holds it: every field, defaults filled.
 // One that does not fit its port, which the compiler refuses at a start, is a string_value: the
@@ -462,7 +463,8 @@ message GetTreeReply {
   TreeDefinition tree = 2;
 }
 
-// tree/edit: changes a saved mission, for as long as the Core is up. The ops, at most 256, apply
+// tree/edit: changes a saved mission, for as long as the Core is up. If a restart interrupts the
+// mission in flight, its edits are there after the restart too. The ops, at most 256, apply
 // in order and all or none: the result must compile, or VALIDATION_FAILED says why and nothing
 // changes. So replacing a node is a remove and an insert in one request. If the mission is running
 // the edit is live: it takes effect before the next tick. A node that is still in the tree goes on
@@ -488,7 +490,8 @@ message GetTreeReply {
 // adds at most as much, also if a later op takes it away. Past either is INVALID_ARGUMENT and
 // changes nothing. `an edit adds at most ...` asks for more edits with fewer inserts, and
 // `a mission has at most ...` for a mission with less in it. A mission that is larger only with its
-// subtrees written out is VALIDATION_FAILED. The type of an inserted node has at most 200 bytes.
+// subtrees written out is VALIDATION_FAILED, and so is one of over 1 MiB as a file. The type of an
+// inserted node has at most 200 bytes.
 message SetPort {
   reserved 1;  // the node as a number
   PortBinding binding = 2;
@@ -525,8 +528,8 @@ message EditTreeRequest {
 }
 message EditTreeReply {
   ReplyHeader header = 1;
-  // Counts the edits of this mission since boot, from 1. An edit without ops is none. With an
-  // error: the revision the mission is at.
+  // Counts the edits of this mission since boot, from 1, and from 2 if a restart interrupted it
+  // with edits. An edit without ops is none. With an error: the revision the mission is at.
   uint32 revision = 2;
   reserved 3;     // `assigned` as numbers
   bool live = 4;  // the mission is running and has taken the edit
@@ -671,9 +674,10 @@ message GetMissionStateReply {
   // that it goes on, or that the fallback tree took over, or why the Core stayed idle, such as
   // how long ago the mission flew, and which telemetry the tree first waits for. After further
   // restarts of an idle Core it points to the log of the start that said why. It also says when the
-  // disk refused the count of restarts. For a person to read: summary.state tells RUNNING, it goes
-  // on, from FAILED, the fallback tree took over, and from IDLE. Empty: no such restart, or the
-  // Core does not know of one, for it keeps no record without a `state` folder.
+  // disk refused the count of restarts, and for a mission with edits that does not go on, whether a
+  // start flies them. For a person to read: summary.state tells RUNNING, it goes on, from FAILED,
+  // the fallback tree took over, and from IDLE. Empty: no such restart, or the Core does not know
+  // of one, for it keeps no record without a `state` folder.
   string restart_note = 7;
   // What the running or the last mission was started with, by port. Without the inputs that were
   // left out.

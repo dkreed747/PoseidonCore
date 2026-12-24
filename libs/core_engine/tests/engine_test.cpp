@@ -2118,6 +2118,15 @@ TEST_F(ResumeTest, RefusesTheProgressOfAnotherTreeAndFliesNothing) {
   EXPECT_TRUE(second.resume(compiled(guarded(), up), engine.progress(), 1));
 }
 
+TEST_F(ResumeTest, GoesOnWithoutAKeyThatWentWithANodeThatAnEditRemoved) {
+  start(guarded(), up);
+  tick();
+  Progress left = engine.progress();
+  left.keys["Note#7.text"] = Value{"gone"};
+  EXPECT_TRUE(second.resume(compiled(guarded(), up), left, 1));
+  EXPECT_EQ(second.progress(), engine.progress());
+}
+
 TEST_F(ResumeTest, SaysThatARestartBroughtTheMissionBackAndHowManyInARow) {
   start(lines(9));
   tick();

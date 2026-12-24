@@ -26,6 +26,13 @@ class MissionLibrary {
   MissionLibrary(const Registry& registry, const Library& hand_written, SavedState* saved = nullptr,
                  const std::map<std::string, std::string>& refused_files = {});
 
+  struct Saved {
+    TreeDef def;
+    std::string file;
+    Revision revision;
+  };
+  [[nodiscard]] std::expected<Saved, std::vector<std::string>> canonical(TreeDef& def,
+                                                                         std::size_t most) const;
   std::expected<Revision, std::vector<std::string>> save(
       std::string_view file, const std::function<void(const Revision&)>& then = {});
   bool remove(const std::string& name, const std::function<void()>& then = {});
@@ -38,6 +45,7 @@ class MissionLibrary {
 
   [[nodiscard]] bool keeps() const { return saved_ != nullptr; }
   void begin_request();
+  void drop_edits_of(const std::string& saved_hash);
   [[nodiscard]] SavedState::Changing changing() const;
   [[nodiscard]] std::vector<Revision> list() const;
   [[nodiscard]] bool lists(const Revision& revision) const;
@@ -63,11 +71,6 @@ class MissionLibrary {
     std::string gone;
     std::string damaged;
   };
-  struct Saved {
-    TreeDef def;
-    std::string file;
-    Revision revision;
-  };
   struct HandWritten {
     std::string hash;
     std::string holds;
@@ -75,8 +78,6 @@ class MissionLibrary {
 
   void read_names();
   void take(const Library& files, const std::string& name, std::set<std::string>& seen);
-  [[nodiscard]] std::expected<Saved, std::vector<std::string>> canonical(TreeDef& def,
-                                                                         std::size_t most) const;
   [[nodiscard]] std::expected<Revision, std::string> resolve(const std::string& type) const;
   std::vector<std::string> pin(NodeDef& node, std::size_t& room) const;
   void write(const Saved& tree, const NameRecord& record, const std::function<void()>& then = {});

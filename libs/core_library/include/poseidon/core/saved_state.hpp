@@ -46,6 +46,7 @@ class SavedState {
   [[nodiscard]] std::expected<Progress, std::string> interrupted_progress() const;
   [[nodiscard]] std::expected<std::int64_t, std::string> interrupted_seconds_ago() const;
   void keep(Mission flying, double uptime, std::shared_ptr<const Progress> progress = nullptr);
+  void drop_edits_of(const std::string& saved_hash);
   [[nodiscard]] std::uint64_t next_start() const;
   void count_start(std::uint64_t start);
   bool settle(Seconds patience);
@@ -81,9 +82,13 @@ class SavedState {
   };
   using Lock = std::unique_lock<std::mutex>;
 
+  struct Text {
+    std::string text;
+    std::exception_ptr unsaved_edits = nullptr;
+  };
   struct Kept {
     std::filesystem::path file;
-    std::function<std::string()> text;
+    std::function<Text()> make;
     std::uint64_t changes = 0;
     std::uint64_t tried = 0;
     std::optional<std::chrono::steady_clock::time_point> waiting = std::nullopt;
@@ -93,7 +98,7 @@ class SavedState {
 
   void read_interrupted();
   void read_names();
-  void keep(Kept& kept, std::function<std::string()> text);
+  void keep(Kept& kept, std::function<Text()> make);
   [[nodiscard]] bool late(const Kept& kept) const;
   void ask(std::string_view slow, Job wanted);
   [[nodiscard]] std::optional<SavedFiles::Names::mapped_type> known_as(
@@ -115,6 +120,7 @@ class SavedState {
       std::unexpected{"no mission was interrupted"};
   std::expected<Sighting, std::string> last_seen_ =
       std::unexpected{"the record does not say when it last flew"};
+  std::set<std::string> without_edits_;
   Mission kept_mission_;
   double noted_at_ = 0;
   std::shared_ptr<const Progress> kept_progress_;

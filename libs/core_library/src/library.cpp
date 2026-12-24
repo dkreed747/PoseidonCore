@@ -482,6 +482,12 @@ void MissionLibrary::begin_request() {
   }
 }
 
+void MissionLibrary::drop_edits_of(const std::string& saved_hash) {
+  if (saved_ != nullptr) {
+    saved_->drop_edits_of(saved_hash);
+  }
+}
+
 SavedState::Changing MissionLibrary::changing() const {
   return saved_ == nullptr ? SavedState::Changing{} : saved_->changing();
 }
@@ -543,6 +549,10 @@ std::set<std::string> MissionLibrary::with_own(std::set<std::string> needed_digi
         file->second)};
   }
   needed_digits.insert(pins_by_hand_.begin(), pins_by_hand_.end());
+  if (const std::string& flew = saved_->interrupted().hash;
+      !flew.empty() && saved_->revision(flew)) {
+    needed_digits.insert(hex(flew));
+  }
   for (const auto& [name, file] : hand_written_) {
     if (!file.holds.empty()) {
       needed_digits.insert(hex(file.holds));

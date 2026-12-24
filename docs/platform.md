@@ -379,7 +379,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   | What flew | What flies after the restart |
   | --- | --- |
   | A mission, restart 1 to 3 in a row | The mission, at the leg it was on |
-  | A mission that cannot go on, as after a live edit, or restart 4 | The fallback tree |
+  | A mission that cannot go on, as when its edits could not be saved, or restart 4 | The fallback tree |
   | The fallback tree, restart 1 to 3 in a row | The fallback tree |
   | The fallback tree, restart 4 | Nothing, until you start a mission |
   | A mission with `fallback: none` | The same, but nothing where the fallback tree would fly |
@@ -413,7 +413,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   slower than that at boot ends the mission too. Repair the disk.
 - **A disk that refused to write and is healthy again within those 5 minutes leaves an old record.** A
   mission you stopped then goes on. So does one that had failed, one that a restart had left idle, and
-  one you edited live, as it was before the edit. After such a fault, delete the file `interrupted` in
+  one you edited after the disk began to refuse, as it was before that edit. After such a fault, delete the file `interrupted` in
   the `state` folder.
 - **A `state` folder that cannot be written is a fault at each start,** before any mission.
   `poseidon state` counts it, and the log says what it is. The Core starts all the same. See to the
