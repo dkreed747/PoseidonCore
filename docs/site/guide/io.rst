@@ -57,8 +57,9 @@ A push                  ``ingest_->push("winch.state", T{...})``
 
 For the other robots of a team, wrap the declaration, on each robot that sends or reads the key:
 ``poseidon::shared(poseidon::telemetry("winch.line", ...), 60)``. The last number is how many seconds a
-value is good for on the other robots. Take a time in which a few values come over your slowest link. How a
-mission reads it is in :doc:`ports`.
+value is good for on the other robots. Take a time in which a few values come over your slowest link, and no
+longer than an old value is of use: 60 does by radio and by sound. Give it the same number on each robot, as
+the shorter one counts. How a mission reads it is in :doc:`ports`.
 
 Test it
 -------

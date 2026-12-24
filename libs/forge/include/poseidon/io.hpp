@@ -30,8 +30,12 @@ struct Key {
 };
 
 // The key, for the other robots too: `shared(telemetry("example.position", ...), 60)`. The max age
-// is the one it has there, in seconds. It has to outlast the time between two frames of the slowest
-// link that should do, so it is mostly far longer than the key's own. A node reads the true age.
+// is the one it has there, in seconds, and is mostly far longer than the key's own.
+// Take a time in which a few values come over your slowest link, as some frames are lost and some
+// have no room for the key, and no longer than an old value is of use. A frame comes about every
+// 0.5 s by radio and every 10 s by sound, so 60 does for both. A node that wants a younger value
+// asks its port for the `sample`, which has the true age.
+// Of two robots that give one key different max ages, the shorter one counts.
 inline Key shared(Key key, double max_age_s) {
   key.shared_max_age_s = max_age_s;
   return key;

@@ -514,9 +514,9 @@ links:
 - Another robot reads such a key as `$peer.<role>.<key>`, if a plugin of its own shares a key of that name
   and type.
 - A shared key has a max age of its own for the other robots, the last number in
-  `shared(telemetry("nav.geo_position", ..., 1), 60)`. It has to be longer than the time between two values
-  over the slowest link that should do. The vehicle itself goes on by the key's own, here 1 s. A node reads
-  the true age, so it can ask for a younger value.
+  `shared(telemetry("nav.geo_position", ..., 1), 60)`. It is a time in which a few values come over the
+  slowest link, and no longer than an old value is of use. The vehicle itself goes on by the key's own, here
+  1 s. A node that wants a younger value asks its port for the `sample`, which has the true age.
 - Links open in a Core that serves the API only. A headless flight leaves them closed, with
   `real_time` too.
 - `range` needs a `geo_origin` in the `sim` of every robot. One without it, or beside another platform

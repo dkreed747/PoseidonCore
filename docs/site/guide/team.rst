@@ -63,8 +63,8 @@ and speaks on the next:
 - **It says one last word** on each link: that it goes silent, and for how long at most. The others keep it in
   reach until then, with ``speaks_in_s`` in ``$team.peers``. A robot that misses that
   word, with no other to repeat it, takes it for lost.
-- **Its team hears nothing new from it.** The values it shares read as nothing once they are older than their max
-  age. If it is lost meanwhile, nobody knows: it keeps its ``path`` until its time is over. So keep ``at_most``
+- **Its team hears nothing new from it.** The values it shares are the last ones from before. They read as
+  nothing once they are older than their max age for other robots: 60 s for ``nav.geo_position``. If it is lost meanwhile, nobody knows: it keeps its ``path`` until its time is over. So keep ``at_most``
   short.
 - **It still hears.** It reads the values of the others, and a stop ends its mission as ever.
 - **It carries nothing for others.** If it was the only way between two robots, they lose each other until it

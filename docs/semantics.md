@@ -174,7 +174,7 @@ What `successes` does to a `Parallel` of three children:
   `Freshness.APortThatNeedsAValueNamesTheKeyAndItsAge`
 - `$peer.<role>.<key>` is that key of the robot whose mission has the role, the newest if there are
   several, by the age each value had when it was sent and its time on the way. It reads as nothing past
-  the max age that `shared` gives the key, and in the next tick once no robot has the role.
+  the max age that `shared` gives the key, the shorter one if the two robots differ, and in the next tick once no robot has the role.
   `PeersTest.APortReadsTheNewestValueOfTheRobotsWithARole`,
   `PeersTest.AValueIsGoodForTheMaxAgeOfItsKeyOnOtherRobotsAndThenReadsAsNothing`,
   `PeersTest.AValueIsGoneWithTheRoleOfItsRobot`
