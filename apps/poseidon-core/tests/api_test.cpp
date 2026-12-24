@@ -1853,6 +1853,27 @@ TEST_F(SaveTest, GoesOnWithWhatTheStartGaveTheRevisionThatFlew) {
             msg::OUTCOME_NO_EFFECT);
 }
 
+TEST_F(SaveTest, GivesTheOutputsAlsoAfterARestartAndALiveEdit) {
+  const auto saved = save(
+      "poseidon: 1\ntree: gives\ninterface: { outputs: { margin: float } }\n"
+      "root: { type: Sequence, children: [{ type: Within, ports: { value: 3, band: { low: 2, "
+      "high: 20 }, margin: $margin } }, { type: LocalMoveToWaypoint, ports: { target: { north: "
+      "500, east: 0 }, level: { depth: 0 } } }] }\n");
+  ASSERT_EQ(saved.header().code(), msg::RESULT_CODE_OK) << saved.header().message();
+  EXPECT_EQ(start(saved.tree().library_id()).outcome(), msg::OUTCOME_APPLIED);
+  state_where([](const msg::Summary& last) { return last.active_node() == "3"; });
+  EXPECT_TRUE(goes_on(restart(core)));
+  const auto flying = ask<msg::GetMissionStateReply>("execution/state");
+  EXPECT_EQ(flying.outputs_size(), 0);
+  EXPECT_TRUE(edit(flying.summary().library_id(), {set("3", target(1))}, 1).live());
+  state_where([](const msg::Summary& last) { return !goes_on(last); });
+  const auto ended = ask<msg::GetMissionStateReply>("execution/state");
+  EXPECT_EQ(ended.summary().state(), msg::MISSION_STATE_SUCCEEDED);
+  ASSERT_EQ(ended.outputs_size(), 1);
+  EXPECT_EQ(ended.outputs(0).port(), "margin");
+  EXPECT_EQ(ended.outputs(0).value().float_value(), 1);
+}
+
 TEST_F(SaveTest, FliesTheFallbackTreeWhenTheRevisionThatFlewIsGone) {
   std::string file = get(revisions("route").at(0).hash()).file();
   file.replace(file.find("500"), 3, "400");

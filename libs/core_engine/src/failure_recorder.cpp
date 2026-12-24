@@ -134,18 +134,12 @@ void Replay::edit(std::shared_ptr<const Tree> tree) {
 
 void Replay::follow_peers_of(const Tree& tree) {
   std::set<std::string, std::less<>> followed;
-  for (const Tree::Node& node : tree.nodes) {
-    for (const Tree::Bound& bound : node.ports) {
-      if (const auto* peer = std::get_if<PeerKey>(&bound)) {
-        followed.insert(peer->name());
-        Key key = keys_.at(peer->key).key;
-        key.name = peer->name();
-        keys_.try_emplace(peer->name(), Slot{.key = std::move(key),
-                                             .role = Slot::Role::Telemetry,
-                                             .value = nullptr,
-                                             .source = {}});
-      }
-    }
+  for (const PeerKey& peer : peers_of(tree)) {
+    followed.insert(peer.name());
+    keys_.try_emplace(peer.name(), Slot{.key = key_of_peer(peer, keys_.at(peer.key).key),
+                                        .role = Slot::Role::Telemetry,
+                                        .value = nullptr,
+                                        .source = {}});
   }
   auto key = keys_.lower_bound(kPeer);
   while (key != keys_.end() && key->first.starts_with(kPeer)) {

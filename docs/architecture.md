@@ -54,6 +54,7 @@ flowchart LR
 | Client | `libs/triton_zenoh` | Discovery, request headers, timeouts and retries for a client | Triton, Zenoh |
 | Core | `apps/poseidon-core` | Startup, the configuration file, the folder of hand-written trees, the serve loop and its clock, the watchdog, the restart policy | API, Library, YAML |
 | CLI | `apps/poseidon-cli` | `poseidon`, every operation as a command | Client, Triton, YAML |
+| Poseidon C2 | `apps/poseidon-c2` | The operator station: a program that serves a web page and passes Triton's bytes between it and the robots (ADR 0022) | Client, cpp-httplib |
 | Plugins | `plugins/*` | `standard` (decorators, and `StaySilent`), `behaviors`, `sim`, `zenoh` (a link), `holoocean`, `example`, and the domain headers they share, `marine` and, over it, `uuv` | Forge, or a domain header over it. `zenoh` links Zenoh too |
 
 ## Startup
@@ -121,7 +122,7 @@ flowchart LR
 | # | PR | ADR | Why here |
 | --- | --- | --- | --- |
 | 1 to 3 | Types. **Built**, but for `set`, `map` (#40) and `expected` (#39, with 5) | 0004 | Every later contract carries typed values |
-| 4, 5 | Mission identity. **Built**: hash, store, save over the API, node paths, the arguments of a start. Next: outputs and error (#31) | 0005 | Resume and peer tasking name a mission by hash |
+| 4, 5 | Mission identity. **Built**: hash, store, save over the API, node paths, arguments, outputs and the error | 0005 | Resume and peer tasking name a mission by hash |
 | 6 | API thread. **Built** | 0008 | Save compiles and writes to disk, which the tick must not pay for |
 | 7 | Authority. **Built** | 0003 | Who may command comes before what a restart may fly |
 | 8 | Constraints. **Dropped**: the platform keeps the vehicle safe | 0006 | |

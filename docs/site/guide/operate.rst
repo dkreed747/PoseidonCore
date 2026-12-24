@@ -228,7 +228,7 @@ Each ``input`` line is a value to give. Start it with them:
    :start-after: # docs: values
    :end-before: # docs: end values
 
-- ``state`` prints what it was started with.
+- ``state`` prints what it was started with, and once it has succeeded, its outputs.
 - An input left out, or given as ``input=~``, takes its default. If it has none and needs a value, or a value does not fit, the start
   is refused with the reason, and nothing flies.
 - The values are of this start only. A change in flight keeps them.

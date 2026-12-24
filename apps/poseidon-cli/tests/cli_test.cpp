@@ -165,7 +165,7 @@ TEST_F(CliTest, StartsAnOlderRevisionWithItsOwnInputs) {
   done("stop");
   done("delete wait");
   const std::string deleted = done("state");
-  EXPECT_NE(deleted.find("\nthe values it was started with cannot be read: "), std::string::npos)
+  EXPECT_NE(deleted.find("\nstarted with values that cannot be read: "), std::string::npos)
       << deleted;
 }
 
@@ -177,6 +177,22 @@ TEST_F(CliTest, WatchesAMissionToItsEndWithNoneOfItsEvents) {
   EXPECT_TRUE(flown.ends_with(
       "\nhop succeeded, 0 faults\ncontrol is with station-a\nnode 1 LocalMoveToWaypoint success\n"))
       << flown;
+}
+
+TEST_F(CliTest, PrintsTheOutputsOfAMissionAlsoWithNoneOfItsEvents) {
+  await("state", "idle");
+  core.reset();
+  core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+  take();
+  done("save " CLI_DIR "/find.yaml");
+  const std::string flown = done("start find --watch");
+  EXPECT_TRUE(flown.ends_with("mission find succeeded (completed)\nended with margin=1.0\n"))
+      << flown;
+  EXPECT_TRUE(done("state").ends_with("\nended with margin=1.0\n"));
+  setenv("ZENOH_CONFIG", CLI_DIR "/lossy.json5", 1);
+  const std::string missed = done("start find --watch");
+  EXPECT_NE(missed.find("events were missed\n"), std::string::npos) << missed;
+  EXPECT_NE(missed.find("\nended with margin=1.0\n"), std::string::npos) << missed;
 }
 
 TEST_F(CliTest, PrintsAFaultThatComesAfterTheState) {
@@ -1063,6 +1079,11 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
     EXPECT_EQ(code, 1) << arguments;
     EXPECT_EQ(printed.find(why), 0) << printed;
   }
+  const std::string unquoted = poseidon("start LoiterFor center={north: 30}").second;
+  EXPECT_TRUE(unquoted.contains("Quote the whole of it for the shell: 'center={x: 60}'"))
+      << unquoted;
+  EXPECT_EQ(poseidon("start LoiterFor seconds:60").second,
+            "poseidon: auv1: 'seconds:60' is no argument: input=value\n");
 }
 
 TEST_F(CliTest, WantsOneCoreNamedAmongSeveral) {

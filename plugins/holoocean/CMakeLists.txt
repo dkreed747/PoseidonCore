@@ -28,7 +28,7 @@ if(TARGET GTest::gtest_main)
   gtest_discover_tests(holoocean_tests)
 
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  add_test(NAME holoocean_bridge COMMAND Python3::Interpreter -B -m unittest -v bridge_test
+  add_test(NAME holoocean_bridge COMMAND Python3::Interpreter -B -m unittest -v bridge_test modem_test
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 
   if(EXISTS ${CMAKE_SOURCE_DIR}/deploy)
@@ -36,5 +36,12 @@ if(TARGET GTest::gtest_main)
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
     set_tests_properties(holoocean_core PROPERTIES TIMEOUT 180 ENVIRONMENT
       "CORE=$<TARGET_FILE:poseidon-core>;ADAPTER=$<TARGET_FILE:poseidon_holoocean>;BEHAVIORS=$<TARGET_FILE:poseidon_behaviors>;SURFACE_ADAPTER=$<TARGET_FILE:poseidon_holoocean_surface>;SURFACE_BEHAVIORS=$<TARGET_FILE:poseidon_behaviors_surface>")
+    add_test(NAME holoocean_scout_and_tag
+             COMMAND Python3::Interpreter -B -m unittest -v scout_and_tag_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    set_tests_properties(holoocean_scout_and_tag PROPERTIES TIMEOUT 300 COST 200
+      ENVIRONMENT "BUILD=${CMAKE_BINARY_DIR};CORES_PORT=18111"
+      ENVIRONMENT_MODIFICATION
+      "PATH=path_list_prepend:$<TARGET_FILE_DIR:poseidon-core>;PATH=path_list_prepend:$<TARGET_FILE_DIR:poseidon>")
   endif()
 endif()

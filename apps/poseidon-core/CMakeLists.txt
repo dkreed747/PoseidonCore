@@ -182,6 +182,10 @@ foreach(link sim zenoh)
   endforeach()
   file(WRITE ${slice}/trees/chase.yaml
     "poseidon: 1\ntree: chase\nroot: { type: Parallel, children: [{ type: RollCall }, { type: Fallback, ports: { memory: false }, children: [{ type: Follow, ports: { level: $peer.scout.example.level } }, { type: Follow, ports: { level: 2 } }] }] }\n")
+  file(WRITE ${slice}/trees/follow.yaml
+    "poseidon: 1\ntree: follow\nroot: { type: Follow, ports: { level: $peer.scout.example.level } }\n")
+  file(WRITE ${slice}/trees/shadow.yaml
+    "poseidon: 1\ntree: shadow\nroot: { type: Parallel, children: [{ type: StaySilent, ports: { at_most: 60 } }, { type: Fallback, ports: { memory: false }, children: [{ type: Follow, ports: { level: $peer.scout.example.level } }, { type: Follow, ports: { level: 2 } }] }] }\n")
   add_test(NAME poseidon_core_reads_another_robots_key_by_its_role_over_${link}
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/team_test.sh $<TARGET_FILE:poseidon-core>
     $<TARGET_FILE:poseidon> ${slice})
@@ -462,6 +466,50 @@ add_test(NAME poseidon_core_refuses_a_bad_mission
   COMMAND poseidon-core ${demo}/platform.yaml track.csv)
 add_test(NAME poseidon_core_flies_the_demo_home
   COMMAND poseidon-core ${demo}/mission.yaml fault.csv ${demo}/fault.yaml)
+add_test(NAME poseidon_core_flies_with_arguments
+  COMMAND poseidon-core ${demo}/trees/loiter_for.yaml loiter.csv ${demo}/platform.yaml
+  "center={north: 30}" "level={depth: 3}" radius=~ seconds=20)
+set_tests_properties(poseidon_core_flies_with_arguments PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+  PASS_REGULAR_EXPRESSION "mission succeeded after 20")
+function(refuses_argument name word why)
+  add_test(NAME poseidon_core_refuses_${name}_argument
+    COMMAND poseidon-core ${demo}/trees/loiter_for.yaml loiter.csv ${demo}/platform.yaml
+    seconds=3 ${word})
+  set_tests_properties(poseidon_core_refuses_${name}_argument PROPERTIES
+    ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+    PASS_REGULAR_EXPRESSION "${why}")
+endfunction()
+refuses_argument(a_missing center=~ "input 'center' is required.*give each input its value")
+refuses_argument(a_key_as_an "center=$nav.position" "input 'center' takes a value at a start, not a key. Write a string")
+refuses_argument(a_second seconds=4 "input 'seconds' is given twice")
+refuses_argument(a_second_after_an_empty "center=~;center={north: 30}" "input 'center' is given twice")
+refuses_argument(an_empty_unknown "bogus=~;center={north: 30};level={depth: 3}" "no input 'bogus'")
+set_tests_properties(poseidon_core_refuses_an_empty_unknown_argument PROPERTIES
+  FAIL_REGULAR_EXPRESSION "give each input its value")
+refuses_argument(a_nameless center "'center' is no argument: input=value")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/role/pause.yaml
+  "poseidon: 1\ntree: pause\ninterface: { inputs: { seconds: { type: float, default: 1 } } }\nroot: { type: ForceSuccess, children: [{ type: Timeout, ports: { seconds: $seconds }, children: [{ type: StaySilent, ports: { at_most: 60 } }] }] }\n")
+add_test(NAME poseidon_core_flies_with_arguments_and_no_platform_file
+  COMMAND poseidon-core role/pause.yaml pause.csv seconds=20)
+set_tests_properties(poseidon_core_flies_with_arguments_and_no_platform_file PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+  PASS_REGULAR_EXPRESSION "mission succeeded after 20")
+add_test(NAME poseidon_core_refuses_a_fourth_file
+  COMMAND poseidon-core ${demo}/trees/loiter_for.yaml loiter.csv ${demo}/platform.yaml more.yaml)
+set_tests_properties(poseidon_core_refuses_a_fourth_file PROPERTIES
+  PASS_REGULAR_EXPRESSION "usage: poseidon-core")
+add_test(NAME poseidon_core_refuses_arguments_without_a_track
+  COMMAND poseidon-core ${demo}/trees/loiter_for.yaml seconds=20)
+set_tests_properties(poseidon_core_refuses_arguments_without_a_track PROPERTIES
+  PASS_REGULAR_EXPRESSION "usage: poseidon-core")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/role/lacking.yaml
+  "core: { fallback: ${demo}/trees/loiter_for.yaml }\n")
+add_test(NAME poseidon_core_refuses_a_fallback_tree_that_lacks_a_value
+  COMMAND poseidon-core ${demo}/mission.yaml lacking.csv role/lacking.yaml)
+set_tests_properties(poseidon_core_refuses_a_fallback_tree_that_lacks_a_value PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION "input 'center' is required.*nothing gives the fallback tree values")
 set_tests_properties(poseidon_core_flies_the_demo poseidon_core_refuses_a_bad_mission
   poseidon_core_flies_the_demo_home PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees")
@@ -477,11 +525,6 @@ add_test(NAME poseidon_core_refuses_a_fallback_tree_with_a_role
 set_tests_properties(poseidon_core_refuses_a_fallback_tree_with_a_role PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
   PASS_REGULAR_EXPRESSION "role/fallback.yaml: the fallback tree has a 'role'")
-add_test(NAME poseidon_core_refuses_a_missing_argument
-  COMMAND poseidon-core ${demo}/trees/loiter_for.yaml loiter.csv ${demo}/platform.yaml)
-set_tests_properties(poseidon_core_refuses_a_missing_argument PROPERTIES
-  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
-  PASS_REGULAR_EXPRESSION "input 'center' is required.*nothing gives its inputs a value")
 
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/torpedo-platform.yaml
   "sim: { current: [-0.1, 0.25], min_speed: 0.7, yaw_rate: 0.0873, rise_rate: 0.15 }\n")
@@ -494,8 +537,22 @@ set_tests_properties(poseidon_core_flies_a_torpedo PROPERTIES
 add_test(NAME poseidon_core_finds_and_tags_a_target
   COMMAND poseidon-core ${demo}/tag.yaml tag.csv ${demo}/tag-platform.yaml)
 set_tests_properties(poseidon_core_finds_and_tags_a_target PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
+  PASS_REGULAR_EXPRESSION "mission succeeded.*output tagged={id: 1, position: "
+  FAIL_REGULAR_EXPRESSION "fault at")
+
+set(scout_and_tag ${CMAKE_CURRENT_BINARY_DIR}/scout_and_tag)
+add_test(NAME poseidon_core_scouts_find_a_target_and_a_chaser_tags_it
+  COMMAND ${demo}/scout-and-tag/fly.sh ${scout_and_tag} 18101)
+set_tests_properties(poseidon_core_scouts_find_a_target_and_a_chaser_tags_it PROPERTIES
+  TIMEOUT 300 COST 300 FIXTURES_SETUP scout_and_tag FAIL_REGULAR_EXPRESSION "fault at node"
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
-  PASS_REGULAR_EXPRESSION "mission succeeded" FAIL_REGULAR_EXPRESSION "fault at")
+  ENVIRONMENT_MODIFICATION
+  "PATH=path_list_prepend:$<TARGET_FILE_DIR:poseidon-core>;PATH=path_list_prepend:$<TARGET_FILE_DIR:poseidon>")
+add_executable(scout_and_tag_tests tests/scout_and_tag_test.cpp)
+target_compile_definitions(scout_and_tag_tests PRIVATE TRACKS="${scout_and_tag}/")
+target_link_libraries(scout_and_tag_tests PRIVATE Poseidon::marine GTest::gtest_main)
+gtest_discover_tests(scout_and_tag_tests PROPERTIES FIXTURES_REQUIRED scout_and_tag)
 
 add_test(NAME poseidon_core_flies_a_surface_vehicle
   COMMAND poseidon-core ${demo}/surface.yaml surface.csv ${demo}/surface-platform.yaml)

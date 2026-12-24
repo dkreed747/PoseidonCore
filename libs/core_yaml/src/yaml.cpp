@@ -540,6 +540,28 @@ std::expected<Binding, std::string> binding_from_yaml(std::string_view text) {
   }
 }
 
+std::expected<Argument, std::string> argument_from_yaml(std::string_view word) {
+  const std::size_t equals = word.find('=');
+  if (equals == std::string_view::npos) {
+    return std::unexpected{std::format("'{}' is no argument: input=value", word)};
+  }
+  Argument argument{.input = std::string{word.substr(0, equals)}, .value = {}};
+  auto bound = binding_from_yaml(word.substr(equals + 1));
+  if (!bound) {
+    return std::unexpected{std::format("input '{}' {}", argument.input, bound.error())};
+  }
+  if (std::holds_alternative<Ref>(*bound)) {
+    return std::unexpected{
+        std::format("input '{}' takes a value at a start, not a key. Write a string that starts "
+                    "with $ as $$",
+                    argument.input)};
+  }
+  if (auto* literal = std::get_if<Value>(&*bound)) {
+    argument.value = std::move(*literal);
+  }
+  return argument;
+}
+
 std::expected<Value, std::string> value_from_yaml(std::string_view text) {
   constexpr std::size_t kAnySize = std::numeric_limits<std::size_t>::max();
   try {

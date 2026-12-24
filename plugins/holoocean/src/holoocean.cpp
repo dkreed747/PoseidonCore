@@ -5,14 +5,18 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <stop_token>
@@ -20,6 +24,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "poseidon/registry.hpp"
 #include "uuv/platform.hpp"
@@ -32,17 +37,15 @@ constexpr bool kDives = true;
 #endif
 
 using marine::GeoPosition2D;
+using marine::LocalPosition2D;
 using poseidon::Value;
 using Clock = std::chrono::steady_clock;
 
-constexpr std::string_view kWireVersion{"v3"};
-constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
-constexpr std::chrono::seconds kLost{1};         // without telemetry before the adapter says so
-// HoloOcean lets a vehicle go as deep as the water is, so this is a choice, the simulator's.
+constexpr std::string_view kWireVersion{"v4"};
+constexpr std::chrono::milliseconds kPoll{100};
+constexpr std::chrono::seconds kLost{1};
 constexpr double kMaxDepth = 100;
 
-// What the bridge is told to do. As made it is what is safe while nobody commands: stop, surface,
-// payload off, and hold the yaw, which is what the bridge does with one that is no number.
 struct Setpoints {
   double yaw = std::numeric_limits<double>::quiet_NaN();
   double speed = 0;
@@ -51,11 +54,21 @@ struct Setpoints {
 };
 
 struct Address {
-  std::string host = "host.docker.internal";  // the machine outside the Core's container
+  std::string host = "host.docker.internal";
   std::int64_t port = 7500;
-  std::string vehicle = "auv1";  // the vehicle of the bridge's world that this Core drives
-  std::optional<GeoPosition2D> geo_origin;  // where on the Earth the local frame's zero is
+  std::string vehicle = "auv1";
+  LocalPosition2D local_origin;
+  std::optional<GeoPosition2D> geo_origin;
 };
+
+template <class Position>
+Position place_from(const std::string& name, const Value& value) {
+  const auto place = poseidon::coerce(value, poseidon::type_of<Position>());
+  if (!place) {
+    throw std::invalid_argument("holoocean: '" + name + "' " + place.error());
+  }
+  return from_value<Position>(*place);
+}
 
 Address address_from(const poseidon::Settings& settings) {
   Address address;
@@ -69,12 +82,13 @@ Address address_from(const poseidon::Settings& settings) {
       address.vehicle = *text;
     } else if (name == "port" && number != nullptr && *number > 0 && *number < 65536) {
       address.port = *number;
-    } else if (name == "geo_origin") {
-      const auto place = poseidon::coerce(value, poseidon::type_of<GeoPosition2D>());
-      if (!place) {
-        throw std::invalid_argument("holoocean: 'geo_origin' " + place.error());
+    } else if (name == "local_origin") {
+      address.local_origin = place_from<LocalPosition2D>(name, value);
+      if (!std::isfinite(std::hypot(address.local_origin.north, address.local_origin.east))) {
+        throw std::invalid_argument("holoocean: 'local_origin' must be finite");
       }
-      address.geo_origin = from_value<GeoPosition2D>(*place);
+    } else if (name == "geo_origin") {
+      address.geo_origin = place_from<GeoPosition2D>(name, value);
       if (!marine::is_origin(*address.geo_origin)) {
         throw std::invalid_argument("holoocean: 'geo_origin' must be on the Earth, off the poles");
       }
@@ -89,7 +103,6 @@ Address address_from(const poseidon::Settings& settings) {
   return address;
 }
 
-// A UDP socket that exchanges datagrams with one address only.
 class Socket {
  public:
   explicit Socket(const Address& address) {
@@ -114,10 +127,8 @@ class Socket {
   Socket(Socket&&) = delete;
   Socket& operator=(Socket&&) = delete;
 
-  // A datagram that cannot go, as when the bridge is not up, is dropped like any other lost one.
   void send(std::string_view text) const { ::send(fd_, text.data(), text.size(), MSG_NOSIGNAL); }
 
-  // The next datagram, or nothing after a short wait without one.
   [[nodiscard]] std::string receive() const {
     pollfd ready{.fd = fd_, .events = POLLIN, .revents = 0};
     std::array<char, 512> bytes{};
@@ -130,11 +141,36 @@ class Socket {
   int fd_ = -1;
 };
 
+class Hearing {
+ public:
+  Hearing(std::string what, std::string advice)
+      : what_{std::move(what)}, advice_{std::move(advice)} {}
+
+  void heard(bool something) {
+    if (something) {
+      last_ = Clock::now();
+      if (std::exchange(lost_, false)) {
+        std::cerr << std::format("holoocean: {} is back\n", what_);
+      }
+    } else if (!lost_ && Clock::now() - last_ > kLost) {
+      lost_ = true;
+      std::cerr << std::format("holoocean: {}\n", advice_);
+    }
+  }
+
+ private:
+  std::string what_;
+  std::string advice_;
+  Clock::time_point last_ = Clock::now();
+  bool lost_ = false;
+};
+
 class HoloOcean final : public poseidon::Io {
  public:
   HoloOcean(poseidon::Ingest& ingest, const Address& address)
       : ingest_{&ingest},
         vehicle_{address.vehicle},
+        local_origin_{address.local_origin},
         geo_origin_{address.geo_origin},
         bridge_{std::format("{}:{}", address.host, address.port)},
         socket_{address} {
@@ -142,11 +178,8 @@ class HoloOcean final : public poseidon::Io {
     listener_ = std::jthread{[this](const std::stop_token& stop) { listen(stop); }};
   }
 
-  // Sent every tick, also with nothing commanded: to the bridge it is the sign that the Core is
-  // alive.
   void send(const poseidon::Commands& commands) override {
     Setpoints wanted;
-    // A setpoint that is not a number counts as not commanded.
     const auto take = [&commands](std::string_view key, double& setpoint) {
       const double value = commands.value_or(key, setpoint);
       setpoint = std::isfinite(value) ? value : setpoint;
@@ -168,33 +201,23 @@ class HoloOcean final : public poseidon::Io {
                              wanted.payload));
   }
 
-  // Passes the telemetry on, and says when it stops and when it is back.
   void listen(const std::stop_token& stop) {
-    auto heard = Clock::now();
-    bool lost = false;
+    Hearing hearing{
+        vehicle_,
+        std::format(
+            "no telemetry of {0} from {1}. Is the bridge running there and of this adapter's "
+            "version, is {0} in its world file, does another Core fly it, do the plugins fit it? "
+            "The bridge says which.",
+            vehicle_, bridge_)};
     while (!stop.stop_requested()) {
-      if (publish(socket_.receive())) {
-        heard = Clock::now();
-        if (std::exchange(lost, false)) {
-          std::cerr << std::format("holoocean: {} is back\n", vehicle_);
-        }
-      } else if (!lost && Clock::now() - heard > kLost) {
-        lost = true;
-        std::cerr << std::format(
-            "holoocean: no telemetry of {0} from {1}. Is the bridge running there and of this "
-            "adapter's version, is {0} in its world file, does another Core fly it, do the plugins "
-            "fit it? "
-            "The bridge says which.\n",
-            vehicle_, bridge_);
-      }
+      hearing.heard(publish(socket_.receive()));
     }
   }
 
-  // Pushes the vehicle's state. False, and nothing is pushed, if the datagram is not a whole one.
   bool publish(const std::string& datagram) {
     std::istringstream text{datagram};
     std::string wire;
-    marine::LocalPosition2D position;
+    LocalPosition2D position;
     double depth = 0;
     double yaw = 0;
     double speed = 0;
@@ -206,13 +229,19 @@ class HoloOcean final : public poseidon::Io {
         .type = kDives ? marine::VehicleType::Underwater : marine::VehicleType::Surface,
         .max_depth = kDives ? std::optional{kMaxDepth} : std::nullopt};
     marine::Velocity2D current;
+    bool sighted = false;
+    LocalPosition2D contact;
+    double course = 0;
+    double contact_speed = 0;
     text >> wire >> position.north >> position.east >> depth >> yaw >> speed >> engaged >>
         battery >> payload >> connected >> spec.min_speed >> spec.max_speed >> spec.yaw_rate >>
-        current.north >> current.east;
+        current.north >> current.east >> sighted >> contact.north >> contact.east >> course >>
+        contact_speed;
     if (!text || wire != kWireVersion) {
       return false;
     }
-    ingest_->push("nav.position", position);
+    ingest_->push("nav.position", LocalPosition2D{.north = position.north - local_origin_.north,
+                                                  .east = position.east - local_origin_.east});
     if (geo_origin_) {
       ingest_->push("nav.geo_position", marine::to_geo(*geo_origin_, position));
     }
@@ -227,15 +256,144 @@ class HoloOcean final : public poseidon::Io {
     ingest_->push("comms.connected", connected);
     ingest_->push("platform.spec", spec);
     ingest_->push("nav.current", current);
+    if (sighted && geo_origin_) {
+      ingest_->push("detector.contact",
+                    marine::Contact{.id = 1,
+                                    .position = marine::to_geo(*geo_origin_, contact),
+                                    .course = course,
+                                    .speed = contact_speed});
+    } else if (sighted && !std::exchange(told_of_no_origin_, true)) {
+      std::cerr << std::format(
+          "holoocean: {} sees a target, but cannot report it without the setting 'geo_origin'\n",
+          vehicle_);
+    }
     return true;
   }
 
   poseidon::Ingest* ingest_;
   std::string vehicle_;
+  LocalPosition2D local_origin_;
   std::optional<GeoPosition2D> geo_origin_;
-  std::string bridge_;  // host:port
+  std::string bridge_;
+  bool told_of_no_origin_ = false;
   Socket socket_;
-  std::jthread listener_;  // last, so it stops before what it uses
+  std::jthread listener_;
+};
+
+std::string to_hex(std::span<const std::byte> frame) {
+  std::string text;
+  for (const std::byte each : frame) {
+    text += std::format("{:02x}", std::to_integer<unsigned>(each));
+  }
+  return text;
+}
+
+std::vector<std::byte> from_hex(std::string_view text) {
+  std::vector<std::byte> frame;
+  for (; text.size() >= 2; text.remove_prefix(2)) {
+    const std::string_view digits = text.substr(0, 2);
+    std::uint8_t each = 0;
+    if (std::from_chars(digits.begin(), digits.end(), each, 16).ptr != digits.end()) {
+      return {};
+    }
+    frame.push_back(std::byte{each});
+  }
+  return text.empty() ? frame : std::vector<std::byte>{};
+}
+
+class SoundLink final : public poseidon::Link {
+ public:
+  SoundLink(poseidon::Mesh& mesh, Address address)
+      : mesh_{&mesh},
+        address_{std::move(address)},
+        works_{[this](const std::stop_token& stop) { work(stop); }} {}
+
+  [[nodiscard]] poseidon::Capacity capacity() const override {
+    const std::scoped_lock lock{mutex_};
+    return capacity_;
+  }
+
+ private:
+  void work(const std::stop_token& stop) {
+    const std::string who = std::format("the modem of {}", address_.vehicle);
+    Hearing hearing{
+        who, std::format("{} does not answer from {}:{}. Is the bridge running there and of this "
+                         "adapter's version, does its world file have a 'modem' and this vehicle, "
+                         "does another Core use it? The bridge says which.",
+                         who, address_.host, address_.port)};
+    while (!stop.stop_requested()) {
+      try {
+        const Socket bridge{address_};
+        converse(bridge, hearing, stop);
+      } catch (const std::runtime_error&) {
+        hearing.heard(false);
+        std::this_thread::sleep_for(kPoll);
+      }
+    }
+  }
+
+  void converse(const Socket& bridge, Hearing& hearing, const std::stop_token& stop) {
+    const std::string greeting = std::format("{} {} modem", kWireVersion, address_.vehicle);
+    auto next_greeting = Clock::now();
+    while (!stop.stop_requested()) {
+      if (Clock::now() >= next_greeting) {
+        next_greeting = Clock::now() + kGreeting;
+        bridge.send(greeting);
+      }
+      std::istringstream text{bridge.receive()};
+      std::string wire;
+      std::string word;
+      text >> wire >> word;
+      hearing.heard(wire == kWireVersion && obey(word, text, bridge, greeting));
+    }
+  }
+
+  bool obey(std::string_view word, std::istringstream& text, const Socket& bridge,
+            std::string_view greeting) {
+    if (word == "modem") {
+      std::size_t frame = 0;
+      double turn_s = 0;
+      if (text >> frame >> turn_s && frame >= kLeastFrame && frame <= kMostFrame && turn_s > 0) {
+        const std::scoped_lock lock{mutex_};
+        capacity_.frame = frame;
+        capacity_.turn_s = turn_s;
+        return true;
+      }
+    } else if (word == "turn") {
+      std::uint64_t turn = 0;
+      if (text >> turn) {
+        const std::vector<std::byte> frame = mesh_->next_frame();
+        if (!frame.empty()) {
+          bridge.send(std::format("{} {} {}", greeting, turn, to_hex(frame)));
+        }
+        return true;
+      }
+    } else if (word == "heard") {
+      double air_s = 0;
+      std::string hex;
+      if (text >> air_s >> hex && air_s >= 0) {
+        {
+          const std::scoped_lock lock{mutex_};
+          capacity_.air_s = air_s;
+        }
+        if (const std::vector<std::byte> frame = from_hex(hex); !frame.empty()) {
+          mesh_->hear(frame);
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static constexpr std::chrono::milliseconds kGreeting{400};
+  static constexpr std::size_t kLeastFrame = 32;
+  static constexpr std::size_t kMostFrame = 200;
+
+  poseidon::Mesh* mesh_;
+  Address address_;
+  mutable std::mutex mutex_;
+  poseidon::Capacity capacity_{.frame = kLeastFrame, .turn_s = 10, .air_s = 3};
+  std::jthread works_;
 };
 }  // namespace
 
@@ -248,5 +406,18 @@ POSEIDON_PLUGIN(registry) {
       .commands = keys.commands,
       .make = [](poseidon::Ingest& ingest, const poseidon::Settings& settings) {
         return std::make_unique<HoloOcean>(ingest, address_from(settings));
+      }});
+  registry.add(poseidon::LinkManifest{
+      .name = "holoocean",
+      .description = "A sound modem in the HoloOcean simulator, through its bridge.",
+      .make = [](poseidon::Mesh& mesh, const poseidon::Settings& settings) {
+        if (settings.contains("geo_origin")) {
+          throw std::invalid_argument("holoocean: a link has no 'geo_origin'");
+        }
+        if (!settings.contains("vehicle")) {
+          throw std::invalid_argument(
+              "holoocean: a link needs 'vehicle', the one this Core drives");
+        }
+        return std::make_unique<SoundLink>(mesh, address_from(settings));
       }});
 }

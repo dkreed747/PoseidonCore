@@ -313,15 +313,16 @@ struct ReadsAsItStops : Action {
 Registry make_registry(Platform& platform) {
   Registry registry;
   add_composites(registry);
-  registry.add(IoManifest{.name = "fake",
-                          .description = "",
-                          .telemetry = {telemetry("example.pos", Type::Float, "metres", 0.25),
-                                        shared(telemetry("example.shared", Type::Float, "", 0.25))},
-                          .commands = {command("cmd.speed", Type::Float, "m/s", 0.25),
-                                       command("cmd.depth", Type::Float, "metres", 0.25)},
-                          .make = [&platform](Ingest& ingest, const Settings& /*settings*/) {
-                            return std::make_unique<FakeIo>(ingest, platform);
-                          }});
+  registry.add(
+      IoManifest{.name = "fake",
+                 .description = "",
+                 .telemetry = {telemetry("example.pos", Type::Float, "metres", 0.25),
+                               shared(telemetry("example.shared", Type::Float, "", 0.15), 0.25)},
+                 .commands = {command("cmd.speed", Type::Float, "m/s", 0.25),
+                              command("cmd.depth", Type::Float, "metres", 0.25)},
+                 .make = [&platform](Ingest& ingest, const Settings& /*settings*/) {
+                   return std::make_unique<FakeIo>(ingest, platform);
+                 }});
   registry.add<GoTo>("GoTo", "");
   registry.add<IsTrue>("IsTrue", "");
   registry.add<Fixed>("Fixed", "");
@@ -1810,6 +1811,34 @@ TEST_F(EngineTest, AFailedMissionNamesTheLowestNodeThatFailed) {
   EXPECT_EQ(changes[2].error.value_or(Fault{}).what, "the real reason; dropped it");
 }
 
+TEST_F(EngineTest, AMissionThatSucceedsGivesItsOutputs) {
+  const auto giving = [](NodeDef last) {
+    return TreeDef{.name = "test",
+                   .keys = {{"#there", Type::Bool}, {"#never", Type::Bool}},
+                   .root = node("Sequence", {},
+                                {node("GoTo", {{"target", 0.2}, {"arrived", Ref{"#there"}}}),
+                                 std::move(last)}),
+                   .interface = {out("there", Type::Bool, "", Ref{"#there"}),
+                                 out("never", Type::Bool, "", Ref{"#never"})}};
+  };
+  const auto fly = [&](NodeDef last) {
+    engine.start(compile(giving(std::move(last)), registry).value());
+    run();
+    return seen<PhaseChanged>().back();
+  };
+  const PhaseChanged done = fly(fixed("success"));
+  EXPECT_EQ(done.cause, Cause::Completed);
+  EXPECT_EQ(done.outputs.size(), 1);
+  EXPECT_TRUE(done.outputs.at("there") == Value{true});
+  EXPECT_TRUE(fly(fixed("failure")).outputs.empty());
+
+  engine.set_fallback(compile(giving(fixed("success")), registry).value());
+  const PhaseChanged fallback = fly(fixed("failure"));
+  EXPECT_EQ(fallback.from, Phase::Recovery);
+  EXPECT_EQ(fallback.cause, Cause::Completed);
+  EXPECT_TRUE(fallback.outputs.empty());
+}
+
 TEST_F(EngineTest, AMissionPastItsTimeLimitIsStoppedAndHasFailed) {
   engine.set_time_limit(1);
   engine.set_fallback(compiled(go_to(-5)));
@@ -2295,7 +2324,7 @@ TEST_F(PeersTest, APortReadsTheNewestValueOfTheRobotsWithARole) {
   EXPECT_TRUE(faults().empty());
 }
 
-TEST_F(PeersTest, AValueAgesByItsOwnAgeAndThenReadsAsNothing) {
+TEST_F(PeersTest, AValueIsGoodForTheMaxAgeOfItsKeyOnOtherRobotsAndThenReadsAsNothing) {
   now = 100;
   scouts = {at(5, 0.2)};
   start(report());
@@ -2343,6 +2372,24 @@ TEST_F(PeersTest, AFallbackTreeReadsAPeersKey) {
   start(fixed("failure"));
   EXPECT_EQ(tick(), Status::Failure);
   EXPECT_EQ(faults(), std::vector<std::string>{"0 5 from tick 2, 0.00 s old"});
+}
+
+TEST_F(PeersTest, TheKeysReadOfPeersAreThoseOfTheMissionAndOfTheFallbackTreeThatMayFollow) {
+  using Keys = std::set<std::string>;
+  const Keys shared{"example.shared"};
+  EXPECT_EQ(engine.keys_read_of_peers(), Keys{});
+  start(again_and_again(watch()));
+  EXPECT_EQ(engine.keys_read_of_peers(), shared);
+  start(fixed("running"));
+  EXPECT_EQ(engine.keys_read_of_peers(), Keys{});
+  engine.set_fallback(compiled(again_and_again(watch())));
+  EXPECT_EQ(engine.keys_read_of_peers(), shared);
+  start(fixed("failure"));
+  tick();
+  EXPECT_EQ(engine.mission().phase, Phase::Recovery);
+  EXPECT_EQ(engine.keys_read_of_peers(), shared);
+  engine.stop();
+  EXPECT_EQ(engine.keys_read_of_peers(), Keys{});
 }
 
 TEST_F(PeersTest, AMissionThatFailsForWantOfAPeerSaysSoOnce) {

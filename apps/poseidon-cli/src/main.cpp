@@ -281,6 +281,9 @@ msg::GetMissionStateReply mission(Cli& cli) {
                                                                           kCommand);
 }
 
+using PortValues = google::protobuf::RepeatedPtrField<msg::PortValue>;
+void print(Cli& cli, const std::string& lead, const PortValues& values, std::uint32_t mission);
+
 msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::string>& names) {
   auto reply = mission(cli);
   std::cout << line(reply.summary(), names) << '\n';
@@ -296,6 +299,8 @@ msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::st
   if (const msg::Summary& now = reply.summary(); !now.holder().empty()) {
     std::cout << in_control(now.holder(), now.lease()) << '\n';
   }
+  print(cli, "started with", reply.arguments(), reply.summary().library_id());
+  print(cli, "ended with", reply.outputs(), reply.summary().library_id());
   return reply;
 }
 
@@ -468,6 +473,7 @@ struct Watcher {
     const auto name = names.find(mission.library_id());
     std::cout << std::format("mission {} {} ({}){}\n", name != names.end() ? name->second : "?",
                              word(mission.state()), word(mission.cause()), text(mission.error()));
+    print(*cli, "ended with", mission.outputs(), mission.library_id());
     if (mission.cause() == msg::MISSION_CAUSE_FALLBACK) {
       learn(fallback_tree());
     } else if (mission.state() == msg::MISSION_STATE_RUNNING) {
@@ -1140,8 +1146,8 @@ std::vector<msg::PortBinding> bindings(const Catalog& catalog, const std::string
   return all;
 }
 
-struct Inputs {
-  Inputs(Cli& cli, msg::TreeDefinition tree)
+struct Interface {
+  Interface(Cli& cli, msg::TreeDefinition tree)
       : mission{std::move(tree)},
         types{poseidon::triton::from_wire(
             cli.call<msg::ListTypesReply, msg::ListTypesRequest>("catalog/types").types())} {}
@@ -1162,12 +1168,17 @@ struct Inputs {
                        known.empty() ? "and takes none" : "only: " + known);
   }
   [[nodiscard]] std::optional<msg::PortValue> read(const std::string& written) const {
-    const std::size_t equals = written.find('=');
-    if (equals == std::string::npos) {
-      throw std::runtime_error("'" + written + "' is no argument: input=value");
+    const auto read = poseidon::argument_from_yaml(written);
+    if (!read) {
+      const std::size_t equals = written.find('=');
+      throw std::runtime_error(read.error() +
+                               (equals == std::string::npos
+                                    ? ""
+                                    : hint(std::string_view{written}.substr(equals + 1), Type::Bool,
+                                           written.substr(0, equals))));
     }
     msg::PortValue argument;
-    argument.set_port(written.substr(0, equals));
+    argument.set_port(read->input);
     const auto input = std::ranges::find_if(mission.interface(), [&](const msg::PortSpec& port) {
       return port.name() == argument.port() && port.direction() == msg::PORT_DIRECTION_INPUT;
     });
@@ -1175,26 +1186,19 @@ struct Inputs {
     if (input == mission.interface().end() || !wanted) {
       throw std::runtime_error(unknown(argument.port()));
     }
-    const Written given{.kind = "input",
-                        .name = argument.port(),
-                        .text = std::string_view{written}.substr(equals + 1),
-                        .type = *wanted};
-    const poseidon::Binding bound = given.read();
-    if (std::holds_alternative<poseidon::Ref>(bound)) {
-      throw std::runtime_error("input '" + argument.port() +
-                               "' takes a value at a start, not a key. Write a string that starts "
-                               "with $ as $$");
-    }
-    const auto* literal = std::get_if<Value>(&bound);
-    if (literal == nullptr) {
+    if (!read->value) {
       return std::nullopt;
     }
-    given.fit(*literal, *argument.mutable_value());
+    const Written given{.kind = "input",
+                        .name = read->input,
+                        .text = std::string_view{written}.substr(read->input.size() + 1),
+                        .type = *wanted};
+    given.fit(*read->value, *argument.mutable_value());
     return argument;
   }
-  [[nodiscard]] std::string line(const auto& arguments) const {
+  [[nodiscard]] std::string line(const PortValues& values) const {
     std::string line;
-    for (const msg::PortValue& argument : arguments) {
+    for (const msg::PortValue& argument : values) {
       const auto wanted = type(argument.port());
       const auto value = !wanted ? std::unexpected{std::string{}}
                                  : poseidon::triton::from_wire(argument.value(), *wanted);
@@ -1207,6 +1211,19 @@ struct Inputs {
   msg::TreeDefinition mission;
   poseidon::TypeTable types;
 };
+
+void print(Cli& cli, const std::string& lead, const PortValues& values, std::uint32_t mission) {
+  if (values.empty()) {
+    return;
+  }
+  std::string line;
+  try {
+    line = Interface{cli, get(cli, mission)}.line(values);
+  } catch (const std::runtime_error& error) {
+    line = std::string{" values that cannot be read: "} + error.what();
+  }
+  std::cout << lead << line << '\n';
+}
 
 int start(Cli& cli, Args args) {
   msg::StartMissionRequest request;
@@ -1226,7 +1243,7 @@ int start(Cli& cli, Args args) {
     }
   }
   if (!given.empty()) {
-    const Inputs inputs{cli, get(cli, tree.library_id())};
+    const Interface inputs{cli, get(cli, tree.library_id())};
     for (const std::string& word : given) {
       if (auto argument = inputs.read(word)) {
         *request.add_arguments() = *std::move(argument);
@@ -1288,16 +1305,7 @@ int tree(Cli& cli, Args args) {
 }
 
 int state(Cli& cli, Args /*args*/) {
-  const auto now = report(cli, cli.names());
-  if (now.arguments_size() == 0) {
-    return 0;
-  }
-  try {
-    const Inputs inputs{cli, get(cli, now.summary().library_id())};
-    std::cout << "started with" << inputs.line(now.arguments()) << '\n';
-  } catch (const std::runtime_error& error) {
-    std::cout << "the values it was started with cannot be read: " << error.what() << '\n';
-  }
+  report(cli, cli.names());
   return 0;
 }
 

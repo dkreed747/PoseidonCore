@@ -217,6 +217,24 @@ TEST(Yaml, ReadsTheTextOfAValueAsThatValue) {
   }
 }
 
+TEST(Yaml, ReadsAWordOfAStart) {
+  const auto given = [](const std::string& word) {
+    const auto read = argument_from_yaml(word);
+    return read ? std::pair{read->input, read->value}
+                : std::pair{read.error(), std::optional<Value>{}};
+  };
+  using Given = std::pair<std::string, std::optional<Value>>;
+  EXPECT_EQ(given("speed=1.5"), (Given{"speed", Value{1.5}}));
+  EXPECT_EQ(given("note=a=b"), (Given{"note", Value{"a=b"}}));
+  EXPECT_EQ(given("note=$$x"), (Given{"note", Value{"$x"}}));
+  EXPECT_EQ(given("speed=~"), (Given{"speed", std::nullopt}));
+  EXPECT_EQ(given("speed").first, "'speed' is no argument: input=value");
+  EXPECT_EQ(
+      given("note=$x").first,
+      "input 'note' takes a value at a start, not a key. Write a string that starts with $ as $$");
+  EXPECT_TRUE(given("target={x: [}").first.starts_with("input 'target' is no value: "));
+}
+
 TEST(Yaml, ABadFileNamesTheNodeAndTheLine) {
   const auto def = from_yaml(R"(poseidon: 1
 tree: broken
@@ -782,7 +800,9 @@ TEST(Mission, AStartGivesItsInputsTheirValues) {
 
   const auto with_default = expand(leg, library, registry, {{"target", there}});
   ASSERT_TRUE(with_default.has_value()) << with_default.error().front();
-  EXPECT_TRUE(with_default->interface.empty());
+  ASSERT_EQ(with_default->interface.size(), 1);
+  EXPECT_TRUE(with_default->interface.front().fallback == Binding{Ref{"#done"}});
+  EXPECT_TRUE(with_default->keys.at("#done") == Type{Type::Bool});
   EXPECT_TRUE(compile(*with_default, registry).has_value());
   const NodeDef& first = with_default->root.children.at(0);
   EXPECT_TRUE(first.ports.at("target") == Binding{there});

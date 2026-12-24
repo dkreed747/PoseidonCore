@@ -38,6 +38,7 @@ class Roster {
   Roster(const Registry& registry, const Self& self, Log log);
 
   void set_role(const std::string& role);
+  void set_reads(const std::set<std::string>& keys);
   void set_mission(MissionState state, double now);
   void set_holder(std::uint8_t number, double now);
   void set_silence(std::optional<double> until, double now);
@@ -80,6 +81,7 @@ class Roster {
     std::optional<std::uint8_t> topics_run;
     std::map<std::uint8_t, Stamp> stamps;
     std::map<std::uint8_t, std::size_t> topics;
+    std::set<std::size_t> reads;
     std::map<std::size_t, Last> values;
   };
 
@@ -89,12 +91,17 @@ class Roster {
     std::uint8_t next_beacon = 0;
     std::uint8_t next_spare = 0;
     std::uint8_t next_value = 0;
+    std::uint8_t next_unread = 0;
     bool said_last_word = false;
   };
   struct Candidate {
     Item item;
     std::string what;
     std::uint8_t place = 0;
+  };
+  struct ValuesToSend {
+    std::vector<Candidate> wanted;
+    std::vector<Candidate> unread;
   };
   struct Space {
     std::size_t room = 0;
@@ -104,7 +111,8 @@ class Roster {
   };
 
   static std::vector<Candidate> beacons(std::vector<Item> items);
-  [[nodiscard]] std::vector<Candidate> values(double now) const;
+  [[nodiscard]] ValuesToSend values(double now) const;
+  [[nodiscard]] bool is_read_by_a_neighbour(std::size_t own) const;
   std::uint8_t fill(Space& space, std::vector<Candidate> all, std::uint8_t first);
   void take_beacon(std::uint8_t from, Robot& robot, const Item& item, double sent);
   void take_silence(std::uint8_t number, const Beacon& beacon, const Stamp& now, double sent);
@@ -124,6 +132,7 @@ class Roster {
   Who who_;
   Operators operators_;
   std::uint16_t roles_ = 0;
+  std::uint16_t lists_of_topics_ = 0;
   Log log_;
   std::vector<Own> own_;
   std::map<OwnLink, Turn> turns_;

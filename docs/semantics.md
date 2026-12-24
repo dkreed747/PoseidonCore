@@ -174,9 +174,15 @@ What `successes` does to a `Parallel` of three children:
   `Freshness.APortThatNeedsAValueNamesTheKeyAndItsAge`
 - `$peer.<role>.<key>` is that key of the robot whose mission has the role, the newest if there are
   several, by the age each value had when it was sent and its time on the way. It reads as nothing past
-  the key's max age, and in the next tick once no robot has the role.
+  the max age that `shared` gives the key on the robot that reads, and in the next tick once no robot has the role.
   `PeersTest.APortReadsTheNewestValueOfTheRobotsWithARole`,
-  `PeersTest.AValueAgesByItsOwnAgeAndThenReadsAsNothing`, `PeersTest.AValueIsGoneWithTheRoleOfItsRobot`
+  `PeersTest.AValueIsGoodForTheMaxAgeOfItsKeyOnOtherRobotsAndThenReadsAsNothing`,
+  `PeersTest.AValueIsGoneWithTheRoleOfItsRobot`
+- A shared key that a robot in reach reads, in the mission it flies or in the fallback tree that may follow, is
+  sent before the others. Those go in room that is left, and lead in one frame of 16. A robot that has not said yet
+  what it reads counts as a reader of every key.
+  `TwoThatHearEachOther.*`,
+  `PeersTest.TheKeysReadOfPeersAreThoseOfTheMissionAndOfTheFallbackTreeThatMayFollow`
 - A port that needs a value and has none of another robot fails its node without a fault: to be out of
   reach is a normal case. A `Fallback` above it goes on with its next child. If the mission fails in
   that same tick, one fault says what was missing.

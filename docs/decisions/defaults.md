@@ -22,6 +22,8 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Which keys of another robot a mission can read | Those that an Io of this robot shares too, as that gives the type. A vehicle that only listens to contacts has to declare them as shared as well: its Io adds `marine::detector()` and pushes nothing (#530) | The type comes from the port, and the first value that does not fit is a fault |
 | A robot whose mission ends, while another reads its key by role | The key reads as nothing in the next tick, as the robot has no role any more | It stays until its max age |
 | Which robots `team.peers` lists | Every one that has said who it is since this Core started, in reach or not, and two with one number not at all. One that only others hear has its number, its path and what it flies, but no name or role yet | Only those whose name is known |
+| How long another robot's `nav.geo_position` is good (#536) | 60 s, so that a few frames by sound may be lost. A vehicle at 1.5 m/s is then up to 90 m from there. A node can ask for a younger one, as it reads the age | 1 s, as on its own vehicle: by sound it is never read |
+| How long another robot's `detector.contact` is good (#536) | 60 s, as its position, and as old as `TagContact` goes by. A vessel at 1.5 m/s is then up to 90 m from there | 1 s, as on the scout itself: one lost frame of a link with `every: 0.5` leaves a gap |
 | What a robot says of its mission | Idle, running or recovering | How the last one ended too, so that a team knows a scout that has succeeded from one that failed |
 
 ## Links
@@ -32,6 +34,7 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Links in a headless flight | Stay closed, and the Core says so. Such a flight mostly runs as fast as the machine can, and with `real_time` it is for the bench | Open when `real_time` is set |
 | Links of the simulator that speak at once | Do not disturb each other | Both frames are lost, as on a radio without turns |
 | What goes first on a slow link when a robot has something new to say of who it hears (ADR 0019, row 36) | That beacon, in one frame of four. With one frame in five lost, sixteen robots meet by sound after 659 s in place of 1442 s. Values lead in 50 to 62% of the frames when one in five is lost | Values keep 75% of the frames, and what changes in the team is known later |
+| How often a shared key that nobody is known to read goes first in a frame, while another key is read (#51) | One frame of 16, as beacons that nobody is known to need. By sound the read key is then 12.3 s old on average, not 10.8 | One of 8: 13.8 s. Never: in small frames such a key is never sent |
 | When a robot counts as lost on a link that loses frames (ADR 0019, row 13) | When its loss leaves that many turns empty once in 100,000 times: 5 turns at one in ten, 17 at one half, 34 at the most | After three turns whatever the loss. A death is known sooner, and a robot that lives is taken for lost now and then: half of the time by sound with half of the frames lost |
 | What a robot said of hearing another, once that one no longer hears it (ADR 0019, row 30) | It is in doubt until a newer word, so a dive is known after 3 s. A direction that still works is only the last resort until then, 55 s where the word comes by sound | It counts until then, so a radio lost both ways is still used for 23 to 90 s |
 | What the node `StaySilent` does when its time is over (ADR 0019, row 31) | The robot speaks, and the node runs on until it is stopped. So a `Parallel` over it and a leg ends with the leg | It succeeds, which would end such a `Parallel` before the leg is done |
@@ -89,6 +92,13 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Whether a fallback tree that fails is recorded too | No. The record of the mission before it stays. A fallback tree that flies because the Core restarted has none before it, so if it fails there is no record at all (ADR 0022, row 14b) | A second record beside the first |
 | Who may read the record | Anyone who reaches the Core, as every other read | Only who the authority file lists |
 
+## Poseidon C2
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| Who can open the page (ADR 0022, row 5) | Only the machine it runs on, until names are proven (#56) | Anyone on the network, who then commands the robots |
+| Where it is | http://localhost:8600 | Another port |
+
 ## Vehicles and behaviors
 
 | Question | Taken | The other way |
@@ -98,7 +108,9 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | The name of the turn rate in `platform.spec` and in the simulator's settings | `yaw_rate`, in radians/s, for `turn_rate` in degrees/s: a platform file with the old number is refused, not flown 57 times too fast | `turn_rate`, and a file of before turns too fast in silence |
 | The name of a contact's course, now in radians | It stays `course`. It became optional in the same change, so the type `marine.Contact` differs, and a plugin with the old one is refused at load | A new name such as `course_over_ground`, which also tells whoever reads the column in an old track |
 | A track of a key with an optional field, such as a contact's course | Taken: an empty cell while the field holds nothing. You had confirmed that a track refuses every optional (ADR 0016, S23), but then no contact could be recorded any more | A contact cannot be listed under `track` |
-| A HoloOcean bridge and adapter of different versions | Neither understands the other: the first word of each datagram is the wire's version, now `v3`. Both say so | Take the old wire as well, and convert |
+| Whether the current carries the target in HoloOcean | No: it holds its `speed` over the ground, as the simulator's does, so its area and speed are what the world file says | It drifts like the vehicles, and one slower than the current is carried out of its area |
+| Which vehicles of a HoloOcean world have a sound modem | All of them, once the world file has a `modem`, each with a turn of the same length, also without a Core that links by sound | A setting for each vehicle, so that one without a modem takes no turn |
+| A HoloOcean bridge and adapter of different versions | Neither understands the other: the first word of each datagram is the wire's version, now `v4`. Both say so | Take the old wire as well, and convert |
 | How near a waypoint's `yaw` counts as facing it | Within 0.1 radians, about 6 degrees. No port for it, as for depth | A port `yaw_tolerance` |
 | Water shallower than the `altitude` a leg asks for | The vehicle drives at the surface with one fault in a run, and that counts as there | The leg fails |
 | The height above the seabed is lost, or the seabed is deeper than the vehicle can follow | The leg fails, and says why. The tree decides what then | Hold the last depth, and warn |

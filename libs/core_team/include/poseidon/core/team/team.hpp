@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,6 +33,7 @@ class Team {
 
   void look_for_lost();
   void tell_role(const std::string& role);
+  void tell_reads(const std::set<std::string>& keys);
   void tell_mission(team::MissionState state);
   void tell_holder(std::uint8_t number);
   void tell_silence(std::optional<double> until);

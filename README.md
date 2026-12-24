@@ -33,6 +33,25 @@ MISSION=surface.yaml PLATFORM=surface-platform.yaml \
 A torpedo-shaped vehicle flies `demo/tag.yaml`: it searches for a vessel that wanders about, chases it until it has
 been within 10 m of it for 3 s, and comes home. Set `MISSION=tag.yaml PLATFORM=tag-platform.yaml` in the same way.
 
+### Scout and tag
+
+```sh
+export DEMO_UID=$(id -u)
+docker compose -f demo/compose.yaml run --rm --build scout-and-tag
+```
+
+Two surface scouts and an underwater chaser look for a vessel that wanders about, each with a Core of its own. A
+scout that sees it stays with it and shares where it is. The chaser circles under water until then, goes after the
+scouts' reports, tags the vessel and comes home. It takes about three minutes, by the clock, and ends with a
+picture in `demo/out/scout-and-tag/track.png`. The missions, the platform files and the script that flies them are in
+`demo/scout-and-tag/`.
+
+![Two scouts find a target, and the chaser goes there and tags it](docs/demo-scout-and-tag.png)
+
+`demo/scout-and-tag/holoocean/fly.sh` flies the same missions in HoloOcean: see `plugins/holoocean/README.md`.
+
+### Live
+
 `demo/live.sh` is `demo/mission.yaml` live: it serves the Core, then flies it from the `poseidon`
 CLI as an operator and a supervisor do. The operator moves a waypoint while the vehicle drives to it.
 The supervisor takes control, the operator's next edit is refused, and their stop still stops.
@@ -85,7 +104,7 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 | `read [key]...` | Prints what these keys hold now, and how old that is: `read nav.position engineering.battery`. Without a key, all of them |
 | `track <key>... [--every=seconds]` | Writes the flight as CSV, or the next one if nothing flies, until it ends: `track nav.position nav.depth > track.csv`. A row a second, or as often as `--every` says, with the time, the keys and the running behavior, in the columns of a headless flight. If the mission fails, the track goes on to the end of the fallback flight. `demo/plot.py` draws it over the file that `poseidon get` prints. Exits 0 if the mission succeeded |
 | `failure [--ticks=number]` | Prints the last minute of the last mission that failed: each node that changed and what its ports held then. `--ticks` prints only the last so many |
-| `state`, `watch [--every=seconds] [key]...` | Print the mission's state, the robot's role, what came of a restart that interrupted a mission, who holds control and the values it was started with once, or follow the summary and every change event. A node goes by its path and its type, `10/3 LoiterFor/LocalLoiter`: node 3 of the subtree that node 10 uses. With keys, `watch` also prints what they hold, once a second or as often as `--every` says, and the age of a value older than a second |
+| `state`, `watch [--every=seconds] [key]...` | `state` prints how the mission stands: why it failed, what came of a restart that interrupted it, the robot's role, who holds control, the values it was started with, and its outputs once it has succeeded. `watch` follows the summary and every change event. A node goes by its path and its type, `10/3 LoiterFor/LocalLoiter`: node 3 of the subtree that node 10 uses. With keys, `watch` also prints what they hold, once a second or as often as `--every` says, and the age of a value older than a second |
 | `tree <mission>` | Prints a saved mission: its revision, its inputs, and every node with its path and the ports it binds. Below a node that uses a subtree are the subtree's own |
 | `fallback` | Prints the fallback tree in the same way: what flies when a mission fails, unless the mission's file says `fallback: none`. It is the platform file's, so it has no revision and `set` does not change it |
 | `set <mission> <node> <port=value>...` | Binds ports of a node. A value is written as in a mission file, and as `tree` prints it: `speed=2`, `'target={north: 30, east: 20}'` for a struct, `dwell=90s`. `'target=$nav.position'` binds a blackboard key (quoted, for the shell), `speed` alone or `'speed=~'` its default, and `'label=$$text'` is the string `$text`, quoted because a shell reads `$$` as its own process ID. Only the fields of a struct you name change: `'target={north: 70}'` keeps east as it is. A field is taken away with `~`: `'level={altitude: 5, depth: ~}'`. A port on a key, or not set on the node, has no other fields to keep, so there a struct is written whole. A list is always written whole, and a field left out of one of its structs takes the type's default. Prints the node as `tree` does. A value that is not of the port's type, or a port the node lacks, is refused before anything is sent. `tree` shows a file's binding to a port its node lacks as `?`, and a value that does not fit with `(does not fit float)` after it. Live if the mission is running. A value the port does not take, `speed=-3`, is refused with the reason and changes nothing. A node inside a subtree is set through the node that uses it, and the refusal has the command |
@@ -187,7 +206,7 @@ means nothing. Its newest revision is kept, and listed by `name@hash`, until `po
 | --- | --- |
 | `poseidon-core` | Prints the catalog of nodes, saved trees and platform I/O |
 | `poseidon-core <platform.yaml>` | Serves the API on Zenoh until stopped: a client lists the catalog and the saved trees, starts and stops a mission, and follows the summary and the change events. The file names the Core and who may command it, `core: { id: <uuid>, name: auv1, authority: authority.yaml }`. `ZENOH_CONFIG` names a Zenoh configuration file. Keys and messages are in `triton.proto` |
-| `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>]` | Flies the mission to its end, then the fallback tree if it failed, and records the track: the time, the keys the platform file lists with `core: { track: [nav.position, nav.depth] }`, and the running behavior. With no `track` there is no position in it. A node of the track is named as everywhere: `mission` or `fallback`, its path and its type. Beside it goes a record of the trees as flown, with the nodes of each subtree below the node that uses it (`track.csv.yaml`). It is no mission file: to fly again, fly the mission's own. Exits 0 if the mission succeeded |
+| `poseidon-core <mission.yaml> <track.csv> [<platform.yaml>] [<input>=<value>]...` | Flies the mission to its end, with the values given for its inputs, then the fallback tree if it failed, and records the track: the time, the keys the platform file lists with `core: { track: [nav.position, nav.depth] }`, and the running behavior. With no `track` there is no position in it. A node of the track is named as everywhere: `mission` or `fallback`, its path and its type. Beside it goes a record of the trees as flown, with the nodes of each subtree below the node that uses it (`track.csv.yaml`). It is no mission file: to fly again, fly the mission's own. Exits 0 if the mission succeeded |
 
 ## Write a plugin
 
@@ -252,7 +271,8 @@ has how every type is written.
 | `libs/core_api/` | The API server: Triton over Zenoh, answered on a thread of its own |
 | `libs/triton_zenoh/` | The client's half of the API: discovery, request headers, timeouts, retries |
 | `apps/poseidon-cli/` | `poseidon`, the command-line client |
-| `demo/` | The demo mission, one for a surface vehicle, their subtrees, its fallback tree, its ocean, the missions of the docs site's guide, its first API client in Python and in C++ (`client/`), the plot script and the compose file that runs them |
+| `apps/poseidon-c2/` | `poseidon-c2`, the operator station (ADR 0022): passes Triton between a web page and the robots. The page itself is still to come |
+| `demo/` | The demo mission, one for a surface vehicle, their subtrees, its fallback tree, its ocean, the missions of the docs site's guide, its first API client in Python and in C++ (`client/`), a team of three (`scout-and-tag/`), the plot script and the compose file that runs them |
 | `docs/site/` | The docs site: Sphinx pages, the Forge reference read from the headers and the API reference read from `triton.proto` |
 | `docker/Dockerfile` | Stages `compiler`, `toolchain`, `licenses`, `build`, `test`, `runtime`, `demo`, `workbench`, `docs` |
 | `deploy/compose.yaml` | Serves the `runtime` image with the plugin and tree library mounts, and runs the CLI against it |

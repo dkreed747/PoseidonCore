@@ -83,6 +83,30 @@ if grep "^fault" watch?.log | grep -vE ": the tick overran its period: |, or not
 if grep -E "auv|robot|link|rf" trees/chase.yaml; then exit 1; fi
 
 ask 1 take
+ask 1 start scout
+says 2 2 "robot 1 is auv1, with the role scout"
+followed=$(grep -cx "valve 7" 2.log)
+ask 2 start follow
+says 2 $((followed + 1)) "valve 7"
+ask 2 state | tee /dev/stderr | grep -q "follow running"
+ask 2 stop
+
+ask 2 start shadow
+says 1 1 "robot 2 goes silent for .*"
+alone=$(grep -cx "valve 2" 2.log)
+kill -9 "$first"
+wait "$first" || true
+says 2 $((alone + 1)) "valve 2"
+followed=$(grep -cx "valve 7" 2.log)
+serve 1
+first=$!
+says 2 1 "robot 1 has started again"
+says 2 $((followed + 1)) "valve 7"
+ask 2 state | tee /dev/stderr | grep -q "shadow running"
+ask 2 stop
+
+ask 1 take
+ask 1 stop
 ask 1 start hush
 says 2 3 "robot 1 goes silent for .*"
 spoke=$(grep -c "robot 1 speaks again" 2.log)
@@ -90,6 +114,6 @@ kill -9 "$first"
 wait "$first" || true
 cp lurk.yaml fallback.yaml
 serve 1
-says 2 1 "robot 1 has started again"
+says 2 2 "robot 1 has started again"
 says 1 1 "goes silent for .*"
 [ "$(grep -c "robot 1 speaks again" 2.log)" -eq "$spoke" ]

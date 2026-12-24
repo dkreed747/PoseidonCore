@@ -28,6 +28,8 @@ file(WRITE ${cli}/trees/again/hop.yaml
 file(MAKE_DIRECTORY ${cli}/state)
 file(WRITE ${cli}/saving.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml, state: state }\n")
+file(WRITE ${cli}/find.yaml
+  "poseidon: 1\ntree: find\ninterface: { outputs: { margin: float } }\nroot: { type: Within, ports: { value: 3, band: { low: 2, high: 20 }, margin: $margin } }\n")
 file(WRITE ${cli}/restarts.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml, state: restarts }\n")
 file(WRITE ${cli}/home.yaml

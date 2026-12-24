@@ -112,18 +112,39 @@ Library load_library(const std::filesystem::path& trees, const Registry& registr
   return library;
 }
 
-TreeDef whole(const Registry& registry, const Library& library, const std::string& path) {
+TreeDef whole(const Registry& registry, const Library& library, const std::string& path,
+              Arguments arguments, const std::string& advice) {
   const TreeDef read = checked(from_yaml(slurp(path), registry.types()), path);
-  auto made = expand(read, library, registry);
-  const bool lacking = std::ranges::any_of(read.interface, [](const Port& port) {
+  for (const Port& port : read.interface) {
+    const auto given = arguments.find(port.name);
+    if (port.direction == Port::Direction::In && given != arguments.end() &&
+        given->second == Value{}) {
+      arguments.erase(given);
+    }
+  }
+  auto made = expand(read, library, registry, arguments);
+  const bool lacking = std::ranges::any_of(read.interface, [&arguments](const Port& port) {
     return port.direction == Port::Direction::In && port.type.kind != Type::Optional &&
-           std::holds_alternative<Unbound>(port.fallback);
+           std::holds_alternative<Unbound>(port.fallback) && !arguments.contains(port.name);
   });
   if (!made && lacking) {
-    made.error().emplace_back(
-        "nothing gives its inputs a value here: write each a default, or start it over the API");
+    made.error().push_back(advice);
   }
   return checked(std::move(made), path);
+}
+
+Arguments arguments_in(const std::span<char*> words) {
+  Arguments arguments;
+  for (const std::string_view word : words) {
+    const auto read = argument_from_yaml(word);
+    if (!read) {
+      throw std::runtime_error(read.error());
+    }
+    if (!arguments.emplace(read->input, read->value.value_or(Value{})).second) {
+      throw std::runtime_error(std::format("input '{}' is given twice", read->input));
+    }
+  }
+  return arguments;
 }
 
 template <class T>
@@ -257,6 +278,7 @@ team::MissionState state_of(Phase phase) {
 void share(Team& links, const Engine& engine, std::uint8_t holder,
            const std::vector<Event>& happened) {
   links.tell_role(engine.role());
+  links.tell_reads(engine.keys_read_of_peers());
   links.tell_mission(state_of(engine.mission().phase));
   links.tell_holder(holder);
   for (const Event& event : happened) {
@@ -327,7 +349,8 @@ Fallback configure(Engine& engine, const Config& config, const Registry& registr
     if (entry.first == "fallback") {
       const std::string file =
           std::filesystem::path{path}.replace_filename(setting<std::string>(entry, Type::String));
-      fallback.def = whole(registry, library, file);
+      fallback.def = whole(registry, library, file, {},
+                           "nothing gives the fallback tree values: write each input a default");
       if (!fallback.def.role.empty()) {
         throw std::runtime_error(
             file +
@@ -755,6 +778,9 @@ struct Recorder {
     succeeded = mission && completed;
     std::cout << (mission ? "mission" : "fallback") << (completed ? " succeeded" : " failed")
               << " after " << now << " s" << why(ended) << '\n';
+    for (const auto& [port, value] : ended.outputs) {
+      std::cout << std::format("output {}={}\n", port, to_text(value));
+    }
   }
 
   [[nodiscard]] std::string why(const PhaseChanged& ended) const {
@@ -811,7 +837,7 @@ void wait_for_telemetry(Engine& engine, const Tree& tree, FlightClock& clock, Wa
 }
 
 bool fly(const Registry& loaded, const Library& library, const Config& config,
-         const std::span<char*> paths) {
+         const std::span<char*> paths, const Arguments& arguments) {
   const std::string flown = std::string{paths[1]} + ".yaml";
   for (std::size_t read = 0; read < paths.size(); read += 2) {
     for (const std::string& written : {std::string{paths[1]}, flown}) {
@@ -827,7 +853,8 @@ bool fly(const Registry& loaded, const Library& library, const Config& config,
                  "opens them\n";
   }
   const Registry registry = chosen(loaded, config);
-  const TreeDef mission = whole(registry, library, paths[0]);
+  const TreeDef mission = whole(registry, library, paths[0], arguments,
+                                "give each input its value after the files: input=value");
   Tree tree = checked(compile(mission, registry), paths[0]);
   const auto paced = config.core.find("real_time");
   const bool real_time = paced != config.core.end() && setting<bool>(*paced, Type::Bool);
@@ -997,11 +1024,17 @@ int main(int argc, char** argv) {
   const ControlsEscaped errors{std::cerr};
   try {
     std::cout << "poseidon-core " << version() << '\n';
-    const std::span<char*> paths = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
-    if (paths.size() > 3) {
+    const std::span<char*> words = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
+    const auto first_value =
+        std::ranges::find_if(words, [](const std::string_view word) { return word.contains('='); });
+    const std::span<char*> paths{words.begin(), first_value};
+    const std::span<char*> values{first_value, words.end()};
+    if (paths.size() > 3 || (!values.empty() && paths.size() < 2)) {
       throw std::runtime_error(
-          "usage: poseidon-core [<platform.yaml> | <mission.yaml> <track.csv> [<platform.yaml>]]");
+          "usage: poseidon-core [<platform.yaml> | <mission.yaml> <track.csv> [<platform.yaml>] "
+          "[<input>=<value>]...]");
     }
+    const Arguments arguments = arguments_in(values);
     const Config config{paths.size() == 1 || paths.size() == 3 ? paths.back() : ""};
     Registry registry;
     add_composites(registry);
@@ -1029,7 +1062,7 @@ int main(int argc, char** argv) {
     }
     if (!paths.empty()) {
       name_unused_settings(config, UsedBy::Headless);
-      return fly(registry, library, config, paths) ? 0 : 1;
+      return fly(registry, library, config, paths, arguments) ? 0 : 1;
     }
     warn_unprovided(registry);
     for (const NodeManifest& node : registry.nodes()) {

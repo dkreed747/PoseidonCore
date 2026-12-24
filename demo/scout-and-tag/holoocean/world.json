@@ -1,0 +1,9 @@
+{
+  "world": "OpenWater", "port": 7500, "origin": [0, 0], "current": [-0.1, 0.25],
+  "vehicles": {
+    "scout1": { "kind": "SurfaceVessel", "start": [51, -45, 0], "detector_range": 25 },
+    "scout2": { "kind": "SurfaceVessel", "start": [51, 15, 0], "detector_range": 25 },
+    "chaser": { "kind": "TorpedoAUV", "start": [0, 0, 1], "detector_range": 30 }
+  },
+  "target": { "center": [111, 0], "radius": 60, "speed": 1, "seed": 1 }
+}

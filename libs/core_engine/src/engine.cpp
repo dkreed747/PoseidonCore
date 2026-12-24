@@ -423,12 +423,23 @@ void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why,
   }
 }
 
-void Engine::enter(Mission next, Cause why, std::optional<Fault> error) {
+Outputs Engine::outputs() const {
+  Outputs all;
+  for (const Tree::Output& output : tree_->outputs) {
+    if (const auto& held = board_.slot(output.slot).value; held != nullptr) {
+      all.emplace(output.name, held->value());
+    }
+  }
+  return all;
+}
+
+void Engine::enter(Mission next, Cause why, std::optional<Fault> error, Outputs outputs) {
   events_.emplace_back(PhaseChanged{.from = mission_.phase,
                                     .to = next.phase,
                                     .cause = why,
                                     .took_over = next.phase == Phase::Idle ? nullptr : tree_,
-                                    .error = std::move(error)});
+                                    .error = std::move(error),
+                                    .outputs = std::move(outputs)});
   mission_ = std::move(next);
   held_.clear();
   if (!active()) {
@@ -574,7 +585,9 @@ Status Engine::tick_mission(double now) {
     }
   }
   if (flying != Status::Running) {
-    enter({}, flying == Status::Success ? Cause::Completed : Cause::Failed, std::move(error));
+    const bool done = flying == Status::Success;
+    enter({}, done ? Cause::Completed : Cause::Failed, std::move(error),
+          done && mission_.phase == Phase::Mission ? outputs() : Outputs{});
   }
   return result;
 }
@@ -759,22 +772,28 @@ void Engine::clear_commands() {
   }
 }
 
+std::set<std::string> Engine::keys_read_of_peers() const {
+  std::set<std::string> keys;
+  for (const PeerKey& peer : followed_ | std::views::keys) {
+    keys.insert(peer.key);
+  }
+  if (!ready_.empty()) {
+    for (const PeerKey& peer : peers_of(fallback_)) {
+      keys.insert(peer.key);
+    }
+  }
+  return keys;
+}
+
 void Engine::follow_peers() {
   std::map<PeerKey, Followed> next;
-  for (const Tree::Node& node : tree_->nodes) {
-    for (const Tree::Bound& bound : node.ports) {
-      const auto* peer = std::get_if<PeerKey>(&bound);
-      if (peer == nullptr || next.contains(*peer)) {
-        continue;
-      }
-      if (auto known = followed_.extract(*peer)) {
-        next.insert(std::move(known));
-        continue;
-      }
-      Key key = board_.slot(board_.find(peer->key).value_or(0)).key;
-      key.name = peer->name();
-      next.emplace(*peer, Followed{.slot = Slot(std::move(key), Slot::Role::Telemetry)});
+  for (const PeerKey& peer : peers_of(*tree_)) {
+    if (auto known = followed_.extract(peer)) {
+      next.insert(std::move(known));
+      continue;
     }
+    Key key = key_of_peer(peer, board_.slot(board_.find(peer.key).value_or(0)).key);
+    next.emplace(peer, Followed{.slot = Slot(std::move(key), Slot::Role::Telemetry)});
   }
   followed_ = std::move(next);
 }

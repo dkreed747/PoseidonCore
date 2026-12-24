@@ -14,7 +14,8 @@ import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "bridge"))
 import bridge
-from vehicle import HoveringAUV, SurfaceVessel, TorpedoAUV
+from target import Target
+from vehicle import HoveringAUV, State, SurfaceVessel, TorpedoAUV
 
 STEP = 1 / bridge.TICKS
 EAST = math.pi / 2
@@ -38,14 +39,16 @@ class FakeOcean:
     VESSEL_YAW_RATE_PER_NEWTON = 0.00021
 
     def __init__(self, scenario, seconds=math.inf):
-        # [x, y, z, yaw, vx, vy, vz, yaw rate, pitch, pitch rate], metres, radians, z up,
-        # counterclockwise, nose up
         self.bodies = {agent["agent_name"]: [*agent["location"],
                                              math.radians(agent["rotation"][2]), 0, 0, 0, 0, 0, 0]
                        for agent in scenario["agents"]}
         self.kinds = {agent["agent_name"]: agent["agent_type"] for agent in scenario["agents"]}
         self.currents = {}
         self.actions = {}
+        self.beacons = [agent["agent_name"] for agent in scenario["agents"]
+                        if any(each["sensor_type"] == "AcousticBeaconSensor"
+                               for each in agent["sensors"])]
+        self.sound = {}
         self.time = 0.0
         self.left = seconds * bridge.TICKS
         self.each_tick = lambda: None
@@ -64,6 +67,21 @@ class FakeOcean:
             assert len(action) == 8 and all(abs(each) <= HoveringAUV.MAX_THRUST for each in action)
         self.actions[name] = action
 
+    def send_acoustic_message(self, source, to, kind, data):
+        if source in self.sound:
+            return
+        way = math.dist(*(self.bodies[self.beacons[each]][:3] for each in (source, to)))
+        self.sound[source] = [math.ceil(way / 1500 * bridge.TICKS) + 1, self.beacons[to],
+                              [kind, source, data]]
+        if len(self.sound) > 1:
+            self.sound.clear()
+
+    def listen(self, sensors):
+        for source, sound in [*self.sound.items()]:
+            sound[0] -= 1
+            if sound[0] == 0:
+                _, to, sensors[to]["AcousticBeaconSensor"] = self.sound.pop(source)
+
     def tick(self):
         self.left -= 1
         if self.left < 0:
@@ -79,11 +97,11 @@ class FakeOcean:
                              [0, 0, 0, vx, vy, vz, x, y, z, 0, 0, 0, 0, 0, rate, 0,
                               math.degrees(pitch),
                               math.degrees(math.remainder(yaw, math.tau))]}
+        self.listen(sensors)
         return sensors if len(sensors) > 1 else next(iter(sensors.values()))
 
     def hover(self, body, force, current):
         forward = left = torque = 0
-        # Where the level thrusters are, forward and left, and which way each pushes.
         for (along, across, side), push in zip(
                 ((0.13, -0.18, 1), (0.13, 0.18, -1), (-0.15, 0.18, 1), (-0.15, -0.18, -1)),
                 force[4:]):
@@ -149,13 +167,13 @@ class Flight:
 
     def __init__(self, world):
         self.world = world
-        self.link = bridge.Link(bridge.vehicles_of(world), 0)
+        self.link = bridge.Link(bridge.vehicles_of(world), 0, modem=world.get("modem"))
         self.ocean = FakeOcean(bridge.scenario_of(world))
         for vehicle in self.link.vehicles.values():
-            vehicle.clock = lambda: self.ocean.time  # the test does not wait for the real one
+            vehicle.clock = lambda: self.ocean.time
         self.track = None
         self.commands = {}
-        self.heard = {}  # vehicle name: the last state its Core was sent
+        self.heard = {}
         self.cores = {name: self.core() for name in world["vehicles"]}
         self.ocean.each_tick = self.speak
         self.ticks = itertools.count()
@@ -171,18 +189,18 @@ class Flight:
             with contextlib.suppress(BlockingIOError):
                 while True:
                     wire, *state = core.recv(512).split()
-                    assert wire == b"v3"
+                    assert wire == b"v4"
                     self.heard[name] = [float(each) for each in state]
-        if next(self.ticks) % 3 == 0:  # ten times a second, as a Core ticks
+        if next(self.ticks) % 3 == 0:
             for name, command in self.commands.items():
-                self.cores[name].send(f"v3 {name} {command}".encode())
+                self.cores[name].send(f"v4 {name} {command}".encode())
 
     def run(self, seconds):
         self.ocean.left = seconds * bridge.TICKS
         with contextlib.suppress(Done):
             bridge.run(self.ocean, self.world, self.link, self.track)
 
-    def telemetry(self, name="auv0"):  # the numbers of the last datagram its Core was sent
+    def telemetry(self, name="auv0"):
         return self.heard.get(name)
 
     def close(self):
@@ -232,12 +250,12 @@ class BridgeTest(unittest.TestCase):
     def test_reports_in_the_local_frame(self):
         flight = self.fly(world_of(auv0={"start": [3, 4, 5], "yaw": 3 * EAST}))
         self.assertEqual(flight.ocean.bodies["auv0"][:3], [103, 46, -5])
-        flight.commands["auv0"] = "inf nan -inf 0"  # none of them counts as commanded
+        flight.commands["auv0"] = "inf nan -inf 0"
         flight.run(5)
         north, east, depth, yaw = flight.telemetry()[:4]
         self.assertAlmostEqual(north, 3, delta=0.1)
         self.assertAlmostEqual(east, 4, delta=0.1)
-        self.assertLess(depth, 4)  # on its way up
+        self.assertLess(depth, 4)
         self.assertAlmostEqual(yaw, 3 * EAST, delta=0.02)
 
     def test_turns_the_short_way(self):
@@ -248,14 +266,14 @@ class BridgeTest(unittest.TestCase):
         self.assertTrue(yaw > math.tau - 0.18 or yaw < 0.37, yaw)
 
     def test_a_stop_in_mid_turn_holds_the_yaw_the_vehicle_has(self):
-        for silent in (False, True):  # the Core says that nobody commands, or says nothing
+        for silent in (False, True):
             with self.subTest(silent=silent):
                 flight = self.fly(world_of(auv0={"start": [0, 0, 5]}))
                 flight.commands["auv0"] = "3.09 0 5 0"
                 flight.run(3)
                 if silent:
                     flight.commands.clear()
-                    flight.run(1)  # until the bridge takes it for silent
+                    flight.run(1)
                 else:
                     flight.commands["auv0"] = "nan 0 0 0"
                 yaw = flight.ocean.bodies["auv0"][3]
@@ -306,6 +324,13 @@ class BridgeTest(unittest.TestCase):
         with unittest.mock.patch("sys.argv", ["bridge.py", str(world), "--track", "none/a.csv"]):
             self.assertRaisesRegex(SystemExit, "track file: .*none", bridge.main)
 
+    def test_refuses_a_flight_without_a_command(self):
+        said = io.StringIO()
+        with (unittest.mock.patch("sys.argv", ["bridge.py", "world.json", "--fly"]),
+              contextlib.redirect_stderr(said), self.assertRaises(SystemExit)):
+            bridge.main()
+        self.assertIn("--fly needs a command", said.getvalue())
+
     def test_outlives_a_vehicle_that_does_not_know_where_it_is(self):
         flight = self.fly(world_of(auv0={"start": [0, 0, 3]}))
         flight.commands["auv0"] = "0 0.8 3 0"
@@ -338,8 +363,8 @@ class BridgeTest(unittest.TestCase):
         flight.run(2)
         flight.heard.clear()
         flight.run(38)
-        self.assertIsNone(flight.telemetry())  # nor is a silent Core told anything
-        flight.commands["auv0"] = "nan 0 0 0"  # it is back, and is told
+        self.assertIsNone(flight.telemetry())
+        flight.commands["auv0"] = "nan 0 0 0"
         flight.run(0.5)
         _, _, depth, _, speed, engaged, _, payload, connected = flight.telemetry()[:9]
         self.assertLess(depth, 1)
@@ -356,19 +381,19 @@ class BridgeTest(unittest.TestCase):
         self.assertLess(speed, 0.05)
 
     def test_the_battery_drains_by_its_size_and_its_loads(self):
-        still, driven = "0 0 5 0", "0 2 5 1"  # at 2 m/s propulsion draws 8 times its watts
+        still, driven = "0 0 5 0", "0 2 5 1"
         loads = {"hotel_w": 36, "payload_w": 72, "propulsion_w": 108}
         for settings, command, drained in (
-                ({}, still, 20 / 500), ({}, driven, 850 / 500),  # the simulator's defaults
+                ({}, still, 20 / 500), ({}, driven, 850 / 500),
                 ({"battery_wh": 100}, still, 20 / 100),
                 ({"battery_wh": 100, **loads}, still, 36 / 100),
                 ({"battery_wh": 1000, **loads}, driven, 972 / 1000)):
             with self.subTest(settings, command=command):
                 flight = self.fly(world_of(auv0={"start": [0, 0, 5], **settings}))
                 flight.commands["auv0"] = command
-                flight.run(1)  # the Core is heard, and the command holds
+                flight.run(1)
                 before = flight.telemetry()[6]
-                flight.run(36)  # a hundredth of an hour
+                flight.run(36)
                 self.assertAlmostEqual(before - flight.telemetry()[6], drained / 100, delta=5e-6)
 
     def test_each_vehicle_has_its_own_battery(self):
@@ -390,7 +415,7 @@ class BridgeTest(unittest.TestCase):
                 flight = self.torpedo()
                 flight.commands["auv0"] = "{} {} {} 1".format(*wanted)
                 flight.run(90)
-                for _ in range(20):  # and holds them
+                for _ in range(20):
                     flight.run(1)
                     _, _, depth, yaw, speed, engaged = flight.telemetry()[:6]
                     self.assertAlmostEqual(math.remainder(yaw - wanted[0], math.tau), 0, delta=0.02)
@@ -407,9 +432,9 @@ class BridgeTest(unittest.TestCase):
 
     def test_a_torpedo_at_speed_zero_floats_up_and_drifts_and_does_not_steer(self):
         flight = self.torpedo(current=(0, 0.3))
-        flight.commands["auv0"] = f"{EAST} 0 5 0"  # also with a depth commanded
+        flight.commands["auv0"] = f"{EAST} 0 5 0"
         flight.run(20)
-        self.assertGreater(flight.telemetry()[2], 1)  # it takes its time
+        self.assertGreater(flight.telemetry()[2], 1)
         flight.run(40)
         north, east, depth, yaw, speed = flight.telemetry()[:5]
         self.assertAlmostEqual(speed, 0.3, delta=0.02)
@@ -492,7 +517,6 @@ class BridgeTest(unittest.TestCase):
         flight.commands["auv0"] = f"0 {TorpedoAUV.MIN_SPEED} 5 0"
         for _ in range(180):
             flight.run(1)
-            # The behaviors take a vehicle within 1 m to be there.
             self.assertAlmostEqual(flight.telemetry()[2], 5, delta=0.9)
         self.assertAlmostEqual(flight.telemetry()[2], 5, delta=0.2)
 
@@ -504,7 +528,7 @@ class BridgeTest(unittest.TestCase):
         flight.commands = {"auv0": "0 1 3 0", "auv1": "0 1 3 0", "auv2": "0 1 - 0"}
         flight.run(1)
         for name, kind in ("auv0", TorpedoAUV), ("auv1", HoveringAUV), ("auv2", SurfaceVessel):
-            self.assertEqual(flight.telemetry(name)[9:],
+            self.assertEqual(flight.telemetry(name)[9:14],
                              [kind.MIN_SPEED, kind.MAX_SPEED, kind.YAW_RATE, -0.1, 0.25])
 
     def test_turns_at_least_as_fast_as_it_tells(self):
@@ -517,7 +541,7 @@ class BridgeTest(unittest.TestCase):
                     flight.commands["auv0"] = f"0 {kind.MIN_SPEED} {depth} 0"
                     flight.run(20)
                     flight.commands["auv0"] = f"{yaw} {kind.MIN_SPEED} {depth} 0"
-                    flight.run(3)  # the turn has begun
+                    flight.run(3)
                     before = flight.telemetry()[3]
                     flight.run(2)
                     turned = abs(math.remainder(flight.telemetry()[3] - before, math.tau))
@@ -532,10 +556,10 @@ class BridgeTest(unittest.TestCase):
                 flight.run(30)
                 fault(flight)
                 flight.run(1.1)
-                self.assertEqual(flight.ocean.actions["auv0"], [0] * 5)  # no power from here on
+                self.assertEqual(flight.ocean.actions["auv0"], [0] * 5)
                 flight.run(120)
                 self.assertEqual(flight.ocean.actions["auv0"], [0] * 5)
-                flight.commands.setdefault("auv0", "nan 0 0 0")  # it is back, and is told
+                flight.commands.setdefault("auv0", "nan 0 0 0")
                 flight.run(0.5)
                 _, _, depth, _, speed, told, _, payload, connected = flight.telemetry()[:9]
                 self.assertEqual((told, payload, connected), (engaged, 0, 1))
@@ -630,6 +654,97 @@ class BridgeTest(unittest.TestCase):
         self.assertGreater(flight.telemetry("usv1")[0], 20)
         self.assertLess(flight.telemetry("usv2")[0], -10)
 
+    def with_target(self, vehicles, **settings):
+        return self.fly({**world_of(**vehicles), "current": [-0.1, 0.25],
+                         "target": {"center": [0, 0], "radius": 100, **settings}})
+
+    def test_a_target_wanders_about_its_area_at_its_speed(self):
+        tracks = []
+        for seed in (1, 1, 2):
+            flight = self.with_target({"auv0": {"start": [0, 0, 1], "detector_range": 9}},
+                                      center=[200, -100], radius=30, start=[220, -100],
+                                      speed=1, seed=seed)
+            flight.track = io.StringIO()
+            flight.run(400)
+            places = [line.split(",")[2:4] for line in flight.track.getvalue().splitlines()
+                      if ",target," in line]
+            tracks.append([(float(north) - 200, float(east) + 100) for north, east in places])
+        self.assertEqual(tracks[0], tracks[1])
+        self.assertNotEqual(tracks[0], tracks[2])
+        for track in tracks[1:]:
+            self.assertEqual(track[0], (20, 0))
+            to_swing_round = 2 / SurfaceVessel.YAW_RATE
+            self.assertLess(max(math.hypot(*place) for place in track), 30 + to_swing_round)
+            for axis in range(2):
+                self.assertGreater(max(place[axis] for place in track), 10)
+                self.assertLess(min(place[axis] for place in track), -10)
+            for before, after in itertools.pairwise(track[5:]):
+                self.assertAlmostEqual(math.dist(before, after), 1, delta=0.1)
+
+    def test_a_target_turns_by_up_to_45_degrees_both_ways(self):
+        target = Target(center=[0, 0], radius=100)
+        turns = []
+        for _ in range(100):
+            before = target.course
+            target.turn(State(north=0, east=0, depth=0, yaw=0))
+            turns.append(math.degrees(target.course - before))
+        self.assertTrue(-45 <= min(turns) < -35 and 35 < max(turns) <= 45, turns)
+
+    def test_each_vehicle_reports_the_target_while_it_is_in_its_own_range(self):
+        flight = self.with_target({"near": {"start": [0, 10, 40], "detector_range": 30},
+                                   "far": {"start": [0, 60, 1], "detector_range": 30},
+                                   "blind": {"start": [0, -10, 1]}}, speed=0)
+        flight.commands = {"near": "0 0 40 0", "far": f"{3 * EAST} 2 1 0", "blind": "0 0 1 0"}
+        flight.run(2)
+        nothing = [0] * 5
+        sighted, north, east, _, speed = flight.telemetry("near")[14:]
+        self.assertEqual((sighted, speed), (1, 0))
+        self.assertLess(math.hypot(north, east), 0.1)
+        self.assertEqual(flight.telemetry("far")[14:], nothing)
+        flight.run(25)
+        self.assertEqual(flight.telemetry("far")[14], 1)
+        flight.run(30)
+        self.assertEqual(flight.telemetry("far")[14:], nothing)
+        self.assertEqual(flight.telemetry("blind")[14:], nothing)
+
+    def test_reports_the_targets_course_and_speed_over_the_ground(self):
+        flight = self.with_target({"auv0": {"start": [0, 0, 1], "detector_range": 200}}, speed=1)
+        flight.commands["auv0"] = "0 0 1 0"
+        flight.run(8)
+        before = flight.telemetry()[14:]
+        flight.run(1)
+        after = flight.telemetry()[14:]
+        self.assertAlmostEqual(after[4], 1, delta=0.05)
+        way = math.atan2(after[2] - before[2], after[1] - before[1])
+        self.assertAlmostEqual(math.remainder(after[3] - way, math.tau), 0, delta=0.05)
+
+    def test_no_core_and_no_stop_reaches_the_target(self):
+        flight = self.with_target({"auv0": {"start": [0, 0, 1], "detector_range": 200}}, speed=1)
+        flight.commands["auv0"] = "0 0 1 0"
+        stop(flight)
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            flight.cores["auv0"].send(b"v4 target 0 0 0 0")
+            flight.run(10)
+        self.assertIn("no vehicle 'target' here, only auv0", said.getvalue())
+        self.assertAlmostEqual(flight.telemetry()[18], 1, delta=0.05)
+
+    def test_a_target_that_is_lost_is_not_reported(self):
+        flight = self.with_target({"auv0": {"start": [0, 0, 1], "detector_range": 200}})
+        flight.commands["auv0"] = "0 0 1 0"
+        flight.run(1)
+        self.assertEqual(flight.telemetry()[14], 1)
+        speak = flight.ocean.each_tick
+
+        def lose_it_after_a_second():
+            if flight.ocean.time > 2:
+                flight.ocean.bodies["target"] = [math.nan] * 10
+            speak()
+
+        flight.ocean.each_tick = lose_it_after_a_second
+        flight.run(2)
+        self.assertEqual(flight.telemetry()[14:], [0] * 5)
+
     def test_each_core_drives_its_own_vehicle(self):
         flight = self.fly(world_of(auv0={"start": [0, 0, 3]}, auv1={"start": [0, 20, 3]}))
         flight.commands = {"auv0": "0 0.5 3 0", "auv1": f"{2 * EAST} 0.5 3 0"}
@@ -643,12 +758,12 @@ class BridgeTest(unittest.TestCase):
         flight.run(1)
         second = flight.core()
         self.addCleanup(second.close)
-        second.send(b"v3 auv0 0 0.8 3 1")
+        second.send(b"v4 auv0 0 0.8 3 1")
         flight.run(0.5)
         self.assertFalse(flight.link.vehicles["auv0"].payload)
         flight.commands.clear()
         flight.run(2)
-        second.send(b"v3 auv0 0 0.8 3 1")
+        second.send(b"v4 auv0 0 0.8 3 1")
         flight.run(0.5)
         self.assertTrue(flight.link.vehicles["auv0"].payload)
 
@@ -667,14 +782,23 @@ class BridgeTest(unittest.TestCase):
         in_degrees = b"auv0 90 0 0 0"
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
-            for bad in (b"", b"v3 auv0 1 2", b"v3 auv0 x 0 0 0", b"\xff", b"x" * 2000,
+            for bad in (b"", b"v4 auv0 1 2", b"v4 auv0 x 0 0 0", b"\xff", b"x" * 2000,
                         in_degrees,
-                        b"v3 auv9 0 0 0 0"):
+                        b"v4 auv9 0 0 0 0"):
                 flight.cores["auv0"].send(bad)
                 flight.run(0.1)
         self.assertIsNone(flight.telemetry())
         self.assertEqual(said.getvalue().count("not a command"), 1)
         self.assertIn("no vehicle 'auv9' here, only auv0", said.getvalue())
+
+    def test_reads_on_after_an_error_that_windows_raises_for_a_long_datagram_or_a_core_that_left(self):
+        link = bridge.Link({"auv0": HoveringAUV()}, 0)
+        self.addCleanup(link.socket.close)
+        good = (b"v4 auv0 1.5 1 5 0", ("127.0.0.1", 1))
+        with unittest.mock.patch.object(link, "socket") as windows:
+            windows.recvfrom.side_effect = [OSError, ConnectionResetError, good, BlockingIOError]
+            link.receive()
+        self.assertEqual(link.vehicles["auv0"].setpoints.yaw, 1.5)
 
     def test_refuses_a_core_that_knows_a_depth_where_its_vehicle_has_none_or_the_reverse(self):
         for kind, start, known, advice in (("SurfaceVessel", 0, "0", "plugins: surface }' in its platform file"),
@@ -725,6 +849,7 @@ class BridgeTest(unittest.TestCase):
                              ({"current": [0.5, 0.5], "vehicles": {
                                  "usv1": {"start": [0, 0, 0], "kind": "SurfaceVessel"}}},
                               "usv1: a SurfaceVessel .* at most 0.7 m/s"),
+                             ({"modem": {}}, "needs a second vehicle"),
                              ({"vehicles": {}}, "no vehicle"),
                              ({"vehicles": {"auv 0": {"start": [0, 0, 3]}}}, "'auv 0'"),
                              ({"vehicles": {"a": {}}}, "a needs 'start'"),
@@ -744,3 +869,43 @@ class BridgeTest(unittest.TestCase):
                               "a: 'payload_w' must not be negative")):
             with self.subTest(change), self.assertRaisesRegex(SystemExit, said):
                 bridge.check({**good, **change})
+
+    def test_names_what_is_wrong_with_a_modem(self):
+        good = {**world_of(auv0={"start": [0, 0, 3]}, auv1={"start": [9, 0, 3]}), "port": 7500}
+        for modem in {}, {"frame": 200, "rate": 5400.5, "range": 300}:
+            bridge.check({**good, "modem": modem})
+        for modem, said in (([], "only these"), ({"loss": 0}, "only these"),
+                            ({"range": "1 km"}, "must be a number"),
+                            ({"frame": 31}, "32 to 200"), ({"frame": 201}, "32 to 200"),
+                            ({"frame": 64.0}, "whole number"), ({"rate": 0.5}, "at least 1 bit/s"),
+                            ({"range": 0}, "'range' must be more than 0")):
+            with self.subTest(modem), self.assertRaisesRegex(SystemExit, said):
+                bridge.check({**good, "modem": modem})
+
+    def test_names_what_is_wrong_with_a_target(self):
+        target = {"center": [0, 0], "radius": 100}
+        scout = {"start": [0, 0, 3], "detector_range": 50}
+        good = {**world_of(auv0=scout), "port": 7500, "target": target}
+        bridge.check(good)
+        bridge.check({**good, "target": {**target, "start": [60, 80], "speed": 0, "seed": -3}})
+        for change, said in (({"target": []}, "'target' needs 'center' and 'radius'"),
+                             ({"target": {"center": [0, 0]}}, "'target' needs 'center' and"),
+                             ({"target": {**target, "sped": 1}}, "only these"),
+                             ({"target": {**target, "center": 0}}, "'center' must be"),
+                             ({"target": {**target, "start": [0, 0, 0]}}, "'start' must be"),
+                             ({"target": {**target, "speed": "1"}}, "must be numbers"),
+                             ({"target": {**target, "seed": 1.5}}, "'seed' must be a whole"),
+                             ({"target": {**target, "speed": 3.1}}, "'speed' must be 0 to 3.0"),
+                             ({"target": {**target, "speed": -1}}, "'speed' must be 0 to 3.0"),
+                             ({"target": {**target, "radius": 4}}, "10 s at its 'speed'"),
+                             ({"target": {**target, "radius": 0, "speed": 0}}, "more than 0"),
+                             ({"target": {**target, "start": [80, 80]}}, "within 'radius'"),
+                             ({"vehicles": {"auv0": {"start": [0, 0, 3]}}}, "a vehicle with a"),
+                             ({"vehicles": {"target": scout}}, "no vehicle can have that name"),
+                             ({"vehicles": {"auv0": {**scout, "detector_range": 0}}},
+                              "auv0: 'detector_range' must be more than 0")):
+            with self.subTest(change), self.assertRaisesRegex(SystemExit, said):
+                bridge.check({**good, **change})
+        del good["target"]
+        with self.assertRaisesRegex(SystemExit, "needs a 'target' to detect"):
+            bridge.check(good)

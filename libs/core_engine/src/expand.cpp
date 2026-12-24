@@ -70,11 +70,13 @@ class Expander {
         if (!errors_.empty()) {
           return std::unexpected{std::move(errors_)};
         }
-        for (const Port& port : mission.interface) {
+        for (Port port : mission.interface) {
           if (port.direction == Port::Direction::Out) {
             const Ref key{"#" + port.name};
             made_.keys.emplace(key.key, port.type);
             scope.at(port.name).binding = key;
+            port.fallback = key;
+            made_.interface.push_back(std::move(port));
           }
         }
       } else {
@@ -390,6 +392,25 @@ std::string from_hex(const std::string& digits) {
   }
   return bytes;
 }
+
+std::set<PeerKey> peers_of(const Tree& tree) {
+  std::set<PeerKey> peers;
+  for (const Tree::Node& node : tree.nodes) {
+    for (const Tree::Bound& bound : node.ports) {
+      if (const auto* peer = std::get_if<PeerKey>(&bound)) {
+        peers.insert(*peer);
+      }
+    }
+  }
+  return peers;
+}
+
+Key key_of_peer(const PeerKey& peer, Key own) {
+  own.name = peer.name();
+  own.max_age_s = own.shared_max_age_s.value_or(own.max_age_s);
+  return own;
+}
+
 std::optional<PeerKey> peer_key(std::string_view name) {
   if (!name.starts_with(kPeer)) {
     return std::nullopt;
