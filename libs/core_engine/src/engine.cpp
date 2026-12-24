@@ -585,7 +585,7 @@ Status Engine::tick_mission(double now) {
   if (flying != Status::Running) {
     const bool done = flying == Status::Success;
     enter({}, done ? Cause::Completed : Cause::Failed, std::move(error),
-          done ? outputs() : Outputs{});
+          done && mission_.phase == Phase::Mission ? outputs() : Outputs{});
   }
   return result;
 }
