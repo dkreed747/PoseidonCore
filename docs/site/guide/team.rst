@@ -79,6 +79,34 @@ and speaks on the next:
   pings, and a network keeps its connections alive. If nothing at all may be sent, the platform has to see
   to it.
 
+Scouts and a chaser
+-------------------
+
+Two surface scouts search for a vessel, and an underwater chaser goes where they saw it. Both scouts fly this
+mission, each from its own start:
+
+.. literalinclude:: ../../../demo/scout-and-tag/search.yaml
+   :language: yaml
+   :caption: demo/scout-and-tag/search.yaml
+
+The chaser reads the scouts' contact by their role, and circles until there is one:
+
+.. literalinclude:: ../../../demo/scout-and-tag/chase.yaml
+   :language: yaml
+   :caption: demo/scout-and-tag/chase.yaml
+
+Fly the three of them, a Core each. It takes about three minutes, and draws ``demo/out/scout-and-tag/track.png``:
+
+.. code-block:: sh
+
+   docker compose -f demo/compose.yaml run --rm --build scout-and-tag
+
+- **A scout stays with the contact** by a ``TagContact`` that asks for an hour near it. It stops driving
+  once it is within the ``radius`` of its ``GlobalMoveToWaypoint``, until the vessel has moved on.
+- **A robot that loses the contact begins again.** ``TagContact`` fails once the last report is 60 s old, and the
+  ``Retry`` around it goes back to the search, or to the circle.
+- ``TagContact`` and ``ContactReported`` are in :doc:`ports`, under *Going after a contact*.
+
 Test it
 -------
 
