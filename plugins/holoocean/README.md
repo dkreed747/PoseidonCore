@@ -139,6 +139,11 @@ A vehicle's battery takes the simulator's settings, with the same names and defa
 - A torpedo surfaces without power: its propeller stops and it floats up, 10 m in about a minute.
 - A vehicle follows one Core. Another is ignored until the first has been silent for 1 s.
 
+The bridge's code counts in metres, seconds, newtons and radians: yaw clockwise from true north, pitch
+nose up. The gains are thrust per m/s, per radian or per radian/s that is missing. The world runs at real
+time and no faster, because a Core ticks by the clock. The silence of a Core is timed by that clock too,
+since the world may run slower.
+
 ## The wire
 
 One text datagram each way, fields separated by spaces, with the whole state: the next one

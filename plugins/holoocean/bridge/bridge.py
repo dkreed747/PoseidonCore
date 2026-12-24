@@ -16,10 +16,10 @@ from target import LEG_SECONDS, Target
 from vehicle import KINDS, Setpoints, State
 
 WIRE_VERSION = "v4"
-TICKS = 30  # per second, of the world and of the autopilots
+TICKS = 30
 DEFAULT_KIND = "HoveringAUV"
 LOADS = ("hotel_w", "payload_w", "propulsion_w")
-BATTERY = ("battery", "battery_wh", *LOADS)  # a vehicle's settings, named as in the simulator
+BATTERY = ("battery", "battery_wh", *LOADS)
 PLATFORM = (*BATTERY, "detector_range")
 TARGET = "target"
 TARGET_SETTINGS = ("center", "radius", "start", "speed", "seed")
@@ -30,7 +30,7 @@ class Link:
 
     def __init__(self, vehicles, port, host="127.0.0.1"):
         self.vehicles = vehicles
-        self.cores = {}  # vehicle name: the address of the Core that drives it
+        self.cores = {}
         self.refused = set()
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.socket.bind((host, port))
@@ -43,7 +43,7 @@ class Link:
                 datagram, core = self.socket.recvfrom(512)
             except BlockingIOError:
                 return
-            except OSError:  # Windows: one longer than that, or an earlier reply found no Core
+            except OSError:
                 continue
             try:
                 wire, name, yaw, speed, depth, payload = datagram.decode("ascii").split()
@@ -70,7 +70,7 @@ class Link:
                     print(f"{name} follows the Core at {core}", flush=True)
                     self.cores[name] = core
                 vehicle.command(setpoints)
-            else:  # a vehicle follows one Core until that Core falls silent
+            else:
                 self.refuse(core, f"{name} follows another Core, at {self.cores[name]}")
 
     def refuse(self, core, why):
@@ -94,7 +94,7 @@ class Link:
                 f"{vehicle.battery:.6f} {vehicle.payload:d} {vehicle.connected:d} "
                 f"{vehicle.MIN_SPEED} {vehicle.MAX_SPEED} {vehicle.YAW_RATE} "
                 f"{vehicle.current[0]} {vehicle.current[1]} {contact}")
-        with contextlib.suppress(OSError):  # the Core is gone, or the network is full
+        with contextlib.suppress(OSError):
             self.socket.sendto(text.encode("ascii"), self.cores[name])
 
 
@@ -188,7 +188,7 @@ def scenario_of(world):
         "world": world["world"],
         "main_agent": next(iter(world["vehicles"])),
         "ticks_per_sec": TICKS,
-        "frames_per_sec": TICKS,  # no faster than real time: a Core ticks by the clock
+        "frames_per_sec": TICKS,
         "agents": [
             {
                 "agent_name": name,
@@ -227,11 +227,10 @@ def run(env, world, link, track=None):
         link.receive()
         contact = None
         for name, vehicle in agents.items():
-            # With a single vehicle HoloOcean returns its sensors without its name.
             sensors = full[name] if len(agents) > 1 else full
             state = state_of(sensors["DynamicsSensor"], world["origin"])
             if not all(map(math.isfinite, dataclasses.astuple(state))):
-                env.act(name, list(vehicle.OFF))  # lost: it drifts, and its Core hears nothing
+                env.act(name, list(vehicle.OFF))
                 continue
             env.act(name, vehicle.update(state, 1 / TICKS))
             north, east, up = vehicle.felt(state)
@@ -268,7 +267,7 @@ def main():
         raise SystemExit(f"track file: {error}") from None
     if track:
         print("time,vehicle,north,east,depth", file=track)
-    import holoocean  # here, so that the rest runs where HoloOcean is not installed
+    import holoocean
 
     link = Link(vehicles_of(world), world["port"])
     with holoocean.make(scenario_cfg=scenario_of(world),

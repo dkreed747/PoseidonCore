@@ -36,13 +36,10 @@ using poseidon::Value;
 using Clock = std::chrono::steady_clock;
 
 constexpr std::string_view kWireVersion{"v4"};
-constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
-constexpr std::chrono::seconds kLost{1};         // without telemetry before the adapter says so
-// HoloOcean lets a vehicle go as deep as the water is, so this is a choice, the simulator's.
+constexpr std::chrono::milliseconds kPoll{100};
+constexpr std::chrono::seconds kLost{1};
 constexpr double kMaxDepth = 100;
 
-// What the bridge is told to do. As made it is what is safe while nobody commands: stop, surface,
-// payload off, and hold the yaw, which is what the bridge does with one that is no number.
 struct Setpoints {
   double yaw = std::numeric_limits<double>::quiet_NaN();
   double speed = 0;
@@ -51,10 +48,10 @@ struct Setpoints {
 };
 
 struct Address {
-  std::string host = "host.docker.internal";  // the machine outside the Core's container
+  std::string host = "host.docker.internal";
   std::int64_t port = 7500;
-  std::string vehicle = "auv1";  // the vehicle of the bridge's world that this Core drives
-  std::optional<GeoPosition2D> geo_origin;  // where on the Earth the local frame's zero is
+  std::string vehicle = "auv1";
+  std::optional<GeoPosition2D> geo_origin;
 };
 
 Address address_from(const poseidon::Settings& settings) {
@@ -89,7 +86,6 @@ Address address_from(const poseidon::Settings& settings) {
   return address;
 }
 
-// A UDP socket that exchanges datagrams with one address only.
 class Socket {
  public:
   explicit Socket(const Address& address) {
@@ -114,10 +110,8 @@ class Socket {
   Socket(Socket&&) = delete;
   Socket& operator=(Socket&&) = delete;
 
-  // A datagram that cannot go, as when the bridge is not up, is dropped like any other lost one.
   void send(std::string_view text) const { ::send(fd_, text.data(), text.size(), MSG_NOSIGNAL); }
 
-  // The next datagram, or nothing after a short wait without one.
   [[nodiscard]] std::string receive() const {
     pollfd ready{.fd = fd_, .events = POLLIN, .revents = 0};
     std::array<char, 512> bytes{};
@@ -142,11 +136,8 @@ class HoloOcean final : public poseidon::Io {
     listener_ = std::jthread{[this](const std::stop_token& stop) { listen(stop); }};
   }
 
-  // Sent every tick, also with nothing commanded: to the bridge it is the sign that the Core is
-  // alive.
   void send(const poseidon::Commands& commands) override {
     Setpoints wanted;
-    // A setpoint that is not a number counts as not commanded.
     const auto take = [&commands](std::string_view key, double& setpoint) {
       const double value = commands.value_or(key, setpoint);
       setpoint = std::isfinite(value) ? value : setpoint;
@@ -168,7 +159,6 @@ class HoloOcean final : public poseidon::Io {
                              wanted.payload));
   }
 
-  // Passes the telemetry on, and says when it stops and when it is back.
   void listen(const std::stop_token& stop) {
     auto heard = Clock::now();
     bool lost = false;
@@ -190,7 +180,6 @@ class HoloOcean final : public poseidon::Io {
     }
   }
 
-  // Pushes the vehicle's state. False, and nothing is pushed, if the datagram is not a whole one.
   bool publish(const std::string& datagram) {
     std::istringstream text{datagram};
     std::string wire;
@@ -249,10 +238,10 @@ class HoloOcean final : public poseidon::Io {
   poseidon::Ingest* ingest_;
   std::string vehicle_;
   std::optional<GeoPosition2D> geo_origin_;
-  std::string bridge_;  // host:port
+  std::string bridge_;
   bool told_of_no_origin_ = false;
   Socket socket_;
-  std::jthread listener_;  // last, so it stops before what it uses
+  std::jthread listener_;
 };
 }  // namespace
 
