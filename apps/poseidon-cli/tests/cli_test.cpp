@@ -101,6 +101,8 @@ TEST_F(CliTest, ListsTheCoreItsNodesAndItsTrees) {
   const std::string nodes = done("nodes");
   EXPECT_NE(nodes.find("action LocalMoveToWaypoint  "), std::string::npos);
   EXPECT_NE(nodes.find("\n  input target marine.LocalPosition2D  "), std::string::npos);
+  EXPECT_NE(nodes.find("\n  input position marine.LocalPosition2D = $nav.position"),
+            std::string::npos);
   EXPECT_NE(nodes.find("subtree LoiterFor"), std::string::npos);
   EXPECT_EQ(std::regex_replace(done("trees"), std::regex{"@[0-9a-f]{6}\n"}, "@\n"),
             "1  subtree  DriftFor@\n2  subtree  LoiterFor@\n3  mission  demo@\n"
@@ -120,6 +122,50 @@ TEST_F(CliTest, StartsAMissionAndWatchesItToItsEnd) {
   EXPECT_LT(node, ended);
   EXPECT_NE(ended, std::string::npos);
   EXPECT_EQ(done("state"), "hop succeeded, 0 faults\ncontrol is with station-a\n");
+}
+
+TEST_F(CliTest, StartsAMissionWithValuesForItsInputs) {
+  take();
+  const std::string tree = done("tree LoiterFor");
+  EXPECT_NE(tree.find("LoiterFor revision 1\n  input center marine.Local"), std::string::npos);
+  EXPECT_NE(tree.find("\n  input radius float = 10.0  metres\n"), std::string::npos) << tree;
+  const std::string flown =
+      done("start LoiterFor 'center={north: 5}' radius=~ seconds=1 --watch 'level={depth: 2}'");
+  EXPECT_NE(flown.find("mission LoiterFor succeeded (completed)\n"), std::string::npos) << flown;
+  EXPECT_EQ(
+      done("state"),
+      "LoiterFor succeeded, 0 faults\ncontrol is with station-a\n"
+      "started with center={north: 5.0, east: 0.0} level={depth: 2.0, altitude: ~} seconds=1.0\n");
+}
+
+TEST_F(CliTest, StartsAnOlderRevisionWithItsOwnInputs) {
+  await("state", "idle");
+  core.reset();
+  core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+  take();
+  const auto save = [](const std::string& input) {
+    const std::string file = CLI_DIR "/state/wait.yaml";
+    std::ofstream{file} << std::format(
+        "poseidon: 1\ntree: wait\ninterface: {{ inputs: {{ {0}: float }}, outputs: {{ done: bool "
+        "}} }}\nroot: {{ type: Timeout, ports: {{ seconds: ${0} }}, children: [{{ type: "
+        "PlatformReady }}] }}\n",
+        input);
+    const std::string saved = done("save " + file);
+    return saved.substr(6, saved.find(" is saved") - 6);
+  };
+  const std::string older = save("seconds");
+  save("time");
+  EXPECT_EQ(poseidon("start " + older + " time=2").second,
+            "poseidon: auv1: 'wait' has no input 'time', only: seconds\n");
+  EXPECT_EQ(poseidon("start wait done=true").second,
+            "poseidon: auv1: 'wait' has no input 'done', only: time\n");
+  EXPECT_EQ(done("start " + older + " seconds=2"), "auv1: " + older + " started\n");
+  EXPECT_TRUE(done("state").ends_with("\nstarted with seconds=2.0\n"));
+  done("stop");
+  done("delete wait");
+  const std::string deleted = done("state");
+  EXPECT_NE(deleted.find("\nthe values it was started with cannot be read: "), std::string::npos)
+      << deleted;
 }
 
 TEST_F(CliTest, WatchesAMissionToItsEndWithNoneOfItsEvents) {
@@ -285,7 +331,7 @@ TEST_F(CliTest, EndsATrackWithItsOwnFlight) {
   EXPECT_EQ(failed, 1);
   EXPECT_TRUE(std::regex_match(flight, std::regex{"time,nav.depth,tree,node,behavior\n"
                                                   "([0-9.]+,[-0-9.e]+,mission,1,LocalMove.*\n)+"
-                                                  "([0-9.]+,[-0-9.e]+,fallback,1,\n)+"}))
+                                                  "([0-9.]+,[-0-9.e]+,fallback,1,LocalMove.*\n)+"}))
       << flight;
   poseidon("stop");
 
@@ -458,7 +504,8 @@ TEST_F(CliTest, ListsTheTypesAndWritesAStructAsAMissionFileWould) {
   take();
   EXPECT_NE(done("types").find("struct example.Band\n  low float = 0.0\n  high float = 0.0\n"),
             std::string::npos);
-  EXPECT_NE(done("nodes").find("\n  input band example.Band  "), std::string::npos);
+  EXPECT_NE(done("nodes").find("\n  input band example.Band = {low: 0.0, high: 1.0}  "),
+            std::string::npos);
   EXPECT_EQ(
       done("insert demo 4 end Within value=1 'band={high: 2}'"),
       "auv1: demo is at revision 2, new node 12\n12 Within band={low: 0.0, high: 2.0} value=1.0\n");
@@ -616,7 +663,7 @@ TEST_F(CliTest, WatchesASubtreeByNameAndSetsItThroughTheNodeThatUsesIt) {
   EXPECT_EQ(done("stop"), "auv1: stopped\n");
 }
 
-TEST_F(CliTest, WatchesTheFallbackTreeWithoutTheMissionsTypes) {
+TEST_F(CliTest, WatchesTheFallbackTreeWithItsOwnTypes) {
   await("state", "idle");
   core.reset();
   core = std::make_unique<Core>("short.yaml", CLI_DIR "/core.json5");
@@ -626,9 +673,19 @@ TEST_F(CliTest, WatchesTheFallbackTreeWithoutTheMissionsTypes) {
   EXPECT_NE(live.find("\nnode 1 LocalMoveToWaypoint running\n"), std::string::npos) << live;
   const auto fallback = live.find("\nmission hop failed (fallback)\n");
   ASSERT_NE(fallback, std::string::npos) << live;
-  EXPECT_NE(live.find("\nnode 1 success\n", fallback), std::string::npos) << live;
+  EXPECT_NE(live.find("\nmission hop failed (failed): the mission ran past its time limit\n"),
+            std::string::npos)
+      << live;
+  EXPECT_NE(done("state").find("\nthe mission failed: the mission ran past its time limit\n"),
+            std::string::npos);
+  EXPECT_NE(live.find("\nnode 1 Sequence success\n", fallback), std::string::npos) << live;
   const std::string after = poseidon("watch & sleep 1; kill $!; wait $!").second;
-  EXPECT_NE(after.find("\nnode 1 success\nnode 2 success\n"), std::string::npos) << after;
+  EXPECT_NE(after.find("\nnode 1 Sequence success\nnode 2 LocalMoveToWaypoint success\n"),
+            std::string::npos)
+      << after;
+  EXPECT_EQ(done("fallback"),
+            "home\n1 Sequence\n  2 LocalMoveToWaypoint level={depth: 0.0, altitude: ~} "
+            "target={north: 0.0, east: 0.0}\n");
 }
 
 TEST_F(CliTest, LooksBackAtTheBatteryWithWhichAMissionFailed) {
@@ -795,8 +852,9 @@ root: { type: LocalLoiter, ports: { center: { north: 1, east: 1 }, level: { dept
 )";
   done("save " + file);
   const std::string nodes = done("nodes");
-  EXPECT_NE(nodes.find("\n  input deep float  \\x1b[2J \\x9b2J \u00b0 \u00db auv1: stopped\n"),
-            std::string::npos)
+  EXPECT_NE(
+      nodes.find("\n  input deep float = 1.0  \\x1b[2J \\x9b2J \u00b0 \u00db auv1: stopped\n"),
+      std::string::npos)
       << nodes;
   EXPECT_EQ(done("get Evil").find('\x1b'), std::string::npos);
   EXPECT_EQ(poseidon("tree '\x1b[2J'").second.find('\x1b'), std::string::npos);
@@ -925,13 +983,14 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
     const auto [code, printed] = poseidon(wrong);
     EXPECT_EQ(code, 2) << wrong;
     EXPECT_EQ(printed.find("usage: poseidon"), 0);
-    EXPECT_NE(printed.find("\n  start <tree> [--watch]  starts a saved mission"),
+    EXPECT_NE(printed.find("\n  start <tree> [input=value]... [--watch]\n" + std::string(26, ' ') +
+                           "starts a saved tree"),
               std::string::npos);
     EXPECT_NE(printed.find("\n  set <mission> <node> <port=value>...\n" + std::string(26, ' ') +
                            "binds ports"),
               std::string::npos);
   }
-  const std::array<std::pair<const char*, const char*>, 27> refused{{
+  const std::array<std::pair<const char*, const char*>, 33> refused{{
       {"set hop 1 speed=-3",
        "poseidon: auv1: refused, validation failed: node 1 (LocalMoveToWaypoint): port "
        "'speed' must be a number above zero"},
@@ -986,6 +1045,16 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
       {"start nowhere", "poseidon: auv1: no saved tree is 'nowhere'"},
       {"start LoiterFor",
        "poseidon: auv1: refused, validation failed: input 'center' is required: it holds "},
+      {"start LoiterFor center=~",
+       "poseidon: auv1: refused, validation failed: input 'center' is required: it holds "},
+      {"start LoiterFor seconds=soon",
+       "poseidon: auv1: input 'seconds' holds \"soon\", not the float wanted"},
+      {"start LoiterFor 'center=$nav.position'",
+       "poseidon: auv1: input 'center' takes a value at a start, not a key"},
+      {"start LoiterFor second=1",
+       "poseidon: auv1: 'LoiterFor' has no input 'second', only: center, level, radius, seconds\n"},
+      {"start hop now", "poseidon: auv1: 'now' is no argument: input=value"},
+      {"start hop speed=2", "poseidon: auv1: 'hop' has no input 'speed', and takes none\n"},
       {"--core auv2 trees", "poseidon: no Core is 'auv2'. There is auv1 (5b0c7a2e-"},
   }};
   for (const auto& [arguments, why] : refused) {

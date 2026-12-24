@@ -1,0 +1,34 @@
+poseidon: 1
+tree: tag
+root:
+  type: Guard
+  ports: { condition: $autopilot.engaged }
+  children:
+    - type: Sequence
+      children:
+        - type: Parallel
+          ports: { successes: 1, failures: 1 }
+          children:
+            - type: Retry
+              ports: { times: 1000000 }
+              children:
+                - type: ContactReported
+            - type: Sequence
+              children:
+                - type: LocalMoveToWaypoint
+                  ports: { target: { north: 100, east: -80 }, level: { depth: 5 }, speed: 2 }
+                - type: LocalMoveToWaypoint
+                  ports: { target: { north: 170, east: -80 }, level: { depth: 5 }, speed: 2 }
+                - type: LocalMoveToWaypoint
+                  ports: { target: { north: 170, east: 100 }, level: { depth: 5 }, speed: 2 }
+                - type: LocalMoveToWaypoint
+                  ports: { target: { north: 260, east: 100 }, level: { depth: 5 }, speed: 2 }
+                - type: LocalMoveToWaypoint
+                  ports: { target: { north: 260, east: -80 }, level: { depth: 5 }, speed: 2 }
+        - type: Timeout
+          ports: { seconds: 600 }
+          children:
+            - type: ChaseContact
+              ports: { level: { depth: 5 }, speed: 2.5 }
+        - type: LocalMoveToWaypoint
+          ports: { target: { north: 0, east: 0 }, level: { depth: 0 }, speed: 2 }

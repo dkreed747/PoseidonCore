@@ -7,10 +7,10 @@ Core is C++ in a container. So the adapter is two halves with UDP between them.
 ```mermaid
 flowchart LR
   c0["Container: a Core<br/>Io holoocean, vehicle auv1"] <-->|"setpoints / telemetry"| p0
-  c1["Container: a second Core<br/>vehicle auv2"] <--> p1
+  c1["Container: a second Core<br/>vehicle usv1"] <--> p1
   subgraph host["bridge.py, on the machine with the GPU"]
     p0["Platform of auv1<br/>autopilot, battery, payload"] <-->|"thrusters / sensors"| ocean["HoloOcean<br/>one world"]
-    p1["Platform of auv2"] <--> ocean
+    p1["Platform of usv1"] <--> ocean
   end
 ```
 
@@ -25,16 +25,22 @@ On Windows with Docker Desktop, from the repository root in Git Bash. Linux is n
 | --- | --- |
 | 1. Install HoloOcean 2.4.1 and its `Ocean` package, by its own instructions | |
 | 2. Start the world, with HoloOcean's Python. `--headless` opens no window | `python plugins/holoocean/bridge/bridge.py plugins/holoocean/bridge/world.json` |
-| 3. Build the plugin in the Poseidon Plugins container, which VS Code opens from `.devcontainer/plugin`, and mount it | `cmake -S plugins/holoocean -B build/holoocean -G Ninja && cmake --build build/holoocean && cp build/holoocean/*.so deploy/plugins/` |
-| 4. Put the demo mission and its subtrees in the tree library | `cp demo/mission.yaml demo/trees/*.yaml deploy/trees/` |
+| 3. Build the plugins in the Poseidon Plugins container, which VS Code opens from `.devcontainer/plugin`, and mount it | `cmake -S plugins/holoocean -B build/holoocean -G Ninja && cmake --build build/holoocean && cp build/holoocean/*.so deploy/plugins/ && cp build/holoocean/surface/*.so deploy/surface/` |
+| 4. Put the demo missions and their subtrees in the tree library. Each Core says that it does not save the one for the other kind of vehicle | `cp demo/mission.yaml demo/surface.yaml demo/trees/*.yaml deploy/trees/` |
 | 5. Serve a Core on it | `PLATFORM=holoocean.yaml docker compose -f deploy/compose.yaml up --build` |
 | 6. Fly the demo, about 13 minutes | `docker compose -f deploy/compose.yaml run --rm poseidon take`, then the same with `start demo --watch` |
 
-For two vehicles in one world, give step 2 `two.json` in place of `world.json`, and step 5
-`PLATFORM=holoocean.yaml SECOND=holoocean-second.yaml docker compose -f deploy/compose.yaml --profile team up --build`.
+For a surface vessel, give step 2 `surface.json` in place of `world.json`, step 5
+`PLATFORM=holoocean-surface.yaml`, and step 6 `start surface-demo --watch`.
+
+For a torpedo and a surface vessel in one world, give step 2 `two.json`, and step 5
+`PLATFORM=holoocean.yaml SECOND=holoocean-surface.yaml docker compose -f deploy/compose.yaml --profile team up --build`.
 Commands then reach both with `CLIENT=team.json5` in front, and name a Core:
-`poseidon --core auv2 take`, then `poseidon --core auv2 start demo`. Stop both with `--profile team down`: a plain `down` leaves the
-second one flying. Nothing keeps the two apart: send them to different places.
+`poseidon --core usv1 take`, then `poseidon --core usv1 start surface-demo`. Stop both with
+`--profile team down`: a plain `down` leaves the second one flying.
+
+Nothing keeps the two apart, and both demos drift at the same place, where the torpedo floats up. So
+start `demo` on `auv1` first, and `surface-demo` on `usv1` six minutes later, when the torpedo has left.
 
 For a torpedo, give step 2 `torpedo.json` in place of `world.json`. The other steps are the same. The
 demo then looks different, because its areas are tight for a vehicle that needs 10 m to turn:
@@ -44,8 +50,24 @@ demo then looks different, because its areas are tight for a vehicle that needs 
 - The loiter flies 13 to 20 m from its center and not 12, and reports one fault: `the vehicle cannot turn
   tight enough for this circle in this current: make it wider`.
 
-To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second.
-It does not say which behavior ran, so `demo/plot.py` cannot draw it.
+For a target to look for, add it to any of these world files, and a `detector_range` to each vehicle that
+is to see it:
+
+```json
+{
+  "world": "OpenWater", "port": 7500, "origin": [0, 0], "current": [-0.1, 0.25],
+  "vehicles": { "auv1": { "start": [0, 0, 1], "yaw": 0, "detector_range": 50 } },
+  "target": { "center": [100, 0], "radius": 60, "speed": 0.5, "seed": 1 }
+}
+```
+
+The target is a surface vessel that no Core drives, and the bridge's `stop` does not stop it. To see what
+the Core reports, use `watch detector.contact` where step 6 has `take`. It shows `?` while no target is in
+range. A Core reports a contact only with a `geo_origin` in its platform file:
+`deploy/config/holoocean.yaml` and `holoocean-surface.yaml` have one, the same in both.
+
+To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second, and
+the target's. It does not say which behavior ran, so `demo/plot.py` cannot draw it.
 
 If nothing moves, the Core's output says what it misses, and the bridge's whom it refused and why.
 
@@ -56,7 +78,8 @@ Serve the Core, as in step 5: `poseidon-core <mission> <track>` does not run by 
 The Io's are in the platform file, all optional: `vehicle`, the one this Core drives (`auv1`),
 the bridge's `host` (`host.docker.internal`, the machine outside the container) and UDP
 `port` (7500), and `geo_origin`, where on the Earth the local frame's zero is, such as
-`{ latitude: 43.07, longitude: -70.71 }`. Without it there is no `nav.geo_position`. Give every Core
+`{ latitude: 43.07, longitude: -70.71 }`. Without it there is no `nav.geo_position`, and no
+`detector.contact`: the Core says so when a target comes in range. Give every Core
 in one world the same one.
 
 The world's are in the bridge's JSON file. Positions there are lists, `[north, east, depth]`: the bridge is Python and reads no Forge type.
@@ -67,15 +90,31 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `port` | The UDP port. The bridge listens on this machine only |
 | `origin` | HoloOcean's `[x, y]` of the local frame's zero. HoloOcean's x is north |
 | `current` | The water's, `[north, east]` in m/s, at most what each `kind` takes, below. Optional, none by default. The demo's is set |
-| `vehicles` | By name: `start`, and if you like `kind`, below, `yaw`, radians clockwise from true north, and the battery's settings below |
+| `vehicles` | By name: `start`, on the surface for a `SurfaceVessel`, and if you like `kind`, below, `yaw`, radians clockwise from true north, `detector_range`, and the battery's settings below |
+| `target` | A vessel that wanders, below. Optional. Needs a vehicle with a `detector_range` |
 
 | `kind` | Can | Cannot |
 | --- | --- | --- |
 | `HoveringAUV`, the default | Stop, and turn and dive on the spot. At most 2 m/s, in a current of at most 2 m/s | |
 | `TorpedoAUV` | Fly between 1 and 3 m/s, and turn at 0.1 radians/s, a circle of 10 m at its slowest, in a current of at most 0.4 m/s. In a stronger one it lost its depth on the stand-in ocean. A lower speed above 0 is flown at 1 | Stop and hold. At speed 0 its propeller is off: it floats up at about 0.15 m/s until its mast is out, drifts, and does not steer. To stay under water it must keep moving. A turn against the current is slower: 0.045 radians/s at 1 m/s in the demo's current, on the stand-in ocean. In that current `Loiter` asks for a `radius` of 17 m or more |
+| `SurfaceVessel` | Stop, and turn on the spot at 0.2 radians/s. At most 3 m/s, in a current of at most 0.7 m/s | Dive. Its Core loads the surface plugins: `core: { plugins: surface }` |
 
-`torpedo.json` is `world.json` with a torpedo. It has flown only on the tests' stand-in ocean,
-which moves as HoloOcean's torpedo was measured to (#169).
+`torpedo.json` is `world.json` with a torpedo, and `surface.json` has a surface vessel, `usv1`. Both have
+flown only on the tests' stand-in ocean, which moves as HoloOcean's were measured to (#169).
+
+A vehicle with a `detector_range`, in metres, reports the `target` while it is nearer than that, over the
+ground and at any depth: where it is, its course and its speed, without noise. Without one it sees
+nothing. The `target`:
+
+| Setting | Default | |
+| --- | --- | --- |
+| `center`, `radius` | required | The area it wanders about: `[north, east]`, and metres. At least 10 s at its `speed` |
+| `start` | the `center` | `[north, east]`, within the area. Counted from the local frame's zero like everything here, where the simulator's is counted from the center |
+| `speed` | 0.5 | m/s over the ground, 0 to 3. The current does not carry it |
+| `seed` | 1 | Another whole number, another track. The simulator makes another track of the same number |
+
+It turns every 10 s, by up to 45 degrees at random, or to the center where it would leave its area. It
+needs room to turn, so it swings out of the area by a few metres at 1 m/s, and by up to 20 m at 3 m/s.
 
 A vehicle's battery takes the simulator's settings, with the same names and defaults, such as
 `"auv1": { "start": [0, 0, 1], "battery_wh": 1000, "payload_w": 60 }`:
@@ -90,7 +129,7 @@ A vehicle's battery takes the simulator's settings, with the same names and defa
 
 `bridge/vehicle.py` is what a real vehicle's frontseat would be. It has the last word:
 
-- It turns yaw, speed and depth into the thrust and the fins of HoloOcean's vehicle.
+- It turns yaw, speed and depth into the thrusters and fins of HoloOcean's vehicle.
 - No word from the Core for 1 s: it stops, surfaces and turns the payload off. It follows again
   when the Core is back.
 - A flat battery: the same, and `autopilot.engaged` is false for good.
@@ -104,23 +143,30 @@ A vehicle's battery takes the simulator's settings, with the same names and defa
 
 One text datagram each way, fields separated by spaces, with the whole state: the next one
 replaces a lost one, and either half can restart at any time. The first word is the wire's version,
-`v3`. A half of another version is not understood: the bridge says that it refused a command, and the
+`v4`. A half of another version is not understood: the bridge says that it refused a command, and the
 Core that it hears no telemetry. Build the adapter from the checkout that the bridge runs from. Yaw is
 in radians, clockwise from true north.
 
 | | Fields | When |
 | --- | --- | --- |
-| Core to bridge | `v3`, vehicle, yaw, speed, depth, payload `0` or `1` | Every tick |
-| Bridge to Core | `v3`, north, east, depth, yaw, speed, engaged, battery, payload, connected, slowest and top speed, yaw rate in radians/s, the current's north and east | Every tick of the world, 30 Hz |
+| Core to bridge | `v4`, vehicle, yaw, speed, depth or `-`, payload `0` or `1` | Every tick |
+| Bridge to Core | `v4`, north, east, depth, yaw, speed, engaged, battery, payload, connected, slowest and top speed, yaw rate in radians/s, the current's north and east, target in sight `0` or `1`, its north, east, course and speed. The last four are 0 while none is | Every tick of the world, 30 Hz |
 
-While nobody commands, the adapter sends what is safe: `v3 auv1 nan 0 0 0`. That is stop, surface and
+A surface vehicle's Core commands no depth: it says `-`. The bridge refuses that for a vehicle
+that dives, and a depth for one that does not. The surface plugins' adapter passes no `nav.depth` on.
+
+While nobody commands, the adapter sends what is safe: `v4 auv1 nan 0 0 0`, or for a
+surface vehicle `v4 usv1 nan 0 - 0`. That is stop, surface and
 payload off, and `nan` holds the yaw. Each field is so on its own, and a setpoint that is not a
 number counts as not commanded.
 
 The Io adds the `max_depth` of `platform.spec`, 100 m. That is its own choice, the simulator's:
 HoloOcean has no limit. No deeper setpoint reaches the bridge. It never reports `nav.altitude`.
+It declares `detector.contact` for every vehicle, also for one without a `detector_range`, so that a
+mission can read a scout's. So no other Io beside it can declare `detector.contact` (#553).
 
-HoloOcean has no battery or radio: the bridge stands in with the simulator's. Its own current hardly
+HoloOcean has no battery or radio, and no sensor that reports other vessels: the bridge stands in with the
+simulator's. Its own current hardly
 moves a vehicle, so the bridge asks it for a stronger one: `Vehicle.felt()` in `bridge/vehicle.py`.
 HoloOcean's torpedo neither floats nor sinks by itself, so the same current also floats it up:
 `BUOYANCY` in `TorpedoAUV`. To drift a torpedo at 0.27 m/s the bridge asks for about 7.7 m/s, and

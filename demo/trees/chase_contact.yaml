@@ -1,0 +1,22 @@
+poseidon: 1
+tree: ChaseContact
+interface:
+  inputs:
+    contact: { type: optional<marine.Contact>, description: "Left out: the vehicle's own detector" }
+    seconds: { type: float, default: 3 }
+    radius: { type: float, default: 2 }
+    level: { type: optional<marine.Level> }
+    speed: float
+blackboard:
+  target_now: marine.GeoPosition2D
+root:
+  type: Parallel
+  ports: { successes: 1, failures: 1 }
+  children:
+    - type: TagContact
+      ports: { contact: $contact, place: $target_now, seconds: $seconds }
+    - type: Repeat
+      ports: { times: 1000000 }
+      children:
+        - type: GlobalMoveToWaypoint
+          ports: { target: $target_now, radius: $radius, level: $level, speed: $speed }

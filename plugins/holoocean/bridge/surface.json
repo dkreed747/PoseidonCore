@@ -1,0 +1,4 @@
+{
+  "world": "OpenWater", "port": 7500, "origin": [0, 0], "current": [-0.1, 0.25],
+  "vehicles": { "usv1": { "kind": "SurfaceVessel", "start": [0, -20, 0], "yaw": 0 } }
+}

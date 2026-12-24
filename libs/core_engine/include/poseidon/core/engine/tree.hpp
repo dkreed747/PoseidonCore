@@ -97,6 +97,7 @@ struct PeerKey {
   auto operator<=>(const PeerKey&) const = default;
 };
 std::optional<PeerKey> peer_key(std::string_view name);
+Key key_of_peer(const PeerKey& peer, Key own);
 
 struct Tree {
   using Bound = std::variant<Unbound, Stored, std::size_t, PeerKey>;

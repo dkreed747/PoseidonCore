@@ -1,0 +1,3 @@
+lease_seconds: 10
+principals:
+  - { name: station-1, role: operator, number: 1 }

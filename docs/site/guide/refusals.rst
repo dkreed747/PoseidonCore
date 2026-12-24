@@ -127,7 +127,8 @@ It says                                         Do
                                                 top speed of the vehicle: no more than that helps
 ==============================================  ====================================================
 
-Without a fault, a node has just said no: a check that did not hold, or a ``Timeout``. The Core does not
-say which. Take the time that ``mission failed after`` prints, and find its row in
-``demo/out/track.csv``. It names the behavior that was running, and its node, which has the same
-number in ``demo/out/track.csv.yaml``. What said no is a check beside it or a node above it.
+Without a fault, a node has just said no: a check that did not hold, or a ``Timeout``. The last line of
+the mission names it, as in ``mission failed after 85.8 s: node 11 (Timeout)``. The node has the same
+number in ``demo/out/track.csv.yaml``. If several failed at once it is the lowest: the last child that
+failed, and in it the last child that failed. To see what the vehicle was doing, find that time in
+``demo/out/track.csv``.

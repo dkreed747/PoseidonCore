@@ -320,11 +320,6 @@ Registry chosen(const Registry& loaded, const Config& config) {
   return named;
 }
 
-struct Fallback {
-  TreeDef def;
-  Tree tree;
-};
-
 Fallback configure(Engine& engine, const Config& config, const Registry& registry,
                    const Library& library, const std::string& path) {
   Fallback fallback;
@@ -565,7 +560,9 @@ class Restart {
     }
     const std::string uncounted = counts(left) ? "" : kUncounted;
     try {
-      if (!engine_->fall_back(left)) {
+      if (!engine_->fall_back(left, why.empty() ? "it failed before the last restart of the Core, "
+                                                  "and why is not known any more"
+                                                : "a restart of the Core interrupted it")) {
         return stay_idle(left, before + "there is no fallback tree");
       }
     } catch (const std::exception& error) {
@@ -712,7 +709,20 @@ struct Recorder {
     const bool completed = ended.cause == Cause::Completed;
     succeeded = mission && completed;
     std::cout << (mission ? "mission" : "fallback") << (completed ? " succeeded" : " failed")
-              << " after " << now << " s\n";
+              << " after " << now << " s" << why(ended) << '\n';
+  }
+
+  [[nodiscard]] std::string why(const PhaseChanged& ended) const {
+    if (!ended.error) {
+      return "";
+    }
+    std::string node;
+    if (ended.error->node) {
+      const Tree& tree = trees.at(ended.from == Phase::Recovery ? 1 : 0);
+      const Tree::Node& failed = tree.nodes.at(*ended.error->node);
+      node = std::format(": node {} ({})", failed.path, failed.type);
+    }
+    return ended.error->what.empty() ? node : node + ": " + ended.error->what;
   }
 
   void warn_unwritten() const {
@@ -854,7 +864,7 @@ void serve(const Registry& loaded, const Library& library,
       registry,
       [&happened](double /*now*/, const std::vector<Event>& events) { happened = events; },
       config.ios};
-  const Tree fallback = configure(engine, config, registry, library, path).tree;
+  const Fallback fallback = configure(engine, config, registry, library, path);
   const auto folder = state_folder(config, path);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
@@ -874,6 +884,7 @@ void serve(const Registry& loaded, const Library& library,
   const auto left_at = state.interrupted_progress();
   Api api{registry,
           missions,
+          library,
           identity,
           authority,
           fallback,

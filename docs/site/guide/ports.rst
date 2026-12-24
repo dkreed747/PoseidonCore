@@ -17,7 +17,8 @@ A port is given             It reads
                             with the vehicle
 ``$peer.<role>.<key>``      The key of another robot, as in ``$peer.scout.nav.geo_position``: the newest
                             from those whose mission says ``role: scout``. It reads nothing once that is
-                            older than the key's max age. The plugin that has the key says if it is shared
+                            older than the key's max age for other robots, which is 60 s for this one. The
+                            plugin that has the key says if it is shared, and how long it is good for
 ``$team.peers``             Every other robot of the team, for a plugin that takes the list: :doc:`team`
 Nothing: it is left out     Its default. A port without one is required, and the Core says so before it
                             flies, but for an optional port, which then reads nothing
@@ -33,7 +34,7 @@ Type              Written                                         Note
 ================  ==============================================  =================================
 A number          ``5``, ``1.5``                                  No unit: ``5m`` is refused
 A bool            ``true``, ``false``                             Not ``yes`` or ``on``
-A struct          ``{ latitude: 41.5, longitude: -71.3 }``        A field left out takes its default,
+A struct          ``{ latitude: 41.515, longitude: -71.345 }``    A field left out takes its default,
                   ``{ north: 40, east: 20 }``                     which is 0 for metres. A latitude and a
                                                                   longitude have none: write both
 A list            ``[1, 2.5]``
@@ -69,6 +70,12 @@ Type                      Ports, with their defaults            Does
 ``LocalLoiter``           The same                              The same, with ``center`` in metres
 ``RunPayload``            ``within`` 5                          Holds the payload on. Never ends. Fails if
                                                                 that is off for ``within`` seconds
+``TagContact``            ``contact``                           Succeeds once the vehicle has been within
+                          ``$detector.contact``,                ``distance`` of a contact for ``seconds``.
+                          ``distance`` 10, ``seconds`` 3,       Fails when the last report is older than
+                          ``oldest`` 60                         ``oldest``. Gives ``place``, where to drive,
+                                                                and ``tagged``, the contact: see
+                                                                `Going after a contact`_
 ``StaySilent``            ``at_most``                           Sends nothing to the team, for so many
                                                                 seconds at most. Never ends: see :doc:`team`
 ``PlatformReady``         ``reserve`` 0                         Fails when the platform has taken control,
@@ -79,9 +86,11 @@ Type                      Ports, with their defaults            Does
 ``InsideDepthBand``       ``band``                              Fails when the vehicle is shallower or
                                                                 deeper than ``band`` allows. Not on a
                                                                 surface vehicle
+``ContactReported``       ``contact``                           Fails while nobody reports a contact. Put it
+                          ``$detector.contact``                 in a ``Retry`` to wait for one
 ========================  ====================================  ============================================
 
-The last three are checks. Put one first in a ``Sequence`` with ``memory: false``, or it is asked only
+The last four are checks. Put one of the first three first in a ``Sequence`` with ``memory: false``, or it is asked only
 once: :doc:`composites` has examples. They fail too when nobody reports what they check. That page
 also has the guards, which ask about any key that is a ``bool`` or a ``float``.
 
@@ -117,6 +126,37 @@ a vehicle that can turn on the spot. A current carries it meanwhile, and it driv
 To hold a place under water with a torpedo, take a ``Loiter``. Under a ``Drift`` it floats up when it stops, and
 dives again.
 
+Going after a contact
+---------------------
+
+``TagContact`` does not drive. It writes where the contact is now to a key of the mission, and a
+``GlobalMoveToWaypoint`` beside it drives there. The two are a subtree, ``ChaseContact``:
+
+.. literalinclude:: ../../../demo/trees/chase_contact.yaml
+   :language: yaml
+   :caption: demo/trees/chase_contact.yaml
+
+This mission searches, tags a vessel with it and comes home:
+
+.. literalinclude:: ../../../demo/tag.yaml
+   :language: yaml
+   :caption: demo/tag.yaml
+
+Fly it with ``MISSION=tag.yaml PLATFORM=tag-platform.yaml``.
+
+- ``TagContact`` keeps the last report and moves it on, so a gap in the reports does not end the chase. A
+  ``ContactReported`` in front of it, asked in every tick, would.
+- A chase may never end: this torpedo cannot stay within 2 m of the vessel for 3 s, and a vessel may be faster. So
+  put a ``Timeout`` around it, as here.
+- With ``seconds`` well above 3, give an underwater vehicle a small ``radius``, such as 0.3. Within it the drive
+  commands nothing, and the vehicle loses its depth.
+- To stay with the vessel's last place afterwards, put a ``GlobalLoiter`` with the ``center: $target_now`` behind the
+  ``Parallel``: the key is the subtree's own.
+- What a subtree is, and where its file goes: :doc:`subtrees`.
+
+Every node with its ports
+-------------------------
+
 The nodes that decide what runs are on the next page. To list every node with all its ports, your
 plugins' too, ask a Core that is served:
 
@@ -148,6 +188,9 @@ Key                         Type                        Is
 ``autopilot.engaged``       ``bool``                    It follows the mission's commands
 ``payload.active``          ``bool``                    The payload is on
 ``comms.connected``         ``bool``                    A link to an operator is up
+``detector.contact``        ``marine.Contact``          The nearest vessel in sight, where the platform
+                                                        has a detector. Another robot reads a scout's as
+                                                        ``$peer.scout.detector.contact``
 ==========================  ==========================  ===============================================
 
 A key fits a port of its own type only. The behaviors already read those they need, so most missions
@@ -159,7 +202,7 @@ Keys of your own
 All keys together are the *blackboard*. With plugins, one node's output can be another's input. Declare
 a key for it beside ``root``, with its type, as in ``blackboard: { found: int }``, and bind both ports to
 ``$found``. A key's name has at most 64 letters, digits, ``_``, ``-`` and ``.``, and does not start with
-``peer.``. The nodes above need no key of your own.
+``peer.``. Of the nodes above only ``TagContact`` needs a key of your own.
 
 When a key has no value
 -----------------------

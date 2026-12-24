@@ -404,11 +404,23 @@ TEST_F(ApiTest, ReportsAFailedMissionAndTheFallbackTree) {
   const msg::MissionChanged failed = watch();
   EXPECT_EQ(failed.state(), msg::MISSION_STATE_FAILED);
   EXPECT_EQ(failed.cause(), msg::MISSION_CAUSE_FAILED);
+  EXPECT_EQ(failed.error().node(), "1");
+  EXPECT_EQ(failed.error().type(), "PlatformReady");
+  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").error().node(), "1");
   EXPECT_EQ(watch().cause(), msg::MISSION_CAUSE_FALLBACK);
   const msg::Summary recovering =
       summary_where([](const msg::Summary& last) { return last.fallback_active(); });
   EXPECT_EQ(recovering.state(), msg::MISSION_STATE_FAILED);
-  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").role(), "");
+  const auto flying = ask<msg::GetMissionStateReply>("execution/state");
+  EXPECT_EQ(flying.role(), "");
+  msg::GetTreeRequest request;
+  request.set_fallback(true);
+  const msg::TreeDefinition away = ask<msg::GetTreeReply>("tree/get", request).tree();
+  EXPECT_EQ(away.name(), "away");
+  EXPECT_EQ(away.root().type(), "LocalMoveToWaypoint");
+  EXPECT_TRUE(flying.nodes_of_fallback());
+  ASSERT_EQ(flying.nodes_size(), 1);
+  EXPECT_EQ(flying.nodes(0).node(), away.root().path());
   const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(summary_where([](const msg::Summary& last) { return !last.fallback_active(); }).state(),
@@ -1377,6 +1389,9 @@ struct RestartTest : ApiTest {
     return back;
   }
   std::string note() { return ask<msg::GetMissionStateReply>("execution/state").restart_note(); }
+  std::string reason() {
+    return ask<msg::GetMissionStateReply>("execution/state").error().message();
+  }
   static std::string recorded() {
     std::string line;
     std::getline(std::ifstream{kRecord}, line);
@@ -1467,10 +1482,13 @@ TEST_F(RestartTest, FliesTheFallbackTreeForAMissionWithLiveEdits) {
   EXPECT_EQ(note(),
             "a restart of the Core interrupted mission 'route': no saved revision is what flew, as "
             "after a live edit, and the fallback tree took over");
+  EXPECT_EQ(reason(), "a restart of the Core interrupted it");
   EXPECT_EQ(recorded(), "0 route fallback");
   EXPECT_TRUE(restart(*next_core).fallback_active());
   EXPECT_EQ(note(),
             "a restart of the Core interrupted mission 'route': the fallback tree took over");
+  EXPECT_EQ(reason(),
+            "it failed before the last restart of the Core, and why is not known any more");
   EXPECT_EQ(recorded(), "1 route fallback");
 }
 

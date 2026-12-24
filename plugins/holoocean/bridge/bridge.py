@@ -12,13 +12,17 @@ import socket
 import sys
 import threading
 
+from target import LEG_SECONDS, Target
 from vehicle import KINDS, Setpoints, State
 
-WIRE_VERSION = "v3"
+WIRE_VERSION = "v4"
 TICKS = 30  # per second, of the world and of the autopilots
 DEFAULT_KIND = "HoveringAUV"
 LOADS = ("hotel_w", "payload_w", "propulsion_w")
 BATTERY = ("battery", "battery_wh", *LOADS)  # a vehicle's settings, named as in the simulator
+PLATFORM = (*BATTERY, "detector_range")
+TARGET = "target"
+TARGET_SETTINGS = ("center", "radius", "start", "speed", "seed")
 
 
 class Link:
@@ -45,13 +49,22 @@ class Link:
                 wire, name, yaw, speed, depth, payload = datagram.decode("ascii").split()
                 if wire != WIRE_VERSION:
                     raise ValueError(wire)
-                setpoints = Setpoints(float(yaw), float(speed), float(depth), payload == "1")
+                dives = depth != "-"
+                setpoints = Setpoints(float(yaw), float(speed), float(depth) if dives else 0.0,
+                                      payload == "1")
             except ValueError:
                 self.refuse(core, "not a command. Are the bridge and the Core's adapter of one version?")
                 continue
             vehicle = self.vehicles.get(name)
             if vehicle is None:
                 self.refuse(core, f"no vehicle {name!r} here, only {', '.join(self.vehicles)}")
+            elif dives and not vehicle.DIVES:
+                self.refuse(core, f"{name} is a {type(vehicle).__name__}, which has no depth. Its "
+                                  "Core needs 'core: { plugins: surface }' in its platform file "
+                                  "and the adapter's surface build in deploy/surface/")
+            elif vehicle.DIVES and not dives:
+                self.refuse(core, f"{name} is a {type(vehicle).__name__}, which dives. Its Core's "
+                                  "platform file must not say 'plugins: surface'")
             elif self.cores.get(name) == core or vehicle.silent:
                 if self.cores.get(name) != core:
                     print(f"{name} follows the Core at {core}", flush=True)
@@ -66,16 +79,21 @@ class Link:
             self.refused.add((core, why))
             print(f"refused {core}: {why}", flush=True)
 
-    def send(self, name, state):
+    def send(self, name, state, target=None):
         vehicle = self.vehicles[name]
         if vehicle.silent:
             return
+        contact = "0 0 0 0 0"
+        if target and vehicle.sees(state, target):
+            course = math.atan2(target.v_east, target.v_north) % math.tau
+            contact = (f"1 {target.north:.3f} {target.east:.3f} {course:.6f} "
+                       f"{math.hypot(target.v_north, target.v_east):.3f}")
         text = (f"{WIRE_VERSION} {state.north:.3f} {state.east:.3f} {state.depth:.3f} "
                 f"{state.yaw:.6f} "
                 f"{math.hypot(state.v_north, state.v_east):.3f} {vehicle.engaged:d} "
                 f"{vehicle.battery:.6f} {vehicle.payload:d} {vehicle.connected:d} "
                 f"{vehicle.MIN_SPEED} {vehicle.MAX_SPEED} {vehicle.YAW_RATE} "
-                f"{vehicle.current[0]} {vehicle.current[1]}")
+                f"{vehicle.current[0]} {vehicle.current[1]} {contact}")
         with contextlib.suppress(OSError):  # the Core is gone, or the network is full
             self.socket.sendto(text.encode("ascii"), self.cores[name])
 
@@ -92,8 +110,9 @@ def check(world):
                 and all(type(each) in (int, float) and math.isfinite(each) for each in value))
 
     needed = {"world", "port", "origin", "vehicles"}
-    need(isinstance(world, dict) and needed <= world.keys() <= needed | {"current"},
-         "needs 'world', 'port', 'origin' and 'vehicles', and may have 'current', only these")
+    need(isinstance(world, dict) and needed <= world.keys() <= needed | {"current", TARGET},
+         "needs 'world', 'port', 'origin' and 'vehicles', and may have 'current' and 'target', "
+         "only these")
     current = world.get("current", [0, 0])
     need(numbers(current, 2), "'current' must be [north, east]")
     need(isinstance(world["world"], str), "'world' must be a name")
@@ -109,8 +128,10 @@ def check(world):
         kind = KINDS[settings.get("kind", DEFAULT_KIND)]
         need(math.hypot(*current) <= kind.MAX_CURRENT,
              f"{name}: a {kind.__name__} takes a 'current' of at most {kind.MAX_CURRENT} m/s")
+        need(kind.DIVES or settings["start"][2] == 0,
+             f"{name}: a {kind.__name__} starts at depth 0")
         for key, value in settings.items():
-            need(key in ("start", "kind", "yaw", *BATTERY), f"{name} has an unknown '{key}'")
+            need(key in ("start", "kind", "yaw", *PLATFORM), f"{name} has an unknown '{key}'")
             need(key in ("start", "kind") or numbers([value], 1),
                  f"{name}: '{key}' must be a number")
         need(abs(settings.get("yaw", 0)) <= math.tau,
@@ -119,6 +140,29 @@ def check(world):
         need(settings.get("battery_wh", 1) > 0, f"{name}: 'battery_wh' must be more than 0")
         for load in LOADS:
             need(settings.get(load, 0) >= 0, f"{name}: '{load}' must not be negative")
+        need(settings.get("detector_range", 1) > 0, f"{name}: 'detector_range' must be more than 0")
+    detects = any("detector_range" in settings for settings in world["vehicles"].values())
+    need(TARGET in world or not detects, "a 'detector_range' needs a 'target' to detect")
+    if TARGET not in world:
+        return
+    target = world[TARGET]
+    need(isinstance(target, dict) and {"center", "radius"} <= target.keys() <= {*TARGET_SETTINGS},
+         "'target' needs 'center' and 'radius', and may have 'start', 'speed' and 'seed', "
+         "only these")
+    need(detects, "'target' needs a vehicle with a 'detector_range' to see it")
+    need(TARGET not in world["vehicles"], "with a 'target', no vehicle can have that name")
+    need(numbers(target["center"], 2), "target: 'center' must be [north, east]")
+    need(numbers(target.get("start", [0, 0]), 2), "target: 'start' must be [north, east]")
+    need(numbers([target["radius"], target.get("speed", 0)], 2),
+         "target: 'radius' and 'speed' must be numbers")
+    need(type(target.get("seed", 1)) is int, "target: 'seed' must be a whole number")
+    whole = Target(**target)
+    need(0 <= whole.speed <= Target.MAX_SPEED,
+         f"target: 'speed' must be 0 to {Target.MAX_SPEED} m/s")
+    need(whole.radius > 0 and whole.radius >= whole.speed * LEG_SECONDS,
+         f"target: 'radius' must be more than 0, and {LEG_SECONDS} s at its 'speed' to turn in")
+    need(math.dist(whole.start, whole.center) <= whole.radius,
+         "target: 'start' must be within 'radius' of 'center'")
 
 
 def state_of(dynamics, origin):
@@ -135,6 +179,9 @@ def state_of(dynamics, origin):
 def scenario_of(world):
     """The HoloOcean scenario for a world file: an agent per vehicle, on its thrusters and fins."""
     origin = world["origin"]
+    agents = dict(world["vehicles"])
+    if TARGET in world:
+        agents[TARGET] = {"kind": "SurfaceVessel", "start": [*Target(**world[TARGET]).start, 0]}
     return {
         "name": "poseidon",
         "package_name": "Ocean",
@@ -152,7 +199,7 @@ def scenario_of(world):
                 "rotation": [0, 0, -math.degrees(vehicle.get("yaw", 0))],
                 "sensors": [{"sensor_type": "DynamicsSensor"}],
             }
-            for name, vehicle in world["vehicles"].items()
+            for name, vehicle in agents.items()
         ],
     }
 
@@ -173,13 +220,15 @@ def listen(vehicles, lines):
 def run(env, world, link, track=None):
     """Steps the world for ever: one tick of every vehicle's platform, then one of the ocean.
     Writes where every vehicle is to `track`, a file, once a second."""
-    vehicles = link.vehicles
+    target = {TARGET: Target(**world[TARGET])} if TARGET in world else {}
+    agents = {**target, **link.vehicles}
     full = env.tick()
     for tick in itertools.count():
         link.receive()
-        for name, vehicle in vehicles.items():
+        contact = None
+        for name, vehicle in agents.items():
             # With a single vehicle HoloOcean returns its sensors without its name.
-            sensors = full[name] if len(vehicles) > 1 else full
+            sensors = full[name] if len(agents) > 1 else full
             state = state_of(sensors["DynamicsSensor"], world["origin"])
             if not all(map(math.isfinite, dataclasses.astuple(state))):
                 env.act(name, list(vehicle.OFF))  # lost: it drifts, and its Core hears nothing
@@ -187,7 +236,10 @@ def run(env, world, link, track=None):
             env.act(name, vehicle.update(state, 1 / TICKS))
             north, east, up = vehicle.felt(state)
             env.set_ocean_currents(name, [north, -east, up])
-            link.send(name, state)
+            if name in target:
+                contact = state
+            else:
+                link.send(name, state, contact)
             if track and tick % TICKS == 0:
                 print(tick // TICKS, name, f"{state.north:.2f}", f"{state.east:.2f}",
                       f"{state.depth:.2f}", sep=",", file=track, flush=True)
@@ -197,7 +249,7 @@ def run(env, world, link, track=None):
 def vehicles_of(world):
     """The platform of each vehicle in a world file."""
     return {name: KINDS[each.get("kind", DEFAULT_KIND)](
-                world.get("current", (0, 0)), **{key: each[key] for key in BATTERY if key in each})
+                world.get("current", (0, 0)), **{key: each[key] for key in PLATFORM if key in each})
             for name, each in world["vehicles"].items()}
 
 

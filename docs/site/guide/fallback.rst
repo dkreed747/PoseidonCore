@@ -37,7 +37,8 @@ the vehicle home:
    :width: 480
    :alt: The track: two sides of the square, most of the third, and a straight line home
 
-It prints ``mission failed`` and ``fallback succeeded``. The command itself fails, as the mission did.
+It prints ``mission failed after``, the time and why, ``the mission ran past its time limit``, and then
+``fallback succeeded``. The command itself fails, as the mission did.
 
 =============================================  =====================================================
 The mission                                    Then
@@ -97,5 +98,6 @@ Write your own
 - Keep it short and simple. It may use saved subtrees.
 - Give it no ``role``: it is refused. A robot whose mission failed takes no part in a team.
 - One that is refused stops the Core before the mission flies.
+- On a Core that serves, ``poseidon fallback`` prints the one it has loaded.
 
 Next: :doc:`refusals`.

@@ -130,8 +130,7 @@ flies or before you start it:
    :end-before: # docs: end track
 
 ``track.csv`` gets a row a second: the time, the keys, and the behavior that runs. The command ends with the
-flight. After a failure that is the end of the fallback flight, or your next ``start``. No client is told the
-types in the fallback tree, so its rows have none, and the picture says "fallback tree". If the Core
+flight. After a failure that is the end of the fallback flight, or your next ``start``. If the Core
 does not answer for a while, the track has a gap and goes on.
 
 Change a leg in flight
@@ -161,7 +160,7 @@ Keep the change
 ---------------
 
 The edit is on the Core, not in your file. The next ``start first`` flies it again, but a restart of the
-Core drops it. To keep it, make the same change in ``first.yaml``, here ``latitude: 41.50009`` in the
+Core drops it. To keep it, make the same change in ``first.yaml``, here ``latitude: 41.51509`` in the
 first ``target``, and save:
 
 .. literalinclude:: ../../../demo/operate.sh
@@ -210,6 +209,29 @@ the vehicle then, and what it does is up to its platform.
    This is no emergency stop: that is the platform's. If ``stop`` says that it is **not confirmed**, the
    robot may still be flying. Stop it at its platform.
 
+Give a mission its values
+-------------------------
+
+A mission with an ``interface`` leaves values open, such as where to circle and for how long:
+:doc:`subtrees` shows how to write one. Save this one, and see what it takes:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: inputs
+   :end-before: # docs: end inputs
+
+Each ``input`` line is a value to give. Start it with them:
+
+.. literalinclude:: ../../../demo/operate.sh
+   :language: sh
+   :start-after: # docs: values
+   :end-before: # docs: end values
+
+- ``state`` prints what it was started with.
+- An input left out, or given as ``input=~``, takes its default. If it has none and needs a value, or a value does not fit, the start
+  is refused with the reason, and nothing flies.
+- The values are of this start only. A change in flight keeps them.
+
 See why a mission failed
 ------------------------
 
@@ -221,7 +243,13 @@ for more battery than there is:
    :start-after: # docs: guarded
    :end-before: # docs: end guarded
 
-``state`` soon says that it failed, and that the fallback tree is flying. Now look back:
+``state`` soon says that it failed, that the fallback tree is flying, and which node of the mission failed:
+
+.. code-block:: text
+
+   the mission failed: node 2 (PlatformReady)
+
+``poseidon fallback`` prints the fallback tree. To see what the ports of that node held, look back:
 
 .. literalinclude:: ../../../demo/operate.sh
    :language: sh
@@ -229,8 +257,7 @@ for more battery than there is:
    :end-before: # docs: end failure
 
 It prints every node that changed, with the seconds before the failure, and what its ports held at
-that moment. Look for the failure at 0.0 s that has ports. The ones without, such as a ``Sequence``, only
-pass it on:
+that moment. The node that ``state`` names is at 0.0 s. A ``Sequence`` above it only passes the failure on:
 
 .. code-block:: text
 
@@ -327,6 +354,8 @@ It says                                Do
                                        log says why
 ``no saved tree is 'first'``           Save it. ``poseidon trees`` lists what is there
 ``busy: another mission is running``   Stop that one first
+``running with other arguments``       So is this one, with other values. Stop it first
+``input 'center' is required``         Give the start a value for it: ``'center={north: 30}'``
 ``permission denied``                  You do not hold control. Take it with ``poseidon take``. If
                                        another operator holds it, that works only once they are silent
                                        for ten seconds. If your name is not listed as an operator, add

@@ -72,14 +72,17 @@ A plugin for a surface vehicle includes `marine/platform.hpp`, links `Poseidon::
 (`find_package(PoseidonMarine)`) and takes `marine::platform()`, which has no depth.
 
 Services: `marine::spec()`, `nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`,
-`detector()` and `uuv::depth()`. `platform()` has all but `detector()`, as not every vehicle can see others: an Io
-that does adds it, `marine::platform() + marine::detector()`. Each has `.telemetry` and `.commands`.
+`detector()` and `uuv::depth()`. `platform()` has all but `detector()`, which may come from an Io of its own. An
+Io that sees other vessels adds it, `marine::platform() + marine::detector()`. So does one that sees none, on
+a robot that reads the contacts of others: see "A contact that another robot sees". Only one Io of a robot can
+declare `detector.contact`, and beside `sim` or `holoocean` it is that one (#553). Each has `.telemetry` and
+`.commands`.
 
 | Key | Type | Direction | Meaning |
 | --- | --- | --- | --- |
 | `platform.spec` | marine.PlatformSpec | up | What the vehicle is and can do |
 | `nav.position` | marine.LocalPosition2D | up | Where the vehicle is |
-| `nav.geo_position` | marine.GeoPosition2D | up | The same place on the Earth. Shared with the other robots |
+| `nav.geo_position` | marine.GeoPosition2D | up | The same place on the Earth. Shared with the other robots, where it is good for 60 s |
 | `nav.depth` | float | up | How deep it is. UUV only |
 | `nav.altitude` | float | up | How high above the seabed. UUV only. An Io always declares it, and pushes nothing while it cannot tell, such as out of its sensor's range |
 | `nav.yaw` | float | up | Where the vehicle points, radians |
@@ -89,14 +92,14 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 | `engineering.battery` | float | up | Charge left, 0 to 1 |
 | `payload.active` | bool | up | The payload is on |
 | `comms.connected` | bool | up | A link to an operator is up |
-| `detector.contact` | marine.Contact | up | The nearest vessel in sight. Only from an Io with a detector |
+| `detector.contact` | marine.Contact | up | The nearest vessel in sight. Shared with the other robots, where it is good for 60 s. An Io without a detector declares it to read theirs, and pushes nothing |
 | `autopilot.yaw` | float | down | Where to point, radians |
 | `autopilot.speed` | float | down | Through the water |
 | `autopilot.depth` | float | down | How deep to be. UUV only |
 | `payload.enable` | bool | down | Turn the payload on |
 
-- Every key ages out after 1 s, but for `platform.spec`: an Io may push it once. Silent telemetry reads as unset. A setpoint
-  nobody rewrites is released: see below.
+- On its own robot every key ages out after 1 s, but for `platform.spec`: an Io may push it once. Silent
+  telemetry reads as unset. A setpoint nobody rewrites is released: see below.
 - The platform's Io sets the origin of the local frame and reports both positions.
   `marine::to_geo(origin, position)` converts, `marine::to_local(origin, place)` is the way back,
   and the `geo_origin` setting of `sim` and `holoocean` is that origin. Without it they report no `nav.geo_position`, and a node that reads it fails.
@@ -107,7 +110,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 
   ```yaml
   type: GlobalMoveToWaypoint
-  ports: { target: { latitude: 41.5072, longitude: -71.2928 }, level: { depth: 5 } }
+  ports: { target: { latitude: 41.5222, longitude: -71.3378 }, level: { depth: 5 } }
   ```
 - Under water every behavior that goes to a place needs a `level`: `{ depth: 5 }`, or
   `{ altitude: 5 }` for metres above the seabed, which needs a platform that reports `nav.altitude`.
@@ -206,9 +209,9 @@ chooses and says in its own document.
 
 ## A surface vehicle
 
-`MoveToWaypoint`, `Drift`, `Loiter` and the simulator are each built twice from one source, under
-the same names: with depth, and without it. Each build is in a plugin directory of its own, and
-the platform file names the one this vehicle needs:
+`MoveToWaypoint`, `Drift`, `Loiter`, the simulator and the HoloOcean adapter are each built twice
+from one source, under the same names: with depth, and without it. Each build is in a plugin
+directory of its own, and the platform file names the one this vehicle needs:
 
 ```yaml
 core: { plugins: surface }   # left out: the default directory, an underwater vehicle's
@@ -218,7 +221,7 @@ core: { plugins: surface }   # left out: the default directory, an underwater ve
 | --- | --- | --- |
 | Directory in the image | `/opt/poseidon/lib/poseidon/plugins`, the default | `/opt/poseidon/lib/poseidon/surface` |
 | In a build tree | `build/dev/plugins` | `build/dev/surface` |
-| Keys of `sim` | `uuv::platform()` | `marine::platform()`: no `nav.depth`, no `autopilot.depth` |
+| Keys of `sim` and `holoocean` | `uuv::platform()` | `marine::platform()`: no `nav.depth`, no `autopilot.depth` |
 | A behavior's `level` | Required | Left out. One that is given is refused: `port 'level' must be left out: a surface vehicle has no depth` |
 | Nobody commands, flat battery, operator's stop | Stop and surface | Stop |
 
@@ -240,8 +243,9 @@ POSEIDON_PLUGINS=build/dev/plugins POSEIDON_TREES=demo/trees \
   `deploy/config/surface-fallback.yaml`.
 - `port 'level' is required` for a surface mission means that the underwater plugins are loaded:
   the platform file lacks `plugins: surface`. The Core prints the plugin directory as it starts.
-- A plugin of your own that a surface vehicle needs goes in or below the surface directory. Never
-  load both directories: the second behavior of a name is refused, and the Core does not start.
+- A plugin of your own that a surface vehicle needs goes in or below the surface directory:
+  `deploy/surface/` is mounted there. Never load both directories: the second behavior of a name is
+  refused, and the Core does not start.
 - To build your own behavior for both, see `Depth` in `plugins/behaviors/src/behaviors.cpp` and the
   two targets in its `CMakeLists.txt`.
 
@@ -457,6 +461,93 @@ const marine::LocalPosition2D way = marine::to_local(geo_position(ctx), contact.
 const marine::LocalPosition2D there{.north = here.north + way.north, .east = here.east + way.east};
 ```
 
+### A contact that another robot sees
+
+`detector.contact` is shared, so a robot reads what a scout sees by the scout's role. The mission of the
+scout says `role: scout`, and the other one binds a port to its key:
+
+```yaml
+ports: { contact: $peer.scout.detector.contact }
+```
+
+- The scout needs a detector, in the simulator [a target to detect](#a-target-to-detect) and in HoloOcean a
+  `detector_range` in [the bridge's world file](#holoocean), and both robots need
+  [links to each other](#links-to-other-robots).
+- **The robot that reads it needs no detector, and has to declare the key**, as the type comes from there: one of
+  its Ios has `marine::detector()` in its `.telemetry` and never pushes it. `sim` does so without a
+  `target`, and `holoocean` for a vehicle without a `detector_range`. If none does, the mission is refused: `needs key 'detector.contact' of another robot, which
+  nothing declares here`.
+- The port is an `In<std::optional<marine::Contact>>`, as for a contact of the robot's own. `sample(ctx).age` is how long
+  ago the scout wrote it, the time on the way included.
+- **A contact is good for 60 s** here, not for the 1 s it has on the scout, so that lost frames leave no gap. The port
+  goes on with the last report after the scout has lost sight of the vessel, and `ContactReported` holds. A vessel at
+  1.5 m/s is then up to 90 m from there, so go by the age, as `TagContact` does: it moves the contact on by its
+  course and speed, and gives up when the report is older than `oldest`.
+- A sound modem's frame of 32 bytes has no room for a contact yet (#538).
+- With several scouts it is the newest report. The `id` is the reporter's own number, so it may change with
+  the scout while the vessel is the same.
+- **This is for one target.** Where two scouts see two vessels the port jumps between them, and nothing in the
+  reading says so: in the simulator and in HoloOcean every target has the `id` 1. Several targets are #175.
+
+### Going after a contact
+
+`TagContact` works out where a contact is now and says when the vehicle has reached it. It does not drive:
+beside it, a `GlobalMoveToWaypoint` goes to its `place`. `demo/trees/chase_contact.yaml` has the two as the subtree
+`ChaseContact`. In `demo/tag.yaml` a torpedo searches, tags the target of `demo/tag-platform.yaml` with it and
+comes home. Written out, its chase is:
+
+```yaml
+type: Parallel
+ports: { successes: 1, failures: 1 }
+children:
+  - type: TagContact  # first: it writes the key that the drive reads
+    ports: { place: $target_now }
+  - type: Repeat      # the target moves on, so there is always another way to go
+    ports: { times: 1000000 }
+    children:
+      - type: GlobalMoveToWaypoint
+        ports: { target: $target_now, level: { depth: 5 }, speed: 2.5 }
+```
+
+- `target_now` is a key of the mission: `blackboard: { target_now: marine.GeoPosition2D }`.
+- `contact` is the platform's own `detector.contact`, or any other key with a `marine.Contact`, such as a scout's:
+  [a contact that another robot sees](#a-contact-that-another-robot-sees). Between reports the contact is taken to keep its course and
+  speed. One reported without them is taken to lie still.
+- Without a contact it fails at once. Wait for one first, with `ContactReported` in a `Retry`, beside a search.
+- It fails when the last report is older than `oldest`. What then, such as to search again, is the tree's to say.
+- **It may never end.** A vehicle that must keep moving cannot stay on a small spot for `seconds`, and one that is
+  slower than the target may never come near. So put a `Timeout` around the chase, as the demo does. Its
+  torpedo tags at a `distance` of 3 m, but never at 2 m: at 1 m/s it turns in a circle of 10 m radius.
+- After a restart of the Core it goes on to where it last thought the contact was, but tags only once the contact
+  is reported again: it cannot know how long the Core was down.
+- It knows no depth. How deep the chase is, is the `level` of the drive. Within its own `radius`, 2 m, the drive
+  is done and commands nothing, so the vehicle slowly loses that depth. With `seconds` well above 3, give the
+  drive a small `radius`, such as 0.3.
+- **A tag is as good as the report.** A target that turned since is somewhere else. This is how far off the target
+  was at most when it counted as tagged, within 10 m. Each cell is twelve chases by a simulated torpedo, at 1 to
+  3 m/s, turning at most 0.1 radians/s, in the current of the demo:
+
+| Target's speed | A report every 10 s | Every 20 s | Every 30 s |
+| --- | --- | --- | --- |
+| 0.5 m/s | 5 m | 5 m | 7 m |
+| 1 m/s | 6 m | 10 m | 15 m |
+| 1.5 m/s | 6 m | 9 m | 43 m |
+
+### Scout and tag
+
+`demo/scout-and-tag/` puts the parts above together: two surface scouts and an underwater chaser, joined by a
+simulated radio, and one target. The missions, and the command that flies them, are in `docs/site/guide/team.rst`.
+
+- **The missions name no robot and no link.** For another scout, copy `scout1.yaml` to `scout3.yaml`, give it an
+  `id`, `name`, `number`, `state` and `geo_origin` of its own, and add it to `scouts` in `fly.sh`. Another link
+  changes only `links`.
+- `fly.sh` serves the Cores, flies them with the CLI and records a track of each robot. It takes copies of the
+  platform files, with `starts` set to now and a `medium` of its own.
+- The chaser has a detector too, and its mission does not read it. It is how the test knows where the target
+  really was at the tag.
+- The scouts do not hear of the tag, so an operator, here the script, stops them (#174).
+- Nothing keeps the scouts apart: both may follow the target at once.
+
 ### Links to other robots
 
 `links` in the platform file names the ways to other robots, any number of them, each with a `type`
@@ -509,12 +600,14 @@ links:
   answer pings, and the link `zenoh` keeps its connections alive. Clients of the API still get their answers.
   True radio silence is the platform's job, as the emergency stop is.
 - Every frame has the robot's name and role, and each key its plugins mark as `shared` that is younger
-  than its max age, as many as fit. What does not fit goes in the next one. A key that fits in no frame
+  than its max age there, as many as fit. What does not fit goes in the next one. A key that fits in no frame
   is named once in the log, so a link with small frames carries little yet (#171).
 - Another robot reads such a key as `$peer.<role>.<key>`, if a plugin of its own shares a key of that name
   and type.
-- A shared key's max age counts on the other robot too. So it has to be longer than the time between two
-  frames of the slowest link that should do.
+- A shared key has a max age of its own for the other robots, the last number in
+  `shared(telemetry("nav.geo_position", ..., 1), 60)`. It is a time in which a few values come over the
+  slowest link, and no longer than an old value is of use. The vehicle itself goes on by the key's own, here
+  1 s. A node that wants a younger value asks its port for the `sample`, which has the true age.
 - Links open in a Core that serves the API only. A headless flight leaves them closed, with
   `real_time` too.
 - `range` needs a `geo_origin` in the `sim` of every robot. One without it, or beside another platform
@@ -606,5 +699,9 @@ each declare a service. An Io is an input, an output or both.
 `plugins/holoocean` is the Io named `holoocean`, and the Python bridge beside HoloOcean that holds
 each vehicle's autopilot. How to fly it, its settings and its wire are in its `README.md`.
 
-Its vehicles are a `HoveringAUV`, which can stop and hold, or a `TorpedoAUV`, which steers only
-while it moves: see "How the behaviors steer".
+Its vehicles are a `HoveringAUV`, which can stop and hold, a `SurfaceVessel`, which can stop and
+turn on the spot and has no depth, or a `TorpedoAUV`, which steers only while it moves:
+see "How the behaviors steer".
+
+A `target` in the bridge's world file is one vessel for every Core in that world. Each vehicle with a
+`detector_range` there reports it on `detector.contact`, as the simulator does.

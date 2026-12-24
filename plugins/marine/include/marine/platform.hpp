@@ -100,6 +100,7 @@ POSEIDON_STRUCT(PlatformSpec, "marine.PlatformSpec", type, min_speed, max_speed,
                 max_depth)
 
 inline constexpr double kMaxAge = 1;
+inline constexpr double kSharedMaxAge = 60;
 
 struct Keys {
   std::vector<poseidon::Key> telemetry;
@@ -121,8 +122,9 @@ inline Keys nav() {
   return {.telemetry = {poseidon::telemetry("nav.position", poseidon::type_of<LocalPosition2D>(),
                                             "Where the vehicle is, metres north and east", kMaxAge),
                         poseidon::shared(poseidon::telemetry(
-                            "nav.geo_position", poseidon::type_of<GeoPosition2D>(),
-                            "The same place on the Earth, degrees", kMaxAge)),
+                                             "nav.geo_position", poseidon::type_of<GeoPosition2D>(),
+                                             "The same place on the Earth, degrees", kMaxAge),
+                                         kSharedMaxAge),
                         poseidon::telemetry("nav.yaw", poseidon::Type::Float,
                                             "Where it points, radians from true north", kMaxAge),
                         poseidon::telemetry("nav.speed", poseidon::Type::Float,
@@ -163,8 +165,10 @@ inline Keys comms() {
 }
 
 inline Keys detector() {
-  return {.telemetry = {poseidon::telemetry("detector.contact", poseidon::type_of<Contact>(),
-                                            "The nearest vessel in sight", kMaxAge)},
+  return {.telemetry = {poseidon::shared(
+              poseidon::telemetry("detector.contact", poseidon::type_of<Contact>(),
+                                  "The nearest vessel in sight", kMaxAge),
+              kSharedMaxAge)},
           .commands = {}};
 }
 
