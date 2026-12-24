@@ -543,7 +543,8 @@ std::set<std::string> MissionLibrary::with_own(std::set<std::string> needed_digi
         file->second)};
   }
   needed_digits.insert(pins_by_hand_.begin(), pins_by_hand_.end());
-  if (const std::string& flew = saved_->interrupted().hash; !flew.empty()) {
+  if (const std::string& flew = saved_->interrupted().hash;
+      !flew.empty() && saved_->revision(flew)) {
     needed_digits.insert(hex(flew));
   }
   for (const auto& [name, file] : hand_written_) {

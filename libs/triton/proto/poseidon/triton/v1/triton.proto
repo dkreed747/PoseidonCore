@@ -248,7 +248,7 @@ message SavedTree {
   uint32 library_id = 1;
   string name = 2;
   TreeKind kind = 3;
-  uint32 revision = 4;  // counts the edits since boot, from 1: at 1 it is what was saved
+  uint32 revision = 4;  // as in EditTreeReply: at 1 it is what was saved
   reserved 5;           // the hash in 64 bits
   // SHA-256, 32 bytes, of the file library/get gives, its subtrees pinned by their own hashes.
   // Empty: it is not saved, as it or a subtree it uses does not compile by itself, or what is saved
@@ -418,7 +418,7 @@ message ReadKeysReply {
   repeated KeyValue values = 4;  // in the order asked, or that of catalog/keys
 }
 
-// tree/get: a saved mission as the Core starts it, with every edit since boot. A node that uses a
+// tree/get: a saved mission as the Core starts it, with its edits. A node that uses a
 // subtree has the ports the mission binds, and one child: the root of the subtree, with the values
 // of those ports in their places. A literal is as its port holds it: every field, defaults filled.
 // One that does not fit its port, which the compiler refuses at a start, is a string_value: the

@@ -292,6 +292,20 @@ TEST_F(InterruptedTest, ACleanUpKeepsTheEditsThatARestartInterruptedAndNoOlderOn
   EXPECT_EQ(cleaned.trees(0).hash(), first.tree.hash);
 }
 
+TEST_F(InterruptedTest, ACleanUpTakesTheEditsThatARestartInterruptedWhenTheirFileIsDamaged) {
+  const api::Trees::Edit edit = edit_in_flight();
+  const Mission left = left_by(edit);
+  std::ofstream{folder / "revisions" / (hex(left.hash) + ".yaml")} << "damaged";
+  Next next{*this};
+  EXPECT_FALSE(next.trees.take_up(left));
+  msg::CleanLibraryRequest request;
+  request.add_erase(left.hash);
+  msg::CleanLibraryReply cleaned;
+  next.trees.clean(request, cleaned, false);
+  ASSERT_EQ(cleaned.trees_size(), 1) << cleaned.ShortDebugString();
+  EXPECT_EQ(cleaned.trees(0).hash(), left.hash);
+}
+
 TEST_F(TreesTest, RefusesAnEditThatMakesTheFileOfTheMissionTooLarge) {
   mission = save("tree: song\nroot: { type: Sequence, children: [{ type: Say }] }\n", 0);
   msg::EditTreeRequest request;
