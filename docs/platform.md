@@ -652,3 +652,6 @@ each vehicle's autopilot. How to fly it, its settings and its wire are in its `R
 Its vehicles are a `HoveringAUV`, which can stop and hold, a `SurfaceVessel`, which can stop and
 turn on the spot and has no depth, or a `TorpedoAUV`, which steers only while it moves:
 see "How the behaviors steer".
+
+A `target` in the bridge's world file is one vessel for every Core in that world. Each vehicle with a
+`detector_range` there reports it on `detector.contact`, as the simulator does.

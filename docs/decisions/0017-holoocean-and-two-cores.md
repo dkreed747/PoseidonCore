@@ -24,6 +24,8 @@ Picture, steps and wire: `plugins/holoocean/README.md`.
 | 13 | With several Cores listed, a command without `--core` is refused, also when one answers. With `--core` it asks for up to 5 s until that one answers | A stop meant for a robot out of reach must not stop another. A slow link connects after the others have answered | Take the only one that answers |
 | 14 | The routers are not linked | No coordination yet. Linking them is the Team milestone's (#50) | |
 | 15 | Each Core has a fallback tree with its own home | Both would come home to one point | One file: a fallback tree takes no arguments yet (#31) |
+| 16 | The target is a `SurfaceVessel` in HoloOcean's world, which the bridge steers with the vessel's own autopilot. `target` in the world file sets it (#170) | One vessel for every Core of the world, that shows in the window and turns as a vessel does. Its place needs no shared clock | The simulator's track, worked out in each adapter: nothing to see in the ocean, and only as alike as the computers' clocks |
+| 17 | The bridge measures the range and reports the target only to a vehicle whose `detector_range` it is in, a setting in the world file | The bridge stands in for all that HoloOcean has no sensor for, as with the battery and the radio | `detector_range` in the Core's platform file, as for the simulator: then the adapter is told of a target that its vehicle does not see |
 
 ## Small calls, confirmed by Devon on Dec 22, 2026
 

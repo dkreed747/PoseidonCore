@@ -50,8 +50,22 @@ demo then looks different, because its areas are tight for a vehicle that needs 
 - The loiter flies 13 to 20 m from its center and not 12, and reports one fault: `the vehicle cannot turn
   tight enough for this circle in this current: make it wider`.
 
-To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second.
-It does not say which behavior ran, so `demo/plot.py` cannot draw it.
+For a target to look for, add it to any of these world files, and a `detector_range` to each vehicle that
+is to see it:
+
+```json
+{
+  "world": "OpenWater", "port": 7500, "origin": [0, 0], "current": [-0.1, 0.25],
+  "vehicles": { "auv1": { "start": [0, 0, 1], "yaw": 0, "detector_range": 50 } },
+  "target": { "center": [100, 0], "radius": 60, "speed": 0.5, "seed": 1 }
+}
+```
+
+The target is a surface vessel that no Core drives, and the bridge's `stop` does not stop it. A Core
+reports it on `detector.contact`, and needs a `geo_origin` in its platform file for that: see "Settings".
+
+To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second, and
+the target's. It does not say which behavior ran, so `demo/plot.py` cannot draw it.
 
 If nothing moves, the Core's output says what it misses, and the bridge's whom it refused and why.
 
@@ -62,7 +76,8 @@ Serve the Core, as in step 5: `poseidon-core <mission> <track>` does not run by 
 The Io's are in the platform file, all optional: `vehicle`, the one this Core drives (`auv1`),
 the bridge's `host` (`host.docker.internal`, the machine outside the container) and UDP
 `port` (7500), and `geo_origin`, where on the Earth the local frame's zero is, such as
-`{ latitude: 43.07, longitude: -70.71 }`. Without it there is no `nav.geo_position`. Give every Core
+`{ latitude: 43.07, longitude: -70.71 }`. Without it there is no `nav.geo_position`, and no
+`detector.contact`: the Core says so when a target comes in range. Give every Core
 in one world the same one.
 
 The world's are in the bridge's JSON file. Positions there are lists, `[north, east, depth]`: the bridge is Python and reads no Forge type.
@@ -73,7 +88,8 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `port` | The UDP port. The bridge listens on this machine only |
 | `origin` | HoloOcean's `[x, y]` of the local frame's zero. HoloOcean's x is north |
 | `current` | The water's, `[north, east]` in m/s, at most what each `kind` takes, below. Optional, none by default. The demo's is set |
-| `vehicles` | By name: `start`, on the surface for a `SurfaceVessel`, and if you like `kind`, below, `yaw`, radians clockwise from true north, and the battery's settings below |
+| `vehicles` | By name: `start`, on the surface for a `SurfaceVessel`, and if you like `kind`, below, `yaw`, radians clockwise from true north, `detector_range`, and the battery's settings below |
+| `target` | A vessel that wanders, below. Optional. Needs a vehicle with a `detector_range` |
 
 | `kind` | Can | Cannot |
 | --- | --- | --- |
@@ -83,6 +99,20 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 
 `torpedo.json` is `world.json` with a torpedo, and `surface.json` has a surface vessel, `usv1`. Both have
 flown only on the tests' stand-in ocean, which moves as HoloOcean's were measured to (#169).
+
+A vehicle with a `detector_range`, in metres, reports the `target` while it is nearer than that, over the
+ground and at any depth: where it is, its course and its speed, without noise. Without one it sees
+nothing. The `target`:
+
+| Setting | Default | |
+| --- | --- | --- |
+| `center`, `radius` | required | The area it wanders about: `[north, east]`, and metres. At least 10 s at its `speed` |
+| `start` | the `center` | `[north, east]`, within the area. Counted from the local frame's zero like everything here, where the simulator's is counted from the center |
+| `speed` | 0.5 | m/s over the ground, 0 to 3. The current does not carry it |
+| `seed` | 1 | Another whole number, another track. The simulator makes another track of the same number |
+
+It turns every 10 s, by up to 45 degrees at random, or to the center where it would leave its area. It
+needs room to turn, so it swings out of the area by a few metres at 1 m/s, and by up to 20 m at 3 m/s.
 
 A vehicle's battery takes the simulator's settings, with the same names and defaults, such as
 `"auv1": { "start": [0, 0, 1], "battery_wh": 1000, "payload_w": 60 }`:
@@ -111,27 +141,28 @@ A vehicle's battery takes the simulator's settings, with the same names and defa
 
 One text datagram each way, fields separated by spaces, with the whole state: the next one
 replaces a lost one, and either half can restart at any time. The first word is the wire's version,
-`v3`. A half of another version is not understood: the bridge says that it refused a command, and the
+`v4`. A half of another version is not understood: the bridge says that it refused a command, and the
 Core that it hears no telemetry. Build the adapter from the checkout that the bridge runs from. Yaw is
 in radians, clockwise from true north.
 
 | | Fields | When |
 | --- | --- | --- |
-| Core to bridge | `v3`, vehicle, yaw, speed, depth or `-`, payload `0` or `1` | Every tick |
-| Bridge to Core | `v3`, north, east, depth, yaw, speed, engaged, battery, payload, connected, slowest and top speed, yaw rate in radians/s, the current's north and east | Every tick of the world, 30 Hz |
+| Core to bridge | `v4`, vehicle, yaw, speed, depth or `-`, payload `0` or `1` | Every tick |
+| Bridge to Core | `v4`, north, east, depth, yaw, speed, engaged, battery, payload, connected, slowest and top speed, yaw rate in radians/s, the current's north and east, target in sight `0` or `1`, its north, east, course and speed. The last four are 0 while none is | Every tick of the world, 30 Hz |
 
 A surface vehicle's Core commands no depth: it says `-`. The bridge refuses that for a vehicle
 that dives, and a depth for one that does not. The surface plugins' adapter passes no `nav.depth` on.
 
-While nobody commands, the adapter sends what is safe: `v3 auv1 nan 0 0 0`, or for a
-surface vehicle `v3 usv1 nan 0 - 0`. That is stop, surface and
+While nobody commands, the adapter sends what is safe: `v4 auv1 nan 0 0 0`, or for a
+surface vehicle `v4 usv1 nan 0 - 0`. That is stop, surface and
 payload off, and `nan` holds the yaw. Each field is so on its own, and a setpoint that is not a
 number counts as not commanded.
 
 The Io adds the `max_depth` of `platform.spec`, 100 m. That is its own choice, the simulator's:
 HoloOcean has no limit. No deeper setpoint reaches the bridge. It never reports `nav.altitude`.
 
-HoloOcean has no battery or radio: the bridge stands in with the simulator's. Its own current hardly
+HoloOcean has no battery or radio, and no sensor that reports other vessels: the bridge stands in with the
+simulator's. Its own current hardly
 moves a vehicle, so the bridge asks it for a stronger one: `Vehicle.felt()` in `bridge/vehicle.py`.
 HoloOcean's torpedo neither floats nor sinks by itself, so the same current also floats it up:
 `BUOYANCY` in `TorpedoAUV`. To drift a torpedo at 0.27 m/s the bridge asks for about 7.7 m/s, and

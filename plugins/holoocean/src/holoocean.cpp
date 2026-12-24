@@ -35,7 +35,7 @@ using marine::GeoPosition2D;
 using poseidon::Value;
 using Clock = std::chrono::steady_clock;
 
-constexpr std::string_view kWireVersion{"v3"};
+constexpr std::string_view kWireVersion{"v4"};
 constexpr std::chrono::milliseconds kPoll{100};  // one wait for a datagram
 constexpr std::chrono::seconds kLost{1};         // without telemetry before the adapter says so
 // HoloOcean lets a vehicle go as deep as the water is, so this is a choice, the simulator's.
@@ -206,9 +206,14 @@ class HoloOcean final : public poseidon::Io {
         .type = kDives ? marine::VehicleType::Underwater : marine::VehicleType::Surface,
         .max_depth = kDives ? std::optional{kMaxDepth} : std::nullopt};
     marine::Velocity2D current;
+    bool sighted = false;
+    marine::LocalPosition2D contact;
+    double course = 0;
+    double contact_speed = 0;
     text >> wire >> position.north >> position.east >> depth >> yaw >> speed >> engaged >>
         battery >> payload >> connected >> spec.min_speed >> spec.max_speed >> spec.yaw_rate >>
-        current.north >> current.east;
+        current.north >> current.east >> sighted >> contact.north >> contact.east >> course >>
+        contact_speed;
     if (!text || wire != kWireVersion) {
       return false;
     }
@@ -227,6 +232,17 @@ class HoloOcean final : public poseidon::Io {
     ingest_->push("comms.connected", connected);
     ingest_->push("platform.spec", spec);
     ingest_->push("nav.current", current);
+    if (sighted && geo_origin_) {
+      ingest_->push("detector.contact",
+                    marine::Contact{.id = 1,
+                                    .position = marine::to_geo(*geo_origin_, contact),
+                                    .course = course,
+                                    .speed = contact_speed});
+    } else if (sighted && !std::exchange(told_of_no_origin_, true)) {
+      std::cerr << std::format(
+          "holoocean: {} sees a target, but cannot report it without the setting 'geo_origin'\n",
+          vehicle_);
+    }
     return true;
   }
 
@@ -234,13 +250,15 @@ class HoloOcean final : public poseidon::Io {
   std::string vehicle_;
   std::optional<GeoPosition2D> geo_origin_;
   std::string bridge_;  // host:port
+  bool told_of_no_origin_ = false;
   Socket socket_;
   std::jthread listener_;  // last, so it stops before what it uses
 };
 }  // namespace
 
 POSEIDON_PLUGIN(registry) {
-  const marine::Keys platform = kDives ? uuv::platform() : marine::platform();
+  const marine::Keys platform =
+      (kDives ? uuv::platform() : marine::platform()) + marine::detector();
   registry.add(poseidon::IoManifest{
       .name = "holoocean",
       .description = "A vehicle in the HoloOcean simulator, through its bridge.",
