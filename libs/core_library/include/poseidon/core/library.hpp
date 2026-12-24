@@ -45,8 +45,7 @@ class MissionLibrary {
 
   [[nodiscard]] bool keeps() const { return saved_ != nullptr; }
   void begin_request();
-  void drop_edits(const std::string& hash);
-  void take_edits(const std::string& hash);
+  void drop_edits_of(const std::string& saved_hash);
   [[nodiscard]] SavedState::Changing changing() const;
   [[nodiscard]] std::vector<Revision> list() const;
   [[nodiscard]] bool lists(const Revision& revision) const;

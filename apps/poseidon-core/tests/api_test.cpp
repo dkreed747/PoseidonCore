@@ -1556,6 +1556,8 @@ TEST_F(RestartTest, EditsThatASaveDroppedStayGoneAfterTheNextRestart) {
   restart_having_last_flown(core, seconds_ago(47 * 60));
   EXPECT_EQ(tree(route).first, 2);
   EXPECT_EQ(control(client).header().code(), msg::RESULT_CODE_OK);
+  EXPECT_FALSE(edit(route, {set("3", target(300))}, 2).live());
+  EXPECT_EQ(tree(route).first, 3);
   msg::GetSavedTreeRequest file;
   file.set_hash(poseidon::from_hex(newest("route").substr(6)));
   msg::SaveTreeRequest same;

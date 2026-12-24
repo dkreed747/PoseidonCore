@@ -225,9 +225,10 @@ struct InterruptedTest : TreesTest {
     flown = mission;
     return add_legs({"1"}).value_or(api::Trees::Edit{});
   }
-  Mission left_by(const api::Trees::Edit& edit) {
+  Mission left_by(const api::Trees::Edit& edit, int restarts = 0) {
     store.keep({.phase = Phase::Mission,
                 .name = "route",
+                .restarts = restarts,
                 .hash = edit.tree.hash,
                 .edits = edit.tree.edits},
                0, std::make_shared<const Progress>());
@@ -282,20 +283,24 @@ TEST_F(InterruptedTest, DoesNotFlyTheMissionFromBeforeTheEditsWhenTheyAreGone) {
 
 TEST_F(InterruptedTest, TheRecordNamesNoEditsThatWereDroppedWhileTheCoreWasIdle) {
   const api::Trees::Edit edit = edit_in_flight();
-  trees.keep(mission, edit.draft);
-  const auto on_record = [&] { return left_by(edit).hash; };
-  EXPECT_EQ(on_record(), edit.tree.hash);
-  flown = 0;
-  trees.keep(mission, change({"3"}, 0, "").value_or(api::Trees::Edit{}).draft);
-  EXPECT_EQ(on_record(), edit.tree.edits->saved_hash);
-  trees.keep(mission, edit.draft);
-  EXPECT_EQ(on_record(), edit.tree.hash);
+  const std::string saved_hash = edit.tree.edits->saved_hash;
+  const auto edit_while_idle = [&] {
+    flown = mission;
+    store.keep({.phase = Phase::Mission, .name = "route", .hash = edit.tree.hash}, 0);
+    trees.keep(mission, edit.draft);
+    flown = 0;
+    trees.keep(mission, add_legs({"1"}).value_or(api::Trees::Edit{}).draft);
+    EXPECT_EQ(left_by(edit, SavedState::kLeftIdle).hash, edit.tree.hash);
+  };
+  edit_while_idle();
+  trees.keep(mission, change({"3", "4"}, 0, "").value_or(api::Trees::Edit{}).draft);
+  EXPECT_EQ(left_by(edit, SavedState::kLeftIdle).hash, saved_hash);
+  edit_while_idle();
   save(0);
-  EXPECT_EQ(on_record(), edit.tree.edits->saved_hash);
-  trees.keep(mission, edit.draft);
-  EXPECT_EQ(on_record(), edit.tree.hash);
+  EXPECT_EQ(left_by(edit, SavedState::kLeftIdle).hash, saved_hash);
+  edit_while_idle();
   erase("route");
-  EXPECT_EQ(on_record(), edit.tree.edits->saved_hash);
+  EXPECT_EQ(left_by(edit, SavedState::kLeftIdle).hash, saved_hash);
 }
 
 TEST_F(InterruptedTest, DoesNotTakeAHandWrittenFileThatIsNotSavedForTheEdits) {

@@ -494,15 +494,12 @@ std::expected<Start, std::string> Trees::interrupted(
 }
 
 void Trees::drop(std::uint32_t library_id) {
-  if (const auto dropped = drafts_.extract(library_id); !dropped.empty()) {
-    library_->drop_edits(dropped.mapped().hash);
-  }
+  drafts_.erase(library_id);
+  library_->drop_edits_of(saved_[library_id - 1].tree.hash);
 }
 
 void Trees::keep(std::uint32_t library_id, Draft draft) {
-  if (draft.edits) {
-    library_->take_edits(draft.hash);
-  } else {
+  if (!draft.edits) {
     drop(library_id);
   }
   saved_[library_id - 1].last = draft.revision;

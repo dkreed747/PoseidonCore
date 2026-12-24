@@ -169,13 +169,17 @@ TEST_F(EditedRecordTest, NamesTheSavedMissionOnceTheEditsAreDropped) {
     return found();
   };
   EXPECT_EQ(on_record().hash, hash);
-  record.drop_edits(sha256("another"));
+  record.drop_edits_of(sha256("another"));
   EXPECT_EQ(on_record().hash, hash);
-  record.drop_edits(hash);
+  record.drop_edits_of(edits->saved_hash);
   EXPECT_EQ(on_record(), saved);
   EXPECT_EQ(on_record(), saved);
-  record.take_edits(hash);
+  idle.restarts = 0;
   EXPECT_EQ(on_record().hash, hash);
+  idle.phase = Phase::Recovery;
+  EXPECT_EQ(on_record().hash, hash);
+  record.drop_edits_of(edits->saved_hash);
+  EXPECT_EQ(on_record().hash, edits->saved_hash);
 }
 
 TEST_F(EditedRecordTest, TheRecordFromBeforeTheEditStandsUntilTheEditsAreSaved) {
