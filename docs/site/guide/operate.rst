@@ -161,7 +161,7 @@ Keep the change
 ---------------
 
 The edit is on the Core, not in your file. The next ``start first`` flies it again, but a restart of the
-Core drops it. To keep it, make the same change in ``first.yaml``, here ``latitude: 41.50009`` in the
+Core drops it. To keep it, make the same change in ``first.yaml``, here ``latitude: 41.51509`` in the
 first ``target``, and save:
 
 .. literalinclude:: ../../../demo/operate.sh

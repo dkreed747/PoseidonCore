@@ -9,4 +9,4 @@ core:
   state: /var/lib/poseidon/state
 links:
   rf: { type: sim, medium: /var/lib/poseidon/links/rf }
-sim: { current: [-0.1, 0.25], geo_origin: { latitude: 41.5, longitude: -71.34 } }
+sim: { current: [-0.1, 0.25], geo_origin: { latitude: 41.515, longitude: -71.345 } }

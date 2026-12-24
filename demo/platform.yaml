@@ -1,6 +1,6 @@
 # The demo's ocean: a current to the south-east, so Drift has something to drift on. North and east
 # are counted from `geo_origin`, where the vehicle starts. The seabed is flat, 30 m down.
-sim: { current: [-0.1, 0.25], seabed: 30, geo_origin: { latitude: 41.5, longitude: -71.34 } }
+sim: { current: [-0.1, 0.25], seabed: 30, geo_origin: { latitude: 41.515, longitude: -71.345 } }
 # The Core's own settings: the tree that takes over when the mission fails, and the longest a
 # mission may run before it is stopped and has failed.
 core: { fallback: fallback.yaml, max_seconds: 1800, track: [nav.position, nav.depth, payload.active] }
