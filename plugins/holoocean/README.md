@@ -44,6 +44,10 @@ demo then looks different, because its areas are tight for a vehicle that needs 
 - The loiter flies 13 to 20 m from its center and not 12, and reports one fault: `the vehicle cannot turn
   tight enough for this circle in this current: make it wider`.
 
+For a surface vessel, give step 2 `surface.json` in place of `world.json`. After step 4 run
+`sed -i 's/depth: 5/depth: 0/' deploy/trees/mission.yaml`: a vessel never gets to the demo's 5 m, and
+would wait at the first waypoint for ever.
+
 To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second.
 It does not say which behavior ran, so `demo/plot.py` cannot draw it.
 
@@ -67,15 +71,20 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `port` | The UDP port. The bridge listens on this machine only |
 | `origin` | HoloOcean's `[x, y]` of the local frame's zero. HoloOcean's x is north |
 | `current` | The water's, `[north, east]` in m/s, at most what each `kind` takes, below. Optional, none by default. The demo's is set |
-| `vehicles` | By name: `start`, and if you like `kind`, below, `yaw`, radians clockwise from true north, and the battery's settings below |
+| `vehicles` | By name: `start`, on the surface for a `SurfaceVessel`, and if you like `kind`, below, `yaw`, radians clockwise from true north, and the battery's settings below |
 
 | `kind` | Can | Cannot |
 | --- | --- | --- |
 | `HoveringAUV`, the default | Stop, and turn and dive on the spot. At most 2 m/s, in a current of at most 2 m/s | |
 | `TorpedoAUV` | Fly between 1 and 3 m/s, and turn at 0.1 radians/s, a circle of 10 m at its slowest, in a current of at most 0.4 m/s. In a stronger one it lost its depth on the stand-in ocean. A lower speed above 0 is flown at 1 | Stop and hold. At speed 0 its propeller is off: it floats up at about 0.15 m/s until its mast is out, drifts, and does not steer. To stay under water it must keep moving. A turn against the current is slower: 0.045 radians/s at 1 m/s in the demo's current, on the stand-in ocean. In that current `Loiter` asks for a `radius` of 17 m or more |
+| `SurfaceVessel` | Stop, and turn on the spot at 0.2 radians/s. At most 3 m/s, in a current of at most 0.7 m/s | Dive. A commanded depth is ignored |
 
-`torpedo.json` is `world.json` with a torpedo. It has flown only on the tests' stand-in ocean,
-which moves as HoloOcean's torpedo was measured to (#169).
+`torpedo.json` is `world.json` with a torpedo, and `surface.json` with a surface vessel. Both have
+flown only on the tests' stand-in ocean, which moves as HoloOcean's were measured to (#169).
+
+The adapter still tells the Core that a surface vessel is an underwater vehicle, at a depth near 0.
+So it flies with the underwater plugins and `level: { depth: 0 }` in the mission, not with
+`demo/surface.yaml`, until there is a surface build of the adapter (#104).
 
 A vehicle's battery takes the simulator's settings, with the same names and defaults, such as
 `"auv1": { "start": [0, 0, 1], "battery_wh": 1000, "payload_w": 60 }`:
@@ -90,7 +99,7 @@ A vehicle's battery takes the simulator's settings, with the same names and defa
 
 `bridge/vehicle.py` is what a real vehicle's frontseat would be. It has the last word:
 
-- It turns yaw, speed and depth into the thrust and the fins of HoloOcean's vehicle.
+- It turns yaw, speed and depth into the thrusters and fins of HoloOcean's vehicle.
 - No word from the Core for 1 s: it stops, surfaces and turns the payload off. It follows again
   when the Core is back.
 - A flat battery: the same, and `autopilot.engaged` is false for good.
@@ -119,6 +128,8 @@ number counts as not commanded.
 
 The Io adds the `max_depth` of `platform.spec`, 100 m. That is its own choice, the simulator's:
 HoloOcean has no limit. No deeper setpoint reaches the bridge. It never reports `nav.altitude`.
+Nor does it report `detector.contact`: it declares the key so that a mission can read a scout's.
+So no other Io beside it can declare `detector.contact` (#553).
 
 HoloOcean has no battery or radio: the bridge stands in with the simulator's. Its own current hardly
 moves a vehicle, so the bridge asks it for a stronger one: `Vehicle.felt()` in `bridge/vehicle.py`.

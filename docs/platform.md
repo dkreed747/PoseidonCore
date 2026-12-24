@@ -72,8 +72,11 @@ A plugin for a surface vehicle includes `marine/platform.hpp`, links `Poseidon::
 (`find_package(PoseidonMarine)`) and takes `marine::platform()`, which has no depth.
 
 Services: `marine::spec()`, `nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`,
-`detector()` and `uuv::depth()`. `platform()` has all but `detector()`, as not every vehicle can see others: an Io
-that does adds it, `marine::platform() + marine::detector()`. Each has `.telemetry` and `.commands`.
+`detector()` and `uuv::depth()`. `platform()` has all but `detector()`, which may come from an Io of its own. An
+Io that sees other vessels adds it, `marine::platform() + marine::detector()`. So does one that sees none, on
+a robot that reads the contacts of others: see "A contact that another robot sees". Only one Io of a robot can
+declare `detector.contact`, and beside `sim` or `holoocean` it is that one (#553). Each has `.telemetry` and
+`.commands`.
 
 | Key | Type | Direction | Meaning |
 | --- | --- | --- | --- |
@@ -89,7 +92,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 | `engineering.battery` | float | up | Charge left, 0 to 1 |
 | `payload.active` | bool | up | The payload is on |
 | `comms.connected` | bool | up | A link to an operator is up |
-| `detector.contact` | marine.Contact | up | The nearest vessel in sight. Only from an Io with a detector |
+| `detector.contact` | marine.Contact | up | The nearest vessel in sight. Shared with the other robots. An Io without a detector declares it to read theirs, and pushes nothing |
 | `autopilot.yaw` | float | down | Where to point, radians |
 | `autopilot.speed` | float | down | Through the water |
 | `autopilot.depth` | float | down | How deep to be. UUV only |
@@ -107,7 +110,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 
   ```yaml
   type: GlobalMoveToWaypoint
-  ports: { target: { latitude: 41.5072, longitude: -71.2928 }, level: { depth: 5 } }
+  ports: { target: { latitude: 41.5222, longitude: -71.3378 }, level: { depth: 5 } }
   ```
 - Under water every behavior that goes to a place needs a `level`: `{ depth: 5 }`, or
   `{ altitude: 5 }` for metres above the seabed, which needs a platform that reports `nav.altitude`.
@@ -457,6 +460,75 @@ const marine::LocalPosition2D way = marine::to_local(geo_position(ctx), contact.
 const marine::LocalPosition2D there{.north = here.north + way.north, .east = here.east + way.east};
 ```
 
+### A contact that another robot sees
+
+`detector.contact` is shared, so a robot reads what a scout sees by the scout's role. The mission of the
+scout says `role: scout`, and the other one binds a port to its key:
+
+```yaml
+ports: { contact: $peer.scout.detector.contact }
+```
+
+- The scout needs a detector, in the simulator [a target to detect](#a-target-to-detect), and both robots need
+  [links to each other](#links-to-other-robots).
+- **The robot that reads it needs no detector, and has to declare the key**, as the type comes from there: one of
+  its Ios has `marine::detector()` in its `.telemetry` and never pushes it. `sim` does so without a
+  `target`, and `holoocean` always. If none does, the mission is refused: `needs key 'detector.contact' of another robot, which
+  nothing declares here`.
+- The port is an `In<std::optional<marine::Contact>>`, as for a contact of the robot's own. `sample(ctx).age` is how long
+  ago the scout wrote it, the time on the way included.
+- **A contact is good for 1 s**, and then the port reads nothing. A fast link keeps that. With the default `every: 0.5`
+  one lost frame is enough for a gap, so where frames are lost give the link `every: 0.1`. A sound modem's frame
+  of 32 bytes has no room for a contact yet (#51).
+  `TagContact` bridges such gaps, as it keeps the last report until it is older than `oldest`.
+- With several scouts it is the newest report. The `id` is the reporter's own number, so it may change with
+  the scout while the vessel is the same.
+- **This is for one target.** Where two scouts see two vessels the port jumps between them, and nothing in the
+  reading says so: in the simulator every target has the `id` 1. Several targets are #175.
+
+### Going after a contact
+
+`TagContact` works out where a contact is now and says when the vehicle has reached it. It does not drive:
+beside it, a `GlobalMoveToWaypoint` goes to its `place`. This is the chase of `demo/tag.yaml`, in which a torpedo
+searches, tags the target of `demo/tag-platform.yaml` and comes home:
+
+```yaml
+type: Parallel
+ports: { successes: 1, failures: 1 }
+children:
+  - type: TagContact  # first: it writes the key that the drive reads
+    ports: { place: $target_now }
+  - type: Repeat      # the target moves on, so there is always another way to go
+    ports: { times: 1000000 }
+    children:
+      - type: GlobalMoveToWaypoint
+        ports: { target: $target_now, level: { depth: 5 }, speed: 2.5 }
+```
+
+- `target_now` is a key of the mission: `blackboard: { target_now: marine.GeoPosition2D }`.
+- `contact` is the platform's own `detector.contact`, or any other key with a `marine.Contact`, such as a scout's:
+  [a contact that another robot sees](#a-contact-that-another-robot-sees). Between reports the contact is taken to keep its course and
+  speed. One reported without them is taken to lie still.
+- Without a contact it fails at once. Wait for one first, with `ContactReported` in a `Retry`, beside a search.
+- It fails when the last report is older than `oldest`. What then, such as to search again, is the tree's to say.
+- **It may never end.** A vehicle that must keep moving cannot stay on a small spot for `seconds`, and one that is
+  slower than the target may never come near. So put a `Timeout` around the chase, as the demo does. Its
+  torpedo tags at a `distance` of 3 m, but never at 2 m: at 1 m/s it turns in a circle of 10 m radius.
+- After a restart of the Core it goes on to where it last thought the contact was, but tags only once the contact
+  is reported again: it cannot know how long the Core was down.
+- It knows no depth. How deep the chase is, is the `level` of the drive. Within its own `radius`, 2 m, the drive
+  is done and commands nothing, so the vehicle slowly loses that depth. With `seconds` well above 3, give the
+  drive a small `radius`, such as 0.3.
+- **A tag is as good as the report.** A target that turned since is somewhere else. This is how far off the target
+  was at most when it counted as tagged, within 10 m. Each cell is twelve chases by a simulated torpedo, at 1 to
+  3 m/s, turning at most 0.1 radians/s, in the current of the demo:
+
+| Target's speed | A report every 10 s | Every 20 s | Every 30 s |
+| --- | --- | --- | --- |
+| 0.5 m/s | 5 m | 5 m | 7 m |
+| 1 m/s | 6 m | 10 m | 15 m |
+| 1.5 m/s | 6 m | 9 m | 43 m |
+
 ### Links to other robots
 
 `links` in the platform file names the ways to other robots, any number of them, each with a `type`
@@ -608,5 +680,6 @@ each declare a service. An Io is an input, an output or both.
 `plugins/holoocean` is the Io named `holoocean`, and the Python bridge beside HoloOcean that holds
 each vehicle's autopilot. How to fly it, its settings and its wire are in its `README.md`.
 
-Its vehicles are a `HoveringAUV`, which can stop and hold, or a `TorpedoAUV`, which steers only
-while it moves: see "How the behaviors steer".
+Its vehicles are a `HoveringAUV`, which can stop and hold, a `SurfaceVessel`, which can stop and
+turn on the spot and ignores a commanded depth, or a `TorpedoAUV`, which steers only while it moves:
+see "How the behaviors steer".

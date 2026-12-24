@@ -76,7 +76,7 @@ poseidon read nav.geo_position engineering.battery
 } > keys.txt
 cat keys.txt
 grep '^telemetry engineering.battery float  ' keys.txt
-grep '^nav.geo_position={latitude: 41.5' keys.txt
+grep '^nav.geo_position={latitude: 41\.51' keys.txt
 
 # In a third terminal of the reader's.
 {
@@ -94,18 +94,18 @@ done
 
 {
 # docs: set
-poseidon set first 2 'target={latitude: 41.50009}'
+poseidon set first 2 'target={latitude: 41.51509}'
 # docs: end set
 } > edit.txt
 cat edit.txt
 grep ', live' edit.txt
-grep -F 'speed=1.0 target={latitude: 41.50009, longitude: -71.29976}' edit.txt  # the rest stayed
+grep -F 'speed=1.0 target={latitude: 41.51509, longitude: -71.34476}' edit.txt  # the rest stayed
 wait $flight || { cat flight.txt; exit 1; }  # it succeeded
 wait $tracker
 cat flight.txt
 grep edited flight.txt
 
-change 's/41.50036/41.50009/'
+change 's/41.51536/41.51509/'
 # docs: keep
 poseidon save /dev/stdin < first.yaml
 # docs: end keep
@@ -133,6 +133,24 @@ poseidon stop
 cat stop.txt
 grep "$older running" stop.txt
 grep 'stopped' stop.txt
+
+{
+# docs: inputs
+poseidon save /dev/stdin < "$POSEIDON/demo/trees/loiter_for.yaml"
+poseidon tree LoiterFor
+# docs: end inputs
+} > inputs.txt
+cat inputs.txt
+grep 'input seconds float' inputs.txt
+{
+# docs: values
+poseidon start LoiterFor 'center={north: 30}' 'level={depth: 3}' seconds=300
+poseidon state
+poseidon stop
+# docs: end values
+} > values.txt
+cat values.txt
+grep -F 'started with center={north: 30.0, east: 0.0} level={depth: 3.0, altitude: ~} seconds=300.0' values.txt
 
 # docs: guarded
 poseidon save /dev/stdin < "$POSEIDON/demo/guide/guarded.yaml"
@@ -177,7 +195,7 @@ poseidon tree first
 } > after.txt
 cat after.txt
 grep "^a restart of the Core interrupted mission 'first': it went on where it was" after.txt
-grep -F 'speed=1.0 target={latitude: 41.50009, longitude: -71.29976}' after.txt
+grep -F 'speed=1.0 target={latitude: 41.51509, longitude: -71.34476}' after.txt
 
 # docs: down
 docker compose -f "$POSEIDON/deploy/compose.yaml" down

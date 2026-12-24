@@ -320,11 +320,6 @@ Registry chosen(const Registry& loaded, const Config& config) {
   return named;
 }
 
-struct Fallback {
-  TreeDef def;
-  Tree tree;
-};
-
 Fallback configure(Engine& engine, const Config& config, const Registry& registry,
                    const Library& library, const std::string& path) {
   Fallback fallback;
@@ -854,7 +849,7 @@ void serve(const Registry& loaded, const Library& library,
       registry,
       [&happened](double /*now*/, const std::vector<Event>& events) { happened = events; },
       config.ios};
-  const Tree fallback = configure(engine, config, registry, library, path).tree;
+  const Fallback fallback = configure(engine, config, registry, library, path);
   const auto folder = state_folder(config, path);
   std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
   std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
@@ -874,6 +869,7 @@ void serve(const Registry& loaded, const Library& library,
   const auto left_at = state.interrupted_progress();
   Api api{registry,
           missions,
+          library,
           identity,
           authority,
           fallback,

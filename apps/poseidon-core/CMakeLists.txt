@@ -190,6 +190,27 @@ foreach(link sim zenoh)
     "POSEIDON_PLUGINS=${slice}/plugins;POSEIDON_TREES=${slice}/trees;POSEIDON_AS=station-1")
 endforeach()
 
+set(contact ${CMAKE_CURRENT_BINARY_DIR}/contact)
+add_library(contact_plugin MODULE tests/contact_plugin.cpp)
+target_link_libraries(contact_plugin PRIVATE Poseidon::marine)
+set_target_properties(contact_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${contact}/plugins)
+add_custom_target(contact_sim ALL COMMAND ${CMAKE_COMMAND} -E copy_if_different
+  $<TARGET_FILE:poseidon_sim> ${contact}/plugins DEPENDS poseidon_sim contact_plugin)
+two_robots(${contact} sim 179 "")
+file(APPEND ${contact}/1.yaml
+  "sim: { geo_origin: { latitude: 60, longitude: 5 }, detector_range: 50, target: { center: { latitude: 60.0002, longitude: 5 }, speed: 0 } }\n")
+file(APPEND ${contact}/2.yaml "blind: {}\n")
+file(WRITE ${contact}/trees/scout.yaml
+  "poseidon: 1\ntree: scout\nrole: scout\nroot: { type: Lookout, ports: { contact: $detector.contact } }\n")
+file(WRITE ${contact}/trees/chase.yaml
+  "poseidon: 1\ntree: chase\nroot: { type: Lookout, ports: { contact: $peer.scout.detector.contact } }\n")
+add_test(NAME poseidon_core_without_a_detector_reads_a_scouts_contact
+  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/contact_test.sh $<TARGET_FILE:poseidon-core>
+  $<TARGET_FILE:poseidon> ${contact})
+set_tests_properties(poseidon_core_without_a_detector_reads_a_scouts_contact PROPERTIES
+  TIMEOUT 60 ENVIRONMENT
+  "POSEIDON_PLUGINS=${contact}/plugins;POSEIDON_TREES=${contact}/trees;POSEIDON_AS=station-1")
+
 set(crossed ${CMAKE_CURRENT_BINARY_DIR}/crossed)
 foreach(medium rf sound far)
   set(${medium} "${medium}: { type: sim, medium: ${crossed}/${medium}, every: 0.1")
@@ -468,6 +489,12 @@ add_test(NAME poseidon_core_flies_a_torpedo
 set_tests_properties(poseidon_core_flies_a_torpedo PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
   PASS_REGULAR_EXPRESSION "mission succeeded")
+
+add_test(NAME poseidon_core_finds_and_tags_a_target
+  COMMAND poseidon-core ${demo}/tag.yaml tag.csv ${demo}/tag-platform.yaml)
+set_tests_properties(poseidon_core_finds_and_tags_a_target PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+  PASS_REGULAR_EXPRESSION "mission succeeded" FAIL_REGULAR_EXPRESSION "fault at")
 
 add_test(NAME poseidon_core_flies_a_surface_vehicle
   COMMAND poseidon-core ${demo}/surface.yaml surface.csv ${demo}/surface-platform.yaml)

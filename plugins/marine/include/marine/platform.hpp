@@ -165,8 +165,9 @@ inline Keys comms() {
 }
 
 inline Keys detector() {
-  return {.telemetry = {poseidon::telemetry("detector.contact", poseidon::type_of<Contact>(),
-                                            "The nearest vessel in sight", kMaxAge)},
+  return {.telemetry = {poseidon::shared(
+              poseidon::telemetry("detector.contact", poseidon::type_of<Contact>(),
+                                  "The nearest vessel in sight", kMaxAge))},
           .commands = {}};
 }
 

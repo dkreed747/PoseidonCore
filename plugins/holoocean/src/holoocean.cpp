@@ -230,7 +230,7 @@ POSEIDON_PLUGIN(registry) {
   registry.add(poseidon::IoManifest{
       .name = "holoocean",
       .description = "A vehicle in the HoloOcean simulator, through its bridge.",
-      .telemetry = uuv::platform().telemetry,
+      .telemetry = (uuv::platform() + marine::detector()).telemetry,
       .commands = uuv::platform().commands,
       .make = [](poseidon::Ingest& ingest, const poseidon::Settings& settings) {
         return std::make_unique<HoloOcean>(ingest, address_from(settings));
