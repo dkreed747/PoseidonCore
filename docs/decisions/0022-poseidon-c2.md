@@ -47,6 +47,17 @@ As built (`poseidon-c2`):
 | 5a | How row 5 is held | It listens on 127.0.0.1, and refuses a request whose `Host` is not this machine or whose `Origin` is another page. Without that any web page open in the same browser could send a stop or a start. No other site may show it in a frame, where a click could be stolen. An address on the command line changes where it listens and nothing else. It is for a container, whose port is then published on 127.0.0.1. Listening wider lets in any program on the network, which can write any `Host` it likes | A password, which proves no name to a robot |
 | 5b | How long a connection lives | One request. The server refuses another page's request without reading its body, and took what was left of the body for the next request. A page writes its body itself, so it hid a stop in one, and the robot stopped | Closing after a refusal only, which leaves every other way to an unread body |
 
+As built (the page, `apps/poseidon-c2/page`):
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| 2g | What it asks for, and when | One round for each robot, every 0.5 s: who it is if its boot is new, the mission if that changed, then every value. What fails is asked again in the next round. A silent robot is asked nothing | A timer for each question, and a retry for each |
+| 2h | A fault that it did not hear | It counts: the summary has the number of faults since boot, the page lists those it heard and says how many are not listed. The mission and who holds control are in every summary, so a lost event changes neither. The sequence numbers are for the live tree (#542) | A check of every sequence number, which also reports what nobody would have seen |
+| 2i | When a stop is confirmed | By its reply, or by a summary in which nothing flies. From then on it is not sent again, for a second stop would end the mission that somebody starts next. After anything else, an error too, it is sent again under its own request ID, for 30 s. Then the page says that the robot may still be moving. An open stop shows beside the button, which stays in view, and in the list of robots | A stop that ends with the first error. One state for every press: the late reply to an old stop confirmed the next one while the robot flew |
+| 2j | How many tabs | Two. A browser holds six connections to one server for all its tabs. Each tab's stream keeps one, and all tabs together have at most two reads open, so two are left for stops: one to a robot that hangs does not hold up the next. A third tab waits until one is closed. The price: while a robot hangs, every second read of the others waits behind it, up to 5 s, and with three hanging a value got 9.8 s old. With stops open to two that hang, the next stop took 1.8 s | No limit: with six tabs a stop never left the browser. Three tabs with three reads each: with one robot hanging, the stop of another took 4.3 s. A stream only for the tab in front, which loses the text of the faults that the others would have heard |
+| 2k | How old a value is | Its age when read, plus the time since. So the values of a robot that went silent grow old on the page | The age as the robot gave it, which stays at 0 s when the robot is gone |
+| 2l | Which robot the page opens on | The one in the address, `#<id>`, where the page puts the chosen one. So a reload stays on it, and it can be stopped even if it was not heard since. Without one: the first by name of those heard in the first 2 s | The first one heard, which put another robot's Stop there at every second open |
+
 The packaged cpp-httplib is a compiled library, and its header changes the size of its classes with
 the options it was compiled with. Linked without them, it ran out of memory in its first call. So the
 flags come from its `pkg-config` file.
@@ -108,7 +119,7 @@ wrong assumptions show before there is much to change.
 | Step | What | When |
 | --- | --- | --- |
 | 0 | **D** A client reads values (#162), and the recorder (#484), for which the engine first says which nodes a tick visited (#483). Both are of use without Poseidon C2 | Before the new year |
-| 1 | A thin slice through watch, build and plan (#488). **D** Watching and looking back come first in it. It reaches a robot as a Zenoh client | January 2027 |
+| 1 | A thin slice through watch, build and plan (#488). **D** Watching and looking back come first in it. It reaches a robot as a Zenoh client | Being built, for 1.0.0 |
 | 2 | Its own links and the mesh, so that one station reaches every robot | Once robots pass on values (#190) and commands (#191) |
 
 The builder and the live tree take Groot2 as their reference (**D**). To try in step 1, as defaults:
