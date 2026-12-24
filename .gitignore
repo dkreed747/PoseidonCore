@@ -1,5 +1,7 @@
 build/
 deploy/plugins/*
 !deploy/plugins/.gitkeep
+deploy/surface/*
+!deploy/surface/.gitkeep
 demo/out/
 __pycache__/

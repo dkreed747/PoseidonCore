@@ -151,9 +151,9 @@ every `.so` in the plugin directory and below it, and refuses to start if any pl
 `core: { plugins: <name> }` in the platform file picks another directory beside that one, and the
 Core prints the one it loaded.
 
-A surface vehicle has no depth, and its own plugin directory, `surface`, with `deploy/plugins/`
-mounted there too. Its platform file names that directory, and its missions and its fallback tree
-leave `level` out (`docs/platform.md`):
+A surface vehicle has no depth, and its own plugin directory, `surface`. Put a plugin for it in
+`deploy/surface/`, which is mounted there. Its platform file names that directory, and its missions
+and its fallback tree leave `level` out (`docs/platform.md`):
 
 ```sh
 PLATFORM=surface.yaml docker compose -f deploy/compose.yaml up --build

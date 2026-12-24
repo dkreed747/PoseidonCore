@@ -1,0 +1,9 @@
+core:
+  id: 3f8a6d10-9c57-4e2b-8b1d-5a7e0c94f263
+  name: usv1
+  authority: authority.yaml
+  plugins: surface
+  fallback: holoocean-surface-fallback.yaml
+  max_seconds: 3600
+  state: /var/lib/poseidon/state
+holoocean: { host: host.docker.internal, port: 7500, vehicle: usv1 }

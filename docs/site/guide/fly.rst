@@ -103,6 +103,7 @@ It says                                              Do
                                                      the field and that plugin. Share one header
 ``Io 'holoocean' and Io 'sim' both declare``         Two platforms are loaded, and no platform file says which
                                                      flies. Name one in the file, or take the other's ``.so``
-                                                     out of ``deploy/plugins/``
+                                                     out of ``deploy/plugins/``, or a surface vehicle's
+                                                     out of ``deploy/surface/``
 ``no saved tree is 'winch'``                         Copy it to ``deploy/trees/``, and restart the Core
 ===================================================  ==========================================================
