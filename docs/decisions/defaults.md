@@ -48,7 +48,7 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Question | Taken | The other way |
 | --- | --- | --- |
 | The largest reply of each operation | 16 MiB for what grows with the library, which has no limit of its own: the node catalog, the list and a delete. That is 256 saved trees whose interfaces are as large as a save may be, or some 140,000 revisions. As much for the record of a failure. 8 MiB for a tree, the mission's state and the values of keys, 1 MiB for the types, the keys and a file, 128 KiB for an edit, 64 KiB for a save and a start, 256 or 512 bytes for the rest | One limit for all, or pages for the long ones |
-| What the refusal of an unknown port lists (#467) | The ports that a mission gives, by name, and how many more default to a key: `no port 'dept', only: target, yaw, radius, speed, depth, and 8 that default to a key`. All unknown ports of a node are on one line, and a start says the same of its inputs | Every port by name: 13 for that node, and the one looked for is among eight that a mission seldom gives |
+| What the refusal of an unknown port lists (#467) | The ports that a mission gives, by name, and how many more default to a key: `no port 'levl', only: target, yaw, radius, speed, level, and 9 that default to a key`. All unknown ports of a node are on one line, and a start says the same of its inputs | Every port by name: 14 for that node, and the one looked for is among nine that a mission seldom gives |
 
 ## Values of keys
 
@@ -99,4 +99,7 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | A track of a key with an optional field, such as a contact's course | Taken: an empty cell while the field holds nothing. You had confirmed that a track refuses every optional (ADR 0016, S23), but then no contact could be recorded any more | A contact cannot be listed under `track` |
 | A HoloOcean bridge and adapter of different versions | Neither understands the other: the first word of each datagram is the wire's version, now `v2`. Both say so | Take the old wire as well, and convert |
 | How near a waypoint's `yaw` counts as facing it | Within 0.1 radians, about 6 degrees. No port for it, as for depth | A port `yaw_tolerance` |
+| Water shallower than the `altitude` a leg asks for | The vehicle drives at the surface with one fault in a run, and that counts as there | The leg fails |
+| The height above the seabed is lost, or the seabed is deeper than the vehicle can follow | The leg fails, and says why. The tree decides what then | Hold the last depth, and warn |
+| The simulator's seabed | None unless `seabed` is set, then flat, and it reports `nav.altitude` at any distance | A sensor's range, and a slope |
 | A vehicle that leaves the radius before it has turned to its `yaw` | It drives back as often as it takes, with one fault in a run that says to widen the radius. A `Timeout` ends it | The leg fails after a number of tries |

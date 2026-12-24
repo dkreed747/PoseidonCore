@@ -152,6 +152,9 @@ and each edit adds one.
 
 - A value is written as in a mission file. Quote one with braces, for the shell.
 - One that the mission cannot fly with is refused, and the mission flies on as it was.
+- To fly a leg at an altitude and no longer at a depth, take the depth away with ``~``, or it stays:
+  ``poseidon set first 2 'level={altitude: 5, depth: ~}'``. The edit is accepted even where ``nav.altitude`` has
+  no value, and then the leg fails.
 - A leg that has ended is not flown again. The change is for its next run.
 
 Keep the change

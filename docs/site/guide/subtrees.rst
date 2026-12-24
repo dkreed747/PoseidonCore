@@ -30,7 +30,7 @@ An input                                               Is
 =====================================================  =============================================
 ``seconds: float``                                     Required
 ``radius: { type: float, default: 10 }``               10 when a mission leaves it out
-``depth: { type: optional<float> }``                   May be left out. The port inside is then left
+``level: { type: optional<marine.Level> }``            May be left out. The port inside is then left
                                                        out too: it takes its default, reads nothing
                                                        if it is optional, or is refused. Here it lets
                                                        a surface vehicle use the subtree

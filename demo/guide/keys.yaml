@@ -7,10 +7,11 @@ root:
     - type: LocalMoveToWaypoint
       ports:
         target: { north: 30 }  # a struct. The field left out, east, is 0
-        depth: 0               # a number
+        level: { depth: 0 }    # another: a depth, or an altitude above the seabed
+        speed: 1               # a number
     - type: LocalMoveToWaypoint
       ports:
         target: $nav.position  # a key: wherever the vehicle is, so it only dives
-        depth: 5
+        level: { depth: 5 }
     - type: LocalMoveToWaypoint
-      ports: { target: { north: 30, east: 30 }, depth: 5, speed: 1.5 }
+      ports: { target: { north: 30, east: 30 }, level: { depth: 5 }, speed: 1.5 }
