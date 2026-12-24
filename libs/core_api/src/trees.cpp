@@ -75,10 +75,26 @@ std::string missing(NodeDef& root, const std::string& path) {
                     "which uses it",
                     path, tree_name(user->type), outer);
 }
+void add_used(Library& used, const NodeDef& node, const Library& files) {
+  if (const auto file = files.find(node.type); file != files.end()) {
+    used.insert(*file);
+  }
+  for (const NodeDef& child : node.children) {
+    add_used(used, child, files);
+  }
+}
 }  // namespace
 
-Trees::Trees(const Registry& registry, MissionLibrary& library)
+Trees::Trees(const Registry& registry, MissionLibrary& library, const TreeDef& fallback,
+             const Library& hand_written)
     : registry_{&registry}, library_{&library}, nodes_{registry, library} {
+  if (!fallback.root.type.empty()) {
+    Library used;
+    add_used(used, fallback.root, hand_written);
+    const MissionLibrary files{registry, used};
+    fallback_.emplace().set_name(fallback.name);
+    Nodes{registry, files}.show(*fallback_->mutable_root(), fallback.root);
+  }
   for (const Revision& tree : library.list()) {
     library_id(tree);
   }
@@ -277,7 +293,14 @@ std::string Trees::edited() const {
 }
 
 void Trees::get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) const {
-  if (const auto mission = draft(request.library_id(), *reply.mutable_header())) {
+  if (request.fallback()) {
+    if (fallback_) {
+      *reply.mutable_tree() = *fallback_;
+    } else {
+      refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_FOUND,
+             "the platform file of this Core names no fallback tree");
+    }
+  } else if (const auto mission = draft(request.library_id(), *reply.mutable_header())) {
     reply.mutable_tree()->set_name(mission->def.name);
     reply.mutable_tree()->set_library_id(request.library_id());
     reply.mutable_tree()->set_revision(mission->revision);

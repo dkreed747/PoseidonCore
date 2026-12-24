@@ -117,7 +117,14 @@ struct StandardPlugin : testing::Test {
   Script flag;
   Script idle{.says = Running};
   Registry registry = catalog(child, flag, idle);
-  Engine engine{registry};
+  std::optional<Fault> error;
+  Engine engine{registry, [this](double /*now*/, const std::vector<Event>& events) {
+                  for (const Event& event : events) {
+                    if (const auto* moved = std::get_if<PhaseChanged>(&event)) {
+                      error = moved->error;
+                    }
+                  }
+                }};
   double now = 0;
 };
 
@@ -684,5 +691,47 @@ TEST_F(StandardPlugin, ALiveEditInALaterRunOfARepeatedSequenceKeepsItsPlace) {
   EXPECT_EQ(tick(Success), Success);
   EXPECT_EQ(flag.ticks, 2);
   EXPECT_EQ(child.stops, 0);
+}
+
+TEST_F(StandardPlugin, AFailedMissionNamesTheDecoratorThatEndedItOrTheChildThatDid) {
+  struct Row {
+    const char* type;
+    std::map<std::string, Binding, std::less<>> ports;
+    Status child;
+    bool go;
+    std::size_t failed;
+  };
+  for (const Row& row :
+       {Row{.type = "Timeout",
+            .ports = {{"seconds", 1.5}},
+            .child = Running,
+            .go = true,
+            .failed = 2},
+        Row{.type = "Timeout",
+            .ports = {{"seconds", 1.5}},
+            .child = Failure,
+            .go = true,
+            .failed = 3},
+        Row{.type = "Guard",
+            .ports = {{"condition", Ref{"go"}}},
+            .child = Running,
+            .go = false,
+            .failed = 2},
+        Row{.type = "Inverter", .ports = {}, .child = Success, .go = true, .failed = 2},
+        Row{.type = "Retry",
+            .ports = {{"times", times(2)}},
+            .child = Failure,
+            .go = true,
+            .failed = 3}}) {
+    flag.flag = row.go;
+    start(node("Sequence", {},
+               {node("Flag", {{"flag", Ref{"go"}}}), over_child(row.type, row.ports)}));
+    std::optional<Status> ended;
+    for (int ticks = 0; ticks < 5 && ended != Failure; ++ticks) {
+      ended = tick(row.child);
+    }
+    EXPECT_EQ(ended, Failure) << row.type;
+    EXPECT_EQ(error.value_or(Fault{}).node, row.failed) << row.type;
+  }
 }
 }  // namespace

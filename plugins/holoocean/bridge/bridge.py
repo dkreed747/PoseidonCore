@@ -12,7 +12,7 @@ import socket
 import sys
 import threading
 
-from vehicle import KINDS, Setpoints, State, SurfaceVessel
+from vehicle import KINDS, Setpoints, State
 
 WIRE_VERSION = "v3"
 TICKS = 30  # per second, of the world and of the autopilots
@@ -45,13 +45,22 @@ class Link:
                 wire, name, yaw, speed, depth, payload = datagram.decode("ascii").split()
                 if wire != WIRE_VERSION:
                     raise ValueError(wire)
-                setpoints = Setpoints(float(yaw), float(speed), float(depth), payload == "1")
+                dives = depth != "-"
+                setpoints = Setpoints(float(yaw), float(speed), float(depth) if dives else 0.0,
+                                      payload == "1")
             except ValueError:
                 self.refuse(core, "not a command. Are the bridge and the Core's adapter of one version?")
                 continue
             vehicle = self.vehicles.get(name)
             if vehicle is None:
                 self.refuse(core, f"no vehicle {name!r} here, only {', '.join(self.vehicles)}")
+            elif dives and not vehicle.DIVES:
+                self.refuse(core, f"{name} is a {type(vehicle).__name__}, which has no depth. Its "
+                                  "Core needs 'core: { plugins: surface }' in its platform file "
+                                  "and the adapter's surface build in deploy/surface/")
+            elif vehicle.DIVES and not dives:
+                self.refuse(core, f"{name} is a {type(vehicle).__name__}, which dives. Its Core's "
+                                  "platform file must not say 'plugins: surface'")
             elif self.cores.get(name) == core or vehicle.silent:
                 if self.cores.get(name) != core:
                     print(f"{name} follows the Core at {core}", flush=True)
@@ -109,8 +118,8 @@ def check(world):
         kind = KINDS[settings.get("kind", DEFAULT_KIND)]
         need(math.hypot(*current) <= kind.MAX_CURRENT,
              f"{name}: a {kind.__name__} takes a 'current' of at most {kind.MAX_CURRENT} m/s")
-        need(kind is not SurfaceVessel or settings["start"][2] == 0,
-             f"{name}: a SurfaceVessel starts at depth 0")
+        need(kind.DIVES or settings["start"][2] == 0,
+             f"{name}: a {kind.__name__} starts at depth 0")
         for key, value in settings.items():
             need(key in ("start", "kind", "yaw", *BATTERY), f"{name} has an unknown '{key}'")
             need(key in ("start", "kind") or numbers([value], 1),

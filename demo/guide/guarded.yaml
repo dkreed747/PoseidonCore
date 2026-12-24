@@ -9,4 +9,4 @@ root:
     - type: PlatformReady
       ports: { reserve: 1 }
     - type: GlobalMoveToWaypoint
-      ports: { target: { latitude: 41.50036, longitude: -71.29976 }, level: { depth: 3 } }
+      ports: { target: { latitude: 41.51536, longitude: -71.34476 }, level: { depth: 3 } }

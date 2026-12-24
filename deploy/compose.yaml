@@ -26,9 +26,10 @@ services:
     ports: ["7447:7447"]
     volumes:
       - ./config:/etc/poseidon:ro
-      # Adding a plugin: drop its .so in deploy/plugins/, or mount your own directory here.
+      # Adding a plugin: drop its .so in deploy/plugins/, or for a surface vehicle in
+      # deploy/surface/, or mount your own directory here.
       - ./plugins:/opt/poseidon/lib/poseidon/plugins/extra:ro
-      - ./plugins:/opt/poseidon/lib/poseidon/surface/extra:ro
+      - ./surface:/opt/poseidon/lib/poseidon/surface/extra:ro
       # The tree library: drop a saved mission or subtree in deploy/trees/ as a .yaml file, or
       # set TREES to your own directory.
       - ${TREES:-./trees}:/var/lib/poseidon/trees:ro
@@ -47,7 +48,7 @@ services:
     volumes:
       - ./config:/etc/poseidon:ro
       - ./plugins:/opt/poseidon/lib/poseidon/plugins/extra:ro
-      - ./plugins:/opt/poseidon/lib/poseidon/surface/extra:ro
+      - ./surface:/opt/poseidon/lib/poseidon/surface/extra:ro
       - ${TREES:-./trees}:/var/lib/poseidon/trees:ro
       - second-state:/var/lib/poseidon/state
       - links:/var/lib/poseidon/links

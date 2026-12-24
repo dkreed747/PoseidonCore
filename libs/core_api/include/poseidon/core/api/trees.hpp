@@ -41,7 +41,8 @@ class Trees {
     Tree tree;
   };
 
-  Trees(const Registry& registry, MissionLibrary& library);
+  Trees(const Registry& registry, MissionLibrary& library, const TreeDef& fallback,
+        const Library& hand_written);
   void list(const msg::ListSavedTreesRequest& request, msg::ListSavedTreesReply& reply);
   void file(const msg::GetSavedTreeRequest& request, msg::GetSavedTreeReply& reply) const;
   void save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply, std::uint32_t flying);
@@ -88,6 +89,7 @@ class Trees {
   std::map<std::string, std::uint32_t> ids_;
   Arguments started_;
   std::map<std::uint32_t, Draft> drafts_;
+  std::optional<msg::TreeDefinition> fallback_;
 };
 
 }  // namespace poseidon::api
