@@ -74,6 +74,27 @@ RUN target=$(uname -m)-unknown-linux-gnu && mkdir -p /licenses/crates \
         find "/licenses/crates/$name-${version#v}" -type f -size +0 | grep -q . \
             || { echo "No license text: $name $version"; exit 1; }; done
 
+# The page of Poseidon C2, built, type-checked and tested. licenses.md in it has the licenses of what
+# is bundled. By itself: docker build -f docker/Dockerfile --target page -o build/page .
+FROM ubuntu:${UBUNTU} AS page-build
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates libprotobuf-dev nodejs npm protobuf-compiler \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src/apps/poseidon-c2/page
+COPY apps/poseidon-c2/page/package.json apps/poseidon-c2/page/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY libs/triton/proto /src/libs/triton/proto
+COPY apps/poseidon-c2/page ./
+RUN npm run generate && npm run check && npm run build
+FROM scratch AS page
+COPY --from=page-build /src/apps/poseidon-c2/page/dist /
+
+# The programs without the page, so an edited page does not build them again.
+FROM ubuntu:${UBUNTU} AS apps
+COPY apps /apps
+RUN rm -r /apps/poseidon-c2/page
+
 # A tested release build installed to /opt/poseidon. Not published. It takes only what the Core is
 # made of, so an edited mission, platform file or docs page builds nothing again. The tests that
 # read demo/ and deploy/ stay out with them, or a reader's own mission would fail the build. The
@@ -83,7 +104,7 @@ WORKDIR /src
 COPY CMakeLists.txt CMakePresets.json LICENSE VERSION ./
 COPY libs libs
 COPY plugins plugins
-COPY apps apps
+COPY --from=apps /apps apps
 RUN cmake --preset release && cmake --build --preset release \
     && ctest --test-dir build/release -j "$(nproc)" --output-on-failure --timeout 180 \
     && cmake --install build/release
@@ -104,6 +125,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libcpp-httplib0.26 libprotobuf32t64 libssl3t64 libyaml-cpp0.8 \
     && rm -rf /var/lib/apt/lists/* && ldconfig
 COPY --from=build /opt/poseidon /opt/poseidon
+COPY --from=page / /opt/poseidon/share/poseidon-c2
 ENV PATH=/opt/poseidon/bin:$PATH
 # Where the Core keeps the saved missions and its restart record, and where simulated links meet.
 # deploy/compose.yaml mounts a volume at each.

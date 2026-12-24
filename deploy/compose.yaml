@@ -1,5 +1,6 @@
 # Run from the repository root: docker compose -f deploy/compose.yaml up --build
-# Serves the Core's API on Zenoh, port 7447. Talk to it with the CLI, from a second terminal:
+# Serves the Core's API on Zenoh, port 7447, and Poseidon C2 on http://localhost:8600. Talk to the
+# Core with the CLI too, from a second terminal:
 #   docker compose -f deploy/compose.yaml run --rm poseidon trees
 # `--profile team` before `up` adds a second Core, with a vehicle of its own. CLIENT=team.json5 in
 # front of a CLI command then reaches both, and it wants to know which one: poseidon --core auv2
@@ -52,6 +53,19 @@ services:
       - ${TREES:-./trees}:/var/lib/poseidon/trees:ro
       - second-state:/var/lib/poseidon/state
       - links:/var/lib/poseidon/links
+
+  # Poseidon C2, the operator station: open http://localhost:8600. Only this machine reaches it, as
+  # whoever does can stop every robot. It finds the Cores of config/team.json5.
+  poseidon-c2:
+    <<: *core
+    entrypoint: poseidon-c2
+    command: ["0.0.0.0:8600"]
+    init: true
+    environment:
+      ZENOH_CONFIG: /etc/poseidon/team.json5
+    ports: ["127.0.0.1:8600:8600"]
+    volumes:
+      - ./config:/etc/poseidon:ro
 
   # The command-line client, from the same image. Only `run` starts it. It must not depend on the
   # Core's service: `run` would replace a flying Core when PLATFORM or TREES is not set the same.

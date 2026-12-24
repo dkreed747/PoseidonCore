@@ -47,6 +47,16 @@ As built (`poseidon-c2`):
 | 5a | How row 5 is held | It listens on 127.0.0.1, and refuses a request whose `Host` is not this machine or whose `Origin` is another page. Without that any web page open in the same browser could send a stop or a start. No other site may show it in a frame, where a click could be stolen. An address on the command line changes where it listens and nothing else. It is for a container, whose port is then published on 127.0.0.1. Listening wider lets in any program on the network, which can write any `Host` it likes | A password, which proves no name to a robot |
 | 5b | How long a connection lives | One request. The server refuses another page's request without reading its body, and took what was left of the body for the next request. A page writes its body itself, so it hid a stop in one, and the robot stopped | Closing after a refusal only, which leaves every other way to an unread body |
 
+As built (the page, `apps/poseidon-c2/page`):
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| 2g | What it asks for, and when | One round for each robot, every 0.5 s: who it is if its boot is new, the mission if that changed, then every value. What fails is asked again in the next round. A silent robot is asked nothing | A timer for each question, and a retry for each |
+| 2h | A fault that it did not hear | It counts: the summary has the number of faults since boot, the page lists those it heard and says how many are not listed. The mission and who holds control are in every summary, so a lost event changes neither. The sequence numbers are for the live tree (#542) | A check of every sequence number, which also reports what nobody would have seen |
+| 2i | When a stop is confirmed | By its reply, or by a summary in which nothing flies. From then on it is not sent again, for a second stop would end the mission that somebody starts next. With neither it is sent again every 2 s, for 30 s, and then the page says that the robot may still be moving | |
+| 2j | How many tabs | Three. A browser holds six connections to one server and each tab's stream keeps one. Tried with six tabs: a stop never left the browser. A fourth tab waits until one is closed | A stream only for the tab in front, which loses the text of the faults that the others would have heard |
+| 2k | How old a value is | Its age when read, plus the time since. So the values of a robot that went silent grow old on the page | The age as the robot gave it, which stays at 0 s when the robot is gone |
+
 The packaged cpp-httplib is a compiled library, and its header changes the size of its classes with
 the options it was compiled with. Linked without them, it ran out of memory in its first call. So the
 flags come from its `pkg-config` file.

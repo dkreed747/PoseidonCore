@@ -19,6 +19,10 @@ trap '$compose --profile team down' EXIT
 $compose up --build --detach poseidon-core
 
 set -x
+# Poseidon C2 serves its page and hears the Core, though the second one it looks for is not up.
+$compose up --detach poseidon-c2
+curl -fsS --retry 10 --retry-all-errors http://localhost:8600/ | grep '<title>Poseidon C2</title>'
+curl -sN --max-time 3 http://localhost:8600/status | grep -m 1 '/v1/status/summary'
 $poseidon cores
 $poseidon nodes
 $poseidon trees
