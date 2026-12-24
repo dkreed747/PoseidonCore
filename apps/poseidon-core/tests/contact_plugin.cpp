@@ -2,7 +2,6 @@
 #include <iostream>
 #include <memory>
 #include <optional>
-#include <utility>
 
 #include "marine/platform.hpp"
 #include "poseidon/registry.hpp"
@@ -13,10 +12,14 @@ class Lookout : public poseidon::Action {
   poseidon::Status on_tick(poseidon::TickContext& ctx) override {
     const auto sample = contact_.sample(ctx);
     const marine::Contact* seen = sample.value;
-    const bool is_news = std::exchange(saw_, seen != nullptr) != (seen != nullptr);
-    if (is_news && seen == nullptr) {
+    const bool sees = seen != nullptr;
+    if (saw_ == sees) {
+      return poseidon::Status::Running;
+    }
+    saw_ = sees;
+    if (!sees) {
       std::cout << "no contact\n" << std::flush;
-    } else if (is_news) {
+    } else {
       std::cout << std::format("contact {} at {:.4f} {:.4f}, {:.2f} s old\n", seen->id,
                                seen->position.latitude, seen->position.longitude, sample.age)
                 << std::flush;

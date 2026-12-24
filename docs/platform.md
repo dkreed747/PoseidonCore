@@ -74,7 +74,8 @@ A plugin for a surface vehicle includes `marine/platform.hpp`, links `Poseidon::
 Services: `marine::spec()`, `nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`,
 `detector()` and `uuv::depth()`. `platform()` has all but `detector()`, which may come from an Io of its own. An
 Io that sees other vessels adds it, `marine::platform() + marine::detector()`. So does one that sees none, on
-a robot that reads the contacts of others: see "A contact that another robot sees". Each has `.telemetry` and
+a robot that reads the contacts of others: see "A contact that another robot sees". Only one Io of a robot can
+declare `detector.contact`, and beside `sim` or `holoocean` it is that one (#553). Each has `.telemetry` and
 `.commands`.
 
 | Key | Type | Direction | Meaning |
@@ -468,6 +469,8 @@ scout says `role: scout`, and the other one binds a port to its key:
 ports: { contact: $peer.scout.detector.contact }
 ```
 
+- The scout needs a detector, in the simulator [a target to detect](#a-target-to-detect), and both robots need
+  [links to each other](#links-to-other-robots).
 - **The robot that reads it needs no detector, and has to declare the key**, as the type comes from there: one of
   its Ios has `marine::detector()` in its `.telemetry` and never pushes it. `sim` does so without a
   `target`, and `holoocean` always. If none does, the mission is refused: `needs key 'detector.contact' of another robot, which

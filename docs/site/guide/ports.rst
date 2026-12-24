@@ -148,6 +148,9 @@ Key                         Type                        Is
 ``autopilot.engaged``       ``bool``                    It follows the mission's commands
 ``payload.active``          ``bool``                    The payload is on
 ``comms.connected``         ``bool``                    A link to an operator is up
+``detector.contact``        ``marine.Contact``          The nearest vessel in sight, where the platform
+                                                        has a detector. Another robot reads a scout's as
+                                                        ``$peer.scout.detector.contact``
 ==========================  ==========================  ===============================================
 
 A key fits a port of its own type only. The behaviors already read those they need, so most missions
