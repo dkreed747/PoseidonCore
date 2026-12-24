@@ -16,13 +16,15 @@ import {
   MissionState,
   NodeStatus,
   ReadKeysReplySchema,
+  type RecordedChangeSchema,
   ResultCode,
   StopMissionReplySchema,
   StopMissionRequestSchema,
   type Summary,
   SummarySchema,
 } from "./generated/poseidon/triton/v1/triton_pb";
-import { Drawn, headline, Panel } from "./panel";
+import { Drawn } from "./drawn";
+import { headline, Panel } from "./panel";
 import { Robot } from "./robot";
 
 let answers: Record<string, () => Response | Promise<Response>>;
@@ -221,28 +223,23 @@ test("a fallback flight is an alarm", () => {
   expect(robot.needsAttention).toBe(false);
 });
 
-const lookedBack = (level: number) =>
-  reply(GetFailureReplySchema, {
+type Change = MessageInitShape<typeof RecordedChangeSchema>;
+const nodeIs = (status: NodeStatus): Change => ({ change: { case: "node", value: { node: "1", status } } });
+const lookBackAt = async (...changesOfTicks: Change[][]) => {
+  const value = { kind: { case: "floatValue" as const, value: 9 } };
+  const written: Change = { change: { case: "value", value: { key: "example.level", value } } };
+  const first = { beforeFailureMs: 500n, root: { type: "example.Fly", path: "1" }, visited: new Uint8Array([1]) };
+  answers["execution/failure"] = reply(GetFailureReplySchema, {
     mission: "patrol",
     revision: 3,
     keys: [{ name: "example.level" }],
-    ticks: [
-      {
-        root: { type: "example.Fly", path: "1" },
-        visited: new Uint8Array([1]),
-        changes: [
-          { change: { case: "value", value: { key: "example.level", value: { kind: { case: "floatValue", value: level } } } } },
-          { change: { case: "node", value: { node: "1", status: NodeStatus.FAILURE } } },
-        ],
-      },
-    ],
+    ticks: [{ ...first, changes: [written] }, ...changesOfTicks.map((changes) => ({ changes }))],
   });
+  await robot.lookBackAtFailure();
+};
 
 test("looking back shows the failure in place of what is live, with the mission of now and Stop above it", async () => {
-  answers["execution/failure"] = lookedBack(9);
-  hearSummary({ libraryId: 1, state: MissionState.RUNNING });
-  expect(shown()).toContain("Look back at the last failure");
-  await robot.lookBackAtFailure();
+  await lookBackAt([nodeIs(NodeStatus.FAILURE)]);
   expect(shown()).toContain("patrol running");
   expect(shown()).toContain("Stop auv1");
   expect(shown()).toContain("Looking back at patrol, revision 3");
@@ -255,10 +252,39 @@ test("looking back shows the failure in place of what is live, with the mission 
 });
 
 test("a failure that is looked at stays when the Core that kept it restarts", async () => {
-  answers["execution/failure"] = lookedBack(9);
-  await robot.lookBackAtFailure();
+  await lookBackAt();
   hearSummary({ boot: 8 });
   expect(shown()).toContain("example.level 9.0");
+});
+
+test("the tick that was gone to is shown", async () => {
+  await lookBackAt([nodeIs(NodeStatus.FAILURE)]);
+  expect(shown()).toContain("The tick in which it failed , of the last 0.5 s");
+  robot.lookBack!.goTo(1);
+  expect(shown()).toContain("0.5 s before the failure , of the last 0.5 s");
+  expect(shown()).not.toContain("It failed at");
+});
+
+test("a node that failed in the tick before too is named again", async () => {
+  await lookBackAt([nodeIs(NodeStatus.FAILURE)], []);
+  expect(shown()).toContain("node 1 example.Fly failure , as in the tick before");
+});
+
+test("a mission that no node failed says why above its tree", async () => {
+  await lookBackAt([{ change: { case: "fault", value: { description: "past its time limit" } } }]);
+  expect(shown()).toContain("No node failed the mission: past its time limit");
+});
+
+test("a newer failure can be looked at from the one before, and leaving ends what is asked", async () => {
+  await lookBackAt();
+  const first = robot.lookBack!;
+  const left = vi.spyOn(first, "leave");
+  expect(shown()).toContain("Look back at the last failure");
+  void robot.lookBackAtFailure();
+  expect(left).toHaveBeenCalledOnce();
+  const second = vi.spyOn(robot.lookBack!, "leave");
+  robot.backToNow();
+  expect(second).toHaveBeenCalledOnce();
 });
 
 test("a robot that has no failure says so", async () => {

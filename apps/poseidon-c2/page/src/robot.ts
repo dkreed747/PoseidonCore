@@ -149,12 +149,14 @@ export class Robot {
   }
 
   readonly lookBackAtFailure = () => {
+    this.lookBack?.leave();
     this.lookBack = new LookBack(this.id, this.changed);
     this.changed();
     return this.lookBack.ask();
   };
 
   readonly backToNow = () => {
+    this.lookBack?.leave();
     this.lookBack = undefined;
     this.changed();
   };

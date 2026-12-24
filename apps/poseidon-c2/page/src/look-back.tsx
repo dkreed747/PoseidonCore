@@ -1,8 +1,9 @@
 import { memo, useMemo } from "react";
-import type { GetFailureReply } from "./generated/poseidon/triton/v1/triton_pb";
+import { Drawn } from "./drawn";
+import type { GetFailureReply, NodeDefinition } from "./generated/poseidon/triton/v1/triton_pb";
 import { KeyTable } from "./key-table";
 import "./look-back.css";
-import { type LookBack, type Moment, momentAt } from "./record";
+import { type LookBack, type Moment, momentAt, ticksWithAChange } from "./record";
 import { runningLeaves, TreeView } from "./tree";
 import { bareName, type Manifests, type Types } from "./value";
 
@@ -12,13 +13,7 @@ type Steps = { record: GetFailureReply; index: number; goTo: (ticksBeforeLast: n
 
 function StepButtons({ record, index, goTo, when }: Steps & { when: string }) {
   const last = record.ticks.length - 1;
-  const eventful = useMemo(
-    () =>
-      record.ticks.flatMap(({ root, changes }, i) =>
-        i === 0 || root || changes.some(({ change }) => change.case !== "value") ? [i] : [],
-      ),
-    [record],
-  );
+  const eventful = useMemo(() => ticksWithAChange(record), [record]);
   const step = (words: string, to = -1) => (
     <button disabled={to < 0 || to > last} onClick={() => goTo(last - to)}>
       {words}
@@ -26,8 +21,8 @@ function StepButtons({ record, index, goTo, when }: Steps & { when: string }) {
   );
   return (
     <div className="steps">
-      {step("Change before", eventful.findLast((i) => i < index))}
-      {step("Tick before", index - 1)}
+      {step("Previous change", eventful.findLast((i) => i < index))}
+      {step("Previous tick", index - 1)}
       <input
         type="range"
         aria-label="Tick"
@@ -42,12 +37,14 @@ function StepButtons({ record, index, goTo, when }: Steps & { when: string }) {
   );
 }
 
-function Happened({ happened, failed, isFirst }: Pick<Moment, "happened" | "failed"> & { isFirst: boolean }) {
-  const again = failed.filter(({ path }) => !happened.some((one) => one.path === path));
+function Happened({ moment, isFirst }: { moment: Moment; isFirst: boolean }) {
+  const { happened, wasEdited, failed } = moment;
+  const again = failed && !happened.some(({ path }) => path === failed.path);
   return (
     <section className="happened">
       <h3>{isFirst ? "Each node that this tick reached, the first of the record" : "What changed in this tick"}</h3>
       <ol>
+        {wasEdited && <li>The mission was edited.</li>}
         {happened.map(({ path, name, what, ports }, i) => (
           <li key={i}>
             {path && `node ${path} ${name} `}
@@ -55,20 +52,31 @@ function Happened({ happened, failed, isFirst }: Pick<Moment, "happened" | "fail
             {ports && <pre>{ports}</pre>}
           </li>
         ))}
-        {again.map(({ path, type }) => (
-          <li key={path}>
-            node {path} {bareName(type)} <b>failure</b>, as in the tick before
+        {again && (
+          <li>
+            node {failed.path} {bareName(failed.type)} <b>failure</b>, as in the tick before
           </li>
-        ))}
+        )}
       </ol>
-      {!happened.length && !again.length && <p>No node changed.</p>}
+      {!wasEdited && !happened.length && !again && <p>No node changed.</p>}
     </section>
   );
 }
 
-export const Ticks = memo(({ record, index, goTo, manifests, types }: Steps & { manifests: Manifests; types: Types }) => {
+function wordsFor({ failed, happened }: Moment, running: NodeDefinition[], isLast: boolean) {
+  if (failed) return "It failed at:";
+  if (isLast) {
+    const why = happened.filter(({ path }) => !path).map(({ what }) => what);
+    return ["No node failed the mission", ...why].join(": ");
+  }
+  return running.length ? "Running then:" : "No behavior was running.";
+}
+
+type Shown = Steps & { manifests: Manifests; types: Types };
+
+export const Ticks = memo(({ record, index, goTo, manifests, types }: Shown) => {
   const moment = useMemo(() => momentAt(record, index, manifests, types), [record, index, manifests, types]);
-  const { beforeFailureMs, root, statuses, reached, failed, happened, readings } = moment;
+  const { beforeFailureMs, root, statuses, reached, failed, readings } = moment;
   const last = record.ticks.length - 1;
   const when = index === last ? "The tick in which it failed" : `${seconds(beforeFailureMs)} before the failure`;
   const running = runningLeaves(root, statuses);
@@ -76,7 +84,8 @@ export const Ticks = memo(({ record, index, goTo, manifests, types }: Steps & { 
     <>
       <div className="ticks">
         <p>
-          <b>{when}</b>, of the last {seconds(record.ticks[0]!.beforeFailureMs)}
+          <b>{when}</b>
+          {last > 0 ? `, of the last ${seconds(record.ticks[0]!.beforeFailureMs)}` : ", the only one of the record"}
         </p>
         <StepButtons record={record} index={index} goTo={goTo} when={when} />
       </div>
@@ -88,14 +97,14 @@ export const Ticks = memo(({ record, index, goTo, manifests, types }: Steps & { 
             types={types}
             statuses={statuses}
             reached={reached}
-            marked={failed.length ? failed : running}
-            words={failed.length ? "It failed at:" : running.length ? "Running then:" : "No behavior was running."}
+            marked={failed ? [failed] : running}
+            words={wordsFor(moment, running, index === last)}
           />
           <p className="legend">
             A filled node was running after this tick. A pale one was not reached in it, so its result is older.
           </p>
         </div>
-        <Happened happened={happened} failed={failed} isFirst={index === 0} />
+        <Happened moment={moment} isFirst={index === 0} />
       </div>
       <KeyTable rows={readings} types={types} isOld={false} />
     </>
@@ -123,13 +132,15 @@ export function LookBackView({ lookBack, types, leave }: { lookBack: LookBack; t
         </p>
       )}
       {record && (
-        <Ticks
-          record={record}
-          index={Math.max(0, record.ticks.length - 1 - ticksBeforeLast)}
-          goTo={goTo}
-          manifests={manifests}
-          types={types}
-        />
+        <Drawn key={String(record.failedAtNs)}>
+          <Ticks
+            record={record}
+            index={Math.max(0, record.ticks.length - 1 - ticksBeforeLast)}
+            goTo={goTo}
+            manifests={manifests}
+            types={types}
+          />
+        </Drawn>
       )}
     </section>
   );

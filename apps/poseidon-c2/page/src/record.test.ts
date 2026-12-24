@@ -13,7 +13,7 @@ import {
   type RecordedTickSchema,
   ResultCode,
 } from "./generated/poseidon/triton/v1/triton_pb";
-import { LookBack, momentAt, whyItFailed } from "./record";
+import { LookBack, momentAt, nodeThatFailed, ticksWithAChange } from "./record";
 
 type Definition = MessageInitShape<typeof NodeDefinitionSchema>;
 type Change = MessageInitShape<typeof RecordedChangeSchema>;
@@ -122,26 +122,57 @@ test("each tick has the tree that flew in it, and an edit and a fault are told",
   ];
   expect(momentOf(ticks, 0).root.children).toHaveLength(1);
   expect(momentOf(ticks).root.children).toHaveLength(0);
-  expect(momentOf(ticks).happened.map(({ what }) => what)).toEqual(["the mission was edited", "fault: too deep"]);
+  expect(momentOf(ticks)).toMatchObject({ wasEdited: true, happened: [{ what: "fault: too deep" }] });
+  expect(momentOf(ticks, 0).wasEdited).toBe(false);
 });
 
-test("why it failed is the lowest node that failed, not one whose failure was let pass", () => {
+test("a node that an edit took out keeps its name, and one that was stopped shows no ports", () => {
+  const ticks: Tick[] = [
+    { root: tree(isAbove), visited: new Uint8Array([0b11]) },
+    { root: tree(), visited: new Uint8Array([1]), changes: [became("2", NodeStatus.IDLE)] },
+  ];
+  expect(momentOf(ticks).happened).toEqual([{ path: "2", name: "IsAbove", what: "idle", ports: "" }]);
+  const stopped = [ticks[0]!, { changes: [became("2", NodeStatus.IDLE)] }];
+  expect(momentOf(stopped).happened[0]!.ports).toBe("");
+});
+
+test("the node that failed the mission is the last child that failed, from the root down, as the Core has it", () => {
   const root = create(NodeDefinitionSchema, {
     path: "1",
     children: [
       { path: "2", children: [{ path: "3" }] },
-      { path: "4", children: [{ path: "5" }] },
+      { path: "4", children: [{ path: "5" }, { path: "6" }] },
     ],
   });
-  const why = (...failed: string[]) => whyItFailed(root, (path) => failed.includes(path)).map(({ path }) => path);
-  expect(why("1", "3", "4")).toEqual(["4"]);
-  expect(why("1", "4", "5")).toEqual(["5"]);
-  expect(why("3")).toEqual([]);
+  const lowest = (...failed: string[]) => nodeThatFailed(root, (path) => failed.includes(path))?.path;
+  expect(lowest("1", "3", "4")).toBe("4");
+  expect(lowest("1", "2", "3", "4", "5", "6")).toBe("6");
+  expect(lowest("3")).toBeUndefined();
 });
 
-let asked: number[] = [];
+test("a failure of an earlier tick is not why the mission failed", () => {
+  const ticks: Tick[] = [
+    { root: tree(isAbove, { ...isAbove, path: "3" }), visited: new Uint8Array([0b111]), changes: [became("3", FAILURE)] },
+    { visited: new Uint8Array([0b011]), changes: [became("2", FAILURE), became("1", FAILURE)] },
+  ];
+  expect(momentOf(ticks).failed?.path).toBe("2");
+});
+
+test("a tick has a change when a node or the tree changed in it, not when a key did", () => {
+  const ticks: Tick[] = [
+    {},
+    { changes: [wrote("example.level", 1)] },
+    { changes: [became("1", RUNNING)] },
+    { root: tree() },
+  ];
+  expect(ticksWithAChange(create(GetFailureReplySchema, { ticks }))).toEqual([0, 2, 3]);
+});
+
+let asked: number[];
+let lookBack: LookBack;
 function answer(ticksOf: (lastTicks: number) => MessageInitShape<typeof GetFailureReplySchema>, msPerTick = 0) {
   asked = [];
+  lookBack = new LookBack("some-id", () => {});
   vi.useFakeTimers();
   vi.stubGlobal("navigator", { locks: { request: (_: string, ask: () => unknown) => ask() } });
   vi.stubGlobal("fetch", async (url: string, { body }: { body: Uint8Array }) => {
@@ -160,7 +191,6 @@ afterEach(() => {
 
 test("the end of the record comes first, and then all of it", async () => {
   answer((lastTicks) => kept(Math.min(lastTicks, 600)));
-  const lookBack = new LookBack("some-id", () => {});
   await lookBack.ask();
   expect(asked).toEqual([10, 40, 160, 640]);
   expect(lookBack).toMatchObject({ isAsking: false, trouble: "" });
@@ -168,7 +198,6 @@ test("the end of the record comes first, and then all of it", async () => {
 
 test("over a slow link no more is asked for than comes in time, and what came stays", async () => {
   answer(kept, 50);
-  const lookBack = new LookBack("some-id", () => {});
   await lookBack.ask();
   expect(asked).toEqual([10, 40]);
   expect(lookBack.record?.ticks).toHaveLength(40);
@@ -178,8 +207,23 @@ test("over a slow link no more is asked for than comes in time, and what came st
 test("a record too large for one reply is shown as far as it fits", async () => {
   const tooLarge = { header: { code: ResultCode.UNSUPPORTED, message: "ask for fewer" } };
   answer((lastTicks) => (lastTicks > 100 ? tooLarge : kept(lastTicks)));
-  const lookBack = new LookBack("some-id", () => {});
   await lookBack.ask();
   expect(lookBack.record?.ticks).toHaveLength(40);
   expect(lookBack.trouble).toBe("ask for fewer");
+});
+
+test("once it is left, no more of the record is asked for", async () => {
+  answer((lastTicks) => {
+    lookBack.leave();
+    return kept(lastTicks);
+  });
+  await lookBack.ask();
+  expect(asked).toEqual([10]);
+});
+
+test("the record that is looked at is not replaced by that of a newer failure", async () => {
+  answer((lastTicks) => ({ ...kept(lastTicks), failedAtNs: BigInt(lastTicks) }));
+  await lookBack.ask();
+  expect(lookBack.record?.failedAtNs).toBe(10n);
+  expect(lookBack.trouble).toContain("another mission has failed since");
 });

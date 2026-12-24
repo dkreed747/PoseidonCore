@@ -1,4 +1,4 @@
-import { Component, type ReactNode } from "react";
+import { Drawn } from "./drawn";
 import { Lease, MissionState } from "./generated/poseidon/triton/v1/triton_pb";
 import { KeyTable } from "./key-table";
 import { LookBackView } from "./look-back";
@@ -55,7 +55,7 @@ function Notices({ robot }: { robot: Robot }) {
       )}
       {robot.restartedAt && <p>The Core restarted at {clock(robot.restartedAt)}.</p>}
       {restartNote && <p>{restartNote}</p>}
-      {robot.summary && !robot.lookBack && (
+      {robot.summary && (
         <p>
           <button onClick={() => void robot.lookBackAtFailure()}>Look back at the last failure</button>
         </p>
@@ -121,15 +121,6 @@ function Values({ robot }: { robot: Robot }) {
     ageMs: writtenAt === undefined ? undefined : now - writtenAt,
   }));
   return <KeyTable rows={rows} types={robot.types} isOld={robot.silent} />;
-}
-
-export class Drawn extends Component<{ children: ReactNode }, { trouble?: string }> {
-  override state: { trouble?: string } = {};
-  static getDerivedStateFromError = (error: unknown) => ({ trouble: String(error) });
-  override render() {
-    if (this.state.trouble === undefined) return this.props.children;
-    return <p className="alarm empty">What this robot says cannot be shown: {this.state.trouble}. Stop still works.</p>;
-  }
 }
 
 export function Panel({ robot, connected }: { robot: Robot; connected: boolean }) {

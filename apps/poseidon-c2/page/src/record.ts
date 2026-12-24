@@ -9,6 +9,8 @@ import {
   NodeKind,
   NodeStatus,
   PortDirection,
+  type RecordedChange,
+  type RecordedTick,
   type Value,
 } from "./generated/poseidon/triton/v1/triton_pb";
 import { inTurn, newId, read, readWaitsSeconds, reason, send } from "./triton";
@@ -23,6 +25,7 @@ export class LookBack {
   isAsking = true;
   trouble = "";
   ticksBeforeLast = 0;
+  private isLeft = false;
 
   constructor(
     private readonly robot: string,
@@ -33,8 +36,9 @@ export class LookBack {
     try {
       const { nodes } = await read(this.robot, ListNodesRequestSchema, ListNodesReplySchema);
       this.manifests = new Map(nodes.map((node) => [node.type, node]));
-      for (let lastTicks = ticksAskedFirst; ; lastTicks *= timesAsMany) {
+      for (let lastTicks = ticksAskedFirst; !this.isLeft; lastTicks *= timesAsMany) {
         const { record, seconds } = await this.askFor(lastTicks);
+        if (this.record && this.record.failedAtNs !== record.failedAtNs) throw new Error("another mission has failed since");
         this.record = record;
         this.changed();
         if (record.ticks.length < lastTicks) break;
@@ -46,6 +50,10 @@ export class LookBack {
       this.isAsking = false;
       this.changed();
     }
+  }
+
+  leave() {
+    this.isLeft = true;
   }
 
   readonly goTo = (ticksBeforeLast: number) => {
@@ -73,31 +81,73 @@ type Told = { value?: Value; ageAtFailureMs?: number };
 type Happening = { path: string; name: string; what: string; ports: string };
 export type Moment = ReturnType<typeof momentAt>;
 
-function depthFirst(node: NodeDefinition): NodeDefinition[] {
-  return [node, ...node.children.flatMap(depthFirst)];
+const depthFirst = (node: NodeDefinition): NodeDefinition[] => [node, ...node.children.flatMap(depthFirst)];
+
+export function nodeThatFailed(root: NodeDefinition, hasFailed: (path: string) => boolean) {
+  let lowest: NodeDefinition | undefined;
+  for (let next = [root].find(({ path }) => hasFailed(path)); next; ) {
+    lowest = next;
+    next = lowest.children.findLast(({ path }) => hasFailed(path));
+  }
+  return lowest;
 }
 
-const isSet = (bits: Uint8Array, place: number) => ((bits[place >> 3] ?? 0) >> (place & 7)) & 1;
+export const ticksWithAChange = ({ ticks }: GetFailureReply) =>
+  ticks.flatMap(({ root, changes }, i) =>
+    i === 0 || root || changes.some(({ change }) => change.case !== "value") ? [i] : [],
+  );
 
-export function whyItFailed(node: NodeDefinition, hasFailed: (path: string) => boolean): NodeDefinition[] {
-  if (!hasFailed(node.path)) return [];
-  const below = node.children.flatMap((child) => whyItFailed(child, hasFailed));
-  return below.length ? below : [node];
+class Replay {
+  readonly told = new Map<string, Told>();
+  readonly statuses = new Map<string, NodeStatus>();
+  readonly names = new Map<string, string>();
+  root?: NodeDefinition;
+  nodes = new Map<string, NodeDefinition>();
+  private visited: Uint8Array = new Uint8Array();
+  private beforeFailureMs = 0n;
+
+  begin({ root, visited, beforeFailureMs }: RecordedTick) {
+    this.beforeFailureMs = beforeFailureMs;
+    if (root) {
+      this.root = root;
+      this.nodes = new Map(depthFirst(root).map((node) => [node.path, node]));
+      for (const { path, type } of this.nodes.values()) this.names.set(path, bareName(type));
+    }
+    this.visited = visited ?? this.visited;
+  }
+
+  reached(): ReadonlySet<string> {
+    return new Set([...this.nodes.keys()].filter((_, i) => ((this.visited[i >> 3] ?? 0) >> (i & 7)) & 1));
+  }
+
+  take({ change }: RecordedChange) {
+    if (change.case === "node") this.statuses.set(change.value.node, change.value.status);
+    if (change.case !== "value") return;
+    const { key, value, ageMs } = change.value;
+    const ageAtFailureMs = ageMs === undefined ? undefined : Number(ageMs + this.beforeFailureMs);
+    this.told.set(key, { value, ageAtFailureMs });
+  }
+
+  readings(specs: KeySpec[]) {
+    return specs
+      .filter(({ name }) => this.told.has(name))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((spec) => {
+        const { value, ageAtFailureMs } = this.told.get(spec.name)!;
+        const ageMs =
+          ageAtFailureMs === undefined ? undefined : Math.max(0, ageAtFailureMs - Number(this.beforeFailureMs));
+        return { spec, value, ageMs };
+      });
+  }
 }
 
 export function momentAt({ ticks, keys }: GetFailureReply, index: number, manifests: Manifests, types: Types) {
+  const replay = new Replay();
+  for (const tick of ticks.slice(0, index)) {
+    replay.begin(tick);
+    for (const change of tick.changes) replay.take(change);
+  }
   const specs = new Map(keys.map((spec) => [spec.name, spec]));
-  const told = new Map<string, Told>();
-  const statuses = new Map<string, NodeStatus>();
-  const beforeFailureMs = Number(ticks[index]!.beforeFailureMs);
-  let root = ticks[0]!.root!;
-  let nodes: NodeDefinition[] = [];
-  let places = new Map<string, number>();
-  let visited = new Uint8Array();
-  let happened: Happening[] = [];
-
-  const ageOf = ({ ageAtFailureMs }: Told) =>
-    ageAtFailureMs === undefined ? undefined : Math.max(0, ageAtFailureMs - beforeFailureMs);
 
   function heldBy(node: NodeDefinition) {
     const manifest = manifests.get(bareName(node.type));
@@ -108,52 +158,43 @@ export function momentAt({ ticks, keys }: GetFailureReply, index: number, manife
     const written = new Set(node.ports.flatMap(({ port, to }) => (outputs.has(port) ? [to.value] : [])));
     return portsText(node, manifests, types, (key, port) => {
       if (written.has(key) && !outputs.has(port)) return `not known, the node writes it too ($${key})`;
-      const last = told.get(key);
-      const ageMs = last && ageOf(last);
-      const text = last?.value ? toText(last.value, specs.get(key)?.type, types) : "no value";
+      const spec = specs.get(key);
+      const { value, ageMs } = (spec && replay.readings([spec])[0]) ?? {};
+      const text = value ? toText(value, spec?.type, types) : "no value";
       return `${text} ($${key}${ageMs ? `, ${age(ageMs)} old` : ""})`;
     });
   }
 
-  for (const [i, tick] of ticks.slice(0, index + 1).entries()) {
-    happened = [];
-    if (tick.root) {
-      root = tick.root;
-      nodes = depthFirst(root);
-      places = new Map(nodes.map(({ path }, place) => [path, place]));
-      if (i > 0) happened.push({ path: "", name: "", what: "the mission was edited", ports: "" });
-    }
-    visited = tick.visited ? Uint8Array.from(tick.visited) : visited;
-    for (const { change } of tick.changes) {
-      if (change.case === "value") {
-        const { key, value, ageMs } = change.value;
-        const ageAtFailureMs = ageMs === undefined ? undefined : Number(ageMs + tick.beforeFailureMs);
-        told.set(key, { value, ageAtFailureMs });
-        continue;
-      }
-      if (change.case === "node") statuses.set(change.value.node, change.value.status);
-      if (i < index || !change.case) continue;
-      const path = change.value.node;
-      const place = places.get(path) ?? -1;
-      const node = nodes[place];
-      const name = node ? bareName(node.type) : "";
-      if (change.case === "fault") {
-        happened.push({ path, name, what: `fault: ${change.value.description}`, ports: "" });
-      } else if (i > 0 || isSet(visited, place)) {
-        const { status } = change.value;
-        const ports = node && status !== NodeStatus.IDLE ? heldBy(node) : "";
-        happened.push({ path, name, what: statusWord(status), ports });
-      }
+  const tick = ticks[index]!;
+  const happened: Happening[] = [];
+  replay.begin(tick);
+  const reached = replay.reached();
+  for (const one of tick.changes) {
+    replay.take(one);
+    const { change } = one;
+    if (change.case !== "node" && change.case !== "fault") continue;
+    const path = change.value.node;
+    const name = replay.names.get(path) ?? "";
+    if (change.case === "fault") {
+      const { description } = change.value;
+      happened.push({ path, name, what: path ? `fault: ${description}` : description, ports: "" });
+    } else if (index > 0 || reached.has(path)) {
+      const { status } = change.value;
+      const node = status === NodeStatus.IDLE ? undefined : replay.nodes.get(path);
+      happened.push({ path, name, what: statusWord(status), ports: node ? heldBy(node) : "" });
     }
   }
 
-  const reached: ReadonlySet<string> = new Set(nodes.filter((_, i) => isSet(visited, i)).map(({ path }) => path));
-  const failed = whyItFailed(root, (path) => reached.has(path) && statuses.get(path) === NodeStatus.FAILURE);
-  const readings = [...told].map(([key, last]): { spec: KeySpec; value?: Value; ageMs?: number } => ({
-    spec: specs.get(key)!,
-    value: last.value,
-    ageMs: ageOf(last),
-  }));
-  readings.sort((a, b) => a.spec.name.localeCompare(b.spec.name));
-  return { beforeFailureMs, root, statuses, reached, failed, happened, readings };
+  const { statuses } = replay;
+  const root = replay.root!;
+  return {
+    beforeFailureMs: tick.beforeFailureMs,
+    root,
+    statuses,
+    reached,
+    failed: nodeThatFailed(root, (path) => reached.has(path) && statuses.get(path) === NodeStatus.FAILURE),
+    wasEdited: index > 0 && !!tick.root,
+    happened,
+    readings: replay.readings(keys),
+  };
 }
