@@ -1356,11 +1356,13 @@ TEST_F(ApiTest, RefusesToSaveWithoutAFolder) {
 }
 
 const std::string kRecord = API_DIR "/state/interrupted";
+const std::string kDraft = API_DIR "/state/saving.new";
 struct RestartTest : ApiTest {
   explicit RestartTest(const std::string& platform = "restart.yaml")
       : ApiTest{fresh(platform)}, site{.dir = API_DIR, .plugins = PLUGINS, .platform = platform} {}
   static Site fresh(const std::string& platform) {
     std::filesystem::remove(kRecord);
+    std::filesystem::remove(kDraft);
     std::filesystem::remove_all(API_DIR "/state/names");
     std::filesystem::remove_all(API_DIR "/state/revisions");
     return {.dir = API_DIR, .plugins = PLUGINS, .platform = platform};
@@ -1512,7 +1514,6 @@ class HungDisk {
   }
 
  private:
-  inline static const std::string kDraft = API_DIR "/state/saving.new";
   inline static const std::string kPipe = API_DIR "/state/pipe";
   std::ifstream reader_;
   std::fstream freed_;
@@ -1546,13 +1547,12 @@ TEST_F(RestartTest, FliesTheFallbackTreeWhileTheDiskHangs) {
 
 TEST_F(RestartTest, FliesTheFallbackTreeAtEachRestartWhileTheDiskRefusesTheCount) {
   fly();
-  const std::string draft = API_DIR "/state/saving.new";
-  std::filesystem::create_directory(draft);
+  std::filesystem::create_directory(kDraft);
   EXPECT_TRUE(restart(core).fallback_active());
   EXPECT_EQ(note(), kUncounted);
   EXPECT_TRUE(restart(*next_core).fallback_active());
   EXPECT_EQ(recorded(), "0 " + newest("route"));
-  std::filesystem::remove(draft);
+  std::filesystem::remove(kDraft);
   const std::string counted = "0 " + newest("route") + " fallback";
   state_where([&counted](const msg::Summary&) { return recorded() == counted; });
   EXPECT_EQ(recorded(), counted);
@@ -1892,6 +1892,23 @@ TEST_F(RestartTest, StaysIdleWhenTheCoreKeepsRestarting) {
   EXPECT_EQ(note(), "");
   EXPECT_TRUE(goes_on(restart(*next_core)));
   EXPECT_EQ(note(), kGoesOn);
+}
+
+struct UnwritableTest : ApiTest {
+  UnwritableTest() : ApiTest{unwritable()} {}
+  static Site unwritable() {
+    Site site = RestartTest::fresh("restart.yaml");
+    std::filesystem::create_directory(kDraft);
+    return site;
+  }
+  void TearDown() override { std::filesystem::remove(kDraft); }
+};
+
+TEST_F(UnwritableTest, ACoreThatCannotWriteItsStateFolderSaysSoAtTheStart) {
+  const auto seen = state_where([](const msg::Summary& last) { return last.fault_count() > 0; });
+  EXPECT_EQ(seen.fault_count(), 1);
+  EXPECT_EQ(seen.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);
 }
 
 TEST_F(IdleRestartTest, WaitsForACommandAfterARestartWhenToldTo) {

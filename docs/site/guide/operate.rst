@@ -294,7 +294,12 @@ it had failed, or, as it was before, if you had edited it live.
 .. warning::
 
    A vehicle that lost power at sea goes on with its mission when it is next switched on, also on deck.
-   Before you switch it on there, set ``restart: idle`` in the platform file or delete that file.
+   Take the power off its propulsion or put the autopilot in manual. Then switch it on, and run
+   ``poseidon stop`` before you give the propulsion back.
+
+   With ``restart: idle`` in the platform file, set before the vehicle goes to sea, it waits for you on
+   deck. It also waits at sea: after a crash in flight neither the mission nor the fallback tree flies,
+   and nothing brings the vehicle home.
 
 The tree first waits for the telemetry that it reads, 10 s at most, and ``state`` says for what.
 ``poseidon stop`` ends the wait and the flight.
@@ -315,6 +320,8 @@ It says                                Do
 =====================================  =================================================================
 ``The Core stays idle``                Read above it in the log what ended the Core before. Then start a
                                        mission
+``cannot write in the 'state' ...``    The disk is full, read-only or slow. See to it before you fly.
+                                       ``poseidon state`` counts this as a fault
 ``cannot read first.yaml``             Hand the file over: ``save /dev/stdin < first.yaml``
 ``no Core answers at ...``             Start the Core. If it cannot start, Docker keeps trying, and its
                                        log says why
