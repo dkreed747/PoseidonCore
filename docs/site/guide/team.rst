@@ -149,6 +149,8 @@ Fly the three of them, a Core each. It takes about three minutes, and draws ``de
    export DEMO_UID=$(id -u)
    docker compose -f demo/compose.yaml run --rm --build scout-and-tag
 
+The same missions fly in HoloOcean with ``demo/scout-and-tag/holoocean/fly.sh``. Only the platform files differ.
+
 - Both chase with one subtree, ``ChaseContact``: see *Going after a contact* in :doc:`ports`.
 - **A scout stays with the contact**, as its chase is done only after a million ``seconds`` near it. It stops driving
   once it is within ``radius``, until the vessel has moved on.

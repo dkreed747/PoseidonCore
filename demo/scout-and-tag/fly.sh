@@ -22,6 +22,7 @@ scouts=(scout1 scout2)
 robots=("${scouts[@]}" chaser)
 rm -f "$out"/scout*.csv "$out"/scout*.log "$out"/chaser.csv "$out"/chaser.log "$out/track.png"
 cp ./*.yaml ../fallback.yaml "$run"
+[ -z "${PLATFORMS:-}" ] || cp "$PLATFORMS"/*.yaml "$run"
 sed -i "s|starts: .*|starts: $(date -u +%FT%TZ)|; s|medium: [^,]*|medium: $run/rf|" "$run"/*.yaml
 scouting="scouting: { multicast: { enabled: false }, gossip: { autoconnect: [] } }"
 endpoints=()

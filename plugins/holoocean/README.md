@@ -50,6 +50,24 @@ demo then looks different, because its areas are tight for a vehicle that needs 
 - The loiter flies 13 to 20 m from its center and not 12, and reports one fault: `the vehicle cannot turn
   tight enough for this circle in this current: make it wider`.
 
+### Scout and tag
+
+Two surface vessels search for a wandering target, and a torpedo goes after their reports and tags it: the
+[demo](../../README.md#scout-and-tag) of the simulator with the same missions, in one HoloOcean world. After steps 1
+and 3 above, with HoloOcean's Python on the `PATH` or named by `PYTHON`:
+
+```sh
+demo/scout-and-tag/holoocean/fly.sh
+```
+
+It builds the demo's image, opens the world, flies a Core for each vehicle, and closes the world when the chaser is
+home, after two to four minutes. The picture is `demo/out/scout-and-tag/track.png`. Type `stop` there to stop the
+vehicles. That ends the flight, so the world closes too. The three Cores run in one container, and share values over
+the simulator's fast link.
+
+Nothing keeps the vehicles apart. Both scouts may follow the target at once, and on the stand-in ocean they then
+came within 2 m of each other in 5 of 16 flights (#587). This has not flown in HoloOcean yet.
+
 For a target to look for, add it to any of these world files, and a `detector_range` to each vehicle that
 is to see it:
 
@@ -66,6 +84,9 @@ the Core reports, use `watch detector.contact` where step 6 has `take`. It shows
 range. A Core reports a contact only with a `geo_origin` in its platform file:
 `deploy/config/holoocean.yaml` and `holoocean-surface.yaml` have one, the same in both.
 
+With `--fly <command>` at the end of step 2, the bridge runs that command once the world is open, closes the world
+when it ends, and exits as it did.
+
 To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second, and
 the target's. It does not say which behavior ran, so `demo/plot.py` cannot draw it.
 
@@ -81,6 +102,10 @@ the bridge's `host` (`host.docker.internal`, the machine outside the container) 
 `{ latitude: 43.07, longitude: -70.71 }`. Without it there is no `nav.geo_position`, and no
 `detector.contact`: the Core says so when a target comes in range. Give every Core
 in one world the same one.
+
+A vehicle that counts its positions from a zero of its own, such as where it starts, has a `local_origin`: that zero in
+the world, such as `{ north: 51, east: -45 }`. `nav.position` is then metres from there, and `geo_origin` stays the
+world's.
 
 The world's are in the bridge's JSON file. Positions there are lists, `[north, east, depth]`: the bridge is Python and reads no Forge type.
 

@@ -18,7 +18,7 @@ services:
         [ ! -f out/track.csv ] || python3 plot.py out/track.csv.yaml out/track.csv out/track.png ${PLATFORM:-platform.yaml}
         exit $$flown
 
-  scout-and-tag:
+  scout-and-tag: &team
     <<: *demo
     profiles: [team]
     init: true
@@ -27,3 +27,12 @@ services:
         scout-and-tag/fly.sh out/scout-and-tag && flown=0 || flown=$$?
         [ ! -f out/scout-and-tag/chaser.csv ] || python3 scout-and-tag/plot.py out/scout-and-tag
         exit $$flown
+
+  scout-and-tag-holoocean:
+    <<: *team
+    environment:
+      PLATFORMS: holoocean
+    volumes:
+      - .:/demo
+      - ../deploy/plugins:/opt/poseidon/lib/poseidon/plugins/extra:ro
+      - ../deploy/surface:/opt/poseidon/lib/poseidon/surface/extra:ro

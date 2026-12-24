@@ -541,6 +541,7 @@ simulated radio, and one target. The missions, and the command that flies them, 
 - **The missions name no robot and no link.** For another scout, copy `scout1.yaml` to `scout3.yaml`, give it an
   `id`, `name`, `number`, `state` and `geo_origin` of its own, and add it to `scouts` in `fly.sh`. Another link
   changes only `links`.
+- `holoocean/` beside them has the platform files and the world for the same missions in HoloOcean.
 - `fly.sh` serves the Cores, flies them with the CLI and records a track of each robot. It takes copies of the
   platform files, with `starts` set to now and a `medium` of its own.
 - The chaser has a detector too, and its mission does not read it. It is how the test knows where the target
