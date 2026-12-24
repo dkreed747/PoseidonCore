@@ -40,7 +40,7 @@ command is ADR 0003, where a principal's role is another thing.
 | # | Question | Decision |
 | --- | --- | --- |
 | 8 | A place in a mission | **D** Latitude and longitude in degrees, or metres from the robot's zero: most missions are planned in degrees, and some behaviors are local by nature. A behavior takes what it needs, so `ToLocal`, the converting node that the page had, is not built. There are two simple behaviors for it, a global and a local one: ADR 0016 row 6c |
-| 9 | How deep | **D** A mission gives a depth or a height above the seabed, both in metres. The height is a key of its own, `nav.altitude`. `nav.depth` stays, and a contact has no depth yet |
+| 9 | How deep | **D** A mission gives a depth or a height above the seabed, both in metres. The height is a key of its own, `nav.altitude`. `nav.depth` stays. How a mission writes the two: ADR 0016 row 6f. A contact has no depth yet |
 | 10 | Headings and yaw | **D** Radians, clockwise from true north, in missions, keys and plugins. The keys get new names, so that an older plugin is refused and not misread |
 | 11 | The yaw of a waypoint | **D** The way the vehicle faces on arrival. It drives there as it likes and then turns. One that cannot turn on the spot refuses a yaw, until it can line up on the way |
 | 12 | GPS corrects a vehicle that drifted | **D** Its local and its geo position jump together. The zero never moves while the Core runs |

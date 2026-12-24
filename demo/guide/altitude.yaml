@@ -1,0 +1,10 @@
+# Drives at a height above the seabed, then circles nearer to it for a minute.
+poseidon: 1
+tree: altitude
+root:
+  type: Sequence
+  children:
+    - type: LocalMoveToWaypoint
+      ports: { target: { north: 40, east: 0 }, level: { altitude: 20 }, speed: 1.5 }
+    - type: LoiterFor
+      ports: { center: { north: 40, east: 0 }, level: { altitude: 5 }, seconds: 60 }

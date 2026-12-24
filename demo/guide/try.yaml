@@ -8,6 +8,6 @@ root:
       ports: { seconds: 40 }
       children:
         - type: LocalMoveToWaypoint
-          ports: { target: { north: 200, east: 0 }, depth: 3 }
+          ports: { target: { north: 200, east: 0 }, level: { depth: 3 } }
     - type: LocalMoveToWaypoint
-      ports: { target: { north: 20, east: 20 }, depth: 3 }
+      ports: { target: { north: 20, east: 20 }, level: { depth: 3 } }
