@@ -74,13 +74,23 @@ std::string missing(NodeDef& root, const std::string& path) {
                     "which uses it",
                     path, tree_name(user->type), outer);
 }
+void add_used(Library& used, const NodeDef& node, const Library& files) {
+  if (const auto file = files.find(node.type); file != files.end()) {
+    used.insert(*file);
+  }
+  for (const NodeDef& child : node.children) {
+    add_used(used, child, files);
+  }
+}
 }  // namespace
 
 Trees::Trees(const Registry& registry, MissionLibrary& library, const TreeDef& fallback,
              const Library& hand_written)
     : registry_{&registry}, library_{&library}, nodes_{registry, library} {
   if (!fallback.root.type.empty()) {
-    const MissionLibrary files{registry, hand_written};
+    Library used;
+    add_used(used, fallback.root, hand_written);
+    const MissionLibrary files{registry, used};
     fallback_.emplace().set_name(fallback.name);
     Nodes{registry, files}.show(*fallback_->mutable_root(), fallback.root);
   }

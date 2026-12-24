@@ -910,9 +910,16 @@ struct Flown {
     const std::tuple tree{now.boot(), fallback, now.library_id(), now.revision()};
     if (typed != tree) {
       types.clear();
-      add_types(get(cli, fallback ? fallback_tree() : mission_tree(now.library_id())).root(), "",
-                types);
-      typed = tree;
+      try {
+        add_types(get(cli, fallback ? fallback_tree() : mission_tree(now.library_id())).root(), "",
+                  types);
+        typed = tree;
+        untyped.clear();
+      } catch (const std::runtime_error& error) {
+        if (std::exchange(untyped, error.what()) != error.what()) {
+          std::cerr << "poseidon: the track has no types of behaviors: " << error.what() << '\n';
+        }
+      }
     }
     if (const std::string& node = now.active_node(); !node.empty()) {
       const auto type = types.find(node);
@@ -929,6 +936,7 @@ struct Flown {
   std::optional<std::tuple<std::uint32_t, bool, std::uint32_t, std::uint32_t>> typed;
   Types types;
   std::string behavior = ",,";
+  std::string untyped;
 };
 
 void take_all(const Client::Feed& feed, Flown& flown) {
