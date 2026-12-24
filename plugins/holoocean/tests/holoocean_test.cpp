@@ -354,7 +354,7 @@ TEST_F(SoundTest, SpeaksOnlyInItsTurnAndHandsOnWhatItHears) {
 }
 
 TEST_F(SoundTest, SaysOnceThatNoModemAnswersAndTriesAgain) {
-  for (Settings settings : {bridge.settings(), Settings{{"host", "no.such.host.invalid"}}}) {
+  for (const Settings& settings : {bridge.settings(), Settings{{"host", "no.such.host.invalid"}}}) {
     testing::internal::CaptureStderr();
     {
       const auto link = join(settings);
