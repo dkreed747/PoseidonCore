@@ -1522,13 +1522,22 @@ TEST_F(RestartTest, WaitsWithAMissionThatLastFlewLongAgo) {
   EXPECT_EQ(back.state(), msg::MISSION_STATE_IDLE);
   EXPECT_FALSE(back.fallback_active());
   EXPECT_EQ(note(),
-            "a restart of the Core interrupted mission 'route': it last flew over 47 min ago, and "
+            "a restart of the Core interrupted mission 'route': it was last seen flying over 47 "
+            "min ago, and "
             "after 5 min nothing flies by itself. The Core stays idle. Start a mission to fly "
             "again");
   EXPECT_FALSE(goes_on(restart(*next_core)));
   EXPECT_EQ(note(), kStillIdle);
   EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);
   EXPECT_TRUE(goes_on(restart(*next_core)));
+}
+
+TEST_F(RestartTest, SaysInHoursOrDaysThatAMissionLastFlewVeryLongAgo) {
+  for (const auto& [hours, words] : {std::pair{3, "over 3 h ago"}, {49, "over 2 days ago"}}) {
+    std::ofstream{kRecord} << "0 route\n" << seconds_ago(hours * 3600).text() << '\n';
+    restart(next_core ? *next_core : core);
+    EXPECT_TRUE(note().contains(words)) << note();
+  }
 }
 
 TEST_F(RestartTest, WaitsWithAFallbackTreeThatLastFlewLongAgo) {
@@ -1538,7 +1547,7 @@ TEST_F(RestartTest, WaitsWithAFallbackTreeThatLastFlewLongAgo) {
   const msg::Summary back = restart_having_last_flown(*next_core, seconds_ago(301));
   EXPECT_FALSE(back.fallback_active());
   EXPECT_EQ(back.state(), msg::MISSION_STATE_IDLE);
-  EXPECT_TRUE(note().contains("it last flew over 5 min ago")) << note();
+  EXPECT_TRUE(note().contains("it was last seen flying over 5 min ago")) << note();
 }
 
 TEST_F(RestartTest, WaitsWhenTheClockWentBackWhileTheComputerWasOff) {

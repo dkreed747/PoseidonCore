@@ -118,6 +118,7 @@ TEST_F(RestartRecordTest, SaysWhyThereIsNoProgressToGoOnFrom) {
   EXPECT_EQ(why_no_progress(), "no saved revision is what flew, as after a live edit");
   std::ofstream{file} << "nonsense\n";
   EXPECT_EQ(why_no_progress(), "the record is damaged");
+  EXPECT_EQ(why_no_age(), "the record is damaged");
 }
 
 TEST_F(RestartRecordTest, WritesNothingWhenNothingHasChanged) {

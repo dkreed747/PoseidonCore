@@ -2,13 +2,11 @@
 
 #include <chrono>
 #include <cstdint>
-#include <ctime>
 #include <expected>
 #include <format>
 #include <fstream>
 #include <optional>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -18,14 +16,11 @@ constexpr std::string_view kWord = "seen";
 }  // namespace
 
 Sighting Sighting::now() {
-  timespec uptime{};
-  if (clock_gettime(CLOCK_BOOTTIME, &uptime) != 0) {
-    throw std::runtime_error("cannot read how long this computer is up");
-  }
   const auto wall = std::chrono::system_clock::now().time_since_epoch();
   Sighting now{.wall_seconds = std::chrono::floor<std::chrono::seconds>(wall).count(),
-               .seconds_since_boot = uptime.tv_sec,
+               .seconds_since_boot = 0,
                .boot_id = {}};
+  std::ifstream{"/proc/uptime"} >> now.seconds_since_boot;
   std::ifstream{"/proc/sys/kernel/random/boot_id"} >> now.boot_id;
   return now;
 }

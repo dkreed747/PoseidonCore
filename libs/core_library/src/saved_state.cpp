@@ -114,14 +114,15 @@ void SavedState::read_interrupted() {
     key.resize(key.size() - kFallback.size());
   }
   const auto mission = left ? revision_of(key) : std::nullopt;
-  std::string noted;
-  std::getline(left, noted);
-  if (const auto seen = Sighting::from_text(noted)) {
+  std::string seen_line;
+  std::getline(left, seen_line);
+  if (const auto seen = Sighting::from_text(seen_line)) {
     interrupted_seconds_ago_ = seen->seconds_until(Sighting::now());
   }
   if (!mission || interrupted_.restarts < 0 || interrupted_.restarts > kLeftIdle) {
     interrupted_ = {.phase = Phase::Mission, .name = "unknown"};
     interrupted_progress_ = std::unexpected{"the record is damaged"};
+    interrupted_seconds_ago_ = std::unexpected{"the record is damaged"};
   } else {
     interrupted_.name = mission->name;
     interrupted_.hash = mission->hash;
@@ -153,8 +154,8 @@ void SavedState::keep(Mission flying, double uptime, std::shared_ptr<const Progr
     flying.restarts = 0;
   }
   const bool flies = !flying.name.empty() && flying.restarts != kLeftIdle;
-  const bool noted = !flies || uptime - noted_at_ < kNotedEverySeconds;
-  if (noted && flying == kept_mission_ && progress == kept_progress_) {
+  const bool up_to_date = !flies || uptime - noted_at_ < kNotedEverySeconds;
+  if (up_to_date && flying == kept_mission_ && progress == kept_progress_) {
     return;
   }
   noted_at_ = uptime;

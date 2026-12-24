@@ -528,13 +528,29 @@ std::string held_for(const std::vector<std::string>& telemetry) {
 
 constexpr std::int64_t kMostMinutesAgo = 5;
 
-std::string not_known_to_be_recent(const std::expected<std::int64_t, std::string>& seconds_ago) {
+std::string spelled_out(std::int64_t seconds) {
+  using std::chrono::days;
+  using std::chrono::hours;
+  using std::chrono::minutes;
+  const std::chrono::seconds time{seconds};
+  if (time >= days{2}) {
+    return std::format("{} days", floor<days>(time).count());
+  }
+  if (time >= hours{2}) {
+    return std::format("{} h", floor<hours>(time).count());
+  }
+  return std::format("{} min", floor<minutes>(time).count());
+}
+
+std::string too_long_ago(const std::expected<std::int64_t, std::string>& seconds_ago) {
   if (!seconds_ago) {
     return "how long ago cannot be known, as " + seconds_ago.error();
   }
   if (*seconds_ago > kMostMinutesAgo * 60) {
-    return std::format("it last flew over {} min ago, and after {} min nothing flies by itself",
-                       *seconds_ago / 60, kMostMinutesAgo);
+    return std::format(
+        "it was last seen flying over {} ago, and after {} min nothing flies by "
+        "itself",
+        spelled_out(*seconds_ago), kMostMinutesAgo);
   }
   return "";
 }
@@ -634,8 +650,7 @@ Mission recover(Restart restart, const SavedState& state,
   if (idle) {
     return restart.stay_idle(left, "the core setting 'restart' is idle");
   }
-  if (const std::string why = not_known_to_be_recent(state.interrupted_seconds_ago());
-      !why.empty()) {
+  if (const std::string why = too_long_ago(state.interrupted_seconds_ago()); !why.empty()) {
     return restart.stay_idle(left, why);
   }
   return left.phase == Phase::Mission ? restart.go_on(left, from) : restart.fall_back(left);
