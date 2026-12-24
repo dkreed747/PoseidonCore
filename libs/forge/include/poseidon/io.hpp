@@ -35,7 +35,8 @@ struct Key {
 // have no room for the key, and no longer than an old value is of use. A frame comes about every
 // 0.5 s by radio and every 10 s by sound, so 60 does for both. A node that wants a younger value
 // asks its port for the `sample`, which has the true age.
-// Of two robots that give one key different max ages, the shorter one counts.
+// Give a key the same one on each robot: the robot that sends stops at its own, and the one that
+// reads goes by its own.
 inline Key shared(Key key, double max_age_s) {
   key.shared_max_age_s = max_age_s;
   return key;
