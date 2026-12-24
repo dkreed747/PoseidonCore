@@ -16,7 +16,6 @@ from vehicle import KINDS, Setpoints, State
 
 WIRE_VERSION = "v3"
 TICKS = 30  # per second, of the world and of the autopilots
-MAX_CURRENT = 2.0  # m/s
 DEFAULT_KIND = "HoveringAUV"
 LOADS = ("hotel_w", "payload_w", "propulsion_w")
 BATTERY = ("battery", "battery_wh", *LOADS)  # a vehicle's settings, named as in the simulator
@@ -96,8 +95,7 @@ def check(world):
     need(isinstance(world, dict) and needed <= world.keys() <= needed | {"current"},
          "needs 'world', 'port', 'origin' and 'vehicles', and may have 'current', only these")
     current = world.get("current", [0, 0])
-    need(numbers(current, 2) and math.hypot(*current) <= MAX_CURRENT,
-         f"'current' must be [north, east], at most {MAX_CURRENT} m/s")
+    need(numbers(current, 2), "'current' must be [north, east]")
     need(isinstance(world["world"], str), "'world' must be a name")
     need(type(world["port"]) is int and 0 < world["port"] < 65536, "'port' must be 1 to 65535")
     need(numbers(world["origin"], 2), "'origin' must be [x, y]")
@@ -108,6 +106,9 @@ def check(world):
              f"{name} needs 'start': [north, east, depth]")
         need(settings.get("kind", DEFAULT_KIND) in (*KINDS,),
              f"{name}: 'kind' must be {' or '.join(KINDS)}")
+        kind = KINDS[settings.get("kind", DEFAULT_KIND)]
+        need(math.hypot(*current) <= kind.MAX_CURRENT,
+             f"{name}: a {kind.__name__} takes a 'current' of at most {kind.MAX_CURRENT} m/s")
         for key, value in settings.items():
             need(key in ("start", "kind", "yaw", *BATTERY), f"{name} has an unknown '{key}'")
             need(key in ("start", "kind") or numbers([value], 1),

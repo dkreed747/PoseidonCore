@@ -50,7 +50,7 @@ class FakeOcean:
 
     def act(self, name, action):
         if self.kinds[name] == "TorpedoAUV":
-            assert len(action) == 5 and all(abs(fin) <= 45 for fin in action[:4])
+            assert len(action) == 5 and all(abs(fin) <= 30.001 for fin in action[:4])
             assert abs(action[4]) <= TorpedoAUV.MAX_THRUST
         else:
             assert len(action) == 8 and all(abs(each) <= HoveringAUV.MAX_THRUST for each in action)
@@ -111,7 +111,7 @@ class FakeOcean:
         from_abeam = water[1] * math.cos(yaw) - water[0] * math.sin(yaw)
         along = water[0] * math.cos(yaw) + water[1] * math.sin(yaw)
         from_below = water[2] * math.cos(pitch) - along * math.sin(pitch)
-        swing = (0.0009 * abs(ahead) - 0.00014) * flow
+        swing = (0.0013 * abs(ahead) - 0.0002) * flow
         body[7] += (power * math.radians(counterclockwise - clockwise) + swing * from_abeam
                     - damping * body[7]) * STEP
         body[9] += (power * math.radians(lifts - lowers) + swing * from_below
@@ -277,6 +277,10 @@ class BridgeTest(unittest.TestCase):
         flight.ocean.bodies["auv0"] = known
         flight.run(10)
         self.assertAlmostEqual(flight.telemetry()[4], 0.8, delta=0.05)
+        torpedo = self.torpedo()
+        torpedo.ocean.bodies["auv0"] = [math.nan] * 10
+        torpedo.run(1)
+        self.assertIsNone(torpedo.telemetry())
 
     def test_records_the_track_once_a_second(self):
         flight = self.fly(world_of(auv0={"start": [1, 2, 3]}))
@@ -342,7 +346,7 @@ class BridgeTest(unittest.TestCase):
         return self.fly({**world_of(auv0=start), "current": list(current)})
 
     def test_a_torpedo_reaches_the_yaw_the_speed_and_the_depth(self):
-        for wanted in (3 * EAST, 1.5, 12), (EAST / 2, 1.0, 2), (2 * EAST, 2.0, 5), (0, 1.2, 0):
+        for wanted in (3 * EAST, 1.5, 12), (EAST / 2, 1.0, 2), (2 * EAST, TorpedoAUV.MAX_SPEED, 5), (0, 1.2, 0):
             with self.subTest(wanted):
                 flight = self.torpedo()
                 flight.commands["auv0"] = "{} {} {} 1".format(*wanted)
@@ -395,6 +399,10 @@ class BridgeTest(unittest.TestCase):
                 still = (0, 0, 0, 0, 0)
                 self.assertAlmostEqual(after(15, *still, current=(0, current, 0))[5], drift,
                                        delta=0.02)
+        for thrust, current, clockwise, delta in (50, 5, 11, 7), (50, 10, 51, 3), (0, 10, -15, 3):
+            with self.subTest(thrust=thrust, current=current):
+                turned = -math.degrees(after(15, 0, 0, 0, 0, thrust, current=(0, -current, 0))[3])
+                self.assertAlmostEqual(turned, clockwise, delta=delta)
         self.assertGreater(after(5, 15, 0, 0, 0, 50)[8], 0)
         self.assertLess(after(5, 0, 0, 15, 0, 50)[8], 0)
 
@@ -406,7 +414,7 @@ class BridgeTest(unittest.TestCase):
                 for _ in range(90):
                     flight.run(1)
                     self.assertAlmostEqual(flight.telemetry()[2], 5, delta=0.9)
-                self.assertAlmostEqual(flight.telemetry()[3], yaw, delta=0.07)
+                self.assertAlmostEqual(flight.telemetry()[3], yaw, delta=0.1)
 
     def test_a_torpedo_held_up_by_the_seabed_still_climbs_away_from_it(self):
         flight = self.torpedo(start=[0, 0, 9])
@@ -563,7 +571,10 @@ class BridgeTest(unittest.TestCase):
         bridge.check({**good, "current": [0.1, -0.2]})
         for change, said in (({"prot": 1}, "only these"), ({"port": 0}, "'port'"),
                              ({"current": [0]}, "'current'"),
-                             ({"current": [1e9, 0]}, "at most 2"),
+                             ({"current": [1.5, 1.5]}, "auv0: a HoveringAUV .* at most 2.0 m/s"),
+                             ({"current": [0.3, 0.3], "vehicles": {
+                                 "auv1": {"start": [0, 0, 3], "kind": "TorpedoAUV"}}},
+                              "auv1: a TorpedoAUV .* at most 0.4 m/s"),
                              ({"vehicles": {}}, "no vehicle"),
                              ({"vehicles": {"auv 0": {"start": [0, 0, 3]}}}, "'auv 0'"),
                              ({"vehicles": {"a": {}}}, "a needs 'start'"),

@@ -66,13 +66,13 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `world` | A world of HoloOcean's `Ocean` package, such as `OpenWater` |
 | `port` | The UDP port. The bridge listens on this machine only |
 | `origin` | HoloOcean's `[x, y]` of the local frame's zero. HoloOcean's x is north |
-| `current` | The water's, `[north, east]` in m/s, at most 2. Optional, none by default. The demo's is set |
+| `current` | The water's, `[north, east]` in m/s, at most what each `kind` takes, below. Optional, none by default. The demo's is set |
 | `vehicles` | By name: `start`, and if you like `kind`, below, `yaw`, radians clockwise from true north, and the battery's settings below |
 
 | `kind` | Can | Cannot |
 | --- | --- | --- |
-| `HoveringAUV`, the default | Stop, and turn and dive on the spot. At most 2 m/s | |
-| `TorpedoAUV` | Fly between 1 and 3 m/s, and turn at 0.1 radians/s, a circle of 10 m at its slowest. A lower speed above 0 is flown at 1 | Stop and hold. At speed 0 its propeller is off: it floats up at about 0.15 m/s until its mast is out, drifts, and does not steer. To stay under water it must keep moving. A turn against the current is slower: 0.056 radians/s at 1 m/s in the demo's current, on the stand-in ocean. In that current `Loiter` asks for a `radius` of 17 m or more |
+| `HoveringAUV`, the default | Stop, and turn and dive on the spot. At most 2 m/s, in a current of at most 2 m/s | |
+| `TorpedoAUV` | Fly between 1 and 3 m/s, and turn at 0.1 radians/s, a circle of 10 m at its slowest, in a current of at most 0.4 m/s. In a stronger one it lost its depth on the stand-in ocean. A lower speed above 0 is flown at 1 | Stop and hold. At speed 0 its propeller is off: it floats up at about 0.15 m/s until its mast is out, drifts, and does not steer. To stay under water it must keep moving. A turn against the current is slower: 0.045 radians/s at 1 m/s in the demo's current, on the stand-in ocean. In that current `Loiter` asks for a `radius` of 17 m or more |
 
 `torpedo.json` is `world.json` with a torpedo. It has flown only on the tests' stand-in ocean,
 which moves as HoloOcean's torpedo was measured to (#169).
