@@ -77,7 +77,8 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 
 | Question | Taken | The other way |
 | --- | --- | --- |
-| How long a restarted Core waits for the telemetry its fallback tree reads | 10 s, fixed, and then the tree flies without it (ADR 0014, row 20b) | A setting under `core:`, or no end to the wait |
+| How long a restarted Core waits for the telemetry that the tree it flies reads | 10 s, fixed, and then the tree flies without it (ADR 0014, row 20b) | A setting under `core:`, or no end to the wait |
+| How often the fallback tree flies after restarts in a row (ADR 0014, row 20) | Three times, whatever the mission before it had | One count for both, which leaves it what the mission did not use |
 
 ## The record of a failure
 

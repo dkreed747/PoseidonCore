@@ -253,15 +253,16 @@ void Engine::restore(const Tree& tree, std::vector<Live>& live, const Progress& 
     const std::vector<detail::AnyState*>& states = live.at(index).node->states();
     try {
       if (saved.states.size() != states.size()) {
-        throw std::invalid_argument(std::format("has {} states", states.size()));
+        throw std::invalid_argument(std::format("it has {} of `State`, and the record {}",
+                                                states.size(), saved.states.size()));
       }
       for (std::size_t state = 0; state < states.size(); ++state) {
         states.at(state)->restore(saved.states.at(state));
       }
     } catch (const std::exception& error) {
-      throw std::invalid_argument(std::format("the progress of node {} ({}) is of another: {}",
-                                              tree.nodes.at(index).path, tree.nodes.at(index).type,
-                                              error.what()));
+      throw std::invalid_argument(
+          std::format("node {} ({}) cannot take its progress, as after a change of its plugin: {}",
+                      tree.nodes.at(index).path, tree.nodes.at(index).type, error.what()));
     }
     live.at(index).result = saved.result;
     live.at(index).begun = true;

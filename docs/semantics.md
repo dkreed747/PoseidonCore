@@ -74,8 +74,8 @@ edit replaced it, or changed its ports). `StandardPlugin.ANodeHearsWhyItIsStoppe
 ## Progress
 
 What a node has done lives in the Core, in two forms: how each of its children ended
-and its `State<T>` members. So a mission can fail or be interrupted and go on
-where it was, with new node objects.
+and its `State<T>` members. So a mission that a restart interrupts can go on where it was, with new
+node objects.
 
 | Rule | Detail | Test |
 | --- | --- | --- |
@@ -100,9 +100,9 @@ their own. Here a mission is interrupted in its survey, at line 3:
 | sonar on, `Sequence` [leg 1, leg 2, survey], sonar off | Sonar on, the survey from line 3, sonar off |
 | sonar on, leg 1, leg 2, survey, sonar off | Sonar on, **legs 1 and 2 again**, the survey from line 3, sonar off |
 
-The Core keeps the progress of a mission in the `state` folder. It looks at it each second, and at once
-when a node has ended if the last change is a second old, so a crash can take back the last second.
-Today only a caller of the engine can resume from it: the Core does not yet recover by itself (#35).
+A mission resumes after a restart of the Core, from the progress in the `state` folder. That is
+looked at each second, and at once when a node has ended if the last change is a second old. So a crash
+can take back the last second: a step that ended in it may run again.
 `LatestProgressTest.IsLookedAtEachSecondAndWhenANodeHasEnded`,
 `LatestProgressTest.ChangesInTheTickInWhichANodeEndsAndNotBefore`,
 `SavedProgressTest.ReadsBackWhatItWrote`,
@@ -284,8 +284,11 @@ flowchart LR
   mission -->|"root fails, or the time limit,<br/>and it has a fallback tree"| fallback["Fallback tree"]
   mission -->|"the same, and it has none"| idle
   fallback -->|"ends, or stop"| idle
-  boot["Core starts on a record"] -->|"restart: fallback"| fallback
-  boot -->|"restart: idle, restart 4 in a row,<br/>a mission with fallback: none,<br/>or no fallback tree that can be made"| idle
+  boot["Core starts on a record<br/>of a mission"] -->|"restart 1 to 3 in a row"| mission
+  boot -->|"it cannot go on, or restart 4"| fallback
+  again["Core starts on a record<br/>of the fallback tree"] -->|"restart 1 to 3 in a row"| fallback
+  boot -->|"restart: idle, or the same<br/>and it has no fallback tree,<br/>or none that can be made"| idle
+  again -->|"restart: idle, or restart 4"| idle
 ```
 
 - A start is refused while a mission runs. The fallback tree never blocks a start.
@@ -297,24 +300,41 @@ flowchart LR
 - A mission with `fallback: none` has no fallback tree, whatever the platform file names, and none
   is made for it. `EngineTest.NoFallbackFollowsAMissionThatWantsNone`,
   `ApiTest.NoFallbackTreeFollowsAFailedMissionThatWantsNone`,
-  `RestartTest.StaysIdleForAMissionThatWantsNoFallbackTree`
+  `RestartTest.GoesOnWithAMissionThatWantsNoFallbackTreeAndStaysIdleWhereItCannot`
 - Nothing follows the fallback tree. Idle means that nobody commands the platform.
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
+- A failure is final. From the fallback tree the Core never goes back to the mission by itself: to go
+  on, start a mission. `RestartTest.FliesTheFallbackTreeForAMissionWithLiveEdits`. One exception: a
+  disk that refused to record the failure, and is healthy again at the next start, has the old record
+  of the mission, which then goes on (ADR 0014, row 20a).
+- A Core that is told to end forgets the mission, also while it starts.
+  `RestartTest.ACoreToldToEndWhileItStartsForgetsTheMission`
+- After a restart a mission goes on where it was, with what its start gave its inputs. It cannot after
+  a live edit, which is on no disk, or when its revision or its progress cannot be read. Then the
+  fallback tree flies. `RestartTest.GoesOnWithTheMissionAtTheLegItWasOn`,
+  `RestartTest.FliesTheFallbackTreeWhenTheProgressOnRecordIsDamaged`,
+  `SaveTest.FliesTheFallbackTreeWhenTheRevisionThatFlewIsGone`
+- The mission and the fallback tree each have three restarts in a row.
+  `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`,
+  `ResumeTest.TheFallbackTreeAfterAResumedMissionHasRestartsOfItsOwn`
 - A Core that a restart left idle is idle after further restarts too, until a mission starts.
   `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`
-- A disk that hangs in the write of the count of restarts, or refuses it, keeps no tree from flying
-  after a restart. The Core tries for a second at most, and then has all of `watchdog_seconds` to make
-  the tree. One that hangs when the record is read keeps the Core from starting (ADR 0014, row 17a).
-  `poseidon_core_makes_a_slow_fallback_tree_on_a_hung_disk`,
+- A `state` folder that cannot be written is a fault at the start of the Core, before any mission.
+  `UnwritableTest.ACoreThatCannotWriteItsStateFolderSaysSoAtTheStart`
+- A disk that hangs in the write of the count of restarts, or refuses it, does not keep the Core idle
+  after a restart. It tries for a second at most, and then has all of `watchdog_seconds` to make the
+  tree. The fallback tree flies then, as the record may be of a mission that was stopped. A disk that
+  hangs when the record is read keeps the Core from starting (ADR 0014, row 17a).
   `RestartTest.FliesTheFallbackTreeWhileTheDiskHangs`,
-  `RestartTest.FliesTheFallbackTreeAtEachRestartWhileTheDiskRefusesTheCount`
-- After a restart the engine holds the fallback tree until it has the telemetry that its required
-  inputs read, 10 s at most. Then it starts without, and a fault names what is missing. A stop ends
-  the wait. `EngineTest.NamesTheTelemetryATreeRequiresThatHasNoValue`,
+  `RestartTest.FliesTheFallbackTreeAtEachRestartWhileTheDiskRefusesTheCount`,
+  `poseidon_core_makes_a_slow_fallback_tree_on_a_hung_disk`
+- After a restart the tree that flies first waits for the telemetry that its required inputs read, 10 s
+  at most. Then it starts without, and a fault names what is missing. A stop ends the wait.
+  `EngineTest.NamesTheTelemetryATreeRequiresThatHasNoValue`,
   `LateTest.TheFallbackTreeWaitsForTheTelemetryItReadsAndForNoOther`,
-  `LateForTwoTest.NamesAllTheTelemetryThatIsMissing`,
   `ResumeTest.WaitsForTheTelemetryItNeedsTenSecondsAtMost`,
   `ResumeTest.TelemetryThatArrivesDuringATickEndsTheWaitAtTheNext`,
+  `LateForTwoTest.NamesAllTheTelemetryThatIsMissing`,
   `LateTest.TheFallbackTreeFliesWithoutTelemetryAtTheEndOfTheWait`,
   `LateTest.AStopEndsTheWaitForTelemetry`
 - A stop is taken from any client, always.
@@ -322,7 +342,7 @@ flowchart LR
 - A mission flies on when its operator goes silent, and when another takes control.
   `LeaseTest.ASuccessorTakesOverFromAStationThatWentSilentAndTheMissionFliesOn`
 - The time limit and a restart are held by `EngineTest.AMissionPastItsTimeLimitIsStoppedAndHasFailed`,
-  `RestartTest.FliesTheFallbackTreeAfterARestartInterruptsAMission` and
+  `RestartTest.GoesOnWithTheMissionAtTheLegItWasOn` and
   `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`. The other
   ways to idle after a restart are held by `IdleRestartTest.WaitsForACommandAfterARestartWhenToldTo`,
   `poseidon_core_stays_idle_when_bare` and `poseidon_core_stays_idle_when_unready`.
@@ -354,4 +374,5 @@ flowchart LR
 | That a fault tells of a step that writes and ends before a running node in one tick | Under `memory: false` the step's command is sent until the node writes again, for the step could have run on. Seen only with a behavior that writes now and then |
 | That a node above another is refused at once when it takes the key and ticks its child all the same | The child is refused at its next write |
 | That a node is destroyed when its run ends | It is kept until its tree has ended. Release things in `on_stop` |
-| Progress across a restart | It is on the disk, with what the start gave the mission. The Core does not go on from it yet (#35) |
+| That a mission with live edits goes on after a restart | The fallback tree flies: the edits are on no disk (#293) |
+| The time limit across a restart | A mission that goes on has all of `max_seconds` again |

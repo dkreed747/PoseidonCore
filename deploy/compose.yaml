@@ -16,7 +16,7 @@ services:
     # simulator: see plugins/holoocean/README.md.
     command: ["/etc/poseidon/${PLATFORM:-platform.yaml}"]
     # The Core ends itself when its tick hangs. This brings it back, after a reboot too, until you
-    # stop it. It then flies the fallback tree if a mission was interrupted, and it counts its
+    # stop it. It then goes on with the mission that was interrupted, and it counts its
     # restarts itself: see `state` in config/platform.yaml. No limit here, as Docker would count
     # over the container's life, and a long mission would end with no Core. A Core that cannot start
     # (a bad platform file) says why in the log and tries again, in the end once a minute.

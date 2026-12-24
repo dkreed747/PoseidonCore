@@ -251,7 +251,7 @@ The record stays until the next mission fails or the Core ends. A stop is no fai
 When the Core is killed
 -----------------------
 
-Start ``first`` again and change it, but in no file. Then kill the Core, as a power cut would, and start it:
+Start ``first`` again. Then kill the Core, as a power cut would, and start it:
 
 .. literalinclude:: ../../../demo/operate.sh
    :language: sh
@@ -266,30 +266,43 @@ seconds, and look:
    :start-after: # docs: after
    :end-before: # docs: end after
 
-``state`` says ``failed``, and under it ``a restart of the Core interrupted mission 'first': the fallback
-tree took over``. The line stays until you start a mission, and the log has it too. The mission does not
-go on where it was: the Core flies the fallback tree, which tries to bring the vehicle home. Here that is
-over at once, because the simulated vehicle is a part of the Core and begins at home again. After a mission
-with ``fallback: none`` nothing flies, and the Core stays idle.
+``state`` says ``running``, and under it ``a restart of the Core interrupted mission 'first': it went on
+where it was``. The line stays until you start a mission, and the log has it too. A leg that was done is not
+flown again, and the leg it was on is flown to its end. Here that leg starts at home, because the simulated
+vehicle is a part of the Core and begins there again.
+
+A mission you changed with ``set`` cannot go on, as that change is in no file. The fallback tree flies
+instead, which tries to bring the vehicle home, and ``state`` says why. After a mission with
+``fallback: none`` nothing flies then, and the Core stays idle.
 
 ===========================================  ===================================================
 After a restart                              You find
 ===========================================  ===================================================
 Every revision you saved                     Kept
 A change by ``set`` that is in no file       Gone
-The mission that flew                        Failed. Start it again, from its beginning
+The mission that flew                        Running, at the leg it was on. Failed after a ``set``
 Who held control                             Nobody. Take it again before you command
 ===========================================  ===================================================
 
-A start is taken while the fallback tree flies, and ends it. After three restarts in a row that each
-interrupt a flight, the next one leaves the Core idle, until you start a mission. ``state`` says so. The
-Core keeps that count on its disk. If the disk refuses it, ``state`` says so, and the fallback tree flies
-all the same. It then flies at every start of the Core, also after you stopped it, until you repair the
-disk or set ``restart: idle``.
+After three restarts in a row that each interrupt the mission, the next one flies the fallback tree. After
+three more that interrupt that, the Core stays idle until you start a mission. ``state`` says so. The
+Core keeps that count on its disk. If the disk refuses it, ``state`` says so, and the fallback
+tree flies, at every start of the Core and also after you stopped it. Repair the disk, and delete the file
+``interrupted`` in the ``state`` folder. Otherwise the mission it names goes on, also if you had stopped it, if
+it had failed, or, as it was before, if you had edited it live.
 
-The Core first waits for the telemetry that the fallback tree reads, 10 s at most. ``state`` already
-says that the fallback tree is flying, and names what it waits for. ``poseidon stop`` ends the wait and the
-flight.
+.. warning::
+
+   A vehicle that lost power at sea goes on with its mission when it is next switched on, also on deck.
+   Take the power off its propulsion or put the autopilot in manual. Then switch it on, and run
+   ``poseidon stop`` before you give the propulsion back.
+
+   With ``restart: idle`` in the platform file, set before the vehicle goes to sea, it waits for you on
+   deck. It also waits at sea: after a crash in flight neither the mission nor the fallback tree flies,
+   and nothing brings the vehicle home.
+
+The tree first waits for the telemetry that it reads, 10 s at most, and ``state`` says for what.
+``poseidon stop`` ends the wait and the flight.
 
 When you are done, stop the Core. That ends a mission too, without the fallback tree. What you saved is
 there the next time:
@@ -307,6 +320,8 @@ It says                                Do
 =====================================  =================================================================
 ``The Core stays idle``                Read above it in the log what ended the Core before. Then start a
                                        mission
+``cannot write in the 'state' ...``    The disk is full, read-only or slow. See to it before you fly.
+                                       ``poseidon state`` counts this as a fault
 ``cannot read first.yaml``             Hand the file over: ``save /dev/stdin < first.yaml``
 ``no Core answers at ...``             Start the Core. If it cannot start, Docker keeps trying, and its
                                        log says why

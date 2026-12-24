@@ -1,5 +1,6 @@
 #pragma once
 
+#include <expected>
 #include <functional>
 #include <memory>
 #include <string>
@@ -24,13 +25,15 @@ class Api {
  public:
   Api(const Registry& registry, MissionLibrary& library, const Identity& identity, Roster roster,
       const Tree& fallback, double watchdog_seconds, std::function<void()> beat,
-      std::function<void()> recorded);
+      std::function<void()> recorded, const Mission& interrupted,
+      const std::expected<Progress, std::string>& left_at);
   Api(const Api&) = delete;
   Api& operator=(const Api&) = delete;
   Api(Api&&) = delete;
   Api& operator=(Api&&) = delete;
   ~Api();
 
+  std::string resume(Engine& engine, const Progress& from, int restarts);
   void set_restart_note(std::string note);
   void apply(Engine& engine);
   [[nodiscard]] const std::string& holder() const;

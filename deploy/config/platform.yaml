@@ -4,14 +4,16 @@
 #   authority     the file, beside this one, that says who may command. Without it the Core only
 #                 takes reads and stops
 #   fallback      the tree, beside this file, that takes over when a mission fails
-#   max_seconds   the longest a mission may run before it is stopped and has failed
+#   max_seconds   the longest a mission may run before it is stopped and has failed. One that goes
+#                 on after a restart has all of it again
 #   state         the folder for the record of the mission in flight. A Core that restarts
-#                 mid-mission finds it, reports it and flies the fallback tree, for three
-#                 restarts in a row. Then it stays idle until someone starts a mission. The
-#                 count begins again once the Core has been up for an hour. Its
-#                 `revisions/` keeps every saved revision of a mission. A Core with `links`
-#                 needs this folder: it counts its starts there, so that other robots can tell
-#                 a restart from an old message
+#                 mid-mission finds it, reports it and goes on with the mission where it was,
+#                 for three restarts in a row. Then the fallback tree flies, for three more, and
+#                 then it stays idle until someone starts a mission. The count begins again once
+#                 the Core has been up for an hour. Its
+#                 `revisions/` keeps every saved revision of a mission. The Core counts its
+#                 starts there too, and a folder it cannot write is a fault. One with `links`
+#                 needs it: other robots tell a restart from an old message by the count
 #   restart       `idle` makes such a Core wait for a command instead
 #   plugins       the folder of plugins to load, by its name beside the default one, `plugins`.
 #                 `surface` has a surface vehicle's: see surface.yaml

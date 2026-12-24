@@ -92,10 +92,8 @@ standard plugin's ``Timeout``, which fails once its child has been running for m
 A mission that resumes
 ----------------------
 
-A mission that failed or was interrupted resumes with a new node object, which gets the ``State`` of
-the old one. ``resume`` does that to the node. The Core does not resume a mission by itself yet, see
-the note in :doc:`../guide/progress`, but a node tested this way is ready for it. This is that page's
-``Soak``:
+After a restart of the Core a mission resumes with new node objects, and each gets the ``State`` of the
+old one. ``resume`` does that to the node. This is the ``Soak`` of :doc:`../guide/progress`:
 
 .. literalinclude:: ../../../plugins/example/tests/winch_test.cpp
    :language: cpp

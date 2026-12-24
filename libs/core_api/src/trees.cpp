@@ -419,6 +419,32 @@ std::expected<Tree, std::vector<std::string>> Trees::fly(const Draft& mission,
       });
 }
 
+std::expected<Start, std::string> Trees::interrupted(const Revision& mission,
+                                                     const Arguments& arguments) {
+  try {
+    const auto known = ids_.find(mission.key());
+    if (known == ids_.end()) {
+      return std::unexpected{"the revision that flew is not saved any more"};
+    }
+    msg::ReplyHeader refusal;
+    const auto made = draft(known->second, refusal);
+    if (!made) {
+      return std::unexpected{refusal.message()};
+    }
+    auto tree = fly(*made, arguments);
+    if (!tree) {
+      return std::unexpected{tree.error().front()};
+    }
+    started(arguments);
+    return Start{.library_id = known->second,
+                 .revision = made->revision,
+                 .tree = *std::move(tree),
+                 .arguments = show(known->second, arguments)};
+  } catch (const std::exception& error) {
+    return std::unexpected{std::string{error.what()}};
+  }
+}
+
 void Trees::keep(std::uint32_t library_id, Draft draft) {
   saved_[library_id - 1].last = draft.revision;
   drafts_[library_id] = std::move(draft);

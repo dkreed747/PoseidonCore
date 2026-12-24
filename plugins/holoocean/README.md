@@ -39,9 +39,9 @@ second one flying. Nothing keeps the two apart: send them to different places.
 For a torpedo, give step 2 `torpedo.json` in place of `world.json`. The other steps are the same. The
 demo then looks different, because its areas are tight for a vehicle that needs 10 m to turn:
 
-- The drift at 5 m goes far outside its 10 m area, up to 31 m from the center on the stand-in ocean.
+- The drift at 5 m goes far outside its 10 m area, up to 37 m from the center on the stand-in ocean.
   Its propeller stops, it floats up, and it drives down and back in a wide turn.
-- The loiter flies a circle of 13 to 15 m and not 12, and reports one fault: `the vehicle cannot turn
+- The loiter flies 13 to 20 m from its center and not 12, and reports one fault: `the vehicle cannot turn
   tight enough for this circle in this current: make it wider`.
 
 To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second.

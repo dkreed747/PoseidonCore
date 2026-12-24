@@ -75,7 +75,7 @@ flowchart LR
 | --- | --- | --- |
 | Tick (main) | Applies the API's orders, ticks the tree, sends commands, publishes | |
 | API | Reads requests, checks authority, compiles, answers | `Exchange`, one mutex: orders one way, outcomes and a snapshot back |
-| Saved state | Does all that is done on the disk of the `state` folder: first which mission flies, then how often a Core with links has started, which nothing waits for, then saves, deletes and reads | One mutex. The API thread waits for it, 1 s at most for what a request reads and saves, and as long again after a start, a stop or a live edit for the record |
+| Saved state | Does all that is done on the disk of the `state` folder: first which mission flies, then how often the Core has started, which nothing waits for, then saves, deletes and reads | One mutex. The API thread waits for it, 1 s at most for what a request reads and saves, and as long again after a start, a stop or a live edit for the record |
 | Watchdog | Ends the process when the tick or the API thread stops beating | An atomic counter each |
 | An Io's own | Pushes telemetry | Its own `Ingest`, one mutex |
 | A link's own | Asks for the next frame, hands in what it hears | `Team`, one mutex: what this robot shares one way, what others said the other |
@@ -103,7 +103,7 @@ that matter to someone who read them.
 | A `PlatformReady` guard was not in the design | It is in the behaviors plugin | It is a tool for the mission's author, not a guard of the Core (ADR 0006) |
 | Typed ports from a closed type system | The value form, type descriptions with defaults and a hash, typed port members, every type in a file, on the wire and in the CLI. A position is a `marine.LocalPosition2D` | Decided: ADR 0004, build order 3 |
 | Saving trees, revisions that identify content | The files in the folder are saved under their hash. A client saves over the API. Edits have a count, not a hash, and last until the Core restarts | Decided: ADR 0005 |
-| Restart: resume, fallback or idle | Fallback or idle | Decided: ADR 0007 |
+| Restart: resume or idle | The mission goes on where it was, or the Core waits | Decided: ADR 0007 |
 
 ## Build order
 
@@ -125,7 +125,7 @@ flowchart LR
 | 6 | API thread. **Built** | 0008 | Save compiles and writes to disk, which the tick must not pay for |
 | 7 | Authority. **Built** | 0003 | Who may command comes before what a restart may fly |
 | 8 | Constraints. **Dropped**: the platform keeps the vehicle safe | 0006 | |
-| 9 | State machine | 0007 | Needs the saved mission as flown |
+| 9 | State machine. **Built** | 0007 | Needs the saved mission as flown |
 
 ## Not built
 
