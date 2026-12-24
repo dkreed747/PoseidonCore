@@ -1171,8 +1171,11 @@ struct Interface {
     const auto read = poseidon::argument_from_yaml(written);
     if (!read) {
       const std::size_t equals = written.find('=');
-      throw std::runtime_error(read.error() + hint(std::string_view{written}.substr(equals + 1),
-                                                   Type::Bool, written.substr(0, equals)));
+      throw std::runtime_error(read.error() +
+                               (equals == std::string::npos
+                                    ? ""
+                                    : hint(std::string_view{written}.substr(equals + 1), Type::Bool,
+                                           written.substr(0, equals))));
     }
     msg::PortValue argument;
     argument.set_port(read->input);

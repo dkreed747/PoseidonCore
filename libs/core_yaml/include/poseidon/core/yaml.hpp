@@ -92,8 +92,6 @@ std::expected<Value, std::string> value_from_yaml(std::string_view text);
 // value in words, so that it reads as a file does.
 std::expected<Binding, std::string> binding_from_yaml(std::string_view text);
 
-// One word of a start, `input=value`, with the value as binding_from_yaml reads it. It is never a
-// `$key`. With `~` there is no value, and the input takes its default.
 struct Argument {
   std::string input;
   std::optional<Value> value;
