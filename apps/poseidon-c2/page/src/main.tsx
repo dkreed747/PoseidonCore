@@ -66,7 +66,7 @@ function Page() {
           <button
             key={robot.id}
             title={robot.id}
-            className={robot.silent || robot.stopIsOpen ? "alarmed" : ""}
+            className={robot.needsAttention ? "alarmed" : ""}
             aria-pressed={robot === chosen}
             onClick={() => choose({ id: robot.id, showOnMap: true })}
           >

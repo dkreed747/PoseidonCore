@@ -54,7 +54,7 @@ flowchart LR
 | Client | `libs/triton_zenoh` | Discovery, request headers, timeouts and retries for a client | Triton, Zenoh |
 | Core | `apps/poseidon-core` | Startup, the configuration file, the folder of hand-written trees, the serve loop and its clock, the watchdog, the restart policy | API, Library, YAML |
 | CLI | `apps/poseidon-cli` | `poseidon`, every operation as a command | Client, Triton, YAML |
-| Poseidon C2 | `apps/poseidon-c2` | The operator station: a program that serves a web page, in TypeScript, and passes Triton's bytes between it and the robots (ADR 0022) | Client, cpp-httplib. The page: React, protobuf-es, MapLibre |
+| Poseidon C2 | `apps/poseidon-c2` | The operator station: a program that serves a web page, in TypeScript, and passes Triton's bytes between it and the robots (ADR 0022) | Client, cpp-httplib. The page: React, protobuf-es, React Flow, MapLibre |
 | Plugins | `plugins/*` | `standard` (decorators, and `StaySilent`), `behaviors`, `sim`, `zenoh` (a link), `holoocean`, `example`, and the domain headers they share, `marine` and, over it, `uuv` | Forge, or a domain header over it. `zenoh` links Zenoh too |
 
 ## Startup
@@ -131,5 +131,5 @@ flowchart LR
 ## Not built
 
 Multi-agent but for the links, their frame, the ways to every robot and the list of peers (ADR 0002, with links and the mesh in 0019, the API over them in 0020, and roles and shared places in 0021), the types `set`, `map` (#40) and `expected` (#39), and build order 4, 5 and 9, each as far as its row says.
-Poseidon C2, the operator station, but for a page with a map, each robot's values and a stop (ADR 0022).
+Poseidon C2, the operator station, but for a page with a map, each robot's live tree, its values and a stop (ADR 0022).
 The HoloOcean adapter was built ahead of its place, after build order 3: `plugins/holoocean`.

@@ -1,7 +1,17 @@
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { expect, test } from "vitest";
-import { TypeDescriptorSchema, TypeKind, TypeRefSchema, ValueSchema } from "./generated/poseidon/triton/v1/triton_pb";
-import { toText, type Types } from "./value";
+import {
+  NodeDefinitionSchema,
+  NodeKind,
+  NodeManifestSchema,
+  NodeStatus,
+  TypeDescriptorSchema,
+  TypeKind,
+  TypeRefSchema,
+  ValueListSchema,
+  ValueSchema,
+} from "./generated/poseidon/triton/v1/triton_pb";
+import { kindWord, portsText, statusWord, toText, type Types } from "./value";
 
 const value = (kind: MessageInitShape<typeof ValueSchema>["kind"]) => create(ValueSchema, { kind });
 const point = create(TypeRefSchema, { kind: TypeKind.STRUCT, name: "example.Point" });
@@ -52,4 +62,29 @@ test.each([
   [{ case: "intValue", value: -3n }, "-3"],
 ] as const)("%o is written as %s", (kind, text) => {
   expect(toText(value(kind), undefined, types)).toBe(text);
+});
+
+test("ports are written with the names of their type, for a subtree with a hash too", () => {
+  const manifests = new Map([["Go", create(NodeManifestSchema, { type: "Go", ports: [{ name: "to", type: point }] })]]);
+  const items = [value({ case: "floatValue", value: 1 }), value({ case: "enumValue", value: 1 })];
+  const go = create(NodeDefinitionSchema, {
+    type: "Go@3fa9c2",
+    ports: [
+      { port: "to", to: { case: "literal", value: value({ case: "structValue", value: create(ValueListSchema, { items }) }) } },
+      { port: "speed", to: { case: "key", value: "example.speed" } },
+    ],
+  });
+  expect(portsText(go, manifests, types)).toBe("to: {x: 1.0, gait: Fast}\nspeed: $example.speed");
+});
+
+test.each([
+  [NodeKind.ACTION, "action"],
+  [undefined, ""],
+  [99 as NodeKind, "kind 99"],
+])("a node's kind has a word, one that this page does not know too: %s", (kind, word) => {
+  expect(kindWord(kind)).toBe(word);
+});
+
+test("a status has a word, one that this page does not know too", () => {
+  expect([undefined, NodeStatus.FAILURE, 9 as NodeStatus].map(statusWord)).toEqual(["", "failure", "status 9"]);
 });

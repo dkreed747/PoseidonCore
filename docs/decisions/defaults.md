@@ -100,6 +100,7 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Where it is | http://localhost:8600 | Another port |
 | Whether `deploy/compose.yaml` always serves it | Yes, beside the Core | Behind a profile, as the second Core is |
 | How often the page reads every value of every robot | Twice a second (ADR 0022, row 2g) | Less, for a slow link, or only the robot that is shown |
+| How the live tree shows a result that may be old | An outline and one line of text, while what runs now is filled (ADR 0022, row 2r) | The Core also says which nodes each tick visited, which costs a slow link more |
 | How exact the coast on the map is (ADR 0022, row 2o) | Rough, 1:10 million, with a line under the map that says so. A better one is #568 | Wait with the map until there is a detailed coast |
 | How long a track the map shows | All of it since the page was opened, coarser with time | The last half hour, or a setting |
 | When a robot counts as silent | After 3 s, in which it misses three summaries | Longer, for a poor link |
