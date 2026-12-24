@@ -22,11 +22,25 @@ export class Boot {
     return this.missionTree?.libraryId === this.live.libraryId ? this.missionTree : undefined;
   }
 
+  get hasMissionTree() {
+    const { libraryId, revision } = this.live;
+    return this.missionTree?.libraryId === libraryId && this.missionTree.revision === revision;
+  }
+
+  get treeWanted() {
+    const { libraryId, revision, isFallback } = this.live;
+    return libraryId || isFallback ? `${libraryId} ${revision} ${isFallback}` : "";
+  }
+
+  get treeIsGone() {
+    return !this.tree && !!this.treeRead && this.treeRead === this.treeWanted;
+  }
+
   get treeId() {
     return `${this.number} ${this.live.isFallback ? "fallback" : this.live.libraryId}`;
   }
 
   get treeIsAsFlown() {
-    return this.live.isFallback || this.missionTree?.revision === this.live.revision;
+    return this.live.isFallback || this.hasMissionTree;
   }
 }

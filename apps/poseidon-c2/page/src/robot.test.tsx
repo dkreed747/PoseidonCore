@@ -15,6 +15,7 @@ import {
   MissionState,
   NodeStatus,
   ReadKeysReplySchema,
+  ResultCode,
   StopMissionReplySchema,
   StopMissionRequestSchema,
   type Summary,
@@ -145,11 +146,54 @@ test("the fallback tree takes the place of the mission's, whose name stays", asy
   await robot.look();
   expect(shown()).toContain("patrol failed, the fallback tree is flying");
   expect(shown()).toContain("The fallback tree, surface");
-  const [mission, fallback] = asked
-    .filter(({ operation }) => operation === "tree/get")
-    .map(({ body }) => fromBinary(GetTreeRequestSchema, body));
-  expect(mission).toMatchObject({ libraryId: 1, fallback: false });
-  expect(fallback).toMatchObject({ fallback: true });
+  expect(treesAsked().filter(({ fallback }) => fallback)).toHaveLength(1);
+});
+
+const treesAsked = () =>
+  asked.filter(({ operation }) => operation === "tree/get").map(({ body }) => fromBinary(GetTreeRequestSchema, body));
+const notFound = reply(GetTreeReplySchema, { header: { code: ResultCode.NOT_FOUND, message: "no saved tree" } });
+
+test("the fallback tree shows though its mission was deleted, and what is gone is asked for once", async () => {
+  const summary = summaryOf({ state: MissionState.FAILED, fallbackActive: true });
+  answers["execution/state"] = reply(GetMissionStateReplySchema, { summary, nodesOfFallback: true });
+  answers["tree/get"] = () => (treesAsked().at(-1)!.fallback ? treeOf("surface", 0, 0)() : notFound());
+  robot = new Robot("some-id", () => {});
+  asked = [];
+  hearSummary(summary);
+  await robot.look();
+  await robot.look();
+  expect(treesAsked().map(({ fallback }) => fallback).sort()).toEqual([false, true]);
+  expect(shown()).toContain("The fallback tree, surface");
+  expect(shown()).not.toContain("up to date");
+});
+
+test("a mission that ended and was deleted is said to be gone, without an alarm", async () => {
+  expect(shown()).not.toContain("not saved any more");
+  answers["execution/state"] = reply(GetMissionStateReplySchema, { summary: summaryOf({ libraryId: 2 }) });
+  answers["tree/get"] = notFound;
+  hearSummary({ libraryId: 2 });
+  expect(shown()).not.toContain("not saved any more");
+  await robot.look();
+  await robot.look();
+  expect(treesAsked()).toHaveLength(2);
+  expect(shown()).toContain("The tree that flew is not saved any more");
+  expect(shown()).not.toContain("up to date");
+});
+
+test("a state that cannot be read holds up no value", async () => {
+  hearSummary({ latestSequence: 5n });
+  answers["execution/state"] = noAnswer;
+  answers["blackboard/read"] = valueOf(7, 3);
+  await robot.look();
+  expect(shown()).toContain("example.level 3.0");
+  expect(shown()).toContain("Not all of what is below is up to date");
+});
+
+test("the tree of a silent robot is grey", () => {
+  const classes = () => renderToStaticMarkup(<Panel robot={robot} connected />).match(/class="(tree[^"]*)"/)?.[1];
+  expect(classes()).toBe("tree");
+  vi.advanceTimersByTime(4000);
+  expect(classes()).toBe("tree old");
 });
 
 test("events that were lost are made up for with the state of the mission", async () => {

@@ -2,6 +2,7 @@ import {
   type NodeDefinition,
   NodeKind,
   type NodeManifest,
+  NodeStatus,
   type TypeDescriptor,
   TypeKind,
   type TypeRef,
@@ -45,6 +46,9 @@ export function toText(value: Value | undefined, type: TypeRef | undefined, type
 }
 
 export const kindWord = (kind?: NodeKind) => (kind ? (NodeKind[kind]?.toLowerCase() ?? `kind ${kind}`) : "");
+
+export const statusWord = (status?: NodeStatus) =>
+  status === undefined ? "" : (NodeStatus[status]?.toLowerCase() ?? `status ${status}`);
 
 export const bareName = (type: string) => type.split("@")[0]!;
 

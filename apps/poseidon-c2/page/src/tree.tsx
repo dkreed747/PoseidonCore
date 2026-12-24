@@ -13,14 +13,14 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
-import { createContext, memo, useContext, useMemo, useState } from "react";
+import { createContext, memo, type RefObject, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   type NodeDefinition,
   NodeStatus,
 } from "./generated/poseidon/triton/v1/triton_pb";
 import { place } from "./layout";
 import "./tree.css";
-import { bareName, kindWord, type Manifests, portsText, type Types } from "./value";
+import { bareName, kindWord, type Manifests, portsText, statusWord, type Types } from "./value";
 
 type Statuses = ReadonlyMap<string, NodeStatus>;
 type Card = Node<{ name: string; kind: string; ports: string }, "card">;
@@ -36,13 +36,15 @@ const handles = [
   { type: "source" as const, position: Position.Right, x: width, y: height / 2 },
 ];
 
-const StatusContext = createContext<Statuses>(new Map());
-const useStatus = (path: string) => {
-  const status = useContext(StatusContext).get(path);
-  return status === undefined ? "" : (NodeStatus[status]?.toLowerCase() ?? `status ${status}`);
-};
+export const StatusContext = createContext<Statuses>(new Map());
+const useStatus = (path: string) => statusWord(useContext(StatusContext).get(path));
 
-const CardView = memo(({ id, data: { name, kind, ports } }: NodeProps<Card>) => {
+const wholeTree = { padding: 0.05, maxZoom: 1 };
+const isSmall = (nodes: number) => nodes <= nodesInOneView;
+export const firstView = (nodes: number, startAt: string[]) =>
+  isSmall(nodes) ? wholeTree : { ...wholeTree, nodes: startAt.map((id) => ({ id })), minZoom: 0.4 };
+
+export const CardView = memo(({ id, data: { name, kind, ports } }: NodeProps<Card>) => {
   const status = useStatus(id);
   return (
     <div className={`card ${status}`} title={ports}>
@@ -63,10 +65,14 @@ const LineView = memo(({ id, target, ...ends }: EdgeProps) => (
 const nodeTypes = { card: CardView };
 const edgeTypes = { line: LineView };
 
-type Shape = Omit<Tree, "statuses"> & { startAt: NodeDefinition[] };
+type Shape = Omit<Tree, "statuses"> & { startAt: string[]; wasMoved: RefObject<boolean> };
 
-const Drawing = memo(({ root, manifests, types, startAt }: Shape) => {
+const Drawing = memo(({ root, manifests, types, startAt, wasMoved }: Shape) => {
   const placed = useMemo(() => place(root), [root]);
+  const { fitView } = useReactFlow();
+  useEffect(() => {
+    if (isSmall(placed.length) && !wasMoved.current) void fitView(wholeTree);
+  }, [placed, fitView, wasMoved]);
   const nodes = useMemo(
     () =>
       placed.map(({ node, depth, row }): Card => {
@@ -107,13 +113,18 @@ const Drawing = memo(({ root, manifests, types, startAt }: Shape) => {
       onlyRenderVisibleElements
       minZoom={0.02}
       fitView
-      fitViewOptions={{
-        padding: 0.05,
-        maxZoom: 1,
-        ...(placed.length > nodesInOneView && { nodes: startAt.map(({ path }) => ({ id: path })), minZoom: 0.4 }),
+      fitViewOptions={firstView(placed.length, startAt)}
+      onMoveStart={(byHand) => {
+        if (byHand) wasMoved.current = true;
       }}
     >
-      <Controls showInteractive={false} fitViewOptions={{ padding: 0.05, maxZoom: 1 }} />
+      <Controls
+        showInteractive={false}
+        fitViewOptions={wholeTree}
+        onZoomIn={() => (wasMoved.current = true)}
+        onZoomOut={() => (wasMoved.current = true)}
+        onFitView={() => (wasMoved.current = false)}
+      />
     </ReactFlow>
   );
 });
@@ -123,13 +134,17 @@ export function runningLeaves(root: NodeDefinition, statuses: Statuses): NodeDef
   return root.children.flatMap((child) => runningLeaves(child, statuses));
 }
 
-function RunningNow({ running }: { running: NodeDefinition[] }) {
+function RunningNow({ running, wasMoved }: { running: NodeDefinition[]; wasMoved: RefObject<boolean> }) {
   const { fitView } = useReactFlow();
+  const goTo = (id: string) => {
+    wasMoved.current = true;
+    void fitView({ nodes: [{ id }], maxZoom: 1 });
+  };
   return (
     <p className="running-now">
       {running.length ? "Running now:" : "No behavior is running."}
       {running.map(({ type, path }) => (
-        <button key={path} onClick={() => void fitView({ nodes: [{ id: path }], maxZoom: 1 })}>
+        <button key={path} onClick={() => goTo(path)}>
           {bareName(type)} <small>{path}</small>
         </button>
       ))}
@@ -139,13 +154,14 @@ function RunningNow({ running }: { running: NodeDefinition[] }) {
 
 export function TreeView({ statuses, ...tree }: Tree) {
   const running = runningLeaves(tree.root, statuses);
-  const [startAt] = useState(running.length ? running : [tree.root]);
+  const [startAt] = useState(() => (running.length ? running : [tree.root]).map(({ path }) => path));
+  const wasMoved = useRef(false);
   return (
     <ReactFlowProvider>
       <StatusContext value={statuses}>
-        <RunningNow running={running} />
+        <RunningNow running={running} wasMoved={wasMoved} />
         <div className="drawing">
-          <Drawing {...tree} startAt={startAt} />
+          <Drawing {...tree} startAt={startAt} wasMoved={wasMoved} />
         </div>
       </StatusContext>
     </ReactFlowProvider>

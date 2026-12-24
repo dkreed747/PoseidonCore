@@ -16,6 +16,7 @@ import {
   MissionState,
   ReadKeysReplySchema,
   ReadKeysRequestSchema,
+  ResultCode,
   StopMissionReplySchema,
   StopMissionRequestSchema,
   type Summary,
@@ -23,7 +24,7 @@ import {
 } from "./generated/poseidon/triton/v1/triton_pb";
 import { Boot } from "./boot";
 import type { Live } from "./live";
-import { type Heard, newId, read, send } from "./triton";
+import { type Heard, newId, read, Refused, send } from "./triton";
 import type { Types } from "./value";
 
 type Reading = { spec: KeySpec; value?: Value; writtenAt?: number };
@@ -104,9 +105,9 @@ export class Robot {
     try {
       const { libraryId, state, latestSequence } = boot.summary;
       if (boot.number !== this.knownBoot) await this.meet(boot);
+      await this.readValues();
       const isKnown = libraryId === boot.mission?.libraryId && state === boot.mission.state;
       if (!isKnown || boot.live.isBehind(latestSequence)) await this.askMission(boot, libraryId, state);
-      await this.readValues();
       await this.readTrees(boot);
       this.trouble = "";
     } catch (error) {
@@ -188,20 +189,23 @@ export class Robot {
   }
 
   private async readTrees(boot: Boot) {
-    const { libraryId, revision, isFallback } = boot.live;
-    const wanted = `${libraryId} ${revision}`;
-    const missesMission = libraryId !== 0 && wanted !== boot.treeRead;
-    const missesFallback = isFallback && !boot.fallbackTree;
-    if (!missesMission && !missesFallback) return;
+    const { libraryId, isFallback } = boot.live;
+    const wanted = boot.treeWanted;
+    if (!wanted || wanted === boot.treeRead) return;
     const { nodes } = await read(this.id, ListNodesRequestSchema, ListNodesReplySchema);
     boot.manifests = new Map(nodes.map((node) => [node.type, node]));
-    if (missesFallback) boot.fallbackTree = await this.readTree({ fallback: true });
-    if (missesMission) boot.missionTree = await this.readTree({ libraryId });
+    if (isFallback && !boot.fallbackTree) boot.fallbackTree = await this.readTree({ fallback: true });
+    if (libraryId && !boot.hasMissionTree) boot.missionTree = await this.readTree({ libraryId });
     boot.treeRead = wanted;
   }
 
   private async readTree(which: { libraryId: number } | { fallback: true }) {
-    return (await read(this.id, GetTreeRequestSchema, GetTreeReplySchema, which)).tree;
+    try {
+      return (await read(this.id, GetTreeRequestSchema, GetTreeReplySchema, which)).tree;
+    } catch (error) {
+      if (error instanceof Refused && error.code === ResultCode.NOT_FOUND) return undefined;
+      throw error;
+    }
   }
 
   private async readValues() {

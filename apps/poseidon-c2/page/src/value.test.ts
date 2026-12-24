@@ -4,13 +4,14 @@ import {
   NodeDefinitionSchema,
   NodeKind,
   NodeManifestSchema,
+  NodeStatus,
   TypeDescriptorSchema,
   TypeKind,
   TypeRefSchema,
   ValueListSchema,
   ValueSchema,
 } from "./generated/poseidon/triton/v1/triton_pb";
-import { kindWord, portsText, toText, type Types } from "./value";
+import { kindWord, portsText, statusWord, toText, type Types } from "./value";
 
 const value = (kind: MessageInitShape<typeof ValueSchema>["kind"]) => create(ValueSchema, { kind });
 const point = create(TypeRefSchema, { kind: TypeKind.STRUCT, name: "example.Point" });
@@ -82,4 +83,8 @@ test.each([
   [99 as NodeKind, "kind 99"],
 ])("a node's kind has a word, one that this page does not know too: %s", (kind, word) => {
   expect(kindWord(kind)).toBe(word);
+});
+
+test("a status has a word, one that this page does not know too", () => {
+  expect([undefined, NodeStatus.FAILURE, 9 as NodeStatus].map(statusWord)).toEqual(["", "failure", "status 9"]);
 });

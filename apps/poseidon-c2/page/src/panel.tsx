@@ -84,8 +84,8 @@ function Faults({ robot }: { robot: Robot }) {
 }
 
 function LiveTree({ robot }: { robot: Robot }) {
-  const { tree, treeId, live, manifests } = robot.boot;
-  if (!tree?.root) return null;
+  const { tree, treeId, treeIsGone, live, manifests } = robot.boot;
+  if (!tree?.root) return treeIsGone && <p className="tree">The tree that flew is not saved any more.</p>;
   const wasEdited = robot.treeWasEditedSince;
   return (
     <section className={robot.silent || robot.trouble ? "tree old" : "tree"}>

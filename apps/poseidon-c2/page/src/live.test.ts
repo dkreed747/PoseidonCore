@@ -89,3 +89,11 @@ test("an edit and an end keep the statuses, and a stop does not make the fallbac
   expect(statuses()).toEqual({ 7: RUNNING });
   expect(live.isFallback).toBe(true);
 });
+
+test("the newest 200 batches wait for the state, and one that was let go shows as a loss", () => {
+  for (let sequence = 12n; sequence <= 212n; ++sequence) hear(sequence, node("1", RUNNING));
+  catchUp(11n, []);
+  expect(live.isBehind(212n)).toBe(true);
+  catchUp(12n, []);
+  expect(live.isBehind(212n)).toBe(false);
+});

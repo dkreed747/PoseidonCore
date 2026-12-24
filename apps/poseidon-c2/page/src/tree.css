@@ -13,7 +13,14 @@
   gap: 8px;
   padding: 4px 0 8px;
 }
+.tree h3 {
+  overflow-wrap: anywhere;
+}
 .running-now button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   min-height: 32px;
   padding: 2px 10px;
   background: none;
