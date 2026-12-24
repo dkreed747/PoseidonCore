@@ -206,6 +206,10 @@ def nobody_commands(flight):
     flight.commands["auv0"] = "nan 0 0 0"
 
 
+def nobody_commands_a_vessel(flight):
+    flight.commands["auv0"] = "nan 0 - 0"
+
+
 class BridgeTest(unittest.TestCase):
     def fly(self, world):
         flight = Flight(world)
@@ -496,7 +500,7 @@ class BridgeTest(unittest.TestCase):
                                       auv1={"start": [0, 20, 3]},
                                       auv2={"kind": "SurfaceVessel", "start": [0, 40, 0]}),
                            "current": [-0.1, 0.25]})
-        flight.commands = {name: "0 1 3 0" for name in ("auv0", "auv1", "auv2")}
+        flight.commands = {"auv0": "0 1 3 0", "auv1": "0 1 3 0", "auv2": "0 1 - 0"}
         flight.run(1)
         for name, kind in ("auv0", TorpedoAUV), ("auv1", HoveringAUV), ("auv2", SurfaceVessel):
             self.assertEqual(flight.telemetry(name)[9:],
@@ -504,12 +508,12 @@ class BridgeTest(unittest.TestCase):
 
     def test_turns_at_least_as_fast_as_it_tells(self):
         for kind, start, depths in ((TorpedoAUV, 10, (2, 10, 20)), (HoveringAUV, 10, (2, 10, 20)),
-                                    (SurfaceVessel, 0, (0,))):
+                                    (SurfaceVessel, 0, ("-",))):
             for yaw, depth in itertools.product((-3, 3), depths):
                 with self.subTest(kind.__name__, yaw=yaw, depth=depth):
                     flight = self.fly(world_of(auv0={"kind": kind.__name__,
                                                      "start": [0, 0, start]}))
-                    flight.commands["auv0"] = f"0 {kind.MIN_SPEED} 10 0"
+                    flight.commands["auv0"] = f"0 {kind.MIN_SPEED} {depth} 0"
                     flight.run(20)
                     flight.commands["auv0"] = f"{yaw} {kind.MIN_SPEED} {depth} 0"
                     flight.run(3)  # the turn has begun
@@ -541,12 +545,11 @@ class BridgeTest(unittest.TestCase):
         start = {"kind": "SurfaceVessel", "start": [0, 0, 0], **settings}
         return self.fly({**world_of(auv0=start), "current": list(current)})
 
-    def test_a_surface_vessel_reaches_the_yaw_and_the_speed_at_any_commanded_depth(self):
-        for wanted, speed, depth in ((3 * EAST, 1.5, 0), (EAST / 2, 0.3, 12), (2 * EAST, 9, "nan"),
-                                     (EAST, 0, 0)):
-            with self.subTest(yaw=wanted, speed=speed, depth=depth):
+    def test_a_surface_vessel_reaches_the_yaw_and_the_speed(self):
+        for wanted, speed in (3 * EAST, 1.5), (EAST / 2, 0.3), (2 * EAST, 9), (EAST, 0):
+            with self.subTest(yaw=wanted, speed=speed):
                 flight = self.vessel()
-                flight.commands["auv0"] = f"{wanted} {speed} {depth} 1"
+                flight.commands["auv0"] = f"{wanted} {speed} - 1"
                 flight.run(60)
                 for _ in range(20):
                     flight.run(1)
@@ -559,7 +562,7 @@ class BridgeTest(unittest.TestCase):
 
     def test_a_surface_vessel_turns_on_the_spot(self):
         flight = self.vessel()
-        flight.commands["auv0"] = f"{2 * EAST} 0 0 0"
+        flight.commands["auv0"] = f"{2 * EAST} 0 - 0"
         for _ in range(60):
             flight.run(0.5)
             north, east, _, yaw = flight.telemetry()[:4]
@@ -567,37 +570,43 @@ class BridgeTest(unittest.TestCase):
         self.assertAlmostEqual(yaw, 2 * EAST, delta=0.02)
         self.assertLess(math.hypot(north, east), 0.1)
 
+    def test_a_surface_vessel_turns_the_short_way(self):
+        flight = self.vessel(yaw=3)
+        flight.commands["auv0"] = "-3 0 - 0"
+        flight.run(8)
+        self.assertAlmostEqual(flight.telemetry()[3], math.tau - 3, delta=0.02)
+
     def test_a_surface_vessel_is_soon_at_its_speed(self):
         flight = self.vessel()
-        flight.commands["auv0"] = "0 1.5 0 0"
+        flight.commands["auv0"] = "0 1.5 - 0"
         flight.run(1.5)
         self.assertGreater(flight.telemetry()[4], 1.4)
 
     def test_a_surface_vessel_keeps_most_of_its_speed_in_a_large_turn(self):
         flight = self.vessel()
-        flight.commands["auv0"] = f"0 {SurfaceVessel.MAX_SPEED} 0 0"
+        flight.commands["auv0"] = f"0 {SurfaceVessel.MAX_SPEED} - 0"
         flight.run(10)
-        flight.commands["auv0"] = f"3 {SurfaceVessel.MAX_SPEED} 0 0"
+        flight.commands["auv0"] = f"3 {SurfaceVessel.MAX_SPEED} - 0"
         for _ in range(40):
             flight.run(0.5)
             self.assertGreater(flight.telemetry()[4], 0.8 * SurfaceVessel.MAX_SPEED)
 
     def test_a_surface_vessel_that_needs_all_its_thrust_still_turns(self):
         flight = self.vessel(current=(0.7, 0))
-        flight.commands["auv0"] = f"{EAST} {SurfaceVessel.MAX_SPEED} 0 0"
+        flight.commands["auv0"] = f"{EAST} {SurfaceVessel.MAX_SPEED} - 0"
         flight.run(5)
         self.assertGreater(flight.telemetry()[3], 5 * SurfaceVessel.YAW_RATE / 2)
 
     def test_a_surface_vessel_stops_and_holds_its_yaw_while_it_drifts(self):
-        for fault, settings, engaged in ((silence, {}, 1), (stop, {}, 0), (nobody_commands, {}, 1),
+        for fault, settings, engaged in ((silence, {}, 1), (stop, {}, 0), (nobody_commands_a_vessel, {}, 1),
                                          (wait_for_the_flat_battery, {"battery": 0.006}, 0)):
             with self.subTest(fault.__name__):
                 flight = self.vessel(current=(0, 0.3), **settings)
-                flight.commands["auv0"] = f"{2 * EAST} 1.5 0 1"
+                flight.commands["auv0"] = f"{2 * EAST} 1.5 - 1"
                 flight.run(30)
                 fault(flight)
                 flight.run(60)
-                flight.commands.setdefault("auv0", "nan 0 0 0")
+                flight.commands.setdefault("auv0", "nan 0 - 0")
                 flight.run(0.5)
                 before = flight.telemetry()
                 flight.run(10)
@@ -612,8 +621,8 @@ class BridgeTest(unittest.TestCase):
                                    auv1={"start": [0, 20, 3]},
                                    usv1={"kind": "SurfaceVessel", "start": [0, 40, 0]},
                                    usv2={"kind": "SurfaceVessel", "start": [0, 60, 0]}))
-        flight.commands = {"auv0": "0 1 3 0", "auv1": "0 0 3 0", "usv1": "0 1 0 0",
-                           "usv2": f"{2 * EAST} 1 0 0"}
+        flight.commands = {"auv0": "0 1 3 0", "auv1": "0 0 3 0", "usv1": "0 1 - 0",
+                           "usv2": f"{2 * EAST} 1 - 0"}
         flight.run(30)
         self.assertGreater(flight.telemetry("auv0")[0], 20)
         self.assertLess(abs(flight.telemetry("auv1")[0]), 0.1)
@@ -665,6 +674,19 @@ class BridgeTest(unittest.TestCase):
         self.assertIsNone(flight.telemetry())
         self.assertEqual(said.getvalue().count("not a command"), 1)
         self.assertIn("no vehicle 'auv9' here, only auv0", said.getvalue())
+
+    def test_refuses_a_core_that_knows_a_depth_where_its_vehicle_has_none_or_the_reverse(self):
+        for kind, start, known, advice in (("SurfaceVessel", 0, "0", "needs 'core: { plugins: surface }'"),
+                                           ("TorpedoAUV", 3, "-", "must not say 'plugins: surface'")):
+            with self.subTest(kind):
+                flight = self.fly(world_of(auv0={"kind": kind, "start": [0, 0, start]}))
+                flight.commands["auv0"] = f"0 1 {known} 0"
+                said = io.StringIO()
+                with contextlib.redirect_stdout(said):
+                    flight.run(5)
+                self.assertIsNone(flight.telemetry())
+                self.assertEqual(flight.ocean.bodies["auv0"][0], flight.world["origin"][0])
+                self.assertEqual(said.getvalue().count(advice), 1)
 
     def test_flies_on_under_a_flood_of_junk(self):
         flight = self.fly(world_of(auv0={"start": [0, 0, 3]}))

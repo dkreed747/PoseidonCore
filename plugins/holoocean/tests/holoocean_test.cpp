@@ -20,6 +20,7 @@
 #include <thread>
 #include <utility>
 
+#include "poseidon/core/engine/loader.hpp"
 #include "poseidon/registry.hpp"
 #include "uuv/platform.hpp"
 
@@ -96,8 +97,7 @@ class Bridge {
   socklen_t size_ = sizeof address_;
 };
 
-struct HoloOceanTest : testing::Test {
-  HoloOceanTest() { poseidon_register(registry); }
+struct AdapterTest : testing::Test {
   std::unique_ptr<poseidon::Io> make(const Settings& settings) {
     return registry.ios().front().make(world, settings);
   }
@@ -112,6 +112,16 @@ struct HoloOceanTest : testing::Test {
   World world;
   Bridge bridge;
   std::string greeting;
+};
+
+struct HoloOceanTest : AdapterTest {
+  HoloOceanTest() { poseidon_register(registry); }
+};
+
+struct SurfaceHoloOceanTest : AdapterTest {
+  SurfaceHoloOceanTest() {
+    EXPECT_EQ(poseidon::load_plugins(SURFACE_DIR, registry), std::vector<std::string>{});
+  }
 };
 
 TEST_F(HoloOceanTest, HearsThePlatformOnceItHasSentItsFirstCommand) {
@@ -205,5 +215,30 @@ TEST_F(HoloOceanTest, RefusesSettingsItDoesNotKnow) {
         Settings{{"geo_origin", GeoPosition2D{.latitude = 90, .longitude = 0}}}}) {
     EXPECT_THROW(make(bad), std::invalid_argument);
   }
+}
+
+TEST_F(SurfaceHoloOceanTest, HasTheKeysOfTheMarineDomainAndNoDepth) {
+  Settings settings = bridge.settings();
+  settings["geo_origin"] = GeoPosition2D{.latitude = 60, .longitude = 5};
+  const auto adapter = meet(settings);
+  const marine::Keys platform = marine::platform();
+  EXPECT_EQ(registry.ios().front().commands.size(), platform.commands.size());
+  EXPECT_EQ(registry.ios().front().telemetry.size(), platform.telemetry.size());
+  const auto heard = world.wait(platform.telemetry.size());
+  EXPECT_EQ(heard.size(), platform.telemetry.size());
+  for (const poseidon::Key& key : platform.telemetry) {
+    EXPECT_TRUE(heard.contains(key.name)) << key.name;
+  }
+  const auto spec = marine::PlatformSpec{
+      .type = marine::VehicleType::Surface, .min_speed = 0.7, .max_speed = 2, .yaw_rate = 0.1};
+  EXPECT_EQ(heard.at("platform.spec"), Value{spec});
+}
+
+TEST_F(SurfaceHoloOceanTest, TellsTheBridgeThatItKnowsNoDepth) {
+  const auto adapter = meet(bridge.settings());
+  EXPECT_EQ(greeting, "v3 auv1 nan 0 - 0");
+  world.commanded = {{"autopilot.yaw", 1.5}, {"autopilot.speed", 1.0}, {"payload.enable", true}};
+  adapter->send(world);
+  EXPECT_EQ(bridge.receive(), "v3 auv1 1.5 1 - 1");
 }
 }  // namespace

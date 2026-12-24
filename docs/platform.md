@@ -206,9 +206,9 @@ chooses and says in its own document.
 
 ## A surface vehicle
 
-`MoveToWaypoint`, `Drift`, `Loiter` and the simulator are each built twice from one source, under
-the same names: with depth, and without it. Each build is in a plugin directory of its own, and
-the platform file names the one this vehicle needs:
+`MoveToWaypoint`, `Drift`, `Loiter`, the simulator and the HoloOcean adapter are each built twice
+from one source, under the same names: with depth, and without it. Each build is in a plugin
+directory of its own, and the platform file names the one this vehicle needs:
 
 ```yaml
 core: { plugins: surface }   # left out: the default directory, an underwater vehicle's
@@ -218,7 +218,7 @@ core: { plugins: surface }   # left out: the default directory, an underwater ve
 | --- | --- | --- |
 | Directory in the image | `/opt/poseidon/lib/poseidon/plugins`, the default | `/opt/poseidon/lib/poseidon/surface` |
 | In a build tree | `build/dev/plugins` | `build/dev/surface` |
-| Keys of `sim` | `uuv::platform()` | `marine::platform()`: no `nav.depth`, no `autopilot.depth` |
+| Keys of `sim` and `holoocean` | `uuv::platform()` | `marine::platform()`: no `nav.depth`, no `autopilot.depth` |
 | A behavior's `level` | Required | Left out. One that is given is refused: `port 'level' must be left out: a surface vehicle has no depth` |
 | Nobody commands, flat battery, operator's stop | Stop and surface | Stop |
 
@@ -240,8 +240,9 @@ POSEIDON_PLUGINS=build/dev/plugins POSEIDON_TREES=demo/trees \
   `deploy/config/surface-fallback.yaml`.
 - `port 'level' is required` for a surface mission means that the underwater plugins are loaded:
   the platform file lacks `plugins: surface`. The Core prints the plugin directory as it starts.
-- A plugin of your own that a surface vehicle needs goes in or below the surface directory. Never
-  load both directories: the second behavior of a name is refused, and the Core does not start.
+- A plugin of your own that a surface vehicle needs goes in or below the surface directory:
+  `deploy/surface/` is mounted there. Never load both directories: the second behavior of a name is
+  refused, and the Core does not start.
 - To build your own behavior for both, see `Depth` in `plugins/behaviors/src/behaviors.cpp` and the
   two targets in its `CMakeLists.txt`.
 
@@ -607,5 +608,5 @@ each declare a service. An Io is an input, an output or both.
 each vehicle's autopilot. How to fly it, its settings and its wire are in its `README.md`.
 
 Its vehicles are a `HoveringAUV`, which can stop and hold, a `SurfaceVessel`, which can stop and
-turn on the spot and ignores a commanded depth, or a `TorpedoAUV`, which steers only while it moves:
+turn on the spot and has no depth, or a `TorpedoAUV`, which steers only while it moves:
 see "How the behaviors steer".
