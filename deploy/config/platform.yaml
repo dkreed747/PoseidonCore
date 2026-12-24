@@ -10,7 +10,8 @@
 #                 mid-mission finds it, reports it and goes on with the mission where it was,
 #                 for three restarts in a row. Then the fallback tree flies, for three more, and
 #                 then it stays idle until someone starts a mission. The count begins again once
-#                 the Core has been up for an hour. Its
+#                 the Core has been up for an hour. It stays idle too if the mission was last seen
+#                 flying over 5 minutes ago, or if the clock cannot tell. Its
 #                 `revisions/` keeps every saved revision of a mission. The Core counts its
 #                 starts there too, and a folder it cannot write is a fault. One with `links`
 #                 needs it: other robots tell a restart from an old message by the count

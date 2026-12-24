@@ -26,6 +26,11 @@ root:
 """
 
 
+def seen_now():
+    boot = pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    return f"seen {int(time.time())} {int(time.clock_gettime(time.CLOCK_BOOTTIME))} {boot}"
+
+
 def shipped(file, **starts):
     world = json.loads((pathlib.Path(bridge.__file__).parent / file).read_text())
     for name, start in starts.items():
@@ -170,7 +175,7 @@ class CoreTest(unittest.TestCase):
                          f"port: {port}, vehicle: {by_sound} }} }}\n")
         (config / file).write_text(platform)
         (here / "state").mkdir()
-        (here / "state" / "interrupted").write_text("0 demo\n")
+        (here / "state" / "interrupted").write_text(f"0 demo\n{seen_now()}\n")
         (here / "zenoh.json5").write_text(
             "{ mode: 'peer', scouting: { multicast: { enabled: false } },"
             " listen: { endpoints: ['tcp/127.0.0.1:0'] } }")

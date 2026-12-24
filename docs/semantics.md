@@ -293,8 +293,8 @@ flowchart LR
   boot["Core starts on a record<br/>of a mission"] -->|"restart 1 to 3 in a row"| mission
   boot -->|"it cannot go on, or restart 4"| fallback
   again["Core starts on a record<br/>of the fallback tree"] -->|"restart 1 to 3 in a row"| fallback
-  boot -->|"restart: idle, or the same<br/>and it has no fallback tree,<br/>or none that can be made"| idle
-  again -->|"restart: idle, or restart 4"| idle
+  boot -->|"restart: idle, last seen flying<br/>over 5 min ago, or nobody knows when,<br/>or it cannot go on or restart 4<br/>and it has no fallback tree,<br/>or none that can be made"| idle
+  again -->|"restart: idle, restart 4, last seen<br/>over 5 min ago, or nobody knows when"| idle
 ```
 
 - A start is refused while a mission runs. The fallback tree never blocks a start.
@@ -320,6 +320,14 @@ flowchart LR
   fallback tree flies. `RestartTest.GoesOnWithTheMissionAtTheLegItWasOn`,
   `RestartTest.FliesTheFallbackTreeWhenTheProgressOnRecordIsDamaged`,
   `SaveTest.FliesTheFallbackTreeWhenTheRevisionThatFlewIsGone`
+- Neither goes on if it was last seen flying more than 5 minutes ago, or if the Core cannot tell, as
+  after a power cut with a clock that stood still. The Core then stays idle.
+  `RestartTest.GoesOnWithAMissionThatLastFlewAShortTimeAgo`,
+  `RestartTest.WaitsWithAMissionThatLastFlewLongAgo`,
+  `RestartTest.WaitsWithAFallbackTreeThatLastFlewLongAgo`,
+  `RestartTest.WaitsWhenTheClockWentBackWhileTheComputerWasOff`,
+  `RestartRecordTest.NotesEveryTenSecondsThatTheSameStillFlies`,
+  `Sighting.DoesNotTrustAClockThatDidNotRunOnWhileTheComputerWasOff`
 - The mission and the fallback tree each have three restarts in a row.
   `RestartTest.StaysIdleWhenTheCoreKeepsRestarting`,
   `ResumeTest.TheFallbackTreeAfterAResumedMissionHasRestartsOfItsOwn`

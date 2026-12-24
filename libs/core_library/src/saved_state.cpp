@@ -1,6 +1,7 @@
 #include "poseidon/core/saved_state.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <exception>
 #include <expected>
 #include <filesystem>
@@ -25,6 +26,7 @@
 #include "poseidon/core/disk.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/saved_progress.hpp"
+#include "poseidon/core/sighting.hpp"
 
 namespace poseidon {
 namespace {
@@ -66,9 +68,10 @@ std::string record(const Mission& mission, const Progress* progress) {
   if (mission.name.empty()) {
     return "";
   }
-  return std::format("{} {}{}\n{}", mission.restarts,
+  return std::format("{} {}{}\n{}\n{}", mission.restarts,
                      Revision{.name = mission.name, .hash = mission.hash}.key(),
-                     fallback_word(mission), progress == nullptr ? "" : to_yaml(*progress));
+                     fallback_word(mission), Sighting::now().text(),
+                     progress == nullptr ? "" : to_yaml(*progress));
 }
 
 std::exception_ptr error_of(const std::function<void()>& run) {
@@ -111,9 +114,15 @@ void SavedState::read_interrupted() {
     key.resize(key.size() - kFallback.size());
   }
   const auto mission = left ? revision_of(key) : std::nullopt;
+  std::string seen_line;
+  std::getline(left, seen_line);
+  if (const auto seen = Sighting::from_text(seen_line)) {
+    last_seen_ = *seen;
+  }
   if (!mission || interrupted_.restarts < 0 || interrupted_.restarts > kLeftIdle) {
     interrupted_ = {.phase = Phase::Mission, .name = "unknown"};
     interrupted_progress_ = std::unexpected{"the record is damaged"};
+    last_seen_ = std::unexpected{"the record is damaged"};
   } else {
     interrupted_.name = mission->name;
     interrupted_.hash = mission->hash;
@@ -130,6 +139,11 @@ std::expected<Progress, std::string> SavedState::interrupted_progress() const {
   return interrupted_progress_.and_then(progress_from_yaml);
 }
 
+std::expected<std::int64_t, std::string> SavedState::interrupted_seconds_ago() const {
+  return last_seen_.and_then(
+      [](const Sighting& seen) { return seen.seconds_until(Sighting::now()); });
+}
+
 std::uint64_t SavedState::next_start() const {
   std::uint64_t last = 0;
   std::ifstream{starts_.file} >> last;
@@ -144,9 +158,12 @@ void SavedState::keep(Mission flying, double uptime, std::shared_ptr<const Progr
   if (uptime > kSteadySeconds && flying.restarts != kLeftIdle) {
     flying.restarts = 0;
   }
-  if (flying == kept_mission_ && progress == kept_progress_) {
+  const bool flies = !flying.name.empty() && flying.restarts != kLeftIdle;
+  const bool up_to_date = !flies || uptime - noted_at_ < Sighting::kNotedEverySeconds;
+  if (up_to_date && flying == kept_mission_ && progress == kept_progress_) {
     return;
   }
+  noted_at_ = uptime;
   kept_mission_ = flying;
   kept_progress_ = progress;
   keep(flying_, [mission = std::move(flying), progress = std::move(progress)] {

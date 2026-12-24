@@ -307,26 +307,33 @@ After a restart                              You find
 ===========================================  ===================================================
 Every revision you saved                     Kept
 A change by ``set`` that is in no file       Gone
-The mission that flew                        Running, at the leg it was on. Failed after a ``set``
+The mission that flew                        Running, at the leg it was on. Failed after a ``set``.
+                                             Idle if last seen flying over 5 minutes ago
 Who held control                             Nobody. Take it again before you command
 ===========================================  ===================================================
 
 After three restarts in a row that each interrupt the mission, the next one flies the fallback tree. After
 three more that interrupt that, the Core stays idle until you start a mission. ``state`` says so. The
-Core keeps that count on its disk. If the disk refuses it, ``state`` says so, and the fallback
-tree flies, at every start of the Core and also after you stopped it. Repair the disk, and delete the file
-``interrupted`` in the ``state`` folder. Otherwise the mission it names goes on, also if you had stopped it, if
-it had failed, or, as it was before, if you had edited it live.
+Core keeps that count on its disk. If the disk refuses it, ``state`` says so, and for the first
+5 minutes the fallback tree flies instead of the mission. Repair the disk, and delete the file ``interrupted``
+in the ``state`` folder. Otherwise the mission it names can go on, also if you had stopped it.
+
+A mission that was last seen flying more than 5 minutes ago does not go on, and its fallback tree does not fly either. The
+Core stays idle, and ``state`` says ``it was last seen flying over 47 min ago``. So a vehicle that lost power at sea waits
+for you when you switch it on later on deck. ``start`` flies the mission from its beginning.
 
 .. warning::
 
-   A vehicle that lost power at sea goes on with its mission when it is next switched on, also on deck.
-   Take the power off its propulsion or put the autopilot in manual. Then switch it on, and run
-   ``poseidon stop`` before you give the propulsion back.
+   Within those 5 minutes the vehicle goes on wherever it is, also on deck. Take the power off its
+   propulsion or put the autopilot in manual. Then switch it on, and run ``poseidon stop`` before you give
+   the propulsion back.
 
-   With ``restart: idle`` in the platform file, set before the vehicle goes to sea, it waits for you on
-   deck. It also waits at sea: after a crash in flight neither the mission nor the fallback tree flies,
-   and nothing brings the vehicle home.
+   After a power cut the Core needs a clock that ran on meanwhile. If the computer's clock has no battery,
+   the vehicle stays idle, also at sea, and nothing brings it home: ``state`` says ``how long ago cannot be
+   known``. Give the clock a battery, or have it set, as by GPS, before the Core starts.
+
+   With ``restart: idle`` in the platform file, set before the vehicle goes to sea, it always waits for you
+   on deck. It also waits at sea, after any crash in flight.
 
 The tree first waits for the telemetry that it reads, 10 s at most, and ``state`` says for what.
 ``poseidon stop`` ends the wait and the flight.
@@ -347,6 +354,12 @@ It says                                Do
 =====================================  =================================================================
 ``The Core stays idle``                Read above it in the log what ended the Core before. Then start a
                                        mission
+``last seen flying over ... ago``      Nothing flies by itself after 5 minutes. Start the mission again if
+                                       you want it, from its beginning
+``how long ago cannot be known``       The computer's clock stood still while it was off, or it was off for
+                                       a few seconds only, or the record is damaged or from an older
+                                       Core. Start the mission again. For the next time, give the clock
+                                       a battery
 ``cannot write in the 'state' ...``    The disk is full, read-only or slow. See to it before you fly.
                                        ``poseidon state`` counts this as a fault
 ``cannot read first.yaml``             Hand the file over: ``save /dev/stdin < first.yaml``

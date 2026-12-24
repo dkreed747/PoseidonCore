@@ -99,6 +99,7 @@ add_executable(cli_tests tests/cli_test.cpp)
 target_compile_definitions(cli_tests PRIVATE CORE="$<TARGET_FILE:poseidon-core>"
   POSEIDON="$<TARGET_FILE:poseidon>" CLI_DIR="${cli}" PLUGINS="${PROJECT_BINARY_DIR}/plugins"
   TWIN_A="${twin}" TWIN_B="${other}")
-target_link_libraries(cli_tests PRIVATE Poseidon::triton_zenoh GTest::gtest_main)
+target_link_libraries(cli_tests PRIVATE Poseidon::core_library Poseidon::triton_zenoh
+  GTest::gtest_main)
 add_dependencies(cli_tests poseidon poseidon-core count_plugin)
 gtest_discover_tests(cli_tests PROPERTIES RESOURCE_LOCK cli_port)
