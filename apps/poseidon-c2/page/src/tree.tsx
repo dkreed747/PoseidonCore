@@ -14,7 +14,7 @@ import {
   useViewportStore,
 } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
-import { createContext, memo, type ReactNode, type RefObject, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, memo, type RefObject, useContext, useEffect, useMemo, useRef } from "react";
 import {
   type NodeDefinition,
   NodeStatus,
@@ -56,9 +56,9 @@ const LineView = memo(({ id, target, ...ends }: EdgeProps) => (
 const nodeTypes = { card: CardView };
 const edgeTypes = { line: LineView };
 
-type Shape = Pick<Tree, "manifests" | "types"> & { placed: Placed[]; wasMoved: RefObject<boolean>; children: ReactNode };
+type Shape = Pick<Tree, "manifests" | "types"> & { placed: Placed[]; wasMoved: RefObject<boolean> };
 
-const Drawing = memo(({ placed, manifests, types, wasMoved, children }: Shape) => {
+const Drawing = memo(({ placed, manifests, types, wasMoved }: Shape) => {
   const nodes = useMemo(
     () =>
       placed.map((one): Card => {
@@ -109,7 +109,6 @@ const Drawing = memo(({ placed, manifests, types, wasMoved, children }: Shape) =
         onZoomOut={() => (wasMoved.current = true)}
         onFitView={() => (wasMoved.current = false)}
       />
-      {children}
     </ReactFlow>
   );
 });
@@ -119,17 +118,24 @@ export function runningLeaves(root: NodeDefinition, statuses: Statuses): NodeDef
   return root.children.flatMap((child) => runningLeaves(child, statuses));
 }
 
-function KeepInView({ placed, path, wasMoved }: { placed: Placed[]; path: string; wasMoved: RefObject<boolean> }) {
+function useView(placed: Placed[], running?: string) {
   const { getViewport, setViewport, viewportInitialized } = useReactFlow();
   const width = useViewportStore((view) => view.width);
   const height = useViewportStore((view) => view.height);
+  const wasMoved = useRef(false);
   const wasSet = useRef(false);
+  const last = useRef("");
   useEffect(() => {
+    last.current = running ?? last.current;
     if (!viewportInitialized || !width || !height || wasMoved.current) return;
-    void setViewport(nextView(placed, path, { width, height }, wasSet.current ? getViewport() : undefined));
+    void setViewport(nextView(placed, last.current, { width, height }, wasSet.current ? getViewport() : undefined));
     wasSet.current = true;
-  }, [placed, path, width, height, viewportInitialized, getViewport, setViewport, wasMoved]);
-  return null;
+  }, [placed, running, width, height, viewportInitialized, getViewport, setViewport]);
+  const goTo = (path: string) => {
+    wasMoved.current = false;
+    void setViewport(centered(placed.find(({ node }) => node.path === path)!, { width, height }));
+  };
+  return { wasMoved, goTo };
 }
 
 function RunningNow({ running, isHeard, goTo }: { running: NodeDefinition[]; isHeard: boolean; goTo: (path: string) => void }) {
@@ -148,26 +154,12 @@ function RunningNow({ running, isHeard, goTo }: { running: NodeDefinition[]; isH
 function TreeWithView({ root, statuses, manifests, types, isHeard }: Tree) {
   const placed = useMemo(() => place(root), [root]);
   const running = runningLeaves(root, statuses);
-  const [path, setPath] = useState(root.path);
-  const now = running[0]?.path ?? path;
-  if (now !== path) setPath(now);
-  const wasMoved = useRef(false);
-  const { setViewport } = useReactFlow();
-  const window = useRef<HTMLDivElement>(null);
-  const goTo = (to: string) => {
-    const at = placed.find(({ node }) => node.path === to);
-    if (!at || !window.current) return;
-    wasMoved.current = false;
-    void setViewport(centered(at, { width: window.current.clientWidth, height: window.current.clientHeight }));
-  };
-  const view = useMemo(() => <KeepInView placed={placed} path={path} wasMoved={wasMoved} />, [placed, path]);
+  const { wasMoved, goTo } = useView(placed, running[0]?.path);
   return (
     <StatusContext value={statuses}>
       <RunningNow running={running} isHeard={isHeard} goTo={goTo} />
-      <div className="drawing" ref={window}>
-        <Drawing placed={placed} manifests={manifests} types={types} wasMoved={wasMoved}>
-          {view}
-        </Drawing>
+      <div className="drawing">
+        <Drawing placed={placed} manifests={manifests} types={types} wasMoved={wasMoved} />
       </div>
     </StatusContext>
   );
