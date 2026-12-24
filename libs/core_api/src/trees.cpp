@@ -419,7 +419,8 @@ std::expected<Tree, std::vector<std::string>> Trees::fly(const Draft& mission,
       });
 }
 
-std::expected<Start, std::string> Trees::interrupted(const Revision& mission, Arguments arguments) {
+std::expected<Start, std::string> Trees::interrupted(const Revision& mission,
+                                                     const Arguments& arguments) {
   try {
     const auto known = ids_.find(mission.key());
     if (known == ids_.end()) {
@@ -429,15 +430,6 @@ std::expected<Start, std::string> Trees::interrupted(const Revision& mission, Ar
     const auto made = draft(known->second, refusal);
     if (!made) {
       return std::unexpected{refusal.message()};
-    }
-    for (const Port& port : made->def.interface) {
-      if (const auto given = arguments.find(port.name); given != arguments.end()) {
-        auto typed = coerce(given->second, port.type);
-        if (!typed) {
-          return std::unexpected{std::format("input '{}' {}", port.name, typed.error())};
-        }
-        given->second = *std::move(typed);
-      }
     }
     auto tree = fly(*made, arguments);
     if (!tree) {

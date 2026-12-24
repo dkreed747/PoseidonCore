@@ -74,8 +74,8 @@ edit replaced it, or changed its ports). `StandardPlugin.ANodeHearsWhyItIsStoppe
 ## Progress
 
 What a node has done lives in the Core, in two forms: how each of its children ended
-and its `State<T>` members. So a mission can fail or be interrupted and go on
-where it was, with new node objects.
+and its `State<T>` members. So a mission that a restart interrupts can go on where it was, with new
+node objects.
 
 | Rule | Detail | Test |
 | --- | --- | --- |
@@ -296,7 +296,11 @@ flowchart LR
 - Nothing follows the fallback tree. Idle means that nobody commands the platform.
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
 - A failure is final. From the fallback tree the Core never goes back to the mission by itself: to go
-  on, start a mission. `RestartTest.FliesTheFallbackTreeForAMissionWithLiveEdits`
+  on, start a mission. `RestartTest.FliesTheFallbackTreeForAMissionWithLiveEdits`. One exception: a
+  disk that refused to record the failure, and is healthy again at the next start, has the old record
+  of the mission, which then goes on (ADR 0014, row 20a).
+- A Core that is told to end forgets the mission, also while it starts.
+  `RestartTest.ACoreToldToEndWhileItStartsForgetsTheMission`
 - After a restart a mission goes on where it was, with what its start gave its inputs. It cannot after
   a live edit, which is on no disk, or when its revision or its progress cannot be read. Then the
   fallback tree flies. `RestartTest.GoesOnWithTheMissionAtTheLegItWasOn`,

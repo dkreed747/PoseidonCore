@@ -76,6 +76,9 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Question | Taken | The other way |
 | --- | --- | --- |
 | How long a restarted Core waits for the telemetry that the tree it flies reads | 10 s, fixed, and then the tree flies without it (ADR 0014, row 20b) | A setting under `core:`, or no end to the wait |
+| A restart that the disk does not let the Core count (ADR 0014, row 20a) | The fallback tree flies, as the record may be of a mission that was stopped. So a crash together with a bad disk, or one that takes over a second at boot, ends the mission, and a disk that stays bad has the fallback tree fly at every start | The mission goes on. So may one that was stopped, at every start and perhaps on deck |
+| A disk that refused to record a stop, a failure, a live edit or that the Core stays idle, and is healthy again at the next start (ADR 0014, row 20a) | The mission goes on by the old record, as the Core cannot tell this from a power cut. The refusal was a fault, and the guide says to delete the file `interrupted` | After such a fault the Core waits for a command, which needs a second place to remember it |
+| How often the fallback tree flies after restarts in a row (ADR 0014, row 20) | Three times, whatever the mission before it had | One count for both, which leaves it what the mission did not use |
 
 ## The record of a failure
 

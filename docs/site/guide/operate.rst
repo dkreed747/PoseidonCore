@@ -263,7 +263,7 @@ seconds, and look:
    :start-after: # docs: after
    :end-before: # docs: end after
 
-``state`` says ``running``, and under it ``a restart of the Core interrupted mission 'first': it goes on
+``state`` says ``running``, and under it ``a restart of the Core interrupted mission 'first': it went on
 where it was``. The line stays until you start a mission, and the log has it too. A leg that was done is not
 flown again, and the leg it was on is flown to its end. Here that leg starts at home, because the simulated
 vehicle is a part of the Core and begins there again.
@@ -285,7 +285,13 @@ After three restarts in a row that each interrupt the mission, the next one flie
 three more that interrupt that, the Core stays idle until you start a mission. ``state`` says so. The
 Core keeps that count on its disk. If the disk refuses it, ``state`` says so, and the fallback
 tree flies, at every start of the Core and also after you stopped it. Repair the disk, and delete the file
-``interrupted`` in the ``state`` folder, or the mission it names goes on.
+``interrupted`` in the ``state`` folder. Otherwise the mission it names goes on, also if you had stopped it, if
+it had failed, or, as it was before, if you had edited it live.
+
+.. warning::
+
+   A vehicle that lost power at sea goes on with its mission when it is next switched on, also on deck.
+   Before you switch it on there, set ``restart: idle`` in the platform file or delete that file.
 
 The tree first waits for the telemetry that it reads, 10 s at most, and ``state`` says for what.
 ``poseidon stop`` ends the wait and the flight.

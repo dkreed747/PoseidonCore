@@ -4,7 +4,8 @@
 #   authority     the file, beside this one, that says who may command. Without it the Core only
 #                 takes reads and stops
 #   fallback      the tree, beside this file, that takes over when a mission fails
-#   max_seconds   the longest a mission may run before it is stopped and has failed
+#   max_seconds   the longest a mission may run before it is stopped and has failed. One that goes
+#                 on after a restart has all of it again
 #   state         the folder for the record of the mission in flight. A Core that restarts
 #                 mid-mission finds it, reports it and goes on with the mission where it was,
 #                 for three restarts in a row. Then the fallback tree flies, for three more, and

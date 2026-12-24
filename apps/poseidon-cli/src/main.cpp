@@ -868,28 +868,35 @@ struct Flown {
       return;
     }
     if (mission.state() == msg::MISSION_STATE_RUNNING) {
-      over = begun_in.has_value();
-      begun_in = begun_in.value_or(boot);
+      const bool goes_on = mission.cause() == msg::MISSION_CAUSE_RESTART;
+      over = begun_in.has_value() && !goes_on;
+      begun_in = boot;
     } else if (begun_in) {
       outcome = mission.state();
       over = outcome != msg::MISSION_STATE_FAILED;
     }
   }
+  void take(const msg::GetMissionStateReply& state) {
+    if (begun_in != state.summary().boot()) {
+      over = over || state.restart_note().empty();
+      begun_in = state.summary().boot();
+    }
+    take(state.summary());
+  }
   void take(const msg::Summary& now) {
-    const bool running = now.state() == msg::MISSION_STATE_RUNNING;
-    const bool flies = running || now.fallback_active();
-    if (over || (!flies && !begun_in)) {
+    const bool flies = now.state() == msg::MISSION_STATE_RUNNING || now.fallback_active();
+    if (over || (!flies && !begun_in) || begun_in.value_or(now.boot()) != now.boot()) {
       return;
     }
-    begun_in = begun_in.value_or(now.boot());
+    begun_in = now.boot();
     if (!flies) {
       outcome = now.state();
     }
-    over = !flies || (running && begun_in != now.boot());
+    over = !flies;
   }
   const std::string& behavior_in(Cli& cli, const msg::Summary& now) {
     const bool fallback = now.fallback_active();
-    const std::tuple tree{fallback, now.library_id(), now.revision()};
+    const std::tuple tree{now.boot(), fallback, now.library_id(), now.revision()};
     if (typed != tree) {
       types.clear();
       if (!fallback) {
@@ -909,7 +916,7 @@ struct Flown {
   std::optional<std::uint32_t> begun_in;
   bool over = false;
   msg::MissionState outcome = msg::MISSION_STATE_UNSPECIFIED;
-  std::optional<std::tuple<bool, std::uint32_t, std::uint32_t>> typed;
+  std::optional<std::tuple<std::uint32_t, bool, std::uint32_t, std::uint32_t>> typed;
   Types types;
   std::string behavior = ",,";
 };
@@ -969,7 +976,7 @@ int track(Cli& cli, Args args) {
       const auto state = cli.call_once<msg::GetMissionStateReply>("execution/state",
                                                                   msg::GetMissionStateRequest{});
       take_all(feed, flown);
-      flown.take(state.summary());
+      flown.take(state);
       row = std::format("{:.2f}{},{}", time.count(), cells(values),
                         flown.behavior_in(cli, state.summary()));
       trouble.clear();

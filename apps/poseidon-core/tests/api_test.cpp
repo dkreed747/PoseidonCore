@@ -1402,7 +1402,7 @@ struct RestartTest : ApiTest {
     return last.state() == msg::MISSION_STATE_RUNNING;
   }
   static constexpr const char* kGoesOn =
-      "a restart of the Core interrupted mission 'route': it goes on where it was";
+      "a restart of the Core interrupted mission 'route': it went on where it was";
   static constexpr const char* kUncounted =
       "a restart of the Core interrupted mission 'route': what is on record may be old, and the "
       "fallback tree took over. This restart could not be counted: check the disk of the 'state' "
@@ -1500,8 +1500,10 @@ class HungDisk {
  public:
   HungDisk() {
     std::filesystem::remove(kPipe);
+    std::filesystem::remove(kDraft);
     mkfifo(kDraft.c_str(), S_IRUSR | S_IWUSR);
   }
+  void wait_for_a_write() { reader_.open(kDraft); }
   void answer(const std::string& record) {
     std::filesystem::rename(kDraft, kPipe);
     std::ofstream{kDraft} << record;
@@ -1511,6 +1513,7 @@ class HungDisk {
  private:
   inline static const std::string kDraft = API_DIR "/state/saving.new";
   inline static const std::string kPipe = API_DIR "/state/pipe";
+  std::ifstream reader_;
   std::fstream freed_;
 };
 
@@ -1552,6 +1555,19 @@ TEST_F(RestartTest, FliesTheFallbackTreeAtEachRestartWhileTheDiskRefusesTheCount
   const std::string counted = "0 " + newest("route") + " fallback";
   state_where([&counted](const msg::Summary&) { return recorded() == counted; });
   EXPECT_EQ(recorded(), counted);
+}
+
+TEST_F(RestartTest, ACoreToldToEndWhileItStartsForgetsTheMission) {
+  fly();
+  HungDisk disk;
+  kill(core.pid, SIGKILL);
+  core.ended();
+  next_core = std::make_unique<Core>(site);
+  disk.wait_for_a_write();
+  kill(next_core->pid, SIGTERM);
+  disk.answer("");
+  EXPECT_EQ(next_core->ended(), 0);
+  EXPECT_FALSE(std::filesystem::exists(kRecord));
 }
 
 TEST_F(RestartTest, SaysThatAMissionWasInterruptedInTheFirstStateItGives) {
@@ -1643,6 +1659,10 @@ TEST_F(SaveTest, GoesOnWithWhatTheStartGaveTheRevisionThatFlew) {
   }
   EXPECT_EQ(ask<msg::StartMissionReply>("execution/start", request).outcome(),
             msg::OUTCOME_NO_EFFECT);
+  msg::PortBinding radius = speed(5);
+  radius.set_port("radius");
+  const auto edited = edit(after.summary().library_id(), {set("3", radius)}, 1);
+  EXPECT_TRUE(edited.live()) << edited.header().message();
 }
 
 TEST_F(SaveTest, FliesTheFallbackTreeWhenTheRevisionThatFlewIsGone) {

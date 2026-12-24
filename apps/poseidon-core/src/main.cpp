@@ -548,7 +548,7 @@ class Restart {
     const std::string why =
         left.restarts > SavedState::kMostRestarts ? too_many(left.restarts) : resume(left, from);
     if (why.empty()) {
-      report(left, "it goes on where it was" + held_for(engine_->telemetry_waited_for()));
+      report(left, "it went on where it was" + held_for(engine_->telemetry_waited_for()));
       return {};
     }
     left.phase = Phase::Recovery;
@@ -857,6 +857,8 @@ void serve(const Registry& loaded, const Library& library,
       config.ios};
   const Tree fallback = configure(engine, config, registry, library, path).tree;
   const auto folder = state_folder(config, path);
+  std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
+  std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   const std::chrono::duration<double> patience{std::min(watchdog.limit() / 2, 1.0)};
   SavedState state{folder.value_or(std::filesystem::path{}), patience};
   const std::uint64_t start = config.links.empty() ? 0 : start_for_links(folder.has_value(), state);
@@ -876,7 +878,7 @@ void serve(const Registry& loaded, const Library& library,
           [&watchdog] { watchdog.beat_api(); },
           [&state, patience] { state.settle(patience); },
           state.interrupted(),
-          left_at ? left_at->arguments : Arguments{}};
+          left_at};
   watchdog.beat();
   Team links = team(registry, config, identity, authority, start);
   engine.set_team([&links] { return links.peers(); });
@@ -889,8 +891,6 @@ void serve(const Registry& loaded, const Library& library,
   if (!config.links.empty()) {
     state.count_start(start);
   }
-  std::signal(SIGINT, [](int /*signal*/) { g_ended = true; });
-  std::signal(SIGTERM, [](int /*signal*/) { g_ended = true; });
   std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
   FlightClock clock{/*real_time=*/true};
   engine.set_peers(peers_of(links, clock.start()));

@@ -33,6 +33,10 @@ The mission resumes                As it was           Made anew, and ``on_start
 .. note::
 
    After a restart the Core goes on with the mission, and each node has its ``State`` from the disk. It
-   is written once a second at most, so what the node did last may be missing from it.
+   is written once a second at most, so what the node did last may be missing from it. If you add or
+   remove a ``State`` and install the plugin before that restart, the mission cannot go on, and the
+   fallback tree flies.
+
+To test that a node goes on after a restart, see "A mission that resumes" in :doc:`../forge/testing`.
 
 Reference: :cpp:class:`poseidon::State`.

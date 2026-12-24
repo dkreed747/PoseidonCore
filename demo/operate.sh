@@ -176,7 +176,7 @@ poseidon tree first
 # docs: end after
 } > after.txt
 cat after.txt
-grep "^a restart of the Core interrupted mission 'first': it goes on where it was" after.txt
+grep "^a restart of the Core interrupted mission 'first': it went on where it was" after.txt
 grep -F 'speed=1.0 target={latitude: 41.50009, longitude: -71.29976}' after.txt
 
 # docs: down

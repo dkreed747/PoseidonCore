@@ -48,8 +48,10 @@ struct Core {
     if (pid > 0) {
       kill(pid, SIGTERM);
     }
-    EXPECT_EQ(out != nullptr ? pclose(out) : -1, 0);
+    EXPECT_EQ(out != nullptr ? pclose(out) : -1, crashed ? SIGKILL : 0);
   }
+  void crash() { crashed = kill(pid, SIGKILL) == 0; }
+  bool crashed = false;
   FILE* out = nullptr;
   int pid = 0;
 };
@@ -297,6 +299,47 @@ TEST_F(CliTest, EndsATrackWithItsOwnFlight) {
   auto brief = track_of("--every=30");
   done("start blink");
   EXPECT_EQ(brief.get().first, 1);
+}
+
+TEST_F(CliTest, GoesOnWithATrackWhenTheMissionGoesOnAfterARestart) {
+  await("state", "idle");
+  std::filesystem::remove_all(CLI_DIR "/restarts");
+  std::filesystem::create_directory(CLI_DIR "/restarts");
+  setenv("POSEIDON_TREES", CLI_DIR "/trees/few", 1);
+  const auto serve = [this](const char* platform) {
+    core.reset();
+    core = std::make_unique<Core>(platform, CLI_DIR "/core.json5");
+    take();
+  };
+  const auto track_until_a_crash = [this] {
+    auto tracker = std::async(std::launch::async, poseidon, "track nav.depth --every=0.1");
+    std::this_thread::sleep_for(std::chrono::seconds{2});
+    done("start slow");
+    std::this_thread::sleep_for(std::chrono::milliseconds{1500});
+    core->crash();
+    return tracker;
+  };
+
+  serve("restarts.yaml");
+  auto resumed = track_until_a_crash();
+  serve("restarts.yaml");
+  await("state", "slow running");
+  std::this_thread::sleep_for(std::chrono::seconds{1});
+  done("stop");
+  const auto [stopped, flight] = resumed.get();
+  EXPECT_EQ(stopped, 1);
+  const std::string rows = "([0-9.]+,[-0-9.e]+,mission,1,LocalMoveToWaypoint\n){5,}";
+  EXPECT_TRUE(std::regex_search(
+      flight, std::regex{rows + "(poseidon: the track has a gap: .*\n)+" + rows + "$"}))
+      << flight;
+
+  serve("platform.yaml");
+  auto ended = track_until_a_crash();
+  serve("platform.yaml");
+  done("start slow");
+  EXPECT_EQ(ended.wait_for(std::chrono::seconds{10}), std::future_status::ready);
+  done("stop");
+  EXPECT_EQ(ended.get().first, 1);
 }
 
 TEST_F(CliTest, SaysThatATrackCannotBeWritten) {
