@@ -1657,12 +1657,12 @@ TEST_F(SaveTest, GoesOnWithWhatTheStartGaveTheRevisionThatFlew) {
     EXPECT_EQ(after.arguments(given).SerializeAsString(),
               before.arguments(given).SerializeAsString());
   }
-  EXPECT_EQ(ask<msg::StartMissionReply>("execution/start", request).outcome(),
-            msg::OUTCOME_NO_EFFECT);
   msg::PortBinding radius = speed(5);
   radius.set_port("radius");
   const auto edited = edit(after.summary().library_id(), {set("3", radius)}, 1);
   EXPECT_TRUE(edited.live()) << edited.header().message();
+  EXPECT_EQ(ask<msg::StartMissionReply>("execution/start", request).outcome(),
+            msg::OUTCOME_NO_EFFECT);
 }
 
 TEST_F(SaveTest, FliesTheFallbackTreeWhenTheRevisionThatFlewIsGone) {
