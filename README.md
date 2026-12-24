@@ -72,6 +72,21 @@ cmake --workflow --preset asan  # the same under AddressSanitizer and UndefinedB
 cmake --workflow --preset tsan  # the same under ThreadSanitizer
 ```
 
+The page of Poseidon C2 is TypeScript. This checks its types, runs its tests and builds it:
+
+```sh
+docker build -f docker/Dockerfile --target page -o build/page .
+```
+
+To work on it, with Node 22 and `protoc`, in `apps/poseidon-c2/page`: `npm ci --ignore-scripts`,
+`npm run generate`, then `npm run dev`, which builds `dist/` again after each edit. In a second terminal,
+from the repository's root, serve that folder beside the Cores, and reload the page to see an edit:
+
+```sh
+docker compose -f deploy/compose.yaml run --rm --service-ports \
+  -v "$PWD/apps/poseidon-c2/page/dist:/opt/poseidon/share/poseidon-c2:ro" poseidon-c2
+```
+
 The docs site, with a first plugin and a first API client to copy and the references of both, is
 `docs/site/`. Build it and open `build/docs/index.html`:
 
@@ -88,6 +103,12 @@ it: `sudo sysctl vm.mmap_rnd_bits=28` on the host, as CI does.
 docker compose -f deploy/compose.yaml up --build                 # serves the API, port 7447
 docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a second terminal
 ```
+
+It also serves Poseidon C2, the operator station, on http://localhost:8600, to this machine only. The
+page has every robot of `deploy/config/team.json5` that was heard: its mission, who holds control, its
+faults, each value with its age, and a button that stops it. A stop is "not confirmed" until the robot
+says so. Like `poseidon stop` it is no emergency stop: that is the platform's. Two tabs can be open at
+once.
 
 | `poseidon` | Does |
 | --- | --- |
@@ -271,8 +292,8 @@ has how every type is written.
 | `libs/core_api/` | The API server: Triton over Zenoh, answered on a thread of its own |
 | `libs/triton_zenoh/` | The client's half of the API: discovery, request headers, timeouts, retries |
 | `apps/poseidon-cli/` | `poseidon`, the command-line client |
-| `apps/poseidon-c2/` | `poseidon-c2`, the operator station (ADR 0022): passes Triton between a web page and the robots. The page itself is still to come |
+| `apps/poseidon-c2/` | `poseidon-c2`, the operator station (ADR 0022): passes Triton between a web page and the robots. The page is in `page/` |
 | `demo/` | The demo mission, one for a surface vehicle, their subtrees, its fallback tree, its ocean, the missions of the docs site's guide, its first API client in Python and in C++ (`client/`), a team of three (`scout-and-tag/`), the plot script and the compose file that runs them |
 | `docs/site/` | The docs site: Sphinx pages, the Forge reference read from the headers and the API reference read from `triton.proto` |
-| `docker/Dockerfile` | Stages `compiler`, `toolchain`, `licenses`, `build`, `test`, `runtime`, `demo`, `workbench`, `docs` |
-| `deploy/compose.yaml` | Serves the `runtime` image with the plugin and tree library mounts, and runs the CLI against it |
+| `docker/Dockerfile` | Stages `compiler`, `toolchain`, `licenses`, `page`, `build`, `test`, `runtime`, `demo`, `workbench`, `docs` |
+| `deploy/compose.yaml` | Serves the `runtime` image with the plugin and tree library mounts, with Poseidon C2, and runs the CLI against it |

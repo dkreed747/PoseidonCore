@@ -5,3 +5,6 @@ deploy/surface/*
 !deploy/surface/.gitkeep
 demo/out/
 __pycache__/
+node_modules/
+apps/poseidon-c2/page/dist/
+apps/poseidon-c2/page/src/generated/
