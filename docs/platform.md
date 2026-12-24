@@ -581,6 +581,4 @@ each declare a service. An Io is an input, an output or both.
 each vehicle's autopilot. How to fly it, its settings and its wire are in its `README.md`.
 
 Its vehicles are a `HoveringAUV`, which can stop and hold, or a `TorpedoAUV`, which steers only
-while it moves. At speed 0 it holds neither a yaw nor a place, and floats up until its mast is out
-of the water. To stay near a place under water it must keep moving, as `Loiter` does.
-`Drift` under water stops it, so it floats up, and leaves the area on its way back down.
+while it moves: see "How the behaviors steer".

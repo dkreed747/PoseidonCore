@@ -36,6 +36,14 @@ Commands then reach both with `CLIENT=team.json5` in front, and name a Core:
 `poseidon --core auv2 take`, then `poseidon --core auv2 start demo`. Stop both with `--profile team down`: a plain `down` leaves the
 second one flying. Nothing keeps the two apart: send them to different places.
 
+For a torpedo, give step 2 `torpedo.json` in place of `world.json`. The other steps are the same. The
+demo then looks different, because its areas are tight for a vehicle that needs 10 m to turn:
+
+- The drift at 5 m goes far outside its 10 m area, up to 31 m from the center on the stand-in ocean.
+  Its propeller stops, it floats up, and it drives down and back in a wide turn.
+- The loiter flies a circle of 13 to 15 m and not 12, and reports one fault: `the vehicle cannot turn
+  tight enough for this circle in this current: make it wider`.
+
 To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second.
 It does not say which behavior ran, so `demo/plot.py` cannot draw it.
 
@@ -64,7 +72,7 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `kind` | Can | Cannot |
 | --- | --- | --- |
 | `HoveringAUV`, the default | Stop, and turn and dive on the spot. At most 2 m/s | |
-| `TorpedoAUV` | Fly between 1 and 3 m/s, and turn at 0.1 radians/s, a circle of 10 m at its slowest. A lower speed above 0 is flown at 1 | Stop and hold. At speed 0 its propeller is off: it floats up at about 0.15 m/s until its mast is out, drifts, and does not steer. To stay under water it must keep moving |
+| `TorpedoAUV` | Fly between 1 and 3 m/s, and turn at 0.1 radians/s, a circle of 10 m at its slowest. A lower speed above 0 is flown at 1 | Stop and hold. At speed 0 its propeller is off: it floats up at about 0.15 m/s until its mast is out, drifts, and does not steer. To stay under water it must keep moving. A turn against the current is slower: 0.056 radians/s at 1 m/s in the demo's current, on the stand-in ocean. In that current `Loiter` asks for a `radius` of 17 m or more |
 
 `torpedo.json` is `world.json` with a torpedo. It has flown only on the tests' stand-in ocean,
 which moves as HoloOcean's torpedo was measured to (#169).
@@ -116,5 +124,4 @@ HoloOcean has no battery or radio: the bridge stands in with the simulator's. It
 moves a vehicle, so the bridge asks it for a stronger one: `Vehicle.felt()` in `bridge/vehicle.py`.
 HoloOcean's torpedo neither floats nor sinks by itself, so the same current also floats it up:
 `BUOYANCY` in `TorpedoAUV`. To drift a torpedo at 0.27 m/s the bridge asks for about 7.7 m/s, and
-that turns a moving torpedo down-current. The autopilot steers against it, but a turn away from
-that side is slower: on the stand-in ocean, 0.056 radians/s at 1 m/s in the demo's current, not 0.1.
+that turns a moving torpedo down-current. The autopilot steers against it.

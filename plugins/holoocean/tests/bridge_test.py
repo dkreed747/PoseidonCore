@@ -408,6 +408,22 @@ class BridgeTest(unittest.TestCase):
                     self.assertAlmostEqual(flight.telemetry()[2], 5, delta=0.9)
                 self.assertAlmostEqual(flight.telemetry()[3], yaw, delta=0.07)
 
+    def test_a_torpedo_held_up_by_the_seabed_still_climbs_away_from_it(self):
+        flight = self.torpedo(start=[0, 0, 9])
+        speak = flight.ocean.each_tick
+
+        def rest_on_the_seabed():
+            body = flight.ocean.bodies["auv0"]
+            body[2] = max(body[2], -9)
+            speak()
+
+        flight.ocean.each_tick = rest_on_the_seabed
+        flight.commands["auv0"] = "0 1 10 0"
+        flight.run(300)
+        flight.commands["auv0"] = "0 1 5 0"
+        flight.run(60)
+        self.assertAlmostEqual(flight.telemetry()[2], 5, delta=0.9)
+
     def test_a_torpedo_holds_its_depth_at_its_slowest(self):
         flight = self.torpedo()
         flight.commands["auv0"] = f"0 {TorpedoAUV.MIN_SPEED} 5 0"

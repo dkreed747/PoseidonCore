@@ -51,12 +51,17 @@ class Vehicle:
     YAW_RATE: float  # radians/s, reached at MIN_SPEED in still water, both ways, rounded down
     DAMPING: float  # N per m/s: what HoloOcean holds the vehicle back with
     DRAG: float  # N per (m/s)^2: the same
+    SPEED_GAIN: float
     BUOYANCY = 0.0  # N, up, that the bridge adds to what HoloOcean's vehicle has: see felt()
     OFF: tuple  # the action that pushes nothing
 
     def drive(self, state, aim, ahead, step):
         """HoloOcean's action toward `aim`, from `ahead`, the speed through the water now."""
         raise NotImplementedError
+
+    def surge(self, speed, ahead):
+        return (0.0 if speed == 0 else self.DAMPING * speed + self.DRAG * speed**2
+                + self.SPEED_GAIN * (speed - ahead))
 
     def __init__(self, current=(0.0, 0.0), battery=1.0, battery_wh=500.0, hotel_w=20.0,
                  payload_w=30.0, propulsion_w=100.0):
@@ -149,13 +154,11 @@ class HoveringAUV(Vehicle):
     HEAVE_GAIN = 400.0  # N per m/s too slow in the dive
 
     def drive(self, state, aim, ahead, _step):
-        # Stopped, the level thrusters only turn it, and the vehicle drifts with the water.
-        surge = (0.0 if aim.speed == 0 else self.DAMPING * aim.speed + self.DRAG * aim.speed**2
-                 + self.SPEED_GAIN * (aim.speed - ahead))
         turn = clamp(math.remainder(aim.yaw - state.yaw, math.tau), self.TURN_LIMIT)
         torque = self.TURN_GAIN * turn - self.TURN_DAMPING * state.yaw_rate
         dive = clamp(self.DIVE_GAIN * (aim.depth - state.depth), self.DIVE_RATE)
-        return self.thrusters(surge, torque, self.HEAVE_GAIN * (dive - state.v_down))
+        return self.thrusters(self.surge(aim.speed, ahead), torque,
+                              self.HEAVE_GAIN * (dive - state.v_down))
 
     def thrusters(self, surge, torque, heave):
         """Four up, then four level ones at 45 degrees, clockwise from the front right. Turning has
@@ -183,38 +186,30 @@ class TorpedoAUV(Vehicle):
     MAX_FIN = math.radians(30)
     SPEED_GAIN = 100.0  # thrust per m/s too slow
     TURN_GAIN = 3.0  # radians of rudder per radian still to turn
-    TURN_DAMPING = 1.5  # radians of rudder per radian/s already turning
     PITCH_LIMIT = math.radians(20)  # the steepest dive or climb
     PITCH_PER_METRE = math.radians(7)  # of pitch per metre still to dive
     TRIM_RATE = math.radians(0.2)  # of pitch per second, per metre off: holds it against BUOYANCY
     TRIM_NEAR = 2.0  # metres off its depth, within which it trims
     TRIM_LIMIT = math.radians(15)
     PITCH_GAIN = 4.0  # radians of fin per radian of pitch
-    PITCH_DAMPING = 1.5  # radians of fin per radian/s already pitching
 
     def __init__(self, *args, **settings):
         super().__init__(*args, **settings)
-        self.pitch = math.nan  # a step ago
         self.trim = 0.0  # radians, nose up
 
     def drive(self, state, aim, ahead, step):
-        pitching = (state.pitch - self.pitch) / step if math.isfinite(self.pitch) else 0.0
-        self.pitch = state.pitch
         if aim.speed == 0:
             return list(self.OFF)
-        thrust = (self.DAMPING * aim.speed + self.DRAG * aim.speed**2
-                  + self.SPEED_GAIN * (aim.speed - ahead))
         turn = math.remainder(aim.yaw - state.yaw, math.tau)
-        rudder = clamp(self.TURN_GAIN * turn - self.TURN_DAMPING * state.yaw_rate, self.MAX_FIN)
+        rudder = clamp(self.TURN_GAIN * turn, self.MAX_FIN)
         climb = state.depth - aim.depth
         if abs(climb) < self.TRIM_NEAR:
             self.trim = clamp(self.trim + self.TRIM_RATE * climb * step, self.TRIM_LIMIT)
         sink = self.BUOYANCY / (self.DAMPING * aim.speed)
         nose = clamp(self.PITCH_PER_METRE * climb + self.trim - sink, self.PITCH_LIMIT)
-        up = clamp(self.PITCH_GAIN * (nose - state.pitch) - self.PITCH_DAMPING * pitching,
-                   self.MAX_FIN)
+        up = clamp(self.PITCH_GAIN * (nose - state.pitch), self.MAX_FIN)
         fins = [math.degrees(each) for each in (up, rudder, -up, -rudder)]
-        return [*fins, clamp(thrust, self.MAX_THRUST)]
+        return [*fins, clamp(self.surge(aim.speed, ahead), self.MAX_THRUST)]
 
 
 KINDS = {kind.__name__: kind for kind in (HoveringAUV, TorpedoAUV)}
