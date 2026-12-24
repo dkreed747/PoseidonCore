@@ -130,8 +130,7 @@ flies or before you start it:
    :end-before: # docs: end track
 
 ``track.csv`` gets a row a second: the time, the keys, and the behavior that runs. The command ends with the
-flight. After a failure that is the end of the fallback flight, or your next ``start``. No client is told the
-types in the fallback tree, so its rows have none, and the picture says "fallback tree". If the Core
+flight. After a failure that is the end of the fallback flight, or your next ``start``. If the Core
 does not answer for a while, the track has a gap and goes on.
 
 Change a leg in flight
@@ -244,7 +243,8 @@ for more battery than there is:
    :start-after: # docs: guarded
    :end-before: # docs: end guarded
 
-``state`` soon says that it failed, and that the fallback tree is flying. Now look back:
+``state`` soon says that it failed, and that the fallback tree is flying. ``poseidon fallback`` prints that
+tree. Now look back:
 
 .. literalinclude:: ../../../demo/operate.sh
    :language: sh
