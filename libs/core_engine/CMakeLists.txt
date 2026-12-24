@@ -1,12 +1,10 @@
-# The engine: blackboard, compiler, tick cycle, the built-in composites and the event stream.
-add_library(core_engine STATIC src/binding.cpp src/blackboard.cpp src/compiler.cpp src/composites.cpp
-  src/engine.cpp src/expand.cpp src/failure_recorder.cpp src/loader.cpp src/terminal.cpp)
+add_library(core_engine STATIC src/binding.cpp src/blackboard.cpp src/columns.cpp
+  src/compiler.cpp src/composites.cpp src/engine.cpp src/expand.cpp src/failure_recorder.cpp
+  src/loader.cpp src/terminal.cpp)
 add_library(Poseidon::core_engine ALIAS core_engine)
 target_include_directories(core_engine PUBLIC include)
 target_link_libraries(core_engine PUBLIC Poseidon::forge PRIVATE ${CMAKE_DL_LIBS})
 
-# The loader tests load real libraries: two plugins, three bad ones in bad/, two that lay out one
-# type differently in layout/, one in clash/ that adds an Io and then makes it another type, and Forge itself.
 add_library(stale_plugin MODULE tests/stale_plugin.cpp)
 add_library(throwing_plugin MODULE tests/stale_plugin.cpp)
 target_compile_definitions(throwing_plugin PRIVATE THROWING)
@@ -29,8 +27,8 @@ target_compile_definitions(clash_plugin PRIVATE REAL=double WHOLE=double NODE="R
 target_link_libraries(clash_plugin PRIVATE Poseidon::forge)
 set_target_properties(clash_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY clash)
 
-add_executable(core_engine_tests tests/engine_test.cpp tests/failure_recorder_test.cpp
-  tests/freshness_test.cpp tests/loader_test.cpp tests/terminal_test.cpp)
+add_executable(core_engine_tests tests/columns_test.cpp tests/engine_test.cpp
+  tests/failure_recorder_test.cpp tests/freshness_test.cpp tests/loader_test.cpp tests/terminal_test.cpp)
 target_compile_definitions(core_engine_tests PRIVATE
   STANDARD_PLUGIN="$<TARGET_FILE:poseidon_standard>" EXAMPLE_PLUGIN="$<TARGET_FILE:poseidon_example>"
   BAD_PLUGINS="$<TARGET_FILE_DIR:stale_plugin>" LAYOUT_PLUGINS="$<TARGET_FILE_DIR:wide_plugin>"

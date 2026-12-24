@@ -31,6 +31,7 @@ constexpr Capacity kRadio{.frame = 200, .turn_s = 0.5, .air_s = 0.01};
 constexpr Capacity kSound{.frame = 32, .turn_s = 9.6, .air_s = 3.2};
 constexpr double kRadioCost = 0.2;
 constexpr double kSoundCost = 6.8;
+constexpr double kNoticed = (kRadio.turn_s * 7) + 0.1;
 
 struct Hop {
   int from;
@@ -62,11 +63,12 @@ struct World {
     Capacity can;
     std::vector<std::uint8_t> robots;
     std::vector<double> next;
+    std::multimap<double, Frame> in_the_air;
   };
 
   void join(const std::string& name, const Capacity& can,
             const std::vector<std::uint8_t>& numbers) {
-    Medium medium{.name = name, .can = can, .robots = numbers, .next = {}};
+    Medium medium{.name = name, .can = can, .robots = numbers, .next = {}, .in_the_air = {}};
     for (const std::uint8_t number : numbers) {
       robots.try_emplace(number, number, 0).first->second.place(name);
       medium.next.push_back(can.turn_s * static_cast<double>(medium.next.size()) /
@@ -109,26 +111,12 @@ struct World {
       }
     }
   }
-  void deliver(const Frame& frame, const Medium& medium) {
-    if (medium.name == watched) {
-      sent.push_back(frame);
-    }
-    for (const std::uint8_t other : medium.robots) {
-      if (other != frame.sender && robots.contains(other) &&
-          arrives({.from = frame.sender, .to = other}, medium.name)) {
-        Robot& hearer = robots.at(other);
-        hearer.near[medium.name][frame.sender].hear(now, medium.can, frame.count);
-        hearer.their_link[medium.name][frame.sender] = frame.link;
-        hearer.present[medium.name].insert(frame.sender);
-        hearer.roster.hear(frame, now - medium.can.air_s);
-      }
-    }
-  }
   void run(double seconds) {
     constexpr double kTick = 0.1;
     for (const double end = now + seconds; now < end;
          now += kTick) {  // NOLINT(*-float-loop-counter)
       tell_heard();
+      std::ranges::for_each(media, [this](Medium& medium) { deliver(medium); });
       for (Medium& medium : media) {
         for (std::size_t at = 0; at < medium.robots.size(); ++at) {
           if (now < medium.next[at] || !robots.contains(medium.robots[at])) {
@@ -136,16 +124,42 @@ struct World {
           }
           medium.next[at] += medium.can.turn_s;
           if (const auto frame = speak(medium.robots[at], medium)) {
-            deliver(*frame, medium);
+            if (medium.name == watched) {
+              sent.push_back(*frame);
+            }
+            medium.in_the_air.emplace(now + medium.can.air_s, *frame);
           }
         }
       }
     }
   }
+  void deliver(Medium& medium) {
+    const auto end = medium.in_the_air.upper_bound(now);
+    for (auto each = medium.in_the_air.begin(); each != end; ++each) {
+      const Frame& frame = each->second;
+      for (const std::uint8_t other : medium.robots) {
+        if (other != frame.sender && robots.contains(other) &&
+            arrives({.from = frame.sender, .to = other}, medium.name)) {
+          Robot& hearer = robots.at(other);
+          hearer.near[medium.name][frame.sender].hear(now, medium.can, frame.count);
+          hearer.their_link[medium.name][frame.sender] = frame.link;
+          hearer.present[medium.name].insert(frame.sender);
+          hearer.roster.hear(frame, now - medium.can.air_s);
+        }
+      }
+    }
+    medium.in_the_air.erase(medium.in_the_air.begin(), end);
+  }
   int next(Hop way) {
     const Ways& ways = robots.at(static_cast<std::uint8_t>(way.from)).roster.ways();
     const auto found = ways.find(static_cast<std::uint8_t>(way.to));
     return found == ways.end() ? 0 : found->second.next;
+  }
+  int link(Hop way) {
+    return robots.at(static_cast<std::uint8_t>(way.from))
+        .roster.ways()
+        .at(static_cast<std::uint8_t>(way.to))
+        .link;
   }
   double latency(Hop way) {
     return robots.at(static_cast<std::uint8_t>(way.from))
@@ -342,13 +356,228 @@ TEST(Graph, WhenTheBestWayBreaksTheNextBestTakesOver) {
   world.run(120);
   EXPECT_EQ(world.next({1, 4}), 2);
   is_up = false;
-  world.run(80);
-  EXPECT_EQ(world.next({1, 4}), 3);
+  world.run(kNoticed);
+  for (int second = 0; second < 120; ++second) {
+    EXPECT_EQ(world.next({1, 4}), 3) << second;
+    EXPECT_EQ(world.next({4, 1}), 3) << second;
+    world.run(1);
+  }
   EXPECT_EQ(world.next({1, 2}), 0);
   is_up = true;
   world.run(60);
   EXPECT_EQ(world.next({1, 4}), 2);
   EXPECT_EQ(world.robots.at(1).log.back(), "robot 4 is reached through robot 2");
+}
+
+TEST(Graph, ADiveThatLeavesOnlySoundIsNoticedAsSoonAsTheRadioIsSilent) {
+  for (int start = 0; start < 20; ++start) {
+    World world;
+    world.join("rf", kRadio, {1, 2});
+    world.join("sound", kSound, {1, 2});
+    bool is_up = true;
+    world.arrives = [&is_up](Hop, const std::string& medium) { return is_up || medium == "sound"; };
+    world.run(120 + start);
+    is_up = false;
+    world.run(kNoticed);
+    for (int second = 0; second < 60; ++second) {
+      for (const Hop way : {Hop{.from = 1, .to = 2}, Hop{.from = 2, .to = 1}}) {
+        ASSERT_EQ(world.next(way), way.to) << start << ", " << second;
+        ASSERT_EQ(world.link(way), 1) << start << ", " << second;
+        ASSERT_NEAR(world.latency(way), kSoundCost, 0.01) << start << ", " << second;
+      }
+      world.run(1);
+    }
+  }
+}
+
+TEST(Graph, ADiveIsNoticedAlsoWhereOnlyOneOfTheTwoHadMissedFrames) {
+  for (unsigned seed = 0; seed < 20; ++seed) {
+    World world;
+    world.join("rf", kRadio, {1, 2});
+    world.join("sound", kSound, {1, 2});
+    bool is_up = true;
+    std::mt19937 random{seed};
+    world.arrives = [&](Hop hop, const std::string& medium) {
+      return medium == "sound" || (is_up && (hop.from == 1 || random() % 2 == 0));
+    };
+    world.run(120 + (seed * 2.3));
+    is_up = false;
+    world.run(kRadio.turn_s * 34);
+    for (int second = 0; second < 60; ++second) {
+      ASSERT_EQ(world.link({1, 2}), 1) << seed << ", " << second;
+      ASSERT_EQ(world.link({2, 1}), 1) << seed << ", " << second;
+      world.run(1);
+    }
+  }
+}
+
+TEST(Graph, AfterADiveTheSoundThatWorksIsTakenAtOnceAlsoWhereOnlyAThirdRobotHearsTheOther) {
+  World world;
+  world.join("rf", kRadio, {1, 2});
+  world.join("near", kRadio, {1, 2, 3});
+  world.join("sound", kSound, {1, 2});
+  bool is_up = true;
+  world.arrives = [&is_up](Hop hop, const std::string& medium) {
+    if (medium == "near") {
+      return (hop.from == 2 && hop.to == 3) || (hop.from == 3 && hop.to == 1);
+    }
+    return medium == "rf" ? is_up : hop.from == 1;
+  };
+  world.run(120);
+  is_up = false;
+  world.run(kNoticed + 1);
+  for (int second = 0; second < 150; ++second) {
+    world.run(1);
+    ASSERT_NEAR(world.latency({.from = 1, .to = 2}), kSoundCost, 0.01) << second;
+    ASSERT_NEAR(world.latency({.from = 3, .to = 2}), kRadioCost + kSoundCost, 0.01) << second;
+  }
+}
+
+TEST(Graph, ADirectionThatStillWorksStaysTheLastResortWhileItIsInDoubt) {
+  World world;
+  world.join("rf", kRadio, {1, 2});
+  world.join("sound", kSound, {2, 3});
+  world.join("back", kSound, {1, 3});
+  bool is_up = true;
+  world.arrives = [&is_up](Hop hop, const std::string& medium) {
+    return medium == "back" ? hop.from == 3 : is_up || medium != "rf" || hop.from == 1;
+  };
+  world.run(300);
+  is_up = false;
+  for (int second = 0; second < 120; ++second) {
+    world.run(1);
+    EXPECT_EQ(world.next({1, 2}), 2) << second;
+    EXPECT_EQ(world.next({1, 3}), 2) << second;
+  }
+  EXPECT_NEAR(world.latency({1, 2}), kRadioCost, 0.01);
+}
+
+TEST(Graph, AnotherLinkThatIsHeardBetterForAWhilePutsNothingInDoubt) {
+  World world;
+  world.join("first", kRadio, {1, 2});
+  world.join("second", kRadio, {1, 2});
+  std::mt19937 random{1};
+  world.arrives = [&random](Hop hop, const std::string& medium) {
+    return hop.from == 1 ? medium == "first" : random() % 2 == 0;
+  };
+  world.run(60);
+  int on_the_dead_link = 0;
+  constexpr int kTurns = 1200;
+  for (int turn = 0; turn < kTurns; ++turn) {
+    world.run(kRadio.turn_s);
+    on_the_dead_link += world.link({.from = 1, .to = 2});
+  }
+  EXPECT_LT(on_the_dead_link, kTurns / 100);
+}
+
+TEST(Graph, OfTwoEqualLinksTheOneLeftIsTakenAtOnce) {
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
+  graph.set_heard({0}, {{2, {.cost = 0, .link = 1}}}, 0);
+  graph.set_heard({1}, {{2, {.cost = 0, .link = 0}}}, 0);
+  graph.take(2, {.id = ValueId{.source = 2, .sequence = 1}, .part = {}, .content = {}},
+             {.hears = {{1, {.cost = 0, .link = 0}}}}, 0);
+  EXPECT_EQ(graph.ways().at(2).link, 0);
+  EXPECT_TRUE(graph.set_heard({0}, {}, 10));
+  EXPECT_EQ(graph.ways().at(2).link, 1);
+}
+
+TEST(Graph, ALinkThatIsNoLongerHeardPutsNothingInDoubtThatWasSaidOfAnother) {
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
+  graph.set_heard({0}, {{3, {}}}, 0);
+  graph.set_heard({1}, {{2, {.cost = 6}}}, 0);
+  const auto say = [&](std::uint8_t robot, const Ears& hears) {
+    graph.take(3, {.id = ValueId{.source = robot, .sequence = 1}, .part = {}, .content = {}},
+               {.hears = hears}, 0);
+  };
+  say(2, {{1, {.cost = 0, .link = 0}}});
+  say(3, {{1, {}}, {2, {}}});
+  const Way before = graph.ways().at(2);
+  graph.set_heard({1}, {}, 10);
+  EXPECT_EQ(graph.ways().at(2), before);
+}
+
+TEST(Graph, ADoubtLastsWhileTheRobotThatLostTheLinkSaysSoAgain) {
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
+  graph.set_heard({0}, {{2, {}}, {3, {}}}, 0);
+  std::uint16_t sequence = 0;
+  const auto say = [&](std::uint8_t robot, const Ears& hears, double written) {
+    graph.take(robot,
+               {.id = ValueId{.source = robot, .sequence = ++sequence}, .part = {}, .content = {}},
+               {.hears = hears}, written);
+  };
+  say(2, {{1, {}}, {3, {}}}, 0);
+  say(3, {{2, {}}}, 0);
+  EXPECT_NEAR(graph.ways().at(3).latency_s, 2 * kRadioCost, 0.01);
+  say(2, {{1, {}}}, 10);
+  say(2, {{1, {}}}, 11);
+  graph.forget(9);
+  EXPECT_GT(graph.ways().at(3).latency_s, 1000);
+}
+
+TEST(Graph, ALinkThatBreaksFurtherOnIsNoticedByAllWhoSentThatWay) {
+  for (const std::vector<std::uint8_t>& with_sound :
+       std::vector<std::vector<std::uint8_t>>{{1, 3}, {1, 2, 3}}) {
+    World world;
+    world.join("near", kRadio, {1, 2});
+    world.join("rf", kRadio, {2, 3});
+    world.join("sound", kSound, with_sound);
+    bool is_up = true;
+    world.arrives = [&is_up](Hop, const std::string& medium) { return is_up || medium != "rf"; };
+    world.run(120);
+    EXPECT_EQ(world.next({1, 3}), 2);
+    EXPECT_EQ(world.next({3, 1}), 2);
+    is_up = false;
+    world.run(kNoticed + kRadio.turn_s);
+    for (int second = 0; second < 60; ++second) {
+      EXPECT_EQ(world.next({1, 3}), 3) << second;
+      EXPECT_EQ(world.next({3, 1}), 1) << second;
+      EXPECT_EQ(world.next({2, 3}), with_sound.size() == 2 ? 1 : 3) << second;
+      world.run(1);
+    }
+  }
+}
+
+TEST(Graph, ARadioLeftWithOneDirectionIsUsedAgainOnceItsHearerSaysSo) {
+  World world;
+  world.join("rf", kRadio, {1, 2});
+  world.join("sound", kSound, {1, 2});
+  bool is_up = true;
+  world.arrives = [&is_up](Hop hop, const std::string& medium) {
+    return is_up || medium == "sound" || hop.from == 1;
+  };
+  world.run(120);
+  is_up = false;
+  world.run(kNoticed);
+  EXPECT_EQ(world.link({1, 2}), 1);
+  EXPECT_EQ(world.link({2, 1}), 1);
+  world.run(120);
+  EXPECT_EQ(world.link({1, 2}), 0);
+  EXPECT_EQ(world.link({2, 1}), 1);
+}
+
+TEST(Graph, ALinkThatLosesMostOfOneDirectionLeavesTheWaysCalm) {
+  double changes = 0;
+  constexpr unsigned kTeams = 4;
+  for (unsigned seed = 0; seed < kTeams; ++seed) {
+    World world;
+    world.join("rf", kRadio, {1, 2, 3});
+    std::mt19937 random{seed};
+    world.arrives = [&random](Hop hop, const std::string&) {
+      return hop.from != 3 || hop.to != 1 || random() % 10 >= 7;
+    };
+    const auto said = [&world] {
+      std::size_t lines = 0;
+      for (const auto& [number, robot] : world.robots) {
+        lines += robot.log.size();
+      }
+      return static_cast<double>(lines);
+    };
+    world.run(120);
+    const double before = said();
+    world.run(1800);
+    changes += said() - before;
+  }
+  EXPECT_LE(changes / kTeams, 25);
 }
 
 TEST(Graph, ARobotThatFallsSilentIsOutOfReachForAll) {
@@ -493,7 +722,7 @@ TEST(Graph, ALastWordThatOneRobotMissesReachesItThroughTheOthers) {
   world.run(10);
   const auto peers = world.robots.at(3).roster.peers(world.now);
   EXPECT_GT(peers.at(1).speaks_in_s.value_or(0), 550);
-  EXPECT_TRUE(peers.at(1).path);
+  EXPECT_NEAR(peers.at(1).path.value_or(Path{}).latency_s, kRadioCost, 0.01);
 }
 
 TEST(Graph, ALastWordHeardFromAThirdRobotHoldsAlsoWhenThatOneIsGone) {
@@ -715,6 +944,65 @@ TEST(Graph, ARobotThatHasSentNoBeaconIsNotReachedYet) {
   const Item item{.id = ValueId{.source = 2}, .part = {}, .content = {}};
   graph.take(2, item, {.hears = {{1, {}}}}, 0);
   EXPECT_EQ(graph.ways().at(2).next, 2);
+}
+
+TEST(Graph, AWordFromBeforeTheHearerCouldNoticeTheLossDoesNotBringTheLinkBack) {
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
+  std::uint16_t sequence = 0;
+  const auto link_after_word_of = [&](double written) {
+    graph.take(2, {.id = ValueId{.source = 2, .sequence = ++sequence}, .part = {}, .content = {}},
+               {.hears = {{1, {.cost = 0, .link = 0}}}}, written);
+    return graph.ways().at(2).link;
+  };
+  graph.set_heard({0}, {{2, {.cost = 0, .link = 0}}}, 0);
+  graph.set_heard({1}, {{2, {.cost = 6, .link = 1}}}, 0);
+  EXPECT_EQ(link_after_word_of(0), 0);
+  graph.set_heard({0}, {}, 10);
+  EXPECT_EQ(graph.ways().at(2).link, 1);
+  EXPECT_EQ(link_after_word_of(10.5), 1);
+  EXPECT_EQ(link_after_word_of(11), 0);
+}
+
+TEST(Graph, AfterADiveTheBeaconsForTheOtherLeaveTheDeadLinkWithTheWay) {
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
+  std::uint16_t sequence = 0;
+  const auto say = [&](std::uint8_t robot, const Ears& hears, double written) {
+    graph.take(robot,
+               {.id = ValueId{.source = robot, .sequence = ++sequence}, .part = {}, .content = {}},
+               {.hears = hears}, written);
+  };
+  const auto is_first_on = [&](std::size_t link) {
+    return std::ranges::any_of(graph.to_send({link}, 10).news, [](const Item& item) {
+      return std::get<ValueId>(item.id).source == 3;
+    });
+  };
+  graph.set_heard({0}, {{2, {.cost = 0, .link = 0}}, {3, {}}}, 0);
+  graph.set_heard({1}, {{2, {.cost = 6, .link = 1}}}, 0);
+  say(2, {{1, {.cost = 0, .link = 0}}}, 0);
+  say(3, {{1, {}}}, 0);
+  EXPECT_TRUE(is_first_on(0));
+  EXPECT_FALSE(is_first_on(1));
+  graph.set_heard({0}, {{3, {}}}, 10);
+  EXPECT_EQ(graph.ways().at(2).link, 1);
+  EXPECT_FALSE(is_first_on(0));
+  EXPECT_TRUE(is_first_on(1));
+}
+
+TEST(Graph, ARobotThatIsReplacedTakesTheDoubtsAboutItsLinksWithIt) {
+  Graph graph{{.number = 1, .id = {}, .name = "", .operators = {}}};
+  graph.set_heard({0}, {{3, {}}}, 0);
+  std::uint16_t sequence = 0;
+  const auto say = [&](std::uint8_t robot, const Ears& hears) {
+    graph.take(robot,
+               {.id = ValueId{.source = robot, .sequence = ++sequence}, .part = {}, .content = {}},
+               {.hears = hears}, 0);
+  };
+  say(2, {{1, {}}, {3, {}}});
+  say(3, {{1, {}}, {2, {}}});
+  EXPECT_EQ(graph.ways().size(), 2);
+  say(2, {{1, {}}});
+  EXPECT_TRUE(graph.forget(2));
+  EXPECT_EQ(graph.ways().size(), 1);
 }
 
 struct Between : testing::Test {

@@ -58,7 +58,9 @@ bool Neighbour::is_lost(double now, const Capacity& can, double silent_until) co
   constexpr double kTurns = 3;
   constexpr double kSlack = 0.5;
   constexpr double kLeast = 3;
-  return now - std::max(last_, silent_until) > std::max((kTurns * can.turn_s) + kSlack, kLeast);
+  constexpr double kByChance = 1e-5;
+  const double turns = std::max(kTurns, std::log(kByChance) / std::log(loss()));
+  return now - std::max(last_, silent_until) > std::max((turns * can.turn_s) + kSlack, kLeast);
 }
 
 double Neighbour::loss() const {

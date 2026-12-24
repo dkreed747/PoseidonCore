@@ -65,7 +65,7 @@ It also showed a gap: a node keeps its last status until it is asked again, and 
 nodes a tick visited. A live tree would show results that are old. So the engine tells that first
 (#483).
 
-As built (`FailureRecorder` in `core_engine`), before it is on the wire:
+As built (`FailureRecorder` in `core_engine`, `execution/failure` in Triton, `poseidon failure`):
 
 | # | Question | Decision | Instead of |
 | --- | --- | --- | --- |
@@ -73,6 +73,9 @@ As built (`FailureRecorder` in `core_engine`), before it is on the wire:
 | 14b | What counts as a failure | A mission that fails. A stop, a success and a fallback tree that fails leave the record as it is | The fallback tree too, and its record takes the place of the one that says why it flew |
 | 14c | The limit in bytes | 32 MiB for a record, and there are two at most: the last failure's and that of the mission that flies. Past it the oldest ticks go, and the tick of the failure always stays. The tree that a start or an edit brings counts with its tick, but for the mission's keys, which its edits share | Values alone: 600 edits of a mission of 9,000 nodes took 1.1 GB, and the tick of the failure 1.7 s. Counted, 36 MB and 20 to 40 ms |
 | 14d | How it keeps a tick | The engine's events as they are, sharing each value with the blackboard. `Replay` puts them into the blackboard's own slots, so there is one read rule | Packed as on the wire: a thirtieth of the memory, and work in every tick for what is hardly ever read |
+| 14e | What a reply has | The first tick has the tree, every key and every status, and a later one only what is new in it. Writes, statuses and faults go in the order they happened. The Core works that out when a client asks, beside the tick: 0.3 MB in 30 ms for 14 keys, 2 MB in 170 ms for 1,000 nodes and 100 keys, in a debug build | Every value in every tick: ten times the size for keys that seldom change. First the values went as they were at the end of the tick, and a condition that failed on 3 showed the 0 that a later node had put there |
+| 14f | A record too large for a reply | It is refused above 16 MiB, and a client asks for the last ticks only. Over a slow link that is also the way | Pages, which would have to hold on to a record that the next failure replaces |
+| 14g | What the command prints | Each node that changed, and what its ports held then, but for those of a composite, which only say how it goes through its children. Of the first tick, the nodes it reached. An edit has a line of its own | Every tick in full: 600 of them, most alike. Ports of leaves only: a guard or a timeout that failed did not say why |
 
 | Mission | Each tick | At a failure | Memory |
 | --- | --- | --- | --- |

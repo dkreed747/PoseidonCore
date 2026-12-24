@@ -1,6 +1,7 @@
 #include "poseidon/core/team/graph.hpp"
 
 #include <algorithm>
+#include <ranges>
 #include <set>
 #include <utility>
 #include <variant>
@@ -40,24 +41,26 @@ void Graph::set_silence(std::optional<double> until, double now) {
 }
 
 bool Graph::set_heard(OwnLink link, const Ears& robots, double now) {
-  links_[link].hears = robots;
+  const Ears before = std::exchange(links_[link].hears, robots);
+  const bool starts_a_doubt = doubt_own_link(link, before, now);
   Ears best;
   for (const auto& [own, each] : links_) {
     for (const auto& [robot, ear] : each.hears) {
-      Ear& least = best.try_emplace(robot, ear).first->second;
-      least = std::min(least, ear);
+      const auto [least, is_first] = best.try_emplace(robot, ear);
+      if (is_first || ear < least->second) {
+        least->second = ear;
+        heard_on_[robot] = link_in_frame(own);
+      }
     }
   }
   Ears& hears = told_.at(number_).beacon.hears;
   now_ = now;
-  if (hears != best) {
+  const bool says_other = hears != best;
+  if (says_other) {
     hears = std::move(best);
     renew(now);
-  } else if (now < first_silence_ends_) {
-    return false;
   }
-  find_ways();
-  return true;
+  return (says_other || starts_a_doubt || now >= first_silence_ends_) && find_ways();
 }
 
 void Graph::renew(double now) {
@@ -72,17 +75,18 @@ void Graph::renew(double now) {
 bool Graph::take(std::uint8_t from, const Item& item, Beacon beacon, double written) {
   const auto& whose = std::get<ValueId>(item.id);
   Told& told = told_[whose.source];
-  const bool is_changed = told.from == 0 || told.beacon != beacon;
+  const bool says_other = told.from == 0 || told.beacon != beacon;
+  const Ears before = std::move(told.beacon.hears);
   told = {.beacon = std::move(beacon),
           .run = whose.run,
           .sequence = whose.sequence,
           .written = written,
           .hops = static_cast<std::uint8_t>(item.hops - 1),
-          .from = from};
-  if (is_changed) {
-    find_ways();
-  }
-  return is_changed;
+          .from = from,
+          .lost = std::move(told.lost)};
+  doubt_where_worse(whose.source, before);
+  const bool ends_a_doubt = end_doubts();
+  return (says_other || ends_a_doubt) && find_ways();
 }
 
 bool Graph::forget(std::uint8_t robot) {
@@ -104,15 +108,12 @@ Item Graph::item_of(std::uint8_t source, const Told& told, double now) {
 }
 
 bool Graph::is_needed(OwnLink link, std::uint8_t source, const Told& told) const {
-  return std::ranges::any_of(in_force_, [&](std::uint8_t robot) {
-    if (robot == number_ || robot == source || robot == told.from) {
-      return false;
-    }
-    const Ears& hears = told_.at(robot).beacon.hears;
-    const auto own = hears.find(number_);
-    return own != hears.end() && own->second.link == link_in_frame(link) &&
-           !hears.contains(told.from);
-  });
+  const auto own = heard_by_.find(number_);
+  return own != heard_by_.end() && std::ranges::any_of(own->second, [&](const auto& each) {
+           const auto& [robot, ear] = each;
+           return robot != source && robot != told.from && ear.link == link_in_frame(link) &&
+                  !told_.at(robot).beacon.hears.contains(told.from);
+         });
 }
 
 Item Graph::own(double now) {
@@ -166,30 +167,99 @@ bool Graph::passes_on(std::uint8_t robot) const {
   return robot == number_ || told == nullptr || !told->silence;
 }
 
-void Graph::put_silent_in_force() {
+std::set<std::uint8_t> Graph::in_force_by_own_word() {
+  std::set<std::uint8_t> in_force{number_};
   first_silence_ends_ = std::numeric_limits<double>::infinity();
   for (const auto& [robot, told] : told_) {
     if (const double until = silent_until(robot); robot != number_ && now_ < until) {
-      in_force_.insert(robot);
+      in_force.insert(robot);
       first_silence_ends_ = std::min(first_silence_ends_, until);
+    }
+  }
+  return in_force;
+}
+
+bool Graph::doubt_own_link(OwnLink link, const Ears& before, double now) {
+  bool starts = false;
+  for (const auto& [robot, ear] : before) {
+    const auto told = told_.find(robot);
+    if (links_.at(link).hears.contains(robot) || told == told_.end()) {
+      continue;
+    }
+    const auto said = told->second.beacon.hears.find(number_);
+    if (said != told->second.beacon.hears.end() && said->second.link == link_in_frame(link)) {
+      told_.at(number_).lost[robot] = {.at = now, .cost = ear.cost, .own = said->second.link};
+      starts = true;
+    }
+  }
+  return starts;
+}
+
+void Graph::doubt_where_worse(std::uint8_t robot, const Ears& before) {
+  Told& told = told_.at(robot);
+  for (const auto& [other, ear] : before) {
+    const auto now = told.beacon.hears.find(other);
+    if (now == told.beacon.hears.end() || (now->second.link != ear.link && now->second > ear)) {
+      told.lost[other] = {.at = told.written, .cost = ear.cost, .own = {}};
     }
   }
 }
 
-void Graph::find_ways() {
-  in_force_ = {number_};
-  put_silent_in_force();
-  std::map<std::uint8_t, Ears> heard_by;
-  for (std::vector<std::uint8_t> next{in_force_.begin(), in_force_.end()}; !next.empty();) {
+bool Graph::end_doubts() {
+  bool ends = false;
+  for (auto& [speaker, told] : told_) {
+    ends = std::erase_if(told.lost,
+                         [&, speaker = speaker](const auto& each) {
+                           const auto hearer = told_.find(each.first);
+                           return hearer == told_.end() ||
+                                  is_over(each.second, speaker, hearer->second);
+                         }) > 0 ||
+           ends;
+  }
+  return ends;
+}
+
+bool Graph::is_over(const Loss& loss, std::uint8_t speaker, const Told& hearer) {
+  constexpr double kNoticesWithin = 4;
+  constexpr double kNoticesWithinWhenItMissesMore = 20;
+  const Ears& hears = hearer.beacon.hears;
+  const auto said = hears.find(speaker);
+  const bool misses_more =
+      said != hears.end() && said->second.link == loss.own && said->second.cost > loss.cost;
+  const double wait = misses_more ? kNoticesWithinWhenItMissesMore * cost_of(said->second.cost)
+                                  : kNoticesWithin * cost_of(loss.cost);
+  return hearer.written > loss.at + wait;
+}
+
+Ear Graph::ear_of(std::uint8_t speaker, std::uint8_t hearer) const {
+  constexpr std::uint8_t kLastResort = 15;
+  const Ear& said = told_.at(hearer).beacon.hears.at(speaker);
+  const auto told = told_.find(speaker);
+  if (!passes_on(hearer) || told == told_.end() || !told->second.lost.contains(hearer)) {
+    return said;
+  }
+  const Ears& back = told->second.beacon.hears;
+  const auto ear = back.find(hearer);
+  if (ear == back.end()) {
+    return {.cost = kLastResort, .link = said.link};
+  }
+  return {.cost = ear->second.cost, .link = speaker == number_ ? heard_on_.at(hearer) : said.link};
+}
+
+bool Graph::find_ways() {
+  std::set<std::uint8_t> in_force = in_force_by_own_word();
+  heard_by_.clear();
+  for (std::vector<std::uint8_t> next{in_force.begin(), in_force.end()}; !next.empty();) {
     const std::uint8_t hearer = next.back();
     next.pop_back();
-    for (const auto& [speaker, ear] : told_.at(hearer).beacon.hears) {
-      heard_by[speaker].emplace(hearer, ear);
-      if (passes_on(hearer) && told_.contains(speaker) && in_force_.insert(speaker).second) {
+    for (const std::uint8_t speaker : told_.at(hearer).beacon.hears | std::views::keys) {
+      heard_by_[speaker].emplace(hearer, ear_of(speaker, hearer));
+      if (passes_on(hearer) && told_.contains(speaker) && in_force.insert(speaker).second) {
         next.push_back(speaker);
       }
     }
   }
+  const Ways before = std::move(ways_);
   ways_ = {{number_, {}}};
   std::set<std::pair<double, std::uint8_t>> open{{0, number_}};
   while (!open.empty()) {
@@ -198,7 +268,7 @@ void Graph::find_ways() {
       continue;
     }
     const Way way = ways_.at(speaker);
-    for (const auto& [hearer, ear] : heard_by[speaker]) {
+    for (const auto& [hearer, ear] : heard_by_[speaker]) {
       const bool is_first_hop = speaker == number_;
       const Way further{.next = is_first_hop ? hearer : way.next,
                         .latency_s = way.latency_s + cost_of(ear.cost),
@@ -212,6 +282,7 @@ void Graph::find_ways() {
     }
   }
   ways_.erase(number_);
+  return ways_ != before;
 }
 
 }  // namespace poseidon::team

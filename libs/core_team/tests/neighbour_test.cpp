@@ -11,6 +11,7 @@ using poseidon::Capacity;
 using poseidon::team::cost_of;
 using poseidon::team::Neighbour;
 
+constexpr double kNever = -std::numeric_limits<double>::infinity();
 constexpr Capacity kRadio{.frame = 200, .turn_s = 0.5, .air_s = 0.01};
 constexpr Capacity kSound{.frame = 32, .turn_s = 9.6, .air_s = 3.2};
 
@@ -95,13 +96,31 @@ TEST_F(NeighbourTest, AWorseLinkNeverMeasuresBetter) {
 }
 
 TEST_F(NeighbourTest, IsLostAfterThreeSilentTurnsAndAtLeastThreeSeconds) {
-  constexpr double kNever = -std::numeric_limits<double>::infinity();
   EXPECT_FALSE(robot.is_lost(29, kSound, kNever));
   EXPECT_TRUE(robot.is_lost(30, kSound, kNever));
   EXPECT_FALSE(robot.is_lost(3, kRadio, kNever));
   EXPECT_TRUE(robot.is_lost(3.1, kRadio, kNever));
   hear(1);
   EXPECT_FALSE(robot.is_lost(3.4, kRadio, kNever));
+}
+
+TEST_F(NeighbourTest, ALinkThatLosesFramesIsLostWhenItsLossNoLongerExplainsTheSilence) {
+  const auto turns_until_lost = [](int every) {
+    Neighbour other;
+    double time = 0;
+    for (int frame = 0; frame < 600; frame += every) {
+      other.hear(time = frame * kSound.turn_s, kSound, static_cast<std::uint8_t>(frame));
+    }
+    int turns = 0;
+    while (!other.is_lost(time + (turns * kSound.turn_s), kSound, kNever)) {
+      ++turns;
+    }
+    return turns;
+  };
+  EXPECT_EQ(turns_until_lost(1), 4);
+  EXPECT_NEAR(turns_until_lost(2), 18, 2);
+  EXPECT_NEAR(turns_until_lost(4), 34, 1);
+  EXPECT_NEAR(turns_until_lost(20), 34, 1);
 }
 
 TEST_F(NeighbourTest, OnlySoManyFramesAreHeardInASecond) {
