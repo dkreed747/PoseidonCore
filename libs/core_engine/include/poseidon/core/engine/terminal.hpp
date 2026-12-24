@@ -1,26 +1,33 @@
 #pragma once
 
+#include <map>
+#include <mutex>
 #include <ostream>
 #include <streambuf>
+#include <string>
+#include <string_view>
+#include <thread>
 
 namespace poseidon {
 
-class ControlsEscaped : public std::streambuf {
+class EscapedLines : public std::streambuf {
  public:
-  explicit ControlsEscaped(std::ostream& out);
-  ~ControlsEscaped() override;
-  ControlsEscaped(const ControlsEscaped&) = delete;
-  ControlsEscaped& operator=(const ControlsEscaped&) = delete;
-  ControlsEscaped(ControlsEscaped&&) = delete;
-  ControlsEscaped& operator=(ControlsEscaped&&) = delete;
+  explicit EscapedLines(std::ostream& out);
+  ~EscapedLines() override;
+  EscapedLines(const EscapedLines&) = delete;
+  EscapedLines& operator=(const EscapedLines&) = delete;
+  EscapedLines(EscapedLines&&) = delete;
+  EscapedLines& operator=(EscapedLines&&) = delete;
 
  private:
   std::streamsize xsputn(const char* text, std::streamsize size) override;
   int_type overflow(int_type next) override;
-  int sync() override;
+  bool put(std::string_view text);
 
   std::ostream* out_;
   std::streambuf* to_;
+  std::mutex mutex_;
+  std::map<std::thread::id, std::string> unfinished_;
 };
 
 }  // namespace poseidon

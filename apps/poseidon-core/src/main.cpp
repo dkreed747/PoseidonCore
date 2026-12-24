@@ -247,7 +247,7 @@ Team team(const Registry& registry, const Config& config, const Identity& identi
            .name = identity.name,
            .run = static_cast<std::uint8_t>(start),
            .operators = std::move(operators)},
-          [](const std::string& line) { std::cerr << line + '\n'; }};
+          [](const std::string& line) { std::cerr << line << '\n'; }};
 }
 
 LastOfEachPeer peers_of(const Team& links, double start_of_clock) {
@@ -1008,8 +1008,8 @@ void serve(const Registry& loaded, const Library& library,
 }  // namespace
 
 int main(int argc, char** argv) {
-  const ControlsEscaped output{std::cout};
-  const ControlsEscaped errors{std::cerr};
+  const EscapedLines output{std::cout};
+  const EscapedLines errors{std::cerr};
   try {
     std::cout << "poseidon-core " << version() << '\n';
     const std::span<char*> words = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);

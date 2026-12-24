@@ -1681,8 +1681,8 @@ int run(const Command& command, std::string principal, const std::string& wanted
 }  // namespace
 
 int main(int argc, char** argv) {
-  const poseidon::ControlsEscaped output{std::cout};
-  const poseidon::ControlsEscaped errors{std::cerr};
+  const poseidon::EscapedLines output{std::cout};
+  const poseidon::EscapedLines errors{std::cerr};
   const std::span<char*> words = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);
   std::vector<std::string> args{words.begin(), words.end()};
   std::string wanted;
