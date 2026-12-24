@@ -76,8 +76,19 @@ std::string missing(NodeDef& root, const std::string& path) {
 }
 }  // namespace
 
-Trees::Trees(const Registry& registry, MissionLibrary& library)
-    : registry_{&registry}, library_{&library}, nodes_{registry, library} {
+Trees::Trees(const Registry& registry, MissionLibrary& library, const TreeDef& fallback,
+             const Library& hand_written)
+    : registry_{&registry},
+      library_{&library},
+      nodes_{registry, [&library](const std::string& type) { return library.find(type); }} {
+  if (!fallback.root.type.empty()) {
+    const Nodes as_it_flies{registry, [&hand_written](const std::string& type) {
+                              const auto file = hand_written.find(type);
+                              return file == hand_written.end() ? nullptr : &file->second;
+                            }};
+    fallback_.emplace().set_name(fallback.name);
+    as_it_flies.show(*fallback_->mutable_root(), fallback.root);
+  }
   for (const Revision& tree : library.list()) {
     library_id(tree);
   }
@@ -266,7 +277,14 @@ std::string Trees::edited() const {
 }
 
 void Trees::get(const msg::GetTreeRequest& request, msg::GetTreeReply& reply) const {
-  if (const auto mission = draft(request.library_id(), *reply.mutable_header())) {
+  if (request.fallback()) {
+    if (fallback_) {
+      *reply.mutable_tree() = *fallback_;
+    } else {
+      refuse(*reply.mutable_header(), msg::RESULT_CODE_NOT_FOUND,
+             "the platform file of this Core names no fallback tree");
+    }
+  } else if (const auto mission = draft(request.library_id(), *reply.mutable_header())) {
     reply.mutable_tree()->set_name(mission->def.name);
     reply.mutable_tree()->set_library_id(request.library_id());
     reply.mutable_tree()->set_revision(mission->revision);

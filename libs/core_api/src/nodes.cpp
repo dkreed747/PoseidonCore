@@ -38,7 +38,7 @@ const Type* Nodes::type(const std::string& node, const std::string& port) const 
   const std::vector<Port>* ports = nullptr;
   if (const NodeManifest* made = registry_->find_node(node)) {
     ports = &made->ports;
-  } else if (const TreeDef* saved = library_->find(node)) {
+  } else if (const TreeDef* saved = find_tree_(node)) {
     ports = &saved->interface;
   }
   if (ports != nullptr) {
@@ -70,8 +70,6 @@ std::expected<Value, std::string> Nodes::read(const std::string& node, const std
   if (!value) {
     return std::unexpected{std::move(value.error())};
   }
-  // As its port holds it, with every field: what it is counted as. One that does not fit is the
-  // compiler's to refuse.
   auto whole = coerce(*value, *wanted);
   return whole ? *std::move(whole) : *std::move(value);
 }
@@ -103,7 +101,7 @@ void Nodes::show(msg::Value& sent, const std::string& node, const std::string& p
                  const Value& value) const {
   const Type* wanted = type(node, port);
   if (wanted == nullptr) {
-    return;  // sent as nothing
+    return;
   }
   if (const auto fitted = coerce(value, *wanted)) {
     triton::to_wire(*fitted, *wanted, sent);
