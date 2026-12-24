@@ -23,6 +23,7 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | A robot whose mission ends, while another reads its key by role | The key reads as nothing in the next tick, as the robot has no role any more | It stays until its max age |
 | Which robots `team.peers` lists | Every one that has said who it is since this Core started, in reach or not, and two with one number not at all. One that only others hear has its number, its path and what it flies, but no name or role yet | Only those whose name is known |
 | How long another robot's `nav.geo_position` is good (#536) | 60 s, so that a few frames by sound may be lost. A vehicle at 1.5 m/s is then up to 90 m from there. A node can ask for a younger one, as it reads the age | 1 s, as on its own vehicle: by sound it is never read |
+| How long another robot's `detector.contact` is good (#536) | 60 s, as its position, and as old as `TagContact` goes by. A vessel at 1.5 m/s is then up to 90 m from there | 1 s, as on the scout itself: one lost frame of a link with `every: 0.5` leaves a gap |
 | What a robot says of its mission | Idle, running or recovering | How the last one ended too, so that a team knows a scout that has succeeded from one that failed |
 
 ## Links

@@ -92,14 +92,14 @@ declare `detector.contact`, and beside `sim` or `holoocean` it is that one (#553
 | `engineering.battery` | float | up | Charge left, 0 to 1 |
 | `payload.active` | bool | up | The payload is on |
 | `comms.connected` | bool | up | A link to an operator is up |
-| `detector.contact` | marine.Contact | up | The nearest vessel in sight. Shared with the other robots. An Io without a detector declares it to read theirs, and pushes nothing |
+| `detector.contact` | marine.Contact | up | The nearest vessel in sight. Shared with the other robots, where it is good for 60 s. An Io without a detector declares it to read theirs, and pushes nothing |
 | `autopilot.yaw` | float | down | Where to point, radians |
 | `autopilot.speed` | float | down | Through the water |
 | `autopilot.depth` | float | down | How deep to be. UUV only |
 | `payload.enable` | bool | down | Turn the payload on |
 
-- Every key ages out after 1 s, but for `platform.spec`: an Io may push it once. Silent telemetry reads as unset. A setpoint
-  nobody rewrites is released: see below.
+- On its own robot every key ages out after 1 s, but for `platform.spec`: an Io may push it once. Silent
+  telemetry reads as unset. A setpoint nobody rewrites is released: see below.
 - The platform's Io sets the origin of the local frame and reports both positions.
   `marine::to_geo(origin, position)` converts, `marine::to_local(origin, place)` is the way back,
   and the `geo_origin` setting of `sim` and `holoocean` is that origin. Without it they report no `nav.geo_position`, and a node that reads it fails.
@@ -477,10 +477,11 @@ ports: { contact: $peer.scout.detector.contact }
   nothing declares here`.
 - The port is an `In<std::optional<marine::Contact>>`, as for a contact of the robot's own. `sample(ctx).age` is how long
   ago the scout wrote it, the time on the way included.
-- **A contact is good for 1 s**, and then the port reads nothing. A fast link keeps that. With the default `every: 0.5`
-  one lost frame is enough for a gap, so where frames are lost give the link `every: 0.1`. A sound modem's frame
-  of 32 bytes has no room for a contact yet (#51).
-  `TagContact` bridges such gaps, as it keeps the last report until it is older than `oldest`.
+- **A contact is good for 60 s** here, not for the 1 s it has on the scout, so that lost frames leave no gap. The port
+  goes on with the last report after the scout has lost sight of the vessel, and `ContactReported` holds. A vessel at
+  1.5 m/s is then up to 90 m from there, so go by the age, as `TagContact` does: it moves the contact on by its
+  course and speed, and gives up when the report is older than `oldest`.
+- A sound modem's frame of 32 bytes has no room for a contact yet (#538).
 - With several scouts it is the newest report. The `id` is the reporter's own number, so it may change with
   the scout while the vessel is the same.
 - **This is for one target.** Where two scouts see two vessels the port jumps between them, and nothing in the
