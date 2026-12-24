@@ -218,6 +218,8 @@ POSEIDON_FORGE_EXPORT std::expected<Value, std::string> coerce(Value value, cons
 // writes it (1e+06, not 1000000.0). A string escapes only " \ and line ends and tabs, and one that
 // starts with $ is written $$, as "$x" names a key.
 POSEIDON_FORGE_EXPORT std::string to_text(const Value& value);
+// Text goes to a client and to the disk as UTF-8, so a State that holds other text is not saved.
+POSEIDON_FORGE_EXPORT bool is_utf8(std::string_view text);
 
 // A type's identity beside its name: a hash of its whole description, which is its name, its
 // fields or symbols in order, their types and their defaults, and the same of every struct and

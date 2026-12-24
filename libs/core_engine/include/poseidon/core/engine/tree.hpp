@@ -172,6 +172,8 @@ struct Tree {
   std::vector<Node> nodes;
   // NOLINTNEXTLINE(readability-redundant-member-init)
   std::string hash = {};
+  // NOLINTNEXTLINE(readability-redundant-member-init)
+  Arguments arguments = {};
 };
 
 // The tree, or every reason it cannot run: an unknown node type or port, a wrong child count, a

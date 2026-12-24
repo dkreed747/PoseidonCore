@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -539,6 +540,16 @@ std::expected<Binding, std::string> binding_from_yaml(std::string_view text) {
   }
 }
 
+std::expected<Value, std::string> value_from_yaml(std::string_view text) {
+  constexpr std::size_t kAnySize = std::numeric_limits<std::size_t>::max();
+  try {
+    Budget budget{.most = kAnySize};
+    return literal(document(text, kAnySize), budget);
+  } catch (const std::exception& error) {
+    return std::unexpected{error.what()};
+  }
+}
+
 std::expected<IoSettings, std::vector<std::string>> io_settings_from_yaml(std::string_view text) {
   IoSettings all;
   std::vector<std::string> errors;
@@ -580,6 +591,12 @@ std::expected<IoSettings, std::vector<std::string>> io_settings_from_yaml(std::s
     return all;
   }
   return std::unexpected{std::move(errors)};
+}
+
+std::string to_yaml(const Value& value) {
+  YAML::Emitter out;
+  emit(out, value);
+  return std::string{out.c_str()} + "\n";
 }
 
 std::string to_yaml(const TreeDef& def) {

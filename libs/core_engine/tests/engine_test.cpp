@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -278,6 +279,20 @@ struct Unsaved : Action {
   }
 };
 
+struct Bytes : Action {
+  Out<std::string> out{this, "out", ""};
+  Out<std::string> copy{this, "copy", ""};
+  State<std::vector<std::string>> kept{this, {"none"}};
+  Status on_tick(TickContext& ctx) override {
+    *kept = {"text", kTexts.at(place++)};
+    out.set(ctx, kept->back());
+    copy.set(ctx, kept->back());
+    return Status::Running;
+  }
+  static constexpr std::array<const char*, 4> kTexts{"\u00e9", "a\xff", "\xc3", "\xed\xa0\x80"};
+  std::size_t place = 0;
+};
+
 struct Report : Action {
   In<double> pos{this, "pos", "metres"};
   Status on_tick(TickContext& ctx) override {
@@ -327,6 +342,7 @@ Registry make_registry(Platform& platform) {
   registry.add<Raise>("Raise", "");
   registry.add<Twice>("Twice", "");
   registry.add<Unsaved>("Unsaved", "");
+  registry.add<Bytes>("Bytes", "");
   registry.add<Once>("Once", "");
   registry.add<Report>("Report", "");
   registry.add<ReadsAsItStops>("ReadsAsItStops", "");
@@ -2143,6 +2159,25 @@ TEST_F(EngineTest, AStateThatNoValueCanHoldIsAFaultWhenItIsSaved) {
   engine.progress();
   tick();
   EXPECT_FALSE(faulted("a State cannot be saved")) << "once is enough";
+}
+
+TEST_F(EngineTest, TextThatIsNotUtf8IsAFaultWhenItIsSaved) {
+  start(node("Bytes", {{"out", Ref{"note"}}, {"copy", Ref{"copy"}}}),
+        {{"note", Type::String}, {"copy", Type::String}});
+  tick();
+  EXPECT_EQ(engine.progress().nodes.at(0).states, (List{Value{List{"text", Bytes::kTexts[0]}}}));
+  EXPECT_EQ(engine.progress().keys.at("note"), Value{Bytes::kTexts[0]});
+  tick();
+  for (int looks = 0; looks < 2; ++looks) {
+    const Progress left = engine.progress();
+    EXPECT_EQ(left.nodes.at(0).states, List{Value{List{"none"}}});
+    EXPECT_TRUE(left.keys.empty());
+    tick();
+  }
+  EXPECT_TRUE(faulted("a State cannot be saved: it holds text that is not UTF-8"));
+  EXPECT_TRUE(faulted("key 'note' cannot be saved: it holds text that is not UTF-8"));
+  EXPECT_TRUE(faulted("key 'copy' cannot be saved: it holds text that is not UTF-8"));
+  EXPECT_EQ(faults().size(), 3) << "once is enough";
 }
 
 TEST_F(EngineTest, CompilerRefusesAnIdUsedTwiceAndATreeTooDeep) {

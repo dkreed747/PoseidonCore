@@ -1,7 +1,6 @@
 #include "poseidon/core/engine/engine.hpp"
 
 #include <algorithm>
-#include <cstdint>
 #include <exception>
 #include <format>
 #include <iterator>
@@ -14,6 +13,23 @@
 
 namespace poseidon {
 namespace {
+// NOLINTNEXTLINE(misc-no-recursion)
+void must_be_savable(const Value& value) {
+  if (const auto* text = std::get_if<std::string>(&value); text != nullptr && !is_utf8(*text)) {
+    throw std::invalid_argument("it holds text that is not UTF-8");
+  }
+  if (const auto* list = std::get_if<List>(&value)) {
+    for (const Value& item : *list) {
+      must_be_savable(item);
+    }
+  }
+  if (const auto* record = std::get_if<Record>(&value)) {
+    for (const Field& field : *record) {
+      must_be_savable(field.value);
+    }
+  }
+}
+
 std::string what() {
   try {
     throw;
@@ -256,10 +272,17 @@ Progress Engine::progress() {
   if (mission_.phase != Phase::Mission) {
     return left_;
   }
-  Progress so_far;
+  Progress so_far{.arguments = tree_->arguments, .keys = {}, .nodes = {}};
   for (const auto& [name, type] : *tree_->keys) {
     if (const Value* value = board_.get(name)) {
-      so_far.keys.emplace(name, *value);
+      try {
+        must_be_savable(*value);
+        so_far.keys.emplace(name, *value);
+      } catch (...) {
+        if (unsaved_keys_.insert(name).second) {
+          fault(std::format("key '{}' cannot be saved: {}", name, what()));
+        }
+      }
     }
   }
   for (std::size_t index = 0; index < live_.size(); ++index) {
@@ -267,7 +290,9 @@ Progress Engine::progress() {
     Progress::Node& saved = so_far.nodes.emplace_back(live.result, List{});
     for (detail::AnyState* state : live.node->states()) {
       try {
-        saved.states.push_back(state->save());
+        Value value = state->save();
+        must_be_savable(value);
+        saved.states.push_back(std::move(value));
       } catch (...) {
         if (!std::exchange(live.unsaved, true)) {
           events_.emplace_back(Fault{.node = index, .what = "a State cannot be saved: " + what()});
@@ -384,6 +409,7 @@ void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why) {
   started_.reset();
   wants_telemetry_ = false;
   waits_until_.reset();
+  unsaved_keys_.clear();
   enter(std::move(next), why);
   for (std::size_t index = 0; index < live_.size(); ++index) {
     set_status(index, live_.at(index).result);

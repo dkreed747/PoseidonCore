@@ -363,6 +363,17 @@ TEST_F(FailureRecorderTest, ForgetsAStartWhoseTreeIsOverTheLimitWithTheNextTick)
   EXPECT_EQ(failure()->before_first_tick.tree()->nodes.size(), 9002);
 }
 
+TEST_F(FailureRecorderTest, CountsTheArgumentsOfTheStart) {
+  Tree tree = compiled(drive_after({above(0)}));
+  tree.arguments = {{"note", Value{std::string(2'000'000, 'x')}}};
+  engine.start(std::move(tree));
+  tick(60);
+  tick(60);
+  tick(-1);
+  ASSERT_TRUE(failure());
+  EXPECT_LT(failure()->ticks.size(), 3);
+}
+
 TEST_F(FailureRecorderTest, KeepsTheTickOfTheFailureHoweverLargeItIs) {
   engine.start(compiled(drive_while_high_and_count_while_low()));
   tick(60);
