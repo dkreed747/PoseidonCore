@@ -1,0 +1,10 @@
+sim:
+  current: [-0.1, 0.25]
+  geo_origin: { latitude: 41.5, longitude: -71.3 }
+  min_speed: 1
+  max_speed: 3
+  yaw_rate: 0.1
+  rise_rate: 0.15
+  detector_range: 80
+  target: { center: { latitude: 41.5018, longitude: -71.3 }, radius: 100, speed: 0.5 }
+core: { fallback: fallback.yaml, max_seconds: 1800, track: [nav.position, nav.depth, payload.active, nav.geo_position, detector.contact] }

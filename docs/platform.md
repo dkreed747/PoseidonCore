@@ -480,10 +480,54 @@ ports: { contact: $peer.scout.detector.contact }
 - **A contact is good for 1 s**, and then the port reads nothing. A fast link keeps that. With the default `every: 0.5`
   one lost frame is enough for a gap, so where frames are lost give the link `every: 0.1`. A sound modem's frame
   of 32 bytes has no room for a contact yet (#51).
+  `TagContact` bridges such gaps, as it keeps the last report until it is older than `oldest`.
 - With several scouts it is the newest report. The `id` is the reporter's own number, so it may change with
   the scout while the vessel is the same.
 - **This is for one target.** Where two scouts see two vessels the port jumps between them, and nothing in the
   reading says so: in the simulator every target has the `id` 1. Several targets are #175.
+
+### Going after a contact
+
+`TagContact` works out where a contact is now and says when the vehicle has reached it. It does not drive:
+beside it, a `GlobalMoveToWaypoint` goes to its `place`. This is the chase of `demo/tag.yaml`, in which a torpedo
+searches, tags the target of `demo/tag-platform.yaml` and comes home:
+
+```yaml
+type: Parallel
+ports: { successes: 1, failures: 1 }
+children:
+  - type: TagContact  # first: it writes the key that the drive reads
+    ports: { place: $target_now }
+  - type: Repeat      # the target moves on, so there is always another way to go
+    ports: { times: 1000000 }
+    children:
+      - type: GlobalMoveToWaypoint
+        ports: { target: $target_now, level: { depth: 5 }, speed: 2.5 }
+```
+
+- `target_now` is a key of the mission: `blackboard: { target_now: marine.GeoPosition2D }`.
+- `contact` is the platform's own `detector.contact`, or any other key with a `marine.Contact`, such as a scout's:
+  [a contact that another robot sees](#a-contact-that-another-robot-sees). Between reports the contact is taken to keep its course and
+  speed. One reported without them is taken to lie still.
+- Without a contact it fails at once. Wait for one first, with `ContactReported` in a `Retry`, beside a search.
+- It fails when the last report is older than `oldest`. What then, such as to search again, is the tree's to say.
+- **It may never end.** A vehicle that must keep moving cannot stay on a small spot for `seconds`, and one that is
+  slower than the target may never come near. So put a `Timeout` around the chase. The torpedo of the demo tags at
+  a `distance` of 3 m, but never at 2 m: at 1 m/s it turns in a circle of 10 m radius.
+- After a restart of the Core it goes on to where it last thought the contact was, but tags only once the contact
+  is reported again: it cannot know how long the Core was down.
+- It knows no depth. How deep the chase is, is the `level` of the drive. Within its own `radius`, 2 m, the drive
+  is done and commands nothing, so the vehicle slowly loses that depth. With `seconds` well above 3, give the
+  drive a small `radius`, such as 0.3.
+- **A tag is as good as the report.** A target that turned since is somewhere else. This is how far off the target
+  was at most when it counted as tagged, within 10 m. Each cell is twelve chases by a simulated torpedo, at 1 to
+  3 m/s, turning at most 0.1 radians/s, in the current of the demo:
+
+| Target's speed | A report every 10 s | Every 20 s | Every 30 s |
+| --- | --- | --- | --- |
+| 0.5 m/s | 5 m | 5 m | 7 m |
+| 1 m/s | 6 m | 10 m | 15 m |
+| 1.5 m/s | 6 m | 9 m | 43 m |
 
 ### Links to other robots
 

@@ -490,6 +490,12 @@ set_tests_properties(poseidon_core_flies_a_torpedo PROPERTIES
   ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
   PASS_REGULAR_EXPRESSION "mission succeeded")
 
+add_test(NAME poseidon_core_finds_and_tags_a_target
+  COMMAND poseidon-core ${demo}/tag.yaml tag.csv ${demo}/tag-platform.yaml)
+set_tests_properties(poseidon_core_finds_and_tags_a_target PROPERTIES
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+  PASS_REGULAR_EXPRESSION "mission succeeded" FAIL_REGULAR_EXPRESSION "fault at")
+
 add_test(NAME poseidon_core_flies_a_surface_vehicle
   COMMAND poseidon-core ${demo}/surface.yaml surface.csv ${demo}/surface-platform.yaml)
 set_tests_properties(poseidon_core_flies_a_surface_vehicle PROPERTIES

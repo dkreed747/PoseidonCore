@@ -30,6 +30,9 @@ MISSION=surface.yaml PLATFORM=surface-platform.yaml \
   docker compose -f demo/compose.yaml up
 ```
 
+A torpedo-shaped vehicle flies `demo/tag.yaml`: it searches for a vessel that wanders about, chases it until it has
+been within 10 m of it for 3 s, and comes home. Set `MISSION=tag.yaml PLATFORM=tag-platform.yaml` in the same way.
+
 `demo/live.sh` is `demo/mission.yaml` live: it serves the Core, then flies it from the `poseidon`
 CLI as an operator and a supervisor do. The operator moves a waypoint while the vehicle drives to it.
 The supervisor takes control, the operator's next edit is refused, and their stop still stops.
@@ -241,7 +244,7 @@ has how every type is written.
 | `plugins/holoocean/` | A vehicle in HoloOcean: the platform adapter and the bridge beside the simulator. Not in the image |
 | `plugins/marine/` | The marine domain: the header of keys and types that the plugins of every vehicle at sea share. Not loaded by the Core |
 | `plugins/uuv/` | The UUV domain: the marine one and depth. Not loaded by the Core |
-| `plugins/behaviors/` | MoveToWaypoint, Drift and Loiter, each for a latitude and longitude (`Global...`) and for metres (`Local...`), RunPayload and the guards PlatformReady and BatteryAboveReserve, built for an underwater and for a surface vehicle, and InsideDepthBand for an underwater one, prebuilt into the image |
+| `plugins/behaviors/` | MoveToWaypoint, Drift and Loiter, each for a latitude and longitude (`Global...`) and for metres (`Local...`), RunPayload, TagContact, and the checks PlatformReady, BatteryAboveReserve and ContactReported, built for an underwater and for a surface vehicle, and InsideDepthBand for an underwater one, prebuilt into the image |
 | `libs/core_yaml/` | Mission and platform files |
 | `libs/triton/` | The API's messages, one `.proto` file |
 | `libs/core_api/` | The API server: Triton over Zenoh, answered on a thread of its own |
