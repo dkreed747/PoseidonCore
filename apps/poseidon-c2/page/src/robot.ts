@@ -78,6 +78,10 @@ export class Robot {
     return this.stopping === "sent" || this.stopping === "unconfirmed";
   }
 
+  get needsAttention() {
+    return this.silent || this.stopIsOpen || !!this.summary?.fallbackActive;
+  }
+
   get treeWasEditedSince() {
     return !this.flies && !this.boot.treeIsAsFlown;
   }

@@ -4,11 +4,11 @@ import {
   NodeDefinitionSchema,
   NodeStatus,
 } from "./generated/poseidon/triton/v1/triton_pb";
-import { place } from "./layout";
-import { ReactFlowProvider } from "@xyflow/react";
+import { corner, nextView, place, type Placed } from "./layout";
+import { ReactFlowProvider, type Viewport } from "@xyflow/react";
 import { type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CardView, firstView, runningLeaves, StatusContext } from "./tree";
+import { CardView, runningLeaves, StatusContext } from "./tree";
 
 type Definition = MessageInitShape<typeof NodeDefinitionSchema>;
 const node = (path: string, ...children: Definition[]) => create(NodeDefinitionSchema, { path, children });
@@ -47,7 +47,33 @@ test("each node shows its own status, in its word and its color", () => {
   expect(card("3")).toMatch(/class="card ".*<em></);
 });
 
-test("a small tree is first seen whole, and a large one where it runs", () => {
-  expect(firstView(60, ["7"])).not.toHaveProperty("nodes");
-  expect(firstView(61, ["7"])).toMatchObject({ nodes: [{ id: "7" }] });
+const row = (length: number) => place(node("0", ...Array.from({ length }, (_, i) => node(`${i + 1}`))));
+const laptop = { width: 1300, height: 340 };
+const seen = (path: string, all: Placed[], { x, y, zoom }: Viewport) => {
+  const at = corner(all.find((one) => one.node.path === path)!);
+  return { x: x + at.x * zoom, y: y + at.y * zoom };
+};
+
+test("a tree that can be read is seen whole", () => {
+  const view = nextView(row(5), "3", laptop);
+  expect(view.zoom).toBe(1);
+  for (const path of ["0", "1", "5"]) {
+    expect(seen(path, row(5), view).y).toBeGreaterThanOrEqual(0);
+    expect(seen(path, row(5), view).y).toBeLessThan(laptop.height - 44);
+  }
+});
+
+test("a tree that is too large, or a window too narrow, opens in the middle of what runs", () => {
+  expect(seen("80", row(90), nextView(row(90), "80", laptop))).toEqual({ x: 555, y: 148 });
+  expect(nextView(place(root), "3", { width: 200, height: 340 }).zoom).toBe(1);
+});
+
+test("the view of a large tree stays while what runs is in it, and then goes there", () => {
+  const view = nextView(row(90), "40", laptop);
+  expect(nextView(row(90), "41", laptop, view)).toBe(view);
+  expect(seen("60", row(90), nextView(row(90), "60", laptop, view))).toEqual({ x: 555, y: 148 });
+});
+
+test("a node that an edit took away leaves the view on the tree", () => {
+  expect(seen("0", row(90), nextView(row(90), "gone", laptop))).toEqual({ x: 555, y: 148 });
 });

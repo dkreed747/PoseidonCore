@@ -60,6 +60,9 @@ function Notices({ robot }: { robot: Robot }) {
       )}
       {robot.restartedAt && <p>The Core restarted at {clock(robot.restartedAt)}.</p>}
       {restartNote && <p>{restartNote}</p>}
+      {robot.summary?.state === MissionState.FAILED && !restartNote && (
+        <p>Why the mission failed, node by node: <code>poseidon failure</code> says it.</p>
+      )}
     </div>
   );
 }
@@ -100,10 +103,12 @@ function LiveTree({ robot }: { robot: Robot }) {
           manifests={manifests}
           types={robot.types}
           statuses={robot.statuses}
+          isHeard={!robot.silent}
         />
       </Drawn>
       <p className="legend">
-        A filled node runs now. An outlined one shows how it last ended, which may be long ago.
+        A filled node {robot.silent ? "ran when last heard" : "runs now"}. An outlined one shows how it last ended, which
+        may be long ago. Idle was stopped before it ended, and a node without a word was not asked yet.
       </p>
     </section>
   );
@@ -153,7 +158,7 @@ export function Panel({ robot, connected }: { robot: Robot; connected: boolean }
         <div className="robot">
           <div>
             <h2>{robot.name || robot.id}</h2>
-            <p className="mission">
+            <p className={robot.summary?.fallbackActive ? "mission alarm" : "mission"}>
               {missionLine(robot)}
               {robot.summary && robot.silent && ", when last heard"}
             </p>

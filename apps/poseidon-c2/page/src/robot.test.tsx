@@ -189,11 +189,23 @@ test("a state that cannot be read holds up no value", async () => {
   expect(shown()).toContain("Not all of what is below is up to date");
 });
 
+test("a fallback flight is an alarm, and the page says where the reason of a failure is", () => {
+  expect(robot.needsAttention).toBe(false);
+  expect(shown()).not.toContain("poseidon failure");
+  hearSummary({ state: MissionState.FAILED, fallbackActive: true });
+  expect(robot.needsAttention).toBe(true);
+  expect(renderToStaticMarkup(<Panel robot={robot} connected />)).toContain('class="mission alarm"');
+  hearSummary({ state: MissionState.FAILED });
+  expect(robot.needsAttention).toBe(false);
+  expect(shown()).toContain("poseidon failure");
+});
+
 test("the tree of a silent robot is grey", () => {
   const classes = () => renderToStaticMarkup(<Panel robot={robot} connected />).match(/class="(tree[^"]*)"/)?.[1];
   expect(classes()).toBe("tree");
   vi.advanceTimersByTime(4000);
   expect(classes()).toBe("tree old");
+  expect(shown()).toContain("ran when last heard");
 });
 
 test("events that were lost are made up for with the state of the mission", async () => {
