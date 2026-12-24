@@ -119,6 +119,7 @@ struct Tree {
   // NOLINTNEXTLINE(readability-redundant-member-init)
   Arguments arguments = {};
 };
+
 std::set<PeerKey> peers_of(const Tree& tree);
 
 std::expected<Tree, std::vector<std::string>> compile(

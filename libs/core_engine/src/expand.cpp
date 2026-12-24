@@ -390,6 +390,7 @@ std::string from_hex(const std::string& digits) {
   }
   return bytes;
 }
+
 std::set<PeerKey> peers_of(const Tree& tree) {
   std::set<PeerKey> peers;
   for (const Tree::Node& node : tree.nodes) {

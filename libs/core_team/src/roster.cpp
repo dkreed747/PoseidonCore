@@ -132,14 +132,10 @@ std::vector<Roster::Candidate> Roster::values(double now) const {
 }
 
 bool Roster::is_read_by_a_neighbour(std::size_t own) const {
-  return std::ranges::any_of(graph_.ways() | std::views::keys, [&](std::uint8_t number) {
-    const Beacon* told = graph_.told_by(number);
-    if (told == nullptr || !told->hears.contains(number_)) {
-      return false;
-    }
-    const auto robot = robots_.find(number);
-    const bool has_said_what_it_reads = robot != robots_.end() && robot->second.topics_run;
-    return !has_said_what_it_reads || robot->second.reads.contains(own);
+  return std::ranges::any_of(graph_.hearers() | std::views::keys, [&](std::uint8_t number) {
+    const Robot& robot = robots_.at(number);
+    const bool has_said_what_it_reads = robot.topics_run.has_value();
+    return !has_said_what_it_reads || robot.reads.contains(own);
   });
 }
 

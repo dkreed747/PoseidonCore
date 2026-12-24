@@ -56,7 +56,8 @@ struct Robot {
             .count = 0,
             .items = roster.next_items(now, {0}, room).value_or(std::vector<team::Item>{})};
   }
-  void gets_a_silent_listener() {
+  void becomes_a_scout_that_is_heard() {
+    roster.set_role("scout");
     constexpr std::uint8_t kListener = 200;
     constexpr std::uint8_t kForADay = 255;
     roster.hear({.sender = kListener,
@@ -85,9 +86,8 @@ struct Robot {
 
 struct ScoutAndReader : testing::Test {
   ScoutAndReader() {
-    scout.roster.set_role("scout");
+    scout.becomes_a_scout_that_is_heard();
     scout.roster.tell("example.level", 7.0, 0);
-    scout.gets_a_silent_listener();
   }
   Robot scout{1, {level()}};
   Robot reader{2, {level()}};
@@ -96,8 +96,7 @@ struct ScoutAndReader : testing::Test {
 TEST(Roster, AValueIsReadByTheRoleOfItsRobotWithItsAge) {
   Robot scout{1, {telemetry("example.own", Type::Float, ""), level()}};
   Robot chaser{2, {level()}};
-  scout.roster.set_role("scout");
-  scout.gets_a_silent_listener();
+  scout.becomes_a_scout_that_is_heard();
   scout.roster.tell("example.own", 1.0, 0);
   scout.roster.tell("example.level", 7.0, 10);
   chaser.roster.hear(scout.speak(12), 100);
@@ -147,8 +146,7 @@ TEST(Roster, EveryRobotWithARoleHasItsOwnLastValue) {
   Robot two{2, {level()}};
   Robot reader{3, {level()}};
   for (Robot* robot : {&one, &two}) {
-    robot->roster.set_role("scout");
-    robot->gets_a_silent_listener();
+    robot->becomes_a_scout_that_is_heard();
     robot->roster.tell("example.level", static_cast<double>(robot->number), 0);
     reader.roster.hear(robot->speak(0), 0);
   }
@@ -202,8 +200,7 @@ TEST(Roster, WhatDoesNotFitOneFrameTakesTurns) {
   const std::vector<Key> keys = five(Type::Float);
   Robot scout{1, keys};
   Robot reader{2, keys};
-  scout.roster.set_role("scout");
-  scout.gets_a_silent_listener();
+  scout.becomes_a_scout_that_is_heard();
   for (const Key& key : keys) {
     scout.roster.tell(key.name, 7.0, 0);
   }
@@ -219,7 +216,7 @@ TEST(Roster, WhatDoesNotFitOneFrameTakesTurns) {
 TEST(Roster, OneFrameInFourLeadsWithABeaconHoweverMuchThereIsToSay) {
   const std::vector<Key> keys = five(Type::Float);
   Robot robot{1, keys};
-  robot.gets_a_silent_listener();
+  robot.becomes_a_scout_that_is_heard();
   for (const Key& key : keys) {
     robot.roster.tell(key.name, 7.0, 0);
   }
@@ -298,7 +295,7 @@ TEST(Roster, ABeaconNobodyIsKnownToNeedTakesNoRoomFromAValue) {
 TEST(Roster, WhatNoFrameHasRoomForIsSaidOnceAndTheRestIsSent) {
   Robot scout{1, {level(), shared(telemetry("example.text", Type::String, ""), 5)}};
   scout.roster.tell("example.level", 7.0, 0);
-  scout.gets_a_silent_listener();
+  scout.becomes_a_scout_that_is_heard();
   scout.roster.tell("example.text", std::string(2000, 'a'), 0);
   EXPECT_EQ(scout.speak(0).items.size(), 4);
   EXPECT_EQ(scout.speak(0).items.size(), 4);
@@ -312,8 +309,7 @@ TEST(Roster, RobotsWithOneNumberAreSaidOnceAndNotRead) {
   Robot third{1, {level()}, 10};
   Robot reader{2, {level()}};
   for (Robot* robot : {&one, &other, &third}) {
-    robot->roster.set_role("scout");
-    robot->gets_a_silent_listener();
+    robot->becomes_a_scout_that_is_heard();
     robot->roster.tell("example.level", 7.0, 0);
     robot->roster.set_heard({0}, {{2, {}}}, 0);
   }
@@ -345,8 +341,7 @@ TEST_F(ScoutAndReader, ALateBeaconOfTheRobotThatHadTheNumberBeforeIsNoSecondRobo
     Robot chaser{2, {level()}};
     chaser.roster.hear(scout.speak(0), 0);
     Robot other{1, {level()}, 9};
-    other.roster.set_role("scout");
-    other.gets_a_silent_listener();
+    other.becomes_a_scout_that_is_heard();
     other.roster.tell("example.level", 8.0, 10);
     team::Frame begin = other.speak(10);
     begin.items = {begin.items.at(first)};
@@ -404,8 +399,7 @@ TEST_F(ScoutAndReader, KeysMatchByNameAlsoAfterAStartWithOtherOnes) {
   const std::vector<Key> both{shared(telemetry("example.first", Type::Bool, ""), 5), level()};
   Robot before{1, both};
   Robot chaser{2, both};
-  before.roster.set_role("scout");
-  before.gets_a_silent_listener();
+  before.becomes_a_scout_that_is_heard();
   before.roster.tell("example.first", true, 0);
   before.roster.tell("example.first", false, 0);
   scout.roster.tell("example.level", 7.0, 1);
@@ -438,8 +432,7 @@ TEST(Roster, AMessageFromBeforeAStartIsOlderThanTheFirstOnesAfterIt) {
     Robot again{1, {level()}, 0, static_cast<std::uint8_t>(run + 1)};
     Robot reader{2, {level()}};
     for (Robot* robot : {&before, &again}) {
-      robot->roster.set_role("scout");
-      robot->gets_a_silent_listener();
+      robot->becomes_a_scout_that_is_heard();
     }
     for (const double value : {5.0, 6.0, 7.0}) {
       before.roster.tell("example.level", value, 0);
@@ -462,8 +455,7 @@ TEST(Roster, AValueSentAfterAStartIsReadByTheTopicsOfThatStartOnly) {
   Robot again{1, {level(), other}, 0, 2};
   Robot reader{2, {level()}};
   for (Robot* robot : {&before, &again}) {
-    robot->roster.set_role("scout");
-    robot->gets_a_silent_listener();
+    robot->becomes_a_scout_that_is_heard();
     robot->roster.tell("example.other", 1.0, 0);
     robot->roster.tell("example.level", 7.0, 0);
   }
@@ -485,10 +477,8 @@ TEST(Roster, NoValueStaysWhenTheTopicsOfOneRunGetOtherNumbers) {
   Robot before{1, {other, level()}, 0, 1};
   Robot again{1, {level(), other}, 0, 1};
   Robot reader{2, {level()}};
-  before.roster.set_role("scout");
-  before.gets_a_silent_listener();
-  again.roster.set_role("scout");
-  again.gets_a_silent_listener();
+  before.becomes_a_scout_that_is_heard();
+  again.becomes_a_scout_that_is_heard();
   before.roster.tell("example.level", 7.0, 0);
   again.roster.tell("example.other", 2.0, 10);
   reader.roster.hear(before.speak(0), 0);
@@ -503,10 +493,8 @@ TEST(Roster, TheLastValueStaysWhenItsRobotStartsAgain) {
   Robot before{1, {level()}, 0, 1};
   Robot again{1, {level()}, 0, 2};
   Robot reader{2, {level()}};
-  before.roster.set_role("scout");
-  before.gets_a_silent_listener();
-  again.roster.set_role("scout");
-  again.gets_a_silent_listener();
+  before.becomes_a_scout_that_is_heard();
+  again.becomes_a_scout_that_is_heard();
   before.roster.tell("example.level", 7.0, 0);
   reader.roster.hear(before.speak(0), 0);
   reader.roster.hear(again.speak(10), 10);

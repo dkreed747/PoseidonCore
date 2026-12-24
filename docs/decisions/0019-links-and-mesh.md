@@ -99,7 +99,7 @@ class Link {
 | 19 | Lost frames | A value is sent again at growing intervals until a newer one replaces it, on fast links too |
 | 20 | What travels | **D** A topic marked as shared, while a tree that runs somewhere reads it, a mission or its fallback |
 | 21 | Where a topic is declared | Where its key is: in a plugin's `Key`, or in the mission's `blackboard`. `shared` takes the max age on the other robots (#536), and the weight with #171. At first the max age was to be the key's own: see "What the first slice taught". So a plugin's author and a mission's author can both share |
-| 22 | Its number | Each robot numbers its own topics, and tells for each: a 4-byte hash of the name, a 2-byte hash of the type with its fields, weight and max age. Nobody hands out numbers. A reader asks by the two hashes. If only the type differs the value is not sent, and both Cores log it |
+| 22 | Its number | Each robot numbers its own topics, and tells for each: a 4-byte hash of the name, a 2-byte hash of the type with its fields, weight and max age. Nobody hands out numbers. A robot marks in its own list the keys that its tree reads (#51), and not in a list of two hashes for each, as first planned. If only the type differs the value is not sent, and both Cores log it |
 
 ### One-way links and silent robots
 
@@ -211,7 +211,7 @@ At 100 bit/s and 1 km a turn is about 3.2 s: 2.6 s to send and 0.7 s to travel.
 
 - One frame in four is kept for beacons, a robot's own and those it passes on. A turn with nothing to say sends one too. Topics cannot starve them. One with news goes first in another one of four (row 36).
 - With ten robots that is one beacon frame every two minutes each, and more where there is room to spare.
-- Topics 1 to 3 are sent at the first meeting and when they change, not with every beacon (#171). Until then they take turns with the values.
+- Topics 2 and 3 are sent at the first meeting and when they change, not with every beacon (#171). Until then they take turns with the values.
 - A beacon that fits in no frame of a link, as it has robots above 16, is not sent there until parts are (#171). So its sender is not reached over that link.
 
 ## What else it costs
@@ -384,6 +384,8 @@ What it costs:
 - A key that a new mission reads comes one turn of each robot later, as the others have to hear of it first.
 - A robot that goes silent right as its mission starts says what it reads in its last frame, if that has room
   beside the beacon. With 32 bytes it has none, and the others go by what it read before (#171).
+- Only a key that a robot shares too can be marked. Poseidon C2 has no tree and need not share what it wants to
+  see: ADR 0022 row 4a.
 - A value goes over every link while somebody reads it, and not only over the best (#171).
 
 ## What a mission reads of its team

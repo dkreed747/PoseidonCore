@@ -374,8 +374,8 @@ Bytes encode(const std::vector<Topic>& topics) {
     if (topic.weight >= kIsRead) {
       throw std::invalid_argument("a weight is below 128");
     }
-    const auto worth = static_cast<std::uint8_t>(topic.weight | (topic.is_read ? kIsRead : 0));
-    out.put(topic.number, topic.name_hash, topic.type_hash, worth, topic.max_age);
+    const auto weight = static_cast<std::uint8_t>(topic.weight | (topic.is_read ? kIsRead : 0));
+    out.put(topic.number, topic.name_hash, topic.type_hash, weight, topic.max_age);
   }
   return out.take();
 }
@@ -385,10 +385,10 @@ std::optional<std::vector<Topic>> decode_topics(std::span<const std::byte> bytes
   std::vector<Topic> topics;
   while (from.left() > 0) {
     Topic topic;
-    std::uint8_t worth = 0;
-    from.get(topic.number, topic.name_hash, topic.type_hash, worth, topic.max_age);
-    topic.is_read = (worth & kIsRead) != 0;
-    topic.weight = worth % kIsRead;
+    std::uint8_t weight = 0;
+    from.get(topic.number, topic.name_hash, topic.type_hash, weight, topic.max_age);
+    topic.is_read = (weight & kIsRead) != 0;
+    topic.weight = weight & ~kIsRead;
     if (!from.good() || topic.number < kFirstShared ||
         std::ranges::contains(topics, topic.number, &Topic::number)) {
       return std::nullopt;

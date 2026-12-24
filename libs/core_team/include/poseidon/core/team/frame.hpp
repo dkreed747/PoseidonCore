@@ -37,9 +37,9 @@
 //            0x40  the last word of a robot that goes silent
 //            0x3f  0 not said, 1 idle, 2 running, 3 recovering
 //   silence  how long it lasts at most: code_silence
-//   topics   for each: number 1, name hash 4, type hash 2, worth 1, max age 1: code_limit
-//   worth    0x80  a tree of the source reads this key of other robots
-//            0x7f  weight
+//   topics   for each: number 1, name hash 4, type hash 2, weight 1, max age 1: code_limit
+//   weight   0x80  a tree of the source reads this key of other robots
+//            0x7f  the weight itself
 // clang-format on
 namespace poseidon::team {
 

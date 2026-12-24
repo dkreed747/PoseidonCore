@@ -108,12 +108,11 @@ Item Graph::item_of(std::uint8_t source, const Told& told, double now) {
 }
 
 bool Graph::is_needed(OwnLink link, std::uint8_t source, const Told& told) const {
-  const auto own = heard_by_.find(number_);
-  return own != heard_by_.end() && std::ranges::any_of(own->second, [&](const auto& each) {
-           const auto& [robot, ear] = each;
-           return robot != source && robot != told.from && ear.link == link_in_frame(link) &&
-                  !told_.at(robot).beacon.hears.contains(told.from);
-         });
+  return std::ranges::any_of(hearers(), [&](const auto& each) {
+    const auto& [robot, ear] = each;
+    return robot != source && robot != told.from && ear.link == link_in_frame(link) &&
+           !told_.at(robot).beacon.hears.contains(told.from);
+  });
 }
 
 Item Graph::own(double now) {
@@ -248,7 +247,7 @@ Ear Graph::ear_of(std::uint8_t speaker, std::uint8_t hearer) const {
 
 bool Graph::find_ways() {
   std::set<std::uint8_t> in_force = in_force_by_own_word();
-  heard_by_.clear();
+  heard_by_ = {{number_, {}}};
   for (std::vector<std::uint8_t> next{in_force.begin(), in_force.end()}; !next.empty();) {
     const std::uint8_t hearer = next.back();
     next.pop_back();
