@@ -97,6 +97,8 @@ class Bridge {
   socklen_t size_ = sizeof address_;
 };
 
+constexpr std::array<std::string_view, 2> kNeverReported{"nav.altitude", "detector.contact"};
+
 struct AdapterTest : testing::Test {
   std::unique_ptr<poseidon::Io> make(const Settings& settings) {
     return registry.ios().front().make(world, settings);
@@ -107,6 +109,9 @@ struct AdapterTest : testing::Test {
     greeting = bridge.receive();
     bridge.reply("v3 0 0 0 0 0 1 1 0 0 0.7 2 0.1 0 0");
     return adapter;
+  }
+  [[nodiscard]] std::size_t reported() const {
+    return registry.ios().front().telemetry.size() - kNeverReported.size();
   }
   poseidon::Registry registry;
   World world;
@@ -126,9 +131,12 @@ struct SurfaceHoloOceanTest : AdapterTest {
 
 TEST_F(HoloOceanTest, HearsThePlatformOnceItHasSentItsFirstCommand) {
   const auto adapter = meet(bridge.settings());
-  const auto heard = world.wait(registry.ios().front().telemetry.size() - 2);
-  EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 2);
-  EXPECT_FALSE(heard.contains("nav.geo_position") || heard.contains("nav.altitude"));
+  const auto heard = world.wait(reported() - 1);
+  EXPECT_EQ(heard.size(), reported() - 1);
+  EXPECT_FALSE(heard.contains("nav.geo_position"));
+  for (const std::string_view key : kNeverReported) {
+    EXPECT_FALSE(heard.contains(key)) << key;
+  }
 }
 
 TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
@@ -164,7 +172,7 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
   Settings settings = bridge.settings();
   settings["geo_origin"] = GeoPosition2D{.latitude = 60, .longitude = 5};
   const auto adapter = meet(settings);
-  world.wait(registry.ios().front().telemetry.size() - 1);
+  world.wait(reported());
   world.forget();
   constexpr const char* kOlder = "v2 1.5 -2 3 1.25 0.75 1 0.5 0 1 0.7 2 0.1 -0.1 0.25";
   for (const std::string_view bad : {"", "v3 1 2 3", "v3 1 2 nan 1.5 1 1 0.5 0 1 0.7 2 0.1 0 0",
@@ -172,7 +180,7 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
     bridge.reply(bad);
   }
   bridge.reply("v3 1.5 -2 3 1.25 0.75 1 0.5 0 1 0.7 2 0.1 -0.1 0.25");
-  const std::size_t keys = registry.ios().front().telemetry.size() - 1;
+  const std::size_t keys = reported();
   EXPECT_EQ(world.wait(keys),
             (std::map<std::string, Value, std::less<>>{
                 {"nav.position", LocalPosition2D{.north = 1.5, .east = -2}},
@@ -223,7 +231,8 @@ TEST_F(SurfaceHoloOceanTest, HasTheKeysOfTheMarineDomainAndNoDepth) {
   const auto adapter = meet(settings);
   const marine::Keys platform = marine::platform();
   EXPECT_EQ(registry.ios().front().commands.size(), platform.commands.size());
-  EXPECT_EQ(registry.ios().front().telemetry.size(), platform.telemetry.size());
+  EXPECT_EQ(registry.ios().front().telemetry.size(),
+            (platform + marine::detector()).telemetry.size());
   const auto heard = world.wait(platform.telemetry.size());
   EXPECT_EQ(heard.size(), platform.telemetry.size());
   for (const poseidon::Key& key : platform.telemetry) {

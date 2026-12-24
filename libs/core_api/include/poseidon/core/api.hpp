@@ -21,11 +21,16 @@ struct Identity {
   std::string name;
 };
 
+struct Fallback {
+  TreeDef def;
+  Tree tree;
+};
+
 class Api {
  public:
-  Api(const Registry& registry, MissionLibrary& library, const Identity& identity, Roster roster,
-      const Tree& fallback, double watchdog_seconds, std::function<void()> beat,
-      std::function<void()> recorded, const Mission& interrupted,
+  Api(const Registry& registry, MissionLibrary& library, const Library& hand_written,
+      const Identity& identity, Roster roster, const Fallback& fallback, double watchdog_seconds,
+      std::function<void()> beat, std::function<void()> recorded, const Mission& interrupted,
       const std::expected<Progress, std::string>& left_at);
   Api(const Api&) = delete;
   Api& operator=(const Api&) = delete;

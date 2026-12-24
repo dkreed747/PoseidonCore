@@ -408,7 +408,16 @@ TEST_F(ApiTest, ReportsAFailedMissionAndTheFallbackTree) {
   const msg::Summary recovering =
       summary_where([](const msg::Summary& last) { return last.fallback_active(); });
   EXPECT_EQ(recovering.state(), msg::MISSION_STATE_FAILED);
-  EXPECT_EQ(ask<msg::GetMissionStateReply>("execution/state").role(), "");
+  const auto flying = ask<msg::GetMissionStateReply>("execution/state");
+  EXPECT_EQ(flying.role(), "");
+  msg::GetTreeRequest request;
+  request.set_fallback(true);
+  const msg::TreeDefinition away = ask<msg::GetTreeReply>("tree/get", request).tree();
+  EXPECT_EQ(away.name(), "away");
+  EXPECT_EQ(away.root().type(), "LocalMoveToWaypoint");
+  EXPECT_TRUE(flying.nodes_of_fallback());
+  ASSERT_EQ(flying.nodes_size(), 1);
+  EXPECT_EQ(flying.nodes(0).node(), away.root().path());
   const auto stopped = ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
   EXPECT_EQ(stopped.outcome(), msg::OUTCOME_APPLIED);
   EXPECT_EQ(summary_where([](const msg::Summary& last) { return !last.fallback_active(); }).state(),

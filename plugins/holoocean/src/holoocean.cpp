@@ -240,12 +240,12 @@ class HoloOcean final : public poseidon::Io {
 }  // namespace
 
 POSEIDON_PLUGIN(registry) {
-  const marine::Keys platform = kDives ? uuv::platform() : marine::platform();
+  const marine::Keys keys = (kDives ? uuv::platform() : marine::platform()) + marine::detector();
   registry.add(poseidon::IoManifest{
       .name = "holoocean",
       .description = "A vehicle in the HoloOcean simulator, through its bridge.",
-      .telemetry = platform.telemetry,
-      .commands = platform.commands,
+      .telemetry = keys.telemetry,
+      .commands = keys.commands,
       .make = [](poseidon::Ingest& ingest, const poseidon::Settings& settings) {
         return std::make_unique<HoloOcean>(ingest, address_from(settings));
       }});

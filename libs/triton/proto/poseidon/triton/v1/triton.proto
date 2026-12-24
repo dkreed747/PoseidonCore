@@ -423,6 +423,12 @@ message ReadKeysReply {
 // One that does not fit its port, which the compiler refuses at a start, is a string_value: the
 // text a mission file would hold, `{hold: "3s", gait: "Fast"}`. A port of the mission's own
 // interface is a key, by its name: tree/get knows no start, and execution/state has the arguments.
+//
+// With `fallback` it is the fallback tree instead. It flies after a failure, unless the file of the
+// mission that failed says `fallback: none`: then nothing does. `fallback_active` in the summary
+// says that it flies. The tree is the same until the Core restarts, so a client can read it before.
+// It has no library ID and no revision, both are 0, and nothing edits it. NOT_FOUND: the platform
+// file names none.
 message NodeDefinition {
   reserved 1;  // the node as a number
   string type = 2;
@@ -447,6 +453,7 @@ message GetTreeRequest {
   };
   RequestHeader header = 1;
   uint32 library_id = 2;
+  bool fallback = 3;  // the fallback tree, and `library_id` is not read
 }
 message GetTreeReply {
   ReplyHeader header = 1;
@@ -653,7 +660,7 @@ message GetMissionStateReply {
   // The last status of each node that has had one, depth first, in the tree that flies or flew
   // last.
   repeated NodeStatusChanged nodes = 4;
-  bool nodes_of_fallback = 5;  // that tree is the fallback tree, which tree/get does not have
+  bool nodes_of_fallback = 5;  // that tree is the fallback tree: tree/get has it, with `fallback`
   // What this robot is to its team, such as "scout": the `role` in the file of the mission that
   // flies. 1 to 64 letters, digits, '_' and '-'. Empty: the file has none, or no mission flies, as
   // while the fallback tree does. It gives no rights: who may command is another matter.
@@ -800,7 +807,8 @@ enum MissionCause {
 // A COMMAND with RUNNING, a RESTART and a FALLBACK hand the tick to a new tree. They void every
 // node status a reader holds and every path it knows, and come before the first status of the new
 // tree. An EDITED voids nothing: it comes after the IDLE of every node the edit stopped or made
-// new, a removed node's path means nothing after it, and tree/get has the tree as it now is.
+// new, a removed node's path means nothing after it, and tree/get has the tree as it now is. After
+// a FALLBACK that is tree/get with `fallback`.
 message MissionChanged {
   MissionState state = 1;
   uint32 library_id = 2;
