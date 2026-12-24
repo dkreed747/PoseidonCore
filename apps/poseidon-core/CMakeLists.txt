@@ -574,13 +574,13 @@ add_test(NAME poseidon_core_flies_the_guides_fallback
   COMMAND poseidon-core guide/home.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_slow.csv slow.yaml
   WORKING_DIRECTORY ${demo})
 set_tests_properties(poseidon_core_flies_the_guides_fallback PROPERTIES
-  PASS_REGULAR_EXPRESSION "past its time limit.*mission failed after 180[0-9.]* s\n.*fallback succeeded")
+  PASS_REGULAR_EXPRESSION "past its time limit.*mission failed after 180[0-9.]* s: the mission ran past its time limit\n.*fallback succeeded")
 list(APPEND guide_flights poseidon_core_flies_the_guides_fallback)
 add_test(NAME poseidon_core_flies_the_guides_mission_alone
   COMMAND poseidon-core guide/alone.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_alone.csv fault.yaml
   WORKING_DIRECTORY ${demo})
 set_tests_properties(poseidon_core_flies_the_guides_mission_alone PROPERTIES
-  PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s\ntrack in")
+  PASS_REGULAR_EXPRESSION "mission failed after [0-9.]+ s: node 2 .PlatformReady.\ntrack in")
 list(APPEND guide_flights poseidon_core_flies_the_guides_mission_alone)
 add_test(NAME poseidon_core_turns_the_guides_mission_for_home
   COMMAND poseidon-core guide/home.yaml ${CMAKE_CURRENT_BINARY_DIR}/guide_low.csv fault.yaml

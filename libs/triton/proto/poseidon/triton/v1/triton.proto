@@ -676,6 +676,7 @@ message GetMissionStateReply {
   // What the running or the last mission was started with, by port. Without the inputs that were
   // left out.
   repeated PortValue arguments = 8;
+  MissionError error = 9;  // with FAILED: of the last mission, also while the fallback tree flies
 }
 
 // execution/failure: the last minute of the last mission that failed: what each node did in every
@@ -814,7 +815,17 @@ message MissionChanged {
   uint32 library_id = 2;
   uint32 revision = 3;
   MissionCause cause = 4;
-  string principal = 5;  // with COMMAND and EDITED: who sent it. A stop may name nobody
+  string principal = 5;    // with COMMAND and EDITED: who sent it. A stop may name nobody
+  MissionError error = 6;  // with cause FAILED
+}
+// Why a mission failed. The Core fills it in, for every mission that fails.
+message MissionError {
+  // The node that failed it: from the root down, always the last child that failed in the
+  // mission's last tick, but not below a node that threw. Empty: no node did, and `message`
+  // says what.
+  string node = 1;     // its path in the mission's tree, never in the fallback tree
+  string type = 2;     // its type
+  string message = 3;  // the faults the node reported in that tick. Empty: it reported none
 }
 message ControlChanged {
   string holder = 1;     // who holds control now. Empty: nobody

@@ -256,6 +256,11 @@ std::string named(const std::string& path, const Types& types) {
 void print(const msg::NodeStatusChanged& node, const Types& types) {
   std::cout << std::format("node {} {}\n", named(node.node(), types), word(node.status()));
 }
+std::string text(const msg::MissionError& error) {
+  const std::string node =
+      error.node().empty() ? "" : std::format(": node {} ({})", error.node(), error.type());
+  return error.message().empty() ? node : node + ": " + error.message();
+}
 zenoh::Sample next(const Client::Feed& feed, bool to_the_end, const auto& between) {
   const auto silent = std::chrono::steady_clock::now() + std::chrono::seconds{5};
   for (;;) {
@@ -279,6 +284,9 @@ msg::GetMissionStateReply mission(Cli& cli) {
 msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::string>& names) {
   auto reply = mission(cli);
   std::cout << line(reply.summary(), names) << '\n';
+  if (reply.has_error()) {
+    std::cout << "the mission failed" << text(reply.error()) << '\n';
+  }
   if (!reply.restart_note().empty()) {
     std::cout << reply.restart_note() << '\n';
   }
@@ -458,8 +466,8 @@ struct Watcher {
 
   void tell(const msg::MissionChanged& mission) {
     const auto name = names.find(mission.library_id());
-    std::cout << std::format("mission {} {} ({})\n", name != names.end() ? name->second : "?",
-                             word(mission.state()), word(mission.cause()));
+    std::cout << std::format("mission {} {} ({}){}\n", name != names.end() ? name->second : "?",
+                             word(mission.state()), word(mission.cause()), text(mission.error()));
     if (mission.cause() == msg::MISSION_CAUSE_FALLBACK) {
       learn(fallback_tree());
     } else if (mission.state() == msg::MISSION_STATE_RUNNING) {
