@@ -2,6 +2,7 @@
 
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,15 +23,22 @@ struct Key {
   // How long a value stays in force after it was written. An older one reads as unset. A command
   // needs an end, or a tree that has stopped writing it would go on commanding.
   double max_age_s = std::numeric_limits<double>::infinity();
-  // Whether the other robots of the team get its values. A mission there reads the newest one of
-  // the robot with a role as `$peer.<role>.<name>`, where the Core has a shared key of that name
-  // too.
-  bool shared = false;
+  // Set by `shared`: the other robots of the team get its values, and there each stays in force for
+  // so long. A mission there reads the newest one of the robot with a role as
+  // `$peer.<role>.<name>`, where the Core has a shared key of that name too.
+  std::optional<double> shared_max_age_s = std::nullopt;
 };
 
-// The key, for the other robots too: `shared(telemetry("example.position", ...))`.
-inline Key shared(Key key) {
-  key.shared = true;
+// The key, for the other robots too: `shared(telemetry("example.position", ...), 60)`. The max age
+// is the one it has there, in seconds, and is mostly far longer than the key's own.
+// Take a time in which a few values come over your slowest link, as some frames are lost and some
+// have no room for the key, and no longer than an old value is of use. A frame comes about every
+// 0.5 s by radio and every 10 s by sound, so 60 does for both. A node that wants a younger value
+// asks its port for the `sample`, which has the true age.
+// Give a key the same one on each robot: the robot that sends stops at its own, and the one that
+// reads goes by its own.
+inline Key shared(Key key, double max_age_s) {
+  key.shared_max_age_s = max_age_s;
   return key;
 }
 

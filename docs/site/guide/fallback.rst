@@ -37,7 +37,8 @@ the vehicle home:
    :width: 480
    :alt: The track: two sides of the square, most of the third, and a straight line home
 
-It prints ``mission failed`` and ``fallback succeeded``. The command itself fails, as the mission did.
+It prints ``mission failed after``, the time and why, ``the mission ran past its time limit``, and then
+``fallback succeeded``. The command itself fails, as the mission did.
 
 =============================================  =====================================================
 The mission                                    Then

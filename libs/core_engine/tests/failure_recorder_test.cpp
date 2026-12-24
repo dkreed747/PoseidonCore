@@ -86,7 +86,7 @@ struct FailureRecorderTest : testing::Test {
     made.add(std::move(listen));
     made.add(IoManifest{.name = "vehicle",
                         .description = "",
-                        .telemetry = {shared(telemetry("example.level", Type::Float, "", 0.25)),
+                        .telemetry = {shared(telemetry("example.level", Type::Float, "", 1), 0.25),
                                       telemetry("example.label", Type::String, "")},
                         .commands = {command("example.speed", Type::Float, "", 0.5)},
                         .make = [this](Ingest& its, const Settings& /*settings*/) {

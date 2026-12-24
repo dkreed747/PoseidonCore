@@ -162,6 +162,7 @@ until poseidon state | grep '^guarded failed'; do
   [ $tries -lt 20 ]  # or it ends here
   sleep 1
 done
+poseidon state | grep -F 'the mission failed: node 2 (PlatformReady)'
 {
 # docs: failure
 poseidon failure

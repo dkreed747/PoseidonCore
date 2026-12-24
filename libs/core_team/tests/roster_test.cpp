@@ -29,13 +29,13 @@ Registry sharing(const std::vector<Key>& keys) {
   return registry;
 }
 Key level(double max_age_s = 5) {
-  return shared(telemetry("example.level", Type::Float, "", max_age_s));
+  return shared(telemetry("example.level", Type::Float, "", 1), max_age_s);
 }
 
 std::vector<Key> five(const Type& type) {
   std::vector<Key> keys;
   for (const std::string name : {"a", "b", "c", "d", "e"}) {
-    keys.push_back(shared(telemetry(name, type, "")));
+    keys.push_back(shared(telemetry(name, type, ""), 1000));
   }
   return keys;
 }
@@ -150,8 +150,19 @@ TEST_F(ScoutAndReader, AValuePastItsMaxAgeIsNotSentAndTheLastOneStaysWithItsAge)
   EXPECT_NEAR(reader.last().at(0).written, 0, 0.1);
 }
 
+TEST_F(ScoutAndReader, TheListOfTopicsHasTheMaxAgeForTheOtherRobots) {
+  const auto items = scout.speak(0).items;
+  const auto list = std::ranges::find_if(items, [](const team::Item& item) {
+    return std::get<team::ValueId>(item.id).topic == team::kTopicsTopic;
+  });
+  ASSERT_NE(list, items.end());
+  const auto topics = team::decode_topics(list->content).value_or(std::vector<team::Topic>{});
+  ASSERT_EQ(topics.size(), 1);
+  EXPECT_EQ(topics[0].max_age, team::code_limit(5));
+}
+
 TEST(Roster, AKeyOfAnotherTypeIsSaidOnceAndNotRead) {
-  Robot scout{1, {shared(telemetry("example.level", Type::Int, ""))}};
+  Robot scout{1, {shared(telemetry("example.level", Type::Int, ""), 5)}};
   Robot reader{2, {level()}};
   scout.roster.set_role("scout");
   scout.roster.tell("example.level", std::int64_t{7}, 0);
@@ -268,7 +279,7 @@ TEST(Roster, ABeaconNobodyIsKnownToNeedTakesNoRoomFromAValue) {
 }
 
 TEST(Roster, WhatNoFrameHasRoomForIsSaidOnceAndTheRestIsSent) {
-  Robot scout{1, {level(), shared(telemetry("example.text", Type::String, ""))}};
+  Robot scout{1, {level(), shared(telemetry("example.text", Type::String, ""), 5)}};
   scout.roster.tell("example.level", 7.0, 0);
   scout.roster.tell("example.text", std::string(2000, 'a'), 0);
   EXPECT_EQ(scout.speak(0).items.size(), 4);
@@ -370,7 +381,7 @@ TEST_F(ScoutAndReader, AValueHeardAgainKeepsItsYoungestAgeAndIsNoNewOne) {
 }
 
 TEST_F(ScoutAndReader, KeysMatchByNameAlsoAfterAStartWithOtherOnes) {
-  const std::vector<Key> both{shared(telemetry("example.first", Type::Bool, "")), level()};
+  const std::vector<Key> both{shared(telemetry("example.first", Type::Bool, ""), 5), level()};
   Robot before{1, both};
   Robot chaser{2, both};
   before.roster.set_role("scout");
@@ -424,7 +435,7 @@ TEST(Roster, AMessageFromBeforeAStartIsOlderThanTheFirstOnesAfterIt) {
 }
 
 TEST(Roster, AValueSentAfterAStartIsReadByTheTopicsOfThatStartOnly) {
-  const Key other = shared(telemetry("example.other", Type::Float, "", 5));
+  const Key other = shared(telemetry("example.other", Type::Float, ""), 5);
   Robot before{1, {other, level()}, 0, 1};
   Robot again{1, {level(), other}, 0, 2};
   Robot reader{2, {level()}};
@@ -447,7 +458,7 @@ TEST(Roster, AValueSentAfterAStartIsReadByTheTopicsOfThatStartOnly) {
 }
 
 TEST(Roster, NoValueStaysWhenTheTopicsOfOneRunGetOtherNumbers) {
-  const Key other = shared(telemetry("example.other", Type::Float, "", 5));
+  const Key other = shared(telemetry("example.other", Type::Float, ""), 5);
   Robot before{1, {other, level()}, 0, 1};
   Robot again{1, {level(), other}, 0, 1};
   Robot reader{2, {level()}};

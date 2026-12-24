@@ -42,7 +42,7 @@ struct ValuesTest : testing::Test {
     registry.add(IoManifest{
         .name = "vehicle",
         .description = "",
-        .telemetry = {shared(telemetry("example.at", type_of<example::Point>(), "Where", 1.5)),
+        .telemetry = {shared(telemetry("example.at", type_of<example::Point>(), "Where", 1.5), 60),
                       telemetry("example.label", Type::String, ""),
                       telemetry("example.wind", type_of<std::optional<double>>(), "")},
         .commands = {command("example.speed", Type::Float, "m/s", 1)},
@@ -96,8 +96,10 @@ TEST_F(ValuesTest, GivesEveryKeyInTheOrderOfTheCatalog) {
   EXPECT_EQ(listed.keys(0).description(), "Where");
   EXPECT_EQ(listed.keys(0).max_age_ms(), 1500);
   EXPECT_TRUE(listed.keys(0).shared());
+  EXPECT_EQ(listed.keys(0).shared_max_age_ms(), 60'000);
   EXPECT_FALSE(listed.keys(1).has_max_age_ms());
   EXPECT_FALSE(listed.keys(1).shared());
+  EXPECT_FALSE(listed.keys(1).has_shared_max_age_ms());
   EXPECT_EQ(listed.keys(3).name(), "example.speed");
   EXPECT_EQ(listed.keys(3).role(), msg::KEY_ROLE_COMMAND);
 }
