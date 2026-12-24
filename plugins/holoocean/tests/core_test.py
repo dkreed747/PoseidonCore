@@ -81,6 +81,37 @@ class CoreTest(unittest.TestCase):
         self.assertEqual((rows[0]["detector.contact.id"], rows[-1]["detector.contact.id"]),
                          ("", ""))
 
+    def test_two_cores_hear_each_other_by_sound_until_they_are_out_of_range(self):
+        world = {**shipped("two.json"), "modem": {"rate": 2000, "range": 100}}
+        link = bridge.Link(bridge.vehicles_of(world), 0, modem=world["modem"])
+        self.addCleanup(link.socket.close)
+        ocean = bridge_test.FakeOcean(bridge.scenario_of(world), seconds=90)
+        port = link.socket.getsockname()[1]
+        logs = [self.restart(file, plugins, port, number=number) / "log"
+                for number, (file, plugins) in enumerate((("holoocean.yaml", UNDERWATER),
+                                                          ("holoocean-surface.yaml", SURFACE)), 1)]
+        away = []
+
+        def all_say(words):
+            return all(f"link sound: {words} robot {other}" in log.read_text()
+                       for log, other in zip(logs, (2, 1)))
+
+        def pace():
+            time.sleep(bridge_test.STEP)
+            if not away and all_say("hears"):
+                away.append(ocean.time)
+            if away:
+                ocean.bodies["usv1"][1] = 200
+                if all_say("no longer hears"):
+                    raise bridge_test.Done
+
+        ocean.each_tick = pace
+        with self.assertRaises(bridge_test.Done):
+            bridge.run(ocean, world, link)
+        said = "".join(log.read_text() for log in logs)
+        self.assertTrue(all_say("no longer hears"), said)
+        self.assertLess(ocean.time, 80, said)
+
     def come_home(self, world, cores):
         """Restarts the Cores that were flying the world's vehicles. Their fallback trees fly home."""
         link = bridge.Link(bridge.vehicles_of(world), 0)
@@ -116,16 +147,16 @@ class CoreTest(unittest.TestCase):
                 (here / directory / plugin.name).symlink_to(plugin)
         return here
 
-    def start(self, here, *arguments):
+    def start(self, here, *arguments, log=None):
         core = subprocess.Popen(
             [os.environ["CORE"], *arguments],
             env={**os.environ, "POSEIDON_PLUGINS": str(here / "plugins"),
-                 "ZENOH_CONFIG": str(here / "zenoh.json5")})
+                 "ZENOH_CONFIG": str(here / "zenoh.json5")}, stderr=log)
         self.addCleanup(core.wait)
         self.addCleanup(core.terminate)
         return core
 
-    def restart(self, file, plugins, port):
+    def restart(self, file, plugins, port, number=None):
         here = self.site(plugins)
         config = here / "config"
         shutil.copytree(CONFIG, config)
@@ -134,10 +165,17 @@ class CoreTest(unittest.TestCase):
                              ("/var/lib/poseidon/state", str(here / "state"))):
             self.assertIn(shown, platform)
             platform = platform.replace(shown, local)
+        if number:
+            platform = platform.replace("core:\n", f"core:\n  number: {number}\n")
+            vehicle = "auv1" if "vehicle: auv1" in platform else "usv1"
+            platform += ("links: { sound: { type: holoocean, host: 127.0.0.1, "
+                         f"port: {port}, vehicle: {vehicle} }} }}\n")
         (config / file).write_text(platform)
         (here / "state").mkdir()
         (here / "state" / "interrupted").write_text("0 demo\n")
         (here / "zenoh.json5").write_text(
             "{ mode: 'peer', scouting: { multicast: { enabled: false } },"
             " listen: { endpoints: ['tcp/127.0.0.1:0'] } }")
-        self.start(here, config / file)
+        with (here / "log").open("w") as log:
+            self.start(here, config / file, log=log if number else None)
+        return here

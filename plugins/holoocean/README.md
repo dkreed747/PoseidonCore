@@ -66,6 +66,47 @@ the Core reports, use `watch detector.contact` where step 6 has `take`. It shows
 range. A Core reports a contact only with a `geo_origin` in its platform file:
 `deploy/config/holoocean.yaml` and `holoocean-surface.yaml` have one, the same in both.
 
+### Robots that talk by sound
+
+Add a `modem` to the world file, and every vehicle in it has a sound modem:
+
+```json
+"modem": { "frame": 32, "rate": 100, "range": 1000 }
+```
+
+In the platform file of each Core, name the link and give the Core a `number`, another one for each. The
+link's `host`, `port` and `vehicle` are those of the `holoocean` entry:
+
+```yaml
+core: { number: 1 }   # beside what it has. A link also needs `state`
+links:
+  sound: { type: holoocean, host: host.docker.internal, port: 7500, vehicle: auv1 }
+```
+
+The Core says `link sound: hears robot 2` when it works. No mission changes: see "Links to other robots" in
+`docs/platform.md`.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `frame` | 32 | The largest frame, bytes, 32 to 200 |
+| `rate` | 100 | bit/s, at least 1. A frame takes as long as its bytes need |
+| `range` | 1000 | Metres, depth counted. Farther away nobody hears it |
+
+- **The vehicles take turns,** in the order of the world file, so no two speak at once: HoloOcean loses both
+  then (#169). Each keeps its turn, also with nothing to say or without a Core. With the defaults two
+  vehicles each speak every 7 s, three every 13 s and four every 20 s. A smaller `range` or a higher
+  `rate` makes that shorter.
+- **A frame of 32 bytes carries whom a robot hears, and little else:** no name, role or contact fits yet (#171,
+  #538). To fly a mission that reads another robot, give it `"frame": 200`, and a `rate` to go with it: at
+  5400 three vehicles each speak every 6 s.
+- The sound is HoloOcean's, from its `AcousticBeaconSensor`, and takes its time on the way. A frame goes to the
+  vehicles in range one after the other, the nearest first, so the last of them hears it a little later
+  than real sound would arrive (#586).
+- The target has no modem.
+
+This has run only on the tests' stand-in ocean, whose beacons delay and lose messages as HoloOcean's were
+measured to (#169).
+
 To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second, and
 the target's. It does not say which behavior ran, so `demo/plot.py` cannot draw it.
 
@@ -91,6 +132,7 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | `origin` | HoloOcean's `[x, y]` of the local frame's zero. HoloOcean's x is north |
 | `current` | The water's, `[north, east]` in m/s, at most what each `kind` takes, below. Optional, none by default. The demo's is set |
 | `vehicles` | By name: `start`, on the surface for a `SurfaceVessel`, and if you like `kind`, below, `yaw`, radians clockwise from true north, `detector_range`, and the battery's settings below |
+| `modem` | A sound modem for every vehicle, [above](#robots-that-talk-by-sound). Optional. Needs two vehicles |
 | `target` | A vessel that wanders, below. Optional. Needs a vehicle with a `detector_range` |
 
 | `kind` | Can | Cannot |
@@ -157,6 +199,17 @@ in radians, clockwise from true north.
 | --- | --- | --- |
 | Core to bridge | `v4`, vehicle, yaw, speed, depth or `-`, payload `0` or `1` | Every tick |
 | Bridge to Core | `v4`, north, east, depth, yaw, speed, engaged, battery, payload, connected, slowest and top speed, yaw rate in radians/s, the current's north and east, target in sight `0` or `1`, its north, east, course and speed. The last four are 0 while none is | Every tick of the world, 30 Hz |
+
+A Core with a link by sound has a second socket for it, with these datagrams. The bridge has the modem:
+it says when to speak and holds a frame back for as long as its bits take.
+
+| | Fields | When |
+| --- | --- | --- |
+| Core to bridge | `v4`, vehicle, `modem` | Every 0.4 s. A modem belongs to one Core until that has been silent for 1 s |
+| Bridge to Core | `v4`, `modem`, largest frame in bytes, seconds from turn to turn | The answer |
+| Bridge to Core | `v4`, `turn`, its number | The vehicle's turn begins |
+| Core to bridge | `v4`, vehicle, `modem`, the turn's number, the frame in hexadecimal | At once: after 0.2 s it is too late, and the bridge says so. A silent robot sends nothing |
+| Bridge to Core | `v4`, `heard`, seconds the frame took, the frame in hexadecimal | A frame came in |
 
 A surface vehicle's Core commands no depth: it says `-`. The bridge refuses that for a vehicle
 that dives, and a depth for one that does not. The surface plugins' adapter passes no `nav.depth` on.
