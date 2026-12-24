@@ -224,10 +224,21 @@ std::string line(const msg::Summary& summary, const std::map<std::uint32_t, std:
 
 enum class Until : std::uint8_t { Killed, Started, Ended };
 
-msg::TreeDefinition get(Cli& cli, std::uint32_t library_id) {
+msg::TreeDefinition get(Cli& cli, const msg::GetTreeRequest& request) {
+  return cli.call<msg::GetTreeReply, msg::GetTreeRequest>("tree/get", request).tree();
+}
+msg::GetTreeRequest mission_tree(std::uint32_t library_id) {
   msg::GetTreeRequest request;
   request.set_library_id(library_id);
-  return cli.call<msg::GetTreeReply, msg::GetTreeRequest>("tree/get", request).tree();
+  return request;
+}
+msg::GetTreeRequest fallback_tree() {
+  msg::GetTreeRequest request;
+  request.set_fallback(true);
+  return request;
+}
+msg::TreeDefinition get(Cli& cli, std::uint32_t library_id) {
+  return get(cli, mission_tree(library_id));
 }
 
 using Types = std::map<std::string, std::string>;
@@ -244,6 +255,11 @@ std::string named(const std::string& path, const Types& types) {
 }
 void print(const msg::NodeStatusChanged& node, const Types& types) {
   std::cout << std::format("node {} {}\n", named(node.node(), types), word(node.status()));
+}
+std::string text(const msg::MissionError& error) {
+  const std::string node =
+      error.node().empty() ? "" : std::format(": node {} ({})", error.node(), error.type());
+  return error.message().empty() ? node : node + ": " + error.message();
 }
 zenoh::Sample next(const Client::Feed& feed, bool to_the_end, const auto& between) {
   const auto silent = std::chrono::steady_clock::now() + std::chrono::seconds{5};
@@ -268,6 +284,9 @@ msg::GetMissionStateReply mission(Cli& cli) {
 msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::string>& names) {
   auto reply = mission(cli);
   std::cout << line(reply.summary(), names) << '\n';
+  if (reply.has_error()) {
+    std::cout << "the mission failed" << text(reply.error()) << '\n';
+  }
   if (!reply.restart_note().empty()) {
     std::cout << reply.restart_note() << '\n';
   }
@@ -403,8 +422,8 @@ struct Watcher {
       msg::GetMissionStateReply now = report(*cli, names);
       seen = now.summary();
       types.clear();
-      if (now.nodes_size() > 0 && !now.nodes_of_fallback()) {
-        learn(seen.library_id());
+      if (now.nodes_size() > 0) {
+        learn(now.nodes_of_fallback() ? fallback_tree() : mission_tree(seen.library_id()));
       }
       for (const msg::NodeStatusChanged& node : now.nodes()) {
         print(node, types);
@@ -436,10 +455,10 @@ struct Watcher {
     }
   }
 
-  void learn(std::uint32_t mission) {
+  void learn(const msg::GetTreeRequest& tree) {
     types.clear();
     try {
-      add_types(get(*cli, mission).root(), "", types);
+      add_types(get(*cli, tree).root(), "", types);
     } catch (const std::runtime_error& error) {
       std::cout << "the types of the nodes are not known: " << error.what() << '\n';
     }
@@ -447,12 +466,12 @@ struct Watcher {
 
   void tell(const msg::MissionChanged& mission) {
     const auto name = names.find(mission.library_id());
-    std::cout << std::format("mission {} {} ({})\n", name != names.end() ? name->second : "?",
-                             word(mission.state()), word(mission.cause()));
+    std::cout << std::format("mission {} {} ({}){}\n", name != names.end() ? name->second : "?",
+                             word(mission.state()), word(mission.cause()), text(mission.error()));
     if (mission.cause() == msg::MISSION_CAUSE_FALLBACK) {
-      types.clear();
+      learn(fallback_tree());
     } else if (mission.state() == msg::MISSION_STATE_RUNNING) {
-      learn(mission.library_id());
+      learn(mission_tree(mission.library_id()));
     }
   }
 
@@ -588,19 +607,29 @@ struct Catalog {
   msg::ListNodesReply nodes;
 };
 
+void print(const google::protobuf::RepeatedPtrField<msg::PortSpec>& ports,
+           const poseidon::TypeTable& types) {
+  for (const msg::PortSpec& port : ports) {
+    std::string description = port.description();
+    std::ranges::replace(description, '\n', ' ');
+    const auto type = poseidon::triton::from_wire(port.type(), types);
+    std::string fallback = port.has_default_key() ? " = $" + port.default_key() : "";
+    if (port.has_default_value()) {
+      const auto value = type ? poseidon::triton::from_wire(port.default_value(), *type)
+                              : std::unexpected{std::string{}};
+      fallback = " = " + value.transform(poseidon::to_text).value_or("?");
+    }
+    std::cout << std::format("  {} {} {}{}  {}\n", word(port.direction()), port.name(),
+                             type.transform(poseidon::type_name).value_or("?"), fallback,
+                             description);
+  }
+}
+
 int nodes(Cli& cli, Args /*args*/) {
   const Catalog catalog{cli};
   for (const msg::NodeManifest& node : catalog.nodes.nodes()) {
     std::cout << std::format("{} {}  {}\n", word(node.kind()), node.type(), node.description());
-    for (const msg::PortSpec& port : node.ports()) {
-      std::string description = port.description();
-      std::ranges::replace(description, '\n', ' ');
-      std::cout << std::format("  {} {} {}  {}\n", word(port.direction()), port.name(),
-                               poseidon::triton::from_wire(port.type(), catalog.types)
-                                   .transform(poseidon::type_name)
-                                   .value_or("?"),
-                               description);
-    }
+    print(node.ports(), catalog.types);
   }
   return 0;
 }
@@ -778,40 +807,11 @@ int get_file(Cli& cli, Args args) {
   return 0;
 }
 
-int start(Cli& cli, Args args) {
-  msg::StartMissionRequest request;
-  const msg::SavedTree tree = cli.saved(args[0]);
-  if (poseidon::tree_name(args[0]) != args[0] && tree.revision() != 1) {
-    throw std::runtime_error(shown(tree) + " was edited since. `start " +
-                             std::to_string(tree.library_id()) + "` flies it with the edits");
-  }
-  request.set_library_id(tree.library_id());
-  const Client::Feed feed = cli.client.subscribe(cli.core() + "status/*");
-  const bool watched = args.size() > 1;
-  Watcher watcher;
-  watcher.cli = &cli;
-  if (watched) {
-    watcher.names = cli.names();
-    watcher.seen = mission(cli).summary();
-  }
-  const auto reply = cli.call<msg::StartMissionReply, msg::StartMissionRequest>("execution/start",
-                                                                                request, kCommand);
-  const bool flying = reply.outcome() == msg::OUTCOME_NO_EFFECT;
-  cli.say() << args[0] << (flying ? " is already running\n" : " started\n") << std::flush;
-  watcher.until = flying ? Until::Ended : Until::Started;
-  return watched ? follow(feed, std::move(watcher)) : 0;
-}
-
 int stop(Cli& cli, Args /*args*/) {
   const auto reply = cli.call<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop", {},
                                                                               kCommand, true);
   cli.patience = {};
   cli.say() << (reply.outcome() == msg::OUTCOME_APPLIED ? "stopped\n" : "nothing is running\n");
-  return 0;
-}
-
-int state(Cli& cli, Args /*args*/) {
-  report(cli, cli.names());
   return 0;
 }
 
@@ -899,10 +899,16 @@ struct Flown {
     const std::tuple tree{now.boot(), fallback, now.library_id(), now.revision()};
     if (typed != tree) {
       types.clear();
-      if (!fallback) {
-        add_types(get(cli, now.library_id()).root(), "", types);
+      try {
+        add_types(get(cli, fallback ? fallback_tree() : mission_tree(now.library_id())).root(), "",
+                  types);
+        typed = tree;
+        untyped.clear();
+      } catch (const std::runtime_error& error) {
+        if (std::exchange(untyped, error.what()) != error.what()) {
+          std::cerr << "poseidon: the track has no types of behaviors: " << error.what() << '\n';
+        }
       }
-      typed = tree;
     }
     if (const std::string& node = now.active_node(); !node.empty()) {
       const auto type = types.find(node);
@@ -919,6 +925,7 @@ struct Flown {
   std::optional<std::tuple<std::uint32_t, bool, std::uint32_t, std::uint32_t>> typed;
   Types types;
   std::string behavior = ",,";
+  std::string untyped;
 };
 
 void take_all(const Client::Feed& feed, Flown& flown) {
@@ -1063,6 +1070,31 @@ Value completed(const Value& written, const msg::PortBinding& bound, const Type&
                   bound.port(), held.error(), whole.name, fields));
 }
 
+struct Written {
+  [[nodiscard]] std::runtime_error refusal(const std::string& why) const {
+    return std::runtime_error(std::format("{} '{}' {}{}", kind, name, why, hint(text, type, name)));
+  }
+  [[nodiscard]] poseidon::Binding read() const {
+    auto bound = poseidon::binding_from_yaml(text);
+    if (!bound) {
+      throw refusal(bound.error());
+    }
+    return *std::move(bound);
+  }
+  void fit(const Value& value, msg::Value& sent) const {
+    const auto fitted = coerce(value, type);
+    if (!fitted) {
+      throw refusal(fitted.error());
+    }
+    poseidon::triton::to_wire(*fitted, type, sent);
+  }
+
+  std::string_view kind;
+  std::string name;
+  std::string_view text;
+  Type type;
+};
+
 msg::PortBinding binding(const Catalog& catalog, const std::string& node, std::string_view written,
                          const msg::NodeDefinition* now = nullptr) {
   msg::PortBinding binding;
@@ -1084,24 +1116,14 @@ msg::PortBinding binding(const Catalog& catalog, const std::string& node, std::s
   if (!type) {
     throw std::runtime_error(type.error());
   }
-  const std::string_view text = written.substr(equals + 1);
-  const auto refusal = [&](const std::string& why) {
-    return std::runtime_error(
-        std::format("port '{}' {}{}", binding.port(), why, hint(text, *type, binding.port())));
-  };
-  const auto read = poseidon::binding_from_yaml(text);
-  if (!read) {
-    throw refusal(read.error());
-  }
-  if (const auto* key = std::get_if<poseidon::Ref>(&*read)) {
+  const Written given{
+      .kind = "port", .name = binding.port(), .text = written.substr(equals + 1), .type = *type};
+  const poseidon::Binding read = given.read();
+  if (const auto* key = std::get_if<poseidon::Ref>(&read)) {
     binding.set_key(key->key);
-  } else if (const auto* literal = std::get_if<Value>(&*read)) {
+  } else if (const auto* literal = std::get_if<Value>(&read)) {
     const bool partial = now != nullptr && in_part(*literal, *type);
-    const auto wanted = coerce(partial ? completed(*literal, bound, *type) : *literal, *type);
-    if (!wanted) {
-      throw refusal(wanted.error());
-    }
-    poseidon::triton::to_wire(*wanted, *type, *binding.mutable_literal());
+    given.fit(partial ? completed(*literal, bound, *type) : *literal, *binding.mutable_literal());
   }
   return binding;
 }
@@ -1116,6 +1138,114 @@ std::vector<msg::PortBinding> bindings(const Catalog& catalog, const std::string
     all.push_back(std::move(next));
   }
   return all;
+}
+
+struct Inputs {
+  Inputs(Cli& cli, msg::TreeDefinition tree)
+      : mission{std::move(tree)},
+        types{poseidon::triton::from_wire(
+            cli.call<msg::ListTypesReply, msg::ListTypesRequest>("catalog/types").types())} {}
+
+  [[nodiscard]] std::optional<Type> type(const std::string& port) const {
+    const auto found = std::ranges::find(mission.interface(), port, &msg::PortSpec::name);
+    return found == mission.interface().end() ? std::nullopt
+                                              : poseidon::triton::from_wire(found->type(), types);
+  }
+  [[nodiscard]] std::string unknown(const std::string& input) const {
+    std::string known;
+    for (const msg::PortSpec& port : mission.interface()) {
+      if (port.direction() == msg::PORT_DIRECTION_INPUT) {
+        known += (known.empty() ? "" : ", ") + port.name();
+      }
+    }
+    return std::format("'{}' has no input '{}', {}", mission.name(), input,
+                       known.empty() ? "and takes none" : "only: " + known);
+  }
+  [[nodiscard]] std::optional<msg::PortValue> read(const std::string& written) const {
+    const std::size_t equals = written.find('=');
+    if (equals == std::string::npos) {
+      throw std::runtime_error("'" + written + "' is no argument: input=value");
+    }
+    msg::PortValue argument;
+    argument.set_port(written.substr(0, equals));
+    const auto input = std::ranges::find_if(mission.interface(), [&](const msg::PortSpec& port) {
+      return port.name() == argument.port() && port.direction() == msg::PORT_DIRECTION_INPUT;
+    });
+    const auto wanted = type(argument.port());
+    if (input == mission.interface().end() || !wanted) {
+      throw std::runtime_error(unknown(argument.port()));
+    }
+    const Written given{.kind = "input",
+                        .name = argument.port(),
+                        .text = std::string_view{written}.substr(equals + 1),
+                        .type = *wanted};
+    const poseidon::Binding bound = given.read();
+    if (std::holds_alternative<poseidon::Ref>(bound)) {
+      throw std::runtime_error("input '" + argument.port() +
+                               "' takes a value at a start, not a key. Write a string that starts "
+                               "with $ as $$");
+    }
+    const auto* literal = std::get_if<Value>(&bound);
+    if (literal == nullptr) {
+      return std::nullopt;
+    }
+    given.fit(*literal, *argument.mutable_value());
+    return argument;
+  }
+  [[nodiscard]] std::string line(const auto& arguments) const {
+    std::string line;
+    for (const msg::PortValue& argument : arguments) {
+      const auto wanted = type(argument.port());
+      const auto value = !wanted ? std::unexpected{std::string{}}
+                                 : poseidon::triton::from_wire(argument.value(), *wanted);
+      line +=
+          std::format(" {}={}", argument.port(), value.transform(poseidon::to_text).value_or("?"));
+    }
+    return line;
+  }
+
+  msg::TreeDefinition mission;
+  poseidon::TypeTable types;
+};
+
+int start(Cli& cli, Args args) {
+  msg::StartMissionRequest request;
+  const msg::SavedTree tree = cli.saved(args[0]);
+  if (poseidon::tree_name(args[0]) != args[0] && tree.revision() != 1) {
+    throw std::runtime_error(shown(tree) + " was edited since. `start " +
+                             std::to_string(tree.library_id()) + "` flies it with the edits");
+  }
+  request.set_library_id(tree.library_id());
+  bool watched = false;
+  std::vector<std::string> given;
+  for (const std::string& word : args.subspan(1)) {
+    if (word == "--watch") {
+      watched = true;
+    } else {
+      given.push_back(word);
+    }
+  }
+  if (!given.empty()) {
+    const Inputs inputs{cli, get(cli, tree.library_id())};
+    for (const std::string& word : given) {
+      if (auto argument = inputs.read(word)) {
+        *request.add_arguments() = *std::move(argument);
+      }
+    }
+  }
+  const Client::Feed feed = cli.client.subscribe(cli.core() + "status/*");
+  Watcher watcher;
+  watcher.cli = &cli;
+  if (watched) {
+    watcher.names = cli.names();
+    watcher.seen = mission(cli).summary();
+  }
+  const auto reply = cli.call<msg::StartMissionReply, msg::StartMissionRequest>("execution/start",
+                                                                                request, kCommand);
+  const bool flying = reply.outcome() == msg::OUTCOME_NO_EFFECT;
+  cli.say() << args[0] << (flying ? " is already running\n" : " started\n") << std::flush;
+  watcher.until = flying ? Until::Ended : Until::Started;
+  return watched ? follow(feed, std::move(watcher)) : 0;
 }
 
 void print(const Catalog& catalog, const msg::NodeDefinition& node, int depth) {
@@ -1141,10 +1271,33 @@ void print_all(const Catalog& catalog, const msg::NodeDefinition& node, int dept
   }
 }
 
+int fallback(Cli& cli, Args /*args*/) {
+  const msg::TreeDefinition tree = get(cli, fallback_tree());
+  std::cout << tree.name() << '\n';
+  print_all(Catalog{cli}, tree.root());
+  return 0;
+}
+
 int tree(Cli& cli, Args args) {
   const msg::TreeDefinition tree = get(cli, cli.saved(args[0]).library_id());
   std::cout << std::format("{} revision {}\n", tree.name(), tree.revision());
-  print_all(Catalog{cli}, tree.root());
+  const Catalog catalog{cli};
+  print(tree.interface(), catalog.types);
+  print_all(catalog, tree.root());
+  return 0;
+}
+
+int state(Cli& cli, Args /*args*/) {
+  const auto now = report(cli, cli.names());
+  if (now.arguments_size() == 0) {
+    return 0;
+  }
+  try {
+    const Inputs inputs{cli, get(cli, now.summary().library_id())};
+    std::cout << "started with" << inputs.line(now.arguments()) << '\n';
+  } catch (const std::runtime_error& error) {
+    std::cout << "the values it was started with cannot be read: " << error.what() << '\n';
+  }
   return 0;
 }
 
@@ -1444,8 +1597,11 @@ constexpr std::array kCommands{
     Command{"clean [--erase]", clean,
             "lists the saved revisions that nothing needs, older ones of a name too.\n"
             "                          --erase then erases what it listed, for good"},
-    Command{"start <tree> [--watch]", start,
-            "starts a saved mission, by name, name@hash or ID. --watch follows it to its end"},
+    Command{"start <tree> [input=value]... [--watch]", start,
+            "starts a saved tree, by name, name@hash or ID, with values for its inputs, which\n"
+            "                          `poseidon tree` lists. A value is as in a mission file:\n"
+            "                          speed=2 dwell=90s 'target={x: 60, y: 40}'.\n"
+            "                          input=~ is its default. --watch follows it to its end"},
     Command{"stop", stop, "stops the mission, or the fallback tree. The operator's stop"},
     Command{"state", state, "prints the state of the mission"},
     Command{"watch [--every=seconds] [key]...", watch,
@@ -1461,7 +1617,8 @@ constexpr std::array kCommands{
         "prints the last minute of the last mission that failed: each node that changed\n"
         "                          and what its ports held then. --ticks: only the last so many"},
     Command{"tree <mission>", tree,
-            "prints a saved mission: its revision, and each node by its path"},
+            "prints a saved mission: its revision, its inputs, and each node by its path"},
+    Command{"fallback", fallback, "prints the fallback tree, which can fly when a mission fails"},
     Command{
         "set <mission> <node> <port=value>...", set,
         "binds ports of a node, live if the mission runs. port=$key binds a\n"
@@ -1534,8 +1691,9 @@ int main(int argc, char** argv) {
       std::ranges::all_of(
           args.begin() + 1 + static_cast<std::ptrdiff_t>(command->least), args.end(),
           [command](const std::string& option) {
-            return command->usage.contains("...") || command->usage.contains("[" + option + "]") ||
-                   command->usage.contains("[" + option.substr(0, option.find('=')) + "=");
+            return command->usage.contains("[" + option + "]") ||
+                   command->usage.contains("[" + option.substr(0, option.find('=')) + "=") ||
+                   (command->usage.contains("...") && !option.starts_with("--"));
           });
   if (!fits) {
     std::ostream& out = help ? std::cout : std::cerr;

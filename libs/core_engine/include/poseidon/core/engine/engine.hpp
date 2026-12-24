@@ -60,6 +60,7 @@ struct PhaseChanged {
   Phase to = Phase::Idle;
   Cause cause = Cause::Command;
   std::shared_ptr<const Tree> took_over;
+  std::optional<Fault> error;
 };
 struct Edited {
   std::shared_ptr<const Tree> tree;
@@ -112,7 +113,7 @@ class Engine final {
   bool edit(Tree tree);
   void stop();
   void set_fallback(Tree tree);
-  bool fall_back(Mission interrupted);
+  bool fall_back(Mission interrupted, std::string why);
   std::vector<std::string> required_telemetry_without_value(const Tree& tree);
   [[nodiscard]] std::vector<std::string> telemetry_waited_for() {
     return wants_telemetry_ ? required_telemetry_without_value(*tree_) : std::vector<std::string>{};
@@ -146,6 +147,7 @@ class Engine final {
     std::uint64_t ticked = 0;
     bool begun = false;
     bool unsaved = false;
+    bool broke = false;
   };
 
   struct Held {
@@ -163,8 +165,11 @@ class Engine final {
   void begin(Tree tree, std::vector<Live> live, int restarts, Cause why);
   [[nodiscard]] bool hold_for_telemetry(double now);
   [[nodiscard]] std::set<std::string> required_and_unset(const Tree& tree);
-  void load(Tree tree, std::vector<Live> live, Mission next, Cause why);
-  void enter(Mission next, Cause why);
+  void load(Tree tree, std::vector<Live> live, Mission next, Cause why,
+            std::optional<Fault> error = {});
+  void enter(Mission next, Cause why, std::optional<Fault> error = {});
+  [[nodiscard]] Fault blame(std::size_t before) const;
+  Status tick_mission(double now);
   void forget(std::size_t index);
   Status tick_root();
   Status tick_node(std::size_t index);

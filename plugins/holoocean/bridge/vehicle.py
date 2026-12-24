@@ -46,6 +46,7 @@ class Vehicle:
     """The platform without the autopilot. A subclass has the name of the HoloOcean agent it flies,
     and brings how that one moves."""
 
+    DIVES = True
     MAX_SPEED: float  # m/s through the water
     MIN_SPEED: float  # m/s, the slowest it steers at. 0: it turns on the spot
     YAW_RATE: float  # radians/s, reached at MIN_SPEED in still water, both ways, rounded down
@@ -216,6 +217,7 @@ class TorpedoAUV(Vehicle):
 
 
 class SurfaceVessel(Vehicle):
+    DIVES = False
     MAX_SPEED = 3.0
     MIN_SPEED = 0.0
     YAW_RATE = 0.2
