@@ -772,7 +772,7 @@ int get_file(Cli& cli, Args args) {
   std::cout
       << cli.call<msg::GetSavedTreeReply, msg::GetSavedTreeRequest>("library/get", request).file();
   if (tree.revision() > 1) {
-    std::cerr << "poseidon: this file is without the edits made since the Core started. "
+    std::cerr << "poseidon: this file is without the edits made on the Core. "
                  "`poseidon tree` prints them\n";
   }
   return 0;

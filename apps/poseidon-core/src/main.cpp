@@ -625,7 +625,8 @@ class Restart {
 
   void report(const Mission& left, const std::string& next) {
     const std::string note =
-        std::format("a restart of the Core interrupted mission '{}': {}", left.name, next);
+        std::format("a restart of the Core interrupted mission '{}'{}: {}", left.name,
+                    left.edits ? ", edited since its save" : "", next);
     std::cerr << note << '\n';
     engine_->fault(note);
     api_->set_restart_note(note);

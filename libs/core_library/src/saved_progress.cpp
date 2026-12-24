@@ -97,13 +97,14 @@ const std::shared_ptr<const Progress>& LatestProgress::after(Engine& engine,
   const auto had = [&happened](const auto& wanted) {
     return std::ranges::any_of(happened, wanted);
   };
-  const bool began =
-      had([](const Event& event) { return std::holds_alternative<PhaseChanged>(event); });
+  const bool other_tree = had([](const Event& event) {
+    return std::holds_alternative<PhaseChanged>(event) || std::holds_alternative<Edited>(event);
+  });
   const bool ended = had([](const Event& event) {
     const auto* changed = std::get_if<StatusChanged>(&event);
     return changed != nullptr && changed->status && changed->status != Status::Running;
   });
-  if (latest_ != nullptr && !began && now - looked_ < kPeriodSeconds &&
+  if (latest_ != nullptr && !other_tree && now - looked_ < kPeriodSeconds &&
       (!ended || now - changed_ < kPeriodSeconds)) {
     return latest_;
   }

@@ -160,8 +160,9 @@ and each edit adds one.
 Keep the change
 ---------------
 
-The edit is on the Core, not in your file. The next ``start first`` flies it again, but a restart of the
-Core drops it. To keep it, make the same change in ``first.yaml``, here ``latitude: 41.50009`` in the
+The edit is on the Core, not in your file. The next ``start first`` flies it again. If the Core crashes
+while the mission flies, the mission goes on with the edit. Once it has ended, a restart of the Core
+drops the edit. To keep it, make the same change in ``first.yaml``, here ``latitude: 41.50009`` in the
 first ``target``, and save:
 
 .. literalinclude:: ../../../demo/operate.sh
@@ -271,17 +272,20 @@ where it was``. The line stays until you start a mission, and the log has it too
 flown again, and the leg it was on is flown to its end. Here that leg starts at home, because the simulated
 vehicle is a part of the Core and begins there again.
 
-A mission you changed with ``set`` cannot go on, as that change is in no file. The fallback tree flies
-instead, which tries to bring the vehicle home, and ``state`` says why. After a mission with
-``fallback: none`` nothing flies then, and the Core stays idle.
+A mission you changed with ``set`` goes on with the change, and ``state`` says ``edited since its save``. If
+the Core could not write the change to its disk, the fallback tree flies instead, which tries to bring the
+vehicle home, and ``state`` says why. After a mission with ``fallback: none`` nothing flies then, and the Core
+stays idle.
 
 ===========================================  ===================================================
 After a restart                              You find
 ===========================================  ===================================================
 Every revision you saved                     Kept
-A change by ``set`` that is in no file       Gone
-The mission that flew                        Running, at the leg it was on. Failed after a ``set``.
-                                             Idle if last seen flying over 5 minutes ago
+A change by ``set`` to the mission that      Kept, and the next ``start`` of that mission flies it too
+flew
+A change by ``set`` to any other mission     Gone, unless you saved it
+The mission that flew                        Running, at the leg it was on. Idle if last seen
+                                             flying over 5 minutes ago
 Who held control                             Nobody. Take it again before you command
 ===========================================  ===================================================
 
@@ -293,7 +297,8 @@ in the ``state`` folder. Otherwise the mission it names can go on, also if you h
 
 A mission that was last seen flying more than 5 minutes ago does not go on, and its fallback tree does not fly either. The
 Core stays idle, and ``state`` says ``it was last seen flying over 47 min ago``. So a vehicle that lost power at sea waits
-for you when you switch it on later on deck. ``start`` flies the mission from its beginning.
+for you when you switch it on later on deck. ``start`` flies the mission from its beginning, with what you
+changed by ``set``.
 
 .. warning::
 

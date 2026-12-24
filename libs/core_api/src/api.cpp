@@ -173,9 +173,7 @@ struct ApiSide {
         library{&library},
         trees{nodes, library},
         values{nodes, about.boot()},
-        interrupted{left_at.and_then([&](const Progress& from) {
-          return trees.interrupted({.name = left.name, .hash = left.hash}, from.arguments);
-        })},
+        interrupted{trees.interrupted(left, left_at)},
         authority{std::move(roster)},
         exchange{std::move(meeting)},
         recorded{std::move(on_record)},

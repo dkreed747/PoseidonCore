@@ -6,6 +6,7 @@
 #include <expected>
 #include <format>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
@@ -237,6 +238,18 @@ void Trees::clean(const msg::CleanLibraryRequest& request, msg::CleanLibraryRepl
   }
 }
 
+std::expected<Draft, std::vector<std::string>> Trees::as_saved(const Revision& tree) const {
+  const auto saved = library_->load(tree);
+  if (!saved) {
+    return std::unexpected{std::vector{saved.error()}};
+  }
+  return outline(**saved, library_->trees(), *registry_).transform([&](TreeDef whole) {
+    Draft made{.def = **saved, .whole = std::move(whole), .hash = tree.hash};
+    made.last_id = number(made.def.root);
+    return made;
+  });
+}
+
 std::optional<Draft> Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusal) const {
   if (wanted - 1 >= saved_.size() || !library_->lists(saved_[wanted - 1].tree)) {
     refuse(refusal, msg::RESULT_CODE_NOT_FOUND, "no saved tree has that library ID");
@@ -246,12 +259,10 @@ std::optional<Draft> Trees::draft(std::uint32_t wanted, msg::ReplyHeader& refusa
     invalid(refusal, {gone});
   } else if (const auto found = drafts_.find(wanted); found != drafts_.end()) {
     return found->second;
-  } else if (auto whole = outline(**saved, library_->trees(), *registry_); !whole) {
-    invalid(refusal, whole.error());
+  } else if (auto made = as_saved(saved_[wanted - 1].tree); !made) {
+    invalid(refusal, made.error());
   } else {
-    Draft made{.def = **saved, .whole = *std::move(whole), .hash = saved_[wanted - 1].tree.hash};
-    made.last_id = number(made.def.root);
-    return made;
+    return *std::move(made);
   }
   return std::nullopt;
 }
@@ -307,16 +318,17 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
   }
   const std::size_t most = request.library_id() == flying ? kMaxEditedFlying : kMaxEdited;
   if (drafts_.size() >= most && !drafts_.contains(request.library_id())) {
-    refuse(*reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
-           std::format("this Core keeps the edits of at most {} missions, and has those of {}. To "
-                       "drop the edits of one that is not flying, save its file again: library/get "
-                       "has it. That also makes it the newest of its name. To delete its name "
-                       "drops them too, and a restart of the Core those of all",
-                       most, edited()));
+    refuse(
+        *reply.mutable_header(), msg::RESULT_CODE_INVALID_ARGUMENT,
+        std::format("this Core keeps the edits of at most {} missions, and has those of {}. To "
+                    "drop the edits of one that is not flying, save its file again: library/get "
+                    "has it. That also makes it the newest of its name. To delete its name "
+                    "drops them too, and a restart of the Core those of all but the mission that "
+                    "flew",
+                    most, edited()));
     return std::nullopt;
   }
   Draft next = *std::move(mission);
-  next.hash.clear();
   Room room;
   for (const msg::EditOp& change : request.ops()) {
     std::string wrong = apply(next, change, room, reply);
@@ -342,9 +354,14 @@ std::optional<Trees::Edit> Trees::edit(const msg::EditTreeRequest& request,
   }
   next.whole = *std::move(whole);
   refuse_during_a_change(next, request.library_id(), flying);
-  if (const auto wrong = mistakes(next.def, library_->trees(), *registry_); !wrong.empty()) {
-    return rejected(reply, wrong);
+  auto file = library_->canonical(next.def, kMaxText);
+  if (!file) {
+    return rejected(reply, file.error());
   }
+  next.def = std::move(file->def);
+  next.hash = file->revision.hash;
+  next.edits = std::make_shared<const Edits>(Edits{
+      .saved_hash = saved_[request.library_id() - 1].tree.hash, .file = std::move(file->file)});
   auto tree = request.library_id() == flying ? fly(next, started_) : Tree{};
   if (!tree) {
     return rejected(reply, tree.error());
@@ -415,17 +432,35 @@ std::expected<Tree, std::vector<std::string>> Trees::fly(const Draft& mission,
       .transform([&](Tree tree) {
         tree.hash = mission.hash;
         tree.arguments = arguments;
+        tree.edits = mission.edits;
         return tree;
       });
 }
 
-std::expected<Start, std::string> Trees::interrupted(const Revision& mission,
-                                                     const Arguments& arguments) {
+std::expected<Start, std::string> Trees::interrupted(
+    const Mission& left, const std::expected<Progress, std::string>& from) {
   try {
-    const auto known = ids_.find(mission.key());
+    const Revision flew{.name = left.name, .hash = left.hash};
+    const Revision saved{.name = left.name,
+                         .hash = left.edits ? left.edits->saved_hash : left.hash};
+    const auto known = ids_.find(saved.key());
+    std::string why = from ? "" : from.error();
     if (known == ids_.end()) {
-      return std::unexpected{"the revision that flew is not saved any more"};
+      return std::unexpected{why.empty() ? "the revision that flew is not saved any more" : why};
     }
+    if (left.edits) {
+      if (auto edited = as_saved(flew)) {
+        edited->revision = saved_[known->second - 1].last + 1;
+        edited->edits = left.edits;
+        keep(known->second, *std::move(edited));
+      } else if (why.empty()) {
+        why = edited.error().front();
+      }
+    }
+    if (!why.empty()) {
+      return std::unexpected{why};
+    }
+    const Arguments& arguments = from->arguments;
     msg::ReplyHeader refusal;
     const auto made = draft(known->second, refusal);
     if (!made) {

@@ -314,8 +314,9 @@ message DeleteTreeReply {
 
 // library/clean: lists the revisions that nothing needs, or erases those named in `erase`: for
 // good, and nothing else ever does. Needed are the newest revision of each name, what a
-// hand-written file or a mission with edits holds or uses, and all that those are pinned to. A
-// hand-written file counts as it was when the Core started. So older revisions of a name go too.
+// hand-written file or a mission with edits holds or uses, the mission that a restart interrupted,
+// and all that those are pinned to. A hand-written file counts as it was when the Core started. So
+// older revisions of a name go too, and so do older edits of it that have flown.
 // One that is needed by the time of the erase stays, and is not in the reply. BUSY while a mission
 // or the fallback tree flies. NOT_WRITABLE while a file that says what is needed cannot be read:
 // the message names it. After a refusal other than these two, some may be erased: list again.
@@ -453,7 +454,8 @@ message GetTreeReply {
   TreeDefinition tree = 2;
 }
 
-// tree/edit: changes a saved mission, for as long as the Core is up. The ops, at most 256, apply
+// tree/edit: changes a saved mission, for as long as the Core is up. If a restart interrupts the
+// mission in flight, its edits are there after the restart too. The ops, at most 256, apply
 // in order and all or none: the result must compile, or VALIDATION_FAILED says why and nothing
 // changes. So replacing a node is a remove and an insert in one request. If the mission is running
 // the edit is live: it takes effect before the next tick. A node that is still in the tree goes on
@@ -479,7 +481,8 @@ message GetTreeReply {
 // adds at most as much, also if a later op takes it away. Past either is INVALID_ARGUMENT and
 // changes nothing. `an edit adds at most ...` asks for more edits with fewer inserts, and
 // `a mission has at most ...` for a mission with less in it. A mission that is larger only with its
-// subtrees written out is VALIDATION_FAILED. The type of an inserted node has at most 200 bytes.
+// subtrees written out is VALIDATION_FAILED, and so is one of over 1 MiB as a file. The type of an
+// inserted node has at most 200 bytes.
 message SetPort {
   reserved 1;  // the node as a number
   PortBinding binding = 2;
@@ -516,8 +519,8 @@ message EditTreeRequest {
 }
 message EditTreeReply {
   ReplyHeader header = 1;
-  // Counts the edits of this mission since boot, from 1. An edit without ops is none. With an
-  // error: the revision the mission is at.
+  // Counts the edits of this mission since boot, from 1, and from 2 if a restart interrupted it
+  // with edits. An edit without ops is none. With an error: the revision the mission is at.
   uint32 revision = 2;
   reserved 3;     // `assigned` as numbers
   bool live = 4;  // the mission is running and has taken the edit

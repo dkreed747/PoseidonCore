@@ -229,27 +229,28 @@ std::expected<std::string, std::string> SavedFiles::revision(const std::string& 
   }
 }
 
-void SavedFiles::refuse_if_full(std::size_t bytes) const {
+void SavedFiles::refuse_if_full(std::size_t bytes, For use) const {
+  const std::uint64_t part = use == For::Flight ? kPartKeptFreeInFlight : 1;
   struct statvfs disk{};
   if (::statvfs(revisions_.c_str(), &disk) != 0) {
     throw std::runtime_error("cannot tell how much room is left for " + revisions_.string());
   }
   const bool counts_files = disk.f_files != 0;
-  if (disk.f_bavail * disk.f_frsize < bytes_kept_free_ + bytes ||
-      (counts_files && disk.f_favail < kFilesKeptFree)) {
+  if (disk.f_bavail * disk.f_frsize < (bytes_kept_free_ / part) + bytes ||
+      (counts_files && disk.f_favail < kFilesKeptFree / part)) {
     throw NotNow{std::format(
         "the disk of the 'state' folder is nearly full. The last {} MiB and {} files are kept for "
         "the record of what flies. Make room on it first: `poseidon clean` lists what can go",
-        bytes_kept_free_ >> 20U, kFilesKeptFree)};
+        (bytes_kept_free_ / part) >> 20U, kFilesKeptFree / part)};
   }
 }
 
-void SavedFiles::write_revision(const std::string& hash, std::string_view text) {
+void SavedFiles::write_revision(const std::string& hash, std::string_view text, For use) {
   if (synced_.contains(hash) && revision(hash)) {
     return;
   }
   make_folder(revisions_);
-  refuse_if_full(text.size());
+  refuse_if_full(text.size(), use);
   replace(path_of(hash), text);
   sync(revisions_);
   synced_.insert(hash);

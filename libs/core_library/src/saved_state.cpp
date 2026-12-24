@@ -8,13 +8,13 @@
 #include <format>
 #include <fstream>
 #include <functional>
-#include <istream>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -31,8 +31,9 @@
 namespace poseidon {
 namespace {
 constexpr std::chrono::seconds kRetry{1};
-constexpr std::string_view kNoFallback = " none";
-constexpr std::string_view kFallback = " fallback";
+constexpr std::string_view kNoFallback = "none";
+constexpr std::string_view kFallback = "fallback";
+constexpr std::string_view kEdited = "edited";
 constexpr std::string_view kSlow =
     "the disk of the 'state' folder does not answer in time. Nothing changed: try again later";
 constexpr std::string_view kUnconfirmed =
@@ -57,20 +58,55 @@ void write(const std::filesystem::path& file, const std::string& text) {
   sync(file.parent_path());
 }
 
-std::string_view fallback_word(const Mission& mission) {
-  if (mission.phase == Phase::Recovery) {
-    return kFallback;
+std::string first_line(const Mission& mission) {
+  std::string line = std::format("{} {}", mission.restarts,
+                                 Revision{.name = mission.name, .hash = mission.hash}.key());
+  if (mission.edits != nullptr) {
+    line += std::format(" {} {}", kEdited, hex(mission.edits->saved_hash));
   }
-  return mission.wants_fallback ? "" : kNoFallback;
+  if (mission.phase == Phase::Recovery) {
+    line += std::format(" {}", kFallback);
+  } else if (!mission.wants_fallback) {
+    line += std::format(" {}", kNoFallback);
+  }
+  return line;
+}
+
+std::optional<Mission> mission_in(const std::string& first_line) {
+  std::istringstream words{first_line};
+  Mission mission{.phase = Phase::Mission, .name = ""};
+  std::string key;
+  words >> mission.restarts >> key;
+  const auto flew = words ? revision_of(key) : std::nullopt;
+  if (!flew || mission.restarts < 0 || mission.restarts > SavedState::kLeftIdle) {
+    return std::nullopt;
+  }
+  mission.name = flew->name;
+  mission.hash = flew->hash;
+  for (std::string word; words >> word;) {
+    if (word == kNoFallback) {
+      mission.wants_fallback = false;
+    } else if (word == kFallback) {
+      mission.phase = Phase::Recovery;
+    } else if (std::string saved; word == kEdited && words >> saved) {
+      const auto revision = revision_of(flew->name + "@" + saved);
+      if (!revision) {
+        return std::nullopt;
+      }
+      mission.edits =
+          std::make_shared<const Edits>(Edits{.saved_hash = revision->hash, .file = ""});
+    } else {
+      return std::nullopt;
+    }
+  }
+  return mission;
 }
 
 std::string record(const Mission& mission, const Progress* progress) {
   if (mission.name.empty()) {
     return "";
   }
-  return std::format("{} {}{}\n{}\n{}", mission.restarts,
-                     Revision{.name = mission.name, .hash = mission.hash}.key(),
-                     fallback_word(mission), Sighting::now().text(),
+  return std::format("{}\n{}\n{}", first_line(mission), Sighting::now().text(),
                      progress == nullptr ? "" : to_yaml(*progress));
 }
 
@@ -103,34 +139,21 @@ void SavedState::read_interrupted() {
     return;
   }
   std::ifstream left{flying_.file};
-  std::string key;
-  std::getline(left >> interrupted_.restarts >> std::ws, key);
-  if (key.ends_with(kNoFallback)) {
-    key.resize(key.size() - kNoFallback.size());
-    interrupted_.wants_fallback = false;
-  }
-  interrupted_.phase = key.ends_with(kFallback) ? Phase::Recovery : Phase::Mission;
-  if (interrupted_.phase == Phase::Recovery) {
-    key.resize(key.size() - kFallback.size());
-  }
-  const auto mission = left ? revision_of(key) : std::nullopt;
+  std::string flew;
+  std::getline(left, flew);
   std::string seen_line;
   std::getline(left, seen_line);
   if (const auto seen = Sighting::from_text(seen_line)) {
     last_seen_ = *seen;
   }
-  if (!mission || interrupted_.restarts < 0 || interrupted_.restarts > kLeftIdle) {
+  if (const auto mission = mission_in(flew); !mission) {
     interrupted_ = {.phase = Phase::Mission, .name = "unknown"};
     interrupted_progress_ = std::unexpected{"the record is damaged"};
     last_seen_ = std::unexpected{"the record is damaged"};
+  } else if (interrupted_ = *mission; interrupted_.hash.empty()) {
+    interrupted_progress_ = std::unexpected{"what flew was edited, and the edits were not saved"};
   } else {
-    interrupted_.name = mission->name;
-    interrupted_.hash = mission->hash;
     interrupted_progress_ = std::string{std::istreambuf_iterator<char>{left}, {}};
-    if (interrupted_.hash.empty()) {
-      interrupted_progress_ =
-          std::unexpected{"no saved revision is what flew, as after a live edit"};
-    }
   }
   kept_mission_ = interrupted_;
 }
@@ -151,7 +174,7 @@ std::uint64_t SavedState::next_start() const {
 }
 
 void SavedState::count_start(std::uint64_t start) {
-  keep(starts_, [start] { return std::format("{}\n", start); });
+  keep(starts_, [start] { return Text{.says = std::format("{}\n", start)}; });
 }
 
 void SavedState::keep(Mission flying, double uptime, std::shared_ptr<const Progress> progress) {
@@ -166,12 +189,23 @@ void SavedState::keep(Mission flying, double uptime, std::shared_ptr<const Progr
   noted_at_ = uptime;
   kept_mission_ = flying;
   kept_progress_ = progress;
-  keep(flying_, [mission = std::move(flying), progress = std::move(progress)] {
-    return record(mission, progress.get());
+  keep(flying_, [this, mission = std::move(flying), progress = std::move(progress)] {
+    const std::exception_ptr unsaved = error_of([&] {
+      if (mission.edits != nullptr && !mission.edits->file.empty()) {
+        files_.write_revision(mission.hash, mission.edits->file, SavedFiles::For::Flight);
+      }
+    });
+    if (unsaved == nullptr) {
+      return Text{.says = record(mission, progress.get())};
+    }
+    Mission without = mission;
+    without.hash.clear();
+    without.edits.reset();
+    return Text{.says = record(without, nullptr), .lacks = unsaved};
   });
 }
 
-void SavedState::keep(Kept& kept, std::function<std::string()> text) {
+void SavedState::keep(Kept& kept, std::function<Text()> text) {
   if (kept.file.empty()) {
     return;
   }
@@ -382,15 +416,18 @@ void SavedState::thread_write(Lock& lock, Kept& kept) {
   if (!kept.behind && kept.tried == kept.changes) {
     return;
   }
-  const std::function<std::string()> text = kept.text;
+  const std::function<Text()> text = kept.text;
   const std::uint64_t now = kept.changes;
   lock.unlock();
   const bool failed = error_of([&] {
-                        std::string next = text();
-                        if (kept.written != next) {
+                        Text next = text();
+                        if (kept.written != next.says) {
                           kept.written.reset();
-                          write(kept.file, next);
-                          kept.written = std::move(next);
+                          write(kept.file, next.says);
+                          kept.written = std::move(next.says);
+                        }
+                        if (next.lacks) {
+                          std::rethrow_exception(next.lacks);
                         }
                       }) != nullptr;
   lock.lock();

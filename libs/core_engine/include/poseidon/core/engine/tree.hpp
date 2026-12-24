@@ -98,6 +98,11 @@ struct PeerKey {
 };
 std::optional<PeerKey> peer_key(std::string_view name);
 
+struct Edits {
+  std::string saved_hash;
+  std::string file;
+};
+
 struct Tree {
   using Bound = std::variant<Unbound, Stored, std::size_t, PeerKey>;
   struct Node {
@@ -117,6 +122,7 @@ struct Tree {
   std::string hash = {};
   // NOLINTNEXTLINE(readability-redundant-member-init)
   Arguments arguments = {};
+  std::shared_ptr<const Edits> edits = nullptr;
 };
 
 std::expected<Tree, std::vector<std::string>> compile(

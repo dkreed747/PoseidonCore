@@ -304,14 +304,16 @@ flowchart LR
 - Nothing follows the fallback tree. Idle means that nobody commands the platform.
   `EngineTest.NoFallbackFollowsASuccessAStopOrAFailedFallback`
 - A failure is final. From the fallback tree the Core never goes back to the mission by itself: to go
-  on, start a mission. `RestartTest.FliesTheFallbackTreeForAMissionWithLiveEdits`. One exception: a
+  on, start a mission. `RestartTest.FliesTheFallbackTreeWhenTheEditsCouldNotBeSaved`. One exception: a
   disk that refused to record the failure, and is healthy again at the next start, has the old record
   of the mission, which then goes on (ADR 0014, row 20a).
 - A Core that is told to end forgets the mission, also while it starts.
   `RestartTest.ACoreToldToEndWhileItStartsForgetsTheMission`
-- After a restart a mission goes on where it was, with what its start gave its inputs. It cannot after
-  a live edit, which is on no disk, or when its revision or its progress cannot be read. Then the
-  fallback tree flies. `RestartTest.GoesOnWithTheMissionAtTheLegItWasOn`,
+- After a restart a mission goes on where it was, with what its start gave its inputs, and as it was
+  last edited. It cannot when its edits could not be written, or when its revision or its progress
+  cannot be read. Then the fallback tree flies. `RestartTest.GoesOnWithAMissionAsItWasEditedInFlight`,
+  `RestartTest.GoesOnWithAMissionThatWasEditedBeforeItsStart`,
+  `InterruptedTest.DoesNotFlyTheMissionFromBeforeTheEditsWhenTheyAreGone`, `RestartTest.GoesOnWithTheMissionAtTheLegItWasOn`,
   `RestartTest.FliesTheFallbackTreeWhenTheProgressOnRecordIsDamaged`,
   `SaveTest.FliesTheFallbackTreeWhenTheRevisionThatFlewIsGone`
 - Neither goes on if it was last seen flying more than 5 minutes ago, or if the Core cannot tell, as
@@ -382,5 +384,5 @@ flowchart LR
 | That a fault tells of a step that writes and ends before a running node in one tick | Under `memory: false` the step's command is sent until the node writes again, for the step could have run on. Seen only with a behavior that writes now and then |
 | That a node above another is refused at once when it takes the key and ticks its child all the same | The child is refused at its next write |
 | That a node is destroyed when its run ends | It is kept until its tree has ended. Release things in `on_stop` |
-| That a mission with live edits goes on after a restart | The fallback tree flies: the edits are on no disk (#293) |
+| That edits last over a restart if their mission did not fly | They are in memory only. Save the mission to keep them |
 | The time limit across a restart | A mission that goes on has all of `max_seconds` again |

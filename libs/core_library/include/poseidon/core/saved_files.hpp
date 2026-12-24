@@ -40,6 +40,7 @@ class SavedFiles {
  public:
   static constexpr std::uint64_t kBytesKeptFree = 64UL << 20U;
   static constexpr std::uint64_t kFilesKeptFree = 1000;
+  static constexpr std::uint64_t kPartKeptFreeInFlight = 4;
   using Names = std::map<std::string, std::expected<NameRecord, std::string>>;
 
   explicit SavedFiles(const std::filesystem::path& state,
@@ -54,7 +55,8 @@ class SavedFiles {
   void remove_name(const std::string& name);
 
   [[nodiscard]] std::expected<std::string, std::string> revision(const std::string& hash) const;
-  void write_revision(const std::string& hash, std::string_view text);
+  enum class For : std::uint8_t { Save, Flight };
+  void write_revision(const std::string& hash, std::string_view text, For use = For::Save);
 
   struct Unneeded {
     std::string name;
@@ -74,7 +76,7 @@ class SavedFiles {
   [[nodiscard]] std::optional<std::expected<std::string, std::string>> name_text(
       const std::string& name) const;
   void set_name(const std::string& name, const std::optional<std::string>& text);
-  void refuse_if_full(std::size_t bytes) const;
+  void refuse_if_full(std::size_t bytes, For use) const;
 
   std::filesystem::path old_;
   std::filesystem::path names_;
