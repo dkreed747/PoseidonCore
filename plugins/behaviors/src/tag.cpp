@@ -51,7 +51,7 @@ class ContactReported : public poseidon::Condition {
 
  private:
   In<std::optional<Contact>> contact_{this, "contact", "The key that contacts are reported on",
-                                      trackable};
+                                      Ref{"detector.contact"}, trackable};
 };
 
 class TagContact : public poseidon::Action {
@@ -102,7 +102,7 @@ class TagContact : public poseidon::Action {
   }
 
   In<std::optional<Contact>> contact_{this, "contact", "The key that contacts are reported on",
-                                      trackable};
+                                      Ref{"detector.contact"}, trackable};
   In<double> distance_{this, "distance", "How near counts, metres over the ground", 10.0,
                        above_zero};
   In<double> seconds_{this, "seconds", "How long it must stay that near", 3.0, above_zero};

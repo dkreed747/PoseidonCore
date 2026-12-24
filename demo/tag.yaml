@@ -15,7 +15,6 @@ root:
               ports: { times: 1000000 }
               children:
                 - type: ContactReported
-                  ports: { contact: $detector.contact }
             - type: Sequence
               children:
                 - type: LocalMoveToWaypoint
@@ -32,7 +31,7 @@ root:
           ports: { successes: 1, failures: 1 }
           children:
             - type: TagContact
-              ports: { contact: $detector.contact, place: $target_now }
+              ports: { place: $target_now }
             - type: Repeat
               ports: { times: 1000000 }
               children:

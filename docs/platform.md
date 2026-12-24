@@ -468,7 +468,7 @@ type: Parallel
 ports: { successes: 1, failures: 1 }
 children:
   - type: TagContact  # first: it writes the key that the drive reads
-    ports: { contact: $detector.contact, place: $target_now }
+    ports: { place: $target_now }
   - type: Repeat      # the target moves on, so there is always another way to go
     ports: { times: 1000000 }
     children:
@@ -477,10 +477,13 @@ children:
 ```
 
 - `target_now` is a key of the mission: `blackboard: { target_now: marine.GeoPosition2D }`.
-- `contact` can be any key with a `marine.Contact`. Between reports the contact is taken to keep its course and
+- `contact` is the platform's own `detector.contact`, or any other key with a `marine.Contact`. Between reports the contact is taken to keep its course and
   speed. One reported without them is taken to lie still.
 - Without a contact it fails at once. Wait for one first, with `ContactReported` in a `Retry`, beside a search.
 - It fails when the last report is older than `oldest`. What then, such as to search again, is the tree's to say.
+- **It may never end.** A vehicle that must keep moving cannot stay on a small spot for `seconds`, and one that is
+  slower than the target may never come near. So put a `Timeout` around the chase. The torpedo of the demo tags at
+  a `distance` of 3 m, but never at 2 m: at 1 m/s it turns in a circle of 10 m radius.
 - It knows no depth. How deep the chase is, is the `level` of the drive.
 - **A tag is as good as the report.** A target that turned since is somewhere else. This is how far off the target
   was at most when it counted as tagged, within 10 m. Each cell is twelve chases by a simulated torpedo, at 1 to
