@@ -1,4 +1,5 @@
 """Flies the real Core, with the real adapter, through the bridge on the stand-in ocean."""
+import csv
 import json
 import math
 import os
@@ -15,6 +16,14 @@ from bridge_test import bridge
 CONFIG = pathlib.Path(__file__).parents[3] / "deploy/config"
 UNDERWATER = {"plugins": ("ADAPTER", "BEHAVIORS")}
 SURFACE = {"surface": ("SURFACE_ADAPTER", "SURFACE_BEHAVIORS")}
+
+PAST_THE_TARGET = """
+poseidon: 1
+tree: past-the-target
+root:
+  type: LocalMoveToWaypoint
+  ports: { target: { north: 40, east: 0 }, speed: 2 }
+"""
 
 
 def shipped(file, **starts):
@@ -33,6 +42,44 @@ class CoreTest(unittest.TestCase):
         self.come_home(shipped("two.json", auv1=[20, 0, 3], usv1=[20, -20, 0]),
                        {"auv1": ("holoocean.yaml", UNDERWATER, (0, 0)),
                         "usv1": ("holoocean-surface.yaml", SURFACE, (0, -20))})
+
+    def test_a_mission_reports_the_target_only_while_it_is_in_range(self):
+        world = {**bridge_test.world_of(auv1={"kind": "SurfaceVessel", "start": [0, 0, 0],
+                                              "detector_range": 10}),
+                 "target": {"center": [20, 5], "radius": 50, "speed": 0}}
+        link = bridge.Link(bridge.vehicles_of(world), 0)
+        self.addCleanup(link.socket.close)
+        here = self.site(SURFACE)
+        (here / "mission.yaml").write_text(PAST_THE_TARGET)
+        (here / "platform.yaml").write_text(
+            "core: { plugins: surface, track: [nav.position, detector.contact], real_time: true }\n"
+            f"holoocean: {{ host: 127.0.0.1, port: {link.socket.getsockname()[1]},"
+            " geo_origin: { latitude: 60, longitude: 5 } }\n")
+        ocean = bridge_test.FakeOcean(bridge.scenario_of(world), seconds=90)
+        core = self.start(here, here / "mission.yaml", here / "track.csv",
+                          here / "platform.yaml")
+
+        def pace():
+            time.sleep(bridge_test.STEP)
+            if core.poll() is not None:
+                raise bridge_test.Done
+
+        ocean.each_tick = pace
+        with self.assertRaises(bridge_test.Done):
+            bridge.run(ocean, world, link)
+        self.assertEqual(core.poll(), 0, "the mission did not succeed")
+        with (here / "track.csv").open() as file:
+            rows = list(csv.DictReader(file))
+        sighted = [row for row in rows if row["detector.contact.id"]]
+        for row in sighted:
+            self.assertAlmostEqual(float(row["detector.contact.position.latitude"]),
+                                   60 + 20 / 111_400, delta=1e-5)
+        norths = [float(row["nav.position.north"]) for row in sighted]
+        self.assertAlmostEqual(norths[0], 20 - math.sqrt(75), delta=1)
+        most_in_a_second = 2.5
+        self.assertAlmostEqual(norths[-1], 20 + math.sqrt(75), delta=1 + most_in_a_second)
+        self.assertEqual((rows[0]["detector.contact.id"], rows[-1]["detector.contact.id"]),
+                         ("", ""))
 
     def come_home(self, world, cores):
         """Restarts the Cores that were flying the world's vehicles. Their fallback trees fly home."""
@@ -57,10 +104,29 @@ class CoreTest(unittest.TestCase):
             bridge.run(ocean, world, link)
         self.assertEqual(away, {}, "did not come home")
 
-    def restart(self, file, plugins, port):
+    def site(self, plugins):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         here = pathlib.Path(folder.name)
+        (here / "plugins").mkdir()
+        for directory, names in plugins.items():
+            (here / directory).mkdir(exist_ok=True)
+            for name in names:
+                plugin = pathlib.Path(os.environ[name])
+                (here / directory / plugin.name).symlink_to(plugin)
+        return here
+
+    def start(self, here, *arguments):
+        core = subprocess.Popen(
+            [os.environ["CORE"], *arguments],
+            env={**os.environ, "POSEIDON_PLUGINS": str(here / "plugins"),
+                 "ZENOH_CONFIG": str(here / "zenoh.json5")})
+        self.addCleanup(core.wait)
+        self.addCleanup(core.terminate)
+        return core
+
+    def restart(self, file, plugins, port):
+        here = self.site(plugins)
         config = here / "config"
         shutil.copytree(CONFIG, config)
         platform = (config / file).read_text()
@@ -69,20 +135,9 @@ class CoreTest(unittest.TestCase):
             self.assertIn(shown, platform)
             platform = platform.replace(shown, local)
         (config / file).write_text(platform)
-        (here / "plugins").mkdir()
-        for directory, names in plugins.items():
-            (here / directory).mkdir(exist_ok=True)
-            for name in names:
-                plugin = pathlib.Path(os.environ[name])
-                (here / directory / plugin.name).symlink_to(plugin)
         (here / "state").mkdir()
         (here / "state" / "interrupted").write_text("0 demo\n")
         (here / "zenoh.json5").write_text(
             "{ mode: 'peer', scouting: { multicast: { enabled: false } },"
             " listen: { endpoints: ['tcp/127.0.0.1:0'] } }")
-        core = subprocess.Popen(
-            [os.environ["CORE"], config / file],
-            env={**os.environ, "POSEIDON_PLUGINS": str(here / "plugins"),
-                 "ZENOH_CONFIG": str(here / "zenoh.json5")})
-        self.addCleanup(core.wait)
-        self.addCleanup(core.terminate)
+        self.start(here, config / file)
