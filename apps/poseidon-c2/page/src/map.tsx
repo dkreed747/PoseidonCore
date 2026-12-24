@@ -3,10 +3,11 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { useEffect, useRef, useState } from "react";
 import { loadCoast } from "./coast";
+import { dotSize, lineUp } from "./labels";
 import "./map.css";
 import { age } from "./panel";
 import type { Robot } from "./robot";
-import type { Place } from "./track";
+import { isOnMap, type Place } from "./track";
 
 export type Choice = { id?: string; showOnMap: boolean };
 
@@ -14,7 +15,6 @@ setWorkerUrl(workerUrl);
 
 const nearZoom = 16;
 const flightMs = 2500;
-const oldAfterMs = 3000;
 const shoreTolerancePx = 1;
 const night = matchMedia("(prefers-color-scheme: dark)");
 const colors = () =>
@@ -60,7 +60,8 @@ async function drawCoast(chart: Chart) {
 
 class Mark {
   private readonly button = document.createElement("button");
-  private readonly marker = new Marker({ element: this.button, anchor: "left", offset: [-12, 0] });
+  private readonly label = document.createElement("span");
+  private readonly marker = new Marker({ element: this.button, anchor: "left", offset: [-dotSize / 2, 0] });
   private drawn = 0;
 
   constructor(
@@ -70,10 +71,20 @@ class Mark {
     choose: () => void,
   ) {
     this.button.classList.add("mark");
+    this.button.append(this.label);
     this.button.onclick = choose;
     chart.addSource(robot.id, { type: "geojson", data: lines([]) });
     chart.addLayer({ id: robot.id, type: "line", source: robot.id, paint: { "line-color": trackColor(), "line-width": 2.5 } });
     this.marker.setLngLat(place).addTo(chart);
+  }
+
+  get spot() {
+    const { x, y } = this.chart.project(this.marker.getLngLat());
+    return { x, y, labelWidth: this.label.offsetWidth };
+  }
+
+  moveLabel(down: number) {
+    this.label.style.translate = `0 ${down}px`;
   }
 
   recolor() {
@@ -82,10 +93,10 @@ class Mark {
 
   show(place: Place, chosen: boolean) {
     const { id, name, track } = this.robot;
-    const ageMs = performance.now() - track.placedAt;
-    const old = ageMs > oldAfterMs;
+    const now = performance.now();
+    const old = track.isOld(now);
     this.marker.setLngLat(place);
-    this.button.textContent = (name || id.slice(0, 8)) + (old ? `, ${age(ageMs)} ago` : "");
+    this.label.textContent = (name || id.slice(0, 8)) + (old ? `, ${age(now - track.placedAt)} ago` : "");
     this.button.ariaPressed = String(chosen);
     this.button.classList.toggle("old", old);
     if (this.drawn === track.changes) return;
@@ -94,20 +105,37 @@ class Mark {
   }
 }
 
+function placeLabels(marks: Map<string, Mark>) {
+  const all = [...marks.values()];
+  const shifts = lineUp(all.map(({ spot }) => spot));
+  all.forEach((mark, i) => mark.moveLabel(shifts[i]!));
+}
+
+const coastNotes = {
+  loading: "The coast is being loaded.",
+  drawn:
+    "The coast is rough (Natural Earth, 1:10 million): small islands are missing, and a robot near the shore can appear on land. Not for navigation.",
+  missing: "The coast could not be loaded: no land is shown.",
+};
+
 export function MapView(props: { robots: Robot[]; choice: Choice; choose: (choice: Choice) => void }) {
   const { robots, choice, choose } = props;
   const container = useRef<HTMLDivElement>(null);
   const [chart, setChart] = useState<Chart>();
   const [marks] = useState(() => new Map<string, Mark>());
   const shown = useRef<Choice>(undefined);
-  const [hasCoast, setHasCoast] = useState(true);
+  const [coast, setCoast] = useState<keyof typeof coastNotes>("loading");
 
   useEffect(() => {
     const opened = open(container.current!);
     opened.once("load", () => {
       setChart(opened);
-      drawCoast(opened).catch(() => setHasCoast(false));
+      drawCoast(opened).then(
+        () => setCoast("drawn"),
+        () => setCoast("missing"),
+      );
     });
+    opened.on("moveend", () => placeLabels(marks));
     const recolor = () => {
       const { sea, land, shore } = colors();
       opened.setPaintProperty("sea", "background-color", sea);
@@ -137,23 +165,22 @@ export function MapView(props: { robots: Robot[]; choice: Choice; choose: (choic
       mark.show(place, id === choice.id);
       if (id !== choice.id || choice === shown.current) continue;
       shown.current = choice;
-      if (choice.showOnMap) {
+      if (choice.showOnMap && isOnMap(place)) {
         chart.flyTo({ center: place, zoom: Math.max(nearZoom, chart.getZoom()), duration: flightMs });
       }
     }
+    placeLabels(marks);
   });
 
   const chosen = robots.find(({ id }) => id === choice.id);
+  const place = chosen?.track.place;
   return (
     <section className="map" aria-label="Map">
       <div ref={container} />
       <p>
-        {chosen?.summary && !chosen.track.place && <strong>{chosen.name || chosen.id} has given no position. </strong>}
-        {hasCoast ? (
-          "The coast is rough, and small islands are missing (Natural Earth, 1:10 million). Not for navigation."
-        ) : (
-          <strong>The coast could not be loaded: no land is shown.</strong>
-        )}
+        {chosen?.summary && !place && <strong>{chosen.name || chosen.id} has given no position. </strong>}
+        {place && !isOnMap(place) && <strong>{chosen.name || chosen.id} is nearer to the pole than this map goes. </strong>}
+        {coastNotes[coast]}
       </p>
     </section>
   );

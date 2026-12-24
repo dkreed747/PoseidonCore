@@ -1,4 +1,6 @@
 import {
+  KeyRole,
+  type KeySpec,
   type TypeDescriptor,
   TypeKind,
   type TypeRef,
@@ -13,9 +15,13 @@ const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16)
 const withoutOptional = (type: TypeRef | undefined) => (type?.kind === TypeKind.OPTIONAL ? type.element : type);
 const fieldsOf = (type: TypeRef | undefined, types: Types) => types.get(withoutOptional(type)?.name ?? "")?.fields ?? [];
 
-export function isPlace(type: TypeRef | undefined, types: Types) {
-  const names = fieldsOf(type, types).map(({ name }) => name);
-  return names.includes("latitude") && names.includes("longitude");
+export function placeKeyIn(keys: KeySpec[], types: Types) {
+  const places = new Set<string>();
+  for (const { name, fields } of types.values()) {
+    const names = new Set(fields.map((field) => field.name));
+    if (names.has("latitude") && names.has("longitude")) places.add(name);
+  }
+  return keys.find(({ role, type }) => role === KeyRole.TELEMETRY && places.has(withoutOptional(type)?.name ?? ""));
 }
 
 export function toPlace(value: Value | undefined, type: TypeRef | undefined, types: Types): Place | undefined {

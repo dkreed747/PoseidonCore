@@ -9,17 +9,17 @@
   color: var(--soft);
   border-top: 1px solid var(--rule);
 }
+.map canvas {
+  outline-offset: -3px;
+}
 .mark {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 8px 0 0;
-  background: var(--paper);
+  gap: 2px;
+  padding: 0;
+  background: none;
   border: 0;
-  border-radius: 12px;
-  font-weight: 700;
-  color: var(--ink);
-  white-space: nowrap;
+  pointer-events: none;
 }
 .mark::before {
   content: "";
@@ -29,13 +29,27 @@
   border: 4px solid var(--magenta);
   border-radius: 50%;
   background: var(--paper) padding-box;
+  pointer-events: auto;
+}
+.mark span {
+  padding: 0 8px;
+  color: var(--ink);
+  background: var(--paper);
+  border-radius: 12px;
+  font-weight: 700;
+  line-height: 24px;
+  white-space: nowrap;
+  pointer-events: auto;
 }
 .mark[aria-pressed="true"] {
   z-index: 1;
-  pointer-events: none;
 }
 .mark[aria-pressed="true"]::before {
   background-color: var(--magenta);
+}
+.mark[aria-pressed="true"] span {
+  background: var(--ink);
+  color: var(--paper);
 }
 .mark.old::before {
   border-style: dotted;

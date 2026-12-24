@@ -23,6 +23,8 @@ body {
 }
 #page > nav {
   grid-column: 1 / -1;
+  max-height: 40dvh;
+  overflow: auto;
 }
 #page > main {
   overflow: auto;

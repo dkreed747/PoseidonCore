@@ -350,19 +350,43 @@ test("a robot is where its first telemetry with a latitude and a longitude says,
   expect(robot.track.place).toEqual([-70, 50]);
 });
 
-test("a robot that loses its position, goes silent or restarts begins a new line, from where it is found", async () => {
+test("a robot that loses its position, goes silent, restarts or does not answer begins a new line, from where it is found", async () => {
   giveItPlaces();
   const legs = () => robot.track.legs.map((leg) => leg.map(([longitude]) => longitude));
   await hearPlaces({ "example.here": place(50, 1) });
   await hearPlaces({ "example.here": undefined });
-  expect(robot.track.lost).toBe(true);
   expect(robot.track.place).toEqual([1, 50]);
   await hearPlaces({ "example.here": place(50, 2) });
   vi.advanceTimersByTime(4000);
   await hearPlaces({ "example.here": place(50, 3) });
   await hearPlaces({ "example.here": place(50, 4) });
   await hearPlaces({ "example.here": place(50, 5) }, 8);
-  expect(legs()).toEqual([[1], [2], [3, 4], [5]]);
+  answers["blackboard/read"] = noAnswer;
+  await robot.look();
+  await hearPlaces({ "example.here": place(50, 6) }, 8);
+  expect(legs()).toEqual([[1], [2], [3, 4], [5], [6]]);
+});
+
+test("a place is as old as its value, and may lie far east", async () => {
+  giveItPlaces();
+  await hearPlaces({ "example.here": place(50, 170) });
+  expect(robot.track.place).toEqual([170, 50]);
+  expect(robot.track.placedAt).toBe(performance.now());
+  answers["blackboard/read"] = reply(ReadKeysReplySchema, {
+    boot: 7,
+    values: [{ key: "example.here", value: place(50, 170), ageMs: 7000n }],
+  });
+  await robot.look();
+  expect(robot.track.placedAt).toBe(performance.now() - 7000);
+});
+
+test("a type with a longitude alone is no place", async () => {
+  giveItPlaces();
+  answers["catalog/types"] = reply(ListTypesReplySchema, {
+    types: [{ name: "example.Place", fields: [{ name: "height" }, { name: "longitude" }] }],
+  });
+  await hearPlaces({ "example.here": place(50, 1) });
+  expect(robot.track.place).toBeUndefined();
 });
 
 test.each([
@@ -372,5 +396,18 @@ test.each([
 ])("a latitude of %d with a longitude of %d is no position", async (latitude, longitude) => {
   giveItPlaces();
   await hearPlaces({ "example.here": place(latitude, longitude) });
+  expect(robot.track.place).toBeUndefined();
+});
+
+test("many keys of one large type are met before a test runs out of time", async () => {
+  giveItPlaces();
+  const many = 20_000;
+  const type = { kind: TypeKind.STRUCT, name: "example.Large" };
+  const fields = Array.from({ length: many }, (_, i) => ({ name: `field_${i}` }));
+  const keys = Array.from({ length: many }, (_, i) => ({ name: `example.key_${i}`, type, role: KeyRole.TELEMETRY }));
+  answers["catalog/types"] = reply(ListTypesReplySchema, { types: [{ name: "example.Large", fields }] });
+  answers["catalog/keys"] = reply(ListKeysReplySchema, { keys });
+  await hearPlaces({ "example.key_1": place(1, 2) });
+  expect(robot.readings.length).toBe(many);
   expect(robot.track.place).toBeUndefined();
 });

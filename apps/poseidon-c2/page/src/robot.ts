@@ -6,7 +6,6 @@ import {
   GetMissionStateRequestSchema,
   GetTreeReplySchema,
   GetTreeRequestSchema,
-  KeyRole,
   type KeySpec,
   ListKeysReplySchema,
   ListKeysRequestSchema,
@@ -22,7 +21,7 @@ import {
 } from "./generated/poseidon/triton/v1/triton_pb";
 import { Track } from "./track";
 import { type Heard, newId, read, send } from "./triton";
-import { isPlace, toPlace, type Types } from "./value";
+import { placeKeyIn, toPlace, type Types } from "./value";
 
 type Reading = { spec: KeySpec; value?: Value; writtenAt?: number };
 type Fault = { at: Date; node: string; description: string };
@@ -32,6 +31,7 @@ const silentAfterMs = 3000;
 const stopForMs = 30_000;
 const stopWaitsSeconds = 2;
 const faultsKept = 50;
+const nameLength = 40;
 const onTheGround = [MissionState.IDLE, MissionState.SUCCEEDED, MissionState.FAILED, MissionState.STOPPED];
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -52,6 +52,7 @@ export class Robot {
   stopTrouble = "";
 
   private keys: KeySpec[] = [];
+  private placeKey?: KeySpec;
   private knownBoot?: number;
   private looking = false;
   private openStop?: Uint8Array;
@@ -101,6 +102,7 @@ export class Robot {
       this.trouble = "";
     } catch (error) {
       this.trouble = reason(error);
+      this.track.cut();
     } finally {
       this.looking = false;
       this.changed();
@@ -166,10 +168,12 @@ export class Robot {
   }
 
   private async meet(boot: number) {
-    this.name = (await read(this.id, GetIdentityRequestSchema, GetIdentityReplySchema)).participantName;
+    const { participantName } = await read(this.id, GetIdentityRequestSchema, GetIdentityReplySchema);
+    this.name = participantName.length > nameLength ? `${participantName.slice(0, nameLength)}…` : participantName;
     const { types } = await read(this.id, ListTypesRequestSchema, ListTypesReplySchema);
     this.types = new Map(types.map((type) => [type.name, type]));
     this.keys = (await read(this.id, ListKeysRequestSchema, ListKeysReplySchema)).keys;
+    this.placeKey = placeKeyIn(this.keys, this.types);
     this.knownBoot = boot;
   }
 
@@ -194,9 +198,9 @@ export class Robot {
   }
 
   private followPlace() {
-    const reading = this.readings.find(({ spec }) => spec.role === KeyRole.TELEMETRY && isPlace(spec.type, this.types));
+    const reading = this.readings.find(({ spec }) => spec === this.placeKey);
     const place = reading && toPlace(reading.value, reading.spec.type, this.types);
-    if (place) this.track.add(place, reading.writtenAt ?? performance.now());
+    if (place) this.track.add(place, reading.writtenAt ?? performance.now(), performance.now());
     else this.track.cut();
   }
 }
