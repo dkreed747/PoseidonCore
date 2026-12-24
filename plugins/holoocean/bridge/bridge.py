@@ -265,6 +265,8 @@ def main():
                         help="run this once the world is open, and close the world when it ends. "
                              "Takes the rest of the line")
     options = parser.parse_args()
+    if options.fly == []:
+        parser.error("--fly needs a command")
     with open(options.world, encoding="utf-8") as file:
         world = json.load(file)
     check(world)

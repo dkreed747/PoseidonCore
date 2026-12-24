@@ -42,6 +42,13 @@ class ScoutAndTagTest(unittest.TestCase):
         north, west = self.ocean.bodies["chaser"][:2]
         self.assertLess(math.hypot(north, west), 5, "the chaser is not home")
 
+    def test_each_scout_counts_from_where_it_starts(self):
+        world = json.loads((DEMO / "holoocean/world.json").read_text())
+        for scout in "scout1", "scout2":
+            north, east, _ = world["vehicles"][scout]["start"]
+            self.assertIn(f"local_origin: {{ north: {north}, east: {east} }}",
+                          (DEMO / f"holoocean/{scout}.yaml").read_text())
+
     def fly(self, world, cores_port):
         world["port"] = free_port()
         (self.here / "world.json").write_text(json.dumps(world))

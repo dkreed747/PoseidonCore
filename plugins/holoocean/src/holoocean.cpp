@@ -19,7 +19,6 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <type_traits>
 #include <utility>
 
 #include "poseidon/registry.hpp"
@@ -57,25 +56,13 @@ struct Address {
   std::optional<GeoPosition2D> geo_origin;
 };
 
-bool usable(const LocalPosition2D& origin) {
-  return std::isfinite(origin.north) && std::isfinite(origin.east);
-}
-bool usable(const GeoPosition2D& origin) { return marine::is_origin(origin); }
-
 template <class Position>
 Position place_from(const std::string& name, const Value& value) {
   const auto place = poseidon::coerce(value, poseidon::type_of<Position>());
   if (!place) {
     throw std::invalid_argument("holoocean: '" + name + "' " + place.error());
   }
-  const auto origin = from_value<Position>(*place);
-  if (!usable(origin)) {
-    throw std::invalid_argument("holoocean: '" + name + "' must be " +
-                                (std::is_same_v<Position, GeoPosition2D>
-                                     ? "on the Earth, off the poles"
-                                     : "two finite numbers"));
-  }
-  return origin;
+  return from_value<Position>(*place);
 }
 
 Address address_from(const poseidon::Settings& settings) {
@@ -92,8 +79,14 @@ Address address_from(const poseidon::Settings& settings) {
       address.port = *number;
     } else if (name == "local_origin") {
       address.local_origin = place_from<LocalPosition2D>(name, value);
+      if (!std::isfinite(std::hypot(address.local_origin.north, address.local_origin.east))) {
+        throw std::invalid_argument("holoocean: 'local_origin' must be finite");
+      }
     } else if (name == "geo_origin") {
       address.geo_origin = place_from<GeoPosition2D>(name, value);
+      if (!marine::is_origin(*address.geo_origin)) {
+        throw std::invalid_argument("holoocean: 'geo_origin' must be on the Earth, off the poles");
+      }
     } else if (name == "host" || name == "vehicle") {
       throw std::invalid_argument("holoocean: '" + name + "' must be text, a vehicle one word");
     } else if (name == "port") {
