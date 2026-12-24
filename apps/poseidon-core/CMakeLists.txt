@@ -263,18 +263,19 @@ add_test(NAME poseidon_core_ends_a_hung_flight COMMAND sh -c
 set_tests_properties(poseidon_core_ends_a_hung_flight PROPERTIES TIMEOUT 30
   ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins")
 
+set(interrupted "(echo '0 route fallback'; echo seen $(date +%s) $(cut -d. -f1 /proc/uptime) $(cat /proc/sys/kernel/random/boot_id)) > ${hung}/interrupted;")
 file(WRITE ${hung}/unmakeable.yaml "poseidon: 1\ntree: unmakeable\nroot: { type: Unmakeable }\n")
 file(WRITE ${hung}/loop.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: unmakeable.yaml, state: . }\n")
 add_test(NAME poseidon_core_runs_out_of_restarts COMMAND sh -c
-  "echo '0 route fallback' > ${hung}/interrupted; for n in 1 2 3; do $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; test $? -eq 134 || exit 1; done; timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; test $? -eq 124")
+  "${interrupted} for n in 1 2 3; do $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; test $? -eq 134 || exit 1; done; timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; test $? -eq 124")
 add_test(NAME poseidon_core_flies_uncounted_on_a_hung_disk COMMAND sh -c
-  "echo '0 route fallback' > ${hung}/interrupted; rm -f ${hung}/saving.new; mkfifo ${hung}/saving.new; timeout -s KILL 6 $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; ended=$?; rm ${hung}/saving.new; test $ended -eq 134")
+  "${interrupted} rm -f ${hung}/saving.new; mkfifo ${hung}/saving.new; timeout -s KILL 6 $<TARGET_FILE:poseidon-core> ${hung}/loop.yaml; ended=$?; rm ${hung}/saving.new; test $ended -eq 134")
 file(WRITE ${hung}/slow_to_make.yaml "poseidon: 1\ntree: slow_to_make\nroot: { type: SlowToMake }\n")
 file(WRITE ${hung}/patient.yaml
   "core: { id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: slow_to_make.yaml, state: ., watchdog_seconds: 2 }\n")
 add_test(NAME poseidon_core_makes_a_slow_fallback_tree_on_a_hung_disk COMMAND sh -c
-  "echo '0 route fallback' > ${hung}/interrupted; rm -f ${hung}/saving.new; mkfifo ${hung}/saving.new; timeout -s KILL 5 $<TARGET_FILE:poseidon-core> ${hung}/patient.yaml; ended=$?; rm ${hung}/saving.new; test $ended -eq 124 -o $ended -eq 137")
+  "${interrupted} rm -f ${hung}/saving.new; mkfifo ${hung}/saving.new; timeout -s KILL 5 $<TARGET_FILE:poseidon-core> ${hung}/patient.yaml; ended=$?; rm ${hung}/saving.new; test $ended -eq 124 -o $ended -eq 137")
 set_tests_properties(poseidon_core_runs_out_of_restarts
   poseidon_core_flies_uncounted_on_a_hung_disk
   poseidon_core_makes_a_slow_fallback_tree_on_a_hung_disk
@@ -296,7 +297,7 @@ set_tests_properties(poseidon_core_flies_headless_once_the_platform_reports PROP
 
 foreach(named unready bare)
   add_test(NAME poseidon_core_stays_idle_when_${named} COMMAND sh -c
-    "echo '0 route fallback' > ${hung}/interrupted; timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/${named}.yaml 2>&1; echo exit $?; cat ${hung}/interrupted")
+    "${interrupted} timeout 3 $<TARGET_FILE:poseidon-core> ${hung}/${named}.yaml 2>&1; echo exit $?; head -n 1 ${hung}/interrupted")
   set_tests_properties(poseidon_core_stays_idle_when_${named} PROPERTIES RESOURCE_LOCK api_port
     ENVIRONMENT "POSEIDON_PLUGINS=${hung}/plugins;POSEIDON_TREES=${hung}/trees;ZENOH_CONFIG=${hung}/core.json5")
 endforeach()
@@ -608,5 +609,6 @@ add_executable(api_tests tests/api_test.cpp)
 add_dependencies(api_tests hung_plugin)
 target_compile_definitions(api_tests PRIVATE CORE="$<TARGET_FILE:poseidon-core>" API_DIR="${api}"
   PLUGINS="${PROJECT_BINARY_DIR}/plugins" HUNG_DIR="${hung}")
-target_link_libraries(api_tests PRIVATE Poseidon::triton_zenoh GTest::gtest_main)
+target_link_libraries(api_tests PRIVATE Poseidon::core_library Poseidon::triton_zenoh
+  GTest::gtest_main)
 gtest_discover_tests(api_tests PROPERTIES RESOURCE_LOCK api_port)

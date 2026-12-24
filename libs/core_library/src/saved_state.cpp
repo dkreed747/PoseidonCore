@@ -1,6 +1,7 @@
 #include "poseidon/core/saved_state.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <exception>
 #include <expected>
 #include <filesystem>
@@ -25,6 +26,7 @@
 #include "poseidon/core/disk.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/saved_progress.hpp"
+#include "poseidon/core/sighting.hpp"
 
 namespace poseidon {
 namespace {
@@ -66,9 +68,10 @@ std::string record(const Mission& mission, const Progress* progress) {
   if (mission.name.empty()) {
     return "";
   }
-  return std::format("{} {}{}\n{}", mission.restarts,
+  return std::format("{} {}{}\n{}\n{}", mission.restarts,
                      Revision{.name = mission.name, .hash = mission.hash}.key(),
-                     fallback_word(mission), progress == nullptr ? "" : to_yaml(*progress));
+                     fallback_word(mission), Sighting::now().text(),
+                     progress == nullptr ? "" : to_yaml(*progress));
 }
 
 std::exception_ptr error_of(const std::function<void()>& run) {
@@ -111,6 +114,11 @@ void SavedState::read_interrupted() {
     key.resize(key.size() - kFallback.size());
   }
   const auto mission = left ? revision_of(key) : std::nullopt;
+  std::string noted;
+  std::getline(left, noted);
+  if (const auto seen = Sighting::from_text(noted)) {
+    interrupted_seconds_ago_ = seen->seconds_until(Sighting::now());
+  }
   if (!mission || interrupted_.restarts < 0 || interrupted_.restarts > kLeftIdle) {
     interrupted_ = {.phase = Phase::Mission, .name = "unknown"};
     interrupted_progress_ = std::unexpected{"the record is damaged"};
@@ -144,9 +152,12 @@ void SavedState::keep(Mission flying, double uptime, std::shared_ptr<const Progr
   if (uptime > kSteadySeconds && flying.restarts != kLeftIdle) {
     flying.restarts = 0;
   }
-  if (flying == kept_mission_ && progress == kept_progress_) {
+  const bool flies = !flying.name.empty() && flying.restarts != kLeftIdle;
+  const bool noted = !flies || uptime - noted_at_ < kNotedEverySeconds;
+  if (noted && flying == kept_mission_ && progress == kept_progress_) {
     return;
   }
+  noted_at_ = uptime;
   kept_mission_ = flying;
   kept_progress_ = progress;
   keep(flying_, [mission = std::move(flying), progress = std::move(progress)] {

@@ -659,12 +659,12 @@ message GetMissionStateReply {
   // while the fallback tree does. It gives no rights: who may command is another matter.
   string role = 6;
   // Once a restart of the Core has interrupted a mission, and until one starts: which mission, and
-  // that it goes on, or that the fallback tree took over, or why the Core stayed idle, and which
-  // telemetry the tree first waits for. After further restarts of an idle Core it points to the log
-  // of the start that said why. It also says when the disk refused the count of restarts. For a
-  // person to read: summary.state tells RUNNING, it goes on, from FAILED, the fallback tree took
-  // over, and from IDLE. Empty: no such restart, or the Core does not know of one, for it keeps no
-  // record without a `state` folder.
+  // that it goes on, or that the fallback tree took over, or why the Core stayed idle, such as
+  // how long ago the mission flew, and which telemetry the tree first waits for. After further
+  // restarts of an idle Core it points to the log of the start that said why. It also says when the
+  // disk refused the count of restarts. For a person to read: summary.state tells RUNNING, it goes
+  // on, from FAILED, the fallback tree took over, and from IDLE. Empty: no such restart, or the
+  // Core does not know of one, for it keeps no record without a `state` folder.
   string restart_note = 7;
   // What the running or the last mission was started with, by port. Without the inputs that were
   // left out.

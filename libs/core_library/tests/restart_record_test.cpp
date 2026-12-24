@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "poseidon/core/saved_state.hpp"
+#include "poseidon/core/sighting.hpp"
 
 namespace {
 using namespace poseidon;
@@ -25,7 +26,16 @@ struct RestartRecordTest : testing::Test {
   }
   [[nodiscard]] std::string text() const {
     std::ifstream left{file};
+    std::string line;
+    std::getline(left, line);
+    return line.empty() ? "" : line + "\n";
+  }
+  [[nodiscard]] std::string all() const {
+    std::ifstream left{file};
     return {std::istreambuf_iterator<char>{left}, {}};
+  }
+  [[nodiscard]] std::string why_no_age() const {
+    return SavedState{folder}.interrupted_seconds_ago().error_or("");
   }
   [[nodiscard]] std::uint64_t count() const {
     SavedState record{folder};
@@ -121,6 +131,47 @@ TEST_F(RestartRecordTest, WritesNothingWhenNothingHasChanged) {
   record.keep(route, 0, std::make_shared<const Progress>(progress));
   record.settle(1min);
   EXPECT_FALSE(std::filesystem::exists(file));
+}
+
+TEST_F(RestartRecordTest, SaysHowLongAgoTheMissionLastFlew) {
+  EXPECT_EQ(why_no_age(), "the record does not say when it last flew");
+  std::ofstream{file} << "0 route\n";
+  EXPECT_EQ(why_no_age(), "the record does not say when it last flew");
+  std::filesystem::remove(file);
+  SavedState record{folder};
+  record.keep({.phase = Phase::Mission, .name = "route"}, 0);
+  record.settle(1min);
+  EXPECT_LE(SavedState{folder}.interrupted_seconds_ago().value_or(-1), 60);
+  EXPECT_GE(SavedState{folder}.interrupted_seconds_ago().value_or(-1), 0);
+
+  Sighting earlier = Sighting::now();
+  earlier.seconds_since_boot -= 1000;
+  std::ofstream{file} << "0 route\n" << earlier.text() << "\n";
+  EXPECT_GE(SavedState{folder}.interrupted_seconds_ago().value_or(0), 1000);
+}
+
+TEST_F(RestartRecordTest, NotesEveryTenSecondsThatTheSameStillFlies) {
+  const Mission route{.phase = Phase::Mission, .name = "route"};
+  SavedState record{folder};
+  const auto written_at = [&](const Mission& mission, double uptime) {
+    std::filesystem::remove(file);
+    record.keep(mission, uptime);
+    record.settle(1min);
+    return std::filesystem::exists(file);
+  };
+  EXPECT_TRUE(written_at(route, 0));
+  std::this_thread::sleep_for(1100ms);
+  EXPECT_FALSE(written_at(route, 9.9));
+  EXPECT_TRUE(written_at(route, 10));
+  EXPECT_TRUE(all().contains("\nseen ")) << all();
+  std::this_thread::sleep_for(1100ms);
+  EXPECT_FALSE(written_at(route, 19.9));
+  EXPECT_TRUE(written_at(route, 20));
+  const Mission idle{.phase = Phase::Mission, .name = "route", .restarts = SavedState::kLeftIdle};
+  EXPECT_TRUE(written_at(idle, 21));
+  EXPECT_FALSE(written_at(idle, 100));
+  EXPECT_FALSE(written_at({}, 101));
+  EXPECT_FALSE(written_at({}, 200));
 }
 
 TEST_F(RestartRecordTest, WritesTheSameAgainAfterAWriteThatFailed) {

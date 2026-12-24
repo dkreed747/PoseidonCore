@@ -367,7 +367,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   would otherwise leave a Core that answers nobody, a stop included.
 - `state` under `core:` is a folder, beside the file unless absolute, where the Core records the
   mission in flight, how far it is and what its start gave its inputs. In flight it writes there
-  when the progress has changed, up to once a second, which counts for an SD card. A Core that finds
+  when the progress has changed, up to once a second, and at least every 10 s, which counts for an SD card. A Core that finds
   such a record at its start was interrupted. It raises a fault, and says in its log and in
   `poseidon state` what it does and why:
 
@@ -378,6 +378,7 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   | The fallback tree, restart 1 to 3 in a row | The fallback tree |
   | The fallback tree, restart 4 | Nothing, until you start a mission |
   | A mission with `fallback: none` | The same, but nothing where the fallback tree would fly |
+  | Any, last seen flying more than 5 minutes ago, or nobody knows when | Nothing, until you start a mission |
   | Any, with `restart: idle` | Nothing, until you start a mission |
 
   A new mission counts from 0, and so does a Core that has been up for an hour. Time switched off
@@ -385,19 +386,28 @@ depend on the tick period: 10 Hz and 20 Hz runs differ slightly.
   value, 10 s at most, and `poseidon state` names those keys. A key that never came is a fault. A
   stop ends the wait. Without `state` the Core starts idle and remembers nothing, and `restart` is
   refused.
-- **A disk that refuses to write, as a card that has become read-only does, has every later start fly
-  the fallback tree, also after a stop and a clean end, and perhaps on deck.** The Core can then
-  neither count the restart nor remove the record. It tries for a second at most, so a healthy disk
-  that is slower than that at boot ends the mission too. Repair the disk.
-- **After a disk that refused to write and is healthy again, the Core goes by the old record.** A
-  mission you stopped goes on. So does one that had failed, one that a restart had left idle, and one
-  you edited live, as it was before the edit. After such a fault, delete the file `interrupted` in the
-  `state` folder.
-- **A vehicle that lost power at sea goes on with its mission when it is next switched on, also on
-  deck.** Take the power off its propulsion or put the autopilot in manual. Then switch it on, and run
+- **What last flew more than 5 minutes ago does not fly by itself, and neither does its fallback
+  tree.** The Core stays idle until you start a mission, which then begins at its beginning. So a
+  vehicle that lost power at sea waits when you switch it on later on deck. While a tree flies, the
+  Core notes that in `state` every 10 s.
+- **The same goes where the Core cannot know how long ago it was.** After a power cut it needs the
+  computer's clock. One without a battery stands still while the computer is off. The Core notices
+  that and stays idle, also at sea. A vehicle that is to go on after a power cut needs a clock with a
+  battery, or one that is set, as by GPS, before the Core starts.
+- **Within the 5 minutes a vehicle goes on wherever it is.** To switch it on again on deck so soon,
+  take the power off its propulsion or put the autopilot in manual. Then switch it on, and run
   `poseidon stop` before you give the propulsion back. With `restart: idle`, set before the vehicle
-  goes to sea, it waits on deck. It also waits at sea: after a crash in flight neither the mission nor
-  the fallback tree flies, and nothing brings the vehicle home.
+  goes to sea, it always waits on deck. It also waits at sea: after a crash in flight neither the
+  mission nor the fallback tree flies, and nothing brings the vehicle home.
+- **A disk that refuses to write, as a card that has become read-only does, ends the mission at the
+  next start.** The Core can then neither count the restart nor remove the record. Within 5 minutes of
+  the first refused write the fallback tree flies, also after a stop and a clean end. Later nothing
+  flies, also after a crash at sea. The Core tries for a second at most, so a healthy disk that is
+  slower than that at boot ends the mission too. Repair the disk.
+- **A disk that refused to write and is healthy again within those 5 minutes leaves an old record.** A
+  mission you stopped then goes on. So does one that had failed, one that a restart had left idle, and
+  one you edited live, as it was before the edit. After such a fault, delete the file `interrupted` in
+  the `state` folder.
 - **A `state` folder that cannot be written is a fault at each start,** before any mission.
   `poseidon state` counts it, and the log says what it is. The Core starts all the same. See to the
   disk before you fly.

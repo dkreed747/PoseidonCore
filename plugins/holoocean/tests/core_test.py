@@ -23,6 +23,11 @@ root:
 """
 
 
+def seen_now():
+    boot = pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    return f"seen {int(time.time())} {int(time.clock_gettime(time.CLOCK_BOOTTIME))} {boot}"
+
+
 class CoreTest(unittest.TestCase):
     def test_brings_the_vehicle_home_after_a_restart(self):
         world = bridge_test.world_of(auv1={"start": [8, 0, 3]})
@@ -35,7 +40,7 @@ class CoreTest(unittest.TestCase):
         for plugin in (os.environ["BEHAVIORS"], os.environ["ADAPTER"]):
             (here / "plugins" / pathlib.Path(plugin).name).symlink_to(plugin)
         (here / "fallback.yaml").write_text(FALLBACK)
-        (here / "interrupted").write_text("0 demo\n")  # a Core was killed while flying it
+        (here / "interrupted").write_text(f"0 demo\n{seen_now()}\n")
         (here / "zenoh.json5").write_text(
             "{ mode: 'peer', scouting: { multicast: { enabled: false } },"
             " listen: { endpoints: ['tcp/127.0.0.1:0'] } }")
@@ -46,7 +51,7 @@ class CoreTest(unittest.TestCase):
         ocean = bridge_test.FakeOcean(bridge.scenario_of(world), seconds=60)
         body = ocean.bodies["auv1"]
 
-        def pace():  # a Core flies by the clock
+        def pace():
             time.sleep(bridge_test.STEP)
             if math.hypot(body[0] - 100, body[1] - 50) < 3:
                 raise bridge_test.Done

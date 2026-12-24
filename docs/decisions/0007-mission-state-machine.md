@@ -22,7 +22,7 @@ stateDiagram-v2
 | # | Call | Decision |
 | --- | --- | --- |
 | 1 | After the fallback | **D** Dec 23: idle. A failure is final, and the Core never goes from the fallback tree back to a mission by itself. What an author can foresee goes in the tree, such as a leg that is tried another way |
-| 2 | Restart | **D** Dec 23: a Core that finds a mission was flying goes on with it, at the leg it was on. The fallback tree flies only where going on cannot work, or after three restarts in a row. One that finds the fallback tree was flying flies that again |
+| 2 | Restart | **D** Dec 23: a Core that finds a mission was flying goes on with it, at the leg it was on. The fallback tree flies only where going on cannot work, or after three restarts in a row. One that finds the fallback tree was flying flies that again. **D** Dec 24: neither flies if it was last seen flying over 5 minutes ago, or nobody knows when (ADR 0014, row 20c) |
 | 3 | Owner | One unit in `core_engine` owns the state. The API, `main.cpp` and the engine ask it |
 | 4 | "Starts again" | **D** Where it was: a finished leg stays finished and the interrupted one starts afresh. New node objects, the same arguments |
 | 5 | Progress | **D** The Core owns it: how each child ended, each node's `State<T>` members, and every key of the mission. All of it is saved, with nothing to mark |

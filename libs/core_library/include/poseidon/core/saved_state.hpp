@@ -29,6 +29,7 @@ class SavedState {
   static constexpr int kMostRestarts = 3;
   static constexpr int kLeftIdle = kMostRestarts + 1;
   static constexpr double kSteadySeconds = 3600;
+  static constexpr double kNotedEverySeconds = 10;
   static constexpr std::size_t kMostRead = 64;
   using Seconds = std::chrono::duration<double>;
 
@@ -43,6 +44,9 @@ class SavedState {
 
   [[nodiscard]] const Mission& interrupted() const { return interrupted_; }
   [[nodiscard]] std::expected<Progress, std::string> interrupted_progress() const;
+  [[nodiscard]] std::expected<std::int64_t, std::string> interrupted_seconds_ago() const {
+    return interrupted_seconds_ago_;
+  }
   void keep(Mission flying, double uptime, std::shared_ptr<const Progress> progress = nullptr);
   [[nodiscard]] std::uint64_t next_start() const;
   void count_start(std::uint64_t start);
@@ -111,7 +115,10 @@ class SavedState {
   Mission interrupted_;
   std::expected<std::string, std::string> interrupted_progress_ =
       std::unexpected{"no mission was interrupted"};
+  std::expected<std::int64_t, std::string> interrupted_seconds_ago_ =
+      std::unexpected{"the record does not say when it last flew"};
   Mission kept_mission_;
+  double noted_at_ = 0;
   std::shared_ptr<const Progress> kept_progress_;
 
   std::mutex mutex_;

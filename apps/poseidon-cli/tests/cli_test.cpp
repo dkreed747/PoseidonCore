@@ -17,6 +17,7 @@
 #include <thread>
 #include <utility>
 
+#include "poseidon/core/sighting.hpp"
 #include "poseidon/triton/client.hpp"
 
 namespace {
@@ -1157,7 +1158,8 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
 TEST_F(CliTest, SaysWhyTheCoreStayedIdleAfterARestart) {
   await("state", "idle");
   core.reset();
-  std::ofstream{CLI_DIR "/state/interrupted"} << "3 slow fallback\n";
+  std::ofstream{CLI_DIR "/state/interrupted"} << "3 slow fallback\n"
+                                              << poseidon::Sighting::now().text() << '\n';
   core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
   await("state",
         "idle, 1 faults\na restart of the Core interrupted mission 'slow': that is restart 4 in a "

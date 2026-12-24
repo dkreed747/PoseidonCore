@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -25,10 +26,12 @@
 #include <variant>
 #include <vector>
 
+#include "poseidon/core/sighting.hpp"
 #include "poseidon/triton/client.hpp"
 
 namespace {
 namespace msg = poseidon::triton::v1;
+using poseidon::Sighting;
 using poseidon::triton::Client;
 using namespace std::chrono_literals;
 
@@ -1303,7 +1306,8 @@ struct LateTest : ApiTest {
   static std::string interrupted() {
     std::filesystem::remove(kAwake);
     std::filesystem::remove(kTuned);
-    std::ofstream{HUNG_DIR "/kept/interrupted"} << "0 route fallback\n";
+    std::ofstream{HUNG_DIR "/kept/interrupted"} << "0 route fallback\n"
+                                                << Sighting::now().text() << '\n';
     return HUNG_DIR;
   }
   std::string note() { return ask<msg::GetMissionStateReply>("execution/state").restart_note(); }
@@ -1401,6 +1405,24 @@ struct RestartTest : ApiTest {
     std::ifstream file{kRecord};
     return {std::istreambuf_iterator<char>{file}, {}};
   }
+  msg::Summary restart_having_last_flown(Core& running, const Sighting& seen) {
+    kill(running.pid, SIGKILL);
+    running.ended();
+    std::istringstream left{record()};
+    std::string first;
+    std::string last_seen;
+    std::getline(std::getline(left, first), last_seen);
+    EXPECT_TRUE(Sighting::from_text(last_seen)) << last_seen;
+    std::ofstream{kRecord} << first << '\n' << seen.text() << '\n' << left.rdbuf();
+    next_core = std::make_unique<Core>(site);
+    return state_where([](const msg::Summary& last) { return last.fault_count() > 0; });
+  }
+  static Sighting seconds_ago(int seconds) {
+    Sighting seen = Sighting::now();
+    seen.wall_seconds -= seconds;
+    seen.seconds_since_boot -= seconds;
+    return seen;
+  }
   static bool goes_on(const msg::Summary& last) {
     return last.state() == msg::MISSION_STATE_RUNNING;
   }
@@ -1476,7 +1498,8 @@ TEST_F(RestartTest, FliesTheFallbackTreeForAMissionWithLiveEdits) {
 
 TEST_F(RestartTest, FliesTheFallbackTreeWhenTheProgressOnRecordIsDamaged) {
   fly();
-  const std::string damaged = "0 " + newest("route") + "\n{ arguments: {";
+  const std::string damaged =
+      "0 " + newest("route") + "\n" + Sighting::now().text() + "\n{ arguments: {";
   kill(core.pid, SIGKILL);
   core.ended();
   std::ofstream{kRecord} << damaged;
@@ -1485,6 +1508,50 @@ TEST_F(RestartTest, FliesTheFallbackTreeWhenTheProgressOnRecordIsDamaged) {
                 return last.fault_count() > 0;
               }).fallback_active());
   EXPECT_TRUE(note().contains("the progress on record cannot be read")) << note();
+}
+
+TEST_F(RestartTest, GoesOnWithAMissionThatLastFlewAShortTimeAgo) {
+  fly();
+  EXPECT_TRUE(goes_on(restart_having_last_flown(core, seconds_ago(240))));
+  EXPECT_EQ(note(), kGoesOn);
+}
+
+TEST_F(RestartTest, WaitsWithAMissionThatLastFlewLongAgo) {
+  fly();
+  const msg::Summary back = restart_having_last_flown(core, seconds_ago(47 * 60));
+  EXPECT_EQ(back.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_FALSE(back.fallback_active());
+  EXPECT_EQ(note(),
+            "a restart of the Core interrupted mission 'route': it last flew over 47 min ago, and "
+            "after 5 min nothing flies by itself. The Core stays idle. Start a mission to fly "
+            "again");
+  EXPECT_FALSE(goes_on(restart(*next_core)));
+  EXPECT_EQ(note(), kStillIdle);
+  EXPECT_EQ(start(library_id("route")).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_TRUE(goes_on(restart(*next_core)));
+}
+
+TEST_F(RestartTest, WaitsWithAFallbackTreeThatLastFlewLongAgo) {
+  fly();
+  EXPECT_TRUE(edit(library_id("route"), {set("3", target(14))}, 1).live());
+  EXPECT_TRUE(restart(core).fallback_active());
+  const msg::Summary back = restart_having_last_flown(*next_core, seconds_ago(301));
+  EXPECT_FALSE(back.fallback_active());
+  EXPECT_EQ(back.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_TRUE(note().contains("it last flew over 5 min ago")) << note();
+}
+
+TEST_F(RestartTest, WaitsWhenTheClockWentBackWhileTheComputerWasOff) {
+  fly();
+  Sighting ahead = seconds_ago(-3600);
+  ahead.boot_id = "another";
+  const msg::Summary back = restart_having_last_flown(core, ahead);
+  EXPECT_EQ(back.state(), msg::MISSION_STATE_IDLE);
+  EXPECT_FALSE(back.fallback_active());
+  EXPECT_EQ(note(),
+            "a restart of the Core interrupted mission 'route': how long ago cannot be known, as "
+            "the clock of this computer stood still or went back while it was off. The Core stays "
+            "idle. Start a mission to fly again");
 }
 
 TEST_F(RestartTest, CountsTheRestartsOfEachMissionByItself) {
