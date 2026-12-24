@@ -149,6 +149,36 @@ class ModemTest(unittest.TestCase):
         self.assertGreater(len(scout.heard), 3)
         self.assertEqual(said.getvalue().count("answers its turn to speak too late"), 1)
 
+    def test_only_the_core_whose_turn_it_is_speaks_and_only_once(self):
+        flight, scout, uuv = self.sea(scout=[0, 0, 0], uuv=[0, 30, 5])
+        uuv.is_silent = True
+        flight.run(1)
+        stranger = flight.core()
+        self.addCleanup(stranger.close)
+        modems = flight.link.modems
+        speak = flight.ocean.each_tick
+
+        def all_speak():
+            speak()
+            stranger.send(f"v4 {modems.speaker} modem {modems.turn} {b'stranger'.hex()}".encode())
+            scout.say(f"{modems.turn} {b'again'.hex()}")
+
+        flight.ocean.each_tick = all_speak
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            flight.run(40)
+        self.assertIn("before it greets", said.getvalue())
+        self.assertGreater(len(uuv.heard_from("scout")), 3)
+        self.assertEqual(len(uuv.heard), len(uuv.heard_from("scout")))
+        self.assertEqual(scout.heard, [])
+
+    def test_a_frame_that_the_ocean_loses_is_not_heard(self):
+        flight, _, uuv = self.sea(scout=[0, 0, 0], uuv=[0, 30, 5])
+        flight.ocean.send_acoustic_message = lambda *_: None
+        flight.run(20)
+        self.assertGreater(len(uuv.asked), 1)
+        self.assertEqual(uuv.heard, [])
+
     def test_a_core_that_starts_again_gets_its_modem_back_and_a_second_one_does_not(self):
         flight, _, uuv = self.sea(scout=[0, 0, 0], uuv=[0, 30, 5])
         flight.run(20)
