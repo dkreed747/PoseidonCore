@@ -45,6 +45,10 @@ class FakeOcean:
         self.kinds = {agent["agent_name"]: agent["agent_type"] for agent in scenario["agents"]}
         self.currents = {}
         self.actions = {}
+        self.beacons = [agent["agent_name"] for agent in scenario["agents"]
+                        if any(each["sensor_type"] == "AcousticBeaconSensor"
+                               for each in agent["sensors"])]
+        self.sound = {}
         self.time = 0.0
         self.left = seconds * bridge.TICKS
         self.each_tick = lambda: None
@@ -63,6 +67,21 @@ class FakeOcean:
             assert len(action) == 8 and all(abs(each) <= HoveringAUV.MAX_THRUST for each in action)
         self.actions[name] = action
 
+    def send_acoustic_message(self, source, to, kind, data):
+        if source in self.sound:
+            return
+        way = math.dist(*(self.bodies[self.beacons[each]][:3] for each in (source, to)))
+        self.sound[source] = [math.ceil(way / 1500 * bridge.TICKS) + 1, self.beacons[to],
+                              [kind, source, data]]
+        if len(self.sound) > 1:
+            self.sound.clear()
+
+    def listen(self, sensors):
+        for source, sound in [*self.sound.items()]:
+            sound[0] -= 1
+            if sound[0] == 0:
+                _, to, sensors[to]["AcousticBeaconSensor"] = self.sound.pop(source)
+
     def tick(self):
         self.left -= 1
         if self.left < 0:
@@ -78,6 +97,7 @@ class FakeOcean:
                              [0, 0, 0, vx, vy, vz, x, y, z, 0, 0, 0, 0, 0, rate, 0,
                               math.degrees(pitch),
                               math.degrees(math.remainder(yaw, math.tau))]}
+        self.listen(sensors)
         return sensors if len(sensors) > 1 else next(iter(sensors.values()))
 
     def hover(self, body, force, current):
@@ -147,7 +167,7 @@ class Flight:
 
     def __init__(self, world):
         self.world = world
-        self.link = bridge.Link(bridge.vehicles_of(world), 0)
+        self.link = bridge.Link(bridge.vehicles_of(world), 0, modem=world.get("modem"))
         self.ocean = FakeOcean(bridge.scenario_of(world))
         for vehicle in self.link.vehicles.values():
             vehicle.clock = lambda: self.ocean.time
@@ -829,6 +849,7 @@ class BridgeTest(unittest.TestCase):
                              ({"current": [0.5, 0.5], "vehicles": {
                                  "usv1": {"start": [0, 0, 0], "kind": "SurfaceVessel"}}},
                               "usv1: a SurfaceVessel .* at most 0.7 m/s"),
+                             ({"modem": {}}, "needs a second vehicle"),
                              ({"vehicles": {}}, "no vehicle"),
                              ({"vehicles": {"auv 0": {"start": [0, 0, 3]}}}, "'auv 0'"),
                              ({"vehicles": {"a": {}}}, "a needs 'start'"),
@@ -848,6 +869,18 @@ class BridgeTest(unittest.TestCase):
                               "a: 'payload_w' must not be negative")):
             with self.subTest(change), self.assertRaisesRegex(SystemExit, said):
                 bridge.check({**good, **change})
+
+    def test_names_what_is_wrong_with_a_modem(self):
+        good = {**world_of(auv0={"start": [0, 0, 3]}, auv1={"start": [9, 0, 3]}), "port": 7500}
+        for modem in {}, {"frame": 200, "rate": 5400.5, "range": 300}:
+            bridge.check({**good, "modem": modem})
+        for modem, said in (([], "only these"), ({"loss": 0}, "only these"),
+                            ({"range": "1 km"}, "must be a number"),
+                            ({"frame": 31}, "32 to 200"), ({"frame": 201}, "32 to 200"),
+                            ({"frame": 64.0}, "whole number"), ({"rate": 0.5}, "at least 1 bit/s"),
+                            ({"range": 0}, "'range' must be more than 0")):
+            with self.subTest(modem), self.assertRaisesRegex(SystemExit, said):
+                bridge.check({**good, "modem": modem})
 
     def test_names_what_is_wrong_with_a_target(self):
         target = {"center": [0, 0], "radius": 100}

@@ -28,7 +28,7 @@ if(TARGET GTest::gtest_main)
   gtest_discover_tests(holoocean_tests)
 
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  add_test(NAME holoocean_bridge COMMAND Python3::Interpreter -B -m unittest -v bridge_test
+  add_test(NAME holoocean_bridge COMMAND Python3::Interpreter -B -m unittest -v bridge_test modem_test
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 
   if(EXISTS ${CMAKE_SOURCE_DIR}/deploy)
