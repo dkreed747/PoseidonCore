@@ -154,7 +154,7 @@ void Trees::save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply,
   try {
     const auto drop_edits = [this, flying](const Revision& saved) {
       if (const std::uint32_t known = library_id(saved); known != flying) {
-        drafts_.erase(known);
+        drop(known);
       }
     };
     if (const auto tree = library_->save(request.file(), drop_edits)) {
@@ -183,7 +183,7 @@ void Trees::erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& r
     const auto drop_edits = [this, name] {
       for (std::size_t tree = 0; tree < saved_.size(); ++tree) {
         if (saved_[tree].tree.name == name) {
-          drafts_.erase(static_cast<std::uint32_t>(tree + 1));
+          drop(static_cast<std::uint32_t>(tree + 1));
         }
       }
     };
@@ -441,6 +441,9 @@ std::expected<Tree, std::vector<std::string>> Trees::fly(const Draft& mission,
 }
 
 std::expected<std::uint32_t, std::string> Trees::take_up(const Mission& left) {
+  if (left.edits && left.hash.empty()) {
+    return std::unexpected{"its edits could not be saved"};
+  }
   try {
     const Revision flew{.name = left.name, .hash = left.hash};
     const Revision saved{.name = left.name,
@@ -490,7 +493,18 @@ std::expected<Start, std::string> Trees::interrupted(
   }
 }
 
+void Trees::drop(std::uint32_t library_id) {
+  if (const auto dropped = drafts_.extract(library_id); !dropped.empty()) {
+    library_->drop_edits(dropped.mapped().hash);
+  }
+}
+
 void Trees::keep(std::uint32_t library_id, Draft draft) {
+  if (draft.edits) {
+    library_->take_edits(draft.hash);
+  } else {
+    drop(library_id);
+  }
   saved_[library_id - 1].last = draft.revision;
   drafts_[library_id] = std::move(draft);
 }

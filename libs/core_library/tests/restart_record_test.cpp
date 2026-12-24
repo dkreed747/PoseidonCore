@@ -156,6 +156,28 @@ TEST_F(EditedRecordTest, NamesNoRevisionWhileTheEditsCannotBeSavedAndThenDoes) {
   EXPECT_TRUE(std::filesystem::exists(kept()));
 }
 
+TEST_F(EditedRecordTest, NamesTheSavedMissionOnceTheEditsAreDropped) {
+  Mission idle = flown.front();
+  idle.restarts = SavedState::kLeftIdle;
+  Mission saved = idle;
+  saved.hash = edits->saved_hash;
+  saved.edits = nullptr;
+  SavedState record{folder};
+  const auto on_record = [&] {
+    record.keep(idle, 0);
+    record.settle(1min);
+    return found();
+  };
+  EXPECT_EQ(on_record().hash, hash);
+  record.drop_edits(sha256("another"));
+  EXPECT_EQ(on_record().hash, hash);
+  record.drop_edits(hash);
+  EXPECT_EQ(on_record(), saved);
+  EXPECT_EQ(on_record(), saved);
+  record.take_edits(hash);
+  EXPECT_EQ(on_record().hash, hash);
+}
+
 TEST_F(EditedRecordTest, TheRecordFromBeforeTheEditStandsUntilTheEditsAreSaved) {
   const Mission before{.phase = Phase::Mission, .name = "route", .hash = edits->saved_hash};
   SavedState record{folder};

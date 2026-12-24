@@ -46,6 +46,8 @@ class SavedState {
   [[nodiscard]] std::expected<Progress, std::string> interrupted_progress() const;
   [[nodiscard]] std::expected<std::int64_t, std::string> interrupted_seconds_ago() const;
   void keep(Mission flying, double uptime, std::shared_ptr<const Progress> progress = nullptr);
+  void drop_edits(const std::string& hash);
+  void take_edits(const std::string& hash);
   [[nodiscard]] std::uint64_t next_start() const;
   void count_start(std::uint64_t start);
   bool settle(Seconds patience);
@@ -119,6 +121,7 @@ class SavedState {
       std::unexpected{"no mission was interrupted"};
   std::expected<Sighting, std::string> last_seen_ =
       std::unexpected{"the record does not say when it last flew"};
+  std::set<std::string> dropped_edits_;
   Mission kept_mission_;
   double noted_at_ = 0;
   std::shared_ptr<const Progress> kept_progress_;

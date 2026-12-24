@@ -482,6 +482,18 @@ void MissionLibrary::begin_request() {
   }
 }
 
+void MissionLibrary::drop_edits(const std::string& hash) {
+  if (saved_ != nullptr) {
+    saved_->drop_edits(hash);
+  }
+}
+
+void MissionLibrary::take_edits(const std::string& hash) {
+  if (saved_ != nullptr) {
+    saved_->take_edits(hash);
+  }
+}
+
 SavedState::Changing MissionLibrary::changing() const {
   return saved_ == nullptr ? SavedState::Changing{} : saved_->changing();
 }

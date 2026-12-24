@@ -69,6 +69,7 @@ class Trees {
   std::optional<Draft> draft(std::uint32_t wanted, msg::ReplyHeader& refusal) const;
 
  private:
+  void drop(std::uint32_t library_id);
   std::uint32_t library_id(const Revision& tree);
   [[nodiscard]] std::expected<Draft, std::vector<std::string>> as_saved(const Revision& tree) const;
   void show(msg::SavedTree& listed, const Revision& tree);

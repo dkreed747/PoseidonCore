@@ -167,6 +167,16 @@ std::expected<std::int64_t, std::string> SavedState::interrupted_seconds_ago() c
       [](const Sighting& seen) { return seen.seconds_until(Sighting::now()); });
 }
 
+void SavedState::drop_edits(const std::string& hash) {
+  const std::scoped_lock lock{mutex_};
+  dropped_edits_.insert(hash);
+}
+
+void SavedState::take_edits(const std::string& hash) {
+  const std::scoped_lock lock{mutex_};
+  dropped_edits_.erase(hash);
+}
+
 std::uint64_t SavedState::next_start() const {
   std::uint64_t last = 0;
   std::ifstream{starts_.file} >> last;
@@ -180,6 +190,15 @@ void SavedState::count_start(std::uint64_t start) {
 void SavedState::keep(Mission flying, double uptime, std::shared_ptr<const Progress> progress) {
   if (uptime > kSteadySeconds && flying.restarts != kLeftIdle) {
     flying.restarts = 0;
+  }
+  {
+    const std::scoped_lock lock{mutex_};
+    if (flying.edits && dropped_edits_.contains(flying.hash)) {
+      flying.hash = flying.edits->saved_hash;
+      flying.edits.reset();
+    } else {
+      dropped_edits_.clear();
+    }
   }
   const bool flies = !flying.name.empty() && flying.restarts != kLeftIdle;
   const bool up_to_date = !flies || uptime - noted_at_ < Sighting::kNotedEverySeconds;

@@ -280,6 +280,39 @@ TEST_F(InterruptedTest, DoesNotFlyTheMissionFromBeforeTheEditsWhenTheyAreGone) {
   EXPECT_TRUE(start.error_or("").contains("it is not saved here")) << start.error_or("it flies");
 }
 
+TEST_F(InterruptedTest, TheRecordNamesNoEditsThatWereDroppedWhileTheCoreWasIdle) {
+  const api::Trees::Edit edit = edit_in_flight();
+  trees.keep(mission, edit.draft);
+  const auto on_record = [&] { return left_by(edit).hash; };
+  EXPECT_EQ(on_record(), edit.tree.hash);
+  flown = 0;
+  trees.keep(mission, change({"3"}, 0, "").value_or(api::Trees::Edit{}).draft);
+  EXPECT_EQ(on_record(), edit.tree.edits->saved_hash);
+  trees.keep(mission, edit.draft);
+  EXPECT_EQ(on_record(), edit.tree.hash);
+  save(0);
+  EXPECT_EQ(on_record(), edit.tree.edits->saved_hash);
+  trees.keep(mission, edit.draft);
+  EXPECT_EQ(on_record(), edit.tree.hash);
+  erase("route");
+  EXPECT_EQ(on_record(), edit.tree.edits->saved_hash);
+}
+
+TEST_F(InterruptedTest, DoesNotTakeAHandWrittenFileThatIsNotSavedForTheEdits) {
+  Mission left = left_by(edit_in_flight());
+  left.hash.clear();
+  SavedState again{folder};
+  TreeDef broken;
+  broken.name = "route";
+  broken.root.type = "NoSuchNode";
+  MissionLibrary files{registry, {{"route", broken}}, &again};
+  api::Trees next{registry, files};
+  ASSERT_EQ(files.list().front(), (Revision{.name = "route", .hash = ""}));
+  EXPECT_FALSE(next.take_up(left));
+  msg::ReplyHeader refusal;
+  EXPECT_EQ(next.draft(2, refusal).value_or(api::Draft{}).hash, left.edits->saved_hash);
+}
+
 TEST_F(InterruptedTest, ACleanUpKeepsTheEditsThatARestartInterruptedAndNoOlderOnes) {
   const api::Trees::Edit first = edit_in_flight();
   left_by(first);

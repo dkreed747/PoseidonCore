@@ -26,6 +26,7 @@
 #include <variant>
 #include <vector>
 
+#include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/sighting.hpp"
 #include "poseidon/triton/client.hpp"
 
@@ -1546,6 +1547,26 @@ TEST_F(RestartTest, FliesTheFallbackTreeWhenTheEditsCouldNotBeSaved) {
             "could not be saved, and the fallback tree took over. A start flies it without its "
             "edits");
   EXPECT_EQ(recorded(), "0 route edited " + newest("route").substr(6) + " fallback");
+}
+
+TEST_F(RestartTest, EditsThatASaveDroppedStayGoneAfterTheNextRestart) {
+  const std::uint32_t route = library_id("route");
+  fly();
+  EXPECT_TRUE(edit(route, {set("3", target(400))}, 1).live());
+  restart_having_last_flown(core, seconds_ago(47 * 60));
+  EXPECT_EQ(tree(route).first, 2);
+  EXPECT_EQ(control(client).header().code(), msg::RESULT_CODE_OK);
+  msg::GetSavedTreeRequest file;
+  file.set_hash(poseidon::from_hex(newest("route").substr(6)));
+  msg::SaveTreeRequest same;
+  same.set_file(ask<msg::GetSavedTreeReply>("library/get", file).file());
+  EXPECT_EQ(ask<msg::SaveTreeReply>("library/save", same).header().code(), msg::RESULT_CODE_OK);
+  EXPECT_EQ(tree(route).first, 1);
+  state_where([](const msg::Summary&) { return !recorded().contains("edited"); });
+  EXPECT_EQ(recorded(), "4 " + newest("route"));
+  restart(*next_core);
+  EXPECT_EQ(note(), kStillIdle);
+  EXPECT_EQ(tree(route).first, 1);
 }
 
 TEST_F(RestartTest, SaysWhileItWaitsIfAStartFliesTheEdits) {
