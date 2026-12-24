@@ -35,3 +35,15 @@ test("a long track keeps its start and its end, with fewer points between them",
   expect(leg![0]).toEqual([0, 50]);
   expect(leg!.at(-1)).toEqual([100, 50]);
 });
+
+test("a track of very many short lines loses the oldest of them", () => {
+  const track = new Track();
+  for (let i = 0; i < 20_000; ++i) {
+    track.cut();
+    drive(track, [i / 1000, 50], [i / 1000, 51]);
+  }
+  expect(track.points).toBe(track.legs.flat().length);
+  expect(track.points).toBeLessThanOrEqual(7200);
+  expect(track.legs.length).toBeGreaterThan(2000);
+  expect(track.legs.at(-1)).toEqual([[19.999, 50], [19.999, 51]]);
+});

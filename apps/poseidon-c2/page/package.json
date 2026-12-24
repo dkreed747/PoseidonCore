@@ -26,7 +26,7 @@
     "generate": "mkdir -p src/generated && protoc -I ../../../libs/triton/proto --plugin=protoc-gen-es=node_modules/.bin/protoc-gen-es --es_out=src/generated --es_opt=target=ts poseidon/triton/v1/triton.proto",
     "check": "tsc --noEmit && vitest run",
     "build": "vite build && npm run licenses",
-    "licenses": "find $(npm ls --omit=dev --all --parseable | tail -n +2) -maxdepth 1 \\( -iname 'licen[sc]e*' -o -path '*/murmurhash-js/README.md' \\) -exec tail -n +1 {} + >> dist/licenses.md",
+    "licenses": "find $(npm ls --omit=dev --all --parseable | tail -n +2) -maxdepth 1 \\( -iname 'licen[sc]e*' -o -path '*/murmurhash-js/README.md' -o -path '*/@bufbuild/protobuf/package.json' \\) -exec tail -n +1 {} + > dist/licenses.md",
     "dev": "vite build --watch"
   }
 }

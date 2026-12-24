@@ -14,6 +14,7 @@ setWorkerUrl(workerUrl);
 
 const nearZoom = 16;
 const flightMs = 2500;
+const oldAfterMs = 3000;
 const shoreTolerancePx = 1;
 const night = matchMedia("(prefers-color-scheme: dark)");
 const colors = () =>
@@ -80,10 +81,11 @@ class Mark {
   }
 
   show(place: Place, chosen: boolean) {
-    const { id, name, silent, track } = this.robot;
-    const old = silent || track.lost;
+    const { id, name, track } = this.robot;
+    const ageMs = performance.now() - track.placedAt;
+    const old = ageMs > oldAfterMs;
     this.marker.setLngLat(place);
-    this.button.textContent = (name || id.slice(0, 8)) + (old ? `, ${age(performance.now() - track.placedAt)} ago` : "");
+    this.button.textContent = (name || id.slice(0, 8)) + (old ? `, ${age(ageMs)} ago` : "");
     this.button.ariaPressed = String(chosen);
     this.button.classList.toggle("old", old);
     if (this.drawn === track.changes) return;
@@ -98,14 +100,13 @@ export function MapView(props: { robots: Robot[]; choice: Choice; choose: (choic
   const [chart, setChart] = useState<Chart>();
   const [marks] = useState(() => new Map<string, Mark>());
   const shown = useRef<Choice>(undefined);
-  const [failure, setFailure] = useState<unknown>();
-  if (failure) throw failure;
+  const [hasCoast, setHasCoast] = useState(true);
 
   useEffect(() => {
     const opened = open(container.current!);
     opened.once("load", () => {
       setChart(opened);
-      drawCoast(opened).catch(setFailure);
+      drawCoast(opened).catch(() => setHasCoast(false));
     });
     const recolor = () => {
       const { sea, land, shore } = colors();
@@ -148,7 +149,11 @@ export function MapView(props: { robots: Robot[]; choice: Choice; choose: (choic
       <div ref={container} />
       <p>
         {chosen?.summary && !chosen.track.place && <strong>{chosen.name || chosen.id} has given no position. </strong>}
-        The coast is rough, and small islands are missing (Natural Earth, 1:10 million). Not for navigation.
+        {hasCoast ? (
+          "The coast is rough, and small islands are missing (Natural Earth, 1:10 million). Not for navigation."
+        ) : (
+          <strong>The coast could not be loaded: no land is shown.</strong>
+        )}
       </p>
     </section>
   );
