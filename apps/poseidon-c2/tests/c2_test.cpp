@@ -9,6 +9,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <ctime>
 #include <latch>
 #include <list>
 #include <memory>
@@ -25,6 +26,7 @@ using namespace std::chrono_literals;
 constexpr const char* kRobot = "poseidon/5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50/v1/";
 constexpr const char* kSecond = "poseidon/6b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50/v1/";
 constexpr const char* kNoRobot = "poseidon/00000000-0000-0000-0000-000000000000/v1/";
+constexpr time_t kLookUpInThisThread = 0;
 
 struct Process {
   Process(const char* zenoh, std::string program, std::string argument) {
@@ -50,6 +52,7 @@ struct Process {
 struct C2Test : testing::Test {
   static httplib::Client browser() {
     httplib::Client client{"127.0.0.1", 18600};
+    client.set_connection_timeout(kLookUpInThisThread, std::chrono::microseconds{20s}.count());
     client.set_read_timeout(20s);
     return client;
   }
@@ -190,7 +193,7 @@ TEST_F(C2Test, AnswersNoPageButItsOwn) {
 }
 
 TEST_F(C2Test, TakesNoRequestOutOfTheBodyOfARefusedOne) {
-  httplib::Client page{"127.0.0.1", 18600};
+  httplib::Client page = browser();
   page.set_keep_alive(true);
   const httplib::Headers elsewhere{{"Origin", "http://elsewhere.example"}};
   const auto refused = page.Post("/" + std::string{kRobot} + "execution/stop", elsewhere,
