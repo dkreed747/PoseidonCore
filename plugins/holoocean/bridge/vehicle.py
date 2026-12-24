@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 SILENCE_SECONDS = 1.0
 RADIO_DEPTH = 1.0
-SURFACE = 0.4
+SHALLOWEST_DEPTH = 0.4
 
 
 def clamp(value, most):
@@ -110,7 +110,7 @@ class Vehicle:
         depth = wanted.depth if math.isfinite(wanted.depth) else 0.0
         aim = Setpoints(yaw=wanted.yaw if steered else self.yaw,
                         speed=max(speed, self.MIN_SPEED) if speed > 0 else 0.0,
-                        depth=max(depth, SURFACE))
+                        depth=max(depth, SHALLOWEST_DEPTH))
 
         ahead = ((state.v_north - self.current[0]) * math.cos(state.yaw)
                  + (state.v_east - self.current[1]) * math.sin(state.yaw))
@@ -133,7 +133,7 @@ class Vehicle:
         water = [flow - over_ground for flow, over_ground in zip(self.current, velocity)]
         through = self.DRAG * math.hypot(*water)
         push = [self.DAMPING * flow + through * each for flow, each in zip(self.current, water)]
-        lift = self.BUOYANCY * min(1.0, max(0.0, state.depth - SURFACE))
+        lift = self.BUOYANCY * min(1.0, max(0.0, state.depth - SHALLOWEST_DEPTH))
         size = math.sqrt(self.DRAG * math.hypot(*push, lift))
         north, east = (over_ground + (each / size if size else 0.0)
                        for over_ground, each in zip(velocity, push))
@@ -155,14 +155,14 @@ class HoveringAUV(Vehicle):
     TURN_LIMIT = 0.35
     TURN_GAIN = 86.0
     TURN_DAMPING = 69.0
-    DIVE_GAIN = 0.5
+    DIVE_RATE_PER_METRE = 0.5
     DIVE_RATE = 0.4
     HEAVE_GAIN = 400.0
 
     def drive(self, state, aim, ahead, _step):
         turn = clamp(math.remainder(aim.yaw - state.yaw, math.tau), self.TURN_LIMIT)
         torque = self.TURN_GAIN * turn - self.TURN_DAMPING * state.yaw_rate
-        dive = clamp(self.DIVE_GAIN * (aim.depth - state.depth), self.DIVE_RATE)
+        dive = clamp(self.DIVE_RATE_PER_METRE * (aim.depth - state.depth), self.DIVE_RATE)
         return self.thrusters(self.surge(aim.speed, ahead), torque,
                               self.HEAVE_GAIN * (dive - state.v_down))
 
@@ -192,13 +192,13 @@ class TorpedoAUV(Vehicle):
     MAX_THRUST = 100.0
     MAX_FIN = math.radians(30)
     SPEED_GAIN = 100.0
-    TURN_GAIN = 3.0
+    RUDDER_PER_RADIAN = 3.0
     PITCH_LIMIT = math.radians(20)
     PITCH_PER_METRE = math.radians(7)
     TRIM_RATE = math.radians(0.2)
     TRIM_NEAR = 2.0
     TRIM_LIMIT = math.radians(15)
-    PITCH_GAIN = 4.0
+    FIN_PER_RADIAN = 4.0
 
     def __init__(self, *args, **settings):
         super().__init__(*args, **settings)
@@ -208,13 +208,13 @@ class TorpedoAUV(Vehicle):
         if aim.speed == 0:
             return list(self.OFF)
         turn = math.remainder(aim.yaw - state.yaw, math.tau)
-        rudder = clamp(self.TURN_GAIN * turn, self.MAX_FIN)
+        rudder = clamp(self.RUDDER_PER_RADIAN * turn, self.MAX_FIN)
         climb = state.depth - aim.depth
         if abs(climb) < self.TRIM_NEAR:
             self.trim = clamp(self.trim + self.TRIM_RATE * climb * step, self.TRIM_LIMIT)
         sink = self.BUOYANCY / (self.DAMPING * aim.speed)
         nose = clamp(self.PITCH_PER_METRE * climb + self.trim - sink, self.PITCH_LIMIT)
-        up = clamp(self.PITCH_GAIN * (nose - state.pitch), self.MAX_FIN)
+        up = clamp(self.FIN_PER_RADIAN * (nose - state.pitch), self.MAX_FIN)
         fins = [math.degrees(each) for each in (up, rudder, -up, -rudder)]
         return [*fins, clamp(self.surge(aim.speed, ahead), self.MAX_THRUST)]
 

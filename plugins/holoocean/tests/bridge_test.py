@@ -764,6 +764,15 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(said.getvalue().count("not a command"), 1)
         self.assertIn("no vehicle 'auv9' here, only auv0", said.getvalue())
 
+    def test_reads_on_after_an_error_that_windows_raises_for_a_long_datagram_or_a_core_that_left(self):
+        link = bridge.Link({"auv0": HoveringAUV()}, 0)
+        self.addCleanup(link.socket.close)
+        good = (b"v4 auv0 1.5 1 5 0", ("127.0.0.1", 1))
+        with unittest.mock.patch.object(link, "socket") as windows:
+            windows.recvfrom.side_effect = [OSError, ConnectionResetError, good, BlockingIOError]
+            link.receive()
+        self.assertEqual(link.vehicles["auv0"].setpoints.yaw, 1.5)
+
     def test_refuses_a_core_that_knows_a_depth_where_its_vehicle_has_none_or_the_reverse(self):
         for kind, start, known, advice in (("SurfaceVessel", 0, "0", "plugins: surface }' in its platform file"),
                                            ("TorpedoAUV", 3, "-", "must not say 'plugins: surface'")):
