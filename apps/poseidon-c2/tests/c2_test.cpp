@@ -14,6 +14,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include "poseidon/triton/v1/triton.pb.h"
 
@@ -22,6 +23,7 @@ namespace msg = poseidon::triton::v1;
 using namespace std::chrono_literals;
 
 constexpr const char* kRobot = "poseidon/5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50/v1/";
+constexpr const char* kSecond = "poseidon/6b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50/v1/";
 constexpr const char* kNoRobot = "poseidon/00000000-0000-0000-0000-000000000000/v1/";
 
 struct Process {
@@ -36,10 +38,12 @@ struct Process {
   Process& operator=(Process&&) = delete;
   ~Process() {
     if (pid > 0) {
-      kill(pid, SIGTERM);
+      kill(pid, frozen ? SIGKILL : SIGTERM);
       waitpid(pid, nullptr, 0);
     }
   }
+  void freeze() { frozen = kill(pid, SIGSTOP) == 0; }
+  bool frozen = false;
   pid_t pid = 0;
 };
 
@@ -70,11 +74,14 @@ struct C2Test : testing::Test {
     setenv("POSEIDON_C2_PAGE", SITE "/page", 1);
     core = std::make_unique<Process>(SITE "/core.json5", CORE, SITE "/platform.yaml");
     station = std::make_unique<Process>(SITE "/station.json5", C2, "127.0.0.1:18600");
+    await(kRobot);
+  }
+  static void await(const std::string& robot) {
     const auto late = std::chrono::steady_clock::now() + 20s;
     for (int status = 0; status != 200;) {
       ASSERT_LT(std::chrono::steady_clock::now(), late);
       std::this_thread::sleep_for(50ms);
-      const auto answer = post(std::string{kRobot} + "catalog/identity");
+      const auto answer = post(robot + "catalog/identity");
       status = answer ? answer->status : 0;
     }
   }
@@ -102,7 +109,7 @@ TEST_F(C2Test, SaysWhenTheRobotDoesNotAnswer) {
 }
 
 TEST_F(C2Test, WaitsForASlowRobotAsLongAsThePageAsks) {
-  kill(core->pid, SIGSTOP);
+  core->freeze();
   for (const auto wait : {1s, 3s}) {
     const auto asked = std::chrono::steady_clock::now();
     const auto answer = post(std::string{kRobot} + "catalog/identity", {},
@@ -112,7 +119,52 @@ TEST_F(C2Test, WaitsForASlowRobotAsLongAsThePageAsks) {
     EXPECT_GT(waited, wait - 100ms);
     EXPECT_LT(waited, wait + 1s);
   }
-  kill(core->pid, SIGCONT);
+}
+
+TEST_F(C2Test, AnswersForOneRobotWhileAnotherHangs) {
+  Process second{SITE "/second.json5", CORE, SITE "/second.yaml"};
+  await(kSecond);
+  second.freeze();
+  const auto asked = std::chrono::steady_clock::now();
+  EXPECT_EQ(post(std::string{kRobot} + "execution/stop")->status, 200);
+  EXPECT_LT(std::chrono::steady_clock::now() - asked, 1s);
+}
+
+TEST_F(C2Test, RefusesAPageTooManyAndStillStops) {
+  std::latch open{32};
+  std::atomic<bool> enough = false;
+  std::list<std::jthread> pages;
+  for (int i = 0; i < 32; ++i) {
+    pages.emplace_back([&] {
+      browser().Get("/status", [&, first = true](const char*, std::size_t) mutable {
+        if (std::exchange(first, false)) {
+          open.count_down();
+        }
+        return !enough;
+      });
+    });
+  }
+  open.wait();
+  EXPECT_EQ(browser().Get("/status")->status, 503);
+  EXPECT_EQ(post(std::string{kRobot} + "execution/stop")->status, 200);
+  enough = true;
+  pages.clear();
+  int status = 503;
+  for (int tries = 0; status == 503 && tries < 50; ++tries) {
+    std::this_thread::sleep_for(100ms);
+    browser().Get(
+        "/status",
+        [&status](const httplib::Response& page) {
+          status = page.status;
+          return false;
+        },
+        [](const char*, std::size_t) { return false; });
+  }
+  EXPECT_EQ(status, 200);
+}
+
+TEST_F(C2Test, LeavesAPortThatAnotherStationHas) {
+  EXPECT_EQ(std::system("timeout 20 " C2 " 127.0.0.1:18600 2>&1 | grep 'cannot listen on'"), 0);
 }
 
 TEST_F(C2Test, TellsARefusalFromAnAnswer) {

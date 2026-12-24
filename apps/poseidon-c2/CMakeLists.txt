@@ -10,9 +10,13 @@ set(zenoh "scouting: { multicast: { enabled: false } }")
 file(WRITE ${site}/core.json5
   "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17460'] } }\n")
 file(WRITE ${site}/station.json5
-  "{ mode: 'peer', ${zenoh}, listen: { endpoints: [] }, connect: { endpoints: ['tcp/127.0.0.1:17460'] } }\n")
+  "{ mode: 'peer', ${zenoh}, listen: { endpoints: [] }, connect: { endpoints: ['tcp/127.0.0.1:17460', 'tcp/127.0.0.1:17461'] } }\n")
 file(WRITE ${site}/platform.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml }\n")
+file(WRITE ${site}/second.json5
+  "{ mode: 'router', ${zenoh}, listen: { endpoints: ['tcp/127.0.0.1:17461'] } }\n")
+file(WRITE ${site}/second.yaml
+  "core: { id: 6b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv2 }\n")
 file(WRITE ${site}/authority.yaml
   "lease_seconds: 600\nprincipals: [{ name: station-a, role: operator }]\n")
 file(WRITE ${site}/trees/far.yaml

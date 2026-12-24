@@ -1,4 +1,5 @@
 #include <httplib.h>
+#include <sys/socket.h>
 
 #include <chrono>
 #include <cstddef>
@@ -11,8 +12,10 @@
 #include <memory>
 #include <optional>
 #include <regex>
+#include <semaphore>
 #include <set>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -28,8 +31,9 @@ using httplib::Response;
 using poseidon::triton::Client;
 
 constexpr std::size_t kConnections = 64;
+constexpr std::ptrdiff_t kPages = 32;
 constexpr std::size_t kWaitingSamples = 4096;
-constexpr std::size_t kLargestMessage = std::size_t{16} << 20U;
+constexpr std::size_t kLargestMessage = (std::size_t{16} << 20U) - 4096;
 
 std::set<std::string> operations() {
   std::set<std::string> keys;
@@ -44,7 +48,7 @@ std::set<std::string> operations() {
 }
 
 bool from_this_page(const Request& request) {
-  static const std::regex kThisMachine{R"((localhost|127\.0\.0\.1|\[::1\])(:\d+)?)"};
+  static const std::regex kThisMachine{R"((localhost|127\.0\.0\.1)(:\d+)?)"};
   const std::string host = request.get_header_value("Host");
   return std::regex_match(host, kThisMachine) &&
          (!request.has_header("Origin") || request.get_header_value("Origin") == "http://" + host);
@@ -86,6 +90,12 @@ std::string event(const zenoh::Sample& sample) {
 }
 
 void follow(const Client& client, Response& response) {
+  static std::counting_semaphore<kPages> free{kPages};
+  if (!free.try_acquire()) {
+    response.status = httplib::ServiceUnavailable_503;
+    response.set_content("too many pages are open", "text/plain");
+    return;
+  }
   const auto feed =
       std::make_shared<zenoh::Subscriber<zenoh::channels::RingHandler<zenoh::Sample>>>(
           client.session().declare_subscriber(zenoh::KeyExpr{"poseidon/*/v1/status/*"},
@@ -108,7 +118,8 @@ void follow(const Client& client, Response& response) {
         quiet_since = now;
         text += text.empty() ? ":\n\n" : "";
         return sink.write(text.data(), text.size());
-      });
+      },
+      [](bool /*sent*/) { free.release(); });
 }
 
 std::string page() {
@@ -127,6 +138,10 @@ int serve(const std::string& address, int port) {
   server.set_keep_alive_max_count(1);
   server.set_payload_max_length(kLargestMessage);
   server.set_tcp_nodelay(true);
+  server.set_socket_options([](socket_t socket) {
+    const int yes = 1;
+    setsockopt(socket, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+  });
   server.set_default_headers(
       {{"Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'"},
        {"X-Content-Type-Options", "nosniff"}});
@@ -162,7 +177,11 @@ int run(std::span<char*> words) {
     std::cerr << "usage: poseidon-c2 [address:port], 127.0.0.1:8600 if left out\n";
     return 2;
   }
-  return serve(parts[1], std::stoi(parts[2]));
+  const int port = std::stoi(parts[2]);
+  if (port < 1 || port > 65535) {
+    throw std::runtime_error(std::format("no port {}: they go from 1 to 65535", port));
+  }
+  return serve(parts[1], port);
 }
 
 }  // namespace
