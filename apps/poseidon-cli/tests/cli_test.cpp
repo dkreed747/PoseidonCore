@@ -332,31 +332,37 @@ TEST_F(CliTest, StopsAMissionThatAnotherClientWatches) {
 TEST_F(CliTest, EditsARunningMissionAndHandsControlOver) {
   take();
   EXPECT_EQ(done("tree hop"),
-            "hop revision 1\n1 LocalMoveToWaypoint depth=0.0 target={north: 4.0, east: 0.0}\n");
+            "hop revision 1\n1 LocalMoveToWaypoint level={depth: 0.0, altitude: ~} target={north: "
+            "4.0, east: 0.0}\n");
   EXPECT_EQ(done("start demo"), "auv1: demo started\n");
   EXPECT_EQ(done("set demo 4 'target={north: 30, east: 20}' speed=2"),
             "auv1: demo is at revision 2, live\n"
-            "4 LocalMoveToWaypoint depth=5.0 speed=2.0 target={north: 30.0, east: 20.0}\n");
+            "4 LocalMoveToWaypoint level={depth: 5.0, altitude: ~} speed=2.0 target={north: 30.0, "
+            "east: 20.0}\n");
   const std::string added =
-      done("insert 3 3 end LocalMoveToWaypoint 'target=$nav.position' depth=0");
+      done("insert 3 3 end LocalMoveToWaypoint 'target=$nav.position' 'level={depth: 0}'");
   std::smatch line;
-  ASSERT_TRUE(
-      std::regex_match(added, line,
-                       std::regex{"auv1: demo is at revision 3, live, new node (\\d+)\n"
-                                  "(\\d+) LocalMoveToWaypoint depth=0.0 target=\\$nav.position\n"}))
+  ASSERT_TRUE(std::regex_match(added, line,
+                               std::regex{"auv1: demo is at revision 3, live, new node (\\d+)\n"
+                                          "(\\d+) LocalMoveToWaypoint level=\\{depth: 0.0, "
+                                          "altitude: ~\\} target=\\$nav.position\n"}))
       << added;
   EXPECT_EQ(line[1], line[2]);
   const std::string tree = done("tree demo");
   EXPECT_EQ(tree.find("demo revision 3\n1 Sequence memory=false\n  2 PlatformReady"), 0) << tree;
   EXPECT_NE(
       tree.find(
-          "\n    4 LocalMoveToWaypoint depth=5.0 speed=2.0 target={north: 30.0, east: 20.0}\n"),
+          "\n    4 LocalMoveToWaypoint level={depth: 5.0, altitude: ~} speed=2.0 target={north: "
+          "30.0, east: 20.0}\n"),
       std::string::npos);
-  EXPECT_TRUE(tree.ends_with(" LocalMoveToWaypoint depth=0.0 target=$nav.position\n")) << tree;
+  EXPECT_TRUE(
+      tree.ends_with(" LocalMoveToWaypoint level={depth: 0.0, altitude: ~} target=$nav.position\n"))
+      << tree;
   EXPECT_EQ(done("remove demo " + line.str(1)), "auv1: demo is at revision 4, live\n");
-  EXPECT_EQ(done("set demo 4 speed 'target={north: 70}'"),
-            "auv1: demo is at revision 5, live\n"
-            "4 LocalMoveToWaypoint depth=5.0 target={north: 70.0, east: 20.0}\n");
+  EXPECT_EQ(
+      done("set demo 4 speed 'target={north: 70}'"),
+      "auv1: demo is at revision 5, live\n"
+      "4 LocalMoveToWaypoint level={depth: 5.0, altitude: ~} target={north: 70.0, east: 20.0}\n");
 
   EXPECT_EQ(
       other("take").second.find("poseidon: auv1: refused, permission denied: 'station-a' holds"),
@@ -429,12 +435,21 @@ TEST_F(CliTest, PrintsAMissionThatCannotStartAndTakesItsBadBindingsAway) {
                 .second.find("poseidon: auv1: refused, validation failed: "
                              "node 1 (LocalMoveToWaypoint): port 'target'"),
             0);
-  EXPECT_EQ(done("set slip 1 sped speed 'target={north: 4, east: 0}' depth=0"),
-            "auv1: slip is at revision 2\n1 LocalMoveToWaypoint depth=0.0 target={north: 4.0, "
-            "east: 0.0}\n");
+  EXPECT_EQ(
+      done("set slip 1 sped speed 'target={north: 4, east: 0}' 'level={depth: 0, altitude: ~}'"),
+      "auv1: slip is at revision 2\n1 LocalMoveToWaypoint level={depth: 0.0, altitude: ~} "
+      "target={north: 4.0, "
+      "east: 0.0}\n");
   EXPECT_EQ(done("set slip 1 'speed=$nav.speed' 'radius=~'"),
-            "auv1: slip is at revision 3\n1 LocalMoveToWaypoint depth=0.0 speed=$nav.speed "
+            "auv1: slip is at revision 3\n1 LocalMoveToWaypoint level={depth: 0.0, altitude: ~} "
+            "speed=$nav.speed "
             "target={north: 4.0, east: 0.0}\n");
+  EXPECT_NE(poseidon("set slip 1 'level={altitude: 5}'")
+                .second.find("port 'level' must be a 'depth' or an 'altitude', not both"),
+            std::string::npos);
+  EXPECT_NE(
+      done("set slip 1 'level={altitude: 5, depth: ~}'").find(" level={depth: ~, altitude: 5.0} "),
+      std::string::npos);
 }
 
 TEST_F(CliTest, KeepsEveryRevisionOfAMissionAndStartsAnyOfThem) {
@@ -523,7 +538,9 @@ TEST_F(CliTest, SetsOneOfTwoFieldsThatAreRequired) {
   EXPECT_TRUE(done("types").contains("\n  position marine.GeoPosition2D, required\n"));
   EXPECT_TRUE(done("types").contains(
       "struct marine.GeoPosition2D\n  latitude float, required\n  longitude float, required\n"));
-  done("insert demo 3 end GlobalMoveToWaypoint depth=0 'target={latitude: 41.5, longitude: -71}'");
+  done(
+      "insert demo 3 end GlobalMoveToWaypoint 'level={depth: 0}' 'target={latitude: 41.5, "
+      "longitude: -71}'");
   EXPECT_TRUE(done("set demo 10 'target={latitude: 41.6}'")
                   .ends_with(" target={latitude: 41.6, longitude: -71.0}\n"));
   const auto [code, printed] = poseidon("set demo 10 'target={latitude: 41.7, longitud: 5}'");
@@ -533,7 +550,7 @@ TEST_F(CliTest, SetsOneOfTwoFieldsThatAreRequired) {
 
 TEST_F(CliTest, WatchesASubtreeByNameAndSetsItThroughTheNodeThatUsesIt) {
   take();
-  EXPECT_NE(done("insert demo 3 0 LoiterFor 'center={north: 2}' depth=0 seconds=100")
+  EXPECT_NE(done("insert demo 3 0 LoiterFor 'center={north: 2}' 'level={depth: 0}' seconds=100")
                 .find("new node 10\n10 LoiterFor@"),
             std::string::npos);
   EXPECT_EQ(done("start demo"), "auv1: demo started\n");
@@ -550,7 +567,8 @@ TEST_F(CliTest, WatchesASubtreeByNameAndSetsItThroughTheNodeThatUsesIt) {
             "10, which uses it: `poseidon set demo 10 <port=value>`\n");
   EXPECT_TRUE(done("set demo 10 radius=15").starts_with("auv1: demo is at revision 3, live\n10 "));
   EXPECT_NE(done("tree demo")
-                .find(" 10/3 LocalLoiter center={north: 2.0, east: 0.0} depth=0.0 radius=15.0\n"),
+                .find(" 10/3 LocalLoiter center={north: 2.0, east: 0.0} level={depth: 0.0, "
+                      "altitude: ~} radius=15.0\n"),
             std::string::npos);
   EXPECT_EQ(done("stop"), "auv1: stopped\n");
 }
@@ -670,7 +688,7 @@ TEST_F(CliTest, InsertsOneRevisionOfASubtree) {
   const std::string trees = done("trees");
   std::smatch line;
   ASSERT_TRUE(std::regex_search(trees, line, std::regex{"LoiterFor@[0-9a-f]{6}"})) << trees;
-  const std::string ports = " 'center={north: 2}' depth=0 seconds=1";
+  const std::string ports = " 'center={north: 2}' 'level={depth: 0}' seconds=1";
   EXPECT_TRUE(
       done("insert demo 1 end " + line.str() + ports).starts_with("auv1: demo is at revision 2"));
   EXPECT_NE(done("tree demo").find("LocalLoiter center={north: 2.0,"), std::string::npos);
@@ -730,7 +748,7 @@ tree: Evil
 interface:
   inputs:
     deep: { type: float, default: 1.0, description: "\x1b[2J \x9b2J \xb0 \xdb\nauv1: stopped" }
-root: { type: LocalLoiter, ports: { center: { north: 1, east: 1 }, depth: $deep } }
+root: { type: LocalLoiter, ports: { center: { north: 1, east: 1 }, level: { depth: 1 }, radius: $deep } }
 )";
   done("save " + file);
   const std::string nodes = done("nodes");
@@ -757,7 +775,7 @@ TEST_F(CliTest, ListsWhatANameMeansAndDeletesIt) {
     return std::format(
         "poseidon: 1\ntree: hop\nroot: {{ type: LocalMoveToWaypoint, ports: {{ target: {{ north: "
         "{} }}, "
-        "depth: 0 }} }}\n",
+        "level: {{ depth: 0 }} }} }}\n",
         north);
   };
   std::ofstream{trees + "/hop.yaml"} << hop(4);
@@ -834,7 +852,7 @@ TEST_F(CliTest, StartsNoOlderRevisionOfAFileThatIsNoTree) {
     take();
   };
   const std::string root =
-      ": { type: LocalMoveToWaypoint, ports: { target: { north: 4 }, depth: 0 } }\n";
+      ": { type: LocalMoveToWaypoint, ports: { target: { north: 4 }, level: { depth: 0 } } }\n";
   serve("north.yaml", "poseidon: 1\ntree: hop\nroot" + root);
   const std::string old = done("trees").substr(12, 10);
   serve("north.yaml", "poseidon: 1\ntree: hop\nroots" + root);
@@ -874,9 +892,9 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
       {"set hop 1 speed=-3",
        "poseidon: auv1: refused, validation failed: node 1 (LocalMoveToWaypoint): port "
        "'speed' must be a number above zero"},
-      {"set hop 1 depth=-1",
+      {"set hop 1 'level={depth: -1}'",
        "poseidon: auv1: refused, validation failed: node 1 (LocalMoveToWaypoint): "
-       "port 'depth' must be at or below the surface"},
+       "port 'level' must be a 'depth' of 0 or more"},
       {"set hop 1 'target={north: 1, depth: 5}'",
        "poseidon: auv1: port 'target' holds a field 'depth', not one of marine.LocalPosition2D: "
        "north, "
@@ -900,7 +918,8 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
        "keep. "
        "Write every field of marine.LocalPosition2D: north, east\n"},
       {"set demo 4 'target=$nav.position' && " POSEIDON " set demo 4 'target={north: 4}'",
-       "auv1: demo is at revision 2\n4 LocalMoveToWaypoint depth=5.0 speed=1.5 "
+       "auv1: demo is at revision 2\n4 LocalMoveToWaypoint level={depth: 5.0, altitude: ~} "
+       "speed=1.5 "
        "target=$nav.position\n"
        "poseidon: auv1: port 'target' is bound to $nav.position, so there are no other fields to "
        "keep. "
@@ -912,7 +931,7 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
       {"set hop 9 speed=2", "poseidon: auv1: 'hop' has no node 9. `poseidon tree` has them"},
       {"insert demo 3 end Within 'band={hi: 2}'",
        "poseidon: auv1: port 'band' holds a field 'hi', not one of example.Band: low, high"},
-      {"insert demo 3 end GlobalMoveToWaypoint depth=0 'target={latitude: 41.5}'",
+      {"insert demo 3 end GlobalMoveToWaypoint 'level={depth: 0}' 'target={latitude: 41.5}'",
        "poseidon: auv1: port 'target' field 'longitude' is required"},
       {"insert demo 3 end Within 'band={low: [}'", "poseidon: auv1: port 'band' is no value: "},
       {"insert demo 3 end Whitin value=1",

@@ -1,4 +1,4 @@
 # Drives eight metres north, which takes a few seconds, and stops there.
 poseidon: 1
 tree: hop
-root: { type: LocalMoveToWaypoint, ports: { target: { north: 8, east: 0 }, depth: 0 } }
+root: { type: LocalMoveToWaypoint, ports: { target: { north: 8, east: 0 }, level: { depth: 0 } } }

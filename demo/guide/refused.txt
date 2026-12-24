@@ -1,10 +1,10 @@
 guide/refused.yaml is not valid:
   node 2 (LocalMoveToWayPoint): unknown node type
   node 3 (LocalMoveToWaypoint): port 'target' holds a field 'west', not one of marine.LocalPosition2D: north, east
-  node 4 (LocalMoveToWaypoint): no port 'dept', only: target, yaw, radius, speed, depth, and 8 that default to a key
-  node 4 (LocalMoveToWaypoint): port 'depth' is required
+  node 4 (LocalMoveToWaypoint): no port 'levl', only: target, yaw, radius, speed, level, and 9 that default to a key
+  node 4 (LocalMoveToWaypoint): port 'level' is required
   node 5 (LocalMoveToWaypoint): port 'speed' must be a number above zero
-  node 5 (LocalMoveToWaypoint): port 'depth' holds "3m", not the float wanted
-  node 6 (LocalMoveToWaypoint): port 'depth' needs key 'nav.dept', which nothing declares
+  node 5 (LocalMoveToWaypoint): port 'level' field 'depth' holds "3m", not the float wanted
+  node 6 (LocalMoveToWaypoint): port 'speed' needs key 'nav.sped', which nothing declares
   node 7 (LocalMoveToWaypoint): port 'target' is a marine.LocalPosition2D but key 'nav.depth' is a float
   node 8 (Timeout): wrong number of children: 0

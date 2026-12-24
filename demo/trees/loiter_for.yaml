@@ -4,7 +4,7 @@ tree: LoiterFor
 interface:
   inputs:
     center: { type: marine.LocalPosition2D, description: "The middle of the area, metres north and east" }
-    depth: { type: optional<float>, description: "metres, 0 is the surface. Only a surface vehicle leaves it out" }
+    level: { type: optional<marine.Level>, description: "metres: { depth: 5 }, or { altitude: 5 } above the seabed. Only a surface vehicle leaves it out" }
     radius: { type: float, default: 10, description: "metres" }
     seconds: float
 root:
@@ -14,4 +14,4 @@ root:
       ports: { seconds: $seconds }
       children:
         - type: LocalLoiter
-          ports: { center: $center, depth: $depth, radius: $radius }
+          ports: { center: $center, level: $level, radius: $radius }

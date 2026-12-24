@@ -11,6 +11,6 @@ root:
         - type: StaySilent                  # never ends by itself
           ports: { at_most: 600 }
         - type: LocalMoveToWaypoint
-          ports: { target: { north: 0, east: 40 }, depth: 3 }
+          ports: { target: { north: 0, east: 40 }, level: { depth: 3 } }
     - type: LocalMoveToWaypoint
-      ports: { target: { north: 0, east: 0 }, depth: 3 }
+      ports: { target: { north: 0, east: 0 }, level: { depth: 3 } }

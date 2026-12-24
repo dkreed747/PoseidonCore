@@ -5,7 +5,7 @@ root:
   type: Sequence
   children:
     - type: LocalMoveToWaypoint
-      ports: { target: { north: 10, east: 0 }, depth: 3 }
+      ports: { target: { north: 10, east: 0 }, level: { depth: 3 } }
     - type: Parallel
       ports: { successes: 1, failures: 1 }  # over when one child has ended
       children:
@@ -13,6 +13,6 @@ root:
         - type: Sequence
           children:
             - type: LocalMoveToWaypoint
-              ports: { target: { north: 10, east: 50 }, depth: 3, speed: 1.5 }
+              ports: { target: { north: 10, east: 50 }, level: { depth: 3 }, speed: 1.5 }
             - type: LocalMoveToWaypoint
-              ports: { target: { north: 40, east: 50 }, depth: 3, speed: 1.5 }
+              ports: { target: { north: 40, east: 50 }, level: { depth: 3 }, speed: 1.5 }

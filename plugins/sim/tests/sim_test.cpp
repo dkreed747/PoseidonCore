@@ -75,6 +75,7 @@ TEST_F(SimTest, ReportsEveryProfileKeyFromTheStart) {
   const poseidon::IoManifest& manifest = registry.ios().front();
   sim = manifest.make(world, {{"start", LocalPosition2D{.north = 5, .east = 6}},
                               {"depth", 7},
+                              {"seabed", 30},
                               {"yaw", 1},
                               {"geo_origin", GeoPosition2D{.latitude = 60, .longitude = 5}}});
   for (const poseidon::Key& key : manifest.telemetry) {
@@ -106,6 +107,19 @@ TEST_F(SimTest, SaysWhatItCanDoAndDoesNoMore) {
   run(60);
   EXPECT_DOUBLE_EQ(world.at<double>("nav.speed"), 1.5);
   EXPECT_DOUBLE_EQ(world.depth(), 20);
+}
+
+TEST_F(SimTest, MeasuresItsHeightAboveTheSeabedAndStopsThere) {
+  make({{"seabed", 12.0}, {"depth", 2.0}});
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.altitude"), 10);
+  world.commanded = {{"autopilot.depth", 50.0}};
+  run(60);
+  EXPECT_DOUBLE_EQ(world.depth(), 12);
+  EXPECT_DOUBLE_EQ(world.at<double>("nav.altitude"), 0);
+
+  world = {};
+  make();
+  EXPECT_FALSE(world.seen.contains("nav.altitude"));
 }
 
 TEST_F(SimTest, DrivesAlongTheCommandedYawAtTheCommandedSpeed) {
@@ -314,6 +328,9 @@ TEST_F(SimTest, RefusesASettingItDoesNotKnowOrOfTheWrongShape) {
   EXPECT_THROW(make({{"yaw_rate", 0.0}}), std::invalid_argument);
   EXPECT_THROW(make({{"min_speed", 3.0}}), std::invalid_argument);
   EXPECT_THROW(make({{"depth", 21.0}, {"max_depth", 20.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"seabed", 0.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"seabed", -5.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"depth", 21.0}, {"seabed", 20.0}}), std::invalid_argument);
   const double nan = std::numeric_limits<double>::quiet_NaN();
   EXPECT_THROW(make({{"yaw", nan}}), std::invalid_argument);
   EXPECT_THROW(make({{"start", LocalPosition2D{.north = 0, .east = nan}}}), std::invalid_argument);
@@ -370,6 +387,7 @@ TEST_F(SurfaceSimTest, HasTheKeysOfTheMarineDomainAndNoDepth) {
   EXPECT_TRUE(world.at<bool>("comms.connected"));
   EXPECT_THROW(make({{"depth", 0.0}}), std::invalid_argument);
   EXPECT_THROW(make({{"dive_rate", 1.0}}), std::invalid_argument);
+  EXPECT_THROW(make({{"seabed", 20.0}}), std::invalid_argument);
 }
 
 TEST_F(SurfaceSimTest, SaysThatItCannotDive) {

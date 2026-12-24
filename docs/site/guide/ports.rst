@@ -12,7 +12,7 @@ Fly it with ``MISSION=guide/keys.yaml``.
 ==========================  ========================================================================
 A port is given             It reads
 ==========================  ========================================================================
-``depth: 5``                The value
+``speed: 1``                The value
 ``target: $nav.position``   The key, **again in every tick**, ten times a second. So this target moves
                             with the vehicle
 ``$peer.<role>.<key>``      The key of another robot, as in ``$peer.scout.nav.geo_position``: the newest
@@ -57,13 +57,13 @@ The nodes that come with the Core
 ========================  ====================================  ============================================
 Type                      Ports, with their defaults            Does
 ========================  ====================================  ============================================
-``GlobalMoveToWaypoint``  ``target``, ``depth``, ``speed`` 1,   Drives there. Succeeds within ``radius``
+``GlobalMoveToWaypoint``  ``target``, ``level``, ``speed`` 1,   Drives there. Succeeds within ``radius``
                           ``radius`` 2, ``yaw``                 and, given a ``yaw``, facing that way
 ``LocalMoveToWaypoint``   The same                              The same, with ``target`` in metres
-``GlobalDrift``           ``center``, ``radius``, ``depth``,    Drifts in the area, and drives back when the
+``GlobalDrift``           ``center``, ``radius``, ``level``,    Drifts in the area, and drives back when the
                           ``speed`` 1                           current has carried it out. Never ends
 ``LocalDrift``            The same                              The same, with ``center`` in metres
-``GlobalLoiter``          ``center``, ``depth``, ``radius``     Circles the point. Never ends
+``GlobalLoiter``          ``center``, ``level``, ``radius``     Circles the point. Never ends
                           10, ``speed`` 0.5, ``clockwise``
                           true
 ``LocalLoiter``           The same                              The same, with ``center`` in metres
@@ -87,11 +87,23 @@ also has the guards, which ask about any key that is a ``bool`` or a ``float``.
 
 A band is ``{ shallowest: 2, deepest: 20 }``, or has only one end. The surface is outside a band with a
 ``shallowest``. So dive before the ``Sequence`` that has the check, to at least 1 m below ``shallowest``,
-and come up after it. Each ``MoveToWaypoint`` is done within 1 m of its depth.
+and come up after it. Each ``MoveToWaypoint`` is done within 1 m of its ``level``.
 
 A ``Global`` node takes a place as latitude and longitude, and a ``Local`` one as metres north and east. A
 ``Global`` one needs a platform that knows where on the Earth it is. The simulator does when its platform
 file has a ``geo_origin``.
+
+A ``level`` is ``{ depth: 5 }``, metres down from the surface, or ``{ altitude: 5 }``, metres up from the
+seabed. It is one of the two, and only a surface vehicle leaves it out. At an altitude the vehicle follows the
+seabed below it. The leg fails where the platform cannot tell how far that is, and in water shallower than the
+altitude the vehicle drives at the surface, and warns. At the surface the seabed can be out of the sensor's
+range, and an altitude then fails at once: dive with a leg at a ``depth`` first. The simulator has a seabed
+when its platform file has a ``seabed``. The one of this guide is 30 m down, so this mission dives to 10 m,
+and then to 25 m:
+
+.. literalinclude:: ../../../demo/guide/altitude.yaml
+   :language: yaml
+   :caption: demo/guide/altitude.yaml
 
 A ``yaw`` is the way the vehicle faces when it is there, and may be left out. It stops and turns, which takes
 a vehicle that can turn on the spot. A current carries it meanwhile, and it drives back when it has left the
@@ -100,7 +112,7 @@ a vehicle that can turn on the spot. A current carries it meanwhile, and it driv
 .. code-block:: yaml
 
    type: LocalMoveToWaypoint
-   ports: { target: { north: 40, east: 20 }, depth: 3, radius: 5, yaw: 1.571 }
+   ports: { target: { north: 40, east: 20 }, level: { depth: 3 }, radius: 5, yaw: 1.571 }
 
 To hold a place under water with a torpedo, take a ``Loiter``. Under a ``Drift`` it floats up when it stops, and
 dives again.
@@ -128,6 +140,8 @@ Key                         Type                        Is
 ``nav.position``            ``marine.LocalPosition2D``  Where the vehicle is, ``north`` and ``east``
 ``nav.geo_position``        ``marine.GeoPosition2D``    The same place, ``latitude`` and ``longitude``
 ``nav.depth``               ``float``                   How deep. Not on a surface vehicle
+``nav.altitude``            ``float``                   How high above the seabed, where the platform can
+                                                        tell. Not on a surface vehicle
 ``nav.yaw``                 ``float``                   Where it points, radians from true north
 ``nav.speed``               ``float``                   Over the ground
 ``engineering.battery``     ``float``                   What is left of it, 0 to 1
@@ -153,7 +167,7 @@ When a key has no value
 A key of the platform is good for one second, but ``platform.spec`` for good. When the platform has
 never reported it, or not for longer than that:
 
-- A port that needs a value **fails its node**. The Core prints ``input port 'depth' has no value``, with
+- A port that needs a value **fails its node**. The Core prints ``input port 'position' has no value``, with
   the key. What then happens is up to the node's parent, as after any other failure.
 - An optional port reads nothing, and the node flies on.
 
