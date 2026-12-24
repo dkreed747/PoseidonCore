@@ -207,6 +207,8 @@ message KeySpec {
   // How long a value holds after it was written. Left out: until the next.
   optional uint64 max_age_ms = 5;
   bool shared = 6;  // the other robots of the team get its values
+  // How long a value of a shared key holds on another robot. Left out: until the next.
+  optional uint64 shared_max_age_ms = 7;
 }
 message ListKeysReply {
   ReplyHeader header = 1;

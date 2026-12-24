@@ -138,9 +138,7 @@ void Replay::follow_peers_of(const Tree& tree) {
     for (const Tree::Bound& bound : node.ports) {
       if (const auto* peer = std::get_if<PeerKey>(&bound)) {
         followed.insert(peer->name());
-        Key key = keys_.at(peer->key).key;
-        key.name = peer->name();
-        keys_.try_emplace(peer->name(), Slot{.key = std::move(key),
+        keys_.try_emplace(peer->name(), Slot{.key = key_of_peer(*peer, keys_.at(peer->key).key),
                                              .role = Slot::Role::Telemetry,
                                              .value = nullptr,
                                              .source = {}});
