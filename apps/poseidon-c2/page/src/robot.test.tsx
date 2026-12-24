@@ -169,15 +169,37 @@ test("the fallback tree shows though its mission was deleted, and what is gone i
 
 test("a mission that ended and was deleted is said to be gone, without an alarm", async () => {
   expect(shown()).not.toContain("not saved any more");
-  answers["execution/state"] = reply(GetMissionStateReplySchema, { summary: summaryOf({ libraryId: 2 }) });
+  const ended = summaryOf({ libraryId: 2, state: MissionState.STOPPED });
+  answers["execution/state"] = reply(GetMissionStateReplySchema, { summary: ended });
   answers["tree/get"] = notFound;
-  hearSummary({ libraryId: 2 });
+  hearSummary(ended);
   expect(shown()).not.toContain("not saved any more");
   await robot.look();
   await robot.look();
   expect(treesAsked()).toHaveLength(2);
   expect(shown()).toContain("The tree that flew is not saved any more");
   expect(shown()).not.toContain("up to date");
+});
+
+test.each([
+  ["edited", treeOf("patrol", 1, 2)],
+  ["deleted", notFound],
+])("a mission that was %s on the ground, saved again and started shows the tree that flies", async (_, onTheGround) => {
+  const ended = summaryOf({ state: MissionState.STOPPED });
+  answers["execution/state"] = reply(GetMissionStateReplySchema, { summary: ended });
+  answers["tree/get"] = onTheGround;
+  robot = new Robot("some-id", () => {});
+  hearSummary(ended);
+  await robot.look();
+  expect(robot.boot.hasMissionTree).toBe(false);
+  answers["execution/state"] = reply(GetMissionStateReplySchema, { summary: summaryOf() });
+  answers["tree/get"] = treeOf("patrol");
+  hearSummary();
+  await robot.look();
+  expect(robot.boot.hasMissionTree).toBe(true);
+  asked = [];
+  await robot.look();
+  expect(treesAsked()).toHaveLength(0);
 });
 
 test("a state that cannot be read holds up no value", async () => {

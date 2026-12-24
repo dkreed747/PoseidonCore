@@ -195,7 +195,8 @@ export class Robot {
   private async readTrees(boot: Boot) {
     const { libraryId, isFallback } = boot.live;
     const wanted = boot.treeWanted;
-    if (!wanted || wanted === boot.treeRead) return;
+    const missionFlies = !isFallback && boot.summary?.state === MissionState.RUNNING;
+    if (!wanted || (wanted === boot.treeRead && (boot.hasMissionTree || !missionFlies))) return;
     const { nodes } = await read(this.id, ListNodesRequestSchema, ListNodesReplySchema);
     boot.manifests = new Map(nodes.map((node) => [node.type, node]));
     if (isFallback && !boot.fallbackTree) boot.fallbackTree = await this.readTree({ fallback: true });

@@ -4,7 +4,7 @@ import {
   NodeDefinitionSchema,
   NodeStatus,
 } from "./generated/poseidon/triton/v1/triton_pb";
-import { corner, nextView, place, type Placed } from "./layout";
+import { card, corner, nextView, place, type Placed } from "./layout";
 import { ReactFlowProvider, type Viewport } from "@xyflow/react";
 import { type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -31,7 +31,7 @@ test("what runs now are the behaviors, not the nodes above them", () => {
 });
 
 test("each node shows its own status, in its word and its color", () => {
-  const card = (id: string) => {
+  const draw = (id: string) => {
     const props = { id, data: { name: "Fly", kind: "action", ports: "" } } as ComponentProps<typeof CardView>;
     const statuses = new Map([["1", NodeStatus.RUNNING], ["2", NodeStatus.FAILURE]]);
     return renderToStaticMarkup(
@@ -42,9 +42,9 @@ test("each node shows its own status, in its word and its color", () => {
       </ReactFlowProvider>,
     );
   };
-  expect(card("1")).toMatch(/class="card running".*<em>running</);
-  expect(card("2")).toMatch(/class="card failure".*<em>failure</);
-  expect(card("3")).toMatch(/class="card ".*<em></);
+  expect(draw("1")).toMatch(/class="card running".*<em>running</);
+  expect(draw("2")).toMatch(/class="card failure".*<em>failure</);
+  expect(draw("3")).toMatch(/class="card ".*<em></);
 });
 
 const row = (length: number) => place(node("0", ...Array.from({ length }, (_, i) => node(`${i + 1}`))));
@@ -55,11 +55,14 @@ const seen = (path: string, all: Placed[], { x, y, zoom }: Viewport) => {
 };
 
 test("a tree that can be read is seen whole", () => {
-  const view = nextView(row(5), "3", laptop);
-  expect(view.zoom).toBe(1);
-  for (const path of ["0", "1", "5"]) {
-    expect(seen(path, row(5), view).y).toBeGreaterThanOrEqual(0);
-    expect(seen(path, row(5), view).y).toBeLessThan(laptop.height - 44);
+  const all = row(9);
+  const view = nextView(all, "9", laptop);
+  expect(view.zoom).toBeGreaterThan(0.6);
+  for (const { node } of all) {
+    const { x, y } = seen(node.path, all, view);
+    expect(Math.min(x, y)).toBeGreaterThanOrEqual(0);
+    expect(x + card.width * view.zoom).toBeLessThanOrEqual(laptop.width);
+    expect(y + card.height * view.zoom).toBeLessThanOrEqual(laptop.height);
   }
 });
 
