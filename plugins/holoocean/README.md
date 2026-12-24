@@ -162,6 +162,8 @@ number counts as not commanded.
 
 The Io adds the `max_depth` of `platform.spec`, 100 m. That is its own choice, the simulator's:
 HoloOcean has no limit. No deeper setpoint reaches the bridge. It never reports `nav.altitude`.
+It declares `detector.contact` for every vehicle, also for one without a `detector_range`, so that a
+mission can read a scout's. So no other Io beside it can declare `detector.contact` (#553).
 
 HoloOcean has no battery or radio, and no sensor that reports other vessels: the bridge stands in with the
 simulator's. Its own current hardly

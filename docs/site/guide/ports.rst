@@ -33,7 +33,7 @@ Type              Written                                         Note
 ================  ==============================================  =================================
 A number          ``5``, ``1.5``                                  No unit: ``5m`` is refused
 A bool            ``true``, ``false``                             Not ``yes`` or ``on``
-A struct          ``{ latitude: 41.5, longitude: -71.3 }``        A field left out takes its default,
+A struct          ``{ latitude: 41.515, longitude: -71.345 }``    A field left out takes its default,
                   ``{ north: 40, east: 20 }``                     which is 0 for metres. A latitude and a
                                                                   longitude have none: write both
 A list            ``[1, 2.5]``
@@ -140,7 +140,7 @@ Fly it with ``MISSION=tag.yaml PLATFORM=tag-platform.yaml``.
 - ``TagContact`` keeps the last report and moves it on, so a gap in the reports does not end the chase. A
   ``ContactReported`` in front of it, asked in every tick, would.
 - A chase may never end: this torpedo cannot stay within 2 m of the vessel for 3 s, and a vessel may be faster. So
-  put a ``Timeout`` around it.
+  put a ``Timeout`` around it, as here.
 - With ``seconds`` well above 3, give the drive a small ``radius``, such as 0.3. Within its ``radius`` it commands
   nothing, and the vehicle loses its depth.
 - To stay with the vessel's last place afterwards, give a ``GlobalLoiter`` the ``center: $target_now``.
@@ -180,7 +180,8 @@ Key                         Type                        Is
 ``payload.active``          ``bool``                    The payload is on
 ``comms.connected``         ``bool``                    A link to an operator is up
 ``detector.contact``        ``marine.Contact``          The nearest vessel in sight, where the platform
-                                                        has a detector
+                                                        has a detector. Another robot reads a scout's as
+                                                        ``$peer.scout.detector.contact``
 ==========================  ==========================  ===============================================
 
 A key fits a port of its own type only. The behaviors already read those they need, so most missions

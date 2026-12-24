@@ -6,4 +6,4 @@ core:
   fallback: fallback.yaml
   max_seconds: 3600
   state: /var/lib/poseidon/state
-holoocean: { host: host.docker.internal, port: 7500, vehicle: auv1, geo_origin: { latitude: 41.5, longitude: -71.3 } }
+holoocean: { host: host.docker.internal, port: 7500, vehicle: auv1, geo_origin: { latitude: 41.515, longitude: -71.345 } }

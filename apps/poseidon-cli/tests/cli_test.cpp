@@ -331,7 +331,7 @@ TEST_F(CliTest, EndsATrackWithItsOwnFlight) {
   EXPECT_EQ(failed, 1);
   EXPECT_TRUE(std::regex_match(flight, std::regex{"time,nav.depth,tree,node,behavior\n"
                                                   "([0-9.]+,[-0-9.e]+,mission,1,LocalMove.*\n)+"
-                                                  "([0-9.]+,[-0-9.e]+,fallback,1,\n)+"}))
+                                                  "([0-9.]+,[-0-9.e]+,fallback,1,LocalMove.*\n)+"}))
       << flight;
   poseidon("stop");
 
@@ -663,7 +663,7 @@ TEST_F(CliTest, WatchesASubtreeByNameAndSetsItThroughTheNodeThatUsesIt) {
   EXPECT_EQ(done("stop"), "auv1: stopped\n");
 }
 
-TEST_F(CliTest, WatchesTheFallbackTreeWithoutTheMissionsTypes) {
+TEST_F(CliTest, WatchesTheFallbackTreeWithItsOwnTypes) {
   await("state", "idle");
   core.reset();
   core = std::make_unique<Core>("short.yaml", CLI_DIR "/core.json5");
@@ -673,9 +673,14 @@ TEST_F(CliTest, WatchesTheFallbackTreeWithoutTheMissionsTypes) {
   EXPECT_NE(live.find("\nnode 1 LocalMoveToWaypoint running\n"), std::string::npos) << live;
   const auto fallback = live.find("\nmission hop failed (fallback)\n");
   ASSERT_NE(fallback, std::string::npos) << live;
-  EXPECT_NE(live.find("\nnode 1 success\n", fallback), std::string::npos) << live;
+  EXPECT_NE(live.find("\nnode 1 Sequence success\n", fallback), std::string::npos) << live;
   const std::string after = poseidon("watch & sleep 1; kill $!; wait $!").second;
-  EXPECT_NE(after.find("\nnode 1 success\nnode 2 success\n"), std::string::npos) << after;
+  EXPECT_NE(after.find("\nnode 1 Sequence success\nnode 2 LocalMoveToWaypoint success\n"),
+            std::string::npos)
+      << after;
+  EXPECT_EQ(done("fallback"),
+            "home\n1 Sequence\n  2 LocalMoveToWaypoint level={depth: 0.0, altitude: ~} "
+            "target={north: 0.0, east: 0.0}\n");
 }
 
 TEST_F(CliTest, LooksBackAtTheBatteryWithWhichAMissionFailed) {

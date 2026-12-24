@@ -31,14 +31,7 @@ if not rows:
     sys.exit(f"{track_path} has no position: nav.position never had a value")
 time, north, east = ([float(row[name]) for row in rows] for name in COLUMNS)
 depth = [float(row["nav.depth"] or "nan") for row in rows] if "nav.depth" in rows[0] else None
-
-
-def named(row):
-    """The type of the behavior, which a client is not told in a fallback flight."""
-    return row["behavior"] or ("fallback tree" if row["tree"] == "fallback" else "")
-
-
-behaviors = list(dict.fromkeys(named(row) for row in rows if named(row)))
+behaviors = list(dict.fromkeys(row["behavior"] for row in rows if row["behavior"]))
 
 
 def flat(node):
@@ -113,7 +106,7 @@ for axes in timelines:
 start = 0
 for end in range(1, len(rows) + 1):
     if end == len(rows) or leg(rows[end]) != leg(rows[start]):
-        name = named(rows[start])
+        name = rows[start]["behavior"]
         ports = ports_of(*leg(rows[start])) if name else {}
         color = COLORS[behaviors.index(name) % len(COLORS)] if name else MUTED
         style = {"color": color, "linewidth": 2,
