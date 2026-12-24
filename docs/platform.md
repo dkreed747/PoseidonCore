@@ -482,6 +482,8 @@ ports: { contact: $peer.scout.detector.contact }
   of 32 bytes has no room for a contact yet (#51).
 - With several scouts it is the newest report. The `id` is the reporter's own number, so it may change with
   the scout while the vessel is the same.
+- **This is for one target.** Where two scouts see two vessels the port jumps between them, and nothing in the
+  reading says so: in the simulator every target has the `id` 1. Several targets are #175.
 
 ### Links to other robots
 
