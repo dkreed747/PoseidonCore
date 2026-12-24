@@ -101,6 +101,8 @@ TEST_F(CliTest, ListsTheCoreItsNodesAndItsTrees) {
   const std::string nodes = done("nodes");
   EXPECT_NE(nodes.find("action LocalMoveToWaypoint  "), std::string::npos);
   EXPECT_NE(nodes.find("\n  input target marine.LocalPosition2D  "), std::string::npos);
+  EXPECT_NE(nodes.find("\n  input position marine.LocalPosition2D = $nav.position"),
+            std::string::npos);
   EXPECT_NE(nodes.find("subtree LoiterFor"), std::string::npos);
   EXPECT_EQ(std::regex_replace(done("trees"), std::regex{"@[0-9a-f]{6}\n"}, "@\n"),
             "1  subtree  DriftFor@\n2  subtree  LoiterFor@\n3  mission  demo@\n"
@@ -128,12 +130,42 @@ TEST_F(CliTest, StartsAMissionWithValuesForItsInputs) {
   EXPECT_NE(tree.find("LoiterFor revision 1\n  input center marine.Local"), std::string::npos);
   EXPECT_NE(tree.find("\n  input radius float = 10.0  metres\n"), std::string::npos) << tree;
   const std::string flown =
-      done("start LoiterFor 'center={north: 5}' seconds=1 --watch 'level={depth: 2}'");
+      done("start LoiterFor 'center={north: 5}' radius=~ seconds=1 --watch 'level={depth: 2}'");
   EXPECT_NE(flown.find("mission LoiterFor succeeded (completed)\n"), std::string::npos) << flown;
   EXPECT_EQ(
       done("state"),
       "LoiterFor succeeded, 0 faults\ncontrol is with station-a\n"
       "started with center={north: 5.0, east: 0.0} level={depth: 2.0, altitude: ~} seconds=1.0\n");
+}
+
+TEST_F(CliTest, StartsAnOlderRevisionWithItsOwnInputs) {
+  await("state", "idle");
+  core.reset();
+  core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+  take();
+  const auto save = [](const std::string& input) {
+    const std::string file = CLI_DIR "/state/wait.yaml";
+    std::ofstream{file} << std::format(
+        "poseidon: 1\ntree: wait\ninterface: {{ inputs: {{ {0}: float }}, outputs: {{ done: bool "
+        "}} }}\nroot: {{ type: Timeout, ports: {{ seconds: ${0} }}, children: [{{ type: "
+        "PlatformReady }}] }}\n",
+        input);
+    const std::string saved = done("save " + file);
+    return saved.substr(6, saved.find(" is saved") - 6);
+  };
+  const std::string older = save("seconds");
+  save("time");
+  EXPECT_EQ(poseidon("start " + older + " time=2").second,
+            "poseidon: auv1: 'wait' has no input 'time', only: seconds\n");
+  EXPECT_EQ(poseidon("start wait done=true").second,
+            "poseidon: auv1: 'wait' has no input 'done', only: time\n");
+  EXPECT_EQ(done("start " + older + " seconds=2"), "auv1: " + older + " started\n");
+  EXPECT_TRUE(done("state").ends_with("\nstarted with seconds=2.0\n"));
+  done("stop");
+  done("delete wait");
+  const std::string deleted = done("state");
+  EXPECT_NE(deleted.find("\nthe values it was started with cannot be read: "), std::string::npos)
+      << deleted;
 }
 
 TEST_F(CliTest, WatchesAMissionToItsEndWithNoneOfItsEvents) {
@@ -941,14 +973,14 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
     const auto [code, printed] = poseidon(wrong);
     EXPECT_EQ(code, 2) << wrong;
     EXPECT_EQ(printed.find("usage: poseidon"), 0);
-    EXPECT_NE(printed.find("\n  start <tree> [port=value]... [--watch]\n" + std::string(26, ' ') +
+    EXPECT_NE(printed.find("\n  start <tree> [input=value]... [--watch]\n" + std::string(26, ' ') +
                            "starts a saved tree"),
               std::string::npos);
     EXPECT_NE(printed.find("\n  set <mission> <node> <port=value>...\n" + std::string(26, ' ') +
                            "binds ports"),
               std::string::npos);
   }
-  const std::array<std::pair<const char*, const char*>, 31> refused{{
+  const std::array<std::pair<const char*, const char*>, 33> refused{{
       {"set hop 1 speed=-3",
        "poseidon: auv1: refused, validation failed: node 1 (LocalMoveToWaypoint): port "
        "'speed' must be a number above zero"},
@@ -1003,13 +1035,16 @@ TEST_F(CliTest, SaysWhatItCannotDo) {
       {"start nowhere", "poseidon: auv1: no saved tree is 'nowhere'"},
       {"start LoiterFor",
        "poseidon: auv1: refused, validation failed: input 'center' is required: it holds "},
+      {"start LoiterFor center=~",
+       "poseidon: auv1: refused, validation failed: input 'center' is required: it holds "},
       {"start LoiterFor seconds=soon",
-       "poseidon: auv1: port 'seconds' holds \"soon\", not the float wanted"},
+       "poseidon: auv1: input 'seconds' holds \"soon\", not the float wanted"},
       {"start LoiterFor 'center=$nav.position'",
-       "poseidon: auv1: port 'center' takes a value at a start, not a key"},
+       "poseidon: auv1: input 'center' takes a value at a start, not a key"},
       {"start LoiterFor second=1",
-       "poseidon: auv1: 'LoiterFor' has no input 'second'. `poseidon tree LoiterFor` lists them\n"},
-      {"start hop now", "poseidon: auv1: 'now' is no argument: port=value"},
+       "poseidon: auv1: 'LoiterFor' has no input 'second', only: center, level, radius, seconds\n"},
+      {"start hop now", "poseidon: auv1: 'now' is no argument: input=value"},
+      {"start hop speed=2", "poseidon: auv1: 'hop' has no input 'speed', and takes none\n"},
       {"--core auv2 trees", "poseidon: no Core is 'auv2'. There is auv1 (5b0c7a2e-"},
   }};
   for (const auto& [arguments, why] : refused) {
