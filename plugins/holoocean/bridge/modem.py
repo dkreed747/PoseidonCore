@@ -30,6 +30,10 @@ class Modems:
         self.states = {}
 
     @property
+    def turn_s(self):
+        return self.slot * len(self.vehicles)
+
+    @property
     def speaker(self):
         return self.vehicles[(self.turn - 1) % len(self.vehicles)]
 
@@ -38,7 +42,7 @@ class Modems:
         if known != core and self.time - heard < SILENCE_SECONDS:
             return f"another Core, at {known}, has the modem of {name}"
         self.cores[name] = core, self.time
-        self.send(f"modem {self.frame} {self.slot * len(self.vehicles):.3f}", core)
+        self.send(f"modem {self.frame} {self.turn_s:.3f}", core)
         return None
 
     def speak(self, name, core, turn, frame):
@@ -48,8 +52,11 @@ class Modems:
             return f"{name} has a frame of {len(frame)} bytes, and its modem sends {self.frame}"
         if turn != self.turn or self.time - self.asked > ANSWER_SECONDS:
             return f"{name} answers its turn to speak too late, after more than {ANSWER_SECONDS} s"
-        if name == self.speaker and self.sending is None:
-            self.sending = self.carry(frame)
+        if name != self.speaker:
+            return f"{name} speaks in the turn of {self.speaker}"
+        if self.sending is not None:
+            return f"{name} speaks twice in one turn"
+        self.sending = self.carry(frame)
         return None
 
     def update(self, ocean, step, sensors, states):

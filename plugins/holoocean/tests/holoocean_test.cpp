@@ -366,9 +366,10 @@ TEST_F(SoundTest, SaysOnceThatNoModemAnswersAndTriesAgain) {
   }
 }
 
-TEST_F(SoundTest, RefusesASettingThatIsNotOfALink) {
+TEST_F(SoundTest, RefusesASettingThatIsNotOfALinkAndNoVehicle) {
   EXPECT_THROW(join({{"geo_origin", GeoPosition2D{.latitude = 60, .longitude = 5}}}),
                std::invalid_argument);
   EXPECT_THROW(join({{"rate", 100.0}}), std::invalid_argument);
+  EXPECT_THROW(registry.links().front().make(robot, bridge.settings()), std::invalid_argument);
 }
 }  // namespace

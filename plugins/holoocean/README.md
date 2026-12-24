@@ -66,6 +66,13 @@ the Core reports, use `watch detector.contact` where step 6 has `take`. It shows
 range. A Core reports a contact only with a `geo_origin` in its platform file:
 `deploy/config/holoocean.yaml` and `holoocean-surface.yaml` have one, the same in both.
 
+To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second, and
+the target's. It does not say which behavior ran, so `demo/plot.py` cannot draw it.
+
+If nothing moves, the Core's output says what it misses, and the bridge's whom it refused and why.
+
+Serve the Core, as in step 5: `poseidon-core <mission> <track>` does not run by the clock.
+
 ### Robots that talk by sound
 
 Add a `modem` to the world file, and every vehicle in it has a sound modem:
@@ -74,45 +81,49 @@ Add a `modem` to the world file, and every vehicle in it has a sound modem:
 "modem": { "frame": 32, "rate": 100, "range": 1000 }
 ```
 
-In the platform file of each Core, name the link and give the Core a `number`, another one for each. The
-link's `host`, `port` and `vehicle` are those of the `holoocean` entry:
+Then add a link to the platform file of each Core. For the two vehicles of `two.json`, at the end of
+`deploy/config/holoocean.yaml`:
 
 ```yaml
-core: { number: 1 }   # beside what it has. A link also needs `state`
 links:
-  sound: { type: holoocean, host: host.docker.internal, port: 7500, vehicle: auv1 }
+  sound: { type: holoocean, vehicle: auv1 }
 ```
+
+and of `deploy/config/holoocean-surface.yaml`:
+
+```yaml
+links:
+  sound: { type: holoocean, vehicle: usv1 }
+```
+
+`vehicle` is the one that this Core drives, as in its `holoocean` entry. `host` and `port` are optional, with the
+defaults of that entry. Each Core also needs a `number` of its own and a `state` folder. The two files have both.
 
 The Core says `link sound: hears robot 2` when it works. No mission changes: see "Links to other robots" in
 `docs/platform.md`.
 
 | Setting | Default | |
 | --- | --- | --- |
-| `frame` | 32 | The largest frame, bytes, 32 to 200 |
+| `frame` | 32 | The largest frame, bytes, 32 to 200: what a datagram of 512 bytes holds in hexadecimal |
 | `rate` | 100 | bit/s, at least 1. A frame takes as long as its bytes need |
 | `range` | 1000 | Metres, depth counted. Farther away nobody hears it |
 
 - **The vehicles take turns,** in the order of the world file, so no two speak at once: HoloOcean loses both
   then (#169). Each keeps its turn, also with nothing to say or without a Core. With the defaults two
   vehicles each speak every 7 s, three every 13 s and four every 20 s. A smaller `range` or a higher
-  `rate` makes that shorter.
+  `rate` makes that shorter. The bridge says at its start how long it is.
 - **A frame of 32 bytes carries whom a robot hears, and little else:** no name, role or contact fits yet (#171,
   #538). To fly a mission that reads another robot, give it `"frame": 200`, and a `rate` to go with it: at
   5400 three vehicles each speak every 6 s.
 - The sound is HoloOcean's, from its `AcousticBeaconSensor`, and takes its time on the way. A frame goes to the
   vehicles in range one after the other, the nearest first, so the last of them hears it a little later
   than real sound would arrive (#586).
+- **The world must run at real time,** or nearly. The turns go by the world's time, and a Core counts them by the
+  clock: in a world below about a third of real time the Cores lose and find each other again and again.
 - The target has no modem.
 
 This has run only on the tests' stand-in ocean, whose beacons delay and lose messages as HoloOcean's were
 measured to (#169).
-
-To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second, and
-the target's. It does not say which behavior ran, so `demo/plot.py` cannot draw it.
-
-If nothing moves, the Core's output says what it misses, and the bridge's whom it refused and why.
-
-Serve the Core, as in step 5: `poseidon-core <mission> <track>` does not run by the clock.
 
 ## Settings
 

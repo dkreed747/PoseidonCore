@@ -1,6 +1,7 @@
 core:
   id: 3f8a6d10-9c57-4e2b-8b1d-5a7e0c94f263
   name: usv1
+  number: 2
   authority: authority.yaml
   plugins: surface
   fallback: holoocean-surface-fallback.yaml

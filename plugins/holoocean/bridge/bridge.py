@@ -320,6 +320,8 @@ def main():
                         show_viewport=not options.headless) as env:
         print(f"{', '.join(link.vehicles)} in {world['world']}, port {world['port']}. Type `stop` "
               "here to stop them all for good, or `stop <vehicle>`", flush=True)
+        if link.modems:
+            print(f"modem: each vehicle speaks every {link.modems.turn_s:.1f} s", flush=True)
         threading.Thread(target=listen, args=(link.vehicles, sys.stdin or ()), daemon=True).start()
         run(env, world, link, track)
 

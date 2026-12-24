@@ -87,9 +87,9 @@ class CoreTest(unittest.TestCase):
         self.addCleanup(link.socket.close)
         ocean = bridge_test.FakeOcean(bridge.scenario_of(world), seconds=90)
         port = link.socket.getsockname()[1]
-        logs = [self.restart(file, plugins, port, number=number) / "log"
-                for number, (file, plugins) in enumerate((("holoocean.yaml", UNDERWATER),
-                                                          ("holoocean-surface.yaml", SURFACE)), 1)]
+        logs = [self.restart(file, plugins, port, by_sound=vehicle) / "log"
+                for file, plugins, vehicle in (("holoocean.yaml", UNDERWATER, "auv1"),
+                                               ("holoocean-surface.yaml", SURFACE, "usv1"))]
         away = []
 
         def all_say(words):
@@ -156,7 +156,7 @@ class CoreTest(unittest.TestCase):
         self.addCleanup(core.terminate)
         return core
 
-    def restart(self, file, plugins, port, number=None):
+    def restart(self, file, plugins, port, by_sound=None):
         here = self.site(plugins)
         config = here / "config"
         shutil.copytree(CONFIG, config)
@@ -165,11 +165,9 @@ class CoreTest(unittest.TestCase):
                              ("/var/lib/poseidon/state", str(here / "state"))):
             self.assertIn(shown, platform)
             platform = platform.replace(shown, local)
-        if number:
-            platform = platform.replace("core:\n", f"core:\n  number: {number}\n")
-            vehicle = "auv1" if "vehicle: auv1" in platform else "usv1"
+        if by_sound:
             platform += ("links: { sound: { type: holoocean, host: 127.0.0.1, "
-                         f"port: {port}, vehicle: {vehicle} }} }}\n")
+                         f"port: {port}, vehicle: {by_sound} }} }}\n")
         (config / file).write_text(platform)
         (here / "state").mkdir()
         (here / "state" / "interrupted").write_text("0 demo\n")
@@ -177,5 +175,5 @@ class CoreTest(unittest.TestCase):
             "{ mode: 'peer', scouting: { multicast: { enabled: false } },"
             " listen: { endpoints: ['tcp/127.0.0.1:0'] } }")
         with (here / "log").open("w") as log:
-            self.start(here, config / file, log=log if number else None)
+            self.start(here, config / file, log=log if by_sound else None)
         return here

@@ -399,6 +399,10 @@ POSEIDON_PLUGIN(registry) {
         if (settings.contains("geo_origin")) {
           throw std::invalid_argument("holoocean: a link has no 'geo_origin'");
         }
+        if (!settings.contains("vehicle")) {
+          throw std::invalid_argument(
+              "holoocean: a link needs 'vehicle', the one this Core drives");
+        }
         return std::make_unique<SoundLink>(mesh, address_from(settings));
       }});
 }

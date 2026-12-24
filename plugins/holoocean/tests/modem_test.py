@@ -167,7 +167,9 @@ class ModemTest(unittest.TestCase):
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
             flight.run(40)
-        self.assertIn("before it greets", said.getvalue())
+        for why in ("before it greets the modem of uuv", "scout speaks in the turn of uuv",
+                    "scout speaks twice in one turn"):
+            self.assertEqual(said.getvalue().count(why), 1, why)
         self.assertGreater(len(uuv.heard_from("scout")), 3)
         self.assertEqual(len(uuv.heard), len(uuv.heard_from("scout")))
         self.assertEqual(scout.heard, [])
