@@ -493,8 +493,21 @@ set_tests_properties(poseidon_core_flies_a_torpedo PROPERTIES
 add_test(NAME poseidon_core_finds_and_tags_a_target
   COMMAND poseidon-core ${demo}/tag.yaml tag.csv ${demo}/tag-platform.yaml)
 set_tests_properties(poseidon_core_finds_and_tags_a_target PROPERTIES
-  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins;POSEIDON_TREES=${demo}/trees"
   PASS_REGULAR_EXPRESSION "mission succeeded" FAIL_REGULAR_EXPRESSION "fault at")
+
+set(scout_and_tag ${CMAKE_CURRENT_BINARY_DIR}/scout_and_tag)
+add_test(NAME poseidon_core_scouts_find_a_target_and_a_chaser_tags_it
+  COMMAND ${demo}/scout-and-tag/fly.sh ${scout_and_tag} 18101)
+set_tests_properties(poseidon_core_scouts_find_a_target_and_a_chaser_tags_it PROPERTIES
+  TIMEOUT 300 COST 300 FIXTURES_SETUP scout_and_tag FAIL_REGULAR_EXPRESSION "fault at node"
+  ENVIRONMENT "POSEIDON_PLUGINS=${PROJECT_BINARY_DIR}/plugins"
+  ENVIRONMENT_MODIFICATION
+  "PATH=path_list_prepend:$<TARGET_FILE_DIR:poseidon-core>;PATH=path_list_prepend:$<TARGET_FILE_DIR:poseidon>")
+add_executable(scout_and_tag_tests tests/scout_and_tag_test.cpp)
+target_compile_definitions(scout_and_tag_tests PRIVATE TRACKS="${scout_and_tag}/")
+target_link_libraries(scout_and_tag_tests PRIVATE Poseidon::marine GTest::gtest_main)
+gtest_discover_tests(scout_and_tag_tests PROPERTIES FIXTURES_REQUIRED scout_and_tag)
 
 add_test(NAME poseidon_core_flies_a_surface_vehicle
   COMMAND poseidon-core ${demo}/surface.yaml surface.csv ${demo}/surface-platform.yaml)

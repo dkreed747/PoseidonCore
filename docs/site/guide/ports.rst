@@ -130,7 +130,13 @@ Going after a contact
 ---------------------
 
 ``TagContact`` does not drive. It writes where the contact is now to a key of the mission, and a
-``GlobalMoveToWaypoint`` beside it drives there. This mission searches, tags a vessel and comes home:
+``GlobalMoveToWaypoint`` beside it drives there. The two are a subtree, ``ChaseContact``:
+
+.. literalinclude:: ../../../demo/trees/chase_contact.yaml
+   :language: yaml
+   :caption: demo/trees/chase_contact.yaml
+
+This mission searches, tags a vessel with it and comes home:
 
 .. literalinclude:: ../../../demo/tag.yaml
    :language: yaml
@@ -142,9 +148,11 @@ Fly it with ``MISSION=tag.yaml PLATFORM=tag-platform.yaml``.
   ``ContactReported`` in front of it, asked in every tick, would.
 - A chase may never end: this torpedo cannot stay within 2 m of the vessel for 3 s, and a vessel may be faster. So
   put a ``Timeout`` around it, as here.
-- With ``seconds`` well above 3, give the drive a small ``radius``, such as 0.3. Within its ``radius`` it commands
-  nothing, and the vehicle loses its depth.
-- To stay with the vessel's last place afterwards, give a ``GlobalLoiter`` the ``center: $target_now``.
+- With ``seconds`` well above 3, give an underwater vehicle a small ``radius``, such as 0.3. Within it the drive
+  commands nothing, and the vehicle loses its depth.
+- To stay with the vessel's last place afterwards, put a ``GlobalLoiter`` with the ``center: $target_now`` behind the
+  ``Parallel``: the key is the subtree's own.
+- What a subtree is, and where its file goes: :doc:`subtrees`.
 
 Every node with its ports
 -------------------------

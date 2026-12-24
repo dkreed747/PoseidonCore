@@ -1,17 +1,10 @@
-# Run from the repository root: docker compose -f demo/compose.yaml up --build
-# Flies mission.yaml in the simulator described by platform.yaml and draws out/track.png. The
-# mission's subtrees come from trees/, mounted as the Core's tree library. Edit any of them and
-# run it again. PLATFORM=fault.yaml flies the same mission with a small battery. For a surface
-# vehicle: MISSION=surface.yaml PLATFORM=surface-platform.yaml. The image only changes when the Core
-# does.
 services:
-  demo:
+  demo: &demo
     image: poseidon-demo
     build:
       context: ..
       dockerfile: docker/Dockerfile
       target: demo
-    # Whoever owns this folder, so out/ is yours. Set DEMO_UID=$(id -u) if you are not user 1000.
     user: "${DEMO_UID:-1000}"
     volumes:
       - .:/demo
@@ -23,4 +16,14 @@ services:
         rm -f out/track.*
         poseidon-core ${MISSION:-mission.yaml} out/track.csv ${PLATFORM:-platform.yaml} && flown=0 || flown=$$?
         [ ! -f out/track.csv ] || python3 plot.py out/track.csv.yaml out/track.csv out/track.png ${PLATFORM:-platform.yaml}
-        exit $$flown  # 0 only if the mission itself succeeded
+        exit $$flown
+
+  scout-and-tag:
+    <<: *demo
+    profiles: [team]
+    init: true
+    command:
+      - |
+        scout-and-tag/fly.sh out/scout-and-tag && flown=0 || flown=$$?
+        [ ! -f out/scout-and-tag/chaser.csv ] || python3 scout-and-tag/plot.py out/scout-and-tag
+        exit $$flown
