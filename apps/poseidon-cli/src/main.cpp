@@ -1479,7 +1479,7 @@ constexpr std::array kCommands{
         "                          and what its ports held then. --ticks: only the last so many"},
     Command{"tree <mission>", tree,
             "prints a saved mission: its revision, and each node by its path"},
-    Command{"fallback", fallback, "prints the fallback tree, which flies when a mission fails"},
+    Command{"fallback", fallback, "prints the fallback tree, which can fly when a mission fails"},
     Command{
         "set <mission> <node> <port=value>...", set,
         "binds ports of a node, live if the mission runs. port=$key binds a\n"

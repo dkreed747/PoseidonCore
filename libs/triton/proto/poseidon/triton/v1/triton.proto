@@ -424,9 +424,11 @@ message ReadKeysReply {
 // text a mission file would hold, `{hold: "3s", gait: "Fast"}`. A port of the mission's own
 // interface is a key, by its name: tree/get knows no start, and execution/state has the arguments.
 //
-// With `fallback` it is the fallback tree instead, as it flies after a failure. It is the same
-// until the Core restarts, so a client can read it before it is needed. It has no library ID and no
-// revision, both are 0, and nothing edits it. NOT_FOUND: the platform file names none.
+// With `fallback` it is the fallback tree instead. It flies after a failure, unless the file of the
+// mission that failed says `fallback: none`: then nothing does. `fallback_active` in the summary
+// says that it flies. The tree is the same until the Core restarts, so a client can read it before.
+// It has no library ID and no revision, both are 0, and nothing edits it. NOT_FOUND: the platform
+// file names none.
 message NodeDefinition {
   reserved 1;  // the node as a number
   string type = 2;

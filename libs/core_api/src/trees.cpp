@@ -78,16 +78,11 @@ std::string missing(NodeDef& root, const std::string& path) {
 
 Trees::Trees(const Registry& registry, MissionLibrary& library, const TreeDef& fallback,
              const Library& hand_written)
-    : registry_{&registry},
-      library_{&library},
-      nodes_{registry, [&library](const std::string& type) { return library.find(type); }} {
+    : registry_{&registry}, library_{&library}, nodes_{registry, library} {
   if (!fallback.root.type.empty()) {
-    const Nodes as_it_flies{registry, [&hand_written](const std::string& type) {
-                              const auto file = hand_written.find(type);
-                              return file == hand_written.end() ? nullptr : &file->second;
-                            }};
+    const MissionLibrary files{registry, hand_written};
     fallback_.emplace().set_name(fallback.name);
-    as_it_flies.show(*fallback_->mutable_root(), fallback.root);
+    Nodes{registry, files}.show(*fallback_->mutable_root(), fallback.root);
   }
   for (const Revision& tree : library.list()) {
     library_id(tree);
