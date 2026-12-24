@@ -9,8 +9,9 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <latch>
 #include <list>
-#include <optional>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -67,8 +68,8 @@ struct C2Test : testing::Test {
     setenv("POSEIDON_PLUGINS", PLUGINS, 1);
     setenv("POSEIDON_TREES", SITE "/trees", 1);
     setenv("POSEIDON_C2_PAGE", SITE "/page", 1);
-    core.emplace(SITE "/core.json5", CORE, SITE "/platform.yaml");
-    station.emplace(SITE "/station.json5", C2, "127.0.0.1:18600");
+    core = std::make_unique<Process>(SITE "/core.json5", CORE, SITE "/platform.yaml");
+    station = std::make_unique<Process>(SITE "/station.json5", C2, "127.0.0.1:18600");
     const auto late = std::chrono::steady_clock::now() + 20s;
     for (int status = 0; status != 200;) {
       ASSERT_LT(std::chrono::steady_clock::now(), late);
@@ -78,8 +79,8 @@ struct C2Test : testing::Test {
     }
   }
   static inline char count = 'a';
-  std::optional<Process> core;
-  std::optional<Process> station;
+  std::unique_ptr<Process> core;
+  std::unique_ptr<Process> station;
 };
 
 TEST_F(C2Test, PassesARequestToTheRobotAndItsReplyBack) {
@@ -100,6 +101,32 @@ TEST_F(C2Test, SaysWhenTheRobotDoesNotAnswer) {
   EXPECT_EQ(post(std::string{kNoRobot} + "catalog/identity")->status, 504);
 }
 
+TEST_F(C2Test, WaitsForASlowRobotAsLongAsThePageAsks) {
+  kill(core->pid, SIGSTOP);
+  for (const auto wait : {1s, 3s}) {
+    const auto asked = std::chrono::steady_clock::now();
+    const auto answer = post(std::string{kRobot} + "catalog/identity", {},
+                             {{"Prefer", "wait=" + std::to_string(wait.count())}});
+    const auto waited = std::chrono::steady_clock::now() - asked;
+    EXPECT_EQ(answer->status, 504);
+    EXPECT_GT(waited, wait - 100ms);
+    EXPECT_LT(waited, wait + 1s);
+  }
+  kill(core->pid, SIGCONT);
+}
+
+TEST_F(C2Test, TellsARefusalFromAnAnswer) {
+  EXPECT_EQ(post(std::string{kRobot} + "catalog/identity", "no request")->status, 400);
+}
+
+TEST_F(C2Test, LetsNoOtherSiteFrameThePage) {
+  EXPECT_NE(browser()
+                .Get("/")
+                ->get_header_value("Content-Security-Policy")
+                .find("frame-ancestors 'none'"),
+            std::string::npos);
+}
+
 TEST_F(C2Test, AnswersNoPageButItsOwn) {
   const std::string identity = std::string{kRobot} + "catalog/identity";
   EXPECT_EQ(post(identity, {}, {{"Origin", "http://127.0.0.1:18600"}})->status, 200);
@@ -110,18 +137,35 @@ TEST_F(C2Test, AnswersNoPageButItsOwn) {
   EXPECT_EQ(browser().Get("/status", {{"Origin", "http://elsewhere.example"}})->status, 403);
 }
 
+TEST_F(C2Test, TakesNoRequestOutOfTheBodyOfARefusedOne) {
+  httplib::Client page{"127.0.0.1", 18600};
+  page.set_keep_alive(true);
+  const httplib::Headers elsewhere{{"Origin", "http://elsewhere.example"}};
+  const auto refused = page.Post("/" + std::string{kRobot} + "execution/stop", elsewhere,
+                                 std::string(8192, 'x'), "text/plain");
+  EXPECT_EQ(refused->status, 403);
+  EXPECT_EQ(refused->get_header_value("Connection"), "close");
+}
+
 TEST_F(C2Test, StopsAMissionWhileManyPagesFollowIt) {
   std::list<std::string> heard(20);
   std::atomic<bool> enough = false;
+  std::latch listening{20};
   std::list<std::jthread> pages;
   for (std::string& text : heard) {
-    pages.emplace_back([&text, &enough] {
-      browser().Get("/status", [&text, &enough](const char* data, std::size_t size) {
+    pages.emplace_back([&] {
+      bool hears = false;
+      browser().Get("/status", [&](const char* data, std::size_t size) {
         text.append(data, size);
+        if (!hears && text.contains("status/summary ")) {
+          hears = true;
+          listening.count_down();
+        }
         return !enough;
       });
     });
   }
+  listening.wait();
   msg::SetControlRequest control;
   control.set_holder("station-a");
   ask<msg::SetControlReply>("authority/control", control);

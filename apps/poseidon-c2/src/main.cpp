@@ -50,6 +50,14 @@ bool from_this_page(const Request& request) {
          (!request.has_header("Origin") || request.get_header_value("Origin") == "http://" + host);
 }
 
+std::chrono::milliseconds patience(const Request& request) {
+  static const std::regex kWait{R"(wait=(\d{1,2}))"};
+  const std::string prefer = request.get_header_value("Prefer");
+  std::smatch seconds;
+  return std::regex_match(prefer, seconds, kWait) ? std::chrono::seconds{std::stoi(seconds[1])}
+                                                  : poseidon::triton::kEdit;
+}
+
 void pass_on(const Client& client, const Request& request, Response& response) {
   static const std::set<std::string> kOperations = operations();
   const std::string operation = request.matches[1];
@@ -58,9 +66,7 @@ void pass_on(const Client& client, const Request& request, Response& response) {
     response.set_content("Triton has no operation " + operation, "text/plain");
     return;
   }
-  const auto answers = client.get(
-      request.path.substr(1), request.body,
-      operation.starts_with("execution/") ? poseidon::triton::kCommand : poseidon::triton::kEdit);
+  const auto answers = client.get(request.path.substr(1), request.body, patience(request));
   if (answers.empty()) {
     response.status = httplib::GatewayTimeout_504;
     response.set_content("the robot does not answer", "text/plain");
@@ -118,12 +124,11 @@ int serve(const std::string& address, int port) {
   server.new_task_queue = [] {
     return new httplib::ThreadPool(kConnections);  // NOLINT(cppcoreguidelines-owning-memory)
   };
+  server.set_keep_alive_max_count(1);
   server.set_payload_max_length(kLargestMessage);
   server.set_tcp_nodelay(true);
   server.set_default_headers(
-      {{"Content-Security-Policy",
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
-        "frame-ancestors 'none'"},
+      {{"Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'"},
        {"X-Content-Type-Options", "nosniff"}});
   server.set_pre_routing_handler([](const Request& request, Response& response) {
     if (from_this_page(request)) {
@@ -133,7 +138,7 @@ int serve(const std::string& address, int port) {
     response.set_content("Poseidon C2 answers only its own page, at localhost", "text/plain");
     return httplib::Server::HandlerResponse::Handled;
   });
-  server.Post(R"(/poseidon/[0-9a-f-]{36}/v1/([a-z]+/[a-z]+))",
+  server.Post(R"(/poseidon/[0-9a-f-]{36}/v1/(.+))",
               [&client](const Request& request, Response& response) {
                 pass_on(client, request, response);
               });
