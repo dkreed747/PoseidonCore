@@ -484,7 +484,11 @@ children:
 - **It may never end.** A vehicle that must keep moving cannot stay on a small spot for `seconds`, and one that is
   slower than the target may never come near. So put a `Timeout` around the chase. The torpedo of the demo tags at
   a `distance` of 3 m, but never at 2 m: at 1 m/s it turns in a circle of 10 m radius.
-- It knows no depth. How deep the chase is, is the `level` of the drive.
+- After a restart of the Core it goes on to where it last thought the contact was, but tags only once the contact
+  is reported again: it cannot know how long the Core was down.
+- It knows no depth. How deep the chase is, is the `level` of the drive. Within its own `radius`, 2 m, the drive
+  is done and commands nothing, so the vehicle slowly loses that depth. With `seconds` well above 3, give the
+  drive a small `radius`, such as 0.3.
 - **A tag is as good as the report.** A target that turned since is somewhere else. This is how far off the target
   was at most when it counted as tagged, within 10 m. Each cell is twelve chases by a simulated torpedo, at 1 to
   3 m/s, turning at most 0.1 radians/s, in the current of the demo:

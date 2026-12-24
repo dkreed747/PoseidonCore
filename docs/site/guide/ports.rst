@@ -141,6 +141,8 @@ Fly it with ``MISSION=tag.yaml PLATFORM=tag-platform.yaml``.
   ``ContactReported`` in front of it, asked in every tick, would.
 - A chase may never end: this torpedo cannot stay within 2 m of the vessel for 3 s, and a vessel may be faster. So
   put a ``Timeout`` around it.
+- With ``seconds`` well above 3, give the drive a small ``radius``, such as 0.3. Within its ``radius`` it commands
+  nothing, and the vehicle loses its depth.
 - To stay with the vessel's last place afterwards, give a ``GlobalLoiter`` the ``center: $target_now``.
 
 Every node with its ports

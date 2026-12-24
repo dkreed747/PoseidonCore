@@ -58,6 +58,7 @@ class TagContact : public poseidon::Action {
  public:
   Status on_start(TickContext& ctx) override {
     looked_ = ctx.now();
+    heard_ = false;
     near_since_.reset();
     return on_tick(ctx);
   }
@@ -67,7 +68,7 @@ class TagContact : public poseidon::Action {
     place_.set(ctx, there);
 
     const LocalPosition2D way = marine::to_local(position_(ctx), there);
-    if (std::hypot(way.north, way.east) > distance_(ctx)) {
+    if (!heard_ || std::hypot(way.north, way.east) > distance_(ctx)) {
       near_since_.reset();
       return Status::Running;
     }
@@ -89,6 +90,7 @@ class TagContact : public poseidon::Action {
     if (report.value != nullptr) {
       *last_ = *report.value;
       *age_ = report.age;
+      heard_ = true;
     }
     const std::optional<Contact>& last = *last_;
     if (!last) {
@@ -117,6 +119,7 @@ class TagContact : public poseidon::Action {
   State<std::optional<Contact>> last_{this};
   State<double> age_{this};
   double looked_ = 0;
+  bool heard_ = false;
   std::optional<double> near_since_;
 };
 }  // namespace

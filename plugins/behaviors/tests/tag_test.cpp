@@ -112,6 +112,21 @@ TEST_F(Tag, KeepsTheContactAcrossARestart) {
   EXPECT_LT(metres(node.get<GeoPosition2D>("place"), east_of_zero(60)), 0.5);
 }
 
+TEST_F(Tag, DoesNotTagAfterARestartUntilItHearsOfTheContactAgain) {
+  node.set("contact", Contact{.id = 7, .position = east_of_zero(5)});
+  EXPECT_EQ(node.tick(), Status::Running);
+  node.expire("contact");
+  EXPECT_EQ(node.tick(1), Status::Running);
+  node.resume();
+  node.set("position", kZero);
+  node.expire("contact");
+  EXPECT_EQ(node.tick(), Status::Running);
+  EXPECT_EQ(node.tick(4), Status::Running);
+  node.set("contact", Contact{.id = 7, .position = east_of_zero(5)});
+  EXPECT_EQ(node.tick(), Status::Running);
+  EXPECT_EQ(node.tick(4), Status::Success);
+}
+
 TEST_F(Tag, RefusesAContactThatIsNowhere) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const std::vector<std::pair<Contact, std::string>> bad{
