@@ -4,9 +4,9 @@ import math
 import time
 from dataclasses import dataclass
 
-SILENCE = 1.0  # seconds without a word from the Core before the platform stops and surfaces
-RADIO_DEPTH = 1.0  # metres: the antenna is out of the water above it
-SURFACE = 0.4  # metres: the shallowest the autopilot goes. Out of the water the thrusters are cut
+SILENCE_SECONDS = 1.0
+RADIO_DEPTH = 1.0
+SHALLOWEST_DEPTH = 0.4
 
 
 def clamp(value, most):
@@ -25,8 +25,8 @@ class State:
     v_north: float = 0.0
     v_east: float = 0.0
     v_down: float = 0.0
-    yaw_rate: float = 0.0  # radians/s
-    pitch: float = 0.0  # radians, nose up
+    yaw_rate: float = 0.0
+    pitch: float = 0.0
 
 
 @dataclass
@@ -47,15 +47,15 @@ class Vehicle:
     and brings how that one moves."""
 
     DIVES = True
-    MAX_SPEED: float  # m/s through the water
-    MIN_SPEED: float  # m/s, the slowest it steers at. 0: it turns on the spot
-    YAW_RATE: float  # radians/s, reached at MIN_SPEED in still water, both ways, rounded down
+    MAX_SPEED: float
+    MIN_SPEED: float
+    YAW_RATE: float
     MAX_CURRENT: float
-    DAMPING: float  # N per m/s: what HoloOcean holds the vehicle back with
-    DRAG: float  # N per (m/s)^2: the same
+    DAMPING: float
+    DRAG: float
     SPEED_GAIN: float
-    BUOYANCY = 0.0  # N, up, that the bridge adds to what HoloOcean's vehicle has: see felt()
-    OFF: tuple  # the action that pushes nothing
+    BUOYANCY = 0.0
+    OFF: tuple
 
     def drive(self, state, aim, ahead, step):
         """HoloOcean's action toward `aim`, from `ahead`, the speed through the water now."""
@@ -67,26 +67,26 @@ class Vehicle:
 
     def __init__(self, current=(0.0, 0.0), battery=1.0, battery_wh=500.0, hotel_w=20.0,
                  payload_w=30.0, propulsion_w=100.0, detector_range=0.0):
-        self.battery = battery  # charge left, 0 to 1
-        self.battery_wh = battery_wh  # capacity
-        self.hotel_w = hotel_w  # drawn all the time
-        self.payload_w = payload_w  # drawn while the payload is on
-        self.propulsion_w = propulsion_w  # drawn at 1 m/s, grows with speed cubed
+        self.battery = battery
+        self.battery_wh = battery_wh
+        self.hotel_w = hotel_w
+        self.payload_w = payload_w
+        self.propulsion_w = propulsion_w
         self.detector_range = detector_range
-        self.current = current  # of the water, [north, east], m/s
-        self.stopped = False  # at the platform, by the operator
-        self.engaged = True  # following the setpoints
+        self.current = current
+        self.stopped = False
+        self.engaged = True
         self.payload = False
-        self.connected = False  # the radio reaches an operator
-        self.clock = time.monotonic  # not the world's: that may run slower than the Core
-        self.heard = -math.inf  # when the Core last spoke
+        self.connected = False
+        self.clock = time.monotonic
+        self.heard = -math.inf
         self.setpoints = STOP
-        self.yaw = math.nan  # the vehicle's when one was last commanded, held while none is
+        self.yaw = math.nan
 
     @property
     def silent(self):
         """No Core has spoken for a while."""
-        return self.clock() - self.heard >= SILENCE
+        return self.clock() - self.heard >= SILENCE_SECONDS
 
     def stop(self):
         """The platform stop: nothing a Core says moves the vehicle again."""
@@ -98,7 +98,6 @@ class Vehicle:
 
     def update(self, state, step):
         """Advances the platform by `step` seconds and returns HoloOcean's action."""
-        # The platform's last word. The platform stop or a flat battery ends it for good.
         self.engaged = self.engaged and self.battery > 0 and not self.stopped
         wanted = self.setpoints if self.engaged and not self.silent else STOP
         self.payload = wanted.payload
@@ -111,10 +110,10 @@ class Vehicle:
         depth = wanted.depth if math.isfinite(wanted.depth) else 0.0
         aim = Setpoints(yaw=wanted.yaw if steered else self.yaw,
                         speed=max(speed, self.MIN_SPEED) if speed > 0 else 0.0,
-                        depth=max(depth, SURFACE))
+                        depth=max(depth, SHALLOWEST_DEPTH))
 
         ahead = ((state.v_north - self.current[0]) * math.cos(state.yaw)
-                 + (state.v_east - self.current[1]) * math.sin(state.yaw))  # through the water
+                 + (state.v_east - self.current[1]) * math.sin(state.yaw))
         watts = self.hotel_w + self.payload_w * self.payload + self.propulsion_w * aim.speed**3
         self.battery = max(0.0, self.battery - watts * step / 3600 / self.battery_wh)
         return self.drive(state, aim, ahead, step)
@@ -134,7 +133,7 @@ class Vehicle:
         water = [flow - over_ground for flow, over_ground in zip(self.current, velocity)]
         through = self.DRAG * math.hypot(*water)
         push = [self.DAMPING * flow + through * each for flow, each in zip(self.current, water)]
-        lift = self.BUOYANCY * min(1.0, max(0.0, state.depth - SURFACE))
+        lift = self.BUOYANCY * min(1.0, max(0.0, state.depth - SHALLOWEST_DEPTH))
         size = math.sqrt(self.DRAG * math.hypot(*push, lift))
         north, east = (over_ground + (each / size if size else 0.0)
                        for over_ground, each in zip(velocity, push))
@@ -151,19 +150,19 @@ class HoveringAUV(Vehicle):
     DAMPING = 31.0
     DRAG = 2.0
     OFF = (0.0,) * 8
-    MAX_THRUST = 77.5  # N, each thruster. HoloOcean clamps there
-    SPEED_GAIN = 150.0  # N of thrust per m/s too slow
-    TURN_LIMIT = 0.35  # radians: a larger turn is made no harder than this one
-    TURN_GAIN = 86.0  # N per radian still to turn
-    TURN_DAMPING = 69.0  # N per radian/s already turning
-    DIVE_GAIN = 0.5  # m/s per metre still to dive
-    DIVE_RATE = 0.4  # m/s, the fastest dive or climb
-    HEAVE_GAIN = 400.0  # N per m/s too slow in the dive
+    MAX_THRUST = 77.5
+    SPEED_GAIN = 150.0
+    TURN_LIMIT = 0.35
+    TURN_GAIN = 86.0
+    TURN_DAMPING = 69.0
+    DIVE_RATE_PER_METRE = 0.5
+    DIVE_RATE = 0.4
+    HEAVE_GAIN = 400.0
 
     def drive(self, state, aim, ahead, _step):
         turn = clamp(math.remainder(aim.yaw - state.yaw, math.tau), self.TURN_LIMIT)
         torque = self.TURN_GAIN * turn - self.TURN_DAMPING * state.yaw_rate
-        dive = clamp(self.DIVE_GAIN * (aim.depth - state.depth), self.DIVE_RATE)
+        dive = clamp(self.DIVE_RATE_PER_METRE * (aim.depth - state.depth), self.DIVE_RATE)
         return self.thrusters(self.surge(aim.speed, ahead), torque,
                               self.HEAVE_GAIN * (dive - state.v_down))
 
@@ -171,7 +170,7 @@ class HoveringAUV(Vehicle):
         """Four up, then four level ones at 45 degrees, clockwise from the front right. Turning has
         priority over driving, so a fast vehicle still steers."""
         up = clamp(-heave / 4, self.MAX_THRUST)
-        turn = clamp(torque, self.MAX_THRUST / 2)  # clockwise
+        turn = clamp(torque, self.MAX_THRUST / 2)
         drive = clamp(surge / (4 * math.cos(math.pi / 4)), self.MAX_THRUST - abs(turn))
         return [up] * 4 + [drive - turn, drive + turn, drive + turn, drive - turn]
 
@@ -192,30 +191,30 @@ class TorpedoAUV(Vehicle):
     OFF = (0.0,) * 5
     MAX_THRUST = 100.0
     MAX_FIN = math.radians(30)
-    SPEED_GAIN = 100.0  # thrust per m/s too slow
-    TURN_GAIN = 3.0  # radians of rudder per radian still to turn
-    PITCH_LIMIT = math.radians(20)  # the steepest dive or climb
-    PITCH_PER_METRE = math.radians(7)  # of pitch per metre still to dive
-    TRIM_RATE = math.radians(0.2)  # of pitch per second, per metre off: holds it against BUOYANCY
-    TRIM_NEAR = 2.0  # metres off its depth, within which it trims
+    SPEED_GAIN = 100.0
+    RUDDER_PER_RADIAN = 3.0
+    PITCH_LIMIT = math.radians(20)
+    PITCH_PER_METRE = math.radians(7)
+    TRIM_RATE = math.radians(0.2)
+    TRIM_NEAR = 2.0
     TRIM_LIMIT = math.radians(15)
-    PITCH_GAIN = 4.0  # radians of fin per radian of pitch
+    FIN_PER_RADIAN = 4.0
 
     def __init__(self, *args, **settings):
         super().__init__(*args, **settings)
-        self.trim = 0.0  # radians, nose up
+        self.trim = 0.0
 
     def drive(self, state, aim, ahead, step):
         if aim.speed == 0:
             return list(self.OFF)
         turn = math.remainder(aim.yaw - state.yaw, math.tau)
-        rudder = clamp(self.TURN_GAIN * turn, self.MAX_FIN)
+        rudder = clamp(self.RUDDER_PER_RADIAN * turn, self.MAX_FIN)
         climb = state.depth - aim.depth
         if abs(climb) < self.TRIM_NEAR:
             self.trim = clamp(self.trim + self.TRIM_RATE * climb * step, self.TRIM_LIMIT)
         sink = self.BUOYANCY / (self.DAMPING * aim.speed)
         nose = clamp(self.PITCH_PER_METRE * climb + self.trim - sink, self.PITCH_LIMIT)
-        up = clamp(self.PITCH_GAIN * (nose - state.pitch), self.MAX_FIN)
+        up = clamp(self.FIN_PER_RADIAN * (nose - state.pitch), self.MAX_FIN)
         fins = [math.degrees(each) for each in (up, rudder, -up, -rudder)]
         return [*fins, clamp(self.surge(aim.speed, ahead), self.MAX_THRUST)]
 
