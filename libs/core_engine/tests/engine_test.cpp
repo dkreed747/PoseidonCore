@@ -2097,6 +2097,17 @@ TEST_F(ResumeTest, WaitsForTheTelemetryItNeedsTenSecondsAtMost) {
   }
 }
 
+TEST_F(ResumeTest, AStopEndsTheWaitForTelemetry) {
+  platform.silent = true;
+  Engine later{registry};
+  later.set_fallback(compiled(go_to(5)));
+  EXPECT_TRUE(later.fall_back({.phase = Phase::Mission, .name = "x"}));
+  EXPECT_EQ(later.tick(100), std::nullopt);
+  EXPECT_TRUE(later.waits_for_telemetry());
+  later.stop();
+  EXPECT_FALSE(later.waits_for_telemetry());
+}
+
 TEST_F(ResumeTest, TelemetryThatArrivesDuringATickEndsTheWaitAtTheNext) {
   add_team(registry);
   platform.silent = true;

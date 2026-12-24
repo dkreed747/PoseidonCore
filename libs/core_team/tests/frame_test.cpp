@@ -71,7 +71,7 @@ TEST(Frame, IsTheseBytes) {
   Frame all = frame({part, command, reply()});
   all.link = 2;
   // clang-format off
-  const Bytes sent = bytes({0x82, 2, 255,
+  const Bytes sent = bytes({0x83, 2, 255,
                             0x43, 12, 5, 90, 2, 7, 1, 2, 4, 0, 1, 2, 3, 0xee,
                             0x18, 11, 0, 0, 1, 3, 0xa1, 0xb2, 0xc3, 0xd4, 9, 60, 0xdd,
                             0xa8, 0, 0, 3, 1, 0xa1, 0xb2, 0xc3, 0xd4, 1});
@@ -93,6 +93,11 @@ TEST(Frame, IsTheseBytes) {
       bytes({0x82, 1, 0xab, 0xcd, 0xef, 0x80, 0x05, 0x4f, 0x20, 0x1c, 40, 0x36});
   EXPECT_EQ(encode(heard), with_links);
   EXPECT_EQ(decode_beacon(with_links), heard);
+  heard.silence = 0x9a;
+  const Bytes last_word =
+      bytes({0xc2, 1, 0xab, 0xcd, 0xef, 0x80, 0x05, 0x4f, 0x20, 0x1c, 0x9a, 40, 0x36});
+  EXPECT_EQ(encode(heard), last_word);
+  EXPECT_EQ(decode_beacon(last_word), heard);
 }
 
 TEST(Frame, AContactAStartAReplyAndABeaconWith15NeighboursEachFitIn32Bytes) {
@@ -100,7 +105,10 @@ TEST(Frame, AContactAStartAReplyAndABeaconWith15NeighboursEachFitIn32Bytes) {
   EXPECT_EQ(encode(frame({start()})).size(), 32);
   EXPECT_EQ(encode(frame({reply()})).size(), 13);
   EXPECT_EQ(encode(frame({value(encode(beacon(15)))})).size(), 26);
-  EXPECT_EQ(encode(frame({value(encode(on_all_links(beacon(15))))})).size(), 30);
+  Beacon longest = on_all_links(beacon(15));
+  EXPECT_EQ(encode(frame({value(encode(longest))})).size(), 30);
+  longest.silence = 1;
+  EXPECT_EQ(encode(frame({value(encode(longest))})).size(), 31);
 }
 
 TEST(Frame, ComesBackAsItWasSent) {
@@ -110,7 +118,9 @@ TEST(Frame, ComesBackAsItWasSent) {
   EXPECT_EQ(decode(encode(sent)), sent);
   EXPECT_EQ(decode(encode(frame({}))), frame({}));
   for (const std::uint8_t neighbours : {0, 1, 2, 15, 30}) {
-    for (const Beacon& told : {beacon(neighbours), on_all_links(beacon(neighbours))}) {
+    for (Beacon told : {beacon(neighbours), on_all_links(beacon(neighbours))}) {
+      EXPECT_EQ(decode_beacon(encode(told)), told);
+      told.silence = 255;
       EXPECT_EQ(decode_beacon(encode(told)), told);
     }
   }
@@ -174,7 +184,10 @@ TEST(Frame, HasNoNumberOutOfItsRange) {
                                    {40, {.link = 4}}}) {
     EXPECT_THROW(encode(Beacon{.hears = {{robot, ear}}}), std::invalid_argument) << robot;
   }
-  EXPECT_THROW(encode(Beacon{.mission = 128, .hears = {}}), std::invalid_argument);
+  EXPECT_THROW(encode(Beacon{.mission = 64, .hears = {}}), std::invalid_argument);
+  EXPECT_THROW(encode(Beacon{.hears = {}, .silence = 0}), std::invalid_argument);
+  EXPECT_FALSE(decode_beacon(bytes({0x40, 0, 0, 0, 0, 0, 0})));
+  EXPECT_FALSE(decode_beacon(bytes({0x40, 0, 0, 0, 0, 0, 0, 0})));
   const Bytes none = encode(Beacon{});
   for (const auto& more : {bytes({0, 1}), bytes({255, 1}), bytes({3, 1}), bytes({40, 0x40}),
                            bytes({40, 1, 40, 2}), bytes({40})}) {
@@ -255,6 +268,16 @@ TEST(Limit, IsWithoutEndOnlyWhenItIsToldSo) {
     EXPECT_EQ(code_limit(short_one), 1) << short_one;
   }
   EXPECT_NEAR(limit_of(code_limit(60)), 60, 1.4);
+}
+
+TEST(Silence, IsNeverToldShorterThanItIsUpToADay) {
+  for (const double seconds : {0.01, 0.1, 1.0, 59.0, 61.0, 600.0, 3600.0, 86'000.0, 86'400.0}) {
+    const double told = limit_of(code_silence(seconds));
+    EXPECT_GE(told, seconds - 1e-6);
+    EXPECT_LE(told, (seconds * 1.05) + 0.05);
+  }
+  EXPECT_EQ(code_silence(1e9), 255);
+  EXPECT_EQ(code_silence(-1), 1);
 }
 
 TEST(Newest, IsRightWhateverTheAgesTheRestartsAndTheNumbersThatTurnOver) {

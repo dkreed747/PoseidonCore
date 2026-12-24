@@ -432,6 +432,71 @@ TEST_F(StandardPlugin, TimeoutHasTheTimeItHadLeftWhenTheMissionResumes) {
   EXPECT_EQ(tick(Running), Failure);
 }
 
+struct Silence : StandardPlugin {
+  const Registry& with_team() {
+    add_team(registry);
+    return registry;
+  }
+  Engine quiet{with_team()};
+};
+
+TEST_F(Silence, LastsAsLongAsItMayAndTheMissionGoesOn) {
+  quiet.start(compiled(node("StaySilent", {{"at_most", 2.5}})));
+  EXPECT_EQ(quiet.silent_until(), std::nullopt);
+  for (const double second : {1, 2, 3}) {
+    EXPECT_EQ(quiet.tick(second), Running);
+    EXPECT_EQ(quiet.silent_until(), 3.5);
+  }
+  EXPECT_EQ(quiet.tick(4), Running);
+  EXPECT_EQ(quiet.tick(6), Running);
+  EXPECT_EQ(quiet.silent_until(), std::nullopt);
+}
+
+TEST_F(Silence, EndsWithTheMissionThatAskedForIt) {
+  quiet.set_fallback(compiled(node("Idle")));
+  quiet.start(
+      compiled(node("Parallel", {}, {node("StaySilent", {{"at_most", 60.0}}), node("Child")})));
+  child.says = Running;
+  quiet.tick(1);
+  EXPECT_EQ(quiet.silent_until(), 61);
+  child.says = Failure;
+  quiet.tick(2);
+  EXPECT_EQ(quiet.mission().phase, Phase::Recovery);
+  EXPECT_EQ(quiet.silent_until(), std::nullopt);
+  quiet.stop();
+  quiet.start(compiled(node("StaySilent", {{"at_most", 60.0}})));
+  quiet.tick(3);
+  EXPECT_EQ(quiet.silent_until(), 63);
+  quiet.stop();
+  EXPECT_EQ(quiet.silent_until(), std::nullopt);
+}
+
+TEST_F(Silence, BeginsAnewAfterATimeoutAndGoesOnAfterARestart) {
+  const NodeDef root =
+      node("Retry", {{"times", times(9)}},
+           {node("Timeout", {{"seconds", 2.5}}, {node("StaySilent", {{"at_most", 60.0}})})});
+  quiet.start(compiled(root));
+  std::vector<std::optional<double>> until;
+  for (int second = 1; second <= 6; ++second) {
+    quiet.tick(second);
+    until.push_back(quiet.silent_until());
+  }
+  EXPECT_EQ(until, (std::vector<std::optional<double>>{61, 61, 61, std::nullopt, 65, 65}));
+  const Progress left = quiet.progress();
+  quiet.stop();
+  EXPECT_TRUE(quiet.resume(compiled(root), left, 1));
+  quiet.tick(100);
+  EXPECT_EQ(quiet.silent_until(), 159);
+}
+
+TEST_F(Silence, OfNoLengthOrOverADayIsRefused) {
+  for (const double seconds : {0.0, -1.0, 86'401.0, std::nan("")}) {
+    EXPECT_FALSE(compile(
+        {.name = "test", .keys = {}, .root = node("StaySilent", {{"at_most", seconds}})}, registry))
+        << seconds;
+  }
+}
+
 TEST_F(StandardPlugin, OneShotDoesNotRunItsChildAgainWhenTheMissionResumes) {
   const NodeDef once = node("Repeat", {{"times", times(3)}}, {over_child("OneShot")});
   start(once);

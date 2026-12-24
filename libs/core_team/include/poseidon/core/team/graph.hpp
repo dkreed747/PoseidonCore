@@ -49,10 +49,14 @@ class Graph {
 
   void set_mission(MissionState state, double now);
   void set_holder(std::uint8_t number, double now);
+  void set_silence(std::optional<double> until, double now);
+  [[nodiscard]] std::optional<double> silent_until() const { return silent_until_; }
+  [[nodiscard]] double silent_until(std::uint8_t robot) const;
   bool set_heard(OwnLink link, const Ears& robots, double now);
   bool take(std::uint8_t from, const Item& item, Beacon beacon, double written);
   bool forget(std::uint8_t robot);
 
+  [[nodiscard]] Item own(double now);
   [[nodiscard]] BeaconsToSend to_send(OwnLink link, double now);
   void sent(OwnLink link, const Item& item);
 
@@ -80,7 +84,10 @@ class Graph {
   };
 
   static ValueId id_of(std::uint8_t source, const Told& told);
+  static Item item_of(std::uint8_t source, const Told& told, double now);
   void renew(double now);
+  [[nodiscard]] bool passes_on(std::uint8_t robot) const;
+  std::set<std::uint8_t> in_force_by_own_word();
   bool find_ways();
   bool doubt_own_link(OwnLink link, const Ears& before, double now);
   void doubt_where_worse(std::uint8_t robot, const Ears& before);
@@ -92,6 +99,9 @@ class Graph {
   std::uint8_t number_;
   std::map<std::uint8_t, Told> told_;
   std::map<OwnLink, Link> links_;
+  std::optional<double> silent_until_;
+  double now_ = 0;
+  double first_silence_ends_ = std::numeric_limits<double>::infinity();
   std::map<std::uint8_t, std::uint8_t> heard_on_;
   std::map<std::uint8_t, Ears> heard_by_;
   Ways ways_;

@@ -117,6 +117,7 @@ class Engine final {
   [[nodiscard]] std::vector<std::string> telemetry_waited_for() {
     return wants_telemetry_ ? required_telemetry_without_value(*tree_) : std::vector<std::string>{};
   }
+  [[nodiscard]] bool waits_for_telemetry() const { return wants_telemetry_; }
   static constexpr double kLongestWaitForTelemetry = 10;
   void set_time_limit(double seconds) { time_limit_ = seconds; }
   void set_peers(LastOfEachPeer peers) { peers_ = std::move(peers); }
@@ -126,6 +127,7 @@ class Engine final {
   [[nodiscard]] std::string role() const {
     return mission_.phase == Phase::Mission ? tree_->role : "";
   }
+  [[nodiscard]] std::optional<double> silent_until() const;
   [[nodiscard]] bool active() const { return mission_.phase != Phase::Idle; }
 
   [[nodiscard]] std::vector<Latest> world_in_order_of_declared_keys() const {

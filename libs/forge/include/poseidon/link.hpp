@@ -19,9 +19,9 @@ class Mesh {
  public:
   virtual ~Mesh() = default;
   // My turn: what do I send? The newest there is, so ask when you can speak, not before. Never
-  // more than the link's capacity says. Until the link is made the Core does not know that, and
-  // gives a frame that fits any link. No bytes means that the robot is silent: send nothing at all,
-  // go on hearing, and ask again at your next turn.
+  // more than the link's capacity says. No bytes means: send nothing at all, go on hearing, and ask
+  // again at your next turn. That is so while the robot is silent, until the Core has begun to
+  // fly, and while the link is made or closed.
   virtual std::vector<std::byte> next_frame() = 0;
   // A frame came in, as another robot's Core gave it, with nothing added. Whole frames only: drop a
   // damaged one. They may come late, or twice.

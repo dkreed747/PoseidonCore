@@ -149,15 +149,16 @@ class Engine::Inlet final : public Ingest {
 };
 
 void add_team(Registry& registry) {
-  registry.add(
-      IoManifest{.name = std::string{kTeamIo},
-                 .description = "The Core's own: which robots are in the team.",
-                 .telemetry = {telemetry(std::string{kPeers}, type_of<std::vector<team::Peer>>(),
-                                         "Every other robot that this one has known of.")},
-                 .commands = {},
-                 .make = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
-                   return std::make_unique<Io>();
-                 }});
+  registry.add(IoManifest{
+      .name = std::string{kTeamIo},
+      .description = "The Core's own: the other robots, and silence towards them.",
+      .telemetry = {telemetry(std::string{kPeers}, type_of<std::vector<team::Peer>>(),
+                              "Every other robot that this one has known of.")},
+      .commands = {command(std::string{team::kSilentUntil}, Type::Float,
+                           "Until when the robot only listens, by the Core's clock.", 2)},
+      .make = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
+        return std::make_unique<Io>();
+      }});
 }
 
 Engine::Engine(const Registry& registry, EventSink sink,
@@ -179,6 +180,11 @@ Engine::Engine(const Registry& registry, EventSink sink,
 Engine::~Engine() {
   stop();
   send();
+}
+
+std::optional<double> Engine::silent_until() const {
+  const Value* until = board_.get(team::kSilentUntil);
+  return until == nullptr ? std::nullopt : std::optional{from_value<double>(*until)};
 }
 
 void Engine::send() {
@@ -421,6 +427,7 @@ void Engine::enter(Mission next, Cause why) {
     followed_.clear();
     ready_.clear();
     live_.clear();
+    wants_telemetry_ = false;
   }
 }
 

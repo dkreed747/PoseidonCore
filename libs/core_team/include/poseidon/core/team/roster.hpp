@@ -40,11 +40,13 @@ class Roster {
   void set_role(const std::string& role);
   void set_mission(MissionState state, double now);
   void set_holder(std::uint8_t number, double now);
+  void set_silence(std::optional<double> until, double now);
   void tell(std::string_view key, const Value& value, double now);
-  std::vector<Item> next_items(double now, OwnLink link, std::size_t room);
+  std::optional<std::vector<Item>> next_items(double now, OwnLink link, std::size_t room);
 
   void set_heard(OwnLink link, const Ears& robots, double now);
   void hear(const Frame& frame, double sent);
+  [[nodiscard]] double silent_until(std::uint8_t robot) const { return graph_.silent_until(robot); }
   [[nodiscard]] std::vector<Heard> last_of(const Wanted& wanted);
   [[nodiscard]] const Ways& ways() const { return graph_.ways(); }
   [[nodiscard]] std::vector<Peer> peers(double now) const;
@@ -87,6 +89,7 @@ class Roster {
     std::uint8_t next_beacon = 0;
     std::uint8_t next_spare = 0;
     std::uint8_t next_value = 0;
+    bool said_last_word = false;
   };
   struct Candidate {
     Item item;
@@ -104,6 +107,7 @@ class Roster {
   [[nodiscard]] std::vector<Candidate> values(double now) const;
   std::uint8_t fill(Space& space, std::vector<Candidate> all, std::uint8_t first);
   void take_beacon(std::uint8_t from, Robot& robot, const Item& item, double sent);
+  void take_silence(std::uint8_t number, const Beacon& beacon, const Stamp& now, double sent);
   void say_new_ways();
   void take(Robot& robot, const ValueId& whose, const Item& item, double sent);
   static bool is_newer(Robot& robot, std::uint8_t topic, const Stamp& now, double sent);

@@ -273,6 +273,13 @@ void share(Team& links, const Engine& engine, std::uint8_t holder,
   }
 }
 
+void share_silence(Team& links, const Engine& engine, double start) {
+  if (!engine.waits_for_telemetry()) {
+    links.tell_silence(
+        engine.silent_until().transform([start](double until) { return until + start; }));
+  }
+}
+
 std::filesystem::path plugin_folder(const Config& config) {
   const char* given = std::getenv("POSEIDON_PLUGINS");
   std::filesystem::path folder =
@@ -858,6 +865,7 @@ void serve(const Registry& loaded, const Library& library,
     engine.tick(now);
     const auto holder = authority.numbers.find(api.holder());
     share(links, engine, holder == authority.numbers.end() ? 0 : holder->second, happened);
+    share_silence(links, engine, clock.start());
     links.look_for_lost();
     put_on_record();
     if (state.behind() != behind) {

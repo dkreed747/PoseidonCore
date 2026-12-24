@@ -54,13 +54,13 @@ bool Neighbour::hear(double now, const Capacity& can, std::uint8_t count) {
   return true;
 }
 
-bool Neighbour::is_lost(double now, const Capacity& can) const {
+bool Neighbour::is_lost(double now, const Capacity& can, double silent_until) const {
   constexpr double kTurns = 3;
   constexpr double kSlack = 0.5;
   constexpr double kLeast = 3;
   constexpr double kByChance = 1e-5;
   const double turns = std::max(kTurns, std::log(kByChance) / std::log(loss()));
-  return now - last_ > std::max((turns * can.turn_s) + kSlack, kLeast);
+  return now - std::max(last_, silent_until) > std::max((turns * can.turn_s) + kSlack, kLeast);
 }
 
 double Neighbour::loss() const {

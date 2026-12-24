@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -38,6 +39,11 @@ struct TeamTest : testing::Test {
         }});
   }
   std::unique_ptr<Team> make(const Settings& links, std::uint8_t number = 1) {
+    auto team = make_mute(links, number);
+    team->tell_silence(std::nullopt);
+    return team;
+  }
+  std::unique_ptr<Team> make_mute(const Settings& links, std::uint8_t number) {
     return std::make_unique<Team>(
         registry, links,
         team::Self{.number = number,
@@ -177,6 +183,68 @@ TEST_F(TeamTest, ARobotThatWasLostComesBackWithItsLossAndASilentLinkIsNoticed) {
   EXPECT_EQ(log, (std::vector<std::string>{"link rf: hears robot 2", "robot 2 is auv2",
                                            "link rf: no longer hears robot 2",
                                            "link rf: hears robot 2"}));
+}
+
+TEST_F(TeamTest, NoLinkSpeaksBeforeTheCoreHasSaidWhetherTheRobotIsSilent) {
+  const auto team = make_mute({{"rf", kWire}}, 1);
+  EXPECT_TRUE(wires[0]->mesh->next_frame().empty());
+  team->tell_silence(now + 100);
+  EXPECT_FALSE(wires[0]->mesh->next_frame().empty());
+  EXPECT_TRUE(wires[0]->mesh->next_frame().empty());
+}
+
+struct Closing : Link {
+  Closing(Mesh& mesh, std::size_t& bytes) : core{&mesh}, last{&bytes} {}
+  Closing(const Closing&) = delete;
+  Closing& operator=(const Closing&) = delete;
+  Closing(Closing&&) = delete;
+  Closing& operator=(Closing&&) = delete;
+  ~Closing() override { *last = core->next_frame().size(); }
+  [[nodiscard]] Capacity capacity() const override {
+    return {.frame = 32, .turn_s = 1, .air_s = 0};
+  }
+  Mesh* core;
+  std::size_t* last;
+};
+
+TEST_F(TeamTest, ALinkThatIsClosedGetsNoFrame) {
+  std::size_t bytes = 1;
+  registry.add(LinkManifest{.name = "closing",
+                            .description = "",
+                            .make = [&bytes](Mesh& mesh, const Settings& /*settings*/) {
+                              return std::make_unique<Closing>(mesh, bytes);
+                            }});
+  make({{"rf", Record{{"type", "closing"}}}}).reset();
+  EXPECT_EQ(bytes, 0);
+}
+
+TEST_F(TeamTest, ASilentRobotGivesItsLinksNothingAndIsNotLost) {
+  const auto one = make({{"rf", kWire}});
+  const auto two = make({{"rf", kWire}}, 2);
+  const auto turn = [&] {
+    now += 1;
+    wires[1]->mesh->hear(wires[0]->mesh->next_frame());
+    const auto frame = wires[1]->mesh->next_frame();
+    if (!frame.empty()) {
+      wires[0]->mesh->hear(frame);
+    }
+    one->look_for_lost();
+    two->look_for_lost();
+    return frame.size();
+  };
+  turn();
+  turn();
+  two->tell_silence(now + 100);
+  EXPECT_GT(turn(), 0);
+  for (int silent = 0; silent < 90; ++silent) {
+    EXPECT_EQ(turn(), 0);
+  }
+  EXPECT_TRUE(one->heard("rf").contains(2) && one->peers().at(0).path);
+  EXPECT_TRUE(two->heard("rf").contains(1));
+  two->tell_silence(std::nullopt);
+  EXPECT_GT(turn(), 0);
+  EXPECT_EQ(one->heard("rf").at(2).loss(), 0);
+  EXPECT_EQ(std::ranges::count(log, "link rf: no longer hears robot 2"), 0);
 }
 
 TEST_F(TeamTest, ARobotIsOutOfReachAlsoWhereTheLinkNeverAsksForAFrameAgain) {

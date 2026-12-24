@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "poseidon/registry.hpp"
+#include "poseidon/team.hpp"
 
 namespace {
 using poseidon::In;
@@ -22,6 +23,10 @@ std::string_view at_least_one(const poseidon::Value& value) {
 }
 std::string_view not_negative(const poseidon::Value& value) {
   return std::get<double>(value) >= 0 ? "" : "zero or more";
+}
+std::string_view up_to_a_day(const poseidon::Value& value) {
+  const auto seconds = std::get<double>(value);
+  return seconds > 0 && seconds <= 86400 ? "" : "above 0, and 86400 at the most";
 }
 std::string_view finite(const poseidon::Value& value) {
   return std::isfinite(std::get<double>(value)) ? "" : "a finite number";
@@ -131,6 +136,28 @@ class OneShot : public poseidon::Decorator {
   State<std::optional<bool>> succeeded_{this, std::nullopt, poseidon::Lasts::Mission};
 };
 
+class StaySilent : public poseidon::Action {
+ public:
+  Status on_tick(TickContext& ctx) override {
+    const double started = started_.value_or(ctx.now() - *ran_);
+    started_ = started;
+    *ran_ = ctx.now() - started;
+    if (const double until = started + at_most_(ctx); ctx.now() < until) {
+      silent_until_.set(ctx, until);
+    }
+    return Status::Running;
+  }
+  void on_stop(ReadContext& /*ctx*/, poseidon::StopReason /*why*/) override { started_.reset(); }
+
+ private:
+  In<double> at_most_{this, "at_most", "The longest the robot may be silent, in seconds.",
+                      up_to_a_day};
+  poseidon::Out<double> silent_until_{this, "silent_until", "",
+                                      poseidon::Ref{std::string{poseidon::team::kSilentUntil}}};
+  State<double> ran_{this};
+  std::optional<double> started_;
+};
+
 }  // namespace
 
 POSEIDON_PLUGIN(registry) {
@@ -148,4 +175,7 @@ POSEIDON_PLUGIN(registry) {
   registry.add<NumberGuard<std::less<>>>(
       "GuardBelow", "Ticks the child only while a number is below a limit, and fails otherwise.");
   registry.add<OneShot>("OneShot", "Runs the child once, then repeats its result.");
+  registry.add<StaySilent>("StaySilent",
+                           "Sends nothing to the team while it runs, up to a time, and only "
+                           "listens. It runs until it is stopped.");
 }

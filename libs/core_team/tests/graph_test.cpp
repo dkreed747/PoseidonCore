@@ -9,6 +9,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <random>
 #include <ranges>
 #include <set>
@@ -54,6 +55,7 @@ struct World {
     std::map<std::string, OwnLink> places;
     std::map<std::string, std::map<std::uint8_t, Neighbour>> near;
     std::map<std::string, std::map<std::uint8_t, std::uint8_t>> their_link;
+    std::map<std::string, std::set<std::uint8_t>> present;
     std::map<std::string, std::uint8_t> counts;
   };
   struct Medium {
@@ -74,13 +76,17 @@ struct World {
     }
     media.push_back(medium);
   }
-  Frame speak(std::uint8_t number, const Medium& medium) {
+  std::optional<Frame> speak(std::uint8_t number, const Medium& medium) {
     Robot& robot = robots.at(number);
     const OwnLink place = robot.place(medium.name);
+    auto items = robot.roster.next_items(now, place, medium.can.frame);
+    if (!items) {
+      return std::nullopt;
+    }
     Frame frame{.sender = number,
                 .link = link_in_frame(place),
                 .count = ++robot.counts[medium.name],
-                .items = robot.roster.next_items(now, place, medium.can.frame)};
+                .items = *std::move(items)};
     EXPECT_LE(encode(frame).size(), medium.can.frame);
     return frame;
   }
@@ -91,11 +97,15 @@ struct World {
           continue;
         }
         Robot& robot = robots.at(number);
+        std::set<std::uint8_t>& present = robot.present[medium.name];
+        std::erase_if(present, [&](std::uint8_t other) {
+          return robot.near[medium.name].at(other).is_lost(now, medium.can,
+                                                           robot.roster.silent_until(other));
+        });
         Ears ears;
-        for (const auto& [other, neighbour] : robot.near[medium.name]) {
-          if (!neighbour.is_lost(now, medium.can)) {
-            ears[other] = {.cost = neighbour.step(), .link = robot.their_link[medium.name][other]};
-          }
+        for (const std::uint8_t other : present) {
+          ears[other] = {.cost = robot.near[medium.name].at(other).step(),
+                         .link = robot.their_link[medium.name][other]};
         }
         robot.roster.set_heard(robot.place(medium.name), ears, now);
       }
@@ -113,11 +123,12 @@ struct World {
             continue;
           }
           medium.next[at] += medium.can.turn_s;
-          const Frame frame = speak(medium.robots[at], medium);
-          if (medium.name == watched) {
-            sent.push_back(frame);
+          if (const auto frame = speak(medium.robots[at], medium)) {
+            if (medium.name == watched) {
+              sent.push_back(*frame);
+            }
+            medium.in_the_air.emplace(now + medium.can.air_s, *frame);
           }
-          medium.in_the_air.emplace(now + medium.can.air_s, frame);
         }
       }
     }
@@ -132,6 +143,7 @@ struct World {
           Robot& hearer = robots.at(other);
           hearer.near[medium.name][frame.sender].hear(now, medium.can, frame.count);
           hearer.their_link[medium.name][frame.sender] = frame.link;
+          hearer.present[medium.name].insert(frame.sender);
           hearer.roster.hear(frame, now - medium.can.air_s);
         }
       }
@@ -580,6 +592,158 @@ TEST(Graph, ARobotThatFallsSilentIsOutOfReachForAll) {
   EXPECT_EQ(world.robots.at(1).log.back(), "robot 3 is out of reach");
 }
 
+struct SilentMiddle : testing::Test {
+  SilentMiddle() {
+    world.join("rf", kRadio, {1, 2, 3});
+    world.join("sound", kSound, {1, 3});
+    world.arrives = [this](Hop hop, const std::string& medium) {
+      return medium == "sound" || (hop.from + hop.to != 4 && (hop.from != 2 || !is_unheard));
+    };
+    world.run(60);
+    EXPECT_EQ(world.next({1, 3}), 2);
+  }
+  void go_silent(std::optional<double> seconds) {
+    world.robots.at(2).roster.set_silence(
+        seconds.transform([this](double length) { return world.now + length; }), world.now);
+  }
+  Peer middle(std::uint8_t reader) {
+    return world.robots.at(reader).roster.peers(world.now).at(reader == 1 ? 0 : 1);
+  }
+  World world;
+  bool is_unheard = false;
+};
+
+TEST_F(SilentMiddle, ASilentRobotIsInReachAndNothingIsSentThroughIt) {
+  go_silent(600);
+  world.run(1);
+  world.watched = "rf";
+  world.run(500);
+  EXPECT_EQ(world.passed_on().count(2), 0);
+  EXPECT_FALSE(std::ranges::contains(world.sent, 2, &Frame::sender));
+  for (const std::uint8_t reader : {1, 3}) {
+    EXPECT_EQ(world.next({reader, 2}), 2);
+    EXPECT_EQ(world.next({reader, 4 - reader}), 4 - reader);
+    EXPECT_NEAR(middle(reader).speaks_in_s.value_or(0), 99, 30);
+    EXPECT_TRUE(middle(reader).path && middle(reader).direct);
+    EXPECT_GT(middle(reader).silent_s, 490);
+  }
+  go_silent(std::nullopt);
+  world.run(3);
+  EXPECT_EQ(world.next({1, 3}), 2);
+  EXPECT_EQ(middle(1).speaks_in_s, std::nullopt);
+  const auto& log = world.robots.at(1).log;
+  EXPECT_EQ(std::ranges::count(log, "robot 2 speaks again"), 1);
+  EXPECT_FALSE(std::ranges::contains(log, "robot 2 is out of reach"));
+}
+
+TEST_F(SilentMiddle, ASilentRobotGoesOnHearing) {
+  go_silent(600);
+  world.run(5);
+  world.robots.at(1).roster.set_mission(MissionState::Recovering, world.now);
+  world.run(5);
+  EXPECT_EQ(world.robots.at(2).roster.peers(world.now).at(0).mission, MissionState::Recovering);
+}
+
+TEST_F(SilentMiddle, OneWhoseTimeIsOverAndThatNobodyHearsIsOutOfReach) {
+  go_silent(60);
+  world.run(1);
+  is_unheard = true;
+  world.run(58);
+  EXPECT_EQ(world.next({1, 2}), 2);
+  world.run(40);
+  EXPECT_EQ(world.next({1, 2}), 0);
+  EXPECT_EQ(middle(1).speaks_in_s, std::nullopt);
+  EXPECT_EQ(world.robots.at(1).log.back(), "robot 2 is out of reach");
+}
+
+TEST_F(SilentMiddle, ASilenceIsOverForAllWhenItsTimeIsAlsoWhileTheCommandStillStands) {
+  const double until = world.now + 60;
+  while (world.now < until + 1.9) {
+    world.robots.at(2).roster.set_silence(until, world.now);
+    world.run(0.1);
+  }
+  EXPECT_EQ(world.robots.at(2).log.back(), "speaks again");
+  EXPECT_EQ(middle(1).speaks_in_s, std::nullopt);
+  const auto& log = world.robots.at(1).log;
+  EXPECT_EQ(std::ranges::count(log, "robot 2 speaks again"), 1);
+  EXPECT_EQ(std::ranges::count_if(
+                log, [](const auto& line) { return line.starts_with("robot 2 goes silent"); }),
+            1);
+}
+
+TEST_F(SilentMiddle, ALastWordWhoseTimeIsOverIsNoLongerRepeatedNorNewsToALateRobot) {
+  go_silent(60);
+  world.run(5);
+  world.robots.erase(2);
+  world.run(200);
+  world.join("late", kRadio, {1, 4});
+  world.watched = "late";
+  world.run(60);
+  int told = 0;
+  for (const Frame& frame : world.sent) {
+    told += static_cast<int>(std::ranges::count_if(
+        frame.items, [](const Item& item) { return std::get<ValueId>(item.id).source == 2; }));
+  }
+  EXPECT_LE(told, 2);
+  for (const std::string& line : world.robots.at(4).log) {
+    EXPECT_FALSE(line.starts_with("robot 2 goes silent")) << line;
+  }
+}
+
+TEST(Graph, ARobotThatDiesBesideASilentOneIsOutOfReachAsFastAsEver) {
+  World world;
+  world.join("rf", kRadio, {1, 2, 3});
+  world.run(10);
+  world.robots.at(2).roster.set_silence(world.now + 600, world.now);
+  world.run(2);
+  world.robots.erase(3);
+  world.run(3.5);
+  EXPECT_EQ(world.next({1, 3}), 0);
+  EXPECT_EQ(world.next({1, 2}), 2);
+}
+
+TEST_F(SilentMiddle, OneThatIsSilentOnceMoreSaysANewLastWord) {
+  go_silent(30);
+  world.run(20);
+  go_silent(30);
+  world.run(25);
+  EXPECT_EQ(world.next({1, 2}), 2);
+  EXPECT_GT(middle(1).speaks_in_s.value_or(0), 1);
+}
+
+TEST(Graph, ALastWordThatOneRobotMissesReachesItThroughTheOthers) {
+  World world;
+  world.join("rf", kRadio, {1, 2, 3});
+  world.run(10);
+  world.arrives = [](Hop hop, const std::string&) { return hop.to != 3; };
+  world.robots.at(2).roster.set_silence(world.now + 600, world.now);
+  world.run(10);
+  world.arrives = [](Hop, const std::string&) { return true; };
+  world.run(10);
+  const auto peers = world.robots.at(3).roster.peers(world.now);
+  EXPECT_GT(peers.at(1).speaks_in_s.value_or(0), 550);
+  EXPECT_NEAR(peers.at(1).path.value_or(Path{}).latency_s, kRadioCost, 0.01);
+}
+
+TEST(Graph, ALastWordHeardFromAThirdRobotHoldsAlsoWhenThatOneIsGone) {
+  World world;
+  world.join("rf", kRadio, {1, 2, 3});
+  world.run(10);
+  world.arrives = [](Hop hop, const std::string&) { return hop.to != 3; };
+  world.robots.at(2).roster.set_silence(world.now + 100, world.now);
+  world.run(10);
+  world.arrives = [](Hop, const std::string&) { return true; };
+  world.run(10);
+  world.robots.erase(1);
+  world.run(70);
+  EXPECT_EQ(world.next({3, 1}), 0);
+  EXPECT_EQ(world.next({3, 2}), 2);
+  world.robots.erase(2);
+  world.run(15);
+  EXPECT_EQ(world.next({3, 2}), 0);
+  EXPECT_EQ(world.robots.at(3).log.back(), "robot 2 is out of reach");
+}
+
 TEST(Graph, OnASlowLinkTheOthersPassABeaconOnInOneFrameOfSixteenOnly) {
   World world;
   constexpr Capacity kSmall{.frame = 32, .turn_s = 0.5, .air_s = 0.01};
@@ -659,7 +823,7 @@ struct RandomTeam {
     for (auto& [number, robot] : world.robots) {
       for (const auto& medium : world.media) {
         for (const auto& [other, neighbour] : robot.near[medium.name]) {
-          if (neighbour.is_lost(world.now, medium.can)) {
+          if (!robot.present[medium.name].contains(other)) {
             continue;
           }
           const double cost = cost_of(neighbour.step());
@@ -675,7 +839,7 @@ struct RandomTeam {
     std::set<int> all{from};
     for (int round = 0; round < size; ++round) {
       for (const int hearer : std::set<int>{all}) {
-        if (hears.contains(hearer)) {
+        if (hears.contains(hearer) && (hearer == from || hearer != silent)) {
           const auto speakers = hears.at(hearer) | std::views::keys;
           all.insert(speakers.begin(), speakers.end());
         }
@@ -690,7 +854,8 @@ struct RandomTeam {
     for (int round = 0; round < size; ++round) {
       for (const auto& [hearer, speakers] : hears) {
         for (const auto& [speaker, cost] : speakers) {
-          if (in_force.contains(hearer) && costs.contains(speaker)) {
+          if (in_force.contains(hearer) && costs.contains(speaker) &&
+              (speaker == from || speaker != silent)) {
             double& least = costs.try_emplace(hearer, 1e9).first->second;
             least = std::min(least, costs.at(speaker) + cost);
           }
@@ -721,20 +886,15 @@ struct RandomTeam {
 
   std::mt19937 random;
   int size;
+  int silent = 0;
   World world;
   std::set<std::tuple<int, int, std::string>> dead;
 };
 
-TEST(Graph, RandomTeamsFindTheShortestWaysWithoutLoopsAlsoWhenTheirLinksChange) {
+TEST(Graph, RandomTeamsFindTheShortestWaysWithoutLoopsAlsoWhenLinksChangeOrOneIsSilent) {
   constexpr double kRest = 200;
   std::size_t found = 0;
-  for (unsigned seed = 0; seed < 30; ++seed) {
-    RandomTeam team{seed};
-    team.world.run(20);
-    team.break_links();
-    team.world.run(20);
-    team.break_links();
-    team.world.run(kRest);
+  const auto look = [&found](RandomTeam& team, unsigned seed) {
     for (auto& [number, robot] : team.world.robots) {
       const auto shortest = team.shortest(number);
       const Ways& ways = robot.roster.ways();
@@ -743,14 +903,36 @@ TEST(Graph, RandomTeamsFindTheShortestWaysWithoutLoopsAlsoWhenTheirLinksChange) 
         ++found;
         ASSERT_TRUE(shortest.contains(other)) << "seed " << seed;
         EXPECT_NEAR(way.latency_s, shortest.at(other), 1e-6) << "seed " << seed;
-        EXPECT_LE(team.hops({.from = number, .to = other}), team.size) << "seed " << seed;
+        EXPECT_TRUE(int{number} == team.silent ||
+                    team.hops({.from = number, .to = other}) <= team.size)
+            << "seed " << seed;
       }
+    }
+  };
+  for (unsigned seed = 0; seed < 30; ++seed) {
+    RandomTeam team{seed};
+    team.world.run(20);
+    team.break_links();
+    team.world.run(20);
+    team.break_links();
+    team.world.run(kRest);
+    look(team, seed);
+    for (auto& [number, robot] : team.world.robots) {
       const auto heard_of = team.heard_of(number);
       for (const Peer& peer : robot.roster.peers(team.world.now)) {
         EXPECT_EQ(peer.silent_s < kRest / 2, heard_of.contains(static_cast<int>(peer.number)))
             << "seed " << seed << ", robot " << int{number} << " of " << peer.number;
       }
     }
+    if (team.world.robots.empty()) {
+      continue;
+    }
+    auto& [number, robot] = *std::next(team.world.robots.begin(),
+                                       team.below(static_cast<int>(team.world.robots.size())));
+    team.silent = number;
+    robot.roster.set_silence(team.world.now + (2 * kRest), team.world.now);
+    team.world.run(kRest);
+    look(team, seed);
   }
   EXPECT_GT(found, 200);
 }
@@ -876,7 +1058,7 @@ TEST(Graph, TwoRobotsWithOneNumberAreNoticedByTheirBeaconsAlone) {
   for (int turn = 0; turn < 20; ++turn) {
     world.run(kSound.turn_s);
     other.now = world.now;
-    reader.roster.hear(other.speak(1, other.media[0]), world.now);
+    reader.roster.hear(other.speak(1, other.media[0]).value_or(Frame{}), world.now);
   }
   EXPECT_EQ(std::ranges::count_if(reader.log,
                                   [](const std::string& line) {
@@ -886,7 +1068,7 @@ TEST(Graph, TwoRobotsWithOneNumberAreNoticedByTheirBeaconsAlone) {
   World third;
   third.robots.try_emplace(1, 1, 9);
   third.join("sound", kSound, {1});
-  Frame frame = third.speak(1, third.media[0]);
+  Frame frame = third.speak(1, third.media[0]).value_or(Frame{});
   frame.sender = 2;
   world.robots.at(1).roster.hear(frame, world.now);
   world.robots.at(1).roster.hear(frame, world.now);

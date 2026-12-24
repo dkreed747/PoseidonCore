@@ -5,6 +5,7 @@ cli=$2
 cd "$3"
 rm -rf ./*.log rf cut state?
 mkdir state1 state2
+cp surface.yaml fallback.yaml
 trap 'kill -9 $(jobs -p) 2>/dev/null || true; cat ./*.log' EXIT
 
 serve() { ZENOH_CONFIG=$PWD/$1.json5 "$core" "$1.yaml" >"$1.log" 2>&1 & }
@@ -19,6 +20,7 @@ says() {
 }
 
 serve 1
+first=$!
 serve 2
 says 1 1 "serving .*"
 says 2 1 "serving .*"
@@ -55,6 +57,21 @@ says 2 2 "robot 1 is auv1"
 says 2 2 "peers: auv1 in reach, not running, held by 1 station-1"
 says 2 $((cuts + 2)) "valve 2"
 ask 2 state | tee /dev/stderr | grep -q "chase running"
+
+lost=$(grep -c "no longer hears robot 1" 2.log || true)
+ask 1 start hush
+says 2 1 "peers: auv1 in reach, running, held by 1 station-1, silent"
+sleep 4
+grep "^peers" 2.log | tail -n 1 | grep -x "peers: auv1 in reach, running, held by 1 station-1, silent"
+[ "$(grep -c "no longer hears robot 1" 2.log || true)" -eq "$lost" ]
+ask 1 stop
+says 2 3 "peers: auv1 in reach, not running, held by 1 station-1"
+says 2 1 "robot 1 speaks again"
+ask 1 start flop
+says 2 2 "peers: auv1 in reach, running, held by 1 station-1, silent"
+says 2 1 "peers: auv1 in reach, recovering, held by 1 station-1"
+ask 1 stop
+
 ask 1 pass lead
 says 2 1 "peers: auv1 in reach, not running, held by 4 lead"
 POSEIDON_AS=lead ask 1 release
@@ -64,3 +81,15 @@ says watch1 1 "mission scout stopped.*"
 says watch2 1 "mission chase stopped.*"
 if grep "^fault" watch?.log | grep -vE ": the tick overran its period: |, or not in time\. "; then exit 1; fi
 if grep -E "auv|robot|link|rf" trees/chase.yaml; then exit 1; fi
+
+ask 1 take
+ask 1 start hush
+says 2 3 "robot 1 goes silent for .*"
+spoke=$(grep -c "robot 1 speaks again" 2.log)
+kill -9 "$first"
+wait "$first" || true
+cp lurk.yaml fallback.yaml
+serve 1
+says 2 1 "robot 1 has started again"
+says 1 1 "goes silent for .*"
+[ "$(grep -c "robot 1 speaks again" 2.log)" -eq "$spoke" ]

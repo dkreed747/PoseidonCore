@@ -4,6 +4,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,6 +34,7 @@ class Team {
   void tell_role(const std::string& role);
   void tell_mission(team::MissionState state);
   void tell_holder(std::uint8_t number);
+  void tell_silence(std::optional<double> until);
   void tell(std::string_view key, const Value& value);
   [[nodiscard]] std::vector<team::Peer> peers() const;
   [[nodiscard]] std::vector<team::Heard> last_of(const team::Wanted& wanted) const;

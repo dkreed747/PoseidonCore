@@ -34,6 +34,8 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | What goes first on a slow link when a robot has something new to say of who it hears (ADR 0019, row 36) | That beacon, in one frame of four. With one frame in five lost, sixteen robots meet by sound after 659 s in place of 1442 s. Values lead in 50 to 62% of the frames when one in five is lost | Values keep 75% of the frames, and what changes in the team is known later |
 | When a robot counts as lost on a link that loses frames (ADR 0019, row 13) | When its loss leaves that many turns empty once in 100,000 times: 5 turns at one in ten, 17 at one half, 34 at the most | After three turns whatever the loss. A death is known sooner, and a robot that lives is taken for lost now and then: half of the time by sound with half of the frames lost |
 | What a robot said of hearing another, once that one no longer hears it (ADR 0019, row 30) | It is in doubt until a newer word, so a dive is known after 3 s. A direction that still works is only the last resort until then, 55 s where the word comes by sound | It counts until then, so a radio lost both ways is still used for 23 to 90 s |
+| What the node `StaySilent` does when its time is over (ADR 0019, row 31) | The robot speaks, and the node runs on until it is stopped. So a `Parallel` over it and a leg ends with the leg | It succeeds, which would end such a `Parallel` before the leg is done |
+| How long a robot may be silent | A day at the most, with one last word. A longer silence says a new one | Without end, and the others never take it for lost |
 
 ## Starts and arguments
 

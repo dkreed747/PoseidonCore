@@ -187,6 +187,14 @@ What `successes` does to a `Parallel` of three children:
   `Engine.AMissionReadsTheListOfItsTeamWhichIsEmptyWithoutLinks`,
   `ScoutAndReader.APeerIsListedWithWhatItSaidAndStaysWhenItFallsSilent`,
   `Graph.ARobotThatOnlyOthersHearIsAPeerWithItsPathAndNotItsName`
+- While a tree gives the command `team.silent_until`, the robot says one last word on each link and then sends
+  nothing to its team. It goes on hearing. That ends at the time the key holds, when the node that gives it is
+  stopped, and with the mission: a fallback tree speaks. The others keep it in reach until its time is over,
+  and no way leads through it. No link gives a frame before the first tick of the tree after a start, so a
+  quiet fallback tree is quiet from the first.
+  `Silence.*`, `SilentMiddle.*`, `TeamTest.ASilentRobotGivesItsLinksNothingAndIsNotLost`,
+  `ScoutAndReader.TheLastWordComesFirstOnceOnEachLinkAndThenNothing`,
+  `TeamTest.NoLinkSpeaksBeforeTheCoreHasSaidWhetherTheRobotIsSilent`
 - A peer's `holder` follows a take, a pass and a release with the next frame. It has no name where the two
   authority files are known to differ. `Roster.APeerSaysWhoHoldsControlOfItAsSoonAsThatChanges`,
   `Roster.AHolderHasNoNameWhereTheAuthorityFilesDifferAndBothRobotsSaySo`

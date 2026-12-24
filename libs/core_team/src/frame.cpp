@@ -103,6 +103,11 @@ double limit_of(std::uint8_t code) {
   return code == 0 ? std::numeric_limits<double>::infinity() : age_of(code);
 }
 
+std::uint8_t code_silence(double seconds) {
+  const std::uint8_t code = std::max<std::uint8_t>(code_age(seconds), 1);
+  return code < 255 && age_of(code) < seconds ? code + 1 : code;
+}
+
 std::size_t size(const Item& item, bool last) { return body(item).size() + (last ? 1 : 2); }
 
 constexpr unsigned kFrameLinkShift = 6;
@@ -189,6 +194,7 @@ std::vector<Item> split(const Item& item, std::size_t room) {
 constexpr std::uint8_t kMostCost = 15;
 constexpr std::uint8_t kInBits = 16;
 constexpr std::uint8_t kHasLinks = 0x80;
+constexpr std::uint8_t kIsSilent = 0x40;
 constexpr unsigned kEarLinkShift = 4;
 
 namespace {
@@ -244,16 +250,21 @@ Bytes encode(const Beacon& beacon) {
       others.put(robot, static_cast<std::uint8_t>((ear.link << kEarLinkShift) | ear.cost));
     }
   }
-  if (beacon.mission >= kHasLinks) {
-    throw std::invalid_argument("a beacon has a mission state out of its range");
+  if (beacon.mission >= kIsSilent || beacon.silence == 0) {
+    throw std::invalid_argument("a beacon has a mission state or a silence out of its range");
   }
   const bool has_links = std::ranges::any_of(links, [](std::uint8_t link) { return link != 0; });
   Writer out;
-  out.put(static_cast<std::uint8_t>(beacon.mission | (has_links ? kHasLinks : 0)), beacon.holder,
-          static_cast<std::uint8_t>(beacon.id >> 16U), static_cast<std::uint16_t>(beacon.id), bits);
+  out.put(static_cast<std::uint8_t>(beacon.mission | (has_links ? kHasLinks : 0) |
+                                    (beacon.silence ? kIsSilent : 0)),
+          beacon.holder, static_cast<std::uint8_t>(beacon.id >> 16U),
+          static_cast<std::uint16_t>(beacon.id), bits);
   put_packed<4>(out, costs);
   if (has_links) {
     put_packed<2>(out, links);
+  }
+  if (beacon.silence) {
+    out.put(*beacon.silence);
   }
   out.put(others.take());
   return out.take();
@@ -270,12 +281,19 @@ std::optional<Beacon> decode_beacon(std::span<const std::byte> bytes) {
   const auto count = static_cast<std::size_t>(std::popcount(bits));
   const auto costs = get_packed<4>(from, count);
   const bool has_links = (beacon.mission & kHasLinks) != 0;
-  beacon.mission &= static_cast<std::uint8_t>(~kHasLinks);
+  const bool is_silent = (beacon.mission & kIsSilent) != 0;
+  beacon.mission &= static_cast<std::uint8_t>(~(kHasLinks | kIsSilent));
   const auto links = has_links ? get_packed<2>(from, count) : std::vector<std::uint8_t>(count);
   for (std::uint8_t robot = 1; robot <= kInBits; ++robot) {
     if (((bits >> (robot - 1U)) & 1U) != 0) {
       const std::size_t place = beacon.hears.size();
       beacon.hears[robot] = {.cost = costs.at(place), .link = links.at(place)};
+    }
+  }
+  if (is_silent) {
+    from.get(beacon.silence.emplace());
+    if (beacon.silence == 0) {
+      return std::nullopt;
     }
   }
   while (from.good() && from.left() > 0) {

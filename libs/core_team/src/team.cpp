@@ -51,6 +51,7 @@ struct Team::Shared {
   const Clock now;
   std::mutex mutex;
   team::Roster roster;
+  bool may_speak = false;
 };
 
 class Team::Edge final : public Mesh {
@@ -86,16 +87,24 @@ class Team::Edge final : public Mesh {
 
   std::vector<std::byte> next_frame() override {
     const Link* link = made_;
-    const Capacity can = link == nullptr ? Capacity{} : link->capacity();
+    if (link == nullptr) {
+      return {};
+    }
+    const Capacity can = link->capacity();
     const double now = shared_->now();
     const std::scoped_lock lock{mutex_, shared_->mutex};
-    team::Frame frame{
-        .sender = number_, .link = team::link_in_frame(place_), .count = ++count_, .items = {}};
-    if (link != nullptr) {
-      can_ = can;
-      frame.items = shared_->roster.next_items(now, place_, can.frame);
+    can_ = can;
+    if (!shared_->may_speak) {
+      return {};
     }
-    return encode(frame);
+    auto items = shared_->roster.next_items(now, place_, can.frame);
+    if (!items) {
+      return {};
+    }
+    return encode(team::Frame{.sender = number_,
+                              .link = team::link_in_frame(place_),
+                              .count = ++count_,
+                              .items = *std::move(items)});
   }
 
   void hear(std::span<const std::byte> bytes) override {
@@ -132,16 +141,16 @@ class Team::Edge final : public Mesh {
 
   void look_for_lost() {
     const double now = shared_->now();
-    const std::scoped_lock lock{mutex_};
+    const std::scoped_lock lock{mutex_, shared_->mutex};
     std::erase_if(present_, [&](const auto& each) {
       const std::uint8_t robot = each.first;
-      const bool is_lost = neighbours_.at(robot).is_lost(now, can_);
+      const bool is_lost =
+          neighbours_.at(robot).is_lost(now, can_, shared_->roster.silent_until(robot));
       if (is_lost) {
         say(std::format("no longer hears robot {}", robot));
       }
       return is_lost;
     });
-    const std::scoped_lock both{shared_->mutex};
     shared_->roster.set_heard(place_, ears(), now);
   }
 
@@ -242,6 +251,13 @@ void Team::tell_holder(std::uint8_t number) {
   const double now = shared_->now();
   const std::scoped_lock lock{shared_->mutex};
   shared_->roster.set_holder(number, now);
+}
+
+void Team::tell_silence(std::optional<double> until) {
+  const double now = shared_->now();
+  const std::scoped_lock lock{shared_->mutex};
+  shared_->roster.set_silence(until, now);
+  shared_->may_speak = true;
 }
 
 void Team::tell(std::string_view key, const Value& value) {
