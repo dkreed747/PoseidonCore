@@ -242,6 +242,17 @@ def measure_torpedo(save, quick):
 
                 attempt(save, f"current from {side}, thrust {thrust}", drift)
 
+        def lift():
+            """An upward current of 1.7 m/s: how the bridge means to float a stopped torpedo."""
+            pilot.place(-DEEP)
+            env.set_ocean_currents("uuv", [0, 0, 1.7])
+            try:
+                return glide(pilot, 5 if quick else 90)
+            finally:
+                env.set_ocean_currents("uuv", [0, 0, 0])
+
+        attempt(save, "current from below, thrust 0", lift)
+
 
 def measure_vessel(save, quick):
     with open_world([agent("usv", "SurfaceVessel", [0, 0, 0])]) as env:
@@ -263,6 +274,13 @@ def measure_vessel(save, quick):
                 return {"straight": straight, "stop": stop, "turn": turn, "spin": spin}
 
             attempt(save, f"thrust {thrust}", run)
+
+        def drift():
+            pilot.place(waterline)
+            env.set_ocean_currents("usv", [0, 2.5, 0])
+            return glide(pilot, 5 if quick else 20)
+
+        attempt(save, "current from abeam, thrust 0", drift)
 
 
 def measure_beacons(save, quick):
@@ -441,12 +459,13 @@ class Cores:
         self.remove()
 
     def ask(self, name, *words):
-        return output("docker", "exec", "-e", "ZENOH_CONFIG=/etc/poseidon/client.json5", name,
-                      "poseidon", *words, seconds=20)
+        return output("docker", "exec", "-e", "ZENOH_CONFIG=/etc/poseidon/client.json5",
+                      "-e", "POSEIDON_AS=station-1", name, "poseidon", *words, seconds=20)
 
     def fly(self):
         """Starts the mission in each. One that still flies it only says so."""
         for name in self.names:
+            self.ask(name, "take")
             self.ask(name, "start", "demo")
 
     def flying(self):
