@@ -63,7 +63,23 @@ started.
 A subtree can use other subtrees, but not itself. A mission without an ``interface`` can be used in the same
 way.
 
-In flight a use is one node, which runs as long as the subtree does and ends as it does. A node inside goes by
+Start one by itself
+-------------------
+
+A start gives the inputs their values, so one file is a mission for any place. On a Core that is up:
+
+.. code-block:: sh
+
+   poseidon start LoiterFor 'center={north: 30}' 'level={depth: 3}' seconds=60
+
+:doc:`operate` has the steps. A start gives values only, no ``$name``: a key would be read again in every
+tick. The demo, which flies a file by itself, and the fallback tree give no values. There every input needs a
+``default``, or an ``optional`` type.
+
+In flight
+---------
+
+A use is one node, which runs as long as the subtree does and ends as it does. A node inside goes by
 both numbers: ``8/3`` is node 3 of the subtree that node 8 of the mission uses. The Core records
 what was flown, with the nodes of each subtree below its use, in ``demo/out/track.csv.yaml``. That is for
 reading: to fly again, fly your mission file.
