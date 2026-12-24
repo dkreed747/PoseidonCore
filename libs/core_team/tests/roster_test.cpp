@@ -150,6 +150,17 @@ TEST_F(ScoutAndReader, AValuePastItsMaxAgeIsNotSentAndTheLastOneStaysWithItsAge)
   EXPECT_NEAR(reader.last().at(0).written, 0, 0.1);
 }
 
+TEST_F(ScoutAndReader, TheListOfTopicsHasTheMaxAgeForTheOtherRobots) {
+  const auto items = scout.speak(0).items;
+  const auto list = std::ranges::find_if(items, [](const team::Item& item) {
+    return std::get<team::ValueId>(item.id).topic == team::kTopicsTopic;
+  });
+  ASSERT_NE(list, items.end());
+  const auto topics = team::decode_topics(list->content).value_or(std::vector<team::Topic>{});
+  ASSERT_EQ(topics.size(), 1);
+  EXPECT_EQ(topics[0].max_age, team::code_limit(5));
+}
+
 TEST(Roster, AKeyOfAnotherTypeIsSaidOnceAndNotRead) {
   Robot scout{1, {shared(telemetry("example.level", Type::Int, ""), 5)}};
   Robot reader{2, {level()}};

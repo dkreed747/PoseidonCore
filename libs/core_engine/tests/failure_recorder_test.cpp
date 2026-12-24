@@ -84,16 +84,15 @@ struct FailureRecorderTest : testing::Test {
       return made;
     };
     made.add(std::move(listen));
-    made.add(
-        IoManifest{.name = "vehicle",
-                   .description = "",
-                   .telemetry = {shared(telemetry("example.level", Type::Float, "", 0.25), 0.25),
-                                 telemetry("example.label", Type::String, "")},
-                   .commands = {command("example.speed", Type::Float, "", 0.5)},
-                   .make = [this](Ingest& its, const Settings& /*settings*/) {
-                     ingest = &its;
-                     return std::make_unique<BoardOfEveryTick>(boards);
-                   }});
+    made.add(IoManifest{.name = "vehicle",
+                        .description = "",
+                        .telemetry = {shared(telemetry("example.level", Type::Float, "", 1), 0.25),
+                                      telemetry("example.label", Type::String, "")},
+                        .commands = {command("example.speed", Type::Float, "", 0.5)},
+                        .make = [this](Ingest& its, const Settings& /*settings*/) {
+                          ingest = &its;
+                          return std::make_unique<BoardOfEveryTick>(boards);
+                        }});
     return made;
   }
   [[nodiscard]] Tree compiled(NodeDef root) const {
