@@ -20,7 +20,7 @@ flowchart LR
     ownB["Owned instance"]
     api["Client API + authority"]
   end
-  ownA -->|"team topic, if subscribed"| link["Links and routes (ADR 0019)"]
+  ownA -->|"team topic, first if subscribed"| link["Links and routes (ADR 0019)"]
   ownB --> link --> repA
   task -->|"StartMission(args), adopt"| api
 ```
@@ -41,7 +41,7 @@ flowchart LR
 ## Rules
 
 - Peer data reaches nodes only through ports. No peer API on `TickContext`.
-- Demand is per loaded mission (and its fallback), never per ticked node. Unsubscribed topics are not sent.
+- Demand is per loaded mission (and its fallback), never per ticked node. Unsubscribed topics go last, in room that is left (ADR 0019 row 20). First they were not to be sent at all.
 - A source filter names a peer. The Core applies it before it sends, on any link.
 - Each topic declares its weight and max age. The Core picks the link (ADR 0019).
 - Staleness decides what a port reads, not what the mesh keeps (ADR 0019 row 15). Instance count is capped (R15).

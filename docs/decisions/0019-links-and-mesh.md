@@ -2,8 +2,8 @@
 
 Dec 21, 2026 · @Devon Reed · status: proposed. Rows marked **D** are calls by Devon, in the design session or in his review of the prototype. The rest are defaults
 
-Replaces ADR 0002 Q5 ("never forwards") and "the link layer picks bearers". The rest of ADR 0002
-stands: trees see capacity and never the bearer, topics carry state, demand is per loaded mission.
+Replaces ADR 0002 Q5 ("never forwards"), "the link layer picks bearers" and "unsubscribed topics are not
+sent" (row 20). The rest of ADR 0002 stands: trees see capacity and never the bearer, topics carry state, demand is per loaded mission.
 
 A prototype decided between the candidates: see "What was measured".
 
@@ -394,7 +394,7 @@ What it costs:
   beside the beacon. With 32 bytes it has none, and the others go by what it read before (#171).
 - Only a key that a robot shares too can be marked. Poseidon C2 has no tree and need not share what it wants to
   see: ADR 0022 row 4a.
-- A value goes over every link while somebody reads it, and not only over the best (#171).
+- A value that is read goes first on every link, and not only on the best one to its reader (#171).
 
 ## What a mission reads of its team
 
