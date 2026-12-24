@@ -91,12 +91,17 @@ class Roster {
     std::uint8_t next_beacon = 0;
     std::uint8_t next_spare = 0;
     std::uint8_t next_value = 0;
+    std::uint8_t next_unread = 0;
     bool said_last_word = false;
   };
   struct Candidate {
     Item item;
     std::string what;
     std::uint8_t place = 0;
+  };
+  struct ValuesToSend {
+    std::vector<Candidate> wanted;
+    std::vector<Candidate> unread;
   };
   struct Space {
     std::size_t room = 0;
@@ -106,7 +111,7 @@ class Roster {
   };
 
   static std::vector<Candidate> beacons(std::vector<Item> items);
-  [[nodiscard]] std::vector<Candidate> values(double now) const;
+  [[nodiscard]] ValuesToSend values(double now) const;
   [[nodiscard]] bool is_read_by_a_neighbour(std::size_t own) const;
   std::uint8_t fill(Space& space, std::vector<Candidate> all, std::uint8_t first);
   void take_beacon(std::uint8_t from, Robot& robot, const Item& item, double sent);

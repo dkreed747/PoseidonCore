@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -56,18 +57,15 @@ struct Robot {
             .count = 0,
             .items = roster.next_items(now, {0}, room).value_or(std::vector<team::Item>{})};
   }
-  void becomes_a_scout_that_is_heard() {
-    roster.set_role("scout");
-    constexpr std::uint8_t kListener = 200;
-    constexpr std::uint8_t kForADay = 255;
-    roster.hear({.sender = kListener,
-                 .items = {{.id = team::ValueId{.source = kListener},
-                            .hops = 1,
-                            .part = {},
-                            .content = encode(
-                                team::Beacon{.hears = {{number, {}}}, .silence = kForADay})}}},
-                0);
-    log.clear();
+  std::vector<std::uint8_t> values_sent(double now, std::size_t room = kRoom) {
+    std::vector<std::uint8_t> topics;
+    for (const team::Item& item : speak(now, room).items) {
+      const auto& whose = std::get<team::ValueId>(item.id);
+      if (whose.topic >= team::kFirstShared) {
+        topics.push_back(whose.topic);
+      }
+    }
+    return topics;
   }
   std::vector<team::Heard> last() {
     return roster.last_of({.role = "scout", .key = "example.level"});
@@ -86,7 +84,7 @@ struct Robot {
 
 struct ScoutAndReader : testing::Test {
   ScoutAndReader() {
-    scout.becomes_a_scout_that_is_heard();
+    scout.roster.set_role("scout");
     scout.roster.tell("example.level", 7.0, 0);
   }
   Robot scout{1, {level()}};
@@ -96,7 +94,7 @@ struct ScoutAndReader : testing::Test {
 TEST(Roster, AValueIsReadByTheRoleOfItsRobotWithItsAge) {
   Robot scout{1, {telemetry("example.own", Type::Float, ""), level()}};
   Robot chaser{2, {level()}};
-  scout.becomes_a_scout_that_is_heard();
+  scout.roster.set_role("scout");
   scout.roster.tell("example.own", 1.0, 0);
   scout.roster.tell("example.level", 7.0, 10);
   chaser.roster.hear(scout.speak(12), 100);
@@ -146,7 +144,7 @@ TEST(Roster, EveryRobotWithARoleHasItsOwnLastValue) {
   Robot two{2, {level()}};
   Robot reader{3, {level()}};
   for (Robot* robot : {&one, &two}) {
-    robot->becomes_a_scout_that_is_heard();
+    robot->roster.set_role("scout");
     robot->roster.tell("example.level", static_cast<double>(robot->number), 0);
     reader.roster.hear(robot->speak(0), 0);
   }
@@ -200,7 +198,7 @@ TEST(Roster, WhatDoesNotFitOneFrameTakesTurns) {
   const std::vector<Key> keys = five(Type::Float);
   Robot scout{1, keys};
   Robot reader{2, keys};
-  scout.becomes_a_scout_that_is_heard();
+  scout.roster.set_role("scout");
   for (const Key& key : keys) {
     scout.roster.tell(key.name, 7.0, 0);
   }
@@ -216,7 +214,6 @@ TEST(Roster, WhatDoesNotFitOneFrameTakesTurns) {
 TEST(Roster, OneFrameInFourLeadsWithABeaconHoweverMuchThereIsToSay) {
   const std::vector<Key> keys = five(Type::Float);
   Robot robot{1, keys};
-  robot.becomes_a_scout_that_is_heard();
   for (const Key& key : keys) {
     robot.roster.tell(key.name, 7.0, 0);
   }
@@ -295,7 +292,6 @@ TEST(Roster, ABeaconNobodyIsKnownToNeedTakesNoRoomFromAValue) {
 TEST(Roster, WhatNoFrameHasRoomForIsSaidOnceAndTheRestIsSent) {
   Robot scout{1, {level(), shared(telemetry("example.text", Type::String, ""), 5)}};
   scout.roster.tell("example.level", 7.0, 0);
-  scout.becomes_a_scout_that_is_heard();
   scout.roster.tell("example.text", std::string(2000, 'a'), 0);
   EXPECT_EQ(scout.speak(0).items.size(), 4);
   EXPECT_EQ(scout.speak(0).items.size(), 4);
@@ -309,7 +305,7 @@ TEST(Roster, RobotsWithOneNumberAreSaidOnceAndNotRead) {
   Robot third{1, {level()}, 10};
   Robot reader{2, {level()}};
   for (Robot* robot : {&one, &other, &third}) {
-    robot->becomes_a_scout_that_is_heard();
+    robot->roster.set_role("scout");
     robot->roster.tell("example.level", 7.0, 0);
     robot->roster.set_heard({0}, {{2, {}}}, 0);
   }
@@ -341,7 +337,7 @@ TEST_F(ScoutAndReader, ALateBeaconOfTheRobotThatHadTheNumberBeforeIsNoSecondRobo
     Robot chaser{2, {level()}};
     chaser.roster.hear(scout.speak(0), 0);
     Robot other{1, {level()}, 9};
-    other.becomes_a_scout_that_is_heard();
+    other.roster.set_role("scout");
     other.roster.tell("example.level", 8.0, 10);
     team::Frame begin = other.speak(10);
     begin.items = {begin.items.at(first)};
@@ -399,7 +395,7 @@ TEST_F(ScoutAndReader, KeysMatchByNameAlsoAfterAStartWithOtherOnes) {
   const std::vector<Key> both{shared(telemetry("example.first", Type::Bool, ""), 5), level()};
   Robot before{1, both};
   Robot chaser{2, both};
-  before.becomes_a_scout_that_is_heard();
+  before.roster.set_role("scout");
   before.roster.tell("example.first", true, 0);
   before.roster.tell("example.first", false, 0);
   scout.roster.tell("example.level", 7.0, 1);
@@ -432,7 +428,7 @@ TEST(Roster, AMessageFromBeforeAStartIsOlderThanTheFirstOnesAfterIt) {
     Robot again{1, {level()}, 0, static_cast<std::uint8_t>(run + 1)};
     Robot reader{2, {level()}};
     for (Robot* robot : {&before, &again}) {
-      robot->becomes_a_scout_that_is_heard();
+      robot->roster.set_role("scout");
     }
     for (const double value : {5.0, 6.0, 7.0}) {
       before.roster.tell("example.level", value, 0);
@@ -455,7 +451,7 @@ TEST(Roster, AValueSentAfterAStartIsReadByTheTopicsOfThatStartOnly) {
   Robot again{1, {level(), other}, 0, 2};
   Robot reader{2, {level()}};
   for (Robot* robot : {&before, &again}) {
-    robot->becomes_a_scout_that_is_heard();
+    robot->roster.set_role("scout");
     robot->roster.tell("example.other", 1.0, 0);
     robot->roster.tell("example.level", 7.0, 0);
   }
@@ -477,8 +473,8 @@ TEST(Roster, NoValueStaysWhenTheTopicsOfOneRunGetOtherNumbers) {
   Robot before{1, {other, level()}, 0, 1};
   Robot again{1, {level(), other}, 0, 1};
   Robot reader{2, {level()}};
-  before.becomes_a_scout_that_is_heard();
-  again.becomes_a_scout_that_is_heard();
+  before.roster.set_role("scout");
+  again.roster.set_role("scout");
   before.roster.tell("example.level", 7.0, 0);
   again.roster.tell("example.other", 2.0, 10);
   reader.roster.hear(before.speak(0), 0);
@@ -493,8 +489,8 @@ TEST(Roster, TheLastValueStaysWhenItsRobotStartsAgain) {
   Robot before{1, {level()}, 0, 1};
   Robot again{1, {level()}, 0, 2};
   Robot reader{2, {level()}};
-  before.becomes_a_scout_that_is_heard();
-  again.becomes_a_scout_that_is_heard();
+  before.roster.set_role("scout");
+  again.roster.set_role("scout");
   before.roster.tell("example.level", 7.0, 0);
   reader.roster.hear(before.speak(0), 0);
   reader.roster.hear(again.speak(10), 10);
@@ -700,10 +696,7 @@ TEST_F(ScoutAndReader, OnlyARobotThatHasSaidWhoItIsIsAPeer) {
 }
 
 struct TwoThatHearEachOther : testing::Test {
-  TwoThatHearEachOther() {
-    scout.roster.set_role("scout");
-    tell(0);
-  }
+  TwoThatHearEachOther() { tell(0); }
   void tell(double now) {
     for (const std::string key : {"a", "b", "c", "d", "e"}) {
       scout.roster.tell(key, 7.0, now);
@@ -715,44 +708,56 @@ struct TwoThatHearEachOther : testing::Test {
     reader.roster.hear(scout.speak(now), now);
     scout.roster.hear(reader.speak(now), now);
   }
-  std::vector<std::uint8_t> sent(double now) {
-    std::vector<std::uint8_t> topics;
-    for (const team::Item& item : scout.speak(now).items) {
-      const auto& whose = std::get<team::ValueId>(item.id);
-      if (whose.topic >= team::kFirstShared) {
-        topics.push_back(whose.topic);
-      }
-    }
-    return topics;
+  std::vector<std::uint8_t> sent(double now, std::size_t room = kRoom) {
+    return scout.values_sent(now, room);
   }
   using Topics = std::vector<std::uint8_t>;
+  const Topics kNoneFirst{4, 5, 6, 7, 8};
+  const Topics kSecondFirst{5, 4, 6, 7, 8};
   std::vector<Key> keys = five(Type::Float);
   Robot scout{1, keys};
   Robot reader{2, keys};
 };
 
-TEST_F(TwoThatHearEachOther, OnlyWhatTheOtherReadsIsSentAlsoAfterItReadsSomethingElse) {
+TEST_F(TwoThatHearEachOther, WhatTheOtherReadsIsSentFirstAlsoAfterItReadsSomethingElse) {
   reader.roster.set_reads({"b", "d"});
-  EXPECT_EQ(sent(0), Topics{});
   turn(0);
   turn(1);
-  EXPECT_EQ(sent(1), (Topics{5, 7}));
+  EXPECT_EQ(sent(1), (Topics{5, 7, 4, 6, 8}));
   reader.roster.set_reads({"c"});
   turn(2);
-  EXPECT_EQ(sent(2), Topics{6});
+  EXPECT_EQ(sent(2), (Topics{6, 4, 5, 7, 8}));
   reader.roster.set_reads({});
   turn(3);
-  EXPECT_EQ(sent(3), Topics{});
+  EXPECT_EQ(sent(3), kNoneFirst);
 }
 
-TEST_F(TwoThatHearEachOther, NothingIsSentWhileTheReaderIsOutOfReachAndThenAtOnce) {
+TEST_F(TwoThatHearEachOther, WhatNobodyReadsTakesLittleRoomFromWhatIsReadAndIsStillSent) {
+  constexpr std::size_t kRoomForOneValue = 50;
+  reader.roster.set_reads({"b"});
+  turn(0);
+  turn(1);
+  std::map<std::uint8_t, int> times;
+  constexpr int kFrames = 128;
+  for (int frame = 0; frame < kFrames; ++frame) {
+    for (const std::uint8_t topic : sent(1, kRoomForOneValue)) {
+      ++times[topic];
+    }
+  }
+  for (const std::uint8_t unread : {4, 6, 7, 8}) {
+    EXPECT_GT(times[unread], 0) << int{unread};
+    EXPECT_LT(times[unread] * 4, times[5]) << int{unread};
+  }
+}
+
+TEST_F(TwoThatHearEachOther, AReaderOutOfReachHasNothingSentFirstUntilItIsBack) {
   reader.roster.set_reads({"b"});
   turn(0);
   turn(1);
   scout.roster.set_heard({0}, {}, 60);
-  EXPECT_EQ(sent(60), Topics{});
+  EXPECT_EQ(sent(60), kNoneFirst);
   scout.roster.set_heard({0}, {{2, {}}}, 70);
-  EXPECT_EQ(sent(70), Topics{5});
+  EXPECT_EQ(sent(70), kSecondFirst);
 }
 
 TEST_F(TwoThatHearEachOther, AReaderThatGoesSilentIsSentWhatItReadUntilItsTimeIsOver) {
@@ -762,10 +767,10 @@ TEST_F(TwoThatHearEachOther, AReaderThatGoesSilentIsSentWhatItReadUntilItsTimeIs
   reader.roster.set_silence(300, 2);
   turn(2);
   scout.roster.set_heard({0}, {}, 60);
-  EXPECT_EQ(sent(60), Topics{5});
+  EXPECT_EQ(sent(60), kSecondFirst);
   tell(320);
   scout.roster.set_heard({0}, {}, 320);
-  EXPECT_EQ(sent(320), Topics{});
+  EXPECT_EQ(sent(320), kNoneFirst);
 }
 
 TEST_F(TwoThatHearEachOther, TheLastWordOfASilentRobotSaysWhatItsNewTreeReads) {
@@ -775,27 +780,48 @@ TEST_F(TwoThatHearEachOther, TheLastWordOfASilentRobotSaysWhatItsNewTreeReads) {
   reader.roster.set_silence(300, 2);
   constexpr std::size_t kNoRoomForTheName = 90;
   scout.roster.hear(reader.speak(2, kNoRoomForTheName), 2);
-  EXPECT_EQ(sent(3), Topics{5});
+  EXPECT_EQ(sent(3), kSecondFirst);
 }
 
-TEST_F(TwoThatHearEachOther, OneThatHasNotSaidWhatItReadsIsSentEverything) {
+TEST_F(TwoThatHearEachOther, OneThatHasNotSaidWhatItReadsMayReadEverything) {
   constexpr std::size_t kNoRoomForItsTopics = 50;
-  reader.roster.set_heard({0}, {{1, {}}}, 0);
-  scout.roster.set_heard({0}, {{2, {}}}, 0);
-  scout.roster.hear(reader.speak(0, kNoRoomForItsTopics), 0);
-  EXPECT_EQ(sent(0), (Topics{4, 5, 6, 7, 8}));
+  reader.roster.set_reads({"b"});
+  turn(0);
+  turn(1);
+  Robot third{3, keys};
+  third.roster.set_heard({0}, {{1, {}}}, 1);
+  scout.roster.set_heard({0}, {{2, {}}, {3, {}}}, 1);
+  EXPECT_EQ(sent(1), kSecondFirst);
+  scout.roster.hear(third.speak(1, kNoRoomForItsTopics), 1);
+  EXPECT_EQ(sent(1), kNoneFirst);
 }
 
-TEST(Roster, AKeyIsNotSentToARobotThatReadsItAsAnotherType) {
-  Robot scout{1, {shared(telemetry("example.level", Type::Int, ""), 5)}};
-  Robot reader{2, {level()}};
+TEST_F(TwoThatHearEachOther, WhatAReaderReadBeforeItStartedAgainNoLongerCounts) {
+  constexpr std::size_t kNoRoomForItsTopics = 50;
+  reader.roster.set_reads({"b"});
+  turn(0);
+  turn(1);
+  EXPECT_EQ(sent(1), kSecondFirst);
+  Robot again{2, keys, 0, 1};
+  again.roster.set_heard({0}, {{1, {}}}, 2);
+  scout.roster.hear(again.speak(2, kNoRoomForItsTopics), 2);
+  EXPECT_EQ(sent(2), kNoneFirst);
+}
+
+TEST_F(TwoThatHearEachOther, ARobotThatHearsNobodyStillSendsItsValues) {
+  EXPECT_EQ(sent(0), kNoneFirst);
+}
+
+TEST(Roster, AKeyThatIsReadAsAnotherTypeIsNotSentFirst) {
+  const Key first = shared(telemetry("example.first", Type::Float, ""), 5);
+  Robot scout{1, {first, shared(telemetry("example.level", Type::Int, ""), 5)}};
+  Robot reader{2, {first, level()}};
+  scout.roster.tell("example.first", 1.0, 0);
   scout.roster.tell("example.level", std::int64_t{7}, 0);
   reader.roster.set_reads({"example.level"});
   scout.roster.set_heard({0}, {{2, {}}}, 0);
   reader.roster.set_heard({0}, {{1, {}}}, 0);
   scout.roster.hear(reader.speak(0), 0);
-  EXPECT_FALSE(std::ranges::any_of(scout.speak(0).items, [](const team::Item& item) {
-    return std::get<team::ValueId>(item.id).topic == team::kFirstShared;
-  }));
+  EXPECT_EQ(scout.values_sent(0), (std::vector<std::uint8_t>{4, 5}));
 }
 }  // namespace

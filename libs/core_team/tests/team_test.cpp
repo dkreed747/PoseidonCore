@@ -61,10 +61,6 @@ struct TeamTest : testing::Test {
                               return std::make_unique<Io>();
                             }});
   }
-  void meet(std::size_t reader, std::size_t scout) {
-    wires.at(reader)->mesh->hear(wires.at(scout)->mesh->next_frame());
-    wires.at(scout)->mesh->hear(wires.at(reader)->mesh->next_frame());
-  }
   std::string refusal(const Settings& links) {
     try {
       make(links);
@@ -143,10 +139,8 @@ TEST_F(TeamTest, AValueCrossesALinkWithItsTimeOnTheWay) {
   Wire::can.air_s = 60;
   const auto one = make({{"rf", kWire}});
   const auto two = make({{"rf", kWire}}, 2);
-  one->tell_reads({"example.level"});
   two->tell_role("scout");
   two->tell("example.level", 7.0);
-  meet(0, 1);
   wires[0]->mesh->hear(wires[1]->mesh->next_frame());
   const auto all = one->last_of({.role = "scout", .key = "example.level"});
   ASSERT_EQ(all.size(), 1);
@@ -270,19 +264,17 @@ TEST_F(TeamTest, ARobotThatSendsWithoutEndIsHeardOnlyInPart) {
   share_a_level();
   const auto one = make({{"rf", kWire}});
   const auto two = make({{"rf", kWire}}, 2);
-  one->tell_reads({"example.level"});
   two->tell_role("scout");
   const auto level = [&one] {
     return one->last_of({.role = "scout", .key = "example.level"}).at(0).value->as<double>();
   };
   two->tell("example.level", 7.0);
-  meet(0, 1);
   for (int frame = 0; frame < 1000; ++frame) {
     wires[0]->mesh->hear(wires[1]->mesh->next_frame());
   }
   EXPECT_EQ(log.back(),
             "link rf: robot 2 sends far more frames than the link has turns, so some are dropped");
-  EXPECT_EQ(log.size(), 7);
+  EXPECT_EQ(log.size(), 3);
   two->tell("example.level", 8.0);
   wires[0]->mesh->hear(wires[1]->mesh->next_frame());
   EXPECT_EQ(level(), 7);

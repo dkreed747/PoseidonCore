@@ -182,6 +182,10 @@ foreach(link sim zenoh)
   endforeach()
   file(WRITE ${slice}/trees/chase.yaml
     "poseidon: 1\ntree: chase\nroot: { type: Parallel, children: [{ type: RollCall }, { type: Fallback, ports: { memory: false }, children: [{ type: Follow, ports: { level: $peer.scout.example.level } }, { type: Follow, ports: { level: 2 } }] }] }\n")
+  file(WRITE ${slice}/trees/follow.yaml
+    "poseidon: 1\ntree: follow\nroot: { type: Follow, ports: { level: $peer.scout.example.level } }\n")
+  file(WRITE ${slice}/trees/shadow.yaml
+    "poseidon: 1\ntree: shadow\nroot: { type: Parallel, children: [{ type: StaySilent, ports: { at_most: 60 } }, { type: Fallback, ports: { memory: false }, children: [{ type: Follow, ports: { level: $peer.scout.example.level } }, { type: Follow, ports: { level: 2 } }] }] }\n")
   add_test(NAME poseidon_core_reads_another_robots_key_by_its_role_over_${link}
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/team_test.sh $<TARGET_FILE:poseidon-core>
     $<TARGET_FILE:poseidon> ${slice})
