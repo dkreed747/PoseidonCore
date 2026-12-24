@@ -51,6 +51,12 @@ struct Core {
     }
     EXPECT_EQ(out != nullptr ? pclose(out) : -1, crashed ? SIGKILL : 0);
   }
+  void freeze() const {
+    int status = 0;
+    kill(pid, SIGSTOP);
+    waitpid(pid, &status, WUNTRACED);
+    EXPECT_TRUE(WIFSTOPPED(status));
+  }
   void crash() { crashed = kill(pid, SIGKILL) == 0; }
   bool crashed = false;
   FILE* out = nullptr;
@@ -275,7 +281,7 @@ TEST_F(CliTest, AFrozenCoreHoldsUpTheValuesNoLongerThanOneTry) {
   auto watcher = std::async(std::launch::async, poseidon,
                             "watch --every=0.5 nav.depth & sleep 9; kill $!; wait $!");
   std::this_thread::sleep_for(std::chrono::seconds{2});
-  kill(core->pid, SIGSTOP);
+  core->freeze();
   std::this_thread::sleep_for(std::chrono::seconds{4});
   kill(core->pid, SIGCONT);
   const std::string watched = watcher.get().second;
@@ -308,7 +314,7 @@ TEST_F(CliTest, GoesOnWithATrackAfterACoreThatWasSilent) {
   auto tracker = std::async(std::launch::async, poseidon, "track nav.depth --every=0.5");
   done("start 3");
   std::this_thread::sleep_for(std::chrono::seconds{2});
-  kill(core->pid, SIGSTOP);
+  core->freeze();
   std::this_thread::sleep_for(std::chrono::seconds{3});
   kill(core->pid, SIGCONT);
   std::this_thread::sleep_for(std::chrono::seconds{2});
@@ -1127,7 +1133,7 @@ TEST_F(CliTest, ReachesEachCoreWhenTheOtherIsDown) {
   EXPECT_NE(both.find("auv2  " TWIN_A "  core "), std::string::npos) << both;
   EXPECT_EQ(both.find("poseidon: "), std::string::npos) << both;
 
-  kill(core->pid, SIGSTOP);
+  core->freeze();
   const std::string one = done("cores");
   EXPECT_TRUE(one.starts_with("auv2  " TWIN_A "  core ")) << one;
   EXPECT_TRUE(one.ends_with(missing)) << one;
@@ -1169,7 +1175,7 @@ TEST_F(CliTest, SaysThatItKeepsTryingAStopThatGetsNoAnswer) {
 TEST_F(CliTest, StopsARobotThatWakesWhileTheStopIsTried) {
   take();
   done("start demo");
-  kill(core->pid, SIGSTOP);
+  core->freeze();
   auto stop = std::async(std::launch::async, poseidon, "stop");
   std::this_thread::sleep_for(std::chrono::seconds{4});
   kill(core->pid, SIGCONT);
@@ -1196,7 +1202,7 @@ TEST_F(CliTest, HoldsOnToARequestWhileTheLinkIsGone) {
 
 TEST_F(CliTest, SaysSoonThatAStopIsNotConfirmed) {
   await("state", "idle");
-  kill(core->pid, SIGSTOP);
+  core->freeze();
   const auto asked = std::chrono::steady_clock::now();
   const auto [code, printed] = poseidon("stop");
   const auto took = std::chrono::steady_clock::now() - asked;
@@ -1236,7 +1242,7 @@ TEST_F(CliTest, FollowsACoreThatRestartsAndLeavesOneThatWentSilent) {
 
   watcher = std::async(std::launch::async, poseidon, "start slow --watch");
   std::this_thread::sleep_for(std::chrono::seconds{2});
-  kill(core->pid, SIGSTOP);
+  core->freeze();
   const auto [code, printed] = watcher.get();
   kill(core->pid, SIGCONT);
   EXPECT_EQ(code, 1);

@@ -69,6 +69,12 @@ struct Core {
       EXPECT_EQ(ended(), 0);
     }
   }
+  void freeze() const {
+    int status = 0;
+    kill(pid, SIGSTOP);
+    waitpid(pid, &status, WUNTRACED);
+    EXPECT_TRUE(WIFSTOPPED(status));
+  }
   int ended() {
     int status = -1;
     waitpid(std::exchange(pid, 0), &status, 0);
@@ -968,7 +974,7 @@ TEST_F(LeaseTest, ALapseNamesNobodyWhoeverIsRefusedMeanwhile) {
 
 TEST_F(LeaseTest, ACoreThatStoodStillTakesControlFromNobody) {
   EXPECT_EQ(handoff().lease(), msg::LEASE_HELD);
-  kill(core.pid, SIGSTOP);
+  core.freeze();
   std::this_thread::sleep_for(4s);
   kill(core.pid, SIGCONT);
   EXPECT_EQ(hand(kOther, kOther), msg::RESULT_CODE_PERMISSION_DENIED);
