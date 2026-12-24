@@ -33,8 +33,8 @@ shares a name shares control. Now see who answers:
    :start-after: # docs: cores
    :end-before: # docs: end cores
 
-It prints the Core's name, ``auv1``, its ID and its version. To see it in a browser too, with every value
-and a button that stops it, run ``docker compose -f "$POSEIDON/deploy/compose.yaml" up --detach poseidon-c2``
+It prints the Core's name, ``auv1``, its ID and its version. To see it in a browser too, on a map, with every
+value and a button that stops it, run ``docker compose -f "$POSEIDON/deploy/compose.yaml" up --detach poseidon-c2``
 and open http://localhost:8600.
 
 Only who holds control of a Core saves, starts and changes missions, so take it:

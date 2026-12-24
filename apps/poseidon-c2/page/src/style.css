@@ -16,6 +16,17 @@ body {
   color: var(--ink);
   font: 16px/1.4 Overpass, sans-serif;
 }
+#page {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 2fr);
+  height: 100dvh;
+}
+#page > nav {
+  grid-column: 1 / -1;
+}
+#page > main {
+  overflow: auto;
+}
 h1,
 h2,
 h3,
@@ -171,6 +182,13 @@ th:last-child {
 }
 
 @media (max-width: 900px) {
+  #page {
+    display: block;
+    height: auto;
+  }
+  #page > main {
+    overflow: visible;
+  }
   .details {
     display: flex;
     flex-direction: column-reverse;

@@ -6,6 +6,7 @@ import {
   GetMissionStateRequestSchema,
   GetTreeReplySchema,
   GetTreeRequestSchema,
+  KeyRole,
   type KeySpec,
   ListKeysReplySchema,
   ListKeysRequestSchema,
@@ -19,8 +20,9 @@ import {
   type Summary,
   type Value,
 } from "./generated/poseidon/triton/v1/triton_pb";
+import { Track } from "./track";
 import { type Heard, newId, read, send } from "./triton";
-import type { Types } from "./value";
+import { isPlace, toPlace, type Types } from "./value";
 
 type Reading = { spec: KeySpec; value?: Value; writtenAt?: number };
 type Fault = { at: Date; node: string; description: string };
@@ -42,6 +44,7 @@ export class Robot {
   types: Types = new Map();
   mission?: Mission;
   readings: Reading[] = [];
+  readonly track = new Track();
   faults: Fault[] = [];
   trouble = "";
   stopping: "" | "sent" | "unconfirmed" | "confirmed" = "";
@@ -77,6 +80,7 @@ export class Robot {
   }
 
   hear(heard: Heard) {
+    if (this.silent) this.track.cut();
     this.heardAt = new Date();
     this.lastHeardMs = performance.now();
     if ("events" in heard) this.takeEvents(heard.events);
@@ -139,6 +143,7 @@ export class Robot {
     if (boot === this.boot) return;
     if (this.boot !== undefined) this.restartedAt = new Date();
     this.boot = boot;
+    this.track.cut();
     this.summary = undefined;
     this.mission = undefined;
     this.faults = [];
@@ -185,5 +190,13 @@ export class Robot {
       const { value, ageMs } = sent.get(spec.name) ?? {};
       return { spec, value, writtenAt: ageMs === undefined ? undefined : now - Number(ageMs) };
     });
+    this.followPlace();
+  }
+
+  private followPlace() {
+    const reading = this.readings.find(({ spec }) => spec.role === KeyRole.TELEMETRY && isPlace(spec.type, this.types));
+    const place = reading && toPlace(reading.value, reading.spec.type, this.types);
+    if (place) this.track.add(place, reading.writtenAt ?? performance.now());
+    else this.track.cut();
   }
 }

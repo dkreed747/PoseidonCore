@@ -6,6 +6,7 @@ import {
   GetIdentityReplySchema,
   GetMissionStateReplySchema,
   GetTreeReplySchema,
+  KeyRole,
   ListKeysReplySchema,
   ListTypesReplySchema,
   MissionState,
@@ -13,6 +14,7 @@ import {
   StopMissionReplySchema,
   StopMissionRequestSchema,
   SummarySchema,
+  TypeKind,
 } from "./generated/poseidon/triton/v1/triton_pb";
 import { Drawn, headline, Panel } from "./panel";
 import { Robot } from "./robot";
@@ -309,4 +311,66 @@ test("what cannot be drawn is replaced by a notice", () => {
   expect(boundary.render()).toBe("the values");
   boundary.state = Drawn.getDerivedStateFromError(new Error("bad value"));
   expect(renderToStaticMarkup(boundary.render())).toContain("Stop still works");
+});
+
+const place = (latitude: number, longitude: number) => ({
+  kind: {
+    case: "structValue" as const,
+    value: { items: [latitude, longitude].map((value) => ({ kind: { case: "floatValue" as const, value } })) },
+  },
+});
+const hearPlaces = async (values: Record<string, ReturnType<typeof place> | undefined>, boot = 7) => {
+  answers["blackboard/read"] = reply(ReadKeysReplySchema, {
+    boot,
+    values: Object.entries(values).map(([key, value]) => ({ key, value, ageMs: 0n })),
+  });
+  hearSummary({ boot });
+  await robot.look();
+};
+const giveItPlaces = () => {
+  const type = { kind: TypeKind.STRUCT, name: "example.Place" };
+  const fields = [{ name: "latitude" }, { name: "longitude" }];
+  answers["catalog/types"] = reply(ListTypesReplySchema, { types: [{ name: "example.Place", fields }] });
+  answers["catalog/keys"] = reply(ListKeysReplySchema, {
+    keys: [
+      { name: "example.goal", type, role: KeyRole.COMMAND },
+      { name: "example.level", role: KeyRole.TELEMETRY },
+      { name: "example.here", type, role: KeyRole.TELEMETRY },
+      { name: "example.home", type, role: KeyRole.TELEMETRY },
+    ],
+  });
+  robot = new Robot("some-id", () => {});
+};
+
+test("a robot is where its first telemetry with a latitude and a longitude says, and never at another key's", async () => {
+  giveItPlaces();
+  await hearPlaces({ "example.goal": place(1, 2), "example.home": place(3, 4) });
+  expect(robot.track.place).toBeUndefined();
+  await hearPlaces({ "example.goal": place(1, 2), "example.here": place(50, -70), "example.home": place(3, 4) });
+  expect(robot.track.place).toEqual([-70, 50]);
+});
+
+test("a robot that loses its position, goes silent or restarts begins a new line, from where it is found", async () => {
+  giveItPlaces();
+  const legs = () => robot.track.legs.map((leg) => leg.map(([longitude]) => longitude));
+  await hearPlaces({ "example.here": place(50, 1) });
+  await hearPlaces({ "example.here": undefined });
+  expect(robot.track.lost).toBe(true);
+  expect(robot.track.place).toEqual([1, 50]);
+  await hearPlaces({ "example.here": place(50, 2) });
+  vi.advanceTimersByTime(4000);
+  await hearPlaces({ "example.here": place(50, 3) });
+  await hearPlaces({ "example.here": place(50, 4) });
+  await hearPlaces({ "example.here": place(50, 5) }, 8);
+  expect(legs()).toEqual([[1], [2], [3, 4], [5]]);
+});
+
+test.each([
+  [Number.NaN, 0],
+  [91, 0],
+  [0, 181],
+])("a latitude of %d with a longitude of %d is no position", async (latitude, longitude) => {
+  giveItPlaces();
+  await hearPlaces({ "example.here": place(latitude, longitude) });
+  expect(robot.track.place).toBeUndefined();
 });

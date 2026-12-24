@@ -142,9 +142,9 @@ int serve(const std::string& address, int port) {
     const int yes = 1;
     setsockopt(socket, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
   });
-  server.set_default_headers(
-      {{"Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'"},
-       {"X-Content-Type-Options", "nosniff"}});
+  server.set_default_headers({{"Content-Security-Policy",
+                               "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'"},
+                              {"X-Content-Type-Options", "nosniff"}});
   server.set_pre_routing_handler([](const Request& request, Response& response) {
     if (from_this_page(request)) {
       return httplib::Server::HandlerResponse::Unhandled;

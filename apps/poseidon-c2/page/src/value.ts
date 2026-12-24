@@ -4,13 +4,34 @@ import {
   type TypeRef,
   type Value,
 } from "./generated/poseidon/triton/v1/triton_pb";
+import type { Place } from "./track";
 
 export type Types = Map<string, TypeDescriptor>;
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
+const withoutOptional = (type: TypeRef | undefined) => (type?.kind === TypeKind.OPTIONAL ? type.element : type);
+const fieldsOf = (type: TypeRef | undefined, types: Types) => types.get(withoutOptional(type)?.name ?? "")?.fields ?? [];
+
+export function isPlace(type: TypeRef | undefined, types: Types) {
+  const names = fieldsOf(type, types).map(({ name }) => name);
+  return names.includes("latitude") && names.includes("longitude");
+}
+
+export function toPlace(value: Value | undefined, type: TypeRef | undefined, types: Types): Place | undefined {
+  if (value?.kind.case !== "structValue") return undefined;
+  const { items } = value.kind.value;
+  const degrees = (field: string, most: number) => {
+    const kind = items[fieldsOf(type, types).findIndex(({ name }) => name === field)]?.kind;
+    return kind?.case === "floatValue" && Math.abs(kind.value) <= most ? kind.value : undefined;
+  };
+  const longitude = degrees("longitude", 180);
+  const latitude = degrees("latitude", 90);
+  return longitude === undefined || latitude === undefined ? undefined : [longitude, latitude];
+}
+
 export function toText(value: Value | undefined, type: TypeRef | undefined, types: Types): string {
-  const inside = type?.kind === TypeKind.OPTIONAL ? type.element : type;
+  const inside = withoutOptional(type);
   if (!value?.kind.case) return "~";
   const { kind } = value;
   switch (kind.case) {
@@ -29,7 +50,7 @@ export function toText(value: Value | undefined, type: TypeRef | undefined, type
     case "listValue":
       return `[${kind.value.items.map((item) => toText(item, inside?.element, types)).join(", ")}]`;
     case "structValue": {
-      const fields = types.get(inside?.name ?? "")?.fields ?? [];
+      const fields = fieldsOf(inside, types);
       const items = kind.value.items.map(
         (item, i) => `${fields[i]?.name ?? i}: ${toText(item, fields[i]?.type, types)}`,
       );

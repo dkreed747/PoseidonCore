@@ -3,7 +3,7 @@ import { KeyRole, Lease, MissionState } from "./generated/poseidon/triton/v1/tri
 import type { Robot } from "./robot";
 import { toText } from "./value";
 
-function age(ms: number) {
+export function age(ms: number) {
   if (ms < 1000) return "< 1 s";
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
   const minutes = Math.floor(ms / 60_000);
@@ -114,7 +114,7 @@ export class Drawn extends Component<{ children: ReactNode }, { trouble?: string
   static getDerivedStateFromError = (error: unknown) => ({ trouble: String(error) });
   override render() {
     if (this.state.trouble === undefined) return this.props.children;
-    return <p className="alarm empty">What this robot says cannot be shown: {this.state.trouble}. Stop still works.</p>;
+    return <p className="alarm empty">This part of the page cannot be shown: {this.state.trouble}. Stop still works.</p>;
   }
 }
 
