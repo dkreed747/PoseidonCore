@@ -1168,12 +1168,17 @@ struct Interface {
                        known.empty() ? "and takes none" : "only: " + known);
   }
   [[nodiscard]] std::optional<msg::PortValue> read(const std::string& written) const {
-    const std::size_t equals = written.find('=');
-    if (equals == std::string::npos) {
-      throw std::runtime_error("'" + written + "' is no argument: input=value");
+    const auto read = poseidon::argument_from_yaml(written);
+    if (!read) {
+      const std::size_t equals = written.find('=');
+      throw std::runtime_error(read.error() +
+                               (equals == std::string::npos
+                                    ? ""
+                                    : hint(std::string_view{written}.substr(equals + 1), Type::Bool,
+                                           written.substr(0, equals))));
     }
     msg::PortValue argument;
-    argument.set_port(written.substr(0, equals));
+    argument.set_port(read->input);
     const auto input = std::ranges::find_if(mission.interface(), [&](const msg::PortSpec& port) {
       return port.name() == argument.port() && port.direction() == msg::PORT_DIRECTION_INPUT;
     });
@@ -1181,21 +1186,14 @@ struct Interface {
     if (input == mission.interface().end() || !wanted) {
       throw std::runtime_error(unknown(argument.port()));
     }
-    const Written given{.kind = "input",
-                        .name = argument.port(),
-                        .text = std::string_view{written}.substr(equals + 1),
-                        .type = *wanted};
-    const poseidon::Binding bound = given.read();
-    if (std::holds_alternative<poseidon::Ref>(bound)) {
-      throw std::runtime_error("input '" + argument.port() +
-                               "' takes a value at a start, not a key. Write a string that starts "
-                               "with $ as $$");
-    }
-    const auto* literal = std::get_if<Value>(&bound);
-    if (literal == nullptr) {
+    if (!read->value) {
       return std::nullopt;
     }
-    given.fit(*literal, *argument.mutable_value());
+    const Written given{.kind = "input",
+                        .name = read->input,
+                        .text = std::string_view{written}.substr(read->input.size() + 1),
+                        .type = *wanted};
+    given.fit(*read->value, *argument.mutable_value());
     return argument;
   }
   [[nodiscard]] std::string line(const PortValues& values) const {

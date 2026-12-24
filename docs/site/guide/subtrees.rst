@@ -73,8 +73,15 @@ A start gives the inputs their values, so one file is a mission for any place. O
    poseidon start LoiterFor 'center={north: 30}' 'level={depth: 3}' seconds=60
 
 :doc:`operate` has the steps. A start gives values only, no ``$name``: a key would be read again in every
-tick. The demo, which flies a file by itself, and the fallback tree give no values. There every input needs a
-``default``, or an ``optional`` type.
+tick. The fallback tree has no values. There every input needs a ``default``, or an ``optional`` type.
+
+The demo's Core flies one file without an operator, and takes the values after the platform file:
+
+.. code-block:: sh
+
+   mkdir -p demo/out
+   docker compose -f demo/compose.yaml run --rm --entrypoint poseidon-core demo \
+     trees/loiter_for.yaml out/track.csv platform.yaml 'center={north: 30}' 'level={depth: 3}' seconds=60
 
 What a mission gives
 --------------------
