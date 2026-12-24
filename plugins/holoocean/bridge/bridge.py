@@ -12,7 +12,7 @@ import socket
 import sys
 import threading
 
-from vehicle import KINDS, Setpoints, State
+from vehicle import KINDS, Setpoints, State, SurfaceVessel
 
 WIRE_VERSION = "v3"
 TICKS = 30  # per second, of the world and of the autopilots
@@ -109,6 +109,8 @@ def check(world):
         kind = KINDS[settings.get("kind", DEFAULT_KIND)]
         need(math.hypot(*current) <= kind.MAX_CURRENT,
              f"{name}: a {kind.__name__} takes a 'current' of at most {kind.MAX_CURRENT} m/s")
+        need(kind is not SurfaceVessel or settings["start"][2] == 0,
+             f"{name}: a SurfaceVessel starts at depth 0")
         for key, value in settings.items():
             need(key in ("start", "kind", "yaw", *BATTERY), f"{name} has an unknown '{key}'")
             need(key in ("start", "kind") or numbers([value], 1),
