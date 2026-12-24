@@ -15,5 +15,6 @@ install(EXPORT PoseidonMarine NAMESPACE Poseidon:: FILE PoseidonMarineTargets.cm
 install(FILES PoseidonMarineConfig.cmake DESTINATION lib/cmake/PoseidonMarine)
 
 add_executable(marine_tests tests/marine_test.cpp)
-target_link_libraries(marine_tests PRIVATE Poseidon::marine Poseidon::core_engine GTest::gtest_main)
+target_link_libraries(marine_tests PRIVATE Poseidon::marine Poseidon::core_engine Poseidon::core_team
+  GTest::gtest_main)
 gtest_discover_tests(marine_tests)

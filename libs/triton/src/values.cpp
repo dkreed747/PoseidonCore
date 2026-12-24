@@ -72,6 +72,9 @@ void to_wire(const Type& type, v1::TypeDescriptor& sent) {
     spec.set_name(field.name);
     to_wire(field.type, *spec.mutable_type());
     to_wire(field.fallback, field.type, *spec.mutable_default_value());
+    if (field.decimals) {
+      spec.set_decimals(*field.decimals);
+    }
   }
 }
 
@@ -245,10 +248,13 @@ std::optional<Type> made(const v1::TypeDescriptor& sent, const TypeTable& types)
         from_wire(field.default_value(), *held).and_then([&held](const Value& read) {
           return coerce(read, *held);
         });
-    if (!fallback) {
+    if (!fallback || field.decimals() > kMostDecimals) {
       return std::nullopt;
     }
     fields.push_back({.name = field.name(), .type = *held, .fallback = *fallback});
+    if (field.has_decimals()) {
+      fields.back().decimals = static_cast<std::uint8_t>(field.decimals());
+    }
   }
   return Type::structure(sent.name(), std::move(fields));
 }

@@ -199,6 +199,12 @@ std::string_view shape_name(const Value& value) {
   return kShapes.at(value.index());
 }
 
+namespace {
+bool holds_floats(const Type& type) {
+  return type.item.empty() ? type.kind == Type::Float : holds_floats(type.item.front());
+}
+}  // namespace
+
 std::string_view malformed(const Type& type) {
   const bool named = type.kind == Type::Struct || type.kind == Type::Enum;
   const bool wraps = type.kind == Type::Optional || type.kind == Type::List;
@@ -223,6 +229,9 @@ std::string_view malformed(const Type& type) {
     if (coerce(field.fallback, field.type).transform(to_text) != to_text(field.fallback)) {
       return "a default is in its field's own form: 1.0 for a float, every field of a struct";
     }
+    if (field.decimals && (*field.decimals > kMostDecimals || !holds_floats(field.type))) {
+      return "decimals are 0 to 15, of a field that holds floats";
+    }
   }
   return wraps ? malformed(type.item.front()) : "";
 }
@@ -232,7 +241,8 @@ bool Type::operator==(const Type& other) const {
          symbols == other.symbols;
 }
 bool FieldSpec::operator==(const FieldSpec& other) const {
-  return name == other.name && type == other.type && to_text(fallback) == to_text(other.fallback);
+  return name == other.name && type == other.type && decimals == other.decimals &&
+         to_text(fallback) == to_text(other.fallback);
 }
 
 namespace {
@@ -246,6 +256,7 @@ void describe(std::string& out, const Type& type) {
     for (const FieldSpec& field : type.fields) {
       out += (&field == &type.fields.front() ? "" : ",") + field.name + ":";
       describe(out, field.type);
+      out += field.decimals ? std::format(".{}", *field.decimals) : "";
       out += "=" + to_text(field.fallback);
     }
     out += '}';
@@ -684,7 +695,8 @@ std::vector<std::string> parts(const Type& type) {
   std::vector<std::string> shown = type.symbols;
   for (const FieldSpec& field : type.fields) {
     shown.push_back(
-        std::format("{}: {} = {}", field.name, type_name(field.type), to_text(field.fallback)));
+        std::format("{}: {} = {}", field.name, type_name(field.type), to_text(field.fallback)) +
+        (field.decimals ? std::format(" to {} decimals", *field.decimals) : ""));
   }
   return shown;
 }

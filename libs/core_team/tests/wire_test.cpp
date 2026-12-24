@@ -3,9 +3,13 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace example {
@@ -33,6 +37,16 @@ struct Everything {
 };
 POSEIDON_STRUCT(Everything, "example.Everything", yes, small, real, text, id, time, wait, maybe,
                 nothing, points, mood)
+struct Fix {
+  double angle = 0;
+  std::optional<double> speed = std::nullopt;
+  std::optional<std::vector<double>> levels = std::nullopt;
+  double whole = 0;
+};
+POSEIDON_STRUCT(Fix, "example.Fix", angle, speed, levels, whole)
+POSEIDON_DECIMALS(Fix, angle, 6)
+POSEIDON_DECIMALS(Fix, speed, 2)
+POSEIDON_DECIMALS(Fix, levels, 0)
 }  // namespace example
 
 namespace {
@@ -63,6 +77,73 @@ TEST(Wire, EveryKindOfValueComesBackAsItWas) {
 TEST(Wire, APointTakesSixteenBytes) {
   EXPECT_EQ(team::pack(Value{example::Point{.x = 1, .y = 2}}, type_of<example::Point>()).size(),
             16);
+}
+
+example::Fix sent(const example::Fix& fix) {
+  const Type type = type_of<example::Fix>();
+  return from_value<example::Fix>(
+      team::unpack(team::pack(Value{fix}, type), type).value_or(Value{example::Fix{}}));
+}
+std::size_t bytes_of_angle(double angle) {
+  const std::size_t others = team::pack(Value{example::Fix{}}, type_of<example::Fix>()).size() - 1;
+  return team::pack(Value{example::Fix{.angle = angle}}, type_of<example::Fix>()).size() - others;
+}
+
+TEST(Wire, AFieldWithDecimalsComesBackRoundedToThem) {
+  const example::Fix back = sent(
+      {.angle = -71.3450004999, .speed = 1.006, .levels = {{2.5, -0.4, 1e6}}, .whole = 1.0 / 3});
+  EXPECT_EQ(back.angle, -71.345);
+  EXPECT_EQ(back.speed, 1.01);
+  EXPECT_EQ(back.levels, (std::vector<double>{3, 0, 1e6}));
+  EXPECT_EQ(back.whole, 1.0 / 3);
+}
+
+TEST(Wire, AnAngleInMillionthsTakesFourBytesOrFive) {
+  EXPECT_EQ(bytes_of_angle(0), 1);
+  EXPECT_EQ(bytes_of_angle(41.515123), 4);
+  EXPECT_EQ(bytes_of_angle(-134.217727), 4);
+  EXPECT_EQ(bytes_of_angle(134.217728), 5);
+  EXPECT_EQ(bytes_of_angle(-180), 5);
+}
+
+TEST(Wire, ANumberTooLargeForItsDecimalsOrNoNumberIsSentWhole) {
+  constexpr double kEndless = std::numeric_limits<double>::infinity();
+  for (const double number : {9'007'199'254.740'993, -1e300, 1e308, kEndless, -kEndless}) {
+    EXPECT_EQ(sent({.angle = number}).angle, number);
+    EXPECT_EQ(bytes_of_angle(number), 9) << number;
+  }
+  EXPECT_TRUE(std::isnan(sent({.angle = std::nan("")}).angle));
+  EXPECT_EQ(sent({.angle = 9'007'199'254.740'99}).angle, 9'007'199'254.740'99);
+}
+
+TEST(Wire, AnIntTakesTheBytesItNeeds) {
+  constexpr std::int64_t kLeast = std::numeric_limits<std::int64_t>::min();
+  constexpr std::int64_t kMost = std::numeric_limits<std::int64_t>::max();
+  for (const auto& [number, size] : std::vector<std::pair<std::int64_t, std::size_t>>{
+           {0, 1},
+           {63, 1},
+           {-64, 1},
+           {64, 2},
+           {-65, 2},
+           {std::numeric_limits<std::int32_t>::max(), 5},
+           {std::numeric_limits<std::int32_t>::min(), 5},
+           {kMost, 10},
+           {kLeast, 10}}) {
+    const team::Bytes bytes = team::pack(Value{number}, Type::Int);
+    EXPECT_EQ(bytes.size(), size) << number;
+    EXPECT_EQ(team::unpack(bytes, Type::Int), Value{number});
+  }
+}
+
+TEST(Wire, AnIntOfMoreThan64BitsIsRefused) {
+  team::Bytes bytes(9, std::byte{0xff});
+  bytes.push_back(std::byte{1});
+  EXPECT_EQ(team::unpack(bytes, Type::Int), Value{std::numeric_limits<std::int64_t>::min()});
+  bytes.back() = std::byte{2};
+  EXPECT_EQ(team::unpack(bytes, Type::Int), std::nullopt);
+  bytes.back() = std::byte{0x81};
+  bytes.push_back(std::byte{0});
+  EXPECT_EQ(team::unpack(bytes, Type::Int), std::nullopt);
 }
 
 TEST(Wire, CutOrLongerBytesAreNoValue) {
@@ -105,6 +186,12 @@ TEST(Wire, TheHashesAreTheSameInEveryBuild) {
 TEST(Wire, AnEnumWithItsSymbolsInAnotherOrderHasAnotherHash) {
   EXPECT_NE(team::short_type_hash(Type::enumeration("example.Mood", {"Calm", "Rough"})),
             team::short_type_hash(Type::enumeration("example.Mood", {"Rough", "Calm"})));
+}
+
+TEST(Wire, AFieldWithOtherDecimalsHasAnotherHash) {
+  Type other = type_of<example::Fix>();
+  other.fields.front().decimals = 5;
+  EXPECT_NE(team::short_type_hash(other), team::short_type_hash(type_of<example::Fix>()));
 }
 
 TEST(Wire, ATypeWithAnotherFieldHasAnotherHash) {

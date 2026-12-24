@@ -155,6 +155,7 @@ TEST(Wire, ATypeIsDescribedWithItsFieldsTheirDefaultsAndItsHash) {
   EXPECT_EQ(described.fields(3).type().element().kind(), msg::TYPE_KIND_TIME);
   EXPECT_EQ(described.fields(4).default_value().int_value(), 2);
   EXPECT_EQ(described.fields(6).default_value().string_value(), "none");
+  EXPECT_FALSE(described.fields(0).has_decimals());
 
   // A client makes the same types of the catalog, whatever order it lists them in.
   google::protobuf::RepeatedPtrField<msg::TypeDescriptor> listed;
@@ -177,6 +178,15 @@ TEST(Wire, ATypeIsDescribedWithItsFieldsTheirDefaultsAndItsHash) {
   ASSERT_EQ(gait.labels_size(), 2);
   EXPECT_EQ(gait.labels(1), "Survey");
   EXPECT_EQ(gait.fields_size(), 0);
+}
+TEST(Wire, AFieldsDecimalsReachAClientSoItMakesTheSameHash) {
+  Type point = type_of<survey::Point>();
+  point.fields.front().decimals = 0;
+  google::protobuf::RepeatedPtrField<msg::TypeDescriptor> sent;
+  triton::to_wire(point, *sent.Add());
+  EXPECT_EQ(type_hash(triton::from_wire(sent).at("survey.Point")), sent.at(0).hash());
+  sent.at(0).mutable_fields(0)->set_decimals(256);
+  EXPECT_TRUE(triton::from_wire(sent).empty());
 }
 TEST(Text, IsSentAsUtf8) {
   EXPECT_EQ(triton::as_utf8("Zo\xC3\xAB!"), "Zo\xC3\xAB!");

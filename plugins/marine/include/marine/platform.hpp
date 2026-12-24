@@ -34,6 +34,8 @@ struct GeoPosition2D {
   bool operator==(const GeoPosition2D&) const = default;
 };
 POSEIDON_STRUCT(GeoPosition2D, "marine.GeoPosition2D", latitude, longitude)
+POSEIDON_DECIMALS(GeoPosition2D, latitude, 6)
+POSEIDON_DECIMALS(GeoPosition2D, longitude, 6)
 
 struct Velocity2D {
   double north = 0;
@@ -77,6 +79,8 @@ struct Contact {
   bool operator==(const Contact&) const = default;
 };
 POSEIDON_STRUCT(Contact, "marine.Contact", id, position, course, speed)
+POSEIDON_DECIMALS(Contact, course, 3)
+POSEIDON_DECIMALS(Contact, speed, 2)
 
 struct Level {
   std::optional<double> depth = std::nullopt;

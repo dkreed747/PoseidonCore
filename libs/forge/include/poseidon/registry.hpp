@@ -23,7 +23,7 @@
 namespace poseidon {
 
 // Bumped on any change that breaks a built plugin. The Core refuses a plugin built for another.
-inline constexpr int kForgeAbi = 20;  // 20: `shared` takes a max age for the other robots
+inline constexpr int kForgeAbi = 21;  // 21: a field says how many decimals others get
 
 struct NodeManifest {
   std::string name;  // the `type:` in a tree

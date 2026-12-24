@@ -8,6 +8,10 @@ What a port or a key can carry.
 
 .. doxygendefine:: POSEIDON_STRUCT
 
+.. doxygendefine:: POSEIDON_DECIMALS
+
+.. doxygenvariable:: poseidon::kMostDecimals
+
 .. doxygendefine:: POSEIDON_ENUM
 
 Types beside the C++ ones
