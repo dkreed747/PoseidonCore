@@ -190,7 +190,7 @@ chooses and says in its own document.
 | --- | --- | --- |
 | `autopilot.speed` | Stops the vehicle | Stop. It drifts with the water |
 | `payload.enable` | Turns the payload off | Off |
-| `autopilot.depth` | Goes to a depth that is safe | Surface |
+| `autopilot.depth` | Goes to a depth that is safe | Surface. A torpedo that nobody drives floats up |
 | `autopilot.yaw` | Chooses | Hold the yaw the vehicle has |
 
 - In `send`, `commands.value_or("autopilot.speed", 0.0)` is the setpoint, or 0 while nobody commands
@@ -617,3 +617,7 @@ each declare a service. An Io is an input, an output or both.
 
 `plugins/holoocean` is the Io named `holoocean`, and the Python bridge beside HoloOcean that holds
 each vehicle's autopilot. How to fly it, its settings and its wire are in its `README.md`.
+
+Its vehicles are a `HoveringAUV`, which can stop and hold, a `SurfaceVessel`, which can stop and
+turn on the spot and ignores a commanded depth, or a `TorpedoAUV`, which steers only while it moves:
+see "How the behaviors steer".

@@ -105,7 +105,7 @@ struct HoloOceanTest : testing::Test {
     auto adapter = make(settings);
     adapter->send(world);
     greeting = bridge.receive();
-    bridge.reply("v2 0 0 0 0 0 1 1 0 0");
+    bridge.reply("v3 0 0 0 0 0 1 1 0 0 0.7 2 0.1 0 0");
     return adapter;
   }
   poseidon::Registry registry;
@@ -116,23 +116,16 @@ struct HoloOceanTest : testing::Test {
 
 TEST_F(HoloOceanTest, HearsThePlatformOnceItHasSentItsFirstCommand) {
   const auto adapter = meet(bridge.settings());
-  const auto heard = world.wait(registry.ios().front().telemetry.size() - 3);
-  EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 3);
-  EXPECT_EQ(from_value<marine::PlatformSpec>(heard.at("platform.spec")),
-            (marine::PlatformSpec{.type = marine::VehicleType::Underwater,
-                                  .min_speed = 0,
-                                  .max_speed = 2,
-                                  .yaw_rate = 0.35,
-                                  .max_depth = 100}));
-  EXPECT_FALSE(heard.contains("nav.geo_position") || heard.contains("nav.current") ||
-               heard.contains("nav.altitude"));
+  const auto heard = world.wait(registry.ios().front().telemetry.size() - 2);
+  EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 2);
+  EXPECT_FALSE(heard.contains("nav.geo_position") || heard.contains("nav.altitude"));
 }
 
 TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
   Settings settings = bridge.settings();
   settings["vehicle"] = "auv2";
   const auto adapter = meet(settings);
-  EXPECT_EQ(greeting, "v2 auv2 nan 0 0 0");
+  EXPECT_EQ(greeting, "v3 auv2 nan 0 0 0");
   adapter->send(world);
   EXPECT_EQ(bridge.receive(), greeting);
   world.commanded = {{"autopilot.yaw", 1.5},
@@ -144,14 +137,14 @@ TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
   while (sent == greeting) {
     sent = bridge.receive();
   }
-  EXPECT_EQ(sent, "v2 auv2 1.5 1 5 1");
+  EXPECT_EQ(sent, "v3 auv2 1.5 1 5 1");
   world.commanded = {{"autopilot.yaw", 0.75},
                      {"autopilot.depth", std::numeric_limits<double>::quiet_NaN()}};
   adapter->send(world);
-  EXPECT_EQ(bridge.receive(), "v2 auv2 0.75 0 0 0");
+  EXPECT_EQ(bridge.receive(), "v3 auv2 0.75 0 0 0");
   world.commanded = {{"autopilot.depth", 500.0}};
   adapter->send(world);
-  EXPECT_EQ(bridge.receive(), "v2 auv2 nan 0 100 0");
+  EXPECT_EQ(bridge.receive(), "v3 auv2 nan 0 100 0");
   world.commanded = {};
   adapter->send(world);
   EXPECT_EQ(bridge.receive(), greeting);
@@ -163,13 +156,13 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
   const auto adapter = meet(settings);
   world.wait(registry.ios().front().telemetry.size() - 1);
   world.forget();
-  constexpr const char* kInDegrees = "1.5 -2 3 90 0.75 1 0.5 0 1";
-  for (const std::string_view bad :
-       {"", "v2 1 2 3", "v2 1 2 nan 1.5 1 1 0.5 0 1", "v2 1 2 3 1.5 1 7 1 0 1", kInDegrees}) {
+  constexpr const char* kOlder = "v2 1.5 -2 3 1.25 0.75 1 0.5 0 1 0.7 2 0.1 -0.1 0.25";
+  for (const std::string_view bad : {"", "v3 1 2 3", "v3 1 2 nan 1.5 1 1 0.5 0 1 0.7 2 0.1 0 0",
+                                     "v3 1 2 3 1.5 1 7 1 0 1 0.7 2 0.1 0 0", kOlder}) {
     bridge.reply(bad);
   }
-  bridge.reply("v2 1.5 -2 3 1.25 0.75 1 0.5 0 1");
-  const std::size_t keys = registry.ios().front().telemetry.size() - 3;
+  bridge.reply("v3 1.5 -2 3 1.25 0.75 1 0.5 0 1 0.7 2 0.1 -0.1 0.25");
+  const std::size_t keys = registry.ios().front().telemetry.size() - 1;
   EXPECT_EQ(world.wait(keys),
             (std::map<std::string, Value, std::less<>>{
                 {"nav.position", LocalPosition2D{.north = 1.5, .east = -2}},
@@ -181,7 +174,13 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
                 {"autopilot.engaged", true},
                 {"engineering.battery", 0.5},
                 {"payload.active", false},
-                {"comms.connected", true}}));
+                {"comms.connected", true},
+                {"platform.spec", marine::PlatformSpec{.type = marine::VehicleType::Underwater,
+                                                       .min_speed = 0.7,
+                                                       .max_speed = 2,
+                                                       .yaw_rate = 0.1,
+                                                       .max_depth = 100}},
+                {"nav.current", marine::Velocity2D{.north = -0.1, .east = 0.25}}}));
 }
 
 TEST_F(HoloOceanTest, OutlivesABridgeThatIsNotThere) {

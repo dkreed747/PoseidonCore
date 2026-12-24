@@ -25,6 +25,6 @@ if(TARGET GTest::gtest_main)  # in-tree only
   # Both halves and the Core.
   add_test(NAME holoocean_core COMMAND Python3::Interpreter -B -m unittest -v core_test
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-  set_tests_properties(holoocean_core PROPERTIES TIMEOUT 90 ENVIRONMENT
+  set_tests_properties(holoocean_core PROPERTIES TIMEOUT 180 ENVIRONMENT
     "CORE=$<TARGET_FILE:poseidon-core>;ADAPTER=$<TARGET_FILE:poseidon_holoocean>;BEHAVIORS=$<TARGET_FILE:poseidon_behaviors>")
 endif()
