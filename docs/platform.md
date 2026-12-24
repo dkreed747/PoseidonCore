@@ -72,8 +72,10 @@ A plugin for a surface vehicle includes `marine/platform.hpp`, links `Poseidon::
 (`find_package(PoseidonMarine)`) and takes `marine::platform()`, which has no depth.
 
 Services: `marine::spec()`, `nav()`, `autopilot()`, `engineering()`, `payload()`, `comms()`,
-`detector()` and `uuv::depth()`. `platform()` has all but `detector()`, as not every vehicle can see others: an Io
-that does adds it, `marine::platform() + marine::detector()`. Each has `.telemetry` and `.commands`.
+`detector()` and `uuv::depth()`. `platform()` has all but `detector()`, which may come from an Io of its own. An
+Io that sees other vessels adds it, `marine::platform() + marine::detector()`. So does one that sees none, on
+a robot that reads the contacts of others: see "A contact that another robot sees". Each has `.telemetry` and
+`.commands`.
 
 | Key | Type | Direction | Meaning |
 | --- | --- | --- | --- |
@@ -89,7 +91,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 | `engineering.battery` | float | up | Charge left, 0 to 1 |
 | `payload.active` | bool | up | The payload is on |
 | `comms.connected` | bool | up | A link to an operator is up |
-| `detector.contact` | marine.Contact | up | The nearest vessel in sight. Only from an Io with a detector |
+| `detector.contact` | marine.Contact | up | The nearest vessel in sight. Shared with the other robots. An Io without a detector declares it to read theirs, and pushes nothing |
 | `autopilot.yaw` | float | down | Where to point, radians |
 | `autopilot.speed` | float | down | Through the water |
 | `autopilot.depth` | float | down | How deep to be. UUV only |
@@ -456,6 +458,27 @@ const marine::LocalPosition2D here = position(ctx);
 const marine::LocalPosition2D way = marine::to_local(geo_position(ctx), contact.position);
 const marine::LocalPosition2D there{.north = here.north + way.north, .east = here.east + way.east};
 ```
+
+### A contact that another robot sees
+
+`detector.contact` is shared, so a robot reads what a scout sees by the scout's role. The mission of the
+scout says `role: scout`, and the other one binds a port to its key:
+
+```yaml
+ports: { contact: $peer.scout.detector.contact }
+```
+
+- **The robot that reads it needs no detector, and has to declare the key**, as the type comes from there: one of
+  its Ios has `marine::detector()` in its `.telemetry` and never pushes it. `sim` does so without a
+  `target`, and `holoocean` always. If none does, the mission is refused: `needs key 'detector.contact' of another robot, which
+  nothing declares here`.
+- The port is an `In<std::optional<marine::Contact>>`, as for a contact of the robot's own. `sample(ctx).age` is how long
+  ago the scout wrote it, the time on the way included.
+- **A contact is good for 1 s**, and then the port reads nothing. A fast link keeps that. With the default `every: 0.5`
+  one lost frame is enough for a gap, so where frames are lost give the link `every: 0.1`. A sound modem's frame
+  of 32 bytes has no room for a contact yet (#51).
+- With several scouts it is the newest report. The `id` is the reporter's own number, so it may change with
+  the scout while the vessel is the same.
 
 ### Links to other robots
 

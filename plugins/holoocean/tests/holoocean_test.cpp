@@ -116,9 +116,10 @@ struct HoloOceanTest : testing::Test {
 
 TEST_F(HoloOceanTest, HearsThePlatformOnceItHasSentItsFirstCommand) {
   const auto adapter = meet(bridge.settings());
-  const auto heard = world.wait(registry.ios().front().telemetry.size() - 2);
-  EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 2);
-  EXPECT_FALSE(heard.contains("nav.geo_position") || heard.contains("nav.altitude"));
+  const auto heard = world.wait(registry.ios().front().telemetry.size() - 3);
+  EXPECT_EQ(heard.size(), registry.ios().front().telemetry.size() - 3);
+  EXPECT_FALSE(heard.contains("nav.geo_position") || heard.contains("nav.altitude") ||
+               heard.contains("detector.contact"));
 }
 
 TEST_F(HoloOceanTest, SendsTheSetpointsOfItsVehicle) {
@@ -154,7 +155,7 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
   Settings settings = bridge.settings();
   settings["geo_origin"] = GeoPosition2D{.latitude = 60, .longitude = 5};
   const auto adapter = meet(settings);
-  world.wait(registry.ios().front().telemetry.size() - 1);
+  world.wait(registry.ios().front().telemetry.size() - 2);
   world.forget();
   constexpr const char* kOlder = "v2 1.5 -2 3 1.25 0.75 1 0.5 0 1 0.7 2 0.1 -0.1 0.25";
   for (const std::string_view bad : {"", "v3 1 2 3", "v3 1 2 nan 1.5 1 1 0.5 0 1 0.7 2 0.1 0 0",
@@ -162,7 +163,7 @@ TEST_F(HoloOceanTest, PushesEveryProfileKeyOfAWholeDatagram) {
     bridge.reply(bad);
   }
   bridge.reply("v3 1.5 -2 3 1.25 0.75 1 0.5 0 1 0.7 2 0.1 -0.1 0.25");
-  const std::size_t keys = registry.ios().front().telemetry.size() - 1;
+  const std::size_t keys = registry.ios().front().telemetry.size() - 2;
   EXPECT_EQ(world.wait(keys),
             (std::map<std::string, Value, std::less<>>{
                 {"nav.position", LocalPosition2D{.north = 1.5, .east = -2}},
