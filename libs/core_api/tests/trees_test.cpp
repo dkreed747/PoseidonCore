@@ -145,7 +145,7 @@ struct TreesTest : testing::Test {
   std::filesystem::path folder = empty_folder();
   SavedState store{folder};
   MissionLibrary library{registry, {}, &store};
-  api::Trees trees{registry, library};
+  api::Trees trees{registry, library, {}, {}};
   std::uint32_t mission = 0;
   std::uint32_t flown = 0;
   msg::EditTreeReply reply;
@@ -781,11 +781,72 @@ TEST_F(TreesTest, SaysWhyARevisionCannotBeUsed) {
   const std::uint32_t lost = save("tree: lost\nroot: { type: Leg }\n", 0);
   std::filesystem::remove_all(folder / "revisions");
   MissionLibrary next{registry, {}, &store};
-  const api::Trees after{registry, next};
+  const api::Trees after{registry, next, {}, {}};
   msg::ReplyHeader refusal;
   EXPECT_FALSE(after.draft(lost, refusal));
   EXPECT_EQ(refusal.code(), msg::RESULT_CODE_VALIDATION_FAILED);
   EXPECT_TRUE(refusal.message().contains("it is not saved here")) << refusal.message();
 }
 
+struct FallbackTest : testing::Test {
+  static msg::GetTreeReply get(const api::Trees& trees) {
+    msg::GetTreeRequest request;
+    request.set_fallback(true);
+    msg::GetTreeReply reply;
+    trees.get(request, reply);
+    return reply;
+  }
+  Registry registry = nodes();
+};
+
+TEST_F(FallbackTest, IsReadAsItFliesWhateverWasSavedOverTheSubtreeItUses) {
+  const TreeDef pause_of_the_file{
+      .name = "Pause",
+      .keys = {},
+      .root = {.type = "Wait", .ports = {{"seconds", Ref{"seconds"}}}, .children = {}, .id = 1},
+      .interface = {{.name = "seconds",
+                     .direction = Port::Direction::In,
+                     .type = Type::Float,
+                     .description = "",
+                     .fallback = {}}}};
+  const Library files{{"Pause", pause_of_the_file}};
+  SavedState store{empty_folder()};
+  MissionLibrary library{registry, files, &store};
+  ASSERT_TRUE(
+      library.save("poseidon: 1\ntree: Pause\n"
+                   "interface: { inputs: { text: { type: string } } }\n"
+                   "root: { type: Say, ports: { text: $text } }\n"));
+  const TreeDef home{
+      .name = "home",
+      .keys = {},
+      .root = {
+          .type = "Sequence",
+          .ports = {},
+          .children = {{.type = "Leg", .ports = {}, .children = {}, .id = 2},
+                       {.type = "Pause", .ports = {{"seconds", 3.0}}, .children = {}, .id = 3}},
+          .id = 1}};
+  const api::Trees trees{registry, library, expand(home, files, registry).value(), files};
+
+  const msg::GetTreeReply reply = get(trees);
+  EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_OK) << reply.header().message();
+  EXPECT_EQ(reply.tree().name(), "home");
+  EXPECT_EQ(reply.tree().library_id(), 0);
+  const msg::NodeDefinition& pause = reply.tree().root().children(1);
+  EXPECT_EQ(pause.type(), "Pause");
+  EXPECT_EQ(pause.path(), "3");
+  ASSERT_EQ(pause.ports_size(), 1);
+  EXPECT_EQ(pause.ports(0).literal().float_value(), 3);
+  ASSERT_EQ(pause.children_size(), 1);
+  EXPECT_EQ(pause.children(0).type(), "Wait");
+  EXPECT_EQ(pause.children(0).path(), "3/1");
+  EXPECT_EQ(pause.children(0).ports(0).literal().float_value(), 3);
+}
+
+TEST_F(FallbackTest, IsNotFoundWhereThePlatformFileNamesNone) {
+  MissionLibrary library{registry, {}};
+  const msg::GetTreeReply reply = get(api::Trees{registry, library, {}, {}});
+  EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_NOT_FOUND);
+  EXPECT_EQ(reply.header().message(), "the platform file of this Core names no fallback tree");
+  EXPECT_FALSE(reply.has_tree());
+}
 }  // namespace

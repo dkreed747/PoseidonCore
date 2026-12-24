@@ -98,5 +98,6 @@ Write your own
 - Keep it short and simple. It may use saved subtrees.
 - Give it no ``role``: it is refused. A robot whose mission failed takes no part in a team.
 - One that is refused stops the Core before the mission flies.
+- On a Core that serves, ``poseidon fallback`` prints the one it has loaded.
 
 Next: :doc:`refusals`.

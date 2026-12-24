@@ -224,10 +224,21 @@ std::string line(const msg::Summary& summary, const std::map<std::uint32_t, std:
 
 enum class Until : std::uint8_t { Killed, Started, Ended };
 
-msg::TreeDefinition get(Cli& cli, std::uint32_t library_id) {
+msg::TreeDefinition get(Cli& cli, const msg::GetTreeRequest& request) {
+  return cli.call<msg::GetTreeReply, msg::GetTreeRequest>("tree/get", request).tree();
+}
+msg::GetTreeRequest mission_tree(std::uint32_t library_id) {
   msg::GetTreeRequest request;
   request.set_library_id(library_id);
-  return cli.call<msg::GetTreeReply, msg::GetTreeRequest>("tree/get", request).tree();
+  return request;
+}
+msg::GetTreeRequest fallback_tree() {
+  msg::GetTreeRequest request;
+  request.set_fallback(true);
+  return request;
+}
+msg::TreeDefinition get(Cli& cli, std::uint32_t library_id) {
+  return get(cli, mission_tree(library_id));
 }
 
 using Types = std::map<std::string, std::string>;
@@ -411,8 +422,8 @@ struct Watcher {
       msg::GetMissionStateReply now = report(*cli, names);
       seen = now.summary();
       types.clear();
-      if (now.nodes_size() > 0 && !now.nodes_of_fallback()) {
-        learn(seen.library_id());
+      if (now.nodes_size() > 0) {
+        learn(now.nodes_of_fallback() ? fallback_tree() : mission_tree(seen.library_id()));
       }
       for (const msg::NodeStatusChanged& node : now.nodes()) {
         print(node, types);
@@ -444,10 +455,10 @@ struct Watcher {
     }
   }
 
-  void learn(std::uint32_t mission) {
+  void learn(const msg::GetTreeRequest& tree) {
     types.clear();
     try {
-      add_types(get(*cli, mission).root(), "", types);
+      add_types(get(*cli, tree).root(), "", types);
     } catch (const std::runtime_error& error) {
       std::cout << "the types of the nodes are not known: " << error.what() << '\n';
     }
@@ -458,9 +469,9 @@ struct Watcher {
     std::cout << std::format("mission {} {} ({}){}\n", name != names.end() ? name->second : "?",
                              word(mission.state()), word(mission.cause()), text(mission.error()));
     if (mission.cause() == msg::MISSION_CAUSE_FALLBACK) {
-      types.clear();
+      learn(fallback_tree());
     } else if (mission.state() == msg::MISSION_STATE_RUNNING) {
-      learn(mission.library_id());
+      learn(mission_tree(mission.library_id()));
     }
   }
 
@@ -888,10 +899,16 @@ struct Flown {
     const std::tuple tree{now.boot(), fallback, now.library_id(), now.revision()};
     if (typed != tree) {
       types.clear();
-      if (!fallback) {
-        add_types(get(cli, now.library_id()).root(), "", types);
+      try {
+        add_types(get(cli, fallback ? fallback_tree() : mission_tree(now.library_id())).root(), "",
+                  types);
+        typed = tree;
+        untyped.clear();
+      } catch (const std::runtime_error& error) {
+        if (std::exchange(untyped, error.what()) != error.what()) {
+          std::cerr << "poseidon: the track has no types of behaviors: " << error.what() << '\n';
+        }
       }
-      typed = tree;
     }
     if (const std::string& node = now.active_node(); !node.empty()) {
       const auto type = types.find(node);
@@ -908,6 +925,7 @@ struct Flown {
   std::optional<std::tuple<std::uint32_t, bool, std::uint32_t, std::uint32_t>> typed;
   Types types;
   std::string behavior = ",,";
+  std::string untyped;
 };
 
 void take_all(const Client::Feed& feed, Flown& flown) {
@@ -1253,6 +1271,13 @@ void print_all(const Catalog& catalog, const msg::NodeDefinition& node, int dept
   }
 }
 
+int fallback(Cli& cli, Args /*args*/) {
+  const msg::TreeDefinition tree = get(cli, fallback_tree());
+  std::cout << tree.name() << '\n';
+  print_all(Catalog{cli}, tree.root());
+  return 0;
+}
+
 int tree(Cli& cli, Args args) {
   const msg::TreeDefinition tree = get(cli, cli.saved(args[0]).library_id());
   std::cout << std::format("{} revision {}\n", tree.name(), tree.revision());
@@ -1593,6 +1618,7 @@ constexpr std::array kCommands{
         "                          and what its ports held then. --ticks: only the last so many"},
     Command{"tree <mission>", tree,
             "prints a saved mission: its revision, its inputs, and each node by its path"},
+    Command{"fallback", fallback, "prints the fallback tree, which can fly when a mission fails"},
     Command{
         "set <mission> <node> <port=value>...", set,
         "binds ports of a node, live if the mission runs. port=$key binds a\n"

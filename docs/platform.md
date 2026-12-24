@@ -107,7 +107,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 
   ```yaml
   type: GlobalMoveToWaypoint
-  ports: { target: { latitude: 41.5072, longitude: -71.2928 }, level: { depth: 5 } }
+  ports: { target: { latitude: 41.5222, longitude: -71.3378 }, level: { depth: 5 } }
   ```
 - Under water every behavior that goes to a place needs a `level`: `{ depth: 5 }`, or
   `{ altitude: 5 }` for metres above the seabed, which needs a platform that reports `nav.altitude`.
@@ -482,8 +482,8 @@ children:
 - Without a contact it fails at once. Wait for one first, with `ContactReported` in a `Retry`, beside a search.
 - It fails when the last report is older than `oldest`. What then, such as to search again, is the tree's to say.
 - **It may never end.** A vehicle that must keep moving cannot stay on a small spot for `seconds`, and one that is
-  slower than the target may never come near. So put a `Timeout` around the chase. The torpedo of the demo tags at
-  a `distance` of 3 m, but never at 2 m: at 1 m/s it turns in a circle of 10 m radius.
+  slower than the target may never come near. So put a `Timeout` around the chase, as the demo does. Its
+  torpedo tags at a `distance` of 3 m, but never at 2 m: at 1 m/s it turns in a circle of 10 m radius.
 - After a restart of the Core it goes on to where it last thought the contact was, but tags only once the contact
   is reported again: it cannot know how long the Core was down.
 - It knows no depth. How deep the chase is, is the `level` of the drive. Within its own `radius`, 2 m, the drive

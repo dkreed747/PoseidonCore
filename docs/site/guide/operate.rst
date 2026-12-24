@@ -130,8 +130,7 @@ flies or before you start it:
    :end-before: # docs: end track
 
 ``track.csv`` gets a row a second: the time, the keys, and the behavior that runs. The command ends with the
-flight. After a failure that is the end of the fallback flight, or your next ``start``. No client is told the
-types in the fallback tree, so its rows have none, and the picture says "fallback tree". If the Core
+flight. After a failure that is the end of the fallback flight, or your next ``start``. If the Core
 does not answer for a while, the track has a gap and goes on.
 
 Change a leg in flight
@@ -161,7 +160,7 @@ Keep the change
 ---------------
 
 The edit is on the Core, not in your file. The next ``start first`` flies it again, but a restart of the
-Core drops it. To keep it, make the same change in ``first.yaml``, here ``latitude: 41.50009`` in the
+Core drops it. To keep it, make the same change in ``first.yaml``, here ``latitude: 41.51509`` in the
 first ``target``, and save:
 
 .. literalinclude:: ../../../demo/operate.sh
@@ -250,7 +249,7 @@ for more battery than there is:
 
    the mission failed: node 2 (PlatformReady)
 
-To see what its ports held, look back:
+``poseidon fallback`` prints the fallback tree. To see what the ports of that node held, look back:
 
 .. literalinclude:: ../../../demo/operate.sh
    :language: sh

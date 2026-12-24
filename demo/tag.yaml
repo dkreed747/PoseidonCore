@@ -27,15 +27,18 @@ root:
                   ports: { target: { north: 260, east: 100 }, level: { depth: 5 }, speed: 2 }
                 - type: LocalMoveToWaypoint
                   ports: { target: { north: 260, east: -80 }, level: { depth: 5 }, speed: 2 }
-        - type: Parallel
-          ports: { successes: 1, failures: 1 }
+        - type: Timeout
+          ports: { seconds: 600 }
           children:
-            - type: TagContact
-              ports: { place: $target_now }
-            - type: Repeat
-              ports: { times: 1000000 }
+            - type: Parallel
+              ports: { successes: 1, failures: 1 }
               children:
-                - type: GlobalMoveToWaypoint
-                  ports: { target: $target_now, level: { depth: 5 }, speed: 2.5 }
+                - type: TagContact
+                  ports: { place: $target_now }
+                - type: Repeat
+                  ports: { times: 1000000 }
+                  children:
+                    - type: GlobalMoveToWaypoint
+                      ports: { target: $target_now, level: { depth: 5 }, speed: 2.5 }
         - type: LocalMoveToWaypoint
           ports: { target: { north: 0, east: 0 }, level: { depth: 0 }, speed: 2 }
