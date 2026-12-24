@@ -172,7 +172,7 @@ msg::MissionChanged& Flight::note(msg::MissionState state, msg::MissionCause cau
 
 void Flight::complete(const Outputs& outputs) {
   std::size_t size = 0;
-  for (const Port& port : shapes_[0].outputs) {
+  for (const Tree::Output& port : shapes_[0].outputs) {
     const auto value = outputs.find(port.name);
     if (value == outputs.end()) {
       continue;

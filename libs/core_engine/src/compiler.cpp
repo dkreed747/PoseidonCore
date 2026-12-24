@@ -32,9 +32,14 @@ class Compiler {
     tree_.role = def.role;
     tree_.wants_fallback = def.wants_fallback;
     tree_.keys = std::make_shared<const Tree::Keys>(def.keys);
-    tree_.outputs = def.interface;
     if (!board_.open(def.keys)) {
       errors_.emplace_back("a private key has the name of a world key");
+    }
+    for (const Port& port : def.interface) {
+      const auto* key = std::get_if<Ref>(&port.fallback);
+      if (const auto slot = key != nullptr ? board_.find(key->key) : std::nullopt; slot) {
+        tree_.outputs.push_back({.name = port.name, .type = port.type, .slot = *slot});
+      }
     }
     add(def.root, "", 1);
     for (const std::size_t key : read_) {

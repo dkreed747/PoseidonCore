@@ -168,7 +168,7 @@ class Engine final {
   [[nodiscard]] std::set<std::string> required_and_unset(const Tree& tree);
   void load(Tree tree, std::vector<Live> live, Mission next, Cause why,
             std::optional<Fault> error = {});
-  void enter(Mission next, PhaseChanged change);
+  void enter(Mission next, Cause why, std::optional<Fault> error = {}, Outputs outputs = {});
   [[nodiscard]] Outputs outputs() const;
   [[nodiscard]] Fault blame(std::size_t before) const;
   Status tick_mission(double now);

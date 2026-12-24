@@ -1,5 +1,8 @@
 poseidon: 1
 tree: tag
+interface:
+  outputs:
+    tagged: { type: marine.Contact, description: "The vessel" }
 blackboard:
   target_now: marine.GeoPosition2D
 root:
@@ -34,7 +37,7 @@ root:
               ports: { successes: 1, failures: 1 }
               children:
                 - type: TagContact
-                  ports: { place: $target_now }
+                  ports: { place: $target_now, tagged: $tagged }
                 - type: Repeat
                   ports: { times: 1000000 }
                   children:

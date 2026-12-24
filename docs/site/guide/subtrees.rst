@@ -76,10 +76,26 @@ A start gives the inputs their values, so one file is a mission for any place. O
 tick. The demo, which flies a file by itself, and the fallback tree give no values. There every input needs a
 ``default``, or an ``optional`` type.
 
-A mission's ``outputs`` are what it gives when it succeeds, each as it was last written. ``poseidon state``
-and ``start --watch`` print them as ``ended with``, a flight by itself as ``output found=...``. A node gives
-an output its value by its own output port: ``ports: { margin: $margin }``. Without a value it is not there,
-and a mission that fails gives none.
+What a mission gives
+--------------------
+
+A mission that succeeds can give values back. Name each under ``outputs``, and bind an output port of a node
+to it. These are the lines of ``demo/tag.yaml`` (:doc:`ports` has all of it):
+
+.. code-block:: yaml
+
+   interface:
+     outputs:
+       tagged: { type: marine.Contact, description: "The vessel" }
+
+.. code-block:: yaml
+
+   - type: TagContact
+     ports: { place: $target_now, tagged: $tagged }
+
+The output is what was last written there when the mission succeeded. ``poseidon state`` and
+``start --watch`` print it as ``ended with tagged=...``, a flight by itself as ``output tagged=...``. One that
+no node wrote is left out, and a mission that fails gives none.
 
 In flight
 ---------

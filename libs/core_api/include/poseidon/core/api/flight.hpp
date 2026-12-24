@@ -3,8 +3,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <map>
 #include <optional>
 #include <string>
 #include <variant>
@@ -71,7 +69,7 @@ class Flight {
   };
   struct Shape {
     std::string role;
-    std::vector<Port> outputs;
+    std::vector<Tree::Output> outputs;
     std::vector<Shown> nodes;
   };
   static Shape shape_of(const Tree& tree);

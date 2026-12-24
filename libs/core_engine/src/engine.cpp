@@ -416,7 +416,7 @@ void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why,
   wants_telemetry_ = false;
   waits_until_.reset();
   unsaved_keys_.clear();
-  enter(std::move(next), {.cause = why, .took_over = {}, .error = std::move(error), .outputs = {}});
+  enter(std::move(next), why, std::move(error));
   for (std::size_t index = 0; index < live_.size(); ++index) {
     set_status(index, live_.at(index).result);
   }
@@ -424,20 +424,21 @@ void Engine::load(Tree tree, std::vector<Live> live, Mission next, Cause why,
 
 Outputs Engine::outputs() const {
   Outputs all;
-  for (const Port& port : tree_->outputs) {
-    const std::optional<std::size_t> slot = board_.find(std::get<Ref>(port.fallback).key);
-    if (slot && board_.slot(*slot).value != nullptr) {
-      all.emplace(port.name, board_.slot(*slot).value->value());
+  for (const Tree::Output& output : tree_->outputs) {
+    if (const auto& held = board_.slot(output.slot).value; held != nullptr) {
+      all.emplace(output.name, held->value());
     }
   }
   return all;
 }
 
-void Engine::enter(Mission next, PhaseChanged change) {
-  change.from = mission_.phase;
-  change.to = next.phase;
-  change.took_over = next.phase == Phase::Idle ? nullptr : tree_;
-  events_.emplace_back(std::move(change));
+void Engine::enter(Mission next, Cause why, std::optional<Fault> error, Outputs outputs) {
+  events_.emplace_back(PhaseChanged{.from = mission_.phase,
+                                    .to = next.phase,
+                                    .cause = why,
+                                    .took_over = next.phase == Phase::Idle ? nullptr : tree_,
+                                    .error = std::move(error),
+                                    .outputs = std::move(outputs)});
   mission_ = std::move(next);
   held_.clear();
   if (!active()) {
@@ -506,7 +507,7 @@ void Engine::stop() {
   if (active()) {
     halt(0, StopReason::MissionStopped);
     clear_commands();
-    enter({}, {.cause = Cause::Command, .took_over = {}, .error = {}, .outputs = {}});
+    enter({}, Cause::Command);
   }
 }
 
@@ -583,10 +584,8 @@ Status Engine::tick_mission(double now) {
   }
   if (flying != Status::Running) {
     const bool done = flying == Status::Success;
-    enter({}, {.cause = done ? Cause::Completed : Cause::Failed,
-               .took_over = {},
-               .error = std::move(error),
-               .outputs = done ? outputs() : Outputs{}});
+    enter({}, done ? Cause::Completed : Cause::Failed, std::move(error),
+          done ? outputs() : Outputs{});
   }
   return result;
 }

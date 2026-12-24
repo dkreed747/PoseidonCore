@@ -178,6 +178,22 @@ TEST_F(CliTest, WatchesAMissionToItsEndWithNoneOfItsEvents) {
       << flown;
 }
 
+TEST_F(CliTest, PrintsTheOutputsOfAMissionAlsoWithNoneOfItsEvents) {
+  await("state", "idle");
+  core.reset();
+  core = std::make_unique<Core>("saving.yaml", CLI_DIR "/core.json5");
+  take();
+  done("save " CLI_DIR "/find.yaml");
+  const std::string flown = done("start find --watch");
+  EXPECT_TRUE(flown.ends_with("mission find succeeded (completed)\nended with margin=1.0\n"))
+      << flown;
+  EXPECT_TRUE(done("state").ends_with("\nended with margin=1.0\n"));
+  setenv("ZENOH_CONFIG", CLI_DIR "/lossy.json5", 1);
+  const std::string missed = done("start find --watch");
+  EXPECT_NE(missed.find("events were missed\n"), std::string::npos) << missed;
+  EXPECT_NE(missed.find("\nended with margin=1.0\n"), std::string::npos) << missed;
+}
+
 TEST_F(CliTest, PrintsAFaultThatComesAfterTheState) {
   take();
   namespace msg = poseidon::triton::v1;

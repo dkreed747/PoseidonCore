@@ -113,7 +113,12 @@ struct Tree {
   bool wants_fallback = true;
   using Keys = std::map<std::string, Type, std::less<>>;
   std::shared_ptr<const Keys> keys = std::make_shared<const Keys>();
-  std::vector<Port> outputs;
+  struct Output {
+    std::string name;
+    Type type;
+    std::size_t slot = 0;
+  };
+  std::vector<Output> outputs;
   std::vector<Node> nodes;
   // NOLINTNEXTLINE(readability-redundant-member-init)
   std::string hash = {};

@@ -281,6 +281,9 @@ msg::GetMissionStateReply mission(Cli& cli) {
                                                                           kCommand);
 }
 
+using PortValues = google::protobuf::RepeatedPtrField<msg::PortValue>;
+void print(Cli& cli, const std::string& lead, const PortValues& values, std::uint32_t mission);
+
 msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::string>& names) {
   auto reply = mission(cli);
   std::cout << line(reply.summary(), names) << '\n';
@@ -296,6 +299,8 @@ msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::st
   if (const msg::Summary& now = reply.summary(); !now.holder().empty()) {
     std::cout << in_control(now.holder(), now.lease()) << '\n';
   }
+  print(cli, "started with", reply.arguments(), reply.summary().library_id());
+  print(cli, "ended with", reply.outputs(), reply.summary().library_id());
   return reply;
 }
 
@@ -393,9 +398,6 @@ struct Values {
   std::map<std::string, Type> types;
   std::uint32_t boot = 0;
 };
-
-using PortValues = google::protobuf::RepeatedPtrField<msg::PortValue>;
-void print(Cli& cli, const std::string& lead, const PortValues& values, std::uint32_t mission);
 
 struct Watcher {
   void look() {
@@ -1305,9 +1307,7 @@ int tree(Cli& cli, Args args) {
 }
 
 int state(Cli& cli, Args /*args*/) {
-  const auto now = report(cli, cli.names());
-  print(cli, "started with", now.arguments(), now.summary().library_id());
-  print(cli, "ended with", now.outputs(), now.summary().library_id());
+  report(cli, cli.names());
   return 0;
 }
 
