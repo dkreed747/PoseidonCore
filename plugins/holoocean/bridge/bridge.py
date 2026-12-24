@@ -16,8 +16,7 @@ from vehicle import KINDS, Setpoints, State, SurfaceVessel
 
 WIRE_VERSION = "v3"
 TICKS = 30  # per second, of the world and of the autopilots
-MAX_CURRENT = 2.0  # m/s
-KIND = "HoveringAUV"  # when a world file does not say. A torpedo has not flown in HoloOcean
+DEFAULT_KIND = "HoveringAUV"
 LOADS = ("hotel_w", "payload_w", "propulsion_w")
 BATTERY = ("battery", "battery_wh", *LOADS)  # a vehicle's settings, named as in the simulator
 
@@ -96,8 +95,7 @@ def check(world):
     need(isinstance(world, dict) and needed <= world.keys() <= needed | {"current"},
          "needs 'world', 'port', 'origin' and 'vehicles', and may have 'current', only these")
     current = world.get("current", [0, 0])
-    need(numbers(current, 2) and math.hypot(*current) <= MAX_CURRENT,
-         f"'current' must be [north, east], at most {MAX_CURRENT} m/s")
+    need(numbers(current, 2), "'current' must be [north, east]")
     need(isinstance(world["world"], str), "'world' must be a name")
     need(type(world["port"]) is int and 0 < world["port"] < 65536, "'port' must be 1 to 65535")
     need(numbers(world["origin"], 2), "'origin' must be [x, y]")
@@ -106,9 +104,12 @@ def check(world):
         need(name.isascii() and name.split() == [name], f"{name!r} must be one ASCII word")
         need(isinstance(settings, dict) and numbers(settings.get("start"), 3),
              f"{name} needs 'start': [north, east, depth]")
-        need(settings.get("kind", KIND) in (*KINDS,),
+        need(settings.get("kind", DEFAULT_KIND) in (*KINDS,),
              f"{name}: 'kind' must be {' or '.join(KINDS)}")
-        need(settings.get("kind") != SurfaceVessel.__name__ or settings["start"][2] == 0,
+        kind = KINDS[settings.get("kind", DEFAULT_KIND)]
+        need(math.hypot(*current) <= kind.MAX_CURRENT,
+             f"{name}: a {kind.__name__} takes a 'current' of at most {kind.MAX_CURRENT} m/s")
+        need(kind is not SurfaceVessel or settings["start"][2] == 0,
              f"{name}: a SurfaceVessel starts at depth 0")
         for key, value in settings.items():
             need(key in ("start", "kind", "yaw", *BATTERY), f"{name} has an unknown '{key}'")
@@ -146,7 +147,7 @@ def scenario_of(world):
         "agents": [
             {
                 "agent_name": name,
-                "agent_type": vehicle.get("kind", KIND),
+                "agent_type": vehicle.get("kind", DEFAULT_KIND),
                 "control_scheme": 0,
                 "location": [origin[0] + vehicle["start"][0], origin[1] - vehicle["start"][1],
                              -vehicle["start"][2]],
@@ -197,7 +198,7 @@ def run(env, world, link, track=None):
 
 def vehicles_of(world):
     """The platform of each vehicle in a world file."""
-    return {name: KINDS[each.get("kind", KIND)](
+    return {name: KINDS[each.get("kind", DEFAULT_KIND)](
                 world.get("current", (0, 0)), **{key: each[key] for key in BATTERY if key in each})
             for name, each in world["vehicles"].items()}
 

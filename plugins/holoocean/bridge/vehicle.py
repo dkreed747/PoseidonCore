@@ -49,6 +49,7 @@ class Vehicle:
     MAX_SPEED: float  # m/s through the water
     MIN_SPEED: float  # m/s, the slowest it steers at. 0: it turns on the spot
     YAW_RATE: float  # radians/s, reached at MIN_SPEED in still water, both ways, rounded down
+    MAX_CURRENT: float
     DAMPING: float  # N per m/s: what HoloOcean holds the vehicle back with
     DRAG: float  # N per (m/s)^2: the same
     SPEED_GAIN: float
@@ -140,7 +141,8 @@ class HoveringAUV(Vehicle):
 
     MAX_SPEED = 2.0
     MIN_SPEED = 0.0
-    YAW_RATE = 0.35  # it makes up to 0.42
+    YAW_RATE = 0.35
+    MAX_CURRENT = 2.0
     DAMPING = 31.0
     DRAG = 2.0
     OFF = (0.0,) * 8
@@ -178,6 +180,7 @@ class TorpedoAUV(Vehicle):
     MAX_SPEED = 3.0
     MIN_SPEED = 1.0
     YAW_RATE = 0.1
+    MAX_CURRENT = 0.4
     DAMPING = 31.0
     DRAG = 0.14
     BUOYANCY = 4.7
@@ -186,34 +189,28 @@ class TorpedoAUV(Vehicle):
     MAX_FIN = math.radians(30)
     SPEED_GAIN = 100.0
     TURN_GAIN = 3.0  # radians of rudder per radian still to turn
-    TURN_DAMPING = 1.5  # radians of rudder per radian/s already turning
     PITCH_LIMIT = math.radians(20)  # the steepest dive or climb
     PITCH_PER_METRE = math.radians(7)  # of pitch per metre still to dive
     TRIM_RATE = math.radians(0.2)  # of pitch per second, per metre off: holds it against BUOYANCY
     TRIM_NEAR = 2.0  # metres off its depth, within which it trims
     TRIM_LIMIT = math.radians(15)
     PITCH_GAIN = 4.0  # radians of fin per radian of pitch
-    PITCH_DAMPING = 1.5  # radians of fin per radian/s already pitching
 
     def __init__(self, *args, **settings):
         super().__init__(*args, **settings)
-        self.pitch = math.nan  # a step ago
         self.trim = 0.0  # radians, nose up
 
     def drive(self, state, aim, ahead, step):
-        pitching = (state.pitch - self.pitch) / step if math.isfinite(self.pitch) else 0.0
-        self.pitch = state.pitch
         if aim.speed == 0:
             return list(self.OFF)
         turn = math.remainder(aim.yaw - state.yaw, math.tau)
-        rudder = clamp(self.TURN_GAIN * turn - self.TURN_DAMPING * state.yaw_rate, self.MAX_FIN)
+        rudder = clamp(self.TURN_GAIN * turn, self.MAX_FIN)
         climb = state.depth - aim.depth
         if abs(climb) < self.TRIM_NEAR:
             self.trim = clamp(self.trim + self.TRIM_RATE * climb * step, self.TRIM_LIMIT)
         sink = self.BUOYANCY / (self.DAMPING * aim.speed)
         nose = clamp(self.PITCH_PER_METRE * climb + self.trim - sink, self.PITCH_LIMIT)
-        up = clamp(self.PITCH_GAIN * (nose - state.pitch) - self.PITCH_DAMPING * pitching,
-                   self.MAX_FIN)
+        up = clamp(self.PITCH_GAIN * (nose - state.pitch), self.MAX_FIN)
         fins = [math.degrees(each) for each in (up, rudder, -up, -rudder)]
         return [*fins, clamp(self.surge(aim.speed, ahead), self.MAX_THRUST)]
 
@@ -222,6 +219,7 @@ class SurfaceVessel(Vehicle):
     MAX_SPEED = 3.0
     MIN_SPEED = 0.0
     YAW_RATE = 0.2
+    MAX_CURRENT = 2.0
     DAMPING = 667.0
     DRAG = 2.2
     OFF = (0.0,) * 2
