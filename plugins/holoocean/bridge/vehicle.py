@@ -46,6 +46,7 @@ class Vehicle:
     """The platform without the autopilot. A subclass has the name of the HoloOcean agent it flies,
     and brings how that one moves."""
 
+    DIVES = True
     MAX_SPEED: float  # m/s through the water
     MIN_SPEED: float  # m/s, the slowest it steers at. 0: it turns on the spot
     YAW_RATE: float  # radians/s, reached at MIN_SPEED in still water, both ways, rounded down
@@ -65,12 +66,13 @@ class Vehicle:
                 + self.SPEED_GAIN * (speed - ahead))
 
     def __init__(self, current=(0.0, 0.0), battery=1.0, battery_wh=500.0, hotel_w=20.0,
-                 payload_w=30.0, propulsion_w=100.0):
+                 payload_w=30.0, propulsion_w=100.0, detector_range=0.0):
         self.battery = battery  # charge left, 0 to 1
         self.battery_wh = battery_wh  # capacity
         self.hotel_w = hotel_w  # drawn all the time
         self.payload_w = payload_w  # drawn while the payload is on
         self.propulsion_w = propulsion_w  # drawn at 1 m/s, grows with speed cubed
+        self.detector_range = detector_range
         self.current = current  # of the water, [north, east], m/s
         self.stopped = False  # at the platform, by the operator
         self.engaged = True  # following the setpoints
@@ -116,6 +118,9 @@ class Vehicle:
         watts = self.hotel_w + self.payload_w * self.payload + self.propulsion_w * aim.speed**3
         self.battery = max(0.0, self.battery - watts * step / 3600 / self.battery_wh)
         return self.drive(state, aim, ahead, step)
+
+    def sees(self, state, other):
+        return math.dist((state.north, state.east), (other.north, other.east)) < self.detector_range
 
     def felt(self, state):
         """The current to ask HoloOcean for, [north, east, up], so that the vehicle feels its own,
@@ -216,6 +221,7 @@ class TorpedoAUV(Vehicle):
 
 
 class SurfaceVessel(Vehicle):
+    DIVES = False
     MAX_SPEED = 3.0
     MIN_SPEED = 0.0
     YAW_RATE = 0.2

@@ -80,7 +80,7 @@ What a mission gives
 --------------------
 
 A mission that succeeds can give values back. Name each under ``outputs``, and bind an output port of a node
-to it. These are the lines of ``demo/tag.yaml`` (:doc:`ports` has all of it):
+or of a subtree to it. These are the lines of ``demo/tag.yaml`` (:doc:`ports` has all of it):
 
 .. code-block:: yaml
 
@@ -90,8 +90,8 @@ to it. These are the lines of ``demo/tag.yaml`` (:doc:`ports` has all of it):
 
 .. code-block:: yaml
 
-   - type: TagContact
-     ports: { place: $target_now, tagged: $tagged }
+   - type: ChaseContact
+     ports: { level: { depth: 5 }, speed: 2.5, tagged: $tagged }
 
 The output is what was last written there when the mission succeeded. ``poseidon state`` and
 ``start --watch`` print it as ``ended with tagged=...``, a flight by itself as ``output tagged=...``. One that

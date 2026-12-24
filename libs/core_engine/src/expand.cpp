@@ -392,6 +392,12 @@ std::string from_hex(const std::string& digits) {
   }
   return bytes;
 }
+Key key_of_peer(const PeerKey& peer, Key own) {
+  own.name = peer.name();
+  own.max_age_s = own.shared_max_age_s.value_or(own.max_age_s);
+  return own;
+}
+
 std::optional<PeerKey> peer_key(std::string_view name) {
   if (!name.starts_with(kPeer)) {
     return std::nullopt;

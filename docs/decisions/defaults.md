@@ -22,6 +22,8 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Which keys of another robot a mission can read | Those that an Io of this robot shares too, as that gives the type. A vehicle that only listens to contacts has to declare them as shared as well: its Io adds `marine::detector()` and pushes nothing (#530) | The type comes from the port, and the first value that does not fit is a fault |
 | A robot whose mission ends, while another reads its key by role | The key reads as nothing in the next tick, as the robot has no role any more | It stays until its max age |
 | Which robots `team.peers` lists | Every one that has said who it is since this Core started, in reach or not, and two with one number not at all. One that only others hear has its number, its path and what it flies, but no name or role yet | Only those whose name is known |
+| How long another robot's `nav.geo_position` is good (#536) | 60 s, so that a few frames by sound may be lost. A vehicle at 1.5 m/s is then up to 90 m from there. A node can ask for a younger one, as it reads the age | 1 s, as on its own vehicle: by sound it is never read |
+| How long another robot's `detector.contact` is good (#536) | 60 s, as its position, and as old as `TagContact` goes by. A vessel at 1.5 m/s is then up to 90 m from there | 1 s, as on the scout itself: one lost frame of a link with `every: 0.5` leaves a gap |
 | What a robot says of its mission | Idle, running or recovering | How the last one ended too, so that a team knows a scout that has succeeded from one that failed |
 
 ## Links
@@ -97,7 +99,8 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | The name of the turn rate in `platform.spec` and in the simulator's settings | `yaw_rate`, in radians/s, for `turn_rate` in degrees/s: a platform file with the old number is refused, not flown 57 times too fast | `turn_rate`, and a file of before turns too fast in silence |
 | The name of a contact's course, now in radians | It stays `course`. It became optional in the same change, so the type `marine.Contact` differs, and a plugin with the old one is refused at load | A new name such as `course_over_ground`, which also tells whoever reads the column in an old track |
 | A track of a key with an optional field, such as a contact's course | Taken: an empty cell while the field holds nothing. You had confirmed that a track refuses every optional (ADR 0016, S23), but then no contact could be recorded any more | A contact cannot be listed under `track` |
-| A HoloOcean bridge and adapter of different versions | Neither understands the other: the first word of each datagram is the wire's version, now `v3`. Both say so | Take the old wire as well, and convert |
+| Whether the current carries the target in HoloOcean | No: it holds its `speed` over the ground, as the simulator's does, so its area and speed are what the world file says | It drifts like the vehicles, and one slower than the current is carried out of its area |
+| A HoloOcean bridge and adapter of different versions | Neither understands the other: the first word of each datagram is the wire's version, now `v4`. Both say so | Take the old wire as well, and convert |
 | How near a waypoint's `yaw` counts as facing it | Within 0.1 radians, about 6 degrees. No port for it, as for depth | A port `yaw_tolerance` |
 | Water shallower than the `altitude` a leg asks for | The vehicle drives at the surface with one fault in a run, and that counts as there | The leg fails |
 | The height above the seabed is lost, or the seabed is deeper than the vehicle can follow | The leg fails, and says why. The tree decides what then | Hold the last depth, and warn |

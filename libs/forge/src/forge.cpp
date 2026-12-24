@@ -145,6 +145,8 @@ void check(const IoManifest& manifest) {
       require(malformed(key.type).empty(), where + ": " + std::string{malformed(key.type)});
       require(!key.name.starts_with(kPeer), where + " has the name of another robot's key");
       require(key.max_age_s >= 0, where + " needs a max age of zero or more");
+      require(!key.shared_max_age_s || *key.shared_max_age_s > 0,
+              where + " needs a max age above zero for the other robots");
     }
   }
   for (const Key& key : manifest.commands) {

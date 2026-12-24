@@ -3,8 +3,6 @@ tree: tag
 interface:
   outputs:
     tagged: { type: marine.Contact, description: "The vessel" }
-blackboard:
-  target_now: marine.GeoPosition2D
 root:
   type: Guard
   ports: { condition: $autopilot.engaged }
@@ -33,15 +31,7 @@ root:
         - type: Timeout
           ports: { seconds: 600 }
           children:
-            - type: Parallel
-              ports: { successes: 1, failures: 1 }
-              children:
-                - type: TagContact
-                  ports: { place: $target_now, tagged: $tagged }
-                - type: Repeat
-                  ports: { times: 1000000 }
-                  children:
-                    - type: GlobalMoveToWaypoint
-                      ports: { target: $target_now, level: { depth: 5 }, speed: 2.5 }
+            - type: ChaseContact
+              ports: { level: { depth: 5 }, speed: 2.5, tagged: $tagged }
         - type: LocalMoveToWaypoint
           ports: { target: { north: 0, east: 0 }, level: { depth: 0 }, speed: 2 }

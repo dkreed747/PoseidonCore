@@ -313,15 +313,16 @@ struct ReadsAsItStops : Action {
 Registry make_registry(Platform& platform) {
   Registry registry;
   add_composites(registry);
-  registry.add(IoManifest{.name = "fake",
-                          .description = "",
-                          .telemetry = {telemetry("example.pos", Type::Float, "metres", 0.25),
-                                        shared(telemetry("example.shared", Type::Float, "", 0.25))},
-                          .commands = {command("cmd.speed", Type::Float, "m/s", 0.25),
-                                       command("cmd.depth", Type::Float, "metres", 0.25)},
-                          .make = [&platform](Ingest& ingest, const Settings& /*settings*/) {
-                            return std::make_unique<FakeIo>(ingest, platform);
-                          }});
+  registry.add(
+      IoManifest{.name = "fake",
+                 .description = "",
+                 .telemetry = {telemetry("example.pos", Type::Float, "metres", 0.25),
+                               shared(telemetry("example.shared", Type::Float, "", 0.15), 0.25)},
+                 .commands = {command("cmd.speed", Type::Float, "m/s", 0.25),
+                              command("cmd.depth", Type::Float, "metres", 0.25)},
+                 .make = [&platform](Ingest& ingest, const Settings& /*settings*/) {
+                   return std::make_unique<FakeIo>(ingest, platform);
+                 }});
   registry.add<GoTo>("GoTo", "");
   registry.add<IsTrue>("IsTrue", "");
   registry.add<Fixed>("Fixed", "");
@@ -2314,7 +2315,7 @@ TEST_F(PeersTest, APortReadsTheNewestValueOfTheRobotsWithARole) {
   EXPECT_TRUE(faults().empty());
 }
 
-TEST_F(PeersTest, AValueAgesByItsOwnAgeAndThenReadsAsNothing) {
+TEST_F(PeersTest, AValueIsGoodForTheMaxAgeOfItsKeyOnOtherRobotsAndThenReadsAsNothing) {
   now = 100;
   scouts = {at(5, 0.2)};
   start(report());

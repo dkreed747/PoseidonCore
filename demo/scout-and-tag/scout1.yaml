@@ -1,0 +1,21 @@
+core:
+  id: 5b0c7e94-1d3f-4a86-8c25-e7f1906ab3d1
+  name: scout1
+  number: 1
+  authority: authority.yaml
+  plugins: surface
+  max_seconds: 1200
+  state: scout1-state
+links:
+  rf: { type: sim, medium: /tmp/scout-and-tag, every: 0.1 }
+sim:
+  current: [-0.1, 0.25]
+  geo_origin: { latitude: 41.51546, longitude: -71.34554 }
+  max_speed: 4
+  detector_range: 25
+  target:
+    center: { latitude: 41.516, longitude: -71.345 }
+    radius: 60
+    speed: 1
+    seed: 1
+    starts: 2026-12-31T20:00:00Z

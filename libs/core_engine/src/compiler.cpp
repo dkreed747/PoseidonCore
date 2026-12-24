@@ -174,7 +174,7 @@ class Compiler {
     if (!own) {
       errors_.push_back(std::format(
           "{}needs key '{}' of another robot, which nothing declares here", where, peer.key));
-    } else if (!board_.slot(*own).key.shared) {
+    } else if (!board_.slot(*own).key.shared_max_age_s) {
       errors_.push_back(std::format(
           "{}needs key '{}' of another robot, which is not shared: its Io has to mark it", where,
           peer.key));

@@ -401,12 +401,15 @@ TEST(Registry, RejectsDuplicateAndUnusableIo) {
   EXPECT_THROW(registry.add(std::move(unusable)), std::invalid_argument);
 
   const double nan = std::numeric_limits<double>::quiet_NaN();
-  for (const Key& bad : {command("cmd.speed", Type::Float, "negative age", -1.0),
-                         command("cmd.speed", Type::Float, "no age", nan),
-                         command("cmd.speed", Type::Float, "never released",
-                                 std::numeric_limits<double>::infinity()),
-                         command("example.speed", Type::Float, "also telemetry", 2.0),
-                         command("peer.scout.speed", Type::Float, "another robot's", 2.0)}) {
+  for (const Key& bad :
+       {command("cmd.speed", Type::Float, "negative age", -1.0),
+        command("cmd.speed", Type::Float, "no age", nan),
+        command("cmd.speed", Type::Float, "never released",
+                std::numeric_limits<double>::infinity()),
+        command("example.speed", Type::Float, "also telemetry", 2.0),
+        command("peer.scout.speed", Type::Float, "another robot's", 2.0),
+        shared(command("cmd.speed", Type::Float, "good for no time there", 2.0), 0),
+        shared(command("cmd.speed", Type::Float, "no age there", 2.0), nan)}) {
     EXPECT_THROW(registry.add(sim("bad", bad)), std::invalid_argument) << bad.description;
   }
 }

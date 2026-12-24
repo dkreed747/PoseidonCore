@@ -63,8 +63,8 @@ and speaks on the next:
 - **It says one last word** on each link: that it goes silent, and for how long at most. The others keep it in
   reach until then, with ``speaks_in_s`` in ``$team.peers``. A robot that misses that
   word, with no other to repeat it, takes it for lost.
-- **Its team hears nothing new from it.** The values it shares read as nothing once they are older than their max
-  age. If it is lost meanwhile, nobody knows: it keeps its ``path`` until its time is over. So keep ``at_most``
+- **Its team hears nothing new from it.** The values it shares are the last ones from before. They read as
+  nothing once they are older than their max age for other robots: 60 s for ``nav.geo_position``. If it is lost meanwhile, nobody knows: it keeps its ``path`` until its time is over. So keep ``at_most``
   short.
 - **It still hears.** It reads the values of the others, and a stop ends its mission as ever.
 - **It carries nothing for others.** If it was the only way between two robots, they lose each other until it
@@ -125,5 +125,34 @@ flies already only follows it, to ``mission crew succeeded``:
    :end-before: # docs: end second
 
 Robots of your own need a link to each other: :doc:`link`.
+
+Scouts and a chaser
+-------------------
+
+Two surface scouts search for a vessel, and an underwater chaser goes where they saw it. Both scouts fly this
+mission, each from its own start:
+
+.. literalinclude:: ../../../demo/scout-and-tag/search.yaml
+   :language: yaml
+   :caption: demo/scout-and-tag/search.yaml
+
+The chaser reads the scouts' contact by their role, and circles until there is one:
+
+.. literalinclude:: ../../../demo/scout-and-tag/chase.yaml
+   :language: yaml
+   :caption: demo/scout-and-tag/chase.yaml
+
+Fly the three of them, a Core each. It takes about three minutes, and draws ``demo/out/scout-and-tag/track.png``:
+
+.. code-block:: sh
+
+   export DEMO_UID=$(id -u)
+   docker compose -f demo/compose.yaml run --rm --build scout-and-tag
+
+- Both chase with one subtree, ``ChaseContact``: see *Going after a contact* in :doc:`ports`.
+- **A scout stays with the contact**, as its chase is done only after a million ``seconds`` near it. It stops driving
+  once it is within ``radius``, until the vessel has moved on.
+- **A robot that loses the contact begins again.** The chase fails once the last report is 60 s old, and the
+  ``Retry`` around it goes back to the search, or to the circle. The chaser gives up after ten minutes.
 
 Reference: :doc:`../forge/team`.
