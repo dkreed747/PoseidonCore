@@ -1362,6 +1362,7 @@ struct RestartTest : ApiTest {
       : ApiTest{fresh(platform)}, site{.dir = API_DIR, .plugins = PLUGINS, .platform = platform} {}
   static Site fresh(const std::string& platform) {
     std::filesystem::remove(kRecord);
+    std::filesystem::remove(kDraft);
     std::filesystem::remove_all(API_DIR "/state/names");
     std::filesystem::remove_all(API_DIR "/state/revisions");
     return {.dir = API_DIR, .plugins = PLUGINS, .platform = platform};
