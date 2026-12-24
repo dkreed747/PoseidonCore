@@ -35,6 +35,7 @@ add_subdirectory(plugins/holoocean)
 add_subdirectory(plugins/behaviors)
 add_subdirectory(apps/poseidon-core)
 add_subdirectory(apps/poseidon-cli)
+add_subdirectory(apps/poseidon-c2)
 
 if(NOT EXISTS ${PROJECT_SOURCE_DIR}/demo)
   message(STATUS "No demo/: without the tests that need it, and without cmake/rules.cmake")

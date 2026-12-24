@@ -1,0 +1,144 @@
+#include <gtest/gtest.h>
+#include <httplib.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <cstdlib>
+#include <list>
+#include <optional>
+#include <string>
+#include <thread>
+
+#include "poseidon/triton/v1/triton.pb.h"
+
+namespace {
+namespace msg = poseidon::triton::v1;
+using namespace std::chrono_literals;
+
+constexpr const char* kRobot = "poseidon/5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50/v1/";
+constexpr const char* kNoRobot = "poseidon/00000000-0000-0000-0000-000000000000/v1/";
+
+struct Process {
+  Process(const char* zenoh, std::string program, std::string argument) {
+    setenv("ZENOH_CONFIG", zenoh, 1);
+    std::array<char*, 3> arguments{program.data(), argument.data(), nullptr};
+    EXPECT_EQ(posix_spawn(&pid, program.c_str(), nullptr, nullptr, arguments.data(), environ), 0);
+  }
+  Process(const Process&) = delete;
+  Process& operator=(const Process&) = delete;
+  Process(Process&&) = delete;
+  Process& operator=(Process&&) = delete;
+  ~Process() {
+    if (pid > 0) {
+      kill(pid, SIGTERM);
+      waitpid(pid, nullptr, 0);
+    }
+  }
+  pid_t pid = 0;
+};
+
+struct C2Test : testing::Test {
+  static httplib::Client browser() {
+    httplib::Client client{"127.0.0.1", 18600};
+    client.set_read_timeout(20s);
+    return client;
+  }
+  static httplib::Result post(const std::string& path, const std::string& body = {},
+                              const httplib::Headers& headers = {}) {
+    return browser().Post("/" + path, headers, body, "application/x-protobuf");
+  }
+  template <class Reply, class Request>
+  static Reply ask(const std::string& operation, Request request = {}) {
+    request.mutable_header()->set_principal("station-a");
+    request.mutable_header()->set_request_id(std::string(15, 'a') + ++count);
+    const auto answer = post(kRobot + operation, request.SerializeAsString());
+    Reply reply;
+    EXPECT_TRUE(answer && answer->status == 200 && reply.ParseFromString(answer->body))
+        << operation;
+    EXPECT_EQ(reply.header().code(), msg::RESULT_CODE_OK) << reply.header().message();
+    return reply;
+  }
+  void SetUp() override {
+    setenv("POSEIDON_PLUGINS", PLUGINS, 1);
+    setenv("POSEIDON_TREES", SITE "/trees", 1);
+    setenv("POSEIDON_C2_PAGE", SITE "/page", 1);
+    core.emplace(SITE "/core.json5", CORE, SITE "/platform.yaml");
+    station.emplace(SITE "/station.json5", C2, "127.0.0.1:18600");
+    const auto late = std::chrono::steady_clock::now() + 20s;
+    for (int status = 0; status != 200;) {
+      ASSERT_LT(std::chrono::steady_clock::now(), late);
+      std::this_thread::sleep_for(50ms);
+      const auto answer = post(std::string{kRobot} + "catalog/identity");
+      status = answer ? answer->status : 0;
+    }
+  }
+  static inline char count = 'a';
+  std::optional<Process> core;
+  std::optional<Process> station;
+};
+
+TEST_F(C2Test, PassesARequestToTheRobotAndItsReplyBack) {
+  EXPECT_EQ(browser().Get("/")->body, "the page\n");
+  EXPECT_EQ(
+      (ask<msg::GetIdentityReply, msg::GetIdentityRequest>("catalog/identity").participant_name()),
+      "auv1");
+}
+
+TEST_F(C2Test, PassesOnNothingButTheOperationsOfOneRobot) {
+  EXPECT_EQ(post(std::string{kRobot} + "execution/explode")->status, 404);
+  EXPECT_EQ(post("poseidon/*/v1/execution/stop")->status, 404);
+  EXPECT_EQ(post(std::string{kRobot} + "execution/*")->status, 404);
+  EXPECT_EQ(post("elsewhere")->status, 404);
+}
+
+TEST_F(C2Test, SaysWhenTheRobotDoesNotAnswer) {
+  EXPECT_EQ(post(std::string{kNoRobot} + "catalog/identity")->status, 504);
+}
+
+TEST_F(C2Test, AnswersNoPageButItsOwn) {
+  const std::string identity = std::string{kRobot} + "catalog/identity";
+  EXPECT_EQ(post(identity, {}, {{"Origin", "http://127.0.0.1:18600"}})->status, 200);
+  EXPECT_EQ(post(identity, {}, {{"Origin", "http://elsewhere.example"}})->status, 403);
+  EXPECT_EQ(post(identity, {}, {{"Origin", "http://127.0.0.1:3000"}})->status, 403);
+  EXPECT_EQ(post(identity, {}, {{"Host", "elsewhere.example:18600"}})->status, 403);
+  EXPECT_EQ(post(identity, {}, {{"Host", "localhost.example:18600"}})->status, 403);
+  EXPECT_EQ(browser().Get("/status", {{"Origin", "http://elsewhere.example"}})->status, 403);
+}
+
+TEST_F(C2Test, StopsAMissionWhileManyPagesFollowIt) {
+  std::list<std::string> heard(20);
+  std::atomic<bool> enough = false;
+  std::list<std::jthread> pages;
+  for (std::string& text : heard) {
+    pages.emplace_back([&text, &enough] {
+      browser().Get("/status", [&text, &enough](const char* data, std::size_t size) {
+        text.append(data, size);
+        return !enough;
+      });
+    });
+  }
+  msg::SetControlRequest control;
+  control.set_holder("station-a");
+  ask<msg::SetControlReply>("authority/control", control);
+  msg::StartMissionRequest start;
+  start.set_library_id(1);
+  ask<msg::StartMissionReply>("execution/start", start);
+  const auto asked = std::chrono::steady_clock::now();
+  EXPECT_EQ((ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop").outcome()),
+            msg::OUTCOME_APPLIED);
+  EXPECT_LT(std::chrono::steady_clock::now() - asked, 2s);
+  std::this_thread::sleep_for(2s);
+  enough = true;
+  pages.clear();
+  for (const std::string& text : heard) {
+    EXPECT_NE(text.find(std::string{"data: "} + kRobot + "status/summary "), std::string::npos);
+    EXPECT_NE(text.find(std::string{"data: "} + kRobot + "status/events "), std::string::npos);
+  }
+}
+
+}  // namespace

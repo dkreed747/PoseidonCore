@@ -14,6 +14,7 @@ set(links_triton_zenoh Poseidon::triton zenohcxx::zenohc)
 set(links_poseidon-core Poseidon::core_api Poseidon::core_library Poseidon::core_team
   Poseidon::core_yaml)
 set(links_poseidon Poseidon::triton_zenoh Poseidon::triton_values Poseidon::core_yaml)
+set(links_poseidon-c2 Poseidon::triton_zenoh PkgConfig::httplib OpenSSL::Crypto)
 
 function(check_links directory)
   get_directory_property(below DIRECTORY ${directory} SUBDIRECTORIES)

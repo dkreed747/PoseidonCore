@@ -88,6 +88,13 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Whether a fallback tree that fails is recorded too | No. The record of the mission before it stays. A fallback tree that flies because the Core restarted has none before it, so if it fails there is no record at all (ADR 0022, row 14b) | A second record beside the first |
 | Who may read the record | Anyone who reaches the Core, as every other read | Only who the authority file lists |
 
+## Poseidon C2
+
+| Question | Taken | The other way |
+| --- | --- | --- |
+| Who can open the page (ADR 0022, row 5) | Only the machine it runs on, until names are proven (#56) | Anyone on the network, who then commands the robots |
+| Where it is | http://localhost:8600 | Another port |
+
 ## Vehicles and behaviors
 
 | Question | Taken | The other way |

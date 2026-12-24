@@ -11,8 +11,8 @@ FROM ubuntu:${UBUNTU} AS compiler
 ARG ZENOH
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates clang clang-format clang-tidy cmake curl gdb git libclang-rt-dev \
-        libgtest-dev libprotobuf-dev libssl-dev libyaml-cpp-dev llvm ninja-build protobuf-compiler \
-        shellcheck unzip \
+        libcpp-httplib-dev libgtest-dev libprotobuf-dev libssl-dev libyaml-cpp-dev llvm ninja-build \
+        pkgconf protobuf-compiler shellcheck unzip \
     && rm -rf /var/lib/apt/lists/*
 # A new ZENOH needs two new sums, one per machine: `curl -fsSL <url> | sha256sum` with the URL below.
 COPY <<EOF /tmp/downloads.sha256
@@ -100,7 +100,8 @@ RUN test -d demo && cmake --preset release && cmake --build --preset release \
 FROM ubuntu:${UBUNTU} AS runtime
 COPY --from=compiler /usr/local/lib/libzenohc.so /usr/local/lib/
 COPY --from=licenses /licenses /usr/local/share/doc/zenohc
-RUN apt-get update && apt-get install -y --no-install-recommends libprotobuf32t64 libssl3t64 libyaml-cpp0.8 \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libcpp-httplib0.26 libprotobuf32t64 libssl3t64 libyaml-cpp0.8 \
     && rm -rf /var/lib/apt/lists/* && ldconfig
 COPY --from=build /opt/poseidon /opt/poseidon
 ENV PATH=/opt/poseidon/bin:$PATH
