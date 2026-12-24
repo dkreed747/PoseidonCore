@@ -234,6 +234,24 @@ TEST_F(HoloOceanTest, SaysOnceThatItCannotReportAContactWithoutAGeoOrigin) {
   EXPECT_EQ(said.find("sees a target"), said.rfind("sees a target"));
 }
 
+TEST_F(HoloOceanTest, CountsItsPositionFromItsOwnLocalOrigin) {
+  const GeoPosition2D world_zero{.latitude = 60, .longitude = 5};
+  Settings settings = bridge.settings();
+  settings["geo_origin"] = world_zero;
+  settings["local_origin"] = LocalPosition2D{.north = 50, .east = -40};
+  const auto adapter = meet(settings);
+  bridge.reply("v4 51.5 -42 3 1.25 0.75 1 0.5 0 1 0.7 2 0.1 0 0 1 40 -30 1.5 0.5");
+  EXPECT_TRUE(world.wait_for("nav.position", LocalPosition2D{.north = 1.5, .east = -2}));
+  EXPECT_TRUE(
+      world.wait_for("nav.geo_position", marine::to_geo(world_zero, {.north = 51.5, .east = -42})));
+  EXPECT_TRUE(world.wait_for(
+      "detector.contact",
+      marine::Contact{.id = 1,
+                      .position = marine::to_geo(world_zero, {.north = 40, .east = -30}),
+                      .course = 1.5,
+                      .speed = 0.5}));
+}
+
 TEST_F(HoloOceanTest, OutlivesABridgeThatIsNotThere) {
   Settings settings = bridge.settings();
   settings["port"] = std::int64_t{1};
@@ -253,7 +271,9 @@ TEST_F(HoloOceanTest, RefusesSettingsItDoesNotKnow) {
        {Settings{{"hots", "127.0.0.1"}}, Settings{{"port", std::int64_t{0}}},
         Settings{{"port", std::int64_t{65536}}}, Settings{{"port", "7500"}}, Settings{{"host", ""}},
         Settings{{"vehicle", "auv 0"}}, Settings{{"vehicle", 1.0}}, Settings{{"geo_origin", 60.0}},
-        Settings{{"geo_origin", GeoPosition2D{.latitude = 90, .longitude = 0}}}}) {
+        Settings{{"geo_origin", GeoPosition2D{.latitude = 90, .longitude = 0}}},
+        Settings{{"local_origin", 60.0}},
+        Settings{{"local_origin", LocalPosition2D{.north = 0, .east = INFINITY}}}}) {
     EXPECT_THROW(make(bad), std::invalid_argument);
   }
 }

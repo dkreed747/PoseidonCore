@@ -66,6 +66,9 @@ the Core reports, use `watch detector.contact` where step 6 has `take`. It shows
 range. A Core reports a contact only with a `geo_origin` in its platform file:
 `deploy/config/holoocean.yaml` and `holoocean-surface.yaml` have one, the same in both.
 
+With `--fly <command>` at the end of step 2, the bridge runs that command once the world is open, closes the world
+when it ends, and exits as it did.
+
 To record the flight, add `--track <file.csv>` in step 2: every vehicle's position once a second, and
 the target's. It does not say which behavior ran, so `demo/plot.py` cannot draw it.
 
@@ -125,14 +128,36 @@ The Core says `link sound: hears robot 2` when it works. No mission changes: see
 This has run only on the tests' stand-in ocean, whose beacons delay and lose messages as HoloOcean's were
 measured to (#169).
 
+### Scout and tag
+
+Two surface vessels search for a wandering target, and a torpedo goes after their reports and tags it: the
+[demo](../../README.md#scout-and-tag) of the simulator with the same missions, in one HoloOcean world. After steps 1
+and 3 above, with HoloOcean's Python on the `PATH` or named by `PYTHON`:
+
+```sh
+demo/scout-and-tag/holoocean/fly.sh
+```
+
+It builds the demo's image, opens the world, flies a Core for each vehicle, and closes the world when the chaser is
+home, after two to four minutes. The picture is `demo/out/scout-and-tag/track.png`. Type `stop` there to stop the
+vehicles. That ends the flight, so the world closes too. The three Cores run in one container, and share values over
+the simulator's fast link.
+
+Nothing keeps the vehicles apart. Both scouts may follow the target at once, and on the stand-in ocean they then
+came within 2 m of each other in 5 of 16 flights (#587). This has not flown in HoloOcean yet.
+
 ## Settings
 
 The Io's are in the platform file, all optional: `vehicle`, the one this Core drives (`auv1`),
 the bridge's `host` (`host.docker.internal`, the machine outside the container) and UDP
-`port` (7500), and `geo_origin`, where on the Earth the local frame's zero is, such as
+`port` (7500), and `geo_origin`, where on the Earth the world's zero is, such as
 `{ latitude: 43.07, longitude: -70.71 }`. Without it there is no `nav.geo_position`, and no
 `detector.contact`: the Core says so when a target comes in range. Give every Core
 in one world the same one.
+
+A vehicle that counts its positions from a zero of its own, such as where it starts, has a `local_origin`: that zero in
+the world, such as `{ north: 51, east: -45 }`. `nav.position` is then metres from there. Without it the vehicle's local
+frame has the world's zero.
 
 The world's are in the bridge's JSON file. Positions there are lists, `[north, east, depth]`: the bridge is Python and reads no Forge type.
 
@@ -140,7 +165,7 @@ The world's are in the bridge's JSON file. Positions there are lists, `[north, e
 | --- | --- |
 | `world` | A world of HoloOcean's `Ocean` package, such as `OpenWater` |
 | `port` | The UDP port. The bridge listens on this machine only |
-| `origin` | HoloOcean's `[x, y]` of the local frame's zero. HoloOcean's x is north |
+| `origin` | HoloOcean's `[x, y]` of the world's zero, which positions here are counted from. HoloOcean's x is north |
 | `current` | The water's, `[north, east]` in m/s, at most what each `kind` takes, below. Optional, none by default. The demo's is set |
 | `vehicles` | By name: `start`, on the surface for a `SurfaceVessel`, and if you like `kind`, below, `yaw`, radians clockwise from true north, `detector_range`, and the battery's settings below |
 | `modem` | A sound modem for every vehicle, [above](#robots-that-talk-by-sound). Optional. Needs two vehicles |
@@ -162,7 +187,7 @@ nothing. The `target`:
 | Setting | Default | |
 | --- | --- | --- |
 | `center`, `radius` | required | The area it wanders about: `[north, east]`, and metres. At least 10 s at its `speed` |
-| `start` | the `center` | `[north, east]`, within the area. Counted from the local frame's zero like everything here, where the simulator's is counted from the center |
+| `start` | the `center` | `[north, east]`, within the area. Counted from the world's zero like everything here, where the simulator's is counted from the center |
 | `speed` | 0.5 | m/s over the ground, 0 to 3. The current does not carry it |
 | `seed` | 1 | Another whole number, another track. The simulator makes another track of the same number |
 

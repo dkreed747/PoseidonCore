@@ -1,6 +1,6 @@
 """Flies HoloOcean vehicles for Poseidon Cores, one Core to a vehicle. Runs where HoloOcean runs,
-with HoloOcean's Python: bridge.py <world.json> [--headless] [--track <file.csv>]. See
-plugins/holoocean/README.md."""
+with HoloOcean's Python: bridge.py <world.json> [--headless] [--track <file.csv>]
+[--fly <command>]. See plugins/holoocean/README.md."""
 import argparse
 import contextlib
 import dataclasses
@@ -9,6 +9,7 @@ import json
 import math
 import pathlib
 import socket
+import subprocess
 import sys
 import threading
 
@@ -259,13 +260,16 @@ def listen(vehicles, lines):
             print(f"say: stop, or stop <vehicle>: {', '.join(vehicles)}", flush=True)
 
 
-def run(env, world, link, track=None):
-    """Steps the world for ever: one tick of every vehicle's platform, then one of the ocean.
+def run(env, world, link, track=None, over=lambda: False):
+    """Steps the world until the flight is `over`: one tick of every vehicle's platform, then one
+    of the ocean.
     Writes where every vehicle is to `track`, a file, once a second."""
     target = {TARGET: Target(**world[TARGET])} if TARGET in world else {}
     agents = {**target, **link.vehicles}
     full = env.tick()
     for tick in itertools.count():
+        if over():
+            return
         link.receive()
         contact = None
         states = {}
@@ -303,7 +307,12 @@ def main():
     parser.add_argument("world", help="the world file")
     parser.add_argument("--headless", action="store_true", help="open no window")
     parser.add_argument("--track", type=pathlib.Path, help="write the vehicles' tracks here, CSV")
+    parser.add_argument("--fly", nargs=argparse.REMAINDER, metavar="COMMAND",
+                        help="run this once the world is open, and close the world when it ends. "
+                             "Takes the rest of the line")
     options = parser.parse_args()
+    if options.fly == []:
+        parser.error("--fly needs a command")
     with open(options.world, encoding="utf-8") as file:
         world = json.load(file)
     check(world)
@@ -323,6 +332,10 @@ def main():
         if link.modems:
             print(f"modem: each vehicle speaks every {link.modems.turn_s:.1f} s", flush=True)
         threading.Thread(target=listen, args=(link.vehicles, sys.stdin or ()), daemon=True).start()
+        if options.fly:
+            with subprocess.Popen(options.fly, stdin=subprocess.DEVNULL) as flight:
+                run(env, world, link, track, lambda: flight.poll() is not None)
+            sys.exit(flight.returncode)
         run(env, world, link, track)
 
 

@@ -48,6 +48,8 @@ picture in `demo/out/scout-and-tag/track.png`. The missions, the platform files 
 
 ![Two scouts find a target, and the chaser goes there and tags it](docs/demo-scout-and-tag.png)
 
+`demo/scout-and-tag/holoocean/fly.sh` flies the same missions in HoloOcean: see `plugins/holoocean/README.md`.
+
 ### Live
 
 `demo/live.sh` is `demo/mission.yaml` live: it serves the Core, then flies it from the `poseidon`

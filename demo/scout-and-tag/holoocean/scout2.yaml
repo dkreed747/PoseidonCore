@@ -1,0 +1,16 @@
+core:
+  id: 5b0c7e94-1d3f-4a86-8c25-e7f1906ab3d2
+  name: scout2
+  number: 2
+  authority: authority.yaml
+  plugins: surface
+  max_seconds: 1200
+  state: scout2-state
+links:
+  rf: { type: sim, medium: /tmp/scout-and-tag, every: 0.1 }
+holoocean:
+  host: host.docker.internal
+  port: 7500
+  vehicle: scout2
+  local_origin: { north: 51, east: 15 }
+  geo_origin: { latitude: 41.515, longitude: -71.345 }

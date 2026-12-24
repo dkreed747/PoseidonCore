@@ -324,6 +324,13 @@ class BridgeTest(unittest.TestCase):
         with unittest.mock.patch("sys.argv", ["bridge.py", str(world), "--track", "none/a.csv"]):
             self.assertRaisesRegex(SystemExit, "track file: .*none", bridge.main)
 
+    def test_refuses_a_flight_without_a_command(self):
+        said = io.StringIO()
+        with (unittest.mock.patch("sys.argv", ["bridge.py", "world.json", "--fly"]),
+              contextlib.redirect_stderr(said), self.assertRaises(SystemExit)):
+            bridge.main()
+        self.assertIn("--fly needs a command", said.getvalue())
+
     def test_outlives_a_vehicle_that_does_not_know_where_it_is(self):
         flight = self.fly(world_of(auv0={"start": [0, 0, 3]}))
         flight.commands["auv0"] = "0 0.8 3 0"

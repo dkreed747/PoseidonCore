@@ -102,7 +102,8 @@ declare `detector.contact`, and beside `sim` or `holoocean` it is that one (#553
   telemetry reads as unset. A setpoint nobody rewrites is released: see below.
 - The platform's Io sets the origin of the local frame and reports both positions.
   `marine::to_geo(origin, position)` converts, `marine::to_local(origin, place)` is the way back,
-  and the `geo_origin` setting of `sim` and `holoocean` is that origin. Without it they report no `nav.geo_position`, and a node that reads it fails.
+  and the `geo_origin` setting of `sim` is that origin. That of `holoocean` is the origin of its world, and
+  `local_origin` is where in the world the vehicle's own is. Without a `geo_origin` they report no `nav.geo_position`, and a node that reads it fails.
 - A behavior that goes to a place comes in two: `GlobalMoveToWaypoint`, `GlobalDrift` and `GlobalLoiter`
   take a latitude and longitude, `LocalMoveToWaypoint`, `LocalDrift` and `LocalLoiter` metres. They fly
   alike, and this page writes `MoveToWaypoint`, `Drift` and `Loiter` for both. A Global one brings
@@ -541,6 +542,8 @@ simulated radio, and one target. The missions, and the command that flies them, 
 - **The missions name no robot and no link.** For another scout, copy `scout1.yaml` to `scout3.yaml`, give it an
   `id`, `name`, `number`, `state` and `geo_origin` of its own, and add it to `scouts` in `fly.sh`. Another link
   changes only `links`.
+- `holoocean/` beside them has the platform files and the world for the same missions in HoloOcean. There another
+  scout also needs its own `scout3.yaml`, with its `vehicle` and `local_origin`, and that vehicle in `world.json`.
 - `fly.sh` serves the Cores, flies them with the CLI and records a track of each robot. It takes copies of the
   platform files, with `starts` set to now and a `medium` of its own.
 - The chaser has a detector too, and its mission does not read it. It is how the test knows where the target

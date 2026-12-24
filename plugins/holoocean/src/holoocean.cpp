@@ -37,6 +37,7 @@ constexpr bool kDives = true;
 #endif
 
 using marine::GeoPosition2D;
+using marine::LocalPosition2D;
 using poseidon::Value;
 using Clock = std::chrono::steady_clock;
 
@@ -56,8 +57,18 @@ struct Address {
   std::string host = "host.docker.internal";
   std::int64_t port = 7500;
   std::string vehicle = "auv1";
+  LocalPosition2D local_origin;
   std::optional<GeoPosition2D> geo_origin;
 };
+
+template <class Position>
+Position place_from(const std::string& name, const Value& value) {
+  const auto place = poseidon::coerce(value, poseidon::type_of<Position>());
+  if (!place) {
+    throw std::invalid_argument("holoocean: '" + name + "' " + place.error());
+  }
+  return from_value<Position>(*place);
+}
 
 Address address_from(const poseidon::Settings& settings) {
   Address address;
@@ -71,12 +82,13 @@ Address address_from(const poseidon::Settings& settings) {
       address.vehicle = *text;
     } else if (name == "port" && number != nullptr && *number > 0 && *number < 65536) {
       address.port = *number;
-    } else if (name == "geo_origin") {
-      const auto place = poseidon::coerce(value, poseidon::type_of<GeoPosition2D>());
-      if (!place) {
-        throw std::invalid_argument("holoocean: 'geo_origin' " + place.error());
+    } else if (name == "local_origin") {
+      address.local_origin = place_from<LocalPosition2D>(name, value);
+      if (!std::isfinite(std::hypot(address.local_origin.north, address.local_origin.east))) {
+        throw std::invalid_argument("holoocean: 'local_origin' must be finite");
       }
-      address.geo_origin = from_value<GeoPosition2D>(*place);
+    } else if (name == "geo_origin") {
+      address.geo_origin = place_from<GeoPosition2D>(name, value);
       if (!marine::is_origin(*address.geo_origin)) {
         throw std::invalid_argument("holoocean: 'geo_origin' must be on the Earth, off the poles");
       }
@@ -158,6 +170,7 @@ class HoloOcean final : public poseidon::Io {
   HoloOcean(poseidon::Ingest& ingest, const Address& address)
       : ingest_{&ingest},
         vehicle_{address.vehicle},
+        local_origin_{address.local_origin},
         geo_origin_{address.geo_origin},
         bridge_{std::format("{}:{}", address.host, address.port)},
         socket_{address} {
@@ -204,7 +217,7 @@ class HoloOcean final : public poseidon::Io {
   bool publish(const std::string& datagram) {
     std::istringstream text{datagram};
     std::string wire;
-    marine::LocalPosition2D position;
+    LocalPosition2D position;
     double depth = 0;
     double yaw = 0;
     double speed = 0;
@@ -217,7 +230,7 @@ class HoloOcean final : public poseidon::Io {
         .max_depth = kDives ? std::optional{kMaxDepth} : std::nullopt};
     marine::Velocity2D current;
     bool sighted = false;
-    marine::LocalPosition2D contact;
+    LocalPosition2D contact;
     double course = 0;
     double contact_speed = 0;
     text >> wire >> position.north >> position.east >> depth >> yaw >> speed >> engaged >>
@@ -227,7 +240,8 @@ class HoloOcean final : public poseidon::Io {
     if (!text || wire != kWireVersion) {
       return false;
     }
-    ingest_->push("nav.position", position);
+    ingest_->push("nav.position", LocalPosition2D{.north = position.north - local_origin_.north,
+                                                  .east = position.east - local_origin_.east});
     if (geo_origin_) {
       ingest_->push("nav.geo_position", marine::to_geo(*geo_origin_, position));
     }
@@ -258,6 +272,7 @@ class HoloOcean final : public poseidon::Io {
 
   poseidon::Ingest* ingest_;
   std::string vehicle_;
+  LocalPosition2D local_origin_;
   std::optional<GeoPosition2D> geo_origin_;
   std::string bridge_;
   bool told_of_no_origin_ = false;
