@@ -770,21 +770,28 @@ void Engine::clear_commands() {
   }
 }
 
+std::set<std::string> Engine::keys_read_of_peers() const {
+  std::set<std::string> keys;
+  for (const PeerKey& peer : followed_ | std::views::keys) {
+    keys.insert(peer.key);
+  }
+  if (!ready_.empty()) {
+    for (const PeerKey& peer : peers_of(fallback_)) {
+      keys.insert(peer.key);
+    }
+  }
+  return keys;
+}
+
 void Engine::follow_peers() {
   std::map<PeerKey, Followed> next;
-  for (const Tree::Node& node : tree_->nodes) {
-    for (const Tree::Bound& bound : node.ports) {
-      const auto* peer = std::get_if<PeerKey>(&bound);
-      if (peer == nullptr || next.contains(*peer)) {
-        continue;
-      }
-      if (auto known = followed_.extract(*peer)) {
-        next.insert(std::move(known));
-        continue;
-      }
-      Key key = key_of_peer(*peer, board_.slot(board_.find(peer->key).value_or(0)).key);
-      next.emplace(*peer, Followed{.slot = Slot(std::move(key), Slot::Role::Telemetry)});
+  for (const PeerKey& peer : peers_of(*tree_)) {
+    if (auto known = followed_.extract(peer)) {
+      next.insert(std::move(known));
+      continue;
     }
+    Key key = key_of_peer(peer, board_.slot(board_.find(peer.key).value_or(0)).key);
+    next.emplace(peer, Followed{.slot = Slot(std::move(key), Slot::Role::Telemetry)});
   }
   followed_ = std::move(next);
 }

@@ -196,6 +196,7 @@ constexpr std::uint8_t kInBits = 16;
 constexpr std::uint8_t kHasLinks = 0x80;
 constexpr std::uint8_t kIsSilent = 0x40;
 constexpr unsigned kEarLinkShift = 4;
+constexpr std::uint8_t kIsRead = 0x80;
 
 namespace {
 template <unsigned Width>
@@ -370,7 +371,11 @@ std::optional<Who> decode_who(std::span<const std::byte> bytes) {
 Bytes encode(const std::vector<Topic>& topics) {
   Writer out;
   for (const Topic& topic : topics) {
-    out.put(topic.number, topic.name_hash, topic.type_hash, topic.weight, topic.max_age);
+    if (topic.weight >= kIsRead) {
+      throw std::invalid_argument("a weight is below 128");
+    }
+    const auto weight = static_cast<std::uint8_t>(topic.weight | (topic.is_read ? kIsRead : 0));
+    out.put(topic.number, topic.name_hash, topic.type_hash, weight, topic.max_age);
   }
   return out.take();
 }
@@ -380,7 +385,10 @@ std::optional<std::vector<Topic>> decode_topics(std::span<const std::byte> bytes
   std::vector<Topic> topics;
   while (from.left() > 0) {
     Topic topic;
-    from.get(topic.number, topic.name_hash, topic.type_hash, topic.weight, topic.max_age);
+    std::uint8_t weight = 0;
+    from.get(topic.number, topic.name_hash, topic.type_hash, weight, topic.max_age);
+    topic.is_read = (weight & kIsRead) != 0;
+    topic.weight = weight & ~kIsRead;
     if (!from.good() || topic.number < kFirstShared ||
         std::ranges::contains(topics, topic.number, &Topic::number)) {
       return std::nullopt;

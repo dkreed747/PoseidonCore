@@ -392,6 +392,19 @@ std::string from_hex(const std::string& digits) {
   }
   return bytes;
 }
+
+std::set<PeerKey> peers_of(const Tree& tree) {
+  std::set<PeerKey> peers;
+  for (const Tree::Node& node : tree.nodes) {
+    for (const Tree::Bound& bound : node.ports) {
+      if (const auto* peer = std::get_if<PeerKey>(&bound)) {
+        peers.insert(*peer);
+      }
+    }
+  }
+  return peers;
+}
+
 Key key_of_peer(const PeerKey& peer, Key own) {
   own.name = peer.name();
   own.max_age_s = own.shared_max_age_s.value_or(own.max_age_s);

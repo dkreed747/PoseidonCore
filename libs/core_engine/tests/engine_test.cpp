@@ -2365,6 +2365,24 @@ TEST_F(PeersTest, AFallbackTreeReadsAPeersKey) {
   EXPECT_EQ(faults(), std::vector<std::string>{"0 5 from tick 2, 0.00 s old"});
 }
 
+TEST_F(PeersTest, TheKeysReadOfPeersAreThoseOfTheMissionAndOfTheFallbackTreeThatMayFollow) {
+  using Keys = std::set<std::string>;
+  const Keys shared{"example.shared"};
+  EXPECT_EQ(engine.keys_read_of_peers(), Keys{});
+  start(again_and_again(watch()));
+  EXPECT_EQ(engine.keys_read_of_peers(), shared);
+  start(fixed("running"));
+  EXPECT_EQ(engine.keys_read_of_peers(), Keys{});
+  engine.set_fallback(compiled(again_and_again(watch())));
+  EXPECT_EQ(engine.keys_read_of_peers(), shared);
+  start(fixed("failure"));
+  tick();
+  EXPECT_EQ(engine.mission().phase, Phase::Recovery);
+  EXPECT_EQ(engine.keys_read_of_peers(), shared);
+  engine.stop();
+  EXPECT_EQ(engine.keys_read_of_peers(), Keys{});
+}
+
 TEST_F(PeersTest, AMissionThatFailsForWantOfAPeerSaysSoOnce) {
   start(node("Fallback", {}, {report("skout"), report("tender")}));
   EXPECT_EQ(tick(), Status::Failure);

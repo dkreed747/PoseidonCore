@@ -127,6 +127,8 @@ struct Tree {
   Arguments arguments = {};
 };
 
+std::set<PeerKey> peers_of(const Tree& tree);
+
 std::expected<Tree, std::vector<std::string>> compile(
     TreeDef def, const Registry& registry, const std::set<std::string, std::less<>>& given = {});
 

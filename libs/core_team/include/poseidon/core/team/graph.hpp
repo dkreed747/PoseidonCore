@@ -61,6 +61,7 @@ class Graph {
   void sent(OwnLink link, const Item& item);
 
   [[nodiscard]] const Ways& ways() const { return ways_; }
+  [[nodiscard]] const Ears& hearers() const { return heard_by_.at(number_); }
   [[nodiscard]] const Beacon* told_by(std::uint8_t robot) const;
 
  private:

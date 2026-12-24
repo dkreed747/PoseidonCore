@@ -603,8 +603,25 @@ links:
   answer pings, and the link `zenoh` keeps its connections alive. Clients of the API still get their answers.
   True radio silence is the platform's job, as the emergency stop is.
 - Every frame has the robot's name and role, and each key its plugins mark as `shared` that is younger
-  than its max age there, as many as fit. What does not fit goes in the next one. A key that fits in no frame
-  is named once in the log, so a link with small frames carries little yet (#171).
+  than its max age there, as many as fit. First come the keys that a mission or fallback tree of a robot in
+  reach reads. What does not fit goes in a later one. A key that fits in no frame is named once in the log, so
+  a link with small frames carries little yet (#171).
+- **By sound, let a mission wait for a key of another robot.** The key comes first only once the others have heard
+  that the mission reads it, and a mission that has failed reads nothing. `Retry` tries again in the next tick, so
+  give it more `times` than there are ticks, and let a `Timeout` say how long to wait:
+
+  ```yaml
+  type: Timeout
+  ports: { seconds: 600 }
+  children:
+    - type: Retry
+      ports: { times: 1000000 }
+      children:
+        - type: ContactReported
+          ports: { contact: $peer.scout.detector.contact }
+  ```
+
+  Or put the node that reads the key first in a `Fallback` with `memory: false`, and after it what to do meanwhile.
 - Another robot reads such a key as `$peer.<role>.<key>`, if a plugin of its own shares a key of that name
   and type.
 - A shared key has a max age of its own for the other robots, the last number in

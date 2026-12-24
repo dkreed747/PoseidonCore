@@ -2,8 +2,8 @@
 
 Dec 21, 2026 · @Devon Reed · status: proposed. Rows marked **D** are calls by Devon, in the design session or in his review of the prototype. The rest are defaults
 
-Replaces ADR 0002 Q5 ("never forwards") and "the link layer picks bearers". The rest of ADR 0002
-stands: trees see capacity and never the bearer, topics carry state, demand is per loaded mission.
+Replaces ADR 0002 Q5 ("never forwards"), "the link layer picks bearers" and "unsubscribed topics are not
+sent" (row 20). The rest of ADR 0002 stands: trees see capacity and never the bearer, topics carry state, demand is per loaded mission.
 
 A prototype decided between the candidates: see "What was measured".
 
@@ -97,9 +97,9 @@ class Link {
 | 17 | Age | A frame carries the value's age. Each hop adds its own wait and the link's delay, so no clocks need to agree |
 | 18 | A modem with a mesh of its own | Needs nothing special: it is a link that reaches more peers directly |
 | 19 | Lost frames | A value is sent again at growing intervals until a newer one replaces it, on fast links too |
-| 20 | What travels | **D** A topic marked as shared, while a tree that runs somewhere reads it, a mission or its fallback |
+| 20 | What travels | A topic marked as shared. First what a tree reads that runs on a robot in reach, a mission or its fallback, and the rest in room that is left (#51). Replaces **D** "while a tree that runs somewhere reads it": see "What it took to send first what is read" |
 | 21 | Where a topic is declared | Where its key is: in a plugin's `Key`, or in the mission's `blackboard`. `shared` takes the max age on the other robots (#536), and the weight with #171. At first the max age was to be the key's own: see "What the first slice taught". So a plugin's author and a mission's author can both share |
-| 22 | Its number | Each robot numbers its own topics, and tells for each: a 4-byte hash of the name, a 2-byte hash of the type with its fields, weight and max age. Nobody hands out numbers. A reader asks by the two hashes. If only the type differs the value is not sent, and both Cores log it |
+| 22 | Its number | Each robot numbers its own topics, and tells for each: a 4-byte hash of the name, a 2-byte hash of the type with its fields, weight and max age. Nobody hands out numbers. A robot marks in its own list the keys that its tree reads (#51), and not in a list of two hashes for each, as first planned. If only the type differs the value is not read, and both Cores log it |
 
 ### One-way links and silent robots
 
@@ -109,7 +109,7 @@ Decided after a second prototype. All are built but row 33 (#470, #471, #472), w
 | --- | --- | --- |
 | 29 | A direction of a link | **D** Counts on its own: it costs what its hearer says, and that nothing comes back over it is fine. Before, both directions cost what the worse end said, and there was no edge unless each had said that it hears the other (#471) |
 | 30 | Whose word counts | That of every robot whose words can still get here, by any way. So a robot that dies is noticed as in row 13, and row 35 brings a newer word of the others, so no new time limit is needed. One exception: when a robot no longer hears another by a link, what that one said before of hearing it there is in doubt. The rest of the team sees it by a beacon that no longer names the other, or names it by a link that costs more. Until a newer word, both directions cost what the first one says, as in the two-way rule, and a direction for which it says nothing is the last resort. A word is newer when it was written later than the loss by four times what the link cost, as the other may notice it a little later, and for the robot that lost the link itself by 20 times what the other says it costs, while that one still names this link and misses more on it, as it then gets more turns (row 13). Beacons that are passed on go by the same answer. So a link that breaks both ways is noticed as in row 13, and no byte of the frame moves (#471, #494) |
-| 31 | A silent robot | **D** Its mission asks for it with a node, for all links to the team and for some time at most. It says so in a last beacon. The others then send to it by that word, which is not in doubt as in row 30, and nothing through it. Silence ends with the mission, so a fallback tree speaks unless it asks for silence too (#472). That they go on sending it what it reads waits for #51: today every shared value goes out anyway |
+| 31 | A silent robot | **D** Its mission asks for it with a node, for all links to the team and for some time at most. It says so in a last beacon. The others then send to it by that word, which is not in doubt as in row 30, and nothing through it. Silence ends with the mission, so a fallback tree speaks unless it asks for silence too (#472). They go on sending it what it last said that it reads (#51) |
 | 32 | How a link learns of it | `next_frame` gives no bytes, and the link sends nothing. That keeps the Core quiet and not the hardware: a modem may answer pings, and a network acknowledges. **D** True radio silence is the platform's job |
 | 33 | A command to a silent robot | **D** Is sent, and shown as "Sent, not confirmed: the robot is silent". A stop thins out to one turn in eight, as in ADR 0020 row 23 (#191) |
 | 34 | Which link | A frame says on which of its sender's links it is, by the place of its name in the alphabet: 0, 1, 2, and 3 for all the others. A beacon says for each neighbour on which of its links it was heard, the cheapest. So a sender knows the link that works, and one numbered 3 uses all that share the number |
@@ -142,8 +142,8 @@ go to an agreed point or to where a peer was last, and loiter until the peer is 
 
 One layout for every link and every step of the build. It is a contract between Cores and is
 versioned like Triton. A frame starts with 3 bytes: version and link, sender, and a counter that goes up by
-one with each frame of that link. Then come the items, as many as fit. This is version 3: version 1
-had no links, and version 2 no last word. The bytes, bit by bit, are at the top of `libs/core_team/include/poseidon/core/team/frame.hpp`:
+one with each frame of that link. Then come the items, as many as fit. This is version 4: version 1
+had no links, version 2 no last word, and version 3 did not say what a robot reads. The bytes, bit by bit, are at the top of `libs/core_team/include/poseidon/core/team/frame.hpp`:
 
 | Bytes of an item | Value | Command | Reply |
 | --- | --- | --- | --- |
@@ -169,9 +169,9 @@ replaced like any other:
 | Topic | Content |
 | --- | --- |
 | 0, the beacon | Mission state 1 (0 not said, 1 idle, 2 a mission runs, 3 its fallback tree flies), holder 1, a check of the full ID 3, who it hears 2, half a byte for each cost, and two bits for each link if one is not 0: 15 at the most, 26 bytes with all headers, and 30 with links. One more for a last word: how long the robot is silent at most. A robot numbered above 16 is added with 2 bytes, number and cost, and a frame that has one is split if it must be |
-| 1, what it reads | 6 bytes for each topic: the two hashes |
+| 1 | Free. It was to be what the robot reads: see "What it took to send first what is read" |
 | 2, who it is | Full ID 16, a check of its authority file 4, the length of its name 1, the name, and the role to the end. The name has 1 to 64 bytes and the role up to 64, with no control character |
-| 3, its topics | 9 bytes each: number 1, hash of the name 4, hash of the type 2, weight 1, max age 1, coded as the time that a command is of use. A number is there once |
+| 3, its topics | 9 bytes each: number 1, hash of the name 4, hash of the type 2, weight 1 with 0x80 set if a tree of this robot reads the key of others, max age 1, coded as the time that a command is of use. A number is there once |
 | 4 to 255 | Its shared topics |
 
 - **D** A slow link carries at most 16 robots, with the numbers 1 to 16.
@@ -198,7 +198,7 @@ another type, and so do an enum's symbols in another order. A narrower integer d
 is too large for it is no value there.
 
 A number is as exact as on its own robot. The 8 bytes for a position in the table above need a hint in
-the type, for which #51 is the place.
+the type, for which #538 is the place.
 
 ## What sound costs
 
@@ -211,7 +211,7 @@ At 100 bit/s and 1 km a turn is about 3.2 s: 2.6 s to send and 0.7 s to travel.
 
 - One frame in four is kept for beacons, a robot's own and those it passes on. A turn with nothing to say sends one too. Topics cannot starve them. One with news goes first in another one of four (row 36).
 - With ten robots that is one beacon frame every two minutes each, and more where there is room to spare.
-- Topics 1 to 3 are sent at the first meeting and when they change, not with every beacon (#171). Until then they take turns with the values.
+- Topics 2 and 3 are sent at the first meeting and when they change, not with every beacon (#171). Until then they take turns with the values.
 - A beacon that fits in no frame of a link, as it has robots above 16, is not sent there until parts are (#171). So its sender is not reached over that link.
 
 ## What else it costs
@@ -258,7 +258,7 @@ Two Cores, one link and one key read by role (#384), before the graph and the ro
 | What comes in last is the newest | With a fast and a slow link, the slow one's late copy brought back an old value, and a role its robot had dropped | One place asks row 16 before it takes a value, a name or a list of topics |
 | A behavior's required port, bound to a peer | The first lost frame was a fault and ended the mission, against row 25 | The node fails without a fault, and a `Fallback` decides |
 | The key's own max age, for a peer too | `nav.geo_position` is good for 1 s, as its own vehicle steers by it. With a frame every 0.5 s, two lost in a row end it. By sound, every 10 s, it never lasts to be read | `shared` takes an age of its own (#536), without a default, as the key's own is the wrong one on any slow link. `nav.geo_position` has 60 s, six turns of three robots by sound |
-| Numbers as they are, 8 bytes each | A position takes 16 bytes, not the 8 of the table above. A robot's name takes 40, which is more than a frame by sound has | Shorter numbers need a hint in the type (#51), names need parts (#171) |
+| Numbers as they are, 8 bytes each | A position takes 16 bytes, not the 8 of the table above. A robot's name takes 40, which is more than a frame by sound has | Shorter numbers need a hint in the type (#538), names need parts (#171) |
 
 ## What the graph taught
 
@@ -358,6 +358,43 @@ Row 31 as built (#472): the command key `team.silent_until` of the Core, given b
 | What the key holds | Until when, by the Core's clock. It stays the same from tick to tick, so a later one is a new silence with a last word of its own | The seconds that are left, which change in each tick |
 | What the last frame of a link holds | The beacon first, then as many values as fit | The beacon alone |
 | What `team.peers` says | `speaks_in_s`, the seconds until it speaks again at the latest, and empty for all others. The rest stays as at the last word | A time of day (row 17) |
+
+## What it took to send first what is read
+
+Row 20 as built (#51). In a frame the keys that a robot in reach reads take turns with the robot's name and
+its list of topics. The other shared keys come last, in room that is left, and first in one frame of 16. While
+nobody in reach is known to read any, all of them take turns.
+
+| Tried | Seen | So |
+| --- | --- | --- |
+| A list of its own, topic 1, with two hashes for each key that is read | It is empty for most robots and takes 8 bytes and a turn all the same. On frames of 32 bytes fewer beacons fitted beside it: a robot two links away was last heard 38 s ago, where at most 22 s were allowed, and four tests of the map failed | A tree reads only keys that its own robot shares too, so what it reads is one bit in the list of its topics. No byte more, and no test of the map changed |
+| Not to send a key that nobody reads, as row 20 had it | A mission that needs the key in its first tick failed at once, so it read nothing again, the key was never sent and the mission could never start. A silent robot got nothing more from one that had started again, as it may not say what it reads. Nor did a robot at the end of a one-way link, against row 29 | What nobody is known to read goes last, as such beacons do (row 35) |
+| Only in room that is left | In a frame of 32 or 64 bytes the name and the list of topics leave none, so by sound the key still never came | First in one frame of 16, and in turn while nobody is known to read any key |
+| Take a robot that has not said what it reads for one that reads nothing | A list with more than two topics does not fit in 32 bytes, and where one is heard only through others its list never comes. What such a robot reads would always come last | It counts as a reader of every key until it says, and again after it has started again |
+| Send first what any robot is known to read | Out of reach it hears nothing, and the link has other use for the room | Only while it is in reach and its last word says that it hears this robot. So one that went silent on purpose still gets first what it read |
+| The keys of the mission alone | The fallback tree would start with nothing and wait for a turn | Those of the fallback tree too, while it may follow |
+
+How old the one key is that another robot reads, on average, by sound with a turn of 9.6 s:
+
+| Shared keys, bytes in a frame | All in turn | First the one that is read |
+| --- | --- | --- |
+| 2, 32 | 16.8 s, and 31 s with 30% of the frames lost | 12.3 s, and 25 s |
+| 5, 64 | 9.6 s, and 19 s | 6.6 s, and 13 s |
+| 20, 200 | 7.2 s, and 15 s | 7.8 s, and 16 s: nearly all had fitted before |
+
+What it costs:
+
+- Without the one frame of 16 the read key would be 10.8 s old and not 12.3, or 6.0 and not 6.6. With one of 8 it
+  is 13.8 s and 7.2 s.
+- Frames are no shorter than before where there is room for every key.
+- A key that a new mission reads comes first one turn of each robot later, as the others have to hear of it. In
+  small frames, where another robot reads another key, it may take 16 turns or more until then, so a mission
+  should wait for it and not fail.
+- A robot that goes silent right as its mission starts says what it reads in its last frame, if that has room
+  beside the beacon. With 32 bytes it has none, and the others go by what it read before (#171).
+- Only a key that a robot shares too can be marked. Poseidon C2 has no tree and need not share what it wants to
+  see: ADR 0022 row 4a.
+- A value that is read goes first on every link, and not only on the best one to its reader (#171).
 
 ## What a mission reads of its team
 

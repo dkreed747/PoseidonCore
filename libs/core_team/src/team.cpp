@@ -9,6 +9,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <utility>
@@ -239,6 +240,11 @@ void Team::look_for_lost() {
 void Team::tell_role(const std::string& role) {
   const std::scoped_lock lock{shared_->mutex};
   shared_->roster.set_role(role);
+}
+
+void Team::tell_reads(const std::set<std::string>& keys) {
+  const std::scoped_lock lock{shared_->mutex};
+  shared_->roster.set_reads(keys);
 }
 
 void Team::tell_mission(team::MissionState state) {
