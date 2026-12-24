@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   ChangeEventBatchSchema,
+  GetFailureReplySchema,
   GetIdentityReplySchema,
   GetMissionStateReplySchema,
   GetTreeReplySchema,
@@ -211,15 +212,60 @@ test("a state that cannot be read holds up no value", async () => {
   expect(shown()).toContain("Not all of what is below is up to date");
 });
 
-test("a fallback flight is an alarm, and the page says where the reason of a failure is", () => {
+test("a fallback flight is an alarm", () => {
   expect(robot.needsAttention).toBe(false);
-  expect(shown()).not.toContain("poseidon failure");
   hearSummary({ state: MissionState.FAILED, fallbackActive: true });
   expect(robot.needsAttention).toBe(true);
   expect(renderToStaticMarkup(<Panel robot={robot} connected />)).toContain('class="mission alarm"');
   hearSummary({ state: MissionState.FAILED });
   expect(robot.needsAttention).toBe(false);
-  expect(shown()).toContain("poseidon failure");
+});
+
+const lookedBack = (level: number) =>
+  reply(GetFailureReplySchema, {
+    mission: "patrol",
+    revision: 3,
+    keys: [{ name: "example.level" }],
+    ticks: [
+      {
+        root: { type: "example.Fly", path: "1" },
+        visited: new Uint8Array([1]),
+        changes: [
+          { change: { case: "value", value: { key: "example.level", value: { kind: { case: "floatValue", value: level } } } } },
+          { change: { case: "node", value: { node: "1", status: NodeStatus.FAILURE } } },
+        ],
+      },
+    ],
+  });
+
+test("looking back shows the failure in place of what is live, with the mission of now and Stop above it", async () => {
+  answers["execution/failure"] = lookedBack(9);
+  hearSummary({ libraryId: 1, state: MissionState.RUNNING });
+  expect(shown()).toContain("Look back at the last failure");
+  await robot.lookBackAtFailure();
+  expect(shown()).toContain("patrol running");
+  expect(shown()).toContain("Stop auv1");
+  expect(shown()).toContain("Looking back at patrol, revision 3");
+  expect(shown()).toContain("It failed at: example.Fly 1");
+  expect(shown()).toContain("example.level 9.0");
+  expect(shown()).not.toContain("example.level 2.0");
+  expect(shown()).not.toContain("The mission tree");
+  robot.backToNow();
+  expect(shown()).toContain("example.level 2.0");
+});
+
+test("a failure that is looked at stays when the Core that kept it restarts", async () => {
+  answers["execution/failure"] = lookedBack(9);
+  await robot.lookBackAtFailure();
+  hearSummary({ boot: 8 });
+  expect(shown()).toContain("example.level 9.0");
+});
+
+test("a robot that has no failure says so", async () => {
+  const message = "no mission has failed since this Core started";
+  answers["execution/failure"] = reply(GetFailureReplySchema, { header: { code: ResultCode.NOT_FOUND, message } });
+  await robot.lookBackAtFailure();
+  expect(shown()).toContain(message);
 });
 
 test("the tree of a silent robot is grey", () => {

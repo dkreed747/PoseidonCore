@@ -25,7 +25,8 @@ import { bareName, kindWord, type Manifests, portsText, statusWord, type Types }
 
 type Statuses = ReadonlyMap<string, NodeStatus>;
 type Card = Node<{ name: string; kind: string; ports: string }, "card">;
-type Tree = { root: NodeDefinition; manifests: Manifests; types: Types; statuses: Statuses; isHeard: boolean };
+type Tree = { root: NodeDefinition; manifests: Manifests; types: Types; statuses: Statuses };
+type Marked = { marked: NodeDefinition[]; words: string };
 
 const handles = [
   { type: "target" as const, position: Position.Left, x: 0, y: card.height / 2 },
@@ -33,12 +34,14 @@ const handles = [
 ];
 
 export const StatusContext = createContext<Statuses>(new Map());
+export const ReachedContext = createContext<ReadonlySet<string> | undefined>(undefined);
 const useStatus = (path: string) => statusWord(useContext(StatusContext).get(path));
 
 export const CardView = memo(({ id, data: { name, kind, ports } }: NodeProps<Card>) => {
   const status = useStatus(id);
+  const isPale = useContext(ReachedContext)?.has(id) === false;
   return (
-    <div className={`card ${status}`} title={ports}>
+    <div className={`card ${status}${isPale ? " pale" : ""}`} title={ports}>
       <Handle type="target" position={Position.Left} />
       <b>{name}</b>
       <small>
@@ -138,11 +141,11 @@ function useView(placed: Placed[], running?: string) {
   return { wasMoved, goTo };
 }
 
-function RunningNow({ running, isHeard, goTo }: { running: NodeDefinition[]; isHeard: boolean; goTo: (path: string) => void }) {
+function MarkedNodes({ marked, words, goTo }: Marked & { goTo: (path: string) => void }) {
   return (
-    <p className="running-now">
-      {running.length ? (isHeard ? "Running now:" : "Ran when last heard:") : "No behavior is running."}
-      {running.map(({ type, path }) => (
+    <p className="marked">
+      {words}
+      {marked.map(({ type, path }) => (
         <button key={path} onClick={() => goTo(path)}>
           {bareName(type)} <small>{path}</small>
         </button>
@@ -151,21 +154,24 @@ function RunningNow({ running, isHeard, goTo }: { running: NodeDefinition[]; isH
   );
 }
 
-function TreeWithView({ root, statuses, manifests, types, isHeard }: Tree) {
+type View = Tree & Marked & { reached?: ReadonlySet<string> };
+
+function TreeWithView({ root, statuses, reached, manifests, types, marked, words }: View) {
   const placed = useMemo(() => place(root), [root]);
-  const running = runningLeaves(root, statuses);
-  const { wasMoved, goTo } = useView(placed, running[0]?.path);
+  const { wasMoved, goTo } = useView(placed, marked[0]?.path);
   return (
     <StatusContext value={statuses}>
-      <RunningNow running={running} isHeard={isHeard} goTo={goTo} />
-      <div className="drawing">
-        <Drawing placed={placed} manifests={manifests} types={types} wasMoved={wasMoved} />
-      </div>
+      <MarkedNodes marked={marked} words={words} goTo={goTo} />
+      <ReachedContext value={reached}>
+        <div className="drawing">
+          <Drawing placed={placed} manifests={manifests} types={types} wasMoved={wasMoved} />
+        </div>
+      </ReachedContext>
     </StatusContext>
   );
 }
 
-export const TreeView = (tree: Tree) => (
+export const TreeView = (tree: View) => (
   <ReactFlowProvider>
     <TreeWithView {...tree} />
   </ReactFlowProvider>

@@ -6,7 +6,7 @@
   height: clamp(240px, 45vh, 560px);
   border: 1px solid var(--rule);
 }
-.running-now {
+.marked {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -16,7 +16,7 @@
 .tree h3 {
   overflow-wrap: anywhere;
 }
-.running-now button {
+.marked button {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -64,6 +64,9 @@
 }
 .card.failure {
   border: 2px dashed var(--magenta);
+}
+.card.pale {
+  opacity: 0.5;
 }
 .tree .react-flow__handle {
   visibility: hidden;

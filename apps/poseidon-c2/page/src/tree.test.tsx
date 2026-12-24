@@ -8,7 +8,7 @@ import { card, corner, nextView, place, type Placed } from "./layout";
 import { ReactFlowProvider, type Viewport } from "@xyflow/react";
 import { type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CardView, runningLeaves, StatusContext } from "./tree";
+import { CardView, ReachedContext, runningLeaves, StatusContext } from "./tree";
 
 type Definition = MessageInitShape<typeof NodeDefinitionSchema>;
 const node = (path: string, ...children: Definition[]) => create(NodeDefinitionSchema, { path, children });
@@ -30,21 +30,29 @@ test("what runs now are the behaviors, not the nodes above them", () => {
   expect(runningLeaves(root, statuses).map(({ path }) => path)).toEqual(["4"]);
 });
 
-test("each node shows its own status, in its word and its color", () => {
-  const draw = (id: string) => {
-    const props = { id, data: { name: "Fly", kind: "action", ports: "" } } as ComponentProps<typeof CardView>;
-    const statuses = new Map([["1", NodeStatus.RUNNING], ["2", NodeStatus.FAILURE]]);
-    return renderToStaticMarkup(
-      <ReactFlowProvider>
-        <StatusContext value={statuses}>
+const draw = (id: string, reached?: Set<string>) => {
+  const props = { id, data: { name: "Fly", kind: "action", ports: "" } } as ComponentProps<typeof CardView>;
+  const statuses = new Map([["1", NodeStatus.RUNNING], ["2", NodeStatus.FAILURE]]);
+  return renderToStaticMarkup(
+    <ReactFlowProvider>
+      <StatusContext value={statuses}>
+        <ReachedContext value={reached}>
           <CardView {...props} />
-        </StatusContext>
-      </ReactFlowProvider>,
-    );
-  };
+        </ReachedContext>
+      </StatusContext>
+    </ReactFlowProvider>,
+  );
+};
+
+test("each node shows its own status, in its word and its color", () => {
   expect(draw("1")).toMatch(/class="card running".*<em>running</);
   expect(draw("2")).toMatch(/class="card failure".*<em>failure</);
   expect(draw("3")).toMatch(/class="card ".*<em></);
+});
+
+test("a node that the tick did not reach is pale, once it is known which it reached", () => {
+  expect(draw("1", new Set(["1"]))).toContain('class="card running"');
+  expect(draw("2", new Set(["1"]))).toContain('class="card failure pale"');
 });
 
 const row = (length: number) => place(node("0", ...Array.from({ length }, (_, i) => node(`${i + 1}`))));

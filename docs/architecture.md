@@ -131,5 +131,5 @@ flowchart LR
 ## Not built
 
 Multi-agent but for the links, their frame, the ways to every robot and the list of peers (ADR 0002, with links and the mesh in 0019, the API over them in 0020, and roles and shared places in 0021), the types `set`, `map` (#40) and `expected` (#39), and build order 4, 5 and 9, each as far as its row says.
-Poseidon C2, the operator station, but for a page with each robot's live tree, its values and a stop (ADR 0022).
+Poseidon C2, the operator station, but for a page with each robot's live tree, its values, a look back at its last failure and a stop (ADR 0022).
 The HoloOcean adapter was built ahead of its place, after build order 3: `plugins/holoocean`.
