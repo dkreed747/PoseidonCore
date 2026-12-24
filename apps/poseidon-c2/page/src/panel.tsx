@@ -13,7 +13,7 @@ function age(ms: number) {
 const clock = (at: Date) => at.toLocaleTimeString();
 const lastHeard = ({ heardAt }: Robot) => (heardAt ? clock(heardAt) : "this page was opened");
 
-function missionLine({ summary, missionTree }: Robot) {
+function missionLine({ boot: { summary, missionTree } }: Robot) {
   if (!summary) return "";
   const name = missionTree?.libraryId === summary.libraryId ? missionTree.name : "";
   const words = `${name} ${MissionState[summary.state]?.toLowerCase() ?? `is in state ${summary.state}, which this page does not know`}`.trim();
@@ -50,7 +50,7 @@ export const Disconnected = () => (
 );
 
 function Notices({ robot }: { robot: Robot }) {
-  const restartNote = robot.mission?.restartNote;
+  const restartNote = robot.boot.mission?.restartNote;
   return (
     <div className="notices">
       {robot.silent ? (
@@ -69,8 +69,8 @@ function Faults({ robot }: { robot: Robot }) {
     <section className="faults">
       <h3>Faults since the Core started: {robot.summary?.faultCount ?? 0}</h3>
       <ul>
-        {robot.faults.map(({ at, node, description }, i) => (
-          <li key={robot.faults.length - i}>
+        {robot.boot.faults.map(({ at, node, description }, i) => (
+          <li key={robot.boot.faults.length - i}>
             <time>{clock(at)}</time> {node && `node ${node}: `}
             {description}
           </li>
@@ -84,21 +84,24 @@ function Faults({ robot }: { robot: Robot }) {
 }
 
 function LiveTree({ robot }: { robot: Robot }) {
-  const { tree, live, manifests, types } = robot;
+  const { tree, treeId, live, manifests } = robot.boot;
   if (!tree?.root) return null;
+  const wasEdited = robot.treeWasEditedSince;
   return (
     <section className={robot.silent || robot.trouble ? "tree old" : "tree"}>
       <h3>
         {live.isFallback ? `The fallback tree, ${tree.name}` : `The mission tree, ${tree.name}`}
-        {!robot.flies && ", as it was when it ended"}
+        {wasEdited && ", edited after it ended: this is how it is now, without its results"}
+        {!robot.flies && !wasEdited && ", as it was when it ended"}
       </h3>
-      <TreeView
-        key={live.isFallback ? "fallback" : live.libraryId}
-        root={tree.root}
-        manifests={manifests}
-        types={types}
-        statuses={live.statuses}
-      />
+      <Drawn key={treeId}>
+        <TreeView
+          root={tree.root}
+          manifests={manifests}
+          types={robot.types}
+          statuses={robot.statuses}
+        />
+      </Drawn>
       <p className="legend">
         A filled node runs now. An outlined one shows how it last ended, which may be long ago.
       </p>
@@ -156,7 +159,7 @@ export function Panel({ robot, connected }: { robot: Robot; connected: boolean }
             </p>
             <p>
               {controlLine(robot)}
-              {robot.mission?.role && `, its role is ${robot.mission.role}`}
+              {robot.boot.mission?.role && `, its role is ${robot.boot.mission.role}`}
             </p>
           </div>
           <button className="stop" onClick={() => void robot.stop()}>
@@ -167,9 +170,7 @@ export function Panel({ robot, connected }: { robot: Robot; connected: boolean }
       </header>
       <Drawn>
         <Notices robot={robot} />
-        <Drawn>
-          <LiveTree robot={robot} />
-        </Drawn>
+        <LiveTree robot={robot} />
         <div className="details">
           <Values robot={robot} />
           <Faults robot={robot} />

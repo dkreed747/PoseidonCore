@@ -16,15 +16,12 @@ import "@xyflow/react/dist/base.css";
 import { createContext, memo, useContext, useMemo, useState } from "react";
 import {
   type NodeDefinition,
-  NodeKind,
-  type NodeManifest,
   NodeStatus,
 } from "./generated/poseidon/triton/v1/triton_pb";
 import { place } from "./layout";
 import "./tree.css";
-import { toText, type Types } from "./value";
+import { bareName, kindWord, type Manifests, portsText, type Types } from "./value";
 
-export type Manifests = ReadonlyMap<string, NodeManifest>;
 type Statuses = ReadonlyMap<string, NodeStatus>;
 type Card = Node<{ name: string; kind: string; ports: string }, "card">;
 type Tree = { root: NodeDefinition; manifests: Manifests; types: Types; statuses: Statuses };
@@ -44,18 +41,6 @@ const useStatus = (path: string) => {
   const status = useContext(StatusContext).get(path);
   return status === undefined ? "" : (NodeStatus[status]?.toLowerCase() ?? `status ${status}`);
 };
-
-const bareName = (type: string) => type.split("@")[0]!;
-
-export function portsText({ type, ports }: NodeDefinition, manifests: Manifests, types: Types) {
-  const specs = manifests.get(bareName(type))?.ports ?? [];
-  return ports
-    .map(({ port, to }) => {
-      if (to.case === "key") return `${port}: $${to.value}`;
-      return `${port}: ${toText(to.value, specs.find(({ name }) => name === port)?.type, types)}`;
-    })
-    .join("\n");
-}
 
 const CardView = memo(({ id, data: { name, kind, ports } }: NodeProps<Card>) => {
   const status = useStatus(id);
@@ -78,15 +63,14 @@ const LineView = memo(({ id, target, ...ends }: EdgeProps) => (
 const nodeTypes = { card: CardView };
 const edgeTypes = { line: LineView };
 
-type Drawn = Omit<Tree, "statuses"> & { startAt: NodeDefinition[] };
+type Shape = Omit<Tree, "statuses"> & { startAt: NodeDefinition[] };
 
-const Drawing = memo(({ root, manifests, types, startAt }: Drawn) => {
+const Drawing = memo(({ root, manifests, types, startAt }: Shape) => {
   const placed = useMemo(() => place(root), [root]);
   const nodes = useMemo(
     () =>
       placed.map(({ node, depth, row }): Card => {
         const name = bareName(node.type);
-        const kind = manifests.get(name)?.kind;
         return {
           id: node.path,
           type: "card",
@@ -95,7 +79,7 @@ const Drawing = memo(({ root, manifests, types, startAt }: Drawn) => {
           height,
           measured: { width, height },
           handles,
-          data: { name, kind: kind ? NodeKind[kind].toLowerCase() : "", ports: portsText(node, manifests, types) },
+          data: { name, kind: kindWord(manifests.get(name)?.kind), ports: portsText(node, manifests, types) },
         };
       }),
     [placed, manifests, types],
