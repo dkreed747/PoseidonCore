@@ -215,4 +215,27 @@ class TorpedoAUV(Vehicle):
         return [*fins, clamp(self.surge(aim.speed, ahead), self.MAX_THRUST)]
 
 
-KINDS = {kind.__name__: kind for kind in (HoveringAUV, TorpedoAUV)}
+class SurfaceVessel(Vehicle):
+    MAX_SPEED = 3.0
+    MIN_SPEED = 0.0
+    YAW_RATE = 0.2
+    MAX_CURRENT = 0.7
+    DAMPING = 667.0
+    DRAG = 2.2
+    OFF = (0.0,) * 2
+    MAX_THRUST = 1500.0
+    SPEED_GAIN = 1000.0
+    TURN_LIMIT = 0.56
+    TURN_GAIN = 1800.0
+    TURN_DAMPING = 2400.0
+
+    def drive(self, state, aim, ahead, _step):
+        turn = clamp(math.remainder(aim.yaw - state.yaw, math.tau), self.TURN_LIMIT)
+        clockwise = clamp(self.TURN_GAIN * turn - self.TURN_DAMPING * state.yaw_rate,
+                          self.MAX_THRUST)
+        ahead_each = clamp(self.surge(aim.speed, ahead) / 2, self.MAX_THRUST - abs(clockwise))
+        port, starboard = ahead_each + clockwise, ahead_each - clockwise
+        return [port, starboard]
+
+
+KINDS = {kind.__name__: kind for kind in (HoveringAUV, TorpedoAUV, SurfaceVessel)}

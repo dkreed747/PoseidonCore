@@ -634,5 +634,6 @@ each declare a service. An Io is an input, an output or both.
 `plugins/holoocean` is the Io named `holoocean`, and the Python bridge beside HoloOcean that holds
 each vehicle's autopilot. How to fly it, its settings and its wire are in its `README.md`.
 
-Its vehicles are a `HoveringAUV`, which can stop and hold, or a `TorpedoAUV`, which steers only
-while it moves: see "How the behaviors steer".
+Its vehicles are a `HoveringAUV`, which can stop and hold, a `SurfaceVessel`, which can stop and
+turn on the spot and ignores a commanded depth, or a `TorpedoAUV`, which steers only while it moves:
+see "How the behaviors steer".
