@@ -99,7 +99,7 @@ poseidon set first 2 'target={latitude: 41.50009}'
 } > edit.txt
 cat edit.txt
 grep ', live' edit.txt
-grep -F 'speed=1.0 target={latitude: 41.50009, longitude: -71.29976}' edit.txt  # the rest stayed
+grep -F 'speed=1.0 target={latitude: 41.50009, longitude: -71.33976}' edit.txt  # the rest stayed
 wait $flight || { cat flight.txt; exit 1; }  # it succeeded
 wait $tracker
 cat flight.txt
@@ -177,7 +177,7 @@ poseidon tree first
 } > after.txt
 cat after.txt
 grep "^a restart of the Core interrupted mission 'first': it went on where it was" after.txt
-grep -F 'speed=1.0 target={latitude: 41.50009, longitude: -71.29976}' after.txt
+grep -F 'speed=1.0 target={latitude: 41.50009, longitude: -71.33976}' after.txt
 
 # docs: down
 docker compose -f "$POSEIDON/deploy/compose.yaml" down

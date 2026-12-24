@@ -107,7 +107,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 
   ```yaml
   type: GlobalMoveToWaypoint
-  ports: { target: { latitude: 41.5072, longitude: -71.2928 }, level: { depth: 5 } }
+  ports: { target: { latitude: 41.5072, longitude: -71.3328 }, level: { depth: 5 } }
   ```
 - Under water every behavior that goes to a place needs a `level`: `{ depth: 5 }`, or
   `{ altitude: 5 }` for metres above the seabed, which needs a platform that reports `nav.altitude`.
