@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -59,6 +60,11 @@ class Graph {
   [[nodiscard]] const Beacon* told_by(std::uint8_t robot) const;
 
  private:
+  struct Loss {
+    double at = 0;
+    std::uint8_t cost = 0;
+    std::optional<std::uint8_t> own;
+  };
   struct Told {
     Beacon beacon;
     std::uint8_t run = 0;
@@ -66,6 +72,7 @@ class Graph {
     double written = -std::numeric_limits<double>::infinity();
     std::uint8_t hops = kHops;
     std::uint8_t from = 0;
+    std::map<std::uint8_t, Loss> lost;
   };
   struct Link {
     Ears hears;
@@ -74,13 +81,19 @@ class Graph {
 
   static ValueId id_of(std::uint8_t source, const Told& told);
   void renew(double now);
-  void find_ways();
+  bool find_ways();
+  bool doubt_own_link(OwnLink link, const Ears& before, double now);
+  void doubt_where_worse(std::uint8_t robot, const Ears& before);
+  bool end_doubts();
+  [[nodiscard]] static bool is_over(const Loss& loss, std::uint8_t speaker, const Told& hearer);
+  [[nodiscard]] Ear ear_of(std::uint8_t speaker, std::uint8_t hearer) const;
   [[nodiscard]] bool is_needed(OwnLink link, std::uint8_t source, const Told& told) const;
 
   std::uint8_t number_;
   std::map<std::uint8_t, Told> told_;
   std::map<OwnLink, Link> links_;
-  std::set<std::uint8_t> in_force_;
+  std::map<std::uint8_t, std::uint8_t> heard_on_;
+  std::map<std::uint8_t, Ears> heard_by_;
   Ways ways_;
 };
 

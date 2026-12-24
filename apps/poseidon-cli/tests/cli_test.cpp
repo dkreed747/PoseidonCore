@@ -588,6 +588,101 @@ TEST_F(CliTest, WatchesTheFallbackTreeWithoutTheMissionsTypes) {
   EXPECT_NE(after.find("\nnode 1 success\nnode 2 success\n"), std::string::npos) << after;
 }
 
+TEST_F(CliTest, LooksBackAtTheBatteryWithWhichTheDemoFailed) {
+  await("state", "idle");
+  EXPECT_EQ(poseidon("failure").second,
+            "poseidon: auv1: refused, not found: no mission has failed since this Core started\n");
+  core.reset();
+  core = std::make_unique<Core>("fault.yaml", CLI_DIR "/core.json5");
+  take();
+  EXPECT_EQ(poseidon("start demo --watch").first, 1);
+  const std::string all = done("failure");
+  EXPECT_TRUE(all.starts_with("demo revision 1 failed at 20")) << all;
+  EXPECT_NE(all.find(" s  node 4 LocalMoveToWaypoint running\n"
+                     "            target={north: 60.0, east: 40.0}\n"),
+            std::string::npos)
+      << all;
+  const std::regex last{
+      "   0.0 s  node 2 PlatformReady failure\n"
+      "            reserve=0.3\n"
+      "            engaged=true  \\(\\$autopilot.engaged\\)\n"
+      "            battery=0.29[0-9]+  \\(\\$engineering.battery\\)\n"
+      "   0.0 s  node 4 LocalMoveToWaypoint idle\n"
+      "   0.0 s  node 3 Sequence idle\n"
+      "   0.0 s  node 1 Sequence failure\n$"};
+  EXPECT_TRUE(std::regex_search(all, last)) << all;
+  const std::string brief = done("failure --ticks=2");
+  EXPECT_NE(brief.find("\n   0.1 s  node 4 LocalMoveToWaypoint running\n"), std::string::npos)
+      << brief;
+  EXPECT_TRUE(std::regex_search(brief, last)) << brief;
+  const std::string tick = done("failure --ticks=1");
+  EXPECT_TRUE(std::regex_search(tick, std::regex{"before the failure:\n"
+                                                 "   0.0 s  node 2 PlatformReady failure\n"
+                                                 "            reserve=0.3\n(            .*\n)+"
+                                                 "   0.0 s  node 1 Sequence failure\n$"}))
+      << tick;
+  for (const char* wrong : {"failure --ticks=0", "failure --ticks=1 --ticks=2"}) {
+    EXPECT_EQ(poseidon(wrong).second, "poseidon: failure takes one --ticks=<number>, from 1\n");
+  }
+}
+
+TEST_F(CliTest, LooksBackAtADecoratorAnEditAndAFault) {
+  await("state", "idle");
+  core.reset();
+  setenv("POSEIDON_TREES", CLI_DIR "/count", 1);
+  core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5", CLI_DIR "/count/plugins");
+  take();
+  done("start hold");
+  done("remove hold 3");
+  done("set hold 4 most=5");
+  await("state", "hold failed");
+  const auto held = [](const std::string& most) {
+    return "            n=7  \\(\\$count.first, [0-9.]+ s old\\)\n            most=" + most + "\n";
+  };
+  const std::string last =
+      "   0.0 s  the mission was edited\n"
+      "   0.0 s  fault at node 4 Hold: too many\n"
+      "   0.0 s  node 4 Hold failure\n" +
+      held("5") + "   0.0 s  node 1 Sequence failure\n$";
+  const std::string all = done("failure");
+  EXPECT_TRUE(std::regex_search(all, std::regex{" s  node 4 Hold running\n" + held("8")})) << all;
+  EXPECT_TRUE(std::regex_search(
+      all, std::regex{" s  the mission was edited\n +[0-9.]+ s  node 3 Count idle\n"}))
+      << all;
+  EXPECT_TRUE(std::regex_search(all, std::regex{last})) << all;
+  const std::string brief = done("failure --ticks=2");
+  EXPECT_TRUE(brief.contains("node 5 Count success")) << brief;
+  EXPECT_FALSE(brief.contains("node 2 Count")) << brief;
+}
+
+TEST_F(CliTest, LooksBackAtWhatANodeReadAndNotAtWhatALaterOneWrote) {
+  await("state", "idle");
+  core.reset();
+  setenv("POSEIDON_TREES", CLI_DIR "/count", 1);
+  core = std::make_unique<Core>("platform.yaml", CLI_DIR "/core.json5", CLI_DIR "/count/plugins");
+  take();
+  done("start over");
+  await("state", "over failed");
+  const std::string all = done("failure");
+  EXPECT_TRUE(
+      all.ends_with("   0.0 s  node 2 Set success\n"
+                    "            from=-1\n"
+                    "            to=-1  ($n)\n"
+                    "   0.0 s  node 4 Count failure\n"
+                    "            n=-1  ($n)\n"
+                    "   0.0 s  node 5 Set success\n"
+                    "            from=1\n"
+                    "            to=1  ($n)\n"
+                    "   0.0 s  node 3 Fallback success\n"
+                    "   0.0 s  node 6 Set success\n"
+                    "            from=?  ($n, which the node writes too)\n"
+                    "            to=1  ($n)\n"
+                    "   0.0 s  node 7 Count failure\n"
+                    "            n=0\n"
+                    "   0.0 s  node 1 Sequence failure\n"))
+      << all;
+}
+
 TEST_F(CliTest, InsertsOneRevisionOfASubtree) {
   take();
   const std::string trees = done("trees");

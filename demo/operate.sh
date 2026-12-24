@@ -134,6 +134,26 @@ cat stop.txt
 grep "$older running" stop.txt
 grep 'stopped' stop.txt
 
+# docs: guarded
+poseidon save /dev/stdin < "$POSEIDON/demo/guide/guarded.yaml"
+poseidon start guarded
+# docs: end guarded
+tries=0
+until poseidon state | grep '^guarded failed'; do
+  tries=$((tries + 1))
+  [ $tries -lt 20 ]  # or it ends here
+  sleep 1
+done
+{
+# docs: failure
+poseidon failure
+# docs: end failure
+} > failure.txt
+cat failure.txt
+grep 'node 2 PlatformReady failure' failure.txt
+grep -F 'reserve=1.0' failure.txt
+grep 'battery=0.*engineering.battery' failure.txt
+
 {
 # docs: kill
 poseidon start first

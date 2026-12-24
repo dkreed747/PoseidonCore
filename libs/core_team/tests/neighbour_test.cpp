@@ -103,6 +103,25 @@ TEST_F(NeighbourTest, IsLostAfterThreeSilentTurnsAndAtLeastThreeSeconds) {
   EXPECT_FALSE(robot.is_lost(3.4, kRadio));
 }
 
+TEST_F(NeighbourTest, ALinkThatLosesFramesIsLostWhenItsLossNoLongerExplainsTheSilence) {
+  const auto turns_until_lost = [](int every) {
+    Neighbour other;
+    double time = 0;
+    for (int frame = 0; frame < 600; frame += every) {
+      other.hear(time = frame * kSound.turn_s, kSound, static_cast<std::uint8_t>(frame));
+    }
+    int turns = 0;
+    while (!other.is_lost(time + (turns * kSound.turn_s), kSound)) {
+      ++turns;
+    }
+    return turns;
+  };
+  EXPECT_EQ(turns_until_lost(1), 4);
+  EXPECT_NEAR(turns_until_lost(2), 18, 2);
+  EXPECT_NEAR(turns_until_lost(4), 34, 1);
+  EXPECT_NEAR(turns_until_lost(20), 34, 1);
+}
+
 TEST_F(NeighbourTest, OnlySoManyFramesAreHeardInASecond) {
   int heard = 1;
   for (int frame = 1; frame <= 1000; ++frame) {

@@ -451,11 +451,13 @@ links:
 
 - The Core says whom it hears, `link rf: hears robot 3`, and who that is once it knows: `robot 3 is auv3,
   with the role scout`. After three silent turns, and at least 3 s, it says `link rf: no longer hears
-  robot 3`. That is no fault.
+  robot 3`. A link that loses frames gets more turns, 17 if it loses half and 34 at the most. That is no fault.
 - Each robot tells the others whom it hears and at what cost, and passes on what a neighbour
   may not have heard. So every Core has the same map of the team, and says by it how it reaches a robot: `robot 4
   is reached through robot 3`, `robot 4 is reached directly`, or `robot 4 is out of reach`. Each direction
   counts on its own: a robot can be reached by radio while it is heard by sound only, or through a third.
+  When this robot no longer hears robot 3 by radio, it reaches it by radio only as a last resort, at
+  a `latency_s` of 1350, until robot 3 says again that it still hears this one there.
   Values do not take these ways yet (#190).
 - Two robots with one number are named in the log, and nothing of either is read.
 - Links need the `state` folder. The Core counts its starts there, in the file `starts`, and by that count the
@@ -505,7 +507,7 @@ links:
 | `listen` | None | Where other robots reach this one: `tcp/<address>:<port>` or `udp/<address>:<port>`, a list. `0.0.0.0` is every network of the machine |
 | `connect` | None | The robots to connect to, a list. It needs this or `listen`. A `tcp/` one may have a name in place of the address |
 | `frame` | 1400 | The largest frame, bytes, 65536 at the most |
-| `every` | 0.5 | The time between two of its frames, 0.05 to 60 seconds. A robot counts as lost after three of the longest `every` on the link, so one that speaks seldom makes every loss slower to notice |
+| `every` | 0.5 | The time between two of its frames, 0.05 to 60 seconds. A robot counts as lost after three of the longest `every` on the link, more where frames are lost, so one that speaks seldom makes every loss slower to notice |
 
 - One of two robots has to connect to the other. All that connect to one robot find each other through
   it: of any two, one has to `listen`. So a robot also connects to addresses that others tell it.
