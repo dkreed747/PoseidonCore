@@ -113,7 +113,7 @@ class Engine final {
   bool edit(Tree tree);
   void stop();
   void set_fallback(Tree tree);
-  bool fall_back(Mission interrupted);
+  bool fall_back(Mission interrupted, std::string why);
   std::vector<std::string> required_telemetry_without_value(const Tree& tree);
   [[nodiscard]] std::vector<std::string> telemetry_waited_for() {
     return wants_telemetry_ ? required_telemetry_without_value(*tree_) : std::vector<std::string>{};
@@ -147,6 +147,7 @@ class Engine final {
     std::uint64_t ticked = 0;
     bool begun = false;
     bool unsaved = false;
+    bool broke = false;
   };
 
   struct Held {

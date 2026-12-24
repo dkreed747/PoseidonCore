@@ -813,9 +813,10 @@ message MissionChanged {
 // Why a mission failed. The Core fills it in, for every mission that fails.
 message MissionError {
   // The node that failed it: from the root down, always the last child that failed in the
-  // mission's last tick. Empty: no node did, and `message` says what.
-  string node = 1;     // its path
-  string type = 2;     // its type, or the subtree that it uses
+  // mission's last tick, but not below a node that threw. Empty: no node did, and `message`
+  // says what.
+  string node = 1;     // its path in the mission's tree, never in the fallback tree
+  string type = 2;     // its type
   string message = 3;  // the faults the node reported in that tick. Empty: it reported none
 }
 message ControlChanged {

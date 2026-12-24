@@ -167,11 +167,11 @@ msg::MissionChanged& Flight::note(msg::MissionState state, msg::MissionCause cau
   return changed;
 }
 
-void Flight::fail(const std::optional<Fault>& error) {
+void Flight::fail(const Fault& error) {
   msg::MissionError why;
-  why.set_message(error ? as_utf8(error->what) : "a restart of the Core interrupted it");
-  if (error && error->node) {
-    const Shown& node = shapes_[0].nodes.at(*error->node);
+  why.set_message(as_utf8(error.what));
+  if (error.node) {
+    const Shown& node = shapes_[0].nodes.at(*error.node);
     why.set_node(node.path);
     why.set_type(node.type);
   }
@@ -187,14 +187,14 @@ void Flight::note(const PhaseChanged& changed) {
     error_.reset();
     note(msg::MISSION_STATE_RUNNING, msg::MISSION_CAUSE_COMMAND);
   } else if (changed.to == Phase::Recovery) {
-    fail(changed.error);
+    fail(changed.error.value_or(Fault{}));
     note(msg::MISSION_STATE_FAILED, msg::MISSION_CAUSE_FALLBACK);
   } else if (changed.from == Phase::Mission && changed.cause == Cause::Command) {
     note(msg::MISSION_STATE_STOPPED, msg::MISSION_CAUSE_COMMAND);
   } else if (changed.from == Phase::Mission && changed.cause == Cause::Completed) {
     note(msg::MISSION_STATE_SUCCEEDED, msg::MISSION_CAUSE_COMPLETED);
   } else if (changed.from == Phase::Mission) {
-    fail(changed.error);
+    fail(changed.error.value_or(Fault{}));
   }
   if (changed.to != Phase::Idle) {
     told_ = changed.to == Phase::Recovery ? 1 : 0;

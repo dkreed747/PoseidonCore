@@ -273,6 +273,9 @@ msg::GetMissionStateReply mission(Cli& cli) {
 msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::string>& names) {
   auto reply = mission(cli);
   std::cout << line(reply.summary(), names) << '\n';
+  if (reply.has_error()) {
+    std::cout << "the mission failed" << text(reply.error()) << '\n';
+  }
   if (!reply.restart_note().empty()) {
     std::cout << reply.restart_note() << '\n';
   }
@@ -281,9 +284,6 @@ msg::GetMissionStateReply report(Cli& cli, const std::map<std::uint32_t, std::st
   }
   if (const msg::Summary& now = reply.summary(); !now.holder().empty()) {
     std::cout << in_control(now.holder(), now.lease()) << '\n';
-  }
-  if (reply.has_error()) {
-    std::cout << "the mission failed" << text(reply.error()) << '\n';
   }
   return reply;
 }

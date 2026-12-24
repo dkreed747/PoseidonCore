@@ -373,9 +373,9 @@ TEST_F(FlightTest, SaysWhyTheMissionFailed) {
   EXPECT_FALSE(told().has_error());
 
   engine.stop();
-  EXPECT_TRUE(engine.fall_back({.name = "lost", .restarts = 1}));
+  EXPECT_TRUE(engine.fall_back({.name = "lost", .restarts = 1}, "killed"));
   tick();
-  EXPECT_EQ(told().error().message(), "a restart of the Core interrupted it");
+  EXPECT_EQ(told().error().message(), "killed");
 }
 
 }  // namespace

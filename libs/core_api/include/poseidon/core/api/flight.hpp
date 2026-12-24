@@ -78,7 +78,7 @@ class Flight {
   void note(const Event& event);
   void note(const PhaseChanged& changed);
   msg::MissionChanged& note(msg::MissionState state, msg::MissionCause cause);
-  void fail(const std::optional<Fault>& error);
+  void fail(const Fault& error);
 
   std::array<Shape, 2> shapes_;
   Shape edited_;

@@ -1380,6 +1380,9 @@ struct RestartTest : ApiTest {
     return back;
   }
   std::string note() { return ask<msg::GetMissionStateReply>("execution/state").restart_note(); }
+  std::string reason() {
+    return ask<msg::GetMissionStateReply>("execution/state").error().message();
+  }
   static std::string recorded() {
     std::string line;
     std::getline(std::ifstream{kRecord}, line);
@@ -1470,10 +1473,13 @@ TEST_F(RestartTest, FliesTheFallbackTreeForAMissionWithLiveEdits) {
   EXPECT_EQ(note(),
             "a restart of the Core interrupted mission 'route': no saved revision is what flew, as "
             "after a live edit, and the fallback tree took over");
+  EXPECT_EQ(reason(), "a restart of the Core interrupted it");
   EXPECT_EQ(recorded(), "0 route fallback");
   EXPECT_TRUE(restart(*next_core).fallback_active());
   EXPECT_EQ(note(),
             "a restart of the Core interrupted mission 'route': the fallback tree took over");
+  EXPECT_EQ(reason(),
+            "it failed before the last restart of the Core, and why is not known any more");
   EXPECT_EQ(recorded(), "1 route fallback");
 }
 

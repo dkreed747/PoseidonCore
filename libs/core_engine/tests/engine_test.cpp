@@ -1552,19 +1552,19 @@ TEST_F(EngineTest, AFailedMissionHandsOverToTheFallbackTree) {
 }
 
 TEST_F(EngineTest, FliesTheFallbackTreeOnItsOwnWhenNothingRuns) {
-  EXPECT_FALSE(engine.fall_back({.name = "lost", .restarts = 1}));
+  EXPECT_FALSE(engine.fall_back({.name = "lost", .restarts = 1}, "killed"));
   engine.set_fallback(compiled(go_to(0.3)));
   start(go_to(5));
   EXPECT_EQ(tick(), Status::Running);
-  EXPECT_FALSE(engine.fall_back({.name = "lost", .restarts = 1}));
+  EXPECT_FALSE(engine.fall_back({.name = "lost", .restarts = 1}, "killed"));
   engine.stop();
-  EXPECT_TRUE(engine.fall_back({.name = "lost", .restarts = 1}));
+  EXPECT_TRUE(engine.fall_back({.name = "lost", .restarts = 1}, "killed"));
   EXPECT_EQ(run(), Status::Success);
   EXPECT_EQ(seen<PhaseChanged>().at(2).cause, Cause::Restart);
   EXPECT_FALSE(engine.active());
 
   engine.set_fallback(compiled(fixed("running")));
-  EXPECT_TRUE(engine.fall_back({.name = "lost", .restarts = 2, .hash = "three"}));
+  EXPECT_TRUE(engine.fall_back({.name = "lost", .restarts = 2, .hash = "three"}, "killed"));
   EXPECT_EQ(run(200), Status::Running);
   EXPECT_EQ(engine.mission(), (Mission{Phase::Recovery, "lost", 2, "three"}));
   start(go_to(5));
@@ -1666,7 +1666,7 @@ TEST_F(EngineTest, AMissionIsRefusedWhileItsFallbackTreeCannotBeMade) {
   EXPECT_EQ(tick(), Status::Running);
   engine.stop();
   try {
-    engine.fall_back({.name = "lost"});
+    engine.fall_back({.name = "lost"}, "killed");
     ADD_FAILURE();
   } catch (const std::runtime_error& error) {
     EXPECT_STREQ(error.what(),
@@ -1675,7 +1675,7 @@ TEST_F(EngineTest, AMissionIsRefusedWhileItsFallbackTreeCannotBeMade) {
   }
   EXPECT_EQ(engine.mission(), Mission{});
   broken = false;
-  EXPECT_TRUE(engine.fall_back({.name = "lost"}));
+  EXPECT_TRUE(engine.fall_back({.name = "lost"}, "killed"));
 }
 
 TEST_F(EngineTest, TheNodesOfATreeAreGoneOnceTheEngineIsIdle) {
@@ -1693,7 +1693,7 @@ TEST_F(EngineTest, TheNodesOfATreeAreGoneOnceTheEngineIsIdle) {
          return std::make_unique<Holder>(device);
        }});
   engine.set_fallback(compiled(node("Holder")));
-  EXPECT_TRUE(engine.fall_back({.name = "lost"}));
+  EXPECT_TRUE(engine.fall_back({.name = "lost"}, "killed"));
   EXPECT_EQ(tick(), Status::Running);
   EXPECT_THROW(start(go_to(5)), std::runtime_error);
   EXPECT_EQ(engine.mission().phase, Phase::Recovery);
@@ -1792,19 +1792,22 @@ TEST_F(EngineTest, AFailedMissionNamesTheLowestNodeThatFailed) {
   EXPECT_EQ(why(node("Sequence", {}, {fixed("success"), fixed("throw")})), "2 boom; fixed stopped");
   EXPECT_EQ(why(node("Clumsy", {{"runs", false}, {"breaks", true}})),
             "0 the real reason; dropped it");
+  EXPECT_EQ(
+      why(node("Sequence", {}, {fixed("success"), node("Frame", {{"throws", true}}, {fails})})),
+      "2 boom; frame stopped");
 
   start(go_to(0.1));
   EXPECT_EQ(run(), Status::Success);
   EXPECT_FALSE(seen<PhaseChanged>().back().error);
 
-  engine.set_fallback(compiled(node("Sequence", {}, {fixed("success"), fixed("throw")})));
+  engine.set_fallback(compiled(node("Clumsy", {{"runs", false}, {"breaks", true}})));
   events.clear();
-  start(fails);
+  start(fixed("throw"));
   EXPECT_EQ(tick(), Status::Failure);
   const std::vector<PhaseChanged> changes = seen<PhaseChanged>();
   ASSERT_EQ(changes.size(), 3);
-  EXPECT_EQ(changes[1].error.value_or(Fault{}).node, 0);
-  EXPECT_EQ(changes[2].error.value_or(Fault{}).node, 2);
+  EXPECT_EQ(changes[1].error.value_or(Fault{}).what, "boom; fixed stopped");
+  EXPECT_EQ(changes[2].error.value_or(Fault{}).what, "the real reason; dropped it");
 }
 
 TEST_F(EngineTest, AMissionPastItsTimeLimitIsStoppedAndHasFailed) {
@@ -2137,7 +2140,7 @@ TEST_F(ResumeTest, AStopEndsTheWaitForTelemetry) {
   platform.silent = true;
   Engine later{registry};
   later.set_fallback(compiled(go_to(5)));
-  EXPECT_TRUE(later.fall_back({.phase = Phase::Mission, .name = "x"}));
+  EXPECT_TRUE(later.fall_back({.phase = Phase::Mission, .name = "x"}, "killed"));
   EXPECT_EQ(later.tick(100), std::nullopt);
   EXPECT_TRUE(later.waits_for_telemetry());
   later.stop();
@@ -2156,7 +2159,7 @@ TEST_F(ResumeTest, TelemetryThatArrivesDuringATickEndsTheWaitAtTheNext) {
     return std::vector<team::Peer>{};
   });
   later.set_fallback(compiled(go_to(5)));
-  EXPECT_TRUE(later.fall_back({.phase = Phase::Mission, .name = "x"}));
+  EXPECT_TRUE(later.fall_back({.phase = Phase::Mission, .name = "x"}, "killed"));
   EXPECT_EQ(later.tick(100), std::nullopt);
   arrives = true;
   EXPECT_EQ(later.tick(100.1), std::nullopt);

@@ -326,12 +326,13 @@ std::vector<Engine::Live> Engine::make_fallback(const Tree& tree) {
   }
 }
 
-bool Engine::fall_back(Mission interrupted) {
+bool Engine::fall_back(Mission interrupted, std::string why) {
   if (active() || fallback_.nodes.empty()) {
     return false;
   }
   interrupted.phase = Phase::Recovery;
-  load(fallback_, make_fallback(fallback_), std::move(interrupted), Cause::Restart);
+  load(fallback_, make_fallback(fallback_), std::move(interrupted), Cause::Restart,
+       Fault{.node = {}, .what = std::move(why)});
   wants_telemetry_ = true;
   return true;
 }
@@ -582,10 +583,11 @@ Fault Engine::blame(std::size_t before) const {
     return live.status == Status::Failure && live.ticked == board_.tick();
   };
   std::size_t lowest = 0;
-  for (bool deeper = true; deeper;) {
+  for (bool deeper = !live_.front().broke; deeper;) {
     const auto last = std::ranges::find_last_if(tree_->nodes.at(lowest).children, failed);
     deeper = !last.empty();
     lowest = deeper ? last.front() : lowest;
+    deeper = deeper && !live_.at(lowest).broke;
   }
   Fault error{.node = lowest, .what = {}};
   for (const Event& event : events_ | std::views::drop(before)) {
@@ -618,11 +620,13 @@ Status Engine::tick_node(std::size_t index) {
     forget(index);
   }
   live.begun = true;
+  live.broke = false;
   Context ctx{*this, index};
   Status status = Status::Failure;
   try {
     status = live.node->tick(ctx);
   } catch (...) {
+    live.broke = true;
     ctx.report();
     ctx.stop(StopReason::Completed);
   }

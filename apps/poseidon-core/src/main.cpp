@@ -565,7 +565,9 @@ class Restart {
     }
     const std::string uncounted = counts(left) ? "" : kUncounted;
     try {
-      if (!engine_->fall_back(left)) {
+      if (!engine_->fall_back(left, why.empty() ? "it failed before the last restart of the Core, "
+                                                  "and why is not known any more"
+                                                : "a restart of the Core interrupted it")) {
         return stay_idle(left, before + "there is no fallback tree");
       }
     } catch (const std::exception& error) {

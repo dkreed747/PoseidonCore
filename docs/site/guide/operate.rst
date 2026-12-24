@@ -244,7 +244,13 @@ for more battery than there is:
    :start-after: # docs: guarded
    :end-before: # docs: end guarded
 
-``state`` soon says that it failed, and that the fallback tree is flying. Now look back:
+``state`` soon says that it failed, that the fallback tree is flying, and which node of the mission failed:
+
+.. code-block:: text
+
+   the mission failed: node 2 (PlatformReady)
+
+To see what its ports held, look back:
 
 .. literalinclude:: ../../../demo/operate.sh
    :language: sh
@@ -252,8 +258,7 @@ for more battery than there is:
    :end-before: # docs: end failure
 
 It prints every node that changed, with the seconds before the failure, and what its ports held at
-that moment. Look for the failure at 0.0 s that has ports. The ones without, such as a ``Sequence``, only
-pass it on:
+that moment. The node that ``state`` names is at 0.0 s. A ``Sequence`` above it only passes the failure on:
 
 .. code-block:: text
 
