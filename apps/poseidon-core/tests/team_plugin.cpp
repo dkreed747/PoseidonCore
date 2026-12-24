@@ -79,7 +79,7 @@ POSEIDON_PLUGIN(registry) {
   registry.add({.name = "tank",
                 .description = "Has a level of its own, and a valve.",
                 .telemetry = {poseidon::shared(
-                    poseidon::telemetry("example.level", poseidon::Type::Float, "", 1))},
+                    poseidon::telemetry("example.level", poseidon::Type::Float, "", 1), 1)},
                 .commands = {poseidon::command("example.valve", poseidon::Type::Float, "", 0.5)},
                 .make = [](poseidon::Ingest& ingest, const poseidon::Settings& settings) {
                   return std::make_unique<Tank>(ingest,

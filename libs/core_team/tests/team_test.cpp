@@ -55,7 +55,7 @@ struct TeamTest : testing::Test {
   void share_a_level() {
     registry.add(IoManifest{.name = "fake",
                             .description = "",
-                            .telemetry = {shared(telemetry("example.level", Type::Float, "", 5))},
+                            .telemetry = {shared(telemetry("example.level", Type::Float, ""), 5)},
                             .commands = {},
                             .make = [](Ingest& /*ingest*/, const Settings& /*settings*/) {
                               return std::make_unique<Io>();

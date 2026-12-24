@@ -27,7 +27,7 @@ Roster::Roster(const Registry& registry, const Self& self, Log log)
   for (const IoManifest& platform : registry.ios()) {
     for (const auto* keys : {&platform.telemetry, &platform.commands}) {
       for (const Key& key : *keys) {
-        if (!key.shared) {
+        if (!key.shared_max_age_s) {
           continue;
         }
         if (own_.size() == kMostShared) {
@@ -38,7 +38,7 @@ Roster::Roster(const Registry& registry, const Self& self, Log log)
                                   .name_hash = name_hash(key.name),
                                   .type_hash = short_type_hash(key.type),
                                   .weight = 1,
-                                  .max_age = code_limit(key.max_age_s)},
+                                  .max_age = code_limit(*key.shared_max_age_s)},
                         .content = {}});
       }
     }
@@ -109,7 +109,7 @@ std::vector<Roster::Candidate> Roster::values(double now) const {
                  .what = "its topics",
                  .place = kTopicsTopic});
   for (const Own& own : own_) {
-    if (own.content && now - own.written <= own.key.max_age_s) {
+    if (own.content && now - own.written <= own.key.shared_max_age_s) {
       all.push_back({.item = value(own.topic.number, own.sequence, now - own.written, *own.content),
                      .what = "'" + own.key.name + "'",
                      .place = own.topic.number});

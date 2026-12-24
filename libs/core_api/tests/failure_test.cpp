@@ -96,16 +96,16 @@ struct FailureTest : testing::Test {
     made.add<Above>("Above", "");
     made.add<Drive>("Drive", "");
     made.add<Note>("Note", "");
-    made.add(
-        IoManifest{.name = "vehicle",
-                   .description = "",
-                   .telemetry = {shared(telemetry("example.level", Type::Float, "charge", 0.15)),
-                                 telemetry("example.never", Type::String, "")},
-                   .commands = {command("example.speed", Type::Float, "", 0.5)},
-                   .make = [this](Ingest& its, const Settings& /*settings*/) {
-                     ingest = &its;
-                     return std::make_unique<BoardOfEveryTick>(boards);
-                   }});
+    made.add(IoManifest{
+        .name = "vehicle",
+        .description = "",
+        .telemetry = {shared(telemetry("example.level", Type::Float, "charge", 0.15), 0.15),
+                      telemetry("example.never", Type::String, "")},
+        .commands = {command("example.speed", Type::Float, "", 0.5)},
+        .make = [this](Ingest& its, const Settings& /*settings*/) {
+          ingest = &its;
+          return std::make_unique<BoardOfEveryTick>(boards);
+        }});
     return made;
   }
   [[nodiscard]] Tree mission(double limit = 50) const {

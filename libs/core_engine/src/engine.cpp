@@ -728,6 +728,7 @@ void Engine::follow_peers() {
       }
       Key key = board_.slot(board_.find(peer->key).value_or(0)).key;
       key.name = peer->name();
+      key.max_age_s = key.shared_max_age_s.value_or(key.max_age_s);
       next.emplace(*peer, Followed{.slot = Slot(std::move(key), Slot::Role::Telemetry)});
     }
   }

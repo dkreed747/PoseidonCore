@@ -79,7 +79,7 @@ that does adds it, `marine::platform() + marine::detector()`. Each has `.telemet
 | --- | --- | --- | --- |
 | `platform.spec` | marine.PlatformSpec | up | What the vehicle is and can do |
 | `nav.position` | marine.LocalPosition2D | up | Where the vehicle is |
-| `nav.geo_position` | marine.GeoPosition2D | up | The same place on the Earth. Shared with the other robots |
+| `nav.geo_position` | marine.GeoPosition2D | up | The same place on the Earth. Shared with the other robots, where it is good for 60 s |
 | `nav.depth` | float | up | How deep it is. UUV only |
 | `nav.altitude` | float | up | How high above the seabed. UUV only. An Io always declares it, and pushes nothing while it cannot tell, such as out of its sensor's range |
 | `nav.yaw` | float | up | Where the vehicle points, radians |
@@ -509,12 +509,14 @@ links:
   answer pings, and the link `zenoh` keeps its connections alive. Clients of the API still get their answers.
   True radio silence is the platform's job, as the emergency stop is.
 - Every frame has the robot's name and role, and each key its plugins mark as `shared` that is younger
-  than its max age, as many as fit. What does not fit goes in the next one. A key that fits in no frame
+  than its max age there, as many as fit. What does not fit goes in the next one. A key that fits in no frame
   is named once in the log, so a link with small frames carries little yet (#171).
 - Another robot reads such a key as `$peer.<role>.<key>`, if a plugin of its own shares a key of that name
   and type.
-- A shared key's max age counts on the other robot too. So it has to be longer than the time between two
-  frames of the slowest link that should do.
+- A shared key has a max age of its own for the other robots, the last number in
+  `shared(telemetry("nav.geo_position", ..., 1), 60)`. It has to be longer than the time between two values
+  over the slowest link that should do. The vehicle itself goes on by the key's own, here 1 s. A node reads
+  the true age, so it can ask for a younger value.
 - Links open in a Core that serves the API only. A headless flight leaves them closed, with
   `real_time` too.
 - `range` needs a `geo_origin` in the `sim` of every robot. One without it, or beside another platform

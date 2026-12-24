@@ -316,7 +316,7 @@ Registry make_registry(Platform& platform) {
   registry.add(IoManifest{.name = "fake",
                           .description = "",
                           .telemetry = {telemetry("example.pos", Type::Float, "metres", 0.25),
-                                        shared(telemetry("example.shared", Type::Float, "", 0.25))},
+                                        shared(telemetry("example.shared", Type::Float, ""), 0.25)},
                           .commands = {command("cmd.speed", Type::Float, "m/s", 0.25),
                                        command("cmd.depth", Type::Float, "metres", 0.25)},
                           .make = [&platform](Ingest& ingest, const Settings& /*settings*/) {
@@ -2247,7 +2247,7 @@ TEST_F(PeersTest, APortReadsTheNewestValueOfTheRobotsWithARole) {
   EXPECT_TRUE(faults().empty());
 }
 
-TEST_F(PeersTest, AValueAgesByItsOwnAgeAndThenReadsAsNothing) {
+TEST_F(PeersTest, AValueIsGoodForTheMaxAgeOfItsKeyOnOtherRobotsAndThenReadsAsNothing) {
   now = 100;
   scouts = {at(5, 0.2)};
   start(report());

@@ -2,6 +2,7 @@
 
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,15 +23,17 @@ struct Key {
   // How long a value stays in force after it was written. An older one reads as unset. A command
   // needs an end, or a tree that has stopped writing it would go on commanding.
   double max_age_s = std::numeric_limits<double>::infinity();
-  // Whether the other robots of the team get its values. A mission there reads the newest one of
-  // the robot with a role as `$peer.<role>.<name>`, where the Core has a shared key of that name
-  // too.
-  bool shared = false;
+  // Set by `shared`: the other robots of the team get its values, and there each stays in force for
+  // so long. A mission there reads the newest one of the robot with a role as
+  // `$peer.<role>.<name>`, where the Core has a shared key of that name too.
+  std::optional<double> shared_max_age_s = std::nullopt;
 };
 
-// The key, for the other robots too: `shared(telemetry("example.position", ...))`.
-inline Key shared(Key key) {
-  key.shared = true;
+// The key, for the other robots too: `shared(telemetry("example.position", ...), 60)`. The max age
+// is the one it has there, in seconds. It has to outlast the time between two frames of the slowest
+// link that should do, so it is mostly far longer than the key's own. A node reads the true age.
+inline Key shared(Key key, double max_age_s) {
+  key.shared_max_age_s = max_age_s;
   return key;
 }
 
