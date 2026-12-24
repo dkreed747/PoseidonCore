@@ -5,14 +5,18 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <stop_token>
@@ -20,6 +24,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "poseidon/registry.hpp"
 #include "uuv/platform.hpp"
@@ -124,6 +129,30 @@ class Socket {
   int fd_ = -1;
 };
 
+class Hearing {
+ public:
+  Hearing(std::string what, std::string advice)
+      : what_{std::move(what)}, advice_{std::move(advice)} {}
+
+  void heard(bool something) {
+    if (something) {
+      last_ = Clock::now();
+      if (std::exchange(lost_, false)) {
+        std::cerr << std::format("holoocean: {} is back\n", what_);
+      }
+    } else if (!lost_ && Clock::now() - last_ > kLost) {
+      lost_ = true;
+      std::cerr << std::format("holoocean: {}\n", advice_);
+    }
+  }
+
+ private:
+  std::string what_;
+  std::string advice_;
+  Clock::time_point last_ = Clock::now();
+  bool lost_ = false;
+};
+
 class HoloOcean final : public poseidon::Io {
  public:
   HoloOcean(poseidon::Ingest& ingest, const Address& address)
@@ -160,23 +189,15 @@ class HoloOcean final : public poseidon::Io {
   }
 
   void listen(const std::stop_token& stop) {
-    auto heard = Clock::now();
-    bool lost = false;
+    Hearing hearing{
+        vehicle_,
+        std::format(
+            "no telemetry of {0} from {1}. Is the bridge running there and of this adapter's "
+            "version, is {0} in its world file, does another Core fly it, do the plugins fit it? "
+            "The bridge says which.",
+            vehicle_, bridge_)};
     while (!stop.stop_requested()) {
-      if (publish(socket_.receive())) {
-        heard = Clock::now();
-        if (std::exchange(lost, false)) {
-          std::cerr << std::format("holoocean: {} is back\n", vehicle_);
-        }
-      } else if (!lost && Clock::now() - heard > kLost) {
-        lost = true;
-        std::cerr << std::format(
-            "holoocean: no telemetry of {0} from {1}. Is the bridge running there and of this "
-            "adapter's version, is {0} in its world file, does another Core fly it, do the plugins "
-            "fit it? "
-            "The bridge says which.\n",
-            vehicle_, bridge_);
-      }
+      hearing.heard(publish(socket_.receive()));
     }
   }
 
@@ -243,6 +264,122 @@ class HoloOcean final : public poseidon::Io {
   Socket socket_;
   std::jthread listener_;
 };
+
+std::string to_hex(std::span<const std::byte> frame) {
+  std::string text;
+  for (const std::byte each : frame) {
+    text += std::format("{:02x}", std::to_integer<unsigned>(each));
+  }
+  return text;
+}
+
+std::vector<std::byte> from_hex(std::string_view text) {
+  std::vector<std::byte> frame;
+  for (; text.size() >= 2; text.remove_prefix(2)) {
+    const std::string_view digits = text.substr(0, 2);
+    std::uint8_t each = 0;
+    if (std::from_chars(digits.begin(), digits.end(), each, 16).ptr != digits.end()) {
+      return {};
+    }
+    frame.push_back(std::byte{each});
+  }
+  return text.empty() ? frame : std::vector<std::byte>{};
+}
+
+class SoundLink final : public poseidon::Link {
+ public:
+  SoundLink(poseidon::Mesh& mesh, Address address)
+      : mesh_{&mesh},
+        address_{std::move(address)},
+        works_{[this](const std::stop_token& stop) { work(stop); }} {}
+
+  [[nodiscard]] poseidon::Capacity capacity() const override {
+    const std::scoped_lock lock{mutex_};
+    return capacity_;
+  }
+
+ private:
+  void work(const std::stop_token& stop) {
+    const std::string who = std::format("the modem of {}", address_.vehicle);
+    Hearing hearing{
+        who, std::format("{} does not answer from {}:{}. Is the bridge running there and of this "
+                         "adapter's version, does its world file have a 'modem' and this vehicle, "
+                         "does another Core use it? The bridge says which.",
+                         who, address_.host, address_.port)};
+    while (!stop.stop_requested()) {
+      try {
+        const Socket bridge{address_};
+        converse(bridge, hearing, stop);
+      } catch (const std::runtime_error&) {
+        hearing.heard(false);
+        std::this_thread::sleep_for(kPoll);
+      }
+    }
+  }
+
+  void converse(const Socket& bridge, Hearing& hearing, const std::stop_token& stop) {
+    const std::string greeting = std::format("{} {} modem", kWireVersion, address_.vehicle);
+    auto next_greeting = Clock::now();
+    while (!stop.stop_requested()) {
+      if (Clock::now() >= next_greeting) {
+        next_greeting = Clock::now() + kGreeting;
+        bridge.send(greeting);
+      }
+      std::istringstream text{bridge.receive()};
+      std::string wire;
+      std::string word;
+      text >> wire >> word;
+      hearing.heard(wire == kWireVersion && obey(word, text, bridge, greeting));
+    }
+  }
+
+  bool obey(std::string_view word, std::istringstream& text, const Socket& bridge,
+            std::string_view greeting) {
+    if (word == "modem") {
+      std::size_t frame = 0;
+      double turn_s = 0;
+      if (text >> frame >> turn_s && frame >= kLeastFrame && frame <= kMostFrame && turn_s > 0) {
+        const std::scoped_lock lock{mutex_};
+        capacity_.frame = frame;
+        capacity_.turn_s = turn_s;
+        return true;
+      }
+    } else if (word == "turn") {
+      std::uint64_t turn = 0;
+      if (text >> turn) {
+        const std::vector<std::byte> frame = mesh_->next_frame();
+        if (!frame.empty()) {
+          bridge.send(std::format("{} {} {}", greeting, turn, to_hex(frame)));
+        }
+        return true;
+      }
+    } else if (word == "heard") {
+      double air_s = 0;
+      std::string hex;
+      if (text >> air_s >> hex && air_s >= 0) {
+        {
+          const std::scoped_lock lock{mutex_};
+          capacity_.air_s = air_s;
+        }
+        if (const std::vector<std::byte> frame = from_hex(hex); !frame.empty()) {
+          mesh_->hear(frame);
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static constexpr std::chrono::milliseconds kGreeting{400};
+  static constexpr std::size_t kLeastFrame = 32;
+  static constexpr std::size_t kMostFrame = 200;
+
+  poseidon::Mesh* mesh_;
+  Address address_;
+  mutable std::mutex mutex_;
+  poseidon::Capacity capacity_{.frame = kLeastFrame, .turn_s = 10, .air_s = 3};
+  std::jthread works_;
+};
 }  // namespace
 
 POSEIDON_PLUGIN(registry) {
@@ -254,5 +391,18 @@ POSEIDON_PLUGIN(registry) {
       .commands = keys.commands,
       .make = [](poseidon::Ingest& ingest, const poseidon::Settings& settings) {
         return std::make_unique<HoloOcean>(ingest, address_from(settings));
+      }});
+  registry.add(poseidon::LinkManifest{
+      .name = "holoocean",
+      .description = "A sound modem in the HoloOcean simulator, through its bridge.",
+      .make = [](poseidon::Mesh& mesh, const poseidon::Settings& settings) {
+        if (settings.contains("geo_origin")) {
+          throw std::invalid_argument("holoocean: a link has no 'geo_origin'");
+        }
+        if (!settings.contains("vehicle")) {
+          throw std::invalid_argument(
+              "holoocean: a link needs 'vehicle', the one this Core drives");
+        }
+        return std::make_unique<SoundLink>(mesh, address_from(settings));
       }});
 }

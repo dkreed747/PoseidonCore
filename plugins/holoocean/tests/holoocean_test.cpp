@@ -8,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -15,11 +16,13 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "poseidon/core/engine/loader.hpp"
 #include "poseidon/registry.hpp"
@@ -279,5 +282,94 @@ TEST_F(SurfaceHoloOceanTest, TellsTheBridgeThatItKnowsNoDepth) {
   world.commanded = {{"autopilot.yaw", 1.5}, {"autopilot.speed", 1.0}, {"payload.enable", true}};
   adapter->send(world);
   EXPECT_EQ(bridge.receive(), "v4 auv1 1.5 1 - 1");
+}
+struct Robot : poseidon::Mesh {
+  std::vector<std::byte> next_frame() override {
+    const std::scoped_lock lock{mutex};
+    return next;
+  }
+  void hear(std::span<const std::byte> frame) override {
+    const std::scoped_lock lock{mutex};
+    heard.emplace_back(frame.begin(), frame.end());
+    air_s.push_back(link->capacity().air_s);
+    arrived.notify_all();
+  }
+  std::mutex mutex;
+  std::condition_variable arrived;
+  std::vector<std::byte> next;
+  std::vector<std::vector<std::byte>> heard;
+  std::vector<double> air_s;
+  poseidon::Link* link = nullptr;
+};
+
+struct SoundTest : HoloOceanTest {
+  std::unique_ptr<poseidon::Link> join(Settings settings) {
+    settings["vehicle"] = "auv2";
+    return registry.links().front().make(robot, settings);
+  }
+  std::string receive_after(std::string_view other) {
+    std::string text{other};
+    while (text == other) {
+      text = bridge.receive();
+    }
+    return text;
+  }
+  static constexpr std::string_view kGreeting{"v4 auv2 modem"};
+  Robot robot;
+};
+
+TEST_F(SoundTest, SpeaksOnlyInItsTurnAndHandsOnWhatItHears) {
+  const auto link = join(bridge.settings());
+  EXPECT_EQ(link->capacity().frame, 32);
+  robot.link = link.get();
+  EXPECT_EQ(bridge.receive(), kGreeting);
+  EXPECT_EQ(bridge.receive(), kGreeting);
+  bridge.reply("v4 modem 64 12.5");
+  bridge.reply("v4 turn 7");
+  for (int greeted = 0; greeted < 3; ++greeted) {
+    EXPECT_EQ(bridge.receive(), kGreeting) << "a silent robot sends nothing";
+  }
+  EXPECT_EQ(link->capacity().frame, 64);
+  EXPECT_EQ(link->capacity().turn_s, 12.5);
+  {
+    const std::scoped_lock lock{robot.mutex};
+    robot.next = {std::byte{0}, std::byte{0x0a}, std::byte{0xff}};
+  }
+  bridge.reply("v4 turn 8");
+  EXPECT_EQ(receive_after(kGreeting), "v4 auv2 modem 8 000aff");
+  for (const std::string_view bad :
+       {"v3 heard 1 00", "v4 heard 1 0", "v4 heard 1 0g", "v4 heard 1", "v4 heard -1 00",
+        "v4 modem 9 1", "v4 modem 201 1", "v4 modem 64 0", "v4 turn", "v4", ""}) {
+    bridge.reply(bad);
+  }
+  bridge.reply("v4 heard 2.75 00ff1b");
+  std::unique_lock lock{robot.mutex};
+  ASSERT_TRUE(robot.arrived.wait_for(lock, std::chrono::seconds{5},
+                                     [this] { return !robot.heard.empty(); }));
+  EXPECT_EQ(
+      robot.heard,
+      (std::vector<std::vector<std::byte>>{{std::byte{0}, std::byte{0xff}, std::byte{0x1b}}}));
+  EXPECT_EQ(robot.air_s, std::vector{2.75});
+  EXPECT_EQ(link->capacity().frame, 64);
+}
+
+TEST_F(SoundTest, SaysOnceThatNoModemAnswersAndTriesAgain) {
+  for (const Settings& settings : {bridge.settings(), Settings{{"host", "no.such.host.invalid"}}}) {
+    testing::internal::CaptureStderr();
+    {
+      const auto link = join(settings);
+      std::this_thread::sleep_for(std::chrono::milliseconds{1500});
+    }
+    const std::string said = testing::internal::GetCapturedStderr();
+    EXPECT_NE(said.find("the modem of auv2 does not answer from"), std::string::npos) << said;
+    EXPECT_EQ(said.find("does not answer"), said.rfind("does not answer"));
+  }
+}
+
+TEST_F(SoundTest, RefusesASettingThatIsNotOfALinkAndNoVehicle) {
+  EXPECT_THROW(join({{"geo_origin", GeoPosition2D{.latitude = 60, .longitude = 5}}}),
+               std::invalid_argument);
+  EXPECT_THROW(join({{"rate", 100.0}}), std::invalid_argument);
+  EXPECT_THROW(registry.links().front().make(robot, bridge.settings()), std::invalid_argument);
 }
 }  // namespace

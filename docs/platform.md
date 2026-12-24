@@ -652,6 +652,11 @@ links:
 - Nothing is encrypted. Who reaches the port once can speak as any robot, and can silence one until it
   starts again. Use it on a network you trust.
 
+#### Robots in HoloOcean
+
+The type `holoocean` of `plugins/holoocean`, not in the image, joins the vehicles of one HoloOcean world by
+sound. Its settings and what a frame has room for: `plugins/holoocean/README.md`.
+
 To write one: `docs/site/guide/link.rst`.
 
 ## Plugging in another platform

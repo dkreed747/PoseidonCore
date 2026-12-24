@@ -12,6 +12,7 @@ import socket
 import sys
 import threading
 
+from modem import LEAST_FRAME, MOST_FRAME, SENSOR, Modems
 from target import LEG_SECONDS, Target
 from vehicle import KINDS, Setpoints, State
 
@@ -23,13 +24,16 @@ BATTERY = ("battery", "battery_wh", *LOADS)
 PLATFORM = (*BATTERY, "detector_range")
 TARGET = "target"
 TARGET_SETTINGS = ("center", "radius", "start", "speed", "seed")
+MODEM = "modem"
+MODEM_SETTINGS = ("frame", "rate", "range")
 
 
 class Link:
     """The UDP side: setpoints in, the vehicle's state back to the Core that sent them."""
 
-    def __init__(self, vehicles, port, host="127.0.0.1"):
+    def __init__(self, vehicles, port, host="127.0.0.1", modem=None):
         self.vehicles = vehicles
+        self.modems = None if modem is None else Modems(vehicles, self.answer, **modem)
         self.cores = {}
         self.refused = set()
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -46,18 +50,22 @@ class Link:
             except OSError:
                 continue
             try:
-                wire, name, yaw, speed, depth, payload = datagram.decode("ascii").split()
+                words = datagram.decode("ascii").split()
+                if words[2:3] == [MODEM]:
+                    self.receive_sound(core, *words)
+                    continue
+                wire, name, yaw, speed, depth, payload = words
                 if wire != WIRE_VERSION:
                     raise ValueError(wire)
                 dives = depth != "-"
                 setpoints = Setpoints(float(yaw), float(speed), float(depth) if dives else 0.0,
                                       payload == "1")
-            except ValueError:
+            except (TypeError, ValueError):
                 self.refuse(core, "not a command. Are the bridge and the Core's adapter of one version?")
                 continue
             vehicle = self.vehicles.get(name)
             if vehicle is None:
-                self.refuse(core, f"no vehicle {name!r} here, only {', '.join(self.vehicles)}")
+                self.refuse(core, self.unknown(name))
             elif dives and not vehicle.DIVES:
                 self.refuse(core, f"{name} is a {type(vehicle).__name__}, which has no depth. Its "
                                   "Core needs 'core: { plugins: surface }' in its platform file "
@@ -72,6 +80,28 @@ class Link:
                 vehicle.command(setpoints)
             else:
                 self.refuse(core, f"{name} follows another Core, at {self.cores[name]}")
+
+    def receive_sound(self, core, wire, name, _, turn="0", frame=""):
+        if wire != WIRE_VERSION:
+            raise ValueError(wire)
+        turn, frame = int(turn), bytes.fromhex(frame)
+        if self.modems is None:
+            why = f"it links {name} by sound, and this world file has no '{MODEM}'"
+        elif name not in self.vehicles:
+            why = self.unknown(name)
+        elif frame:
+            why = self.modems.speak(name, core, turn, frame)
+        else:
+            why = self.modems.greet(name, core)
+        if why:
+            self.refuse(core, why)
+
+    def unknown(self, name):
+        return f"no vehicle {name!r} here, only {', '.join(self.vehicles)}"
+
+    def answer(self, text, core):
+        with contextlib.suppress(OSError):
+            self.socket.sendto(f"{WIRE_VERSION} {text}".encode("ascii"), core)
 
     def refuse(self, core, why):
         """Says so once for each sender and reason, and no more at all after a hundred."""
@@ -88,14 +118,13 @@ class Link:
             course = math.atan2(target.v_east, target.v_north) % math.tau
             contact = (f"1 {target.north:.3f} {target.east:.3f} {course:.6f} "
                        f"{math.hypot(target.v_north, target.v_east):.3f}")
-        text = (f"{WIRE_VERSION} {state.north:.3f} {state.east:.3f} {state.depth:.3f} "
+        text = (f"{state.north:.3f} {state.east:.3f} {state.depth:.3f} "
                 f"{state.yaw:.6f} "
                 f"{math.hypot(state.v_north, state.v_east):.3f} {vehicle.engaged:d} "
                 f"{vehicle.battery:.6f} {vehicle.payload:d} {vehicle.connected:d} "
                 f"{vehicle.MIN_SPEED} {vehicle.MAX_SPEED} {vehicle.YAW_RATE} "
                 f"{vehicle.current[0]} {vehicle.current[1]} {contact}")
-        with contextlib.suppress(OSError):
-            self.socket.sendto(text.encode("ascii"), self.cores[name])
+        self.answer(text, self.cores[name])
 
 
 def check(world):
@@ -110,9 +139,9 @@ def check(world):
                 and all(type(each) in (int, float) and math.isfinite(each) for each in value))
 
     needed = {"world", "port", "origin", "vehicles"}
-    need(isinstance(world, dict) and needed <= world.keys() <= needed | {"current", TARGET},
-         "needs 'world', 'port', 'origin' and 'vehicles', and may have 'current' and 'target', "
-         "only these")
+    need(isinstance(world, dict) and needed <= world.keys() <= needed | {"current", TARGET, MODEM},
+         "needs 'world', 'port', 'origin' and 'vehicles', and may have 'current', 'target' and "
+         "'modem', only these")
     current = world.get("current", [0, 0])
     need(numbers(current, 2), "'current' must be [north, east]")
     need(isinstance(world["world"], str), "'world' must be a name")
@@ -141,6 +170,17 @@ def check(world):
         for load in LOADS:
             need(settings.get(load, 0) >= 0, f"{name}: '{load}' must not be negative")
         need(settings.get("detector_range", 1) > 0, f"{name}: 'detector_range' must be more than 0")
+    if MODEM in world:
+        modem = world[MODEM]
+        need(isinstance(modem, dict) and modem.keys() <= {*MODEM_SETTINGS},
+             "'modem' may have 'frame', 'rate' and 'range', only these")
+        need(len(world["vehicles"]) > 1, "a 'modem' needs a second vehicle to talk to")
+        need(numbers([*modem.values()], len(modem)), "modem: every setting must be a number")
+        frame = modem.get("frame", LEAST_FRAME)
+        need(type(frame) is int and LEAST_FRAME <= frame <= MOST_FRAME,
+             f"modem: 'frame' must be a whole number of bytes, {LEAST_FRAME} to {MOST_FRAME}")
+        need(modem.get("rate", 1) >= 1, "modem: 'rate' must be at least 1 bit/s")
+        need(modem.get("range", 1) > 0, "modem: 'range' must be more than 0")
     detects = any("detector_range" in settings for settings in world["vehicles"].values())
     need(TARGET in world or not detects, "a 'detector_range' needs a 'target' to detect")
     if TARGET not in world:
@@ -182,6 +222,8 @@ def scenario_of(world):
     agents = dict(world["vehicles"])
     if TARGET in world:
         agents[TARGET] = {"kind": "SurfaceVessel", "start": [*Target(**world[TARGET]).start, 0]}
+    beacons = {name: [{"sensor_type": SENSOR, "configuration": {"id": number}}]
+               for number, name in enumerate(world["vehicles"]) if MODEM in world}
     return {
         "name": "poseidon",
         "package_name": "Ocean",
@@ -197,7 +239,7 @@ def scenario_of(world):
                 "location": [origin[0] + vehicle["start"][0], origin[1] - vehicle["start"][1],
                              -vehicle["start"][2]],
                 "rotation": [0, 0, -math.degrees(vehicle.get("yaw", 0))],
-                "sensors": [{"sensor_type": "DynamicsSensor"}],
+                "sensors": [{"sensor_type": "DynamicsSensor"}, *beacons.get(name, [])],
             }
             for name, vehicle in agents.items()
         ],
@@ -226,12 +268,14 @@ def run(env, world, link, track=None):
     for tick in itertools.count():
         link.receive()
         contact = None
+        states = {}
         for name, vehicle in agents.items():
             sensors = full[name] if len(agents) > 1 else full
             state = state_of(sensors["DynamicsSensor"], world["origin"])
             if not all(map(math.isfinite, dataclasses.astuple(state))):
                 env.act(name, list(vehicle.OFF))
                 continue
+            states[name] = state
             env.act(name, vehicle.update(state, 1 / TICKS))
             north, east, up = vehicle.felt(state)
             env.set_ocean_currents(name, [north, -east, up])
@@ -242,6 +286,8 @@ def run(env, world, link, track=None):
             if track and tick % TICKS == 0:
                 print(tick // TICKS, name, f"{state.north:.2f}", f"{state.east:.2f}",
                       f"{state.depth:.2f}", sep=",", file=track, flush=True)
+        if link.modems:
+            link.modems.update(env, 1 / TICKS, full, states)
         full = env.tick()
 
 
@@ -269,11 +315,13 @@ def main():
         print("time,vehicle,north,east,depth", file=track)
     import holoocean
 
-    link = Link(vehicles_of(world), world["port"])
+    link = Link(vehicles_of(world), world["port"], modem=world.get(MODEM))
     with holoocean.make(scenario_cfg=scenario_of(world),
                         show_viewport=not options.headless) as env:
         print(f"{', '.join(link.vehicles)} in {world['world']}, port {world['port']}. Type `stop` "
               "here to stop them all for good, or `stop <vehicle>`", flush=True)
+        if link.modems:
+            print(f"modem: each vehicle speaks every {link.modems.turn_s:.1f} s", flush=True)
         threading.Thread(target=listen, args=(link.vehicles, sys.stdin or ()), daemon=True).start()
         run(env, world, link, track)
 
