@@ -257,6 +257,7 @@ team::MissionState state_of(Phase phase) {
 void share(Team& links, const Engine& engine, std::uint8_t holder,
            const std::vector<Event>& happened) {
   links.tell_role(engine.role());
+  links.tell_reads(engine.keys_read_of_peers());
   links.tell_mission(state_of(engine.mission().phase));
   links.tell_holder(holder);
   for (const Event& event : happened) {

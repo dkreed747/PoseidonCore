@@ -178,6 +178,10 @@ What `successes` does to a `Parallel` of three children:
   `PeersTest.APortReadsTheNewestValueOfTheRobotsWithARole`,
   `PeersTest.AValueIsGoodForTheMaxAgeOfItsKeyOnOtherRobotsAndThenReadsAsNothing`,
   `PeersTest.AValueIsGoneWithTheRoleOfItsRobot`
+- A shared key is sent while a robot that hears this one reads it, in the mission it flies or in the fallback
+  tree that may follow. A robot that has not said yet what it reads gets every key.
+  `TwoThatHearEachOther.*`,
+  `PeersTest.TheKeysReadOfPeersAreThoseOfTheMissionAndOfTheFallbackTreeThatMayFollow`
 - A port that needs a value and has none of another robot fails its node without a fault: to be out of
   reach is a normal case. A `Fallback` above it goes on with its next child. If the mission fails in
   that same tick, one fault says what was missing.

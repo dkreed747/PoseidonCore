@@ -128,6 +128,7 @@ class Engine final {
   [[nodiscard]] std::string role() const {
     return mission_.phase == Phase::Mission ? tree_->role : "";
   }
+  [[nodiscard]] std::set<std::string> keys_read_of_peers() const;
   [[nodiscard]] std::optional<double> silent_until() const;
   [[nodiscard]] bool active() const { return mission_.phase != Phase::Idle; }
 

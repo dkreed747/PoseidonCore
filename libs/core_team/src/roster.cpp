@@ -51,6 +51,17 @@ void Roster::set_role(const std::string& role) {
   }
 }
 
+void Roster::set_reads(const std::set<std::string>& keys) {
+  bool is_other = false;
+  for (Own& own : own_) {
+    const bool is_read = keys.contains(own.key.name);
+    is_other = std::exchange(own.topic.is_read, is_read) != is_read || is_other;
+  }
+  if (is_other) {
+    ++lists_of_topics_;
+  }
+}
+
 void Roster::set_mission(MissionState state, double now) { graph_.set_mission(state, now); }
 
 void Roster::set_holder(std::uint8_t number, double now) { graph_.set_holder(number, now); }
@@ -105,17 +116,31 @@ std::vector<Roster::Candidate> Roster::values(double now) const {
       {.item = value(kWhoTopic, roles_, 0, encode(who_)), .what = "its name", .place = kWhoTopic}};
   std::vector<Topic> topics;
   std::ranges::transform(own_, std::back_inserter(topics), &Own::topic);
-  all.push_back({.item = value(kTopicsTopic, 0, 0, encode(topics)),
+  all.push_back({.item = value(kTopicsTopic, lists_of_topics_, 0, encode(topics)),
                  .what = "its topics",
                  .place = kTopicsTopic});
-  for (const Own& own : own_) {
-    if (own.content && now - own.written <= own.key.shared_max_age_s) {
+  for (std::size_t place = 0; place < own_.size(); ++place) {
+    const Own& own = own_.at(place);
+    if (own.content && now - own.written <= own.key.shared_max_age_s &&
+        is_read_by_a_neighbour(place)) {
       all.push_back({.item = value(own.topic.number, own.sequence, now - own.written, *own.content),
                      .what = "'" + own.key.name + "'",
                      .place = own.topic.number});
     }
   }
   return all;
+}
+
+bool Roster::is_read_by_a_neighbour(std::size_t own) const {
+  return std::ranges::any_of(graph_.ways() | std::views::keys, [&](std::uint8_t number) {
+    const Beacon* told = graph_.told_by(number);
+    if (told == nullptr || !told->hears.contains(number_)) {
+      return false;
+    }
+    const auto robot = robots_.find(number);
+    const bool has_said_what_it_reads = robot != robots_.end() && robot->second.topics_run;
+    return !has_said_what_it_reads || robot->second.reads.contains(own);
+  });
 }
 
 std::uint8_t Roster::fill(Space& space, std::vector<Candidate> all, std::uint8_t first) {
@@ -150,7 +175,7 @@ std::optional<std::vector<Item>> Roster::next_items(double now, OwnLink link, st
       return std::nullopt;
     }
     fill(space, beacons({graph_.own(now)}), 0);
-    turn.next_value = fill(space, values(now), turn.next_value);
+    turn.next_value = fill(space, values(now), kTopicsTopic);
     return std::move(space.items);
   }
   const bool beacons_lead = turn.frame % kBeaconsLeadOneIn == 0;
@@ -373,6 +398,7 @@ bool Roster::is_from(std::uint8_t number, Robot& robot, std::uint32_t check, con
 
 void Roster::match(const ValueId& whose, Robot& robot, const std::vector<Topic>& topics) {
   std::map<std::uint8_t, std::size_t> found;
+  robot.reads.clear();
   for (const Topic& topic : topics) {
     for (std::size_t own = 0; own < own_.size(); ++own) {
       if (own_.at(own).topic.name_hash != topic.name_hash) {
@@ -380,6 +406,9 @@ void Roster::match(const ValueId& whose, Robot& robot, const std::vector<Topic>&
       }
       if (own_.at(own).topic.type_hash == topic.type_hash) {
         found.emplace(topic.number, own);
+        if (topic.is_read) {
+          robot.reads.insert(own);
+        }
       } else {
         say_once(std::format("robot {} has another type for '{}', so its values are not read",
                              whose.source, own_.at(own).key.name));

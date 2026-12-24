@@ -37,10 +37,13 @@
 //            0x40  the last word of a robot that goes silent
 //            0x3f  0 not said, 1 idle, 2 running, 3 recovering
 //   silence  how long it lasts at most: code_silence
+//   topics   for each: number 1, name hash 4, type hash 2, worth 1, max age 1: code_limit
+//   worth    0x80  a tree of the source reads this key of other robots
+//            0x7f  weight
 // clang-format on
 namespace poseidon::team {
 
-inline constexpr std::uint8_t kVersion = 3;
+inline constexpr std::uint8_t kVersion = 4;
 inline constexpr std::uint8_t kHops = 8;        // the most links an item crosses
 inline constexpr std::size_t kLeastFrame = 32;  // the smallest a link may have, bytes
 inline constexpr std::size_t kMostFrame = 65'536;
@@ -169,6 +172,7 @@ struct Topic {
   std::uint8_t number = 0;
   std::uint32_t name_hash = 0;
   std::uint16_t type_hash = 0;
+  bool is_read = false;
   std::uint8_t weight = 0;
   std::uint8_t max_age = 0;
   bool operator==(const Topic&) const = default;
