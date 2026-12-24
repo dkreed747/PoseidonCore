@@ -1,4 +1,8 @@
 import {
+  type NodeDefinition,
+  NodeKind,
+  type NodeManifest,
+  NodeStatus,
   type TypeDescriptor,
   TypeKind,
   type TypeRef,
@@ -6,6 +10,7 @@ import {
 } from "./generated/poseidon/triton/v1/triton_pb";
 
 export type Types = Map<string, TypeDescriptor>;
+export type Manifests = ReadonlyMap<string, NodeManifest>;
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
@@ -38,4 +43,21 @@ export function toText(value: Value | undefined, type: TypeRef | undefined, type
     default:
       return String(kind.value);
   }
+}
+
+export const kindWord = (kind?: NodeKind) => (kind ? (NodeKind[kind]?.toLowerCase() ?? `kind ${kind}`) : "");
+
+export const statusWord = (status?: NodeStatus) =>
+  status === undefined ? "" : (NodeStatus[status]?.toLowerCase() ?? `status ${status}`);
+
+export const bareName = (type: string) => type.split("@")[0]!;
+
+export function portsText({ type, ports }: NodeDefinition, manifests: Manifests, types: Types) {
+  const specs = manifests.get(bareName(type))?.ports ?? [];
+  return ports
+    .map(({ port, to }) => {
+      if (to.case === "key") return `${port}: $${to.value}`;
+      return `${port}: ${toText(to.value, specs.find(({ name }) => name === port)?.type, types)}`;
+    })
+    .join("\n");
 }

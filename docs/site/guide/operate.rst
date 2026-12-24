@@ -33,9 +33,11 @@ shares a name shares control. Now see who answers:
    :start-after: # docs: cores
    :end-before: # docs: end cores
 
-It prints the Core's name, ``auv1``, its ID and its version. To see it in a browser too, with every value
-and a button that stops it, run ``docker compose -f "$POSEIDON/deploy/compose.yaml" up --detach poseidon-c2``
-and open http://localhost:8600.
+It prints the Core's name, ``auv1``, its ID and its version. To see it in a browser too, with the live tree, every
+value and a button that stops it, run ``docker compose -f "$POSEIDON/deploy/compose.yaml" up --detach poseidon-c2``
+and open http://localhost:8600. In a large tree the view follows what runs, until you move it: drag it, or zoom with
+Ctrl and the wheel. A click on a behavior under "Running now" goes there, and the view follows again. Rest the pointer
+on a node to see its ports.
 
 Only who holds control of a Core saves, starts and changes missions, so take it:
 

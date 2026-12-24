@@ -24,6 +24,15 @@ const readWaitsSeconds = 5;
 const stationAnswersWithinMs = 10_000;
 let turn = 0;
 
+export class Refused extends Error {
+  constructor(
+    readonly code: ResultCode,
+    message: string,
+  ) {
+    super(message || ResultCode[code]);
+  }
+}
+
 const inTurn = <T>(read: () => Promise<T>) => navigator.locks.request(`read ${turn++ % readsAtOnce}`, read);
 
 async function post(path: string, body: Uint8Array, waitSeconds: number) {
@@ -64,7 +73,7 @@ export async function send<Request extends DescMessage, Reply extends DescMessag
     throw new Error("the reply cannot be read");
   }
   if (answer.header && answer.header.code !== ResultCode.OK) {
-    throw new Error(answer.header.message || ResultCode[answer.header.code]);
+    throw new Refused(answer.header.code, answer.header.message);
   }
   return answer;
 }
