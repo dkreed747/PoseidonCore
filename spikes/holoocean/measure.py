@@ -30,7 +30,7 @@ LIMIT = 600  # seconds, the longest a case may take
 WINDOWS = sys.platform == "win32"
 
 LOADS = ["load-4-window", "load-4-headless", "load-8-window"]
-CASES = [*LOADS, "torpedo", "vessel", "beacons"]
+CASES = [*LOADS, "torpedo", "vessel", "beacons", "currents"]
 QUICK = ["load-4-window", "torpedo", "vessel", "beacons"]
 
 
@@ -354,6 +354,37 @@ def measure_beacons(save, quick):
         attempt(save, "one more after that", lambda: exchange([("usv", "uuv", "OWAY", "c")], 2))
 
 
+def measure_currents(save, quick):
+    """How hard a current pushes each vehicle, up to what would make it drift as real water does.
+    Every run starts at rest, with no thrust but where it says so."""
+    with open_world([agent("uuv", "TorpedoAUV", [0, 0, -DEEP]),
+                     agent("usv", "SurfaceVessel", [0, 50, 0])]) as env:
+        pilots = {"uuv": Pilot(env, "uuv"), "usv": Pilot(env, "usv")}
+
+        def push(name, current, thrust=0):
+            pilot = pilots[name]
+            pilot.place(-DEEP if name == "uuv" else -0.05)  # the vessel's measured waterline
+            env.set_ocean_currents(name, current)
+            action = [0, 0, 0, 0, thrust] if name == "uuv" else [thrust] * 2
+            try:
+                return samples(pilot.fly(3 if quick else 15, lambda body, last: action))
+            finally:
+                env.set_ocean_currents(name, [0, 0, 0])
+
+        for speed in [5] if quick else [2.5, 5, 7.5, 10, 15]:
+            for name, side, current in (("uuv", "ahead", [-speed, 0, 0]),
+                                        ("uuv", "abeam", [0, speed, 0]),
+                                        ("uuv", "below", [0, 0, speed]),
+                                        ("usv", "ahead", [-speed, 0, 0]),
+                                        ("usv", "abeam", [0, speed, 0])):
+                attempt(save, f"{name}, {speed} m/s from {side}",
+                        lambda n=name, c=current: push(n, c))
+        # Under way with the fins centred: does it turn or pitch?
+        for speed in [5] if quick else [5, 10]:
+            attempt(save, f"uuv, {speed} m/s from abeam, thrust 50",
+                    lambda c=speed: push("uuv", [0, c, 0], 50))
+
+
 def client_source(*parts):
     """HoloOcean's own Python for these classes: its limits and constants, for the autopilots."""
     return {kind.__name__: inspect.getsource(kind) for kind in {type(part) for part in parts}}
@@ -372,7 +403,7 @@ def run_case(name, quick, path):
             measure_load(save, quick, int(count), view == "window")
         else:
             {"torpedo": measure_torpedo, "vessel": measure_vessel,
-             "beacons": measure_beacons}[name](save, quick)
+             "beacons": measure_beacons, "currents": measure_currents}[name](save, quick)
     except Exception:
         save("failed", traceback.format_exc())
         raise
@@ -528,6 +559,15 @@ def report(versions, results):
                       for way in ("usv_to_uuv", "uuv_to_usv", "uuv_to_scout")]
         elif isinstance(r, dict) and "heard" in r:
             lines.append(f"- {key}: {told(r)}")
+
+    lines += ["", "**Stronger currents**: the last second's vx, vy, height gained, heading, pitch, roll",
+              ""]
+    for key, r in results.get("currents", {}).items():
+        if isinstance(r, list):
+            first, last = r[0], r[-1]
+            lines.append(f"- {key}: {last['vx']}, {last['vy']}, {last['z'] - first['z']:.2f} m in "
+                         f"{last['after'] - first['after']} s, {last['yaw']}, {last['pitch']}, "
+                         f"{last['roll']}")
 
     lines += ["", "**Failed**", ""]
     failures = [(f"{case}, {key}" if key != "failed" else case, value)
