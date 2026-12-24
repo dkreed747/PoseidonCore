@@ -782,7 +782,9 @@ TEST(Mission, AStartGivesItsInputsTheirValues) {
 
   const auto with_default = expand(leg, library, registry, {{"target", there}});
   ASSERT_TRUE(with_default.has_value()) << with_default.error().front();
-  EXPECT_TRUE(with_default->interface.empty());
+  ASSERT_EQ(with_default->interface.size(), 1);
+  EXPECT_TRUE(with_default->interface.front().fallback == Binding{Ref{"#done"}});
+  EXPECT_TRUE(with_default->keys.at("#done") == Type{Type::Bool});
   EXPECT_TRUE(compile(*with_default, registry).has_value());
   const NodeDef& first = with_default->root.children.at(0);
   EXPECT_TRUE(first.ports.at("target") == Binding{there});

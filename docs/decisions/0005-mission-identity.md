@@ -29,7 +29,7 @@ flowchart LR
 ## As built
 
 Hash, store, `library/save`, `library/get`, node IDs and paths, and the arguments of a start are
-built. So is the error of a mission that failed. A mission's outputs come next (#31). The revision of a live edit (row 8) is not kept yet. Every start compiles, so the catalog's hash of row 7 is not recorded: nothing would read it.
+built. So are the outputs of a mission that succeeded and the error of one that failed. The revision of a live edit (row 8) is not kept yet. Every start compiles, so the catalog's hash of row 7 is not recorded: nothing would read it.
 
 | # | Decision | Why |
 | --- | --- | --- |
@@ -59,6 +59,7 @@ built. So is the error of a mission that failed. A mission's outputs come next (
 | 33 | A restart goes on with the mission (#35), from three things in one write: the hash of the tree that flew, the arguments as they were given, and the progress (ADR 0014, row 16a). The inputs left out are not saved: the hash fixes their defaults. The arguments are fitted to the interface again, and one that does not fit is a reason not to go on. After an edit the hash would be that of the unsaved revision, which is on no disk yet (#293), so such a mission does not go on. The fallback tree has no arguments | An edit changes the hash and never the arguments, so neither write depends on the other |
 | 34 | A failed mission has one error, `MissionError`, that the Core fills in: the node, its type and a message. The cause stays beside it, in `MissionChanged`, and `execution/state` keeps the error until the next start | One answer for the CLI, a headless flight and a client that asks late. A mission gets an error of its own when one needs it |
 | 35 | The node is the lowest that failed: from the root down, always the last child that failed in that same tick. A `Timeout` that is over, or an `Inverter` whose child succeeded, is itself the lowest. Of a `Fallback` whose children all failed it is the last. A node that threw is the one, whatever its children did. None if the mission ran past its time limit | The one that said no, not what was running then. A failure that its parent had got over is not in the way, and neither is one below a node that broke, such as a `Retry` whose `times` is 0. The message is the faults which that node reported in that tick, mostly none |
+| 36 | A mission's output is a key of its own, `#found`, which the engine reads when the mission succeeds. They go out with `COMPLETED`, and `execution/state` keeps them until the next start. One that no node wrote is left out. So is one that takes them past 64 KiB together, which is a fault. A mission that fails gives none | It is `expected<outputs, error>`: one or the other. The mark `#` keeps the key apart from every key a file can name. A half-done result is not a result, and what a mission found on its way is for telemetry. Arguments have the same limit, and without one `execution/state` could grow past its largest reply |
 
 ## Tried and replaced
 

@@ -16,6 +16,8 @@
 namespace poseidon::api {
 namespace msg = triton::v1;
 
+inline constexpr std::size_t kMaxPortValues = 65600;
+
 struct Start {
   std::uint32_t library_id;
   std::uint32_t revision;
@@ -67,6 +69,7 @@ class Flight {
   };
   struct Shape {
     std::string role;
+    std::vector<Tree::Output> outputs;
     std::vector<Shown> nodes;
   };
   static Shape shape_of(const Tree& tree);
@@ -79,11 +82,13 @@ class Flight {
   void note(const PhaseChanged& changed);
   msg::MissionChanged& note(msg::MissionState state, msg::MissionCause cause);
   void fail(const Fault& error);
+  void complete(const Outputs& outputs);
 
   std::array<Shape, 2> shapes_;
   Shape edited_;
   std::size_t told_ = 0;
   msg::Summary summary_;
+  std::vector<msg::PortValue> outputs_;
   std::vector<msg::PortValue> arguments_;
   msg::ChangeEventBatch batch_;
   std::optional<msg::MissionError> error_;

@@ -35,6 +35,12 @@ class Compiler {
     if (!board_.open(def.keys)) {
       errors_.emplace_back("a private key has the name of a world key");
     }
+    for (const Port& port : def.interface) {
+      const auto* key = std::get_if<Ref>(&port.fallback);
+      if (const auto slot = key != nullptr ? board_.find(key->key) : std::nullopt; slot) {
+        tree_.outputs.push_back({.name = port.name, .type = port.type, .slot = *slot});
+      }
+    }
     add(def.root, "", 1);
     for (const std::size_t key : read_) {
       if (board_.slot(key).role == Slot::Role::Private && !written_.contains(key) &&

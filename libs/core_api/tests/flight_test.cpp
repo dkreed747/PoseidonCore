@@ -22,7 +22,11 @@ struct Leg : Action {
       throw std::runtime_error{"no leg"};
     }
   }
+  Out<std::int64_t> flown{this, "flown", "1 after a tick."};
+  Out<std::string> said{this, "said", "The text of its fault."};
   Status on_tick(TickContext& ctx) override {
+    flown.set(ctx, 1);
+    said.set(ctx, what);
     if (faulty) {
       ctx.fault(what);
     }
@@ -344,6 +348,56 @@ TEST_F(FlightTest, TellsOfAFailureThatNoFallbackTreeFollows) {
   EXPECT_EQ(batch.events(batch.events_size() - 1).mission().cause(), msg::MISSION_CAUSE_FAILED);
   EXPECT_EQ(flight.summary().state(), msg::MISSION_STATE_FAILED);
   EXPECT_FALSE(flight.summary().fallback_active());
+}
+
+TEST_F(FlightTest, GivesTheOutputsOfAMissionThatSucceeded) {
+  const auto told = [this] {
+    msg::GetMissionStateReply reply;
+    flight.show(reply);
+    return reply;
+  };
+  TreeDef def;
+  def.name = "count";
+  def.keys = {{"#legs", Type::Int}};
+  def.root.type = "Leg";
+  def.root.ports = {{"flown", Ref{"#legs"}}};
+  def.interface = {out("legs", Type::Int, "", Ref{"#legs"})};
+  flight.apply(engine,
+               api::Start{.library_id = 5, .revision = 1, .tree = compile(def, registry).value()},
+               "client");
+  tick();
+  EXPECT_EQ(told().outputs_size(), 0);
+  const auto batch = tick(Status::Success);
+  const msg::MissionChanged& ended = batch.events(batch.events_size() - 1).mission();
+  ASSERT_EQ(ended.outputs_size(), 1);
+  EXPECT_EQ(ended.outputs(0).port(), "legs");
+  EXPECT_EQ(ended.outputs(0).value().int_value(), 1);
+  EXPECT_EQ(told().outputs_size(), 1);
+  start(5);
+  tick();
+  EXPECT_EQ(told().outputs_size(), 0);
+}
+
+TEST_F(FlightTest, LeavesOutAnOutputThatIsTooLargeAndSaysSo) {
+  TreeDef def;
+  def.name = "tell";
+  def.keys = {{"#legs", Type::Int}, {"#said", Type::String}};
+  def.root.type = "Leg";
+  def.root.ports = {{"flown", Ref{"#legs"}}, {"said", Ref{"#said"}}};
+  def.interface = {out("said", Type::String, "", Ref{"#said"}),
+                   out("legs", Type::Int, "", Ref{"#legs"})};
+  Leg::what = std::string(70000, 'x');
+  flight.apply(engine,
+               api::Start{.library_id = 5, .revision = 1, .tree = compile(def, registry).value()},
+               "client");
+  const auto batch = tick(Status::Success);
+  msg::GetMissionStateReply reply;
+  flight.show(reply);
+  ASSERT_EQ(reply.outputs_size(), 1);
+  EXPECT_EQ(reply.outputs(0).port(), "legs");
+  EXPECT_TRUE(std::ranges::any_of(batch.events(), [](const msg::ChangeEvent& event) {
+    return event.fault().description().starts_with("output 'said' is left out: it takes ");
+  }));
 }
 
 TEST_F(FlightTest, SaysWhyTheMissionFailed) {

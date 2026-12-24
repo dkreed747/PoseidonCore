@@ -142,7 +142,8 @@ This mission searches, tags a vessel with it and comes home:
    :language: yaml
    :caption: demo/tag.yaml
 
-Fly it with ``MISSION=tag.yaml PLATFORM=tag-platform.yaml``.
+Fly it with ``MISSION=tag.yaml PLATFORM=tag-platform.yaml``. At its end it prints the vessel, its output
+``tagged``: :doc:`subtrees`.
 
 - ``TagContact`` keeps the last report and moves it on, so a gap in the reports does not end the chase. A
   ``ContactReported`` in front of it, asked in every tick, would.
