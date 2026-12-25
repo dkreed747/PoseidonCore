@@ -112,7 +112,8 @@ TEST(TritonRecord, HasNothingThatTheApiLost) {
   ASSERT_NE(record.peek(), std::ifstream::traits_type::eof()) << API_RECORD;
   EXPECT_EQ(gone_from(api, record), Lines{})
       << "A client that relies on these lines of " API_RECORD " breaks. Put back what they say, "
-      << "and add what is new beside it. Only if the break is meant, and before 1.0.0: change these "
+      << "and add what is new beside it. Only if the break is meant, and before 1.0.0: change "
+         "these "
       << "lines there, in the same PR. The API as it is now is in " API_NOW;
 }
 
