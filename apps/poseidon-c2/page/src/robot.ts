@@ -24,7 +24,8 @@ import {
 } from "./generated/poseidon/triton/v1/triton_pb";
 import { Boot } from "./boot";
 import type { Live } from "./live";
-import { type Heard, newId, read, Refused, send } from "./triton";
+import { LookBack } from "./record";
+import { type Heard, newId, read, reason, Refused, send } from "./triton";
 import type { Types } from "./value";
 
 type Reading = { spec: KeySpec; value?: Value; writtenAt?: number };
@@ -37,8 +38,6 @@ const onTheGround = [MissionState.IDLE, MissionState.SUCCEEDED, MissionState.FAI
 
 const noStatuses: Live["statuses"] = new Map();
 
-const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 export class Robot {
   boot = new Boot();
   heardAt?: Date;
@@ -47,6 +46,7 @@ export class Robot {
   types: Types = new Map();
   readings: Reading[] = [];
   trouble = "";
+  lookBack?: LookBack;
   stopping: "" | "sent" | "unconfirmed" | "confirmed" = "";
   confirmedAt?: Date;
   stopTrouble = "";
@@ -147,6 +147,19 @@ export class Robot {
       if (this.openStop) await new Promise((resume) => setTimeout(resume, 200));
     }
   }
+
+  readonly lookBackAtFailure = () => {
+    this.lookBack?.leave();
+    this.lookBack = new LookBack(this.id, this.changed);
+    this.changed();
+    return this.lookBack.ask();
+  };
+
+  readonly backToNow = () => {
+    this.lookBack?.leave();
+    this.lookBack = undefined;
+    this.changed();
+  };
 
   private endStop(stopping: "" | "unconfirmed" | "confirmed") {
     this.stopping = stopping;

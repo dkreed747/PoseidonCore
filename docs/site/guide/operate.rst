@@ -279,7 +279,8 @@ that moment. The node that ``state`` names is at 0.0 s. A ``Sequence`` above it 
 - A node that failed in the tick before too is not repeated. So under a ``Retry`` the condition stands where it
   first failed, and ``--ticks=1`` prints it at the end.
 
-The record stays until the next mission fails or the Core ends. A stop is no failure.
+The record stays until the next mission fails or the Core ends. A stop is no failure. Poseidon C2 shows it
+too, tick by tick on the tree: "Look back at the last failure".
 
 When the Core is killed
 -----------------------
