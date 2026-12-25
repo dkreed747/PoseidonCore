@@ -36,6 +36,7 @@ flowchart LR
 - On a PR, clang-tidy reads what the PR reaches, and a PR of only docs builds nothing. Main checks
   everything after a merge, so a PR can be green and main red.
 - A deferred item built inside a larger PR is closed by that PR: `Closes #12, closes #31`.
+- A PR that breaks a mission file, a plugin or a client says so in `CHANGELOG.md`, with what to do about it.
 - A PR keeps no log. What it leaves behind has three places:
 
 | What | Where |

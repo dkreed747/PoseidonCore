@@ -4,6 +4,7 @@ A behavior-tree robot autonomy runtime. So far: the plugin contracts in Forge, t
 plugin loader, YAML missions, a simulated vehicle, four behaviors, an API on Zenoh and the
 `poseidon` command-line client. `docs/architecture.md` is the system as built, `docs/semantics.md`
 what the engine promises a node, and `docs/decisions/` every decision with its reason.
+`CHANGELOG.md` says what works and what does not yet.
 
 ## Demo
 
