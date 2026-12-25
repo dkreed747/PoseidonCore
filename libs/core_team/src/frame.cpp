@@ -174,8 +174,8 @@ std::vector<Item> split(const Item& item, std::size_t room) {
   const std::size_t head = size(part, true);
   const std::size_t each = room > head ? room - head : 0;
   const std::size_t count = each == 0 ? 0 : (item.content.size() + each - 1) / each;
-  if (item.part || count == 0 || !std::in_range<std::uint16_t>(count)) {
-    throw std::invalid_argument("the item does not fit, in parts either");
+  if (item.part || count == 0 || count > kMostParts || item.content.size() > kMostFrame) {
+    return {};
   }
   const std::size_t even = (item.content.size() + count - 1) / count;
   std::vector<Item> parts;

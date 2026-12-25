@@ -14,6 +14,7 @@
 
 #include "poseidon/core/team/frame.hpp"
 #include "poseidon/core/team/graph.hpp"
+#include "poseidon/core/team/parts.hpp"
 #include "poseidon/registry.hpp"
 #include "poseidon/team.hpp"
 
@@ -83,8 +84,19 @@ class Roster {
     std::map<std::uint8_t, std::size_t> topics;
     std::set<std::size_t> reads;
     std::map<std::size_t, Last> values;
+    PartsHeard parts;
   };
 
+  struct Start {
+    std::optional<std::uint32_t> id;
+    std::uint8_t run = 0;
+    bool operator==(const Start&) const = default;
+  };
+  using Audience = std::map<std::uint8_t, Start>;
+  struct TimesSent {
+    std::uint16_t sequence = 0;
+    int times = 0;
+  };
   struct Turn {
     std::size_t frame = 0;
     std::uint8_t next_news = 0;
@@ -93,6 +105,9 @@ class Roster {
     std::uint8_t next_value = 0;
     std::uint8_t next_unread = 0;
     bool said_last_word = false;
+    PartsToSend parts;
+    Audience audience;
+    std::map<std::uint8_t, TimesSent> said;
   };
   struct Candidate {
     Item item;
@@ -104,6 +119,8 @@ class Roster {
     std::vector<Candidate> unread;
   };
   struct Space {
+    PartsToSend* parts = nullptr;
+    double now = 0;
     std::size_t room = 0;
     std::size_t used = 0;
     bool is_closed = false;
@@ -111,9 +128,12 @@ class Roster {
   };
 
   static std::vector<Candidate> beacons(std::vector<Item> items);
-  [[nodiscard]] ValuesToSend values(double now) const;
+  [[nodiscard]] ValuesToSend values(double now, const Turn& turn) const;
+  [[nodiscard]] Audience audience() const;
+  static void meet(Turn& turn, Audience audience);
   [[nodiscard]] bool is_read_by_a_neighbour(std::size_t own) const;
   std::uint8_t fill(Space& space, std::vector<Candidate> all, std::uint8_t first);
+  bool note_sent(OwnLink link, const std::vector<Item>& items);
   void take_beacon(std::uint8_t from, Robot& robot, const Item& item, double sent);
   void take_silence(std::uint8_t number, const Beacon& beacon, const Stamp& now, double sent);
   void say_new_ways();

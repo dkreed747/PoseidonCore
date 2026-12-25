@@ -200,20 +200,31 @@ target_link_libraries(contact_plugin PRIVATE Poseidon::marine)
 set_target_properties(contact_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${contact}/plugins)
 add_custom_target(contact_sim ALL COMMAND ${CMAKE_COMMAND} -E copy_if_different
   $<TARGET_FILE:poseidon_sim> ${contact}/plugins DEPENDS poseidon_sim contact_plugin)
-two_robots(${contact} sim 179 "")
-file(APPEND ${contact}/1.yaml
-  "sim: { geo_origin: { latitude: 60, longitude: 5 }, detector_range: 50, target: { center: { latitude: 60.0002, longitude: 5 }, speed: 0 } }\n")
-file(APPEND ${contact}/2.yaml "blind: {}\n")
 file(WRITE ${contact}/trees/scout.yaml
   "poseidon: 1\ntree: scout\nrole: scout\nroot: { type: Lookout, ports: { contact: $detector.contact } }\n")
 file(WRITE ${contact}/trees/chase.yaml
   "poseidon: 1\ntree: chase\nroot: { type: Lookout, ports: { contact: $peer.scout.detector.contact } }\n")
-add_test(NAME poseidon_core_without_a_detector_reads_a_scouts_contact
-  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/contact_test.sh $<TARGET_FILE:poseidon-core>
-  $<TARGET_FILE:poseidon> ${contact})
-set_tests_properties(poseidon_core_without_a_detector_reads_a_scouts_contact PROPERTIES
-  TIMEOUT 60 ENVIRONMENT
-  "POSEIDON_PLUGINS=${contact}/plugins;POSEIDON_TREES=${contact}/trees;POSEIDON_AS=station-1")
+set(contact_ports_1400 179)
+set(contact_ports_32 183)
+foreach(frame 1400 32)
+  set(pair ${contact}/${frame})
+  two_robots(${pair} sim ${contact_ports_${frame}} "")
+  foreach(robot 1 2)
+    file(READ ${pair}/${robot}.yaml platform)
+    string(REPLACE "every: 0.1" "every: 0.1, frame: ${frame}" platform "${platform}")
+    file(WRITE ${pair}/${robot}.yaml "${platform}")
+  endforeach()
+  file(APPEND ${pair}/1.yaml
+    "sim: { geo_origin: { latitude: 60, longitude: 5 }, detector_range: 50, target: { center: { latitude: 60.0002, longitude: 5 }, speed: 0 } }\n")
+  file(APPEND ${pair}/2.yaml "blind: {}\n")
+  add_test(NAME poseidon_core_without_a_detector_reads_a_scouts_contact_in_frames_of_${frame}
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/contact_test.sh $<TARGET_FILE:poseidon-core>
+    $<TARGET_FILE:poseidon> ${pair})
+  set_tests_properties(
+    poseidon_core_without_a_detector_reads_a_scouts_contact_in_frames_of_${frame} PROPERTIES
+    TIMEOUT 60 ENVIRONMENT
+    "POSEIDON_PLUGINS=${contact}/plugins;POSEIDON_TREES=${contact}/trees;POSEIDON_AS=station-1")
+endforeach()
 
 set(crossed ${CMAKE_CURRENT_BINARY_DIR}/crossed)
 foreach(medium rf sound far)

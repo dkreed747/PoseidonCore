@@ -235,13 +235,17 @@ TEST(Frame, SplitsAnItemThatIsTooLarge) {
   }
   EXPECT_EQ(joined, large.content);
   EXPECT_EQ(split(large, 200), std::vector{large});
-  EXPECT_THROW(split(large, 12), std::invalid_argument);
+  EXPECT_TRUE(split(large, 12).empty());
   EXPECT_EQ(split(parts[0], room), std::vector{parts[0]});
-  EXPECT_THROW(split(parts[0], room - 1), std::invalid_argument);
-  large.content.resize(65'535);
-  EXPECT_EQ(split(large, 13).size(), 65'535);
-  large.content.resize(65'536);
-  EXPECT_THROW(split(large, 13), std::invalid_argument);
+  EXPECT_TRUE(split(parts[0], room - 1).empty());
+  large.content.resize(kMostParts);
+  EXPECT_EQ(split(large, 13).size(), kMostParts);
+  large.content.resize(kMostParts + 1);
+  EXPECT_TRUE(split(large, 13).empty());
+  large.content.resize(kMostFrame);
+  EXPECT_FALSE(split(large, 1400).empty());
+  large.content.resize(kMostFrame + 1);
+  EXPECT_TRUE(split(large, 1400).empty());
 }
 
 TEST(Frame, PartsCutForTwoLinksAreTheSameIfThereAreAsMany) {

@@ -1,0 +1,58 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "poseidon/core/team/frame.hpp"
+
+namespace poseidon::team {
+
+class PartsToSend {
+ public:
+  std::optional<Item> next(const Item& whole, double now, std::size_t room);
+  std::optional<Item> sent(const Item& item);
+
+ private:
+  struct Cut {
+    Item whole;
+    std::vector<Item> parts;
+    std::size_t room = 0;
+    double at = 0;
+    std::size_t next = 0;
+  };
+  using Whose = std::pair<std::uint8_t, std::uint8_t>;
+  static Whose whose(const Item& item);
+  std::map<Whose, Cut> cuts_;
+};
+
+class PartsHeard {
+ public:
+  static constexpr std::size_t kMostBytes = 262'144;
+  static constexpr std::size_t kBytesBesideContent = 64;
+  static constexpr double kKeptFor = 3600;
+
+  std::optional<Item> join(std::uint8_t link, const Item& part, double now);
+  [[nodiscard]] std::size_t bytes() const { return bytes_; }
+
+ private:
+  struct Open {
+    ValueId id;
+    std::uint16_t of = 0;
+    double last = 0;
+    std::size_t bytes = 0;
+    std::map<std::uint16_t, Bytes> parts;
+  };
+  using Place = std::tuple<std::uint8_t, std::uint8_t, std::uint8_t>;
+  using Opened = std::map<Place, Open>;
+  Opened::iterator drop(Opened::iterator open);
+  void drop_old(double now);
+  Opened open_;
+  std::size_t bytes_ = 0;
+};
+
+}  // namespace poseidon::team

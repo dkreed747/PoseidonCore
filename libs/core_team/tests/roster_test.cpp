@@ -5,9 +5,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <utility>
 #include <variant>
@@ -289,14 +291,79 @@ TEST(Roster, ABeaconNobodyIsKnownToNeedTakesNoRoomFromAValue) {
   EXPECT_NE(std::get<team::ValueId>(led_by_beacons.back().id).topic, team::kBeaconTopic);
 }
 
-TEST(Roster, WhatNoFrameHasRoomForIsSaidOnceAndTheRestIsSent) {
+TEST(Roster, WhatIsTooLargeForALinkIsSaidOnceAndTheRestIsSent) {
   Robot scout{1, {level(), shared(telemetry("example.text", Type::String, ""), 5)}};
   scout.roster.tell("example.level", 7.0, 0);
-  scout.roster.tell("example.text", std::string(2000, 'a'), 0);
+  scout.roster.tell("example.text", std::string(70'000, 'a'), 0);
   EXPECT_EQ(scout.speak(0).items.size(), 4);
   EXPECT_EQ(scout.speak(0).items.size(), 4);
-  EXPECT_EQ(scout.log, std::vector<std::string>{"'example.text' does not fit in a frame of 1400 "
-                                                "bytes, so no robot gets it there"});
+  EXPECT_EQ(scout.log,
+            std::vector<std::string>{"'example.text' is too large for a link with frames "
+                                     "of 1400 bytes, so no robot gets it there"});
+}
+
+struct OnlySound : testing::Test {
+  static constexpr double kTurn = 10;
+  static std::vector<Key> keys() {
+    std::vector<Key> all = five(Type::Bool);
+    all.push_back(level(60));
+    return all;
+  }
+  void turn() {
+    now += kTurn;
+    scout.roster.tell("example.level", now, now);
+    const team::Frame frame = scout.speak(now, team::kLeastFrame);
+    EXPECT_LE(encode(frame).size(), team::kLeastFrame);
+    if (arrives()) {
+      reader.roster.hear(frame, now);
+    }
+  }
+  std::function<bool()> arrives = [] { return true; };
+  double now = 0;
+  Robot scout{1, keys()};
+  Robot reader{2, keys()};
+};
+
+TEST_F(OnlySound, AMissionReadsAnotherRobotByItsRole) {
+  scout.roster.set_role("scout");
+  for (int each = 0; each < 20; ++each) {
+    turn();
+  }
+  ASSERT_EQ(reader.scouts().size(), 1);
+  EXPECT_LE(now - reader.last().at(0).written, 6 * kTurn);
+  EXPECT_EQ(reader.roster.peers(now).at(0).name, "auv1");
+  EXPECT_TRUE(scout.log.empty());
+}
+
+TEST_F(OnlySound, ALongNameArrivesAlsoWhenFramesAreLost) {
+  const std::string role(64, 'x');
+  scout.roster.set_role(role);
+  std::mt19937 random{1};  // NOLINT(cert-msc32-c,cert-msc51-cpp,bugprone-random-generator-seed)
+  arrives = [&random] { return random() % 3 != 0; };
+  for (int each = 0; each < 200; ++each) {
+    turn();
+  }
+  EXPECT_EQ(reader.roster.peers(now).at(0).role, role);
+}
+
+TEST_F(OnlySound, ALastWordInSeveralFramesIsSaidToItsEnd) {
+  team::Ears many;
+  for (std::uint8_t other = 20; other < 40; ++other) {
+    many[other] = {};
+  }
+  scout.roster.set_heard({0}, many, 0);
+  for (int each = 0; each < 5; ++each) {
+    turn();
+  }
+  scout.roster.set_silence(now + 1000, now);
+  int frames = 0;
+  while (const auto items = scout.roster.next_items(now, {0}, team::kLeastFrame)) {
+    reader.roster.hear({.sender = 1, .items = *items}, now);
+    now += kTurn;
+    ASSERT_LT(++frames, 10);
+  }
+  EXPECT_GT(frames, 1);
+  EXPECT_GT(reader.roster.silent_until(1), now + 500);
 }
 
 TEST(Roster, RobotsWithOneNumberAreSaidOnceAndNotRead) {
