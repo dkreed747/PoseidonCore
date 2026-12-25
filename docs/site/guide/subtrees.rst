@@ -104,7 +104,15 @@ Fly it with ``MISSION=guide/fence.yaml``. The first target is outside the area. 
 - A mission that begins outside its area takes the way back at once.
 - A fence like this makes a mission smart. It does not keep the vehicle safe, for it holds only while the tree
   asks: a limit that must always hold is the platform's.
-- To give it another area, start it with one: ``poseidon start fence 'area={center: {north: 0, east: 0}, radius: 20}'``.
+- **The mission has succeeded**, though the first target was never reached: the ``Fallback`` succeeds with the way
+  back.
+
+To fly it with another area:
+
+.. code-block:: sh
+
+   docker compose -f demo/compose.yaml run --rm --entrypoint poseidon-core demo \
+     guide/fence.yaml out/track.csv platform.yaml 'area={center: {north: 0, east: 0}, radius: 20}'
 
 What a mission gives
 --------------------

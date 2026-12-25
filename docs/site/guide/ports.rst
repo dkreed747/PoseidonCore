@@ -88,14 +88,16 @@ Type                      Ports, with their defaults            Does
                                                                 surface vehicle
 ``GlobalInsideArea``      ``area``                              Fails when the vehicle is outside the area
 ``GlobalOutsideArea``     ``area``                              Fails when the vehicle is inside the area
-``LocalInsideArea``,      ``area``                              The same, with the ``center`` in metres
-``LocalOutsideArea``
+``LocalInsideArea``       ``area``                              As ``GlobalInsideArea``, with the ``center`` in
+                                                                metres
+``LocalOutsideArea``      ``area``                              As ``GlobalOutsideArea``, with the ``center`` in
+                                                                metres
 ``ContactReported``       ``contact``                           Fails while nobody reports a contact. Put it
                           ``$detector.contact``                 in a ``Retry`` to wait for one
 ========================  ====================================  ============================================
 
-From ``PlatformReady`` on they are checks. Put one first in a ``Sequence`` with ``memory: false``, or it is asked
-only once: :doc:`composites` has examples. They fail too when nobody reports what they check. That page
+From ``PlatformReady`` on they are checks. But for ``ContactReported``, put one first in a ``Sequence`` with
+``memory: false``, or it is asked only once: :doc:`composites` has examples. They fail too when nobody reports what they check. That page
 also has the guards, which ask about any key that is a ``bool`` or a ``float``.
 
 A band is ``{ shallowest: 2, deepest: 20 }``, or has only one end. The surface is outside a band with a
