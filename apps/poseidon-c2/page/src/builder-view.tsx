@@ -3,7 +3,8 @@ import { createContext, type DragEvent, memo, useContext, useMemo, useState } fr
 import { type Builder, nodeOf, type Piece } from "./builder";
 import "./builder.css";
 import { type Draft, find, portLines, toDefinition, type Where } from "./draft";
-import { type KeySpec, NodeKind, type NodeManifest, PortDirection, type PortSpec, TypeKind } from "./generated/poseidon/triton/v1/triton_pb";
+import { NodeKind, type NodeManifest, PortDirection, type PortSpec, TypeKind } from "./generated/poseidon/triton/v1/triton_pb";
+import { offers } from "./offers";
 import type { Robot } from "./robot";
 import { type Card, CardView, TreeView } from "./tree";
 import { kindWord, toText, type Types, typeText } from "./value";
@@ -107,18 +108,11 @@ function shape({ type }: PortSpec, types: Types) {
   return fields.length ? `{ ${fields.map((field) => `${field.name}: ${typeText(field.type)}`).join(", ")} }` : "";
 }
 
-function offers({ type, direction }: PortSpec, types: Types, keys: KeySpec[]) {
-  const inside = type?.kind === TypeKind.OPTIONAL ? type.element : type;
-  const wanted = typeText(inside);
-  const literals = inside?.kind === TypeKind.BOOL ? ["true", "false"] : (types.get(inside?.name ?? "")?.labels ?? []);
-  const ofType = keys.filter((key) => typeText(key.type) === wanted).map(({ name }) => `$${name}`);
-  return direction === PortDirection.OUTPUT ? ofType : [...literals, ...ofType];
-}
-
 type PortProps = { spec: PortSpec; text: string; set: (text: string) => void; robot: Robot };
 
 function PortField({ spec, text, set, robot: { types, readings, builder } }: PortProps) {
   const isOutput = spec.direction === PortDirection.OUTPUT;
+  const { ownKeys } = builder;
   const list = `offers-${spec.name}`;
   return (
     <label>
@@ -129,13 +123,14 @@ function PortField({ spec, text, set, robot: { types, readings, builder } }: Por
         spellCheck={false}
         placeholder={leftOut(spec, types) || (isOutput ? "$key to write it to" : "needed")}
         onChange={({ target }) => set(target.value)}
+        onBlur={builder.leaveField}
       />
       <datalist id={list}>
-        {offers(spec, types, readings.map((reading) => reading.spec)).map((offer) => (
+        {offers(spec, types, readings.map((reading) => reading.spec), ownKeys).map((offer) => (
           <option key={offer} value={offer} />
         ))}
       </datalist>
-      {isOutput && builder.ownKeys.has(text.trim().slice(1)) && <em>{text.trim()} is a new key of this mission.</em>}
+      {isOutput && ownKeys.has(text.trim().slice(1)) && <em>{text.trim()} is a new key of this mission.</em>}
       <small>{spec.description}</small>
     </label>
   );
@@ -185,7 +180,7 @@ export function BuilderView({ robot }: { robot: Robot }) {
       <header>
         <label>
           Mission{" "}
-          <input value={draft.name} maxLength={64} spellCheck={false} onChange={({ target }) => builder.rename(target.value)} />
+          <input value={draft.name} maxLength={64} spellCheck={false} onChange={({ target }) => builder.rename(target.value)} onBlur={builder.leaveField} />
         </label>
         <button disabled={!builder.canUndo} onClick={builder.undo}>
           Undo

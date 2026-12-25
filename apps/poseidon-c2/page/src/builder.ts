@@ -85,9 +85,13 @@ export class Builder {
   readonly setPort = (id: number, port: string, text: string) =>
     this.change(setPort(this.draft, id, port, text), `${id} ${port}`);
 
+  readonly leaveField = () => {
+    this.typedIn = undefined;
+  };
+
   readonly undo = () => {
     const before = this.past.pop();
-    this.typedIn = undefined;
+    this.leaveField();
     if (before) this.show(before);
   };
 
