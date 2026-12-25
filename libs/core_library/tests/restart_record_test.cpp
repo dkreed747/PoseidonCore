@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -11,6 +12,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "poseidon/core/saved_state.hpp"
 #include "poseidon/core/sighting.hpp"
@@ -56,12 +58,12 @@ struct RestartRecordTest : testing::Test {
 TEST_F(RestartRecordTest, SaysWhatFliesForAsLongAsItFlies) {
   EXPECT_EQ(found(), Mission{});
   SavedState record{folder};
-  record.keep({.phase = Phase::Mission, .name = "survey the bay"}, 0);
+  record.keep({.phase = Phase::Mission, .name = "survey-the-bay"}, 0);
   record.settle(1min);
-  EXPECT_EQ(text(), "0 survey the bay\n");
-  record.keep({.phase = Phase::Recovery, .name = "survey the bay", .restarts = 2}, 0);
+  EXPECT_EQ(text(), "0 survey-the-bay\n");
+  record.keep({.phase = Phase::Recovery, .name = "survey-the-bay", .restarts = 2}, 0);
   record.settle(1min);
-  EXPECT_EQ(found(), (Mission{.phase = Phase::Recovery, .name = "survey the bay", .restarts = 2}));
+  EXPECT_EQ(found(), (Mission{.phase = Phase::Recovery, .name = "survey-the-bay", .restarts = 2}));
   record.keep({}, 0);
   record.settle(1min);
   EXPECT_FALSE(std::filesystem::exists(file));
@@ -94,6 +96,123 @@ TEST_F(RestartRecordTest, NamesTheRevisionThatFlies) {
   }
 }
 
+struct EditedRecordTest : RestartRecordTest {
+  EditedRecordTest() {
+    for (const Phase phase : {Phase::Mission, Phase::Recovery}) {
+      for (const bool wants : {true, false}) {
+        flown.push_back({.phase = phase,
+                         .name = "route",
+                         .hash = hash,
+                         .wants_fallback = wants,
+                         .edits = edits});
+      }
+    }
+  }
+  [[nodiscard]] std::filesystem::path kept() const {
+    return folder / "revisions" / (hex(hash) + ".yaml");
+  }
+
+  std::string edited = "tree: route, as edited";
+  std::string hash = sha256(edited);
+  std::shared_ptr<const Edits> edits =
+      std::make_shared<const Edits>(Edits{.saved_hash = sha256("as saved"), .file = edited});
+  std::vector<Mission> flown;
+  std::shared_ptr<const Progress> progress = std::make_shared<const Progress>();
+};
+
+TEST_F(EditedRecordTest, NamesWhatFliesAndWhatWasEditedAndKeepsTheEditsBesideIt) {
+  for (const Mission& mission : flown) {
+    SavedState record{folder};
+    record.keep(mission, 0, progress);
+    record.settle(1min);
+    EXPECT_FALSE(record.behind());
+    SavedState next{folder};
+    EXPECT_EQ(next.interrupted().hash, hash);
+    EXPECT_EQ(next.interrupted().phase, mission.phase);
+    ASSERT_NE(next.interrupted().edits, nullptr) << text();
+    EXPECT_EQ(next.interrupted().edits->saved_hash, edits->saved_hash);
+    EXPECT_EQ(next.interrupted_progress(), *progress);
+    EXPECT_EQ(next.revision(hash), edited);
+    EXPECT_TRUE(next.names().empty());
+  }
+  EXPECT_EQ(text(),
+            std::format("0 route@{} edited {} fallback\n", hex(hash), hex(edits->saved_hash)));
+}
+
+TEST_F(EditedRecordTest, NamesNoRevisionWhileTheEditsCannotBeSavedAndThenDoes) {
+  std::ofstream{folder / "revisions"} << "no folder";
+  SavedState record{folder};
+  record.keep(flown.front(), 0, progress);
+  record.settle(1min);
+  EXPECT_TRUE(record.behind());
+  EXPECT_EQ(text(), std::format("0 route edited {}\n", hex(edits->saved_hash)));
+  EXPECT_NE(found().edits, nullptr);
+  EXPECT_EQ(why_no_progress(), "its edits could not be saved");
+  std::filesystem::remove(folder / "revisions");
+  for (int tries = 0; tries < 1000 && record.behind(); ++tries) {
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_EQ(found().hash, hash);
+  EXPECT_TRUE(std::filesystem::exists(kept()));
+}
+
+TEST_F(EditedRecordTest, NamesTheSavedMissionOnceTheEditsAreDropped) {
+  Mission idle = flown.front();
+  idle.restarts = SavedState::kLeftIdle;
+  Mission saved = idle;
+  saved.hash = edits->saved_hash;
+  saved.edits = nullptr;
+  SavedState record{folder};
+  const auto on_record = [&] {
+    record.keep(idle, 0);
+    record.settle(1min);
+    return found();
+  };
+  EXPECT_EQ(on_record().hash, hash);
+  record.drop_edits_of(sha256("another"));
+  EXPECT_EQ(on_record().hash, hash);
+  record.drop_edits_of(edits->saved_hash);
+  EXPECT_EQ(on_record(), saved);
+  EXPECT_EQ(on_record(), saved);
+  idle.restarts = 0;
+  EXPECT_EQ(on_record().hash, hash);
+  idle.phase = Phase::Recovery;
+  EXPECT_EQ(on_record().hash, hash);
+  record.drop_edits_of(edits->saved_hash);
+  EXPECT_EQ(on_record().hash, edits->saved_hash);
+}
+
+TEST_F(EditedRecordTest, TheRecordFromBeforeTheEditStandsUntilTheEditsAreSaved) {
+  const Mission before{.phase = Phase::Mission, .name = "route", .hash = edits->saved_hash};
+  SavedState record{folder};
+  record.keep(before, 0, progress);
+  record.settle(1min);
+  std::filesystem::create_directory(folder / "revisions");
+  const std::filesystem::path draft = folder / "revisions" / "saving.new";
+  const std::filesystem::path gate = folder / "gate";
+  ASSERT_EQ(mkfifo(draft.c_str(), S_IRUSR | S_IWUSR), 0);
+  record.keep(flown.front(), 0, progress);
+  EXPECT_FALSE(record.settle(100ms));
+  EXPECT_EQ(found(), before);
+  std::filesystem::rename(draft, gate);
+  std::ofstream{draft} << edited;
+  const std::fstream freed{gate};
+  EXPECT_TRUE(record.settle(1min));
+  EXPECT_EQ(found().hash, hash);
+}
+
+TEST_F(EditedRecordTest, ADiskTooFullForASaveStillTakesTheEditsOfWhatFlies) {
+  const std::uint64_t left = std::filesystem::space(folder).available;
+  SavedState record{folder, 1s, left * 2};
+  EXPECT_THROW(
+      record.save("route", {.over = {}, .newest_first = {{.hash = hash}}}, {{hash, edited}}),
+      NotNow);
+  record.keep(flown.front(), 0, progress);
+  record.settle(1min);
+  EXPECT_FALSE(record.behind());
+  EXPECT_EQ(SavedState{folder}.revision(hash), edited);
+}
+
 TEST_F(RestartRecordTest, SaysHowFarTheMissionThatFliesHasCome) {
   const Mission route{.phase = Phase::Mission, .name = "route", .hash = sha256("route")};
   const Progress first{.arguments = {{"speed", 2.0}}, .keys = {}, .nodes = {{}, {}}};
@@ -115,7 +234,7 @@ TEST_F(RestartRecordTest, SaysHowFarTheMissionThatFliesHasCome) {
 TEST_F(RestartRecordTest, SaysWhyThereIsNoProgressToGoOnFrom) {
   EXPECT_EQ(why_no_progress(), "no mission was interrupted");
   std::ofstream{file} << "0 route\n";
-  EXPECT_EQ(why_no_progress(), "no saved revision is what flew, as after a live edit");
+  EXPECT_EQ(why_no_progress(), "its edits could not be saved");
   std::ofstream{file} << "nonsense\n";
   EXPECT_EQ(why_no_progress(), "the record is damaged");
   EXPECT_EQ(why_no_age(), "the record is damaged");
@@ -228,7 +347,8 @@ TEST_F(RestartRecordTest, TakesADamagedFileForAnUnknownMission) {
        {std::string{}, std::string{"route"}, std::string{"2"}, std::string{"-1 route"},
         std::string{"5 route"}, std::string{"99999999999 route"}, std::string{"0 route@"},
         "0 @" + digits + "a", "0 route@" + digits, "0 route@" + digits + "A",
-        "0 route@" + digits + "aa"}) {
+        "0 route@" + digits + "aa", std::string{"0 survey the bay"},
+        "0 route@" + digits + "a edited", std::format("0 route@{0}a edited {0}", digits)}) {
     std::ofstream{file} << damaged;
     EXPECT_EQ(found(), (Mission{.phase = Phase::Mission, .name = "unknown"})) << damaged;
     SavedState{folder}.keep({}, 0);

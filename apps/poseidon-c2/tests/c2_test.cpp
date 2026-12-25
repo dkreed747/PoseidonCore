@@ -44,7 +44,13 @@ struct Process {
       waitpid(pid, nullptr, 0);
     }
   }
-  void freeze() { frozen = kill(pid, SIGSTOP) == 0; }
+  void freeze() {
+    int status = 0;
+    kill(pid, SIGSTOP);
+    waitpid(pid, &status, WUNTRACED);
+    frozen = WIFSTOPPED(status);
+    EXPECT_TRUE(frozen);
+  }
   bool frozen = false;
   pid_t pid = 0;
 };

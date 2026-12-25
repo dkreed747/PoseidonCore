@@ -1,15 +1,10 @@
-import { Component, type ReactNode } from "react";
-import { KeyRole, Lease, MissionState } from "./generated/poseidon/triton/v1/triton_pb";
+import { Drawn } from "./drawn";
+import { Lease, MissionState } from "./generated/poseidon/triton/v1/triton_pb";
+import { KeyTable } from "./key-table";
+import { LookBackView } from "./look-back";
 import type { Robot } from "./robot";
-import { TreeView } from "./tree";
-import { toText } from "./value";
+import { runningLeaves, TreeView } from "./tree";
 
-export function age(ms: number) {
-  if (ms < 1000) return "< 1 s";
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
-  const minutes = Math.floor(ms / 60_000);
-  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
-}
 const clock = (at: Date) => at.toLocaleTimeString();
 const lastHeard = ({ heardAt }: Robot) => (heardAt ? clock(heardAt) : "this page was opened");
 
@@ -54,14 +49,16 @@ function Notices({ robot }: { robot: Robot }) {
   return (
     <div className="notices">
       {robot.silent ? (
-        <p className="alarm">Not heard since {lastHeard(robot)}.{robot.summary && " What is below is the last that it said."}</p>
+        <p className="alarm">Not heard since {lastHeard(robot)}.{robot.summary && !robot.lookBack && " What is below is the last that it said."}</p>
       ) : (
-        robot.trouble && <p className="alarm">Not all of what is below is up to date: {robot.trouble}</p>
+        robot.trouble && !robot.lookBack && <p className="alarm">Not all of what is below is up to date: {robot.trouble}</p>
       )}
       {robot.restartedAt && <p>The Core restarted at {clock(robot.restartedAt)}.</p>}
       {restartNote && <p>{restartNote}</p>}
-      {robot.summary?.state === MissionState.FAILED && !restartNote && (
-        <p>Why the mission failed, node by node: <code>poseidon failure</code> says it.</p>
+      {robot.summary && (
+        <p>
+          <button onClick={() => void robot.lookBackAtFailure()}>Look back at the last failure</button>
+        </p>
       )}
     </div>
   );
@@ -90,6 +87,8 @@ function LiveTree({ robot }: { robot: Robot }) {
   const { tree, treeId, treeIsGone, live, manifests } = robot.boot;
   if (!tree?.root) return treeIsGone && <p className="tree">The tree that flew is not saved any more.</p>;
   const wasEdited = robot.treeWasEditedSince;
+  const running = runningLeaves(tree.root, robot.statuses);
+  const words = robot.silent ? "Ran when last heard:" : "Running now:";
   return (
     <section className={robot.silent || robot.trouble ? "tree old" : "tree"}>
       <h3>
@@ -103,7 +102,8 @@ function LiveTree({ robot }: { robot: Robot }) {
           manifests={manifests}
           types={robot.types}
           statuses={robot.statuses}
-          isHeard={!robot.silent}
+          marked={running}
+          words={running.length ? words : "No behavior is running."}
         />
       </Drawn>
       <p className="legend">
@@ -116,38 +116,11 @@ function LiveTree({ robot }: { robot: Robot }) {
 
 function Values({ robot }: { robot: Robot }) {
   const now = performance.now();
-  return (
-    <table className={robot.silent ? "old" : ""}>
-      <thead>
-        <tr>
-          <th>Key</th>
-          <th>Value</th>
-          <th>Age</th>
-        </tr>
-      </thead>
-      <tbody>
-        {robot.readings.map(({ spec, value, writtenAt }) => (
-          <tr key={spec.name} title={spec.description} className={value ? "" : "none"}>
-            <th scope="row">
-              {spec.name}
-              {spec.role === KeyRole.COMMAND && <small> command</small>}
-            </th>
-            <td>{value ? toText(value, spec.type, robot.types) : "no value"}</td>
-            <td>{writtenAt !== undefined && age(now - writtenAt)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
-export class Drawn extends Component<{ children: ReactNode }, { trouble?: string }> {
-  override state: { trouble?: string } = {};
-  static getDerivedStateFromError = (error: unknown) => ({ trouble: String(error) });
-  override render() {
-    if (this.state.trouble === undefined) return this.props.children;
-    return <p className="alarm empty">This part of the page cannot be shown: {this.state.trouble}. Stop still works.</p>;
-  }
+  const rows = robot.readings.map(({ writtenAt, ...one }) => ({
+    ...one,
+    ageMs: writtenAt === undefined ? undefined : now - writtenAt,
+  }));
+  return <KeyTable rows={rows} types={robot.types} isOld={robot.silent} />;
 }
 
 export function Panel({ robot, connected }: { robot: Robot; connected: boolean }) {
@@ -175,11 +148,17 @@ export function Panel({ robot, connected }: { robot: Robot; connected: boolean }
       </header>
       <Drawn>
         <Notices robot={robot} />
-        <LiveTree robot={robot} />
-        <div className="details">
-          <Values robot={robot} />
-          <Faults robot={robot} />
-        </div>
+        {robot.lookBack ? (
+          <LookBackView lookBack={robot.lookBack} types={robot.types} leave={robot.backToNow} />
+        ) : (
+          <>
+            <LiveTree robot={robot} />
+            <div className="details">
+              <Values robot={robot} />
+              <Faults robot={robot} />
+            </div>
+          </>
+        )}
       </Drawn>
     </main>
   );

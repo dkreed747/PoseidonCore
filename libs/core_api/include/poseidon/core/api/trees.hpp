@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -11,6 +12,7 @@
 
 #include "poseidon/core/api/flight.hpp"
 #include "poseidon/core/api/nodes.hpp"
+#include "poseidon/core/engine/engine.hpp"
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/library.hpp"
 #include "poseidon/registry.hpp"
@@ -24,6 +26,7 @@ struct Draft {
   std::uint32_t revision = 1;
   std::uint32_t last_id = 0;
   std::string hash;
+  std::shared_ptr<const Edits> edits = nullptr;
 };
 
 struct Room;
@@ -55,8 +58,10 @@ class Trees {
                                                  const Arguments& arguments) const;
   [[nodiscard]] std::expected<Tree, std::vector<std::string>> fly(const Draft& mission,
                                                                   const Arguments& arguments) const;
-  std::expected<Start, std::string> interrupted(const Revision& mission,
-                                                const Arguments& arguments);
+  std::expected<std::uint32_t, std::string> take_up(const Mission& left);
+  std::expected<Start, std::string> interrupted(
+      const std::expected<std::uint32_t, std::string>& left,
+      const std::expected<Progress, std::string>& from);
   void started(Arguments arguments) { started_ = std::move(arguments); }
   void keep(std::uint32_t library_id, Draft draft);
 
@@ -65,7 +70,9 @@ class Trees {
   std::optional<Draft> draft(std::uint32_t wanted, msg::ReplyHeader& refusal) const;
 
  private:
+  void drop(std::uint32_t library_id);
   std::uint32_t library_id(const Revision& tree);
+  [[nodiscard]] std::expected<Draft, std::vector<std::string>> as_saved(const Revision& tree) const;
   void show(msg::SavedTree& listed, const Revision& tree);
   [[nodiscard]] std::string edited() const;
   std::string apply(Draft& next, const msg::EditOp& change, Room& room,

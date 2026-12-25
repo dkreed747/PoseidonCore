@@ -26,6 +26,7 @@
 #include <variant>
 #include <vector>
 
+#include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/sighting.hpp"
 #include "poseidon/triton/client.hpp"
 
@@ -68,6 +69,12 @@ struct Core {
       kill(pid, SIGTERM);
       EXPECT_EQ(ended(), 0);
     }
+  }
+  void freeze() const {
+    int status = 0;
+    kill(pid, SIGSTOP);
+    waitpid(pid, &status, WUNTRACED);
+    EXPECT_TRUE(WIFSTOPPED(status));
   }
   int ended() {
     int status = -1;
@@ -968,7 +975,7 @@ TEST_F(LeaseTest, ALapseNamesNobodyWhoeverIsRefusedMeanwhile) {
 
 TEST_F(LeaseTest, ACoreThatStoodStillTakesControlFromNobody) {
   EXPECT_EQ(handoff().lease(), msg::LEASE_HELD);
-  kill(core.pid, SIGSTOP);
+  core.freeze();
   std::this_thread::sleep_for(4s);
   kill(core.pid, SIGCONT);
   EXPECT_EQ(hand(kOther, kOther), msg::RESULT_CODE_PERMISSION_DENIED);
@@ -1494,24 +1501,122 @@ TEST_F(RestartTest, GoesOnWithTheMissionAtTheLegItWasOn) {
   EXPECT_FALSE(std::filesystem::exists(kRecord));
 }
 
-TEST_F(RestartTest, FliesTheFallbackTreeForAMissionWithLiveEdits) {
+TEST_F(RestartTest, GoesOnWithAMissionAsItWasEditedInFlight) {
   fly();
-  EXPECT_TRUE(edit(library_id("route"), {set("3", target(14))}, 1).live());
+  const int listed = ask<msg::ListSavedTreesReply>("library/list").trees_size();
+  const std::uint32_t route = library_id("route");
+  msg::EditOp more;
+  more.mutable_insert()->set_parent("1");
+  more.mutable_insert()->set_position(2);
+  *more.mutable_insert()->mutable_node() = leg(600);
+  const auto edited = edit(route, {set("3", target(400)), more}, 1);
+  ASSERT_TRUE(edited.live()) << edited.header().message();
+  const auto flying = tree(route);
+  EXPECT_EQ(flying, (std::pair{2U, std::vector<std::string>{"2", "3", "4"}}));
+  const std::string on_record = recorded();
+  EXPECT_TRUE(on_record.ends_with(" edited " + newest("route").substr(6))) << on_record;
+  state_where([](const msg::Summary& last) { return last.active_node() == "3"; });
+  state_where([](const msg::Summary&) { return record().contains("success"); });
+  ASSERT_TRUE(record().contains("success")) << record();
+
   const msg::Summary back = restart(core);
   EXPECT_EQ(back.fault_count(), 1);
-  EXPECT_TRUE(back.fallback_active());
-  EXPECT_EQ(back.state(), msg::MISSION_STATE_FAILED);
+  EXPECT_EQ(back.state(), msg::MISSION_STATE_RUNNING);
+  EXPECT_FALSE(back.fallback_active());
+  EXPECT_EQ(back.library_id(), route);
+  EXPECT_EQ(back.revision(), 2);
   EXPECT_EQ(note(),
-            "a restart of the Core interrupted mission 'route': no saved revision is what flew, as "
-            "after a live edit, and the fallback tree took over");
+            "a restart of the Core interrupted mission 'route', edited since its save: it went on "
+            "where it was");
+  EXPECT_EQ(tree(route), flying);
+  EXPECT_EQ(state_where([](const msg::Summary& last) {
+              return !last.active_node().empty();
+            }).active_node(),
+            "3");
+  EXPECT_EQ(recorded(), "1" + on_record.substr(1));
+  EXPECT_EQ(ask<msg::ListSavedTreesReply>("library/list").trees_size(), listed);
+
+  EXPECT_TRUE(edit(route, {set("4", target(700))}, 2).live());
+  EXPECT_NE(recorded().substr(1), on_record.substr(1));
+  EXPECT_TRUE(goes_on(restart(*next_core)));
+  EXPECT_EQ(tree(route).second, flying.second);
+}
+
+TEST_F(RestartTest, GoesOnWithAMissionThatWasEditedBeforeItsStart) {
+  const std::uint32_t route = library_id("route");
+  EXPECT_FALSE(edit(route, {set("3", target(14))}, 1).live());
+  fly();
+  EXPECT_TRUE(recorded().contains(" edited "));
+  const msg::Summary back = restart(core);
+  EXPECT_TRUE(goes_on(back));
+  EXPECT_EQ(back.revision(), 2);
+}
+
+TEST_F(RestartTest, FliesTheFallbackTreeWhenTheEditsCouldNotBeSaved) {
+  const std::filesystem::path revisions = API_DIR "/state/revisions";
+  fly();
+  std::filesystem::remove_all(revisions);
+  std::ofstream{revisions} << "no folder";
+  EXPECT_TRUE(edit(library_id("route"), {set("3", target(14))}, 1).live());
+  EXPECT_EQ(recorded(), "0 route edited " + newest("route").substr(6));
+  EXPECT_GT(
+      state_where([](const msg::Summary& last) { return last.fault_count() > 0; }).fault_count(),
+      0);
+  EXPECT_TRUE(restart(core).fallback_active());
+  EXPECT_EQ(note(),
+            "a restart of the Core interrupted mission 'route', edited since its save: its edits "
+            "could not be saved, and the fallback tree took over. A start flies it without its "
+            "edits");
   EXPECT_EQ(reason(), "a restart of the Core interrupted it");
-  EXPECT_EQ(recorded(), "0 route fallback");
+  EXPECT_EQ(recorded(), "0 route edited " + newest("route").substr(6) + " fallback");
   EXPECT_TRUE(restart(*next_core).fallback_active());
   EXPECT_EQ(note(),
-            "a restart of the Core interrupted mission 'route': the fallback tree took over");
+            "a restart of the Core interrupted mission 'route', edited since its save: the "
+            "fallback tree took over. A start flies it without its edits");
   EXPECT_EQ(reason(),
             "it failed before the last restart of the Core, and why is not known any more");
-  EXPECT_EQ(recorded(), "1 route fallback");
+  EXPECT_EQ(recorded(), "1 route edited " + newest("route").substr(6) + " fallback");
+}
+
+TEST_F(RestartTest, EditsThatASaveDroppedStayGoneAfterTheNextRestart) {
+  const std::uint32_t route = library_id("route");
+  fly();
+  EXPECT_TRUE(edit(route, {set("3", target(400))}, 1).live());
+  restart_having_last_flown(core, seconds_ago(47 * 60));
+  EXPECT_EQ(tree(route).first, 2);
+  EXPECT_EQ(control(client).header().code(), msg::RESULT_CODE_OK);
+  EXPECT_FALSE(edit(route, {set("3", target(300))}, 2).live());
+  EXPECT_EQ(tree(route).first, 3);
+  msg::GetSavedTreeRequest file;
+  file.set_hash(poseidon::from_hex(newest("route").substr(6)));
+  msg::SaveTreeRequest same;
+  same.set_file(ask<msg::GetSavedTreeReply>("library/get", file).file());
+  EXPECT_EQ(ask<msg::SaveTreeReply>("library/save", same).header().code(), msg::RESULT_CODE_OK);
+  EXPECT_EQ(tree(route).first, 1);
+  state_where([](const msg::Summary&) { return !recorded().contains("edited"); });
+  EXPECT_EQ(recorded(), "4 " + newest("route"));
+  restart(*next_core);
+  EXPECT_EQ(note(), kStillIdle);
+  EXPECT_EQ(tree(route).first, 1);
+}
+
+TEST_F(RestartTest, SaysWhileItWaitsIfAStartFliesTheEdits) {
+  const std::uint32_t route = library_id("route");
+  fly();
+  EXPECT_TRUE(edit(route, {set("3", target(400))}, 1).live());
+  const auto flying = tree(route);
+  restart_having_last_flown(core, seconds_ago(47 * 60));
+  const std::string with_edits =
+      std::format(". `poseidon start {}` flies it with its edits", route);
+  EXPECT_TRUE(note().ends_with(with_edits)) << note();
+  restart(*next_core);
+  EXPECT_TRUE(note().ends_with(with_edits)) << note();
+  EXPECT_EQ(tree(route), flying);
+
+  std::filesystem::remove(API_DIR "/state/revisions/" + recorded().substr(8, 64) + ".yaml");
+  restart(*next_core);
+  EXPECT_TRUE(note().ends_with(". A start flies it without its edits")) << note();
+  EXPECT_EQ(tree(route).first, 1);
 }
 
 TEST_F(RestartTest, FliesTheFallbackTreeWhenTheProgressOnRecordIsDamaged) {
@@ -1559,10 +1664,11 @@ TEST_F(RestartTest, SaysInHoursOrDaysThatAMissionLastFlewVeryLongAgo) {
 }
 
 TEST_F(RestartTest, WaitsWithAFallbackTreeThatLastFlewLongAgo) {
-  fly();
-  EXPECT_TRUE(edit(library_id("route"), {set("3", target(14))}, 1).live());
-  EXPECT_TRUE(restart(core).fallback_active());
-  const msg::Summary back = restart_having_last_flown(*next_core, seconds_ago(301));
+  EXPECT_EQ(start(library_id("sink")).outcome(), msg::OUTCOME_APPLIED);
+  EXPECT_TRUE(state_where([](const msg::Summary& last) {
+                return last.fallback_active();
+              }).fallback_active());
+  const msg::Summary back = restart_having_last_flown(core, seconds_ago(301));
   EXPECT_FALSE(back.fallback_active());
   EXPECT_EQ(back.state(), msg::MISSION_STATE_IDLE);
   EXPECT_TRUE(note().contains("it was last seen flying over 5 min ago")) << note();
@@ -1612,13 +1718,6 @@ class HungDisk {
   std::ifstream reader_;
   std::fstream freed_;
 };
-
-TEST_F(RestartTest, TheRecordNamesNoRevisionOnceTheMissionHasLiveEdits) {
-  fly();
-  EXPECT_EQ(recorded(), "0 " + newest("route"));
-  EXPECT_TRUE(edit(library_id("route"), {set("3", target(14))}, 1).live());
-  EXPECT_EQ(recorded(), "0 route");
-}
 
 TEST_F(RestartTest, ALiveEditIsAnsweredOnceItIsOnRecord) {
   fly();

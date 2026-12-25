@@ -20,7 +20,7 @@ import {
 
 const pagesAtOnce = 2;
 const readsAtOnce = 2;
-const readWaitsSeconds = 5;
+export const readWaitsSeconds = 5;
 const stationAnswersWithinMs = 10_000;
 let turn = 0;
 
@@ -33,7 +33,9 @@ export class Refused extends Error {
   }
 }
 
-const inTurn = <T>(read: () => Promise<T>) => navigator.locks.request(`read ${turn++ % readsAtOnce}`, read);
+export const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+export const inTurn = <T>(read: () => Promise<T>) => navigator.locks.request(`read ${turn++ % readsAtOnce}`, read);
 
 async function post(path: string, body: Uint8Array, waitSeconds: number) {
   try {

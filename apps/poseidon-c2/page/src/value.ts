@@ -15,6 +15,13 @@ import type { Place } from "./track";
 export type Types = Map<string, TypeDescriptor>;
 export type Manifests = ReadonlyMap<string, NodeManifest>;
 
+export function age(ms: number) {
+  if (ms < 1000) return "< 1 s";
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  const minutes = Math.floor(ms / 60_000);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 const withoutOptional = (type: TypeRef | undefined) => (type?.kind === TypeKind.OPTIONAL ? type.element : type);
@@ -79,11 +86,16 @@ export const statusWord = (status?: NodeStatus) =>
 
 export const bareName = (type: string) => type.split("@")[0]!;
 
-export function portsText({ type, ports }: NodeDefinition, manifests: Manifests, types: Types) {
+export function portsText(
+  { type, ports }: NodeDefinition,
+  manifests: Manifests,
+  types: Types,
+  ofKey = (key: string, _port: string) => `$${key}`,
+) {
   const specs = manifests.get(bareName(type))?.ports ?? [];
   return ports
     .map(({ port, to }) => {
-      if (to.case === "key") return `${port}: $${to.value}`;
+      if (to.case === "key") return `${port}: ${ofKey(to.value, port)}`;
       return `${port}: ${toText(to.value, specs.find(({ name }) => name === port)?.type, types)}`;
     })
     .join("\n");

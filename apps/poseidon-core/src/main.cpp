@@ -247,7 +247,7 @@ Team team(const Registry& registry, const Config& config, const Identity& identi
            .name = identity.name,
            .run = static_cast<std::uint8_t>(start),
            .operators = std::move(operators)},
-          [](const std::string& line) { std::cerr << line + '\n'; }};
+          [](const std::string& line) { std::cerr << line << '\n'; }};
 }
 
 LastOfEachPeer peers_of(const Team& links, double start_of_clock) {
@@ -584,7 +584,8 @@ class Restart {
       : engine_{&engine}, api_{&api}, state_{&state}, settle_{std::move(settle)} {}
 
   Mission stay_idle(Mission left, const std::string& why) {
-    report(left, why + ". The Core stays idle. Start a mission to fly again");
+    report(left,
+           why + ". The Core stays idle. Start a mission to fly again" + what_a_start_flies(left));
     left.restarts = SavedState::kLeftIdle;
     left.phase = Phase::Mission;
     return left;
@@ -621,7 +622,8 @@ class Restart {
       return stay_idle(left, before + error.what());
     }
     report(left, before + "the fallback tree took over" +
-                     held_for(engine_->telemetry_waited_for()) + uncounted);
+                     held_for(engine_->telemetry_waited_for()) + uncounted +
+                     what_a_start_flies(left));
     return {};
   }
 
@@ -643,9 +645,19 @@ class Restart {
                : "what is on record may be old";
   }
 
+  [[nodiscard]] std::string what_a_start_flies(const Mission& left) const {
+    if (!left.edits) {
+      return "";
+    }
+    const auto& mission = api_->flew();
+    return mission ? std::format(". `poseidon start {}` flies it with its edits", *mission)
+                   : ". A start flies it without its edits";
+  }
+
   void report(const Mission& left, const std::string& next) {
     const std::string note =
-        std::format("a restart of the Core interrupted mission '{}': {}", left.name, next);
+        std::format("a restart of the Core interrupted mission '{}'{}: {}", left.name,
+                    left.edits ? ", edited since its save" : "", next);
     std::cerr << note << '\n';
     engine_->fault(note);
     api_->set_restart_note(note);
@@ -963,7 +975,7 @@ void serve(const Registry& loaded, const Library& library,
   };
   Mission idle = recover({engine, api, state, settle}, state, left_at, idles);
   state.count_start(start);
-  std::cout << "serving poseidon/" << identity.id << "/v1\n" << std::flush;
+  std::cout << "serving poseidon/" << identity.id << "/v1\n";
   FlightClock clock{/*real_time=*/true};
   engine.set_peers(peers_of(links, clock.start()));
   double now = 0;
@@ -1008,8 +1020,8 @@ void serve(const Registry& loaded, const Library& library,
 }  // namespace
 
 int main(int argc, char** argv) {
-  const ControlsEscaped output{std::cout};
-  const ControlsEscaped errors{std::cerr};
+  const EscapedLines output{std::cout};
+  const EscapedLines errors{std::cerr};
   try {
     std::cout << "poseidon-core " << version() << '\n';
     const std::span<char*> words = std::span{argv, static_cast<std::size_t>(argc)}.subspan(1);

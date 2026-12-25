@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { loadCoast } from "./coast";
 import { dotSize, lineUp } from "./labels";
 import "./map.css";
-import { age } from "./panel";
+import { age } from "./value";
 import type { Robot } from "./robot";
 import { isOnMap, type Place } from "./track";
 
