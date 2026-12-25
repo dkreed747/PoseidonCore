@@ -17,6 +17,7 @@ target_link_libraries(triton_values PUBLIC Poseidon::triton Poseidon::forge)
 
 add_executable(triton_tests tests/record_test.cpp tests/triton_test.cpp tests/values_test.cpp)
 target_compile_definitions(triton_tests PRIVATE
-  API_RECORD="${CMAKE_CURRENT_SOURCE_DIR}/tests/api_record.txt")
+  API_RECORD="${CMAKE_CURRENT_SOURCE_DIR}/tests/api_record.txt"
+  API_NOW="${CMAKE_CURRENT_BINARY_DIR}/api_now.txt")
 target_link_libraries(triton_tests PRIVATE Poseidon::triton_values GTest::gtest_main)
 gtest_discover_tests(triton_tests)

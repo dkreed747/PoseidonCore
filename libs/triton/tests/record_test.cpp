@@ -26,6 +26,8 @@ using google::protobuf::FieldDescriptor;
 using google::protobuf::FileDescriptor;
 using google::protobuf::FileDescriptorProto;
 
+using Lines = std::vector<std::string>;
+
 struct Api {
   std::set<std::string> lines;
   std::map<std::string, std::uint32_t> limits;
@@ -85,8 +87,8 @@ std::string text_of(const Api& api) {
   return text;
 }
 
-std::vector<std::string> gone(std::istream& record, const Api& api) {
-  std::vector<std::string> gone;
+Lines gone_from(const Api& api, std::istream& record) {
+  Lines gone;
   std::string line;
   while (std::getline(record, line)) {
     const auto limit = api.limits.find(line.substr(0, line.rfind(' ')));
@@ -104,24 +106,30 @@ const FileDescriptor& triton() { return *msg::RequestHeader::descriptor()->file(
 
 TEST(TritonRecord, HasNothingThatTheApiLost) {
   const Api api = api_of(triton());
-  std::ofstream{"api_record.txt"} << text_of(api);
+  std::ofstream{API_NOW} << text_of(api);
   std::ifstream record{API_RECORD};
   ASSERT_TRUE(record.is_open()) << API_RECORD;
   ASSERT_NE(record.peek(), std::ifstream::traits_type::eof()) << API_RECORD;
-  EXPECT_EQ(gone(record, api), std::vector<std::string>{})
-      << "is in " API_RECORD " and no longer in the API. A client that uses it breaks";
+  EXPECT_EQ(gone_from(api, record), Lines{})
+      << "A client that relies on these lines of " API_RECORD " breaks. Put back what they say, "
+      << "and add what is new beside it. Only if the break is meant, and before 1.0.0: change these "
+      << "lines there, in the same PR. The API as it is now is in " API_NOW;
 }
 
-DescriptorProto& message(FileDescriptorProto& file, const std::string& name) {
-  for (DescriptorProto& message : *file.mutable_message_type()) {
-    if (message.name() == name) {
-      return message;
+int place_of(const auto& entries, const std::string& name) {
+  for (int index = 0; index < entries.size(); ++index) {
+    if (entries[index].name() == name) {
+      return index;
     }
   }
   throw std::out_of_range(name);
 }
 
-std::vector<std::string> gone_after(const std::function<void(FileDescriptorProto&)>& change) {
+DescriptorProto& message_of(FileDescriptorProto& file, const std::string& name) {
+  return *file.mutable_message_type(place_of(file.message_type(), name));
+}
+
+Lines gone_after(const std::function<void(FileDescriptorProto&)>& change) {
   DescriptorPool pool;
   FileDescriptorProto options;
   FileDescriptorProto::descriptor()->file()->CopyTo(&options);
@@ -134,20 +142,21 @@ std::vector<std::string> gone_after(const std::function<void(FileDescriptorProto
     throw std::invalid_argument("not a valid .proto");
   }
   std::istringstream record{text_of(api_of(triton()))};
-  return gone(record, api_of(*file));
+  return gone_from(api_of(*file), record);
 }
-
-using Lines = std::vector<std::string>;
 
 TEST(TritonRecord, MissesAFieldThatIsTakenAwayOrChanged) {
   const auto field = [](FileDescriptorProto& file) {
-    return message(file, "ReplyHeader").mutable_field(1);
+    DescriptorProto& header = message_of(file, "ReplyHeader");
+    return header.mutable_field(place_of(header.field(), "message"));
   };
   const Lines line{"ReplyHeader.message = 2 string"};
-  EXPECT_EQ(
-      gone_after([](auto& file) { message(file, "ReplyHeader").mutable_field()->RemoveLast(); }),
-      line);
-  EXPECT_EQ(gone_after([&](auto& file) { field(file)->set_number(3); }), line);
+  EXPECT_EQ(gone_after([](auto& file) {
+              DescriptorProto& header = message_of(file, "ReplyHeader");
+              header.mutable_field()->DeleteSubrange(place_of(header.field(), "message"), 1);
+            }),
+            line);
+  EXPECT_EQ(gone_after([&](auto& file) { field(file)->set_number(1000); }), line);
   EXPECT_EQ(gone_after([&](auto& file) { field(file)->set_name("text"); }), line);
   EXPECT_EQ(gone_after([&](auto& file) {
               field(file)->set_type(google::protobuf::FieldDescriptorProto::TYPE_BYTES);
@@ -161,14 +170,18 @@ TEST(TritonRecord, MissesAFieldThatIsTakenAwayOrChanged) {
 
 TEST(TritonRecord, MissesAnEnumValueWithAnotherName) {
   EXPECT_EQ(gone_after([](auto& file) {
-              file.mutable_enum_type(0)->mutable_value(1)->set_name("RESULT_CODE_WRONG");
+              auto& codes = *file.mutable_enum_type(place_of(file.enum_type(), "ResultCode"));
+              codes.mutable_value(place_of(codes.value(), "RESULT_CODE_NOT_FOUND"))
+                  ->set_name("RESULT_CODE_WRONG");
             }),
-            Lines{"ResultCode.RESULT_CODE_INVALID_ARGUMENT = 1"});
+            Lines{"ResultCode.RESULT_CODE_NOT_FOUND = 2"});
 }
 
 TEST(TritonRecord, MissesAnOperationOnAnotherKeyOrWithASmallerLimit) {
   const auto operation = [](FileDescriptorProto& file) {
-    return message(file, "GetIdentityRequest").mutable_options()->MutableExtension(msg::operation);
+    return message_of(file, "GetIdentityRequest")
+        .mutable_options()
+        ->MutableExtension(msg::operation);
   };
   EXPECT_EQ(gone_after([&](auto& file) { operation(file)->set_key("identity"); }),
             Lines{"GetIdentityRequest on catalog/identity"});
@@ -178,19 +191,19 @@ TEST(TritonRecord, MissesAnOperationOnAnotherKeyOrWithASmallerLimit) {
             Lines{"GetIdentityRequest reply_max 256"});
 }
 
-TEST(TritonRecord, TakesAFieldAnEnumValueAMessageAndALargerLimitMore) {
+TEST(TritonRecord, LetsTheApiGrow) {
   EXPECT_EQ(gone_after([](auto& file) {
-              DescriptorProto& header = message(file, "ReplyHeader");
+              DescriptorProto& header = message_of(file, "ReplyHeader");
               auto* field = header.add_field();
-              *field = header.field(1);
+              *field = header.field(place_of(header.field(), "message"));
               field->set_name("hint");
-              field->set_number(3);
+              field->set_number(1000);
               field->clear_json_name();
               auto* value = file.mutable_enum_type(0)->add_value();
               value->set_name("RESULT_CODE_LATER");
-              value->set_number(99);
+              value->set_number(1000);
               file.add_message_type()->set_name("Later");
-              message(file, "GetIdentityRequest")
+              message_of(file, "GetIdentityRequest")
                   .mutable_options()
                   ->MutableExtension(msg::operation)
                   ->set_request_max(512);
