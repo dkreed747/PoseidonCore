@@ -74,8 +74,10 @@ function put(draft: Draft, made: DraftNode, { at, where }: Place, manifests: Man
   return { ...draft, lastId: lastId + 1, root: { id: lastId + 1, type: "Sequence", ports: {}, children } };
 }
 
+export const nextId = ({ lastId }: Draft) => lastId + 1;
+
 export function add(draft: Draft, type: string, place: Place, manifests: Manifests): Draft {
-  const id = draft.lastId + 1;
+  const id = nextId(draft);
   return put({ ...draft, lastId: id }, { id, type, ports: {}, children: [] }, place, manifests);
 }
 
@@ -117,9 +119,9 @@ export const brokenPorts = ({ root }: Draft) =>
       .map(([port]) => `node ${id} (${type}): port '${port}' has a bracket or a quote without its other half`),
   );
 
-function ownKeys(root: DraftNode, manifests: Manifests, vehicleKeys: ReadonlySet<string>) {
+export function ownKeys({ root }: Draft, manifests: Manifests, vehicleKeys: ReadonlySet<string>) {
   const own = new Map<string, string>();
-  for (const { type, ports } of allNodes(root)) {
+  for (const { type, ports } of root ? allNodes(root) : []) {
     for (const { name, direction, type: portType } of manifests.get(type)?.ports ?? []) {
       const key = ports[name]?.trim().match(/^\$([^$\s]\S*)$/)?.[1];
       if (key && direction === PortDirection.OUTPUT && !vehicleKeys.has(key) && !own.has(key)) {
@@ -130,21 +132,26 @@ function ownKeys(root: DraftNode, manifests: Manifests, vehicleKeys: ReadonlySet
   return own;
 }
 
-function nodeLines({ id, type, ports, children }: DraftNode): string[] {
-  const bound = Object.entries(ports).filter(([, text]) => text.trim());
+export const portLines = ({ ports }: DraftNode) =>
+  Object.entries(ports).flatMap(([port, text]) => (text.trim() ? [`${port}: ${text.trim()}`] : []));
+
+function nodeLines(node: DraftNode): string[] {
+  const { id, type, children } = node;
+  const ports = portLines(node);
   return [
     `id: ${id}`,
     `type: ${type}`,
-    ...(bound.length ? ["ports:", ...bound.map(([port, text]) => `  ${port}: ${text.trim()}`)] : []),
+    ...(ports.length ? ["ports:", ...ports.map((line) => `  ${line}`)] : []),
     ...(children.length
       ? ["children:", ...children.flatMap((child) => nodeLines(child).map((line, i) => (i ? "    " : "  - ") + line))]
       : []),
   ];
 }
 
-export function toFile({ name, root }: Draft, manifests: Manifests, vehicleKeys: ReadonlySet<string>) {
+export function toFile(draft: Draft, manifests: Manifests, vehicleKeys: ReadonlySet<string>) {
+  const { name, root } = draft;
   if (!root) return "";
-  const own = [...ownKeys(root, manifests, vehicleKeys)];
+  const own = [...ownKeys(draft, manifests, vehicleKeys)];
   return [
     "poseidon: 1",
     `tree: ${JSON.stringify(name)}`,

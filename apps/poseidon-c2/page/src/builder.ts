@@ -1,12 +1,5 @@
-import { add, brokenPorts, type Draft, emptyDraft, find, move, remove, setPort, toFile, type Where } from "./draft";
-import {
-  CheckTreeReplySchema,
-  CheckTreeRequestSchema,
-  type KeySpec,
-  ListNodesReplySchema,
-  ListNodesRequestSchema,
-  ResultCode,
-} from "./generated/poseidon/triton/v1/triton_pb";
+import { add, brokenPorts, type Draft, emptyDraft, find, move, nextId, ownKeys, remove, setPort, toFile, type Where } from "./draft";
+import { CheckTreeReplySchema, CheckTreeRequestSchema, type KeySpec, ResultCode } from "./generated/poseidon/triton/v1/triton_pb";
 import { read, reason, Refused } from "./triton";
 import type { Manifests } from "./value";
 
@@ -15,13 +8,27 @@ const draftsKept = 100;
 
 export type Piece = { type: string } | { id: number };
 
+export const nodeOf = (refusal: string) => refusal.match(/^node (\d+)/)?.[1];
+
+function refusalsIn({ message }: Refused, file: string) {
+  const lines = file.split("\n");
+  return message
+    .trimEnd()
+    .split("\n")
+    .map((line) => {
+      const at = Number(line.match(/(?:^| at )line (\d+)/)?.[1] ?? 0);
+      const id = lines.slice(0, at).flatMap((text) => text.match(/^(?: {2}| *- )id: (\d+)$/)?.[1] ?? []).at(-1);
+      return id ? `node ${id}: ${line}` : line;
+    });
+}
+
 export class Builder {
   draft = emptyDraft;
   manifests: Manifests = new Map();
-  chosen = 0;
-  refusals?: string[];
+  focus = { id: 0 };
+  refusals: string[] = [];
+  isChecked = false;
   checkTrouble = "";
-  trouble = "";
 
   private past: Draft[] = [];
   private isAsking = false;
@@ -38,29 +45,33 @@ export class Builder {
     return this.past.length > 0;
   }
 
-  get wrongNodes() {
-    return new Set(this.refusals?.flatMap((line) => line.match(/^node (\d+)/)?.[1] ?? []));
+  get chosen() {
+    return this.focus.id;
   }
 
-  readonly learn = async () => {
-    try {
-      const { nodes } = await read(this.robot, ListNodesRequestSchema, ListNodesReplySchema);
-      this.manifests = new Map(nodes.map((node) => [node.type, node]));
-      this.trouble = "";
-      this.checkSoon();
-    } catch (error) {
-      this.trouble = reason(error);
-    }
-    this.drawn();
-  };
+  get wrongNodes() {
+    return new Set(this.refusals.flatMap((line) => nodeOf(line) ?? []));
+  }
+
+  get ownKeys() {
+    return ownKeys(this.draft, this.manifests, this.keysOfVehicle);
+  }
+
+  private get keysOfVehicle() {
+    return new Set(this.vehicleKeys().map(({ name }) => name));
+  }
+
+  learn(manifests: Manifests) {
+    this.manifests = manifests;
+    this.checkSoon();
+  }
 
   async askAgain() {
-    if (this.trouble) await this.learn();
-    else if (this.checkTrouble) await this.ask();
+    if (this.checkTrouble) await this.ask();
   }
 
   readonly choose = (id: number) => {
-    this.chosen = id;
+    this.focus = { id };
     this.drawn();
   };
 
@@ -72,7 +83,7 @@ export class Builder {
       ? add(this.draft, piece.type, { at, where }, this.manifests)
       : move(this.draft, piece.id, { at, where }, this.manifests);
     if (next === this.draft) return;
-    this.chosen = isNew ? this.draft.lastId + 1 : piece.id;
+    this.focus = { id: isNew ? nextId(this.draft) : piece.id };
     this.change(next);
   };
 
@@ -87,10 +98,6 @@ export class Builder {
     if (before) this.show(before);
   };
 
-  private file() {
-    return toFile(this.draft, this.manifests, new Set(this.vehicleKeys().map(({ name }) => name)));
-  }
-
   private change(next: Draft, field?: string) {
     if (!field || field !== this.typedIn) this.past = [...this.past, this.draft].slice(-draftsKept);
     this.typedIn = field;
@@ -99,48 +106,37 @@ export class Builder {
 
   private show(draft: Draft) {
     this.draft = draft;
-    if (!find(draft.root, this.chosen)) this.chosen = 0;
+    if (!find(draft.root, this.chosen)) this.focus = { id: 0 };
     this.checkSoon();
     this.drawn();
   }
 
   private checkSoon() {
-    this.refusals = undefined;
+    this.isChecked = false;
     this.checkTrouble = "";
     clearTimeout(this.check);
-    if (this.draft.root) this.check = setTimeout(() => void this.ask(), checkAfterMs);
+    if (!this.draft.root) this.refusals = [];
+    else this.check = setTimeout(() => void this.ask(), checkAfterMs);
   }
 
   private async ask() {
     if (this.isAsking) return;
     this.isAsking = true;
     const { draft } = this;
-    let refusals: string[] | undefined = brokenPorts(draft);
+    const file = toFile(draft, this.manifests, this.keysOfVehicle);
+    let refusals = brokenPorts(draft);
     let trouble = "";
     try {
-      if (!refusals.length) {
-        await read(this.robot, CheckTreeRequestSchema, CheckTreeReplySchema, { file: this.file() });
-      }
+      if (!refusals.length) await read(this.robot, CheckTreeRequestSchema, CheckTreeReplySchema, { file });
     } catch (error) {
-      refusals = error instanceof Refused && error.code === ResultCode.VALIDATION_FAILED ? this.refusalsIn(error) : undefined;
-      if (!refusals) trouble = reason(error);
+      if (error instanceof Refused && error.code === ResultCode.VALIDATION_FAILED) refusals = refusalsIn(error, file);
+      else trouble = reason(error);
     }
     this.isAsking = false;
     if (draft !== this.draft) return this.checkSoon();
     this.checkTrouble = trouble;
-    this.refusals = refusals;
+    this.isChecked = !trouble;
+    if (!trouble) this.refusals = refusals;
     this.drawn();
-  }
-
-  private refusalsIn({ message }: Refused) {
-    const file = this.file().split("\n");
-    return message
-      .trimEnd()
-      .split("\n")
-      .map((line) => {
-        const at = Number(line.match(/(?:^| at )line (\d+)/)?.[1] ?? 0);
-        const id = file.slice(0, at).flatMap((text) => text.match(/^(?: {2}| *- )id: (\d+)$/)?.[1] ?? []).at(-1);
-        return id ? `node ${id}: ${line}` : line;
-      });
   }
 }

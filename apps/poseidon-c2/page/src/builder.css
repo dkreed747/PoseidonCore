@@ -1,12 +1,9 @@
 .builder > header {
+  padding: 8px 16px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-}
-.builder > header,
-.builder > p {
-  padding: 8px 16px;
 }
 .builder input {
   min-height: 32px;
@@ -56,6 +53,9 @@
   text-align: start;
   text-overflow: ellipsis;
   cursor: grab;
+}
+.refusals button {
+  text-align: start;
 }
 .bench > p {
   padding: 8px 16px;

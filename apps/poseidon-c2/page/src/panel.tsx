@@ -50,9 +50,9 @@ function Notices({ robot }: { robot: Robot }) {
   return (
     <div className="notices">
       {robot.silent ? (
-        <p className="alarm">Not heard since {lastHeard(robot)}.{robot.summary && !robot.lookBack && !robot.isBuilding && " What is below is the last that it said."}</p>
+        <p className="alarm">Not heard since {lastHeard(robot)}.{robot.summary && robot.isLive && " What is below is the last that it said."}</p>
       ) : (
-        robot.trouble && !robot.lookBack && !robot.isBuilding && <p className="alarm">Not all of what is below is up to date: {robot.trouble}</p>
+        robot.trouble && robot.isLive && <p className="alarm">Not all of what is below is up to date: {robot.trouble}</p>
       )}
       {robot.restartedAt && <p>The Core restarted at {clock(robot.restartedAt)}.</p>}
       {restartNote && <p>{restartNote}</p>}

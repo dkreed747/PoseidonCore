@@ -604,6 +604,7 @@ test("what cannot be drawn is replaced by a notice", () => {
 });
 
 test("the builder takes the place of what is live, and Stop stays", async () => {
+  answers["catalog/nodes"] = reply(ListNodesReplySchema, { nodes: [{ type: "Fly", kind: NodeKind.ACTION }] });
   await robot.build();
   expect(shown()).toContain("Stop auv1");
   expect(shown()).toContain("Drag the first node here");
@@ -615,13 +616,14 @@ test("the builder takes the place of what is live, and Stop stays", async () => 
 test("the builder asks again for what was lost, and for the nodes after a restart of the Core", async () => {
   answers["catalog/nodes"] = noAnswer;
   await robot.build();
-  expect(shown()).toContain("the robot does not answer");
+  expect(shown()).toContain("Asking the robot for its nodes: the robot does not answer.");
   answers["catalog/nodes"] = reply(ListNodesReplySchema, { nodes: [{ type: "Fly", kind: NodeKind.ACTION }] });
   await robot.look();
-  expect(shown()).not.toContain("the robot does not answer");
+  expect(shown()).toContain("Drag the first node here");
   expect([...robot.builder.manifests.keys()]).toEqual(["Fly"]);
   answers["catalog/nodes"] = reply(ListNodesReplySchema, { nodes: [{ type: "Dive", kind: NodeKind.ACTION }] });
+  answers["blackboard/read"] = valueOf(8, 2);
   hearSummary({ boot: 8 });
-  await vi.advanceTimersByTimeAsync(0);
+  await robot.look();
   expect([...robot.builder.manifests.keys()]).toEqual(["Dive"]);
 });

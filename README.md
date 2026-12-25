@@ -108,9 +108,9 @@ It also serves Poseidon C2, the operator station, on http://localhost:8600, to t
 page has every robot of `deploy/config/team.json5` that was heard: its mission, the tree that flies with
 the status of each node as it changes, who holds control, its faults, each value with its age, and a
 button that stops it. After a failure it steps back through the ticks of the last minute, with the tree
-and the values as they were. "Build a mission" puts a new
-mission together from the nodes that the robot has. It cannot save it yet. A stop is "not confirmed" until the robot says so. Like `poseidon stop` it is no
-emergency stop: that is the platform's. Two tabs can be open at once.
+and the values as they were. "Build a mission" puts a new mission together from the nodes that the robot
+has. It cannot save it yet. A stop is "not confirmed" until the robot says so. Like `poseidon stop` it
+is no emergency stop: that is the platform's. Two tabs can be open at once.
 
 | `poseidon` | Does |
 | --- | --- |

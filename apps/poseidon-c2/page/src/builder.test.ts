@@ -4,8 +4,8 @@ import { Builder } from "./builder";
 import {
   CheckTreeReplySchema,
   CheckTreeRequestSchema,
-  ListNodesReplySchema,
   NodeKind,
+  NodeManifestSchema,
   ResultCode,
 } from "./generated/poseidon/triton/v1/triton_pb";
 
@@ -23,16 +23,10 @@ let builder: Builder;
 const of = (operation: string) => asked.filter((one) => one.operation === operation).map(({ body }) => body);
 const settle = () => vi.advanceTimersByTimeAsync(400);
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.useFakeTimers();
   asked = [];
   answers = {
-    "catalog/nodes": reply(ListNodesReplySchema, {
-      nodes: [
-        { type: "Sequence", kind: NodeKind.COMPOSITE },
-        { type: "Fly", kind: NodeKind.ACTION },
-      ],
-    }),
     "library/check": reply(CheckTreeReplySchema, {}),
   };
   vi.stubGlobal("fetch", async (url: string, { body }: { body: Uint8Array }) => {
@@ -42,7 +36,12 @@ beforeEach(async () => {
   });
   vi.stubGlobal("navigator", { locks: { request: (_: string, work: () => unknown) => work() } });
   builder = new Builder("some-id", () => [], () => {});
-  await builder.learn();
+  builder.learn(
+    new Map([
+      ["Sequence", create(NodeManifestSchema, { type: "Sequence", kind: NodeKind.COMPOSITE })],
+      ["Fly", create(NodeManifestSchema, { type: "Fly", kind: NodeKind.ACTION })],
+    ]),
+  );
   builder.place({ type: "Fly" });
 });
 afterEach(() => vi.useRealTimers());
@@ -68,10 +67,12 @@ test("an answer about an older draft is dropped, and only then the robot is aske
   expect(of("library/check")).toHaveLength(1);
   answer(refused("node 1 (Fly): old")());
   await vi.advanceTimersByTimeAsync(0);
-  expect(builder.refusals).toBeUndefined();
+  expect(builder.refusals).toEqual([]);
+  expect(builder.isChecked).toBe(false);
   answers["library/check"] = reply(CheckTreeReplySchema, {});
   await settle();
   expect(of("library/check")).toHaveLength(2);
+  expect(builder.isChecked).toBe(true);
   expect(builder.refusals).toEqual([]);
 });
 
@@ -96,6 +97,18 @@ test("a mistake that the Core names by its line marks the node of that line", as
   expect([...builder.wrongNodes]).toEqual(["2", "1"]);
 });
 
+test("what was wrong stays marked until the robot has looked at the change", async () => {
+  answers["library/check"] = refused("node 1 (Fly): port 'to' is required");
+  await settle();
+  answers["library/check"] = reply(CheckTreeReplySchema, {});
+  builder.setPort(1, "to", "5");
+  expect(builder.isChecked).toBe(false);
+  expect([...builder.wrongNodes]).toEqual(["1"]);
+  await settle();
+  expect(builder.isChecked).toBe(true);
+  expect([...builder.wrongNodes]).toEqual([]);
+});
+
 test("a port with an open bracket is named without asking the robot", async () => {
   builder.setPort(1, "to", "{ x: 5");
   await settle();
@@ -106,18 +119,18 @@ test("a port with an open bracket is named without asking the robot", async () =
 test("a robot that could not check says nothing about the mission", async () => {
   answers["library/check"] = reply(CheckTreeReplySchema, { header: { code: ResultCode.INTERNAL, message: "no" } });
   await settle();
-  expect(builder.refusals).toBeUndefined();
+  expect(builder.isChecked).toBe(false);
   expect(builder.checkTrouble).toBe("no");
 });
 
 test("a robot that does not answer has not said that it can fly the mission", async () => {
   answers["library/check"] = noAnswer;
   await settle();
-  expect(builder.refusals).toBeUndefined();
+  expect(builder.isChecked).toBe(false);
   expect(builder.checkTrouble).toBe("the robot does not answer");
   answers["library/check"] = reply(CheckTreeReplySchema, {});
   await builder.askAgain();
-  expect(builder.refusals).toEqual([]);
+  expect(builder.isChecked).toBe(true);
   expect(builder.checkTrouble).toBe("");
 });
 

@@ -1,8 +1,8 @@
 import type { NodeProps } from "@xyflow/react";
 import { createContext, type DragEvent, memo, useContext, useMemo, useState } from "react";
-import type { Builder, Piece } from "./builder";
+import { type Builder, nodeOf, type Piece } from "./builder";
 import "./builder.css";
-import { find, toDefinition, type Where } from "./draft";
+import { type Draft, find, portLines, toDefinition, type Where } from "./draft";
 import {
   type KeySpec,
   NodeKind,
@@ -33,17 +33,19 @@ function whereOn({ currentTarget, clientY }: DragEvent): Where {
   return part > 0.7 ? "after" : "inside";
 }
 
-type Editing = { builder: Builder; chosen: number; wrong: ReadonlySet<string> };
+type Editing = { builder: Builder; draft: Draft; chosen: number; wrong: ReadonlySet<string> };
 const EditingContext = createContext<Editing | undefined>(undefined);
 
 const EditCard = memo((props: NodeProps<Card>) => {
-  const { builder, chosen, wrong } = useContext(EditingContext)!;
+  const { builder, draft, chosen, wrong } = useContext(EditingContext)!;
   const [where, setWhere] = useState<Where>();
   const id = Number(props.id);
   const isChosen = chosen === id;
+  const node = find(draft.root, id);
   return (
     <div
       className={`edit-card nopan ${where ?? ""} ${isChosen ? "chosen" : ""} ${wrong.has(props.id) ? "wrong" : ""}`}
+      title={node && portLines(node).join("\n")}
       role="button"
       tabIndex={0}
       aria-pressed={isChosen}
@@ -128,7 +130,7 @@ function offers({ type, direction }: PortSpec, types: Types, keys: KeySpec[]) {
 
 type PortProps = { spec: PortSpec; text: string; set: (text: string) => void; robot: Robot };
 
-function PortField({ spec, text, set, robot: { types, readings } }: PortProps) {
+function PortField({ spec, text, set, robot: { types, readings, builder } }: PortProps) {
   const ifLeftOut = leftOut(spec, types);
   const isOutput = spec.direction === PortDirection.OUTPUT;
   const list = `offers-${spec.name}`;
@@ -147,6 +149,7 @@ function PortField({ spec, text, set, robot: { types, readings } }: PortProps) {
           <option key={offer} value={offer} />
         ))}
       </datalist>
+      {isOutput && builder.ownKeys.has(text.trim().slice(1)) && <em>{text.trim()} is a new key of this mission.</em>}
       <small>{spec.description}</small>
     </label>
   );
@@ -179,19 +182,19 @@ function ChosenNode({ robot }: { robot: Robot }) {
   );
 }
 
-function verdict({ draft, refusals, checkTrouble }: Builder) {
+function verdict({ draft, refusals, isChecked, checkTrouble }: Builder) {
   if (!draft.root) return "";
-  if (refusals) return refusals.length ? "The robot cannot fly this yet:" : "The robot can fly this.";
+  if (isChecked) return refusals.length ? "The robot cannot fly this yet:" : "The robot can fly this.";
   return checkTrouble ? `The robot did not check this: ${checkTrouble}.` : "Asking the robot.";
 }
 
 export function BuilderView({ robot }: { robot: Robot }) {
-  const { builder, types } = robot;
+  const { builder, types, trouble } = robot;
   const { draft, refusals, manifests, chosen } = builder;
   const root = useMemo(() => draft.root && toDefinition(draft.root), [draft.root]);
   const editing = useMemo(
-    () => ({ builder, chosen, wrong: builder.wrongNodes }),
-    [builder, chosen, refusals],
+    () => ({ builder, draft, chosen, wrong: builder.wrongNodes }),
+    [builder, draft, chosen, refusals],
   );
   return (
     <section className="builder">
@@ -205,11 +208,6 @@ export function BuilderView({ robot }: { robot: Robot }) {
         </button>
         <button onClick={robot.backToNow}>Back to now</button>
       </header>
-      {builder.trouble && (
-        <p className="alarm" role="alert">
-          {builder.trouble}
-        </p>
-      )}
       <div className="bench">
         <Palette builder={builder} />
         <div className="tree">
@@ -223,7 +221,7 @@ export function BuilderView({ robot }: { robot: Robot }) {
                 marked={[]}
                 words={verdict(builder)}
                 cards={editCards}
-                focus={chosen ? String(chosen) : undefined}
+                focus={builder.focus}
               />
             </EditingContext>
           ) : (
@@ -235,13 +233,16 @@ export function BuilderView({ robot }: { robot: Robot }) {
                 if (isPiece(event)) builder.place(dropped(event));
               }}
             >
-              Drag the first node here, or click on it.
+              {manifests.size
+                ? "Drag the first node here, or click on it."
+                : `Asking the robot for its nodes${trouble && `: ${trouble}`}.`}
             </p>
           )}
           <ul className="refusals">
-            {refusals?.map((line, i) => (
-              <li key={i}>{line}</li>
-            ))}
+            {refusals.map((line, i) => {
+              const id = nodeOf(line);
+              return <li key={i}>{id ? <button onClick={() => builder.choose(Number(id))}>{line}</button> : line}</li>;
+            })}
           </ul>
           <p className="legend">
             Drop a node on another one to put it inside, on its upper edge to put it before, or on its lower edge to put

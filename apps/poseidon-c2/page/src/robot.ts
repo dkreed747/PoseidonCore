@@ -57,6 +57,7 @@ export class Robot {
 
   private keys: KeySpec[] = [];
   private knownBoot?: number;
+  private builderKnows?: Boot;
   private looking = false;
   private openStop?: Uint8Array;
   private lastHeardMs = performance.now();
@@ -78,6 +79,10 @@ export class Robot {
 
   get flies() {
     return !!this.summary && (this.summary.fallbackActive || !onTheGround.includes(this.summary.state));
+  }
+
+  get isLive() {
+    return !this.lookBack && !this.isBuilding;
   }
 
   get stopIsOpen() {
@@ -116,10 +121,10 @@ export class Robot {
       const { libraryId, state, latestSequence } = boot.summary;
       if (boot.number !== this.knownBoot) await this.meet(boot);
       await this.readValues();
+      if (this.isBuilding) await this.keepBuilding(boot);
       const isKnown = libraryId === boot.mission?.libraryId && state === boot.mission.state;
       if (!isKnown || boot.live.isBehind(latestSequence)) await this.askMission(boot, libraryId, state);
       await this.readTrees(boot);
-      if (this.isBuilding) await this.builder.askAgain();
       this.trouble = "";
     } catch (error) {
       this.trouble = reason(error);
@@ -172,7 +177,8 @@ export class Robot {
   readonly build = () => {
     this.backToNow();
     this.isBuilding = true;
-    return this.builder.learn();
+    this.builderKnows = undefined;
+    return this.look();
   };
 
   private endStop(stopping: "" | "unconfirmed" | "confirmed") {
@@ -183,10 +189,7 @@ export class Robot {
 
   private enter(number: number) {
     if (number === this.boot.number) return;
-    if (this.boot.number !== undefined) {
-      this.restartedAt = new Date();
-      void this.builder.learn();
-    }
+    if (this.boot.number !== undefined) this.restartedAt = new Date();
     this.boot = new Boot(number);
   }
 
@@ -216,6 +219,17 @@ export class Robot {
     this.knownBoot = boot.number;
   }
 
+  private async keepBuilding(boot: Boot) {
+    if (boot !== this.builderKnows) this.builder.learn(await this.readNodes());
+    this.builderKnows = boot;
+    await this.builder.askAgain();
+  }
+
+  private async readNodes() {
+    const { nodes } = await read(this.id, ListNodesRequestSchema, ListNodesReplySchema);
+    return new Map(nodes.map((node) => [node.type, node]));
+  }
+
   private async askMission(boot: Boot, libraryId: number, state: MissionState) {
     const reply = await read(this.id, GetMissionStateRequestSchema, GetMissionStateReplySchema);
     boot.mission = { libraryId, state, role: reply.role, restartNote: reply.restartNote };
@@ -227,8 +241,7 @@ export class Robot {
     const wanted = boot.treeWanted;
     const missionFlies = !isFallback && boot.summary?.state === MissionState.RUNNING;
     if (!wanted || (wanted === boot.treeRead && (boot.hasMissionTree || !missionFlies))) return;
-    const { nodes } = await read(this.id, ListNodesRequestSchema, ListNodesReplySchema);
-    boot.manifests = new Map(nodes.map((node) => [node.type, node]));
+    boot.manifests = await this.readNodes();
     if (isFallback && !boot.fallbackTree) boot.fallbackTree = await this.readTree({ fallback: true });
     if (libraryId && !boot.hasMissionTree) boot.missionTree = await this.readTree({ libraryId });
     boot.treeRead = wanted;
