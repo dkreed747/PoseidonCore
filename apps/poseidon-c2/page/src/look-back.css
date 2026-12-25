@@ -1,52 +1,38 @@
 .look-back > header {
   display: flex;
   justify-content: space-between;
-  align-items: start;
+  align-items: center;
   gap: 16px;
 }
 .look-back > header,
 .look-back > p,
 .ticks {
-  padding: 8px 16px;
+  padding: 14px 20px 0;
 }
 .look-back h3 {
   overflow-wrap: anywhere;
 }
-.look-back > header button,
-.steps button,
-.notices button {
-  min-height: 40px;
-  padding: 2px 12px;
-  background: none;
-  border: 1px solid var(--soft);
-  border-radius: 4px;
-}
 .look-back > header button {
   flex: none;
-  font-weight: 700;
-}
-.steps button:disabled {
-  color: var(--soft);
-  border-color: var(--rule);
-  cursor: default;
-}
-.steps input {
-  flex: 1 1 240px;
-  min-width: 0;
-  min-height: 32px;
-  margin: 0;
-  accent-color: var(--blue);
 }
 .steps {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  padding-top: 8px;
+}
+.steps input {
+  flex: 1 1 200px;
+  min-width: 0;
+  min-height: 32px;
+  margin: 0;
+  accent-color: var(--blue);
 }
 .happened {
   max-height: 60vh;
   overflow: auto;
-  padding: 8px 16px;
+  padding: 14px 20px 14px 0;
 }
 .happened ol {
   margin: 0;
@@ -54,18 +40,22 @@
   list-style: none;
 }
 .happened li {
-  padding: 5px 0;
+  padding: 6px 0;
   border-bottom: 1px solid var(--rule);
   overflow-wrap: anywhere;
 }
 .happened pre {
   margin: 0;
   padding-inline-start: 16px;
+  color: var(--soft);
   font: inherit;
   white-space: pre-wrap;
 }
 
 @media (max-width: 900px) {
+  .happened {
+    padding-inline-start: 20px;
+  }
   .steps input {
     flex-basis: 100%;
     order: -1;

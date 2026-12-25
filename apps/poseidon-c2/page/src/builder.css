@@ -2,11 +2,17 @@
   container-type: inline-size;
 }
 .control {
-  padding: 8px 16px;
+  padding: 10px 20px;
   border-bottom: 1px solid var(--rule);
 }
 .builder > header {
-  padding: 8px 16px;
+  padding: 14px 20px;
+}
+.builder > p {
+  padding: 0 20px 10px;
+}
+.builder > p:empty {
+  display: none;
 }
 .builder > header,
 .control form {
@@ -15,65 +21,72 @@
   align-items: center;
   gap: 8px;
 }
-.builder > p {
-  padding: 8px 16px;
-}
-.builder > p:empty {
-  display: none;
-}
-.builder input,
-.control input {
-  max-width: 100%;
-  min-height: 32px;
-  padding: 2px 8px;
-  font: inherit;
-  color: inherit;
-  background: none;
-  border: 1px solid var(--soft);
-  border-radius: 4px;
-}
-.builder button,
-.control button {
-  min-height: 32px;
-  padding: 2px 12px;
-  background: none;
-  border: 1px solid var(--soft);
-  border-radius: 4px;
-}
-.builder .react-flow__controls-button {
-  min-height: 0;
-  padding: 4px;
-}
-.builder button:disabled {
-  color: var(--soft);
-  border-color: var(--rule);
-  cursor: default;
+.builder > header button:last-child {
+  margin-inline-start: auto;
 }
 .bench {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr) 260px;
+  grid-template-columns: 190px minmax(0, 1fr) 240px;
   align-items: start;
   border-top: 1px solid var(--rule);
 }
 .palette,
 .ports {
   display: grid;
-  gap: 8px;
-  max-height: 70vh;
-  padding: 8px 16px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  max-height: 72vh;
+  padding: 14px 16px;
   overflow: auto;
 }
 .palette section {
   display: grid;
-  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.palette h4 {
+  color: var(--soft);
+  font-size: 12px;
+  font-weight: 550;
+}
+.palette h4::first-letter {
+  text-transform: uppercase;
 }
 .palette button {
-  overflow: hidden;
-  text-align: start;
-  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 2px 8px;
+  background: none;
+  border: 0;
   cursor: grab;
+  font-size: 13px;
+  text-align: start;
+}
+.palette button:hover {
+  background: var(--raised);
+}
+.palette button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.palette .icon {
+  flex: none;
+  color: var(--soft);
+}
+.palette .Sequence .icon {
+  color: var(--sequence);
+}
+.palette .Fallback .icon {
+  color: var(--fallback);
+}
+.palette .Parallel .icon {
+  color: var(--parallel);
 }
 .builder .refusals button {
+  color: inherit;
+  background: none;
   min-height: 0;
   padding: 0;
   text-align: start;
@@ -81,27 +94,45 @@
   border: 0;
 }
 .bench > p {
-  padding: 8px 16px;
+  padding: 14px 16px;
+  color: var(--soft);
 }
 .bench h4 {
-  margin: 0;
   overflow-wrap: anywhere;
+}
+.ports h4 {
+  font-size: 15px;
+  font-weight: 650;
+}
+.ports h4 small,
+.ports small {
+  color: var(--soft);
+  font-weight: 450;
+  overflow-wrap: anywhere;
+}
+.builder > header label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .bench input {
   width: 100%;
 }
-.ports small {
-  color: var(--soft);
-  overflow-wrap: anywhere;
+.ports label {
+  display: grid;
+  gap: 3px;
 }
-.builder .tree {
-  border: 0;
+.bench .tree {
+  padding-inline: 0;
 }
 .first {
   display: grid;
   place-items: center;
   height: 240px;
-  border: 2px dashed var(--soft);
+  color: var(--soft);
+  background: var(--ground);
+  border: 2px dashed var(--edge);
+  border-radius: 10px;
 }
 .refusals {
   margin: 0;
@@ -112,15 +143,16 @@
 .edit-card {
   width: 100%;
   height: 100%;
-  border-radius: 4px;
+  border-radius: 10px;
   cursor: grab;
   pointer-events: all;
 }
 .edit-card.wrong .card {
-  border: 2px dashed var(--magenta);
+  border: 2px dashed var(--red);
 }
 .edit-card.chosen .card {
-  outline: 3px solid var(--blue);
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
 }
 .edit-card.inside .card {
   background: var(--rule);
@@ -131,12 +163,14 @@
 .edit-card.after {
   box-shadow: 0 5px var(--blue);
 }
-
 @container (max-width: 800px) {
   .bench {
     display: block;
   }
   .palette {
     max-height: 30vh;
+  }
+  .bench .tree {
+    padding-inline: 16px;
   }
 }

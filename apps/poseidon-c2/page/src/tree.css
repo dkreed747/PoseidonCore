@@ -1,10 +1,11 @@
 .tree {
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--rule);
+  padding: 14px 20px;
 }
 .tree .drawing {
   height: clamp(240px, 45vh, 560px);
-  border: 1px solid var(--rule);
+  background: var(--ground);
+  border-radius: 10px;
+  overflow: hidden;
 }
 .marked {
   display: flex;
@@ -25,7 +26,7 @@
   padding: 2px 10px;
   background: none;
   border: 2px solid var(--blue);
-  border-radius: 4px;
+  border-radius: 8px;
 }
 .legend {
   padding-top: 4px;
@@ -39,7 +40,7 @@
   overflow: hidden;
   background: var(--paper);
   border: 1px solid var(--soft);
-  border-radius: 4px;
+  border-radius: 8px;
   font-size: 14px;
   line-height: 18px;
   white-space: nowrap;
@@ -63,16 +64,19 @@
   border: 2px solid var(--green);
 }
 .card.failure {
-  border: 2px dashed var(--magenta);
+  border: 2px dashed var(--red);
 }
 .card.pale {
   opacity: 0.5;
+}
+.tree .react-flow {
+  --xy-background-color: transparent;
 }
 .tree .react-flow__handle {
   visibility: hidden;
 }
 .tree .react-flow__edge-path {
-  stroke: var(--rule);
+  stroke: var(--edge);
   stroke-width: 1.5;
 }
 .tree .react-flow__edge-path.running {
@@ -83,13 +87,16 @@
   stroke: var(--green);
 }
 .tree .react-flow__edge-path.failure {
-  stroke: var(--magenta);
+  stroke: var(--red);
   stroke-dasharray: 4;
 }
 .tree .react-flow__controls-button {
+  min-height: 0;
+  padding: 5px;
   background: var(--paper);
   color: var(--ink);
-  border: 1px solid var(--soft);
+  border: 1px solid var(--rule);
+  border-radius: 0;
 }
 .tree .react-flow__attribution {
   background: none;

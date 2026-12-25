@@ -1,13 +1,15 @@
-import "@fontsource/overpass/400.css";
-import "@fontsource/overpass/700.css";
+import "@fontsource-variable/inter";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Drawn } from "./drawn";
+import { MissionState } from "./generated/poseidon/triton/v1/triton_pb";
+import { Icon } from "./icons";
 import { type Choice, MapView } from "./map";
 import { Disconnected, headline, Panel } from "./panel";
 import { Robot } from "./robot";
-import { recall } from "./setting";
+import { recall, useSetting } from "./setting";
 import "./style.css";
+import { theme } from "./theme";
 import { isRobotId, listen, me, takesAPlace } from "./triton";
 
 const lookEveryMs = 500;
@@ -47,6 +49,15 @@ function useRobots() {
   return { robots: [...robots.values()].sort(byName), connected };
 }
 
+function ThemeButton() {
+  const other = useSetting(theme) === "dark" ? "light" : "dark";
+  return (
+    <button className="plain" aria-label={`Change to the ${other} theme`} title={`Change to the ${other} theme`} onClick={() => theme.set(other)}>
+      <Icon name={other === "dark" ? "moon" : "sun"} />
+    </button>
+  );
+}
+
 function Page() {
   const { robots, connected } = useRobots();
   const [choice, setChoice] = useState<Choice>({ id: robotInAddress, showOnMap: true });
@@ -64,13 +75,17 @@ function Page() {
   const chosen = robots.find(({ id }) => id === chosenId);
   return (
     <>
-      <nav>
+      <header>
+        <img src="/icon.svg" alt="" />
         <h1>Poseidon C2</h1>
+        <ThemeButton />
+      </header>
+      <nav aria-label="Robots">
         {robots.map((robot) => (
           <button
             key={robot.id}
             title={robot.id}
-            className={robot.needsAttention ? "alarmed" : ""}
+            className={robot.needsAttention ? "alarmed" : robot.flies ? "flying" : robot.summary?.state === MissionState.FAILED ? "failed" : ""}
             aria-pressed={robot === chosen}
             onClick={() => choose({ id: robot.id, showOnMap: true })}
           >

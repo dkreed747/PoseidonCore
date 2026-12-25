@@ -58,8 +58,8 @@ function Notices({ robot }: { robot: Robot }) {
       {robot.restartedAt && <p>The Core restarted at {clock(robot.restartedAt)}.</p>}
       {restartNote && <p>{restartNote}</p>}
       {robot.summary && (
-        <p>
-          <button onClick={() => void robot.lookBackAtFailure()}>Look back at the last failure</button>{" "}
+        <p className="actions">
+          <button onClick={() => void robot.lookBackAtFailure()}>Look back at the last failure</button>
           {!robot.isBuilding && <button onClick={() => void robot.build()}>Build a mission</button>}
         </p>
       )}
