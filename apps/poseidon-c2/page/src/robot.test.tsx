@@ -829,3 +829,17 @@ test("many keys of one large type are met before a test runs out of time", async
   expect(robot.readings.length).toBe(many);
   expect(robot.track.place).toBeUndefined();
 });
+
+test("a robot points where its yaw says, until that is over 3 s old", async () => {
+  const float = { kind: TypeKind.FLOAT };
+  const yaw = { kind: { case: "floatValue" as const, value: 1.5 } };
+  answers["catalog/keys"] = reply(ListKeysReplySchema, { keys: [{ name: "nav.yaw", type: float, role: KeyRole.TELEMETRY }] });
+  answers["blackboard/read"] = reply(ReadKeysReplySchema, { boot: 7, values: [{ key: "nav.yaw", value: yaw, ageMs: 1000n }] });
+  robot = new Robot("some-id", () => {});
+  expect(robot.heading).toBeUndefined();
+  hearSummary();
+  await robot.look();
+  expect(robot.heading).toBe(1.5);
+  vi.advanceTimersByTime(2001);
+  expect(robot.heading).toBeUndefined();
+});

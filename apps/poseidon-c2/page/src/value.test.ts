@@ -11,7 +11,7 @@ import {
   ValueListSchema,
   ValueSchema,
 } from "./generated/poseidon/triton/v1/triton_pb";
-import { kindWord, portsText, statusWord, toText, type Types } from "./value";
+import { inDegrees, kindWord, portsText, statusWord, toText, type Types } from "./value";
 
 const value = (kind: MessageInitShape<typeof ValueSchema>["kind"]) => create(ValueSchema, { kind });
 const point = create(TypeRefSchema, { kind: TypeKind.STRUCT, name: "example.Point" });
@@ -87,4 +87,13 @@ test.each([
 
 test("a status has a word, one that this page does not know too", () => {
   expect([undefined, NodeStatus.FAILURE, 9 as NodeStatus].map(statusWord)).toEqual(["", "failure", "status 9"]);
+});
+
+test.each([
+  [0, "000°"],
+  [-Math.PI / 2, "270°"],
+  [(359.7 * Math.PI) / 180, "000°"],
+  [(45 * Math.PI) / 180, "045°"],
+])("%d radians are read as %s", (radians, text) => {
+  expect(inDegrees(radians)).toBe(text);
 });

@@ -67,6 +67,30 @@
   background: var(--ink);
   color: var(--paper);
 }
+.pointer {
+  width: 120px;
+  height: 120px;
+  pointer-events: none;
+}
+.pointer path {
+  stroke: var(--ink);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+.pointer .hull {
+  fill: var(--paper);
+  stroke: var(--blue);
+}
+.pointer.chosen .hull {
+  fill: var(--blue);
+  stroke: var(--paper);
+}
+.dots .pointer {
+  display: none;
+}
+.map > div:not(.dots) .mark.pointed::before {
+  opacity: 0;
+}
 .mark.old::before {
   border-style: dotted;
 }

@@ -72,3 +72,38 @@ test("a track of very many short lines loses the oldest of them", () => {
   expect(track.legs.length).toBeGreaterThan(2000);
   expect(track.legs.at(-1)).toEqual([[19.999, 50], [19.999, 51]]);
 });
+
+const metre = 1 / 111_195;
+
+test("the course is the way over the last seconds, and leads to where the robot will be", () => {
+  const track = new Track();
+  for (let s = 0; s <= 20; ++s) track.add([10, 60 + 2 * s * metre], s * 1000, s * 1000);
+  for (let s = 21; s <= 30; ++s) track.add([10 + (s - 20) * 4 * metre, 60 + 40 * metre], s * 1000, s * 1000);
+  expect(track.motion!.course).toBeCloseTo(Math.PI / 2);
+  expect(track.motion!.speed).toBeCloseTo(2);
+  const [from, to] = track.ahead(60_000);
+  expect(from).toEqual(track.place);
+  expect((to![0] - from![0]) / metre).toBeCloseTo(240);
+  expect(to![1]).toBeCloseTo(from![1]);
+});
+
+test("a robot that stays, was only just found or is lost has no course", () => {
+  const track = new Track();
+  track.add([1, 50], 0, 0);
+  track.add([1, 50 + 2 * metre], 900, 900);
+  expect(track.motion).toBeUndefined();
+  track.add([1, 50 + 4 * metre], 2000, 2000);
+  expect(track.motion).toBeDefined();
+  track.cut();
+  expect(track.motion).toBeUndefined();
+  expect(track.ahead(60_000)).toEqual([]);
+  for (let s = 10; s <= 20; ++s) track.add([1, 50 + 0.1 * (s % 2) * metre], s * 1000, s * 1000);
+  expect(track.motion).toBeUndefined();
+});
+
+test("a course over the date line goes the short way", () => {
+  const track = new Track();
+  for (let s = 0; s <= 4; ++s) track.add([s < 2 ? 179.9999 + s * 0.00005 : -180 + (s - 2) * 0.00005, 0], s * 1000, s * 1000);
+  expect(track.motion!.course).toBeCloseTo(Math.PI / 2);
+  expect(track.motion!.speed).toBeLessThan(10);
+});
