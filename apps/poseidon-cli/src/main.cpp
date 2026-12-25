@@ -771,13 +771,25 @@ int clean(Cli& cli, Args args) {
   return 0;
 }
 
-int save(Cli& cli, Args args) {
-  std::ifstream file{args[0]};
-  if (!file || std::filesystem::is_directory(args[0])) {
-    throw std::runtime_error("cannot read " + args[0]);
+std::string text_of(const std::string& path) {
+  std::ifstream file{path};
+  if (!file || std::filesystem::is_directory(path)) {
+    throw std::runtime_error("cannot read " + path);
   }
+  return {std::istreambuf_iterator<char>{file}, {}};
+}
+
+int check(Cli& cli, Args args) {
+  msg::CheckTreeRequest request;
+  request.set_file(text_of(args[0]));
+  cli.call<msg::CheckTreeReply, msg::CheckTreeRequest>("library/check", request);
+  cli.say() << args[0] << " compiles\n";
+  return 0;
+}
+
+int save(Cli& cli, Args args) {
   msg::SaveTreeRequest request;
-  request.set_file(std::string{std::istreambuf_iterator<char>{file}, {}});
+  request.set_file(text_of(args[0]));
   const auto reply = cli.call<msg::SaveTreeReply, msg::SaveTreeRequest>("library/save", request);
   cli.say() << shown(reply.tree()) << " is saved\n";
   if (reply.tree().revision() > 1) {
@@ -1597,6 +1609,8 @@ constexpr std::array kCommands{
     Command{"trees [--all]", trees,
             "lists the newest revision of each saved tree: library ID, which holds until the\n"
             "                          Core restarts, kind, name@hash. --all lists every revision"},
+    Command{"check <file>", check,
+            "says whether a mission file compiles on the Core, and saves nothing"},
     Command{"save <file>", save, "saves a mission file as the newest revision of its tree"},
     Command{"get <tree>", get_file, "prints the mission file of a saved tree, as `save` takes it"},
     Command{"delete <name>", remove_tree,

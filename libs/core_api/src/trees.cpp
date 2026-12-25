@@ -160,6 +160,16 @@ void Trees::refuse_during_a_change(const Draft& mission, std::uint32_t library_i
   }
 }
 
+void Trees::check(const msg::CheckTreeRequest& request, msg::CheckTreeReply& reply) const {
+  try {
+    if (const auto tree = library_->check(request.file()); !tree) {
+      invalid(*reply.mutable_header(), tree.error());
+    }
+  } catch (const std::exception& error) {
+    refuse(*reply.mutable_header(), msg::RESULT_CODE_INTERNAL, error.what());
+  }
+}
+
 void Trees::save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply,
                  std::uint32_t flying) {
   if (!library_->keeps()) {

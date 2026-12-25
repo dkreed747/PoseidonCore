@@ -381,18 +381,21 @@ std::vector<std::string> MissionLibrary::pin(NodeDef& node) const {
 
 std::vector<std::string> MissionLibrary::pin(NodeDef& node, std::size_t& room) const {
   std::vector<std::string> errors;
+  const auto refuse =
+      [&errors, where = node.id == 0 ? "" : std::format("node {} ({}): ", node.id, node.type)](
+          const std::string& why) { errors.push_back(where + why); };
   const std::vector<Port>* ports = nullptr;
   if (const NodeManifest* manifest = registry_->find_node(node.type)) {
     ports = &manifest->ports;
   } else if (const auto revision = resolve(node.type); !revision) {
     if (tree_name(node.type) != node.type || names_.contains(node.type)) {
-      errors.push_back(revision.error());
+      refuse(revision.error());
     }
   } else if (const auto tree = load(*revision); !tree) {
-    errors.push_back(tree.error());
+    refuse(tree.error());
   } else {
     if (revision->hash.empty()) {
-      errors.push_back("it uses '" + revision->name + "', which is not saved");
+      refuse("it uses '" + revision->name + "', which is not saved");
     }
     node.type = revision->key();
     ports = &(*tree)->interface;
@@ -447,13 +450,16 @@ std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::c
   return Saved{.def = *std::move(read), .file = std::move(file), .revision = revision};
 }
 
+std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::check(
+    std::string_view file) const {
+  return from_yaml(file, registry_->types(), kMaxFile).and_then([this](TreeDef def) {
+    return canonical(def, kMaxFile);
+  });
+}
+
 std::expected<Revision, std::vector<std::string>> MissionLibrary::save(
     std::string_view file, const std::function<void(const Revision&)>& then) {
-  auto def = from_yaml(file, registry_->types(), kMaxFile);
-  if (!def) {
-    return std::unexpected{std::move(def.error())};
-  }
-  const auto tree = canonical(*def, kMaxFile);
+  const auto tree = check(file);
   if (!tree) {
     return std::unexpected{tree.error()};
   }

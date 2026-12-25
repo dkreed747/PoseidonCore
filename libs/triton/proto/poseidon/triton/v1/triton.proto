@@ -293,6 +293,24 @@ message SaveTreeReply {
   reserved 3;  // the revision that made room, while a Core kept 256
 }
 
+// library/check: whether a mission file compiles here, for a client that builds one step by step.
+// Nothing is kept, so whoever may read may ask. VALIDATION_FAILED says why not, in the words of
+// library/save. A mistake in what the file means names its node by the `id` in the file, and one in
+// how it is written names a line. OK is no promise that a save works: that also needs control, a
+// `state` folder with room on its disk, and a name whose record there can be read.
+message CheckTreeRequest {
+  option (operation) = {
+    key: "library/check"
+    request_max: 65600
+    reply_max: 65600
+  };
+  RequestHeader header = 1;
+  string file = 2;  // as for library/save
+}
+message CheckTreeReply {
+  ReplyHeader header = 1;
+}
+
 // library/delete: takes a name away, and the edits made to its revisions. No list has them
 // any more, and nothing is erased: a tree that is pinned to one still starts, and library/get gives
 // its file by its hash until a library/clean, so to save that file brings it back. BUSY while

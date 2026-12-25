@@ -191,6 +191,7 @@ struct ApiSide {
     read<msg::ReadKeysRequest, msg::ReadKeysReply>(*this, &ApiSide::read_keys);
     read<msg::ListSavedTreesRequest, msg::ListSavedTreesReply>(trees, &api::Trees::list);
     read<msg::GetSavedTreeRequest, msg::GetSavedTreeReply>(trees, &api::Trees::file);
+    read<msg::CheckTreeRequest, msg::CheckTreeReply>(trees, &api::Trees::check);
     read<msg::GetTreeRequest, msg::GetTreeReply>(trees, &api::Trees::get);
     command(&ApiSide::edit);
     command(&ApiSide::start);

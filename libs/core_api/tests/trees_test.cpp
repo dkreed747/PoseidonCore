@@ -712,6 +712,40 @@ TEST_F(TreesTest, RefusesANodeWhoseTypeIsTooLongToRepeat) {
   EXPECT_EQ(reply.header().message(), "insert: a node's type is longer than 200 bytes");
 }
 
+TEST_F(TreesTest, ChecksAFileInTheWordsOfASaveAndKeepsNothing) {
+  edit_it();
+  msg::ListSavedTreesReply before;
+  trees.list({}, before);
+
+  const std::vector<std::string> roots{"{ type: Leg }",
+                                       "{ type: route }",
+                                       "{ type: Nowhere, id: 7 }",
+                                       "{ type: Gone@123456, id: 7 }",
+                                       "{ type: Say, ports: { text: 5 }, id: 3 }",
+                                       "{ type: Say, ports: { word: hi } }",
+                                       "[ not closed"};
+  for (const std::string& root : roots) {
+    const std::string file = "poseidon: 1\ntree: route\nroot: " + root + "\n";
+    msg::CheckTreeRequest request;
+    request.set_file(file);
+    msg::CheckTreeReply checked;
+    trees.check(request, checked);
+    MissionLibrary scratch{registry, {}};
+    ASSERT_TRUE(scratch.save("poseidon: 1\ntree: route\nroot: { type: Leg }\n"));
+    const auto saved = scratch.save(file);
+    EXPECT_EQ(checked.header().code() == msg::RESULT_CODE_OK, saved.has_value()) << file;
+    if (!saved) {
+      EXPECT_EQ(checked.header().code(), msg::RESULT_CODE_VALIDATION_FAILED) << file;
+      EXPECT_TRUE(checked.header().message().starts_with(saved.error().front())) << file;
+    }
+  }
+
+  msg::ListSavedTreesReply after;
+  trees.list({}, after);
+  EXPECT_EQ(after.SerializeAsString(), before.SerializeAsString());
+  EXPECT_EQ(revision(), 2);
+}
+
 TEST_F(TreesTest, DropsTheEditsOfAMissionSavedAgainUnlessItFlies) {
   const auto edit = add_legs({"1"});
   if (!edit) {

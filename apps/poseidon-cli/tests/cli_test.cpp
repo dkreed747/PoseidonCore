@@ -820,6 +820,16 @@ TEST_F(CliTest, InsertsOneRevisionOfASubtree) {
             std::string::npos);
 }
 
+TEST_F(CliTest, ChecksAMissionFileWithoutControl) {
+  EXPECT_EQ(done("check " CLI_DIR "/trees/hop.yaml"),
+            "auv1: " CLI_DIR "/trees/hop.yaml compiles\n");
+  const auto [code, said] = poseidon("check " CLI_DIR "/trees/slip.yaml");
+  EXPECT_EQ(code, 1);
+  EXPECT_TRUE(said.starts_with("poseidon: auv1: refused, validation failed: node ")) << said;
+  EXPECT_EQ(poseidon("check " CLI_DIR "/nowhere.yaml").second,
+            "poseidon: cannot read " CLI_DIR "/nowhere.yaml\n");
+}
+
 TEST_F(CliTest, SavesAMissionAndStartsIt) {
   take();
   const std::string file = CLI_DIR "/hop-again.yaml";
