@@ -496,8 +496,9 @@ ports: { contact: $peer.scout.detector.contact }
   goes on with the last report after the scout has lost sight of the vessel, and `ContactReported` holds. A vessel at
   1.5 m/s is then up to 90 m from there, so go by the age, as `TagContact` does: it moves the contact on by its
   course and speed, and gives up when the report is older than `oldest`.
-- A contact fits in a sound modem's frame of 32 bytes. The scout's name and role do not yet (#171), and the port finds
-  the scout by its role: the two have to have met once over a link with larger frames.
+- It works by sound alone: a contact fits in a modem's frame of 32 bytes, and the scout's name and role, by which the
+  port finds it, come in parts, as does its list of keys. With five shared keys the reader has them all after about ten
+  turns of the scout, and later where frames are lost.
 - Another robot gets a position to 0.1 m, a course to 0.001 radians and a speed to 1 cm/s, as `marine/platform.hpp` says.
 - With several scouts it is the newest report. The `id` is the reporter's own number, so it may change with
   the scout while the vessel is the same.
@@ -616,10 +617,19 @@ links:
   through it. **This is not a switch for the radio.** The Core hands out no frames, and that is all: a modem may
   answer pings, and the link `zenoh` keeps its connections alive. Clients of the API still get their answers.
   True radio silence is the platform's job, as the emergency stop is.
-- Every frame has the robot's name and role, and each key its plugins mark as `shared` that is younger
-  than its max age there, as many as fit. First come the keys that a mission or fallback tree of a robot in
-  reach reads. What does not fit goes in a later one. A key that fits in no frame is named once in the log, so
-  a link with small frames carries little yet (#171).
+- A frame has each key that the robot's plugins mark as `shared` and that is younger than its max age there, as
+  many as fit, and the robot's name and role. First come the keys that a mission or fallback tree of a robot in
+  reach reads. The name, the role and the list of keys take turns with them after a meeting and when they change,
+  five times each. After that they go last. What does not fit goes in a later frame.
+- What is longer than a frame goes in parts, one in a frame, and takes turns with the rest, so it holds nothing up.
+  All parts have to arrive. A key that needs more than 256 parts or 64 KiB is named once in the log and not sent.
+  On frames of 32 bytes a part carries 17, so a long text takes long: **keep a key for a slow link short**. A
+  name and a role of up to 13 letters together take 2 frames, and each 17 letters more take another. The list of
+  keys has 9 bytes for each shared key, so about every two keys take another too. The most that one key can send
+  over such a link is 4352 bytes.
+- A value that is past its max age before its last part is sent is given up for a newer one. Where that happens three
+  times in a row to a key that is read, or to any while nobody is known to read one, the log names the key: **make it
+  shorter or give it a longer max age**. Until then it takes turns from the other keys and never arrives.
 - **By sound, let a mission wait for a key of another robot.** The key comes first only once the others have heard
   that the mission reads it, and a mission that has failed reads nothing. `Retry` tries again in the next tick, so
   give it more `times` than there are ticks, and let a `Timeout` say how long to wait:

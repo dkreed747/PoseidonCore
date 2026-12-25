@@ -27,7 +27,8 @@
 //            0x0f  hops
 //   length   of what follows it, up to the next item
 //   id       the fields of ValueId, CommandId or ReplyId, in their order
-//   part     number 2, of 2. The parts of n bytes hold ceil(n / of) each, and the last the rest
+//   part     number 2, of 2: kMostParts at the most, which hold kMostContent at the most. The
+//            parts of n bytes hold ceil(n / of) each, and the last the rest
 //   beacon   mission 1, holder 1, id 3, which of the robots 1 to 16 it hears 2 (robot 1 is 0x0001),
 //            half a byte of cost for each of those in order, the first in the high half, then, if
 //            mission has 0x80, two bits of link for each, the first in the highest, then, if
@@ -48,6 +49,8 @@ inline constexpr std::uint8_t kHops = 8;        // the most links an item crosse
 inline constexpr std::size_t kLeastFrame = 32;  // the smallest a link may have, bytes
 inline constexpr std::size_t kMostFrame = 65'536;
 inline constexpr std::size_t kMostBeforeLast = 255;  // the length of an item that is not the last
+inline constexpr std::size_t kMostParts = 256;
+inline constexpr std::size_t kMostContent = 65'536;  // of an item in parts
 inline constexpr std::uint8_t kMostLink = 3;
 
 using Bytes = std::vector<std::byte>;
@@ -122,9 +125,7 @@ Bytes encode(const Frame& frame);
 // of the last item's content is that of the bytes, so a link must drop a frame that was cut.
 std::optional<Frame> decode(std::span<const std::byte> bytes);
 
-// The item in parts that each fit in `room` bytes as the last of a frame, or itself if it fits.
-// Throws std::invalid_argument if no part fits, if more than 65535 are needed, and for a part that
-// does not fit: a robot joins the parts before it passes the item on, and never cuts one again.
+std::size_t most_in_parts(const Item& item, std::size_t room);
 std::vector<Item> split(const Item& item, std::size_t room);
 
 struct Ear {

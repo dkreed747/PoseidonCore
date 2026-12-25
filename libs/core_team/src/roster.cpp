@@ -81,6 +81,7 @@ void Roster::set_silence(std::optional<double> until, double now) {
   }
   for (auto& [link, turn] : turns_) {
     turn.said_last_word = false;
+    turn.parts = {};
   }
   graph_.set_silence(until, now);
 }
@@ -105,7 +106,27 @@ std::vector<Roster::Candidate> Roster::beacons(std::vector<Item> items) {
   return all;
 }
 
-Roster::ValuesToSend Roster::values(double now) const {
+Roster::Audience Roster::audience() const {
+  Audience all;
+  for (const std::uint8_t number : graph_.hearers() | std::views::keys) {
+    const Robot& robot = robots_.at(number);
+    all[number] = {.id = robot.id, .run = robot.stamps.at(kBeaconTopic).run};
+  }
+  return all;
+}
+
+void Roster::meet(Turn& turn, Audience audience) {
+  const bool has_new_one = std::ranges::any_of(audience, [&turn](const auto& each) {
+    const auto before = turn.audience.find(each.first);
+    return before == turn.audience.end() || before->second != each.second;
+  });
+  turn.audience = std::move(audience);
+  if (has_new_one) {
+    turn.said.clear();
+  }
+}
+
+Roster::ValuesToSend Roster::values(double now, const Turn& turn) const {
   const auto value = [this](std::uint8_t topic, std::uint16_t sequence, double age, Bytes content) {
     return Item{.id = ValueId{.source = number_, .run = run_, .sequence = sequence, .topic = topic},
                 .age = code_age(age),
@@ -114,28 +135,43 @@ Roster::ValuesToSend Roster::values(double now) const {
   };
   std::vector<Topic> topics;
   std::ranges::transform(own_, std::back_inserter(topics), &Own::topic);
-  ValuesToSend values{.wanted = {{.item = value(kWhoTopic, roles_, 0, encode(who_)),
-                                  .what = "its name",
-                                  .place = kWhoTopic},
-                                 {.item = value(kTopicsTopic, lists_of_topics_, 0, encode(topics)),
-                                  .what = "its topics",
-                                  .place = kTopicsTopic}},
-                      .unread = {}};
+  ValuesToSend values;
+  const auto is_said = [&turn](std::uint8_t topic, std::uint16_t sequence) {
+    constexpr int kTimesInTurn = 5;
+    const auto said = turn.said.find(topic);
+    return said != turn.said.end() && said->second.sequence == sequence &&
+           said->second.times >= kTimesInTurn;
+  };
   std::vector<Candidate> read;
   for (std::size_t place = 0; place < own_.size(); ++place) {
     const Own& own = own_.at(place);
-    if (own.content && now - own.written <= own.key.shared_max_age_s) {
-      (is_read_by_a_neighbour(place) ? read : values.unread)
-          .push_back(
-              {.item = value(own.topic.number, own.sequence, now - own.written, *own.content),
-               .what = "'" + own.key.name + "'",
-               .place = own.topic.number});
+    if (!own.content || now - own.written > own.key.shared_max_age_s) {
+      continue;
     }
+    Item item = value(own.topic.number, own.sequence, now - own.written, *own.content);
+    (is_read_by_a_neighbour(place) ? read : values.unread)
+        .push_back({.item = std::move(item),
+                    .what = "'" + own.key.name + "'",
+                    .place = own.topic.number,
+                    .max_age_s = own.key.shared_max_age_s.value_or(0)});
   }
   if (read.empty()) {
     read = std::exchange(values.unread, {});
   }
-  std::ranges::move(read, std::back_inserter(values.wanted));
+  values.wanted = std::move(read);
+  const bool is_meeting = !is_said(kWhoTopic, roles_) || !is_said(kTopicsTopic, lists_of_topics_);
+  for (Candidate& each : values.wanted) {
+    each.has_its_turn = !is_meeting;
+  }
+  const auto say = [&](std::uint8_t topic, std::uint16_t sequence, std::string what,
+                       Bytes content) {
+    (is_said(topic, sequence) ? values.unread : values.wanted)
+        .push_back({.item = value(topic, sequence, 0, std::move(content)),
+                    .what = std::move(what),
+                    .place = topic});
+  };
+  say(kWhoTopic, roles_, "its name", encode(who_));
+  say(kTopicsTopic, lists_of_topics_, "its topics", encode(topics));
   return values;
 }
 
@@ -152,11 +188,29 @@ std::uint8_t Roster::fill(Space& space, std::vector<Candidate> all, std::uint8_t
   std::ranges::rotate(all, std::ranges::lower_bound(all, first, {}, &Candidate::place));
   std::optional<std::uint8_t> left_out;
   for (Candidate& each : all) {
+    const std::size_t most = space.room - kFrameHead;
+    if (size(each.item, true) > most) {
+      auto part = space.parts->next(
+          {.item = each.item, .max_age_s = each.max_age_s, .has_its_turn = each.has_its_turn},
+          space.now, most);
+      if (!part) {
+        say_once(std::format(
+            "{} takes {} bytes, and a link with frames of {} carries {} at most, "
+            "so no robot gets it there",
+            each.what, each.item.content.size(), space.room, most_in_parts(each.item, most)));
+        continue;
+      }
+      if (space.parts->are_too_slow_for(each.item)) {
+        say_once(std::format(
+            "{} takes {} bytes, and three times in a row it was older than its {} s "
+            "before all of it was sent over a link with frames of {}. Make it shorter or give it a "
+            "longer max age",
+            each.what, each.item.content.size(), each.max_age_s, space.room));
+      }
+      each.item = *std::move(part);
+    }
     const std::size_t alone = size(each.item, true);
-    if (kFrameHead + alone > space.room) {
-      say_once(std::format("{} does not fit in a frame of {} bytes, so no robot gets it there",
-                           each.what, space.room));
-    } else if (space.is_closed || space.used + alone > space.room) {
+    if (space.is_closed || space.used + alone > space.room) {
       if (!left_out) {
         left_out = each.place;
       }
@@ -174,15 +228,17 @@ std::optional<std::vector<Item>> Roster::next_items(double now, OwnLink link, st
   constexpr std::size_t kSpareLeadsOneIn = 16;
   constexpr std::size_t kUnreadLeadsOneIn = 16;
   Turn& turn = turns_[link];
-  Space space{.room = room, .used = kFrameHead, .items = {}};
-  auto [wanted, unread] = values(now);
+  Space space{.parts = &turn.parts, .now = now, .room = room, .used = kFrameHead, .items = {}};
+  meet(turn, audience());
+  auto [wanted, unread] = values(now, turn);
   if (const auto until = graph_.silent_until(); until && now < *until) {
-    if (std::exchange(turn.said_last_word, true)) {
+    if (turn.said_last_word) {
       return std::nullopt;
     }
     fill(space, beacons({graph_.own(now)}), 0);
     turn.next_value = fill(space, std::move(wanted), kTopicsTopic);
     turn.next_unread = fill(space, std::move(unread), turn.next_unread);
+    turn.said_last_word = note_sent(link, space.items);
     return std::move(space.items);
   }
   const bool beacons_lead = turn.frame % kBeaconsLeadOneIn == 0;
@@ -215,12 +271,29 @@ std::optional<std::vector<Item>> Roster::next_items(double now, OwnLink link, st
   if (!unread_leads) {
     turn.next_unread = fill(space, std::move(unread), turn.next_unread);
   }
-  for (const Item& item : space.items) {
-    if (std::get<ValueId>(item.id).topic == kBeaconTopic) {
-      graph_.sent(link, item);
+  note_sent(link, space.items);
+  return std::move(space.items);
+}
+
+bool Roster::note_sent(OwnLink link, const std::vector<Item>& items) {
+  Turn& turn = turns_.at(link);
+  bool has_own_beacon = false;
+  for (const Item& item : items) {
+    const auto whole = turn.parts.sent(item);
+    const auto& whose = std::get<ValueId>(item.id);
+    if (!whole) {
+      continue;
+    }
+    if (whose.topic == kBeaconTopic) {
+      graph_.sent(link, *whole);
+      has_own_beacon = has_own_beacon || whose.source == number_;
+    } else if (whose.topic < kFirstShared) {
+      TimesSent& said = turn.said[whose.topic];
+      said = {.sequence = whose.sequence,
+              .times = said.sequence == whose.sequence ? said.times + 1 : 1};
     }
   }
-  return std::move(space.items);
+  return has_own_beacon;
 }
 
 void Roster::set_heard(OwnLink link, const Ears& robots, double now) {
@@ -233,17 +306,21 @@ void Roster::hear(const Frame& frame, double sent) {
   for (const Item& item : frame.items) {
     const auto* whose = std::get_if<ValueId>(&item.id);
     const bool is_beacon = whose != nullptr && whose->topic == kBeaconTopic;
-    if (whose == nullptr || item.part || (whose->source != frame.sender && !is_beacon)) {
+    if (whose == nullptr || (whose->source != frame.sender && !is_beacon)) {
       continue;
     }
     Robot& robot = robots_[whose->source];
     if (robot.number_is_shared) {
       continue;
     }
+    const auto whole = robots_[frame.sender].parts.join(frame.link, item, sent);
+    if (!whole) {
+      continue;
+    }
     if (is_beacon) {
-      take_beacon(frame.sender, robot, item, sent);
+      take_beacon(frame.sender, robot, *whole, sent);
     } else {
-      take(robot, *whose, item, sent);
+      take(robot, *whose, *whole, sent);
     }
   }
   double& heard = robots_[frame.sender].heard;
