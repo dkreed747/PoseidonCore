@@ -1,5 +1,6 @@
 # Who may command the Cores of this folder: the core setting `authority` of each platform file names
-# this file. One principal at a time holds control, and only it starts, edits, saves and deletes.
+# this file. One principal at a time holds control, and only it starts, edits, saves, deletes and
+# cleans, but for the rights below.
 # Everyone may read and stop, listed or not. The Core reads this file when it starts: restart it
 # after a change, also to take a name out. A mistake in here keeps it from starting. Nothing proves
 # a name yet, so this prevents accidents and is no access control: use a trusted network.
@@ -11,6 +12,16 @@
 #                   supervisor once a platform file has `links`
 #   succession      a list of names. With it, of the operators only these take control from a silent
 #                   holder. A supervisor always may
+#   act             what this name may do without control, whoever holds it. A list of `library/save`,
+#                   `library/delete`, `library/clean`, `tree/edit` and `execution/start`. Who may save
+#                   can also save a new revision of your mission, which the next start by name flies
+#   act_alone       the same, but only once nobody has been in control for `alone_after_seconds`
+#   alone_after_seconds  from the last word of who held control, the last stop or the start of the
+#                   Core, whichever is latest. From lease_seconds to a day. Goes with act_alone
+# For a program that saves missions at any time, and starts one when nobody is there:
+#   alone_after_seconds: 120
+#   principals:
+#     - { name: planner, role: observer, act: [library/save], act_alone: [execution/start] }
 lease_seconds: 10
 principals:
   - { name: station-1, role: operator, number: 1 }

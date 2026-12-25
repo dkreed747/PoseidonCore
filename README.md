@@ -149,6 +149,7 @@ proven: whoever reaches the Core can use any (#56).
 | Anyone, listed or not | Read, and stop |
 | An `operator` | Take control when nobody holds it, or when the holder has been silent for `lease_seconds`. If the file has a `succession`, only the operators on it take over from a silent holder |
 | A `supervisor` | The same, and take control from an operator at any time |
+| Who has rights in the file | What `act` lists at any time, and what `act_alone` lists once nobody has been in control for `alone_after_seconds`. The file explains both |
 
 A holder that comes back has control as before, unless somebody took it. Every command but `cores`
 renews the lease, and `watch` and `start --watch` do for as long as they run. A Core whose platform

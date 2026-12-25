@@ -31,6 +31,11 @@ std::chrono::steady_clock::time_point Exchange::heard(const std::string& holder)
   return heard_;
 }
 
+std::chrono::steady_clock::time_point Exchange::stopped() const {
+  const std::scoped_lock lock{mutex_};
+  return stopped_;
+}
+
 bool Exchange::receive(Request request) {
   {
     const std::scoped_lock lock{mutex_};
@@ -51,7 +56,6 @@ bool Exchange::receive(Request request) {
 }
 
 void Exchange::stop(Order order) {
-  // Goes after the lock: to drop a query can take as long as a reply on a link that is stuck.
   std::move_only_function<void(const Taken&)> untold;
   const std::scoped_lock lock{mutex_};
   if (closed_) {
@@ -66,6 +70,7 @@ void Exchange::stop(Order order) {
     untold.swap(order.finish);
   }
   ++stops_;
+  stopped_ = std::chrono::steady_clock::now();
   urgent_.push_back(std::move(order));
   hear(urgent_.back().principal);
 }
@@ -75,7 +80,7 @@ std::optional<Exchange::Work> Exchange::next(const std::stop_token& ended,
   std::unique_lock lock{mutex_};
   auto chosen = waiting_.end();
   ready_.wait_for(lock, ended, patience, [this, &chosen] {
-    chosen = waiting_.end();  // again: a request that came moves it
+    chosen = waiting_.end();
     if (!snapshot_) {
       return false;
     }
@@ -89,7 +94,6 @@ std::optional<Exchange::Work> Exchange::next(const std::stop_token& ended,
   if (ended.stop_requested()) {
     return std::nullopt;
   }
-  // In turns, so that a flood of stops does not keep the requests waiting.
   finished_ = !done_.empty() && (!finished_ || chosen == waiting_.end());
   if (finished_) {
     Order order = std::move(done_.front());
@@ -154,7 +158,7 @@ void Exchange::publish(std::vector<Order> taken,
     stood_still();
     ticked_ = std::chrono::steady_clock::now();
     if (snapshot) {
-      snapshot_.swap(snapshot);  // the old one is freed after the lock
+      snapshot_.swap(snapshot);
     }
     world_.swap(world);
     for (Order& order : taken) {
@@ -167,7 +171,6 @@ void Exchange::publish(std::vector<Order> taken,
 }
 
 void Exchange::close() {
-  // All of it goes after the lock, as what a stop leaves behind does.
   std::deque<Request> requests;
   std::deque<Order> urgent;
   std::deque<Order> orders;

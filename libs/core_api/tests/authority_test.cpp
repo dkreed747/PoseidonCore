@@ -27,6 +27,14 @@ principals:
 succession: [station-2]
 )";
 
+constexpr const char* kWithAgent = R"(
+lease_seconds: 20
+alone_after_seconds: 60
+principals:
+  - { name: station-1, role: operator }
+  - { name: agent, role: observer, act: [library/save], act_alone: [tree/edit, execution/start] }
+)";
+
 Roster roster(const std::string& text) {
   auto read = roster_from_yaml(text);
   EXPECT_TRUE(read.has_value()) << read.error_or("");
@@ -46,8 +54,13 @@ struct AuthorityTest : testing::Test {
     return authority.refused(name, now).empty();
   }
 
-  Authority authority{roster(kFile)};
+  void with_agent() { authority = Authority{roster(kWithAgent), now}; }
+  [[nodiscard]] bool agent_may(const std::string& operation) const {
+    return authority.refused("agent", now, operation).empty();
+  }
+
   Authority::Time now{1h};
+  Authority authority{roster(kFile), now};
 };
 
 TEST(Roster, ReadsTheAuthorityFile) {
@@ -69,6 +82,46 @@ TEST(Roster, APrincipalMayHaveANumber) {
       "principals: [{ name: a, role: operator, number: 254 }, { name: b, role: operator }, "
       "{ name: c, role: observer, number: 1 }]");
   EXPECT_EQ(read.numbers, (decltype(read.numbers){{"a", 254}, {"c", 1}}));
+}
+
+TEST(Roster, APrincipalMayHaveRights) {
+  const Roster read = roster(kWithAgent);
+  EXPECT_EQ(read.alone_after_seconds, 60);
+  ASSERT_EQ(read.rights.size(), 1);
+  EXPECT_EQ(read.rights.at("agent").act, std::vector<std::string>{"library/save"});
+  EXPECT_EQ(read.rights.at("agent").act_alone,
+            (std::vector<std::string>{"tree/edit", "execution/start"}));
+  EXPECT_TRUE(roster(with("")).rights.empty());
+  EXPECT_TRUE(
+      roster("principals: [{ name: a, role: operator, act: [], act_alone: [] }]").rights.empty());
+}
+
+TEST(Roster, SaysWhatIsWrongWithRights) {
+  const auto agent = [](const std::string& rights, const std::string& more = "") {
+    return refusal("principals: [{ name: a, role: operator }, { name: b, role: observer, " +
+                   rights + " }]\n" + more);
+  };
+  const std::string wait = "alone_after_seconds: 60";
+  EXPECT_EQ(agent("act: [tree/edit]"), "");
+  EXPECT_EQ(agent("act_alone: [tree/edit]", wait), "");
+  for (const std::string operation : {"execution/stop", "authority/control", "tree/get", "edit"}) {
+    EXPECT_EQ(agent("act: [" + operation + "]"),
+              "gives 'b' a right to '" + operation +
+                  "', not one of execution/start, library/clean, library/delete, library/save, "
+                  "tree/edit");
+  }
+  EXPECT_EQ(agent("act: [tree/edit, tree/edit]"), "gives 'b' a right to tree/edit twice");
+  EXPECT_EQ(agent("act: [tree/edit], act_alone: [tree/edit]", wait),
+            "gives 'b' a right to tree/edit twice");
+  EXPECT_NE(agent("act: tree/edit"), "");
+  const std::string needs =
+      "lets 'b' act alone, so it needs an alone_after_seconds from 10, its lease_seconds, to 86400";
+  for (const std::string more : {"", "alone_after_seconds: 9.9", "alone_after_seconds: 86401",
+                                 "alone_after_seconds: .nan"}) {
+    EXPECT_EQ(agent("act_alone: [tree/edit]", more), needs) << more;
+  }
+  EXPECT_EQ(agent("act: [tree/edit]", wait),
+            "has alone_after_seconds, but gives nobody a right in act_alone");
 }
 
 TEST(Roster, SaysWhatIsWrongWithAFile) {
@@ -166,7 +219,7 @@ TEST_F(AuthorityTest, WhoIsNoOperatorOnlyReads) {
 }
 
 TEST_F(AuthorityTest, WithoutAFileNobodyCommands) {
-  authority = Authority{Roster{}};
+  authority = Authority{Roster{}, now};
   EXPECT_EQ(take("station-1"),
             "this Core has no authority file, so it takes reads and stops only: name one with "
             "'authority' in the 'core' map of its platform file");
@@ -223,7 +276,7 @@ TEST_F(AuthorityTest, TheHolderTakesAgainAndNeverShortensItsLease) {
 TEST_F(AuthorityTest, WithoutASuccessionAnyOperatorTakesALapsedLease) {
   Roster open = roster(kFile);
   open.succession.reset();
-  authority = Authority{std::move(open)};
+  authority = Authority{std::move(open), now};
   ASSERT_EQ(take("lead"), "");
   EXPECT_NE(take("station-3"), "");
   now += 21s;
@@ -264,5 +317,64 @@ TEST_F(AuthorityTest, OnlyTheHolderPassesControlOnOrGivesItUp) {
   EXPECT_EQ(authority.lease(now), Authority::Lease::Unheld);
   EXPECT_FALSE(commands("station-3"));
   EXPECT_EQ(take("station-1"), "");
+}
+
+TEST_F(AuthorityTest, ARightToActNeedsNoControl) {
+  with_agent();
+  for (const bool held : {false, true}) {
+    EXPECT_EQ(authority.holder().empty(), !held);
+    EXPECT_TRUE(agent_may("library/save"));
+    EXPECT_FALSE(agent_may("library/delete"));
+    EXPECT_FALSE(agent_may("tree/edit"));
+    EXPECT_NE(authority.refused("station-2", now, "library/save"), "");
+    ASSERT_EQ(take("station-1"), "");
+  }
+  EXPECT_TRUE(authority.refused("station-1", now, "library/delete").empty());
+  EXPECT_NE(take("agent"), "");
+}
+
+TEST_F(AuthorityTest, ARefusalNamesTheRightsThereAre) {
+  with_agent();
+  EXPECT_EQ(authority.refused("agent", now, "library/delete"),
+            "'agent' is not listed as an operator here: it may read, stop, library/save, and once "
+            "nobody has been in control for 60 s, tree/edit, execution/start");
+}
+
+TEST_F(AuthorityTest, ARightToActAloneWaitsUntilNobodyHasBeenInControl) {
+  with_agent();
+  now += 60s;
+  EXPECT_FALSE(agent_may("tree/edit"));
+  now += 1ms;
+  EXPECT_TRUE(agent_may("tree/edit"));
+  EXPECT_FALSE(agent_may("library/delete"));
+
+  ASSERT_EQ(take("station-1"), "");
+  EXPECT_FALSE(agent_may("tree/edit"));
+  now += 60s;
+  EXPECT_EQ(authority.lease(now), Authority::Lease::Lapsed);
+  EXPECT_FALSE(agent_may("tree/edit"));
+  now += 1ms;
+  EXPECT_TRUE(agent_may("tree/edit"));
+  authority.heard("station-1", now);
+  EXPECT_FALSE(agent_may("tree/edit"));
+
+  ASSERT_EQ(pass("station-1", ""), "");
+  now += 60s;
+  EXPECT_FALSE(agent_may("tree/edit"));
+  now += 1ms;
+  EXPECT_TRUE(agent_may("tree/edit"));
+}
+
+TEST_F(AuthorityTest, AStopStartsTheWaitAgainAndARequestWithoutANameDoesNot) {
+  with_agent();
+  now += 61s;
+  authority.heard("", now);
+  EXPECT_TRUE(agent_may("execution/start"));
+  authority.stopped(now);
+  EXPECT_FALSE(agent_may("execution/start"));
+  EXPECT_TRUE(agent_may("library/save"));
+  now += 61s;
+  authority.stopped(now - 61s);
+  EXPECT_TRUE(agent_may("execution/start"));
 }
 }  // namespace

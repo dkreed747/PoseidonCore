@@ -176,7 +176,7 @@ struct ApiSide {
         values{nodes, about.boot()},
         flew{trees.take_up(left)},
         interrupted{trees.interrupted(flew, left_at)},
-        authority{std::move(roster)},
+        authority{std::move(roster), std::chrono::steady_clock::now()},
         exchange{std::move(meeting)},
         recorded{std::move(on_record)},
         prefix{std::move(keys)},
@@ -316,6 +316,7 @@ struct ApiSide {
   Authority::Time caught_up() {
     const Authority::Time now = std::chrono::steady_clock::now();
     authority.heard(authority.holder(), exchange->heard(authority.holder()));
+    authority.stopped(exchange->stopped());
     return now;
   }
 
@@ -358,7 +359,8 @@ struct ApiSide {
             return;
           }
           if (from == From::Holder) {
-            if (const std::string why = authority.refused(principal, caught_up()); !why.empty()) {
+            const std::string why = authority.refused(principal, caught_up(), call.label().key());
+            if (!why.empty()) {
               call.refuse(msg::RESULT_CODE_PERMISSION_DENIED, why);
               return;
             }

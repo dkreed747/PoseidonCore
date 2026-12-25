@@ -76,6 +76,7 @@ set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallb
 set(principals "principals: [{ name: station-1, role: operator, number: 1 }, { name: station-2, role: operator, number: 2 }, { name: station-3, role: operator, number: 3 }, { name: lead, role: supervisor, number: 4 }]\nsuccession: [station-2]\n")
 file(WRITE ${api}/authority.yaml "lease_seconds: 600\n${principals}")
 file(WRITE ${api}/brief_authority.yaml "lease_seconds: 3\n${principals}")
+file(WRITE ${api}/agent_authority.yaml "lease_seconds: 3\nalone_after_seconds: 4\nprincipals: [{ name: station-1, role: operator }, { name: agent, role: observer, act: [library/save], act_alone: [execution/start, tree/edit] }]\n")
 
 set(laser "links: { rf: { type: laser } }\n")
 file(WRITE ${api}/stateless.yaml "core: { ${named}, number: 1 }\n${laser}")
@@ -684,6 +685,7 @@ file(WRITE ${api}/trees/sink-alone.yaml
 file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: Nowhere }\n")
 file(WRITE ${api}/platform.yaml "core: { ${named}, authority: authority.yaml }\n")
 file(WRITE ${api}/brief.yaml "core: { ${named}, authority: brief_authority.yaml }\n")
+file(WRITE ${api}/agent.yaml "core: { ${named}, authority: agent_authority.yaml }\n")
 file(WRITE ${api}/unlisted.yaml "core: { ${named} }\n")
 file(MAKE_DIRECTORY ${api}/state)
 file(WRITE ${api}/restart.yaml "core: { ${named}, authority: authority.yaml, state: state }\n")

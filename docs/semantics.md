@@ -355,6 +355,8 @@ flowchart LR
   `LateTest.AStopEndsTheWaitForTelemetry`
 - A stop is taken from any client, always.
   `AuthorityTest.OneStationCommandsAndAnyoneStops`
+- Who may act alone does so only once nobody has been in control for `alone_after_seconds`, and a stop
+  starts that wait again. `RightsTest.ActsAloneOnlyOnceNobodyIsInControlAndAStopHoldsItOff`
 - A mission flies on when its operator goes silent, and when another takes control.
   `LeaseTest.ASuccessorTakesOverFromAStationThatWentSilentAndTheMissionFliesOn`
 - The time limit and a restart are held by `EngineTest.AMissionPastItsTimeLimitIsStoppedAndHasFailed`,

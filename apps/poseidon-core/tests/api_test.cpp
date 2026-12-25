@@ -992,6 +992,28 @@ TEST_F(LeaseTest, TheHolderComesBackIfNobodyTookOver) {
   EXPECT_EQ(hand(kOther, kOther), msg::RESULT_CODE_PERMISSION_DENIED);
 }
 
+struct RightsTest : AuthorityTest {
+  RightsTest() : AuthorityTest{"agent.yaml", true} {}
+};
+TEST_F(RightsTest, ActsAloneOnlyOnceNobodyIsInControlAndAStopHoldsItOff) {
+  EXPECT_EQ(handoff().lease(), msg::LEASE_HELD);
+  EXPECT_NE(denied("agent"), "");
+  EXPECT_EQ(handoff().lease(), msg::LEASE_LAPSED);
+  EXPECT_NE(denied("agent"), "");
+  std::this_thread::sleep_for(1500ms);
+  EXPECT_EQ(denied("agent"), "");
+  EXPECT_EQ(now().state(), msg::MISSION_STATE_RUNNING);
+  EXPECT_EQ(now().holder(), kClient);
+
+  client = "stranger";
+  ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop");
+  EXPECT_NE(denied("agent"), "");
+  std::this_thread::sleep_for(4200ms);
+  EXPECT_EQ(denied("agent"), "");
+  EXPECT_EQ(hand(kClient, kClient), msg::RESULT_CODE_OK);
+  EXPECT_NE(denied("agent"), "");
+}
+
 TEST_F(ApiTest, StopsAtOnceBehindAQueueOfLiveEditsAndWithoutAHeader) {
   const std::uint32_t route = library_id("route");
   EXPECT_EQ(start(route).outcome(), msg::OUTCOME_APPLIED);

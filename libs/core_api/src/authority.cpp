@@ -18,14 +18,17 @@ struct Listed {
   std::string name;
   std::string role;
   std::optional<std::int64_t> number;
+  std::vector<std::string> act;
+  std::vector<std::string> act_alone;
 };
-POSEIDON_STRUCT(Listed, "authority.Principal", name, role, number)
+POSEIDON_STRUCT(Listed, "authority.Principal", name, role, number, act, act_alone)
 struct File {
   double lease_seconds = Roster{}.lease_seconds;
+  std::optional<double> alone_after_seconds;
   std::vector<Listed> principals;
   std::optional<std::vector<std::string>> succession;
 };
-POSEIDON_STRUCT(File, "authority.File", lease_seconds, principals, succession)
+POSEIDON_STRUCT(File, "authority.File", lease_seconds, alone_after_seconds, principals, succession)
 
 }  // namespace authority
 
@@ -34,10 +37,14 @@ using authority::File;
 
 constexpr double kLeastLease = 3;
 constexpr double kMostLease = 3600;
+constexpr double kMostWait = 86400;
 constexpr std::int64_t kLeastNumber = 1;
 constexpr std::int64_t kMostNumber = 254;
 constexpr std::array<std::pair<std::string_view, Role>, 3> kRoles{
     {{"observer", Role::Observer}, {"operator", Role::Operator}, {"supervisor", Role::Supervisor}}};
+
+constexpr std::array<std::string_view, 5> kCommands{"execution/start", "library/clean",
+                                                    "library/delete", "library/save", "tree/edit"};
 
 constexpr std::string_view kExample =
     ". A principal is written `- { name: station-1, role: operator }`, under `principals:`. "
@@ -56,36 +63,94 @@ bool succeeds(const Roster& roster, std::string_view name) {
           (!roster.succession || std::ranges::contains(*roster.succession, name)));
 }
 
+std::string joined(const auto& words) {
+  std::string text;
+  for (const std::string_view word : words) {
+    text += (text.empty() ? "" : ", ") + std::string{word};
+  }
+  return text;
+}
+
+std::string wrong_right(const authority::Listed& listed) {
+  std::vector<std::string_view> given;
+  for (const std::vector<std::string>* list : {&listed.act, &listed.act_alone}) {
+    for (const std::string& operation : *list) {
+      if (!std::ranges::contains(kCommands, operation)) {
+        return std::format("gives '{}' a right to '{}', not one of {}", listed.name, operation,
+                           joined(kCommands));
+      }
+      if (std::ranges::contains(given, operation)) {
+        return std::format("gives '{}' a right to {} twice", listed.name, operation);
+      }
+      given.push_back(operation);
+    }
+  }
+  return {};
+}
+
+std::string wrong_wait(const Roster& roster) {
+  const auto& wait = roster.alone_after_seconds;
+  const auto acts_alone = std::ranges::find_if(
+      roster.rights, [](const auto& entry) { return !entry.second.act_alone.empty(); });
+  if (acts_alone == roster.rights.end()) {
+    return wait ? "has alone_after_seconds, but gives nobody a right in act_alone" : "";
+  }
+  if (!wait || std::clamp(*wait, roster.lease_seconds, kMostWait) != *wait) {
+    return std::format(
+        "lets '{}' act alone, so it needs an alone_after_seconds from {}, its lease_seconds, to {}",
+        acts_alone->first, roster.lease_seconds, kMostWait);
+  }
+  return {};
+}
+
+std::string enter(Roster& roster, const authority::Listed& listed) {
+  const auto& [name, role, number, act, act_alone] = listed;
+  if (!triton::is_principal(name)) {
+    return std::format("names a principal '{}': a name is {}", name, triton::kPrincipalRule);
+  }
+  const auto* const known = std::ranges::find(kRoles, role, &decltype(kRoles)::value_type::first);
+  if (known == kRoles.end()) {
+    return std::format("gives '{}' the role '{}', not observer, operator or supervisor", name,
+                       role);
+  }
+  if (!roster.principals.emplace(name, known->second).second) {
+    return std::format("lists '{}' twice", name);
+  }
+  if (std::string wrong = wrong_right(listed); !wrong.empty()) {
+    return wrong;
+  }
+  if (!act.empty() || !act_alone.empty()) {
+    roster.rights.emplace(name, Rights{.act = act, .act_alone = act_alone});
+  }
+  if (!number) {
+    return {};
+  }
+  if (std::clamp(*number, kLeastNumber, kMostNumber) != *number) {
+    return std::format("gives '{}' the number {}, not one from {} to {}", name, *number,
+                       kLeastNumber, kMostNumber);
+  }
+  const auto same =
+      std::ranges::find(roster.numbers, *number, &decltype(roster.numbers)::value_type::second);
+  if (same != roster.numbers.end()) {
+    return std::format("gives '{}' and '{}' the number {}", same->first, name, *number);
+  }
+  roster.numbers.emplace(name, static_cast<std::uint8_t>(*number));
+  return {};
+}
+
 std::string fill(Roster& roster, File file) {
   if (std::clamp(file.lease_seconds, kLeastLease, kMostLease) != file.lease_seconds) {
     return std::format("needs a lease_seconds from {} to {}", kLeastLease, kMostLease);
   }
   roster.lease_seconds = file.lease_seconds;
-  for (const auto& [name, role, number] : file.principals) {
-    if (!triton::is_principal(name)) {
-      return std::format("names a principal '{}': a name is {}", name, triton::kPrincipalRule);
+  roster.alone_after_seconds = file.alone_after_seconds;
+  for (const authority::Listed& listed : file.principals) {
+    if (std::string wrong = enter(roster, listed); !wrong.empty()) {
+      return wrong;
     }
-    const auto* const known = std::ranges::find(kRoles, role, &decltype(kRoles)::value_type::first);
-    if (known == kRoles.end()) {
-      return std::format("gives '{}' the role '{}', not observer, operator or supervisor", name,
-                         role);
-    }
-    if (!roster.principals.emplace(name, known->second).second) {
-      return std::format("lists '{}' twice", name);
-    }
-    if (!number) {
-      continue;
-    }
-    if (std::clamp(*number, kLeastNumber, kMostNumber) != *number) {
-      return std::format("gives '{}' the number {}, not one from {} to {}", name, *number,
-                         kLeastNumber, kMostNumber);
-    }
-    const auto same =
-        std::ranges::find(roster.numbers, *number, &decltype(roster.numbers)::value_type::second);
-    if (same != roster.numbers.end()) {
-      return std::format("gives '{}' and '{}' the number {}", same->first, name, *number);
-    }
-    roster.numbers.emplace(name, static_cast<std::uint8_t>(*number));
+  }
+  if (std::string wrong = wrong_wait(roster); !wrong.empty()) {
+    return wrong;
   }
   const auto commands = [&roster](const std::string& name) {
     return role_in(roster, name) >= Role::Operator;
@@ -159,12 +224,24 @@ std::string Authority::barred(std::string_view name, std::string_view other) con
   if (name.empty()) {
     return "the request names no principal, so it may read and stop only";
   }
-  return std::format("{} is not listed as an operator here, so it may read and stop only",
-                     triton::is_principal(name) ? std::format("'{}'", name) : other);
+  const std::string who =
+      std::format("{} is not listed as an operator here",
+                  triton::is_principal(name) ? std::format("'{}'", name) : other);
+  const auto rights = roster_.rights.find(name);
+  if (rights == roster_.rights.end()) {
+    return who + ", so it may read and stop only";
+  }
+  const auto& [act, act_alone] = rights->second;
+  std::string may = who + ": it may read, stop" + (act.empty() ? "" : ", ") + joined(act);
+  if (!act_alone.empty()) {
+    may += std::format(", and once nobody has been in control for {} s, {}",
+                       roster_.alone_after_seconds.value_or(0), joined(act_alone));
+  }
+  return may;
 }
 
 void Authority::heard(std::string_view name, Time now) {
-  if (name == holder_) {
+  if (!holder_.empty() && name == holder_) {
     heard_ = std::max(heard_, now);
   }
 }
@@ -191,6 +268,23 @@ std::string Authority::refused(std::string_view name, Time now) const {
   }
   return std::format("'{}' holds control of this Core{}: take it first", holder_,
                      lease(now) == Lease::Lapsed ? " but has gone silent" : "");
+}
+
+std::string Authority::refused(std::string_view name, Time now, std::string_view operation) const {
+  if (const auto found = roster_.rights.find(name); found != roster_.rights.end()) {
+    const auto& [act, act_alone] = found->second;
+    if (std::ranges::contains(act, operation) ||
+        (alone(now) && std::ranges::contains(act_alone, operation))) {
+      return {};
+    }
+  }
+  return refused(name, now);
+}
+
+bool Authority::alone(Time now) const {
+  const std::chrono::duration<double> quiet = now - std::max(heard_, stopped_);
+  return lease(now) != Lease::Held && roster_.alone_after_seconds &&
+         quiet.count() > *roster_.alone_after_seconds;
 }
 
 std::string Authority::kept_from(std::string_view name, Time now) const {
