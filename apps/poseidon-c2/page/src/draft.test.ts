@@ -1,12 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { expect, test } from "vitest";
 import { add, brokenPorts, type Draft, type DraftNode, emptyDraft, move, remove, setPort, toFile } from "./draft";
-import {
-  NodeKind,
-  NodeManifestSchema,
-  PortDirection,
-  TypeKind,
-} from "./generated/poseidon/triton/v1/triton_pb";
+import { NodeKind, NodeManifestSchema, PortDirection, TypeKind } from "./generated/poseidon/triton/v1/triton_pb";
 
 const { COMPOSITE, DECORATOR, ACTION } = NodeKind;
 const point = { kind: TypeKind.STRUCT, name: "example.Point" };

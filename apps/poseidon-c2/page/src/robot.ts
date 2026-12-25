@@ -66,7 +66,7 @@ export class Robot {
     readonly id: string,
     private readonly changed: () => void,
   ) {
-    this.builder = new Builder(id, () => this.keys, changed);
+    this.builder = new Builder(id, () => new Set(this.keys.map(({ name }) => name)), changed);
   }
 
   get summary() {

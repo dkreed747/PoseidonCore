@@ -1,10 +1,9 @@
 import { add, brokenPorts, type Draft, emptyDraft, find, move, nextId, ownKeys, remove, setPort, toFile, type Where } from "./draft";
-import { CheckTreeReplySchema, CheckTreeRequestSchema, type KeySpec, ResultCode } from "./generated/poseidon/triton/v1/triton_pb";
+import { CheckTreeReplySchema, CheckTreeRequestSchema, ResultCode } from "./generated/poseidon/triton/v1/triton_pb";
 import { read, reason, Refused } from "./triton";
 import type { Manifests } from "./value";
 
 const checkAfterMs = 300;
-const draftsKept = 100;
 
 export type Piece = { type: string } | { id: number };
 
@@ -30,20 +29,14 @@ export class Builder {
   isChecked = false;
   checkTrouble = "";
 
-  private past: Draft[] = [];
   private isAsking = false;
-  private typedIn?: string;
   private check?: ReturnType<typeof setTimeout>;
 
   constructor(
     private readonly robot: string,
-    private readonly vehicleKeys: () => KeySpec[],
+    private readonly vehicleKeys: () => ReadonlySet<string>,
     private readonly drawn: () => void,
   ) {}
-
-  get canUndo() {
-    return this.past.length > 0;
-  }
 
   get chosen() {
     return this.focus.id;
@@ -54,11 +47,7 @@ export class Builder {
   }
 
   get ownKeys() {
-    return ownKeys(this.draft, this.manifests, this.keysOfVehicle);
-  }
-
-  private get keysOfVehicle() {
-    return new Set(this.vehicleKeys().map(({ name }) => name));
+    return ownKeys(this.draft, this.manifests, this.vehicleKeys());
   }
 
   learn(manifests: Manifests) {
@@ -75,7 +64,7 @@ export class Builder {
     this.drawn();
   };
 
-  readonly rename = (name: string) => this.change({ ...this.draft, name }, "name");
+  readonly rename = (name: string) => this.change({ ...this.draft, name });
 
   readonly place = (piece: Piece, at = this.chosen || this.draft.root?.id || 0, where: Where = "inside") => {
     const isNew = "type" in piece;
@@ -89,22 +78,9 @@ export class Builder {
 
   readonly remove = (id: number) => this.change(remove(this.draft, id));
 
-  readonly setPort = (id: number, port: string, text: string) =>
-    this.change(setPort(this.draft, id, port, text), `${id} ${port}`);
+  readonly setPort = (id: number, port: string, text: string) => this.change(setPort(this.draft, id, port, text));
 
-  readonly undo = () => {
-    const before = this.past.pop();
-    this.typedIn = undefined;
-    if (before) this.show(before);
-  };
-
-  private change(next: Draft, field?: string) {
-    if (!field || field !== this.typedIn) this.past = [...this.past, this.draft].slice(-draftsKept);
-    this.typedIn = field;
-    this.show(next);
-  }
-
-  private show(draft: Draft) {
+  private change(draft: Draft) {
     this.draft = draft;
     if (!find(draft.root, this.chosen)) this.focus = { id: 0 };
     this.checkSoon();
@@ -123,7 +99,7 @@ export class Builder {
     if (this.isAsking) return;
     this.isAsking = true;
     const { draft } = this;
-    const file = toFile(draft, this.manifests, this.keysOfVehicle);
+    const file = toFile(draft, this.manifests, this.vehicleKeys());
     let refusals = brokenPorts(draft);
     let trouble = "";
     try {

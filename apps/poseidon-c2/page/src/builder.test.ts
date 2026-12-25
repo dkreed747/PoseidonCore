@@ -35,7 +35,7 @@ beforeEach(() => {
     return answers[operation]!();
   });
   vi.stubGlobal("navigator", { locks: { request: (_: string, work: () => unknown) => work() } });
-  builder = new Builder("some-id", () => [], () => {});
+  builder = new Builder("some-id", () => new Set<string>(), () => {});
   builder.learn(
     new Map([
       ["Sequence", create(NodeManifestSchema, { type: "Sequence", kind: NodeKind.COMPOSITE })],
@@ -132,13 +132,4 @@ test("a robot that does not answer has not said that it can fly the mission", as
   await builder.askAgain();
   expect(builder.isChecked).toBe(true);
   expect(builder.checkTrouble).toBe("");
-});
-
-test("an undo takes back all that was typed in one field", () => {
-  for (const text of ["5", "50"]) builder.setPort(1, "to", text);
-  builder.rename("patrol");
-  builder.undo();
-  expect(builder.draft.root?.ports.to).toBe("50");
-  builder.undo();
-  expect(builder.draft.root?.ports.to).toBeUndefined();
 });

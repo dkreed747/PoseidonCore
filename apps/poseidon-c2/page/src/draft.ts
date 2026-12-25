@@ -1,9 +1,4 @@
-import {
-  NodeDefinitionSchema,
-  type NodeDefinition,
-  NodeKind,
-  PortDirection,
-} from "./generated/poseidon/triton/v1/triton_pb";
+import { type NodeDefinition, NodeDefinitionSchema, NodeKind, PortDirection } from "./generated/poseidon/triton/v1/triton_pb";
 import { create } from "@bufbuild/protobuf";
 import { type Manifests, typeText } from "./value";
 
