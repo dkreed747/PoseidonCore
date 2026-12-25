@@ -1,3 +1,4 @@
+import { BuilderView } from "./builder-view";
 import { Drawn } from "./drawn";
 import { Lease, MissionState } from "./generated/poseidon/triton/v1/triton_pb";
 import { KeyTable } from "./key-table";
@@ -49,15 +50,16 @@ function Notices({ robot }: { robot: Robot }) {
   return (
     <div className="notices">
       {robot.silent ? (
-        <p className="alarm">Not heard since {lastHeard(robot)}.{robot.summary && !robot.lookBack && " What is below is the last that it said."}</p>
+        <p className="alarm">Not heard since {lastHeard(robot)}.{robot.summary && !robot.lookBack && !robot.isBuilding && " What is below is the last that it said."}</p>
       ) : (
-        robot.trouble && !robot.lookBack && <p className="alarm">Not all of what is below is up to date: {robot.trouble}</p>
+        robot.trouble && !robot.lookBack && !robot.isBuilding && <p className="alarm">Not all of what is below is up to date: {robot.trouble}</p>
       )}
       {robot.restartedAt && <p>The Core restarted at {clock(robot.restartedAt)}.</p>}
       {restartNote && <p>{restartNote}</p>}
       {robot.summary && (
         <p>
-          <button onClick={() => void robot.lookBackAtFailure()}>Look back at the last failure</button>
+          <button onClick={() => void robot.lookBackAtFailure()}>Look back at the last failure</button>{" "}
+          {!robot.isBuilding && <button onClick={() => void robot.build()}>Build a mission</button>}
         </p>
       )}
     </div>
@@ -148,7 +150,9 @@ export function Panel({ robot, connected }: { robot: Robot; connected: boolean }
       </header>
       <Drawn>
         <Notices robot={robot} />
-        {robot.lookBack ? (
+        {robot.isBuilding ? (
+          <BuilderView robot={robot} />
+        ) : robot.lookBack ? (
           <LookBackView lookBack={robot.lookBack} types={robot.types} leave={robot.backToNow} />
         ) : (
           <>

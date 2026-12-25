@@ -23,6 +23,7 @@ import {
   type Value,
 } from "./generated/poseidon/triton/v1/triton_pb";
 import { Boot } from "./boot";
+import { Builder } from "./builder";
 import type { Live } from "./live";
 import { LookBack } from "./record";
 import { type Heard, newId, read, reason, Refused, send } from "./triton";
@@ -47,9 +48,12 @@ export class Robot {
   readings: Reading[] = [];
   trouble = "";
   lookBack?: LookBack;
+  isBuilding = false;
   stopping: "" | "sent" | "unconfirmed" | "confirmed" = "";
   confirmedAt?: Date;
   stopTrouble = "";
+
+  readonly builder: Builder;
 
   private keys: KeySpec[] = [];
   private knownBoot?: number;
@@ -60,7 +64,9 @@ export class Robot {
   constructor(
     readonly id: string,
     private readonly changed: () => void,
-  ) {}
+  ) {
+    this.builder = new Builder(id, () => this.keys, changed);
+  }
 
   get summary() {
     return this.boot.summary;
@@ -149,7 +155,7 @@ export class Robot {
   }
 
   readonly lookBackAtFailure = () => {
-    this.lookBack?.leave();
+    this.backToNow();
     this.lookBack = new LookBack(this.id, this.changed);
     this.changed();
     return this.lookBack.ask();
@@ -158,7 +164,14 @@ export class Robot {
   readonly backToNow = () => {
     this.lookBack?.leave();
     this.lookBack = undefined;
+    this.isBuilding = false;
     this.changed();
+  };
+
+  readonly build = () => {
+    this.backToNow();
+    this.isBuilding = true;
+    return this.builder.learn();
   };
 
   private endStop(stopping: "" | "unconfirmed" | "confirmed") {
@@ -169,7 +182,10 @@ export class Robot {
 
   private enter(number: number) {
     if (number === this.boot.number) return;
-    if (this.boot.number !== undefined) this.restartedAt = new Date();
+    if (this.boot.number !== undefined) {
+      this.restartedAt = new Date();
+      void this.builder.learn();
+    }
     this.boot = new Boot(number);
   }
 

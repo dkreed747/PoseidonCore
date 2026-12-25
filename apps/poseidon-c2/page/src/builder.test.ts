@@ -1,0 +1,99 @@
+import { create, type DescMessage, fromBinary, type MessageInitShape, toBinary } from "@bufbuild/protobuf";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Builder } from "./builder";
+import {
+  CheckTreeReplySchema,
+  CheckTreeRequestSchema,
+  ListNodesReplySchema,
+  NodeKind,
+  ResultCode,
+} from "./generated/poseidon/triton/v1/triton_pb";
+
+const reply =
+  <Desc extends DescMessage>(schema: Desc, fields: MessageInitShape<Desc>) =>
+  () =>
+    new Response(toBinary(schema, create(schema, fields)) as Uint8Array<ArrayBuffer>);
+const noAnswer = () => new Response("", { status: 504 });
+const refused = (message: string) =>
+  reply(CheckTreeReplySchema, { header: { code: ResultCode.VALIDATION_FAILED, message } });
+
+let answers: Record<string, () => Response | Promise<Response>>;
+let asked: { operation: string; body: Uint8Array }[];
+let builder: Builder;
+const of = (operation: string) => asked.filter((one) => one.operation === operation).map(({ body }) => body);
+const settle = () => vi.advanceTimersByTimeAsync(400);
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  asked = [];
+  answers = {
+    "catalog/nodes": reply(ListNodesReplySchema, {
+      nodes: [
+        { type: "Sequence", kind: NodeKind.COMPOSITE },
+        { type: "Fly", kind: NodeKind.ACTION },
+      ],
+    }),
+    "library/check": reply(CheckTreeReplySchema, {}),
+  };
+  vi.stubGlobal("fetch", async (url: string, { body }: { body: Uint8Array }) => {
+    const operation = url.split("/v1/")[1]!;
+    asked.push({ operation, body });
+    return answers[operation]!();
+  });
+  vi.stubGlobal("navigator", { locks: { request: (_: string, work: () => unknown) => work() } });
+  builder = new Builder("some-id", () => [], () => {});
+  await builder.learn();
+  builder.place({ type: "Fly" });
+});
+afterEach(() => vi.useRealTimers());
+
+test("the robot is asked once about changes that come together, and names the wrong nodes", async () => {
+  answers["library/check"] = refused("node 1 (Fly): port 'to' is required\nthe rest\n");
+  builder.setPort(1, "to", "{");
+  builder.setPort(1, "to", "{}");
+  await settle();
+  expect(of("library/check").map((body) => fromBinary(CheckTreeRequestSchema, body).file)).toEqual([
+    expect.stringContaining("to: {}"),
+  ]);
+  expect(builder.refusals).toEqual(["node 1 (Fly): port 'to' is required", "the rest"]);
+  expect([...builder.wrongNodes]).toEqual(["1"]);
+});
+
+test("an answer about an older draft is dropped, and only then the robot is asked again", async () => {
+  let answer = (_: Response) => {};
+  answers["library/check"] = () => new Promise((resolve) => (answer = resolve));
+  await settle();
+  builder.rename("patrol");
+  await settle();
+  expect(of("library/check")).toHaveLength(1);
+  answer(refused("node 1 (Fly): old")());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(builder.refusals).toBeUndefined();
+  answers["library/check"] = reply(CheckTreeReplySchema, {});
+  await settle();
+  expect(of("library/check")).toHaveLength(2);
+  expect(builder.refusals).toEqual([]);
+});
+
+test("a file that cannot be read is told by the node, not by a line that nobody sees", async () => {
+  answers["library/check"] = refused("yaml-cpp: error at line 7, column 13: illegal map value");
+  builder.setPort(1, "to", "a: b");
+  await settle();
+  expect(builder.refusals).toEqual(["node 1: yaml-cpp: error at line 7, column 13: illegal map value"]);
+});
+
+test("a robot that does not answer has not said that it can fly the mission", async () => {
+  answers["library/check"] = noAnswer;
+  await settle();
+  expect(builder.refusals).toBeUndefined();
+  expect(builder.checkTrouble).toBe("the robot does not answer");
+});
+
+test("an undo takes back all that was typed in one field", () => {
+  for (const text of ["5", "50"]) builder.setPort(1, "to", text);
+  builder.rename("patrol");
+  builder.undo();
+  expect(builder.draft.root?.ports.to).toBe("50");
+  builder.undo();
+  expect(builder.draft.root?.ports.to).toBeUndefined();
+});

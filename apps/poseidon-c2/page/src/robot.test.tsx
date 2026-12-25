@@ -601,3 +601,12 @@ test("what cannot be drawn is replaced by a notice", () => {
   boundary.state = Drawn.getDerivedStateFromError(new Error("bad value"));
   expect(renderToStaticMarkup(boundary.render())).toContain("Stop still works");
 });
+
+test("the builder takes the place of what is live, and Stop stays", async () => {
+  await robot.build();
+  expect(shown()).toContain("Stop auv1");
+  expect(shown()).toContain("Drag the first node here");
+  expect(shown()).not.toContain("The mission tree");
+  robot.backToNow();
+  expect(shown()).toContain("The mission tree");
+});
