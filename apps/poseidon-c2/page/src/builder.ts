@@ -60,13 +60,13 @@ export class Builder {
   }
 
   readonly choose = (id: number) => {
-    this.focus = { id };
+    if (find(this.draft.root, id)) this.focus = { id };
     this.drawn();
   };
 
   readonly rename = (name: string) => this.change({ ...this.draft, name });
 
-  readonly place = (piece: Piece, at = this.chosen || this.draft.root?.id || 0, where: Where = "inside") => {
+  readonly place = (piece: Piece, at = this.chosen, where: Where = "inside") => {
     const isNew = "type" in piece;
     const next = isNew
       ? add(this.draft, piece.type, { at, where }, this.manifests)

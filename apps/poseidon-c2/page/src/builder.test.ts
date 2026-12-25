@@ -109,6 +109,15 @@ test("what was wrong stays marked until the robot has looked at the change", asy
   expect([...builder.wrongNodes]).toEqual([]);
 });
 
+test("the refusal of a node that is gone chooses nothing, and the next node leaves the tree whole", () => {
+  builder.place({ type: "Fly" });
+  builder.remove(2);
+  builder.choose(2);
+  expect(builder.chosen).toBe(0);
+  builder.place({ type: "Fly" });
+  expect(builder.draft.root?.children.map(({ id }) => id)).toEqual([1, 4]);
+});
+
 test("a port with an open bracket is named without asking the robot", async () => {
   builder.setPort(1, "to", "{ x: 5");
   await settle();

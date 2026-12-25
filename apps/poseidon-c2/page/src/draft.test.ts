@@ -41,6 +41,11 @@ test("a node dropped inside one that takes no children comes after it", () => {
   expect(shape(put(three, "Fly", 2))).toBe("Sequence1(Fly2 Fly4 Find3)");
 });
 
+test("a node put at one that is gone goes to the root, and the tree stays", () => {
+  expect(shape(put(remove(three, 3), "Fly", 3))).toBe("Sequence1(Fly2 Fly4)");
+  expect(shape(put(one, "Find", 9))).toBe("Sequence3(Fly1 Find2)");
+});
+
 test("the second behavior of a tree makes it a sequence", () => {
   expect(shape(put(one, "Find", 1))).toBe("Sequence3(Fly1 Find2)");
   expect(shape(put(one, "Find", 1, "before"))).toBe("Sequence3(Find2 Fly1)");

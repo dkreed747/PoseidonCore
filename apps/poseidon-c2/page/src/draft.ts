@@ -47,7 +47,7 @@ const takesChildren = ({ type }: DraftNode, manifests: Manifests) =>
 
 function put(draft: Draft, made: DraftNode, { at, where }: Place, manifests: Manifests): Draft {
   const { root, lastId } = draft;
-  const target = find(root, at);
+  const target = find(root, at) ?? root;
   if (!root || !target) return { ...draft, root: made };
   if (target !== root) {
     if (where === "before") return { ...draft, root: beside(root, made, at, 0) };
@@ -59,7 +59,7 @@ function put(draft: Draft, made: DraftNode, { at, where }: Place, manifests: Man
   if (takesChildren(target, manifests)) {
     return {
       ...draft,
-      root: changed(root, at, (node) => ({
+      root: changed(root, target.id, (node) => ({
         ...node,
         children: where === "before" ? [made, ...node.children] : [...node.children, made],
       })),
