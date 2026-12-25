@@ -720,6 +720,7 @@ TEST_F(TreesTest, ChecksAFileInTheWordsOfASaveAndKeepsNothing) {
   const std::vector<std::string> roots{"{ type: Leg }",
                                        "{ type: route }",
                                        "{ type: Nowhere, id: 7 }",
+                                       "{ type: Gone@123456, id: 7 }",
                                        "{ type: Say, ports: { text: 5 }, id: 3 }",
                                        "{ type: Say, ports: { word: hi } }",
                                        "[ not closed"};

@@ -381,18 +381,21 @@ std::vector<std::string> MissionLibrary::pin(NodeDef& node) const {
 
 std::vector<std::string> MissionLibrary::pin(NodeDef& node, std::size_t& room) const {
   std::vector<std::string> errors;
+  const auto refuse =
+      [&errors, where = node.id == 0 ? "" : std::format("node {} ({}): ", node.id, node.type)](
+          const std::string& why) { errors.push_back(where + why); };
   const std::vector<Port>* ports = nullptr;
   if (const NodeManifest* manifest = registry_->find_node(node.type)) {
     ports = &manifest->ports;
   } else if (const auto revision = resolve(node.type); !revision) {
     if (tree_name(node.type) != node.type || names_.contains(node.type)) {
-      errors.push_back(revision.error());
+      refuse(revision.error());
     }
   } else if (const auto tree = load(*revision); !tree) {
-    errors.push_back(tree.error());
+    refuse(tree.error());
   } else {
     if (revision->hash.empty()) {
-      errors.push_back("it uses '" + revision->name + "', which is not saved");
+      refuse("it uses '" + revision->name + "', which is not saved");
     }
     node.type = revision->key();
     ports = &(*tree)->interface;
