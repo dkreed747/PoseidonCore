@@ -80,7 +80,7 @@ Building (`draft.ts`, `builder.ts`, `builder-view.tsx`):
 
 | # | Question | Decision | Instead of |
 | --- | --- | --- | --- |
-| 2y | Who says if a mission is right | The robot, 0.3 s after the last change, by `library/check` (#486). The page marks each node that an answer names. It looks at one thing itself: a bracket or a quote without its other half, which would run on into the next node, so the robot would blame that one | Rules of the page's own for ports and children, which drift from the Core's |
+| 2y | Who says if a mission is right | The robot, 0.3 s after the last change, by `library/check` (#486). The page marks each node that an answer names. A lost answer is asked for again in the next round, as in 2g. It looks at one thing itself: a bracket or a quote without its other half, which would run on into the next node, so the robot would blame that one | Rules of the page's own for ports and children, which drift from the Core's |
 | 2z | What a draft is | The mission file in parts: nodes with an id, and each port as the text a file would have. A key that only an output of the mission writes is declared with that output's type | Triton's `NodeDefinition` with typed values, which needs a form and a reader for every type. The text is what `poseidon set` and the files take |
 | 2aa | How a tree is put together | A node is dropped inside, before or after another by where on it the pointer is, and a click does it without a mouse. A second behavior beside a lone one makes a `Sequence`. A node that takes children goes around the root when it is dropped before it | Loose nodes and lines drawn by hand, as in Groot2: more steps, and a draft that is often no tree |
 

@@ -133,8 +133,8 @@ function ownKeys(root: DraftNode, manifests: Manifests, vehicleKeys: ReadonlySet
 function nodeLines({ id, type, ports, children }: DraftNode): string[] {
   const bound = Object.entries(ports).filter(([, text]) => text.trim());
   return [
-    `type: ${type}`,
     `id: ${id}`,
+    `type: ${type}`,
     ...(bound.length ? ["ports:", ...bound.map(([port, text]) => `  ${port}: ${text.trim()}`)] : []),
     ...(children.length
       ? ["children:", ...children.flatMap((child) => nodeLines(child).map((line, i) => (i ? "    " : "  - ") + line))]

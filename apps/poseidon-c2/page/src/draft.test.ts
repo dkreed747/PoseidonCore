@@ -78,15 +78,15 @@ test("the file has each node with its id and its ports as they were typed", () =
   expect(toFile(typed, manifests, new Set())).toBe(`poseidon: 1
 tree: "a: b"
 root:
-  type: Sequence
   id: 1
+  type: Sequence
   children:
-    - type: Fly
-      id: 2
+    - id: 2
+      type: Fly
       ports:
         to: { x: 5 }
-    - type: Find
-      id: 3
+    - id: 3
+      type: Find
 `);
 });
 

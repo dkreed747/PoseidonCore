@@ -5,6 +5,7 @@ import {
   type KeySpec,
   ListNodesReplySchema,
   ListNodesRequestSchema,
+  ResultCode,
 } from "./generated/poseidon/triton/v1/triton_pb";
 import { read, reason, Refused } from "./triton";
 import type { Manifests } from "./value";
@@ -42,16 +43,21 @@ export class Builder {
   }
 
   readonly learn = async () => {
-    this.trouble = "";
     try {
       const { nodes } = await read(this.robot, ListNodesRequestSchema, ListNodesReplySchema);
       this.manifests = new Map(nodes.map((node) => [node.type, node]));
+      this.trouble = "";
       this.checkSoon();
     } catch (error) {
       this.trouble = reason(error);
     }
     this.drawn();
   };
+
+  async askAgain() {
+    if (this.trouble) await this.learn();
+    else if (this.checkTrouble) await this.ask();
+  }
 
   readonly choose = (id: number) => {
     this.chosen = id;
@@ -116,7 +122,7 @@ export class Builder {
         await read(this.robot, CheckTreeRequestSchema, CheckTreeReplySchema, { file: this.file() });
       }
     } catch (error) {
-      refusals = error instanceof Refused ? this.refusalsIn(error) : undefined;
+      refusals = error instanceof Refused && error.code === ResultCode.VALIDATION_FAILED ? this.refusalsIn(error) : undefined;
       if (!refusals) trouble = reason(error);
     }
     this.isAsking = false;
@@ -132,9 +138,9 @@ export class Builder {
       .trimEnd()
       .split("\n")
       .map((line) => {
-        const at = Number(line.match(/ at line (\d+)/)?.[1] ?? 0);
-        const id = file.slice(0, at).findLast((text) => /^\s*id: \d+$/.test(text));
-        return id ? `node ${id.trim().slice(4)}: ${line}` : line;
+        const at = Number(line.match(/(?:^| at )line (\d+)/)?.[1] ?? 0);
+        const id = file.slice(0, at).flatMap((text) => text.match(/^(?: {2}| *- )id: (\d+)$/)?.[1] ?? []).at(-1);
+        return id ? `node ${id}: ${line}` : line;
       });
   }
 }

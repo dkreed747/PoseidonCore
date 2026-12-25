@@ -119,6 +119,7 @@ export class Robot {
       const isKnown = libraryId === boot.mission?.libraryId && state === boot.mission.state;
       if (!isKnown || boot.live.isBehind(latestSequence)) await this.askMission(boot, libraryId, state);
       await this.readTrees(boot);
+      if (this.isBuilding) await this.builder.askAgain();
       this.trouble = "";
     } catch (error) {
       this.trouble = reason(error);

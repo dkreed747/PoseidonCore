@@ -14,6 +14,7 @@ import {
   MissionCause,
   MissionChangedSchema,
   MissionState,
+  NodeKind,
   NodeStatus,
   ReadKeysReplySchema,
   type RecordedChangeSchema,
@@ -609,4 +610,18 @@ test("the builder takes the place of what is live, and Stop stays", async () => 
   expect(shown()).not.toContain("The mission tree");
   robot.backToNow();
   expect(shown()).toContain("The mission tree");
+});
+
+test("the builder asks again for what was lost, and for the nodes after a restart of the Core", async () => {
+  answers["catalog/nodes"] = noAnswer;
+  await robot.build();
+  expect(shown()).toContain("the robot does not answer");
+  answers["catalog/nodes"] = reply(ListNodesReplySchema, { nodes: [{ type: "Fly", kind: NodeKind.ACTION }] });
+  await robot.look();
+  expect(shown()).not.toContain("the robot does not answer");
+  expect([...robot.builder.manifests.keys()]).toEqual(["Fly"]);
+  answers["catalog/nodes"] = reply(ListNodesReplySchema, { nodes: [{ type: "Dive", kind: NodeKind.ACTION }] });
+  hearSummary({ boot: 8 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect([...robot.builder.manifests.keys()]).toEqual(["Dive"]);
 });

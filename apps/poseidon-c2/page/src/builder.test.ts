@@ -82,11 +82,43 @@ test("a file that cannot be read is told by the node, not by a line that nobody 
   expect(builder.refusals).toEqual(["node 1: yaml-cpp: error at line 7, column 13: illegal map value"]);
 });
 
+test("a mistake that the Core names by its line marks the node of that line", async () => {
+  builder.place({ type: "Fly" });
+  builder.setPort(2, "to", "{ north: $nav.depth }");
+  await settle();
+  const { file } = fromBinary(CheckTreeRequestSchema, of("library/check").at(-1)!);
+  const lineOf = (text: string) => file.split("\n").findIndex((line) => line.includes(text)) + 1;
+  answers["library/check"] = refused(
+    `line ${lineOf("$nav.depth")}: node (Fly): port 'to' has $nav.depth inside a list or a map\nline ${lineOf("id: 1")}: node (Fly): no`,
+  );
+  builder.setPort(2, "to", "{ north: $nav.depth, east: 0 }");
+  await settle();
+  expect([...builder.wrongNodes]).toEqual(["2", "1"]);
+});
+
+test("a port with an open bracket is named without asking the robot", async () => {
+  builder.setPort(1, "to", "{ x: 5");
+  await settle();
+  expect([...builder.wrongNodes]).toEqual(["1"]);
+  expect(of("library/check")).toHaveLength(0);
+});
+
+test("a robot that could not check says nothing about the mission", async () => {
+  answers["library/check"] = reply(CheckTreeReplySchema, { header: { code: ResultCode.INTERNAL, message: "no" } });
+  await settle();
+  expect(builder.refusals).toBeUndefined();
+  expect(builder.checkTrouble).toBe("no");
+});
+
 test("a robot that does not answer has not said that it can fly the mission", async () => {
   answers["library/check"] = noAnswer;
   await settle();
   expect(builder.refusals).toBeUndefined();
   expect(builder.checkTrouble).toBe("the robot does not answer");
+  answers["library/check"] = reply(CheckTreeReplySchema, {});
+  await builder.askAgain();
+  expect(builder.refusals).toEqual([]);
+  expect(builder.checkTrouble).toBe("");
 });
 
 test("an undo takes back all that was typed in one field", () => {
