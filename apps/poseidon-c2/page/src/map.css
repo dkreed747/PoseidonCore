@@ -1,0 +1,68 @@
+.map {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  border-inline-end: 2px solid var(--ink);
+}
+.map > p {
+  padding: 4px 16px;
+  font-size: 13px;
+  color: var(--soft);
+  border-top: 1px solid var(--rule);
+}
+.map canvas {
+  outline-offset: -3px;
+}
+.mark {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  background: none;
+  border: 0;
+  pointer-events: none;
+}
+.mark::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 4px solid var(--magenta);
+  border-radius: 50%;
+  background: var(--paper) padding-box;
+  pointer-events: auto;
+}
+.mark span {
+  padding: 0 8px;
+  color: var(--ink);
+  background: var(--paper);
+  border-radius: 12px;
+  font-weight: 700;
+  line-height: 24px;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.mark[aria-pressed="true"] {
+  z-index: 1;
+}
+.mark[aria-pressed="true"]::before {
+  background-color: var(--magenta);
+}
+.mark[aria-pressed="true"] span {
+  background: var(--ink);
+  color: var(--paper);
+}
+.mark.old::before {
+  border-style: dotted;
+}
+.maplibregl-ctrl-group,
+.maplibregl-ctrl-scale {
+  color: #1c2226;
+}
+
+@media (max-width: 900px) {
+  .map {
+    height: 40vh;
+    border: 0;
+    border-bottom: 2px solid var(--ink);
+  }
+}

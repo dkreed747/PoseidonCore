@@ -57,6 +57,11 @@ As built (the page, `apps/poseidon-c2/page`):
 | 2j | How many tabs | Two. A browser holds six connections to one server for all its tabs. Each tab's stream keeps one, and all tabs together have at most two reads open, so two are left for stops: one to a robot that hangs does not hold up the next. A third tab waits until one is closed. The price: while a robot hangs, every second read of the others waits behind it, up to 5 s, and with three hanging a value got 9.8 s old. With stops open to two that hang, the next stop took 1.8 s | No limit: with six tabs a stop never left the browser. Three tabs with three reads each: with one robot hanging, the stop of another took 4.3 s. A stream only for the tab in front, which loses the text of the faults that the others would have heard |
 | 2k | How old a value is | Its age when read, plus the time since. So the values of a robot that went silent grow old on the page | The age as the robot gave it, which stays at 0 s when the robot is gone |
 | 2l | Which robot the page opens on | The one in the address, `#<id>`, where the page puts the chosen one. So a reload stays on it, and it can be stopped even if it was not heard since. Without one: the first by name of those heard in the first 2 s | The first one heard, which put another robot's Stop there at every second open |
+| 2m | Where a robot is on the map | At the first telemetry key in its own list whose type has a `latitude` and a `longitude`, so the page knows no vehicle. A robot that has lost its position stays at its last one, marked with its age once that is over 3 s, whatever the reason, and never moves to another key's. What is no place on Earth is none | A key by its name, which only one domain has. The first such key that has a value: a robot that loses its own position would jump to its home, or to whatever else it reports |
+| 2n | Its track | Every place since the page was opened, up to 7,200. Past that every second one goes, from the whole track alike, so it gets coarser and never loses its start. Of a track with very many breaks the oldest lines go. The line breaks where the robot was silent, did not answer, had no position, had not written it for 10 s, or restarted | The last half hour only. One line through everything, which draws a way that nobody saw. Halving what was halved before: after a day the first 17 h were one straight line |
+| 2o | The map | MapLibre: a globe that is flat from about zoom 12 on. The coast is Natural Earth, 1:10 million, in the page's own files, so it needs no internet. It is rough and leaves small islands out, which the page says under the map (#568). Its land is joined across the date line, which drew false land over the Atlantic until each shore was laid on one side of it. It ends at 85.05 degrees north and south: a robot beyond that is named under the map, and has no track there. Without the coast file the robots are on it all the same. Without WebGL 2 the map says why, and the rest of the page works. The page's policy allows images from `data:` for it, the icons of its buttons, and nothing for workers or styles: it ran in Chromium without | A shore 100 m exact, from OpenStreetMap: one file of 117 MB, which has to be cut into tiles first |
+| 2p | A choice, and robots close together | From the list of robots the map flies to the chosen one, again at each press. On the map only the panel changes. No name covers another name or another robot: it moves down until there is room, so robots in one place are a list beside one dot, each to be clicked | A map that follows the robot, and cannot be moved while it does. Names on top of each other: of three robots in one place the third could not be chosen, and the age of one stood beside the name of another |
+| 2p1 | How much room the list of robots takes | At most 40 % of the window, then it scrolls, and a name is cut after 40 characters. So Stop stays in view whatever the robots are called and however many there are | A list as tall as it gets |
 
 The live tree (`live.ts`, `tree.tsx`):
 
@@ -140,9 +145,9 @@ wrong assumptions show before there is much to change.
 | 1 | A thin slice through watch, build and plan (#488). **D** Watching and looking back come first in it. It reaches a robot as a Zenoh client | Being built, for 1.0.0 |
 | 2 | Its own links and the mesh, so that one station reaches every robot | Once robots pass on values (#190) and commands (#191) |
 
-The builder and the live tree take Groot2 as their reference (**D**). To try in step 1, as defaults:
-MapLibre for the map, whose globe turns into a flat map when zoomed in, and map files kept on the
-machine for use at sea. React Flow for the trees is in (row 2t).
+The builder and the live tree take Groot2 as their reference (**D**). Taken in step 1: MapLibre for the
+map (row 2o) and React Flow for the trees (row 2t). To try: detailed map files kept on the machine for
+use at sea.
 
 ## Revisit when
 
