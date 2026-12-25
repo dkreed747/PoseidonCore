@@ -83,6 +83,29 @@ The demo's Core flies one file without an operator, and takes the values after t
    docker compose -f demo/compose.yaml run --rm --entrypoint poseidon-core demo \
      trees/loiter_for.yaml out/track.csv platform.yaml 'center={north: 30}' 'level={depth: 3}' seconds=60
 
+One value for several nodes: a fence
+------------------------------------
+
+An input is written once, and every node that names it reads the same value. Here it is the area that both legs
+stay in:
+
+.. literalinclude:: ../../../demo/guide/fence.yaml
+   :language: yaml
+   :caption: demo/guide/fence.yaml
+
+Fly it with ``MISSION=guide/fence.yaml``. The first target is outside the area. At its edge the check fails, the
+``Fallback`` goes on with the way back, and the mission goes on with the second leg.
+
+- **It turns round once it is outside.** The turn takes it further by its speed divided by its ``yaw_rate``, which
+  is 8.6 m here, and a current can add to that. So draw the area smaller than the water you have, or drive
+  slower.
+- **Leave out** ``memory: false`` **on the** ``Fallback``, as in :doc:`composites`: with it the vehicle would set
+  out for the far target again as soon as it is back inside.
+- A mission that begins outside its area takes the way back at once.
+- A fence like this makes a mission smart. It does not keep the vehicle safe, for it holds only while the tree
+  asks: a limit that must always hold is the platform's.
+- To give it another area, start it with one: ``poseidon start fence 'area={center: {north: 0, east: 0}, radius: 20}'``.
+
 What a mission gives
 --------------------
 
