@@ -27,8 +27,8 @@
 //            0x0f  hops
 //   length   of what follows it, up to the next item
 //   id       the fields of ValueId, CommandId or ReplyId, in their order
-//   part     number 2, of 2: kMostParts at the most, which hold kMostContent at the most. The parts of n bytes hold ceil(n / of) each,
-//            and the last the rest
+//   part     number 2, of 2: kMostParts at the most, which hold kMostContent at the most. The
+//            parts of n bytes hold ceil(n / of) each, and the last the rest
 //   beacon   mission 1, holder 1, id 3, which of the robots 1 to 16 it hears 2 (robot 1 is 0x0001),
 //            half a byte of cost for each of those in order, the first in the high half, then, if
 //            mission has 0x80, two bits of link for each, the first in the highest, then, if

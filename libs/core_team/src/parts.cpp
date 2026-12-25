@@ -13,7 +13,7 @@ PartsToSend::Whose PartsToSend::whose(const Item& item) {
 std::optional<Item> PartsToSend::next(const Whole& whole, double now, std::size_t room) {
   Cut& cut = cuts_[whose(whole.item)];
   const bool is_late = cut.next > 0 && age_of(cut.whole.age) + now - cut.at > whole.max_age_s;
-  if (is_late) {
+  if (is_late && whole.has_its_turn) {
     ++late_[whose(whole.item)];
   }
   if (cut.next == 0 || is_late || size(cut.parts.front(), true) > room) {

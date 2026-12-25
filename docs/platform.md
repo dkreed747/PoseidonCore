@@ -624,10 +624,12 @@ links:
 - What is longer than a frame goes in parts, one in a frame, and takes turns with the rest, so it holds nothing up.
   All parts have to arrive. A key that needs more than 256 parts or 64 KiB is named once in the log and not sent.
   On frames of 32 bytes a part carries 17, so a long text takes long: **keep a key for a slow link short**. A
-  name and a role of up to 13 letters together take 2 frames, and each 17 letters more take another. The list of keys has 9 bytes for each shared
-  key, so about every two keys take another too. The most that one key can send over such a link is 4352 bytes.
-  A value that is past its max age before its last part is sent is given up for a newer one. After three in a row
-  the key goes last on that link, and the log names it.
+  name and a role of up to 13 letters together take 2 frames, and each 17 letters more take another. The list of
+  keys has 9 bytes for each shared key, so about every two keys take another too. The most that one key can send
+  over such a link is 4352 bytes.
+- A value that is past its max age before its last part is sent is given up for a newer one. Where that happens three
+  times in a row to a key that is read, or to any while nobody is known to read one, the log names the key: **make it
+  shorter or give it a longer max age**. Until then it takes turns from the other keys and never arrives.
 - **By sound, let a mission wait for a key of another robot.** The key comes first only once the others have heard
   that the mission reads it, and a mission that has failed reads nothing. `Retry` tries again in the next tick, so
   give it more `times` than there are ticks, and let a `Timeout` say how long to wait:

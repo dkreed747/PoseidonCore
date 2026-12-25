@@ -123,7 +123,6 @@ void Roster::meet(Turn& turn, Audience audience) {
   turn.audience = std::move(audience);
   if (has_new_one) {
     turn.said.clear();
-    turn.parts.try_all_again();
   }
 }
 
@@ -137,33 +136,36 @@ Roster::ValuesToSend Roster::values(double now, const Turn& turn) const {
   std::vector<Topic> topics;
   std::ranges::transform(own_, std::back_inserter(topics), &Own::topic);
   ValuesToSend values;
+  const auto is_said = [&turn](std::uint8_t topic, std::uint16_t sequence) {
+    constexpr int kTimesInTurn = 5;
+    const auto said = turn.said.find(topic);
+    return said != turn.said.end() && said->second.sequence == sequence &&
+           said->second.times >= kTimesInTurn;
+  };
   std::vector<Candidate> read;
-  std::vector<Candidate> late;
   for (std::size_t place = 0; place < own_.size(); ++place) {
     const Own& own = own_.at(place);
     if (!own.content || now - own.written > own.key.shared_max_age_s) {
       continue;
     }
     Item item = value(own.topic.number, own.sequence, now - own.written, *own.content);
-    std::vector<Candidate>& in_time = is_read_by_a_neighbour(place) ? read : values.unread;
-    std::vector<Candidate>& all = turn.parts.are_too_slow_for(item) ? late : in_time;
-    all.push_back({.item = std::move(item),
-                   .what = "'" + own.key.name + "'",
-                   .place = own.topic.number,
-                   .max_age_s = own.key.shared_max_age_s.value_or(0)});
+    (is_read_by_a_neighbour(place) ? read : values.unread)
+        .push_back({.item = std::move(item),
+                    .what = "'" + own.key.name + "'",
+                    .place = own.topic.number,
+                    .max_age_s = own.key.shared_max_age_s.value_or(0)});
   }
   if (read.empty()) {
     read = std::exchange(values.unread, {});
   }
   values.wanted = std::move(read);
-  std::ranges::move(late, std::back_inserter(values.unread));
+  const bool is_meeting = !is_said(kWhoTopic, roles_) || !is_said(kTopicsTopic, lists_of_topics_);
+  for (Candidate& each : values.wanted) {
+    each.has_its_turn = !is_meeting;
+  }
   const auto say = [&](std::uint8_t topic, std::uint16_t sequence, std::string what,
                        Bytes content) {
-    constexpr int kTimesInTurn = 5;
-    const auto said = turn.said.find(topic);
-    const bool is_said = said != turn.said.end() && said->second.sequence == sequence &&
-                         said->second.times >= kTimesInTurn;
-    (is_said ? values.unread : values.wanted)
+    (is_said(topic, sequence) ? values.unread : values.wanted)
         .push_back({.item = value(topic, sequence, 0, std::move(content)),
                     .what = std::move(what),
                     .place = topic});
@@ -188,8 +190,9 @@ std::uint8_t Roster::fill(Space& space, std::vector<Candidate> all, std::uint8_t
   for (Candidate& each : all) {
     const std::size_t most = space.room - kFrameHead;
     if (size(each.item, true) > most) {
-      auto part =
-          space.parts->next({.item = each.item, .max_age_s = each.max_age_s}, space.now, most);
+      auto part = space.parts->next(
+          {.item = each.item, .max_age_s = each.max_age_s, .has_its_turn = each.has_its_turn},
+          space.now, most);
       if (!part) {
         say_once(std::format(
             "{} takes {} bytes, and a link with frames of {} carries {} at most, "
@@ -198,10 +201,11 @@ std::uint8_t Roster::fill(Space& space, std::vector<Candidate> all, std::uint8_t
         continue;
       }
       if (space.parts->are_too_slow_for(each.item)) {
-        say_once(
-            std::format("{} takes {} bytes, and is older than its {} s before all of it is sent "
-                        "over a link with frames of {}. It goes last there",
-                        each.what, each.item.content.size(), each.max_age_s, space.room));
+        say_once(std::format(
+            "{} takes {} bytes, and three times in a row it was older than its {} s "
+            "before all of it was sent over a link with frames of {}. Make it shorter or give it a "
+            "longer max age",
+            each.what, each.item.content.size(), each.max_age_s, space.room));
       }
       each.item = *std::move(part);
     }

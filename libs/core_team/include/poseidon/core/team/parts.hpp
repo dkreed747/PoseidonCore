@@ -18,11 +18,11 @@ class PartsToSend {
   struct Whole {
     Item item;
     double max_age_s = std::numeric_limits<double>::infinity();
+    bool has_its_turn = true;
   };
   std::optional<Item> next(const Whole& whole, double now, std::size_t room);
   std::optional<Item> sent(const Item& item);
   [[nodiscard]] bool are_too_slow_for(const Item& item) const;
-  void try_all_again() { late_.clear(); }
 
  private:
   struct Cut {

@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <utility>
 #include <variant>
@@ -346,30 +347,68 @@ TEST_F(OnlySound, ALongNameArrivesAlsoWhenFramesAreLost) {
   EXPECT_EQ(reader.roster.peers(now).at(0).role, role);
 }
 
-TEST_F(OnlySound, ALongValueThatIsTooOldBeforeItsEndGoesLastAndIsNamedOnce) {
-  std::vector<Key> with_text = keys();
-  with_text.push_back(shared(telemetry("example.text", Type::String, ""), 60));
-  Robot robot{1, with_text};
-  const auto parts_in = [&](int turns) {
-    int parts = 0;
+struct WithText : testing::Test {
+  static std::vector<Key> keys() {
+    return {level(60), shared(telemetry("example.text", Type::String, ""), 60)};
+  }
+  WithText() {
+    writer.roster.set_role("scout");
+    reader.roster.set_reads({"example.text"});
+  }
+  std::size_t arrivals(int turns) {
+    std::set<std::uint64_t> all;
     for (int each = 0; each < turns; ++each) {
-      now += kTurn;
-      robot.roster.tell("example.text", std::string(400, 'a'), now);
-      for (const team::Item& item : robot.speak(now, team::kLeastFrame).items) {
-        parts += item.part && std::get<team::ValueId>(item.id).topic >= team::kFirstShared ? 1 : 0;
+      now += turn_s;
+      writer.roster.set_heard({0}, {{2, {}}}, now);
+      reader.roster.set_heard({0}, {{1, {}}}, now);
+      writer.roster.tell("example.level", now, now);
+      writer.roster.tell("example.text", text, now);
+      reader.roster.hear(writer.speak(now, team::kLeastFrame), now);
+      writer.roster.hear(reader.speak(now, team::kLeastFrame), now);
+      for (const team::Heard& heard :
+           reader.roster.last_of({.role = "scout", .key = "example.text"})) {
+        all.insert(heard.arrival);
       }
     }
-    return parts;
-  };
-  EXPECT_LT(parts_in(400), 50);
-  EXPECT_EQ(robot.log, std::vector<std::string>{
-                           "'example.text' takes 404 bytes, and is older than its 60 s before all "
-                           "of it is sent over a link with frames of 32. It goes last there"});
-  robot.roster.set_heard({0}, {{2, {}}}, now);
-  robot.roster.hear(reader.speak(now), now);
-  reader.roster.set_heard({0}, {{1, {}}}, now + 1);
-  robot.roster.hear(reader.speak(now + 1), now + 1);
-  EXPECT_GT(parts_in(20), 4);
+    return all.size();
+  }
+  int warnings() {
+    return static_cast<int>(std::ranges::count_if(writer.log, [](const std::string& line) {
+      return line.starts_with("'example.text' takes ");
+    }));
+  }
+  std::string text = std::string(70, 'a');
+  double turn_s = 3;
+  double now = 0;
+  Robot writer{1, keys()};
+  Robot reader{2, keys()};
+};
+
+TEST_F(WithText, AKeyThatIsTooSlowDuringTheMeetingArrivesAfterIt) {
+  turn_s = 5;
+  EXPECT_EQ(arrivals(30), 0);
+  EXPECT_GT(arrivals(300), 10);
+  EXPECT_EQ(warnings(), 0);
+}
+
+TEST_F(WithText, AKeyThatNobodyReadIsAsFastAsAnyOnceItIsRead) {
+  reader.roster.set_reads({"example.level"});
+  arrivals(300);
+  EXPECT_EQ(warnings(), 0);
+  reader.roster.set_reads({"example.text"});
+  EXPECT_GT(arrivals(300), 10);
+}
+
+TEST_F(WithText, AKeyThatIsAlwaysTooSlowIsNamedOnceAndArrivesAgainWhenItIsShorter) {
+  text.resize(1000, 'a');
+  EXPECT_EQ(arrivals(300), 0);
+  EXPECT_EQ(warnings(), 1);
+  EXPECT_EQ(writer.log.back(),
+            "'example.text' takes 1004 bytes, and three times in a row it was older than its 60 s "
+            "before all of it was sent over a link with frames of 32. Make it shorter or give it a "
+            "longer max age");
+  text.resize(70);
+  EXPECT_GT(arrivals(300), 10);
 }
 
 TEST_F(OnlySound, ARobotThatStartsAgainGetsTheNameInTurnAnew) {

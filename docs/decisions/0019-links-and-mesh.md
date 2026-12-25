@@ -438,7 +438,8 @@ start, so its version stays 5. A part takes turns with the other values, so a lo
 | Cut the newest value at each turn | A key that is written in each tick has another value before the second part goes, so no value ever arrives whole | A value of which a part is out is sent to its end. Then comes the newest |
 | Name and list of topics in turn for good, as before | In parts they take three of four turns from the contact. With three robots and two keys it is 17.6 s old on average, not 6.8. Beacons that shared a frame with a value lost their room too, and three tests of the map failed | In turn five times after a meeting and after a change, then last, as what nobody is known to read (row 20) |
 | Two or three times in place of five | With 30% of the frames lost, one of two robots knew the other's name only after 1750 s, when it came by in the frames of what goes last | Five: 176 s at worst. Eight is no better there, and with half of the frames lost 546 s in place of 683 s on average |
-| Send a value to its end however old it is | One of 2000 bytes that had waited for an hour went on for 117 frames before a new one could start. A read text of 400 bytes that is good for 60 s never arrived fresh, and the contact beside it was 9.9 s old in place of 3.6 s | A value past its max age is given up (row 5). After three in a row the key goes last until the next meeting, and the log says so |
+| Send a value to its end however old it is | One of 2000 bytes that had waited for an hour went on for 117 frames before a new one could start. A read text of 400 bytes that is good for 60 s never arrived fresh, and the contact beside it was 9.9 s old in place of 3.6 s | A value past its max age is given up (row 5). After three in a row the log names the key and says what to do |
+| Put a key last that was too old three times in a row | While two robots meet, the link is busiest. A text of 80 letters was too slow only then, and never arrived again: 0 times in place of 201 | The key stays in turn. One that is always too slow costs the others those turns until its author acts on the log |
 | Drop what is open for any part of another value | A part that came late or twice threw away a newer value: with 30% of the frames repeated 3975 values arrived in place of 4581 | An older part is ignored, by row 16 |
 | Start a value again when the frames of the link get larger or smaller | Over a link whose frames have 32 and 40 bytes in turn no name arrived in 600 turns | Only when a part no longer fits: 7 turns |
 | Join by source, topic and sequence alone | Two links with other frames cut one value in other places, and each drops the other's parts | Each link of the sender has its own. Those numbered 3 share one (row 34) |
@@ -456,7 +457,8 @@ reads, on average. By sound, a turn of 3.2 s for each robot, five shared keys, t
 - A meeting is when a robot says for the first time that it hears this one, or again after it had not, or after a start.
   One that hears this robot and cannot say so gets the name with what goes last, in one frame of 16.
 - A robot keeps 256 KiB of parts for each sender, each counted with 64 bytes more than it has, and drops the oldest
-  first. That is up to 450 KB of real memory. It drops parts an hour after the last one came. So a sender that never ends a value costs no more.
+  first. That is up to 450 KB of real memory. It drops parts an hour after the last one came. So a sender that never
+  ends a value costs no more.
 - On frames of 32 bytes 256 parts are 4352 bytes. With one turn in 10 s that takes 43 minutes or more, and one lost
   part of a value that changes loses the value. A name does not change, so a lost part comes in the next round.
 - A long name is as slow: a role of 25 letters takes 141 s in place of 64 s to be known among three robots.
