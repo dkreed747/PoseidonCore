@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <tuple>
@@ -14,20 +15,26 @@ namespace poseidon::team {
 
 class PartsToSend {
  public:
-  std::optional<Item> next(const Item& whole, double now, std::size_t room);
+  struct Whole {
+    Item item;
+    double max_age_s = std::numeric_limits<double>::infinity();
+  };
+  std::optional<Item> next(const Whole& whole, double now, std::size_t room);
   std::optional<Item> sent(const Item& item);
+  [[nodiscard]] bool are_too_slow_for(const Item& item) const;
+  void try_all_again() { late_.clear(); }
 
  private:
   struct Cut {
     Item whole;
     std::vector<Item> parts;
-    std::size_t room = 0;
     double at = 0;
     std::size_t next = 0;
   };
   using Whose = std::pair<std::uint8_t, std::uint8_t>;
   static Whose whose(const Item& item);
   std::map<Whose, Cut> cuts_;
+  std::map<Whose, int> late_;
 };
 
 class PartsHeard {
@@ -42,6 +49,8 @@ class PartsHeard {
  private:
   struct Open {
     ValueId id;
+    std::uint8_t hops = kHops;
+    double written = 0;
     std::uint16_t of = 0;
     double last = 0;
     std::size_t bytes = 0;

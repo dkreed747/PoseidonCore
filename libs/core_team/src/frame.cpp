@@ -164,19 +164,29 @@ std::optional<Frame> decode(std::span<const std::byte> bytes) {
   return frame;
 }
 
+namespace {
+std::size_t room_in_part(Item part, std::size_t room) {
+  part.content.clear();
+  part.part.emplace();
+  const std::size_t head = size(part, true);
+  return room > head ? room - head : 0;
+}
+}  // namespace
+
+std::size_t most_in_parts(const Item& item, std::size_t room) {
+  return std::min(kMostContent, kMostParts * room_in_part(item, room));
+}
+
 std::vector<Item> split(const Item& item, std::size_t room) {
   if (size(item, true) <= room) {
     return {item};
   }
-  Item part = item;
-  part.content.clear();
-  part.part.emplace();
-  const std::size_t head = size(part, true);
-  const std::size_t each = room > head ? room - head : 0;
-  const std::size_t count = each == 0 ? 0 : (item.content.size() + each - 1) / each;
-  if (item.part || count == 0 || count > kMostParts || item.content.size() > kMostFrame) {
+  if (item.part || item.content.empty() || item.content.size() > most_in_parts(item, room)) {
     return {};
   }
+  Item part = item;
+  const std::size_t each = room_in_part(item, room);
+  const std::size_t count = (item.content.size() + each - 1) / each;
   const std::size_t even = (item.content.size() + count - 1) / count;
   std::vector<Item> parts;
   std::span<const std::byte> left{item.content};

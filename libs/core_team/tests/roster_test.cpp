@@ -297,9 +297,9 @@ TEST(Roster, WhatIsTooLargeForALinkIsSaidOnceAndTheRestIsSent) {
   scout.roster.tell("example.text", std::string(70'000, 'a'), 0);
   EXPECT_EQ(scout.speak(0).items.size(), 4);
   EXPECT_EQ(scout.speak(0).items.size(), 4);
-  EXPECT_EQ(scout.log,
-            std::vector<std::string>{"'example.text' is too large for a link with frames "
-                                     "of 1400 bytes, so no robot gets it there"});
+  EXPECT_EQ(scout.log, std::vector<std::string>{"'example.text' takes 70004 bytes, and a link with "
+                                                "frames of 1400 carries 65536 at most, so no robot "
+                                                "gets it there"});
 }
 
 struct OnlySound : testing::Test {
@@ -346,24 +346,76 @@ TEST_F(OnlySound, ALongNameArrivesAlsoWhenFramesAreLost) {
   EXPECT_EQ(reader.roster.peers(now).at(0).role, role);
 }
 
+TEST_F(OnlySound, ALongValueThatIsTooOldBeforeItsEndGoesLastAndIsNamedOnce) {
+  std::vector<Key> with_text = keys();
+  with_text.push_back(shared(telemetry("example.text", Type::String, ""), 60));
+  Robot robot{1, with_text};
+  const auto parts_in = [&](int turns) {
+    int parts = 0;
+    for (int each = 0; each < turns; ++each) {
+      now += kTurn;
+      robot.roster.tell("example.text", std::string(400, 'a'), now);
+      for (const team::Item& item : robot.speak(now, team::kLeastFrame).items) {
+        parts += item.part && std::get<team::ValueId>(item.id).topic >= team::kFirstShared ? 1 : 0;
+      }
+    }
+    return parts;
+  };
+  EXPECT_LT(parts_in(400), 50);
+  EXPECT_EQ(robot.log, std::vector<std::string>{
+                           "'example.text' takes 404 bytes, and is older than its 60 s before all "
+                           "of it is sent over a link with frames of 32. It goes last there"});
+  robot.roster.set_heard({0}, {{2, {}}}, now);
+  robot.roster.hear(reader.speak(now), now);
+  reader.roster.set_heard({0}, {{1, {}}}, now + 1);
+  robot.roster.hear(reader.speak(now + 1), now + 1);
+  EXPECT_GT(parts_in(20), 4);
+}
+
+TEST_F(OnlySound, ARobotThatStartsAgainGetsTheNameInTurnAnew) {
+  const auto meet_reader = [this](std::uint8_t run) {
+    Robot started{2, keys(), 0, run};
+    started.roster.set_heard({0}, {{1, {}}}, now);
+    scout.roster.set_heard({0}, {{2, {}}}, now);
+    scout.roster.hear(started.speak(now), now);
+    int names = 0;
+    for (int each = 0; each < 40; ++each) {
+      now += kTurn;
+      for (const team::Item& item : scout.speak(now, team::kLeastFrame).items) {
+        names += std::get<team::ValueId>(item.id).topic == team::kWhoTopic ? 1 : 0;
+      }
+    }
+    return names;
+  };
+  EXPECT_GE(meet_reader(0), 10);
+  EXPECT_LT(meet_reader(0), 5);
+  EXPECT_GE(meet_reader(1), 10);
+}
+
 TEST_F(OnlySound, ALastWordInSeveralFramesIsSaidToItsEnd) {
   team::Ears many;
   for (std::uint8_t other = 20; other < 40; ++other) {
     many[other] = {};
   }
-  scout.roster.set_heard({0}, many, 0);
-  for (int each = 0; each < 5; ++each) {
-    turn();
+  for (int turns_before = 0; turns_before < 20; ++turns_before) {
+    Robot quiet{1, keys()};
+    Robot hearer{2, keys()};
+    now = 0;
+    quiet.roster.set_heard({0}, many, now);
+    for (int each = 0; each < turns_before; ++each) {
+      now += kTurn;
+      hearer.roster.hear(quiet.speak(now, team::kLeastFrame), now);
+    }
+    quiet.roster.set_silence(now + 1000, now);
+    int frames = 0;
+    while (const auto items = quiet.roster.next_items(now, {0}, team::kLeastFrame)) {
+      hearer.roster.hear({.sender = 1, .items = *items}, now);
+      now += kTurn;
+      ASSERT_LT(++frames, 10);
+    }
+    EXPECT_GT(frames, 1);
+    EXPECT_GT(hearer.roster.silent_until(1), now + 500) << turns_before;
   }
-  scout.roster.set_silence(now + 1000, now);
-  int frames = 0;
-  while (const auto items = scout.roster.next_items(now, {0}, team::kLeastFrame)) {
-    reader.roster.hear({.sender = 1, .items = *items}, now);
-    now += kTurn;
-    ASSERT_LT(++frames, 10);
-  }
-  EXPECT_GT(frames, 1);
-  EXPECT_GT(reader.roster.silent_until(1), now + 500);
 }
 
 TEST(Roster, RobotsWithOneNumberAreSaidOnceAndNotRead) {

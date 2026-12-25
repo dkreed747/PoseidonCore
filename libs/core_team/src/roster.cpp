@@ -123,6 +123,7 @@ void Roster::meet(Turn& turn, Audience audience) {
   turn.audience = std::move(audience);
   if (has_new_one) {
     turn.said.clear();
+    turn.parts.try_all_again();
   }
 }
 
@@ -137,20 +138,25 @@ Roster::ValuesToSend Roster::values(double now, const Turn& turn) const {
   std::ranges::transform(own_, std::back_inserter(topics), &Own::topic);
   ValuesToSend values;
   std::vector<Candidate> read;
+  std::vector<Candidate> late;
   for (std::size_t place = 0; place < own_.size(); ++place) {
     const Own& own = own_.at(place);
-    if (own.content && now - own.written <= own.key.shared_max_age_s) {
-      (is_read_by_a_neighbour(place) ? read : values.unread)
-          .push_back(
-              {.item = value(own.topic.number, own.sequence, now - own.written, *own.content),
-               .what = "'" + own.key.name + "'",
-               .place = own.topic.number});
+    if (!own.content || now - own.written > own.key.shared_max_age_s) {
+      continue;
     }
+    Item item = value(own.topic.number, own.sequence, now - own.written, *own.content);
+    std::vector<Candidate>& in_time = is_read_by_a_neighbour(place) ? read : values.unread;
+    std::vector<Candidate>& all = turn.parts.are_too_slow_for(item) ? late : in_time;
+    all.push_back({.item = std::move(item),
+                   .what = "'" + own.key.name + "'",
+                   .place = own.topic.number,
+                   .max_age_s = own.key.shared_max_age_s.value_or(0)});
   }
   if (read.empty()) {
     read = std::exchange(values.unread, {});
   }
   values.wanted = std::move(read);
+  std::ranges::move(late, std::back_inserter(values.unread));
   const auto say = [&](std::uint8_t topic, std::uint16_t sequence, std::string what,
                        Bytes content) {
     constexpr int kTimesInTurn = 5;
@@ -182,13 +188,20 @@ std::uint8_t Roster::fill(Space& space, std::vector<Candidate> all, std::uint8_t
   for (Candidate& each : all) {
     const std::size_t most = space.room - kFrameHead;
     if (size(each.item, true) > most) {
-      auto part = space.parts->next(each.item, space.now, most);
+      auto part =
+          space.parts->next({.item = each.item, .max_age_s = each.max_age_s}, space.now, most);
       if (!part) {
-        say_once(
-            std::format("{} is too large for a link with frames of {} bytes, so no robot gets "
-                        "it there",
-                        each.what, space.room));
+        say_once(std::format(
+            "{} takes {} bytes, and a link with frames of {} carries {} at most, "
+            "so no robot gets it there",
+            each.what, each.item.content.size(), space.room, most_in_parts(each.item, most)));
         continue;
+      }
+      if (space.parts->are_too_slow_for(each.item)) {
+        say_once(
+            std::format("{} takes {} bytes, and is older than its {} s before all of it is sent "
+                        "over a link with frames of {}. It goes last there",
+                        each.what, each.item.content.size(), each.max_age_s, space.room));
       }
       each.item = *std::move(part);
     }

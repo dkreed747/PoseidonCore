@@ -113,6 +113,7 @@ class Roster {
     Item item;
     std::string what;
     std::uint8_t place = 0;
+    double max_age_s = std::numeric_limits<double>::infinity();
   };
   struct ValuesToSend {
     std::vector<Candidate> wanted;
