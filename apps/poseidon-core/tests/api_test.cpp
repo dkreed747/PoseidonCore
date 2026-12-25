@@ -1373,6 +1373,23 @@ TEST_F(LateTest, AStopEndsTheWaitForTelemetry) {
   EXPECT_FALSE(state_where([](const msg::Summary&) { return true; }).fallback_active());
 }
 
+TEST_F(ApiTest, ChecksAFileForAClientThatMayOnlyReadThoughNoneCanBeSaved) {
+  client = "nobody";
+  msg::CheckTreeRequest request;
+  request.set_file(
+      "poseidon: 1\ntree: draft\n"
+      "root:\n  type: LocalMoveToWaypoint\n"
+      "  ports: { target: { north: 5, east: 0 }, level: { depth: 0 } }\n");
+  EXPECT_EQ(ask<msg::CheckTreeReply>("library/check", request).header().code(),
+            msg::RESULT_CODE_OK);
+  request.set_file("poseidon: 1\ntree: draft\nroot: { type: Nowhere, id: 4 }\n");
+  const auto refused = ask<msg::CheckTreeReply>("library/check", request);
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_VALIDATION_FAILED);
+  EXPECT_TRUE(refused.header().message().contains("node 4 (Nowhere)"))
+      << refused.header().message();
+  EXPECT_EQ(library_id("draft"), 0);
+}
+
 TEST_F(ApiTest, RefusesToSaveWithoutAFolder) {
   const auto refused = ask<msg::SaveTreeReply, msg::SaveTreeRequest>("library/save");
   EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_NOT_WRITABLE);

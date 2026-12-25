@@ -45,6 +45,7 @@ class Trees {
         const Library& hand_written);
   void list(const msg::ListSavedTreesRequest& request, msg::ListSavedTreesReply& reply);
   void file(const msg::GetSavedTreeRequest& request, msg::GetSavedTreeReply& reply) const;
+  void check(const msg::CheckTreeRequest& request, msg::CheckTreeReply& reply) const;
   void save(const msg::SaveTreeRequest& request, msg::SaveTreeReply& reply, std::uint32_t flying);
   void erase(const msg::DeleteTreeRequest& request, msg::DeleteTreeReply& reply,
              std::uint32_t flying);

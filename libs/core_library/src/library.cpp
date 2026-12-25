@@ -447,13 +447,16 @@ std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::c
   return Saved{.def = *std::move(read), .file = std::move(file), .revision = revision};
 }
 
+std::expected<MissionLibrary::Saved, std::vector<std::string>> MissionLibrary::check(
+    std::string_view file) const {
+  return from_yaml(file, registry_->types(), kMaxFile).and_then([this](TreeDef def) {
+    return canonical(def, kMaxFile);
+  });
+}
+
 std::expected<Revision, std::vector<std::string>> MissionLibrary::save(
     std::string_view file, const std::function<void(const Revision&)>& then) {
-  auto def = from_yaml(file, registry_->types(), kMaxFile);
-  if (!def) {
-    return std::unexpected{std::move(def.error())};
-  }
-  const auto tree = canonical(*def, kMaxFile);
+  const auto tree = check(file);
   if (!tree) {
     return std::unexpected{tree.error()};
   }

@@ -33,6 +33,7 @@ class MissionLibrary {
   };
   [[nodiscard]] std::expected<Saved, std::vector<std::string>> canonical(TreeDef& def,
                                                                          std::size_t most) const;
+  [[nodiscard]] std::expected<Saved, std::vector<std::string>> check(std::string_view file) const;
   std::expected<Revision, std::vector<std::string>> save(
       std::string_view file, const std::function<void(const Revision&)>& then = {});
   bool remove(const std::string& name, const std::function<void()>& then = {});
