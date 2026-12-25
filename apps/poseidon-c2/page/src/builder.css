@@ -1,0 +1,117 @@
+.builder {
+  container-type: inline-size;
+}
+.builder > header {
+  padding: 8px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.builder input {
+  min-height: 32px;
+  padding: 2px 8px;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 1px solid var(--soft);
+  border-radius: 4px;
+}
+.builder button {
+  min-height: 32px;
+  padding: 2px 12px;
+  background: none;
+  border: 1px solid var(--soft);
+  border-radius: 4px;
+}
+.builder .react-flow__controls-button {
+  min-height: 0;
+  padding: 4px;
+}
+.bench {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) 260px;
+  align-items: start;
+  border-top: 1px solid var(--rule);
+}
+.palette,
+.ports {
+  display: grid;
+  gap: 8px;
+  max-height: 70vh;
+  padding: 8px 16px;
+  overflow: auto;
+}
+.palette section {
+  display: grid;
+  gap: 4px;
+}
+.palette button {
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  cursor: grab;
+}
+.refusals button {
+  text-align: start;
+}
+.bench > p {
+  padding: 8px 16px;
+}
+.bench h4 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.bench input {
+  width: 100%;
+}
+.ports small {
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.builder .tree {
+  border: 0;
+}
+.first {
+  display: grid;
+  place-items: center;
+  height: 240px;
+  border: 2px dashed var(--soft);
+}
+.refusals {
+  margin: 0;
+  padding: 4px 0 4px 20px;
+  overflow-wrap: anywhere;
+}
+
+.edit-card {
+  width: 100%;
+  height: 100%;
+  border-radius: 4px;
+  cursor: grab;
+  pointer-events: all;
+}
+.edit-card.wrong .card {
+  border: 2px dashed var(--magenta);
+}
+.edit-card.chosen .card {
+  outline: 3px solid var(--blue);
+}
+.edit-card.inside .card {
+  background: var(--rule);
+}
+.edit-card.before {
+  box-shadow: 0 -5px var(--blue);
+}
+.edit-card.after {
+  box-shadow: 0 5px var(--blue);
+}
+
+@container (max-width: 800px) {
+  .bench {
+    display: block;
+  }
+  .palette {
+    max-height: 30vh;
+  }
+}

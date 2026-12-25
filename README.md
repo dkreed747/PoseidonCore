@@ -104,11 +104,12 @@ docker compose -f deploy/compose.yaml up --build                 # serves the AP
 docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a second terminal
 ```
 
-It also serves Poseidon C2, the operator station, on http://localhost:8600, to this machine only.
-The page has every robot of `deploy/config/team.json5` that was heard: where it is on a globe that
-turns flat as you zoom in, its track, its mission, the tree that flies with the status of each node as
-it changes, who holds control, its faults, each value with its age, and a button that stops it. After a
+It also serves Poseidon C2, the operator station, on http://localhost:8600, to this machine only. The
+page has every robot of `deploy/config/team.json5` that was heard: where it is on a globe that turns
+flat as you zoom in, its track, its mission, the tree that flies with the status of each node as it
+changes, who holds control, its faults, each value with its age, and a button that stops it. After a
 failure it steps back through the ticks of the last minute, with the tree and the values as they were.
+"Build a mission" puts a new mission together from the nodes that the robot has. It cannot save it yet.
 The map needs no internet. Its coast is rough and not for navigation. A stop is "not confirmed" until
 the robot says so. Like `poseidon stop` it is no emergency stop: that is the platform's. Two tabs can be
 open at once.

@@ -79,6 +79,13 @@ export function toText(value: Value | undefined, type: TypeRef | undefined, type
   }
 }
 
+export function typeText(type?: TypeRef): string {
+  if (type?.name) return type.name;
+  const word = TypeKind[type?.kind ?? 0]!.toLowerCase();
+  if (type?.element) return `${word}<${typeText(type.element)}>`;
+  return type?.kind === TypeKind.INTEGER ? "int" : word;
+}
+
 export const kindWord = (kind?: NodeKind) => (kind ? (NodeKind[kind]?.toLowerCase() ?? `kind ${kind}`) : "");
 
 export const statusWord = (status?: NodeStatus) =>

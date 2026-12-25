@@ -81,6 +81,14 @@ Looking back (`record.ts`, `look-back.tsx`):
 | 2w | Where it failed | The node that `MissionError` names, by the same rule: from the root down, always the last child that failed in the last tick. The view goes there. Where no node failed the mission, as past its time limit, the page says why above the tree. Until the record has that error (#565) the page works the node out itself, and cannot tell that a node threw | Every lowest node that failed. Under a `Fallback` that is each of its children, and the view went to the first, where `poseidon state` names the last |
 | 2x | Beside what is live | It takes the place of the live tree, the values and the faults until "Back to now". The mission of now, Stop and the button for the last failure stay above it, as a newer one may have come. A record that cannot be drawn hides nothing else. The page keeps the record while it is looked at, also when the Core that had it is gone | Both trees at once, and one of them old |
 
+Building (`draft.ts`, `builder.ts`, `builder-view.tsx`):
+
+| # | Question | Decision | Instead of |
+| --- | --- | --- | --- |
+| 2y | Who says if a mission is right | The robot, 0.3 s after the last change, by `library/check` (#486). The page marks each node that an answer names, until the next answer. It finds the node in the answer's text (#605). A lost answer is asked for again in the next round, as in 2g. It looks at one thing itself: a bracket or a quote without its other half, which would run on into the next node, so the robot would blame that one | Rules of the page's own for ports and children, which drift from the Core's |
+| 2z | What a draft is | The mission file in parts: nodes with an id, and each port as the text a file would have. A key that only an output of the mission writes is declared with that output's type, and the page says that it is new, as it may be a typing mistake | Triton's `NodeDefinition` with typed values, which needs a form and a reader for every type. The text is what `poseidon set` and the files take |
+| 2aa | How a tree is put together | A node is dropped inside, before or after another by where on it the pointer is, and a click adds one inside the chosen node. Moving one needs a drag (#606). A second behavior beside a lone one makes a `Sequence`. A node that takes children goes around the root when it is dropped before it | Loose nodes and lines drawn by hand, as in Groot2: more steps, and a draft that is often no tree |
+
 The packaged cpp-httplib is a compiled library, and its header changes the size of its classes with
 the options it was compiled with. Linked without them, it ran out of memory in its first call. So the
 flags come from its `pkg-config` file.

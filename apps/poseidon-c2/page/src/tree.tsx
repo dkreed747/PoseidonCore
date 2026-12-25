@@ -14,7 +14,7 @@ import {
   useViewportStore,
 } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
-import { createContext, memo, type RefObject, useContext, useEffect, useMemo, useRef } from "react";
+import { type ComponentType, createContext, memo, type RefObject, useContext, useEffect, useMemo, useRef } from "react";
 import {
   type NodeDefinition,
   NodeStatus,
@@ -24,7 +24,7 @@ import "./tree.css";
 import { bareName, kindWord, type Manifests, portsText, statusWord, type Types } from "./value";
 
 type Statuses = ReadonlyMap<string, NodeStatus>;
-type Card = Node<{ name: string; kind: string; ports: string }, "card">;
+export type Card = Node<{ name: string; kind: string; ports: string }, "card">;
 type Tree = { root: NodeDefinition; manifests: Manifests; types: Types; statuses: Statuses };
 type Marked = { marked: NodeDefinition[]; words: string };
 
@@ -41,7 +41,7 @@ export const CardView = memo(({ id, data: { name, kind, ports } }: NodeProps<Car
   const status = useStatus(id);
   const isPale = useContext(ReachedContext)?.has(id) === false;
   return (
-    <div className={`card ${status}${isPale ? " pale" : ""}`} title={ports}>
+    <div className={`card ${status}${isPale ? " pale" : ""}`} title={ports || undefined}>
       <Handle type="target" position={Position.Left} />
       <b>{name}</b>
       <small>
@@ -56,12 +56,14 @@ const LineView = memo(({ id, target, ...ends }: EdgeProps) => (
   <BaseEdge id={id} path={getSmoothStepPath(ends)[0]} className={useStatus(target)} />
 ));
 
-const nodeTypes = { card: CardView };
+const plainCards = { card: CardView };
 const edgeTypes = { line: LineView };
 
-type Shape = Pick<Tree, "manifests" | "types"> & { placed: Placed[]; wasMoved: RefObject<boolean> };
+type Focus = { id: number };
+type Cards = { card: ComponentType<NodeProps<Card>> };
+type Shape = Pick<Tree, "manifests" | "types"> & { cards: Cards; placed: Placed[]; wasMoved: RefObject<boolean> };
 
-const Drawing = memo(({ placed, manifests, types, wasMoved }: Shape) => {
+const Drawing = memo(({ placed, manifests, types, wasMoved, cards }: Shape) => {
   const nodes = useMemo(
     () =>
       placed.map((one): Card => {
@@ -90,7 +92,7 @@ const Drawing = memo(({ placed, manifests, types, wasMoved }: Shape) => {
     <ReactFlow
       nodes={nodes}
       edges={edges}
-      nodeTypes={nodeTypes}
+      nodeTypes={cards}
       edgeTypes={edgeTypes}
       nodesDraggable={false}
       nodesConnectable={false}
@@ -121,19 +123,22 @@ export function runningLeaves(root: NodeDefinition, statuses: Statuses): NodeDef
   return root.children.flatMap((child) => runningLeaves(child, statuses));
 }
 
-function useView(placed: Placed[], running?: string) {
+function useView(placed: Placed[], running?: string, focus?: Focus) {
   const { getViewport, setViewport, viewportInitialized } = useReactFlow();
   const width = useViewportStore((view) => view.width);
   const height = useViewportStore((view) => view.height);
   const wasMoved = useRef(false);
   const wasSet = useRef(false);
   const last = useRef("");
+  const lastFocus = useRef(focus);
   useEffect(() => {
+    if (focus !== lastFocus.current) wasMoved.current = false;
+    lastFocus.current = focus;
     last.current = running ?? last.current;
     if (!viewportInitialized || !width || !height || wasMoved.current) return;
     void setViewport(nextView(placed, last.current, { width, height }, wasSet.current ? getViewport() : undefined));
     wasSet.current = true;
-  }, [placed, running, width, height, viewportInitialized, getViewport, setViewport]);
+  }, [placed, running, focus, width, height, viewportInitialized, getViewport, setViewport]);
   const goTo = (path: string) => {
     wasMoved.current = false;
     void setViewport(centered(placed.find(({ node }) => node.path === path)!, { width, height }));
@@ -154,17 +159,18 @@ function MarkedNodes({ marked, words, goTo }: Marked & { goTo: (path: string) =>
   );
 }
 
-type View = Tree & Marked & { reached?: ReadonlySet<string> };
+type View = Tree & Marked & { reached?: ReadonlySet<string>; cards?: Cards; focus?: Focus };
 
-function TreeWithView({ root, statuses, reached, manifests, types, marked, words }: View) {
+function TreeWithView(tree: View) {
+  const { root, statuses, reached, manifests, types, marked, words, cards = plainCards, focus } = tree;
   const placed = useMemo(() => place(root), [root]);
-  const { wasMoved, goTo } = useView(placed, marked[0]?.path);
+  const { wasMoved, goTo } = useView(placed, focus ? String(focus.id) : marked[0]?.path, focus);
   return (
     <StatusContext value={statuses}>
       <MarkedNodes marked={marked} words={words} goTo={goTo} />
       <ReachedContext value={reached}>
         <div className="drawing">
-          <Drawing placed={placed} manifests={manifests} types={types} wasMoved={wasMoved} />
+          <Drawing placed={placed} manifests={manifests} types={types} wasMoved={wasMoved} cards={cards} />
         </div>
       </ReachedContext>
     </StatusContext>

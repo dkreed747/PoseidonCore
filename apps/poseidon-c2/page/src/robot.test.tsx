@@ -15,6 +15,7 @@ import {
   MissionCause,
   MissionChangedSchema,
   MissionState,
+  NodeKind,
   NodeStatus,
   ReadKeysReplySchema,
   type RecordedChangeSchema,
@@ -602,6 +603,31 @@ test("what cannot be drawn is replaced by a notice", () => {
   expect(boundary.render()).toBe("the values");
   boundary.state = Drawn.getDerivedStateFromError(new Error("bad value"));
   expect(renderToStaticMarkup(boundary.render())).toContain("Stop still works");
+});
+
+test("the builder takes the place of what is live, and Stop stays", async () => {
+  answers["catalog/nodes"] = reply(ListNodesReplySchema, { nodes: [{ type: "Fly", kind: NodeKind.ACTION }] });
+  await robot.build();
+  expect(shown()).toContain("Stop auv1");
+  expect(shown()).toContain("Drag the first node here");
+  expect(shown()).not.toContain("The mission tree");
+  robot.backToNow();
+  expect(shown()).toContain("The mission tree");
+});
+
+test("the builder asks again for what was lost, and for the nodes after a restart of the Core", async () => {
+  answers["catalog/nodes"] = noAnswer;
+  await robot.build();
+  expect(shown()).toContain("Asking the robot for its nodes: the robot does not answer.");
+  answers["catalog/nodes"] = reply(ListNodesReplySchema, { nodes: [{ type: "Fly", kind: NodeKind.ACTION }] });
+  await robot.look();
+  expect(shown()).toContain("Drag the first node here");
+  expect([...robot.builder.manifests.keys()]).toEqual(["Fly"]);
+  answers["catalog/nodes"] = reply(ListNodesReplySchema, { nodes: [{ type: "Dive", kind: NodeKind.ACTION }] });
+  answers["blackboard/read"] = valueOf(8, 2);
+  hearSummary({ boot: 8 });
+  await robot.look();
+  expect([...robot.builder.manifests.keys()]).toEqual(["Dive"]);
 });
 
 const place = (latitude: number, longitude: number) => ({
