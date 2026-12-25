@@ -1,4 +1,5 @@
 import { BuilderView } from "./builder-view";
+import { ControlForm } from "./control-form";
 import { Drawn } from "./drawn";
 import { Lease, MissionState } from "./generated/poseidon/triton/v1/triton_pb";
 import { KeyTable } from "./key-table";
@@ -141,6 +142,7 @@ export function Panel({ robot, connected }: { robot: Robot; connected: boolean }
               {controlLine(robot)}
               {robot.boot.mission?.role && `, its role is ${robot.boot.mission.role}`}
             </p>
+            {robot.summary && <ControlForm robot={robot} />}
           </div>
           <button className="stop" onClick={() => void robot.stop()}>
             Stop {robot.name}

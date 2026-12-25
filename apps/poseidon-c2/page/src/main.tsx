@@ -6,13 +6,16 @@ import { Drawn } from "./drawn";
 import { type Choice, MapView } from "./map";
 import { Disconnected, headline, Panel } from "./panel";
 import { Robot } from "./robot";
+import { recall } from "./setting";
 import "./style.css";
-import { isRobotId, listen, takesAPlace } from "./triton";
+import { isRobotId, listen, me, takesAPlace } from "./triton";
 
 const lookEveryMs = 500;
 const robotsAreHeardWithinMs = 2000;
 const inAddress = location.hash.slice(1);
 const robotInAddress = isRobotId(inAddress) ? inAddress : undefined;
+
+me.name = recall("name");
 
 const byName = (a: Robot, b: Robot) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 

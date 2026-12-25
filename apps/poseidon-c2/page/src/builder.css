@@ -1,14 +1,22 @@
 .builder {
   container-type: inline-size;
 }
-.builder > header {
+.builder > header,
+.control form {
   padding: 8px 16px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
-.builder input {
+.builder > p {
+  padding: 8px 16px;
+}
+.builder > p:empty {
+  display: none;
+}
+.builder input,
+.control input {
   min-height: 32px;
   padding: 2px 8px;
   font: inherit;
@@ -17,7 +25,8 @@
   border: 1px solid var(--soft);
   border-radius: 4px;
 }
-.builder button {
+.builder button,
+.control button {
   min-height: 32px;
   padding: 2px 12px;
   background: none;

@@ -20,6 +20,8 @@ import {
   ReadKeysReplySchema,
   type RecordedChangeSchema,
   ResultCode,
+  SetControlReplySchema,
+  SetControlRequestSchema,
   StopMissionReplySchema,
   StopMissionRequestSchema,
   type Summary,
@@ -29,6 +31,7 @@ import {
 import { Drawn } from "./drawn";
 import { headline, Panel } from "./panel";
 import { Robot } from "./robot";
+import { me } from "./triton";
 
 let answers: Record<string, () => Response | Promise<Response>>;
 let asked: { operation: string; body: Uint8Array }[];
@@ -603,6 +606,23 @@ test("what cannot be drawn is replaced by a notice", () => {
   expect(boundary.render()).toBe("the values");
   boundary.state = Drawn.getDerivedStateFromError(new Error("bad value"));
   expect(renderToStaticMarkup(boundary.render())).toContain("Stop still works");
+});
+
+test("a person takes control by name, and a refusal says why", async () => {
+  me.name = "station-1";
+  answers["authority/control"] = reply(SetControlReplySchema, {
+    header: { code: ResultCode.PERMISSION_DENIED, message: "lead holds control" },
+  });
+  await robot.giveControlTo(me.name);
+  expect(shown()).toContain("Take control lead holds control");
+  answers["authority/control"] = reply(SetControlReplySchema, { holder: "station-1" });
+  await robot.giveControlTo(me.name);
+  hearSummary({ holder: "station-1" });
+  expect(shown()).toContain("control is with station-1");
+  expect(shown()).toContain("Give up control");
+  const { header, holder } = fromBinary(SetControlRequestSchema, asked.at(-1)!.body);
+  expect([header?.principal, holder]).toEqual(["station-1", "station-1"]);
+  me.name = "";
 });
 
 test("the builder takes the place of what is live, and Stop stays", async () => {

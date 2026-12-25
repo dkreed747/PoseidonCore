@@ -1,6 +1,15 @@
 import { add, brokenPorts, type Draft, emptyDraft, find, move, nextId, ownKeys, remove, setPort, toFile, type Where } from "./draft";
-import { CheckTreeReplySchema, CheckTreeRequestSchema, ResultCode } from "./generated/poseidon/triton/v1/triton_pb";
-import { read, reason, Refused } from "./triton";
+import {
+  CheckTreeReplySchema,
+  CheckTreeRequestSchema,
+  ResultCode,
+  type SavedTree,
+  SaveTreeReplySchema,
+  SaveTreeRequestSchema,
+  StartMissionReplySchema,
+  StartMissionRequestSchema,
+} from "./generated/poseidon/triton/v1/triton_pb";
+import { newId, read, readWaitsSeconds, reason, Refused, send } from "./triton";
 import type { Manifests } from "./value";
 
 const checkAfterMs = 300;
@@ -26,10 +35,14 @@ export class Builder {
   refusals: string[] = [];
   isChecked = false;
   checkTrouble = "";
+  trouble = "";
+  isBusy = false;
+  saved?: { draft: Draft; tree: SavedTree };
 
   private past: Draft[] = [];
   private typedIn?: string;
   private isAsking = false;
+  private startId?: Uint8Array;
   private check?: ReturnType<typeof setTimeout>;
 
   constructor(
@@ -37,6 +50,10 @@ export class Builder {
     private readonly vehicleKeys: () => ReadonlySet<string>,
     private readonly drawn: () => void,
   ) {}
+
+  get isSaved() {
+    return this.saved?.draft === this.draft;
+  }
 
   get canUndo() {
     return this.past.length > 0;
@@ -61,6 +78,12 @@ export class Builder {
 
   async askAgain() {
     if (this.checkTrouble) await this.ask();
+  }
+
+  restarted() {
+    this.saved = undefined;
+    this.startId = undefined;
+    this.trouble = "";
   }
 
   readonly choose = (id: number) => {
@@ -94,6 +117,49 @@ export class Builder {
     this.leaveField();
     if (before) this.show(before);
   };
+
+  readonly save = () =>
+    this.during(async () => {
+      const { draft } = this;
+      const file = toFile(draft, this.manifests, this.vehicleKeys());
+      try {
+        const { tree } = await send(
+          this.robot,
+          SaveTreeRequestSchema,
+          SaveTreeReplySchema,
+          { file },
+          newId(),
+          readWaitsSeconds,
+        );
+        this.saved = tree && { draft, tree };
+        this.startId = undefined;
+      } catch (error) {
+        if (!(error instanceof Refused && error.code === ResultCode.VALIDATION_FAILED)) throw error;
+        if (draft === this.draft) this.refusals = refusalsIn(error, file);
+        throw new Error("The robot refuses to save it");
+      }
+    });
+
+  readonly start = () =>
+    this.during(async () => {
+      if (!this.saved) return;
+      this.startId ??= newId();
+      const { libraryId } = this.saved.tree;
+      try {
+        await send(
+          this.robot,
+          StartMissionRequestSchema,
+          StartMissionReplySchema,
+          { libraryId },
+          this.startId,
+          readWaitsSeconds,
+        );
+        this.startId = undefined;
+      } catch (error) {
+        if (error instanceof Refused) this.startId = undefined;
+        throw error;
+      }
+    });
 
   private change(next: Draft, field?: string) {
     if (!field || field !== this.typedIn) this.past = [...this.past, this.draft].slice(-draftsKept);
@@ -135,5 +201,22 @@ export class Builder {
     this.isChecked = !trouble;
     if (!trouble) this.refusals = refusals;
     this.drawn();
+  }
+
+  private async during(work: () => Promise<void>) {
+    if (this.isBusy) return false;
+    this.isBusy = true;
+    this.trouble = "";
+    this.drawn();
+    try {
+      await work();
+      return true;
+    } catch (error) {
+      this.trouble = reason(error);
+      return false;
+    } finally {
+      this.isBusy = false;
+      this.drawn();
+    }
   }
 }

@@ -17,6 +17,8 @@ import {
   ReadKeysReplySchema,
   ReadKeysRequestSchema,
   ResultCode,
+  SetControlReplySchema,
+  SetControlRequestSchema,
   StopMissionReplySchema,
   StopMissionRequestSchema,
   type Summary,
@@ -27,7 +29,7 @@ import { Builder } from "./builder";
 import type { Live } from "./live";
 import { LookBack } from "./record";
 import { Track } from "./track";
-import { type Heard, newId, read, reason, Refused, send } from "./triton";
+import { type Heard, me, newId, read, readWaitsSeconds, reason, Refused, send } from "./triton";
 import { placeKeyIn, toPlace, type Types } from "./value";
 
 type Reading = { spec: KeySpec; value?: Value; writtenAt?: number };
@@ -52,6 +54,7 @@ export class Robot {
   trouble = "";
   lookBack?: LookBack;
   isBuilding = false;
+  controlTrouble = "";
   stopping: "" | "sent" | "unconfirmed" | "confirmed" = "";
   confirmedAt?: Date;
   stopTrouble = "";
@@ -91,6 +94,10 @@ export class Robot {
 
   get stopIsOpen() {
     return this.stopping === "sent" || this.stopping === "unconfirmed";
+  }
+
+  get isMine() {
+    return !!me.name && this.summary?.holder === me.name;
   }
 
   get needsAttention() {
@@ -186,6 +193,22 @@ export class Robot {
     return this.look();
   };
 
+  readonly startBuilt = async () => {
+    if (await this.builder.start()) this.backToNow();
+  };
+
+  async giveControlTo(holder: string) {
+    this.controlTrouble = await send(
+      this.id,
+      SetControlRequestSchema,
+      SetControlReplySchema,
+      { holder },
+      newId(),
+      readWaitsSeconds,
+    ).then(() => "", reason);
+    this.changed();
+  }
+
   private endStop(stopping: "" | "unconfirmed" | "confirmed") {
     this.stopping = stopping;
     this.openStop = undefined;
@@ -194,7 +217,10 @@ export class Robot {
 
   private enter(number: number) {
     if (number === this.boot.number) return;
-    if (this.boot.number !== undefined) this.restartedAt = new Date();
+    if (this.boot.number !== undefined) {
+      this.restartedAt = new Date();
+      this.builder.restarted();
+    }
     this.boot = new Boot(number);
     this.track.cut();
   }

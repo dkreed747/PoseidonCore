@@ -24,6 +24,8 @@ export const readWaitsSeconds = 5;
 const stationAnswersWithinMs = 10_000;
 let turn = 0;
 
+export const me = { name: "" };
+
 export class Refused extends Error {
   constructor(
     readonly code: ResultCode,
@@ -59,7 +61,7 @@ export async function send<Request extends DescMessage, Reply extends DescMessag
   requestId: Uint8Array,
   waitSeconds: number,
 ): Promise<MessageShape<Reply>> {
-  const header = create(RequestHeaderSchema, { requestId });
+  const header = create(RequestHeaderSchema, { requestId, principal: me.name });
   const message = create(request, { ...fields, header } as MessageInitShape<Request>);
   const { status, bytes } = await post(
     `/poseidon/${robot}/v1/${getOption(request, operation).key}`,
