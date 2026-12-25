@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { loadCoast } from "./coast";
 import { dotSize, lineUp, type Side, sideFor } from "./labels";
 import "./map.css";
+import { courseLine, courseMs, headingLine, historyLine, historyMs } from "./map-settings";
+import { useSetting } from "./setting";
 import { theme } from "./theme";
 import { age, inDegrees } from "./value";
 import type { Robot } from "./robot";
@@ -17,7 +19,6 @@ setWorkerUrl(workerUrl);
 const nearZoom = 16;
 const flightMs = 2500;
 const dotsBelowZoom = 14;
-const courseAheadMs = 60_000;
 const shoreTolerancePx = 1;
 const colors = () =>
   theme.get() === "dark"
@@ -82,7 +83,7 @@ class Mark {
   });
   private readonly courseId: string;
   private side: Side = "beside";
-  private drawn = 0;
+  private drawn = "";
 
   constructor(
     private readonly chart: Chart,
@@ -147,12 +148,15 @@ class Mark {
       .join(", ");
     this.button.classList.toggle("pointed", heading !== undefined);
     this.pointer.classList.toggle("chosen", chosen);
+    this.pointer.classList.toggle("bare", headingLine.get() === "off");
     this.pointer.hidden = heading === undefined;
     this.pointerMarker.setLngLat(place).setRotation(((heading ?? 0) * 180) / Math.PI);
-    this.chart.getSource<GeoJSONSource>(this.courseId)?.setData(lines(motion ? [track.ahead(courseAheadMs)] : []));
-    if (this.drawn === track.changes) return;
-    this.drawn = track.changes;
-    this.chart.getSource<GeoJSONSource>(id)?.setData(lines(track.legs));
+    this.chart.getSource<GeoJSONSource>(this.courseId)?.setData(lines(motion ? [track.ahead(courseMs())] : []));
+    const history = track.since(now - historyMs());
+    const version = `${track.changes} ${history.flat().length}`;
+    if (this.drawn === version) return;
+    this.drawn = version;
+    this.chart.getSource<GeoJSONSource>(id)?.setData(lines(history));
   }
 }
 
@@ -171,6 +175,9 @@ const coastNotes = {
 
 export function MapView(props: { robots: Robot[]; choice: Choice; choose: (choice: Choice) => void }) {
   const { robots, choice, choose } = props;
+  useSetting(historyLine);
+  useSetting(headingLine);
+  useSetting(courseLine);
   const container = useRef<HTMLDivElement>(null);
   const [chart, setChart] = useState<Chart>();
   const [marks] = useState(() => new Map<string, Mark>());

@@ -22,7 +22,7 @@ export class Setting<Choice extends string> {
 
   constructor(
     private readonly name: string,
-    choices: readonly Choice[],
+    readonly choices: readonly Choice[],
     fallback: Choice,
   ) {
     this.chosen = choices.find((choice) => choice === recall(name)) ?? fallback;

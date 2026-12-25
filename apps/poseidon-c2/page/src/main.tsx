@@ -8,6 +8,7 @@ import { type Choice, MapView } from "./map";
 import { Disconnected, headline, Panel } from "./panel";
 import { Robot } from "./robot";
 import { recall, useSetting } from "./setting";
+import { Settings, SettingsButton } from "./settings";
 import "./style.css";
 import { theme } from "./theme";
 import { isRobotId, listen, me, takesAPlace } from "./triton";
@@ -60,6 +61,7 @@ function ThemeButton() {
 
 function Page() {
   const { robots, connected } = useRobots();
+  const [isSetting, setIsSetting] = useState(false);
   const [choice, setChoice] = useState<Choice>({ id: robotInAddress, showOnMap: true });
   const chosenId = choice.id;
   const choose = (next: Choice) => {
@@ -78,8 +80,12 @@ function Page() {
       <header>
         <img src="/icon.svg" alt="" />
         <h1>Poseidon C2</h1>
-        <ThemeButton />
+        <div className="tools">
+          <SettingsButton isOpen={isSetting} toggle={() => setIsSetting(!isSetting)} />
+          <ThemeButton />
+        </div>
       </header>
+      {isSetting && <Settings />}
       <nav aria-label="Robots">
         {robots.map((robot) => (
           <button
