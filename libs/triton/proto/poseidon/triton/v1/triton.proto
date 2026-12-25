@@ -293,10 +293,10 @@ message SaveTreeReply {
   reserved 3;  // the revision that made room, while a Core kept 256
 }
 
-// library/check: whether library/save would take a mission file, for a client that builds one step by
-// step. Nothing is kept, so whoever may read may ask. VALIDATION_FAILED says why not, in the words
-// of library/save, and names a node by the `id` that the file gives it. OK promises no save: what
-// that needs beside a file that compiles, control and room on the disk, is not looked at.
+// library/check: whether library/save would take a mission file, for a client that builds one step
+// by step. Nothing is kept, so whoever may read may ask. VALIDATION_FAILED says why not, in the
+// words of library/save, and names a node by the `id` that the file gives it. OK promises no save:
+// what that needs beside a file that compiles, control and room on the disk, is not looked at.
 message CheckTreeRequest {
   option (operation) = {
     key: "library/check"
