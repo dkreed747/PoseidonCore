@@ -136,3 +136,22 @@ test("a robot that does not answer has not said that it can fly the mission", as
   expect(builder.isChecked).toBe(true);
   expect(builder.checkTrouble).toBe("");
 });
+
+test("an undo takes back all that was typed in one field", () => {
+  for (const text of ["5", "50"]) builder.setPort(1, "to", text);
+  builder.rename("patrol");
+  builder.undo();
+  expect(builder.draft.root?.ports.to).toBe("50");
+  builder.undo();
+  expect(builder.draft.root?.ports.to).toBeUndefined();
+});
+
+test("a node taken away with what is below it comes back with an undo", () => {
+  const { draft } = builder;
+  builder.remove(1);
+  expect(builder.draft.root).toBeUndefined();
+  builder.undo();
+  expect(builder.draft).toBe(draft);
+  builder.undo();
+  expect(builder.canUndo).toBe(false);
+});
