@@ -10,6 +10,8 @@
   --blue: light-dark(#0b7394, #5cc8e8);
   --blue-wash: light-dark(#e0f2f8, #112f3d);
   --yellow: light-dark(#e0a100, #ffcb3d);
+  --yellow-ink: light-dark(#8a5c00, #ffcb3d);
+  --yellow-wash: light-dark(#fff6db, #33290f);
   --sequence: light-dark(#2f6fde, #3a74dd);
   --fallback: light-dark(#8a48d6, #8b51d6);
   --parallel: light-dark(#0b8276, #0f7f75);

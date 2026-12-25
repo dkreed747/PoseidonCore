@@ -110,7 +110,7 @@ function LiveTree({ robot }: { robot: Robot }) {
         />
       </Drawn>
       <p className="legend">
-        A filled node {robot.silent ? "ran when last heard" : "runs now"}. An outlined one shows how it last ended, which
+        Yellow and turning: {robot.silent ? "ran when last heard" : "runs now"}. Green and red are how a node last ended, which
         may be long ago. Idle was stopped before it ended, and a node without a word was not asked yet.
       </p>
     </section>

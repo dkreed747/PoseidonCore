@@ -2,75 +2,202 @@
   padding: 14px 20px;
 }
 .tree .drawing {
-  height: clamp(240px, 45vh, 560px);
+  height: clamp(280px, 48vh, 600px);
   background: var(--ground);
   border-radius: 10px;
   overflow: hidden;
+}
+.tree .react-flow {
+  --xy-background-color: transparent;
+}
+.tree .react-flow__background circle {
+  fill: var(--rule);
+}
+.tree-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 0 10px;
 }
 .marked {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 4px 0 8px;
+  gap: 6px;
+  min-width: 0;
 }
 .tree h3 {
   overflow-wrap: anywhere;
 }
 .marked button {
   max-width: 100%;
+  min-height: 30px;
+  padding: 2px 10px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-height: 32px;
+  color: var(--ink);
+  background: var(--raised);
+}
+.choice {
+  display: flex;
+  flex: none;
+  padding: 3px;
+  background: var(--ground);
+  border-radius: 9px;
+}
+.choice button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
   padding: 2px 10px;
+  color: var(--soft);
   background: none;
-  border: 2px solid var(--blue);
-  border-radius: 8px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.choice button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: var(--shadow);
 }
 .legend {
-  padding-top: 4px;
+  padding-top: 8px;
   color: var(--soft);
+  font-size: 13px;
 }
 
 .card {
+  --status: var(--edge);
+  --word: var(--soft);
+  --fill: var(--paper);
+  position: relative;
+  display: grid;
+  grid-template: 1fr 1fr / 24px minmax(0, 1fr);
+  column-gap: 8px;
   width: 100%;
   height: 100%;
-  padding: 3px 8px;
-  overflow: hidden;
-  background: var(--paper);
-  border: 1px solid var(--soft);
-  border-radius: 8px;
-  font-size: 14px;
+  padding: 7px 10px;
   line-height: 18px;
   white-space: nowrap;
 }
+.card.running {
+  --status: var(--yellow);
+  --word: var(--yellow-ink);
+  --fill: var(--yellow-wash);
+}
+.card.success {
+  --status: var(--green);
+  --word: var(--green);
+}
+.card.failure {
+  --status: var(--red);
+  --word: var(--red);
+}
+.card.composite {
+  --fill: var(--edge);
+  --word: #fff;
+  color: #fff;
+}
+.card.Sequence {
+  --fill: var(--sequence);
+}
+.card.Fallback {
+  --fill: var(--fallback);
+}
+.card.Parallel {
+  --fill: var(--parallel);
+  padding-inline-start: 20px;
+}
+.shape {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.shape path {
+  fill: none;
+  stroke: var(--status);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+.shape .inside {
+  fill: var(--fill);
+  stroke: var(--fill);
+  stroke-width: 1;
+}
+.shape .turning {
+  display: none;
+}
+.running .outline {
+  opacity: 0.4;
+}
+.running .turning {
+  display: inline;
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-dasharray: 30 70;
+  animation: around 1.8s linear infinite;
+}
+@keyframes around {
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+.card > :not(.shape, .result, .react-flow__handle) {
+  position: relative;
+}
+.card .kind {
+  grid-row: 1 / -1;
+  place-self: center;
+  display: grid;
+  color: var(--word);
+}
+.card .kind .icon {
+  width: 20px;
+  height: 20px;
+}
 .card b,
 .card small {
-  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.card b {
+  font-size: 13px;
+}
+.card small {
+  color: var(--soft);
+}
+.card.composite small {
+  color: #ffffffe0;
+}
 .card em {
+  color: var(--word);
   font-style: normal;
-  font-weight: 700;
+  font-weight: 600;
 }
-.card.running {
-  background: var(--blue);
-  border-color: var(--blue);
+.result {
+  position: absolute;
+  top: -9px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
   color: var(--paper);
+  background: var(--status);
+  border-radius: 50%;
 }
-.card.success {
-  border: 2px solid var(--green);
-}
-.card.failure {
-  border: 2px dashed var(--red);
+.result .icon {
+  width: 13px;
+  height: 13px;
+  stroke-width: 3.5;
 }
 .card.pale {
-  opacity: 0.5;
-}
-.tree .react-flow {
-  --xy-background-color: transparent;
+  opacity: 0.45;
 }
 .tree .react-flow__handle {
   visibility: hidden;
@@ -80,26 +207,51 @@
   stroke-width: 1.5;
 }
 .tree .react-flow__edge-path.running {
-  stroke: var(--blue);
-  stroke-width: 4;
+  stroke: var(--yellow);
+  stroke-width: 2.5;
+  stroke-dasharray: 6 5;
+  animation: flow 0.7s linear infinite;
 }
 .tree .react-flow__edge-path.success {
   stroke: var(--green);
 }
 .tree .react-flow__edge-path.failure {
   stroke: var(--red);
-  stroke-dasharray: 4;
+}
+@keyframes flow {
+  to {
+    stroke-dashoffset: -11;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tree .react-flow__edge-path.running {
+    animation: none;
+  }
+  .running .turning {
+    display: none;
+  }
+  .running .outline {
+    opacity: 1;
+  }
+}
+.tree .react-flow__controls {
+  overflow: hidden;
+  border-radius: 8px;
+  box-shadow: var(--shadow);
 }
 .tree .react-flow__controls-button {
   min-height: 0;
-  padding: 5px;
+  padding: 6px;
+  width: 28px;
+  height: 28px;
   background: var(--paper);
   color: var(--ink);
-  border: 1px solid var(--rule);
+  border: 0;
   border-radius: 0;
 }
 .tree .react-flow__attribution {
   background: none;
+  color: var(--soft);
 }
 .old .drawing {
   opacity: 0.55;

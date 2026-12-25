@@ -1,9 +1,10 @@
 import {
+  Background,
   BaseEdge,
   Controls,
   type Edge,
   type EdgeProps,
-  getSmoothStepPath,
+  getBezierPath,
   Handle,
   type Node,
   type NodeProps,
@@ -19,7 +20,10 @@ import {
   type NodeDefinition,
   NodeStatus,
 } from "./generated/poseidon/triton/v1/triton_pb";
-import { card, centered, corner, nextView, place, type Placed } from "./layout";
+import { Icon, iconOf } from "./icons";
+import { card, centered, type Direction, directions, nextView, place, type Placed } from "./layout";
+import { Setting, useSetting } from "./setting";
+import { Shape } from "./shape";
 import "./tree.css";
 import { bareName, kindWord, type Manifests, portsText, statusWord, type Types } from "./value";
 
@@ -28,32 +32,51 @@ export type Card = Node<{ name: string; kind: string; ports: string }, "card">;
 type Tree = { root: NodeDefinition; manifests: Manifests; types: Types; statuses: Statuses };
 type Marked = { marked: NodeDefinition[]; words: string };
 
-const handles = [
-  { type: "target" as const, position: Position.Left, x: 0, y: card.height / 2 },
-  { type: "source" as const, position: Position.Right, x: card.width, y: card.height / 2 },
-];
+export const treeDirection = new Setting("treeDirection", directions, "horizontal");
+
+const handles = {
+  horizontal: [
+    { type: "target" as const, position: Position.Left, x: 0, y: card.height / 2 },
+    { type: "source" as const, position: Position.Right, x: card.width, y: card.height / 2 },
+  ],
+  vertical: [
+    { type: "target" as const, position: Position.Top, x: card.width / 2, y: 0 },
+    { type: "source" as const, position: Position.Bottom, x: card.width / 2, y: card.height },
+  ],
+};
 
 export const StatusContext = createContext<Statuses>(new Map());
 export const ReachedContext = createContext<ReadonlySet<string> | undefined>(undefined);
 const useStatus = (path: string) => statusWord(useContext(StatusContext).get(path));
 
-export const CardView = memo(({ id, data: { name, kind, ports } }: NodeProps<Card>) => {
+export const CardView = memo(({ id, data: { name, kind, ports }, targetPosition, sourcePosition }: NodeProps<Card>) => {
   const status = useStatus(id);
+  const icon = iconOf(name, kind);
+  const isComposite = kind === "composite";
   const isPale = useContext(ReachedContext)?.has(id) === false;
   return (
-    <div className={`card ${status}${isPale ? " pale" : ""}`} title={ports || undefined}>
-      <Handle type="target" position={Position.Left} />
+    <div className={`card ${icon} ${isComposite ? "composite " : ""}${status}${isPale ? " pale" : ""}`} title={ports || undefined}>
+      <Shape icon={icon} isComposite={isComposite} />
+      <Handle type="target" position={targetPosition!} />
+      <span className="kind">
+        <Icon name={icon} />
+      </span>
       <b>{name}</b>
       <small>
         {id} {kind} <em>{status}</em>
       </small>
-      <Handle type="source" position={Position.Right} />
+      {(status === "success" || status === "failure") && (
+        <span className="result">
+          <Icon name={status} />
+        </span>
+      )}
+      <Handle type="source" position={sourcePosition!} />
     </div>
   );
 });
 
 const LineView = memo(({ id, target, ...ends }: EdgeProps) => (
-  <BaseEdge id={id} path={getSmoothStepPath(ends)[0]} className={useStatus(target)} />
+  <BaseEdge id={id} path={getBezierPath(ends)[0]} className={useStatus(target)} />
 ));
 
 const plainCards = { card: CardView };
@@ -61,25 +84,27 @@ const edgeTypes = { line: LineView };
 
 type Focus = { id: number };
 type Cards = { card: ComponentType<NodeProps<Card>> };
-type Shape = Pick<Tree, "manifests" | "types"> & { cards: Cards; placed: Placed[]; wasMoved: RefObject<boolean> };
+type Shape = Pick<Tree, "manifests" | "types"> & { direction: Direction; cards: Cards; placed: Placed[]; wasMoved: RefObject<boolean> };
 
-const Drawing = memo(({ placed, manifests, types, wasMoved, cards }: Shape) => {
+const Drawing = memo(({ placed, direction, manifests, types, wasMoved, cards }: Shape) => {
   const nodes = useMemo(
     () =>
       placed.map((one): Card => {
-        const { node } = one;
+        const { node, x, y } = one;
         const name = bareName(node.type);
         return {
           id: node.path,
           type: "card",
-          position: corner(one),
+          position: { x, y },
           ...card,
           measured: card,
-          handles,
+          handles: handles[direction],
+          targetPosition: handles[direction][0]!.position,
+          sourcePosition: handles[direction][1]!.position,
           data: { name, kind: kindWord(manifests.get(name)?.kind), ports: portsText(node, manifests, types) },
         };
       }),
-    [placed, manifests, types],
+    [placed, direction, manifests, types],
   );
   const edges = useMemo(
     () =>
@@ -107,7 +132,10 @@ const Drawing = memo(({ placed, manifests, types, wasMoved, cards }: Shape) => {
         if (byHand) wasMoved.current = true;
       }}
     >
+      <Background gap={20} size={1.5} />
       <Controls
+        position="top-left"
+        orientation="horizontal"
         showInteractive={false}
         fitViewOptions={{ padding: 0.05, maxZoom: 1 }}
         onZoomIn={() => (wasMoved.current = true)}
@@ -159,18 +187,33 @@ function MarkedNodes({ marked, words, goTo }: Marked & { goTo: (path: string) =>
   );
 }
 
+const DirectionChoice = ({ now }: { now: Direction }) => (
+  <div className="choice" role="group" aria-label="Layout of the tree">
+    {directions.map((direction) => (
+      <button key={direction} aria-pressed={direction === now} onClick={() => treeDirection.set(direction)}>
+        <Icon name={direction} />
+        {direction === "horizontal" ? "Horizontal" : "Vertical"}
+      </button>
+    ))}
+  </div>
+);
+
 type View = Tree & Marked & { reached?: ReadonlySet<string>; cards?: Cards; focus?: Focus };
 
 function TreeWithView(tree: View) {
   const { root, statuses, reached, manifests, types, marked, words, cards = plainCards, focus } = tree;
-  const placed = useMemo(() => place(root), [root]);
+  const direction = useSetting(treeDirection);
+  const placed = useMemo(() => place(root, direction), [root, direction]);
   const { wasMoved, goTo } = useView(placed, focus ? String(focus.id) : marked[0]?.path, focus);
   return (
     <StatusContext value={statuses}>
-      <MarkedNodes marked={marked} words={words} goTo={goTo} />
+      <div className="tree-head">
+        <MarkedNodes marked={marked} words={words} goTo={goTo} />
+        <DirectionChoice now={direction} />
+      </div>
       <ReachedContext value={reached}>
-        <div className="drawing">
-          <Drawing placed={placed} manifests={manifests} types={types} wasMoved={wasMoved} cards={cards} />
+        <div className={`drawing ${direction}`}>
+          <Drawing placed={placed} direction={direction} manifests={manifests} types={types} wasMoved={wasMoved} cards={cards} />
         </div>
       </ReachedContext>
     </StatusContext>

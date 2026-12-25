@@ -7,11 +7,16 @@ import { NodeKind, type NodeManifest, PortDirection, type PortSpec, TypeKind } f
 import { Icon, iconOf } from "./icons";
 import { offers } from "./offers";
 import type { Robot } from "./robot";
-import { type Card, CardView, TreeView } from "./tree";
+import { useSetting } from "./setting";
+import { type Card, CardView, treeDirection, TreeView } from "./tree";
 import { kindWord, toText, type Types, typeText } from "./value";
 
 const pieceFormat = "application/x-poseidon-node";
 const kinds = [NodeKind.COMPOSITE, NodeKind.DECORATOR, NodeKind.CONDITION, NodeKind.ACTION, NodeKind.SUBTREE];
+const edgeWords = {
+  horizontal: { before: "on its upper edge", after: "on its lower edge" },
+  vertical: { before: "on its left edge", after: "on its right edge" },
+};
 const noStatuses = new Map();
 
 const drag = (piece: Piece) => (event: DragEvent) => {
@@ -21,9 +26,9 @@ const drag = (piece: Piece) => (event: DragEvent) => {
 const isPiece = ({ dataTransfer }: DragEvent) => dataTransfer.types.includes(pieceFormat);
 const dropped = ({ dataTransfer }: DragEvent): Piece => JSON.parse(dataTransfer.getData(pieceFormat));
 
-function whereOn({ currentTarget, clientY }: DragEvent): Where {
-  const { top, height } = currentTarget.getBoundingClientRect();
-  const part = (clientY - top) / height;
+function whereOn({ currentTarget, clientX, clientY }: DragEvent): Where {
+  const { left, top, width, height } = currentTarget.getBoundingClientRect();
+  const part = treeDirection.get() === "horizontal" ? (clientY - top) / height : (clientX - left) / width;
   if (part < 0.3) return "before";
   return part > 0.7 ? "after" : "inside";
 }
@@ -174,6 +179,7 @@ function verdict({ draft, refusals, isChecked, checkTrouble }: Builder) {
 export function BuilderView({ robot }: { robot: Robot }) {
   const { builder, types, trouble } = robot;
   const { draft, refusals, manifests, chosen, saved, isSaved, busyWith } = builder;
+  const edges = edgeWords[useSetting(treeDirection)];
   const root = useMemo(() => draft.root && toDefinition(draft.root), [draft.root]);
   const wrong = useMemo(() => builder.wrongNodes, [refusals]);
   const editing = useMemo(() => ({ builder, draft, chosen, wrong }), [builder, draft, chosen, wrong]);
@@ -242,7 +248,7 @@ export function BuilderView({ robot }: { robot: Robot }) {
             })}
           </ul>
           <p className="legend">
-            Drop a node on another one to put it inside, on its upper edge to put it before, or on its lower edge to put
+            Drop a node on another one to put it inside, {edges.before} to put it before, or {edges.after} to put
             it after. A click adds a node to the chosen one.
           </p>
         </div>
