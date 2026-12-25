@@ -496,7 +496,9 @@ ports: { contact: $peer.scout.detector.contact }
   goes on with the last report after the scout has lost sight of the vessel, and `ContactReported` holds. A vessel at
   1.5 m/s is then up to 90 m from there, so go by the age, as `TagContact` does: it moves the contact on by its
   course and speed, and gives up when the report is older than `oldest`.
-- A sound modem's frame of 32 bytes has no room for a contact yet (#538).
+- A contact fits in a sound modem's frame of 32 bytes. The scout's name and role do not yet (#171), and the port finds
+  the scout by its role: the two have to have met once over a link with larger frames.
+- Another robot gets a position to 0.1 m, a course to 0.001 radians and a speed to 1 cm/s, as `marine/platform.hpp` says.
 - With several scouts it is the newest report. The `id` is the reporter's own number, so it may change with
   the scout while the vessel is the same.
 - **This is for one target.** Where two scouts see two vessels the port jumps between them, and nothing in the

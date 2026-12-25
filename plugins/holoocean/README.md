@@ -115,9 +115,9 @@ The Core says `link sound: hears robot 2` when it works. No mission changes: see
   then (#169). Each keeps its turn, also with nothing to say or without a Core. With the defaults two
   vehicles each speak every 7 s, three every 13 s and four every 20 s. A smaller `range` or a higher
   `rate` makes that shorter. The bridge says at its start how long it is.
-- **A frame of 32 bytes carries whom a robot hears, and little else:** no name, role or contact fits yet (#171,
-  #538). To fly a mission that reads another robot, give it `"frame": 200`, and a `rate` to go with it: at
-  5400 three vehicles each speak every 6 s.
+- **A frame of 32 bytes carries whom a robot hears, a position or a contact, but no name or role yet** (#171), and a
+  mission finds another robot by its role. To fly a mission that reads another robot, give it `"frame": 200`,
+  and a `rate` to go with it: at 5400 three vehicles each speak every 6 s.
 - The sound is HoloOcean's, from its `AcousticBeaconSensor`, and takes its time on the way. A frame goes to the
   vehicles in range one after the other, the nearest first, so the last of them hears it a little later
   than real sound would arrive (#586).

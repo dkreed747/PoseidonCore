@@ -142,15 +142,16 @@ go to an agreed point or to where a peer was last, and loiter until the peer is 
 
 One layout for every link and every step of the build. It is a contract between Cores and is
 versioned like Triton. A frame starts with 3 bytes: version and link, sender, and a counter that goes up by
-one with each frame of that link. Then come the items, as many as fit. This is version 4: version 1
-had no links, version 2 no last word, and version 3 did not say what a robot reads. The bytes, bit by bit, are at the top of `libs/core_team/include/poseidon/core/team/frame.hpp`:
+one with each frame of that link. Then come the items, as many as fit. This is version 5: version 1
+had no links, version 2 no last word, version 3 did not say what a robot reads, and version 4 had 8 bytes for
+every number. The bytes, bit by bit, are at the top of `libs/core_team/include/poseidon/core/team/frame.hpp`:
 
 | Bytes of an item | Value | Command | Reply |
 | --- | --- | --- | --- |
 | Kind and hops left, who carries it on, age | 3 | 3 | 3 |
 | Whose it is | 5: source, run, sequence 2, topic | 7: operator, target, request ID 4, operation | 7: robot, operator, request ID 4, result |
 | How long it is of use, coded as the age is | | 1, and 0 for a stop: no end | |
-| Content of a contact, a start | 20: ID 4, position 8, course 4, speed 4 | 18: mission hash 8, arguments 10 | |
+| Content of a contact, a start | 20 at the most: ID 1 to 5, position 8 or 9, course 3, speed 3 | 18: mission hash 8, arguments 10 | |
 | With the 3 of the frame | 31 | 32 | 13 |
 
 - **Length.** One bit of the kind marks the last item. Any other has its length in the byte after its kind, so a reader knows from the first byte which it is. That length is 255 at most: a longer item goes last, or in parts.
@@ -184,7 +185,10 @@ The content of a shared topic is its value, in the order of its type and big-end
 | Type | Bytes |
 | --- | --- |
 | bool | 1: 0 or 1 |
-| int, float, time, duration | 8. A time is nanoseconds since 1970, a duration nanoseconds |
+| int | 1 to 10, as Protobuf writes a `sint64`: the nearer to 0, the shorter. 1 to 63, 2 to 8191, 4 to 134 million |
+| float | 8 |
+| float in a field that has decimals | The number times ten to their power, rounded: 1 added to the code of that int, written as Protobuf's `uint64`. One of 2^53 or more, or that is not a number, is a 0 and then the 8 bytes of the float |
+| time, duration | 8. A time is nanoseconds since 1970, a duration nanoseconds |
 | string | Length 4, then its bytes |
 | id | 16 |
 | optional | 1: 0, or 1 and then the value |
@@ -193,12 +197,12 @@ The content of a shared topic is its value, in the order of its type and big-end
 | enum | The place of its symbol 2, from 0 |
 
 The hash of a name is FNV-1a with 32 bits. That of a type is Forge's `type_hash`, its four parts of 16
-bits combined by exclusive or. So a field that is renamed, added, moved or given another default makes
-another type, and so do an enum's symbols in another order. A narrower integer does not: a number that
+bits combined by exclusive or. So a field that is renamed, added, moved or given another default or other
+decimals makes another type, and so do an enum's symbols in another order. A narrower integer does not: a number that
 is too large for it is no value there.
 
-A number is as exact as on its own robot. The 8 bytes for a position in the table above need a hint in
-the type, for which #538 is the place.
+A number is as exact as on its own robot, unless its field says how many decimals the others get: see "What
+shorter numbers took".
 
 ## What sound costs
 
@@ -258,7 +262,7 @@ Two Cores, one link and one key read by role (#384), before the graph and the ro
 | What comes in last is the newest | With a fast and a slow link, the slow one's late copy brought back an old value, and a role its robot had dropped | One place asks row 16 before it takes a value, a name or a list of topics |
 | A behavior's required port, bound to a peer | The first lost frame was a fault and ended the mission, against row 25 | The node fails without a fault, and a `Fallback` decides |
 | The key's own max age, for a peer too | `nav.geo_position` is good for 1 s, as its own vehicle steers by it. With a frame every 0.5 s, two lost in a row end it. By sound, every 10 s, it never lasts to be read | `shared` takes an age of its own (#536), without a default, as the key's own is the wrong one on any slow link. `nav.geo_position` has 60 s, six turns of three robots by sound |
-| Numbers as they are, 8 bytes each | A position takes 16 bytes, not the 8 of the table above. A robot's name takes 40, which is more than a frame by sound has | Shorter numbers need a hint in the type (#538), names need parts (#171) |
+| Numbers as they are, 8 bytes each | A position takes 16 bytes, not the 8 of the table above. A robot's name takes 40, which is more than a frame by sound has | A field says how many decimals others get (#538), names need parts (#171) |
 
 ## What the graph taught
 
@@ -395,6 +399,34 @@ What it costs:
 - Only a key that a robot shares too can be marked. Poseidon C2 has no tree and need not share what it wants to
   see: ADR 0022 row 4a.
 - A value that is read goes first on every link, and not only on the best one to its reader (#171).
+
+## What shorter numbers took
+
+A field of a type says how many decimals another robot gets: `POSEIDON_DECIMALS(GeoPosition2D, latitude, 6)`
+(#538). The Core rounds the number to them and sends it as an int. A frame of 32 bytes has 21 for the content of its
+one value.
+
+| Bytes | Before | Now |
+| --- | --- | --- |
+| A contact with the ID 1, off Rhode Island, course and speed known | 42 | 15 |
+| The longest of a vessel below 82 m/s: an ID above 134 million, such as an MMSI, and a longitude beyond 134 degrees | 42 | 20 |
+| A position | 16 | 8, or 9 |
+
+| Considered | Why not | So |
+| --- | --- | --- |
+| 4 bytes for each number, as this ADR first counted | The two flags for a course and a speed that may be missing were forgotten: 22 bytes, one too many | Bytes by how large the number is |
+| A field that is a C++ `float` goes as 4 bytes | It is 22 bytes too, and the vehicle's own position is then good to a metre at best as well, as it is the same type | A hint for the link alone: on its own robot a value keeps all it has |
+| A range and a number of bytes, such as -90 to 90 in 4 | A number outside is lost, and the author of a type has two numbers to find for each field | Decimals alone. A larger number takes more bytes and none is refused |
+| A step, such as 0.000001 | 41.515123 comes back as 41.515122999999996 | Ten to a power, by which it divides: 41.515123 |
+| A type of its own for the field, `Decimals<6>` in place of `double` | Every formula that uses the field has to convert it first | A line beside `POSEIDON_STRUCT` |
+| The hint on the key, beside its max age | A contact has four numbers in two structs, and the key would have to name each | On the field, as its name and default are |
+| An int by the range of its C++ type | An `int32_t` and an `int64_t` are one type here (ADR 0011, S2), so two robots could read different bytes | By its size: the 1 of the simulator's target takes 1 byte, and a ship's MMSI 5 |
+
+- Two robots whose types differ in decimals do not read each other's key, and both log it, as with any other difference.
+- An int beyond 2^55 now takes 9 or 10 bytes, before 8.
+- Times and the lengths of texts and lists are as before.
+- The robot's name and role still do not fit in 32 bytes (#171), and a mission reads a key by the role. So by sound alone
+  nothing is read yet: the two have to have met once over a link with larger frames.
 
 ## What a mission reads of its team
 

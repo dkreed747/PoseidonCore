@@ -1,13 +1,19 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "marine/platform.hpp"
 #include "poseidon/core/engine/engine.hpp"
+#include "poseidon/core/team/frame.hpp"
+#include "poseidon/core/team/roster.hpp"
 #include "poseidon/registry.hpp"
 
 namespace {
@@ -95,6 +101,62 @@ TEST(ToLocal, FromWhereTheVehicleIsAReportedPlaceIsInTheVehiclesFrame) {
   const LocalPosition2D way = to_local(to_geo(origin, here), to_geo(origin, there));
   EXPECT_NEAR(here.north + way.north, there.north, 1);
   EXPECT_NEAR(here.east + way.east, there.east, 1);
+}
+
+struct Robot {
+  explicit Robot(std::uint8_t number)
+      : roster{registry(),
+               {.number = number,
+                .id = {.bytes = {number}},
+                .name = "auv" + std::to_string(number),
+                .operators = {}},
+               [](const std::string& /*line*/) {}} {}
+  static poseidon::Registry registry() {
+    poseidon::Registry registry;
+    registry.add(poseidon::IoManifest{
+        .name = "whole",
+        .description = "",
+        .telemetry = (platform() + detector()).telemetry,
+        .commands = {},
+        .make = [](poseidon::Ingest& /*ingest*/, const poseidon::Settings& /*settings*/) {
+          return std::make_unique<poseidon::Io>();
+        }});
+    return registry;
+  }
+  void hear(Robot& other, double now, std::size_t room) {
+    const poseidon::team::Bytes frame = encode(poseidon::team::Frame{
+        .sender = 1,
+        .items =
+            other.roster.next_items(now, {0}, room).value_or(std::vector<poseidon::team::Item>{})});
+    ASSERT_LE(frame.size(), room);
+    roster.hear(poseidon::team::decode(frame).value_or(poseidon::team::Frame{}), now);
+  }
+  poseidon::team::Roster roster;
+};
+
+TEST(Contact, CrossesASoundLinkWithFramesOfThirtyTwoBytes) {
+  Robot scout{1};
+  Robot chaser{2};
+  scout.roster.set_role("scout");
+  chaser.hear(scout, 0, 1400);
+  const Contact seen{.id = std::numeric_limits<std::int32_t>::min(),
+                     .position = {.latitude = -89.12345649, .longitude = -179.98765449},
+                     .course = 6.28349,
+                     .speed = 81.904};
+  scout.roster.tell("nav.geo_position", GeoPosition2D{.latitude = 41.515, .longitude = -71.345},
+                    10);
+  scout.roster.tell("detector.contact", seen, 10);
+  for (int turn = 1; turn <= 8; ++turn) {
+    chaser.hear(scout, 10 + turn, poseidon::team::kLeastFrame);
+  }
+  const auto read = chaser.roster.last_of({.role = "scout", .key = "detector.contact"});
+  ASSERT_EQ(read.size(), 1);
+  EXPECT_EQ(read.front().value->as<Contact>(),
+            (Contact{.id = seen.id,
+                     .position = {.latitude = -89.123456, .longitude = -179.987654},
+                     .course = 6.283,
+                     .speed = 81.9}));
+  EXPECT_EQ(chaser.roster.last_of({.role = "scout", .key = "nav.geo_position"}).size(), 1);
 }
 
 TEST(ToGeo, AnOriginIsAPlaceWithAnEast) {

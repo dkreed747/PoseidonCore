@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -17,17 +19,73 @@ namespace {
 std::uint64_t bits(std::int64_t number) { return std::bit_cast<std::uint64_t>(number); }
 std::uint64_t bits(double number) { return std::bit_cast<std::uint64_t>(number); }
 
+constexpr double kExact = 1ULL << 53U;
+constexpr unsigned kSevenBits = 7;
+constexpr std::uint8_t kMore = 0x80;
+
+double ten_to(std::uint8_t decimals) {
+  double power = 1;
+  for (; decimals > 0; --decimals) {
+    power *= 10;
+  }
+  return power;
+}
+
+void put_varint(Writer& out, std::uint64_t number) {
+  for (; number >= kMore; number >>= kSevenBits) {
+    out.put(static_cast<std::uint8_t>(number | kMore));
+  }
+  out.put(static_cast<std::uint8_t>(number));
+}
+std::uint64_t get_varint(Reader& from) {
+  std::uint64_t number = 0;
+  std::uint8_t byte = kMore;
+  for (unsigned shift = 0; (byte & kMore) != 0; shift += kSevenBits) {
+    from.get(byte);
+    const std::uint64_t seven = byte & ~kMore;
+    if (!from.good() || shift >= 64 || (seven << shift) >> shift != seven) {
+      from.fail();
+      return 0;
+    }
+    number |= seven << shift;
+  }
+  return number;
+}
+
+std::uint64_t zigzag(std::int64_t whole) {
+  const std::uint64_t twice = bits(whole) << 1U;
+  return whole < 0 ? ~twice : twice;
+}
+std::int64_t unzigzag(std::uint64_t number) {
+  const std::uint64_t half = number >> 1U;
+  return std::bit_cast<std::int64_t>((number & 1U) != 0 ? ~half : half);
+}
+
+void put_float(Writer& out, double number, std::optional<std::uint8_t> decimals) {
+  if (!decimals) {
+    out.put(bits(number));
+    return;
+  }
+  const double count = std::round(number * ten_to(*decimals));
+  if (std::abs(count) < kExact) {
+    put_varint(out, zigzag(static_cast<std::int64_t>(count)) + 1);
+  } else {
+    out.put(std::uint8_t{0}, bits(number));
+  }
+}
+
 // NOLINTNEXTLINE(misc-no-recursion)
-void pack(Writer& out, const Value& value, const Type& type) {
+void pack(Writer& out, const Value& value, const Type& type,
+          std::optional<std::uint8_t> decimals = std::nullopt) {
   switch (type.kind) {
     case Type::Bool:
       out.put(static_cast<std::uint8_t>(std::get<bool>(value) ? 1 : 0));
       break;
     case Type::Int:
-      out.put(bits(std::get<std::int64_t>(value)));
+      put_varint(out, zigzag(std::get<std::int64_t>(value)));
       break;
     case Type::Float:
-      out.put(bits(std::get<double>(value)));
+      put_float(out, std::get<double>(value), decimals);
       break;
     case Type::String:
       out.put(static_cast<std::uint32_t>(std::get<std::string>(value).size()));
@@ -46,19 +104,20 @@ void pack(Writer& out, const Value& value, const Type& type) {
       const bool some = !std::holds_alternative<std::monostate>(value);
       out.put(static_cast<std::uint8_t>(some ? 1 : 0));
       if (some) {
-        pack(out, value, type.item.front());
+        pack(out, value, type.item.front(), decimals);
       }
       break;
     }
     case Type::List:
       out.put(static_cast<std::uint32_t>(std::get<List>(value).size()));
       for (const Value& item : std::get<List>(value)) {
-        pack(out, item, type.item.front());
+        pack(out, item, type.item.front(), decimals);
       }
       break;
     case Type::Struct:
       for (std::size_t field = 0; field < type.fields.size(); ++field) {
-        pack(out, std::get<Record>(value).at(field).value, type.fields.at(field).type);
+        pack(out, std::get<Record>(value).at(field).value, type.fields.at(field).type,
+             type.fields.at(field).decimals);
       }
       break;
     case Type::Enum: {
@@ -76,6 +135,15 @@ Number number(Reader& from) {
   return std::bit_cast<Number>(all);
 }
 
+double get_float(Reader& from, std::optional<std::uint8_t> decimals) {
+  if (!decimals) {
+    return number<double>(from);
+  }
+  const std::uint64_t code = get_varint(from);
+  return code == 0 ? number<double>(from)
+                   : static_cast<double>(unzigzag(code - 1)) / ten_to(*decimals);
+}
+
 bool flag(Reader& from) {
   std::uint8_t byte = 0;
   from.get(byte);
@@ -86,16 +154,16 @@ bool flag(Reader& from) {
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
-Value unpack(Reader& from, const Type& type) {
+Value unpack(Reader& from, const Type& type, std::optional<std::uint8_t> decimals = std::nullopt) {
   std::uint16_t place = 0;
   std::uint32_t count = 0;
   switch (type.kind) {
     case Type::Bool:
       return flag(from);
     case Type::Int:
-      return number<std::int64_t>(from);
+      return unzigzag(get_varint(from));
     case Type::Float:
-      return number<double>(from);
+      return get_float(from, decimals);
     case Type::String:
       from.get(count);
       return from.text(count);
@@ -109,12 +177,12 @@ Value unpack(Reader& from, const Type& type) {
     case Type::Duration:
       return Duration{number<std::int64_t>(from)};
     case Type::Optional:
-      return flag(from) ? unpack(from, type.item.front()) : Value{};
+      return flag(from) ? unpack(from, type.item.front(), decimals) : Value{};
     case Type::List: {
       from.get(count);
       List list;
       for (std::uint32_t item = 0; item < count && from.good() && from.left() > 0; ++item) {
-        list.push_back(unpack(from, type.item.front()));
+        list.push_back(unpack(from, type.item.front(), decimals));
       }
       if (list.size() != count) {
         from.fail();
@@ -124,7 +192,7 @@ Value unpack(Reader& from, const Type& type) {
     case Type::Struct: {
       Record record;
       for (const FieldSpec& field : type.fields) {
-        record.push_back({.name = field.name, .value = unpack(from, field.type)});
+        record.push_back({.name = field.name, .value = unpack(from, field.type, field.decimals)});
       }
       return record;
     }

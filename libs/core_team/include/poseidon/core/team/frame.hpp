@@ -43,7 +43,7 @@
 // clang-format on
 namespace poseidon::team {
 
-inline constexpr std::uint8_t kVersion = 4;
+inline constexpr std::uint8_t kVersion = 5;
 inline constexpr std::uint8_t kHops = 8;        // the most links an item crosses
 inline constexpr std::size_t kLeastFrame = 32;  // the smallest a link may have, bytes
 inline constexpr std::size_t kMostFrame = 65'536;

@@ -62,6 +62,20 @@ longer than an old value is of use: 60 does by radio and by sound. Give it the s
 one that sends stops at its own, and the one that reads goes by its own. How a mission reads it is in
 :doc:`ports`.
 
+A number takes 8 bytes on the way to another robot, and a sound modem's frame may have 32 for everything. Say how
+many decimals the others need, a line for each such field, after the struct's own:
+
+.. code-block:: cpp
+
+   struct Line { double metres = 0; double tension = 0; };
+   POSEIDON_STRUCT(Line, "winch.Line", metres, tension)
+   POSEIDON_DECIMALS(Line, metres, 2)
+   POSEIDON_DECIMALS(Line, tension, 0)
+
+A length of 120.5 m then takes 3 bytes. On its own robot the number stays as it is. Give a field the same
+decimals on each robot, or the key is not read, and the log says so. A key that is a plain number, as the
+winch's are, cannot have decimals: put the number in a struct.
+
 Test it
 -------
 
