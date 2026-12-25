@@ -71,7 +71,7 @@ TEST(Frame, IsTheseBytes) {
   Frame all = frame({part, command, reply()});
   all.link = 2;
   // clang-format off
-  const Bytes sent = bytes({0x84, 2, 255,
+  const Bytes sent = bytes({0x85, 2, 255,
                             0x43, 12, 5, 90, 2, 7, 1, 2, 4, 0, 1, 2, 3, 0xee,
                             0x18, 11, 0, 0, 1, 3, 0xa1, 0xb2, 0xc3, 0xd4, 9, 60, 0xdd,
                             0xa8, 0, 0, 3, 1, 0xa1, 0xb2, 0xc3, 0xd4, 1});

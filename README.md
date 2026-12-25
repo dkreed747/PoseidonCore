@@ -105,12 +105,14 @@ docker compose -f deploy/compose.yaml run --rm poseidon trees    # the CLI, in a
 ```
 
 It also serves Poseidon C2, the operator station, on http://localhost:8600, to this machine only. The
-page has every robot of `deploy/config/team.json5` that was heard: its mission, the tree that flies with
-the status of each node as it changes, who holds control, its faults, each value with its age, and a
-button that stops it. After a failure it steps back through the ticks of the last minute, with the tree
-and the values as they were. "Build a mission" puts a new mission together from the nodes that the robot
-has. It cannot save it yet. A stop is "not confirmed" until the robot says so. Like `poseidon stop` it
-is no emergency stop: that is the platform's. Two tabs can be open at once.
+page has every robot of `deploy/config/team.json5` that was heard: where it is on a globe that turns
+flat as you zoom in, its track, its mission, the tree that flies with the status of each node as it
+changes, who holds control, its faults, each value with its age, and a button that stops it. After a
+failure it steps back through the ticks of the last minute, with the tree and the values as they were.
+"Build a mission" puts a new mission together from the nodes that the robot has. It cannot save it yet.
+The map needs no internet. Its coast is rough and not for navigation. A stop is "not confirmed" until
+the robot says so. Like `poseidon stop` it is no emergency stop: that is the platform's. Two tabs can be
+open at once.
 
 | `poseidon` | Does |
 | --- | --- |
@@ -247,7 +249,7 @@ tested plugin in a running Core, `docs/site/first-plugin.rst`. In short:
 | Read every sample, not only the latest | The Io declares the key as a list and pushes once per tick. "Every sample" on the docs site has the code |
 | Give a default | A fourth argument: a `T` (`In<double> speed_{this, "speed", "m/s", 1.0}`), or a key (`poseidon::Ref{"nav.speed"}`). An `Out` takes only a key |
 | Refuse a bad value | A check as the last argument: `In<double> radius_{this, "radius", "metres", above_zero}`. The Core asks it before the node reads, and never of an empty optional |
-| Carry your own type | A plain struct or enum, then `POSEIDON_STRUCT` or `POSEIDON_ENUM`. A field a mission leaves out takes its C++ default (`double high = 0;`), also when the port has a default of its own: a literal replaces the port's default whole. A number whose default is `quiet_NaN()` must be written. The rules are at the top of `value.hpp` |
+| Carry your own type | A plain struct or enum, then `POSEIDON_STRUCT` or `POSEIDON_ENUM`. A field a mission leaves out takes its C++ default (`double high = 0;`), also when the port has a default of its own: a literal replaces the port's default whole. A number whose default is `quiet_NaN()` must be written. `POSEIDON_DECIMALS` says how exact another robot gets a number. The rules are at the top of `value.hpp` |
 | Remember what is done | A `State<T>` member: `State<int> line_{this};`, then `++*line_`. The Core clears it for each run, and keeps it when a mission is edited or picks up after a failure. Anything else goes in a plain member that `on_start` sets |
 | Share ports between nodes | A plain class with a `Node*` constructor that holds the ports, kept as a member. See `Pilot` in `plugins/behaviors` |
 | Test a node | `NodeTest<AtLeast> node;`, from `poseidon/node_test.hpp`, sets its inputs, ticks it and reads its outputs without a Core: `plugins/example/tests/node_test.cpp`. "Testing a node" on the docs site has more |

@@ -24,6 +24,7 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Which robots `team.peers` lists | Every one that has said who it is since this Core started, in reach or not, and two with one number not at all. One that only others hear has its number, its path and what it flies, but no name or role yet | Only those whose name is known |
 | How long another robot's `nav.geo_position` is good (#536) | 60 s, so that a few frames by sound may be lost. A vehicle at 1.5 m/s is then up to 90 m from there. A node can ask for a younger one, as it reads the age | 1 s, as on its own vehicle: by sound it is never read |
 | How long another robot's `detector.contact` is good (#536) | 60 s, as its position, and as old as `TagContact` goes by. A vessel at 1.5 m/s is then up to 90 m from there | 1 s, as on the scout itself: one lost frame of a link with `every: 0.5` leaves a gap |
+| How exact another robot's position and contact are (#538) | Latitude and longitude 6 decimals, 0.1 m. Course 3, 0.06 degrees. Speed 2, 1 cm/s. A contact then takes 20 bytes at the most, of the 21 there are in a frame of 32 | 5 decimals, 1 m: a byte less, but only within 10 degrees of the equator or of Greenwich and beyond 134 degrees of longitude |
 | What a robot says of its mission | Idle, running or recovering | How the last one ended too, so that a team knows a scout that has succeeded from one that failed |
 
 ## Links
@@ -101,6 +102,8 @@ A new row goes in the table of its topic. A new topic gets a table of its own.
 | Whether `deploy/compose.yaml` always serves it | Yes, beside the Core | Behind a profile, as the second Core is |
 | How often the page reads every value of every robot | Twice a second (ADR 0022, row 2g) | Less, for a slow link, or only the robot that is shown |
 | How the live tree shows a result that may be old | An outline and one line of text, while what runs now is filled (ADR 0022, row 2r) | The Core also says which nodes each tick visited, which costs a slow link more |
+| How exact the coast on the map is (ADR 0022, row 2o) | Rough, 1:10 million, with a line under the map that says so. A better one is #568 | Wait with the map until there is a detailed coast |
+| How long a track the map shows | All of it since the page was opened, coarser with time | The last half hour, or a setting |
 | When a robot counts as silent | After 3 s, in which it misses three summaries | Longer, for a poor link |
 
 ## Vehicles and behaviors

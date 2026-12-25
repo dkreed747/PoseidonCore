@@ -648,7 +648,9 @@ int types(Cli& cli, Args /*args*/) {
     }
     for (const poseidon::FieldSpec& field : type.fields) {
       const bool required = !coerce(poseidon::Record{}, Type::structure(name, {field}));
-      std::cout << std::format("  {} {}{}\n", field.name, type_name(field.type),
+      const std::string exact =
+          field.decimals ? std::format(" to {} decimals", *field.decimals) : "";
+      std::cout << std::format("  {} {}{}{}\n", field.name, type_name(field.type), exact,
                                required ? ", required" : " = " + to_text(field.fallback));
     }
   }

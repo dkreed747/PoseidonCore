@@ -11,14 +11,11 @@ export const nodeOf = (refusal: string) => refusal.match(/^node (\d+)/)?.[1];
 
 function refusalsIn({ message }: Refused, file: string) {
   const lines = file.split("\n");
-  return message
-    .trimEnd()
-    .split("\n")
-    .map((line) => {
-      const at = Number(line.match(/(?:^| at )line (\d+)/)?.[1] ?? 0);
-      const id = lines.slice(0, at).flatMap((text) => text.match(/^(?: {2}| *- )id: (\d+)$/)?.[1] ?? []).at(-1);
-      return id ? `node ${id}: ${line}` : line;
-    });
+  return message.trimEnd().split("\n").map((line) => {
+    const at = Number(line.match(/(?:^| at )line (\d+)/)?.[1] ?? 0);
+    const id = lines.slice(0, at).flatMap((text) => text.match(/^(?: {2}| *- )id: (\d+)$/)?.[1] ?? []).at(-1);
+    return id ? `node ${id}: ${line}` : line;
+  });
 }
 
 export class Builder {

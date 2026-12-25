@@ -26,8 +26,9 @@ import { Boot } from "./boot";
 import { Builder } from "./builder";
 import type { Live } from "./live";
 import { LookBack } from "./record";
+import { Track } from "./track";
 import { type Heard, newId, read, reason, Refused, send } from "./triton";
-import type { Types } from "./value";
+import { placeKeyIn, toPlace, type Types } from "./value";
 
 type Reading = { spec: KeySpec; value?: Value; writtenAt?: number };
 
@@ -35,6 +36,7 @@ const silentAfterMs = 3000;
 const stopForMs = 30_000;
 const stopWaitsSeconds = 2;
 const faultsKept = 50;
+const nameLength = 40;
 const onTheGround = [MissionState.IDLE, MissionState.SUCCEEDED, MissionState.FAILED, MissionState.STOPPED];
 
 const noStatuses: Live["statuses"] = new Map();
@@ -46,6 +48,7 @@ export class Robot {
   name = "";
   types: Types = new Map();
   readings: Reading[] = [];
+  readonly track = new Track();
   trouble = "";
   lookBack?: LookBack;
   isBuilding = false;
@@ -56,6 +59,7 @@ export class Robot {
   readonly builder: Builder;
 
   private keys: KeySpec[] = [];
+  private placeKey?: KeySpec;
   private knownBoot?: number;
   private builderKnows?: Boot;
   private looking = false;
@@ -106,6 +110,7 @@ export class Robot {
   }
 
   hear(heard: Heard) {
+    if (this.silent) this.track.cut();
     this.heardAt = new Date();
     this.lastHeardMs = performance.now();
     if ("events" in heard) this.takeEvents(heard.events);
@@ -191,6 +196,7 @@ export class Robot {
     if (number === this.boot.number) return;
     if (this.boot.number !== undefined) this.restartedAt = new Date();
     this.boot = new Boot(number);
+    this.track.cut();
   }
 
   private takeSummary(summary: Summary) {
@@ -212,10 +218,12 @@ export class Robot {
   }
 
   private async meet(boot: Boot) {
-    this.name = (await read(this.id, GetIdentityRequestSchema, GetIdentityReplySchema)).participantName;
+    const { participantName } = await read(this.id, GetIdentityRequestSchema, GetIdentityReplySchema);
+    this.name = participantName.length > nameLength ? `${participantName.slice(0, nameLength)}…` : participantName;
     const { types } = await read(this.id, ListTypesRequestSchema, ListTypesReplySchema);
     this.types = new Map(types.map((type) => [type.name, type]));
     this.keys = (await read(this.id, ListKeysRequestSchema, ListKeysReplySchema)).keys;
+    this.placeKey = placeKeyIn(this.keys, this.types);
     this.knownBoot = boot.number;
   }
 
@@ -257,7 +265,10 @@ export class Robot {
   }
 
   private async readValues() {
-    const { values, boot } = await read(this.id, ReadKeysRequestSchema, ReadKeysReplySchema);
+    const { values, boot } = await read(this.id, ReadKeysRequestSchema, ReadKeysReplySchema).catch((error) => {
+      this.track.cut();
+      throw error;
+    });
     if (boot !== this.knownBoot) return;
     const now = performance.now();
     const sent = new Map(values.map((one) => [one.key, one]));
@@ -265,5 +276,13 @@ export class Robot {
       const { value, ageMs } = sent.get(spec.name) ?? {};
       return { spec, value, writtenAt: ageMs === undefined ? undefined : now - Number(ageMs) };
     });
+    this.followPlace();
+  }
+
+  private followPlace() {
+    const reading = this.readings.find(({ spec }) => spec === this.placeKey);
+    const place = reading && toPlace(reading.value, reading.spec.type, this.types);
+    if (place) this.track.add(place, reading.writtenAt ?? performance.now(), performance.now());
+    else this.track.cut();
   }
 }

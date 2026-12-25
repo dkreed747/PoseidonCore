@@ -5,6 +5,6 @@ export class Drawn extends Component<{ children: ReactNode }, { trouble?: string
   static getDerivedStateFromError = (error: unknown) => ({ trouble: String(error) });
   override render() {
     if (this.state.trouble === undefined) return this.props.children;
-    return <p className="alarm empty">What this robot says cannot be shown: {this.state.trouble}. Stop still works.</p>;
+    return <p className="alarm empty">This part of the page cannot be shown: {this.state.trouble}. Stop still works.</p>;
   }
 }

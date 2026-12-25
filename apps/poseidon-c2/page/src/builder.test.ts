@@ -1,13 +1,7 @@
 import { create, type DescMessage, fromBinary, type MessageInitShape, toBinary } from "@bufbuild/protobuf";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Builder } from "./builder";
-import {
-  CheckTreeReplySchema,
-  CheckTreeRequestSchema,
-  NodeKind,
-  NodeManifestSchema,
-  ResultCode,
-} from "./generated/poseidon/triton/v1/triton_pb";
+import { CheckTreeReplySchema, CheckTreeRequestSchema, NodeKind, NodeManifestSchema, ResultCode } from "./generated/poseidon/triton/v1/triton_pb";
 
 const reply =
   <Desc extends DescMessage>(schema: Desc, fields: MessageInitShape<Desc>) =>

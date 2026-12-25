@@ -2,6 +2,8 @@ import "@fontsource/overpass/400.css";
 import "@fontsource/overpass/700.css";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Drawn } from "./drawn";
+import { type Choice, MapView } from "./map";
 import { Disconnected, headline, Panel } from "./panel";
 import { Robot } from "./robot";
 import "./style.css";
@@ -44,15 +46,16 @@ function useRobots() {
 
 function Page() {
   const { robots, connected } = useRobots();
-  const [chosenId, setChosenId] = useState(robotInAddress);
-  const choose = (id: string) => {
-    history.replaceState(null, "", `#${id}`);
-    setChosenId(id);
+  const [choice, setChoice] = useState<Choice>({ id: robotInAddress, showOnMap: true });
+  const chosenId = choice.id;
+  const choose = (next: Choice) => {
+    history.replaceState(null, "", `#${next.id}`);
+    setChoice(next);
   };
   const first = robots[0]?.id;
   useEffect(() => {
     if (chosenId || !first) return;
-    const wait = setTimeout(() => choose(first), Math.max(0, robotsAreHeardWithinMs - performance.now()));
+    const wait = setTimeout(() => choose({ id: first, showOnMap: true }), Math.max(0, robotsAreHeardWithinMs - performance.now()));
     return () => clearTimeout(wait);
   }, [chosenId, first]);
   const chosen = robots.find(({ id }) => id === chosenId);
@@ -66,12 +69,15 @@ function Page() {
             title={robot.id}
             className={robot.needsAttention ? "alarmed" : ""}
             aria-pressed={robot === chosen}
-            onClick={() => choose(robot.id)}
+            onClick={() => choose({ id: robot.id, showOnMap: true })}
           >
             {robot.name || robot.id.slice(0, 8)} <small>{headline(robot)}</small>
           </button>
         ))}
       </nav>
+      <Drawn>
+        <MapView robots={robots} choice={choice} choose={choose} />
+      </Drawn>
       {chosen ? (
         <Panel key={chosen.id} robot={chosen} connected={connected} />
       ) : (

@@ -650,7 +650,8 @@ TEST_F(CliTest, SetsOneOfTwoFieldsThatAreRequired) {
   take();
   EXPECT_TRUE(done("types").contains("\n  position marine.GeoPosition2D, required\n"));
   EXPECT_TRUE(done("types").contains(
-      "struct marine.GeoPosition2D\n  latitude float, required\n  longitude float, required\n"));
+      "struct marine.GeoPosition2D\n  latitude float to 6 decimals, required\n"
+      "  longitude float to 6 decimals, required\n"));
   done(
       "insert demo 4 end GlobalMoveToWaypoint 'level={depth: 0}' 'target={latitude: 41.5, "
       "longitude: -71}'");

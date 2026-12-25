@@ -6,13 +6,19 @@
     "@bufbuild/protobuf": "2.17.0",
     "@fontsource/overpass": "5.3.1",
     "@xyflow/react": "13.1.0",
+    "maplibre-gl": "6.22.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "topojson-client": "3.1.0",
+    "world-atlas": "2.0.2"
   },
   "devDependencies": {
     "@bufbuild/protoc-gen-es": "2.17.0",
+    "@types/geojson": "7946.0.16",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
+    "@types/topojson-client": "3.1.5",
+    "@types/topojson-specification": "1.0.5",
     "typescript": "7.0.2",
     "vite": "8.4.3",
     "vitest": "5.1.2"
@@ -20,7 +26,8 @@
   "scripts": {
     "generate": "mkdir -p src/generated && protoc -I ../../../libs/triton/proto --plugin=protoc-gen-es=node_modules/.bin/protoc-gen-es --es_out=src/generated --es_opt=target=ts poseidon/triton/v1/triton.proto",
     "check": "tsc --noEmit && vitest run",
-    "build": "vite build",
+    "build": "vite build && npm run licenses",
+    "licenses": "find $(npm ls --omit=dev --all --parseable | tail -n +2) -maxdepth 1 \\( -iname 'licen[sc]e*' -o -path '*/murmurhash-js/README.md' -o -path '*/@bufbuild/protobuf/package.json' \\) -exec tail -n +1 {} + > dist/licenses.md",
     "dev": "vite build --watch"
   }
 }

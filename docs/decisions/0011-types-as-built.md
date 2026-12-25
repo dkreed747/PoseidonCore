@@ -52,6 +52,13 @@ flowchart LR
 | 24 | `tree/get` sends a literal as its port holds it: every field, defaults filled | A client needs no defaults to show a value |
 | 25 | `catalog/types` lists structs and enums in name order, each with its hash. Identity carries the hash of the table | A client that kept the catalog asks only for identity (#116) |
 
+## How exact a number is
+
+| # | Decision | Why |
+| --- | --- | --- |
+| 33 | A field that holds floats may say how many decimals another robot gets: `POSEIDON_DECIMALS(Contact, speed, 2)`, 0 to 15 (#538). It is part of what the type is: in `==`, the hash and `catalog/types` | A number takes 8 bytes on a link, and a contact did not fit in a sound modem's frame. Two robots must agree on the bytes. What else was considered is in ADR 0019, "What shorter numbers took" |
+| 34 | On its own robot, in a file and to a client the number keeps every decimal | Only the links between robots are short of bytes, and a vehicle steers by its own position |
+
 ## Large values
 
 ```mermaid

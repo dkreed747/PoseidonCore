@@ -129,7 +129,27 @@ struct Chart {
   int scale = 1;
 };
 POSEIDON_STRUCT(Chart, "example.Chart", scale)
+struct Depth {
+  double metres = 0;
+  std::optional<std::vector<float>> errors = std::nullopt;
+  double note = 0;
+};
+POSEIDON_STRUCT(Depth, "example.Depth", metres, errors, note)
+POSEIDON_DECIMALS(Depth, metres, 2)
+POSEIDON_DECIMALS(Depth, errors, 0)
+static_assert(poseidon::detail::HasDecimals<Depth, &Depth::metres>);
+struct DeepLeg : Depth {
+  int leg = 0;
+};
+POSEIDON_STRUCT(DeepLeg, "example.DeepLeg", metres, errors, note, leg)
 }  // namespace example
+namespace elsewhere {
+[[maybe_unused]] constexpr std::uint8_t poseidon_decimals(
+    const example::Depth* /*none*/, poseidon::detail::FieldTag<&example::Depth::note> /*which*/) {
+  return 2;
+}
+static_assert(!poseidon::detail::HasDecimals<example::Depth, &example::Depth::note>);
+}  // namespace elsewhere
 
 namespace {
 using namespace poseidon;
@@ -609,6 +629,34 @@ TEST(Type, ItsHashIsOfItsWholeDescription) {
   Type deeper = type_of<Waypoint>();
   deeper.fields.at(0).type.fields.at(2).fallback = 1.0;
   EXPECT_NE(type_hash(deeper), type_hash(type_of<Waypoint>()));
+}
+
+TEST(Type, AFieldMaySayHowManyDecimalsAnotherRobotGets) {
+  const Type depth = type_of<example::Depth>();
+  EXPECT_EQ(depth.fields.at(0).decimals, 2);
+  EXPECT_EQ(depth.fields.at(1).decimals, 0);
+  EXPECT_EQ(depth.fields.at(2).decimals, std::nullopt);
+  EXPECT_EQ(type_of<example::DeepLeg>().fields.at(0).decimals, 2) << "the base class's line";
+  EXPECT_EQ(malformed(depth), "");
+  EXPECT_EQ(described(depth),
+            "example.Depth{metres:float.2=0.0,errors:optional<list<float>>.0=~,note:float=0.0}");
+
+  Type other = depth;
+  other.fields.at(0).decimals = 3;
+  EXPECT_NE(other, depth);
+  EXPECT_NE(type_hash(other), type_hash(depth));
+  EXPECT_EQ(from_value<example::Depth>(Value{example::Depth{.metres = 1.23456}}).metres, 1.23456)
+      << "on its own robot a value keeps every decimal";
+}
+
+TEST(Type, DecimalsAreOfAFieldThatHoldsFloats) {
+  Type depth = type_of<example::Depth>();
+  depth.fields.at(0).decimals = 16;
+  EXPECT_EQ(malformed(depth), "decimals are 0 to 15, of a field that holds floats");
+  const Type count = Type::structure(
+      "example.Count",
+      {{.name = "laps", .type = Type::Int, .fallback = std::int64_t{0}, .decimals = 2}});
+  EXPECT_EQ(malformed(count), "decimals are 0 to 15, of a field that holds floats");
 }
 
 TEST(Type, ADefaultMayBeNotANumberOrAnything) {
