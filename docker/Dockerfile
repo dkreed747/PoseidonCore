@@ -21,7 +21,7 @@ d2da2ac370381d553cb6619abe23549966b80207687ebea6de9c4a491fda5f67  zenohc-x86_64.
 EOF
 # Zenoh has no Ubuntu package: its released C library and the header-only C++ API over it.
 RUN cd /tmp && arch=$(uname -m) \
-    && curl -fsSL -o zenohc-$arch.zip "https://github.com/eclipse-zenoh/zenoh-c/releases/download/${ZENOH}/zenoh-c-${ZENOH}-$arch-unknown-linux-gnu-standalone.zip" \
+    && curl -fsSL --retry 5 -o zenohc-$arch.zip "https://github.com/eclipse-zenoh/zenoh-c/releases/download/${ZENOH}/zenoh-c-${ZENOH}-$arch-unknown-linux-gnu-standalone.zip" \
     && grep " zenohc-$arch.zip\$" downloads.sha256 | sha256sum -c - \
     && unzip -q zenohc-$arch.zip -d /usr/local -x lib/libzenohc.a && ldconfig \
     && git -c advice.detachedHead=false clone -q --depth 1 -b ${ZENOH} \
@@ -40,7 +40,7 @@ COPY <<EOF /tmp/downloads.sha256
 e89128ab7eee13d3d641b40098146ad7d4171f70bbb11a358838dc019a9dede3  ruff-aarch64.tar.gz
 EOF
 RUN cd /tmp && arch=$(uname -m) \
-    && curl -fsSL -o ruff-$arch.tar.gz "https://github.com/astral-sh/ruff/releases/download/${RUFF}/ruff-$arch-unknown-linux-gnu.tar.gz" \
+    && curl -fsSL --retry 5 -o ruff-$arch.tar.gz "https://github.com/astral-sh/ruff/releases/download/${RUFF}/ruff-$arch-unknown-linux-gnu.tar.gz" \
     && grep " ruff-$arch.tar.gz\$" downloads.sha256 | sha256sum -c - \
     && tar --no-same-owner -xzf ruff-$arch.tar.gz -C /usr/local/bin --strip-components 1 \
     && rm -rf /tmp/*
@@ -68,7 +68,7 @@ RUN target=$(uname -m)-unknown-linux-gnu && mkdir -p /licenses/crates \
         -o -iname 'copyright*' -o -iname 'notice*' -o -iname 'unlicense*' \) \
         -exec cp --parents -t /licenses/crates {} + \
     && lz4=$(echo lz4_flex-*) && commit=$(grep -oE '[0-9a-f]{40}' $lz4/.cargo_vcs_info.json) \
-    && mkdir /licenses/crates/$lz4 && curl -fsSL -o /licenses/crates/$lz4/LICENSE \
+    && mkdir /licenses/crates/$lz4 && curl -fsSL --retry 5 -o /licenses/crates/$lz4/LICENSE \
         "https://raw.githubusercontent.com/PSeitz/lz4_flex/$commit/LICENSE" \
     && grep -v 'Apache-2.0' /licenses/crates.txt | while read -r name version _; do \
         find "/licenses/crates/$name-${version#v}" -type f -size +0 | grep -q . \
