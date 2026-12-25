@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <limits>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
@@ -53,6 +54,17 @@ TEST(GlobalArea, IsMeasuredInMetresAlsoAcrossTheDateLine) {
     EXPECT_EQ(at<InsideArea<GlobalArea>>(area, away(-101, 0)), Status::Failure);
     EXPECT_EQ(at<OutsideArea<GlobalArea>>(area, away(-101, 0)), Status::Success);
   }
+}
+
+TEST(GlobalArea, IsMeasuredFromItsCenterSoThatALargeOneKeepsItsEdge) {
+  const GeoPosition2D center{.latitude = 60, .longitude = 5};
+  const GeoCircle area{.center = center, .radius = 10'000};
+  const auto north_east = [&](double metres) {
+    const double each = metres / std::numbers::sqrt2;
+    return marine::to_geo(center, {.north = each, .east = each});
+  };
+  EXPECT_EQ(at<InsideArea<GlobalArea>>(area, north_east(9'999)), Status::Success);
+  EXPECT_EQ(at<InsideArea<GlobalArea>>(area, north_east(10'001)), Status::Failure);
 }
 
 template <class Position>
