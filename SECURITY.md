@@ -12,9 +12,14 @@ a week.
 
 ## Not a vulnerability
 
-The Zenoh API has no authentication or encryption yet. The authority file says who may command, and
-a Core believes the name a client gives. So anyone who can reach a Core's router can command that
-Core. Once robots pass commands on (ADR 0020), anyone who can send on any link of any
-robot, a sound modem included, can command every robot. Run it on a trusted network only.
-Signing is tracked in
-[#56](https://github.com/dkreed747/poseidoncore/issues/56).
+A Core takes a command only from a name that its authority file lists, proven with that name's secret
+(ADR 0003). With `trust_names: true` in that file, as in the demos, it believes any name, so anyone who
+can reach the Core's router can command it. These hold in both cases, by design:
+
+- Anyone may read, and anyone may stop the mission.
+- Nothing is encrypted, and a reply is not proven to come from the Core.
+- Who can hold back a request on its way can deliver it up to a minute late.
+
+Links between robots prove nothing yet. Once robots pass commands on (ADR 0020), anyone who can send on any link of any
+robot, a sound modem included, could command every robot: that needs a proof of its own first
+([#191](https://github.com/dkreed747/poseidoncore/issues/191)).

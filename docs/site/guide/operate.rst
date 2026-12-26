@@ -391,6 +391,8 @@ It says                                Do
                                        nobody else has, and restart the Core. In a team, add the
                                        same line to every robot's file and restart each Core. A stop
                                        needs no control
+``unproven``                           Your name has a ``key`` in that file. Set ``POSEIDON_SECRET`` to the
+                                       secret that ``poseidon key`` printed with it. A stop needs none
 ``was edited since``                   This revision has changes by ``set``. Start it by the number that
                                        the message gives, or save its file again to drop them
 ``is flying with edits``               You saved the file that flies, without its changes. Save it again

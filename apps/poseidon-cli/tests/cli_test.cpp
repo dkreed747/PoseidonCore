@@ -1211,6 +1211,16 @@ TEST_F(CliTest, HoldsOnToARequestWhileTheLinkIsGone) {
   EXPECT_EQ(held.get().header().code(), msg::RESULT_CODE_OK);
 }
 
+TEST_F(CliTest, StopsWhateverTheSecretIs) {
+  await("state", "idle");
+  setenv("POSEIDON_SECRET", "misspelt", 1);
+  EXPECT_EQ(poseidon("take").first, 1);
+  const auto [code, printed] = poseidon("stop");
+  unsetenv("POSEIDON_SECRET");
+  EXPECT_EQ(code, 0) << printed;
+  EXPECT_TRUE(printed.ends_with("auv1: nothing is running\n")) << printed;
+}
+
 TEST_F(CliTest, SaysSoonThatAStopIsNotConfirmed) {
   await("state", "idle");
   core->freeze();

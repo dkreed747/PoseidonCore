@@ -18,7 +18,9 @@ struct Roster {
   double lease_seconds = 10;
   std::map<std::string, Role, std::less<>> principals;
   std::map<std::string, std::uint8_t, std::less<>> numbers;
+  std::map<std::string, std::string, std::less<>> keys;
   std::optional<std::vector<std::string>> succession;
+  bool trust_names = false;
 };
 std::expected<Roster, std::string> roster_from_yaml(std::string_view text);
 

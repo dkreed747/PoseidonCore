@@ -9,11 +9,14 @@ set(links_core_library Poseidon::core_engine Poseidon::core_yaml OpenSSL::Crypto
 set(links_core_team Poseidon::forge)
 set(links_triton protobuf::libprotobuf)
 set(links_triton_values Poseidon::triton Poseidon::forge)
-set(links_core_api Poseidon::core_library Poseidon::core_yaml Poseidon::triton_values zenohcxx::zenohc)
-set(links_triton_zenoh Poseidon::triton zenohcxx::zenohc)
+set(links_triton_proof OpenSSL::Crypto)
+set(links_core_api Poseidon::core_library Poseidon::core_yaml Poseidon::triton_values
+  Poseidon::triton_proof zenohcxx::zenohc)
+set(links_triton_zenoh Poseidon::triton Poseidon::triton_proof zenohcxx::zenohc)
 set(links_poseidon-core Poseidon::core_api Poseidon::core_library Poseidon::core_team
   Poseidon::core_yaml)
-set(links_poseidon Poseidon::triton_zenoh Poseidon::triton_values Poseidon::core_yaml)
+set(links_poseidon Poseidon::triton_zenoh Poseidon::triton_values Poseidon::triton_proof
+  Poseidon::core_yaml)
 set(links_poseidon-c2 Poseidon::triton_zenoh PkgConfig::httplib OpenSSL::Crypto)
 
 function(check_links directory)

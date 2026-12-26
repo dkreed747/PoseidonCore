@@ -69,7 +69,7 @@ std::string bytes_within_limit(const google::protobuf::Message& reply,
   return small->SerializeAsString();
 }
 
-std::string sender_in(std::span<const std::uint8_t> start) {
+msg::RequestHeader header_in(std::span<const std::uint8_t> start) {
   constexpr std::uint32_t kHeader = 1U << 3U | 2U;
   google::protobuf::io::CodedInputStream wire{start.data(), static_cast<int>(start.size())};
   std::uint32_t size = 0;
@@ -78,7 +78,7 @@ std::string sender_in(std::span<const std::uint8_t> start) {
   const bool whole = wire.ReadTag() == kHeader && wire.ReadVarint32(&size) &&
                      size <= start.size() && wire.ReadString(&bytes, static_cast<int>(size)) &&
                      header.ParseFromString(bytes);
-  return whole ? header.principal() : std::string{};
+  return whole ? header : msg::RequestHeader{};
 }
 
 }  // namespace poseidon::api

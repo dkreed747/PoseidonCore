@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <ranges>
 #include <regex>
 #include <set>
@@ -38,6 +39,7 @@
 #include "poseidon/core/yaml.hpp"
 #include "poseidon/triton/client.hpp"
 #include "poseidon/triton/principal.hpp"
+#include "poseidon/triton/proof.hpp"
 #include "poseidon/triton/values.hpp"
 
 namespace {
@@ -137,13 +139,14 @@ struct Cli {
   }
   template <class Reply, class Request>
   Reply call_once(const std::string& operation, Request request) {
-    *request.mutable_header() = client.header();
+    const std::string key = core() + operation;
     const auto answers =
-        client.get(core() + operation, request.SerializeAsString(), std::chrono::seconds{1});
+        client.get(key, client.sealed(key, std::move(request)), std::chrono::seconds{1});
     Reply reply;
     if (answers.empty() || !answers.front().ok || !reply.ParseFromString(answers.front().payload)) {
       throw std::runtime_error("no answer");
     }
+    client.learn(key, reply.header());
     return accepted(std::move(reply));
   }
   template <class Reply>
@@ -308,10 +311,13 @@ void keep_control(const Cli& cli, const msg::Summary& now) {
   if (now.holder().empty() || now.holder() != cli.client.principal()) {
     return;
   }
-  msg::RenewControlRequest request;
-  *request.mutable_header() = cli.client.header();
-  std::ignore = cli.client.get(cli.prefix + "authority/renew", request.SerializeAsString(),
-                               std::chrono::seconds{1});
+  const std::string key = cli.prefix + "authority/renew";
+  const auto answers = cli.client.get(key, cli.client.sealed(key, msg::RenewControlRequest{}),
+                                      std::chrono::seconds{1});
+  msg::RenewControlReply reply;
+  if (!answers.empty() && answers.front().ok && reply.ParseFromString(answers.front().payload)) {
+    cli.client.learn(key, reply.header());
+  }
 }
 
 struct Sampling {
@@ -1573,6 +1579,18 @@ std::string from_environment() {
   return name != nullptr ? name : "";
 }
 
+std::string secret_from_environment() {
+  const char* text = std::getenv("POSEIDON_SECRET");
+  if (text == nullptr || *text == '\0') {
+    return {};
+  }
+  const auto secret = poseidon::triton::key_from(text);
+  if (!secret) {
+    throw std::runtime_error(std::format("$POSEIDON_SECRET is not {}", poseidon::triton::kKeyRule));
+  }
+  return *secret;
+}
+
 int control(Cli& cli, const std::string& holder) {
   msg::SetControlRequest request;
   request.set_holder(holder);
@@ -1586,6 +1604,16 @@ int take(Cli& cli, Args /*args*/) {
     throw std::runtime_error("take control as whom? Name yourself with --as or $POSEIDON_AS");
   }
   return control(cli, cli.client.principal());
+}
+int make_key() {
+  std::string secret;
+  std::random_device device;
+  while (secret.size() < poseidon::triton::kKeyBytes) {
+    secret += static_cast<char>(device());
+  }
+  std::cout << std::format("POSEIDON_SECRET={}\nkey: {}\n", poseidon::triton::key_text(secret),
+                           poseidon::triton::key_text(poseidon::triton::public_key(secret)));
+  return 0;
 }
 int pass(Cli& cli, Args args) { return control(cli, args[0]); }
 int release(Cli& cli, Args /*args*/) { return control(cli, {}); }
@@ -1669,10 +1697,20 @@ int run(const Command& command, std::string principal, const std::string& wanted
     }
     principal.clear();
   }
+  std::string secret;
+  try {
+    secret = secret_from_environment();
+  } catch (const std::exception& error) {
+    std::cerr << "poseidon: " << error.what() << '\n';
+    if (command.run != stop) {
+      return 1;
+    }
+  }
   std::optional<Cli> cli;
   try {
     std::jthread patience = command.run == stop ? std::jthread{say_unconfirmed} : std::jthread{};
-    cli.emplace(std::move(patience), Client{std::move(principal)}).wanted = wanted;
+    cli.emplace(std::move(patience), Client{std::move(principal), std::move(secret)}).wanted =
+        wanted;
     return command.run(*cli, args);
   } catch (const std::exception& error) {
     if (cli) {
@@ -1706,6 +1744,9 @@ int main(int argc, char** argv) {
     (args[0] == "--core" ? wanted : principal) = args[1];
     args.erase(args.begin(), args.begin() + 2);
   }
+  if (args == std::vector<std::string>{"key"}) {
+    return make_key();
+  }
   const bool help = args == std::vector<std::string>{"--help"};
   const auto* command =
       args.empty() ? kCommands.end() : std::ranges::find(kCommands, args[0], &Command::name);
@@ -1721,12 +1762,15 @@ int main(int argc, char** argv) {
   if (!fits) {
     std::ostream& out = help ? std::cout : std::cerr;
     out << "usage: poseidon [--core <name|id>] [--as <name>] <command>\n"
-           "--as says who commands, or else $POSEIDON_AS does\n";
+           "--as says who commands, or else $POSEIDON_AS does. $POSEIDON_SECRET proves it\n";
     for (const Command& known : kCommands) {
       out << std::format(
           "  {:<24}{}{}\n", known.usage, known.usage.size() > 22 ? "\n" : "",
           known.usage.size() > 22 ? std::format("{:26}{}", "", known.does) : known.does);
     }
+    out << std::format("  {:<24}{}\n", "key",
+                       "makes a secret for $POSEIDON_SECRET, and the `key` that checks it for the\n"
+                       "                          Core's authority file. Asks no Core");
     return help ? 0 : 2;
   }
   return run(*command, principal, wanted, std::span{args}.subspan(1));

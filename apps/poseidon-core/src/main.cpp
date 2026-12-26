@@ -502,6 +502,10 @@ Roster roster_of(const Config& config, const std::string& path) {
   if (!roster) {
     throw std::runtime_error(file + " " + roster.error());
   }
+  if (roster->trust_names) {
+    std::cerr << file
+              << " says trust_names: whoever reaches this Core commands it under any name\n";
+  }
   return *std::move(roster);
 }
 

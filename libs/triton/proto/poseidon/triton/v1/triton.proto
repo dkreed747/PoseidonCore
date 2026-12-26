@@ -40,10 +40,15 @@ message RequestHeader {
   bytes request_id = 2;
   reserved 3;  // base_revision: it is a field of EditTreeRequest
   // Who asks: a name in the Core's authority file, of 1 to 64 letters, digits, _ and -, and not
-  // "nobody". Any other, or none, may read and stop. Who shares a name shares control. Nothing
-  // proves it yet: a Core believes what it is told.
+  // "nobody". Any other, or none, may read and stop. Who shares a name shares control. A name that
+  // has a `key` in that file counts only with a proof.
   string principal = 4;
-  reserved 5 to 7;  // the proof
+  bytes challenge = 5;  // the newest that a reply of this Core had, 16 bytes
+  // An Ed25519 signature, and the last 64 bytes of the request. Serialize the request without it,
+  // sign the key it is sent to, a zero byte and those bytes, and append 0a 42 32 40 and the
+  // signature: that is this field, as a parser reads it.
+  bytes proof = 6;
+  reserved 7;
 }
 enum ResultCode {
   RESULT_CODE_OK = 0;  // done, or already in that state
@@ -66,10 +71,16 @@ enum ResultCode {
   RESULT_CODE_PERMISSION_DENIED = 11;  // for who holds control. `message` says who that is
   RESULT_CODE_PROPOSAL_PENDING = 12;
   RESULT_CODE_STOPPED = 13;  // a stop came after this start, which then started nothing
+  // The request does not prove its principal. If the reply has another challenge than the request,
+  // prove it with that one and send it again.
+  RESULT_CODE_UNPROVEN = 14;
 }
 message ReplyHeader {
   ResultCode code = 1;
   string message = 2;
+  // In the reply to whoever names a principal, if the request does not have it: what the next
+  // proofs are made with. One lasts from 30 s to a minute.
+  bytes challenge = 3;
 }
 
 // catalog/identity

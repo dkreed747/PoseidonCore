@@ -103,7 +103,8 @@ How a request works
 - **The header** is the same for every operation: :ref:`RequestHeader <triton-requestheader>`. The
   ``principal`` says who asks: a name in the Core's authority file, here
   ``deploy/config/authority.yaml``. Without one a client may read and stop. Give every client a name of
-  its own, for control is held under it. Nothing proves a name: whoever reaches the Core can use any.
+  its own, for control is held under it. The demo's Core believes any name. Others want a proof:
+  :ref:`prove-a-name`.
 - **The result code** is in every reply. All but ``RESULT_CODE_OK`` are refusals, and ``message`` says
   why: :ref:`ResultCode <triton-resultcode>`.
 - **A retry sends the same request ID.** If only the reply was lost, the Core sends that reply again
@@ -123,6 +124,33 @@ soon, but a short timeout can miss it, so try again.
 
    Never put a ``*`` in the key of another operation. It can reach every Core that is connected, so a
    stop meant for one can stop them all. With several Cores, compare ``participant_name`` and choose.
+
+.. _prove-a-name:
+
+Prove a name
+------------
+
+A Core whose authority file has a ``key`` for a name takes commands from that name only with a proof. Make
+the pair with ``poseidon key``. Sign every request, reads too, for only a proven one renews your lease:
+
+.. code-block:: python
+
+   from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+   SECRET = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(os.environ["POSEIDON_SECRET"]))
+
+
+   def prove(key, request, challenge):
+       """The bytes to send to that key: the request, and its proof at the end."""
+       request.header.challenge = challenge
+       said = request.SerializeToString()
+       return said + b"\x0a\x42\x32\x40" + SECRET.sign(key.encode() + b"\0" + said)
+
+- **The challenge** is in the header of a reply whenever yours is not the newest: keep it for the next
+  request. The reply to ``catalog/identity`` brings the first one. One lasts at least 30 seconds.
+- **The key** is the whole key you send to, with the Core's ID.
+- ``RESULT_CODE_UNPROVEN`` with a challenge: sign the same request with that one, and send it again.
+- **A stop** needs no proof. Without one its event names nobody.
 
 How a stop works
 ----------------

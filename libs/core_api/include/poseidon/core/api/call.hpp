@@ -40,7 +40,11 @@ struct Call {
                        label().request_max()));
     return false;
   }
-  [[nodiscard]] std::string principal() const {
+  [[nodiscard]] std::string payload() const {
+    const auto sent = query.get_payload();
+    return sent ? sent->get().as_string() : std::string{};
+  }
+  [[nodiscard]] msg::RequestHeader first_header() const {
     static_assert(Request::kHeaderFieldNumber == 1);
     const auto payload = query.get_payload();
     if (!payload) {
@@ -48,7 +52,7 @@ struct Call {
     }
     std::array<std::uint8_t, kHeaderMax> start{};
     zenoh::Bytes::Reader reader = payload->get().reader();
-    return sender_in(std::span{start}.first(reader.read(start.data(), start.size())));
+    return header_in(std::span{start}.first(reader.read(start.data(), start.size())));
   }
   bool read() {
     if (parse()) {
@@ -76,10 +80,7 @@ struct Call {
     send();
   }
 
-  bool parse() {
-    const auto payload = query.get_payload();
-    return request.ParseFromString(payload ? payload->get().as_string() : std::string{});
-  }
+  bool parse() { return request.ParseFromString(payload()); }
 
   zenoh::Query query;
   std::string key;

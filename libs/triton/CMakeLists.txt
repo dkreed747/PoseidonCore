@@ -15,6 +15,13 @@ add_library(Poseidon::triton_values ALIAS triton_values)
 target_include_directories(triton_values PUBLIC include)
 target_link_libraries(triton_values PUBLIC Poseidon::triton Poseidon::forge)
 
-add_executable(triton_tests tests/triton_test.cpp tests/values_test.cpp)
-target_link_libraries(triton_tests PRIVATE Poseidon::triton_values GTest::gtest_main)
+find_package(OpenSSL REQUIRED)
+add_library(triton_proof STATIC src/proof.cpp)
+add_library(Poseidon::triton_proof ALIAS triton_proof)
+target_include_directories(triton_proof PUBLIC include)
+target_link_libraries(triton_proof PRIVATE OpenSSL::Crypto)
+
+add_executable(triton_tests tests/triton_test.cpp tests/values_test.cpp tests/proof_test.cpp)
+target_link_libraries(triton_tests PRIVATE Poseidon::triton_values Poseidon::triton_proof
+  GTest::gtest_main)
 gtest_discover_tests(triton_tests)

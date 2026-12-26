@@ -141,8 +141,13 @@ open at once.
 Who you are is a name in the Core's authority file, `deploy/config/authority.yaml`: `--as lead` in
 front of a command, or `POSEIDON_AS`. In compose you are `station-1`, and `POSEIDON_AS=lead` in front
 of the whole command makes you another. So the first mission after a start of the Core is `take`, then
-`start demo`. Give every machine a name of its own: who shares a name shares control. A name is not
-proven: whoever reaches the Core can use any (#56).
+`start demo`. Give every machine a name of its own: who shares a name shares control.
+
+The demo's file says `trust_names: true`, so a name is believed, whoever says it. For real robots, prove
+it. `poseidon key` prints a secret and a key. The secret stays with you, in `POSEIDON_SECRET`. The key
+goes beside your name in the authority file of each robot, which is safe to commit:
+`- { name: lead, role: supervisor, key: 1f8a... }`. Take `trust_names` out and restart the Core. It
+then starts only if every operator and supervisor has a key. A stop never needs one.
 
 | Who | May |
 | --- | --- |

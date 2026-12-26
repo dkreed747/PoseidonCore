@@ -20,6 +20,7 @@
 #include <stop_token>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #include <zenoh.hxx>
@@ -29,6 +30,7 @@
 #include "poseidon/core/api/exchange.hpp"
 #include "poseidon/core/api/failure.hpp"
 #include "poseidon/core/api/flight.hpp"
+#include "poseidon/core/api/proofs.hpp"
 #include "poseidon/core/api/replies.hpp"
 #include "poseidon/core/api/reply.hpp"
 #include "poseidon/core/api/trees.hpp"
@@ -176,6 +178,7 @@ struct ApiSide {
         values{nodes, about.boot()},
         flew{trees.take_up(left)},
         interrupted{trees.interrupted(flew, left_at)},
+        proofs{std::make_shared<api::Proofs>(roster.keys)},
         authority{std::move(roster)},
         exchange{std::move(meeting)},
         recorded{std::move(on_record)},
@@ -244,14 +247,14 @@ struct ApiSide {
   template <class Request, class Reply, class Handle>
   void declare(Exchange::Turn turn, Handle handle) {
     const std::string key = prefix + api::Call<Request, Reply>::label().key();
-    listen(key, [exchange = exchange, handle, turn, key,
+    listen(key, [exchange = exchange, proofs = proofs, handle, turn, key,
                  operation = operations.size()](const zenoh::Query& query) {
       api::Call<Request, Reply> call{query.clone(), key};
       if (!call.fits()) {
         return;
       }
       const std::size_t bytes = call.bytes();
-      std::string principal = call.principal();
+      std::string principal = proven_in(*proofs, call, call.first_header());
       if (!exchange->receive(
               {.operation = operation,
                .bytes = bytes,
@@ -270,24 +273,26 @@ struct ApiSide {
   void declare_stop() {
     using Stop = api::Call<msg::StopMissionRequest, msg::StopMissionReply>;
     const std::string key = prefix + Stop::label().key();
-    listen(key, [exchange = exchange, recorded = recorded, key](const zenoh::Query& query) {
+    listen(key, [exchange = exchange, recorded = recorded, proofs = proofs,
+                 key](const zenoh::Query& query) {
       Stop call{query.clone(), key};
       call.read_or_clear();
       const std::size_t bytes = call.bytes();
-      std::string principal = call.request.header().principal();
+      std::string principal = proven_in(*proofs, call, call.request.header());
       if (!triton::is_principal(principal)) {
         principal.clear();
       }
-      exchange->stop({.command = api::Stop{},
-                      .principal = std::move(principal),
-                      .finish =
-                          [call = std::move(call), recorded](const api::Taken& taken) mutable {
-                            recorded();
-                            call.reply.set_outcome(taken.effect);
-                            call.send();
-                          },
-                      .taken = {},
-                      .bytes = bytes});
+      exchange->stop(
+          {.command = api::Stop{},
+           .principal = std::move(principal),
+           .finish =
+               [call = std::move(call), recorded, proofs](const api::Taken& taken) mutable {
+                 recorded();
+                 call.reply.set_outcome(taken.effect);
+                 send(*proofs, call);
+               },
+           .taken = {},
+           .bytes = bytes});
     });
   }
 
@@ -296,13 +301,40 @@ struct ApiSide {
     const std::string key = prefix + Identity::label().key();
     msg::GetIdentityReply known;
     catalog->identity({}, known);
-    listen(key, [known = std::move(known), key](const zenoh::Query& query) {
+    listen(key, [known = std::move(known), proofs = proofs, key](const zenoh::Query& query) {
       Identity call{query.clone(), key};
       if (call.fits() && call.read() && has_id(call)) {
         call.reply = known;
-        call.send();
+        send(*proofs, call);
       }
     });
+  }
+
+  static std::string doubt(api::Proofs& proofs, const auto& call,
+                           const msg::RequestHeader& header) {
+    return header.principal().empty()
+               ? std::string{}
+               : proofs.doubt(call.key, header, call.payload(), std::chrono::steady_clock::now());
+  }
+  static std::string proven_in(api::Proofs& proofs, const auto& call,
+                               const msg::RequestHeader& header) {
+    return doubt(proofs, call, header).empty() ? header.principal() : std::string{};
+  }
+  static void send(api::Proofs& proofs, auto& call) {
+    const msg::RequestHeader& asked = call.request.header();
+    const std::string newest = proofs.newest(std::chrono::steady_clock::now());
+    if (!asked.principal().empty() && asked.challenge() != newest) {
+      call.reply.mutable_header()->set_challenge(newest);
+    }
+    call.send();
+  }
+  bool is_proven(auto& call) {
+    const std::string why = doubt(*proofs, call, call.request.header());
+    if (!why.empty()) {
+      refuse(*call.reply.mutable_header(), msg::RESULT_CODE_UNPROVEN, why);
+      send(*proofs, call);
+    }
+    return why.empty();
   }
 
   static bool has_id(auto& call) {
@@ -334,9 +366,10 @@ struct ApiSide {
     declare<Request, Reply>(
         Exchange::Turn::Any,
         [this, &subject, handle](api::Call<Request, Reply> call, std::uint64_t /*stops*/) {
-          if (has_id(call)) {
+          constexpr bool kRenews = std::is_same_v<Request, msg::RenewControlRequest>;
+          if (has_id(call) && (!kRenews || is_proven(call))) {
             attempt(call.reply, [&] { (subject.*handle)(call.request, call.reply); });
-            call.send();
+            send(*proofs, call);
           }
         });
   }
@@ -347,14 +380,19 @@ struct ApiSide {
                From from = From::Holder, Exchange::Turn turn = Exchange::Turn::Command) {
     declare<Request, Reply>(
         turn, [this, handle, from](api::Call<Request, Reply> call, std::uint64_t stops) {
-          if (!has_id(call)) {
+          if (!has_id(call) || !is_proven(call)) {
             return;
           }
           const std::string principal = call.request.header().principal();
           std::string asked = principal + call.request.header().request_id() + call.key;
           if (const std::string* before = replies.find(asked)) {
             call.reply.ParseFromString(*before);
-            call.send();
+            send(*proofs, call);
+            return;
+          }
+          if (!proofs->first_use(principal, call.payload())) {
+            call.refuse(msg::RESULT_CODE_UNPROVEN,
+                        "this request came before and was answered: ask anew");
             return;
           }
           if (from == From::Holder) {
@@ -381,12 +419,12 @@ struct ApiSide {
                           .taken = {}});
         });
   }
-  void conclude(std::string asked, const auto& call) {
+  void conclude(std::string asked, auto& call) {
     const msg::ResultCode code = call.reply.header().code();
     if (code == msg::RESULT_CODE_OK || code == msg::RESULT_CODE_STOPPED) {
       replies.keep(std::move(asked), call.reply.SerializeAsString());
     }
-    call.send();
+    send(*proofs, call);
   }
 
   std::optional<Step<msg::EditTreeReply>> edit(const msg::EditTreeRequest& request,
@@ -562,6 +600,7 @@ struct ApiSide {
   api::Values values;
   const std::expected<std::uint32_t, std::string> flew;
   std::expected<api::Start, std::string> interrupted;
+  std::shared_ptr<api::Proofs> proofs;
   Authority authority;
   api::Handoff announced{.holder = {}, .lease = msg::LEASE_UNHELD};
   api::Replies replies;

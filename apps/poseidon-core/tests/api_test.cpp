@@ -22,6 +22,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -29,6 +30,7 @@
 #include "poseidon/core/engine/tree.hpp"
 #include "poseidon/core/sighting.hpp"
 #include "poseidon/triton/client.hpp"
+#include "poseidon/triton/proof.hpp"
 
 namespace {
 namespace msg = poseidon::triton::v1;
@@ -928,6 +930,110 @@ TEST_F(UnlistedTest, ACoreWithoutAnAuthorityFileTakesReadsAndStopsOnly) {
   EXPECT_TRUE(denied(kLead).starts_with("this Core has no authority file"));
   EXPECT_EQ((ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop").header().code()),
             msg::RESULT_CODE_OK);
+}
+
+struct ProvenTest : AuthorityTest {
+  static std::string site() {
+    const auto line = [](const std::string& name, const std::string& secret) {
+      return std::format("  - {{ name: {}, role: operator, key: '{}' }}\n", name,
+                         poseidon::triton::key_text(poseidon::triton::public_key(secret)));
+    };
+    std::ofstream{API_DIR "/proven_authority.yaml"}
+        << "lease_seconds: 3\nprincipals:\n" + line(kClient, kSecret) + line(kOther, kOthers);
+    return "proven.yaml";
+  }
+  ProvenTest() : AuthorityTest{site()} {
+    std::ignore = lead.call<msg::GetIdentityReply>(kPrefix + "catalog/identity",
+                                                   msg::GetIdentityRequest{}, 2s);
+  }
+  msg::ReplyHeader send_bytes(const std::string& operation, const std::string& bytes) {
+    return query<msg::StartMissionReply>(zenoh::KeyExpr{kPrefix + operation}, bytes)
+        .value_or(msg::StartMissionReply{})
+        .header();
+  }
+  msg::StartMissionRequest a_start() const {
+    msg::StartMissionRequest request;
+    request.set_library_id(route);
+    return request;
+  }
+  void take() const {
+    msg::SetControlRequest request;
+    request.set_holder(kClient);
+    EXPECT_EQ(
+        lead.call<msg::SetControlReply>(kPrefix + "authority/control", request, 2s).header().code(),
+        msg::RESULT_CODE_OK);
+  }
+  static inline const std::string kSecret = std::string(32, 's');
+  static inline const std::string kOthers = std::string(32, 'o');
+  static inline const std::string kStart = "execution/start";
+  Client lead{kClient, kSecret};
+};
+
+TEST_F(ProvenTest, ANameWithAKeyCommandsOnlyWithItsSecret) {
+  EXPECT_EQ(hand(kClient, kClient), msg::RESULT_CODE_UNPROVEN);
+  const Client wrong{kClient, kOthers};
+  msg::SetControlRequest request;
+  request.set_holder(kClient);
+  EXPECT_EQ(
+      wrong.call<msg::SetControlReply>(kPrefix + "authority/control", request, 2s).header().code(),
+      msg::RESULT_CODE_UNPROVEN);
+  take();
+  EXPECT_EQ(lead.call<msg::StartMissionReply>(kPrefix + kStart, a_start(), 2s).outcome(),
+            msg::OUTCOME_APPLIED);
+}
+
+TEST_F(ProvenTest, AStopNeedsNoProofAndThenNamesNobody) {
+  take();
+  std::ignore = lead.call<msg::StartMissionReply>(kPrefix + kStart, a_start(), 2s);
+  EXPECT_EQ(watch().principal(), kClient);
+  client = kClient;
+  EXPECT_EQ((ask<msg::StopMissionReply, msg::StopMissionRequest>("execution/stop").outcome()),
+            msg::OUTCOME_APPLIED);
+  EXPECT_EQ(watch().principal(), "");
+}
+
+TEST_F(ProvenTest, TheSameBytesWorkOnceAndForOneOperation) {
+  take();
+  msg::DeleteTreeRequest nothing;
+  nothing.set_name("no-such");
+  const std::string refused = lead.sealed(kPrefix + "library/delete", nothing);
+  EXPECT_EQ(send_bytes("library/delete", refused).code(), msg::RESULT_CODE_NOT_FOUND);
+  EXPECT_EQ(send_bytes("library/delete", refused).code(), msg::RESULT_CODE_UNPROVEN);
+  const std::string begun = lead.sealed(kPrefix + kStart, a_start());
+  EXPECT_EQ(send_bytes("library/save", begun).code(), msg::RESULT_CODE_UNPROVEN);
+  EXPECT_EQ(send_bytes(kStart, begun).code(), msg::RESULT_CODE_OK);
+  EXPECT_EQ(send_bytes(kStart, begun).code(), msg::RESULT_CODE_OK) << "from memory";
+}
+
+TEST_F(ProvenTest, ASecondHeaderGivesNoOtherName) {
+  take();
+  msg::StartMissionRequest mine = a_start();
+  mine.mutable_header()->set_principal(kOther);
+  mine.mutable_header()->set_request_id(std::string(16, 'x'));
+  client = kOther;
+  mine.mutable_header()->set_challenge(
+      ask<msg::GetIdentityReply>("catalog/identity").header().challenge());
+  msg::StartMissionRequest theirs;
+  theirs.mutable_header()->set_principal(kClient);
+  const std::string bytes = mine.SerializeAsString();
+  EXPECT_EQ(send_bytes(kStart, poseidon::triton::proven(kPrefix + kStart, bytes, kOthers)).code(),
+            msg::RESULT_CODE_PERMISSION_DENIED);
+  EXPECT_EQ(send_bytes(kStart, poseidon::triton::proven(
+                                   kPrefix + kStart, bytes + theirs.SerializeAsString(), kOthers))
+                .code(),
+            msg::RESULT_CODE_UNPROVEN);
+}
+
+TEST_F(ProvenTest, NothingUnprovenRenewsALease) {
+  take();
+  client = kClient;
+  for (int renewal = 0; renewal < 8; ++renewal) {
+    std::this_thread::sleep_for(500ms);
+    EXPECT_EQ(
+        (ask<msg::RenewControlReply, msg::RenewControlRequest>("authority/renew").header().code()),
+        msg::RESULT_CODE_UNPROVEN);
+  }
+  EXPECT_EQ(now().lease(), msg::LEASE_LAPSED);
 }
 
 struct LeaseTest : AuthorityTest {

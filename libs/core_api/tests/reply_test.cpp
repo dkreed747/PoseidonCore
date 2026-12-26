@@ -18,7 +18,8 @@ namespace msg = poseidon::triton::v1;
 using poseidon::api::kHeaderMax;
 
 std::string sender_in(const std::string& start) {
-  return poseidon::api::sender_in(std::vector<std::uint8_t>{start.begin(), start.end()});
+  return poseidon::api::header_in(std::vector<std::uint8_t>{start.begin(), start.end()})
+      .principal();
 }
 
 std::string sent_by(const std::string& name) {

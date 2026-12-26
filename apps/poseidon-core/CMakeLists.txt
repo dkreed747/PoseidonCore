@@ -73,7 +73,7 @@ file(WRITE ${api}/trees/hop.yaml
 file(WRITE ${api}/fallback.yaml
   "poseidon: 1\ntree: away\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, level: { depth: 0 } } }\n")
 set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
-set(principals "principals: [{ name: station-1, role: operator, number: 1 }, { name: station-2, role: operator, number: 2 }, { name: station-3, role: operator, number: 3 }, { name: lead, role: supervisor, number: 4 }]\nsuccession: [station-2]\n")
+set(principals "trust_names: true\nprincipals: [{ name: station-1, role: operator, number: 1 }, { name: station-2, role: operator, number: 2 }, { name: station-3, role: operator, number: 3 }, { name: lead, role: supervisor, number: 4 }]\nsuccession: [station-2]\n")
 file(WRITE ${api}/authority.yaml "lease_seconds: 600\n${principals}")
 file(WRITE ${api}/brief_authority.yaml "lease_seconds: 3\n${principals}")
 
@@ -85,7 +85,7 @@ file(WRITE ${api}/unnumbered.yaml "core: { ${counted} }\n${laser}")
 file(WRITE ${api}/number_255.yaml "core: { ${counted}, number: 255 }\n${laser}")
 file(WRITE ${api}/laser.yaml "core: { ${counted}, number: 254 }\n${laser}")
 file(WRITE ${api}/some_numbers.yaml
-  "principals: [{ name: station-1, role: operator, number: 1 }, { name: station-2, role: operator }, { name: lead, role: supervisor }, { name: screen, role: observer }]\n")
+  "trust_names: true\nprincipals: [{ name: station-1, role: operator, number: 1 }, { name: station-2, role: operator }, { name: lead, role: supervisor }, { name: screen, role: observer }]\n")
 file(WRITE ${api}/unnumbered_operators.yaml
   "core: { ${counted}, number: 1, authority: some_numbers.yaml }\n${laser}")
 file(WRITE ${api}/unlinked_operators.yaml "core: { ${named}, authority: some_numbers.yaml }\n")
@@ -683,6 +683,7 @@ file(WRITE ${api}/trees/sink-alone.yaml
   "poseidon: 1\ntree: sink-alone\nfallback: none\nroot: { type: PlatformReady, ports: { reserve: 1 } }\n")
 file(WRITE ${api}/trees/broken.yaml "poseidon: 1\ntree: broken\nroot: { type: Nowhere }\n")
 file(WRITE ${api}/platform.yaml "core: { ${named}, authority: authority.yaml }\n")
+file(WRITE ${api}/proven.yaml "core: { ${named}, authority: proven_authority.yaml }\n")
 file(WRITE ${api}/brief.yaml "core: { ${named}, authority: brief_authority.yaml }\n")
 file(WRITE ${api}/unlisted.yaml "core: { ${named} }\n")
 file(MAKE_DIRECTORY ${api}/state)
@@ -694,5 +695,5 @@ add_dependencies(api_tests hung_plugin)
 target_compile_definitions(api_tests PRIVATE CORE="$<TARGET_FILE:poseidon-core>" API_DIR="${api}"
   PLUGINS="${PROJECT_BINARY_DIR}/plugins" HUNG_DIR="${hung}")
 target_link_libraries(api_tests PRIVATE Poseidon::core_library Poseidon::triton_zenoh
-  GTest::gtest_main)
+  Poseidon::triton_proof   GTest::gtest_main)
 gtest_discover_tests(api_tests PROPERTIES RESOURCE_LOCK api_port)

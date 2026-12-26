@@ -1,5 +1,5 @@
 add_executable(poseidon src/main.cpp)
-target_link_libraries(poseidon PRIVATE Poseidon::triton_zenoh Poseidon::triton_values
+target_link_libraries(poseidon PRIVATE Poseidon::triton_zenoh Poseidon::triton_proof Poseidon::triton_values
   Poseidon::core_yaml)
 install(TARGETS poseidon)
 
@@ -18,7 +18,7 @@ file(WRITE ${cli}/trees/slip.yaml
   "poseidon: 1\ntree: slip\nroot: { type: LocalMoveToWaypoint, ports: { sped: 2, speed: fast } }\n")
 file(WRITE ${cli}/platform.yaml
   "core: { id: 5b0c7a2e-91d3-4f6a-8e24-3c1d9f7b6a50, name: auv1, authority: authority.yaml }\n")
-set(principals "principals: [{ name: station-a, role: operator }, { name: station-b, role: operator }, { name: lead, role: supervisor }]\n")
+set(principals "trust_names: true\nprincipals: [{ name: station-a, role: operator }, { name: station-b, role: operator }, { name: lead, role: supervisor }]\n")
 file(WRITE ${cli}/authority.yaml "lease_seconds: 600\n${principals}")
 file(WRITE ${cli}/brief_authority.yaml "lease_seconds: 3\n${principals}")
 file(WRITE ${cli}/brief.yaml

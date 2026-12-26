@@ -1,8 +1,12 @@
 # Who may command the Cores of this folder: the core setting `authority` of each platform file names
 # this file. One principal at a time holds control, and only it starts, edits, saves and deletes.
 # Everyone may read and stop, listed or not. The Core reads this file when it starts: restart it
-# after a change, also to take a name out. A mistake in here keeps it from starting. Nothing proves
-# a name yet, so this prevents accidents and is no access control: use a trusted network.
+# after a change, also to take a name out. A mistake in here keeps it from starting.
+#   trust_names     true: a name is believed, whoever says it, as this demo does. That prevents
+#                   accidents and is no access control: use a trusted network. Without it each
+#                   operator and supervisor needs a `key`
+#   key             what checks that a request comes from that name. `poseidon key` makes one, and
+#                   the secret for `$POSEIDON_SECRET`. Safe to read and to commit
 #   lease_seconds   how long a holder may be silent before an operator may take control from it
 #   role            `observer` reads. `operator` may hold control. `supervisor` may also take it from
 #                   an operator at any time
@@ -12,6 +16,7 @@
 #   succession      a list of names. With it, of the operators only these take control from a silent
 #                   holder. A supervisor always may
 lease_seconds: 10
+trust_names: true
 principals:
   - { name: station-1, role: operator, number: 1 }
   - { name: station-2, role: operator, number: 2 }

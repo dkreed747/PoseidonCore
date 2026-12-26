@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+#include "poseidon/triton/proof.hpp"
+
 namespace {
 using namespace std::chrono_literals;
 using poseidon::Authority;
@@ -16,6 +18,7 @@ using poseidon::Roster;
 using poseidon::roster_from_yaml;
 
 constexpr const char* kFile = R"(
+trust_names: true
 lease_seconds: 20
 principals:
   - { name: station-1, role: operator }
@@ -34,7 +37,7 @@ Roster roster(const std::string& text) {
 }
 std::string refusal(const std::string& text) { return roster_from_yaml(text).error_or(""); }
 std::string with(const std::string& more) {
-  return "principals: [{ name: a, role: operator }]\n" + more;
+  return "trust_names: true\nprincipals: [{ name: a, role: operator }]\n" + more;
 }
 
 struct AuthorityTest : testing::Test {
@@ -66,9 +69,20 @@ TEST(Roster, ReadsTheAuthorityFile) {
 
 TEST(Roster, APrincipalMayHaveANumber) {
   const Roster read = roster(
-      "principals: [{ name: a, role: operator, number: 254 }, { name: b, role: operator }, "
+      "trust_names: true\nprincipals: [{ name: a, role: operator, number: 254 }, { name: b, role: "
+      "operator }, "
       "{ name: c, role: observer, number: 1 }]");
   EXPECT_EQ(read.numbers, (decltype(read.numbers){{"a", 254}, {"c", 1}}));
+}
+
+TEST(Roster, WhoMayCommandHasAKeyOrTheFileTrustsNames) {
+  const std::string key = poseidon::triton::key_text(std::string(32, 'k'));
+  const std::string one = "principals: [{ name: a, role: operator";
+  EXPECT_EQ(roster(one + ", key: '" + key + "' }, { name: b, role: observer }]").keys,
+            (decltype(Roster{}.keys){{"a", std::string(32, 'k')}}));
+  EXPECT_TRUE(refusal(one + " }]").starts_with("lists 'a' without a key"));
+  EXPECT_TRUE(refusal(one + ", key: '" + key + "' }]\ntrust_names: true").contains("trust_names"));
+  EXPECT_TRUE(refusal(one + ", key: '" + key.substr(1) + "' }]").contains("gives 'a' a key"));
 }
 
 TEST(Roster, SaysWhatIsWrongWithAFile) {
@@ -112,12 +126,15 @@ TEST(Roster, SaysWhatIsWrongWithAFile) {
   }
   EXPECT_FALSE(refusal(with("lease_seconds: 10s")).contains("A principal is written"));
   EXPECT_FALSE(refusal(with("succession: b")).contains("A principal is written"));
-  EXPECT_EQ(refusal("principals: [{ name: " + std::string(64, 'a') + ", role: operator }]"), "");
+  EXPECT_EQ(refusal("trust_names: true\nprincipals: [{ name: " + std::string(64, 'a') +
+                    ", role: operator }]"),
+            "");
   EXPECT_NE(refusal("principals: [{ name: " + std::string(65, 'a') + ", role: operator }]"), "");
 }
 
 TEST(Roster, RefusesAFileThatLeavesNobodyToTakeOver) {
-  const std::string two = "principals: [{ name: a, role: operator }, { name: b, role: operator }";
+  const std::string two =
+      "trust_names: true\nprincipals: [{ name: a, role: operator }, { name: b, role: operator }";
   const std::string lead = ", { name: lead, role: supervisor }";
   EXPECT_NE(refusal(two + "]\nsuccession: [b]").find("take over from 'b'"), std::string::npos);
   EXPECT_NE(refusal(two + lead + "]\nsuccession: [lead]").find("from 'lead'"), std::string::npos);

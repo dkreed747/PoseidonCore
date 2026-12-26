@@ -57,7 +57,7 @@ sequenceDiagram
 | # | Decision | Why |
 | --- | --- | --- |
 | 15 | One operation, `authority/control`, with one field: who should hold control. Take, pass and give up are the same request. `authority/renew` only says that the holder is there | One handler and one event cover all three. Any request of the holder renews its lease, so most clients never send the other |
-| 16 | Who asks is a name in the request header, looked up in the Core's authority file. Nothing is signed | ADR 0003. Control here stops accidents between honest stations, not an attacker (#56) |
+| 16 | Who asks is a name in the request header, looked up in the Core's authority file, and proven if it has a key there | ADR 0003, rows P1 to P10. At first nothing was signed |
 | 17 | Who may take control and when: `Authority`, a class without a clock or a network. The holder is heard when its request arrives, not when it is answered | The API thread may have been busy for longer than a lease, and that must not cost the holder its control. Nor must a Core that stood still, as a paused container does: it counts the holder as heard when it goes on |
 | 18 | Nobody holds control after boot, and then nobody commands before it takes control | **D** ADR 0003 S1: to command is a deliberate act |
 | 19 | **D** `execution/stop` is never refused. It needs no header: an empty payload stops, and so does one too large or unreadable | There is always a way to stop the mission. The robot itself is stopped at the platform (ADR 0006). One that comes late through other robots: ADR 0020 row 25 |
