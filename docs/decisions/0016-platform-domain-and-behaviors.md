@@ -49,7 +49,11 @@ flowchart LR
 | --- | --- | --- |
 | 14 | The simulator steps inside `send`, to the tick's time. No thread, and no clock but for a target with a `starts`, which reads the wall clock once | Deterministic at any speed |
 | 15 | The simulator's override is a flat battery: stop, surface, disengage | A real reason for the platform to take over, with no test-only side channel |
-| 16 | An area is a center and a radius | Enough for Drift. A polygon waits for a mission that needs one |
+| 16 | An area is a center and a radius | Enough for Drift and for a fence. A polygon waits for a mission that needs one, and is then a type of its own |
+| 16a | A fence is data in a mission: a `marine.GeoCircle` or a `marine.LocalCircle`, and a check that holds on one side of it (#402). What the vehicle does at the edge is the tree's: a `Fallback` turns it round. The types say nothing of a fence, so that a behavior can take the same area | **D** for a fence as data that turns the vehicle round. It replaces a keep-out area added in flight that flies the fallback tree (#164) |
+| 16b | Staying in and keeping out are two checks, `InsideArea` and `OutsideArea`, not one under an `Inverter` | A check fails when nobody reports where the vehicle is. Under an `Inverter` that reads as "outside" |
+| 16c | They come as `Global` and `Local`, as in row 6c. The distance is measured from the area's center | So the edge stays where it is as the vehicle moves. In a flat frame it is up to some 10 m off for a radius of 10 km |
+| 16d | A center left out is refused, in metres too, unlike a `target` (row 6e). `center: {}` is the origin | `{ radius: 40 }` would fence the origin in silence |
 | 17 | No behavior writes on stop or on success | After a success the last setpoints hold for 1 s while a tree flies, and the next node writes within that second. Without one the Io stops the vehicle (ADR 0009, row 6a). The setpoints of a behavior that is stopped end at once (ADR 0009, row 10f) |
 | 18 | A behavior's inputs are checked by its ports: a point in real numbers, a depth of 0 or more, a radius and a speed above zero | No setpoint is built from a NaN, and a typo in a sign does not read as "surface" |
 | 19 | Over the target but not at its depth, MoveToWaypoint commands speed 0 and waits. A vehicle that needs way on circles through the target | Diving is slower than driving, and not every vehicle dives at rest |

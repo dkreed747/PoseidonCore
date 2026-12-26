@@ -1,0 +1,348 @@
+ChangeEvent.control = 5 ControlChanged in event
+ChangeEvent.fault = 3 FaultRaised in event
+ChangeEvent.mission = 4 MissionChanged in event
+ChangeEvent.node_status = 1 NodeStatusChanged in event
+ChangeEventBatch.boot = 1 uint32
+ChangeEventBatch.events = 4 repeated ChangeEvent
+ChangeEventBatch.first_sequence = 3 uint64
+ChangeEventBatch.tick = 2 uint64
+CheckTreeReply.header = 1 ReplyHeader
+CheckTreeRequest on library/check
+CheckTreeRequest reply_max 65600
+CheckTreeRequest request_max 65600
+CheckTreeRequest.file = 2 string
+CheckTreeRequest.header = 1 RequestHeader
+CleanLibraryReply.header = 1 ReplyHeader
+CleanLibraryReply.trees = 2 repeated UnneededTree
+CleanLibraryRequest on library/clean
+CleanLibraryRequest reply_max 16777216
+CleanLibraryRequest request_max 8192
+CleanLibraryRequest.erase = 2 repeated bytes
+CleanLibraryRequest.header = 1 RequestHeader
+ControlChanged.holder = 1 string
+ControlChanged.lease = 3 Lease
+ControlChanged.principal = 2 string
+DeleteTreeReply.deleted = 2 repeated SavedTree
+DeleteTreeReply.header = 1 ReplyHeader
+DeleteTreeRequest on library/delete
+DeleteTreeRequest reply_max 16777216
+DeleteTreeRequest request_max 256
+DeleteTreeRequest.header = 1 RequestHeader
+DeleteTreeRequest.name = 2 string
+EditOp.insert = 2 InsertNode in op
+EditOp.remove = 3 RemoveNode in op
+EditOp.set = 1 SetPort in op
+EditTreeReply.assigned = 5 repeated string
+EditTreeReply.header = 1 ReplyHeader
+EditTreeReply.live = 4 bool
+EditTreeReply.revision = 2 uint32
+EditTreeRequest on tree/edit
+EditTreeRequest reply_max 131072
+EditTreeRequest request_max 1048576
+EditTreeRequest.base_revision = 4 uint32
+EditTreeRequest.header = 1 RequestHeader
+EditTreeRequest.library_id = 2 uint32
+EditTreeRequest.ops = 3 repeated EditOp
+FaultRaised.description = 3 string
+FaultRaised.node = 4 string
+FieldSpec.decimals = 4 optional uint32
+FieldSpec.default_value = 3 Value
+FieldSpec.name = 1 string
+FieldSpec.type = 2 TypeRef
+GetFailureReply.failed_at_ns = 5 sint64
+GetFailureReply.header = 1 ReplyHeader
+GetFailureReply.keys = 6 repeated KeySpec
+GetFailureReply.library_id = 3 uint32
+GetFailureReply.mission = 2 string
+GetFailureReply.revision = 4 uint32
+GetFailureReply.ticks = 7 repeated RecordedTick
+GetFailureRequest on execution/failure
+GetFailureRequest reply_max 16777216
+GetFailureRequest request_max 256
+GetFailureRequest.header = 1 RequestHeader
+GetFailureRequest.last_ticks = 2 uint32
+GetIdentityReply.boot = 8 uint32
+GetIdentityReply.core_version = 5 string
+GetIdentityReply.forge_abi_version = 7 uint32
+GetIdentityReply.header = 1 ReplyHeader
+GetIdentityReply.participant_id = 2 bytes
+GetIdentityReply.participant_name = 3 string
+GetIdentityReply.type_table_hash = 9 fixed64
+GetIdentityRequest on catalog/identity
+GetIdentityRequest reply_max 256
+GetIdentityRequest request_max 256
+GetIdentityRequest.header = 1 RequestHeader
+GetMissionStateReply.arguments = 8 repeated PortValue
+GetMissionStateReply.error = 9 MissionError
+GetMissionStateReply.header = 1 ReplyHeader
+GetMissionStateReply.nodes = 4 repeated NodeStatusChanged
+GetMissionStateReply.nodes_of_fallback = 5 bool
+GetMissionStateReply.outputs = 10 repeated PortValue
+GetMissionStateReply.restart_note = 7 string
+GetMissionStateReply.role = 6 string
+GetMissionStateReply.summary = 2 Summary
+GetMissionStateRequest on execution/state
+GetMissionStateRequest reply_max 8388608
+GetMissionStateRequest request_max 256
+GetMissionStateRequest.header = 1 RequestHeader
+GetSavedTreeReply.file = 2 string
+GetSavedTreeReply.header = 1 ReplyHeader
+GetSavedTreeRequest on library/get
+GetSavedTreeRequest reply_max 1048640
+GetSavedTreeRequest request_max 256
+GetSavedTreeRequest.hash = 2 bytes
+GetSavedTreeRequest.header = 1 RequestHeader
+GetTreeReply.header = 1 ReplyHeader
+GetTreeReply.tree = 2 TreeDefinition
+GetTreeRequest on tree/get
+GetTreeRequest reply_max 8388608
+GetTreeRequest request_max 256
+GetTreeRequest.fallback = 3 bool
+GetTreeRequest.header = 1 RequestHeader
+GetTreeRequest.library_id = 2 uint32
+InsertNode.node = 3 NodeDefinition
+InsertNode.parent = 4 string
+InsertNode.position = 2 uint32
+KeyRole.KEY_ROLE_COMMAND = 2
+KeyRole.KEY_ROLE_MISSION = 3
+KeyRole.KEY_ROLE_PEER = 4
+KeyRole.KEY_ROLE_TELEMETRY = 1
+KeyRole.KEY_ROLE_UNSPECIFIED = 0
+KeySpec.description = 4 string
+KeySpec.max_age_ms = 5 optional uint64
+KeySpec.name = 1 string
+KeySpec.role = 3 KeyRole
+KeySpec.shared = 6 bool
+KeySpec.shared_max_age_ms = 7 optional uint64
+KeySpec.type = 2 TypeRef
+KeyValue.age_ms = 3 optional uint64
+KeyValue.key = 1 string
+KeyValue.value = 2 Value
+Lease.LEASE_HELD = 2
+Lease.LEASE_LAPSED = 3
+Lease.LEASE_UNHELD = 1
+Lease.LEASE_UNSPECIFIED = 0
+ListKeysReply.header = 1 ReplyHeader
+ListKeysReply.keys = 2 repeated KeySpec
+ListKeysRequest on catalog/keys
+ListKeysRequest reply_max 1048576
+ListKeysRequest request_max 256
+ListKeysRequest.header = 1 RequestHeader
+ListNodesReply.header = 1 ReplyHeader
+ListNodesReply.nodes = 2 repeated NodeManifest
+ListNodesRequest on catalog/nodes
+ListNodesRequest reply_max 16777216
+ListNodesRequest request_max 256
+ListNodesRequest.header = 1 RequestHeader
+ListSavedTreesReply.header = 1 ReplyHeader
+ListSavedTreesReply.trees = 2 repeated SavedTree
+ListSavedTreesRequest on library/list
+ListSavedTreesRequest reply_max 16777216
+ListSavedTreesRequest request_max 256
+ListSavedTreesRequest.header = 1 RequestHeader
+ListTypesReply.header = 1 ReplyHeader
+ListTypesReply.type_table_hash = 3 fixed64
+ListTypesReply.types = 2 repeated TypeDescriptor
+ListTypesRequest on catalog/types
+ListTypesRequest reply_max 1048576
+ListTypesRequest request_max 256
+ListTypesRequest.header = 1 RequestHeader
+MissionCause.MISSION_CAUSE_COMMAND = 1
+MissionCause.MISSION_CAUSE_COMPLETED = 2
+MissionCause.MISSION_CAUSE_EDITED = 6
+MissionCause.MISSION_CAUSE_FAILED = 3
+MissionCause.MISSION_CAUSE_FALLBACK = 4
+MissionCause.MISSION_CAUSE_RESTART = 7
+MissionCause.MISSION_CAUSE_UNSPECIFIED = 0
+MissionChanged.cause = 4 MissionCause
+MissionChanged.error = 6 MissionError
+MissionChanged.library_id = 2 uint32
+MissionChanged.outputs = 7 repeated PortValue
+MissionChanged.principal = 5 string
+MissionChanged.revision = 3 uint32
+MissionChanged.state = 1 MissionState
+MissionError.message = 3 string
+MissionError.node = 1 string
+MissionError.type = 2 string
+MissionState.MISSION_STATE_FAILED = 4
+MissionState.MISSION_STATE_IDLE = 1
+MissionState.MISSION_STATE_RUNNING = 2
+MissionState.MISSION_STATE_STOPPED = 5
+MissionState.MISSION_STATE_SUCCEEDED = 3
+MissionState.MISSION_STATE_UNSPECIFIED = 0
+NodeDefinition.children = 4 repeated NodeDefinition
+NodeDefinition.path = 5 string
+NodeDefinition.ports = 3 repeated PortBinding
+NodeDefinition.type = 2 string
+NodeKind.NODE_KIND_ACTION = 4
+NodeKind.NODE_KIND_COMPOSITE = 1
+NodeKind.NODE_KIND_CONDITION = 3
+NodeKind.NODE_KIND_DECORATOR = 2
+NodeKind.NODE_KIND_SUBTREE = 5
+NodeKind.NODE_KIND_UNSPECIFIED = 0
+NodeManifest.description = 4 string
+NodeManifest.kind = 2 NodeKind
+NodeManifest.ports = 5 repeated PortSpec
+NodeManifest.type = 1 string
+NodeStatus.NODE_STATUS_FAILURE = 4
+NodeStatus.NODE_STATUS_IDLE = 1
+NodeStatus.NODE_STATUS_RUNNING = 2
+NodeStatus.NODE_STATUS_SUCCESS = 3
+NodeStatus.NODE_STATUS_UNSPECIFIED = 0
+NodeStatusChanged.node = 3 string
+NodeStatusChanged.status = 2 NodeStatus
+Operation.key = 1 string
+Operation.reply_max = 5 uint32
+Operation.request_max = 2 uint32
+Outcome.OUTCOME_APPLIED = 1
+Outcome.OUTCOME_NO_EFFECT = 2
+Outcome.OUTCOME_REPLACED = 3
+Outcome.OUTCOME_UNSPECIFIED = 0
+PortBinding.key = 3 string in to
+PortBinding.literal = 2 Value in to
+PortBinding.port = 1 string
+PortDirection.PORT_DIRECTION_INPUT = 1
+PortDirection.PORT_DIRECTION_OUTPUT = 2
+PortDirection.PORT_DIRECTION_UNSPECIFIED = 0
+PortSpec.default_key = 9 string in fallback
+PortSpec.default_value = 7 Value in fallback
+PortSpec.description = 8 string
+PortSpec.direction = 2 PortDirection
+PortSpec.name = 1 string
+PortSpec.type = 3 TypeRef
+PortValue.port = 1 string
+PortValue.value = 2 Value
+ReadKeysReply.boot = 2 uint32
+ReadKeysReply.header = 1 ReplyHeader
+ReadKeysReply.tick = 3 uint64
+ReadKeysReply.values = 4 repeated KeyValue
+ReadKeysRequest on blackboard/read
+ReadKeysRequest reply_max 8388608
+ReadKeysRequest request_max 8192
+ReadKeysRequest.header = 1 RequestHeader
+ReadKeysRequest.keys = 2 repeated string
+RecordedChange.fault = 3 FaultRaised in change
+RecordedChange.node = 2 NodeStatusChanged in change
+RecordedChange.value = 1 KeyValue in change
+RecordedTick.before_failure_ms = 1 uint64
+RecordedTick.changes = 3 repeated RecordedChange
+RecordedTick.root = 2 NodeDefinition
+RecordedTick.visited = 4 optional bytes
+RemoveNode.node = 2 string
+RenewControlReply.header = 1 ReplyHeader
+RenewControlReply.holder = 2 string
+RenewControlReply.lease_ms = 3 uint32
+RenewControlRequest on authority/renew
+RenewControlRequest reply_max 512
+RenewControlRequest request_max 256
+RenewControlRequest.header = 1 RequestHeader
+ReplyHeader.code = 1 ResultCode
+ReplyHeader.message = 2 string
+RequestHeader.principal = 4 string
+RequestHeader.request_id = 2 bytes
+ResultCode.RESULT_CODE_ALREADY_EXISTS = 3
+ResultCode.RESULT_CODE_BUSY = 6
+ResultCode.RESULT_CODE_INTERNAL = 10
+ResultCode.RESULT_CODE_INVALID_ARGUMENT = 1
+ResultCode.RESULT_CODE_NOT_FOUND = 2
+ResultCode.RESULT_CODE_NOT_WRITABLE = 7
+ResultCode.RESULT_CODE_OK = 0
+ResultCode.RESULT_CODE_PERMISSION_DENIED = 11
+ResultCode.RESULT_CODE_PROPOSAL_PENDING = 12
+ResultCode.RESULT_CODE_STALE_REVISION = 4
+ResultCode.RESULT_CODE_STOPPED = 13
+ResultCode.RESULT_CODE_UNSUPPORTED = 9
+ResultCode.RESULT_CODE_VALIDATION_FAILED = 5
+ResultCode.RESULT_CODE_WRONG_KIND = 8
+SaveTreeReply.header = 1 ReplyHeader
+SaveTreeReply.tree = 2 SavedTree
+SaveTreeRequest on library/save
+SaveTreeRequest reply_max 65600
+SaveTreeRequest request_max 65600
+SaveTreeRequest.file = 2 string
+SaveTreeRequest.header = 1 RequestHeader
+SavedTree.by_hand = 8 bool
+SavedTree.hash = 6 bytes
+SavedTree.kind = 3 TreeKind
+SavedTree.library_id = 1 uint32
+SavedTree.name = 2 string
+SavedTree.newest = 7 bool
+SavedTree.revision = 4 uint32
+SetControlReply.header = 1 ReplyHeader
+SetControlReply.holder = 2 string
+SetControlReply.lease_ms = 3 uint32
+SetControlRequest on authority/control
+SetControlRequest reply_max 512
+SetControlRequest request_max 256
+SetControlRequest.header = 1 RequestHeader
+SetControlRequest.holder = 2 string
+SetPort.binding = 2 PortBinding
+SetPort.node = 3 string
+StartMissionReply.active_library_id = 4 uint32
+StartMissionReply.header = 1 ReplyHeader
+StartMissionReply.outcome = 2 Outcome
+StartMissionReply.revision = 3 uint32
+StartMissionRequest on execution/start
+StartMissionRequest reply_max 65600
+StartMissionRequest request_max 65600
+StartMissionRequest.arguments = 3 repeated PortValue
+StartMissionRequest.header = 1 RequestHeader
+StartMissionRequest.library_id = 2 uint32
+StopMissionReply.header = 1 ReplyHeader
+StopMissionReply.outcome = 2 Outcome
+StopMissionRequest on execution/stop
+StopMissionRequest reply_max 256
+StopMissionRequest request_max 256
+StopMissionRequest.header = 1 RequestHeader
+Summary.active_node = 9 string
+Summary.boot = 1 uint32
+Summary.fallback_active = 4 bool
+Summary.fault_count = 8 uint32
+Summary.holder = 10 string
+Summary.latest_sequence = 2 uint64
+Summary.lease = 11 Lease
+Summary.library_id = 5 uint32
+Summary.revision = 6 uint32
+Summary.state = 3 MissionState
+TreeDefinition.interface = 6 repeated PortSpec
+TreeDefinition.library_id = 3 uint32
+TreeDefinition.name = 1 string
+TreeDefinition.revision = 4 uint32
+TreeDefinition.root = 8 NodeDefinition
+TreeKind.TREE_KIND_MISSION = 1
+TreeKind.TREE_KIND_SUBTREE = 2
+TreeKind.TREE_KIND_UNSPECIFIED = 0
+TypeDescriptor.fields = 4 repeated FieldSpec
+TypeDescriptor.hash = 5 fixed64
+TypeDescriptor.kind = 2 TypeKind
+TypeDescriptor.labels = 3 repeated string
+TypeDescriptor.name = 1 string
+TypeKind.TYPE_KIND_BOOL = 1
+TypeKind.TYPE_KIND_DURATION = 6
+TypeKind.TYPE_KIND_ENUM = 5
+TypeKind.TYPE_KIND_FLOAT = 3
+TypeKind.TYPE_KIND_ID = 7
+TypeKind.TYPE_KIND_INTEGER = 2
+TypeKind.TYPE_KIND_LIST = 9
+TypeKind.TYPE_KIND_OPTIONAL = 10
+TypeKind.TYPE_KIND_STRING = 4
+TypeKind.TYPE_KIND_STRUCT = 14
+TypeKind.TYPE_KIND_TIME = 8
+TypeKind.TYPE_KIND_UNSPECIFIED = 0
+TypeRef.element = 3 TypeRef
+TypeRef.kind = 1 TypeKind
+TypeRef.name = 2 string
+UnneededTree.hash = 2 bytes
+UnneededTree.name = 1 string
+UnneededTree.size = 3 uint64
+Value.bool_value = 1 bool in kind
+Value.duration_ns = 6 sint64 in kind
+Value.enum_value = 5 uint32 in kind
+Value.float_value = 3 double in kind
+Value.id_value = 7 bytes in kind
+Value.int_value = 2 sint64 in kind
+Value.list_value = 9 ValueList in kind
+Value.string_value = 4 string in kind
+Value.struct_value = 10 ValueList in kind
+Value.time_ns = 8 sint64 in kind
+ValueList.items = 1 repeated Value
