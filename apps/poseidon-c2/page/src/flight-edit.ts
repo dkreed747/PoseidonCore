@@ -20,8 +20,8 @@ import type { Types } from "./value";
 const sendForMs = 30_000;
 const againAfterMs = 1000;
 
-type Seen = { isFlying: boolean; tree?: TreeDefinition; types: Types; running: number; boot?: number; heardAt?: Date };
-export type Flight = Around & Seen;
+type Heard = { boot: number | undefined; heardAt: Date | undefined };
+export type Flight = Around & Heard & { isFlying: boolean; tree?: TreeDefinition; types: Types; running: number };
 type Base = { tree: TreeDefinition; root: DraftNode; lastId: number; left?: TreeDefinition };
 type Request = { base: Base; draft: Draft; ops: EditOp[]; requestId: Uint8Array; boot?: number };
 type Sent = Request & { revision?: number; live?: boolean; at?: Date };
@@ -111,8 +111,8 @@ export class FlightEdit extends Editor<Flight> {
     return this.during("send", () => [this.draft, this.base, this.around().control], async () => {
       const isAgain = mayBeOurs || (this.isLost && this.sent!.base === base && this.sent!.draft === draft);
       const { types, boot } = this.around();
-      const ops = toOps(this.changes, { manifests: this.manifests, types });
-      const sent = isAgain ? this.sent! : { base, draft, ops, requestId: newId(), boot };
+      const opsNow = () => toOps(this.changes, { manifests: this.manifests, types });
+      const sent = isAgain ? this.sent! : { base, draft, ops: opsNow(), requestId: newId(), boot };
       const { revision, live } = await this.sendUntilAnswered(sent, mayBeOurs);
       this.sent = { ...sent, revision, live, at: new Date() };
       this.base = { ...base, tree: { ...base.tree, revision }, root: sent.draft.root!, left: base.tree };

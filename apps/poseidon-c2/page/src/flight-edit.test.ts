@@ -81,8 +81,10 @@ beforeEach(async () => {
     tree: flies(1, [["2", 1.5], ["3", 1.5]]),
     types: new Map(),
     running: 2,
+    boot: 7,
+    heardAt: undefined,
   };
-  edit = new FlightEdit("some-id", () => ({ heardAt: new Date(), ...around }), () => {});
+  edit = new FlightEdit("some-id", () => ({ ...around, heardAt: around.heardAt ?? new Date() }), () => {});
   edit.learn(
     new Map([
       ["Sequence", create(NodeManifestSchema, { type: "Sequence", kind: NodeKind.COMPOSITE })],
@@ -275,7 +277,7 @@ test("an edit whose answer was lost is asked for once the mission has moved on, 
   const sending = edit.send();
   await settle(31_000);
   await sending;
-  edit.setPort(3, "speed", "3");
+  edit.setPort(3, "speed", "{ a");
   nowFlies(flies(2, [["2", 2], ["3", 1.5]]));
   expect(edit.changesOfOthers).toEqual([]);
   answers["tree/edit"] = taken(2);
@@ -290,7 +292,7 @@ test("an edit is sent again only once the robot is heard, and to no Core that st
   answers["tree/edit"] = noAnswer;
   edit.setPort(2, "speed", "2");
   await settle();
-  around = { ...around, boot: 7, heardAt: new Date(1) };
+  around = { ...around, heardAt: new Date(1) };
   const sending = edit.send();
   await settle(5000);
   expect(sent()).toHaveLength(1);
