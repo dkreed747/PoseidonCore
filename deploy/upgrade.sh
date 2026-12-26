@@ -21,7 +21,7 @@ END
 done
 older() { docker compose -p upgrade -f "$work/older/deploy/compose.yaml" -f "$work/older.yaml" "$@"; }
 newer() { docker compose -p upgrade -f deploy/compose.yaml -f "$work/newer.yaml" "$@"; }
-trap 'newer down --volumes; rm -rf "$work"' EXIT
+trap 'newer logs --tail 20 poseidon-core; newer down --volumes; rm -rf "$work"' EXIT
 until_says() {
   text=$1
   shift
@@ -44,14 +44,15 @@ sed 's/speed: 1.5/speed: 1/' "$work/older/demo/guide/first.yaml" |
 older run --rm -T poseidon save /dev/stdin < "$work/older/demo/mission.yaml"
 older run --rm -T poseidon trees --all > "$work/trees.older"
 older run --rm -T poseidon start demo
-older run --rm -T poseidon set demo 5 'target={north: 30, east: 20}'
-sleep 3
+older run --rm -T poseidon set demo 5 'target={north: 5, east: 0}'
+until_says 'behavior is node 6/3' older run --rm -T poseidon state
 older kill poseidon-core
 
 newer up --no-build --detach poseidon-core
 until_says "it went on where it was" newer run --rm -T poseidon state
+grep -F "behavior is node 6/3" "$work/said"
 newer run --rm -T poseidon tree demo > "$work/demo.newer"
-grep -F 'target={north: 30.0, east: 20.0}' "$work/demo.newer"
+grep -F 'target={north: 5.0, east: 0.0}' "$work/demo.newer"
 newer run --rm -T poseidon trees --all > "$work/trees.newer"
 hashes() { grep -oE '[A-Za-z]+@[0-9a-f]+' "$1" | sort -u; }
 hashes "$work/trees.older" > "$work/hashes"
@@ -61,7 +62,8 @@ hashes "$work/trees.newer" | diff "$work/hashes" -
 older run --rm -T poseidon stop
 older run --rm -T poseidon take
 older run --rm -T poseidon keys | grep '^telemetry'
-older run --rm -T poseidon start first --watch
+older run --rm -T poseidon start first --watch > "$work/watched"
+grep -F 'mission first succeeded' "$work/watched"
 newer run --rm -T poseidon state | grep '^first succeeded'
 
 older down
