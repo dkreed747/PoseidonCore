@@ -1,6 +1,6 @@
 import { create } from "@bufbuild/protobuf";
 import { expect, test } from "vitest";
-import { add, brokenPorts, type Draft, type DraftNode, emptyDraft, move, remove, setPort, toFile } from "./draft";
+import { add, brokenPorts, type Draft, type DraftNode, move, newDraft, remove, setPort, toFile } from "./draft";
 import { NodeKind, NodeManifestSchema, PortDirection, TypeKind } from "./generated/poseidon/triton/v1/triton_pb";
 
 const { COMPOSITE, DECORATOR, ACTION } = NodeKind;
@@ -27,6 +27,7 @@ const shape = ({ root }: Draft) => (root ? words(root) : "");
 const put = (draft: Draft, type: string, at = 0, where: "before" | "inside" | "after" = "inside") =>
   add(draft, type, { at, where }, manifests);
 
+const emptyDraft = newDraft();
 const one = put(emptyDraft, "Fly");
 const three = put(put(put(emptyDraft, "Sequence"), "Fly", 1), "Find", 1);
 

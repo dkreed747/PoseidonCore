@@ -23,12 +23,20 @@ export type Draft = {
   declared: ReadonlyMap<string, string>;
   undeclared: ReadonlySet<string>;
   from?: SavedTree;
-  newestThen?: SavedTree;
+  seen: Map<string, SavedTree | undefined>;
 };
 export type Where = "before" | "inside" | "after";
 type Place = { at: number; where: Where };
 
-export const emptyDraft: Draft = { name: "mission", lastId: 0, kept: "", ownPorts: new Map(), declared: new Map(), undeclared: new Set() };
+export const newDraft = (): Draft => ({
+  name: "mission",
+  lastId: 0,
+  kept: "",
+  ownPorts: new Map(),
+  declared: new Map(),
+  undeclared: new Set(),
+  seen: new Map(),
+});
 
 export function find(node: DraftNode | undefined, id: number): DraftNode | undefined {
   if (!node || node.id === id) return node;

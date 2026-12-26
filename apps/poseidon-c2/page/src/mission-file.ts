@@ -69,6 +69,7 @@ export function fromFile(file: string): Draft {
       .join("\n"),
     ownPorts,
     declared,
+    seen: new Map(),
     undeclared: new Set(named.filter((key) => !declared.has(key) && !ownPorts.has(key))),
   };
 }

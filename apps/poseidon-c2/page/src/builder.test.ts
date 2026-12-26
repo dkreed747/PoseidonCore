@@ -533,3 +533,37 @@ test("a draft comes from what it was last saved as, also under another name", as
   expect(builder.isChanged).toBe(true);
   expect(builder.comesFrom?.hash[0]).toBe(4);
 });
+
+test("a new mission is not saved over the one before it without a word, and that one still is after an undo", async () => {
+  await builder.save();
+  builder.setPort(1, "to", "5");
+  builder.startOver();
+  builder.place({ type: "Fly" });
+  expect(builder.comesFrom).toBeUndefined();
+  expect(await builder.save()).toBe(false);
+  expect(builder.trouble).toContain("another mission@040404");
+  builder.undo();
+  builder.undo();
+  expect(await builder.save()).toBe(true);
+});
+
+test("a list that is closed while a mission opens still counts as what was seen", async () => {
+  const seen = savedTree("patrol", 7);
+  library = [seen];
+  await builder.browse();
+  library = [savedTree("patrol", 8), savedTree("patrol", 7, { newest: false })];
+  const opening = builder.open(seen);
+  builder.closeLibrary();
+  await opening;
+  expect(await builder.save()).toBe(false);
+  expect(builder.trouble).toContain("another patrol@080808");
+});
+
+test("a save that keeps the edits of what flies was confirmed", async () => {
+  answers["library/save"] = reply(SaveTreeReplySchema, { tree: savedTree("mission", 4, { revision: 2 }) });
+  await builder.save();
+  library = [savedTree("mission", 5)];
+  await builder.save();
+  expect(builder.trouble).toContain("another mission@050505");
+  expect(builder.trouble).not.toContain("last save");
+});

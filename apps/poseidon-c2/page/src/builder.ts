@@ -1,4 +1,4 @@
-import { add, brokenPorts, type Draft, emptyDraft, find, move, nextId, ownKeys, remove, setPort, toFile, type Where } from "./draft";
+import { add, brokenPorts, type Draft, find, move, newDraft, nextId, ownKeys, remove, setPort, toFile, type Where } from "./draft";
 import {
   CheckTreeReplySchema,
   CheckTreeRequestSchema,
@@ -52,7 +52,7 @@ function refusalsIn({ message }: Refused, file: string) {
 }
 
 export class Builder {
-  draft = emptyDraft;
+  draft = newDraft();
   manifests: Manifests = new Map();
   focus = { id: 0 };
   refusals: string[] = [];
@@ -62,7 +62,6 @@ export class Builder {
   base?: { draft: Draft; tree: SavedTree; canStart: boolean };
   library?: SavedTree[];
 
-  private known = new Map<string, SavedTree | undefined>();
   private unknown?: { newest?: SavedTree };
   private saveWasLost = false;
 
@@ -88,7 +87,7 @@ export class Builder {
 
   get comesFrom() {
     const { base, draft } = this;
-    return base?.draft.from === draft.from ? base?.tree : draft.from;
+    return base?.draft.seen === draft.seen ? base?.tree : draft.from;
   }
 
   get isChanged() {
@@ -97,15 +96,11 @@ export class Builder {
 
   get hasReplaced() {
     const before = this.past.at(-1);
-    return !!before?.root && (before.from !== this.draft.from || this.draft === emptyDraft);
+    return !!before?.root && before.seen !== this.draft.seen;
   }
 
   get canSaveAllTheSame() {
     return !!this.unknown && !!this.trouble;
-  }
-
-  private newestKnown({ name, from, newestThen }: Draft) {
-    return this.known.has(name) ? this.known.get(name) : from?.name === name ? newestThen : undefined;
   }
 
   get canUndo() {
@@ -142,7 +137,7 @@ export class Builder {
     this.drawn();
   };
 
-  readonly startOver = () => this.change(emptyDraft);
+  readonly startOver = () => this.change(newDraft());
 
   readonly rename = (name: string) => this.change({ ...this.draft, name }, "name");
 
@@ -183,22 +178,21 @@ export class Builder {
 
   readonly open = ({ name, hash }: SavedTree) =>
     this.during("open", () => [this.library], async () => {
+      const shown = this.library;
       const { file } = await ask(this.robot, GetSavedTreeRequestSchema, GetSavedTreeReplySchema, { hash });
       const opened = readable(name, file);
       const trees = await this.readLibrary();
       const from = trees.find((tree) => tree.name === name && tree.hash.join() === hash.join());
       if (!from) throw new Error(`${name} was deleted on the robot`);
-      const newestThen = newestOf(this.library ?? trees, name);
-      if (!isSame(newestThen, this.known.get(name))) this.known.delete(name);
       this.library = undefined;
-      const draft = { ...opened, from, newestThen };
+      const draft = { ...opened, from, seen: new Map([[name, newestOf(shown ?? trees, name)]]) };
       this.focus = { id: opened.root!.id };
       this.change(draft);
       this.base = { draft, tree: from, canStart: from.newest && from.revision === 1 };
     });
 
   readonly saveAllTheSame = () => {
-    if (this.unknown) this.known.set(this.draft.name, this.unknown.newest);
+    if (this.unknown) this.draft.seen.set(this.draft.name, this.unknown.newest);
     return this.save();
   };
 
@@ -207,24 +201,24 @@ export class Builder {
     const file = toFile(draft, this.manifests, this.around().keys);
     return this.during("save", () => [this.draft, this.around().control], async () => {
       const newest = newestOf(await this.readLibrary(), draft.name);
-      if (!isKept(newest, this.newestKnown(draft))) {
+      if (!isKept(newest, draft.seen.get(draft.name))) {
         this.unknown = { newest };
         throw new Error(`Not saved yet. ${this.whyNotYet(draft, newest)}`);
       }
       try {
         const { tree } = await ask(this.robot, SaveTreeRequestSchema, SaveTreeReplySchema, { file });
         if (tree) this.base = { draft, tree, canStart: tree.revision <= 1 };
-        this.known.set(draft.name, tree);
+        draft.seen.set(draft.name, tree);
         this.saveWasLost = false;
-        if (tree && tree.revision > 1) {
-          throw new Error(`${tree.name} is saved, but the robot keeps the edits of it that fly now, and a start would fly them. Stop it and save again to start this draft`);
-        }
       } catch (error) {
         const code = error instanceof Refused ? error.code : undefined;
         this.saveWasLost ||= code === undefined || code === ResultCode.NOT_WRITABLE;
         if (!(error instanceof Refused) || code !== ResultCode.VALIDATION_FAILED) throw error;
         if (draft === this.draft) this.refusals = refusalsIn(error, file);
         throw new Error("The robot refuses to save it");
+      }
+      if (this.base?.draft === draft && !this.base.canStart) {
+        throw new Error(`${draft.name} is saved, but the robot keeps the edits of it that fly now, and a start would fly them. Stop it and save again to start this draft`);
       }
     });
   };
@@ -250,7 +244,7 @@ export class Builder {
   private whyNotYet(draft: Draft, newest?: SavedTree) {
     const { name } = draft;
     if (!newest) return `${name} was deleted on the robot. A save brings the name back.`;
-    if (this.newestKnown(draft)?.hash.join() === newest.hash.join()) {
+    if (draft.seen.get(name)?.hash.join() === newest.hash.join()) {
       return `The robot has edits of ${name} that are not in this draft. After a save it starts this draft, without them.`;
     }
     const lost = this.saveWasLost ? " It may be your last save, which the robot did not confirm." : "";
