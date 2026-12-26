@@ -43,7 +43,7 @@ To save, fly, change and stop a mission from the command line: :doc:`guide/opera
 
 To look something up: the reference of :doc:`Forge <forge/nodes>` and of the :doc:`API <client/reference>`.
 
-Before you build on it: :doc:`what stays the same <promises>` in newer versions.
+Before you build on it: :doc:`what stays the same <promises>` from version 1.0.0 on.
 
 .. toctree::
    :hidden:
