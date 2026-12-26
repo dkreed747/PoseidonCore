@@ -462,6 +462,7 @@ test("a mission that flies with edits is saved, and does not start until they ar
   answers["library/save"] = reply(SaveTreeReplySchema, { tree: savedTree("patrol", 7, { revision: 2 }) });
   expect(await builder.save()).toBe(false);
   expect(builder.trouble).toContain("patrol is saved, but the robot keeps the edits of it that fly now");
+  expect(builder.isSaved).toBe(false);
   expect(builder.canSaveAllTheSame).toBe(false);
   expect(await builder.start()).toBe(false);
   answers["library/save"] = reply(SaveTreeReplySchema, { tree: savedTree("patrol", 7) });

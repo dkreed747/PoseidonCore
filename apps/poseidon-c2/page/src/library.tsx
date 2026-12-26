@@ -16,6 +16,12 @@ export const treeWords = (tree: SavedTree) =>
     .map((words) => `, ${words}`)
     .join("");
 
+export function namesWith(trees: SavedTree[], wanted: string) {
+  const found = trees.filter(({ name }) => name.toLowerCase().includes(wanted.toLowerCase()));
+  const byName = [...Map.groupBy(found, ({ name }) => name)];
+  return byName.sort(([, [a]], [, [b]]) => Number(isSubtree(a!)) - Number(isSubtree(b!)));
+}
+
 const Choices = ({ builder, trees }: { builder: Builder; trees: SavedTree[] }) =>
   trees.map((tree) => (
     <button key={tree.libraryId} disabled={!tree.hash.length || !!builder.busyWith} onClick={() => void builder.open(tree)}>
@@ -27,9 +33,7 @@ const Choices = ({ builder, trees }: { builder: Builder; trees: SavedTree[] }) =
 export function Library({ builder, trees }: { builder: Builder; trees: SavedTree[] }) {
   const [wanted, setWanted] = useState("");
   useEffect(() => () => document.getElementById("open-saved")?.focus(), []);
-  const found = trees.filter(({ name }) => name.toLowerCase().includes(wanted.toLowerCase()));
-  const groups = [...Map.groupBy(found, ({ name }) => name)];
-  const missionsFirst = groups.sort(([, [a]], [, [b]]) => Number(isSubtree(a!)) - Number(isSubtree(b!)));
+  const found = namesWith(trees, wanted);
   return (
     <section
       className="library"
@@ -45,7 +49,7 @@ export function Library({ builder, trees }: { builder: Builder; trees: SavedTree
         onChange={({ target }) => setWanted(target.value)}
       />
       {!found.length && <p>{trees.length ? "Nothing saved has that name." : "Nothing is saved on the robot."}</p>}
-      {missionsFirst.map(([name, ofName]) => {
+      {found.map(([name, ofName]) => {
         const older = ofName.filter(({ newest }) => !newest);
         return (
           <div key={name}>
