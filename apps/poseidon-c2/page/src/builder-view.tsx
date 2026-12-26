@@ -26,7 +26,7 @@ const drag = (piece: Piece) => (event: DragEvent) => {
 const isPiece = ({ dataTransfer }: DragEvent) => dataTransfer.types.includes(pieceFormat);
 const dropped = ({ dataTransfer }: DragEvent): Piece => JSON.parse(dataTransfer.getData(pieceFormat));
 
-function whereOn({ currentTarget, clientX, clientY }: DragEvent): Where {
+export function whereOn({ currentTarget, clientX, clientY }: Pick<DragEvent, "currentTarget" | "clientX" | "clientY">): Where {
   const { left, top, width, height } = currentTarget.getBoundingClientRect();
   const part = treeDirection.get() === "horizontal" ? (clientY - top) / height : (clientX - left) / width;
   if (part < 0.3) return "before";

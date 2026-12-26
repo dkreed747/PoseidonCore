@@ -93,7 +93,7 @@ function LiveTree({ robot }: { robot: Robot }) {
   const running = runningLeaves(tree.root, robot.statuses);
   const words = robot.silent ? "Ran when last heard:" : "Running now:";
   return (
-    <section className={robot.silent || robot.trouble ? "tree old" : "tree"}>
+    <section className={robot.silent ? "tree old silent" : robot.trouble ? "tree old" : "tree"}>
       <h3>
         {live.isFallback ? `The fallback tree, ${tree.name}` : `The mission tree, ${tree.name}`}
         {wasEdited && ", edited after it ended: this is how it is now, without its results"}
@@ -110,7 +110,7 @@ function LiveTree({ robot }: { robot: Robot }) {
         />
       </Drawn>
       <p className="legend">
-        Yellow and turning: {robot.silent ? "ran when last heard" : "runs now"}. Green and red are how a node last ended, which
+        Yellow: {robot.silent ? "ran when last heard" : "runs now"}. Green and red are how a node last ended, which
         may be long ago. Idle was stopped before it ended, and a node without a word was not asked yet.
       </p>
     </section>

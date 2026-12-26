@@ -99,7 +99,7 @@
   --word: var(--red);
 }
 .card.composite {
-  --fill: var(--edge);
+  --fill: var(--composite);
   --word: #fff;
   color: #fff;
 }
@@ -132,15 +132,20 @@
 .shape .turning {
   display: none;
 }
-.running .outline {
-  opacity: 0.4;
-}
-.running .turning {
-  display: inline;
-  stroke-width: 4;
-  stroke-linecap: round;
-  stroke-dasharray: 30 70;
-  animation: around 1.8s linear infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .tree:not(.silent) .running .outline {
+    opacity: 0.4;
+  }
+  .tree:not(.silent) .running .turning {
+    display: inline;
+    stroke-width: 4;
+    stroke-linecap: round;
+    stroke-dasharray: 30 70;
+    animation: around 1.8s linear infinite;
+  }
+  .tree:not(.silent) .react-flow__edge-path.running {
+    animation: flow 0.7s linear infinite;
+  }
 }
 @keyframes around {
   to {
@@ -210,7 +215,6 @@
   stroke: var(--yellow);
   stroke-width: 2.5;
   stroke-dasharray: 6 5;
-  animation: flow 0.7s linear infinite;
 }
 .tree .react-flow__edge-path.success {
   stroke: var(--green);
@@ -221,17 +225,6 @@
 @keyframes flow {
   to {
     stroke-dashoffset: -11;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .tree .react-flow__edge-path.running {
-    animation: none;
-  }
-  .running .turning {
-    display: none;
-  }
-  .running .outline {
-    opacity: 1;
   }
 }
 .tree .react-flow__controls {

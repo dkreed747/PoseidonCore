@@ -84,9 +84,9 @@ const edgeTypes = { line: LineView };
 
 type Focus = { id: number };
 type Cards = { card: ComponentType<NodeProps<Card>> };
-type Shape = Pick<Tree, "manifests" | "types"> & { direction: Direction; cards: Cards; placed: Placed[]; wasMoved: RefObject<boolean> };
+type DrawingProps = Pick<Tree, "manifests" | "types"> & { direction: Direction; cards: Cards; placed: Placed[]; wasMoved: RefObject<boolean> };
 
-const Drawing = memo(({ placed, direction, manifests, types, wasMoved, cards }: Shape) => {
+const Drawing = memo(({ placed, direction, manifests, types, wasMoved, cards }: DrawingProps) => {
   const nodes = useMemo(
     () =>
       placed.map((one): Card => {
@@ -151,7 +151,7 @@ export function runningLeaves(root: NodeDefinition, statuses: Statuses): NodeDef
   return root.children.flatMap((child) => runningLeaves(child, statuses));
 }
 
-function useView(placed: Placed[], running?: string, focus?: Focus) {
+function useView(placed: Placed[], direction: Direction, running?: string, focus?: Focus) {
   const { getViewport, setViewport, viewportInitialized } = useReactFlow();
   const width = useViewportStore((view) => view.width);
   const height = useViewportStore((view) => view.height);
@@ -159,14 +159,17 @@ function useView(placed: Placed[], running?: string, focus?: Focus) {
   const wasSet = useRef(false);
   const last = useRef("");
   const lastFocus = useRef(focus);
+  const lastDirection = useRef(direction);
   useEffect(() => {
     if (focus !== lastFocus.current) wasMoved.current = false;
+    if (direction !== lastDirection.current) wasMoved.current = wasSet.current = false;
     lastFocus.current = focus;
+    lastDirection.current = direction;
     last.current = running ?? last.current;
     if (!viewportInitialized || !width || !height || wasMoved.current) return;
     void setViewport(nextView(placed, last.current, { width, height }, wasSet.current ? getViewport() : undefined));
     wasSet.current = true;
-  }, [placed, running, focus, width, height, viewportInitialized, getViewport, setViewport]);
+  }, [placed, direction, running, focus, width, height, viewportInitialized, getViewport, setViewport]);
   const goTo = (path: string) => {
     wasMoved.current = false;
     void setViewport(centered(placed.find(({ node }) => node.path === path)!, { width, height }));
@@ -204,7 +207,7 @@ function TreeWithView(tree: View) {
   const { root, statuses, reached, manifests, types, marked, words, cards = plainCards, focus } = tree;
   const direction = useSetting(treeDirection);
   const placed = useMemo(() => place(root, direction), [root, direction]);
-  const { wasMoved, goTo } = useView(placed, focus ? String(focus.id) : marked[0]?.path, focus);
+  const { wasMoved, goTo } = useView(placed, direction, focus ? String(focus.id) : marked[0]?.path, focus);
   return (
     <StatusContext value={statuses}>
       <div className="tree-head">

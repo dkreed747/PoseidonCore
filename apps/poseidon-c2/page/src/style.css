@@ -15,6 +15,7 @@
   --sequence: light-dark(#2f6fde, #3a74dd);
   --fallback: light-dark(#8a48d6, #8b51d6);
   --parallel: light-dark(#0b8276, #0f7f75);
+  --composite: #56646f;
   --green: light-dark(#1f7a43, #6fd296);
   --red: light-dark(#c4283a, #ff5f69);
   --red-wash: light-dark(#fdebec, #3d1c22);

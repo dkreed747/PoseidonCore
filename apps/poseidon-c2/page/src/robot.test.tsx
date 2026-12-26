@@ -304,11 +304,11 @@ test("a robot that has no failure says so", async () => {
   expect(shown()).toContain(message);
 });
 
-test("the tree of a silent robot is grey", () => {
+test("the tree of a silent robot is grey and stands still", () => {
   const classes = () => renderToStaticMarkup(<Panel robot={robot} connected />).match(/class="(tree[^"]*)"/)?.[1];
   expect(classes()).toBe("tree");
   vi.advanceTimersByTime(4000);
-  expect(classes()).toBe("tree old");
+  expect(classes()).toBe("tree old silent");
   expect(shown()).toContain("ran when last heard");
 });
 
