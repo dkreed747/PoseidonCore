@@ -26,6 +26,7 @@
 
 #include "poseidon/core/api/call.hpp"
 #include "poseidon/core/api/catalog.hpp"
+#include "poseidon/core/api/commands.hpp"
 #include "poseidon/core/api/exchange.hpp"
 #include "poseidon/core/api/failure.hpp"
 #include "poseidon/core/api/flight.hpp"
@@ -183,7 +184,7 @@ struct ApiSide {
         session{&network} {
     declare_stop();
     declare_identity();
-    command(&ApiSide::control, From::Anyone, Exchange::Turn::First);
+    command<From::Anyone>(&ApiSide::control, Exchange::Turn::First);
     read<msg::RenewControlRequest, msg::RenewControlReply>(*this, &ApiSide::renew);
     read<msg::ListNodesRequest, msg::ListNodesReply>(*catalog, &api::Catalog::nodes);
     read<msg::ListTypesRequest, msg::ListTypesReply>(*catalog, &api::Catalog::types);
@@ -316,7 +317,7 @@ struct ApiSide {
   Authority::Time caught_up() {
     const Authority::Time now = std::chrono::steady_clock::now();
     authority.heard(authority.holder(), exchange->heard(authority.holder()));
-    authority.stopped(exchange->stopped());
+    authority.alone_from(exchange->alone_from());
     return now;
   }
 
@@ -343,11 +344,12 @@ struct ApiSide {
   }
 
   enum class From : std::uint8_t { Anyone, Holder };
-  template <class Request, class Reply>
+  template <From from = From::Holder, class Request, class Reply>
   void command(std::optional<Step<Reply>> (ApiSide::*handle)(const Request&, Reply&),
-               From from = From::Holder, Exchange::Turn turn = Exchange::Turn::Command) {
+               Exchange::Turn turn = Exchange::Turn::Command) {
+    static_assert(api::NeedControl::kHas<Request> == (from == From::Holder));
     declare<Request, Reply>(
-        turn, [this, handle, from](api::Call<Request, Reply> call, std::uint64_t stops) {
+        turn, [this, handle](api::Call<Request, Reply> call, std::uint64_t stops) {
           if (!has_id(call)) {
             return;
           }
@@ -358,7 +360,7 @@ struct ApiSide {
             call.send();
             return;
           }
-          if (from == From::Holder) {
+          if constexpr (from == From::Holder) {
             const std::string why = authority.refused(principal, caught_up(), call.label().key());
             if (!why.empty()) {
               call.refuse(msg::RESULT_CODE_PERMISSION_DENIED, why);
@@ -461,7 +463,8 @@ struct ApiSide {
 
   std::optional<Step<msg::SaveTreeReply>> save(const msg::SaveTreeRequest& request,
                                                msg::SaveTreeReply& reply) {
-    trees.save(request, reply, api::running(exchange->snapshot()->summary()));
+    trees.save(request, reply, api::running(exchange->snapshot()->summary()),
+               authority.refused(request.header().principal(), caught_up(), "tree/edit"));
     return std::nullopt;
   }
 

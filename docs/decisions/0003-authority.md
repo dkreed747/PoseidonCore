@@ -58,9 +58,10 @@ principals:
 | P1 | What a right is given for | **D** One operation of the API and one name, as in a fine-grained access token. A role stays what it was: who may hold control | A fourth role between observer and operator, which fits one program and no other |
 | P2 | `act` | The operation is taken from that name whoever holds control. Any role can have it, so an operator can save while another flies | Only for observers |
 | P3 | Nobody is there to say yes | **D** `act_alone` lists what the name may do then. Empty unless the operators agree on it beforehand | Nothing happens without a yes, or everything it may propose |
-| P4 | When nobody is in control | After `alone_after_seconds` without a word from who held control, without a stop from anyone, and since the Core started. The file has to say it, no shorter than the lease | The lease alone: ten seconds of a poor link, and the agent would take over |
+| P4 | When nobody is in control | After `alone_after_seconds` without a word from who held control, without a stop from anyone, and since the Core started or last stood still. The file has to say it, longer than the lease | The lease alone: ten seconds of a poor link, and the agent would take over |
 | P5 | A stop while nobody holds control | It starts the wait again. Tried without: an agent with `execution/start` started a mission again right after a bystander had stopped it | The stop counts for the mission only |
-| P6 | What has no right to give | Reading and stopping, which are everyone's, and control itself, which is the role's | A right to `authority/control`, a second way to say `operator` |
+| P6 | A save that would drop edits of a mission, ADR 0005 row 19 | It needs the right to `tree/edit` too, or control. Tried without: a program with `library/save` alone saved a file unchanged, and an operator's edits were gone without a word | The authority file warns of it |
+| P7 | What has no right to give | Reading and stopping, which are everyone's, and control itself, which is the role's | A right to `authority/control`, a second way to say `operator` |
 
 ## Multi-agent
 

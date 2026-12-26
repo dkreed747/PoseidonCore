@@ -58,7 +58,7 @@ class Exchange {
                                          std::chrono::milliseconds patience);
   void send(Order order);
   [[nodiscard]] std::chrono::steady_clock::time_point heard(const std::string& holder);
-  [[nodiscard]] std::chrono::steady_clock::time_point stopped() const;
+  [[nodiscard]] std::chrono::steady_clock::time_point alone_from() const;
   [[nodiscard]] std::shared_ptr<const msg::GetMissionStateReply> snapshot() const;
   [[nodiscard]] std::shared_ptr<const World> world() const;
 
@@ -81,7 +81,7 @@ class Exchange {
   std::shared_ptr<const msg::GetMissionStateReply> snapshot_;
   std::shared_ptr<const World> world_;
   std::uint64_t stops_ = 0;
-  std::chrono::steady_clock::time_point stopped_;
+  std::chrono::steady_clock::time_point alone_from_;
   std::string holder_;
   std::chrono::steady_clock::time_point heard_;
   std::chrono::steady_clock::time_point ticked_;

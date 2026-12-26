@@ -113,13 +113,16 @@ TEST(Roster, SaysWhatIsWrongWithRights) {
   EXPECT_EQ(agent("act: [tree/edit, tree/edit]"), "gives 'b' a right to tree/edit twice");
   EXPECT_EQ(agent("act: [tree/edit], act_alone: [tree/edit]", wait),
             "gives 'b' a right to tree/edit twice");
-  EXPECT_NE(agent("act: tree/edit"), "");
+  EXPECT_TRUE(agent("act: tree/edit").ends_with("not the list<string> wanted"));
+  EXPECT_TRUE(agent("act_alone: [tree/edit]", "alone_after_seconds: 120s").ends_with("wanted"));
   const std::string needs =
-      "lets 'b' act alone, so it needs an alone_after_seconds from 10, its lease_seconds, to 86400";
-  for (const std::string more : {"", "alone_after_seconds: 9.9", "alone_after_seconds: 86401",
-                                 "alone_after_seconds: .nan"}) {
+      "lets 'b' act alone, so its alone_after_seconds has to be over lease_seconds, 10, and at "
+      "most 86400";
+  for (const std::string more :
+       {"", "alone_after_seconds: 10", "alone_after_seconds: 86401", "alone_after_seconds: .nan"}) {
     EXPECT_EQ(agent("act_alone: [tree/edit]", more), needs) << more;
   }
+  EXPECT_EQ(agent("act_alone: [tree/edit]", "alone_after_seconds: 10.1"), "");
   EXPECT_EQ(agent("act: [tree/edit]", wait),
             "has alone_after_seconds, but gives nobody a right in act_alone");
 }
@@ -333,11 +336,21 @@ TEST_F(AuthorityTest, ARightToActNeedsNoControl) {
   EXPECT_NE(take("agent"), "");
 }
 
+TEST_F(AuthorityTest, AnOperatorMayHaveARightToo) {
+  authority = Authority{roster("principals: [{ name: station-1, role: operator }, "
+                               "{ name: station-2, role: operator, act: [library/save] }]"),
+                        now};
+  ASSERT_EQ(take("station-1"), "");
+  EXPECT_EQ(authority.refused("station-2", now, "library/save"), "");
+  EXPECT_NE(authority.refused("station-2", now, "library/delete"), "");
+}
+
 TEST_F(AuthorityTest, ARefusalNamesTheRightsThereAre) {
   with_agent();
-  EXPECT_EQ(authority.refused("agent", now, "library/delete"),
-            "'agent' is not listed as an operator here: it may read, stop, library/save, and once "
-            "nobody has been in control for 60 s, tree/edit, execution/start");
+  EXPECT_EQ(
+      authority.refused("agent", now, "library/delete"),
+      "'agent' is not listed as an operator here. It may read and stop, do library/save at any "
+      "time, do tree/edit, execution/start once nobody has been in control for 60 s");
 }
 
 TEST_F(AuthorityTest, ARightToActAloneWaitsUntilNobodyHasBeenInControl) {
@@ -370,11 +383,11 @@ TEST_F(AuthorityTest, AStopStartsTheWaitAgainAndARequestWithoutANameDoesNot) {
   now += 61s;
   authority.heard("", now);
   EXPECT_TRUE(agent_may("execution/start"));
-  authority.stopped(now);
+  authority.alone_from(now);
   EXPECT_FALSE(agent_may("execution/start"));
   EXPECT_TRUE(agent_may("library/save"));
   now += 61s;
-  authority.stopped(now - 61s);
+  authority.alone_from(now - 61s);
   EXPECT_TRUE(agent_may("execution/start"));
 }
 }  // namespace

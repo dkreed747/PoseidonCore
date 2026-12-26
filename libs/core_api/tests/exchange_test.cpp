@@ -148,12 +148,18 @@ TEST_F(ExchangeTest, AStopGoesFirstAndAStartFromBeforeItNeverHappens) {
   EXPECT_EQ(tick(), Names{"start"});
 }
 
-TEST_F(ExchangeTest, KnowsWhenTheLastStopCame) {
-  EXPECT_EQ(exchange.stopped(), std::chrono::steady_clock::time_point{});
+TEST_F(ExchangeTest, ProgramsAreAloneFromTheLastStopOrStandstill) {
+  EXPECT_EQ(exchange.alone_from(), std::chrono::steady_clock::time_point{});
   const auto before = std::chrono::steady_clock::now();
   exchange.stop(order("anyone", Stop{}));
-  EXPECT_GE(exchange.stopped(), before);
-  EXPECT_LE(exchange.stopped(), std::chrono::steady_clock::now());
+  EXPECT_GE(exchange.alone_from(), before);
+  EXPECT_LE(exchange.alone_from(), std::chrono::steady_clock::now());
+  const auto stopped = exchange.alone_from();
+  exchange.publish({}, std::make_shared<msg::GetMissionStateReply>(), nullptr);
+  EXPECT_EQ(exchange.alone_from(), stopped);
+  std::this_thread::sleep_for(1100ms);
+  exchange.publish({}, nullptr, nullptr);
+  EXPECT_GT(exchange.alone_from(), stopped + 1s);
 }
 
 TEST_F(ExchangeTest, TheClientOfAnOvertakenStartIsToldWhy) {

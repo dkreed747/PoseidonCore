@@ -18,6 +18,7 @@ void Exchange::stood_still() {
   const auto now = std::chrono::steady_clock::now();
   if (snapshot_ && now - ticked_ > kStill) {
     heard_ = now;
+    alone_from_ = now;
   }
 }
 
@@ -31,9 +32,9 @@ std::chrono::steady_clock::time_point Exchange::heard(const std::string& holder)
   return heard_;
 }
 
-std::chrono::steady_clock::time_point Exchange::stopped() const {
+std::chrono::steady_clock::time_point Exchange::alone_from() const {
   const std::scoped_lock lock{mutex_};
-  return stopped_;
+  return alone_from_;
 }
 
 bool Exchange::receive(Request request) {
@@ -70,7 +71,7 @@ void Exchange::stop(Order order) {
     untold.swap(order.finish);
   }
   ++stops_;
-  stopped_ = std::chrono::steady_clock::now();
+  alone_from_ = std::chrono::steady_clock::now();
   urgent_.push_back(std::move(order));
   hear(urgent_.back().principal);
 }

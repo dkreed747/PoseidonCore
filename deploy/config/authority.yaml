@@ -12,12 +12,21 @@
 #                   supervisor once a platform file has `links`
 #   succession      a list of names. With it, of the operators only these take control from a silent
 #                   holder. A supervisor always may
-#   act             what this name may do without control, whoever holds it. A list of `library/save`,
-#                   `library/delete`, `library/clean`, `tree/edit` and `execution/start`. Who may save
-#                   can also save a new revision of your mission, which the next start by name flies
-#   act_alone       the same, but only once nobody has been in control for `alone_after_seconds`
-#   alone_after_seconds  from the last word of who held control, the last stop or the start of the
-#                   Core, whichever is latest. From lease_seconds to a day. Goes with act_alone
+#   act             what this name may do without control, whoever holds it. A list of:
+#                     library/save     `save`: a new mission, or a new revision of yours, which the next
+#                                      start by its name then flies. Never one that would drop edits
+#                     library/delete   `delete`: any saved mission, with its edits
+#                     library/clean    `clean --erase`: erases what nothing needs, for good
+#                     tree/edit        `set`, `insert` and `remove`: changes any mission, also the one that
+#                                      is flying
+#                     execution/start  `start`: any saved mission when none is flying, also in place of the
+#                                      fallback tree
+#   act_alone       the same list, but the name may do it only once nobody has been in control for
+#                   `alone_after_seconds`
+#   alone_after_seconds  counts from the last word of who held control, the last stop from anyone, the
+#                   start of the Core or its last standstill, whichever is latest. Choose more than
+#                   the longest gap that you expect in your link, or the program acts while you are
+#                   still there. Over lease_seconds, and at most a day. Goes with act_alone
 # For a program that saves missions at any time, and starts one when nobody is there:
 #   alone_after_seconds: 120
 #   principals:

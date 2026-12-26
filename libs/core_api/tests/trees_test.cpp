@@ -754,6 +754,22 @@ TEST_F(TreesTest, DropsTheEditsOfAMissionSavedAgainUnlessItFlies) {
   trees.keep(mission, edit->draft);
   save(mission);
   EXPECT_EQ(revision(), 2);
+
+  msg::SaveTreeRequest request;
+  request.set_file(
+      "poseidon: 1\ntree: route\nroot: { type: Sequence, children: [{ type: Leg }] }\n");
+  msg::SaveTreeReply refused;
+  trees.save(request, refused, 0, "'b' may not edit");
+  EXPECT_EQ(refused.header().code(), msg::RESULT_CODE_PERMISSION_DENIED);
+  EXPECT_TRUE(refused.header().message().ends_with("would drop. 'b' may not edit"));
+  EXPECT_EQ(revision(), 2);
+  request.set_file(
+      "poseidon: 1\ntree: route\nroot: { type: Sequence, children: [{ type: Say }] }\n");
+  msg::SaveTreeReply saved;
+  trees.save(request, saved, 0, "'b' may not edit");
+  EXPECT_EQ(saved.header().code(), msg::RESULT_CODE_OK);
+  EXPECT_EQ(revision(), 2);
+
   save(0);
   EXPECT_EQ(revision(), 1);
 }

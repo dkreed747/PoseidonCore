@@ -39,7 +39,7 @@ class Authority {
   Authority(Roster roster, Time started) : roster_{std::move(roster)}, heard_{started} {}
 
   void heard(std::string_view name, Time now);
-  void stopped(Time now) { stopped_ = std::max(stopped_, now); }
+  void alone_from(Time now) { alone_from_ = std::max(alone_from_, now); }
   [[nodiscard]] std::string refused(std::string_view name, Time now) const;
   [[nodiscard]] std::string refused(std::string_view name, Time now,
                                     std::string_view operation) const;
@@ -59,7 +59,7 @@ class Authority {
   Roster roster_;
   std::string holder_;
   Time heard_;
-  Time stopped_;
+  Time alone_from_;
 };
 
 }  // namespace poseidon

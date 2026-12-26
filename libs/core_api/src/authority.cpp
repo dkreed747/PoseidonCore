@@ -7,6 +7,7 @@
 #include <utility>
 #include <variant>
 
+#include "poseidon/core/api/commands.hpp"
 #include "poseidon/core/yaml.hpp"
 #include "poseidon/triton/principal.hpp"
 #include "poseidon/value.hpp"
@@ -43,9 +44,6 @@ constexpr std::int64_t kMostNumber = 254;
 constexpr std::array<std::pair<std::string_view, Role>, 3> kRoles{
     {{"observer", Role::Observer}, {"operator", Role::Operator}, {"supervisor", Role::Supervisor}}};
 
-constexpr std::array<std::string_view, 5> kCommands{"execution/start", "library/clean",
-                                                    "library/delete", "library/save", "tree/edit"};
-
 constexpr std::string_view kExample =
     ". A principal is written `- { name: station-1, role: operator }`, under `principals:`. "
     "Quote a name that is a number";
@@ -72,12 +70,13 @@ std::string joined(const auto& words) {
 }
 
 std::string wrong_right(const authority::Listed& listed) {
+  const std::vector<std::string> commands = api::NeedControl::keys();
   std::vector<std::string_view> given;
   for (const std::vector<std::string>* list : {&listed.act, &listed.act_alone}) {
     for (const std::string& operation : *list) {
-      if (!std::ranges::contains(kCommands, operation)) {
+      if (!std::ranges::contains(commands, operation)) {
         return std::format("gives '{}' a right to '{}', not one of {}", listed.name, operation,
-                           joined(kCommands));
+                           joined(commands));
       }
       if (std::ranges::contains(given, operation)) {
         return std::format("gives '{}' a right to {} twice", listed.name, operation);
@@ -95,9 +94,11 @@ std::string wrong_wait(const Roster& roster) {
   if (acts_alone == roster.rights.end()) {
     return wait ? "has alone_after_seconds, but gives nobody a right in act_alone" : "";
   }
-  if (!wait || std::clamp(*wait, roster.lease_seconds, kMostWait) != *wait) {
+  const bool fits = wait && *wait > roster.lease_seconds && *wait <= kMostWait;
+  if (!fits) {
     return std::format(
-        "lets '{}' act alone, so it needs an alone_after_seconds from {}, its lease_seconds, to {}",
+        "lets '{}' act alone, so its alone_after_seconds has to be over lease_seconds, {}, and at "
+        "most {}",
         acts_alone->first, roster.lease_seconds, kMostWait);
   }
   return {};
@@ -203,8 +204,9 @@ std::expected<Roster, std::string> roster_from_yaml(std::string_view text) {
   const auto fitted = coerce(*written, type_of<File>());
   if (!fitted) {
     const std::string& why = fitted.error();
-    const bool elsewhere = why.contains("'lease_seconds'") || why.contains("'succession'");
-    return std::unexpected{why + (elsewhere ? "" : std::string{kExample})};
+    const bool of_a_principal = !why.contains("field '") || why.contains("'principals'") ||
+                                why.contains("]'") || why.contains(".name'");
+    return std::unexpected{why + (of_a_principal ? std::string{kExample} : "")};
   }
   Roster roster;
   if (std::string wrong = fill(roster, from_value<File>(*fitted)); !wrong.empty()) {
@@ -232,10 +234,13 @@ std::string Authority::barred(std::string_view name, std::string_view other) con
     return who + ", so it may read and stop only";
   }
   const auto& [act, act_alone] = rights->second;
-  std::string may = who + ": it may read, stop" + (act.empty() ? "" : ", ") + joined(act);
+  std::string may = who + ". It may read and stop";
+  if (!act.empty()) {
+    may += std::format(", do {} at any time", joined(act));
+  }
   if (!act_alone.empty()) {
-    may += std::format(", and once nobody has been in control for {} s, {}",
-                       roster_.alone_after_seconds.value_or(0), joined(act_alone));
+    may += std::format(", do {} once nobody has been in control for {} s", joined(act_alone),
+                       roster_.alone_after_seconds.value_or(0));
   }
   return may;
 }
@@ -282,9 +287,8 @@ std::string Authority::refused(std::string_view name, Time now, std::string_view
 }
 
 bool Authority::alone(Time now) const {
-  const std::chrono::duration<double> quiet = now - std::max(heard_, stopped_);
-  return lease(now) != Lease::Held && roster_.alone_after_seconds &&
-         quiet.count() > *roster_.alone_after_seconds;
+  const std::chrono::duration<double> quiet = now - std::max(heard_, alone_from_);
+  return roster_.alone_after_seconds && quiet.count() > *roster_.alone_after_seconds;
 }
 
 std::string Authority::kept_from(std::string_view name, Time now) const {

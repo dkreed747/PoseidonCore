@@ -73,7 +73,7 @@ file(WRITE ${api}/trees/hop.yaml
 file(WRITE ${api}/fallback.yaml
   "poseidon: 1\ntree: away\nroot: { type: LocalMoveToWaypoint, ports: { target: { north: 500, east: 0 }, level: { depth: 0 } } }\n")
 set(named "id: 0d9e1f6c-52a4-4c1b-9d57-6a3f0e8b2c41, name: auv1, fallback: fallback.yaml")
-set(principals "principals: [{ name: station-1, role: operator, number: 1 }, { name: station-2, role: operator, number: 2 }, { name: station-3, role: operator, number: 3 }, { name: lead, role: supervisor, number: 4 }]\nsuccession: [station-2]\n")
+set(principals "principals: [{ name: station-1, role: operator, number: 1 }, { name: station-2, role: operator, number: 2 }, { name: station-3, role: operator, number: 3 }, { name: lead, role: supervisor, number: 4 }, { name: saver, role: observer, act: [library/save] }]\nsuccession: [station-2]\n")
 file(WRITE ${api}/authority.yaml "lease_seconds: 600\n${principals}")
 file(WRITE ${api}/brief_authority.yaml "lease_seconds: 3\n${principals}")
 file(WRITE ${api}/agent_authority.yaml "lease_seconds: 3\nalone_after_seconds: 4\nprincipals: [{ name: station-1, role: operator }, { name: agent, role: observer, act: [library/save], act_alone: [execution/start, tree/edit] }]\n")
